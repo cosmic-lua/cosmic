@@ -27,9 +27,6 @@ local Poll = require("cosmic.poll")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
--- TODO: the tests that replace `read` or `close` of a Reader or `write`, `close` or `abort` of a Writer assign through
--- these interfaces (`field_fixed`, held by markers in stream_test, tar_test, zip_test and others), once
--- they make a test double that implements the interface instead of patching a real one.
 local record Stream
   interface Reader
     --- The next chunk of at most `max_bytes` bytes, `false` at the end,

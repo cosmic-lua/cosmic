@@ -30,6 +30,32 @@ local function options(out: Stream.Writer, limit?: integer, ns?: integer): Child
   return { stdout = out, max_bytes = limit or 65536, timeout_ns = ns or Clock.seconds(5) }
 end
 
+--- A Collector double: each write goes to `on_write` when one is set,
+--- which may pass it on to `inner` itself, and to `inner` otherwise.
+local class Sink is Stream.Collector
+  inner: Stream.Collector
+  mut on_write?: function(Sink, string): (true) | (nil, Failure)
+
+  function write(self, bytes: string): (true) | (nil, Failure)
+    local hook = self.on_write
+    if hook ~= nil then return hook(self, bytes) end
+    return self.inner:write(bytes)
+  end
+
+  function close(self): (true) | (nil, Failure) return self.inner:close() end
+
+  function abort(self): (true) | (nil, Failure) return self.inner:abort() end
+
+  function result(self): string return self.inner:result() end
+end
+
+--- A [`Sink`] over a fresh collector, each write going to `on_write`
+--- when one is given.
+local function sink_of(on_write?: function(Sink, string): (true) | (nil, Failure)): Sink
+  local sink: Sink = { inner = Stream.collect(), on_write = on_write }
+  return sink
+end
+
 local function finish(h: Child.Handle, opts: Child.DrainOptions): integer
   local bytes = 0
   while true do
@@ -157,18 +183,16 @@ end
 
 local function test_sink_failure_is_not_replayed_and_borrowed_sink_stays_open()
   local h <close> = start('assert(require("cosmic.fs").put(1, "abcdef"))')
-  local sink = Stream.collect()
-  local original = sink.write -- checked: interface_method_value
   local writes: integer = 0
-  sink.write = function(self: Stream.Collector, bytes: string): (true) | (nil, Failure) -- checked: field_fixed
+  local sink = sink_of(function(self: Sink, bytes: string): (true) | (nil, Failure)
     writes = writes + 1
-    assert(original(self, bytes:sub(1, 1)))
+    assert(self.inner:write(bytes:sub(1, 1)))
     return nil, Failure.new("sink: full")
-  end
+  end)
   local got = h:drain(options(sink))
   assert(got ~= nil and got.kind == "failed" and got.reason == "sink: full" and got.bytes == 6) -- checked: compare_disjoint
   assert(h:drain(options(sink)).reason == "sink: full" and writes == 1)
-  sink.write = original -- checked: field_fixed
+  sink.on_write = nil
   assert(sink:write("still open"))
   assert(sink:result() == "astill open")
 end
@@ -275,27 +299,24 @@ end
 
 local function test_a_raising_sink_closes_inputs_and_releases_ownership()
   local h <close> = start('assert(require("cosmic.fs").put(1, "abcdef"))')
-  local sink = Stream.collect()
-  local write = sink.write -- checked: interface_method_value
-  sink.write = function(_self: Stream.Collector, _data: string): (true) | (nil, Failure) -- checked: field_fixed
+  local sink = sink_of(function(_self: Sink, _data: string): (true) | (nil, Failure)
     error("writer raised")
-  end
+  end)
   Test.raises(function() h:drain(options(sink)) end, "writer raised")
   assert(h:drain(options(sink)).kind == "failed")
-  sink.write = write -- checked: field_fixed
+  sink.on_write = nil
   assert(sink:write("open"))
 end
 
 local function test_killing_a_task_in_a_yielding_sink_releases_ownership()
   local h <close> = start('assert(require("cosmic.fs").put(1, "abcdef"))')
-  local sink = Stream.collect()
   local writing: boolean = false
-  sink.write = function(_self: Stream.Collector, _data: string): (true) | (nil, Failure) -- checked: field_fixed
+  local sink = sink_of(function(_self: Sink, _data: string): (true) | (nil, Failure)
     writing = true
     local paused, why = Clock.sleep(Clock.seconds(10))
     if not paused then return nil, why end
     return true
-  end
+  end)
   Poll.run(function()
     local task = Poll.spawn(function() h:drain(options(sink)) end)
     while not writing do assert(Clock.sleep(0)) end
@@ -406,13 +427,11 @@ end
 
 local function test_a_single_write_never_exceeds_the_chunk_bound()
   local h <close> = start('assert(require("cosmic.fs").put(1, string.rep("x", 262144)))')
-  local sink = Stream.collect()
-  local original = sink.write -- checked: interface_method_value
   local biggest: integer = 0
-  sink.write = function(self: Stream.Collector, bytes: string): (true) | (nil, Failure) -- checked: field_fixed
+  local sink = sink_of(function(self: Sink, bytes: string): (true) | (nil, Failure)
     biggest = math.max(biggest, #bytes)
-    return original(self, bytes)
-  end
+    return self.inner:write(bytes)
+  end)
   assert(finish(h, options(sink, 200000)) == 262144)
   assert(biggest <= 65536 and sink:result() == string.rep("x", 262144))
 end
@@ -483,15 +502,14 @@ end
 
 local function test_sink_cannot_change_the_calls_validated_bounds()
   local h <close> = start('assert(require("cosmic.fs").put(1, "abcdefghi"))')
-  local sink = Stream.collect()
+  local sink = sink_of()
   local opts = options(sink, 3)
-  local write = sink.write -- checked: interface_method_value
-  sink.write = function(self: Stream.Collector, bytes: string): (true) | (nil, Failure) -- checked: field_fixed
+  sink.on_write = function(self: Sink, bytes: string): (true) | (nil, Failure)
     opts.max_bytes, opts.timeout_ns = 0, 0 -- checked: field_fixed*2
-    return write(self, bytes)
+    return self.inner:write(bytes)
   end
   local got = h:drain(opts)
   assert(got ~= nil and got.kind == "limit" and got.bytes == 3 and sink:result() == "abc") -- checked: compare_disjoint
-  sink.write = write -- checked: field_fixed
+  sink.on_write = nil
   assert(finish(h, options(sink)) == 6 and sink:result() == "abcdefghi")
 end
