@@ -415,6 +415,9 @@ local record Ctx
   --- Json.null })`): items with no common type make the union of their types, which the parameter is solved as.
   united_literals: mut {integer: boolean}
   mut unfilled_n: integer
+  --- The locals, by id, that a first store by field name (`c.x = v`) made a map of string: a field of one is written and
+  --- read as the key of its name ([`lang.check.unfilled`]).
+  field_maps: mut {integer: boolean}
   --- The result columns of each call of `rows` or `one` on a handle of a `local schema` with literal SQL
   --- that SQLite prepares against it, by the id of the call.
   call_columns: mut {integer: {Sql.Column}}
@@ -558,6 +561,20 @@ function Context.peel(e: Ast.Node): Ast.Node
   return at
 end
 local peel = Context.peel
+
+--- Whether `node` reads or writes a field of a local that a first store by field name made a map of string
+--- (`ctx.field_maps`): the field is the key of its name.
+function Context.field_of_map(ctx: Ctx, node: Ast.Node): boolean
+  if node.kind ~= "Field" then
+    return false
+  end
+  local object = peel(node.object)
+  if object.kind ~= "Name" then
+    return false
+  end
+  local id = object.binding
+  return id ~= nil and ctx.field_maps[id] == true
+end
 
 --- The key of the place of the local `id`.
 function Context.id_key(ctx: Ctx, id: integer): string
