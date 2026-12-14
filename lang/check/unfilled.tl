@@ -1,9 +1,11 @@
 --- Empty tables that take their type from the first thing stored in them (`local rows = {}`, then `rows[#rows + 1] = row`).
 ---
 --- A local made from an empty literal that no type is written for is unfilled until the walk reaches the first statement
---- that stores into it: an index write (`rows[#rows + 1] = row`, `seen[name] = true`), or `table.insert(rows, row)`. That
---- store gives the local the array or map of what it stores, as a declaration `local rows: mut {T} = {}` would. A read of
---- the local before any store, with no array or map expected of it, is refused: nothing says what it holds yet.
+--- that stores into it: an index write (`rows[#rows + 1] = row`, `seen[name] = true`), a write of a field (`c.x = 1`), or
+--- `table.insert(rows, row)`. That store gives the local the array or map of what it stores, as a declaration `local rows:
+--- mut {T} = {}` would; a field's makes a map of string, whose fields the local writes and reads as the keys of their
+--- names (`c.x` is `c["x"]`, `T?` where read). A read of the local before any store, with no array or map expected of it,
+--- is refused: nothing says what it holds yet.
 
 local Ast = require("lang.ast")
 local Types = require("lang.types")
@@ -114,14 +116,14 @@ local function stored(ctx: Ctx, id: integer, value: Type): Type?
   return TableLiterals.widened(ctx, value, nil)
 end
 
---- The first store of the statement `s` (`a[k] = v`, one target and one value) into an unfilled local: the local is given
---- its type, from the value `value` (checked by the caller before, with no type expected). Returns whether `s` stores.
-function Unfilled.store_target(ctx: Ctx, s: Ast.Assign): Ast.Index?, integer?
+--- The first store of the statement `s` (`a[k] = v` or `a.k = v`, one target and one value) into an unfilled local: its
+--- target and the local's id, or nil where `s` is no such store.
+function Unfilled.store_target(ctx: Ctx, s: Ast.Assign): Ast.Exp?, integer?
   if ctx.unfilled_n == 0 or #s.targets ~= 1 or #s.values ~= 1 then
     return nil, nil
   end
   local target = s.targets[1]
-  if target.kind ~= "Index" then
+  if target.kind ~= "Index" and target.kind ~= "Field" then
     return nil, nil
   end
   local id = unfilled_name(ctx, target.object)
@@ -131,9 +133,9 @@ function Unfilled.store_target(ctx: Ctx, s: Ast.Assign): Ast.Index?, integer?
   return target, id
 end
 
---- Fills the local `id` from the store `target = value`: an array where `target` appends or its key is a whole number, a
---- map of the key's type otherwise.
-function Unfilled.fill_store(ctx: Ctx, id: integer, target: Ast.Index, value: Type, appends: boolean,
+--- Fills the local `id` from the first value stored in it: an array where the store appends or its key is a whole number, a
+--- map of the key's type otherwise (of string where the store writes a field).
+function Unfilled.fill_store(ctx: Ctx, id: integer, value: Type, appends: boolean,
                              key: (function(): Type)?)
   if ctx.unfilled[id] == nil then
     return
@@ -166,7 +168,6 @@ function Unfilled.fill_store(ctx: Ctx, id: integer, target: Ast.Index, value: Ty
         Context.tq(ctx, k) .. ", which is no key of a map", FIX, { show(ctx, k) })
     fill(ctx, id, ctx.invalid)
   end
-  local _ = target
 end
 
 --- The type the unfilled table holds while the value of its first store is checked: an array or a map of the key's type,

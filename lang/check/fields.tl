@@ -295,6 +295,8 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
     local made = store:union(types)
     ctx.union_fields[key] = made
     return made
+  elseif (t.tag == "map") and Context.field_of_map(ctx, node) and below(ctx, store:atom("string"), t.key) then
+    return store:optional(t.value)
   elseif (t.tag == "map") then
     report(ctx, "map_field", node, subject(ctx, node) .. " reads a field of a map, " .. tq(ctx, t) ..
         ", which is read by a key",

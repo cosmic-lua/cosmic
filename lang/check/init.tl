@@ -1308,6 +1308,10 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
         return want, false
       end
     end
+    if (base.tag == "map") and base.mut and Context.field_of_map(ctx, target) and
+        below(ctx, store:atom("string"), base.key) then
+      return base.value, true
+    end
     local read = member_read(ctx, target, base, target.name)
     ctx.cands, ctx.cand_node = nil, nil
     if read.tag ~= "invalid" then
@@ -1458,9 +1462,14 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
     -- what the key says, and no element type yet.
     local lit = assert(ctx.unfilled[unfilled], "unfilled")
     local function key_of(): Type
-      return quiet_key(ctx, into.key)
+      return if (into.kind == "Index") then quiet_key(ctx, into.key) else ctx.store:atom("string") end
     end
-    local provisional = Unfilled.provisional(ctx, Writes.is_append(into), key_of)
+    local appends = (into.kind == "Index") and Writes.is_append(into)
+    if (into.kind == "Field") then
+      -- Its fields are keys from here, in the value too (`c.n = (c.n or 0) + 1` reads one).
+      ctx.field_maps[unfilled] = true
+    end
+    local provisional = Unfilled.provisional(ctx, appends, key_of)
     if provisional ~= nil then
       ctx.unfilled[unfilled] = nil
       ctx.unfilled_n = ctx.unfilled_n - 1
@@ -1474,9 +1483,9 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
     end
     local given = value_at(ctx, early, 1)
     if given == nil then
-      Unfilled.fill_store(ctx, unfilled, into, ctx.invalid, true, nil)
+      Unfilled.fill_store(ctx, unfilled, ctx.invalid, true, nil)
     else
-      Unfilled.fill_store(ctx, unfilled, into, given, Writes.is_append(into), key_of)
+      Unfilled.fill_store(ctx, unfilled, given, appends, key_of)
     end
   end
   for i, target in ipairs(s.targets) do
@@ -2856,7 +2865,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, right_types = {}, spare = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
-    loops = {}, ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    loops = {}, ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, field_maps = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,

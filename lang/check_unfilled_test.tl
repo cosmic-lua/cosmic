@@ -1,5 +1,5 @@
 --- An empty table with no declared type takes its type from the first thing stored in it: `rows[#rows + 1] = row`,
---- `seen[name] = true` or `table.insert(rows, row)`. A table read before any store has no type, and is refused as before.
+--- `seen[name] = true`, `c.x = 1` or `table.insert(rows, row)`. A table read before any store has no type, and is refused as before.
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
 
@@ -52,6 +52,20 @@ local function test_a_store_that_cannot_be_typed_is_refused()
   refused("local t = {}\nt[#t + 2] = 1\nt[1] = \"s\"\n", "literal_needs_type")
 end
 
+--- A first store by field name makes a map of string, whose fields that local writes and reads as keys: a read may be nil.
+local function test_a_field_store_gives_the_map_of_string()
+  typed("local c = {}\nc.x = 1\n", "c", "mut {string: integer}")
+  accepted("local c = {}\nc.x = 1\nc.y = 2\nc.x = nil\nlocal n: integer? = c.y\nprint(n)\n")
+  accepted("local c = {}\nc.n = 1\nc.n = (c.n or 0) + 1\nfor k, v in pairs(c) do\n  print(k, v)\nend\n")
+  refused("local c = {}\nc.x = 1\nc.y = \"s\"\n", "not_assignable")
+  refused("local c = {}\nc.x = 1\nlocal n: integer = c.x\nprint(n)\n", "nil_not_allowed")
+  refused("local c = {}\nc.x = nil\n", "literal_needs_type")
+  -- Another name for the map reads it by key, as any map is read.
+  refused("local c = {}\nc.x = 1\nlocal d = c\nprint(d.x)\n", "map_field")
+  -- A map declared so keeps the rule.
+  refused("local m: mut {string: integer} = {}\nm.x = 1\n", "map_field")
+end
+
 local function test_table_insert_gives_the_array_of_the_value()
   typed("local out = {}\ntable.insert(out, 1)\n", "out", "mut {integer}")
 end
@@ -68,7 +82,6 @@ end
 
 local function test_a_table_read_before_a_store_has_no_type()
   refused("local a = {}\nprint(#a)\n", "literal_needs_type", "`a` is read before anything is stored in it")
-  refused("local a = {}\na.x = 1\n", "literal_needs_type", "`a` is read before anything is stored in it")
   refused("local b = {}\nb[1] = nil\n", "literal_needs_type", "the first value stored in this table is `nil`")
 end
 
