@@ -198,6 +198,28 @@ function Orchestration.promise(env: {string:string}): {string:string}
   return Maps.with(env, { COSMIC_TEST_PROMISES = table.concat(promised, ","), COSMIC_TEST_LEG = worker })
 end
 
+--- `env`, the portable suite's, with `portable` among the requirements its
+--- leg promises (COSMIC_TEST_PROMISES), where it promises any
+--- ([`promise`]): that suite runs a portable artifact on every leg, so a
+--- held run fails a module that requires one and finds it n/a, rather
+--- than count it so. No leg promises it in ci/capabilities.json, which
+--- every suite of the leg is given: the tree's tool, which the native
+--- suite runs, is a portable artifact too, but the other suites' programs
+--- are not all held to be one. build/tree_checks/build.tl's `unpromised`
+--- knows this suite promises it.
+function Orchestration.portable_promise(env: {string:string}): {string:string}
+  local promised = env["COSMIC_TEST_PROMISES"]
+  if promised == nil then return env end
+  local list: mut {string} = {}
+  for listed in promised:gmatch("[^,]+") do
+    local name = listed:match("^%s*(.-)%s*$") or listed
+    if name == "portable" then return env end
+    list[#list + 1] = name
+  end
+  list[#list + 1] = "portable"
+  return Maps.with(env, { COSMIC_TEST_PROMISES = table.concat(list, ",") })
+end
+
 --- How many times slower than the reference host (a four-core x86-64
 --- runner, linux-x86_64's) each leg runs a test, by COSMIC_WORKER's name,
 --- which its suites are given as COSMIC_TEST_SLOWDOWN: each test's limit,
@@ -1552,7 +1574,7 @@ local function suite(c: Context, name: string, executable: string,
   local out = diagnostics .. "/" .. name .. "-test.out"
   local err = diagnostics .. "/" .. name .. "-test.err"
   local run = Orchestration.suite_run(env)
-  local values = run.env
+  local values = if name == "portable" then Orchestration.portable_promise(run.env) else run.env end
   -- Its key parts said, as the checked suite's are, for its row.
   local words = with_census(run.words)
   local argv: mut {string} = { executable }

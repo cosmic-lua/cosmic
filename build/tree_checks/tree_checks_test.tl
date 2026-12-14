@@ -759,7 +759,8 @@ end
 --- A requirement a test module declares that no CI leg promises is
 --- refused, naming the module and the name: it would be n/a or skipped on
 --- every leg and run nowhere. A name a leg promises, a Landlock version
---- below one it promises, and a module that declares none are not; a leg
+--- below one it promises, `os:` and `portable`, and a module that declares
+--- none are not; a leg
 --- promising a name the table refuses is.
 local function test_a_requirement_no_leg_promises_is_refused()
   local legs: {string:{string}} = {
@@ -777,6 +778,8 @@ local function test_a_requirement_no_leg_promises_is_refused()
   assert(#tree_build.promises({ ["a_test"] = { "nest" } }, legs) == 0)
   assert(#tree_build.promises({ ["a_test"] = { "os:linux" }, ["b_test"] = { "os:darwin" } }, legs) == 0,
     "an os: requirement needs no promise")
+  assert(#tree_build.promises({ ["a_test"] = { "portable" } }, legs) == 0,
+    "portable needs no leg's promise: the portable suite promises it")
   assert(#tree_build.promises({}, legs) == 0)
   local refused = tree_build.promises({}, { linux = { "nope" } })
   assert(#refused == 1 and refused[1]:find("leg linux promises \"nope\", which is refused", 1, true) ~= nil, refused[1])

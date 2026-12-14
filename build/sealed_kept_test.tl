@@ -2,7 +2,8 @@
 --- `sealed_key`), and a later run copies one kept in place of writing it again, while a closure edited since, or a
 --- tree with other modules, writes its own. The kept directory holds one database for each closure store a module
 --- names. Every run here is unsandboxed by COSMIC_TEST_SANDBOX=0, so every host runs these; an unsandboxed worker
---- runs on a sealed database too, where its program is a portable artifact.
+--- runs on a sealed database too, but only where its program is a portable artifact, which these require: a run
+--- that is none counts them not applicable.
 
 local Fs = require("cosmic.fs")
 local build_paths = require("build.paths")
@@ -11,9 +12,10 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
 
---- What a run of `cosmic test` needs of the host, and the program it runs.
+--- What a run of `cosmic test` needs of the host, and the program it runs, a portable artifact.
 Test.policy{
   profiles = { "cosmic" },
+  requires = { "portable" },
   grants = { { path = "o/bin", letters = "rx" } },
 }
 
@@ -53,9 +55,7 @@ local function test_a_run_again_copies_each_sealed_database_and_an_edit_writes_i
   local root = tmp .. "/root"
   fixture.checkout(root)
   local first_written, first_copied = counts(run_all(root, tmp .. "/first.out", env))
-  if first_written == 0 then
-    Test.skip("this run seals no worker: its program is no portable artifact")
-  end
+  assert(first_written > 0, "a portable artifact's run seals a worker")
   assert(first_copied == 0, "a first run copied a sealed database it had not kept")
   local first_kept = kept(root, env)
   assert(#first_kept == first_written, table.concat(first_kept, "\n"))
@@ -91,9 +91,7 @@ local function test_a_new_module_in_the_tree_writes_each_sealed_database_again(t
   local root = tmp .. "/root"
   fixture.checkout(root)
   local first_written, _ = counts(run_all(root, tmp .. "/first.out", env))
-  if first_written == 0 then
-    Test.skip("this run seals no worker: its program is no portable artifact")
-  end
+  assert(first_written > 0, "a portable artifact's run seals a worker")
   assert(Fs.write(root .. "/suite/extra.tl", "local record extra\n  n: integer\nend\nextra.n = 1\nreturn extra\n"))
   local written, copied = counts(run_all(root, tmp .. "/after.out", env))
   assert(written == first_written and copied == 0, string.format("after: %d written, %d copied", written, copied))
@@ -106,9 +104,7 @@ local function test_a_kept_database_changed_since_is_written_again_and_one_of_no
   local root = tmp .. "/root"
   fixture.checkout(root)
   local first_written, _ = counts(run_all(root, tmp .. "/first.out", env))
-  if first_written == 0 then
-    Test.skip("this run seals no worker: its program is no portable artifact")
-  end
+  assert(first_written > 0, "a portable artifact's run seals a worker")
   local directory = build_paths.under(build_paths.required(root, env)).sealed
   local entries = kept(root, env)
   local changed = directory .. "/" .. assert(entries[1])
@@ -122,4 +118,23 @@ local function test_a_kept_database_changed_since_is_written_again_and_one_of_no
   counts(run_all(root, tmp .. "/gone.out", env))
   local left = kept(root, env)
   assert(#left == first_written - 1, table.concat(left, "\n"))
+end
+
+--- An unsandboxed worker of a module that is neither `store`, `tool` nor
+--- `nests` runs the core on the sealed database of its closure.
+local function test_an_unsandboxed_worker_runs_on_a_sealed_database(tmp: string)
+  local root = tmp .. "/root"
+  assert(Fs.mkdirs(root .. "/suite"))
+  assert(Fs.write(root .. "/suite/database_test.tl", [[
+local Proc = require("cosmic.proc")
+
+local function test_the_core_runs_on_a_database()
+  local relaunch = assert(Proc.relaunch())
+  assert(relaunch.database ~= nil, tostring(relaunch.argv[2]))
+end
+]]))
+  local text = run_all(root, tmp .. "/first.out", fixture.environment(tmp .. "/cache/verdicts.db"))
+  assert(text:find("test: %d+ tests? passed in ") and text:find("1 ran, 0 stood", 1, true), text)
+  local written, _ = counts(text)
+  assert(written == 1, text)
 end
