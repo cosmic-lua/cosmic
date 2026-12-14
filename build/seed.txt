@@ -53,6 +53,7 @@ lang/parser.tl
 lang/relation.tl
 lang/scopes.tl
 lang/sql.tl
+lang/syntax_codes.tl
 lang/truthy.tl
 lang/types.tl
 lang/warnings.tl

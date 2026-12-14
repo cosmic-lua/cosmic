@@ -55,6 +55,7 @@
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local NearNames = require("lang.near_names")
+local SyntaxCodes = require("lang.syntax_codes")
 
 local record Scopes
   --- What introduced a binding.
@@ -81,27 +82,9 @@ local record Scopes
     "both"
   end
 
-  --- What an error is, so that a reader does not parse its `msg`.
-  enum Code
-    -- a name that no binding and no declared global holds
-    "unknown_variable"
-    -- a type name that no binding, declared global or primitive holds
-    "unknown_type"
-    -- a declaration whose name is already visible
-    "shadows"
-    -- an assignment to a `<const>` or `<close>` variable or a loop's control variable
-    "const_assigned"
-    -- a type used as a value
-    "not_a_value"
-    -- a variable, parameter or function used as a type
-    "not_a_type"
-    -- a narrowing return that names no parameter
-    "unknown_parameter"
-    -- `_ENV` declared or assigned
-    "env_reserved"
-    -- a type declared with the name of a primitive type
-    "primitive_type_name"
-  end
+  --- What an error is, so that a reader does not parse its `msg`: one of [`SyntaxCodes.ScopesCode`], whose rows say the
+  --- rule, why it holds and the fix.
+  type Code = SyntaxCodes.ScopesCode
 
   --- A place of a token.
   record Place
@@ -245,7 +228,7 @@ local record Scopes
   --- of their names, and where it is in scope the name is the declaration's.
   bounds: {string: boolean}
 
-  --- Every [`Code`], in the order the enum lists them.
+  --- Every [`Code`], in the order of its rows: the codes of [`SyntaxCodes.scopes`].
   codes: {Code}
 end
 
@@ -1645,9 +1628,10 @@ function Scopes.in_scope(scoped: Scopes.Scoped, at: integer): {string: Scopes.Va
   return out
 end
 
-Scopes.codes = {
-  "unknown_variable", "unknown_type", "shadows", "const_assigned", "not_a_value", "not_a_type",
-  "unknown_parameter", "env_reserved", "primitive_type_name",
-}
+local codes: mut {Scopes.Code} = {}
+for i, r in ipairs(SyntaxCodes.scopes) do
+  codes[i] = r.code
+end
+Scopes.codes = codes
 
 return Scopes

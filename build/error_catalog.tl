@@ -122,18 +122,6 @@ local function words_of(row: ErrorCatalog.Row): string
   return "warning (" .. row.kind .. ")"
 end
 
---- The stage of a row of [`lang.syntax_codes`].
-local function stage_of(stage: SyntaxCodes.Stage): ErrorCatalog.Stage
-  if stage == "lexer" then
-    return "lexer"
-  elseif stage == "parser" then
-    return "parser"
-  elseif stage == "generator" then
-    return "generator"
-  end
-  return "scopes"
-end
-
 function ErrorCatalog.emitted(): {ErrorCatalog.Emitted}
   local out: mut {ErrorCatalog.Emitted} = {}
   local seen: mut {string: boolean} = {}
@@ -179,8 +167,17 @@ end
 --- Every row of the four catalogs, with the stage its module emits it in.
 local function all_rows(): {ErrorCatalog.Row}
   local out: mut {ErrorCatalog.Row} = {}
-  for _, r in ipairs(SyntaxCodes.catalog) do
-    out[#out + 1] = row_of(r.code, stage_of(r.stage), "error", r.rule, r.why, r.fix)
+  for _, r in ipairs(SyntaxCodes.lexer) do
+    out[#out + 1] = row_of(tostring(r.code), "lexer", "error", r.rule, r.why, r.fix)
+  end
+  for _, r in ipairs(SyntaxCodes.parser) do
+    out[#out + 1] = row_of(tostring(r.code), "parser", "error", r.rule, r.why, r.fix)
+  end
+  for _, r in ipairs(SyntaxCodes.scopes) do
+    out[#out + 1] = row_of(tostring(r.code), "scopes", "error", r.rule, r.why, r.fix)
+  end
+  for _, r in ipairs(SyntaxCodes.generator) do
+    out[#out + 1] = row_of(tostring(r.code), "generator", "error", r.rule, r.why, r.fix)
   end
   local declared: mut {string: boolean} = {}
   for _, r in ipairs(Declarations.catalog) do

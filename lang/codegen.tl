@@ -72,13 +72,12 @@ local type BoundaryChecks = require("lang.boundary_checks")
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Scopes = require("lang.scopes")
+local SyntaxCodes = require("lang.syntax_codes")
 
 local record Codegen
-  --- What a refusal is, so that a reader does not parse its `msg`.
-  enum Code
-    -- a `class` declared inside another type, which has no table of its own at run time
-    "class_nested_refused"
-  end
+  --- What a refusal is, so that a reader does not parse its `msg`: one of [`SyntaxCodes.GeneratorCode`], whose rows say the
+  --- rule, why it holds and the fix.
+  type Code = SyntaxCodes.GeneratorCode
 
   --- Something the tree holds that this generator does not write yet. `y` and `x` place its first token.
   record Error
@@ -145,11 +144,15 @@ local record Codegen
   --- line.
   compared: function(lua: string): string
 
-  --- Every [`Code`], in the order the enum lists them.
+  --- Every [`Code`], in the order of its rows: the codes of [`SyntaxCodes.generator`].
   codes: {Code}
 end
 
-Codegen.codes = { "class_nested_refused" }
+local codes: mut {Codegen.Code} = {}
+for i, r in ipairs(SyntaxCodes.generator) do
+  codes[i] = r.code
+end
+Codegen.codes = codes
 
 function Codegen.compared(lua: string): string
   return (lua:gsub("::continue:: ?", ""):gsub("[ \t]+\n", "\n"))
