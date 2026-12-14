@@ -2,7 +2,8 @@
 --- is read, checked and written by the new checker, each function with typed parameters begins with a check of them and
 --- each `return` of a declared list checks its values ([`lang.boundary_checks`]), and the tool's worker runs the tests with the hook that records a value of another kind
 --- ([`build.test_worker`]'s `install_checks`). A violation is reported at the line of the caller in the summary and in the working
---- database's `type_violations`, as kind "parameter" (and a value returned, at the `return`, as kind "return"), and fails nothing, since the project declares it outside cosmic/ (a parameter declared there
+--- database's `type_violations`, as kind "parameter" (a value returned, at the `return`, as kind "return", and a field
+--- written, at the write, as kind "field"), and fails nothing, since the project declares it outside cosmic/ (a parameter declared there
 --- fails the test, [`build.boundary_hook_test`]); a correct call reports nothing.
 ---
 --- The project is compiled by the tool the test starts, in the new mode.
@@ -18,8 +19,8 @@ Test.policy{ profiles = { "cosmic" }, grants = {
   { path = "o/bin", letters = "rx" },
 } }
 
---- The module under test: `take` declares a string and an optional integer, `half` an integer, and `loose` an `any` and a
---- variadic, which no check is made of.
+--- The module under test: `take` declares a string and an optional integer, `half` an integer, `boxed` an integer it
+--- writes to a record's integer field, and `loose` an `any` and a variadic, which no check is made of.
 local LIB <const> = table.concat({
   "local function take(name: string, count?: integer): string",
   "  return tostring(name) .. tostring(count)",
@@ -33,20 +34,39 @@ local LIB <const> = table.concat({
   "  return a",
   "end",
   "",
+  "local record Box",
+  "  mut count: integer",
+  "end",
+  "",
+  "local function boxed(n: integer): Box",
+  "  local box: Box = { count = 0 }",
+  "  box.count = n",
+  "  return box",
+  "end",
+  "",
+  "local function apply(f: function(string): string): string",
+  "  local call = assert(load(\"local f = ...; local said = f(7); return said\", \"=apply_sender\"))",
+  "  return tostring(call(f))",
+  "end",
+  "",
   "local record Lib",
   "  take: function(string, count?: integer): string",
   "  half: function(integer): integer",
   "  loose: function(any, ...: integer): any",
+  "  boxed: function(integer): Box",
+  "  apply: function(function(string): string): string",
   "end",
   "",
-  "local lib: Lib = { take = take, half = half, loose = loose }",
+  "local lib: Lib = { take = take, half = half, loose = loose, boxed = boxed, apply = apply }",
   "return lib",
   "",
 }, "\n")
 
 --- The tests of the project: sound calls pass; a call that sends an integer for the string and a float for the integer is
 --- one row each at the line of the call, and the functions run on: `half` of the float returns a float, one more row, at
---- its `return`. The calls are made by chunks of Lua text, which a
+--- its `return`; `boxed` of a float is two more, one at the chunk that calls it and one at the write to the field; and
+--- `apply` calls the function literal it is given, whose parameter takes its type from `apply`'s, with an integer, one
+--- more row at the chunk that calls it. The calls are made by chunks of Lua text, which a
 --- program of the checker's grammar may `load` and pass a function to (an argument of `...: any`): the chunk is not
 --- checked against the types of the function it calls, as a library written in C would not be.
 local SUITE <const> = table.concat({
@@ -62,6 +82,9 @@ local SUITE <const> = table.concat({
   "  assert(tostring(take(Lib.take)) == \"42nil\")",
   "  local half = assert(load(\"local half = ...; return half(1.5)\", \"=half_sender\"))",
   "  assert(tostring(half(Lib.half)) == \"0.0\")",
+  "  local boxed = assert(load(\"local boxed = ...; return boxed(2.5).count\", \"=boxed_sender\"))",
+  "  assert(tostring(boxed(Lib.boxed)) == \"2.5\")",
+  "  assert(Lib.apply(function(s) return tostring(s) end) == \"7\")",
   "end",
   "",
 }, "\n")
@@ -96,7 +119,7 @@ local function test_a_checked_run_reports_the_parameter_that_is_false_at_the_cal
   local checked, text = invoke(root, tmp, { "test", "--check-types" })
   assert(checked.ok, text)
   assert(text:find("test: 2 tests passed in ", 1, true) ~= nil, text)
-  assert(text:find("run-time types: 3 violations, 3 distinct, at 3 places", 1, true) ~= nil, text)
+  assert(text:find("run-time types: 6 violations, 6 distinct, at 6 places", 1, true) ~= nil, text)
 
   local rows = violations(root)
   local seen: mut {string} = {}
@@ -104,11 +127,14 @@ local function test_a_checked_run_reports_the_parameter_that_is_false_at_the_cal
     seen[#seen + 1] = table.concat(row:as_texts(), " | ")
   end
   local want = {
+    "parameter | apply_sender:1 | parameter s of function (boundary_test.tl:15) | string | integer | 1",
     "parameter | boundary_test.tl:10 | parameter name of take (lib.tl:1) | string | integer | 1",
     "parameter | boundary_test.tl:12 | parameter n of half (lib.tl:5) | integer | float | 1",
+    "parameter | boxed_sender:1 | parameter n of boxed (lib.tl:17) | integer | float | 1",
+    "field | lib.tl:19 | field Box.count | integer | float | 1",
     "return | lib.tl:6 | return value 1 of half | integer | float | 1",
   }
-  assert(#seen == 3, table.concat(seen, "\n"))
+  assert(#seen == #want, table.concat(seen, "\n"))
   for i, line in ipairs(want) do
     assert(seen[i] == line, seen[i])
   end
