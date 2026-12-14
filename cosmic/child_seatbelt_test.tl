@@ -471,10 +471,10 @@ end
 
 --- An xcrun shim of /usr/bin (git here) cannot run under a profile, so a
 --- start runs the tool it would run in its place, argv as given: the
---- host's git runs under the "system" profile. A DEVELOPER_DIR of the
---- caller's own steers no start: its git is not root's, and the shim is
---- refused as before.
-local function test_an_xcrun_shim_starts_the_root_held_tool_it_runs(tmp: string)
+--- host's git, of the developer directory xcode-select chose, runs under
+--- the "system" profile. A DEVELOPER_DIR of the caller's own steers no
+--- start: its git is not root's, and the shim is refused as before.
+local function test_an_xcrun_shim_starts_the_tool_it_runs(tmp: string)
   if not Sandbox.on_macos() then Test.skip("xcrun shims are macOS's alone") end
   if sys.stat("/usr/bin/git") == nil then Test.skip("this host has no /usr/bin/git") end
   local developer = tmp .. "/dev"
@@ -487,10 +487,8 @@ local function test_an_xcrun_shim_starts_the_root_held_tool_it_runs(tmp: string)
   local chosen, _ = sys.realpath("/var/db/xcode_select_link")
   local host = Sandbox.xcrun_start("/usr/bin/git")
   if host == nil then
-    local owner, _ = sys.stat(chosen or "/")
-    assert(chosen == nil, "the chosen developer directory " .. tostring(chosen) .. " gave no root-held git (uid " ..
-      tostring(owner and owner.uid) .. ", mode " .. tostring(owner and owner.mode) .. ")")
-    Test.skip("this host's developer directory holds no root-held git")
+    assert(chosen == nil, "the chosen developer directory " .. tostring(chosen) .. " gave no git")
+    Test.skip("this host's developer directory holds no git")
     return
   end
   local result = run({ "/usr/bin/git", "--version" }, { grants = { { profile = "system" } } })

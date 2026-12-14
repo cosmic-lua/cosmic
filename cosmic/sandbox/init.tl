@@ -975,10 +975,13 @@ end
 --- the environment it will run in, the tool the shim would run
 --- ([`xcrun_tool`]) and the SDKROOT xcrun would hand it, where `path` is
 --- an xcrun shim of macOS's /usr/bin (git, python3, make, clang, ...);
---- nil otherwise. The tool must be root's, in directories only root may
---- write ([`root_held`]), as Xcode's and the Command Line Tools' are, so
---- that DEVELOPER_DIR cannot steer a start to a file anyone else put
---- there. The SDK is the developer directory's macOS one (the Command
+--- nil otherwise. Where `env` names DEVELOPER_DIR the tool must be
+--- root's, in directories only root may write ([`root_held`]), as the
+--- Command Line Tools' and an App Store Xcode's are, so that the
+--- environment cannot steer a start to a file anyone else put there. The
+--- developer directory xcode-select chose is root's choice (its link is in
+--- /var/db), and trusted whoever owns it: a CI runner's Xcode is the
+--- runner user's. The SDK is the developer directory's macOS one (the Command
 --- Line Tools' SDKs/MacOSX.sdk or Xcode's platform one), by real path;
 --- nil where `env` names SDKROOT already or neither is there.
 ---
@@ -996,7 +999,8 @@ function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}):
   local real, _ = sys.realpath(whole)
   if real == nil or not xcrun_shim(real) then return nil end
   local tool = xcrun_tool(assert(real:match("[^/]+$")), env)
-  if tool == nil or not root_held(tool) then return nil end
+  if tool == nil then return nil end
+  if env ~= nil and env["DEVELOPER_DIR"] ~= nil and not root_held(tool) then return nil end
   if env ~= nil and env["SDKROOT"] ~= nil then return { tool = tool } end
   local developer = assert(developer_dir(env), "xcrun_tool found a developer directory")
   for _, sdk in ipairs({ developer .. "/SDKs/MacOSX.sdk",
