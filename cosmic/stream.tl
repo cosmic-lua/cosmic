@@ -1286,10 +1286,9 @@ end
 function Stream.create(path: string, mode?: integer): (Stream.FileWriter) | (nil, Failure)
   local file, trouble = Fs.create(path, mode)
   if file == nil then return nil, trouble end
-  -- Teal's interfaces are nominal, and cosmic.fs, a harness module, may
-  -- not require this module to say that its Writer is one of ours.
-  -- TODO: return the Fs.Staged itself once cosmic.fs may require
-  -- cosmic.stream (see its TODO) and declares Staged a Stream.Writer.
+  -- Teal's interfaces are nominal, and cosmic.fs, a harness module,
+  -- does not require this module (see its note on its own loops), so its
+  -- Staged is no Stream.Writer of ours: this adapter makes it one.
   local w: StagedWriter = { staged = file }
   return w
 end

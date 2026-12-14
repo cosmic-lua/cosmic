@@ -430,15 +430,12 @@ end
 
 local chunk_size = 1 << 16
 
--- TODO: read through Stream.read_all, and copy_bytes through Stream.copy,
--- so that read-to-end is one loop and the write loop below is
--- Stream.to_fd's, once cosmic.fs may require cosmic.stream: cosmic.fs
--- is a harness module (build/harness_epoch.tl's `library` lists it for
--- the worker's reads, binds and report), the harness reaches no other
--- cosmic.* module than `library` names, and cosmic.stream, with the
--- cosmic.hash, cosmic.poll and cosmic.time it requires, is none of
--- them; cosmic.stream also requires cosmic.fs today, a cycle its
--- reads and writes through sys would end.
+-- cosmic.fs reads and copies with loops of its own, not cosmic.stream's:
+-- it is a harness module (build/harness_epoch.tl's `library`), and
+-- requiring cosmic.stream would add it, cosmic.poll, cosmic.clock and the
+-- rest it requires to `library`, where an edit to any one moves every
+-- test key. cosmic.stream also requires cosmic.fs, so the require would
+-- be a cycle.
 --- Reads the whole of a file as bytes, loading it in one call. Use this for
 --- the common io.open/io.read or io.lines case when streaming and Lua file
 --- handles are unnecessary. It returns the bytes alone, or nil and a
