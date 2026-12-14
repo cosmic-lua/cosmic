@@ -1,9 +1,11 @@
 --- `cosmic fetch` in process, over [`cosmic.http`]'s scripted transport
 --- ([`cmd.cosmic.fetch.Io.script`]: a canned reply per connection, so no test reaches the
---- network), and refusals on a local port closed for them. Like
+--- network), refusals on a local port closed for them, and real https
+--- starts against a TLS server of the test's own on loopback. Like
 --- cosmic/http_test.tl it declares only loopback, so it is keyed and
 --- runs offline. The program run as a process is cmd/cosmic/fetch_tool_test.tl's.
 
+local Array = require("cosmic.array")
 local Signal = require("cosmic.signal")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -13,10 +15,16 @@ local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
+local Tls = require("cosmic.tls")
 local fetch = require("cmd.cosmic.fetch")
 local sys = require("cosmic.sys")
 
-Test.policy{ loopback = { "127.0.0.1" } }
+Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
+
+--- The fixture `name` of testdata/tls.
+local function fixture(name: string): string
+  return (assert(Fs.read("testdata/tls/" .. name)))
+end
 
 local url = "http://cosmic.test/data"
 
@@ -272,12 +280,67 @@ local function test_sha256_on_standard_output_with_a_bad_status_sends_nothing()
   assert(ran.err:find("HTTP 404", 1, true), ran.err)
 end
 
--- TODO: drive a real https start that redirects to http (refused) and
--- to https (followed) through [`fetch.run`], once the tree has a loopback
--- TLS server (a certificate the test trusts, and TLS over a
--- [`cosmic.net`] connection); a canned reply cannot finish a handshake,
--- so only the decision (`redirect_protocols`, `refusal`) and
--- cosmic/http_test.tl's scripted http cases are covered.
+--- Serves b.pem (a leaf for 127.0.0.1 signed by ca.pem) over TLS on
+--- loopback, answering each request's path from `replies` (404 where
+--- none), and runs `body` with the server's https URL in a task of its run.
+local function serving_tls(replies: {string:string}, body: function(base: string))
+  assert(Net.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } })),
+    on_error = function(_: string) end,
+    serve = function(conn: Net.Conn)
+      if not conn:handshake() then return end
+      local seen = ""
+      while not seen:find("\r\n\r\n", 1, true) do
+        local chunk, _ = conn:read()
+        if chunk == nil or chunk == false then return end
+        seen = seen .. chunk
+      end
+      local path = seen:match("^%u+ (%S+)") or ""
+      local _, _ = conn:write(replies[path] or reply("404 Not Found", ""))
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local port = assert(Array.at(addresses, 1).port)
+      local ok, trouble: boolean, any = pcall(body, "https://127.0.0.1:" .. tostring(port))
+      server:stop()
+      assert(ok, tostring(trouble))
+    end,
+  })
+end
+
+--- A real https start, trusting ca.pem alone: a redirect to http is
+--- refused, named plainly, unless `--allow-downgrade` says otherwise,
+--- and one to https is followed.
+local function test_a_real_https_start_refuses_a_redirect_to_http_and_follows_one_to_https()
+  local trust = { "--roots", "none", "--cacert", "testdata/tls/ca.pem" }
+  local function fetched(words: {string}): Ran
+    local all: mut {string} = {}
+    for _, word in ipairs(trust) do
+      all[#all + 1] = word
+    end
+    for _, word in ipairs(words) do
+      all[#all + 1] = word
+    end
+    return run(all)
+  end
+  local plain = "http://127.0.0.1:1/plain"
+  serving_tls({ ["/down"] = reply("302 Found", "Location: " .. plain .. "\r\n") }, function(base: string)
+    local refused = fetched({ base .. "/down" })
+    assert(refused.code == 5 and refused.out == "", tostring(refused.code) .. " " .. refused.err)
+    assert(refused.err:find("refused a redirect from https to http", 1, true) ~= nil, refused.err)
+    -- Allowed, the hop is attempted: port 1 of loopback refuses it.
+    local allowed = fetched({ "--allow-downgrade", base .. "/down" })
+    assert(allowed.code == 5 and allowed.err:find("refused a redirect", 1, true) == nil, allowed.err)
+  end)
+  serving_tls({
+    ["/a"] = reply("302 Found", "Location: /b\r\n"),
+    ["/b"] = reply("200 OK", "", "secure"),
+  }, function(base: string)
+    local ran = fetched({ base .. "/a" })
+    assert(ran.code == 0 and ran.out == "secure", tostring(ran.code) .. " " .. ran.err)
+  end)
+end
+
 local function test_an_https_start_limits_redirects_to_https_unless_allowed()
   local limited = assert(fetch.redirect_protocols("https://example.test/a", false))
   assert(#limited == 1 and limited[1] == "https")
