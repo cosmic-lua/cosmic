@@ -80,12 +80,13 @@ assert(sys.rename(spare, link))
 
 --- What the calling child runs: a chmod, and an open that truncates,
 --- of the link as it flips, each many times, counting what each did.
---- It starts once the flipper is flipping, and goes on past `least`
---- calls until each call has met both ends, for up to `bound_ns`: on a
---- busy or single processor the flipper may not run while `least` calls
---- are made. The bound stays under the run's timeout, and that under
---- CI's 10 s per-test deadline, so an end never met fails the
---- assertions below rather than the clock.
+--- It starts once the flipper is flipping, and makes `least` calls, and
+--- more until each call has met both ends, for up to `bound_ns` in all:
+--- on a busy or single processor the flipper may not run while `least`
+--- calls are made, and on a loaded runner `least` calls alone can take
+--- longer. The bound stays under the child's 20 s timeout, and that under
+--- the module's 30 s, so an end never met fails the assertions below
+--- rather than the clock.
 --- The chmod keeps the owner's access: a walk that meets a link as a
 --- rename replaces it can end at the link's directory (Linux 6.18
 --- does, a few times in 100000), which it changes too.
@@ -112,7 +113,7 @@ local function met(): boolean
 end
 local least <const>, bound_ns <const> = 20000, 5 * 1000000000
 local deadline, i = Clock.monotonic_ns() + bound_ns, 0
-while i < least or (not met() and Clock.monotonic_ns() < deadline) do
+while (i < least or not met()) and Clock.monotonic_ns() < deadline do
   i = i + 1
   local ok, _, errno = sys.chmod(link, 448)
   said("chmod", ok, errno)
@@ -181,14 +182,18 @@ function artifact_fd_fixture.swapped_link_changes_nothing(tmp: string, policy?: 
   end
   local result = assert(Child.run({ artifact_fd_fixture.program_of(relaunch), "--artifact", copy, "-e",
     filled(caller, values) }, { env = if held == nil then env else nil end, fds = fds, stdout = "capture",
-      stderr = "capture", policy = held, timeout_ns = Clock.seconds(7) }))
+      stderr = "capture", policy = held, timeout_ns = Clock.seconds(20) }))
   local stopped_status, _ = Fs.status(stop)
   local stopped = stopped_status ~= nil and stopped_status.exists
   if stopped ~= true then assert(Fs.write(stop, "")) end
   local flipped = assert(flipping:wait())
   assert(sys.close(opened))
-  assert(result.ok, tostring(result.stderr))
-  assert(flipped.ok, tostring(flipped.stderr))
+  local function ended(who: string, r: Child.Result): string
+    return who .. " ended with code " .. tostring(r.code) .. ", signal " .. tostring(r.signal) ..
+      (if r.timed_out then ", past its timeout" else "" end) .. ":\n" .. tostring(r.stderr)
+  end
+  assert(result.ok, ended("the caller", result))
+  assert(flipped.ok, ended("the flipper", flipped))
   local after = assert(sys.stat(copy))
   local out = tostring(result.stdout)
   assert(Hash.hex_sha256((assert(Fs.read(copy)))) == digest and after.size == before.size,

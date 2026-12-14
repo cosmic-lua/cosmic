@@ -97,7 +97,9 @@ local function test_a_relay_takes_the_profile_in_chunks(tmp: string)
 end
 
 --- Runs `chunk` under COSMIC_PROFILE=`tmp`/prof until it writes `tmp`/ready, ends it by SIGTERM and returns
---- how it ended and the profiles it wrote.
+--- how it ended and the profiles it wrote. The file is there once the chunk's call that makes it has entered C,
+--- and a SIGTERM that lands in C ends the process at once with no profile: the signal waits a while after it,
+--- so a chunk that goes on in Lua is in Lua by then: a margin for a loaded runner, not a guarantee.
 local function terminated(tmp: string, chunk: string): (Child.Result, {string})
   local dir = tmp .. "/prof"
   local ready = tmp .. "/ready"
@@ -111,6 +113,7 @@ local function terminated(tmp: string, chunk: string): (Child.Result, {string})
     assert(Clock.monotonic_ns() < deadline, "the chunk never started")
     assert(Clock.sleep(Clock.ms(10)))
   end
+  assert(Clock.sleep(Clock.ms(200)))
   assert(sys.kill(h.pid, sys.SIGTERM))
   local result = assert(h:wait())
   local names = assert(Fs.list(dir))
@@ -127,7 +130,8 @@ end
 local function test_a_process_ended_by_sigterm_writes_its_profile(tmp: string)
   local result, profiles = terminated(tmp, "local Fs = require('cosmic.fs') " ..
       "local function spin(n: integer) local s = 0 while s < n do s = s + 1 end end " ..
-      "spin(20000000) assert(Fs.write(READY, 'x')) spin(math.maxinteger)")
+      "spin(20000000) assert(Fs.write(READY .. '.part', 'x')) assert(Fs.rename(READY .. '.part', READY)) " ..
+      "spin(math.maxinteger)")
   assert(result.signal == sys.SIGTERM, "code " .. tostring(result.code) .. ": " .. tostring(result.stderr))
   assert(#profiles == 1, tostring(#profiles))
   local profile = assert(profiles[1])

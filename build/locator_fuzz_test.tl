@@ -114,8 +114,23 @@ local function fuzz_a_corrupt_host_program_is_refused_by_name(tmp: string): Fuzz
   -- The core is written once; each input rewrites only what follows it
   -- and cuts the file to its own length, since an input can be shorter.
   assert(Fs.write(program, tail.prefix, 0x1ed))
+  -- Writing a file that still runs as a program is refused (ETXTBSY). The
+  -- last input's run was reaped, yet a fuzz run in forks on CI was refused
+  -- once a moment past the reap, as core/database_start_stamp_test.tl's
+  -- entry was: a busy open is tried again for a bounded time.
+  local function opened(): integer
+    local deadline = Clock.monotonic_ns() + Clock.seconds(10)
+    while true do
+      local fd, why, number = sys.open(program, sys.O_WRONLY)
+      if fd ~= nil then return fd end
+      if sys.errno_name(number) ~= "ETXTBSY" or Clock.monotonic_ns() >= deadline then
+        error("open " .. program .. ": " .. tostring(why), 0)
+      end
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+  end
   local function rewrite(rest: string)
-    local fd = assert(sys.open(program, sys.O_WRONLY))
+    local fd = opened()
     local called, failure = pcall(function(): boolean
       assert(sys.lseek(fd, #tail.prefix, sys.SEEK_SET))
       assert(Fs.put(fd, rest))

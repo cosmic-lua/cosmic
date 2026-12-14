@@ -312,10 +312,12 @@ build = function(c: Cursor, depth: integer): Types.Type
   elseif n == 10 then
     return store:array(build(c, depth + 1), true)
   elseif n == 11 then
-    local key = build(c, depth + 1)
+    -- A map's key type is never optional: the parser refuses `{K?: V}` with K a bare name (`inline_record`), as
+    -- `{integer?: integer}`, so a display of one would not parse.
+    local key = store:non_nil(build(c, depth + 1))
     return store:map(key, build(c, depth + 1))
   elseif n == 12 then
-    local key = build(c, depth + 1)
+    local key = store:non_nil(build(c, depth + 1))
     return store:map(key, build(c, depth + 1), true)
   elseif n <= 15 then
     return store:union(members(c, depth, 2))
