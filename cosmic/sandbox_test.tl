@@ -370,7 +370,7 @@ local function test_loaders_refuses_an_xcrun_shim_naming_its_tool(tmp: string)
   local none, why = Sandbox.loaders("/usr/bin/git")
   assert(none == nil and tostring(why):find("/usr/bin/git is an xcrun shim", 1, true) ~= nil, tostring(why))
   assert(Fs.mkdirs(tmp .. "/dev/usr/bin"))
-  assert(Fs.write(tmp .. "/dev/usr/bin/git", ""))
+  assert(Fs.write(tmp .. "/dev/usr/bin/git", "", 493))
   local tool = assert(sys.realpath(tmp .. "/dev/usr/bin/git"))
   local _, given = Sandbox.loaders("/usr/bin/git", nil, { DEVELOPER_DIR = tmp .. "/dev", PATH = "/usr/bin:/bin" })
   assert(tostring(given):find("start the tool it runs, " .. tool .. ", instead", 1, true), tostring(given))
@@ -382,11 +382,11 @@ end
 
 --- xcrun_start names, for an xcrun shim, the developer directory's tool
 --- and its macOS SDK by real path, the SDK nil where the environment names
---- SDKROOT; a path is relative to the cwd given. A tool that is not
---- root's, in directories only root writes (a DEVELOPER_DIR of the
+--- SDKROOT; a path is relative to the cwd given. A DEVELOPER_DIR whose
+--- tool is not root's, in directories only root writes (one of the
 --- caller's own), or a relative DEVELOPER_DIR, gives nothing; so does any
 --- program that is no shim, and any host but macOS.
-local function test_xcrun_start_names_a_root_held_tool_and_its_sdk(tmp: string)
+local function test_xcrun_start_names_the_tool_and_its_sdk(tmp: string)
   assert(Sandbox.xcrun_start("/bin/sh") == nil)
   if not Sandbox.on_macos() then
     assert(Sandbox.xcrun_start("/usr/bin/git", nil, { DEVELOPER_DIR = tmp }) == nil)
@@ -401,7 +401,7 @@ local function test_xcrun_start_names_a_root_held_tool_and_its_sdk(tmp: string)
   assert(Sandbox.xcrun_start("/usr/bin/true") == nil)
   local host = Sandbox.xcrun_start("/usr/bin/git")
   if host == nil then
-    Test.skip("this host's developer directory holds no root-held git")
+    Test.skip("this host's developer directory holds no git")
     return
   end
   local relative = assert(Sandbox.xcrun_start("git", "/usr/bin"))
