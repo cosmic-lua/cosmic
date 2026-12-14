@@ -23,6 +23,7 @@ Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" },
   grants = { { path = "o/bin", letters = "rx" } } }
 
 local socket = require("cosmic.internal.socket")
+local socket_fixture = require("build.socket_fixture")
 
 --- The child of the test below, run in a copy of the artifact: it sends the file in `args[2]` over the channel in `args[1]`.
 test_child.register("send_file", function(args: {string}): integer
@@ -198,7 +199,7 @@ local function test_descriptor_receive_refuses_and_closes_an_artifact_alias(tmp:
   unix_socket.skip_if_refused(tmp)
   local address: raw_socket.Address = { kind = "unix", path = tmp .. "/artifact-rights.sock" }
   local listener <close> = assert(socket.listen(address, 1))
-  local sender <close> = assert(socket.connect(address, 5000))
+  local sender <close> = assert(socket_fixture.connect(address, 5000))
   local receiver <close> = assert(socket.accept(listener:fd()))
   local file = assert(sys.open((assert(Proc.executable())), sys.O_RDONLY))
   local relaunch = Test.relaunch()
@@ -230,7 +231,7 @@ local function test_descriptor_receive_refuses_and_closes_an_artifact_alias(tmp:
   assert(sys.close(copy_fd))
   local result = assert(child:wait(Clock.seconds(5)))
   assert(result.ok, tostring(result.stderr))
-  assert(socket.wait(receiver:fd(), false, 5000))
+  assert(socket_fixture.wait(receiver:fd(), false, 5000))
   local before_fd = assert(sys.open(tmp .. "/probe", sys.O_CREAT | sys.O_RDWR, 420))
   assert(sys.close(before_fd))
   local ok, why = pcall(function()

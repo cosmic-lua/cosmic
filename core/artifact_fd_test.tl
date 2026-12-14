@@ -129,7 +129,6 @@ local cases: {string: function(at: integer, fd: integer)} = {
   connected = function(_: integer, fd: integer) local _, _ = socket.connected(fd) end,
   reset_on_close = function(_: integer, fd: integer) local _, _ = socket.reset_on_close(fd) end,
   shutdown = function(_: integer, fd: integer) local _, _ = socket.shutdown(fd, "both") end,
-  wait = function(_: integer, fd: integer) local _, _ = socket.wait(fd, false, 0) end,
   poll = function(_: integer, fd: integer) local _, _ = sys.poll({ fd }, { sys.POLLIN }, 0) end,
   restrict_self = function(_: integer, fd: integer)
     local _, _ = process.restrict_self({ grants = {}, promises = {}, rlimits = {} }, { fd })

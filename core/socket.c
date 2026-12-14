@@ -475,29 +475,6 @@ static int unix_owner_push (lua_State *L, const struct target *target, struct ow
   return 0;
 }
 
-/* The deadline argument `arg`'s timeout in milliseconds makes, on the
- * monotonic clock, or -1 for a timeout of -1, no limit. */
-static int64_t deadline_of (lua_State *L, int arg) {
-  lua_Integer timeout = luaL_checkinteger(L, arg);
-  luaL_argcheck(L, timeout >= -1 && timeout <= INT_MAX, arg, "timeout is out of range");
-  return cosmic_deadline_ms(timeout);
-}
-
-/* Waits until `fd` has `events`, in slices: 0 once it has, ETIMEDOUT
- * once `deadline` has passed, EINTR once a guard has caught a signal,
- * or why poll failed. */
-static int ready (int fd, short events, int64_t deadline) {
-  for (;;) {
-    if (cosmic_signal_caught()) return EINTR;
-    int left = cosmic_wait_slice(deadline);
-    struct pollfd watched = { fd, events, 0 };
-    int found = poll(&watched, 1, left);
-    if (found > 0) return 0;
-    if (found < 0 && errno != EINTR) return errno;
-    if (found == 0 && left == 0) return ETIMEDOUT;
-  }
-}
-
 /* What ended the connection `fd` had in progress (SO_ERROR), once it
  * has ended: 0 once made. */
 static int pending (int fd) {
@@ -505,16 +482,6 @@ static int pending (int fd) {
   socklen_t size = sizeof failure;
   if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &failure, &size) != 0) return errno;
   return failure;
-}
-
-/* Waits for the connection `fd` has in progress to be made or refused,
- * in slices as `cosmic_paused` does: 0 once made, its failure (SO_ERROR) once
- * refused, ETIMEDOUT once `deadline` has passed, EINTR once a guard has
- * caught a signal. */
-static int settled (int fd, int64_t deadline) {
-  int failure = ready(fd, POLLOUT, deadline);
-  if (failure != 0) return failure;
-  return pending(fd);
 }
 
 COSMIC_SYSCALL(listen, 2) {
@@ -701,32 +668,6 @@ COSMIC_SYSCALL(adopt, 1) {
     int flags = fcntl(owned->fd, F_GETFL);
     if (flags < 0 || fcntl(owned->fd, F_SETFL, flags | O_NONBLOCK) != 0) failure = errno;
   }
-  if (failure != 0) {
-    released(owned);
-    return cosmic_fail(L, failure);
-  }
-  return 1;
-}
-
-COSMIC_SYSCALL(connect, 2) {
-  struct target target;
-  int failure = address_of(L, 1, &target);
-  int64_t deadline = deadline_of(L, 2);
-  if (failure != 0) return cosmic_fail(L, failure);
-  struct owned *owned = owner_push(L, 0);
-  owned->fd = new_socket(target.address.ss_family, SOCK_STREAM);
-  if (owned->fd < 0) return cosmic_fail(L, errno);
-  /* A unix socket connects or fails at once -- where its listener's
-   * backlog is full, EAGAIN on Linux and ECONNREFUSED on macOS; a TCP
-   * one fails with EINPROGRESS and connects over time, which `settled`
-   * waits out. */
-  int stranded = 0;
-  failure = reach(owned->fd, &target, false, &stranded);
-  if (stranded != 0) {
-    released(owned);
-    return STRANDED_ERROR(L, stranded);
-  }
-  if (failure == EINPROGRESS) failure = settled(owned->fd, deadline);
   if (failure != 0) {
     released(owned);
     return cosmic_fail(L, failure);
@@ -1615,15 +1556,6 @@ COSMIC_SYSCALL(shutdown, 2) {
   static const int hows[] = {SHUT_RD, SHUT_WR, SHUT_RDWR};
   int how = hows[luaL_checkoption(L, 2, NULL, names)];
   if (shutdown(fd, how) != 0) return cosmic_fail_effect(L, errno);
-  return cosmic_ok(L);
-}
-
-COSMIC_SYSCALL(wait, 3) {
-  int fd = cosmic_checkfd(L, 1);
-  int writable = lua_toboolean(L, 2);
-  int64_t deadline = deadline_of(L, 3);
-  int failure = ready(fd, writable ? POLLOUT : POLLIN, deadline);
-  if (failure != 0) return cosmic_fail_effect(L, failure);
   return cosmic_ok(L);
 }
 
