@@ -2630,6 +2630,10 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
       env["DRIVER"] == nil and (passed.run or ""):find("DRIVER", 1, true) == nil and
       (passed.run or ""):find("[ \"$QUEUE_REF\" = success ]", 1, true) ~= nil,
     "the gate reads other results")
+  -- A run on a tag fails, so none on a tag named main reads as main's.
+  assert(env["REF_TYPE"] == "${{ github.ref_type }}" and
+      (passed.run or ""):find("[ \"$REF_TYPE\" != tag ] && ", 1, true) ~= nil,
+    "the gate passes a run on a tag")
   local compare = step_named(gate.steps, "compare the Cosmic bytes executed on every native host")
   assert(compare["if"] == PR_SKIPS and
       map_of(compare.env)["COSMIC_CI_PRODUCTS"] ==
@@ -2654,31 +2658,55 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   -- the scheduled and a manual run of main, never a push. Its `follow`
   -- job alone reads a push's run, which publishes nothing.
   local prerelease = assert(decoded_workflows()[DIR .. "/prerelease.yml"])
-  local publish = job_of(prerelease.jobs, "publish")["if"] or ""
-  assert(publish:find("(github.event.workflow_run.event == 'schedule' || " ..
+  local gate_job = job_of(prerelease.jobs, "gate")
+  local gated = gate_job["if"] or ""
+  assert(gated:find("(github.event.workflow_run.event == 'schedule' || " ..
       "github.event.workflow_run.event == 'workflow_dispatch')", 1, true) ~= nil and
-      publish:find("workflow_run.event == 'push'", 1, true) == nil,
+      gated:find("workflow_run.event == 'push'", 1, true) == nil,
     "prerelease.yml publishes from a run of fewer than four legs")
-  assert(publish:sub(-#"|| needs.sweep.outputs.run_id != '')") == "|| needs.sweep.outputs.run_id != '')",
-    "prerelease.yml publishes no run that sweep names: " .. publish)
-  -- publish follows sweep, runs where sweep is skipped (a full run's
-  -- end), and reads the run sweep names before the event's, so a push
-  -- run's end publishes the run sweep names, never the push run.
+  assert(gated:sub(-#"|| needs.sweep.outputs.run_id != '')") == "|| needs.sweep.outputs.run_id != '')",
+    "prerelease.yml publishes no run that sweep names: " .. gated)
+  -- gate follows sweep, runs where sweep is skipped (a full run's end),
+  -- and reads the run sweep names before the event's, so a push run's end
+  -- holds the run sweep names, never the push run. It runs main's ci/ (no
+  -- ref, so the event's checkout of main's tip) with a read-only token.
+  assert(gated:find("!cancelled() && ", 1, true) == 1, "prerelease.yml's gate waits on a sweep it may skip: " .. gated)
+  local gate_needs = needs_of(gate_job)
+  assert(#gate_needs == 1 and gate_needs[1] == "sweep", "prerelease.yml's gate does not follow sweep")
+  for name, level in pairs(map_of(gate_job.permissions)) do
+    assert(level == "read", "prerelease.yml's gate holds " .. name .. ": " .. level)
+  end
+  for _, step in ipairs(gate_job.steps) do
+    assert((step.with or {})["ref"] == nil, "prerelease.yml's gate checks out other than main's tip")
+  end
+  local gate_step = step_named(gate_job.steps, "hold the run to a green full run of main's history")
+  assert(gate_step.run == "cosmic-ci prerelease-gate" and
+      map_of(gate_step.env)["RUN_ID"] == "${{ needs.sweep.outputs.run_id || github.event.workflow_run.id }}" and
+      map_of(gate_step.env)["HEAD_SHA"] == "${{ needs.sweep.outputs.head_sha || github.event.workflow_run.head_sha }}",
+    "prerelease.yml's gate holds other than the run workflow_run or sweep names")
+  -- publish follows gate alone, and reads the run and commit gate wrote
+  -- and nothing else: not the event's, not sweep's.
   local publish_job = job_of(prerelease.jobs, "publish")
-  assert(publish:find("!cancelled() && ", 1, true) == 1, "prerelease.yml's publish waits on a sweep it may skip: " .. publish)
+  local publish = publish_job["if"] or ""
+  assert(publish == "!cancelled() && needs.gate.result == 'success' && needs.gate.outputs.run_id != ''",
+    "prerelease.yml's publish runs other than after a gate that passed: " .. publish)
   local needs = needs_of(publish_job)
-  assert(#needs == 1 and needs[1] == "sweep", "prerelease.yml's publish does not follow sweep")
+  assert(#needs == 1 and needs[1] == "gate", "prerelease.yml's publish does not follow gate")
   local text = assert(Fs.read(DIR .. "/prerelease.yml"))
-  local _, ids = text:gsub("needs%.sweep%.outputs%.run_id || github%.event%.workflow_run%.id", "")
-  local _, shas = text:gsub("needs%.sweep%.outputs%.head_sha || github%.event%.workflow_run%.head_sha", "")
+  local _, ids = text:gsub("needs%.gate%.outputs%.run_id }}", "")
+  local _, shas = text:gsub("needs%.gate%.outputs%.head_sha }}", "")
+  local _, swept = text:gsub("needs%.sweep%.outputs%.run_id || github%.event%.workflow_run%.id", "")
   local _, bare = text:gsub("{{ github%.event%.workflow_run%.id }}", "")
   local _, bare_shas = text:gsub("{{ github%.event%.workflow_run%.head_sha }}", "")
   -- The publish job reads the run in its three downloads of the products
   -- and its one of the vendor library bundles, and the commit in its
-  -- stage, its publish and its vendor libraries' publish.
-  assert(ids == 4 and shas == 5 and bare == 1 and bare_shas == 1,
-    "prerelease.yml's publish reads other than the run workflow_run or sweep names: " ..
-      tostring(ids) .. " ids, " .. tostring(shas) .. " commits, " .. tostring(bare) .. " bare ids")
+  -- concurrency group, its checkout, its stage, its publish and its
+  -- vendor libraries' publish; the gate alone reads the event's or sweep's run,
+  -- and follow the event's.
+  assert(ids == 4 and shas == 5 and swept == 1 and bare == 1 and bare_shas == 1,
+    "prerelease.yml's publish reads other than the run gate names: " ..
+      tostring(ids) .. " ids, " .. tostring(shas) .. " commits, " .. tostring(swept) .. " swept, " ..
+      tostring(bare) .. " bare ids")
   -- The vendor library bundles are published from the artifact a full
   -- run's linux-x86_64 leg uploads, and neither the pack nor the
   -- download can fail the run or the prerelease.

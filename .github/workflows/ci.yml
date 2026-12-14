@@ -1112,8 +1112,13 @@
             CHECKED: "${{ github.event_name == 'pull_request' && 'success' || needs.checked.result }}",
             NARROWING: "${{ github.event_name == 'pull_request' && 'success' || needs.narrowing.result }}",
             QUEUE_REF: "${{ github.event_name == 'merge_group' && needs.queue-ref.result || 'success' }}",
+            # A run on a tag fails: its head_branch is the tag's name, so one
+            # on a tag named main would read as main's to prerelease.yml, and
+            # it restores caches from the tag's scope, which a run of other
+            # code on that tag may have saved.
+            REF_TYPE: "${{ github.ref_type }}",
           },
-          run: "echo \"merge-queue ref: $QUEUE_REF; legs: $RESULT; checked suite: $CHECKED; checked narrowing: $NARROWING\"; [ \"$QUEUE_REF\" = success ] && [ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ] && [ \"$NARROWING\" = success ]",
+          run: "echo \"merge-queue ref: $QUEUE_REF; legs: $RESULT; checked suite: $CHECKED; checked narrowing: $NARROWING; ref type: $REF_TYPE\"; [ \"$REF_TYPE\" != tag ] && [ \"$QUEUE_REF\" = success ] && [ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ] && [ \"$NARROWING\" = success ]",
         },
         {
           name: "bootstrap the pinned provenance driver",
