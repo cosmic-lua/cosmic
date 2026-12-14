@@ -3350,10 +3350,23 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     if real == nil then return nil, trouble! end
     path = real
   end
+  -- An xcrun shim of /usr/bin (git, python3, make, ...) cannot run under a
+  -- profile ([`Rules.loaders`]): the start runs the developer directory's
+  -- tool the shim would run in its place, with the SDKROOT xcrun would set,
+  -- argv as given.
+  local sdkroot: string? = nil
+  local shim_of: string? = nil
+  if core == nil then
+    local shim = Rules.xcrun_start(path!, opts.cwd, given_env(merged))
+    if shim ~= nil then path, sdkroot, shim_of = shim.tool, shim.sdkroot, path end
+  end
   -- The program, and an interpreter its `#!` line names, are the first to
   -- fail a profile that does not grant them, as an EPERM of the exec,
   -- which this says in words.
   local files, loader_trouble = Rules.loaders(path, opts.cwd, given_env(merged)) -- checked: nil_not_allowed
+  if files == nil and shim_of ~= nil then
+    return nil, Failure.within(loader_trouble!, "sandbox: " .. shim_of .. " runs " .. tostring(path))
+  end
   if files == nil then return nil, loader_trouble! end
   -- As under Landlock, the start grants a host program and the
   -- interpreters its start reads `rx`: the starter's need, not the
@@ -3389,6 +3402,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   local missing = ungranted(files, Rules.paths(merged), opts.cwd)
   if missing ~= "" then return unplanned(missing) end
   local env = given_env(merged)
+  if sdkroot ~= nil then env["SDKROOT"] = sdkroot end
   -- The profile lets a program stat its directory but not read it, which getcwd(3) needs where nothing grants it:
   -- a shell (bash as /bin/sh) started there prints "shell-init: error retrieving current directory". A shell takes
   -- PWD in its place once a stat shows it names that directory, so the start sets it where the policy names no PWD

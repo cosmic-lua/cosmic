@@ -469,6 +469,34 @@ local function test_a_terminal_that_is_not_stdins_fails_the_start_at_the_termina
   end
 end
 
+--- An xcrun shim of /usr/bin (git here) cannot run under a profile, so a
+--- start runs the tool it would run in its place, argv as given: the
+--- host's git runs under the "system" profile. A DEVELOPER_DIR of the
+--- caller's own steers no start: its git is not root's, and the shim is
+--- refused as before.
+local function test_an_xcrun_shim_starts_the_root_held_tool_it_runs(tmp: string)
+  if not Sandbox.on_macos() then Test.skip("xcrun shims are macOS's alone") end
+  if sys.stat("/usr/bin/git") == nil then Test.skip("this host has no /usr/bin/git") end
+  local developer = tmp .. "/dev"
+  assert(Fs.mkdirs(developer .. "/usr/bin"))
+  assert(Fs.write(developer .. "/usr/bin/git", "#!/bin/sh\necho planted\n", 493))
+  local planted, why = Child.run({ "/usr/bin/git", "--version" }, { stdout = "capture", stdin = "null", timeout_ns = Clock.seconds(30),
+    policy = { grants = { { profile = "system" } }, setup = { set_env = { DEVELOPER_DIR = developer } } } })
+  assert(planted == nil and tostring(why):find("/usr/bin/git is an xcrun shim", 1, true) ~= nil,
+    tostring(why) .. " " .. tostring(planted and planted.stdout))
+  local chosen, _ = sys.realpath("/var/db/xcode_select_link")
+  local host = Sandbox.xcrun_start("/usr/bin/git")
+  if host == nil then
+    local owner, _ = sys.stat(chosen or "/")
+    assert(chosen == nil, "the chosen developer directory " .. tostring(chosen) .. " gave no root-held git (uid " ..
+      tostring(owner and owner.uid) .. ", mode " .. tostring(owner and owner.mode) .. ")")
+    Test.skip("this host's developer directory holds no root-held git")
+    return
+  end
+  local result = run({ "/usr/bin/git", "--version" }, { grants = { { profile = "system" } } })
+  expect(result.ok and (result.stdout or ""):find("^git version") ~= nil, result)
+end
+
 --- A profile is macOS's: where Landlock and seccomp hold a child there is
 --- none to give, and a call that does is wrong rather than refused.
 local function test_a_seatbelt_profile_is_no_argument_where_there_is_no_seatbelt()

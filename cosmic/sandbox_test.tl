@@ -380,6 +380,41 @@ local function test_loaders_refuses_an_xcrun_shim_naming_its_tool(tmp: string)
   assert(#files == 1 and files[1] == "/usr/bin/true", table.concat(files, " "))
 end
 
+--- xcrun_start names, for an xcrun shim, the developer directory's tool
+--- and its macOS SDK by real path, the SDK nil where the environment names
+--- SDKROOT; a path is relative to the cwd given. A tool that is not
+--- root's, in directories only root writes (a DEVELOPER_DIR of the
+--- caller's own), or a relative DEVELOPER_DIR, gives nothing; so does any
+--- program that is no shim, and any host but macOS.
+local function test_xcrun_start_names_a_root_held_tool_and_its_sdk(tmp: string)
+  assert(Sandbox.xcrun_start("/bin/sh") == nil)
+  if not Sandbox.on_macos() then
+    assert(Sandbox.xcrun_start("/usr/bin/git", nil, { DEVELOPER_DIR = tmp }) == nil)
+    return
+  end
+  if sys.stat("/usr/bin/git") == nil then Test.skip("this host has no /usr/bin/git") end
+  assert(Fs.mkdirs(tmp .. "/dev/usr/bin"))
+  assert(Fs.mkdirs(tmp .. "/dev/SDKs/MacOSX.sdk"))
+  assert(Fs.write(tmp .. "/dev/usr/bin/git", "#!/bin/sh\n", 493))
+  assert(Sandbox.xcrun_start("/usr/bin/git", nil, { DEVELOPER_DIR = tmp .. "/dev" }) == nil)
+  assert(Sandbox.xcrun_start("/usr/bin/git", nil, { DEVELOPER_DIR = "dev" }) == nil)
+  assert(Sandbox.xcrun_start("/usr/bin/true") == nil)
+  local host = Sandbox.xcrun_start("/usr/bin/git")
+  if host == nil then
+    Test.skip("this host's developer directory holds no root-held git")
+    return
+  end
+  local relative = assert(Sandbox.xcrun_start("git", "/usr/bin"))
+  assert(relative.tool == host.tool, relative.tool)
+  assert(host.tool:match("/git$") ~= nil and host.tool:sub(1, 9) ~= "/usr/bin/", host.tool)
+  local sdk = host.sdkroot
+  if sdk ~= nil then
+    assert(sdk:match("%.sdk$") ~= nil and assert(sys.realpath(sdk)) == sdk, sdk)
+  end
+  local given = assert(Sandbox.xcrun_start("/usr/bin/git", nil, { SDKROOT = "/x" }))
+  assert(given.tool == host.tool and given.sdkroot == nil, tostring(given.sdkroot))
+end
+
 local function test_loaders_names_a_static_program_alone(tmp: string)
   local probe = assert(Fake.build(tmp .. "/fake", Fake.REPLY))
   local files = assert(Sandbox.loaders(probe))
