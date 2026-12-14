@@ -346,6 +346,8 @@ local function test_push_names_what_the_remote_refused(tmp: string)
   refused(tmp .. "/b", one, { advertised({}), report({ "unpack index-pack failed" }) },
     "could not unpack the push: unpack index-pack failed")
   refused(tmp .. "/c", one, { advertised({}), report({ "unpack ok" }) }, "refs/heads/agent/x (no report)")
+  refused(tmp .. "/e", one, { advertised({}), reply("500 Internal Server Error", "application/x-git-receive-pack-result",
+    "0000") }, URL .. " answered the push with status 500")
 end
 
 --- A server that is not git's smart HTTP, or that turns the

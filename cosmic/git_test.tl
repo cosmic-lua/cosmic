@@ -336,6 +336,13 @@ local function test_status_of_a_gitlink(tmp: string)
     kinds[#kinds + 1] = c.kind .. " " .. c.path
   end
   assert(table.concat(kinds, ",") == "modified sub", table.concat(kinds, ","))
+  -- A .git without objects is no repository, so git does not call the
+  -- submodule modified.
+  assert(Fs.remove_tree(root .. "/sub/.git/objects"))
+  local bare_head = assert(assert(Git.open(root, true)):status())
+  for _, c in ipairs(bare_head.unstaged) do
+    assert(c.path ~= "sub", "a .git of a HEAD alone listed " .. c.kind)
+  end
 end
 
 --- `diff` writes what `git diff HEAD` writes of the same changes (made here, and held as a literal): a modified, a new,
@@ -433,6 +440,9 @@ local function test_branch_moves_head_to_a_new_branch(tmp: string)
     local refused, why = repo:branch(bad, WHO)
     assert(refused == nil, bad)
     assert(tostring(why):find("git: ", 1, true) ~= nil, tostring(why))
+    if bad == "main" or bad == "agent/work" then
+      assert(tostring(why):find("the branch " .. bad .. " exists", 1, true) ~= nil, tostring(why))
+    end
   end
   local unborn = tmp .. "/unborn"
   empty(unborn, "trunk")
@@ -620,6 +630,15 @@ local function test_a_hostile_store_config_and_index_are_refused(tmp: string)
       assert(status == nil and tostring(status_why):find(bad.want, 1, true) ~= nil, tostring(status_why))
     end
   end
+  -- An index left mid-merge, a path at stage 2: no tree is made of it.
+  local path = "a.txt"
+  local entry = string.pack(">I4I4I4I4I4I4I4I4I4I4c20I2", 0, 0, 0, 0, 0, 0, 0x81A4, 0, 0, 0,
+    assert(Codec.unhex(oid)), (2 << 12) | #path) .. path .. "\0"
+  entry = entry .. string.rep("\0", (8 - #entry % 8) % 8)
+  assert(Fs.write(root .. "/.git/index", "DIRC" .. string.pack(">I4I4", 2, 1) .. entry .. string.rep("\0", 20)))
+  local merging = assert(Git.open(root))
+  local tree, tree_why = merging:write_tree()
+  assert(tree == nil and tostring(tree_why):find("the index has unmerged paths: a.txt", 1, true) ~= nil, tostring(tree_why))
 end
 
 --- A linked worktree, as `git worktree add --detach` makes one: its
@@ -868,6 +887,25 @@ local function test_config_values_agree_with_git(tmp: string)
   put(root, ".git/i.inc", "[user]\n\tname = Included\n")
   local got = name("[includeIf \"gitdir:./\"]\n\tpath = i.inc\n")
   assert(got == "Test <test@example.com>", tostring(got))
+end
+
+--- Each word git reads as false turns core.filemode off, so a file made
+--- executable is no change; a number reads as its truth.
+local function test_config_false_words_turn_filemode_off(tmp: string)
+  local root = scratch(tmp)
+  local base = assert(Fs.read(root .. "/.git/config"))
+  assert(Fs.chmod(root .. "/a.txt", 0x1ED))
+  local function changed(value: string): boolean
+    assert(Fs.write(root .. "/.git/config", base .. "[core]\n\tfilemode = " .. value .. "\n"))
+    local st = assert(assert(Git.open(root)):status())
+    return #st.unstaged > 0
+  end
+  for _, word in ipairs({ "false", "No", "off", "", "0" }) do
+    assert(not changed(word), word)
+  end
+  for _, word in ipairs({ "true", "1" }) do
+    assert(changed(word), word)
+  end
 end
 
 --- A pack whose index cannot be read is skipped: the rest of the store

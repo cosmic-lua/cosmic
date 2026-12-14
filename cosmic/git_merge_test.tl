@@ -143,6 +143,16 @@ local function test_merge_with_a_changed_tracked_file_is_refused(tmp: string)
   assert(s.repo:head() == s.ours[1] and read(s.root, "a.txt") == "dirty\n" and read(s.root, "b.txt") == "b\n")
   got, why = s.repo:rebase(s.theirs[1]!, WHO)
   assert(got == nil and tostring(why):find("changes to tracked files", 1, true) ~= nil, tostring(why))
+  -- The worktree is judged before the histories: a merge or rebase that
+  -- would conflict names the changed file first, and writes nothing.
+  local c = scene(tmp .. "/conflict", { { path = "f.txt", text = "1\n2\n3\n" }, { path = "a.txt", text = "a\n" } },
+    { { { path = "f.txt", text = "1\ntwo\n3\n" } } }, { { { path = "f.txt", text = "1\ndeux\n3\n" } } })
+  assert(Fs.write(c.root .. "/a.txt", "dirty\n"))
+  got, why = c.repo:merge(c.theirs[1]!, WHO)
+  assert(got == nil and tostring(why):find("changes to tracked files", 1, true) ~= nil, tostring(why))
+  got, why = c.repo:rebase(c.theirs[1]!, WHO)
+  assert(got == nil and tostring(why):find("changes to tracked files", 1, true) ~= nil, tostring(why))
+  assert(c.repo:head() == c.ours[1] and read(c.root, "a.txt") == "dirty\n")
 end
 
 local function test_merge_fast_forwards_and_knows_when_it_is_up_to_date(tmp: string)

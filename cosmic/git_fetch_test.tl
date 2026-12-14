@@ -438,6 +438,8 @@ local function test_fetch_refuses(tmp: string)
   refused({}, {}, "has credentials in its URL", "https://me:secret@cosmic.test/r.git")
   refused({}, { reply("200 OK", "text/html", "<html></html>") }, "is not a git smart-HTTP server")
   refused({}, { reply("404 Not Found", "text/plain", "") }, "no such repository")
+  refused({}, { advertised({ { "HEAD", THIRD } }), reply("500 Internal Server Error",
+    "application/x-git-upload-pack-result", "0000") }, URL .. " answered the fetch with status 500")
 end
 
 --- An upload-pack advertisement as `advertised` makes one, with `caps`
@@ -1015,6 +1017,14 @@ local function test_fast_forward_moves_the_worktree(tmp: string)
   end
   -- Already there: nothing moves.
   assert(repo:fast_forward(THIRD, WHO) == THIRD)
+  -- To a commit of the same tree: the ref moves and the index, which no
+  -- path changes, is not written again.
+  local same = assert(repo:commit({ message = "the same tree", allow_empty = true, author = WHO, committer = WHO }))
+  assert(Fs.write(root .. "/.git/refs/heads/main", THIRD .. "\n"))
+  local before = assert(assert(Fs.status(root .. "/.git/index")).stat)
+  assert(repo:fast_forward(same, WHO) == same and repo:head() == same)
+  local after = assert(assert(Fs.status(root .. "/.git/index")).stat)
+  assert(after.ino == before.ino, "the index was written again")
   local log = assert(Fs.read(root .. "/.git/logs/refs/heads/main"))
   assert(log:find(FIRST .. " " .. THIRD .. " Test <test@example.com> 1767225900 +0000\tmerge " .. THIRD ..
       ": Fast-forward\n", 1, true) ~= nil, log)
@@ -1154,6 +1164,17 @@ local function test_a_damaged_kept_pack_is_refused(tmp: string)
   local huge = damaged("huge", 13, "\xbf" .. string.rep("\xff", 8) .. "\x7f")
   local none, why = huge:read(blob_oid(base))
   assert(none == nil and tostring(why):find("pack entry too large", 1, true) ~= nil, tostring(why))
+  -- A header of bytes that add no size, past the 10 a 64-bit size
+  -- needs: refused on its length alone, whether read or walked as a
+  -- thin delta's base. Its type is a ref delta's, whose 20 bytes of base
+  -- the walk would read past the entry's end were the length let by.
+  assert(#whole >= 13)
+  local long = damaged("long", 13, "\xff" .. string.rep("\x80", 11) .. "\x00")
+  none, why = long:read(blob_oid(base))
+  assert(none == nil and tostring(why):find("pack entry too large", 1, true) ~= nil, tostring(why))
+  local on_long, lwhy = long:index_pack(seal({ entry_header(7, #delta(base .. "b", "c")) .. Codec.unhex(tip)! ..
+      zip(delta(base .. "b", "c")) }, 1))
+  assert(on_long == nil and tostring(lwhy):find("pack entry too large", 1, true) ~= nil, tostring(lwhy))
   -- The delta's base offset, one byte after its header, points 127 bytes
   -- back: before the pack's first byte.
   local back = 12 + #whole + #entry_header(6, #d)
