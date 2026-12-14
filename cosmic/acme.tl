@@ -60,10 +60,6 @@
 -- (RFC 9773) to time Acme.auto's renewals; a lock on Acme.auto's dir for
 -- processes that share it. Each once a caller needs one.
 
--- TODO: wait out a 429 on the directory's GET and newNonce's HEAD too,
--- as a signed request's is, once a server limits those: each is sent
--- once a client, or once a request, and Let's Encrypt limits neither.
-
 -- TODO: tls-alpn-01 for a caller of the client, the alternate chains a `Link: rel="alternate"`
 -- names, key rollover, account deactivation, revocation, External
 -- Account Binding and renewal information (RFC 9773), once a caller
@@ -212,10 +208,12 @@ local record Acme
     --- [`Acme.Client.wait`]'s options for every wait [`Acme.Client.issue`]
     --- makes.
     wait?: WaitOptions
-    --- The longest `Retry-After` of a 429 (`rateLimited`) the client
-    --- waits out before it sends the request again, in nanoseconds: 1
-    --- minute when nil, 0 for none. A longer one fails the request,
-    --- saying how long the server asked for.
+    --- The longest the client waits out the `Retry-After`s of 429s
+    --- (`rateLimited`) for one request, before it sends it again, in
+    --- nanoseconds: 1 minute when nil, 0 for none. The directory read
+    --- and newNonce a signed request needs count toward its wait. A
+    --- longer wait fails the request, saying how long the server asked
+    --- for.
     rate_limit_wait_ns?: integer
     --- True to talk to a server that offers no hybrid ML-KEM key
     --- exchange, as [`Http.Options.classical`] says. Let's Encrypt
@@ -498,6 +496,11 @@ local function rate_limit_wait(body: Http.Body): integer?
   return math.max(at - Clock.now_ns(), 0)
 end
 
+--- What the 429s of one call have waited, in nanoseconds.
+local record Spent
+  mut ns: integer
+end
+
 --- The shortest wait a 429 counts for, so one asking for none is not sent
 --- again without end.
 local RATE_WAIT_LEAST <const> = Clock.ms(100)
@@ -724,13 +727,46 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     if fresh ~= nil and fresh ~= "" then nonce = fresh end
   end
 
-  local function read_directory(): ({string: string}) | (nil, Failure)
+  --- Pauses for a 429 `body`'s Retry-After and adds the pause to
+  --- `spent`, while the 429s' waits of one request stay within
+  --- `rate_limit_wait_ns` (each counted as 100 ms at the least); else nil
+  --- and why `doing` failed.
+  local function waited_out(body: Http.Body, doing: string, spent: Spent): (true) | (nil, Failure)
+    local asked = rate_limit_wait(body)
+    local wait = if asked ~= nil then math.max(asked, RATE_WAIT_LEAST) else nil end
+    if wait == nil or wait > rate_limit_most - spent.ns then
+      local said = if asked ~= nil then (" (it asks for %d s)"):format((asked + Clock.seconds(1) - 1) // Clock.seconds(1)) else "" end
+      return nil, Failure.new(tostring(problem(body, doing)) .. said)
+    end
+    local paused, interrupted = pause_for(wait)
+    if not paused then return nil, Failure.within(interrupted, "acme: " .. doing) end
+    spent.ns = spent.ns + wait
+    return true
+  end
+
+  --- `method` sent to `url` unsigned, as the directory's GET and
+  --- newNonce's HEAD are, and sent again after a 429 as `post` sends
+  --- a signed one, its waits counted in `spent`. A 429 to the HEAD that
+  --- hands back a nonce is answer enough.
+  local function unsigned(method: string, url: string, doing: string, spent: Spent): (Http.Body) | (nil, Failure)
+    while true do
+      -- No redirect is followed, here or anywhere: it could lead off https.
+      local body, why = request(method, url, { timeout_ns = REQUEST_TIMEOUT, follow = false, classical = classical })
+      if body == nil then return nil, Failure.new(("acme: %s: %s"):format(doing, why)) end
+      if body.status ~= 429 or (method == "HEAD" and (body.headers["replay-nonce"] or "") ~= "") then
+        return body
+      end
+      local waited, refused = waited_out(body, doing, spent)
+      if waited == nil then return nil, refused end
+    end
+  end
+
+  local function read_directory(spent: Spent): ({string: string}) | (nil, Failure)
     local have = directory
     if have ~= nil then return have end
     if not is_https(opts.directory) then return nil, not_https("directory", opts.directory) end
-    -- No redirect is followed, here or anywhere: it could lead off https.
-    local body, why = request("GET", opts.directory, { timeout_ns = REQUEST_TIMEOUT, follow = false, classical = classical })
-    if body == nil then return nil, Failure.new("acme: directory: " .. why) end
+    local body, why = unsigned("GET", opts.directory, "directory", spent)
+    if body == nil then return nil, why end
     if body.status // 100 ~= 2 then return nil, problem(body, "directory") end
     local object, trouble = Json.decode_object(body.body)
     if object == nil then return nil, Failure.within(trouble, "acme: directory") end
@@ -746,8 +782,8 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     return found
   end
 
-  local function resource(name: string): (string) | (nil, Failure)
-    local found, why = read_directory()
+  local function resource(name: string, spent: Spent): (string) | (nil, Failure)
+    local found, why = read_directory(spent)
     if found == nil then return nil, why end
     local url = found[name]
     if url == nil then return nil, Failure.new(("acme: the directory names no %s"):format(name)) end
@@ -755,16 +791,16 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     return url
   end
 
-  local function fresh_nonce(): (string) | (nil, Failure)
+  local function fresh_nonce(spent: Spent): (string) | (nil, Failure)
     local have = nonce
     if have ~= nil then
       nonce = nil
       return have
     end
-    local url, why = resource("newNonce")
+    local url, why = resource("newNonce", spent)
     if url == nil then return nil, why end
-    local body, trouble = request("HEAD", url, { timeout_ns = REQUEST_TIMEOUT, follow = false, classical = classical })
-    if body == nil then return nil, Failure.new("acme: newNonce: " .. trouble) end
+    local body, trouble = unsigned("HEAD", url, "newNonce", spent)
+    if body == nil then return nil, trouble end
     local got = body.headers["replay-nonce"]
     if got == nil or got == "" then
       return nil, Failure.new("acme: newNonce answered no Replay-Nonce")
@@ -775,8 +811,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
   --- Sends `payload` (nil for POST-as-GET) to `url` as a JWS signed by
   --- the account key, under its account URL or, with `with_jwk`, its
   --- JWK. A badNonce refusal is sent again once, and a 429 again after
-  --- its Retry-After while the 429s' waits stay within
-  --- `rate_limit_wait_ns` (each counted as 100 ms at the least).
+  --- its Retry-After, as [`waited_out`] says.
   local function post(url: string, payload: {string: Json.Value}?, doing: string,
                       with_jwk?: boolean): (Http.Body) | (nil, Failure)
     if not is_https(url) then return nil, not_https(doing, url) end
@@ -787,9 +822,9 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
       encoded = Codec.base64url(text)
     end
     local nonce_retried = false
-    local rate_waited = 0
+    local spent: Spent = { ns = 0 }
     while true do
-      local fresh, why = fresh_nonce()
+      local fresh, why = fresh_nonce(spent)
       if fresh == nil then return nil, why end
       local header: mut {string: Json.Value} = { alg = jws_alg, nonce = fresh, url = url }
       if with_jwk == true then
@@ -820,15 +855,8 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
       if not nonce_retried and is_bad_nonce(body) then
         nonce_retried = true
       elseif body.status == 429 then
-        local asked = rate_limit_wait(body)
-        local wait = if asked ~= nil then math.max(asked, RATE_WAIT_LEAST) else nil end
-        if wait == nil or wait > rate_limit_most - rate_waited then
-          local said = if asked ~= nil then (" (it asks for %d s)"):format((asked + Clock.seconds(1) - 1) // Clock.seconds(1)) else "" end
-          return nil, Failure.new(tostring(problem(body, doing)) .. said)
-        end
-        rate_waited = rate_waited + wait
-        local paused, interrupted = pause_for(wait)
-        if not paused then return nil, Failure.within(interrupted, "acme: " .. doing) end
+        local waited, refused = waited_out(body, doing, spent)
+        if waited == nil then return nil, refused end
       else
         return body
       end
@@ -850,13 +878,13 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     thumbprint = thumbprint,
 
     directory = function(_self: Acme.Client): ({string: string}) | (nil, Failure)
-      return read_directory()
+      return read_directory({ ns = 0 })
     end,
 
     account = function(_self: Acme.Client, account_opts?: Acme.AccountOptions): (string) | (nil, Failure)
       local have = account_url
       if have ~= nil then return have end
-      local url, why = resource("newAccount")
+      local url, why = resource("newAccount", { ns = 0 })
       if url == nil then return nil, why end
       local o = account_opts or {}
       local payload: mut {string: Json.Value} = {}
@@ -891,7 +919,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
         end
         identifiers[i] = { type = "dns", value = name }
       end
-      local url, why = resource("newOrder")
+      local url, why = resource("newOrder", { ns = 0 })
       if url == nil then return nil, why end
       local object, body, trouble = post_object(url, { identifiers = identifiers }, "newOrder")
       if object == nil then

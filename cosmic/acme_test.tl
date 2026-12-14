@@ -431,6 +431,83 @@ local function test_a_429_past_the_most_it_waits_fails_saying_how_long()
   assert(tostring(far)!:find("it asks for 999999 s", 1, true) ~= nil, far)
 end
 
+local function test_a_429_on_the_directory_and_new_nonce_is_waited_out_too()
+  local server = new_server()
+  -- The unsigned requests' URLs, each limited once with this wait.
+  local limited: mut {string: string} = { ["GET /directory"] = "3", ["HEAD /nonce"] = "5" }
+  local paused: mut {integer} = {}
+  local function request(method: string, url: string, o: Http.RequestOptions): Http.Body?, string
+    local line = method .. " " .. url:sub(#BASE + 1)
+    local wait = limited[line]
+    if wait ~= nil then
+      limited[line] = nil
+      return { status = 429, headers = { ["retry-after"] = wait }, body = "" }, ""
+    end
+    return server.request(method, url, o)
+  end
+  local client = Acme.client({
+    directory = BASE .. "/directory", key = Key.generate("p256"), request = request,
+    pause = function(ns: integer): (true) | (nil, Failure)
+      paused[#paused + 1] = ns
+      return true
+    end,
+  })
+  assert(text_of(function() return client:account({ terms_agreed = true }) end) == BASE .. "/acct/1")
+  assert(#paused == 2 and paused[1] == Clock.seconds(3) and paused[2] == Clock.seconds(5), tostring(#paused))
+  -- One past the most it waits fails, naming the request and the wait.
+  local long: mut {string: string} = { ["GET /directory"] = "3600" }
+  local refused, why = Acme.client({
+    directory = BASE .. "/directory", key = Key.generate("p256"), pause = no_pause,
+    request = function(method: string, url: string, o: Http.RequestOptions): Http.Body?, string
+      local wait = long[method .. " " .. url:sub(#BASE + 1)]
+      if wait ~= nil then
+        return { status = 429, headers = { ["retry-after"] = wait }, body = "" }, ""
+      end
+      return server.request(method, url, o)
+    end,
+  }):directory()
+  assert(refused == nil and tostring(why) == "acme: directory: HTTP 429 (it asks for 3600 s)", tostring(why))
+  -- The waits of newNonce and the signed request it serves add up: 40 s
+  -- and 40 s pass a minute in all.
+  local nonce_server = new_server()
+  nonce_server.rate_limited = 1
+  nonce_server.rate_retry_after = "40"
+  local nonce_limited: mut {string: string} = { ["HEAD /nonce"] = "40" }
+  local _, total = Acme.client({
+    directory = BASE .. "/directory", key = Key.generate("p256"), pause = no_pause,
+    request = function(method: string, url: string, o: Http.RequestOptions): Http.Body?, string
+      local line = method .. " " .. url:sub(#BASE + 1)
+      local wait = nonce_limited[line]
+      if wait ~= nil then
+        nonce_limited[line] = nil
+        return { status = 429, headers = { ["retry-after"] = wait }, body = "" }, ""
+      end
+      return nonce_server.request(method, url, o)
+    end,
+  }):account({ terms_agreed = true })
+  assert(tostring(total) == "acme: newAccount: rateLimited (HTTP 429): too many new orders (it asks for 40 s)", tostring(total))
+  -- A 429 to newNonce's HEAD that hands back a nonce is taken at once.
+  local handed = new_server()
+  local held = false
+  local url = text_of(function()
+    return Acme.client({
+      directory = BASE .. "/directory", key = Key.generate("p256"), rate_limit_wait_ns = 0,
+      pause = function(_ns: integer): (true) | (nil, Failure)
+        held = true
+        return true
+      end,
+      request = function(method: string, at: string, o: Http.RequestOptions): Http.Body?, string
+        local body, trouble = handed.request(method, at, o)
+        if body ~= nil and method == "HEAD" then
+          return { status = 429, headers = body.headers, body = "" }, ""
+        end
+        return body, trouble
+      end,
+    }):account({ terms_agreed = true })
+  end)
+  assert(url == BASE .. "/acct/1" and not held, url)
+end
+
 local function test_a_429_asking_for_no_wait_counts_a_tenth_of_a_second_each()
   local server = new_server()
   server.rate_limited = 1000
