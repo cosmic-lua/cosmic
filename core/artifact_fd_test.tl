@@ -126,6 +126,7 @@ local cases: {string: function(at: integer, fd: integer)} = {
   bound = function(_: integer, fd: integer) local _, _ = socket.bound(fd) end,
   peer = function(_: integer, fd: integer) local _, _ = socket.peer(fd) end,
   peer_gone = function(_: integer, fd: integer) socket.peer_gone(fd) end,
+  peer_user = function(_: integer, fd: integer) local _, _ = socket.peer_user(fd) end,
   connected = function(_: integer, fd: integer) local _, _ = socket.connected(fd) end,
   reset_on_close = function(_: integer, fd: integer) local _, _ = socket.reset_on_close(fd) end,
   shutdown = function(_: integer, fd: integer) local _, _ = socket.shutdown(fd, "both") end,

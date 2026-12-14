@@ -184,6 +184,9 @@ local sites: {string:dispatch_sites.Site} = {
   ["core/vector.c"] = { lines = "cd0767ce3aa41c0c",
     reads = { x86_64 = { "avx512f", "avx512vl", "avx512_vnni", "avx_vnni", "osxsave", "xcr0_ymm", "xcr0_zmm" } },
     answers = { "vector_kernel" } },
+  -- The kernel's TCP connections on Apple (sysctlbyname("net.inet.tcp.pcblist_n")),
+  -- for a connection's owner: no feature.
+  ["core/socket.c"] = { lines = "498e232ee4b8742e", reads = {} },
   -- The processor count on Apple (sysctlbyname("hw.ncpu")): no feature.
   ["vendor/sqlite/sqlite3.c"] = { lines = "7b27815aae63deac", reads = {} },
   ["vendor/simdutf/simdutf.h"] = { lines = "5b13bdd26894de2a",

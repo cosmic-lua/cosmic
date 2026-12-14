@@ -452,10 +452,16 @@ local function test_a_call_in_a_task_lets_the_run_answer_it(tmp: string)
       local who, why = ts:whois("100.64.0.2:443")
       local line = if who == nil then tostring(why) elseif who == false then "not a peer" else who.user.login_name end
       said[#said + 1] = line
+      -- A daemon of this user is one an owned client takes.
+      local owned = assert(Tailscale.connect({ socket = assert(Array.at(addresses, 1).path), owned = true,
+        timeout_ns = Clock.seconds(5) }))
+      local mine, mine_why = owned:whois("100.64.0.2:443")
+      local mine_line = if mine == nil then tostring(mine_why) elseif mine == false then "not a peer" else mine.user.login_name end
+      said[#said + 1] = mine_line
       server:stop()
     end,
   })
-  assert(said[1] == "will@example.com", said[1])
+  assert(said[1] == "will@example.com" and said[2] == "will@example.com", table.concat(said, "|"))
 end
 
 --- The event stream waits as a task of the run it is read in: here the
