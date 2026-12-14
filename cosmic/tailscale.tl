@@ -1732,22 +1732,76 @@ local function app_store_proof(): Endpoint?
   return nil
 end
 
---- Where tailscaled listens by default: the first of the platform's
---- socket files that exists, else the first, which a call then fails to
---- reach, naming it.
-local function default_socket(darwin: boolean): string
-  -- TODO: look where Synology, QNAP and gokrazy put the socket
-  -- (tailscale's paths.DefaultTailscaledSocket) once a caller runs there;
-  -- `opts.socket` reaches it until then.
-  local candidates: {string} = if darwin then { "/var/run/tailscaled.socket" } else {
-    "/var/run/tailscale/tailscaled.sock", "/run/tailscale/tailscaled.sock",
-  } end
-  for _, path in ipairs(candidates) do
-    local there_status, _ = Fs.status(path)
-    local there = there_status ~= nil and there_status.exists
-    if there == true then return path end
+--- Whether `path` is no link, and owned by root or this process's user.
+local function owned(path: string): boolean
+  local st, _ = sys.lstat(path)
+  if st == nil or st.kind == "link" then return false end
+  return st.uid == 0 or st.uid == sys.geteuid()
+end
+
+--- Whether `path` is a directory, no link, that only root or this
+--- process's user can write in: a socket file in one under /tmp (QNAP's)
+--- is the daemon's, not one another user planted there first.
+local function owned_dir(path: string): boolean
+  local st, _ = sys.lstat(path)
+  if st == nil or st.kind ~= "dir" or not owned(path) then return false end
+  return st.mode & 0x12 == 0
+end
+
+--- Where tailscaled listens by default under `root` ("" for /), looked
+--- for as its `paths.DefaultTailscaledSocket` does: on a Synology (DSM
+--- 7's, then 6's), QNAP or gokrazy, that system's socket file; then the
+--- first of the platform's usual socket files that exists, else the
+--- first, which a call then fails to reach, naming it.
+local function default_socket(darwin: boolean, root: string): string
+  local function there(path: string): boolean
+    local status, _ = Fs.status(root .. path)
+    return status ~= nil and status.exists
   end
-  return assert(candidates[1])
+  local function dir_there(path: string): boolean
+    local status, _ = Fs.status(root .. path)
+    return status ~= nil and status.is_dir
+  end
+  local candidates: mut {string} = {}
+  if darwin then
+    candidates[1] = "/var/run/tailscaled.socket"
+  else
+    if dir_there("/usr/syno") then
+      candidates[#candidates + 1] = "/var/packages/Tailscale/var/tailscaled.sock"
+      candidates[#candidates + 1] = "/var/packages/Tailscale/etc/tailscaled.sock"
+    elseif there("/etc/config/uLinux.conf") then
+      local qnap = "/tmp/tailscale"
+      if owned_dir(root .. qnap) and owned(root .. qnap .. "/tailscaled.sock") then
+        candidates[#candidates + 1] = qnap .. "/tailscaled.sock"
+      end
+    elseif dir_there("/gokrazy") then
+      candidates[#candidates + 1] = "/perm/tailscaled/tailscaled.sock"
+    end
+    candidates[#candidates + 1] = "/var/run/tailscale/tailscaled.sock"
+    candidates[#candidates + 1] = "/run/tailscale/tailscaled.sock"
+  end
+  for _, path in ipairs(candidates) do
+    if there(path) then return root .. path end
+  end
+  return root .. assert(candidates[1])
+end
+
+--- Whether this is macOS.
+local function on_darwin(): boolean
+  local names, _ = sys.uname()
+  return names ~= nil and names.sysname == "Darwin"
+end
+
+--- The socket file [`Tailscale.connect`] takes where it is given none
+--- and, on macOS, finds no app's proof: where tailscaled listens by
+--- default here. On a Synology or gokrazy that system's; on a QNAP
+--- `/tmp/tailscale/tailscaled.sock` only where that directory and socket
+--- are root's (or this user's), no link, and no one else's to write in;
+--- else `/var/run/tailscale/tailscaled.sock`, or `/run/tailscale/` where
+--- only that exists. On macOS `/var/run/tailscaled.socket`. `root` looks
+--- under another directory, as a test does: "" (the default) for `/`.
+function Tailscale.default_socket(root?: string): string
+  return default_socket(on_darwin(), root or "")
 end
 
 local function unix_endpoint(path: string): Endpoint
@@ -1756,9 +1810,8 @@ end
 
 --- A client of the machine's tailscaled. With no `opts` it takes, on
 --- macOS, the app's same-user proof (the App Store app's, then the
---- standalone app's) and else the open-source daemon's socket; on Linux
---- `/var/run/tailscale/tailscaled.sock`, or `/run/tailscale/` where only
---- that exists. An app proof is taken only while its port listens. `opts.socket` names the socket instead, and `opts.port`
+--- standalone app's) and else the open-source daemon's socket; elsewhere
+--- the socket [`Tailscale.default_socket`] names. An app proof is taken only while its port listens. `opts.socket` names the socket instead, and `opts.port`
 --- a port of 127.0.0.1, with `opts.token` its proof. No connection is
 --- kept open: a daemon that is not there fails the first call.
 --- Raises on options of the wrong shape: both `socket` and `port`, a
@@ -1783,10 +1836,9 @@ function Tailscale.connect(opts?: Tailscale.Daemon): (Client) | (nil, Failure)
   elseif port ~= nil then
     endpoint = { via = Net.tcp("127.0.0.1", port), url = "http://127.0.0.1:" .. tostring(port), token = o.token }
   else
-    local names, _ = sys.uname()
-    local darwin = names ~= nil and names.sysname == "Darwin"
+    local darwin = on_darwin()
     local proof = if darwin then app_store_proof() or macsys_proof() else nil end
-    endpoint = proof or unix_endpoint(default_socket(darwin))
+    endpoint = proof or unix_endpoint(default_socket(darwin, ""))
   end
   local client: Client = { endpoint = endpoint, timeout_ns = timeout_ns }
   return client
