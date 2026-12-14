@@ -790,6 +790,16 @@ local function test_intersect_takes_the_lower_limit_the_wider_isolation_and_tmp_
   assert(assert(both.setup).tmp == false)
 end
 
+--- A start held whole (`setup.whole`) is asked for by either policy a
+--- merge or an intersection joins, and by neither where none asks.
+local function test_whole_joins_true_where_either_asks()
+  assert(assert(PolicyMerge.merged({}, { setup = { whole = true } }).setup).whole == true)
+  assert(assert(PolicyMerge.merged({}, {}).setup).whole == nil)
+  assert(assert(assert(Sandbox.intersect({ setup = { whole = true } }, {})).setup).whole == true)
+  assert(assert(assert(Sandbox.intersect({}, { setup = { whole = true } })).setup).whole == true)
+  assert(assert(assert(Sandbox.intersect({}, {})).setup).whole == nil)
+end
+
 local function test_intersect_joins_what_the_start_sets_up_and_refuses_two_users()
   local both = assert(Sandbox.intersect({ setup = { set_env = { A = "1" } } }, { setup = { set_env = { B = "2" } } }))
   local set = assert(assert(both.setup).set_env)

@@ -360,7 +360,8 @@ end
 --- gives it; the `calls`, `env` and `loopback` grants are the members every layer
 --- names; a `connect` target is what each layer's targets reach; `isolate`
 --- is the union, since more isolation is less right; `tmp` holds only
---- where each layer has it; a limit is the lowest given. What is not a
+--- where each layer has it, and `whole` where any does; a limit is the
+--- lowest given. What is not a
 --- right, which the start sets up, joins as a union joins it: `set_env`,
 --- and one `user`, `group` and `database`, refused where layers
 --- disagree. A grant with `from` meets only a grant of its own path and
@@ -1385,7 +1386,8 @@ function Sandbox.restrict(policy: Sandbox.Policy, options?: Sandbox.RestrictOpti
   -- A loopback grant, allowed only in a network namespace of the process's own ([`network_isolated`]), leaves
   -- sockets to the start's hold: the filter lets the process make them, and the namespace is what holds them.
   local done, held, failure = raw.restrict_self({ grants = grants, promises = promises,
-    rlimits = rules.rlimits(merged.limits), sockets = #rules.loopback(merged) > 0 }, kept)
+    rlimits = rules.rlimits(merged.limits), sockets = #rules.loopback(merged) > 0,
+    whole = if (merged.setup or {}).whole == true then true else nil end }, kept)
   if not done then
     if failure == sys.ENOSYS then
       return denied("this system cannot hold a process: it needs Landlock and seccomp, " ..

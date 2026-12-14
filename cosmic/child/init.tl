@@ -3260,6 +3260,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     resolved = if not nest then {} else nil end, promises = promises,
     rlimits = rlimits,
     sockets = sockets, offline = inet or unix, online = online, strict = file or proc or inet or unix,
+    whole = if setup_of(merged).whole == true then true else nil end,
     proc = proc and not file, user = if user ~= nil and drop == nil then user.uid else nil end,
     group = if user ~= nil and drop == nil then user.gid else nil end }
   if root ~= nil then
