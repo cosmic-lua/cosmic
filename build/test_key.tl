@@ -3435,8 +3435,9 @@ local function police(s: Starting): Prepared?
     return cannot(made_trouble, true, nil)
   end
   local sealed = s.sealed
-  made.setup = { tmp = (made.setup or {}).tmp, database = if sealed ~= nil then { path = sealed } else nil end } -- checked: field_fixed
-  s.policy = made
+  s.policy = { ...made, setup = {
+    tmp = (made.setup or {}).tmp, database = if sealed ~= nil then { path = sealed } else nil end,
+  } }
   -- Merged once for both checks: a merge is most of what they cost, about 1 ms a worker.
   local merged, merge_trouble = Sandbox.union(made)
   if merged == nil then
