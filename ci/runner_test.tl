@@ -292,15 +292,17 @@ local function completes(database: string): Sqlite.Rows
   return rows
 end
 
---- A shell command that ends only once the test releases it: it reads the named pipe `path` until a writer
---- closes it, then runs `after`. An order of ends then needs no sleep.
+--- A shell command that ends only once the test releases it: it opens the named pipe `path` to read and write,
+--- reads one line from it, then runs `after`. An order of ends then needs no sleep. The command holds the pipe open
+--- itself, so the line [`release`] writes waits in it: a reader whose open blocked until a writer came can miss a
+--- writer that opened and closed at once (macOS), and then wait for good.
 local function held(path: string, after: string): {string}
   assert(sys.mkfifo(path, 384))
-  return { "/bin/sh", "-c", "cat \"$0\" > /dev/null; " .. after, path }
+  return { "/bin/sh", "-c", "exec 3<>\"$0\"; read -r _ <&3; exec 3<&-; " .. after, path }
 end
 
---- Lets the command `held` made for `path` go on: the open fails until the command reads the pipe, so it is tried
---- again up to the guard.
+--- Lets the command `held` made for `path` go on, by a line written to its pipe: the open fails until the command
+--- has opened the pipe, so it is tried again up to the guard.
 local function release(path: string)
   local deadline = Clock.monotonic_ns() + hang_guard
   local writer, _ = sys.open(path, sys.O_WRONLY | sys.O_NONBLOCK, 0)
@@ -308,7 +310,8 @@ local function release(path: string)
     assert(Clock.sleep(Clock.ms(2)))
     writer, _ = sys.open(path, sys.O_WRONLY | sys.O_NONBLOCK, 0)
   end
-  assert(writer ~= nil, "the held command never read " .. path)
+  assert(writer ~= nil, "the held command never opened " .. path)
+  assert(sys.write(writer, "go\n") == 3, "the line that releases the held command was not written whole")
   sys.close(writer)
 end
 

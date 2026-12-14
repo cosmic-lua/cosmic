@@ -45,7 +45,8 @@ end
 
 --- A process a policy's start held in a network namespace of its own (a loopback grant gives one) restricts itself
 --- to a loopback grant and keeps its sockets: it listens and connects on its own loopback, as the start's hold lets
---- it, and reaches no listener of this test's, which is in another namespace.
+--- it, and reaches no listener of this test's, which is in another namespace. It closes its own listener first: the
+--- two namespaces each pick a port, and its own on the same number by chance would answer the connect in its place.
 local function test_a_loopback_grant_keeps_sockets_in_a_network_namespace_of_its_own()
   local outside = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local said = Restrict.in_child(restricted([[{ grants = { { loopback = "127.0.0.1" } } }]], string.format([[
@@ -55,6 +56,8 @@ if listener ~= nil then
   local port = listener.address.port!
   local conn, why = Net.connect(Net.tcp("127.0.0.1", port))
   say("connect", conn ~= nil, why)
+  if conn ~= nil then local _, _ = conn:close() end
+  local _, _ = listener:close()
 end
 local out, out_why = Net.connect(Net.tcp("127.0.0.1", %d))
 say("outside", out ~= nil, out_why)
