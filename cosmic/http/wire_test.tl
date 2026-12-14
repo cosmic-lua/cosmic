@@ -2,6 +2,7 @@
 --- takes and what it refuses, with the status the server sends.
 
 local Stream = require("cosmic.stream")
+local Test = require("cosmic.test")
 local wire = require("cosmic.http.wire")
 local type Failure = require("cosmic.failure")
 
@@ -482,6 +483,15 @@ local function parser_code(text: string): integer
     assert(event.step ~= "done" and event.step ~= "more", "taken: " .. text)
     pos = event.next
   end
+end
+
+--- A body limit below 0 raises, rather than refuse every body.
+local function test_a_negative_body_limit_raises()
+  local p = request_parser()
+  local event = p:feed("POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\n", 1)
+  assert(event.step == "head", event.step)
+  Test.raises(function() local _ = p:limit_body(-1) end, "must be from 0")
+  assert(p:limit_body(5) == nil)
 end
 
 local function test_a_parser_steps_to_the_head_then_the_body_in_pieces_of_at_most_most()
