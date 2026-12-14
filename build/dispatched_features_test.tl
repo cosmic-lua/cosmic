@@ -283,7 +283,7 @@ local function test_every_feature_a_site_reads_is_keyed()
   end
   for machine, flags in pairs(want) do
     local keyed = declared_key.dispatched(machine)
-    assert(keyed ~= nil, machine .. " has sites but no audited list") -- checked: compare_disjoint
+    assert(keyed ~= nil, machine .. " has sites but no audited list")
     local have: mut {string:boolean} = {}
     for _, flag in ipairs(keyed) do
       have[flag] = true
@@ -298,7 +298,7 @@ local function test_every_feature_a_site_reads_is_keyed()
   end
   -- Nor is a machine audited that no site names: its key would hold
   -- none of its features where it held them all.
-  for _, machine in ipairs(declared_key.dispatched()) do
+  for _, machine in ipairs(declared_key.audited()) do
     assert(want[machine] ~= nil, machine .. " is audited but no site names it")
   end
 end

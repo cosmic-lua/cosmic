@@ -1442,12 +1442,9 @@ local function hold_requires(module_path: string, closure: {string:boolean},
   -- hands a wrapper (core/syscalls_test.tl's `raw_behind`) finds none
   -- beside it and asks the next, as it would of a searcher that knew
   -- nothing of the name.
-  local function gate(name: string): (function(arg1?: string, arg2?: any): (any), any)
+  local function gate(name: string): ((function(arg1?: string, arg2?: any): (any))?, any)
     local why = refusal(name, module_path, closure, tree)
-    -- TODO: drop `nil_not_allowed` from this line once lang/stdlib.d.tl:314 declares the loader a `package.searchers`
-    -- entry returns as optional: it declares one always, so returning none, as a searcher that knows nothing of the name
-    -- does, is refused here (`any_use` stays).
-    if why == nil then return nil, nil end -- checked: any_use, nil_not_allowed
+    if why == nil then return nil, nil end -- checked: any_use
     return function(_?: string, _?: any): any
       -- Level 3: the caller of `require`, past this loader and it.
       error(why, 3)
@@ -1455,9 +1452,9 @@ local function hold_requires(module_path: string, closure: {string:boolean},
   end
   -- A searcher after the gate, handing the loader of a module `refusal` refuses as a loader that raises why, and nothing
   -- beside it: a loop over every searcher finds the loader of the store and calls it, or reads the core's raw table.
-  local function guarded(searcher: function(string): (function(arg1?: string, arg2?: any): (any), any)):
-      function(string): (function(arg1?: string, arg2?: any): (any), any)
-    return function(name: string): (function(arg1?: string, arg2?: any): (any), any)
+  local function guarded(searcher: function(string): ((function(arg1?: string, arg2?: any): (any))?, any)):
+      function(string): ((function(arg1?: string, arg2?: any): (any))?, any)
+    return function(name: string): ((function(arg1?: string, arg2?: any): (any))?, any)
       local loader, raw = searcher(name)
       local why = refusal(name, module_path, closure, tree)
       if type(loader) == "function" and why ~= nil then
@@ -1479,7 +1476,7 @@ local function hold_requires(module_path: string, closure: {string:boolean},
     -- The table `require` and a hand-made loop both read is replaced for the call, by the gate and a guarded
     -- copy of each searcher, and put back as it was.
     local held_searchers = package.searchers
-    local guarded_searchers: mut {function(string): (function(arg1?: string, arg2?: any): (any), any)} = { gate }
+    local guarded_searchers: mut {function(string): ((function(arg1?: string, arg2?: any): (any))?, any)} = { gate }
     for _, searcher in ipairs(held_searchers) do
       guarded_searchers[#guarded_searchers + 1] = guarded(searcher)
     end
