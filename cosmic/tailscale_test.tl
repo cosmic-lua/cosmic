@@ -1,8 +1,9 @@
 --- [`cosmic.tailscale`] against a stand-in tailscaled: a [`Server.serve`]
 --- that responds at the LocalAPI paths with the JSON the daemon writes.
 --- Most clients run in a child of this program, as
---- cosmic/http_unix_test.tl's do, since `watch` holds its thread while it
---- waits; the last test asks from the stand-in's own run.
+--- cosmic/http_unix_test.tl's do; the last tests ask from the
+--- stand-in's own run, which a call that held the thread would never let
+--- respond.
 
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
@@ -10,6 +11,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Server = require("cosmic.http.server")
+local Stream = require("cosmic.stream")
 local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
 local _ = require("build.standalone")
@@ -410,4 +412,43 @@ local function test_a_call_in_a_task_lets_the_run_answer_it(tmp: string)
     end,
   })
   assert(said[1] == "will@example.com", said[1])
+end
+
+--- The event stream waits as a task of the run it is read in: here the
+--- stand-in, served by that very run, sends the events chunked, a few
+--- bytes a chunk, as the daemon sends its stream with no length, and a
+--- refusal ends the watch with what it said.
+local function test_watch_in_a_task_reads_a_chunked_stream_as_it_comes(tmp: string)
+  local said: mut {string} = {}
+  assert(Server.serve{
+    listeners = { Net.unix(tmp .. "/ts.sock") },
+    on_stop = function(_: Net.Server) end,
+    handle = function(req: Server.Request): Server.Reply
+      if req.target == "/localapi/v0/watch-ipn-bus?mask=2" then
+        return { status = 200, body = Stream.from_string(EVENTS, 7) }
+      end
+      return { status = 403, body = "watch access denied\n" }
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local ts = assert(Tailscale.connect({ socket = assert(Array.at(addresses, 1).path), timeout_ns = Clock.seconds(5) }))
+      local events <close> = assert(ts:watch())
+      while true do
+        local event, why = events:read()
+        if event == nil or event == false then
+          local line = "end " .. tostring(why)
+          said[#said + 1] = line
+          break
+        end
+        local line = tostring(event.state) .. " " .. tostring(event.browse_url) .. " " .. tostring(event.login_finished)
+        said[#said + 1] = line
+      end
+      local refused, why = ts:watch({ engine = true })
+      local line = if refused == nil then tostring(why) else "watched" end
+      said[#said + 1] = line
+      server:stop()
+    end,
+  })
+  local got = table.concat(said, "|")
+  assert(got == "Starting nil false|nil https://login.example/a false|Running nil true|end nil|" ..
+      "tailscale: watch-ipn-bus: watch access denied (status 403)", got)
 end

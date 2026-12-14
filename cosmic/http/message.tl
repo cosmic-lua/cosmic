@@ -4,8 +4,9 @@
 --- [`cosmic.http`] and [`cosmic.http.server`] own theirs. A reader here
 --- is fed the bytes as they arrive and reads one message (a request,
 --- a response, or with [`Message.reader`] either, as its first line
---- says), and [`Message.format_request`] and [`Message.format_response`]
---- write one.
+--- says; with [`Message.response_steps`] a response's head, then its
+--- body a piece at a time), and [`Message.format_request`] and
+--- [`Message.format_response`] write one.
 --- Nothing here opens, reads or writes a connection.
 ---
 ---     local reader = Message.request_reader()
@@ -24,6 +25,8 @@
 --- came, or blank lines alone), and a refusal where one was cut short.
 --- A result but `more` is final, and every later call gives it again,
 --- its `next` still a position in the chunk that decided it.
+--- [`Message.response_steps`] reads a response in steps instead: `head`
+--- and `data` come before the final one, and none counts `consumed`.
 ---
 --- The bytes are not trusted. A reader never raises on them, does work
 --- linear in the bytes fed, holds no more than its limits allow
@@ -235,6 +238,54 @@ local record Message
     feed: function(Reader, chunk: string, from?: integer): Read
     --- As [`Message.ResponseReader.finish`].
     finish: function(Reader): Read
+  end
+
+  --- What a [`Message.StepReader`] has read at a step.
+  enum Stepped
+    --- Every byte fed was taken, and more are needed.
+    "more"
+    --- The head is read: `response` holds it, its body "".
+    "head"
+    --- A piece of the body, decoded, is in `piece`.
+    "data"
+    --- The message is read whole.
+    "done"
+    --- The bytes are refused: `reason` says why.
+    "refused"
+    --- The stream ended before a message began.
+    "empty"
+  end
+
+  --- What a [`Message.StepReader`]'s `feed` and `finish` return.
+  record Step
+    --- What this step read.
+    status: Stepped
+    --- When `head`, the response, its body "".
+    response?: Response
+    --- When `data`, the piece of the body, decoded.
+    piece?: string
+    --- Where in the chunk fed the bytes not taken start: after any step
+    --- but `more`, feed the chunk again from there, even past its end,
+    --- since a message that ended with that step is `done` only at the
+    --- next feed.
+    next: integer
+    --- When `refused`, why; "" otherwise.
+    reason: string
+  end
+
+  --- Reads one response a step at a time: its head, then its body a
+  --- piece at a time as the bytes come, for a body read as it arrives
+  --- (a stream of events) rather than whole.
+  record StepReader
+    --- Feeds `chunk` from the position `from` (1 when nil), and returns
+    --- the next step: `more` once every byte is taken, else a step that
+    --- took the bytes up to `next`. `done`, `refused` and `empty` are
+    --- final, and every later call gives the same.
+    feed: function(StepReader, chunk: string, from?: integer): Step
+    --- Says the stream ended: `done` for a response whose body is every
+    --- byte up to there, `empty` where no response began, a refusal
+    --- where one was cut short.
+    finish: function(StepReader): Step
   end
 
   --- A header line to write, in [`Message.RequestParts.fields`].
@@ -534,6 +585,62 @@ function Message.reader(opts?: Message.Options): Message.Reader
     end,
     finish = function(_: Message.Reader): Message.Read
       return answer(reader.finish())
+    end,
+  }
+end
+
+--- A reader of one response a step at a time, for the side that asked
+--- and reads the body as it comes: [`Message.response_reader`]'s, but
+--- the head is given as soon as it is read and the body in the pieces
+--- the bytes bring, never held. Its `opts` are
+--- [`Message.response_reader`]'s, but `body_bytes` bounds the body
+--- read in all, and is no bound when nil: a stream of events may run
+--- for as long as its connection does.
+---
+---     local reader = Message.response_steps()
+---     local step = reader:feed(bytes)
+---     while step.status == "head" or step.status == "data" do
+---       if step.status == "data" then handle(step.piece) end
+---       step = reader:feed(bytes, step.next)
+---     end
+---     -- `more`: feed the next bytes; `done`, `refused` or `empty`: final.
+function Message.response_steps(opts?: Message.Options): Message.StepReader
+  local o: Message.Options = opts or {}
+  local grammar = settings({
+    protocol = o.protocol, protocols = o.protocols, head_bytes = o.head_bytes, line_bytes = o.line_bytes,
+    max_headers = o.max_headers, body_bytes = o.body_bytes or math.maxinteger, head_only = o.head_only,
+    lengthless = o.lengthless,
+  }, "response")
+  local parser = wire.parser(grammar)
+  local final: Message.Step? = nil
+  local function step_of(event: wire.Event): Message.Step
+    local kept = final
+    if kept ~= nil then return kept end
+    local step = event.step
+    if step == "more" then return { status = "more", next = event.next, reason = "" } end
+    if step == "data" then
+      return { status = "data", piece = event.piece or "", next = event.next, reason = "" }
+    end
+    if step == "head" then
+      local head = assert(parser:message(), "a parser that read a head holds it")
+      -- The parser refuses a status that is not three digits.
+      local status = assert(math.tointeger(tonumber(head.second)), "a status the parser took is a number")
+      return {
+        status = "head", next = event.next, reason = "",
+        response = { protocol = head.first, status = status, reason = head.third, headers = head.headers,
+          values = values_of(head), body = "" },
+      }
+    end
+    local stepped: Message.Stepped = if step == "done" then "done" elseif step == "empty" then "empty" else "refused" end
+    final = { status = stepped, next = event.next, reason = event.reason }
+    return assert(final)
+  end
+  return {
+    feed = function(_: Message.StepReader, chunk: string, from?: integer): Message.Step
+      return step_of(parser:feed(chunk, from or 1))
+    end,
+    finish = function(_: Message.StepReader): Message.Step
+      return step_of(parser:finish())
     end,
   }
 end

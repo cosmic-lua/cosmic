@@ -24,10 +24,9 @@
 ---
 --- A call waits for the daemon as [`cosmic.net`] waits: in a task of
 --- [`Poll.run`], as a server's handler runs, the other tasks go on
---- meanwhile, so a whois per request stalls no other connection.
---- [`Client.watch`] alone holds the thread for each event, as
---- [`cosmic.http`] does: run it in a process of its own, or in a program
---- that waits for nothing else.
+--- meanwhile, so a whois per request stalls no other connection, and
+--- a task that waits for the next of [`Client.watch`]'s events stalls
+--- none either.
 ---
 --- What a call may do is the daemon's choice, not this module's. On
 --- Linux the socket is open to every local user, and a request that
@@ -218,8 +217,6 @@ end
 local record Endpoint
   --- The socket file, or the port of 127.0.0.1.
   via: Net.Address
-  --- The URL a request's path follows.
-  url: string
   --- The same-user proof a port asks for.
   token?: string
 end
@@ -678,36 +675,6 @@ local function notify_of(line: string): Notify?, string
   }, ""
 end
 
--- TODO: read the IPN bus over cosmic.net, as `sent` does, once a chunked
--- body can be read a chunk at a time from cosmic.http.message, so that
--- `watch` waits as a task does.
-
---- The options of `watch`'s request to `endpoint`. `timeout_ns` is the call's limit, `default_ns` by default; 0 is none.
-local function options(endpoint: Endpoint, default_ns: integer, method: string, body?: string, timeout_ns?: integer): Http.OpenOptions
-  local headers: mut {string: string} = {
-    -- Over a port the URL names 127.0.0.1, which the daemon takes only
-    -- with a token; this one it always takes, as its own client sends.
-    ["Host"] = HOST,
-    ["Tailscale-Cap"] = CAPABILITY,
-  }
-  local token = endpoint.token
-  if token ~= nil then
-    headers["Authorization"] = "Basic " .. Codec.base64(":" .. token)
-  end
-  if body ~= nil then headers["Content-Type"] = "application/json" end
-  local via = endpoint.via
-  local limit = timeout_ns or default_ns
-  return {
-    method = method,
-    headers = headers,
-    body = body,
-    via = if via.kind == "unix" then via else nil end,
-    timeout_ns = if limit == 0 then Http.FOREVER else limit end,
-    low_speed_bytes = if limit == 0 then 0 else nil end,
-    follow = false,
-  }
-end
-
 --- The most bytes of a reply's body: a status of a large tailnet runs
 --- to megabytes.
 local REPLY_BYTES <const> = 256 * 1024 * 1024
@@ -1109,18 +1076,102 @@ local function exchanged(endpoint: Endpoint, wait_ns: integer, method: string, p
   return answered()
 end
 
+--- The body of the daemon's reply on the IPN bus, its chunks decoded as
+--- they come over the connection [`Client.watch`] holds: a wait here is
+--- [`cosmic.net`]'s, so in a task of [`Poll.run`] the other tasks run
+--- meanwhile. Its failures are a read's, as the connection gives them,
+--- or the refusal of a reply it cannot read.
+local class BusBody is Stream.Reader
+  --- Internal: the connection.
+  conn: Net.Conn
+  --- Internal: the reply, read a step at a time.
+  steps: Message.StepReader
+  --- Internal: the last bytes read.
+  mut chunk: string
+  --- Internal: where in `chunk` the bytes not yet fed start.
+  mut at: integer
+  --- Internal: set once the last step took every byte, so the next
+  --- needs more from the connection.
+  mut hungry: boolean
+  --- Internal: set at the reply's end.
+  mut ended: boolean
+  --- Internal: why the reply cannot be read, for every read after.
+  mut refused?: Failure
+  --- Internal: set by `close`.
+  mut closed: boolean
+  --- Not offered: the stream is read in order.
+  skip?: function(BusBody, integer): (true) | (nil, Failure)
+
+  --- The reply's next step: fed from `chunk` while the last took no
+  --- `more`, even past its end (where a message that ended there is
+  --- `done`), else from the connection's next bytes.
+  function step(self): (Message.Step) | (nil, Failure)
+    local step: Message.Step
+    if self.hungry then
+      local got, why = self.conn:read()
+      if got == nil then return nil, why end
+      if got == false then
+        step = self.steps:finish()
+      else
+        self.chunk, self.at = got, 1
+        step = self.steps:feed(got, 1)
+      end
+    else
+      step = self.steps:feed(self.chunk, self.at)
+    end
+    self.at = step.next
+    self.hungry = step.status == "more"
+    if step.status == "refused" or step.status == "empty" then
+      self.refused = Failure.new("watch-ipn-bus: the daemon's reply: " ..
+          (if step.reason ~= "" then step.reason else step.status end))
+    end
+    return step
+  end
+
+  --- The next piece of the body; `false` at its end, or nil and a
+  --- [`Failure`]. `max_bytes` is not held to: a piece is what the
+  --- daemon sent, decoded.
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    if self.closed then return nil, Failure.new("the events are closed") end
+    if max_bytes ~= nil and max_bytes < 1 then
+      error("tailscale: read's max_bytes must be positive", 2)
+    end
+    while not self.ended do
+      local held = self.refused
+      if held ~= nil then return nil, held end
+      local step, why = self:step()
+      if step == nil then return nil, why end
+      if step.status == "data" then
+        local piece = step.piece or ""
+        if piece ~= "" then return piece end
+      elseif step.status == "done" then
+        self.ended = true
+      end
+    end
+    return false
+  end
+
+  --- Ends the stream, and the connection. Safe to call more than once.
+  function close(self): (true) | (nil, Failure)
+    if self.closed then return true end
+    self.closed = true
+    return self.conn:close()
+  end
+end
+
 --- The events of [`Client.watch`], one a read: a line of JSON an
 --- event. A class, so a `<close>` local holds one.
 local class Events
-  --- Internal: the daemon's reply. No caller reads it.
-  response: Http.Response
+  --- Internal: the reply's body. No caller reads it.
+  body: Stream.Reader
   --- Internal: its lines.
   lines: Stream.Lines
   --- Internal: set by `close`.
   mut closed: boolean
 
   --- The next event; `false` at the stream's end, which is the
-  --- daemon's, or nil and a Failure. Holds the thread until one comes.
+  --- daemon's, or nil and a Failure. Waits until one comes, as
+  --- [`cosmic.net`] waits.
   function read(self): (Notify | false) | (nil, Failure)
     if self.closed then return nil, Failure.new("tailscale: the events are closed") end
     while true do
@@ -1138,7 +1189,7 @@ local class Events
   --- Ends the stream. Safe to call more than once.
   function close(self): (true) | (nil, Failure)
     self.closed = true
-    return self.response:close()
+    return self.body:close()
   end
 
   function __close(self)
@@ -1147,19 +1198,43 @@ local class Events
 end
 
 --- The events at `endpoint` that `mask` asks for, as [`Client.watch`]
---- returns them.
+--- returns them: the connection is made, and the request sent, within
+--- `default_ns`; the reply, and each event, may take as long as they do.
 local function bus(endpoint: Endpoint, default_ns: integer, mask: integer): Events?, string
   local path = "/localapi/v0/watch-ipn-bus?mask=" .. tostring(mask)
-  local response, why = Http.open(endpoint.url .. path, options(endpoint, default_ns, "GET", nil, 0))
-  if response == nil then return nil, "tailscale: " .. tostring(why) end
-  if response.status ~= 200 then
-    local said, _ = Stream.read_up_to(response, 4096)
-    local _, _ = response:close()
-    return nil, "tailscale: watch-ipn-bus: " .. ((said or ""):gsub("%s+$", "")) .. " (status " ..
-      tostring(response.status) .. ")"
+  local request, bad = Message.format_request({ method = "GET", target = path, headers = base_headers(endpoint) })
+  if request == nil then return nil, "tailscale: " .. tostring(bad) end
+  local conn, why = Net.connect(endpoint.via, { timeout_ns = default_ns })
+  if conn == nil then return nil, "tailscale: " .. tostring(why) end
+  conn:set_timeout(default_ns)
+  local wrote, refused = conn:write(request)
+  if not wrote then
+    local _, _ = conn:close()
+    return nil, "tailscale: " .. tostring(refused)
   end
-  local events: Events = { response = response, lines = Stream.lines(response, 64 * 1024 * 1024),
-    closed = false }
+  conn:set_timeout(nil)
+  local body: BusBody = { conn = conn, steps = Message.response_steps(), chunk = "", at = 1, hungry = true,
+    ended = false, refused = nil, closed = false, skip = nil }
+  local function failed(reason: string): Events?, string
+    local _, _ = body:close()
+    return nil, "tailscale: " .. reason
+  end
+  -- The head first: no step before it takes a piece of the body.
+  local response: Message.Response? = nil
+  while response == nil do
+    local step, trouble = body:step()
+    if step == nil then return failed(tostring(trouble)) end
+    local held = body.refused
+    if held ~= nil then return failed(tostring(held)) end
+    response = step.response
+  end
+  local status = assert(response).status
+  if status ~= 200 then
+    local said, _ = Stream.read_up_to(body, 4096)
+    return failed("watch-ipn-bus: " .. ((said or ""):sub(1, 4096):gsub("%s+$", "")) .. " (status " ..
+        tostring(status) .. ")")
+  end
+  local events: Events = { body = body, lines = Stream.lines(body, 64 * 1024 * 1024), closed = false }
   return events, ""
 end
 
@@ -1512,7 +1587,7 @@ local class Client is Types.Source
   --- program's exit, however it ends; it never changes what the node
   --- serves for others, and fails where they already serve a port it
   --- names. A daemon that restarts drops it too, and the program is not
-  --- told. Holds the thread while it opens the stream, as `watch` does.
+  --- told.
   --- Raises on a spec it cannot file, before it asks the daemon.
   ---
   ---     local served <close> = assert(ts:serve({
@@ -1661,7 +1736,7 @@ local record Tailscale
     --- The token that port asks for, the same-user proof.
     token?: string
     --- How long a call may take, in nanoseconds; 10 seconds by default.
-    --- [`Client.watch`] takes no limit.
+    --- [`Client.watch`] takes it to connect and send, and no limit after.
     timeout_ns?: integer
   end
 end
@@ -1686,7 +1761,7 @@ local function listening(port: integer, token: string): Endpoint?
   local conn, _ = Net.connect(address, { timeout_ns = 1000000000 })
   if conn == nil then return nil end
   local _, _ = conn:close()
-  return { via = address, url = "http://127.0.0.1:" .. tostring(port), token = token }
+  return { via = address, token = token }
 end
 
 --- The same-user proof of macOS's standalone app, which its system
@@ -1751,7 +1826,7 @@ local function default_socket(darwin: boolean): string
 end
 
 local function unix_endpoint(path: string): Endpoint
-  return { via = Net.unix(path), url = "http://" .. HOST }
+  return { via = Net.unix(path) }
 end
 
 --- A client of the machine's tailscaled. With no `opts` it takes, on
@@ -1781,7 +1856,7 @@ function Tailscale.connect(opts?: Tailscale.Daemon): (Client) | (nil, Failure)
     if socket == "" then return nil, Failure.new("tailscale: the socket path is empty") end
     endpoint = unix_endpoint(socket)
   elseif port ~= nil then
-    endpoint = { via = Net.tcp("127.0.0.1", port), url = "http://127.0.0.1:" .. tostring(port), token = o.token }
+    endpoint = { via = Net.tcp("127.0.0.1", port), token = o.token }
   else
     local names, _ = sys.uname()
     local darwin = names ~= nil and names.sysname == "Darwin"
