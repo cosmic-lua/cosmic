@@ -175,11 +175,6 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
   -- On macOS too: the profile lets dyld map a library its grant reads (`r` is file-map-executable as well,
   -- [`Seatbelt.compile`]), so a grant that loses its `x` still loads libraries, and runs no file.
   local strip = not runs or program ~= nil
-  if program ~= nil and not runs and Sandbox.on_macos() then
-    -- `cosmic test` and the programs it starts are not yet tested under the worker's profile there.
-    return nil, Failure.new("worker: cosmic runs from a snippet without --commands only on Linux: on macOS a program " ..
-        "run so is not yet tested under the worker's profile")
-  end
   for _, grant in ipairs(Sandbox.paths(merged)) do
     -- With no commands, no grant runs a file. The worker is this program, which its start runs as its core
     -- whatever the policy grants. The core holds its policy again at boot without that `rx` (under `isolate` file
