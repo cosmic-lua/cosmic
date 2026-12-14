@@ -52,6 +52,17 @@ local function test_the_analyzer_runs_under_build_zigs_own_warnings()
     "build.zig's own_warnings are " .. table.concat(listed, " "))
 end
 
+--- build.zig's `analyze` reads the C for the host's shipped target, a musl one on Linux, as `cosmic fix` reads it for
+--- x86_64-linux-musl (the first variant). For zig's native target, on a glibc host, it read glibc's headers, which
+--- hide O_CLOEXEC from a file with no feature define where musl's declare it, so the file passed `fix` and failed the
+--- checked leg alone.
+local function test_the_analyzer_reads_for_a_shipped_target()
+  local source = assert(Fs.read("build.zig"))
+  local body = assert(source:match("\nfn analyze%((.-)\n}\n"))
+  assert(body:find('"-target"', 1, true) and body:find("hostTarget", 1, true),
+    "build.zig's analyze names no shipped target")
+end
+
 local function test_the_analyzed_files_are_build_zigs()
   local source = assert(Fs.read("build.zig"))
   local listed: mut {string} = {}
