@@ -29,6 +29,10 @@ local record Coverage
   --- chunk's full source identifier with its leading `@` removed.
   type Hits = NativeCoverage.Hits
 
+  --- [`Hits`] that a fold of more lines writes through: a module's set of
+  --- lines is added to in place.
+  type Tally = mut {string: mut {integer: boolean}}
+
   --- One of the core's own C functions: `path` is its file by
   --- repository path, `line` the line it begins on, which a hit names
   --- when the function was entered, and `name` its name.

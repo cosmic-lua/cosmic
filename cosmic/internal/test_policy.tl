@@ -100,15 +100,15 @@ local record test_policy
   --- What a [`Policy`] stands for, every list and flag given: the fields of
   --- [`Test.Needs`], a list empty and a flag false where it says none.
   record Declared
-    reads: {string}
+    reads: mut {string}
     --- The paths of `reads` granted "rx": the ones the tests may run.
-    runs: {string}
-    host: {string}
-    env: {string}
-    network: {string}
-    caches: {string}
-    parent: {string}
-    requires: {string}
+    runs: mut {string}
+    host: mut {string}
+    env: mut {string}
+    network: mut {string}
+    caches: mut {string}
+    parent: mut {string}
+    requires: mut {string}
     tool: boolean
     lua: boolean
     nests: boolean
@@ -236,6 +236,15 @@ end
 --- `setid`; the others are accepted and change nothing, since every
 --- worker holds them.
 local PROMISES <const>: {string:boolean} = { nest = true, setid = true, fork = true, jit = true, fattr = true }
+
+--- A list of its own with the strings of `list`, which a [`Declared`] holds where a policy gave one.
+local function copied(list?: {string}): mut {string}
+  local out: mut {string} = {}
+  for i, each in ipairs(list or {}) do
+    out[i] = each
+  end
+  return out
+end
 
 --- What `policy` stands for, or nil and why, naming the field: reads of
 --- the tree and host files (grants of "r"), runs of the tree (grants of
@@ -366,8 +375,8 @@ function test_policy.declared(policy: test_policy.Policy,
   end
   if proc then host[#host + 1] = "/proc" end
   return {
-    reads = reads, runs = runs, host = host, env = policy.env or {}, network = policy.loopback or {}, caches = caches,
-    parent = parent, requires = policy.requires or {}, tool = cosmic and bin, lua = lua, nests = nests,
+    reads = reads, runs = runs, host = host, env = copied(policy.env), network = copied(policy.loopback),
+    caches = caches, parent = parent, requires = copied(policy.requires), tool = cosmic and bin, lua = lua, nests = nests,
     setid = setid, noexec = noexec, store = store, system = system, cpu_features = policy.cpu_features == true,
     store_text = policy.store_text == true, timeout = timeout,
   }, ""

@@ -20,18 +20,15 @@ local record policy_rules
   --- data, as the [`Test.Needs`] it stands for -- see `inputs_of` of the analyzers. A flag
   --- it does not make reads as one never declared.
   record Declared
-    -- TODO: declare the lists below `mut {string}`, which [`build.plans`] appends to, once [`Test.Needs`] in cosmic/test.tl holds
-    -- its lists `mut {string}`: [`build.test_inputs`] builds a [`Declared`] from them.
-
     --- The line the declaration starts on.
     mut line: integer
-    reads: {string}
+    reads: mut {string}
     --- The paths of `reads` its tests may run ([`Test.policy`]'s grants of
     --- "rx" on a path of the tree); nil or empty for none.
-    mut runs?: {string}
-    host: {string}
-    mut env: {string}
-    mut network: {string}
+    mut runs?: mut {string}
+    host: mut {string}
+    mut env: mut {string}
+    mut network: mut {string}
     mut tool: boolean
     mut lua: boolean
     mut nests: boolean
@@ -46,13 +43,13 @@ local record policy_rules
     --- Whether its tests read the text-derived rows of their closure's store
     --- ([`Test.policy`]'s `store_text`).
     mut store_text?: boolean
-    caches: {string}
+    caches: mut {string}
     --- The files of the project root's parent directory a policy
     --- grants (`/parent/<file>`), relative to it.
-    mut parent?: {string}
+    mut parent?: mut {string}
     --- The host requirements a policy declares ([`Test.policy`]'s
     --- `requires`), as written.
-    mut requires: {string}
+    mut requires: mut {string}
     --- The seconds a policy gives each test of the module as a longer limit
     --- than the run's own ([`Test.policy`]'s `timeout`); nil for none.
     mut timeout?: integer

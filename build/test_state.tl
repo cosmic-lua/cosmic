@@ -235,7 +235,7 @@ local record test_state
     --- carried rather than parsed back out of text a path may put
     --- spaces in.
     failed: mut {string:string}
-    hits: Coverage.Hits
+    hits: Coverage.Tally
     --- Each test's own hits, encoded as it finishes. Kept as tables, every
     --- test's lines would stay in memory until the run ends: hundreds of
     --- megabytes.

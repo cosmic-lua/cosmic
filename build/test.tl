@@ -775,7 +775,7 @@ local distances_mark <const> = "lines as distances\n"
 
 --- [`test.decode_hits`] of the lines of a row, without its first line where it has one: `distances` says whether a
 --- module's lines are written as distances. Returns the lines but those of a path `unowned` names, as written.
-local function fold_row(encoded: string, distances: boolean, hits: Coverage.Hits, identities: {string:string},
+local function fold_row(encoded: string, distances: boolean, hits: Coverage.Tally, identities: {string:string},
                         stale: mut {string:string}, unowned?: Coverage.Hits,
                         lines_of?: function(string): {integer}?, string, codes?: {string:string},
                         folded?: test.Folded): string
@@ -842,11 +842,12 @@ local function fold_row(encoded: string, distances: boolean, hits: Coverage.Hits
             stale[path] = left
           end
           if at ~= nil then
+            local into = per_line or {}
             if per_line == nil then
-              per_line = {}
-              hits[path] = per_line -- checked: view_written
+              hits[path] = into
+              per_line = into
             end
-            per_line[at] = true -- checked: view_written
+            into[at] = true
           end
         end
       end
@@ -879,7 +880,7 @@ end
 ---
 --- `folded` is for rows of lines written in full: it is not asked about a row of distances, whose lines read
 --- otherwise.
-function test.decode_hits(encoded: string, hits: Coverage.Hits, identities: {string:string},
+function test.decode_hits(encoded: string, hits: Coverage.Tally, identities: {string:string},
                           stale: mut {string:string}, unowned?: Coverage.Hits,
                           lines_of?: function(string): {integer}?, string, codes?: {string:string},
                           folded?: test.Folded): string
@@ -896,7 +897,7 @@ end
 --- run stands on thousands of rows that repeat most of their lines, and a row of a hundred lines names few that no
 --- earlier row held. Returns the row for this checkout to keep: the lines as they came, but those of a path
 --- `unowned` names, under the line that says they are distances, so nothing writes their numbers out.
-function test.decode_kept(kept: string, met: mut {string: State.SharedLine}, hits: Coverage.Hits,
+function test.decode_kept(kept: string, met: mut {string: State.SharedLine}, hits: Coverage.Tally,
                           identities: {string:string}, stale: mut {string:string}, unowned?: Coverage.Hits,
                           lines_of?: function(string): {integer}?, string, codes?: {string:string}): string
   local out: mut {string} = { distances_mark }
@@ -916,9 +917,6 @@ function test.decode_kept(kept: string, met: mut {string: State.SharedLine}, hit
   end
   return table.concat(out)
 end
-
--- TODO: have [`Coverage.Hits`] write its lines through, so `hits` here and in [`take_hits`] can be written, once
--- `Hits` in cosmic/internal/debug.d.tl is `{string: mut {integer: boolean}}`.
 
 --- The key of what `credited` makes of the rows it names: the tests each run credits, and the texts and bytecode
 --- (`identities`, `codes`) their lines are numbered against, which are all [`fold_credits`] reads besides the rows.
@@ -961,7 +959,7 @@ end
 --- than `identities` names is dropped and named in `stale`, and an instruction's ordinal of the bytecode `codes`
 --- names placed at its line by `lines_of` ([`test.decode_hits`]).
 local function fold_credits(handle: Sqlite.Handle, credited: test.Credited,
-                            hits: Coverage.Hits, identities: {string:string},
+                            hits: Coverage.Tally, identities: {string:string},
                             stale: mut {string:string}, lines_of: function(string): {integer}?, string,
                             codes: {string:string}): string
   local folded: test.Folded = {}
@@ -1002,7 +1000,7 @@ local credit_memo <const> = "credit_union"
 --- then an empty line. A run that finds no union of its key makes it, folding what it credits into an empty table
 --- first, and keeps it for the next; one that cannot keep it has lost the next run some time, and nothing else.
 local function credit_hits(handle: Sqlite.Handle, credited: test.Credited,
-                           hits: Coverage.Hits, identities: {string:string},
+                           hits: Coverage.Tally, identities: {string:string},
                            stale: mut {string:string}, lines_of: function(string): {integer}?, string,
                            codes: {string:string}): string
   if next(credited) == nil then return "" end
@@ -1011,7 +1009,7 @@ local function credit_hits(handle: Sqlite.Handle, credited: test.Credited,
   local memo = if kept ~= nil and kept[1] ~= nil then kept[1]:text(1) else "" end
   local header = key .. "\n"
   if memo:sub(1, #header) ~= header then
-    local fresh: Coverage.Hits = {}
+    local fresh: Coverage.Tally = {}
     local left: mut {string:string} = {}
     local trouble = fold_credits(handle, credited, fresh, identities, left, lines_of, codes)
     if trouble ~= "" then return trouble end
@@ -1422,7 +1420,7 @@ end
 --- Where `packed_out` is given, each module's line goes there too, packed as the shared verdicts keep it
 --- ([`shared_verdicts.packed_line`]): `packs` holds each line packed, by the line as `spelled` holds it, so a line
 --- is packed once a run, and a lookup of it hashes no text again.
-function test.take_hits(hits: Coverage.Hits, unowned: Coverage.Hits,
+function test.take_hits(hits: Coverage.Tally, unowned: Coverage.Hits,
                         folded: mut {{integer:boolean}:boolean}, -- declared: key_type
                         spelled: {{integer:boolean}:string}, -- declared: key_type
                         load_hits: Coverage.Hits, test_hits: Coverage.Hits,
@@ -1445,9 +1443,9 @@ function test.take_hits(hits: Coverage.Hits, unowned: Coverage.Hits,
       if not folded[lines] then
         folded[lines] = true
         local into = hits[path] or {}
-        hits[path] = into -- checked: view_written
+        hits[path] = into
         for line in pairs(lines) do
-          into[line] = true -- checked: view_written
+          into[line] = true
         end
       end
       local code = if codes ~= nil then codes[path] else nil end
@@ -2849,7 +2847,7 @@ local record Run
   mut tally?: State.Tally
   mut failures?: mut {string}
   mut errors?: mut {string}
-  mut hits?: Coverage.Hits
+  mut hits?: Coverage.Tally
   mut by_test?: {string:string}
   mut native_lines?: Coverage.Hits
   mut rec?: Recording
@@ -3330,7 +3328,7 @@ local function make_recording(ctx: Run)
   ctx.failures, ctx.errors = failures, errors
   -- Every hit line of the run, and each test's own, which is what lets
   -- a later run credit a standing verdict's lines to it by name.
-  local hits: Coverage.Hits = {}
+  local hits: Coverage.Tally = {}
   local by_test: mut {string: string} = {}
   ctx.hits, ctx.by_test = hits, by_test
   -- The core's C is cosmic's own: another project's run neither owns

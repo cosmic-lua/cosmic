@@ -73,13 +73,13 @@ local function test_inputs_by_hash(db: Database): {string:PolicyRules.Declared}?
     if field == "line" then
       one.line = math.tointeger(tonumber(value)) or 0
     elseif field == "reads" then
-      one.reads[#one.reads + 1] = value -- checked: view_written
+      one.reads[#one.reads + 1] = value
     elseif field == "host" then
-      one.host[#one.host + 1] = value -- checked: view_written
+      one.host[#one.host + 1] = value
     elseif field == "env" then
-      one.env[#one.env + 1] = value -- checked: view_written
+      one.env[#one.env + 1] = value
     elseif field == "network" then
-      one.network[#one.network + 1] = value -- checked: view_written
+      one.network[#one.network + 1] = value
     elseif field == "tool" then
       one.tool = true
     elseif field == "lua" then
@@ -99,21 +99,17 @@ local function test_inputs_by_hash(db: Database): {string:PolicyRules.Declared}?
     elseif field == "store_text" then
       one.store_text = true
     elseif field == "caches" then
-      one.caches[#one.caches + 1] = value -- checked: view_written
+      one.caches[#one.caches + 1] = value
     elseif field == "runs" then
-      -- A fresh list each row: a declaration's runs are few.
-      local list: mut {string} = {}
-      for _, path in ipairs(one.runs or {}) do
-        list[#list + 1] = path
-      end
-      list[#list + 1] = value
+      local list = one.runs or {}
       one.runs = list
+      list[#list + 1] = value
     elseif field == "parent" then
       local list = one.parent or {}
       one.parent = list
-      list[#list + 1] = value -- checked: view_written
+      list[#list + 1] = value
     elseif field == "requires" then
-      one.requires[#one.requires + 1] = value -- checked: view_written
+      one.requires[#one.requires + 1] = value
     elseif field == "timeout" then
       one.timeout = math.tointeger(tonumber(value))
     end
