@@ -315,6 +315,56 @@ local function test_tmp_is_granted_through_a_parameter_the_caller_sets()
   assert(held.text:find('file-write-xattr (subpath (param "TMP"))', 1, true), held.text)
 end
 
+--- A program held to a grant that gives `w` may plant a link there; a
+--- later grant, cap or database reached through it, which would hand the
+--- next sandbox what it names, is refused, relative ones too. A link that
+--- stays within the writer, and one above it, are followed. Beneath a
+--- grant that only reads, a link that leads out of it is refused unless
+--- it is the system's (root's): these are the test's own.
+local function test_a_grant_through_a_link_planted_in_a_grant_is_refused(tmp: string)
+  local proj, secret = tmp .. "/proj", tmp .. "/secret"
+  assert(Fs.mkdirs(proj .. "/inside"))
+  assert(Fs.mkdirs(secret))
+  assert(Fs.write(secret .. "/x", "secret"))
+  assert(Fs.write(proj .. "/inside/x", "inside"))
+  assert(sys.symlink(secret, proj .. "/tools"))
+  assert(sys.symlink("inside", proj .. "/within"))
+  assert(sys.symlink("../secret", proj .. "/up"))
+  assert(sys.symlink(proj, tmp .. "/above"))
+  local function resolved(policy: Sandbox.Policy, base?: string): string
+    local options, why = Seatbelt.resolve(policy, base)
+    if options ~= nil then return "" end
+    return tostring(why)
+  end
+  local function refused(why: string): boolean
+    return why:find("reached through the link", 1, true) ~= nil
+  end
+  local function grants(...: Sandbox.Grant): Sandbox.Policy
+    return { grants = { ... } }
+  end
+  for _, policy in ipairs({
+      grants({ path = proj, letters = "rw" }, { path = proj .. "/tools", letters = "r" }),
+      grants({ path = proj, letters = "rc" }, { path = proj .. "/tools/x", letters = "r" }),
+      grants({ path = proj, letters = "rw" }, { path = proj .. "/up/x", letters = "r" }),
+      grants({ path = tmp .. "/above", letters = "rw" }, { path = tmp .. "/above/tools", letters = "r" }),
+      grants({ path = proj, letters = "r" }, { path = proj .. "/tools", letters = "r" }),
+      grants({ path = proj, letters = "rw" }, { at_most = proj .. "/tools", letters = "r" }),
+  }) do
+    local why = resolved(policy)
+    assert(refused(why), why)
+  end
+  local relative = resolved(grants({ path = "proj", letters = "rw" }, { path = "proj/tools", letters = "r" }), tmp)
+  assert(refused(relative), relative)
+  for _, policy in ipairs({
+      grants({ path = proj, letters = "rw" }, { path = proj .. "/within/x", letters = "r" }),
+      grants({ path = tmp .. "/above", letters = "rw" }),
+      grants({ path = proj .. "/tools", letters = "r" }),
+  }) do
+    local why = resolved(policy)
+    assert(why == "", why)
+  end
+end
+
 local function test_a_database_grants_its_core_and_itself_and_not_this_programs_file(tmp: string)
   local database = tmp .. "/sealed.db"
   assert(Fs.write(database, "a regular file"))
