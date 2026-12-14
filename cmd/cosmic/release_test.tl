@@ -601,6 +601,17 @@ local function test_a_refusal_ends_in_its_own_usage()
   end
 end
 
+--- GitHub's own hosts take a classical key exchange too, as they offer
+--- no hybrid ML-KEM one; a test's stand-ins do not, and `asked` wins.
+local function test_githubs_hosts_take_a_classical_key_exchange()
+  local stand_in = "https://127.0.0.1:1/repos/o/r"
+  assert(release.classical_for() == true)
+  assert(release.classical_for(stand_in) == false)
+  assert(release.classical_for(nil, stand_in) == false)
+  assert(release.classical_for(stand_in, nil, true) == true)
+  assert(release.classical_for(nil, nil, false) == false)
+end
+
 local function test_sums_digest_reads_the_cosmic_line()
   assert(release.sums_digest(string.rep("A", 64) .. " *cosmic\n") == string.rep("a", 64))
   assert(release.sums_digest(string.rep("a", 64) .. "  other\n") == nil)
@@ -638,4 +649,25 @@ local function test_the_api_is_trusted_by_the_minimal_roots_alone()
   failed(outside, "opts.roots")
   local inside = run({}, { presenting("ISRG Root X1") }, {}, api, true)
   failed(inside, "unsupported certificate purpose")
+end
+
+--- A run against GitHub's own hosts hands each request the classical
+--- choice: the scripted TLS 1.2 flight gets as far as the certificate.
+local function test_a_run_against_github_takes_a_classical_key_exchange()
+  local function against(classical?: boolean): string
+    local err: mut {string} = {}
+    local code = release.run({ "release" }, {
+      script = { { presenting("ISRG Root X1") } },
+      classical = classical,
+      env = {},
+      out = function(_: string): boolean, string return true, "" end,
+      err = function(line: string) err[#err + 1] = line .. "\n" end,
+    })
+    assert(code == 1, tostring(code))
+    return table.concat(err)
+  end
+  local taken = against(nil)
+  assert(taken:find("unsupported certificate purpose", 1, true) ~= nil, taken)
+  local strict = against(false)
+  assert(strict:find("unsupported certificate purpose", 1, true) == nil, strict)
 end
