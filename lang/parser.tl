@@ -35,84 +35,12 @@
 
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
+local SyntaxCodes = require("lang.syntax_codes")
 
 local record Parser
-  --- What an error is, so that a reader does not parse its `msg`. The lexer's
-  --- codes ([`Lexer.Code`]) come first, then the parser's.
-  enum Code
-    "label_or_goto" "long_comment" "unterminated_long_comment"
-    "digit_separator" "hex_float" "malformed_number" "unterminated_string"
-    "unterminated_long_string" "bad_escape" "stray_byte" "invalid_utf8"
-    -- a `;` between the items of a table, which `,` separates
-    "semicolon"
-    -- a reserved word where a name stands
-    "reserved_word"
-    -- `T | nil`, which is `T?`
-    "nil_union"
-    -- a method in a `record` or an `interface`, or `function R:m()`
-    "method_in_record"
-    -- `continue` or `break` outside a loop of its own function
-    "continue_outside_loop" "break_outside_loop"
-    -- a `continue` in a `repeat` that skips a local the `until` reads
-    "continue_skips_local"
-    -- a closer missing: the message names the opener and its line
-    "unclosed"
-    -- any other token missing or in the wrong place
-    "expected_token" "expected_name" "expected_expression" "expected_type"
-    -- a token no statement begins with
-    "unexpected_token"
-    -- an expression statement that is no call, and an assignment to what is no place
-    "not_a_statement" "bad_target"
-    -- a statement after `return`, and a `return` that has none to end
-    "statement_after_return"
-    -- `T??`, `a is B is C`, and `is` with a union or an optional type
-    "chained_optional" "chained_is" "is_union"
-    -- `function f()` as a global, `record R` with no `local`, `function a.b.c()`
-    "bare_function" "bare_declaration" "function_path"
-    -- `global` in a program; `userdata` outside a record of a declaration file
-    "global_in_program" "userdata_in_program"
-    -- a field declared twice outside the overloads of a declaration file
-    "duplicate_field"
-    -- a function body, or a statement of no declaration, in a declaration file
-    "body_in_declaration" "statement_in_declaration"
-    -- the cut forms: `mut` of what is no collection, `f"s"`, `T...`, `? T`, a `readonly` field,
-    -- a tuple type, a bare `function` type,
-    -- `metamethod`, several supertypes, a type parameter on a function
-    -- literal, an attribute that is not `const` or `close`
-    "mut_needs_collection" "string_call" "variadic_type" "optional_type" "tuple_type" "readonly_field"
-    "bare_function_type" "metamethod" "several_supers"
-    "generic_function_literal" "bad_attribute"
-    -- `f<T>(x)`, a call with a type argument; a record type in braces whose key is no name, or names a field twice
-    "type_argument" "inline_record"
-    -- an `if` expression with no `else`; a `match` of what is no call
-    "if_needs_else" "match_needs_call"
-    -- a method whose first parameter is not `self`, and a method named as if outside its class
-    "method_needs_self" "method_path"
-    -- a second `<close>` local in one declaration
-    "close_repeated"
-    -- a comma with nothing after it in a list of parameters or patterns
-    "trailing_comma"
-    -- two `match` arms on a line
-    "arm_on_same_line"
-    -- a `match` arm after one that every value matches, and a name bound twice in an arm
-    "unreachable_arm" "duplicate_binding"
-    -- `obj:goto()`, a method call by a word Lua 5.5 reserves
-    "reserved_method"
-    -- a suffix on what is not a name or a parenthesis
-    "suffix_needs_parens"
-    -- a type declaration in an `interface`, `local type X = record`, a narrowing among other return items
-    "nested_in_interface" "old_type_declaration" "narrowing_return"
-    -- blocks, expressions or types nested past `MAX_NESTING`
-    "too_deep"
-    -- `require(name)` or `pcall(require, name)` with a name that is no string literal
-    "computed_require"
-    -- `require` read as a value: aliased, parenthesised or passed anywhere but as the first argument of `pcall`
-    "require_value"
-    -- `local schema Name = <exp>` whose expression is no constant text
-    "schema_not_constant"
-    -- a template literal of [`Template.text`] the template compiler refuses (build/template_lower.tl)
-    "template_refused"
-  end
+  --- What an error is, so that a reader does not parse its `msg`: one of [`SyntaxCodes.ParserCode`], whose rows say the
+  --- rule, why it holds and the fix.
+  type Code = SyntaxCodes.ParserCode
 
   --- A syntax error, or the lexer's error carried over. `y`, `x`, `offset`
   --- and `length` place the token at fault (length 0 at the end of the file).
@@ -153,23 +81,9 @@ local record Parser
   --- numbered.
   parse: function(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): Parsed
 
-  --- Every [`Code`], in the order the enum lists them.
+  --- Every [`Code`], in the order of its rows: [`Lexer.codes`], then the codes of [`SyntaxCodes.parser`].
   codes: {Code}
 end
-
-local LEXER_CODES <const>: {string: Parser.Code} = {
-  label_or_goto = "label_or_goto",
-  long_comment = "long_comment",
-  unterminated_long_comment = "unterminated_long_comment",
-  digit_separator = "digit_separator",
-  hex_float = "hex_float",
-  malformed_number = "malformed_number",
-  unterminated_string = "unterminated_string",
-  unterminated_long_string = "unterminated_long_string",
-  bad_escape = "bad_escape",
-  stray_byte = "stray_byte",
-  invalid_utf8 = "invalid_utf8",
-}
 
 local record Loop
   repeat_loop: boolean
@@ -3155,7 +3069,7 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
   local errors = S.errors
   for _, e in ipairs(lexed.errors) do
     errors[#errors + 1] = {
-      filename = e.filename, code = LEXER_CODES[e.code], msg = e.msg, fix = e.fix, y = e.y, x = e.x, -- checked: index_may_be_nil
+      filename = e.filename, code = e.code, msg = e.msg, fix = e.fix, y = e.y, x = e.x,
       offset = e.offset, length = e.length,
     }
   end
@@ -3189,21 +3103,13 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
   return { chunk = chunk, errors = errors }
 end
 
-Parser.codes = {
-  "label_or_goto", "long_comment", "unterminated_long_comment", "digit_separator",
-  "hex_float", "malformed_number", "unterminated_string", "unterminated_long_string", "bad_escape",
-  "stray_byte", "invalid_utf8", "semicolon", "reserved_word", "nil_union", "method_in_record", "continue_outside_loop",
-  "break_outside_loop", "continue_skips_local", "unclosed", "expected_token", "expected_name",
-  "expected_expression", "expected_type", "unexpected_token", "not_a_statement", "bad_target",
-  "statement_after_return", "chained_optional", "chained_is", "is_union", "bare_function",
-  "bare_declaration", "function_path", "global_in_program", "userdata_in_program", "duplicate_field",
-  "body_in_declaration", "statement_in_declaration", "mut_needs_collection", "string_call", "variadic_type",
-  "optional_type", "tuple_type", "readonly_field", "bare_function_type", "metamethod", "several_supers",
-  "generic_function_literal", "bad_attribute", "type_argument", "inline_record", "if_needs_else", "match_needs_call", "method_needs_self",
-  "method_path", "close_repeated", "trailing_comma", "arm_on_same_line", "unreachable_arm", "duplicate_binding", "reserved_method",
-  "suffix_needs_parens", "nested_in_interface",
-  "old_type_declaration", "narrowing_return", "too_deep", "computed_require", "require_value", "schema_not_constant",
-  "template_refused",
-}
+local codes: mut {Parser.Code} = {}
+for _, code in ipairs(Lexer.codes) do
+  codes[#codes + 1] = code
+end
+for _, r in ipairs(SyntaxCodes.parser) do
+  codes[#codes + 1] = r.code
+end
+Parser.codes = codes
 
 return Parser

@@ -30,11 +30,13 @@
 --- gives, so what reads those reads these.
 ---
 --- Every error has a `code`, a `msg` that says what is wrong and a `fix`
---- that says how to put it right in the program's own terms. [`Code`]
---- catalogues the codes, with the parser's and the checker's beside it
---- ([`build.error_catalog`]).
+--- that says how to put it right in the program's own terms. [`Code`] is
+--- an enum of [`lang.syntax_codes`], which holds the rule behind each code
+--- beside the parser's; [`build.error_catalog`] adds the checker's.
 ---
 --- The core never calls `setlocale`, so `%w` in the patterns below is ASCII.
+local SyntaxCodes = require("lang.syntax_codes")
+
 local find, byte, sub, capture, concat = string.find, string.byte, string.sub, string.match, table.concat -- checked: overload_value
 local math_type = math.type
 
@@ -69,32 +71,9 @@ local record Lexer
     "$EOF$"
   end
 
-  --- What an error is, so that a reader does not parse its `msg`. Every code
-  --- is a lexical error and sets the fields of [`Error`].
-  enum Code
-    -- a label `::name::` (the parser refuses a `goto`)
-    "label_or_goto"
-    -- a long comment `--[[ ... ]]`
-    "long_comment"
-    -- a long comment with no closing bracket: the token runs to the end
-    "unterminated_long_comment"
-    -- a `_` between digits: the token is the number without it
-    "digit_separator"
-    -- a hexadecimal float: the token is the number
-    "hex_float"
-    -- a numeral Lua reads as one token and cannot convert
-    "malformed_number"
-    -- a short string with no closing quote before the end of its line
-    "unterminated_string"
-    -- a long string with no closing bracket: the token runs to the end
-    "unterminated_long_string"
-    -- a backslash in a short string that is no escape, or a malformed one
-    "bad_escape"
-    -- a byte, or a run of non-ASCII bytes, that begins no token
-    "stray_byte"
-    -- source bytes that are not UTF-8 text, where the first is
-    "invalid_utf8"
-  end
+  --- What an error is, so that a reader does not parse its `msg`: one of [`SyntaxCodes.LexerCode`], whose rows say the
+  --- rule, why it holds and the fix.
+  type Code = SyntaxCodes.LexerCode
 
   --- A comment, `--` to the end of its line. It is kept on the token that
   --- follows it.
@@ -247,7 +226,7 @@ local record Lexer
   --- Every reserved word, as `keyword` tokens.
   reserved: {string: boolean}
 
-  --- Every [`Code`], in the order the enum lists them.
+  --- Every [`Code`], in the order of its rows: the codes of [`SyntaxCodes.lexer`].
   codes: {Code}
 
   --- The words the grammar reserves that Lua does not.
@@ -1099,11 +1078,11 @@ function Lexer.token(tokens: Lexer.Tokens, i: integer): Lexer.Token
 end
 
 Lexer.reserved = reserved_set
-Lexer.codes = {
-  "label_or_goto", "long_comment", "unterminated_long_comment",
-  "digit_separator", "hex_float", "malformed_number", "unterminated_string",
-  "unterminated_long_string", "bad_escape", "stray_byte", "invalid_utf8",
-}
+local codes: mut {Lexer.Code} = {}
+for i, r in ipairs(SyntaxCodes.lexer) do
+  codes[i] = r.code
+end
+Lexer.codes = codes
 Lexer.added = added_words
 Lexer.lua_words = lua_words
 Lexer.declaration_words = { "record", "interface", "class", "enum", "type" }

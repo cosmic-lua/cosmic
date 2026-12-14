@@ -9,13 +9,10 @@ local schema = require("build.schema")
 
 Test.policy{
   grants = {
-    { path = "lang/lexer.tl", letters = "r" },
-    { path = "lang/parser.tl", letters = "r" },
-    { path = "lang/scopes.tl", letters = "r" },
+    { path = "lang/syntax_codes.tl", letters = "r" },
     { path = "lang/declarations.tl", letters = "r" },
     { path = "lang/check_codes.tl", letters = "r" },
     { path = "lang/warnings.tl", letters = "r" },
-    { path = "lang/codegen.tl", letters = "r" },
   },
 }
 
@@ -23,14 +20,14 @@ local function read(path: string): string
   return (assert(Fs.read(path)))
 end
 
---- The codes the `enum Code` of the module at `path` lists, in order, read from its text: the quoted words between the
+--- The codes the enum `name` of the module at `path` lists, in order, read from its text: the quoted words between the
 --- line that opens it and its closing `end`, less the comments.
-local function enum_of(path: string): {string}
+local function enum_of(path: string, name: string): {string}
   local out: mut {string} = {}
   local inside = false
   for line in read(path):gmatch("[^\n]*") do
     if not inside then
-      inside = line:match("^  enum Code%s*$") ~= nil
+      inside = line == "  enum " .. name
     elseif line:match("^  end%s*$") then
       return out
     else
@@ -40,7 +37,7 @@ local function enum_of(path: string): {string}
       end
     end
   end
-  error(path .. " has no `enum Code`")
+  error(path .. " has no `enum " .. name .. "`")
 end
 
 local function joined(list: {string}): string
@@ -88,9 +85,10 @@ local function row_of(code: string): ErrorCatalog.Row
   error(code .. " has no row")
 end
 
---- A module's list of codes, and the file whose `enum Code` it is read from.
+--- A module's list of codes, and the file and the name of the enum it is read from.
 local record Listed
   path: string
+  named: string
   listed: string
 end
 
@@ -114,22 +112,23 @@ local function test_the_codes_each_module_lists_are_the_codes_of_its_enum_so_tha
   local Warnings = require("lang.warnings")
   local Codegen = require("lang.codegen")
   local modules: {Listed} = {
-    { path = "lang/lexer.tl", listed = joined(strings(Lexer.codes)) },
-    { path = "lang/parser.tl", listed = joined(strings(Parser.codes)) },
-    { path = "lang/scopes.tl", listed = joined(strings(Scopes.codes)) },
-    { path = "lang/declarations.tl", listed = joined(strings(Declarations.codes)) },
-    { path = "lang/check_codes.tl", listed = joined(strings(Codes.codes)) },
-    { path = "lang/warnings.tl", listed = joined(strings(Warnings.codes)) },
-    { path = "lang/codegen.tl", listed = joined(strings(Codegen.codes)) },
+    { path = "lang/syntax_codes.tl", named = "LexerCode", listed = joined(strings(Lexer.codes)) },
+    { path = "lang/syntax_codes.tl", named = "ParserCode", listed = joined(strings(Parser.codes)) },
+    { path = "lang/syntax_codes.tl", named = "ScopesCode", listed = joined(strings(Scopes.codes)) },
+    { path = "lang/declarations.tl", named = "Code", listed = joined(strings(Declarations.codes)) },
+    { path = "lang/check_codes.tl", named = "Code", listed = joined(strings(Codes.codes)) },
+    { path = "lang/warnings.tl", named = "Code", listed = joined(strings(Warnings.codes)) },
+    { path = "lang/syntax_codes.tl", named = "GeneratorCode", listed = joined(strings(Codegen.codes)) },
   }
   local emitted = emitted_codes()
   for _, m in ipairs(modules) do
-    local enum = enum_of(m.path)
-    assert(#enum > 0, m.path .. " lists no code")
+    local enum = enum_of(m.path, m.named)
+    local at = m.path .. " " .. m.named
+    assert(#enum > 0, at .. " lists no code")
     -- the order of the list is the order of the enum, and every code of the enum has a row
-    assert(joined(enum) == m.listed, m.path .. ": the enum lists " .. joined(enum) .. " and the list " .. m.listed)
+    assert(joined(enum) == m.listed, at .. ": the enum lists " .. joined(enum) .. " and the list " .. m.listed)
     local lacking = missing_from(enum, emitted)
-    assert(#lacking == 0, m.path .. " emits " .. joined(lacking) .. ", which has no row")
+    assert(#lacking == 0, at .. " emits " .. joined(lacking) .. ", which has no row")
   end
 end
 
