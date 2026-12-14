@@ -132,6 +132,19 @@ local function test_a_wildcard_grants_any_origin_but_never_with_credentials_or_n
   Test.raises(function() Cors.middleware({ allow_origins = { "*", APP } }) end)
 end
 
+--- Options that are no table raise, naming what the middleware takes. A
+--- checked run refuses them at the declared parameter first, so the test
+--- skips there.
+local function test_options_that_are_no_table_raise()
+  if Test.mode().types_checked then
+    Test.skip("a checked run refuses options that are no table at the declared parameter first")
+  end
+  local unread = assert(load("local f, opts = ...; return f(opts)"))
+  for _, value in ipairs({ "*", true }) do
+    Test.raises(function() unread(Cors.middleware, value) end, "Cors.middleware takes the options")
+  end
+end
+
 local function test_null_is_allowed_only_by_being_listed()
   local listed = Web.test_client(make_app{ allow_origins = { "null" } })
   assert(get(listed, "null").headers["access-control-allow-origin"] == "null")
