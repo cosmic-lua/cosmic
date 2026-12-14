@@ -348,7 +348,8 @@ local function test_an_https_start_limits_redirects_to_https_unless_allowed()
   assert(#limited == 1 and limited[1] == "https")
   limited = assert(fetch.redirect_protocols("HTTPS://example.test/a", false))
   assert(#limited == 1 and limited[1] == "https")
-  assert(fetch.redirect_protocols("https://example.test/a", true) == nil)
+  local both = assert(fetch.redirect_protocols("https://example.test/a", true))
+  assert(#both == 2 and both[1] == "http" and both[2] == "https")
   assert(fetch.redirect_protocols("http://example.test/a", false) == nil)
 end
 

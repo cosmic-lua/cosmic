@@ -109,8 +109,8 @@ local record verb
     cancelled?: function(): boolean
   end
   --- The schemes a redirect of `url` may lead to, for
-  --- `Http.Options.redirect_protocols`: https only when `url` is https
-  --- and `allow_downgrade` is not given, nil (both) otherwise.
+  --- `Http.Options.redirect_protocols`: for an https `url`, https only,
+  --- or both where `allow_downgrade` is given; nil (both) for any other.
   redirect_protocols: function(url: string, allow_downgrade: boolean): {string}?
   --- What to print for `why`, an `Http` failure, when the fetch was
   --- limited to https redirects: a plain sentence where curl's is
@@ -139,7 +139,10 @@ local algorithms: {Algorithm} = {
 
 function verb.redirect_protocols(url: string, allow_downgrade: boolean): {string}?
   local scheme = assert(url:match("^(%a+)://"), "is_url refused a URL without a scheme")
-  if allow_downgrade or scheme:lower() ~= "https" then return nil end
+  if scheme:lower() ~= "https" then return nil end
+  -- An https start's own default is https alone, so a downgrade allowed
+  -- must be asked for by name.
+  if allow_downgrade then return { "http", "https" } end
   return { "https" }
 end
 
