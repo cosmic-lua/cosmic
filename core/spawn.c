@@ -774,6 +774,9 @@ struct spawn_options {
   int offline;
   int online;
   int noexec_scratch;
+  /* Whether a handed socket the hold cannot govern refuses the start
+   * (`setup.whole`). */
+  int whole;
   /* The relay's channel, or -1 for none, and its two ports. */
   int relay_channel;
   int relay_ports[2];
@@ -1159,7 +1162,7 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   }
   static const char *const known[] = {
     "grants", "resolved", "rlimits", "unveil", "noexec_scratch", "strict", "proc", "sockets",
-    "offline", "online", "relay", "user", "group", "promises", "seatbelt",
+    "offline", "online", "relay", "user", "group", "promises", "seatbelt", "whole",
   };
   refuse_unknown_keys(L, 10, known, sizeof known / sizeof known[0], "sandbox");
   lua_pushliteral(L, "promises");
@@ -1247,6 +1250,7 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   o->offline = lua_toboolean(L, -1);
   lua_pop(L, 1);
   o->online = sandbox_flag(L, "online", "online must be a boolean");
+  o->whole = sandbox_flag(L, "whole", "whole must be a boolean");
   lua_pushliteral(L, "relay");
   lua_rawget(L, 10);
   if (!lua_isnil(L, -1)) {
@@ -2046,6 +2050,18 @@ COSMIC_SYSCALL(spawn, 1) {
   if (nesting && unix_tmp) {
     held |= COSMIC_HELD_UNIX;
     unix_guard = 1;
+  }
+  /* A start held whole (`setup.whole`) is refused a socket handed in
+   * that its hold does not govern on this kernel (core/sandbox_rules.c's
+   * `cosmic_whole_descriptor`): under `nest` no ruleset holds one. */
+  if (grant_error == 0 && o.whole) {
+    long abi = o.granting ? syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) : 0;
+    for (int t = 0; grant_error == 0 && t <= top; t++) {
+      int fd = source[t] >= 0 ? source[t] : (t < 3 ? t : -1);
+      if (fd >= 0)
+        grant_error = cosmic_whole_descriptor(fd, t, abi < 0 ? 0 : abi, (o.sockets & COSMIC_SOCKETS_INET) != 0,
+                                              unix_tmp, grant_message, sizeof grant_message);
+    }
   }
   /* The namespaces the child makes itself (`start_unveiled` (core/sandbox_root.c), `go_offline` (core/sandbox_root.c)):
    * a user namespace, whose capabilities the kernel does not take for the

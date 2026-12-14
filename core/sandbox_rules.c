@@ -550,6 +550,85 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
   return true;
 }
 
+#ifndef SO_PROTOCOL
+#define SO_PROTOCOL 38
+#endif
+#ifndef SO_DOMAIN
+#define SO_DOMAIN 39
+#endif
+
+/* 0 where descriptor `fd` (the process's `named`), handed to a process
+ * held by a ruleset of Landlock ABI `abi` (0 for none), reaches no
+ * address the hold does not govern; else EOPNOTSUPP, with why in
+ * `message`: what a policy that asks to be held whole (`setup.whole`) is
+ * refused for. The promises filter refuses a socket the process makes,
+ * and a network namespace of its own holds those it may make, but a
+ * socket handed in is the caller's network's, and only Landlock holds
+ * where it connects, binds or sends:
+ *
+ * - A unix stream or seqpacket socket that is connected or listening
+ *   reaches no new address. An inet one may: a connect to AF_UNSPEC, or
+ *   a shutdown of a listener, frees it to connect anywhere.
+ * - A TCP socket is held from ABI 4 and a UDP one from ABI 10, where the
+ *   ruleset handles that protocol, which it does not under `inet`, a
+ *   network of the process's own. No ABI holds another inet protocol
+ *   (SCTP, MPTCP, ICMP), nor a socket of another family.
+ * - A unix one reaches an abstract name outside the process's domain
+ *   below ABI 6, and below ABI 9 a socket file anywhere the root shows
+ *   one: `unix_tmp` is a root that shows none ([`root_shows_no_socket`]).
+ *
+ * A descriptor that is no socket is left be. Below each of those ABIs the
+ * rest of a hold has a stand-in -- the filter holds truncation (ABI 3),
+ * device ioctls (ABI 5) and signals (ABI 6), and a `u` grant is refused
+ * (ABI 9) -- so a handed socket is what a start cannot hold whole. This is
+ * checked once, at the start: a connected unix socket may pass a socket
+ * in later (SCM_RIGHTS), which no hold sees. */
+int cosmic_whole_descriptor (int fd, int named, long abi, int inet, int unix_tmp, char *message, size_t room) {
+  int family = 0, type = 0, protocol = 0, listening = 0;
+  socklen_t size = sizeof family;
+  const char *why = NULL;
+  if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &family, &size) != 0) {
+    if (errno == ENOTSOCK) return 0;
+    why = "is a socket whose family cannot be told";
+  }
+  size = sizeof type;
+  if (why == NULL && getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) != 0)
+    why = "is a socket whose type cannot be told";
+  size = sizeof protocol;
+  if (why == NULL && getsockopt(fd, SOL_SOCKET, SO_PROTOCOL, &protocol, &size) != 0)
+    why = "is a socket whose protocol cannot be told";
+  if (why == NULL && family == AF_UNIX) {
+    size = sizeof listening;
+    if (getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &size) != 0) listening = 0;
+    struct sockaddr_storage peer;
+    socklen_t peer_size = sizeof peer;
+    bool connected = getpeername(fd, (struct sockaddr *)&peer, &peer_size) == 0;
+    if ((type == SOCK_STREAM || type == SOCK_SEQPACKET) && (connected || listening)) return 0;
+    if (abi < 6)
+      why = "is a unix socket, whose abstract names Landlock scopes from ABI 6";
+    else if (abi < LANDLOCK_ABI_RESOLVE_UNIX && !unix_tmp)
+      why = "is a unix socket, whose connects to socket files Landlock holds from ABI 9, and the "
+            "root shows the host's";
+  } else if (why == NULL && (family == AF_INET || family == AF_INET6)) {
+    if (protocol != IPPROTO_TCP && protocol != IPPROTO_UDP)
+      why = "is an inet socket of a protocol no Landlock ABI holds";
+    else if (inet)
+      why = "is an inet socket of this network, which a program with a network of its own is not "
+            "held to by Landlock";
+    else if (protocol == IPPROTO_TCP && abi < 4)
+      why = "is a TCP socket, which Landlock holds from ABI 4";
+    else if (protocol == IPPROTO_UDP && abi < LANDLOCK_ABI_UDP)
+      why = "is a UDP socket, which Landlock holds from ABI 10";
+  } else if (why == NULL) {
+    why = "is a socket of a family no Landlock ABI holds";
+  }
+  if (why == NULL) return 0;
+  snprintf(message, room,
+           "descriptor %d %s; this kernel gives Landlock ABI %ld, so a policy held whole (setup.whole) "
+           "cannot be: hand no such socket, or run a newer kernel", named, why, abi);
+  return EOPNOTSUPP;
+}
+
 /* The indices, among `count` grants, of those whose `flags` hold `mask`
  * (a grant that gives `w` or `c`), written to `writers`, which has room
  * for `count`: how many. A start's grants are many and its writable ones
@@ -698,10 +777,9 @@ int cosmic_grant_open (const char *const *paths, const int *writers, int writer_
  * socket is bound into a root of the child's own, which holds no other.
  * Below ABI 3 the promises filter holds truncation instead, refusing
  * what an open's write right does not hold (COSMIC_HELD_TRUNCATE).
- * TODO: refuse where the kernel's ABI leaves out a right a grant's
- * letters or the scoping rely on, once a policy can ask for a start that
- * must be held whole (`isolate file` and a network namespace stand in
- * for the rights an older kernel lacks): [`cosmic.sandbox`]'s preflight.
+ * A policy that asks to be held whole (`setup.whole`) is refused instead
+ * where a socket handed in is one of those the ABI leaves unheld
+ * ([`cosmic_whole_descriptor`]): the filter stands in for the rest.
  *
  * Each path is opened once, followed through links, with O_PATH, and its
  * rule is added from that descriptor, so the rule is on the file the
@@ -1413,6 +1491,16 @@ COSMIC_SYSCALL(restrict_self, 2) {
   lua_rawget(L, 1);
   bool pids_kept = lua_toboolean(L, -1);
   lua_pop(L, 1);
+  /* `whole`: a descriptor kept that this hold cannot govern refuses the
+   * restriction ([`cosmic_whole_descriptor`]). */
+  lua_pushliteral(L, "whole");
+  lua_rawget(L, 1);
+  bool whole = lua_toboolean(L, -1);
+  lua_pop(L, 1);
+#if !defined(__linux__)
+  /* Seatbelt holds a socket by its profile, which needs no check here. */
+  (void)whole;
+#endif
   lua_pushliteral(L, "rlimits");
   lua_rawget(L, 1);
   if (!lua_istable(L, -1)) return luaL_argerror(L, 1, "rlimits must be a table");
@@ -1527,6 +1615,18 @@ COSMIC_SYSCALL(restrict_self, 2) {
   int ruleset = grants_ruleset(grant_paths, grant_letters, NULL, grant_count, sockets_kept, 0, 0, 0,
                                message, sizeof message, &error, &held);
   if (ruleset < 0) return restrict_refused(L, error, "%s", message);
+  /* Once Landlock is known to be here, so a kernel with none says so. */
+  if (whole) {
+    long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
+    for (int i = 0; i < 3 + kept_count; i++) {
+      int fd = i < 3 ? i : kept[i - 3];
+      error = cosmic_whole_descriptor(fd, fd, abi < 0 ? 0 : abi, sockets_kept, 0, message, sizeof message);
+      if (error != 0) {
+        close(ruleset);
+        return restrict_refused(L, error, "%s", message);
+      }
+    }
+  }
   /* Whether the process will be held from running its own core: no grant
    * that gives `x` is its file or above it, or its file cannot be told,
    * the safe way to be wrong. Asked before it is held: what it finds

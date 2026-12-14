@@ -146,6 +146,7 @@ local function test_encode_decode_encode_is_the_identity()
   local policies: {Sandbox.Policy} = {
     {},
     { setup = { tmp = true } },
+    { setup = { whole = true } },
     { grants = { { path = "a b", letters = "rwxcu", from = "/h" }, { path = "/x\u{e9}", letters = "c" }, { calls = "nest" }, { calls = "fattr" }, { calls = "jit" }, { calls = "fork" }, { connect = "h:1" }, { connect = "*:*" }, { loopback = "127.9.9.9" }, { env = "A" }, { env = "B" },
       { at_most = "a b/.git", letters = "r" }, { at_most = "/x\u{e9}", letters = "rx" } },
       isolate = { "file", "proc" },

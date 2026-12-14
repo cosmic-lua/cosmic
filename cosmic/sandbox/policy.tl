@@ -189,6 +189,21 @@ local record rules
     --- does not), and a `set_env` TMPDIR beneath /tmp is kept, for a
     --- directory the program makes there.
     tmp?: boolean
+    --- Whether the start must be held whole on Linux: refused where a
+    --- descriptor handed to the program is a socket that this kernel's
+    --- Landlock ABI does not let the hold govern -- a TCP socket below
+    --- ABI 4, a UDP one below ABI 10, either under a network of the
+    --- program's own, an inet socket of another protocol, a socket of
+    --- another family, and a unix one that is not a connected or
+    --- listening stream below ABI 6, or below ABI 9 where the root shows
+    --- the host's socket files. The rest of a hold has a stand-in on an
+    --- older kernel (the promises filter holds truncation, device ioctls
+    --- and signals; a `u` grant is refused), so the default, false, starts
+    --- the program held as well as the kernel can. It is checked at the
+    --- start: a socket a connected unix socket passes in later is not.
+    --- Two policies join to true where either is. Seatbelt holds a socket
+    --- by its profile, so macOS checks nothing more.
+    whole?: boolean
     --- The user a child runs as (1 to 4294967294, never root, nor the
     --- overflow ids 65534 and 65535), in place of the one of its own a root
     --- caller's child is given from a pool ([`Sandbox.user_id`]): the same
@@ -917,6 +932,7 @@ local record MergedSetup
   set_env: mut {string:string}
   digests: mut {string:string}
   mut tmp: boolean
+  mut whole: boolean
   mut user?: integer
   mut group?: integer
   mut database?: rules.Database
@@ -953,6 +969,7 @@ local function merge_setup(into: MergedSetup, setup: rules.Setup): string
     into.digests[name] = digest
   end
   if setup.tmp == true then into.tmp = true end
+  if setup.whole == true then into.whole = true end
   local p_user, user = setup.user, into.user
   if p_user ~= nil and user ~= nil and p_user ~= user then
     return path_of({ "setup", "user" }) .. ": given two values, " .. tostring(user) .. " and " .. tostring(p_user)
@@ -1099,7 +1116,7 @@ function rules.merge(...: rules.Policy): (rules.Policy) | (nil, Failure)
   end
   local joining: MergedGrants = { joined = {}, order = {}, capped = {}, promises = {}, connect = {}, loopback = {},
     env = {} }
-  local setup: MergedSetup = { set_env = {}, digests = {}, tmp = false }
+  local setup: MergedSetup = { set_env = {}, digests = {}, tmp = false, whole = false }
   local limits: rules.Limits = {}
   local isolate: {rules.Isolate} = {}
   for _, p in ipairs(flat) do
@@ -1132,6 +1149,7 @@ function rules.merge(...: rules.Policy): (rules.Policy) | (nil, Failure)
     grants = grants, isolate = isolate, limits = limits,
     setup = {
       set_env = setup.set_env, set_env_digests = setup.digests, tmp = setup.tmp,
+      whole = if setup.whole then true else nil end,
       user = setup.user, group = setup.group, database = setup.database,
     },
   }
@@ -1303,6 +1321,7 @@ local function intersect_two(a: rules.Policy, b: rules.Policy): (rules.Policy) |
     limits = limits,
     setup = {
       set_env = sa.set_env, set_env_digests = sa.set_env_digests, tmp = sa.tmp == true and sb.tmp == true,
+      whole = if sa.whole == true or sb.whole == true then true else nil end,
       user = sa.user or sb.user, group = sa.group or sb.group, database = sa.database or sb.database,
     },
   }

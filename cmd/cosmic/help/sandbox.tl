@@ -192,6 +192,7 @@ local command: Flags.Command = {
     ["--env"] = { value = "name", about = "pass this variable through from the environment" },
     ["--set-env"] = { value = "name=value", about = "set this variable" },
     ["--tmp"] = { about = "a fresh temporary directory of its own, named by TMPDIR" },
+    ["--whole"] = { about = "refuse to start where this kernel's Landlock cannot hold a socket handed in" },
     ["--open-files"] = { value = "n", about = "the most descriptors a process holds open", integer = { min = 1 } },
     ["--file-bytes"] = { value = "n", about = "the most bytes a process writes to one file", integer = { min = 0 } },
     ["--cpu-seconds"] = { value = "n", about = "the CPU seconds a process may spend", integer = { min = 1 } },

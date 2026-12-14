@@ -439,7 +439,7 @@ local POLICY <const> = Shape.record_of("cosmic.sandbox.Policy")
 local samples <const>: {string:{string}} = {
   profile = { "--system" }, grants = { "--grant", "x" }, isolate = { "--isolate", "proc" },
   loopback = { "--loopback", "127.0.0.2" }, at_most = { "--cap", ".git" }, env = { "--env", "X" },
-  set_env = { "--set-env", "X=1" }, tmp = { "--tmp" },
+  set_env = { "--set-env", "X=1" }, tmp = { "--tmp" }, whole = { "--whole" },
   open_files = { "--open-files", "5" }, file_bytes = { "--file-bytes", "5" },
   cpu_seconds = { "--cpu-seconds", "5" }, processes = { "--processes", "5" },
   user = { "--user", "5" }, group = { "--user", "5:6" },
@@ -509,6 +509,7 @@ local function setup_holds(words: {string}, name: string): boolean
   assert(ran.code == 0, support.nth(words, 1) .. ": " .. ran.err)
   local setup = assert(ran.opts.policy).setup or {}
   if name == "tmp" then return setup.tmp == true end
+  if name == "whole" then return setup.whole == true end
   if name == "set_env" then return next(setup.set_env or {}) ~= nil end
   if name == "user" then return setup.user ~= nil end
   if name == "group" then return setup.group ~= nil end

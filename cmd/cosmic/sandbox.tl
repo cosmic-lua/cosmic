@@ -182,6 +182,7 @@ local limits <const>: {Limit} = {
 --- The fields of a policy's `setup` the flags give.
 local record SetupFields
   mut tmp?: boolean
+  mut whole?: boolean
   mut set_env?: {string:string}
   mut user?: integer
   mut group?: integer
@@ -258,6 +259,7 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
   policy.isolate = some("--isolate")
   local setup: SetupFields = {}
   if parsed.set["--tmp"] == true then setup.tmp = true end
+  if parsed.set["--whole"] == true then setup.whole = true end
   local set_env: mut {string:string} = {}
   for _, text in ipairs(list("--set-env")) do
     local name, value = text:match("^([^=]+)=(.*)$")
@@ -292,7 +294,9 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
     end
     setup.user, setup.group = user, group
   end
-  if setup.tmp ~= nil or setup.set_env ~= nil or setup.user ~= nil then policy.setup = setup end
+  if setup.tmp ~= nil or setup.whole ~= nil or setup.set_env ~= nil or setup.user ~= nil then
+    policy.setup = setup
+  end
   return policy, ""
 end
 

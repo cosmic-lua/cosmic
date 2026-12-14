@@ -47,6 +47,8 @@ end
 local record Beside
   --- A descriptor the child gets as its 3.
   handed?: integer
+  --- Whether the start must be held whole (`spawn`'s sandbox `whole`).
+  whole?: boolean
 end
 
 --- Starts `program` on the case `args` under `grants` and `promises` (the
@@ -62,7 +64,7 @@ local function start(tmp: string, program: string, grants: {raw_process.Grant}, 
   local handed = beside and beside.handed
   local pid, trouble, number = process.spawn({ path = program, argv = argv, stdout = output,
     stderr = output, fds = if handed ~= nil then { [3] = handed } else nil end,
-    sandbox = { grants = grants, promises = promises or {} } })
+    sandbox = { grants = grants, promises = promises or {}, whole = beside and beside.whole } })
   if pid == nil then
     sys.close(output)
     return { code = -1, signal = -1, said = "", refused = trouble, errno = number }
@@ -289,6 +291,42 @@ local function test_u_connects_to_a_granted_socket_where_the_kernel_can_hold_it(
   local without = under(tmp, probe, { { path = tmp .. "/s", access = "r" } }, args, { handed = unconnected })
   sys.close(unconnected)
   assert(without.said:find("(" .. tostring(sys.EACCES) .. ")", 1, true), "refused: " .. without.said)
+end
+
+--- A start held whole is refused a socket handed in that this kernel's
+--- Landlock cannot hold: an unbound TCP one below ABI 4, a UDP one below
+--- ABI 10, a unix one below ABI 9 (the host's root shows the host's
+--- socket files). Where the kernel holds it, the start goes on; without
+--- `whole` it goes on in any case, held as well as the kernel can.
+local function test_a_start_held_whole_is_refused_a_socket_the_kernel_cannot_hold(tmp: string)
+  local abi = abi_or_skip()
+  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local needs: {string:integer} = { tcp = 4, udp = 10, unix = 9 }
+  for _, kind in ipairs({ "tcp", "udp", "unix" }) do
+    local socket, why, number = testing.unbound_socket(kind)
+    if socket == nil and number == sys.EPERM then Test.skip("this worker makes no " .. kind .. " socket: " .. why) end
+    local fd = assert(socket, why)
+    local grants: {raw_process.Grant} = { { path = probe, access = "rx" } }
+    local whole = start(tmp, probe, grants, { "print", "ran" }, nil, { handed = fd, whole = true })
+    local plain = start(tmp, probe, grants, { "print", "ran" }, nil, { handed = fd })
+    sys.close(fd)
+    assert(plain.refused == nil and plain.said == "ran\n", kind .. " unwhole: " .. tostring(plain.refused) .. plain.said)
+    if abi < assert(needs[kind]) then
+      local refused = whole.refused
+      assert(refused ~= nil and whole.errno == sys.EOPNOTSUPP, kind .. ": " .. tostring(refused))
+      assert(refused:find("descriptor 3 is a", 1, true) and refused:find("setup.whole", 1, true) and
+          refused:find("ABI " .. tostring(abi), 1, true), refused)
+    else
+      assert(whole.refused == nil and whole.said == "ran\n", kind .. ": " .. tostring(whole.refused) .. whole.said)
+    end
+  end
+  -- A connected unix stream reaches no new address, on any kernel.
+  local pair = assert(process.stream_pair())
+  local grants: {raw_process.Grant} = { { path = probe, access = "rx" } }
+  local connected = start(tmp, probe, grants, { "print", "ran" }, nil, { handed = assert(pair[1]), whole = true })
+  sys.close(assert(pair[1]))
+  sys.close(assert(pair[2]))
+  assert(connected.refused == nil and connected.said == "ran\n", tostring(connected.refused) .. connected.said)
 end
 
 --- Reaches port 9 of 127.0.0.1 through an unbound socket of `kind` the
