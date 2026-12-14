@@ -1673,16 +1673,31 @@ local function test_an_or_or_and_whose_left_operand_is_never_adds_no_type_and_no
   assert(codes_of(wrong_and) == "not_assignable", codes_of(wrong_and))
 end
 
-local function test_a_write_through_a_union_or_onto_a_string_is_refused()
-  local source = "local enum AK \"a\" end\nlocal enum BK \"b\" end\n" ..
-    "local record A\n  kind: AK\n  mut x: string\nend\nlocal record B\n  kind: BK\n  mut x: string\nend\n" ..
-    "local function f(u: A | B, s: string)\n"
-  assert(codes_of(source .. "  u.x = \"wrong\"\nend\n") == "field_fixed")
-  assert(codes_of(source .. "  s.upper = nil\nend\n") == "field_fixed")
-  local r = Programs.run(source .. "  u.x = 1\nend\n")
+--- A union's field is written where every member is a record that declares it `mut`, of one type; else the write is
+--- refused, as one onto a string is.
+local function test_a_write_through_a_union_takes_a_field_every_member_declares_mut_alike()
+  local function union(a: string, b: string): string
+    return "local enum AK \"a\" end\nlocal enum BK \"b\" end\n" ..
+      "local record A\n  kind: AK\n  " .. a .. "\nend\nlocal record B\n  kind: BK\n  " .. b .. "\nend\n" ..
+      "local function f(u: A | B, o: (A | B)?, s: string)\n"
+  end
+  local alike = union("mut x: string", "mut x: string")
+  assert(codes_of(alike .. "  u.x = \"written\"\nend\n") == "")
+  assert(codes_of(alike .. "  u.x = 1\nend\n") == "not_assignable")
+  assert(codes_of(alike .. "  o.x = \"written\"\nend\n") == "nil_not_allowed")
+  assert(codes_of(alike .. "  u.kind = \"a\"\nend\n") == "field_fixed")
+  assert(codes_of(alike .. "  s.upper = nil\nend\n") == "field_fixed")
+  assert(codes_of(union("mut x: string", "x: string") .. "  u.x = \"wrong\"\nend\n") == "field_fixed")
+  assert(codes_of(union("mut x: string", "mut x: integer") .. "  u.x = \"wrong\"\nend\n") == "field_fixed")
+  assert(codes_of(union("mut x: string", "mut y: string") .. "  u.x = \"wrong\"\nend\n") == "field_unknown")
+  local r = Programs.run(union("mut x: string", "x: string") .. "  u.x = \"wrong\"\nend\n")
   -- the program is refused, and the first error carries the fix read below
   local fix = Array.at(r.errors, 1).fix
   assert(has(fix, "narrow the value to one record, then write its `mut` field"), fix)
+  -- The write lands in the table, whichever member it is.
+  local ran = Programs.execute(alike .. "  u.x = \"written\"\nend\nlocal a: A = { kind = \"a\", x = \"\" }\n" ..
+      "f(a, nil, \"\")\nassert(a.x == \"written\")\n", false)
+  assert(ran.ran and ran.fault == nil, tostring(ran.fault))
 end
 
 local function test_the_tail_a_return_ends_in_is_held_to_the_return_list()
