@@ -13,6 +13,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
@@ -334,6 +335,26 @@ local function test_a_real_https_start_refuses_a_redirect_to_http_and_follows_on
     assert(allowed.code == 5 and allowed.err:find("refused a redirect", 1, true) == nil, allowed.err)
     assert(allowed.err:find(closed, 1, true) ~= nil, allowed.err)
   end)
+  -- Allowed, to a plaintext server of the run's own, the body arrives.
+  local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local open_url = "http://127.0.0.1:" .. tostring(assert(listener.address.port)) .. "/plain"
+  serving_tls({ ["/down"] = reply("302 Found", "Location: " .. open_url .. "\r\n") }, function(base: string)
+    local plaintext = Poll.spawn(function()
+      local conn = assert(listener:accept())
+      local seen = ""
+      while not seen:find("\r\n\r\n", 1, true) do
+        local chunk, _ = conn:read()
+        if chunk == nil or chunk == false then break end
+        seen = seen .. chunk
+      end
+      local _, _ = conn:write(reply("200 OK", "", "plain"))
+      local _, _ = conn:close()
+    end)
+    local followed = fetched({ "--allow-downgrade", base .. "/down" })
+    plaintext:cancel()
+    assert(followed.code == 0 and followed.out == "plain", tostring(followed.code) .. " " .. followed.err)
+  end)
+  assert(listener:close())
   serving_tls({
     ["/a"] = reply("302 Found", "Location: /b\r\n"),
     ["/b"] = reply("200 OK", "", "secure"),
