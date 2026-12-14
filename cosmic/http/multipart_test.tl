@@ -293,11 +293,13 @@ local function test_a_failed_parser_stays_failed_and_a_part_body_reports_it()
 end
 
 local function test_a_source_failure_is_passed_on_as_it_was_given()
-  local sent: boolean = false
+  local reads = 0
   local source: Stream.Reader = { -- checked: literal_shape
     read = function(_self: Stream.Reader, _max?: integer): (string | false) | (nil, Failure)
-      if sent then return nil, Failure.timeout("boom") end
-      sent = true
+      reads = reads + 1
+      if reads == 2 then return nil, Failure.timeout("boom") end
+      -- A source that would go on after its failure is not read again.
+      if reads > 2 then return "more of the part" end
       return "--" .. B .. "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nab"
     end,
     close = function(_self: Stream.Reader): (true) | (nil, Failure) return true end,
@@ -308,6 +310,9 @@ local function test_a_source_failure_is_passed_on_as_it_was_given()
   assert(data == nil and tostring(why) == "boom" and why.kind == "timeout", tostring(why))
   local _, again = reader:next_part()
   assert(rawequal(again, why), tostring(again))
+  local later, still = got.body:read(100)
+  assert(later == nil and rawequal(still, why), tostring(later))
+  assert(reads == 2, tostring(reads))
 end
 
 local function test_a_large_part_streams_in_bounded_pieces()

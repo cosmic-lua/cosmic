@@ -134,6 +134,7 @@ end
 local record Tuning
   limits?: Server.ServeSpec.Limits
   timeout_ns?: integer
+  grace_ns?: integer
   idle_ns?: integer
   head_ns?: integer
   body_ns?: integer
@@ -155,6 +156,7 @@ local function serving(handle: function(Server.Request): Server.Reply,
     listeners = { Net.tcp("127.0.0.1", 0) },
     limits = chosen.limits,
     timeout_ns = chosen.timeout_ns,
+    grace_ns = chosen.grace_ns,
     idle_ns = chosen.idle_ns,
     head_ns = chosen.head_ns,
     body_ns = chosen.body_ns,
@@ -516,9 +518,13 @@ local function test_a_failing_handler_is_answered_500()
     ["/lenlist"] = untyped({ status = 200, headers = { ["Content-Length"] = { "0" } } }),
     ["/datelist"] = untyped({ status = 200, headers = { Date = { "x" } } }),
     ["/numlist"] = untyped({ status = 200, headers = { ["Set-Cookie"] = { 1 } } }),
+    ["/numname"] = untyped({ status = 200, headers = { [7] = "x" } }),
+    ["/holelist"] = untyped({ status = 200, headers = { ["Set-Cookie"] = { [1] = "a=1", [3] = "b=2" } } }),
+    ["/length"] = untyped({ status = 200, length = "3" }),
+    ["/close"] = untyped({ status = 200, close = "yes" }),
   }
   local paths = { "/raise", "/nil", "/owned", "/cr", "/nocontent", "/interim", "/typo", "/unsent",
-    "/mismatch", "/crlist", "/lenlist", "/datelist", "/numlist" }
+    "/mismatch", "/crlist", "/lenlist", "/datelist", "/numlist", "/numname", "/holelist", "/length", "/close" }
   local troubles = serving(function(req: Server.Request): Server.Reply
     if req.path == "/raise" then error("the handler failed") end
     local answer: any = bad[req.path]
@@ -548,6 +554,11 @@ local function test_a_failing_handler_is_answered_500()
   assert(trouble_at(troubles, 11):find("one value, not a list", 1, true) ~= nil, troubles[11])
   assert(trouble_at(troubles, 12):find("Date: the server writes it itself", 1, true) ~= nil, troubles[12])
   assert(trouble_at(troubles, 13):find("strings or lists of them", 1, true) ~= nil, troubles[13])
+  assert(trouble_at(troubles, 14):find("must map names to strings", 1, true) ~= nil, troubles[14])
+  assert(trouble_at(troubles, 14):find("or lists", 1, true) == nil, troubles[14])
+  assert(trouble_at(troubles, 15):find("strings or lists of them", 1, true) ~= nil, troubles[15])
+  assert(trouble_at(troubles, 16):find("the reply's length must be an integer", 1, true) ~= nil, troubles[16])
+  assert(trouble_at(troubles, 17):find("the reply's close must be a boolean", 1, true) ~= nil, troubles[17])
 end
 
 --- A handler may give a reply's Content-Length, under any case of its
@@ -1054,6 +1065,52 @@ local function test_a_body_slower_than_body_ns_is_answered_408()
     assert(ended(p))
   end, { body_ns = Clock.ms(200), timeout_ns = Clock.seconds(2) })
   assert(read_failed, "the handler's read did not fail")
+end
+
+--- A handler that reads its body again after body_ns has passed gets a
+--- timeout at once, not a wait or a raise.
+local function test_a_body_read_after_body_ns_has_passed_times_out()
+  local first: string = ""
+  local late: Failure? = nil
+  serving(function(req: Server.Request): Server.Reply
+    local piece, _ = req.body:read()
+    if piece is string then first = piece end
+    assert(Clock.sleep(Clock.ms(300)))
+    local again, why = req.body:read()
+    assert(again == nil, "a read past body_ns gives nothing")
+    late = why
+    return { status = 200, body = "late" }
+  end, function(address: Net.Address)
+    local p <close> = peer(address)
+    send(p, "PUT / HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\nab")
+    local got = reply(p)
+    assert(got.status == 408, tostring(got.status))
+  end, { body_ns = Clock.ms(100), timeout_ns = Clock.seconds(2) })
+  assert(first == "ab", first)
+  local why = assert(late, "the late read failed")
+  assert(why.kind == "timeout", tostring(why))
+end
+
+--- A reply whose send is killed, as a stop past its grace kills it for a
+--- client that reads nothing, has its Reader body closed all the same:
+--- what that close releases (an upload's files) does not leak.
+local function test_a_send_killed_past_the_grace_closes_the_reader_body()
+  local source = Stream.from_string(("x"):rep(32 * 1024 * 1024))
+  local held: Peer? = nil
+  serving(function(_req: Server.Request): Server.Reply
+    return { status = 200, headers = { ["Content-Type"] = "text/plain" }, body = source }
+  end, function(address: Net.Address)
+    local p = peer(address)
+    held = p
+    send(p, get("/"))
+    assert(line(p) == "HTTP/1.1 200 OK")
+    -- The client reads no more and stays connected, so the send blocks
+    -- once the socket's buffers are full, and the stop kills it.
+  end, { grace_ns = Clock.ms(100) })
+  local p = assert(held)
+  local _, _ = p.conn:close()
+  local piece, _ = source:read()
+  assert(piece == nil, "the Reader body was closed")
 end
 
 --- A body the handler leaves unread, trickled past body_ns, is dropped
@@ -1579,6 +1636,24 @@ local function test_incompressible_bytes_stay_and_a_bad_spec_is_refused()
   }
   local ok, err = pcall(function() local _, _ = Server.serve(spec) end)
   assert(not ok and tostring(err):find("spec.compress.min_bytes", 1, true) ~= nil, tostring(err))
+end
+
+--- A spec, or its limits, with a field it has none of raises, naming it:
+--- a misspelled limit would leave the server with none.
+local function test_a_spec_or_limits_field_it_has_none_of_is_refused()
+  -- A server whose spec is let through stops once it listens, so a
+  -- missing refusal fails the test rather than serve forever.
+  local function refused(fields: string): string
+    local chunk = assert(load("local Server, Net, handle = ...\n" ..
+        "return pcall(Server.serve, { listeners = { Net.tcp('127.0.0.1', 0) }, handle = handle," ..
+        " on_ready = function(_, server) server:stop() end, " .. fields .. " })"))
+    local ok, err = chunk(Server, Net, echo)
+    assert(ok == false)
+    return tostring(err)
+  end
+  assert(refused("timeout = 5"):find("spec has no field timeout", 1, true) ~= nil)
+  assert(refused("limits = { body = 10 }"):find("spec.limits has no field body", 1, true) ~= nil)
+  assert(refused("limits = { [1] = 10 }"):find("spec.limits has no field 1", 1, true) ~= nil)
 end
 
 --- A compress table with a field it has none of raises, naming it, as
