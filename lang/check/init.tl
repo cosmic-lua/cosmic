@@ -1371,12 +1371,22 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
       end
       local names = key_names(target.key, k)
       local index = members_index(ctx, base.decl, base.value)
-      if names == nil and index ~= nil and index.array ~= nil and below(ctx, k, store.integer) then
-        -- TODO: let a record declare its array part `mut`, once the grammar can write it (`record R is mut {T}`): the
-        -- array part follows the collection rule, a view unless `mut`, and nothing can declare it so yet.
+      local part = if names == nil and index ~= nil and below(ctx, k, store.integer) then index.array else nil end
+      if part ~= nil and index ~= nil and index.array_mut then
+        -- A `mut` array part is written as a `mut {T}` is: a write that may leave a hole waits for the values.
+        local element = put_in(ctx, base, part)
+        if removes and Writes.is_length_of(target.key, target.object) then
+          return element, true
+        elseif not Writes.is_append(target) or (runs_code and Writes.may_shorten(ctx, target.object, s)) then
+          local array = store:array(element, true)
+          pending[#pending + 1] = { target = target, at = at, owner = owner, base = array, view = false, integral = true }
+        end
+        return element, false
+      elseif part ~= nil then
         report(ctx, "view_written", target, subject(ctx, target) .. " writes the array part of " .. tq(ctx, base) ..
-            ", which is a view: no declaration can make it `mut`",
-          "keep the elements in a field declared `mut {T}`, and write that", { show(ctx, base) })
+            ", which is a view",
+          "declare the array part `mut` (`record " .. Types.decl_name(base.decl) .. " is mut {" .. show(ctx, part) ..
+            "}`), or keep the elements in a field declared `mut {T}`", { show(ctx, base) })
         return nil, false
       end
       local only: string? = if names ~= nil and #names == 1 then names[1] else nil end

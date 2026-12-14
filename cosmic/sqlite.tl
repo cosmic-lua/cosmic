@@ -137,9 +137,9 @@ end
 -- accessors below look inside. A stored row has the accessors of
 -- [`Sqlite.Row`] but is not declared to implement it: a record that has an
 -- array part takes no interface, so the rows are cast where they are made.
--- TODO: once the grammar lets a record carry an array part and an interface, or a stored row is a class, delete
--- the cast in [`cells_of`] (and its entry in build/contract_rules.tl's casts) and list
--- [`Sqlite.Row`] on [`Stored`].
+-- TODO: once the pinned release's grammar takes an array part beside an interface (`record Stored is {any}, Row`),
+-- which the seed compiles this module with, delete the cast in [`cells_of`] (and its entry in
+-- build/contract_rules.tl's casts) and list [`Sqlite.Row`] on [`Stored`].
 local record Stored is {any}
   count: function(Stored): integer
   kind: function(Stored, integer): Kind

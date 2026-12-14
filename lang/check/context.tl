@@ -97,6 +97,8 @@ local record Members
   selfish: mut {string: boolean}
   by_name: mut {string: {Member}}
   array: Type?
+  --- Whether the array part is `mut` (`record R is mut {T}`).
+  array_mut: boolean
 end
 
 --- Where the program lets a table out of the local that names it, for each local that holds a table literal.

@@ -693,6 +693,7 @@ local record Build
   fields: mut {Types.Field}
   methods: mut {Types.Method}
   mut array: Type?
+  mut array_mut?: boolean
   --- The DDL of a class of `local schema`.
   mut schema?: string
   --- The node that first gave each name, and whether every one that gave it may be repeated as an
@@ -2394,7 +2395,7 @@ local function finish_build(ctx: Ctx, build: Build, frames_names: {{string}}) --
   local store = ctx.store
   local body: Types.Body = {
     tparams = build.tparams, supers = build.supers, fields = build.fields, array = build.array,
-    methods = build.methods, values = {}, schema = build.schema,
+    array_mut = build.array_mut, methods = build.methods, values = {}, schema = build.schema,
   }
   local ok, why = pcall(function()
     store:define(build.decl, body)
@@ -2547,6 +2548,7 @@ local function enter_declaration(ctx: Ctx, node: Ast.Node): {Ast.Node}
       local part = lower_type(ctx, array)
       if (part.tag == "array") then
         build.array = part.element
+        build.array_mut = part.mut
       elseif (part.tag == "map") then
         report_at(ctx, "array_part_map", array, quoted(build.decl.name) .. " is declared `is " .. Types.display(part) ..
             "`, which makes it a map, and the array part of a record is a `{T}`",

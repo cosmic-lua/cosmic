@@ -366,6 +366,8 @@ local record Types
     mut supers: mut {Type}
     fields: mut {Field}
     mut array?: Type
+    --- Whether the array part is `mut` (`record R is mut {T}`): written as a `mut {T}` is, where `array` is a view.
+    mut array_mut?: boolean
     methods: mut {Method}
     values: mut {string}
     --- The integer each member of an integer enum stands for, in the order of `values`; nil for any other declaration,
@@ -2067,6 +2069,7 @@ local function normal_body(store: Store, decl: Decl, body: Body): Body
   if array ~= nil then
     owned(store, array)
     made.array = array
+    made.array_mut = body.array_mut
     roots[#roots + 1] = array
   end
   for _, method in ipairs(body.methods) do
@@ -2195,7 +2198,7 @@ local function declaration_text(decl: Decl, body: Body): string
   parts[#parts + 1] = ") (elements"
   local array = body.array
   if array ~= nil then
-    parts[#parts + 1] = " " .. written(array)
+    parts[#parts + 1] = (if body.array_mut == true then " mut " else " " end) .. written(array)
   end
   parts[#parts + 1] = ") (methods"
   for _, method in ipairs(body.methods) do
@@ -2616,6 +2619,11 @@ local function read_body(r: Reader, decl: Decl): Body
   end
   close(r)
   expect(r, "elements")
+  skip(r)
+  if r.text:match("^mut%f[^%w_%.]", r.at) ~= nil then
+    atom(r)
+    body.array_mut = true
+  end
   if peek(r) ~= ")" then
     body.array = read_type(r)
   end

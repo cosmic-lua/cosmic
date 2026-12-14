@@ -2001,9 +2001,20 @@ local function parse_supers(owner: string): {Ast.TypeName}, Ast.Type?
     return supers, array
   end
   advance()
-  if S.text == "{" and owner == "record" then
-    array = parse_collection()
-    return supers, array
+  if owner == "record" and (S.text == "{" or (S.text == "mut" and peek_text(1) == "{")) then
+    -- The array part, `mut` where its elements are written, and after it the one interface the record implements.
+    local first = S.pos
+    if S.text == "mut" then
+      advance()
+      local inner = parse_collection()
+      array = { kind = "TypeMut", id = 0, first = first, last = end_of(), inner = inner }
+    else
+      array = parse_collection()
+    end
+    if S.text ~= "," then
+      return supers, array
+    end
+    advance()
   end
   while true do
     local first = S.pos
