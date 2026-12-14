@@ -286,14 +286,32 @@ local function test_cosine_ranks_a_zero_vector_last()
   assert(#none.ids == 3 and none.ids[1] == 1 and none.scores[1] == -math.huge)
 end
 
-local function test_a_nan_score_is_not_a_hit()
-  local corpus = Vector.corpus(2)
-  corpus:add(1, Vector.pack({ 3e38, 3e38 }))
-  corpus:add(2, Vector.pack({ 1, 1 }))
-  -- 3e38 * 3e38 overflows to +inf and its mirror to -inf: inf - inf.
-  local q = Vector.pack({ 3e38, -3e38 })
-  local hits = assert(corpus:search(q, 5))
-  assert(#hits.ids == 1 and hits.ids[1] == 2, table.concat(hits.ids, ","))
+local function test_scores_past_a_float_are_the_sql_functions_scores()
+  local db = assert(Sqlite.memory())
+  -- Sums that overflow a float (3e38 squared), cancel to infinity less
+  -- infinity, or underflow it (1e-30 squared), as the SQL functions redo
+  -- them in double. An int8 corpus is held to a reference by
+  -- vector_fuzz_test.
+  local rows: {{number}} = { { 3e38, 3e38 }, { 3e38, -3e38 }, { 1e-30, 1e-30 }, { 1, 1 } }
+  local q = { 3e38, 1e-30 }
+  local sql: {Vector.Metric: string} = { inner_product = "inner_product(?1, ?2)",
+    cosine = "1 - cosine_distance(?1, ?2)", l2 = "l2_distance(?1, ?2)" }
+  local metrics: {Vector.Metric} = { "inner_product", "cosine", "l2" }
+  for _, metric in ipairs(metrics) do
+    local corpus = Vector.corpus(2)
+    for id, row in ipairs(rows) do
+      corpus:add(id, Vector.pack(row))
+    end
+    local hits = assert(corpus:search(Vector.pack(q), #rows, { metric = metric }))
+    assert(#hits.ids == #rows, metric .. " " .. table.concat(hits.ids, ","))
+    for i, id in ipairs(hits.ids) do
+      local score = assert(hits.scores[i])
+      local want = assert(db:one("SELECT " .. assert(sql[metric]), { { blob = Vector.pack(assert(rows[id])) },
+        { blob = Vector.pack(q) } })):number(1)
+      assert(math.abs(score - want) <= 1e-6 * math.max(1, math.abs(want)),
+        ("%s row %d: %.17g, not %.17g"):format(metric, id, score, want))
+    end
+  end
 end
 
 local function test_normalize_agrees_with_sql_l2_normalize()

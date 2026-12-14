@@ -449,20 +449,46 @@ static const char *dot_i8_name = "generic";
  * and differences of numbers near FLT_MAX, are infinity (or, with their
  * signs mixed, not a number) in float, but ordinary doubles. They are
  * tried only after the float sums fail, so a scan of ordinary vectors
- * pays nothing for them. */
-static double dot_wide (const float *a, const float *b, size_t n) {
+ * pays nothing for them; cold, so that a corpus scan's loop keeps its
+ * float kernels inline and these out of the way. */
+__attribute__((cold, noinline)) static double dot_wide (const float *a, const float *b, size_t n) {
   double total = 0.0;
   for (size_t i = 0; i < n; i++) total += (double)a[i] * (double)b[i];
   return total;
 }
 
-static double squared_l2_wide (const float *a, const float *b, size_t n) {
+__attribute__((cold, noinline)) static double squared_l2_wide (const float *a, const float *b, size_t n) {
   double total = 0.0;
   for (size_t i = 0; i < n; i++) {
     double d = (double)a[i] - (double)b[i];
     total += d * d;
   }
   return total;
+}
+
+__attribute__((cold, noinline)) static double dot_f16_wide (const _Float16 *a, const float *b, size_t n) {
+  double total = 0.0;
+  for (size_t i = 0; i < n; i++) total += (double)(float)a[i] * (double)b[i];
+  return total;
+}
+
+__attribute__((cold, noinline)) static double squared_l2_f16_wide (const _Float16 *a, const float *b, size_t n) {
+  double total = 0.0;
+  for (size_t i = 0; i < n; i++) {
+    double d = (double)(float)a[i] - (double)b[i];
+    total += d * d;
+  }
+  return total;
+}
+
+/* Whether a float sum is one to redo in double: it overflowed (or, from
+ * infinities of mixed signs, is not a number), or its size is below a
+ * normal float's, where products like 1e-30 * 1e-30 are lost. Two
+ * comparisons of the sum, which a scan of 768-dimension rows did not
+ * measure (within 2% on every storage and metric). */
+static bool lost (float sum) {
+  float size = fabsf(sum);
+  return !(size >= FLT_MIN && size <= FLT_MAX);
 }
 
 static double l1_wide (const float *a, const float *b, size_t n) {
@@ -1279,8 +1305,9 @@ static unsigned char *allow_mask (lua_State *L, const struct corpus *c,
 /* A query as the stored form of a corpus compares it: the floats always
  * (an f32 or f16 row is scored against them, and the first pass reads
  * their signs), and for an int8 corpus also the codes the query
- * quantizes to. `inverse` is 1 over the length of what the rows are
- * compared with: the floats, or the codes' dequantized length. */
+ * quantizes to. `length` is the length of what the rows are compared
+ * with, the floats or the codes dequantized, in double, and `inverse` 1
+ * over it as a float, 0 for a length too small to invert. */
 struct query {
   const float *floats;
   const int8_t *codes;
@@ -1288,6 +1315,7 @@ struct query {
   float scale;
   uint32_t sumsq;
   float inverse;
+  double length;
 };
 
 /* Prepares `q` to score the f32 vector `floats` against rows of `storage`.
@@ -1295,7 +1323,7 @@ struct query {
  * form is held in; any other storage takes NULL. */
 static void query_init (struct query *q, const float *floats, size_t dims,
                         enum storage storage, void *codes) {
-  *q = (struct query){floats, NULL, NULL, 0.0f, 0, 0.0f};
+  *q = (struct query){floats, NULL, NULL, 0.0f, 0, 0.0f, 0.0};
   if (storage == INT8) {
     int8_t *held = codes;
     uint8_t *biased = (uint8_t *)held + dims;
@@ -1304,46 +1332,93 @@ static void query_init (struct query *q, const float *floats, size_t dims,
     q->biased = biased;
     q->scale = quantize_i8(floats, dims, held, &q->sumsq, &sum);
     for (size_t i = 0; i < dims; i++) biased[i] = (uint8_t)(held[i] + 128);
-    double qlen = (double)q->scale * sqrt((double)q->sumsq);
-    q->inverse = inverse_of(qlen);
+    q->length = (double)q->scale * sqrt((double)q->sumsq);
   }
-  else {
-    double qlen = length_of(floats, dims);
-    q->inverse = qlen == 0.0 ? 0.0f : (float)(1.0 / qlen);
-  }
+  else q->length = length_of(floats, dims);
+  q->inverse = inverse_of(q->length);
 }
 
-/* The key a row ranks by under `metric`, higher better. An int8 row is
- * scored by an exact integer dot product of the codes, scaled by both
- * scales; its cosine uses the stored length of the codes' dequantized
- * vector, and its distance the identity
+/* A cosine from a dot product and the lengths, all in double: for the
+ * rows whose float sums are redone, and those whose length is too large
+ * for 1 over it to be a normal float. */
+__attribute__((cold, noinline)) static double cosine_wide (double product, double mine, double theirs) {
+  return product / mine / theirs;
+}
+
+/* An int8 squared distance rounded to a float where it fits one. The
+ * identity's double sum carries rounding that would order two rows of one
+ * reported distance (a square root, which drops those bits) by it rather
+ * than by id. A distance past a float's range stays a double. */
+static double int8_squares (double key) {
+  return fabs(key) <= (double)FLT_MAX ? (double)(float)key : key;
+}
+
+/* The length of row `row` of a float or half corpus, in double. */
+__attribute__((cold, noinline)) static double row_length (const struct corpus *c, size_t row) {
+  size_t dims = c->dims;
+  if (c->storage == F32) return length_of((const float *)c->data + row * dims, dims);
+  const _Float16 *v = (const _Float16 *)c->data + row * dims;
+  double squares = 0.0;
+  for (size_t i = 0; i < dims; i++) squares += (double)(float)v[i] * (double)(float)v[i];
+  return sqrt(squares);
+}
+
+/* The key a row ranks by under `metric`, higher better, a finite double.
+ * A float or half row is summed in float, and a sum that [`lost`] its
+ * value is redone in double, as the SQL distance functions do; a cosine
+ * is redone too where 1 over either length is below a normal float. An
+ * int8 row is scored by an exact integer dot product of the codes,
+ * scaled by both scales; its cosine uses the stored length of the codes'
+ * dequantized vector, and its distance the identity
  * |a - b|^2 = |a|^2 + |b|^2 - 2 a.b over the dequantized vectors, summed
  * in double and clamped at zero. The identity is exact for a vector
- * against its own codes, which score 0. */
-static float row_key (const struct corpus *c, size_t row, const struct query *q,
-                      enum metric metric) {
+ * against its own codes, which score 0. A vector without a direction has
+ * a cosine of -infinity, as SQL's cosine_distance of one is NULL: it
+ * ranks below every row that has one. */
+static double row_key (const struct corpus *c, size_t row, const struct query *q,
+                       enum metric metric) {
   size_t dims = c->dims;
   switch (c->storage) {
     case F32: {
       const float *v = (const float *)c->data + row * dims;
       switch (metric) {
-        case INNER_PRODUCT: return dot(v, q->floats, dims);
-        case COSINE:
-        /* A zero vector has no direction, and SQL's cosine_distance of
-         * one is NULL: it ranks below every row that has one. */
-        if (c->inverse[row] == 0.0f || q->inverse == 0.0f) return -INFINITY;
-        return dot(v, q->floats, dims) * c->inverse[row] * q->inverse;
-        default: return -squared_l2(v, q->floats, dims);
+        case INNER_PRODUCT: {
+          float product = dot(v, q->floats, dims);
+          return lost(product) ? dot_wide(v, q->floats, dims) : (double)product;
+        }
+        case COSINE: {
+          if (c->inverse[row] == 0.0f || q->inverse == 0.0f) return -INFINITY;
+          float product = dot(v, q->floats, dims);
+          if (lost(product) || c->inverse[row] < FLT_MIN || q->inverse < FLT_MIN) {
+            return cosine_wide(dot_wide(v, q->floats, dims), row_length(c, row), q->length);
+          }
+          return (double)product * (double)c->inverse[row] * (double)q->inverse;
+        }
+        default: {
+          float squares = squared_l2(v, q->floats, dims);
+          return -(lost(squares) ? squared_l2_wide(v, q->floats, dims) : (double)squares);
+        }
       }
     }
     case F16: {
       const _Float16 *v = (const _Float16 *)c->data + row * dims;
       switch (metric) {
-        case INNER_PRODUCT: return dot_f16(v, q->floats, dims);
-        case COSINE:
-        if (c->inverse[row] == 0.0f || q->inverse == 0.0f) return -INFINITY;
-        return dot_f16(v, q->floats, dims) * c->inverse[row] * q->inverse;
-        default: return -squared_l2_f16(v, q->floats, dims);
+        case INNER_PRODUCT: {
+          float product = dot_f16(v, q->floats, dims);
+          return lost(product) ? dot_f16_wide(v, q->floats, dims) : (double)product;
+        }
+        case COSINE: {
+          if (c->inverse[row] == 0.0f || q->inverse == 0.0f) return -INFINITY;
+          float product = dot_f16(v, q->floats, dims);
+          if (lost(product) || c->inverse[row] < FLT_MIN || q->inverse < FLT_MIN) {
+            return cosine_wide(dot_f16_wide(v, q->floats, dims), row_length(c, row), q->length);
+          }
+          return (double)product * (double)c->inverse[row] * (double)q->inverse;
+        }
+        default: {
+          float squares = squared_l2_f16(v, q->floats, dims);
+          return -(lost(squares) ? squared_l2_f16_wide(v, q->floats, dims) : (double)squares);
+        }
       }
     }
     default: {
@@ -1352,16 +1427,19 @@ static float row_key (const struct corpus *c, size_t row, const struct query *q,
       double both = scale * (double)q->scale;
       double product = (double)dot_i8_kernel(v, c->codes[row].sum, q->codes, q->biased, dims);
       switch (metric) {
-        case INNER_PRODUCT: return (float)(product * both);
+        case INNER_PRODUCT: return product * both;
         case COSINE:
         if (c->inverse[row] == 0.0f || q->inverse == 0.0f) return -INFINITY;
-        return (float)(product * both * (double)c->inverse[row] * (double)q->inverse);
+        if (c->inverse[row] < FLT_MIN || q->inverse < FLT_MIN) {
+          return cosine_wide(product * both, scale * sqrt((double)c->codes[row].sumsq), q->length);
+        }
+        return product * both * (double)c->inverse[row] * (double)q->inverse;
         default: {
           double mine = scale * scale;
           double theirs = (double)q->scale * (double)q->scale;
           double squares = mine * (double)c->codes[row].sumsq
                            + theirs * (double)q->sumsq - 2.0 * (both * product);
-          return squares > 0.0 ? -(float)squares : -0.0f;
+          return squares > 0.0 ? -int8_squares(squares) : -0.0;
         }
       }
     }
@@ -1448,16 +1526,7 @@ static int corpus_search (lua_State *L) {
     if ((at & CHECK_EVERY) == 0 && check_interrupt()) return interrupted(L);
     size_t row = rows != NULL ? rows[at] : at;
     if (rows == NULL && mask != NULL && !mask[row]) continue;
-    float key = row_key(c, row, &query, metric);
-    /* TODO: once the corpus kernels redo a non-finite (or underflowed)
-     * sum in double, as the SQL distance functions do, behind a hot-path
-     * cost check: they sum in float, so a row can score infinity or be
-     * dropped as NaN here where l2_distance, inner_product and
-     * cosine_distance return a finite double. */
-    /* A NaN key compares false both ways, which would leave the heap's
-     * order depending on arrival; such a row is not a hit. */
-    if (isnan(key)) continue;
-    struct hit hit = {key, row};
+    struct hit hit = {row_key(c, row, &query, metric), row};
     offer(&heap, hit);
   }
 
@@ -1474,8 +1543,7 @@ static int corpus_search (lua_State *L) {
     lua_Integer place = (lua_Integer)(n - j);
     lua_pushinteger(L, (lua_Integer)c->ids[worst.row]);
     lua_rawseti(L, ids, place);
-    lua_pushnumber(L, metric == L2 ? sqrt(-(double)worst.key)
-                                   : (double)worst.key);
+    lua_pushnumber(L, metric == L2 ? sqrt(-worst.key) : worst.key);
     lua_rawseti(L, scores, place);
   }
   return 2;
@@ -1748,8 +1816,8 @@ static int corpus_kmeans (lua_State *L) {
 
 /* nearest(centroids, v, n): the 1-based indexes of the n centroids with
  * the highest inner product with v, best first, ties to the lower. The
- * query and every centroid hold finite numbers; a product that is not
- * a number (infinity minus infinity) scores worst. */
+ * query and every centroid hold finite numbers; a float sum that [`lost`]
+ * its value is redone in double, as a corpus search's is. */
 static int vector_nearest (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
   size_t vlen;
@@ -1768,7 +1836,7 @@ static int vector_nearest (lua_State *L) {
     luaL_argcheck(L, isfinite(q[i]), 2, "a vector holds finite numbers");
   }
   /* The scores, then one byte per centroid saying it is already taken. */
-  float *sims = lua_newuserdatauv(L, k * (sizeof *sims + 1), 0);
+  double *sims = lua_newuserdatauv(L, k * (sizeof *sims + 1), 0);
   unsigned char *taken = (unsigned char *)(sims + k);
   memset(taken, 0, k);
   float *row = lua_newuserdatauv(L, vlen + sizeof(float), 0);
@@ -1784,7 +1852,8 @@ static int vector_nearest (lua_State *L) {
     for (size_t i = 0; i < dims; i++) {
       luaL_argcheck(L, isfinite(row[i]), 1, "a vector holds finite numbers");
     }
-    sims[j] = score(q, row, dims);
+    float product = dot(q, row, dims);
+    sims[j] = lost(product) ? dot_wide(q, row, dims) : (double)product;
   }
   lua_createtable(L, 0, 0);
   for (lua_Integer r = 1; r <= want; r++) {
@@ -1951,8 +2020,7 @@ static struct corpus block_corpus (const struct block *b) {
 
 /* Scores every row of `b` and offers the keys to `heap`. Returns false
  * when a signal stopped it, after the first row and every few hundred
- * since. A row whose key is not a number is no hit, as in a corpus search
- * (see the TODO there on sums that overflow).
+ * since.
  *
  * TODO: once a caller searches more blocks than a full scan suits: give a
  * block a bit vector per row beside its vectors, so that
@@ -1964,15 +2032,14 @@ static bool scan_block (const struct block *b, const struct query *q, enum metri
   heap->ids = rows.ids;
   for (size_t row = 0; row < rows.count; row++) {
     if ((row & CHECK_EVERY) == 0 && check_interrupt()) return false;
-    float key = row_key(&rows, row, q, metric);
-    if (isnan(key)) continue;
+    double key = row_key(&rows, row, q, metric);
     /* A cosine ranks by the distance it reports, 1 less its clamped
      * similarity, negated so that higher is nearer: rows at the same
      * distance, one that rounded past 1 and one that did not, or two so
      * near 0 that 1 less them is 1, must rank by their ids. A vector
      * without a direction keeps its key of -infinity, which ranks last. */
     double rank = key;
-    if (metric == COSINE && key != -INFINITY) rank = (double)fmaxf(-1.0f, fminf(1.0f, key)) - 1.0;
+    if (metric == COSINE && key != -INFINITY) rank = fmax(-1.0, fmin(1.0, key)) - 1.0;
     struct hit hit = {rank, row};
     offer(heap, hit);
   }

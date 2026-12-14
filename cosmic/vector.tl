@@ -79,7 +79,10 @@ local raw = require("cosmic.internal.vector")
 local record Vector
   --- The k nearest, best first: ids and scores side by side. A score is
   --- the inner product or cosine similarity (higher is nearer) or, for
-  --- `l2`, the distance (lower is nearer).
+  --- `l2`, the distance (lower is nearer). It is summed in float, and a
+  --- sum that overflows or underflows a float is redone in double, as the
+  --- SQL functions do; a cosine of a vector without a direction is
+  --- `-math.huge`.
   record Hits
     --- The ids of the rows, best first.
     ids: {integer}
@@ -277,8 +280,8 @@ end
 --- The 1-based index of the centroid nearest `v` by inner product (the
 --- cluster to store a row under). Ties go to the lower index. Raises on
 --- no centroids, on a centroid that is not a vector of `v`'s length, and
---- on `v` or a centroid holding a number that is not finite; a product
---- that overflows to not-a-number scores worst.
+--- on `v` or a centroid holding a number that is not finite. A sum past
+--- a float's range is redone in double, as `inner_product` in SQL does.
 function Vector.nearest(centroids: {string}, v: string): integer
   return assert(raw.nearest(centroids, v, 1)[1])
 end
