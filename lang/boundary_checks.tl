@@ -45,9 +45,8 @@
 --- ```
 ---
 --- with a statement for each field checked. A local takes the values as the targets would, so as many are given.
--- TODO: check the parameters of a function literal that takes its types from where it is passed, and the class a table
--- parameter is an instance of ([`Boundaries.Kinds.classes`]), once a report of either is shown to hold no row a test planted:
--- only the parameters a program types are checked, and only by the kinds of Lua value their types admit.
+-- TODO: check the class a table parameter is an instance of ([`Boundaries.Kinds.classes`]), once a report of it is shown
+-- to hold no row a test planted: a parameter is checked only by the kinds of Lua value its type admits.
 local Boundaries = require("lang.boundaries")
 local Check = require("lang.check")
 

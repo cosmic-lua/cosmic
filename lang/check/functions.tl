@@ -279,9 +279,11 @@ function Functions.function_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block,
         if f ~= nil then
           given = f.params[j]
         end
-        -- Only a type the program writes is a declaration to hold a value to: a function literal's parameter that takes
-        -- its type from the context (`table.sort(t, function(a, b) ... end)`) declares none.
-        if given ~= nil and p.type ~= nil and given.type.tag ~= "any" and binding.name ~= "self" then
+        -- A function literal's parameter that takes its type from the context (`table.sort(t, function(a, b) ... end)`)
+        -- is held to it as one the program writes: whoever calls the function was promised that type. One named `_` is
+        -- never read, so there is nothing to hold.
+        if given ~= nil and given.type.tag ~= "any" and binding.name ~= "self" and
+            (p.type ~= nil or binding.name ~= "_") then
           ctx.boundaries[binding.id] = {
             id = fn_id, role = "parameter", name = binding.name, param = j, owner = owner, type = given.type,
             optional = p.optional or given.omittable == true, at = Lexer.offset(ctx.tokens, whole.first),

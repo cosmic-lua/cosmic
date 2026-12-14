@@ -78,14 +78,18 @@ local function test_a_semicolon_in_a_file_name_does_not_split_the_spec()
   assert(checks[row.id] == 'if __cosmic_tc and __cosmic_mt(x) ~= "integer" then __cosmic_tc(2, "p;a,b.tl:1;h;x=integer", x) end', tostring(checks[row.id]))
 end
 
-local function test_a_parameter_the_program_gives_no_type_is_not_a_declaration()
+--- A function literal's parameter takes its type from where the literal is passed, and is held to it: the caller was
+--- promised that type.
+local function test_a_parameter_typed_by_where_its_literal_is_passed_is_checked()
   local source = table.concat({
     "local function each(items: {string}, visit: function(string, integer))",
     "end",
     "each({ \"a\" }, function(s, i) end)",
+    "each({ \"b\" }, function(_, j) end)",
     "",
   }, "\n")
-  assert(listed(source) == "each.items=table each.visit=function")
+  local got = listed(source)
+  assert(got == "each.items=table each.visit=function function.s=string function.i=integer function.j=integer", got)
 end
 
 local function test_two_parameters_of_one_name_are_not_passed_on()
