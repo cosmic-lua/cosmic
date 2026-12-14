@@ -20,6 +20,7 @@ local Sandbox = require("cosmic.sandbox")
 local _sqlite = require("cosmic.sqlite")
 local _store = require("cosmic.store")
 local test_child = require("build.test_child")
+local testing = require("cosmic.internal.testing")
 local Test = require("cosmic.test")
 local SeatbeltFixture = require("build.seatbelt_fixture")
 local Fake = require("cosmic.fake")
@@ -186,6 +187,39 @@ local function test_the_store_loads_a_module_after_the_restriction(tmp: string)
   assert(result.code == 0, out)
   assert(out:find("before=true\n", 1, true) ~= nil and out:find("restrict=true \n", 1, true) ~= nil, out)
   assert(out:find("loaded=true b\n", 1, true) ~= nil, out)
+end
+
+--- The child of the test below: what it learns of the test's process, whose pid it is given, before and after it is
+--- restricted, and of its own after.
+test_child.register("process seen", function(args: {string}): integer
+  local parent = assert(math.tointeger(tonumber(args[1])))
+  local function seen(name: string, pid: integer)
+    local path, _, errno, listed = testing.process_seen(pid)
+    print(name .. "=" .. tostring(path ~= nil) .. " " .. tostring(errno) .. " " .. tostring(listed))
+  end
+  seen("before", parent)
+  local restricted, why = Sandbox.restrict({})
+  print("restrict=" .. tostring(restricted) .. " " .. (if why == nil then "" else tostring(why) end))
+  seen("other", parent)
+  seen("own", Proc.pid())
+  return 0
+end)
+
+--- A restricted process is refused the path of another process's program (proc_pidpath) and finds it in no list of
+--- every pid (proc_listallpids), though it found both before: the profile denies `process-info*` but for itself
+--- (cosmic/sandbox/seatbelt.tl), which `(deny default)` alone does not.
+local function test_another_process_is_not_seen_by_a_restricted_process(tmp: string)
+  SeatbeltFixture.macos_only("a process")
+  local started = Test.cosmic(test_child.words(tmp, "cosmic.sandbox_restrict_seatbelt_test", "process seen",
+    { tostring(Proc.pid()) }), { env = Test.environment(), stdout = "capture", stderr = "stdout",
+      timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  local out = result.stdout or ""
+  assert(result.code == 0, out)
+  assert(out:find("before=true nil true\n", 1, true) ~= nil and out:find("restrict=true \n", 1, true) ~= nil, out)
+  -- EPERM: the profile's refusal, not a pid that is gone, which `before` rules out.
+  assert(out:find("other=false 1 false\n", 1, true) ~= nil, out)
+  assert(out:find("own=true nil", 1, true) ~= nil, out)
 end
 
 local function test_a_second_restriction_is_refused()

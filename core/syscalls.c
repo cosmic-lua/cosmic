@@ -261,9 +261,68 @@ static int start_memory (lua_State *L) {
   return 1;
 }
 
+/* What this process learns of the process `pid` by asking the system
+ * after it, as a held program would to find another's file and see that
+ * it is there: the path of its program (macOS's proc_pidpath, Linux's
+ * /proc/<pid>/exe), or nil, a message and the errno; and whether a listing
+ * of every pid (proc_listallpids; Linux's /proc) names it. A test of a
+ * Seatbelt profile's `process-info*` deny reads them: the listing names
+ * no target, so under the deny it lists no pid, this one's neither. */
+static int process_seen (lua_State *L) {
+  lua_Integer asked = luaL_checkinteger(L, 1);
+  if (asked <= 0 || asked > INT_MAX) return luaL_argerror(L, 1, "a pid is a positive integer");
+  pid_t pid = (pid_t)asked;
+#if defined(__APPLE__)
+  char path[PROC_PIDPATHINFO_MAXSIZE];
+#else
+  char path[PATH_MAX];
+#endif
+  bool listed = false;
+  int failure = 0;
+#if defined(__APPLE__)
+  errno = 0;
+  int length = proc_pidpath(pid, path, (uint32_t)sizeof path);
+  if (length <= 0) failure = errno != 0 ? errno : ESRCH;
+  else path[length < (int)sizeof path ? length : (int)sizeof path - 1] = '\0';
+  int room = proc_listallpids(NULL, 0);
+  if (room > 0) {
+    size_t size = ((size_t)room + 64) * sizeof(pid_t);
+    pid_t *pids = cosmic_malloc(size);
+    if (pids != NULL) {
+      int count = proc_listallpids(pids, (int)size);
+      for (int i = 0; i < count; i++) listed = listed || pids[i] == pid;
+      cosmic_free(pids);
+    }
+  }
+#else
+  char link[64];
+  snprintf(link, sizeof link, "/proc/%d/exe", (int)pid);
+  ssize_t length = readlink(link, path, sizeof path - 1);
+  if (length < 0) failure = errno;
+  else path[length] = '\0';
+  char dir[64];
+  snprintf(dir, sizeof dir, "/proc/%d", (int)pid);
+  struct stat held;
+  listed = stat(dir, &held) == 0;
+#endif
+  if (failure != 0) {
+    lua_pushnil(L);
+    lua_pushstring(L, cosmic_errno_describe(failure, NULL));
+    lua_pushinteger(L, failure);
+  } else {
+    lua_pushstring(L, path);
+    lua_pushnil(L);
+    lua_pushnil(L);
+  }
+  lua_pushboolean(L, listed);
+  return 4;
+}
+
 void cosmic_add_start_memory (lua_State *L) {
   lua_pushcfunction(L, start_memory);
   lua_setfield(L, -2, "start_memory");
+  lua_pushcfunction(L, process_seen);
+  lua_setfield(L, -2, "process_seen");
 }
 
 /* setenv and unsetenv copy what they are given, so the value Lua owns
