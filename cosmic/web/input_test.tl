@@ -6,6 +6,7 @@ local Shape = require("cosmic.shape")
 local Nodes = require("build.shape_nodes")
 local Stream = require("cosmic.stream")
 local Types = require("cosmic.web.types")
+local Test = require("cosmic.test")
 local Url = require("cosmic.url")
 local Web = require("cosmic.web")
 local Failure = require("cosmic.failure")
@@ -13,6 +14,14 @@ local Failure = require("cosmic.failure")
 --- A record node read as a map of untrusted values, which is all a hand-written record says of its type.
 local function dynamic(node: Shape.Node): Shape.Spec<{string:any}>
   return Nodes.loose(node)
+end
+
+--- A spec that is no record raises: there are no fields to bind the
+--- pairs to.
+local function test_bind_strings_of_a_spec_that_is_no_record_raises()
+  local spec = dynamic(Nodes.list(Nodes.integer))
+  local q = assert(Url.decode_query("a=1"))
+  Test.raises(function() local _ = Input.bind_strings(q, spec) end, "binds a record, not a list")
 end
 
 --- Why `invalid` refuses, or nil for none.

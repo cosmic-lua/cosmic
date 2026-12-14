@@ -786,6 +786,31 @@ local function test_a_symlink_round_trips_with_its_target_mode_and_time()
   assert(seen.link == "symlink:a.txt" and seen["a.txt"] == "file:") -- checked: map_field
 end
 
+--- A symlink whose stored target holds a NUL is refused when the archive
+--- opens: a target cut at the NUL would point elsewhere. The writer
+--- refuses one, so the archive is patched, its checksums with it.
+local function test_a_nul_byte_in_a_symlink_target_is_refused()
+  local function crc_of(text: string): integer
+    local probe = Stream.collect()
+    local pw = Zip.writer(probe)
+    assert(pw:add_file("p", text, { method = "store" }))
+    assert(pw:close())
+    return by_path(entries_of(assert(Zip.open_string(probe:result()))), "p").crc32
+  end
+  local c = Stream.collect()
+  local w = Zip.writer(c)
+  assert(w:add_symlink("link", "aXb"))
+  assert(w:close())
+  local raw = c:result():gsub("aXb", "a\0b")
+  local crc = string.pack("<I4", crc_of("aXb"))
+  local patched, copies = raw:gsub(crc:gsub("%p", "%%%0"), (string.pack("<I4", crc_of("a\0b")):gsub("%%", "%%%%")))
+  -- The local header's and the central directory's, and no other.
+  assert(copies == 2, tostring(copies))
+  raw = patched
+  local r, trouble = Zip.open_string(raw)
+  assert(r == nil and tostring(trouble):find("NUL byte in the target of symlink link", 1, true) ~= nil, tostring(trouble))
+end
+
 local function test_a_symlink_a_reader_would_refuse_is_refused_when_added()
   local w = Zip.writer(Stream.collect())
   local ok, trouble = w:add_symlink("l", string.rep("t", 4097))

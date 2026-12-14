@@ -163,6 +163,19 @@ local function test_a_same_site_value_out_of_its_three_raises()
   end
 end
 
+--- A max_age that is no integer raises: a fraction would be written as
+--- an attribute a browser drops. A checked run refuses it at the
+--- declared field first, so the test skips there.
+local function test_a_max_age_that_is_no_integer_raises()
+  if Test.mode().types_checked then
+    Test.skip("a checked run refuses a max_age that is no integer at the declared field first")
+  end
+  local unread = assert(load("local f, age = ...; return f('a', '1', { max_age = age })"))
+  for _, value in ipairs({ 1.5, "60" }) do
+    Test.raises(function() unread(Cookies.format, value) end, "cookies: max_age must be an integer")
+  end
+end
+
 local function test_set_appends_lines_and_leaves_the_response_alone_on_refusal()
   local res = Web.text("x")
   assert(Cookies.set(res, "a", "1"))

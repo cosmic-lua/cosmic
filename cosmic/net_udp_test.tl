@@ -129,3 +129,14 @@ local function test_what_is_no_datagram_raises()
   Test.raises(function() local _, _ = Net.datagram(Net.udp("127.0.0.1", 0), { timeout_ns = -1 }) end, "timeout_ns")
   Test.raises(function() local _, _ = socket:receive(-1) end, "timeout_ns")
 end
+
+--- A datagram past 65535 bytes raises, and one the system refuses (to
+--- the broadcast address, which a socket must be let send to) fails at
+--- once: a send that waited and tried again would spin until the
+--- runner's timeout ends the test.
+local function test_a_datagram_too_large_raises_and_one_refused_fails_at_once()
+  local sender <close> = bound()
+  Test.raises(function() local _, _ = sender:send(string.rep("x", 65536), sender.address) end, "at most 65535 bytes")
+  local none, why = sender:send("x", Net.udp("255.255.255.255", 9))
+  assert(none == nil and why.kind == "other", tostring(why))
+end

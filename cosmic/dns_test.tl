@@ -119,6 +119,18 @@ local function test_a_label_holds_63_bytes_and_a_name_255()
   refused(message .. "\x01c\xc0\x0c\x00\x01\x00\x01")
 end
 
+--- A message of more questions than its 16-bit count holds is refused,
+--- not written with the count wrapped.
+local function test_a_message_of_too_many_questions_is_refused()
+  local query = Dns.query("example.com", Dns.A, 1)
+  local many: mut {Dns.Question} = {}
+  for i = 1, 65536 do
+    many[i] = query.questions[1]!
+  end
+  local wire, why = Dns.encode({ ...query, questions = many })
+  assert(wire == nil and tostring(why):find("65535 questions at most", 1, true) ~= nil, tostring(why))
+end
+
 local function test_a_query_is_these_bytes()
   local wire = assert(Dns.encode(Dns.query("example.com", Dns.A, 0x1234)))
   assert(wire == "\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" .. "\x07example\x03com\x00" .. "\x00\x01\x00\x01")

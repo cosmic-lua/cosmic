@@ -11,6 +11,7 @@ local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Key = require("cosmic.key")
+local Test = require("cosmic.test")
 local Json = require("cosmic.json")
 local acme_fixture = require("build.acme_fixture")
 local rsa_fixture = require("build.rsa_fixture")
@@ -48,6 +49,19 @@ local function client_of(server: Server, key?: Key.Secret): Acme.Client
     request = server.request,
     pause = no_pause,
   })
+end
+
+--- A directory that is no string raises, naming the option. A checked
+--- run refuses it at the declared field first, so the test skips there.
+local function test_a_directory_that_is_no_string_raises()
+  if Test.mode().types_checked then
+    Test.skip("a checked run refuses a directory that is no string at the declared field first")
+  end
+  local unread = assert(load("local f, key, dir = ...; return f({ directory = dir, key = key })"))
+  local key = Key.generate("p256")
+  for _, value in ipairs({ 443, false }) do
+    Test.raises(function() unread(Acme.client, key, value) end, "opts.directory is the directory's URL")
+  end
 end
 
 local function test_issue_answers_the_chain_after_an_http_01_challenge()

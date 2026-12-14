@@ -30,6 +30,12 @@ local function test_a_missing_or_malformed_path_is_a_miss_with_a_reason()
   end
 end
 
+--- An empty root names no directory (joined, its paths would start at
+--- /): it raises.
+local function test_directory_refuses_an_empty_root()
+  Test.raises(function() local _ = Assets.directory("") end, "root is not a path")
+end
+
 local function test_memory_refuses_a_key_that_is_no_relative_path()
   assert(Test.raises(function() Assets.memory({ ["/abs"] = "x" }) end):find("absolute", 1, true))
   assert(Test.raises(function() Assets.memory({ ["../up"] = "x" }) end):find("'..'", 1, true))
