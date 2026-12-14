@@ -481,14 +481,27 @@ __attribute__((cold, noinline)) static double squared_l2_f16_wide (const _Float1
   return total;
 }
 
-/* Whether a float sum is one to redo in double: it overflowed (or, from
- * infinities of mixed signs, is not a number), or its size is below a
- * normal float's, where products like 1e-30 * 1e-30 are lost. Two
- * comparisons of the sum, which a scan of 768-dimension rows did not
- * measure (within 2% on every storage and metric). */
+/* Whether a corpus kernel's float sum is one to redo in double: it
+ * overflowed (or, from infinities of mixed signs, is not a number), or
+ * it is a subnormal, where products like 1e-30 * 1e-20 lost their
+ * digits. A sum of exactly 0 is kept, unlike the SQL functions': it is
+ * what an orthogonal or sparse row sums to, and redoing those measured
+ * 3 to 130 times slower a scan of one-hot rows. It is wrong only where
+ * every product underflowed, by at most 1e-45 a dimension, which a
+ * cosine redoes (see [`row_key`]). Three comparisons of the sum, which
+ * scans of dense and of one-hot rows did not measure (within 4%, the
+ * noise of the VM measured on, on every storage and metric). */
 static bool lost (float sum) {
   float size = fabsf(sum);
-  return !(size >= FLT_MIN && size <= FLT_MAX);
+  return !(size >= FLT_MIN && size <= FLT_MAX) && size != 0.0f;
+}
+
+/* Whether a cosine's float dot product of 0 may be products that all
+ * underflowed and, divided by short lengths, not 0: where 1 over the
+ * product of the lengths is past 1e30, the lost 1e-45s a dimension could
+ * reach 1e-12. */
+static bool short_zero (float product, float mine, float theirs) {
+  return product == 0.0f && (double)mine * (double)theirs >= 1e30;
 }
 
 static double l1_wide (const float *a, const float *b, size_t n) {
@@ -1209,8 +1222,9 @@ static unsigned hamming (const unsigned char *a, const unsigned char *b,
 }
 
 /* A hit as the heap holds it: higher key is better, and between equal
- * keys the lower id. The key is a double so that a ranking by a distance
- * can keep the distance's own ties; a float key widens exactly. */
+ * keys the lower id. The key is a double: a float sum widens exactly, a
+ * sum redone in double may be past a float's range, and a ranking by a
+ * distance keeps the distance's own ties. */
 struct hit {
   double key;
   size_t row;
@@ -1342,6 +1356,11 @@ static void query_init (struct query *q, const float *floats, size_t dims,
  * rows whose float sums are redone, and those whose length is too large
  * for 1 over it to be a normal float. */
 __attribute__((cold, noinline)) static double cosine_wide (double product, double mine, double theirs) {
+  /* Only a hand-made block's row reaches here without a length (a
+   * stored inverse below a normal float over a vector of zeros): it has
+   * no direction. One holding a number that is not finite stays NaN, no
+   * hit. */
+  if (mine == 0.0 || theirs == 0.0) return -INFINITY;
   return product / mine / theirs;
 }
 
@@ -1389,7 +1408,8 @@ static double row_key (const struct corpus *c, size_t row, const struct query *q
         case COSINE: {
           if (c->inverse[row] == 0.0f || q->inverse == 0.0f) return -INFINITY;
           float product = dot(v, q->floats, dims);
-          if (lost(product) || c->inverse[row] < FLT_MIN || q->inverse < FLT_MIN) {
+          if (lost(product) || short_zero(product, c->inverse[row], q->inverse)
+              || c->inverse[row] < FLT_MIN || q->inverse < FLT_MIN) {
             return cosine_wide(dot_wide(v, q->floats, dims), row_length(c, row), q->length);
           }
           return (double)product * (double)c->inverse[row] * (double)q->inverse;
@@ -1410,7 +1430,8 @@ static double row_key (const struct corpus *c, size_t row, const struct query *q
         case COSINE: {
           if (c->inverse[row] == 0.0f || q->inverse == 0.0f) return -INFINITY;
           float product = dot_f16(v, q->floats, dims);
-          if (lost(product) || c->inverse[row] < FLT_MIN || q->inverse < FLT_MIN) {
+          if (lost(product) || short_zero(product, c->inverse[row], q->inverse)
+              || c->inverse[row] < FLT_MIN || q->inverse < FLT_MIN) {
             return cosine_wide(dot_f16_wide(v, q->floats, dims), row_length(c, row), q->length);
           }
           return (double)product * (double)c->inverse[row] * (double)q->inverse;
@@ -1673,12 +1694,12 @@ static void normalize_in_place (float *v, size_t n) {
   for (size_t d = 0; d < n; d++) v[d] = (float)((double)v[d] / norm);
 }
 
-/* The inner product with a NaN (infinity minus infinity, from floats
- * that are each finite) counted as the worst score, so every ranking
- * here agrees on what a score that is not a number is. */
-static float score (const float *a, const float *b, size_t n) {
+/* The inner product, its float sum redone in double where it [`lost`]
+ * its value, as `nearest` scores it, so that k-means assigns a row to
+ * the centroid `nearest` stores it under. */
+static double score (const float *a, const float *b, size_t n) {
   float s = dot(a, b, n);
-  return isnan(s) ? -INFINITY : s;
+  return lost(s) ? dot_wide(a, b, n) : (double)s;
 }
 
 /* The k-means++ weight of row i against a unit centroid: its squared
@@ -1687,7 +1708,7 @@ static float score (const float *a, const float *b, size_t n) {
 static float seed_weight (const struct corpus *c, size_t i, const float *cent,
                           float *scratch) {
   if (c->inverse[i] == 0.0f) return 0.0f;
-  float m = 2.0f - 2.0f * c->inverse[i] * score(row_floats(c, i, scratch), cent, c->dims);
+  float m = (float)(2.0 - 2.0 * (double)c->inverse[i] * score(row_floats(c, i, scratch), cent, c->dims));
   if (!(m > 0.0f)) return 0.0f;
   return m > 4.0f ? 4.0f : m;
 }
@@ -1769,13 +1790,13 @@ static int corpus_kmeans (lua_State *L) {
       if ((i & 63u) == 0 && check_interrupt()) return interrupted(L);
       if (c->inverse[i] == 0.0f) { best[i] = 1.0f; continue; }
       const float *x = row_floats(c, i, rowbuf);
-      float top = -INFINITY;
+      double top = -INFINITY;
       int32_t at = 0;
       for (size_t j = 0; j < kk; j++) {
-        float sim = score(x, cent + j * dims, dims);
+        double sim = score(x, cent + j * dims, dims);
         if (sim > top) { top = sim; at = (int32_t)j; }
       }
-      best[i] = top * c->inverse[i];
+      best[i] = (float)(top * (double)c->inverse[i]);
       if (assign[i] != at) { assign[i] = at; changed++; }
     }
     if (changed == 0) break;
@@ -1852,8 +1873,7 @@ static int vector_nearest (lua_State *L) {
     for (size_t i = 0; i < dims; i++) {
       luaL_argcheck(L, isfinite(row[i]), 1, "a vector holds finite numbers");
     }
-    float product = dot(q, row, dims);
-    sims[j] = lost(product) ? dot_wide(q, row, dims) : (double)product;
+    sims[j] = score(q, row, dims);
   }
   lua_createtable(L, 0, 0);
   for (lua_Integer r = 1; r <= want; r++) {
@@ -2033,6 +2053,9 @@ static bool scan_block (const struct block *b, const struct query *q, enum metri
   for (size_t row = 0; row < rows.count; row++) {
     if ((row & CHECK_EVERY) == 0 && check_interrupt()) return false;
     double key = row_key(&rows, row, q, metric);
+    /* A hand-made block's number that is not finite scores NaN, as a
+     * corpus's cannot: it is no hit. */
+    if (isnan(key)) continue;
     /* A cosine ranks by the distance it reports, 1 less its clamped
      * similarity, negated so that higher is nearer: rows at the same
      * distance, one that rounded past 1 and one that did not, or two so

@@ -316,12 +316,13 @@ end
 
 local function test_nearest_redoes_scores_past_a_float_in_double()
   local big = Vector.pack({ 3e38, 3e38 })
-  -- Every product is -infinity.
+  -- Every product is -1.8e77: past a float's range, so redone in double.
   local low = Vector.pack({ -3e38, -3e38 })
   assert(Vector.nearest({ big, big }, low) == 1)
   local all = Vector.nearest_n({ big, big, big }, low, 3)
   assert(#all == 3 and all[1] == 1 and all[2] == 2 and all[3] == 3)
-  -- Infinity less infinity in float is 0 in double, below the 2 of 1s.
+  -- Infinity less infinity in float is 0 in double, below the 6e38 the
+  -- other sums to (past a float's range too).
   local mixed = Vector.pack({ 3e38, -3e38 })
   local ranked = Vector.nearest_n({ big, Vector.pack({ 1, -1 }) }, mixed, 2)
   assert(ranked[1] == 2 and ranked[2] == 1)
