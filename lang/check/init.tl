@@ -1237,6 +1237,28 @@ local function literal_kind(e: Ast.Exp): boolean
   return k == "Nil" or k == "Boolean" or k == "Integer" or k == "Float" or k == "String" or k == "Table" or k == "FunctionLit"
 end
 
+--- The type a write of the field `name` of a value of the union `base` puts in: each member is a record or a class that
+--- declares the field `mut` with one type, the same in all of them. Nil where any is not.
+local function union_field(ctx: Ctx, base: Types.Union, name: string): Type?
+  local want: Type? = nil
+  for _, member in ipairs(base.members) do
+    if not ((member.tag == "named") and (member.decl.kind == "record" or member.decl.kind == "class")) then
+      return nil
+    end
+    local list = member_types(ctx, member, name)
+    local field = if list ~= nil then list[1] else nil end
+    if field == nil or field.method or not field.mut then
+      return nil
+    end
+    local put = put_in(ctx, member, field.type)
+    if want ~= nil and put ~= want then
+      return nil
+    end
+    want = put
+  end
+  return want
+end
+
 --- The place `target` writes, reporting what may not be written. It is the `at`th target of the statement `s`, which `removes`
 --- if it is the only one and gives it a literal nil. A write to an array that is no append, or is one in a statement that runs `runs_code`, is left in `pending`.
 local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: integer, removes: boolean, runs_code: boolean,
@@ -1275,13 +1297,25 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
       end
       return want, false
     end
+    if (base.tag == "union") then
+      local want = union_field(ctx, base, target.name)
+      if want ~= nil then
+        local value = s.values[at]
+        if ctx.quiet == 0 and want.tag ~= "any" and (value == nil or not literal_kind(value)) then
+          ctx.boundaries[target.id] = { id = s.id, role = "field", name = show(ctx, base) .. "." .. target.name,
+            param = at, owner = "", type = want, optional = false, at = Lexer.offset(ctx.tokens, s.first) }
+        end
+        return want, false
+      end
+    end
     local read = member_read(ctx, target, base, target.name)
     ctx.cands, ctx.cand_node = nil, nil
     if read.tag ~= "invalid" then
-      -- A union has no one field to write, and a string's functions are the library's.
+      -- A union has no one field to write, but one every member declares `mut` alike, and a string's functions are the library's.
       report(ctx, "field_fixed", target, subject(ctx, target) .. " is a field of " .. tq(ctx, base) ..
           ", which is fixed: only a record's `mut` field is written",
-        "narrow the value to one record, then write its `mut` field", { show(ctx, base) })
+        "narrow the value to one record, then write its `mut` field, or declare the field `mut`, of one type, in every " ..
+          "member", { show(ctx, base) })
     end
     return nil, false
   elseif (target.kind == "Index") then

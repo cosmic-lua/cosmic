@@ -671,7 +671,6 @@ local type TParam = Types.TParam
 local type Body = Types.Body
 local type DeclParam = Types.DeclParam
 local type Atom_tag = Types.Atom_tag
-local type Base = Types.Base
 local type FnSpec = Types.FnSpec
 local type Loader = Types.Loader
 
@@ -855,36 +854,13 @@ local function id_text(t: Type): string
   return tostring(t.id)
 end
 
--- TODO: write `t.digest = d` and the others of these in place, and drop the four setters, once the checker takes a
--- write of a field that every member of a union declares `mut` alike (it refuses one through the union now, so a
--- write is made through [`Types.Base`]).
-
-local function set_digest(b: Base, digest: string)
-  b.digest = digest
-end
-
-local function set_id(b: Base, id: integer)
-  b.id = id
-end
-
-local function set_owner(b: Base, owner: integer)
-  b.owner = owner
-end
-
-local function set_measure(b: Base, open: integer, has_mut: boolean, weight: integer, height: integer)
-  b.open = open
-  b.has_mut = has_mut
-  b.weight = weight
-  b.height = height
-end
-
 local function digest_text(t: Type): string
   local cached = t.digest
   if cached ~= "" then
     return cached
   end
   local d = Hash.hex_sha256(render(t, digest_text)):sub(1, DIGEST_LENGTH)
-  set_digest(t, d)
+  t.digest = d
   return d
 end
 
@@ -1532,7 +1508,10 @@ local function measure(t: Type)
     open = #t.tparams > 0 and math.max(0, open - 1) or open -- checked: and_ternary
   end
   -- A view does not reach through a named type or a function.
-  set_measure(t, open, changes and not ((t.tag == "named") or (t.tag == "fn")), weight, height + 1)
+  t.open = open
+  t.has_mut = changes and not ((t.tag == "named") or (t.tag == "fn"))
+  t.weight = weight
+  t.height = height + 1
 end
 
 --- The one type of a store with the parts of `candidate`: `candidate` itself, numbered, if it is
@@ -1556,7 +1535,7 @@ local function intern(store: Store, candidate: Type): Type
     error("types: a type nested deeper than " .. tostring(MAX_DEPTH), 3)
   end
   store.count = store.count + 1
-  set_id(candidate, store.count)
+  candidate.id = store.count
   store.types[store.count] = candidate
   store.interned[key] = candidate
   return candidate
@@ -1888,7 +1867,7 @@ function Types.forget(self: Store, decls: {Decl})
   end
   for _, t in ipairs(forgotten) do
     self.interned[render(t, id_text)] = nil
-    set_owner(t, 0)
+    t.owner = 0
   end
   local kept: mut {Decl} = {}
   for _, decl in ipairs(self.list) do
@@ -2777,7 +2756,7 @@ local function roll_back(store: Store, mark: Mark)
     local t = store.types[id]
     if t ~= nil then
       store.interned[render(t, id_text)] = nil
-      set_owner(t, 0)
+      t.owner = 0
     end
     store.types[id] = nil
   end
