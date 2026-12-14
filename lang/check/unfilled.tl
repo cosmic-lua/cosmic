@@ -1,10 +1,10 @@
 --- Empty tables that take their type from the first thing stored in them (`local rows = {}`, then `rows[#rows + 1] = row`).
 ---
 --- A local made from an empty literal that no type is written for is unfilled until the walk reaches the first statement
---- that stores into it: an index write (`rows[#rows + 1] = row`, `seen[name] = true`), a write of a field (`c.x = 1`), or
+--- that stores into it: an index write (`rows[#rows + 1] = row`, `seen[name] = true`), a field write (`c.x = 1`), or
 --- `table.insert(rows, row)`. That store gives the local the array or map of what it stores, as a declaration `local rows:
---- mut {T} = {}` would; a field's makes a map of string, whose fields the local writes and reads as the keys of their
---- names (`c.x` is `c["x"]`, `T?` where read). A read of the local before any store, with no array or map expected of it,
+--- mut {T} = {}` would. A field write makes a map of string. That local's fields are then the keys of their names, so
+--- `c.x` is `c["x"]` and is `T?` where read. A read of the local before any store, with no array or map expected of it,
 --- is refused: nothing says what it holds yet.
 
 local Ast = require("lang.ast")
@@ -189,15 +189,21 @@ function Unfilled.provisional(ctx: Ctx, appends: boolean, key: function(): Type)
   return nil
 end
 
---- A read `at` of one element of the name `e` (`seen[name]`), only asked whether it is there, where `e` is an unfilled local: the
---- table is held as an array or map of the key, with `never` as its element, so the read is `never?` and the table
---- stays unfilled for the store that follows. Nil where `e` is no unfilled local or the key says no array or map.
+--- A read `at` of one element of the name `e` (`seen[name]`, or a field, `c.x`), only asked whether it is there, where `e`
+--- is an unfilled local: the table is held as an array or map of the key, with `never` as its element, so the read is
+--- `never?` and the table stays unfilled for the store that follows. Nil where `e` is no unfilled local or the key says
+--- no array or map.
 function Unfilled.held_by_key(ctx: Ctx, e: Ast.Exp, at: Ast.Exp, key: function(): Type): Type?
   local id = unfilled_name(ctx, e)
   if id == nil or e.kind ~= "Name" or ctx.probes[at.id] ~= true then
     return nil
   end
-  return Unfilled.provisional(ctx, false, key)
+  local held = Unfilled.provisional(ctx, false, key)
+  if held ~= nil and at.kind == "Field" then
+    -- A field asked of it (`if c.x == nil`) is a key from here, as after a store by field name.
+    ctx.field_maps[id] = true
+  end
+  return held
 end
 
 --- `table.insert(list, value)` where `list` is an unfilled local: the local is an array of the value's type.
