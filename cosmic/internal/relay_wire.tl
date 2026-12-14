@@ -1289,8 +1289,11 @@ end
 
 --- The bytes of a TLS record header a reader has, judged as far as they
 --- go: a refusal, and the record's length once all five are there (0 until
---- then). A first record that is not a TLS handshake is `not_tls`; a later
---- one that is not is `malformed`.
+--- then). A first record that is not a TLS handshake is `not_tls`, unless
+--- it is another TLS record (an alert, a change_cipher_spec, application
+--- data, a heartbeat): a server may skip some (a warning alert) and read a
+--- hello after it, which the relay would carry unread, so it is `malformed`. A later record
+--- that is no handshake is `malformed` too.
 local function record_header(data: string, pos: integer, first: boolean): Header
   local have = #data - pos + 1
   local function wrong(why: string): relay_wire.Hello
@@ -1311,8 +1314,17 @@ local function record_header(data: string, pos: integer, first: boolean): Header
   if have < 1 then
     return { length = 0 }
   end
-  if data:byte(pos) ~= 22 then
-    return { refusal = wrong(("a record whose first byte 0x%02x is not a TLS handshake record"):format(String.byte_at(data, pos))), length = 0 }
+  local kind = String.byte_at(data, pos)
+  if first and kind ~= 22 and kind >= 20 and kind <= 24 then
+    if have < 2 then
+      return { length = 0 }
+    end
+    if data:byte(pos + 1) == 3 then
+      return { refusal = malformed(("a TLS record of content type %d before the ClientHello"):format(kind)), length = 0 }
+    end
+  end
+  if kind ~= 22 then
+    return { refusal = wrong(("a record whose first byte 0x%02x is not a TLS handshake record"):format(kind)), length = 0 }
   end
   if have < 2 then
     return { length = 0 }
