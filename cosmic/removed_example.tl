@@ -309,9 +309,6 @@ function Example.records_interfaces_methods()
   assert(friend("hello"):greet("Ada") == "hello, Ada")
 end
 
--- TODO: write the field read of a map in this example as a read by a key, once the language tour shows the replacement
--- and not the removed form; the marker on the line holds it until then.
-
 --- Enums are closed sets of literal strings. `{T}` is an array, `{K:V}` a map,
 --- and a record with a field for each position a fixed tuple.
 function Example.enums_arrays_maps_tuples()
@@ -327,12 +324,8 @@ function Example.enums_arrays_maps_tuples()
     count: integer
   end
   local pair: Pair = { label = "age", count = 9 }
-  assert(color == "red" and array[2] == 3 and map.answer == 42 and pair.label == "age") -- checked: map_field
+  assert(color == "red" and array[2] == 3 and map["answer"] == 42 and pair.label == "age")
 end
-
--- TODO: rewrite or retire the forms this example shows that the new grammar cuts (a union of two records, a test of a
--- record, a cast), once the language tour shows the replacements and not the removed forms; the markers on the lines
--- hold them until then.
 
 --- A union `A | B` accepts only values assignable to one member; operations
 --- must be valid for every member until control flow narrows it. Comparisons
@@ -341,30 +334,34 @@ end
 --- assert conditions narrow locals. A `type()` test narrows as `is` would:
 --- `any` to string, number, boolean or nil, and a union to the members of
 --- that Lua type ("number" covers integer too; `is integer` tells them
---- apart). Each accepts a variable, not an arbitrary expression. A union
---- may contain only one table type unless every table member is a
---- record/interface declared with a runtime discriminator using `where`. string|enum and unions of two enums
---- are rejected because their values are indistinguishable at runtime.
---- Narrowing tracks stable local bindings, not arbitrary mutable table fields.
---- `value as T` asks the checker to treat a value as T and adds no runtime check.
-function Example.unions_narrowing_casts()
+--- apart). Each accepts a local or a fixed field, not an arbitrary
+--- expression; a `mut` field narrows nothing, so copy it to a local first.
+--- Records in one union are told apart by a tag, a field of a literal type in
+--- each (`kind: "left"`), which `is` tests, or by a required field only one
+--- member declares; a union with neither is `untagged_union`, and an `is` the
+--- run time cannot tell is `is_on_record`. A union of enums, or of an enum and
+--- `string`, is the strings it holds. There is no cast (`cast_refused`):
+--- narrow the value with a test instead.
+function Example.unions_narrowing()
   local interface Named
     name: string
   end
   local record Left is Named
+    kind: "left"
     name: string
   end
   local record Right is Named
+    kind: "right"
     name: string
   end
-  local function side(value: Left | Right): string -- declared: untagged_union
-    if value is Left then return "L:" .. value.name end -- checked: is_on_record
+  local function side(value: Left | Right): string
+    if value is Left then return "L:" .. value.name end
     return "R:" .. value.name
   end
   local function render(value: (string | integer)?): string
     if value == nil then return "missing" end
     if value is integer then return tostring(value + 1) end
-    return string.upper(value as string) -- checked: cast_refused
+    return string.upper(value)
   end
   local function length(value: any): integer
     if type(value) ~= "string" then return 0 end
@@ -377,7 +374,7 @@ function Example.unions_narrowing_casts()
   local maybe: string? = ("present"):match("^p%a+$")
   assert(maybe ~= nil)
   local definitely: string = maybe
-  local left: Left = { name = "left" }
+  local left: Left = { kind = "left", name = "left" }
   assert(side(left) == "L:left" and definitely == "present" and render(nil) == "missing" and
       render(1) == "2" and render("ok") == "OK")
 end
