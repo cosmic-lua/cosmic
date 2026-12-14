@@ -214,10 +214,9 @@ local function test_public_key_pin_is_the_spki_hash()
   local bad = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
   local torn, after = Http.public_key_pin(pem(root) .. bad)
   assert(torn == nil and tostring(after) == "more than one certificate", tostring(after))
-  -- Taken: what fails here is the canned handshake, not the pin's shape.
-  -- TODO: show a pin the server's key does not hash to failing the
-  -- request, once a test can complete a TLS handshake: a canned first
-  -- flight stops before curl checks the pin, and cosmic serves no TLS.
+  -- Taken: what fails here is the canned handshake, not the pin's shape;
+  -- test_a_pin_the_servers_key_does_not_hash_to_fails_the_request checks
+  -- a pin against a real handshake.
   assert(verdict(root, { timeout_ns = Clock.seconds(60), pin = { want, want } }) == "trusted")
 end
 
@@ -262,8 +261,9 @@ end
 
 --- What a request to a TLS server of this run that presents b.pem, a
 --- real leaf for 127.0.0.1 signed by ca.pem, makes of it, trusting
---- `ca` alone (`roots = "none"`): the response's status, or nil and why.
-local function served(ca: string): (integer?, string)
+--- `ca` alone (`roots = "none"`), and its key pinned to `pin` when one
+--- is given: the response's status, or nil and why.
+local function served(ca: string, pin?: {string}): (integer?, string)
   local status: integer? = nil
   local why = "the server never got ready"
   assert(Net.serve{
@@ -284,7 +284,7 @@ local function served(ca: string): (integer?, string)
       local ok, raised: boolean, any = pcall(function()
         local port = assert(Array.at(addresses, 1).port)
         local got, trouble = Http.get("https://127.0.0.1:" .. tostring(port) .. "/",
-          { timeout_ns = Clock.seconds(20), roots = "none", ca = ca })
+          { timeout_ns = Clock.seconds(20), roots = "none", ca = ca, pin = pin })
         if got ~= nil then status, why = got.status, "" else why = tostring(trouble) end
       end)
       server:stop()
@@ -292,6 +292,22 @@ local function served(ca: string): (integer?, string)
     end,
   })
   return status, why
+end
+
+--- A pin is checked against the key the server presents in a full
+--- handshake: b.pem's own pin completes the request, and a pin of
+--- another key (ca.pem's, which signed b.pem) fails it, though the chain
+--- is trusted; a list holding b.pem's pin among others completes it.
+local function test_a_pin_the_servers_key_does_not_hash_to_fails_the_request()
+  local ca = fixture("ca.pem")
+  local own = assert(Http.public_key_pin(fixture("b.pem")))
+  local other = assert(Http.public_key_pin(ca))
+  local status, why = served(ca, { own })
+  assert(status == 204, why)
+  local refused_status, refused = served(ca, { other })
+  assert(refused_status == nil and refused:find("pin", 1, true) ~= nil, refused)
+  local either, either_why = served(ca, { other, own })
+  assert(either == 204, either_why)
 end
 
 --- A positive control for the canned first flights above, which infer
