@@ -242,6 +242,35 @@ local function test_a_client_signs_in_refreshes_and_steps_up()
   })
 end
 
+--- An empty client_id is refused where the auth is made: no sign-in could name the client.
+local function test_an_empty_client_id_raises()
+  local ok, why = pcall(McpOAuth.new, "https://mcp.example.com/mcp", { client_id = "",
+    open = function(_: string): (true) | (nil, Failure) return nil, Failure.new("not shown") end })
+  assert(not ok and tostring(why):find("opts.client_id is empty", 1, true) ~= nil, tostring(why))
+end
+
+--- A sign-in shown to no one never comes back: the call fails once wait_ns passes, saying so.
+local function test_a_sign_in_that_never_comes_back_times_out()
+  local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
+  local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
+    no_s256 = false, refuse_refreshed = false }
+  assert(HttpServer.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
+    on_ready = function(addresses: {Net.Address}, running: Net.Server)
+      local base = "http://127.0.0.1:" .. tostring(assert(addresses[1]).port)
+      handle = serving(base, seen)
+      local session = Client.http(base .. "/mcp", { timeout_ns = WAIT, oauth = { client_id = "test-client",
+        timeout_ns = WAIT, wait_ns = Clock.ms(200),
+        open = function(_: string): (true) | (nil, Failure) return true end } })
+      local none, why = session:call("read", {})
+      assert(none == nil and why.message:find("no sign-in came back in time", 1, true) ~= nil, tostring(why))
+      assert(why.message:find("waiting for the sign-in", 1, true) == nil, tostring(why))
+      running:stop()
+    end,
+  })
+end
+
 --- An endpoint that is not https off this machine, or that names a user or a fragment, is refused where the client is
 --- made.
 local function test_a_client_of_an_endpoint_that_is_not_secure_raises()
