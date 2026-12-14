@@ -632,7 +632,7 @@ end
 --- could not: its own removal names each path whole.
 local function remove_deep(tmp: string)
   enter_deep(tmp)
-  sys.unlink("s.sock")
+  local _, _ = sys.unlink("s.sock")
   for _ = 1, DEEP_LEVELS do
     assert(sys.chdir(".."))
     assert(sys.rmdir(DEEP_PART))

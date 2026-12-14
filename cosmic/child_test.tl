@@ -97,7 +97,7 @@ local function test_a_start_past_the_descriptor_limit_names_it(tmp: string)
     child, trouble = started, tostring(why)
   end)
   assert(sys.setrlimit(sys.RLIMIT_NOFILE, limits.soft, limits.hard))
-  sys.close(null)
+  local _, _ = sys.close(null)
   assert(ok, tostring(raised))
   assert(child == nil, "started past the limit")
   assert(trouble:find("handed descriptor 255", 1, true) ~= nil and

@@ -277,7 +277,7 @@ local function invoke(root: string, env: {string:string}, phases: {string}, uid?
   seams.env_all = function(): {string:string} return env end
   -- A credentialed run makes its runtime copy under /tmp, which a sandboxed
   -- test cannot write: it goes under the test's TMPDIR instead.
-  seams.sys_mkdtemp = function(template: string): string?, string, integer
+  seams.sys_mkdtemp = function(template: string): (string) | (nil, string, integer)
     local tmpdir = env["TMPDIR"]
     if template:sub(1, 26) == "/tmp/cosmic-local-runtime." and tmpdir ~= nil then
       return mkdtemp(tmpdir .. template:sub(5))
@@ -757,12 +757,13 @@ local function test_runtime_copy_failure_cleans_up_before_any_credential_child(t
   seams.proc_user = function(_name: string): Proc.User?, string
     return { uid = 65532, gid = 65532 }, ""
   end
-  seams.sys_mkdtemp = function(template: string): string?, string, integer
+  seams.sys_mkdtemp = function(template: string): (string) | (nil, string, integer)
     local path, why, errno = mkdtemp(template)
-    if template:find("cosmic-local-runtime", 1, true) then scratch.value = path or "" end
-    return path, why, errno
+    if path == nil then return nil, why, errno end
+    if template:find("cosmic-local-runtime", 1, true) then scratch.value = path end
+    return path
   end
-  seams.sys_pread = function(_fd: integer, _count: integer, _offset: integer): string?, string, integer
+  seams.sys_pread = function(_fd: integer, _count: integer, _offset: integer): (string) | (nil, string, integer)
     return nil, "injected runtime read failure", 5
   end
   local tried = trying(root, env, { "build" }, 0)
@@ -777,7 +778,7 @@ local function test_ordinary_runner_creates_no_runtime_handoff(tmp: string)
   local seams = Local.calls()
   local mkdtemp = seams.sys_mkdtemp
   local copies: Count = { value = 0 }
-  seams.sys_mkdtemp = function(template: string): string?, string, integer
+  seams.sys_mkdtemp = function(template: string): (string) | (nil, string, integer)
     if template:find("cosmic-local-runtime", 1, true) then copies.value = copies.value + 1 end
     return mkdtemp(template)
   end
@@ -881,10 +882,11 @@ local function test_a_successful_credentialed_run_removes_its_runtime_copy(tmp: 
   seams.proc_user = function(_name: string): Proc.User?, string
     return { uid = 65532, gid = 65532 }, ""
   end
-  seams.sys_mkdtemp = function(template: string): string?, string, integer
+  seams.sys_mkdtemp = function(template: string): (string) | (nil, string, integer)
     local path, why, errno = mkdtemp(template)
-    if template:find("cosmic-local-runtime", 1, true) then scratch.value = path or "" end
-    return path, why, errno
+    if path == nil then return nil, why, errno end
+    if template:find("cosmic-local-runtime", 1, true) then scratch.value = path end
+    return path
   end
   seams.child_run = function(words: {string}, options?: Child.Options): Child.Result?, string
     if options == nil or options.credentials == nil then return run(words, options) end

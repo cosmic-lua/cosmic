@@ -795,7 +795,8 @@ function worker.main(given?: {string}): integer
   local output, output_why = sys.dup(2)
   local null, null_why = sys.open("/dev/null", sys.O_RDWR)
   if input == nil or out == nil or output == nil or null == nil then
-    local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. input_why .. out_why .. output_why .. null_why .. "\n")
+    local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. (input_why or "") .. (out_why or "") ..
+        (output_why or "") .. (null_why or "") .. "\n")
     return 1
   end
   local _, _ = sys.dup2(null, 0)

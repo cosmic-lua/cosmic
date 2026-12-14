@@ -172,8 +172,11 @@ end
 --- A position wants what every list of its length, or longer, declares there (a last call may give the rest): a `return`
 --- of one value of a function that answers `(integer) | (nil, string)` holds it to `integer | nil`, and one of two to the
 --- second list alone.
+--- A position wants what the lists of the return's length declare there; a return of names only (`return a, why`),
+--- which passes values on, wants what every list allows, since a run sees a shorter list as one with nils after its
+--- values.
 local function test_a_position_wants_what_the_lists_of_the_return_s_length_declare()
-  assert(returned(table.concat({
+  local got = returned(table.concat({
     "local function f(a: integer, why: string): integer | nil, string",
     "  if a > 0 then",
     "    return a, why",
@@ -187,8 +190,16 @@ local function test_a_position_wants_what_the_lists_of_the_return_s_length_decla
     "  local none: nil = nil",
     "  return none, why",
     "end",
+    "local function h(a: integer?, why: string): (integer) | (nil, string)",
+    "  if a == nil then",
+    "    return nil, why",
+    "  end",
+    "  return a",
+    "end",
     "",
-  }, "\n")) == "f:1=integer|nil f:2=string f:1=integer|nil f:2=string g:1=integer|nil g:1=nil g:2=string")
+  }, "\n"))
+  assert(got == "f:1=integer|nil f:2=string f:1=integer|nil f:2=string g:1=integer|nil g:1=integer|nil g:2=string|nil " ..
+      "h:2=string h:1=integer|nil", got)
 end
 
 local function test_a_return_binds_the_values_up_to_the_last_checked_and_checks_them()

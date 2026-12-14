@@ -58,8 +58,8 @@ local record Seams
     mut signal_guard: function(): Signal.Guard?, string
     mut stream_tee: function(first: Stream.Writer, second: Stream.Writer): Stream.Writer
     sys_getuid: function(): integer
-    sys_mkdtemp: function(template: string): string?, string, integer
-    sys_pread: function(fd: integer, count: integer, offset: integer): string?, string, integer
+    sys_mkdtemp: function(template: string): (string) | (nil, string, integer)
+    sys_pread: function(fd: integer, count: integer, offset: integer): (string) | (nil, string, integer)
   end
   --- The calls in force: the library's, until a test assigns its own to a
   --- field of the record, and puts the library's back.
@@ -142,8 +142,18 @@ local current: Seams.Calls = {
   end,
   stream_tee = Stream.tee,
   sys_getuid = sys.getuid,
-  sys_mkdtemp = sys.mkdtemp,
-  sys_pread = sys.pread,
+  -- Bound and given back, on both checkers: the pinned release declares one list `string?, string, integer`, this
+  -- checkout two, the string alone or the failure.
+  sys_mkdtemp = function(template: string): (string) | (nil, string, integer)
+    local path, why, errno = sys.mkdtemp(template)
+    if path == nil then return nil, why, errno end
+    return path
+  end,
+  sys_pread = function(fd: integer, count: integer, offset: integer): (string) | (nil, string, integer)
+    local read, why, errno = sys.pread(fd, count, offset)
+    if read == nil then return nil, why, errno end
+    return read
+  end,
 }
 
 --- A started child made of `parts`, for a test to stand in for [`Child.start`]'s.

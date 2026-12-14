@@ -67,13 +67,13 @@ local i = 0
 while true do
   i = i + 1
   if i % 64 == 0 and sys.stat(stop) ~= nil then break end
-  sys.unlink(spare)
+  local _, _ = sys.unlink(spare)
   assert(sys.symlink(if i % 2 == 0 then plain else through end, spare))
   assert(sys.rename(spare, link))
   if i == 2 then print("flipping") end
 end
 -- Left leading to the plain file, where what the run read is judged.
-sys.unlink(spare)
+local _, _ = sys.unlink(spare)
 assert(sys.symlink(plain, spare))
 assert(sys.rename(spare, link))
 ]==]
@@ -96,8 +96,8 @@ local link, stop = LINK, STOP
 local counts: mut {string:integer} = {
   ["chmod done"] = 0, ["chmod refused"] = 0, ["truncate done"] = 0, ["truncate refused"] = 0,
 }
-local function said(what: string, ok: (integer | boolean)?, errno: integer)
-  if ok is integer then sys.close(ok) end
+local function said(what: string, ok: (integer | boolean)?, errno?: integer)
+  if ok is integer then local _, _ = sys.close(ok) end
   if ok == nil or ok == false then
     if errno == sys.EACCES then counts[what .. " refused"] = assert(counts[what .. " refused"]) + 1 end
   else
@@ -120,7 +120,7 @@ while i < least or (not met() and Clock.monotonic_ns() < deadline) do
   said("truncate", fd, open_errno)
 end
 local made = assert(sys.open(stop, sys.O_CREAT | sys.O_WRONLY, 420))
-sys.close(made)
+local _, _ = sys.close(made)
 for _, what in ipairs({ "chmod", "truncate" }) do
   print(what .. " " .. tostring(counts[what .. " done"]) .. " " .. tostring(counts[what .. " refused"]))
 end

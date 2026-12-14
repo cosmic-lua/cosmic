@@ -2230,7 +2230,8 @@ local function test_a_watched_group_is_named_while_it_runs_and_its_failure_kept(
 end
 
 local function gone(pid: integer): boolean
-  return not sys.kill(pid, 0)
+  local alive, _ = sys.kill(pid, 0)
+  return not alive
 end
 
 local function pid_of(path: string): integer

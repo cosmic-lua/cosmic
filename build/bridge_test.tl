@@ -48,8 +48,8 @@ local function mid_run()
   local action, path = (sys.getenv("MID_RUN") or ""):match("^(%a+):(.*)$")
   if action == "write" then
     local fd = assert(sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 420))
-    sys.write(fd, "-- changed while the bridge ran\n")
-    sys.close(fd)
+    local _, _ = sys.write(fd, "-- changed while the bridge ran\n")
+    local _, _ = sys.close(fd)
   elseif action == "remove" then
     assert(sys.unlink(path))
   end

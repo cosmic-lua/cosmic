@@ -51,9 +51,9 @@ return function(argv: {string}): integer
   end
   for _, dir in ipairs(dirs) do
     local read, _ = sys.open(dir .. "/f", sys.O_RDONLY)
-    if read ~= nil then sys.close(read) end
+    if read ~= nil then local _, _ = sys.close(read) end
     local written, _ = sys.open(dir .. "/f", sys.O_WRONLY)
-    if written ~= nil then sys.close(written) end
+    if written ~= nil then local _, _ = sys.close(written) end
     local made, _ = sys.mkdir(dir .. "/made", 0x1ed)
     local made_it: boolean = made == true
     print(dir .. " r=" .. tostring(read ~= nil) .. " w=" .. tostring(written ~= nil) ..

@@ -1,51 +1,93 @@
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
-local function value_failure(value: any, trouble: string, errno: integer)
+local function value_failure(value: any, trouble?: string, errno?: integer)
   assert(value == nil)
-  assert(trouble ~= "")
-  assert(errno > 0)
+  assert(trouble ~= nil and trouble ~= "")
+  assert(errno ~= nil and errno > 0)
 end
 
-local function effect_failure(value: boolean, trouble: string, errno: integer)
+local function effect_failure(value: boolean, trouble?: string, errno?: integer)
   assert(value == false)
-  assert(trouble ~= "")
-  assert(errno > 0)
+  assert(trouble ~= nil and trouble ~= "")
+  assert(errno ~= nil and errno > 0)
 end
 
 local function test_terminal_failures_keep_their_declared_shapes()
-  value_failure(sys.tcgetattr(-1))
-  value_failure(sys.winsize(-1))
-  effect_failure(sys.tcraw(-1))
-  effect_failure(sys.tcflush(-1))
-  effect_failure(sys.tcflush(-1, "input"))
-  effect_failure(sys.tcflush(-1, "output"))
-  effect_failure(sys.setwinsize(-1, 24, 80))
-  effect_failure(sys.controlling_terminal(-1))
+  do
+    local got, got_why, got_errno = sys.tcgetattr(-1)
+    value_failure(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.winsize(-1)
+    value_failure(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.tcraw(-1)
+    effect_failure(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.tcflush(-1)
+    effect_failure(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.tcflush(-1, "input")
+    effect_failure(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.tcflush(-1, "output")
+    effect_failure(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.setwinsize(-1, 24, 80)
+    effect_failure(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.controlling_terminal(-1)
+    effect_failure(got, got_why, got_errno)
+  end
 end
 
 local function test_terminal_degenerate_arguments_raise()
-  Test.raises(function() sys.tcsetattr(-1, "") end)
-  Test.raises(function() sys.setwinsize(-1, -1, 80) end)
-  Test.raises(function() sys.setwinsize(-1, 24, 65536) end)
-  Test.raises(function() sys.tcgetattr(0x100000000) end)
-  Test.raises(function() sys.tcraw(0x100000000) end)
-  Test.raises(function() sys.tcflush(0x100000000) end)
-  Test.raises(function() sys.tcflush(-1, "sideways") end)
-  Test.raises(function() sys.winsize(0x100000000) end)
-  Test.raises(function() sys.setwinsize(0x100000000, 24, 80) end)
-  Test.raises(function() sys.controlling_terminal(0x100000000) end)
+  Test.raises(function() local _, _ = sys.tcsetattr(-1, "") end)
+  Test.raises(function() local _, _ = sys.setwinsize(-1, -1, 80) end)
+  Test.raises(function() local _, _ = sys.setwinsize(-1, 24, 65536) end)
+  Test.raises(function() local _, _ = sys.tcgetattr(0x100000000) end)
+  Test.raises(function() local _, _ = sys.tcraw(0x100000000) end)
+  Test.raises(function() local _, _ = sys.tcflush(0x100000000) end)
+  Test.raises(function() local _, _ = sys.tcflush(-1, "sideways") end)
+  Test.raises(function() local _, _ = sys.winsize(0x100000000) end)
+  Test.raises(function() local _, _ = sys.setwinsize(0x100000000, 24, 80) end)
+  Test.raises(function() local _, _ = sys.controlling_terminal(0x100000000) end)
 end
 
 local function test_non_terminal_is_refused_without_changing_session(tmp: string)
   local fd = assert(sys.open(tmp .. "/ordinary", sys.O_CREAT | sys.O_RDWR, 384))
   local group = assert(sys.getpgid(0))
-  value_failure(sys.tcgetattr(fd))
-  value_failure(sys.winsize(fd))
-  effect_failure(sys.tcraw(fd))
-  effect_failure(sys.tcflush(fd))
-  effect_failure(sys.setwinsize(fd, 24, 80))
-  effect_failure(sys.controlling_terminal(fd))
+  do
+    local got, got_why, got_errno = sys.tcgetattr(fd)
+    value_failure(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.winsize(fd)
+    value_failure(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.tcraw(fd)
+    effect_failure(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.tcflush(fd)
+    effect_failure(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.setwinsize(fd, 24, 80)
+    effect_failure(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.controlling_terminal(fd)
+    effect_failure(got, got_why, got_errno)
+  end
   assert(sys.getpgid(0) == group)
   assert(sys.close(fd))
 end
@@ -69,9 +111,12 @@ end
 
 local function test_ttyname_names_a_slave_and_refuses_a_descriptor_that_is_none(tmp: string)
   local fd = assert(sys.open(tmp .. "/ordinary", sys.O_CREAT | sys.O_RDWR, 384))
-  value_failure(sys.ttyname(fd))
+  do
+    local got, got_why, got_errno = sys.ttyname(fd)
+    value_failure(got, got_why, got_errno)
+  end
   assert(sys.close(fd))
-  Test.raises(function() sys.ttyname(0x100000000) end)
+  Test.raises(function() local _, _ = sys.ttyname(0x100000000) end)
   local pty, _ = sys.openpty()
   if pty == nil then Test.skip("this worker has no pty devices to open") end
   assert(pty)

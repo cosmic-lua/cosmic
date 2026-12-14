@@ -2214,12 +2214,8 @@ function Orchestration.seed_compiles(env: {string:string},
     if kind == "dir" then path = Fs.dirname(source) end
     -- A link to the directory is followed, as shared_compiles' `private`
     -- follows it; one to the file is not.
-    local st, stat_trouble: sys.Stat?, string = nil, ""
-    if kind == "file" then
-      st, stat_trouble = sys.lstat(path)
-    else
-      st, stat_trouble = sys.stat(path)
-    end
+    local look = if kind == "file" then sys.lstat else sys.stat end
+    local st, stat_trouble = look(path)
     if st == nil then return false, path .. ": " .. stat_trouble end
     if st.kind ~= kind then
       return false, path .. ": not a " .. (if kind == "dir" then "directory" else kind end)

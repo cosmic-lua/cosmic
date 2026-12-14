@@ -824,8 +824,14 @@ local function shared_core(core: string): string?, string
       local staged = SHARED_CORES .. "/.staged-" .. tostring(sys.getpid())
       local wrote, write_trouble = Fs.write(staged, data, 0x16d)
       local ok, trouble = wrote == true, if wrote then "" else tostring(write_trouble) end
-      if ok then ok, trouble = sys.chmod(staged, 0x16d) end
-      if ok then ok, trouble = sys.rename(staged, copy) end
+      if ok then
+        local changed, change_trouble = sys.chmod(staged, 0x16d)
+        if not changed then ok, trouble = false, change_trouble end
+      end
+      if ok then
+        local renamed, rename_trouble = sys.rename(staged, copy)
+        if not renamed then ok, trouble = false, rename_trouble end
+      end
       if not ok then
         local _, _ = sys.unlink(staged)
         failure = copy .. ": " .. trouble
@@ -1297,7 +1303,10 @@ function Hold.nest_descriptors(slots: {integer:integer}): string
     -- The descriptors the runtime retains of its own (its artifact and core,
     -- which a relaunch hands on) are refused to every binding that takes a
     -- descriptor, a stat included, by raising; any other raise is rethrown.
-    local looked, st = pcall(sys.fstat, fd)
+    local looked, st = pcall(function(): sys.Stat?
+      local found, _ = sys.fstat(fd)
+      return found
+    end)
     if not looked and not tostring(st):find("retained", 1, true) then error(st, 0) end
     if not looked then
       return what .. " is one this runtime retains of its own (its artifact or core), which " ..

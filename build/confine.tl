@@ -77,17 +77,17 @@ end
 --- replace them on [`cosmic.sys`]'s shared table: none of this module's
 --- questions is its test's to bend.
 local record Calls
-  getcwd: function(): string?, string, integer
-  realpath: function(path: string): string?, string, integer
-  lstat: function(path: string): sys.Stat?, string, integer
-  stat: function(path: string): sys.Stat?, string, integer
-  readdir: function(path: string): {string:sys.Kind}?, string, integer
+  getcwd: function(): (string) | (nil, string, integer)
+  realpath: function(path: string): (string) | (nil, string, integer)
+  lstat: function(path: string): (sys.Stat) | (nil, string, integer)
+  stat: function(path: string): (sys.Stat) | (nil, string, integer)
+  readdir: function(path: string): ({string:sys.Kind}) | (nil, string, integer)
   getenv: function(name: string): string?
   environ: function(): {string:string}
-  access: function(path: string, mode: integer): boolean, string, integer
-  open: function(path: string, flags: integer, mode?: integer): integer?, string, integer
-  read: function(fd: integer, count: integer): string?, string, integer
-  close: function(fd: integer): boolean, string, integer
+  access: function(path: string, mode: integer): (true) | (false, string, integer)
+  open: function(path: string, flags: integer, mode?: integer): (integer) | (nil, string, integer)
+  read: function(fd: integer, count: integer): (string) | (nil, string, integer)
+  close: function(fd: integer): (true) | (false, string, integer)
 end
 --- The interpreter a program's start reads, as this module loads.
 local interpreter_of <const> = Interpreter.of
@@ -1059,7 +1059,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
     owned[#owned + 1] = directory
   end
   local entry: Entry = { own = owned, sandboxed = sandboxed == true, unseen = {}, ended = false }
-  process.spawn = function(options: raw_process.SpawnOptions): integer?, string, integer, string? -- checked: field_fixed
+  process.spawn = function(options: raw_process.SpawnOptions): (integer) | (nil, string, integer, string?) -- checked: field_fixed
     local path, environment, sandbox = options.path, options.environment, options.sandbox
     local cwd = options.cwd
     -- Declared as the real spawn is. For a process that started it returns
@@ -1098,7 +1098,8 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
         return nil, refuse(strict, path, "its own sandbox's unveil and offline",
           setup_trouble(trouble, stage), errno), errno, stage
       end
-      return pid, trouble, errno, stage
+      if pid == nil then return nil, trouble, errno, stage end
+      return pid
     end
     -- A sandbox of its own that does not both unveil and take the
     -- network -- one with promises alone, or grants and promises -- leaves the process
@@ -1211,9 +1212,8 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
         local pid, trouble, errno, stage = spawn(started_as(options, given_environment, start_in,
           { unveil = { reads = reads, writes = writes, host_proc = asked.getenv(HOST_PROC) == "1" },
             offline = true }))
-        if pid ~= nil or not cannot_confine(errno, stage) then
-          return pid, trouble, errno, stage
-        end
+        if pid ~= nil then return pid end
+        if not cannot_confine(errno, stage) then return nil, trouble, errno, stage end
         if declared_strict ~= nil then
           -- Nothing ran, and nothing runs in its place. A program exec
           -- could not have run unconfined either failed there, not in
@@ -1229,7 +1229,8 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
     -- test asked, a sandboxed worker's process with this one's sandbox
     -- and no more.
     local pid, trouble, errno, stage = spawn(started_as(options, environment, cwd, sandbox))
-    if pid == nil and errno == sys.ENOENT and sandbox == nil and in_sandbox() then
+    if pid ~= nil then return pid end
+    if errno == sys.ENOENT and sandbox == nil and in_sandbox() then
       -- Found nothing for what the worker's sandbox left out: the start
       -- fails as it would have, saying so, and every running stand-in
       -- hears it for a report its test's own message leaves it out of.
@@ -1245,7 +1246,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
         end
       end
     end
-    return pid, trouble, errno, stage
+    return nil, trouble, errno, stage
   end
   entered[#entered + 1] = entry
   return function(): string?

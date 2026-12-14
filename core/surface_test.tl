@@ -17,8 +17,8 @@ local function printed(tmp: string, fn: function()): string
   assert(sys.dup2(file, 1))
   local ok = pcall(fn) -- checked: alternatives_as_value
   assert(sys.dup2(saved, 1))
-  sys.close(saved)
-  sys.close(file)
+  assert(sys.close(saved))
+  assert(sys.close(file))
   assert(ok, "the printing raised")
   return (assert(Fs.read(path)))
 end

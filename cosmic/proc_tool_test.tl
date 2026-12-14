@@ -131,7 +131,7 @@ end
 --- though it moved since.
 local function test_the_relaunch_cwd_is_where_the_program_started(tmp: string)
   local _ = Test.relaunch()
-  local chunk = "local Proc = require('cosmic.proc') require('cosmic.sys').chdir('/') " ..
+  local chunk = "local Proc = require('cosmic.proc') assert(require('cosmic.sys').chdir('/')) " ..
     "print(assert(Proc.relaunch()).cwd)"
   local started = Test.cosmic({ "-e", chunk },
     { cwd = tmp, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })

@@ -274,7 +274,7 @@ say("sibling", outside, outside_why)
 local parent, parent_why = sys.kill(%d, 0)
 say("parent", parent, parent_why)
 ]], probe, probe, sibling.pid, sys.getpid())))
-  local alive = sys.kill(sibling.pid, 0)
+  local alive, _ = sys.kill(sibling.pid, 0)
   local _, _ = sibling:stop(sys.SIGKILL)
   assert(sibling:wait())
   local refused = "^false.*Operation not permitted"
@@ -385,7 +385,7 @@ local function test_the_filter_lets_a_process_lower_its_own_limits_unless_it_can
   local said = Restrict.in_child([[
 local fd = assert(sys.open("/proc/self/status", sys.O_RDONLY))
 local status = assert(sys.read(fd, 8192))
-sys.close(fd)
+local _, _ = sys.close(fd)
 local prm = assert(math.tointeger(tonumber(assert(status:match("CapPrm:%s*(%x+)")), 16)))
 say("capable", (prm >> 24) & 1 == 1)
 ]] .. restricted("{}", [[
@@ -453,7 +453,7 @@ local fd = assert(sys.open(%q, sys.O_RDONLY))
 local named, trouble = Sandbox.restrict({}, { fds = { fd } })
 say("named", named, if trouble == nil then "" else tostring(trouble) end)
 -- Reached whatever the grants say; the path is not.
-say("through", sys.read(fd, 10))
+say("through", assert(sys.read(fd, 10)))
 say("after", reads(%q))
 ]], tmp .. "/f", tmp .. "/f"))
   assert(said.lines["named"] == "true ", said.raw)

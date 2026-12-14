@@ -332,7 +332,8 @@ local function test_only_the_descriptors_named_reach_the_program(tmp: string)
   local named = under(probe, policy, { "fd-closed", "3" }, { timeout_ns = Child.FOREVER, fds = { [3] = kept } })
   -- The descriptor this process has open and does not name is shut in the child.
   local unnamed = under(probe, policy, { "fd-closed", tostring(dropped) }, { timeout_ns = Child.FOREVER, fds = { [3] = kept } })
-  local _, _ = sys.close(kept), sys.close(dropped)
+  local _, _ = sys.close(kept)
+  local _, _ = sys.close(dropped)
   -- fd-closed ends with status 1 for a descriptor that is open.
   assert(named.code == 1, "descriptor 3 should be open: " .. named.said)
   assert(dropped ~= 3 and unnamed.code == 0, "descriptor " .. tostring(dropped) .. " reached the child: " .. unnamed.said)

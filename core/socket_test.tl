@@ -179,7 +179,7 @@ end
 --- could not: its own removal names each path whole.
 local function remove_deep(tmp: string)
   enter_deep(tmp)
-  sys.unlink("s.sock")
+  local _, _ = sys.unlink("s.sock")
   for _ = 1, DEEP_LEVELS do
     assert(sys.chdir(".."))
     assert(sys.rmdir(DEEP_PART))
@@ -239,7 +239,7 @@ local function test_a_send_from_a_byte_sends_the_rest()
   end
   assert(got == "abdef", got)
   for _, from in ipairs({ 0, 8, math.mininteger, math.maxinteger }) do
-    Test.raises(function() raw.send(client:fd(), "abcdef", from) end, "out of range")
+    Test.raises(function() local _, _ = raw.send(client:fd(), "abcdef", from) end, "out of range")
   end
 end
 
@@ -355,12 +355,14 @@ local function test_descriptor_passing_runtime_failures_and_argument_checks(tmp:
   local wrong_read, _, wrong_read_errno = raw.recvfds(original:fd(), 1)
   assert(wrong_read == nil and wrong_read_errno == sys.EAFNOSUPPORT)
   for _, count in ipairs({ 0, 17, math.maxinteger }) do
-    local ok, why = pcall(raw.recvfds, receiver:fd(), count)
+    local ok, why = pcall(function()
+      local _, _ = raw.recvfds(receiver:fd(), count)
+    end)
     assert(not ok and tostring(why) ~= "")
   end
   local no_descriptors: {integer} = {}
-  assert(not pcall(raw.sendfds, sender:fd(), no_descriptors)) -- checked: alternatives_as_value
-  assert(not pcall(raw.sendfds, sender:fd(), { math.maxinteger })) -- checked: alternatives_as_value
+  Test.raises(function() local _, _ = raw.sendfds(sender:fd(), no_descriptors) end)
+  Test.raises(function() local _, _ = raw.sendfds(sender:fd(), { math.maxinteger }) end)
   assert(receiver:close())
   local ended, _, ended_errno = raw.sendfds(sender:fd(), { original:fd() })
   assert(ended == false and ended_errno == sys.EPIPE)
@@ -419,11 +421,11 @@ local function test_multicast_raw_calls_refuse_a_stream_descriptor_and_a_misname
   assert(not loop and loop_why == wrong, loop_why)
   local bound <close> = assert(raw.datagram({ kind = "udp", host = "127.0.0.1", port = 0 }))
   local fd = bound:fd()
-  Test.raises(function() raw.membership(fd, "239.255.77.20", 1, true) end, "numeric addresses")
-  Test.raises(function() raw.membership(fd, "ff15::7720", "127.0.0.1", true) end, "by its index")
-  Test.raises(function() raw.membership(fd, "ff15::7720", -1, true) end, "an interface index is from 0")
-  Test.raises(function() raw.multicast_interface(fd, 1) end, "numeric addresses")
-  Test.raises(function() raw.multicast_hops(fd, 256) end, "hops must be from 0 to 255")
+  Test.raises(function() local _, _ = raw.membership(fd, "239.255.77.20", 1, true) end, "numeric addresses")
+  Test.raises(function() local _, _ = raw.membership(fd, "ff15::7720", "127.0.0.1", true) end, "by its index")
+  Test.raises(function() local _, _ = raw.membership(fd, "ff15::7720", -1, true) end, "an interface index is from 0")
+  Test.raises(function() local _, _ = raw.multicast_interface(fd, 1) end, "numeric addresses")
+  Test.raises(function() local _, _ = raw.multicast_hops(fd, 256) end, "hops must be from 0 to 255")
   -- Nil is the interface the system chooses, in either family's form.
   assert(raw.multicast_interface(fd))
   local unjoined, unjoined_why = raw.membership(fd, "239.255.77.20", nil, false)
@@ -446,7 +448,9 @@ local function test_multicast_raw_settings_read_back_what_each_call_set()
   assert(raw.multicast_interface(fd, "127.0.0.1"))
   local routed = assert(raw.multicast_settings(fd))
   assert(routed.interface == "127.0.0.1" and routed.hops == 7 and routed.loop == false, tostring(routed.interface))
-  assert(raw.multicast_hops(fd, 0) and raw.multicast_hops(fd, 255) and raw.multicast_loop(fd, true))
+  assert(raw.multicast_hops(fd, 0))
+  assert(raw.multicast_hops(fd, 255))
+  assert(raw.multicast_loop(fd, true))
   local last = assert(raw.multicast_settings(fd))
   assert(last.interface == "127.0.0.1" and last.hops == 255 and last.loop == true, tostring(last.hops))
   assert(raw.multicast_interface(fd))
@@ -511,8 +515,9 @@ local function test_a_connection_reset_before_it_is_taken_is_passed_over()
     if chunk ~= nil and chunk ~= "" then
       said = chunk
     else
-      assert(chunk == nil and sys.errno_name(number) == "ECONNRESET",
-        "the closed connection ended with " .. tostring(sys.errno_name(number) or "no reset"))
+      local reset_name = if number ~= nil then sys.errno_name(number) else nil end
+      assert(chunk == nil and reset_name == "ECONNRESET", "the closed connection ended with " ..
+        tostring(reset_name or "no reset"))
     end
   end
   assert(said == "kept", "the connection behind the reset one was not taken: " .. tostring(said))

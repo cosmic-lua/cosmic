@@ -59,7 +59,7 @@ local function test_an_exit_watch_leaves_no_descriptor_whenever_an_allocation_fa
   local probe = tmp .. "/probe"
   local function next_descriptor(): integer
     local fd = assert(sys.open(probe, sys.O_CREAT | sys.O_RDWR, 420))
-    sys.close(fd)
+    local _, _ = sys.close(fd)
     return fd
   end
   local before = next_descriptor()
@@ -70,7 +70,7 @@ local function test_an_exit_watch_leaves_no_descriptor_whenever_an_allocation_fa
   end, function()
     local value = received
     if value ~= nil then
-      sys.close(value)
+      local _, _ = sys.close(value)
       received = nil
       opened = opened + 1
     end

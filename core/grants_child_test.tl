@@ -66,11 +66,11 @@ local function start(tmp: string, program: string, grants: {raw_process.Grant}, 
     stderr = output, fds = if handed ~= nil then { [3] = handed } else nil end,
     sandbox = { grants = grants, promises = promises or {}, whole = beside and beside.whole } })
   if pid == nil then
-    sys.close(output)
+    local _, _ = sys.close(output)
     return { code = -1, signal = -1, said = "", refused = trouble, errno = number }
   end
   local status = assert(process.waitpid(pid, false))
-  sys.close(output)
+  local _, _ = sys.close(output)
   local got, _ = Fs.read(path)
   return { code = status.code, signal = status.signal, said = (got) or "" }
 end
@@ -276,7 +276,7 @@ local function test_u_connects_to_a_granted_socket_where_the_kernel_can_hold_it(
   local handed = assert(testing.unbound_socket("unix"))
   local with = start(tmp, probe, grants, args, nil, { handed = handed })
   if abi < 9 then
-    sys.close(handed)
+    local _, _ = sys.close(handed)
     local refused = with.refused
     -- Below ABI 9 the start fails, naming the ABI that is needed and the one given.
     assert(refused ~= nil and with.errno == sys.EOPNOTSUPP, "EOPNOTSUPP: " .. tostring(refused))
@@ -286,10 +286,10 @@ local function test_u_connects_to_a_granted_socket_where_the_kernel_can_hold_it(
   end
   assert(with.refused == nil, "the start was refused: " .. tostring(with.refused))
   assert(with.code == 0 and with.said == "connected\n", "connects: " .. with.said)
-  sys.close(handed)
+  local _, _ = sys.close(handed)
   local unconnected = assert(testing.unbound_socket("unix"))
   local without = under(tmp, probe, { { path = tmp .. "/s", access = "r" } }, args, { handed = unconnected })
-  sys.close(unconnected)
+  local _, _ = sys.close(unconnected)
   assert(without.said:find("(" .. tostring(sys.EACCES) .. ")", 1, true), "refused: " .. without.said)
 end
 
@@ -309,7 +309,7 @@ local function test_a_start_held_whole_is_refused_a_socket_the_kernel_cannot_hol
     local grants: {raw_process.Grant} = { { path = probe, access = "rx" } }
     local whole = start(tmp, probe, grants, { "print", "ran" }, nil, { handed = fd, whole = true })
     local plain = start(tmp, probe, grants, { "print", "ran" }, nil, { handed = fd })
-    sys.close(fd)
+    local _, _ = sys.close(fd)
     assert(plain.refused == nil and plain.said == "ran\n", kind .. " unwhole: " .. tostring(plain.refused) .. plain.said)
     if abi < assert(needs[kind]) then
       local refused = whole.refused
@@ -324,8 +324,8 @@ local function test_a_start_held_whole_is_refused_a_socket_the_kernel_cannot_hol
   local pair = assert(process.stream_pair())
   local grants: {raw_process.Grant} = { { path = probe, access = "rx" } }
   local connected = start(tmp, probe, grants, { "print", "ran" }, nil, { handed = assert(pair[1]), whole = true })
-  sys.close(assert(pair[1]))
-  sys.close(assert(pair[2]))
+  local _, _ = sys.close(assert(pair[1]))
+  local _, _ = sys.close(assert(pair[2]))
   assert(connected.refused == nil and connected.said == "ran\n", tostring(connected.refused) .. connected.said)
 end
 
@@ -338,7 +338,7 @@ local function reach_handed(tmp: string, probe: string, kind: string): Outcome
   if socket == nil and number == sys.EPERM then Test.skip("this worker makes no " .. kind .. " socket: " .. why) end
   local fd = assert(socket, why)
   local outcome = under(tmp, probe, {}, { "reach-handed", "9" }, { handed = fd })
-  sys.close(fd)
+  local _, _ = sys.close(fd)
   return outcome
 end
 
@@ -348,9 +348,9 @@ local function reach_unheld(tmp: string, probe: string, kind: string): string
   local plain = assert(sys.open(tmp .. "/plain", sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
   local pid = assert(process.spawn({ path = probe, argv = { probe, "reach-handed", "9" }, stdout = plain,
     stderr = plain, fds = { [3] = fd } }))
-  sys.close(fd)
+  local _, _ = sys.close(fd)
   assert(assert(process.waitpid(pid, false)).code == 0)
-  sys.close(plain)
+  local _, _ = sys.close(plain)
   return assert(Fs.read(tmp .. "/plain"))
 end
 
@@ -393,7 +393,7 @@ local function test_a_signal_to_a_process_outside_is_refused(tmp: string)
   local started, result = pcall(function()
     sent = under(tmp, probe, {}, { "signal", "KILL", tostring(sleeper) })
   end)
-  sys.kill(sleeper, sys.SIGKILL)
+  local _, _ = sys.kill(sleeper, sys.SIGKILL)
   assert(assert(process.waitpid(sleeper, false)).signal == sys.SIGKILL)
   if not started then error(result, 0) end
   local landed = assert(sent, "pcall ran `under` to its end")
@@ -420,13 +420,13 @@ local function test_an_abstract_socket_outside_is_refused_where_the_kernel_scope
   local pid = assert(process.spawn({ path = probe, argv = { probe, "connect-abstract", name }, stdout = plain,
     stderr = plain }))
   local unheld = assert(process.waitpid(pid, false))
-  sys.close(plain)
+  local _, _ = sys.close(plain)
   -- A skip of the held start, or a failed assert, leaves only the listener and
   -- the socket, which go with the worker.
   local handed = assert(testing.unbound_socket("unix"))
   local held = under(tmp, probe, {}, { "connect-abstract-handed", name }, { handed = handed })
-  sys.close(handed)
-  sys.close(fd)
+  local _, _ = sys.close(handed)
+  local _, _ = sys.close(fd)
   assert(held.code == 0 and held.said:find("^connect: .*%(" .. tostring(sys.EPERM) .. "%)\n$") ~= nil, "scoped: " .. held.said)
   assert(unheld.code == 0 and assert(Fs.read(tmp .. "/plain")) == "connected\n", "unheld, it connects")
 end
@@ -447,7 +447,7 @@ end
 local function end_left_by(path: string)
   local held, _ = Fs.read(path)
   local pid = held and math.tointeger(held:match("^(%d+)"))
-  if pid ~= nil then sys.kill(pid, sys.SIGKILL) end
+  if pid ~= nil then local _, _ = sys.kill(pid, sys.SIGKILL) end
 end
 
 local function test_a_forked_process_signals_itself_where_the_kernel_scopes_signals(tmp: string)
@@ -486,8 +486,8 @@ local function test_a_signal_outside_the_domain_is_refused_though_the_filter_let
   local started, result = pcall(function()
     sent = forking(tmp, probe, { "signal", "KILL", tostring(sleeper) })
   end)
-  local alive = sys.kill(sleeper, 0)
-  sys.kill(sleeper, sys.SIGKILL)
+  local alive, _ = sys.kill(sleeper, 0)
+  local _, _ = sys.kill(sleeper, sys.SIGKILL)
   assert(assert(process.waitpid(sleeper, false)).signal == sys.SIGKILL)
   if not started then error(result, 0) end
   local refused = assert(sent, "pcall ran `forking` to its end")

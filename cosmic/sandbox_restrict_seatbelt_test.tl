@@ -59,8 +59,8 @@ end
 local function reads(path: string): string
   local fd, why = sys.open(path, sys.O_RDONLY)
   if fd == nil then return "denied: " .. why end
-  local data = sys.read(fd, 100)
-  sys.close(fd)
+  local data, _ = sys.read(fd, 100)
+  local _, _ = sys.close(fd)
   return data or ""
 end
 --- A limit as "soft hard", or "none" where it cannot be read.
@@ -244,7 +244,7 @@ local function test_a_named_descriptor_is_kept_and_its_path_is_not(tmp: string)
   local said = in_child(string.format([[
 local fd = assert(sys.open(%q, sys.O_RDONLY))
 do local ok, trouble = Sandbox.restrict({}, { fds = { fd } }); say("named", ok, if trouble == nil then "" else tostring(trouble) end) end
-say("through", sys.read(fd, 10))
+say("through", assert(sys.read(fd, 10)))
 say("after", reads(%q))
 ]], tmp .. "/f", tmp .. "/f"))
   assert(said.lines["named"] == "true ", said.raw)
@@ -262,12 +262,12 @@ local copy = %q .. "/copy.db"
 local source = assert(sys.open(%q, sys.O_RDONLY))
 local target = assert(sys.open(copy, sys.O_WRONLY | sys.O_CREAT, 420))
 while true do
-  local piece = sys.read(source, 65536)
+  local piece, _ = sys.read(source, 65536)
   if piece == nil or piece == "" then break end
   assert(sys.write(target, piece))
 end
-sys.close(source)
-sys.close(target)
+local _, _ = sys.close(source)
+local _, _ = sys.close(target)
 local db = assert(Sqlite.open(copy, { writable = true }))
 local rows = assert(db:rows("PRAGMA journal_mode=WAL"))
 say("mode", assert(rows[1]):text(1))

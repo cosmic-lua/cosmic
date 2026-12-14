@@ -98,7 +98,7 @@ local function sandboxed_worker(tmp: string): {string}
     stderr = output, fds = TestSandboxFixture.spawn_fds(worker),
     sandbox = { unveil = unveil, offline = true } })
   if pid == nil then
-    sys.close(output)
+    local _, _ = sys.close(output)
     if assert(sys.uname()).sysname == "Linux" then
       Test.skip("no sandbox for the worker: " .. tostring(trouble), "sandbox")
     end
@@ -111,7 +111,7 @@ local function sandboxed_worker(tmp: string): {string}
   end
   local status = assert(process.waitpid(pid, false))
   local said = assert(sys.pread(output, 65536, 0))
-  sys.close(output)
+  local _, _ = sys.close(output)
   assert(status.code == 0, said)
   local lines: mut {string} = {}
   for line in said:gmatch("[^\n]+") do

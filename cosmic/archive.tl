@@ -553,9 +553,10 @@ local function extract_from(from: string | Archive.Reader, dest: string,
           if errno ~= sys.ENOENT then return nil, Failure.system(errno, full) end
           local made, _, merr = sys.mkdir(full, 0x1ed)
           if not made and merr ~= sys.EEXIST then return nil, Failure.system(merr, full) end
-          found, _, errno = sys.lstat(full)
+          local again, _, again_errno = sys.lstat(full)
+          if again == nil then return nil, Failure.system(again_errno, full) end
+          found = again
         end
-        if found == nil then return nil, Failure.system(errno, full) end
         local st: sys.Stat = found
         if st.kind ~= "dir" then
           if st.kind == "link" then

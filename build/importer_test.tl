@@ -1983,7 +1983,7 @@ local function test_generated_syscall_docs_carry_header_lines()
       "local record Example",
       "end",
       "function Example.read()",
-      "  syscalls.read(0)",
+      "  local _, _ = syscalls.read(0)",
       "end",
       "return Example",
     }, "\n") .. "\n",

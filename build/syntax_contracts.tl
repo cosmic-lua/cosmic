@@ -40,7 +40,8 @@
 --
 -- TODO: say what the discipline is for a function that returns one of several lists of values (`(true, R) | (false, E)`), which
 -- no rule reads here, once the new grammar's convention for a failure is settled
--- (doc/design.md, third principle): until then the usual `T?, string` pair is the only function the rules hold.
+-- (doc/design.md, third principle): until then the usual `T?, string` pair is the only function the rules hold, and a value
+-- alone or a failure (`(T) | (nil, string, integer)`, as the bindings of C answer) is read as that pair with its errno.
 local AnalysisSchema = require("build.analysis_schema")
 local Ast = require("lang.ast")
 local type Driver = require("build.driver")
@@ -185,13 +186,35 @@ local function admits_nil(t: Types.Type?): boolean
   return holds(t, "nil") or holds(t, "any") or holds(t, "invalid")
 end
 
---- The results a function type declares, the repeated one last, and whether the list ends in a repeated one; nil where it
---- returns one of several lists.
+--- The list of a function that answers its value alone or a failure with its reason and errno (`(T) | (nil, string,
+--- integer)`, as the bindings of C are declared): the failure's, whose slots the rules read as those of a `T?, string,
+--- integer` function's; nil for any other two lists.
+local function failure_list(f: Types.Type): Types.Alt?
+  if not ((f.tag == "fn")) or #f.rets ~= 2 then
+    return nil
+  end
+  for i, alt in ipairs(f.rets) do
+    local other = f.rets[3 - i]
+    local first = alt.items[1]
+    if other ~= nil and #other.items == 1 and other.tail == nil and first ~= nil and #alt.items >= 3 and
+        (tag_of(first) == "nil" or tag_of(first) == "false") and tag_of(alt.items[2]) == "string" and
+        tag_of(alt.items[3]) == "integer" then
+      return alt
+    end
+  end
+  return nil
+end
+
+--- The results a function type declares, the repeated one last, and whether the list ends in a repeated one: for one that
+--- answers its value alone or a failure, the failure's list ([`failure_list`]); nil where it returns one of other lists.
 local function results_of(f: Types.Type?): {Types.Type}?, boolean
-  if f == nil or not ((f.tag == "fn")) or #f.rets ~= 1 then
+  if f == nil or not ((f.tag == "fn")) then
     return nil, false
   end
-  local alt = f.rets[1]
+  local alt = if #f.rets == 1 then f.rets[1] else failure_list(f) end
+  if alt == nil then
+    return nil, false
+  end
   local out: mut {Types.Type} = {}
   for _, item in ipairs(alt.items) do
     out[#out + 1] = item
@@ -208,7 +231,7 @@ local function fallible_results(members: {Types.Type}): boolean
   if #members < 2 or tag_of(members[2]) ~= "string" then
     return false
   end
-  return tag_of(members[1]) == "boolean" or admits_nil(members[1])
+  return tag_of(members[1]) == "boolean" or tag_of(members[1]) == "false" or admits_nil(members[1])
 end
 
 --- Whether a callee's type is a fallible function's.

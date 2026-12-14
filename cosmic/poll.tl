@@ -5,7 +5,7 @@
 ---     Poll.run(function()
 ---       local worker = Poll.spawn(function()
 ---         assert(Poll.readable(fd, Clock.seconds(5)))
----         print(sys.read(fd, 4096))
+---         print(assert(sys.read(fd, 4096)))
 ---       end)
 ---       assert(worker:join())
 ---     end)

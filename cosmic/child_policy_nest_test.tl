@@ -113,10 +113,10 @@ local function test_nest_hands_no_directory_nor_half_open_file(tmp: string)
   assert(start(policy, { [3] = both }) == "")
   -- A pipe has no path to reach.
   assert(start(policy, { [3] = "capture" }) == "")
-  sys.close(dir)
-  sys.close(reading)
-  sys.close(writing)
-  sys.close(both)
+  local _, _ = sys.close(dir)
+  local _, _ = sys.close(reading)
+  local _, _ = sys.close(writing)
+  local _, _ = sys.close(both)
 end
 
 --- A descriptor this runtime retains of its own -- the artifact and the core

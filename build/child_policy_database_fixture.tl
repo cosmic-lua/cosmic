@@ -31,7 +31,7 @@ local function say(name, value) print(name .. "\t" .. tostring(value)) end
 -- "ok" where `path` opens for writing, else the errno.
 local function writes(path)
   local fd, _, errno = sys.open(path, sys.O_WRONLY)
-  if fd ~= nil then sys.close(fd) return "ok" end
+  if fd ~= nil then local _, _ = sys.close(fd) return "ok" end
   return tostring(errno)
 end
 -- With a mode (args[2]): what it can write of its core and database, by
@@ -53,7 +53,7 @@ local function probe(mode, scratch, beside)
   if beside ~= nil then
     say("beside_write", writes(beside))
     local fd, _, errno = sys.open(beside .. ".new", sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL)
-    if fd ~= nil then sys.close(fd) end
+    if fd ~= nil then local _, _ = sys.close(fd) end
     say("beside_create", fd ~= nil and "ok" or tostring(errno))
   end
   say("core_write", writes(core))
@@ -127,7 +127,7 @@ local function probe(mode, scratch, beside)
         local fd, _, open_errno = sys.open("/proc/self/" .. f[1], sys.O_WRONLY)
         if fd == nil then mapped = tostring(open_errno) break end
         local n, _, write_errno = sys.write(fd, f[2])
-        sys.close(fd)
+        local _, _ = sys.close(fd)
         if n ~= #f[2] then mapped = tostring(write_errno or 0) break end
       end
       say("mapped", mapped)

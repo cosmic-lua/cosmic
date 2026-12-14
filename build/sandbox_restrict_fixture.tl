@@ -47,13 +47,13 @@ local function reads(path: string): string
   local fd, why = sys.open(path, sys.O_RDONLY)
   if fd == nil then return "denied: " .. why end
   local data = sys.read(fd, 100)
-  sys.close(fd)
+  local _, _ = sys.close(fd)
   return data or ""
 end
 local function writes(path: string): string
   local fd, why = sys.open(path, sys.O_WRONLY | sys.O_CREAT, 420)
   if fd == nil then return "denied: " .. why end
-  sys.close(fd)
+  local _, _ = sys.close(fd)
   return "wrote"
 end
 --- A limit as "soft hard", or "none" where it cannot be read.

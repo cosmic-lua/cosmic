@@ -1073,14 +1073,14 @@ local function test_a_download_write_and_sync_failures_abort_without_classifying
   assert(Fs.write(path, "old"))
   local real_write, real_sync = sys.write, sys.fsync
   local reason = "HTTP 503: sha256 mismatch: want x, got y"
-  sys.write = function(_fd: integer, _data: string): integer?, string, integer -- checked: field_fixed
+  sys.write = function(_fd: integer, _data: string): (integer) | (nil, string, integer) -- checked: field_fixed
     return nil, reason, 0
   end
   local written, written_why = Http.download(url, path, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "body") } })
   sys.write = real_write -- checked: field_fixed
   assert(not written and is_other(written_why) and tostring(written_why) == path .. ": " .. reason, written_why)
   assert(assert(Fs.read(path)) == "old" and #assert(Fs.list(tmp)) == 1)
-  sys.fsync = function(_fd: integer): boolean, string, integer -- checked: field_fixed
+  sys.fsync = function(_fd: integer): (true) | (false, string, integer) -- checked: field_fixed
     return false, reason, 0
   end
   local synced, synced_why = Http.download(url, path, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "body") } })

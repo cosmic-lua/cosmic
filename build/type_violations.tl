@@ -1,6 +1,7 @@
 --- Which of the violations a checked run ([`build.test`]) met fail it. The hook raises at the first violation of a
---- parameter declared under cosmic/ ([`build.test_worker`]), which fails the test that met it; a `pcall` in the code
---- under test can swallow that raise, so the run fails for the row the hook kept all the same.
+--- parameter declared under cosmic/, or of a return value or a field written in its code outside a test file
+--- ([`build.test_worker`]), which fails the test that met it; a `pcall` in the code under test can swallow that raise,
+--- so the run fails for the row the hook kept all the same.
 local record TypeViolations
   --- One distinct violation, by what it is and where, with the first test that met it.
   record Row
@@ -12,9 +13,9 @@ local record TypeViolations
     test: string
   end
 
-  --- The first row of `rows` that is a parameter declared under cosmic/, as a line naming it and the test, or "". A
-  --- parameter of a listed fixture file met by the test that owns it is skipped: the hook's own tests declare
-  --- those on purpose, to be violated.
+  --- The first row of `rows` that is a parameter declared under cosmic/, or a return value or a field written in a file
+  --- there other than a test, as a line naming it and the test, or "". One of a listed fixture file met by the test that owns it is skipped: the
+  --- hook's own tests violate those on purpose.
   library: function(rows: {Row}): string
 end
 
@@ -25,10 +26,13 @@ local FIXTURES <const>: {string: string} = {
   ["cosmic/type_violations_fake.tl"] = "build.type_violations_test",
 }
 
---- Whether `met` is a parameter of a fixture, met by the test that owns the fixture.
+--- Whether `met` is a check of a fixture (a parameter declared there, a return or a field written there), met by the
+--- test that owns the fixture.
 local function fixture(met: TypeViolations.Row): boolean
   for file, owner in pairs(FIXTURES) do
-    if met.target:find("(" .. file .. ":", 1, true) ~= nil and met.test:sub(1, #owner + 1) == owner .. " " then
+    local of = if met.kind == "parameter" then met.target:find("(" .. file .. ":", 1, true) ~= nil
+      else met.at:sub(1, #file + 1) == file .. ":" end
+    if of and met.test:sub(1, #owner + 1) == owner .. " " then
       return true
     end
   end
@@ -37,8 +41,11 @@ end
 
 function TypeViolations.library(rows: {TypeViolations.Row}): string
   for _, met in ipairs(rows) do
-    -- A parameter's target names where it is declared, in parentheses.
-    if met.kind == "parameter" and met.target:find("(cosmic/", 1, true) ~= nil and not fixture(met) then
+    -- A parameter's target names where it is declared, in parentheses; a return value or a field written is where it is.
+    local library = if met.kind == "parameter" then met.target:find("(cosmic/", 1, true) ~= nil
+      else (met.kind == "return" or met.kind == "field") and met.at:sub(1, 7) == "cosmic/" and
+        met.at:find("_test.tl:", 1, true) == nil end
+    if library and not fixture(met) then
       return string.format("type violation: %s: %s declared %s, got %s (met by %s)", met.at, met.target, met.declared,
         met.actual, met.test)
     end

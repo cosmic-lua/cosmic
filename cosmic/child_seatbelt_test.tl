@@ -389,7 +389,7 @@ local function test_a_terminal_asked_of_no_terminal_starts_nothing()
   local process = require("cosmic.internal.process")
   local pid, why = process.spawn({ path = SH, argv = { SH, "-c", "exit 0" }, process_group = true,
     terminal = "/dev/null" })
-  if pid ~= nil then process.waitpid(pid, false) end
+  if pid ~= nil then local _, _ = process.waitpid(pid, false) end
   assert(pid == nil, "a terminal start of a descriptor that is none ran: " .. tostring(why))
   if assert(sys.uname()).sysname == "Darwin" then
     assert(tostring(why):find("terminal", 1, true), tostring(why))
@@ -405,17 +405,18 @@ local function test_a_terminal_that_is_not_stdins_fails_the_start_at_the_termina
   local mine = assert(sys.openpty())
   local other = assert(sys.openpty())
   local other_name = assert(sys.ttyname(other.slave))
-  local function start(terminal: string): integer?, string
+  local function start(terminal: string): (integer) | (nil, string)
     local pid, why = process.spawn({ path = SH, argv = { SH, "-c", "exit 0" }, stdin = mine.slave, stdout = mine.slave,
       stderr = mine.slave, process_group = true, terminal = terminal })
-    return pid, why
+    if pid == nil then return nil, why end
+    return pid
   end
   local pid, why = start(other_name)
-  if pid ~= nil then process.waitpid(pid, false) end
+  if pid ~= nil then local _, _ = process.waitpid(pid, false) end
   assert(pid == nil, "a start whose terminal is not its stdin ran")
   assert(tostring(why):find("terminal", 1, true), tostring(why))
   pid, why = start("/dev/null")
-  if pid ~= nil then process.waitpid(pid, false) end
+  if pid ~= nil then local _, _ = process.waitpid(pid, false) end
   assert(pid == nil and tostring(why):find("terminal", 1, true) ~= nil, tostring(why))
   for _, pty in ipairs({ mine, other }) do
     assert(sys.close(pty.slave))

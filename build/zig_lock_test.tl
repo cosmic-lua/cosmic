@@ -48,7 +48,8 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local fd = assert(sys.open(%q .. "/rebuild.lock", sys.O_RDWR | sys.O_CREAT, 0x1a4))
-if not sys.flock(fd, "exclusive", 0) then
+local locked, _ = sys.flock(fd, "exclusive", 0)
+if not locked then
   print("busy")
   return
 end

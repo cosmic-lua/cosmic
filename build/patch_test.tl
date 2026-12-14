@@ -318,7 +318,7 @@ local function darwin_flush_case(tmp: string, empty: boolean, fail: boolean)
     syncs = syncs + 1
     return real_sync(fd)
   end
-  raw.full_fsync = function(fd: integer): boolean, string, integer
+  raw.full_fsync = function(fd: integer): (true) | (false, string, integer)
     flushes, owner = flushes + 1, fd
     assert(syncs > 0 and renamed ~= true, "full flush preceded payload sync or followed rename")
     local st = assert(sys.fstat(fd))
@@ -334,7 +334,7 @@ local function darwin_flush_case(tmp: string, empty: boolean, fail: boolean)
     end
     assert(found, "full flush did not use the held scratch owner")
     if fail then return false, "injected full flush failure", sys.EBADF end
-    return true, "", 0
+    return true
   end
   fs.rename = function(from: string, to: string): (true) | (nil, Failure)
     assert(flushes == 1 and not fail, "payload published without a successful full flush")

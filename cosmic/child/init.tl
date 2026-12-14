@@ -919,7 +919,13 @@ local function exited(self: Handle, block?: boolean): raw_process.ChildStatus?, 
   collect()
   if reaped[self.pid] then return claim(self, reaped[self.pid]), nil end -- checked: index_may_be_nil
   local status, trouble = raw.waitpid(self.pid, block ~= true)
-  if status ~= nil and status.pid == 0 and self._exit_fd >= 0 then
+  if not status then
+    -- A pid that cannot be waited for (ECHILD: reaped past this module)
+    -- has a watch readable for good, which would end every wait at once.
+    unwatch(self)
+    return nil, Failure.of_words(trouble)
+  end
+  if status.pid == 0 and self._exit_fd >= 0 then
     -- A readable watch says the exit is underway. On Linux a pidfd is
     -- readable only once the child is a zombie, so the look above found
     -- it. XNU's source posts NOTE_EXIT in proc_exit before it marks the
@@ -929,14 +935,13 @@ local function exited(self: Handle, block?: boolean): raw_process.ChildStatus?, 
     -- wait, so a [`try_wait`] made after the watch fired reports the exit.
     local polled, _ = look_now({ self._exit_fd }, { sys.POLLIN }, 0)
     if polled ~= nil and (polled[1] or 0) & sys.POLLIN ~= 0 then
-      status, trouble = raw.waitpid(self.pid, false)
+      local waited, wait_trouble = raw.waitpid(self.pid, false)
+      if waited == nil then
+        unwatch(self)
+        return nil, Failure.of_words(wait_trouble)
+      end
+      status = waited
     end
-  end
-  if not status then
-    -- A pid that cannot be waited for (ECHILD: reaped past this module)
-    -- has a watch readable for good, which would end every wait at once.
-    unwatch(self)
-    return nil, Failure.of_words(trouble)
   end
   if status.pid == 0 then
     -- Still running: only now does a relay that has died end it, so a
@@ -1218,7 +1223,7 @@ local function pump(entries: mut {Entry}, timeout_ns: integer,
     if timeout_ns > 0 then local _, _ = sys.nanosleep(timeout_ns) end
     return false, nil
   end
-  local revents: {integer}
+  local revents: {integer}? = nil
   local trouble = ""
   if in_run then
     local looked: Readied = {}
@@ -1239,9 +1244,9 @@ local function pump(entries: mut {Entry}, timeout_ns: integer,
   else
     -- Rounded up: a wait with time left polls for at least a millisecond.
     local polled, why = sys.poll(fds, events, if timeout_ns >= 0 then Clock.ceil(timeout_ns, MS) else -1 end)
-    revents, trouble = polled, why -- checked: nil_not_allowed
+    if polled == nil then trouble = why else revents = polled end
   end
-  if revents == nil then -- checked: compare_disjoint
+  if revents == nil then
     for _, e in ipairs(entries) do
       local service = services[e.kind]
       if service.live(e) then service.broken(e, trouble) end -- checked: nil_not_allowed*2

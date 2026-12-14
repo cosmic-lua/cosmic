@@ -420,7 +420,10 @@ function Steps.sockets_open(): integer?
   local count = 0
   for fd = 3, 1023 do
     -- fstat raises for the retained artifact descriptor, which is no socket.
-    local ok, stat = pcall(sys.fstat, fd)
+    local ok, stat = pcall(function(): sys.Stat?
+      local got, _ = sys.fstat(fd)
+      return got
+    end)
     if ok and stat ~= nil and stat.mode & 0xF000 == 0xC000 then count = count + 1 end
   end
   return Steps.print("sockets " .. tostring(count))

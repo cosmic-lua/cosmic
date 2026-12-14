@@ -95,8 +95,8 @@ local function test_a_readable_wait_ends_when_data_arrives(tmp: string)
     assert(listener:join())
   end)
   assert(got == "hi", got)
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 local function test_a_wait_past_its_timeout_answers_timeout(tmp: string)
@@ -109,8 +109,8 @@ local function test_a_wait_past_its_timeout_answers_timeout(tmp: string)
     assert(not joined and join_why.kind == "timeout", join_why)
     sleeper:cancel()
   end)
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 local function test_a_writable_wait_ends_at_once_where_there_is_room(tmp: string)
@@ -118,8 +118,8 @@ local function test_a_writable_wait_ends_at_once_where_there_is_room(tmp: string
   Poll.run(function()
     assert(Poll.writable(writer, 0))
   end)
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 --- A cancelled task's wait, and every one after it, fails with
@@ -142,8 +142,8 @@ local function test_cancel_ends_a_wait_and_every_later_one(tmp: string)
   end)
   assert(answers[1] == Poll.CANCELLED and answers[2] == Poll.CANCELLED,
     table.concat(answers, ","))
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 --- An error ends the run: the other tasks are closed where they wait,
@@ -210,8 +210,8 @@ local function test_a_wait_outside_a_task_holds_the_thread(tmp: string)
   Poll.run(function()
     coroutine.wrap(outside)()
   end)
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 local function test_tasks_waiting_only_on_each_other_raise()
@@ -259,8 +259,8 @@ local function test_many_tasks_wait_on_descriptors_at_once(tmp: string)
   end)
   for i = 1, count do
     assert(got[i] == tostring(i), "task " .. tostring(i) .. " read " .. tostring(got[i]))
-    sys.close(Array.at(readers, i))
-    sys.close(Array.at(writers, i))
+    local _, _ = sys.close(Array.at(readers, i))
+    local _, _ = sys.close(Array.at(writers, i))
   end
 end
 
@@ -279,8 +279,8 @@ local function test_a_wait_is_answered_once(tmp: string)
     waited = Clock.monotonic_ns() - before
   end)
   assert(waited >= Clock.ms(11), "the delay ended after " .. tostring(waited // Clock.ms(1)) .. " ms")
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 --- The peer gone, or the descriptor closed, ends a readable wait: the
@@ -291,19 +291,19 @@ local function test_a_hang_up_or_a_closed_descriptor_ends_a_wait(tmp: string)
   local reader, writer = ends.reader, ends.writer
   assert(sys.set_nonblocking(reader, true))
   local closed_reader, closed_writer = fifo(tmp, "q")
-  sys.close(closed_reader)
+  local _, _ = sys.close(closed_reader)
   Poll.run(function()
     local task = Poll.spawn(function()
       assert(Poll.readable(reader, Clock.seconds(5)))
       assert(sys.read(reader, 16) == "", "the end of what was sent")
     end)
     assert(Clock.sleep(0))
-    sys.close(writer)
+    local _, _ = sys.close(writer)
     assert(task:join(Clock.seconds(5)))
     assert(Poll.readable(closed_reader, Clock.seconds(5)))
   end)
-  sys.close(reader)
-  sys.close(closed_writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(closed_writer)
 end
 
 --- Two tasks waiting on one descriptor are both woken by it.
@@ -321,8 +321,8 @@ local function test_waits_sharing_a_descriptor_are_each_answered(tmp: string)
     assert(sys.write(writer, "x") == 1)
   end)
   assert(woke == 2, "woke " .. tostring(woke))
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 --- A spawned task's error ends the run as main's does.
@@ -465,8 +465,8 @@ local function test_closing_answers_the_waits_on_a_descriptor(tmp: string)
   end)
   assert(answered, "the wait was not answered")
   Poll.closing(reader)
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 --- `answer` wakes each wait on a descriptor as though it had the events, every place given only what it asked: a
@@ -510,8 +510,8 @@ local function test_answer_wakes_the_waits_on_a_descriptor_with_its_events(tmp: 
   assert(got[1] == 0 and got[2] == sys.POLLIN, tostring(got[1]) .. " " .. tostring(got[2]))
   -- Outside a run it does nothing.
   Poll.answer(reader, sys.POLLIN)
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 --- A killed task is ended where it waits and never resumed: its
@@ -547,8 +547,8 @@ local function test_kill_ends_a_parked_task_and_its_waits(tmp: string)
   end)
   assert(not resumed, "a killed task was resumed")
   assert(joined_ok ~= true and joined_why == Poll.CANCELLED, joined_why)
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 --- A task killed while it waits to be resumed -- not yet started, or
@@ -663,7 +663,7 @@ local function test_a_ready_wait_answers_each_descriptor_s_events(tmp: string)
   assert(ready[1] == 0 and assert(ready[2]) & sys.POLLIN ~= 0,
     tostring(ready[1]) .. " " .. tostring(ready[2]))
   for _, fd in ipairs({ quiet, quiet_writer, reader, writer }) do
-    sys.close(fd)
+    local _, _ = sys.close(fd)
   end
 end
 
@@ -698,8 +698,8 @@ local function test_a_ready_wait_times_out_is_cancelled_and_is_closed(tmp: strin
   assert(cancelled == Poll.CANCELLED, cancelled)
   local closing = assert(closed, "the wait answered")
   assert(closing[2] == sys.POLLNVAL, tostring(closing[2]))
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 local function test_a_ready_wait_refuses_what_is_no_wait()
@@ -870,8 +870,8 @@ local function test_ended_descriptor_waits_leave_nothing_polled(tmp: string)
       local _, _ = first:join()
     end)
   end, "every task waits on another")
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 --- Waits begin and end on descriptors many of them share, round after
@@ -973,8 +973,8 @@ local function test_waits_sharing_descriptors_come_and_go(tmp: string)
     end
   end)
   for i = 1, count do
-    sys.close(Array.at(readers, i))
-    sys.close(Array.at(writers, i))
+    local _, _ = sys.close(Array.at(readers, i))
+    local _, _ = sys.close(Array.at(writers, i))
   end
 end
 
@@ -1126,8 +1126,8 @@ local function test_a_wait_lasts_the_nanoseconds_it_is_given(tmp: string)
     assert(took >= Clock.ms(7) and took < Clock.seconds(10),
       name .. " waited " .. tostring(took // Clock.ms(1)) .. " ms, not about 8")
   end
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 --- What a wait on one descriptor returns, in a task and out of one: true
@@ -1157,7 +1157,7 @@ local function test_one_wait_answers_alike_in_a_task_and_out_of_one(tmp: string)
   answers()
   Poll.run(answers)
   for _, fd in ipairs({ quiet, quiet_writer, ready, ready_writer }) do
-    sys.close(fd)
+    local _, _ = sys.close(fd)
   end
 end
 
@@ -1194,8 +1194,8 @@ local function test_a_wait_is_cancelled_and_refuses_what_is_no_wait(tmp: string)
     end
     if inside then Poll.run(refuses) else refuses() end
   end
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 --- The check every timeout is held to, at the level the caller names: a
@@ -1240,8 +1240,8 @@ local function test_a_wait_raises_while_the_run_closes_its_tasks(tmp: string)
   end)
   assert(not ok and tostring(err):find("the run fails", 1, true) ~= nil, tostring(err))
   assert(trouble:find("Poll.wait while Poll.run closes its tasks", 1, true), trouble)
-  sys.close(reader)
-  sys.close(writer)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 --- Starts `n` tasks that each wait on `notifier` and note `id` in `order`

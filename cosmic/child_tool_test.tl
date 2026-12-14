@@ -25,6 +25,11 @@ Test.policy{
   grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
 }
 
+--- Whether a process `pid` runs: `kill(pid, 0)` succeeds.
+local function running(pid: integer): boolean
+  local alive, _ = sys.kill(pid, 0)
+  return alive
+end
 local function path_exists(path: string): boolean
   local answer = assert(Fs.status(path)).exists
   return answer
@@ -146,10 +151,10 @@ end
       " signal=" .. tostring(stopped.signal) .. " log=" ..
       (stopped_log or "<none>"))
   local gone_by = Clock.monotonic_ns() + Clock.seconds(1)
-  while sys.kill(descendant, 0) and Clock.monotonic_ns() < gone_by do
+  while running(descendant) and Clock.monotonic_ns() < gone_by do
     local _, _ = Clock.sleep(Clock.ms(10))
   end
-  assert(not sys.kill(descendant, 0))
+  assert(not running(descendant))
 end
 
 --- A driver that starts a sleeping child, with `ends_with_parent` as
@@ -225,13 +230,13 @@ local function test_a_child_ends_with_a_killed_parent_when_asked(tmp: string)
   assert(driver:stop(sys.SIGKILL))
   local _ = assert(driver:wait(Clock.seconds(8)))
   local outlived = not gone_within(descendant, Clock.ms(500))
-  local _ = sys.kill(descendant, sys.SIGKILL)
+  local _, _ = sys.kill(descendant, sys.SIGKILL)
   assert(outlived, "a child started without ends_with_parent ended with its parent")
   driver, descendant = start_a_driver(ended_dir, true)
   assert(driver:stop(sys.SIGKILL))
   local _ = assert(driver:wait(Clock.seconds(8)))
   local ended = gone_within(descendant, Clock.seconds(5))
-  if not ended then local _ = sys.kill(descendant, sys.SIGKILL) end
+  if not ended then local _, _ = sys.kill(descendant, sys.SIGKILL) end
   assert(ended, "a child started with ends_with_parent outlived its killed parent")
 end
 

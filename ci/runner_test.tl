@@ -309,7 +309,7 @@ local function release(path: string)
     writer, _ = sys.open(path, sys.O_WRONLY | sys.O_NONBLOCK, 0)
   end
   assert(writer ~= nil, "the held command never read " .. path)
-  sys.close(writer)
+  local _, _ = sys.close(writer)
 end
 
 local function test_spawned_commands_run_at_once_and_are_reaped_in_the_order_they_end(tmp: string)

@@ -37,8 +37,8 @@ Test.policy{
 test_child.register("nested calls", function(_: {string}): integer
   local named: {integer: string} = { [sys.EPERM] = "EPERM", [sys.EINVAL] = "EINVAL", [sys.EACCES] = "EACCES",
     [sys.ENOENT] = "ENOENT", [sys.ENOSYS] = "ENOSYS" }
-  local function say(label: string, ok: boolean, _why: string, errno: integer)
-    print(label .. "=" .. (if ok then "ok" else (named[errno] or tostring(errno)) end))
+  local function say(label: string, ok: boolean, _why?: string, errno?: integer)
+    print(label .. "=" .. (if ok then "ok" else (named[errno or -1] or tostring(errno)) end))
   end
   -- Whether `text` is the whole of `path`, written through one descriptor
   -- (a /proc file takes no temporary and rename).
@@ -46,22 +46,46 @@ test_child.register("nested calls", function(_: {string}): integer
     local fd = sys.open(path, flags)
     if fd == nil then return false end
     local n = sys.write(fd, text)
-    local closed = sys.close(fd)
+    local closed, _ = sys.close(fd)
     return closed == true and n == #text
   end
   local ro, rw, tmpfs = "/ro", "/rw", "tmpfs"
   local uid, gid = sys.getuid(), sys.getgid()
   local fd = assert(sys.open("/proc/self/ns/user", sys.O_RDONLY))
   -- Before a namespace of its own it holds nothing: the kernel's refusal.
-  say("mount_before", testing.mount(tmpfs, rw, tmpfs, 0))
-  say("unshare_mount_before", testing.unshare(0x20000))
+  do
+    local got, got_why, got_errno = testing.mount(tmpfs, rw, tmpfs, 0)
+    say("mount_before", got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = testing.unshare(0x20000)
+    say("unshare_mount_before", got, got_why, got_errno)
+  end
   -- Never, whatever it promised: the filter's.
-  say("setns", testing.setns(fd, 0))
-  say("unshare_uts", testing.unshare(0x10000000 | 0x04000000))
-  say("unshare_cgroup", testing.unshare(0x10000000 | 0x02000000))
-  say("unshare_time", testing.unshare(0x80))
-  say("chroot", testing.chroot("/"))
-  say("unshare", testing.unshare(0x10000000 | 0x20000 | 0x08000000 | 0x40000000))
+  do
+    local got, got_why, got_errno = testing.setns(fd, 0)
+    say("setns", got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = testing.unshare(0x10000000 | 0x04000000)
+    say("unshare_uts", got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = testing.unshare(0x10000000 | 0x02000000)
+    say("unshare_cgroup", got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = testing.unshare(0x80)
+    say("unshare_time", got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = testing.chroot("/")
+    say("chroot", got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = testing.unshare(0x10000000 | 0x20000 | 0x08000000 | 0x40000000)
+    say("unshare", got, got_why, got_errno)
+  end
   local steps: {{string}} = { { "setgroups", "deny" }, { "uid_map", "0 " .. tostring(uid) .. " 1\n" },
     { "gid_map", "0 " .. tostring(gid) .. " 1\n" } }
   for _, step in ipairs(steps) do
@@ -69,19 +93,46 @@ test_child.register("nested calls", function(_: {string}): integer
     assert(wrote("/proc/self/" .. name, text, sys.O_WRONLY), name)
   end
   -- Inside, what it makes is its own: a tmpfs it may write.
-  say("mount_tmpfs", testing.mount(tmpfs, rw, tmpfs, 0))
+  do
+    local got, got_why, got_errno = testing.mount(tmpfs, rw, tmpfs, 0)
+    say("mount_tmpfs", got, got_why, got_errno)
+  end
   print("wrote=" .. (if wrote(rw .. "/made", "x", sys.O_WRONLY | sys.O_CREAT) then "ok" else "no" end))
   -- What it was given read-only stays so, locked: it cannot be remounted, nor
   -- bound again and remounted, nor unmounted to show what is beneath.
-  say("remount_ro", testing.mount(nil, ro, nil, 32 | 4096))
-  say("remount_ro_plain", testing.mount(nil, ro, nil, 32))
-  say("bind_ro", testing.mount(ro, "/tmp", nil, 4096))
-  say("remount_bind", testing.mount(nil, "/tmp", nil, 32 | 4096))
-  say("umount_ro", testing.umount2(ro, 0))
-  say("umount_ro_detach", testing.umount2(ro, 2))
-  say("umount_root", testing.umount2("/", 2))
+  do
+    local got, got_why, got_errno = testing.mount(nil, ro, nil, 32 | 4096)
+    say("remount_ro", got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = testing.mount(nil, ro, nil, 32)
+    say("remount_ro_plain", got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = testing.mount(ro, "/tmp", nil, 4096)
+    say("bind_ro", got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = testing.mount(nil, "/tmp", nil, 32 | 4096)
+    say("remount_bind", got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = testing.umount2(ro, 0)
+    say("umount_ro", got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = testing.umount2(ro, 2)
+    say("umount_ro_detach", got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = testing.umount2("/", 2)
+    say("umount_root", got, got_why, got_errno)
+  end
   -- Nor is its root, read-only and locked so in its namespace's copy.
-  say("remount_root", testing.mount(nil, "/", nil, 32 | 4096))
+  do
+    local got, got_why, got_errno = testing.mount(nil, "/", nil, 32 | 4096)
+    say("remount_root", got, got_why, got_errno)
+  end
   print("wrote_ro=" .. (if wrote(ro .. "/b", "", sys.O_WRONLY | sys.O_CREAT) then "ok" else "no" end))
   print("wrote_root=" .. (if wrote("/planted", "", sys.O_WRONLY | sys.O_CREAT) then "ok" else "no" end))
   return 0

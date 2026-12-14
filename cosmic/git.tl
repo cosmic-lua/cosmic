@@ -5686,15 +5686,15 @@ local class Repository is Git.Repo
           -- take a rename from one spelling to the other as no change.
           local between = stage_prefix .. "r" .. tostring(i)
           local moved, _, errno = sys.renameat(d.fd, was_leaf, between)
-          if moved then
-            moved, _, errno = sys.renameat(d.fd, between, leaf)
-            if not moved then
-              local _, _ = sys.renameat(d.fd, between, was_leaf)
-            end
-          end
           if not moved then
             d:close()
             return nil, Failure.system(errno, dir)
+          end
+          local placed, _, place_errno = sys.renameat(d.fd, between, leaf)
+          if not placed then
+            local _, _ = sys.renameat(d.fd, between, was_leaf)
+            d:close()
+            return nil, Failure.system(place_errno, dir)
           end
         end
         d:close()

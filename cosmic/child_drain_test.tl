@@ -311,13 +311,14 @@ local function test_saved_source_failure_follows_prefix_and_wins_at_exact_limit(
   local fd = Array.at(assert(h._streams), 1).fd
   local read = sys.read
   local seen: boolean = false
-  sys.read = function(which: integer, count: integer): string?, string, integer -- checked: field_fixed
+  sys.read = function(which: integer, count: integer): (string) | (nil, string, integer) -- checked: field_fixed
     if which == fd and seen then
       return nil, "read: cancelled-looking real error", sys.EBADF
     end
     local data, why, errno = read(which, count)
-    if which == fd and data ~= nil and #data ~= 0 then seen = true end
-    return data, why, errno
+    if data == nil then return nil, why, errno end
+    if which == fd and #data ~= 0 then seen = true end
+    return data
   end
   local ok, why: boolean, any = pcall(function() assert(assert(h:wait()).ok) end)
   sys.read = read -- checked: field_fixed

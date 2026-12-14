@@ -37,7 +37,7 @@ local function in_own_session(tmp: string, name: string, args: {string}): string
     stderr = report, fds = TestSandboxFixture.spawn_fds(started) }))
   local status = assert(process.waitpid(pid, false))
   local said = assert(sys.pread(report, 65536, 0))
-  sys.close(report)
+  local _, _ = sys.close(report)
   assert(status.code == 0, said)
   return said
 end
@@ -47,7 +47,7 @@ local function read(path: string): string
   local fd = sys.open(path, sys.O_RDONLY)
   if fd == nil then return "" end
   local text = sys.read(fd, 4096) or ""
-  sys.close(fd)
+  local _, _ = sys.close(fd)
   return text
 end
 
@@ -79,7 +79,7 @@ test_child.register("autogroup", function(args: {string}): integer
     print("refused " .. tostring(trouble))
     return 0
   end
-  process.waitpid(pid, false)
+  local _, _ = process.waitpid(pid, false)
   if before == read("/proc/self/autogroup") then print("kept") else print("changed: " .. before) end
   return 0
 end)

@@ -250,7 +250,7 @@ local function test_failed_retired_file_inspection_withholds_save_digest(tmp: st
   local retired = path .. ".corrupt-1"
   assert(Fs.write(retired, "retired"))
   local original = sys.lstat
-  sys.lstat = function(name: string): sys.Stat?, string, integer -- checked: field_fixed
+  sys.lstat = function(name: string): (sys.Stat) | (nil, string, integer) -- checked: field_fixed
     if name == retired then return nil, "injected lstat failure", sys.EACCES end
     return original(name)
   end

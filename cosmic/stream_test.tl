@@ -240,7 +240,7 @@ end
 local function test_create_leaves_no_temp_file_when_write_fails(tmp: string)
   local path = tmp .. "/target"
   local real_write = sys.write
-  sys.write = function(_fd: integer, _data: string): integer?, string, integer -- checked: field_fixed
+  sys.write = function(_fd: integer, _data: string): (integer) | (nil, string, integer) -- checked: field_fixed
     return nil, "injected failure", 0
   end
   local w = assert(Stream.create(path))

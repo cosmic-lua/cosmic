@@ -128,13 +128,14 @@ return function(args)
   elseif args[1] == "fds" then
     local names = assert(Fs.list("/proc/self/fd"))
     for _, name in ipairs(names) do
-      say("fd_" .. name, sys.readlink("/proc/self/fd/" .. name))
+      local link, _ = sys.readlink("/proc/self/fd/" .. name)
+      say("fd_" .. name, link)
     end
   elseif args[1] == "dial" then
     local conn, why = Net.connect(Net.tcp(args[2], math.tointeger(tonumber(args[3]))), { timeout_ns = Clock.seconds(5) })
     say("dial", conn ~= nil and "connected" or why)
   elseif args[1] == "wait" then
-    sys.nanosleep(Clock.seconds(120))
+    local _, _ = sys.nanosleep(Clock.seconds(120))
   elseif args[1] == "later" then
     -- Asks only once standard input ends, which the test closes when it
     -- is ready for the request.
@@ -143,7 +144,7 @@ return function(args)
       if data == nil or data == "" then break end
     end
     through_connect("later", "127.0.0.2:" .. args[2])
-    sys.nanosleep(Clock.seconds(120))
+    local _, _ = sys.nanosleep(Clock.seconds(120))
   end
   return 0
 end
@@ -607,7 +608,7 @@ local function test_no_connect_means_no_relay_and_no_extra_descriptors(tmp: stri
     local names, _ = Fs.list("/proc/" .. tostring(relay.pid) .. "/fd")
     assert(names ~= nil, "the relay's descriptors are readable")
     for _, name in ipairs(names) do
-      local target = sys.readlink("/proc/" .. tostring(relay.pid) .. "/fd/" .. name)
+      local target, _ = sys.readlink("/proc/" .. tostring(relay.pid) .. "/fd/" .. name)
       assert(target == nil or not target:find(kept, 1, true), "the relay holds this process's file")
     end
     assert(handle:stop())

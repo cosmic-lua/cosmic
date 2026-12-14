@@ -21,6 +21,12 @@ local fixture = require("build.child_lua_fixture")
 local support = require("build.test_support_fixture")
 
 --- The next chunk of `reader`: raises where it ended or failed.
+
+--- Whether a process `pid` runs: `kill(pid, 0)` succeeds.
+local function is_running(pid: integer): boolean
+  local alive, _ = sys.kill(pid, 0)
+  return alive
+end
 local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
   local chunk, why = reader:read(max_bytes)
   if chunk == nil then error(tostring(why), 2) end
@@ -104,7 +110,7 @@ end
 local function test_nonzero_and_signal_status()
   local exited = assert(Child.run(lua("return 23")))
   assert(exited.code == 23 and exited.signal == nil and not exited.ok)
-  local signaled = assert(Child.run(lua(SYS .. "sys.kill(sys.getpid(), sys.SIGTERM) " ..
+  local signaled = assert(Child.run(lua(SYS .. "local _, _ = sys.kill(sys.getpid(), sys.SIGTERM) " ..
       sleep(1000))))
   assert(signaled.code == nil and signaled.signal == sys.SIGTERM)
 end
@@ -114,7 +120,7 @@ local function test_shell_status_of_a_real_exit_and_a_real_signal()
   assert(Child.shell_status(clean) == 0)
   local exited = assert(Child.run(lua("return 23")))
   assert(Child.shell_status(exited) == 23)
-  local signaled = assert(Child.run(lua(SYS .. "sys.kill(sys.getpid(), sys.SIGTERM) " ..
+  local signaled = assert(Child.run(lua(SYS .. "local _, _ = sys.kill(sys.getpid(), sys.SIGTERM) " ..
       sleep(1000))))
   assert(Child.shell_status(signaled) == 128 + sys.SIGTERM)
 end
@@ -157,7 +163,7 @@ local function test_timeout_kills_the_process_group_and_reaps_child(tmp: string)
     assert(r.timed_out and not r.ok)
     -- A process-group timeout includes descendants. Signal zero would succeed
     -- for a surviving process (or fail with EPERM, not ESRCH).
-    local alive = sys.kill(pid, 0)
+    local alive, _ = sys.kill(pid, 0)
     assert(not alive)
   end
   check("group")
@@ -187,7 +193,7 @@ local function test_a_child_exiting_as_a_wait_ends_it_is_reaped()
   local kill = sys.kill
   local refused: boolean = false
   local ok, trouble: boolean, any = pcall(function()
-    sys.kill = function(pid: integer, signal: integer): boolean, string, integer -- checked: field_fixed
+    sys.kill = function(pid: integer, signal: integer): (true) | (false, string, integer) -- checked: field_fixed
       -- The child leads its group, which the handle signals.
       if pid == -h.pid and signal == sys.SIGTERM and not refused then
         refused = true
@@ -202,7 +208,7 @@ local function test_a_child_exiting_as_a_wait_ends_it_is_reaped()
   end)
   sys.kill = kill -- checked: field_fixed
   assert(ok, tostring(trouble))
-  assert(refused and not sys.kill(h.pid, 0), "the child is reaped")
+  assert(refused and not is_running(h.pid), "the child is reaped")
 end
 
 -- The `/bin/sh` a refusal case in this module names is never started:
@@ -227,7 +233,7 @@ local function test_invalid_inputs_do_not_poison_signal_guard()
     local _, _ = Child.run({ "/bin/sh" },
       { timeout_ns = Child.FOREVER, stdout = 2147483648 })
   end)
-  Test.raises(function() sys.kill(2147483648, 0) end)
+  Test.raises(function() local _, _ = sys.kill(2147483648, 0) end)
   local result = assert(Child.run(lua("")))
   assert(result.ok)
 end
@@ -404,7 +410,7 @@ local ESCAPED_MS <const> = 7500
 --- runs. It is ended either way.
 local function ended_escaped(said: string): boolean
   local pid = assert(math.tointeger(tonumber(said:match("^done (%d+)$"))), said)
-  local alive = sys.kill(pid, 0)
+  local alive, _ = sys.kill(pid, 0)
   local _, _ = sys.kill(pid, sys.SIGKILL)
   -- Reaped here where this process adopted it.
   local _ = Child.end_strays()
@@ -462,7 +468,7 @@ end
 --- A write to a child that has closed its stdin fails instead of ending
 --- this process, and keeps failing.
 local function test_writing_to_a_gone_stdin_stream_fails()
-  local h = assert(Child.start(lua(SYS .. "sys.close(0) " .. sleep(5000), nil,
+  local h = assert(Child.start(lua(SYS .. "local _, _ = sys.close(0) " .. sleep(5000), nil,
     { timeout_ns = Child.FOREVER, stdin = "stream" })))
   local stdin = assert(h.stdin_stream)
   local chunk = string.rep("x", 1 << 20)
@@ -518,7 +524,7 @@ local function test_a_wait_holds_a_streamed_output_to_its_limit(tmp: string)
   -- A zombie still answers kill(pid, 0) until whoever adopted it reaps it: the namespace's init in a sandboxed
   -- worker, or this process where it adopts orphans. No assert after: where an unsandboxed runner reaps it late,
   -- that is no failure of this test.
-  while sys.kill(writer, 0) and Clock.monotonic_ns() < deadline do
+  while is_running(writer) and Clock.monotonic_ns() < deadline do
     local _ = Child.end_strays()
     local _, _ = Clock.sleep(Clock.ms(5))
   end

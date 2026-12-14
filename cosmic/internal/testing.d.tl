@@ -42,12 +42,12 @@ local record testing
   --- Sets SO_NOSIGPIPE on a socket, to test a received or inherited
   --- channel that did not come from this core. False, error and errno
   --- on failure; false and ENOSYS where the platform has no option.
-  socket_sigpipe: function(fd: integer, enabled: boolean): boolean, string, integer
+  socket_sigpipe: function(fd: integer, enabled: boolean): (true) | (false, string, integer)
 
   --- Sends repeated rights above the public batch limit, to test cleanup
   --- against a hostile sender. Count is 1 through 253; false, error and
   --- errno on a runtime failure. Only the checked core implements it.
-  socket_send_rights: function(fd: integer, descriptor: integer, count: integer): boolean, string, integer
+  socket_send_rights: function(fd: integer, descriptor: integer, count: integer): (true) | (false, string, integer)
 
   --- The bytes, then the blocks, live on the core's own C heap: what
   --- its C allocated through core/memory.h and has not yet freed, and
@@ -121,7 +121,7 @@ local record testing
   --- environment). For a test that a secret moved off that memory
   --- (Env.hide, cosmic/env.tl) is no longer there. Nil, why and the
   --- errno where it cannot be read.
-  start_memory: function(): string?, string, integer
+  start_memory: function(): (string) | (nil, string, integer)
 
   --- The calls a sandbox's own setup makes, made raw in every core (not
   --- instruments), so a test can ask whether a program inside one is
@@ -131,51 +131,51 @@ local record testing
   --- mount(2): `source`, `fstype` and `data` may be nil, for none, and
   --- `flags` is Linux's MS_* bits.
   mount: function(source: string?, target: string, fstype: string?, flags: integer,
-    data?: string): boolean, string, integer
+    data?: string): (true) | (false, string, integer)
 
   --- umount2(2), with Linux's MNT_* and UMOUNT_* `flags`.
-  umount2: function(target: string, flags: integer): boolean, string, integer
+  umount2: function(target: string, flags: integer): (true) | (false, string, integer)
 
   --- unshare(2), with Linux's CLONE_* `flags`.
-  unshare: function(flags: integer): boolean, string, integer
+  unshare: function(flags: integer): (true) | (false, string, integer)
 
   --- setns(2): joins the namespace descriptor `fd` refers to, of the
   --- CLONE_NEW* kind `nstype` names, or of any kind for 0.
-  setns: function(fd: integer, nstype: integer): boolean, string, integer
+  setns: function(fd: integer, nstype: integer): (true) | (false, string, integer)
 
   --- chroot(2), then chdir("/") where it succeeds.
-  chroot: function(path: string): boolean, string, integer
+  chroot: function(path: string): (true) | (false, string, integer)
 
   --- A unix stream socket listening at the Linux abstract name `name`
   --- (1 to 107 bytes; the call puts the leading NUL before them): its descriptor, which the
   --- caller closes; or nil, a message and the errno. cosmic.net
   --- reaches no abstract name, so this is how a test plays a host
   --- service (D-Bus, X11) a sandboxed program must not reach.
-  abstract_listen: function(name: string): integer?, string, integer
+  abstract_listen: function(name: string): (integer) | (nil, string, integer)
 
   --- Connects a unix stream socket to the abstract name `name` and
   --- closes it again; or, given `fd`, connects that unbound unix stream
   --- socket ([`unbound_socket`]), which stays the caller's: true, or
   --- false, a message and the errno.
-  abstract_connect: function(name: string, fd?: integer): boolean, string, integer
+  abstract_connect: function(name: string, fd?: integer): (true) | (false, string, integer)
 
   --- A socket made and left unbound, close-on-exec: `kind` "unix" is a
   --- unix stream socket, "tcp" and "udp" an IPv4 one. A test hands it to
   --- a program whose promises let it make no socket, to ask what holds
   --- a descriptor handed in. Its descriptor, which the caller closes; or
   --- nil, a message and the errno (ENOSYS off Linux).
-  unbound_socket: function(kind: string): integer?, string, integer
+  unbound_socket: function(kind: string): (integer) | (nil, string, integer)
 
   --- Connects the unbound unix stream socket `fd` ([`unbound_socket`]),
   --- which stays the caller's, to the socket file at `path`: true, or
   --- false, a message and the errno (ENOSYS off Linux).
-  path_connect: function(fd: integer, path: string): boolean, string, integer
+  path_connect: function(fd: integer, path: string): (true) | (false, string, integer)
 
   --- Reaches port `port` of 127.0.0.1 through the IPv4 socket `fd`
   --- ([`unbound_socket`]), which stays the caller's: a stream socket
   --- connects, a datagram socket sends one byte. True, or false, a
   --- message and the errno (ENOSYS off Linux).
-  loopback_reach: function(fd: integer, port: integer): boolean, string, integer
+  loopback_reach: function(fd: integer, port: integer): (true) | (false, string, integer)
 end
 
 return testing
