@@ -65,3 +65,13 @@ local function test_hide_refuses_a_name_that_names_no_variable()
     assert(not ok and tostring(raised):find("names no variable", 1, true) ~= nil, tostring(raised))
   end
 end
+
+--- `process_seen` (the instrument cosmic/sandbox_restrict_seatbelt_test.tl reads another process with) answers for
+--- this process too: its program's path or why not, and whether a listing names it; a pid that is no pid raises.
+local function test_process_seen_answers_for_this_process_and_refuses_no_pid()
+  local path, why, errno, listed = testing.process_seen(require("cosmic.proc").pid())
+  assert((path ~= nil and path:sub(1, 1) == "/") or (why ~= nil and errno ~= nil), tostring(why))
+  assert(type(listed) == "boolean")
+  local ok, raised = pcall(function() local _, _, _, _ = testing.process_seen(0) end)
+  assert(not ok and tostring(raised):find("a pid is a positive integer", 1, true) ~= nil, tostring(raised))
+end

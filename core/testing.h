@@ -28,8 +28,9 @@ int cosmic_open_testing (lua_State *L);
  * beside the fork that counts threads. */
 void cosmic_add_test_thread (lua_State *L);
 
-/* Adds `start_memory` to the table on top of the stack: every core's, so
- * a test of how the environment's secrets are scrubbed runs on any core.
+/* Adds `start_memory` and `process_seen` to the table on top of the
+ * stack: every core's, so a test of how the environment's secrets are
+ * scrubbed, or of what a held process sees of another, runs on any core.
  * Defined in core/syscalls.c, beside the scrub. */
 void cosmic_add_start_memory (lua_State *L);
 

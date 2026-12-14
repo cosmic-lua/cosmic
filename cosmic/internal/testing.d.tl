@@ -5,8 +5,8 @@
 --- setup makes (`mount`, `umount2`, `unshare`, `setns`, `chroot`), the
 --- socket calls ([`abstract_listen`], [`abstract_connect`],
 --- [`unbound_socket`], [`path_connect`], [`loopback_reach`]),
---- [`vector_kernel`], [`with_thread`], [`start_memory`] and
---- [`entropy_source`], which are
+--- [`vector_kernel`], [`with_thread`], [`start_memory`],
+--- [`process_seen`] and [`entropy_source`], which are
 --- real in every core. `configuration` says which core is running,
 --- "sanitized" for the checked one.
 --- @kind binding
@@ -122,6 +122,13 @@ local record testing
   --- (Env.hide, cosmic/env.tl) is no longer there. Nil, why and the
   --- errno where it cannot be read.
   start_memory: function(): (string) | (nil, string, integer)
+
+  --- What this process learns of the process `pid` by asking the system,
+  --- real in every core: the path of its program (macOS's proc_pidpath,
+  --- Linux's /proc/<pid>/exe), or nil, why and the errno; and whether a
+  --- listing of every pid (proc_listallpids, Linux's /proc) names it. For
+  --- a test that a Seatbelt profile hides other processes.
+  process_seen: function(pid: integer): string?, string?, integer?, boolean
 
   --- The calls a sandbox's own setup makes, made raw in every core (not
   --- instruments), so a test can ask whether a program inside one is
