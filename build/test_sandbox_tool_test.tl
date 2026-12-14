@@ -24,16 +24,7 @@ Test.policy{
   grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
 }
 
---- Makes `tmp`/scratch, a scratch directory laid out as build.test_key's
---- `scratch` lays one out -- `real`, and `tmp` a link to it -- and
---- returns it. A plan takes that layout as given: where it runs its
---- worker as a user of its own, it hands it and `real` to that user.
-local function scratch_in(tmp: string): string
-  local scratch = tmp .. "/scratch"
-  assert(Fs.mkdirs(scratch .. "/real"))
-  assert(Fs.symlink("real", scratch .. "/tmp"))
-  return scratch
-end
+local scratch_in = support.scratch_in
 
 --- A path a bind of another shows already, at the same place and as
 --- the same file, is not bound again on top of it -- a mount point that

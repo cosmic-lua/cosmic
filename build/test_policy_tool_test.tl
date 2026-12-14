@@ -10,7 +10,8 @@
 --- sandbox to give, they are not applicable (`requires`); where this host
 --- cannot nest the workers of that run, the case is skipped (Test.skip).
 --- The plans a policy is made from, which no worker needs, are in
---- `test_policy_plan_tool_test.tl`.
+--- `test_policy_plan_test.tl` and, for a portable artifact,
+--- `test_policy_plan_portable_tool_test.tl`.
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")

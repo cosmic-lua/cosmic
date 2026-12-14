@@ -1294,30 +1294,6 @@ local function test_a_pure_store_is_not_held_for_an_unsandboxed_run(tmp: string)
   assert(noted:find("1 ran, 2 stood", 1, true), noted)
 end
 
---- An unsandboxed worker of a module that is neither `store`, `tool` nor
---- `nests` runs the core on the sealed database of its closure too, where
---- the program is a portable artifact.
-local function test_an_unsandboxed_worker_runs_on_a_sealed_database(tmp: string)
-  if Test.relaunch().artifact == nil then
-    Test.skip("this program is no portable artifact")
-    return
-  end
-  local root = tmp .. "/root"
-  assert(Fs.mkdirs(root .. "/suite"))
-  assert(Fs.write(root .. "/suite/database_test.tl", [[
-local Proc = require("cosmic.proc")
-
-local function test_the_core_runs_on_a_database()
-  local relaunch = assert(Proc.relaunch())
-  assert(relaunch.database ~= nil, tostring(relaunch.argv[2]))
-end
-]]))
-  local env = environment(tmp .. "/cache/verdicts.db")
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  local text = run(root, tmp .. "/first.out", env)
-  assert(text:find("test: %d+ tests? passed in ") and text:find("1 ran, 0 stood", 1, true), text)
-end
-
 --- A digest kept of a store's address that its bytes, here or written
 --- again, do not match is an error of the run, never a key a verdict is
 --- kept under: a test that runs is keyed again by the store it was

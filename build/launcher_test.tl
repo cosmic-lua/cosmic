@@ -20,7 +20,7 @@ Test.policy{
     { path = "core/launcher_cache_test.tl", letters = "r" },
     { path = "core/launcher_cache_warm_test.tl", letters = "r" },
     { path = "cosmic/signal_ignored_test.tl", letters = "r" },
-    { path = "build/test_policy_plan_tool_test.tl", letters = "r" },
+    { path = "build/test_policy_plan_portable_tool_test.tl", letters = "r" },
     { path = "/bin/sh", letters = "r" }, { path = "/usr/bin/sh", letters = "r" },
     { path = "/bin/uname", letters = "r" }, { path = "/usr/bin/uname", letters = "r" },
     { path = "/bin/mkdir", letters = "r" }, { path = "/usr/bin/mkdir", letters = "r" },
@@ -293,7 +293,7 @@ local function test_the_modules_that_run_the_launcher_grant_its_programs()
     end
   end
   held({ "build/launcher_test.tl", "core/launcher_cache_test.tl", "core/launcher_cache_warm_test.tl" }, programs)
-  held({ "cosmic/signal_ignored_test.tl", "build/test_policy_plan_tool_test.tl" }, warm_programs)
+  held({ "cosmic/signal_ignored_test.tl", "build/test_policy_plan_portable_tool_test.tl" }, warm_programs)
 end
 
 local function test_a_release_launcher_reads_the_kernel_and_carries_no_override()

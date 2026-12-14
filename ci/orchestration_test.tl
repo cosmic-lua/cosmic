@@ -1979,6 +1979,20 @@ local function test_a_leg_is_given_the_requirements_it_promises()
   assert(chosen["COSMIC_TEST_PROMISES"] == "proc" and chosen["COSMIC_TEST_LEG"] == nil)
 end
 
+--- The portable suite is promised `portable` beside its leg's names, once,
+--- so a held run fails a module that requires it and finds it n/a; a suite
+--- that is promised nothing is left so.
+local function test_the_portable_suite_is_promised_portable()
+  local Orchestration = require("ci.orchestration")
+  local leg = Orchestration.promise({ COSMIC_WORKER = "linux-x86_64" })
+  local given = assert(Orchestration.portable_promise(leg)["COSMIC_TEST_PROMISES"])
+  assert(given == assert(leg["COSMIC_TEST_PROMISES"]) .. ",portable", given)
+  local again = Orchestration.portable_promise(Orchestration.portable_promise(leg))
+  assert(again["COSMIC_TEST_PROMISES"] == given, again["COSMIC_TEST_PROMISES"])
+  local none = Orchestration.portable_promise({ COSMIC_WORKER = "fuzz" })
+  assert(none["COSMIC_TEST_PROMISES"] == nil, none["COSMIC_TEST_PROMISES"])
+end
+
 --- A suite on a slow leg is given the leg's slowdown, which multiplies each test's limit; the reference leg, the
 --- checked ones (their own limit) and a worker that is no leg's are given none, and a slowdown the caller set is
 --- left alone.

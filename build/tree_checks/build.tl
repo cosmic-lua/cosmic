@@ -234,9 +234,13 @@ local function unpromised(declared: {string:{string}}, all: {string}): {string}
       -- Every system `os:` takes has a leg, where it is present. No leg
       -- promises one: the release cosmic some legs run refuses a name it
       -- does not know in COSMIC_TEST_PROMISES.
+      -- Nor `portable`: the portable suite, which runs a portable
+      -- artifact on every leg, promises it beside the leg's names
+      -- (ci/orchestration.tl's `portable_promise`). The tree's own tool is
+      -- one too, but no leg promises what its other suites run.
       local spec, _ = host_names.parse(name)
       local os_name = spec ~= nil and spec.base == "os"
-      if not os_name and not host_names.promised(all, name) then
+      if not os_name and name ~= "portable" and not host_names.promised(all, name) then
         out[#out + 1] = string.format("%s requires %s, which no CI leg promises " ..
             "(ci/capabilities.json): it would be n/a or skipped on every leg and run " ..
             "nowhere, with no held run to fail for it", module, name)
@@ -251,7 +255,8 @@ end
 --- finding: a name a leg promises that the table of
 --- [`build.host_names`] refuses, and a module requiring a name no leg
 --- promises, which would be n/a or skipped on every leg and run nowhere
---- in CI, with no held run to fail for it. An `os:` name is no finding.
+--- in CI, with no held run to fail for it. An `os:` name is no finding,
+--- nor `portable`, which the portable suite promises.
 --- @param declared the requirements each test module declares
 --- @param legs the names each CI leg promises
 --- @return the findings, none when every declared name is promised

@@ -1,7 +1,7 @@
 --- Small helpers the tests of the tree each need: an element they know is
---- there, a list that holds a string, a fresh build directory, the open
---- descriptors, a named pipe, more bytes than a pipe holds and a small
---- project. Test support.
+--- there, a list that holds a string, a scratch directory, a fresh build
+--- directory, the open descriptors, a named pipe, more bytes than a pipe
+--- holds and a small project. Test support.
 
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
@@ -46,6 +46,19 @@ function test_support_fixture.holds(list: {string}, value: string): boolean
     if each == value then return true end
   end
   return false
+end
+
+--- Makes `tmp`/scratch, a scratch directory laid out as build.test_key's
+--- `scratch` lays one out -- `real`, and `tmp` a link to it -- and
+--- returns it. A plan takes that layout as given: where it runs its
+--- worker as a user of its own, it hands it and `real` to that user.
+--- @param tmp the directory to make it in
+--- @return the scratch directory
+function test_support_fixture.scratch_in(tmp: string): string
+  local scratch = tmp .. "/scratch"
+  assert(Fs.mkdirs(scratch .. "/real"))
+  assert(Fs.symlink("real", scratch .. "/tmp"))
+  return scratch
 end
 
 --- The build directory for a project rooted at `root`, made if it is not

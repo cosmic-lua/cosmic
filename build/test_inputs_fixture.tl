@@ -1,5 +1,6 @@
---- What the tests of the inputs a test declares share (build/test_policy_plan_tool_test.tl, build/test_sandbox_test.tl and
---- build/test_sandbox_tool_test.tl): an `Effective` to plan from. Test support.
+--- What the tests of the inputs a test declares share (build/test_policy_plan_test.tl,
+--- build/test_policy_plan_portable_tool_test.tl, build/test_sandbox_test.tl and build/test_sandbox_tool_test.tl): an
+--- `Effective` to plan from. Test support.
 
 local test_inputs = require("build.test_inputs")
 
