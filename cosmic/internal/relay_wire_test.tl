@@ -710,8 +710,8 @@ local function test_client_hello_says_what_is_not_tls()
     "SSH-2.0-OpenSSH_9.6\r\n",
     "\0\0\0\0",
     "\128\46\1\3\1\0\21\0\0\0\16",
-    "\23\3\3\0\5hello",
-    "\21\3\3\0\2\2\40",
+    "\23\2hello",
+    "\21x",
   }
   for _, input in ipairs(cases) do
     local r = client_hello(input)
@@ -727,6 +727,23 @@ local function test_client_hello_says_what_is_not_tls()
   assert(client_hello("").status == "more")
   assert(client_hello("\22").status == "more")
   assert(client_hello("\22\3\1").status == "more")
+end
+
+--- A TLS record that is no handshake, first: a server may skip it (an
+--- alert, say) and read a hello after it, so a relay that passed it as
+--- not TLS would never judge that hello's name.
+local function test_a_tls_record_before_the_hello_is_refused()
+  local hello = Fixture.records(Fixture.hello({ name = "evil.example" }))
+  for kind = 20, 24 do
+    if kind ~= 22 then
+      local input = string.char(kind, 3, 1, 0, 2, 1, 90) .. hello
+      local r = client_hello(input)
+      assert(r.status == "malformed", ("%d: %s"):format(kind, r.status))
+      assert(assert(r.reason):find("content type " .. tostring(kind) .. " before the ClientHello", 1, true), r.reason)
+      assert(client_hello(string.char(kind)).status == "more")
+      hello_splits_agree(input, "malformed")
+    end
+  end
 end
 
 local function test_client_hello_refuses_broken_lengths()

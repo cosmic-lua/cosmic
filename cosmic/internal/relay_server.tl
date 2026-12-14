@@ -40,8 +40,10 @@
 ---    carries Encrypted Client Hello or encrypted SNI, one whose server
 ---    name differs from the requested host, one that is malformed, and one
 ---    with no server name on a TLS port (443 and 853, or `tls_ports`)
----    close the connection, with a TLS alert, and log why. Bytes that are
----    not TLS pass: ssh on port 22 and every other protocol, on any port.
+---    close the connection, with a TLS alert, and log why. So does a TLS
+---    record that is no handshake before the hello: a server may skip
+---    some (a warning alert) and read a hello the relay would not. Bytes that
+---    are not TLS pass: ssh on port 22 and every other protocol, on any port.
 ---    A client that does not send first (a server that speaks first, like
 ---    ssh and SMTP) is not waited for. A protocol that upgrades to TLS
 ---    after its own greeting (STARTTLS) is not seen, and a hello after

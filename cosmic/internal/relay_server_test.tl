@@ -888,6 +888,26 @@ local function test_bytes_that_are_not_tls_pass_on_any_port(tmp: string)
   end)
 end
 
+--- An alert record first, then a hello naming another host: a server may
+--- skip the alert, so the relay refuses it rather than pass the
+--- connection on as not TLS and never read the hello.
+local function test_a_tls_record_before_the_hello_is_refused(tmp: string)
+  Poll.run(function()
+    local server = origin(function(conn: Net.Conn, seen: Origin)
+      drain(conn, seen)
+    end)
+    local port = server.port
+    local rig = start(tmp, { grants = { "svc.test:" .. tostring(port), "127.0.0.1:" .. tostring(port) } })
+    local conn = connect_to(rig, "svc.test:" .. tostring(port))
+    assert(conn:write("\21\3\1\0\2\1\90" .. Fixture.records(Fixture.hello({ name = "evil.test" }))))
+    assert(read_all(conn) == "\21\3\3\0\2\2\40")
+    assert(#lines_with(rig, "content type 21 before the ClientHello") == 1, table.concat(rig.log, "\n"))
+    assert(server.received == "", server.received)
+    local _, _ = conn:close()
+    finish(rig, server)
+  end)
+end
+
 local function test_a_client_that_waits_for_a_server_that_speaks_first_is_not_timed_out(tmp: string)
   Poll.run(function()
     local server = origin(banner)
