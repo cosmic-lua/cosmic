@@ -688,6 +688,39 @@ local function greeter(rounds: mut {integer}): Server.Instance
   }
 end
 
+--- A handler that asks with a key out of 1 to 64 bytes, or with a form that is not flat, raises: what it asks is
+--- checked before it is sent.
+local function test_an_elicit_with_a_bad_key_or_form_raises()
+  local raised: mut {string} = {}
+  local server = Server.new{
+    info = { name = "asker", version = "1" },
+    tools = { {
+      tool = { name = "ask", inputSchema = Mcp.object_schema({}) },
+      call = function(_: {string: Json.Value}, call: Server.Call): (Mcp.ToolResult) | (nil, Failure)
+        local form = Mcp.elicit_form("Who?", Mcp.object_schema({ name = { type = "string" } }))
+        local nested = Mcp.elicit_form("Where?", Mcp.object_schema({ place = { type = "object" } }))
+        for _, ask in ipairs({
+            function() local _, _ = call.elicit("", form) end,
+            function() local _, _ = call.elicit(string.rep("k", 65), form) end,
+            function() local _, _ = call.elicit("where", nested) end }) do
+          local ok, why = pcall(ask)
+          local said = if ok then "returned" else tostring(why) end
+          raised[#raised + 1] = said
+        end
+        return Mcp.result({ "asked" })
+      end,
+    } },
+  }
+  local session = piped(server, { elicit = function(_: Mcp.Elicitation): (Mcp.Elicited) | (nil, Failure)
+    return { action = "decline" }
+  end })
+  assert(session:call("ask"))
+  assert(#raised == 3, tostring(#raised))
+  assert(assert(raised[1]):find("key must be 1 to 64 bytes", 1, true) ~= nil, raised[1])
+  assert(assert(raised[2]):find("key must be 1 to 64 bytes", 1, true) ~= nil, raised[2])
+  assert(assert(raised[3]):find("requestedSchema: the field \"place\" is not", 1, true) ~= nil, raised[3])
+end
+
 --- A tool asks for input: the client's `elicit` returns the person's input, and the call is asked again with it
 --- and the state the handler kept. Input that does not hold to the form is asked for again; a client that gives
 --- no `elicit` fails the call, and one that declares nothing is never asked.

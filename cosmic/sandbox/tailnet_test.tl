@@ -64,6 +64,13 @@ local function test_a_tailnet_target_reads_its_kind_name_and_port()
     local read, why = Grant.tailnet(text)
     assert(read == nil and tostring(why) ~= "", text)
   end
+  for _, kind in ipairs({ "tag", "user" }) do
+    -- Each a name its kind takes, but for its length.
+    local name = if kind == "tag" then "a" .. string.rep("b", 256) else string.rep("w", 250) .. "@example.com" end
+    local long = kind .. ":" .. name .. ":1"
+    local read, why = Grant.tailnet(long)
+    assert(read == nil and tostring(why):find("a " .. kind .. " is at most 256 bytes", 1, true) ~= nil, tostring(why))
+  end
 end
 
 --- A policy may hold tailnet targets, and a malformed one is refused

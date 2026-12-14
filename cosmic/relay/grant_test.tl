@@ -1,4 +1,5 @@
 local Grant = require("cosmic.relay.grant")
+local Test = require("cosmic.test")
 local Ip = require("cosmic.internal.ip")
 local Sandbox = require("cosmic.sandbox")
 local Address = require("cosmic.relay.address")
@@ -71,6 +72,24 @@ local function test_refuses_what_the_relay_cannot_use()
   refused("example.com:080")
   refused("example.com")
   refused(":443")
+end
+
+--- A port, target or tailnet target that is no text is refused, not
+--- raised on: a policy read from JSON may hold a number there. A checked
+--- run refuses it at the declared parameter first, so the test skips
+--- there.
+local function test_a_port_or_target_that_is_no_text_is_refused()
+  if Test.mode().types_checked then
+    Test.skip("a checked run refuses a value that is no string at the declared parameter first")
+  end
+  local unread = assert(load("local f, v = ...; return f(v)"))
+  for _, value in ipairs({ 443, true }) do
+    local port, port_why = unread(Grant.port, value)
+    assert(port == nil and tostring(port_why) == "a port is text", tostring(port_why))
+    local target, target_why = unread(Grant.parse, value)
+    assert(target == nil and tostring(target_why) == "a target is text", tostring(target_why))
+    assert(unread(Grant.tailnet, value) == false)
+  end
 end
 
 local function test_policy_refuses_at_the_connect_pointer()

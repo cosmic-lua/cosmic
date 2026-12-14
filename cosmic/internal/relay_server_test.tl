@@ -1388,6 +1388,23 @@ local function test_an_upstream_that_refuses_is_told_to_the_program(tmp: string)
   end)
 end
 
+--- An upstream proxy that takes the CONNECT and never ends its answer is
+--- told to the program as one that did not answer in time, not as one
+--- that closed.
+local function test_an_upstream_that_does_not_answer_in_time_is_told_so(tmp: string)
+  Poll.run(function()
+    local through = proxy("200", "HTTP/1.1 200 OK\r\n")
+    local up: Relay.Upstream = { host = "127.0.0.1", port = through.server.port, no_proxy = {}, addresses = { "127.0.0.1" } }
+    local rig = start(tmp, { grants = { "api.test:443", "127.0.0.1:" .. tostring(through.server.port) }, upstream = up,
+      timeouts = { connect = Clock.ms(200) } })
+    local conn, head = connect_to(rig, "api.test:443")
+    local line = status_line(head)
+    assert(line:find("^HTTP/1%.1 502 ") and line:find("the upstream proxy did not answer in time", 1, true), line)
+    local _, _ = conn:close()
+    finish(rig, through.server)
+  end)
+end
+
 --- An upstream proxy whose answer goes on past 16384 bytes with no end
 --- of its head is refused once it passes them, not read on until its
 --- deadline or without bound.
@@ -1503,10 +1520,12 @@ local function test_stop_does_not_wait_for_a_request_that_is_not_finished(tmp: s
 end
 
 local function test_a_spec_that_is_no_spec_raises()
-  local ok = pcall(Relay.start, { grants = {}, connect = function(): Net.Conn?, string -- checked: alternatives_as_value
+  local outside = listen_here()
+  local ok, outside_why = pcall(Relay.start, { http = outside, grants = {}, connect = function(): Net.Conn?, string
     return nil, ""
   end })
-  assert(not ok, "start runs in a task")
+  assert(not ok and tostring(outside_why):find("start runs in a task of Poll.run", 1, true) ~= nil, tostring(outside_why))
+  local _, _ = outside:close()
   Poll.run(function()
     local listener = listen_here()
     local function connect(): Net.Conn?, string

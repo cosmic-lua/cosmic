@@ -231,6 +231,8 @@ local function test_a_config_that_is_none_is_refused_naming_why()
   says(head .. "upstream.host=p.test&upstream.port=80&upstream.addresses=10.0.0.9", "upstream.no_proxy is not given")
   says(head .. "upstream.host=p.test&upstream.port=80&upstream.no_proxy=", "upstream.addresses is not given")
   says(head .. "upstream.host=p.test&upstream.port=80&upstream.no_proxy=&upstream.addresses=", "holds no address")
+  says(head .. "upstream.host=p.test&upstream.port=80&upstream.no_proxy=&upstream.addresses=10.0.0.9&upstream.addresses=",
+    "upstream.addresses[2] is empty")
   says(head .. "upstream.host=p.test&upstream.port=80&upstream.no_proxy=&upstream.addresses=p.test",
     "upstream.addresses[1]")
   says(head .. "listeners=3", "listeners is not 1 or 2")
