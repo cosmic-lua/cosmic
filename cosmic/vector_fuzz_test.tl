@@ -1946,9 +1946,12 @@ local function check_nearest(input: string): boolean, string
   end
   -- Whether centroid `at` scores the reference's score at `place`, to the
   -- rounding of a float sum of its terms.
+  -- Centroids of one reference score still go to the lower index.
   local function at_place(at: integer, place: integer): boolean
     local expected = assert(order[place])
-    return near_size(assert(pool[at]).key, expected.key,
+    if at == expected.id then return true end
+    local key = assert(pool[at]).key
+    return key ~= expected.key and near_size(key, expected.key,
       math.max(assert(sizes[at]), assert(sizes[expected.row])))
   end
   if many ~= table.concat(want, ",") then

@@ -712,10 +712,19 @@ local function test_a_block_a_corpus_would_refuse_loads_nowhere()
       local fresh = Vector.corpus(2, { storage = storage })
       Test.raises(function() fresh:add_block(blob) end, tostring(why))
       assert(fresh:count() == 0)
-      -- The search takes it: its numbers are not read again.
-      local found = hits_of(db, "SELECT id, distance FROM vector_block_search(?1, ?2, 3, 'l2')",
-        { { blob = blob }, { blob = query } })
-      assert(#found <= 3)
+      -- The search takes it: its numbers are not read again. A row that
+      -- scores NaN is no hit, and none is a distance that is not a number.
+      for _, metric in ipairs(metrics) do
+        local found = hits_of(db, "SELECT id, distance FROM vector_block_search(?1, ?2, 3, ?3)",
+          { { blob = blob }, { blob = query }, { text = metric } })
+        assert(#found <= 3)
+        for _, hit in ipairs(found) do
+          assert(hit.distance == hit.distance, storage .. " " .. metric .. ": a distance is NaN")
+          if hit.id == 1 and storage ~= "int8" and blob:sub(data_at + 1, data_at + 4) == string.pack("<f", 0 / 0) then
+            error(storage .. " " .. metric .. ": a NaN row is a hit")
+          end
+        end
+      end
     end
     -- An int8 block into another storage is widened, so its sums are
     -- not read; and the block is a block.
@@ -727,6 +736,24 @@ local function test_a_block_a_corpus_would_refuse_loads_nowhere()
       end
     end
   end
+  local _, _ = db:close()
+end
+
+--- A hand-made block may hold a vector of zeros with a length it can
+--- invert only below a normal float: it has no direction, and its cosine
+--- distance is NULL, last, not the NaN that 0 over 0 is.
+local function test_a_zero_row_with_a_tiny_inverse_has_no_cosine()
+  local db = assert(Sqlite.memory())
+  assert(db:exec("CREATE TABLE r (id INTEGER, v BLOB)"))
+  assert(db:exec("INSERT INTO r VALUES (1, x'0000803f00000040'), (2, x'0000404000008040')"))
+  local block = assert(assert(db:rows("SELECT vector_block(id, v, 'f32') FROM r"))[1]):blob(1)
+  -- After the 16-byte header and the two ids, row 1's inverse length at
+  -- 32, and from 40 its numbers.
+  block = block:sub(1, 32) .. string.pack("<f", 1e-40) .. block:sub(37, 40) .. string.pack("<ff", 0, 0) .. block:sub(49)
+  local found = hits_of(db, "SELECT id, distance FROM vector_block_search(?1, ?2, 2, 'cosine')",
+    { { blob = block }, { blob = Vector.pack({ 1, 2 }) } })
+  assert(#found == 2 and found[1].id == 2 and found[2].id == 1, "the row of zeros ranks last")
+  assert(found[2].nothing, "its distance is NULL")
   local _, _ = db:close()
 end
 
