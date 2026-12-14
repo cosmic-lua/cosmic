@@ -192,12 +192,12 @@ function test_policy.worker(plan: test_sandbox.Plan, effective: test_inputs.Effe
   -- A worker whose root shows no directory of the host has its scratch
   -- directory in the sandbox's own /tmp, which `tmp` makes, granted
   -- `rwxc` as the host's directory is: its test may run what it writes.
+  local setup = policy.setup
   if plan.own_scratch then
-    policy.setup = { tmp = true } -- checked: field_fixed
+    setup = { tmp = true }
     grants[#grants + 1] = { path = "/tmp", letters = "rwxc" }
   end
-  policy.grants = grants -- checked: field_fixed
-  return policy
+  return { ...policy, setup = setup, grants = grants }
 end
 
 --- Why a worker started on `policy` would hold more paths than a start

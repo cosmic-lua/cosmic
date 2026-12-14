@@ -88,8 +88,7 @@ local function least_policy(program: string, scratch: string,
     store = test_sandbox.held_store, own_scratch = false, why_shared = "",
   }
   local policy = test_policy.worker(plan, effective)
-  policy.setup = { tmp = (policy.setup or {}).tmp, set_env = environment } -- checked: field_fixed
-  return policy
+  return { ...policy, setup = { tmp = (policy.setup or {}).tmp, set_env = environment } }
 end
 
 --- The words by which a failure names what a host may lack of a sandbox: a
@@ -209,15 +208,18 @@ local function noexec_works(): boolean, string
   end
   local directory, directory_trouble = test_sandbox_probe.directory()
   if directory == nil then return false, directory_trouble end
-  local policy = least_policy(Array.at(start.argv, 1), directory, start.env)
+  local least = least_policy(Array.at(start.argv, 1), directory, start.env)
   local made, made_trouble = Fs.mkdirs(directory .. "/noexec")
   if not made then
     local _, _ = Fs.remove_tree(directory)
     return false, tostring(made_trouble)
   end
-  local grants = policy.grants or {}
-  grants[#grants + 1] = { path = noexec_place, from = directory .. "/noexec", letters = "rwc" } -- checked: view_written
-  policy.grants = grants -- checked: field_fixed
+  local grants: mut {Sandbox.Grant} = {}
+  for _, grant in ipairs(least.grants or {}) do
+    grants[#grants + 1] = grant
+  end
+  grants[#grants + 1] = { path = noexec_place, from = directory .. "/noexec", letters = "rwc" }
+  local policy: Sandbox.Policy = { ...least, grants = grants }
   local command: mut {string} = {}
   for i, word in ipairs(start.argv) do
     command[i] = word

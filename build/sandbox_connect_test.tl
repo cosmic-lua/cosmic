@@ -501,3 +501,58 @@ local function test_standard_output_is_non_blocking_for_the_run_and_restored()
   assert(sys.close(ends.reader))
   assert(sys.close(ends.writer))
 end
+
+--- [`sandbox_connect.run`] puts the output's mode back where the run
+--- ends, whether it returns or raises: the process's own [`sandbox_connect.Io`] with its
+--- `getenv` raising, then with one that refuses the proxy.
+local function test_run_restores_the_output_where_it_returns_or_raises()
+  local ends = assert(sys.pipe())
+  local function nonblocking(): boolean
+    return assert(sys.fd_status(ends.writer)) & sys.O_NONBLOCK ~= 0
+  end
+  local raising = connect.standard_io(ends.reader, ends.writer)
+  assert(nonblocking())
+  Test.raises(function()
+    connect.run({ "host", "22" }, { ...raising, getenv = function(_name: string): string?
+      error("getenv raised")
+    end })
+  end, "getenv raised")
+  assert(not nonblocking(), "a raise left the output non-blocking")
+  local complaints: mut {string} = {}
+  local refused = connect.standard_io(ends.reader, ends.writer)
+  assert(nonblocking())
+  local code = connect.run({ "host", "22" }, {
+    ...refused,
+    getenv = function(_name: string): string? return nil end,
+    err = function(line: string) complaints[#complaints + 1] = line end,
+  })
+  assert(code == 2 and #complaints == 1, tostring(code))
+  assert(not nonblocking(), "a return left the output non-blocking")
+  assert(sys.close(ends.reader))
+  assert(sys.close(ends.writer))
+end
+
+--- A write of more than a pipe holds waits for room where the pipe is
+--- full (EAGAIN on a non-blocking output) and carries every byte.
+local function test_a_write_larger_than_the_pipe_waits_for_room_and_carries_it_all()
+  local ends = assert(sys.pipe())
+  local io = connect.standard_io(ends.reader, ends.writer)
+  local data = ("0123456789abcdef"):rep(65536)
+  local got: mut {string} = {}
+  Poll.run(function()
+    Poll.spawn(function()
+      while true do
+        local ready, why = Poll.readable(ends.reader)
+        assert(ready, why)
+        local chunk = assert(sys.read(ends.reader, 65536))
+        if chunk == "" then break end
+        got[#got + 1] = chunk
+      end
+    end)
+    local wrote, why = io.write(data)
+    assert(wrote, why)
+    assert(io.finish())
+  end)
+  assert(table.concat(got) == data, "carried " .. tostring(#table.concat(got)) .. " of " .. tostring(#data))
+  assert(sys.close(ends.reader))
+end
