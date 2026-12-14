@@ -1377,7 +1377,12 @@ fn patched(b: *std.Build, trees: []const u8, name: []const u8) std.Build.LazyPat
 /// Clang's static analyzer, the one `bin/zig cc` carries, over every C
 /// file of this tree's own that a core is built from, with the includes,
 /// defines and warnings those builds use: a finding fails the step. The
-/// vendored libraries are not analyzed; their findings are theirs.
+/// vendored libraries are not analyzed; their findings are theirs. It reads
+/// them for the host's shipped target ([`hostTarget`]), as the checked core
+/// is built: zig's native target would take the build machine's libc
+/// (glibc on a glibc runner), which no core links, and whose headers hide
+/// what musl's declare, so a file passed `cosmic fix` (which analyzes for
+/// x86_64-linux-musl, build/c/init.tl) and failed here alone.
 fn analyze(
     b: *std.Build,
     step: *std.Build.Step,
@@ -1390,6 +1395,10 @@ fn analyze(
         // -S, not -c: `zig cc` would take the analyzer's report for an
         // object and try to link it; as assembly it is left alone.
         const run = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-S", "--analyze", "-Xanalyzer", "-analyzer-werror" });
+        // A target's name is also its `zig cc` triple. Its CPU model and
+        // features are left out, as `cosmic fix` leaves them: no own C
+        // branches on them, only on the architecture the name keeps.
+        run.addArgs(&.{ "-target", hostTarget(b).name });
         addSyntaxFlags(b, run, sources);
         run.addArg("-o");
         _ = run.addOutputFileArg2(b.fmt("{s}.analysis", .{file}), .{});
