@@ -57,8 +57,10 @@ test_child.register("shadowing", function(argv: {string}): integer
     assert(extra is table, name .. " was shadowed by the project's database")
     print("wrapper " .. name)
   end
-  local found, extra = search(ordinary)
-  local loader = assert(found, ordinary .. " has no loader")
+  local loader, extra = search(ordinary)
+  if type(loader) ~= "function" then
+    error(ordinary .. " has no loader: " .. tostring(loader))
+  end
   assert(extra == ordinary and loader("impostor") == "impostor",
     ordinary .. " did not resolve project first")
   return 0
@@ -101,7 +103,10 @@ test_child.register("stored", function(argv: {string}): integer
   assert(Store.attach((argv[1] or ""), { unchecked_bytecode = true }))
   local search = assert(package.searchers[#package.searchers])
   for _, name in ipairs({ "project.packed", "project.plain" }) do
-    local loader = assert(search(name))
+    local loader = search(name)
+    if type(loader) ~= "function" then
+      error(name .. " has no loader: " .. tostring(loader))
+    end
     assert(loader(name) == name, name)
     local bytes = assert(Store.bytecode(name))
     assert(bytes == chunk, name .. "'s bytecode is answered as it was dumped")
