@@ -6,6 +6,7 @@ local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
+local testing = require("cosmic.internal.testing")
 local Verb = require("cmd.cosmic.help.test")
 local logger = require("build.logger")
 local log = logger.log
@@ -42,6 +43,13 @@ local deadline_variable <const>: Env.Name = "COSMIC_TEST_DEADLINE"
 --- the limit CI's suites run under too, so a test that outgrows it fails
 --- here before it fails there.
 local default_timeout_s = 10
+--- The default for a checked run -- `--check-types`, or a run on the checked core -- whose checks make a test
+--- slower (the checked core about 3 times over the suite and 5.5 times for a compile-heavy module). It is the limit
+--- CI's checked legs run under (ci/orchestration.tl's `checked_suite_test_timeout_s` and
+--- `checked_narrowing_test_timeout_s`), so a checked run on a four-core host does not end tests at 10 s that CI's
+--- checked legs pass. A `cosmic test` a test starts on the checked core has it too; one a `--check-types` run's
+--- test starts on a release core does not ([`Test.environment`] passes neither variable on).
+local checked_timeout_s = 120
 --- The variable a fuzz property's seconds of drawing are read from
 --- (cosmic/fuzz.tl).
 local fuzz_seconds_variable <const>: Env.Name = "FUZZ_SECONDS"
@@ -66,12 +74,12 @@ end
 
 --- The run's bounds: `--timeout SECONDS` and `--jobs N` from the
 --- command line's options; the deadline's default from
---- `COSMIC_TEST_TIMEOUT`. Nil and why for a value that is not a
---- positive whole number.
-local function limits_of(parsed: Flags.Parsed): State.Limits?, string
+--- `COSMIC_TEST_TIMEOUT`, else [`checked_timeout_s`] for a `checked` run and [`default_timeout_s`] for another.
+--- Nil and why for a value that is not a positive whole number.
+local function limits_of(parsed: Flags.Parsed, checked: boolean): State.Limits?, string
   local values = parsed.values
   local limits: State.Limits = {
-    timeout_ns = Clock.seconds(default_timeout_s),
+    timeout_ns = Clock.seconds(if checked then checked_timeout_s else default_timeout_s end),
     slowdown = 1,
     jobs = default_jobs(),
   }
@@ -184,7 +192,8 @@ local function options_of(argv: {string}): Read
     })
     fuzz_deep = true
   end
-  local limits, limits_trouble = limits_of(parsed)
+  local checks = parsed.set["--check-types"] == true or Env.read("COSMIC_TEST_CHECK_TYPES") == "1"
+  local limits, limits_trouble = limits_of(parsed, checks or testing.configuration == "sanitized")
   if limits == nil then
     log:complain("test: " .. limits_trouble)
     return { code = 2 }
@@ -251,7 +260,6 @@ local function options_of(argv: {string}): Read
   -- below) where they read the tree's, so their bytecode is not the one they
   -- compare it with: it waits on a way for a test to read the tree's
   -- projection and the binary's own modules in a checked run.
-  local checks = parsed.set["--check-types"] == true or Env.read("COSMIC_TEST_CHECK_TYPES") == "1"
   local bail = parsed.set["--bail"] == true or Env.read("COSMIC_TEST_BAIL") == "1"
   local show_output = parsed.set["--show-output"] == true
   -- A run asked to profile runs what it selects, since a test that stands writes no profile.
