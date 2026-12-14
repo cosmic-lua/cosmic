@@ -2,8 +2,8 @@
  * The socket table: the calls [`cosmic.net`] listens, accepts, connects,
  * sends and resolves names with, registered as the raw [`cosmic.internal.socket`]
  * module, which only that wrapper is handed. Every socket it makes is
- * closed on exec and nonblocking, so a wait is always `wait`'s, which
- * a deadline and a [`Signal.guard`] end; reading is [`cosmic.sys`]'s `read`.
+ * closed on exec and nonblocking, so a caller waits on it through
+ * [`Poll.wait`], which a deadline and a [`Signal.guard`] end; reading is [`cosmic.sys`]'s `read`.
  * Each is returned as a `Socket` that owns its descriptor from the
  * moment it is made, so a raise before the caller has wrapped it --
  * memory running out -- leaks nothing: the collector closes it.
@@ -42,7 +42,7 @@ int cosmic_open_socket (lua_State *L);
  * --- Where a socket is, read by its `kind`.
  * ---@class Address
  * ---@field kind string "unix", a socket file named by `path`, or "tcp", a TCP `port` of a `host`, or "udp", a datagram `port` of a `host`
- * ---@field path string|nil the socket file's path, for "unix": never empty in an address given to listen or connect, and "" in one a socket bound nowhere is named by (an unbound client's own address, or its peer as an accepted end sees it); of any length a path may have, but the file's own name, past its last "/", at most `SOCKET_NAME_MAX` bytes (107 on Linux, 103 on macOS), which a longer one fails with ENAMETOOLONG rather than being cut short. A path past that bound whole is reached from its directory, so the kernel names that socket by the file's own name alone
+ * ---@field path string|nil the socket file's path, for "unix": never empty in an address given to `listen` or `start`, and "" in one a socket bound nowhere is named by (an unbound client's own address, or its peer as an accepted end sees it); of any length a path may have, but the file's own name, past its last "/", at most `SOCKET_NAME_MAX` bytes (107 on Linux, 103 on macOS), which a longer one fails with ENAMETOOLONG rather than being cut short. A path past that bound whole is reached from its directory, so the kernel names that socket by the file's own name alone
  * ---@field host string|nil the host's numeric IPv4 or IPv6 address, for "tcp" and "udp": IPv4 is four decimal octets without leading zeroes, including an IPv6 dotted tail; a name is not looked up, nor an IPv6 scope read, and either fails with EINVAL, as a NUL in it does
  * ---@field port integer|nil the port, for "tcp" and "udp", from 0 to 65535: 0 to listen at a port the kernel chooses, which the listener's `address` then names
  */
@@ -202,17 +202,7 @@ COSMIC_SYSCALL(accept, 1);
 COSMIC_SYSCALL(adopt, 1);
 
 /*
- * --- Connects a new stream socket to an address. A unix one fails ECONNREFUSED where nothing listens at a socket file and ENOENT where there is no file; where its listener's backlog is full, it fails at once: EAGAIN on Linux, and ECONNREFUSED on macOS, which cannot tell a busy listener from none. A caller that would wait for room asks again. A TCP one waits for the connection to be made, and fails with what refused it: ECONNREFUSED where nothing listens at the port. A failure of the connect itself, rather than of the wait, is returned at once, EAGAIN included (Linux's where it has no local port or other resource for the connection). A wait fails ETIMEDOUT once the time runs out, and EINTR once an open `Signal.guard` catches a signal. A unix path too long to connect to whole is connected to from its directory, and raises where the process cannot return to its working directory after.
- * ---@param address Address where to connect
- * ---@param timeout_ms integer how long to wait at most, -1 for no limit
- * ---@return Socket|nil socket the connected socket, closed on exec and nonblocking, or nil on failure
- * ---@return string error what went wrong, when socket is nil
- * ---@return integer errno the error number, when socket is nil
- */
-COSMIC_SYSCALL(connect, 2);
-
-/*
- * --- Starts connecting a new stream socket to an address, waiting for nothing: a caller that waits on its own terms (a task of [`Poll.run`]) waits until the socket is writable and then asks `connected`. It returns the socket once connected or while a TCP connection is being made. It fails, or raises, as `connect` does where that fails at once, a unix listener whose backlog is full included.
+ * --- Starts connecting a new stream socket to an address, waiting for nothing: a caller waits until the socket is writable ([`Poll.writable`]) and then asks `connected`. It returns the socket once connected or while a TCP connection is being made. A unix one connects or fails at once: ECONNREFUSED where nothing listens at a socket file, ENOENT where there is no file, and, where its listener's backlog is full, EAGAIN on Linux and ECONNREFUSED on macOS, which cannot tell a busy listener from none; a caller that would wait for room asks again. Any other failure of the connect itself is returned at once, EAGAIN included (Linux's where it has no local port or other resource for the connection). A unix path too long to connect to whole is connected to from its directory, and raises where the process cannot return to its working directory after.
  * ---@param address Address where to connect
  * ---@return Socket|nil socket the socket, connected or connecting, closed on exec and nonblocking, or nil on failure
  * ---@return string error what went wrong, when socket is nil
@@ -314,17 +304,6 @@ COSMIC_SYSCALL(reset_on_close, 1);
 COSMIC_SYSCALL(shutdown, 2);
 
 /*
- * --- Waits until a descriptor can be read (a listener: accepted), or written, or the time runs out. A signal an open `Signal.guard` catches ends the wait, EINTR, within a tenth of a second; any other signal does not.
- * ---@param fd integer the descriptor
- * ---@param writable boolean true to wait until a write would not block, false until a read would not
- * ---@param timeout_ms integer how long to wait at most, -1 for no limit
- * ---@return boolean ok false on failure: ETIMEDOUT when the time ran out, EINTR when a guard caught a signal
- * ---@return string error what went wrong, when ok is false
- * ---@return integer errno the error number, when ok is false
- */
-COSMIC_SYSCALL(wait, 3);
-
-/*
  * --- One address a name resolves to.
  * ---@class Resolved
  * ---@field address string the address in numeric form: an IPv4 address in four decimal octets, an IPv6 one as `inet_ntop` writes it
@@ -332,7 +311,7 @@ COSMIC_SYSCALL(wait, 3);
  */
 
 /*
- * --- A host name lookup in progress, which owns its c-ares channel and every socket c-ares holds for it: `close`, `<close>` or the collector ends the lookup and closes them, a query still pending among them. It never blocks by itself: the caller runs it with `step`, which reports the descriptors c-ares watches and when it next needs a call, and waits for them as it likes (a task of a poll loop, or `wait`).
+ * --- A host name lookup in progress, which owns its c-ares channel and every socket c-ares holds for it: `close`, `<close>` or the collector ends the lookup and closes them, a query still pending among them. It never blocks by itself: the caller runs it with `step`, which reports the descriptors c-ares watches and when it next needs a call, and waits for them as it likes (a task of [`Poll.run`], or its own `wait`).
  * ---@class Lookup: userdata
  * ---@field step fun(self:Lookup,fds:{integer}|nil,events:{integer}|nil):boolean,{integer},{integer},integer hands c-ares what the caller found (`fds` and `events` pair, each event word poll's bits, a hang-up or an error reading as readable), runs its timers, and returns whether the lookup is done, the descriptors c-ares watches, the events it wants of each (poll's `POLLIN` and `POLLOUT` bits), how many milliseconds it may wait before it needs a call again (-1 for no timer, and once done). Raises for fds and events that do not pair.
  * ---@field wait fun(self:Lookup,timeout_ms:integer):boolean,string,integer waits at most `timeout_ms` (-1 for no limit beyond a tenth of a second) for a descriptor c-ares watches or its timer, then hands it what happened: true, or false, what went wrong and the error number: EINTR where a `Signal.guard` caught a signal. It returns after one slice, done or not, and listing nothing; `step` reports where the lookup is
@@ -367,9 +346,9 @@ COSMIC_SYSCALL(nameservers, 1);
 /*
  * --- The error numbers a caller acts on from the calls above, and the bound on a socket file's name, from this libc.
  * ---@class Constants
- * ---@field EAGAIN integer nothing to take or send now, or, on Linux, a unix listener's backlog full to `connect` or `start`: wait, then ask again
- * ---@field EINTR integer a guard caught a signal while `wait` waited
- * ---@field ETIMEDOUT integer `wait`'s time ran out
+ * ---@field EAGAIN integer nothing to take or send now, or, on Linux, a unix listener's backlog full to `start`: wait, then ask again
+ * ---@field EINTR integer a guard caught a signal while a `Lookup`'s `wait` waited
+ * ---@field ETIMEDOUT integer a `Lookup`'s `result` was asked before the lookup finished
  * ---@field EADDRINUSE integer an address taken: a socket file or port another has
  * ---@field ECONNREFUSED integer nothing listens at an address
  * ---@field EPROTO integer a descriptor batch was malformed, truncated, or held a different count

@@ -3,7 +3,6 @@
 --- dropped before [`cosmic.net`] has wrapped it leaks neither.
 
 local AllocationFixture = require("build.allocation_fixture")
-local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local unix_socket = require("build.unix_socket")
@@ -12,6 +11,7 @@ local type _net = require("cosmic.net")
 local type raw_socket = require("cosmic.internal.socket")
 
 local raw = require("cosmic.internal.socket")
+local socket_fixture = require("build.socket_fixture")
 
 --- A TCP socket refused on the worker's own loopback.
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -44,8 +44,8 @@ local function test_a_tcp_socket_dropped_unclosed_is_closed_by_the_collector(tmp
   do
     local listener = tcp_listener()
     local bound = assert(raw.bound(listener:fd()))
-    local client = assert(raw.connect({ kind = "tcp", host = "127.0.0.1", port = bound.port }, 5000))
-    assert(raw.wait(listener:fd(), false, 5000))
+    local client = assert(socket_fixture.connect({ kind = "tcp", host = "127.0.0.1", port = bound.port }, 5000))
+    assert(socket_fixture.wait(listener:fd(), false, 5000))
     local accepted = assert(raw.accept(listener:fd()))
     assert(accepted:fd() ~= client:fd() and client:fd() ~= listener:fd())
   end
@@ -63,8 +63,8 @@ local function test_a_socket_dropped_unclosed_is_closed_by_the_collector(tmp: st
   local before = AllocationFixture.next_descriptor(tmp)
   do
     local listener = assert(raw.listen(unix(path), 1))
-    local client = assert(raw.connect(unix(path), 5000))
-    assert(raw.wait(listener:fd(), false, 5000))
+    local client = assert(socket_fixture.connect(unix(path), 5000))
+    assert(socket_fixture.wait(listener:fd(), false, 5000))
     local accepted = assert(raw.accept(listener:fd()))
     assert(accepted:fd() ~= client:fd() and client:fd() ~= listener:fd())
   end
@@ -222,8 +222,8 @@ end
 local function test_a_send_from_a_byte_sends_the_rest()
   local listener <close> = tcp_listener()
   local bound = assert(raw.bound(listener:fd()))
-  local client <close> = assert(raw.connect({ kind = "tcp", host = "127.0.0.1", port = bound.port }, 5000))
-  assert(raw.wait(listener:fd(), false, 5000))
+  local client <close> = assert(socket_fixture.connect({ kind = "tcp", host = "127.0.0.1", port = bound.port }, 5000))
+  assert(socket_fixture.wait(listener:fd(), false, 5000))
   local accepted <close> = assert(raw.accept(listener:fd()))
   assert(assert(raw.send(client:fd(), "ab")) == 2)
   assert(assert(raw.send(client:fd(), "abcdef", 4)) == 3)
@@ -232,7 +232,7 @@ local function test_a_send_from_a_byte_sends_the_rest()
   -- The sends may arrive as more than one segment, and the socket does not
   -- block: wait before each read, not just the first.
   while #got < 5 do
-    assert(raw.wait(accepted:fd(), false, 5000))
+    assert(socket_fixture.wait(accepted:fd(), false, 5000))
     local chunk = assert(sys.read(accepted:fd(), 16))
     assert(#chunk > 0, "the connection ended early")
     got = got .. chunk
@@ -244,9 +244,8 @@ local function test_a_send_from_a_byte_sends_the_rest()
 end
 
 --- A unix listener whose backlog is full refuses a further connection
---- at once, however long it may wait, whether started or connected:
---- EAGAIN on Linux, kept apart from ECONNREFUSED, the errno for a
---- listener gone; macOS cannot tell the two apart, and fails with
+--- at once: EAGAIN on Linux, kept apart from ECONNREFUSED, the errno for
+--- a listener gone; macOS cannot tell the two apart, and fails with
 --- ECONNREFUSED.
 local function test_a_full_unix_backlog_refuses_a_connection_at_once(tmp: string)
   unix_socket.skip_if_refused(tmp)
@@ -254,15 +253,11 @@ local function test_a_full_unix_backlog_refuses_a_connection_at_once(tmp: string
   local _listener <close> = assert(raw.listen(unix(path), 1))
   local held: mut {raw_socket.Socket} = {}
   for _ = 1, 16 do
-    local client = raw.connect(unix(path), 0)
+    local client = raw.start(unix(path))
     if client == nil then break end
     held[#held + 1] = client
   end
   local want = assert(sys.uname()).sysname == "Darwin" and raw.ECONNREFUSED or raw.EAGAIN -- checked: and_ternary
-  local began = Clock.monotonic_ns()
-  local client, why, errno = raw.connect(unix(path), 20000)
-  assert(Clock.monotonic_ns() - began < Clock.seconds(10), "the connection waited for room")
-  assert(client == nil and errno == want, why)
   local started, start_why, start_errno = raw.start(unix(path))
   assert(started == nil and start_errno == want, start_why)
   for _, conn in ipairs(held) do assert(conn:close()) end
@@ -272,8 +267,8 @@ end
 --- listening socket the relay receives.
 local function rights_pair(path: string): raw_socket.Socket, raw_socket.Socket
   local listener <close> = assert(raw.listen(unix(path), 1))
-  local sender = assert(raw.connect(unix(path), 5000))
-  assert(raw.wait(listener:fd(), false, 5000))
+  local sender = assert(socket_fixture.connect(unix(path), 5000))
+  assert(socket_fixture.wait(listener:fd(), false, 5000))
   return sender, (assert(raw.accept(listener:fd())))
 end
 
@@ -286,7 +281,7 @@ local function test_descriptor_passing_preserves_files_and_listener_ownership(tm
   assert(Fs.write(tmp .. "/passed", "passed file"))
   local file = assert(sys.open(tmp .. "/passed", sys.O_RDONLY))
   assert(raw.sendfds(sender:fd(), { original:fd(), file }))
-  assert(raw.wait(receiver:fd(), false, 5000))
+  assert(socket_fixture.wait(receiver:fd(), false, 5000))
   local passed = assert(raw.recvfds(receiver:fd(), 2))
   local listening <close> = assert(passed[1], "two descriptors passed")
   local reading <close> = assert(passed[2], "two descriptors passed")
@@ -297,11 +292,11 @@ local function test_descriptor_passing_preserves_files_and_listener_ownership(tm
   assert(original:close())
   assert(sys.read(reading:fd(), 32) == "passed file")
   local bound = assert(raw.bound(listening:fd()))
-  local client <close> = assert(raw.connect(bound, 5000))
-  assert(raw.wait(listening:fd(), false, 5000))
+  local client <close> = assert(socket_fixture.connect(bound, 5000))
+  assert(socket_fixture.wait(listening:fd(), false, 5000))
   local accepted <close> = assert(raw.accept(listening:fd()))
   assert(raw.send(client:fd(), "listener") == 8)
-  assert(raw.wait(accepted:fd(), false, 5000))
+  assert(socket_fixture.wait(accepted:fd(), false, 5000))
   assert(sys.read(accepted:fd(), 16) == "listener")
 end
 
@@ -317,20 +312,20 @@ local function test_descriptor_passing_closes_extras_truncation_and_bad_frames(t
     local descriptors: mut {integer} = {}
     for _ = 1, count do descriptors[#descriptors + 1] = original:fd() end
     assert(raw.sendfds(sender:fd(), descriptors))
-    assert(raw.wait(receiver:fd(), false, 5000))
+    assert(socket_fixture.wait(receiver:fd(), false, 5000))
     local got, why, errno = raw.recvfds(receiver:fd(), 1)
     assert(got == nil and why ~= "" and errno == raw.EPROTO)
     assert(descriptor_count() == before, "a refused batch leaked a descriptor")
   end
   for _, bad in ipairs({ "x", "\0" }) do
     assert(raw.send(sender:fd(), bad) == 1)
-    assert(raw.wait(receiver:fd(), false, 5000))
+    assert(socket_fixture.wait(receiver:fd(), false, 5000))
     local got, _, errno = raw.recvfds(receiver:fd(), 1)
     assert(got == nil and errno == raw.EPROTO)
     assert(descriptor_count() == before, "a bad frame leaked a descriptor")
   end
   assert(raw.sendfds(sender:fd(), { original:fd() }))
-  assert(raw.wait(receiver:fd(), false, 5000))
+  assert(socket_fixture.wait(receiver:fd(), false, 5000))
   local passed = assert(raw.recvfds(receiver:fd(), 1))
   assert(assert(passed[1], "one descriptor passed"):close())
   assert(descriptor_count() == before)
@@ -394,7 +389,7 @@ local function test_udp_raw_calls_keep_packet_boundaries_and_refuse_stream_descr
   local empty, _, nothing = raw.recvfrom(receiver:fd(), 16)
   assert(empty == nil and nothing == raw.EAGAIN)
   assert(raw.sendto(sender:fd(), "raw", destination))
-  assert(raw.wait(receiver:fd(), false, 5000))
+  assert(socket_fixture.wait(receiver:fd(), false, 5000))
   local packet = assert(raw.recvfrom(receiver:fd(), 16))
   assert(packet.data == "raw" and packet.address.port == assert(raw.bound(sender:fd())).port)
   local listener <close> = tcp_listener()
@@ -497,20 +492,20 @@ end
 local function test_a_connection_reset_before_it_is_taken_is_passed_over()
   local listener <close> = assert(raw.listen({ kind = "tcp", host = "127.0.0.1", port = 0 }, 4))
   local bound = assert(raw.bound(listener:fd()))
-  local reset = assert(raw.connect({ kind = "tcp", host = "127.0.0.1", port = bound.port }, 5000))
+  local reset = assert(socket_fixture.connect({ kind = "tcp", host = "127.0.0.1", port = bound.port }, 5000))
   assert(raw.reset_on_close(reset:fd()))
   assert(reset:close())
-  local kept <close> = assert(raw.connect({ kind = "tcp", host = "127.0.0.1", port = bound.port }, 5000))
+  local kept <close> = assert(socket_fixture.connect({ kind = "tcp", host = "127.0.0.1", port = bound.port }, 5000))
   assert(assert(raw.send(kept:fd(), "kept")) == 4)
   local taken = 0
   local said: string? = nil
   while said == nil and taken < 2 do
-    assert(raw.wait(listener:fd(), false, 5000))
+    assert(socket_fixture.wait(listener:fd(), false, 5000))
     local taking, why = raw.accept(listener:fd())
     assert(taking ~= nil, "accept failed: " .. tostring(why))
     local accepted <close> = taking
     taken = taken + 1
-    assert(raw.wait(accepted:fd(), false, 5000))
+    assert(socket_fixture.wait(accepted:fd(), false, 5000))
     local chunk, _, number = sys.read(accepted:fd(), 16)
     if chunk ~= nil and chunk ~= "" then
       said = chunk

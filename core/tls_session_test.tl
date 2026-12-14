@@ -6,6 +6,7 @@ local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local type raw_socket = require("cosmic.internal.socket")
 local raw = require("cosmic.internal.socket")
+local socket_fixture = require("build.socket_fixture")
 local tls = require("cosmic.internal.tls")
 local sys = require("cosmic.sys")
 
@@ -20,8 +21,8 @@ end
 local function connected(): raw_socket.Socket, raw_socket.Socket
   local listener <close> = assert(raw.listen({ kind = "tcp", host = "127.0.0.1", port = 0 }, 1))
   local bound = assert(raw.bound(listener:fd()))
-  local client = assert(raw.connect({ kind = "tcp", host = "127.0.0.1", port = bound.port }, 5000))
-  assert(raw.wait(listener:fd(), false, 5000))
+  local client = assert(socket_fixture.connect({ kind = "tcp", host = "127.0.0.1", port = bound.port }, 5000))
+  assert(socket_fixture.wait(listener:fd(), false, 5000))
   return client, (assert(raw.accept(listener:fd())))
 end
 
@@ -43,8 +44,8 @@ local function handshaken(client: tls.Session, client_fd: integer, server: tls.S
     if client_done and server_done then return end
     -- Either may be the one waiting on the other: a short wait on each,
     -- its timeout no failure.
-    if not server_done then local _, _ = raw.wait(server_fd, false, 10) end
-    if not client_done then local _, _ = raw.wait(client_fd, false, 10) end
+    if not server_done then local _, _ = socket_fixture.wait(server_fd, false, 10) end
+    if not client_done then local _, _ = socket_fixture.wait(client_fd, false, 10) end
   end
   error("the handshake did not finish")
 end
@@ -71,7 +72,7 @@ local function test_a_read_after_the_peer_socket_ends_fails_and_says_why()
       client:free()
       return
     end
-    assert(raw.wait(client_socket:fd(), false, 5000))
+    assert(socket_fixture.wait(client_socket:fd(), false, 5000))
   end
   error("the read never ended")
 end
@@ -85,7 +86,7 @@ local function written(session: tls.Session, fd: integer, data: string)
       return
     end
     assert(stop == tls.WRITE or stop == tls.READ, why)
-    assert(raw.wait(fd, stop == tls.WRITE, 5000))
+    assert(socket_fixture.wait(fd, stop == tls.WRITE, 5000))
   end
   error("the write never finished")
 end
@@ -113,7 +114,7 @@ local function test_two_empty_records_and_then_data_read_as_the_data()
       return
     end
     assert(stop == tls.READ, "stop " .. tostring(stop) .. ": " .. why)
-    assert(raw.wait(client_socket:fd(), false, 5000))
+    assert(socket_fixture.wait(client_socket:fd(), false, 5000))
   end
   error("the read never ended")
 end
@@ -166,7 +167,7 @@ local function server_answers(hello: string, classical?: boolean): boolean, stri
   local server_socket <close> = accepted
   local server = assert(tls.session(server_config, server_socket:fd()))
   assert(assert(raw.send(client_socket:fd(), hello)) == #hello)
-  assert(raw.wait(server_socket:fd(), false, 5000))
+  assert(socket_fixture.wait(server_socket:fd(), false, 5000))
   local done, why, stop = server:handshake()
   server:free()
   assert(not done, "a ClientHello alone ends no handshake")
@@ -186,11 +187,11 @@ local function client_dropped(classical?: boolean, reset?: boolean): (true) | (f
   local client = assert(tls.session(client_config, client_socket:fd(), "cosmic.test"))
   local done, why, stop = client:handshake()
   assert(not done and stop == tls.READ, "stop " .. tostring(stop) .. ": " .. tostring(why))
-  assert(raw.wait(server_socket:fd(), false, 5000))
+  assert(socket_fixture.wait(server_socket:fd(), false, 5000))
   assert(sys.read(server_socket:fd(), 65536))
   if reset == true then assert(raw.reset_on_close(server_socket:fd())) end
   local _, _ = server_socket:close()
-  assert(raw.wait(client_socket:fd(), false, 5000))
+  assert(socket_fixture.wait(client_socket:fd(), false, 5000))
   local finished, finish_why, finish_stop = client:handshake()
   client:free()
   if finished then return true end
@@ -251,11 +252,11 @@ local function server_reply(hello: string, classical?: boolean): string
   local server_socket <close> = accepted
   local server = assert(tls.session(server_config, server_socket:fd()))
   assert(assert(raw.send(client_socket:fd(), hello)) == #hello)
-  assert(raw.wait(server_socket:fd(), false, 5000))
+  assert(socket_fixture.wait(server_socket:fd(), false, 5000))
   local _, why, stop = server:handshake()
   assert(stop == tls.READ, "stop " .. tostring(stop) .. ": " .. tostring(why))
   server:free()
-  assert(raw.wait(client_socket:fd(), false, 5000))
+  assert(socket_fixture.wait(client_socket:fd(), false, 5000))
   return (assert(sys.read(client_socket:fd(), 65536)))
 end
 
@@ -344,7 +345,7 @@ local function client_offer(client_config: tls.Config): {integer}, {integer}
   local _, why, stop = client:handshake()
   assert(stop == tls.READ, "stop " .. tostring(stop) .. ": " .. tostring(why))
   client:free()
-  assert(raw.wait(server_socket:fd(), false, 5000))
+  assert(socket_fixture.wait(server_socket:fd(), false, 5000))
   local hello = assert(sys.read(server_socket:fd(), 65536))
   assert(hello:byte(1) == 0x16 and hello:byte(6) == 1, "not a ClientHello")
   -- The record header (5), the handshake header (4), the version (2)

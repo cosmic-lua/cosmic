@@ -8,11 +8,12 @@ local type raw_socket = require("cosmic.internal.socket")
 Test.policy{ requires = { "checked" }, loopback = { "127.0.0.1" } }
 
 local raw = require("cosmic.internal.socket")
+local socket_fixture = require("build.socket_fixture")
 
 local function pair(path: string): raw_socket.Socket, raw_socket.Socket
   local address: raw_socket.Address = { kind = "unix", path = path }
   local listener <close> = assert(raw.listen(address, 1))
-  local sender = assert(raw.connect(address, 5000))
+  local sender = assert(socket_fixture.connect(address, 5000))
   return sender, (assert(raw.accept(listener:fd())))
 end
 
@@ -51,7 +52,7 @@ local function test_oversized_native_rights_batch_is_closed(tmp: string)
   local before = testing.open_descriptors()
   local ok, why, errno = testing.socket_send_rights(sender:fd(), sender:fd(), 253)
   assert(ok, tostring(why) .. " " .. tostring(errno))
-  assert(raw.wait(receiver:fd(), false, 5000))
+  assert(socket_fixture.wait(receiver:fd(), false, 5000))
   local batch, refusal, code = raw.recvfds(receiver:fd(), 1)
   assert(batch == nil and refusal ~= "" and code == raw.EPROTO)
   assert(testing.open_descriptors() == before, "oversized rights left descriptors installed")

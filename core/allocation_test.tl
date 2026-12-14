@@ -79,6 +79,7 @@ Test.policy{ cpu_features = true, requires = { "checked" }, loopback = { "127.0.
 local process = require("cosmic.internal.process")
 
 local socket = require("cosmic.internal.socket")
+local socket_fixture = require("build.socket_fixture")
 local Stream = require("cosmic.stream")
 
 local function test_a_refused_allocation_raises_and_is_counted()
@@ -1524,7 +1525,7 @@ local function test_rights_release_every_descriptor_when_allocation_fails(tmp: s
   local ended = AllocationFixture.under_every_failure(function()
     local address: raw_socket.Address = { kind = "unix", path = tmp .. "/rights.sock" }
     local listener <close> = assert(socket.listen(address, 1))
-    local sender <close> = assert(socket.connect(address, 5000))
+    local sender <close> = assert(socket_fixture.connect(address, 5000))
     local receiver <close> = assert(socket.accept(listener:fd()))
     assert(socket.sendfds(sender:fd(), { listener:fd(), sender:fd() }))
     local passed = assert(socket.recvfds(receiver:fd(), 2))
