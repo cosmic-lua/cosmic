@@ -8,7 +8,7 @@
   # run of main. A push to main runs three legs, macOS not among them, and
   # publishes nothing; `follow` starts a manual run after a green push
   # where none started in the last six hours, and `sweep`
-  # names that run to `publish` once it passes, so a prerelease is some
+  # names that run to `gate` and `publish` once it passes, so a prerelease is some
   # hours behind main (a pin moves to the newest). A workflow of its own,
   # so no branch's run shows this job as a skipped check. A workflow_run
   # and a schedule always run main's copy of this file, in main's
@@ -32,7 +32,7 @@
 
   # What a job that runs only the pinned CI driver checks out: ci/, and
   # what the cosmic-driver action and its script read. One list for the
-  # three such jobs, which build/workflows_test.tl reads through this
+  # four such jobs, which build/workflows_test.tl reads through this
   # value as it reads one written in the step.
   env: {
     DRIVER_FILES: "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
@@ -86,24 +86,72 @@
       ],
     },
 
+    # A run's head_branch is the name of the ref it ran on, so a run
+    # dispatched on a tag named main shows `main` as well; `publish` would
+    # then run that tag's ci/ with a write token, and `attest` sign its
+    # products as main's. So before `publish` checks out the commit, `gate`
+    # runs main's own ci/ (a workflow_run's and a schedule's checkout is
+    # main's tip) and holds the run, read back from the API, to a green full
+    # run of this repository whose commit is in the history of the branch
+    # main (ci/prerelease_gate.tl); it names the run and commit to `publish`
+    # only then, and fails otherwise.
+    gate: {
+      needs: ["sweep"],
+      # After `sweep`, which is skipped where a full run's end started this.
+      if: "!cancelled() && github.repository == 'cosmic-lua/cosmic' && ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')) || needs.sweep.outputs.run_id != '')",
+      permissions: {contents: "read", actions: "read"},
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 10,
+      outputs: {
+        run_id: "${{ steps.gate.outputs.run_id }}",
+        head_sha: "${{ steps.gate.outputs.head_sha }}",
+      },
+      steps: [
+        {
+          uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
+          with: {
+            "sparse-checkout": "${{ env.DRIVER_FILES }}",
+            "sparse-checkout-cone-mode": false,
+            "persist-credentials": false,
+          },
+        },
+        {
+          name: "bootstrap the pinned CI driver",
+          uses: "./.github/actions/cosmic-driver",
+        },
+        {
+          name: "hold the run to a green full run of main's history",
+          id: "gate",
+          "working-directory": "ci",
+          env: {
+            GH_TOKEN: "${{ github.token }}",
+            REPOSITORY: "${{ github.repository }}",
+            RUN_ID: "${{ needs.sweep.outputs.run_id || github.event.workflow_run.id }}",
+            HEAD_SHA: "${{ needs.sweep.outputs.head_sha || github.event.workflow_run.head_sha }}",
+          },
+          run: "cosmic-ci prerelease-gate",
+        },
+      ],
+    },
+
     publish: {
       permissions: {
         contents: "write",
         # To download the products of the run it publishes.
         actions: "read",
       },
-      # After `sweep` too, which is skipped where a full run's end started this.
-      needs: ["sweep"],
+      # Only a run `gate` held to main's history.
+      needs: ["gate"],
       # Whether SHA256SUMS went to `attest`: the release is published or
       # verified, whatever the vendor library bundles' steps after it do.
       outputs: {
         sums: "${{ steps.sums-upload.outcome }}",
       },
-      if: "!cancelled() && github.repository == 'cosmic-lua/cosmic' && ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')) || needs.sweep.outputs.run_id != '')",
+      if: "!cancelled() && needs.gate.result == 'success' && needs.gate.outputs.run_id != ''",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 10,
       concurrency: {
-        group: "prerelease-${{ needs.sweep.outputs.head_sha || github.event.workflow_run.head_sha }}",
+        group: "prerelease-${{ needs.gate.outputs.head_sha }}",
         "cancel-in-progress": false,
       },
       steps: [
@@ -126,7 +174,7 @@
         {
           uses: "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd", # v6
           with: {
-            ref: "${{ needs.sweep.outputs.head_sha || github.event.workflow_run.head_sha }}",
+            ref: "${{ needs.gate.outputs.head_sha }}",
             "sparse-checkout": "${{ env.DRIVER_FILES }}",
             "sparse-checkout-cone-mode": false,
             "persist-credentials": false,
@@ -144,7 +192,7 @@
           with: {
             pattern: "portable-product-*",
             path: "${{ runner.temp }}/products",
-            "run-id": "${{ needs.sweep.outputs.run_id || github.event.workflow_run.id }}",
+            "run-id": "${{ needs.gate.outputs.run_id }}",
             "github-token": "${{ github.token }}",
           },
         },
@@ -161,7 +209,7 @@
           with: {
             pattern: "portable-product-*",
             path: "${{ runner.temp }}/products",
-            "run-id": "${{ needs.sweep.outputs.run_id || github.event.workflow_run.id }}",
+            "run-id": "${{ needs.gate.outputs.run_id }}",
             "github-token": "${{ github.token }}",
           },
         },
@@ -172,8 +220,8 @@
           env: {
             PRODUCTS: "${{ runner.temp }}/products",
             RELEASE: "${{ runner.temp }}/release",
-            SOURCE_COMMIT: "${{ needs.sweep.outputs.head_sha || github.event.workflow_run.head_sha }}",
-            SOURCE_RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ needs.sweep.outputs.run_id || github.event.workflow_run.id }}",
+            SOURCE_COMMIT: "${{ needs.gate.outputs.head_sha }}",
+            SOURCE_RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ needs.gate.outputs.run_id }}",
           },
           run: "cosmic-ci prerelease-stage",
         },
@@ -185,7 +233,7 @@
             GH_TOKEN: "${{ github.token }}",
             REPOSITORY: "${{ github.repository }}",
             RELEASE: "${{ runner.temp }}/release",
-            SOURCE_COMMIT: "${{ needs.sweep.outputs.head_sha || github.event.workflow_run.head_sha }}",
+            SOURCE_COMMIT: "${{ needs.gate.outputs.head_sha }}",
             SOURCE_RUN_PREFIX: "${{ github.server_url }}/${{ github.repository }}/actions/runs/",
           },
           run: "cosmic-ci prerelease-publish",
@@ -220,7 +268,7 @@
           with: {
             name: "vendor-libs",
             path: "${{ runner.temp }}/vendor-libs",
-            "run-id": "${{ needs.sweep.outputs.run_id || github.event.workflow_run.id }}",
+            "run-id": "${{ needs.gate.outputs.run_id }}",
             "github-token": "${{ github.token }}",
           },
         },
@@ -238,7 +286,7 @@
             GH_TOKEN: "${{ github.token }}",
             REPOSITORY: "${{ github.repository }}",
             RELEASE: "${{ runner.temp }}/release",
-            SOURCE_COMMIT: "${{ needs.sweep.outputs.head_sha || github.event.workflow_run.head_sha }}",
+            SOURCE_COMMIT: "${{ needs.gate.outputs.head_sha }}",
             SOURCE_RUN_PREFIX: "${{ github.server_url }}/${{ github.repository }}/actions/runs/",
             VENDOR_LIBS: "${{ runner.temp }}/vendor-libs",
           },

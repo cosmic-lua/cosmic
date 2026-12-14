@@ -367,7 +367,8 @@ transport, and [`ci/github_api_test.tl`] drives the client over
 `cosmic.http`'s scripted replies; neither reaches the network.
 
 `prerelease-stage` and `prerelease-publish` are prerelease.yml's publish
-job, which runs after each green ci run on main, checks out only `ci/`,
+job, which runs once `gate` (below) has held the run to a green full run
+of main's history, checks out only `ci/`,
 `bin/cosmic-bootstrap`, `.github/scripts/cosmic-driver.sh` and the
 `.github/actions/cosmic-driver` action that runs it, and holds a
 `contents: write` token.
@@ -434,10 +435,25 @@ so neither `publish` nor `follow` sees it end; nor does a daily run that
 `follow` re-ran with that token. The sweep looks at the newest full run of
 main that token last started, within the last day: where it passed and no
 release's tag ends in its commit, it writes `run_id` and `head_sha` to
-`$GITHUB_OUTPUT`, and `publish` publishes that run; where its first
+`$GITHUB_OUTPUT`, and `gate` and then `publish` take that run; where its first
 attempt failed, it re-runs the failed jobs once. It reads `REPOSITORY`,
 `GITHUB_OUTPUT` and `GH_TOKEN`; [`ci/prerelease_sweep_test.tl`]
 drives it against a fake client.
+
+`prerelease-gate` is prerelease.yml's `gate` job, which runs before
+`publish` checks out the commit it would publish, on main's own `ci/`
+and a read-only token. A run's `head_branch` is only the name of the ref
+it ran on, so a run dispatched on a tag named `main` shows `main` too.
+The gate reads the run back (`GET .../actions/runs/<id>`) and holds it
+to a green schedule or workflow_dispatch run of this repository whose
+head is `HEAD_SHA`, then reads the branch main (`GET .../branches/main`,
+which no tag answers) and holds `HEAD_SHA` to its history: main's commit
+itself, or one main is `ahead` of in `GET .../compare/<sha>...<main>`.
+Only then does it write `run_id` and `head_sha` to `$GITHUB_OUTPUT`,
+which `publish` reads alone; otherwise it fails and nothing is
+published. It reads `REPOSITORY`, `RUN_ID`, `HEAD_SHA`, `GITHUB_OUTPUT`
+and `GH_TOKEN`; [`ci/prerelease_gate_test.tl`] drives it against a fake
+client.
 
 `release-promote` is promote.yml's `promote` job, which runs each Monday
 at 15:17 UTC (07:17 in Los Angeles in winter, 08:17 in summer) and on a
@@ -876,6 +892,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/launch.tl`]: launch.tl
 [`ci/orchestration.tl`]: orchestration.tl
 [`ci/prerelease_follow_test.tl`]: prerelease_follow_test.tl
+[`ci/prerelease_gate_test.tl`]: prerelease_gate_test.tl
 [`ci/prerelease_sweep_test.tl`]: prerelease_sweep_test.tl
 [`ci/prerelease_test.tl`]: prerelease_test.tl
 [`ci/queue_verdicts.tl`]: queue_verdicts.tl

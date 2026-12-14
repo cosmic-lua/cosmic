@@ -18,6 +18,7 @@ local Orchestration = require("ci.orchestration")
 local PlaceTree = require("ci.place_tree")
 local Prerelease = require("ci.prerelease")
 local PrereleaseFollow = require("ci.prerelease_follow")
+local PrereleaseGate = require("ci.prerelease_gate")
 local PrereleaseSweep = require("ci.prerelease_sweep")
 local ReleasePromote = require("ci.release_promote")
 local Runner = require("ci.runner")
@@ -176,6 +177,8 @@ local commands: {string:Command} = {
     usage = "", handler = Prerelease.vendor_libs_command },
   ["prerelease-follow"] = { about = "after a run of ci on main, start a full run or retry a failed one, so a prerelease follows main",
     usage = "", handler = PrereleaseFollow.command },
+  ["prerelease-gate"] = { about = "hold the run publish would publish to a green full run of a commit in main's history",
+    usage = "", handler = PrereleaseGate.command },
   ["prerelease-sweep"] = { about = "each hour, publish or retry the newest full run follow started, which fires no workflow_run",
     usage = "", handler = PrereleaseSweep.command },
   ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",
