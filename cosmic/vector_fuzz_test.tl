@@ -1902,6 +1902,35 @@ local function gen_nearest_input(src: Fuzz.Source): string
   return Fuzz.pack({ table.concat(kinds, ","), Fuzz.pack(blobs), query, tostring(n) })
 end
 
+--- The inner product as the core's float kernel sums it: eight running
+--- float sums, added pairwise, then the tail; each product and sum
+--- rounded to a float (a double holds a product of floats exactly, and
+--- rounds a sum of two the way a float does). A sum that overflowed, is
+--- not a number or is a subnormal is redone in double, in order.
+local function kernel_dot(a: {number}, b: {number}): number
+  local lanes: mut {integer: number} = {}
+  for k = 1, 8 do
+    lanes[k] = 0.0
+  end
+  local i = 1
+  while i + 7 <= #a do
+    for k = 0, 7 do
+      lanes[k + 1] = f32(assert(lanes[k + 1]) + f32(assert(a[i + k]) * assert(b[i + k])))
+    end
+    i = i + 8
+  end
+  local function plus(x: number, y: number): number return f32(x + y) end
+  local l = lanes
+  local total = plus(plus(plus(l[1]!, l[2]!), plus(l[3]!, l[4]!)), plus(plus(l[5]!, l[6]!), plus(l[7]!, l[8]!)))
+  while i <= #a do
+    total = f32(total + f32(assert(a[i]) * assert(b[i])))
+    i = i + 1
+  end
+  local size = math.abs(total)
+  if (size >= FLT_MIN and size <= FLT_MAX) or size == 0 then return total end
+  return dot_of(a, b)
+end
+
 local function check_nearest(input: string): boolean, string
   local fields = Fuzz.unpack(input)
   local kinds_text = assert(fields[1])
@@ -1927,54 +1956,27 @@ local function check_nearest(input: string): boolean, string
     Fuzz.label("refused")
     return true, ""
   end
+  -- The reference scores each centroid as the kernel does, so the ranking,
+  -- ties to the lower index included, is exact.
   local q = floats_of(query)
   local pool: mut {Scored} = {}
-  local sizes: mut {integer: number} = {}
   local overflow = false
   for i = 1, #kinds do
     local centroid = floats_of(assert(blobs[i]))
-    local sim = dot_of(centroid, q)
-    -- A product past a float's range is the only way to a sum that differs.
-    if math.abs(sim) > 1e30 or not ordinary(centroid) then overflow = true end
+    local sim = kernel_dot(q, centroid)
+    if math.abs(sim) > FLT_MAX or not ordinary(centroid) then overflow = true end
     pool[#pool + 1] = { id = i, key = sim, row = i }
-    sizes[i] = size_of("inner_product", centroid, q)
   end
   local order = ranked(pool)
   local want: mut {string} = {}
   for i = 1, math.min(n, #order) do
     want[#want + 1] = tostring(assert(order[i]).id)
   end
-  -- Whether centroid `at` scores the reference's score at `place`, to the
-  -- rounding of a float sum of its terms.
-  -- Centroids of one reference score still go to the lower index.
-  local function at_place(at: integer, place: integer): boolean
-    local expected = assert(order[place])
-    if at == expected.id then return true end
-    local key = assert(pool[at]).key
-    return key ~= expected.key and near_size(key, expected.key,
-      math.max(assert(sizes[at]), assert(sizes[expected.row])))
-  end
   if many ~= table.concat(want, ",") then
-    -- A float sum and the reference's double one may round apart, so
-    -- centroids of nearly equal scores may swap: each answer must be a
-    -- distinct centroid whose score is the reference's at its place.
-    local seen: mut {integer: boolean} = {}
-    local count = 0
-    for token in many:gmatch("[^,]+") do
-      local at = to_int(token)
-      if seen[at] == true or at < 1 or at > #kinds then
-        return false, "nearest_n answered " .. many
-      end
-      seen[at] = true
-      count = count + 1
-      if not at_place(at, count) then
-        return false, ("nearest_n answered %s, not %s, for %d centroids and n=%d: place %d scores %.9g, not %.9g"):format(
-          many, table.concat(want, ","), #kinds, n, count, assert(pool[at]).key, assert(order[count]).key)
-      end
-    end
-    if count ~= math.min(n, #kinds) then return false, "nearest_n answered " .. many end
+    return false, ("nearest_n answered %s, not %s, for %d centroids and n=%d"):format(many,
+      table.concat(want, ","), #kinds, n)
   end
-  if one ~= assert(order[1]).id and not (one >= 1 and one <= #kinds and at_place(one, 1)) then
+  if one ~= assert(order[1]).id then
     return false, ("nearest answered %d, not %d"):format(one, assert(order[1]).id)
   end
   if overflow then
