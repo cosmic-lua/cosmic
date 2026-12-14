@@ -305,7 +305,7 @@ local function test_a_pin_the_servers_key_does_not_hash_to_fails_the_request()
   local status, why = served(ca, { own })
   assert(status == 204, why)
   local refused_status, refused = served(ca, { other })
-  assert(refused_status == nil and refused:find("pin", 1, true) ~= nil, refused)
+  assert(refused_status == nil and refused:find("does not match pinned public key", 1, true) ~= nil, refused)
   local either, either_why = served(ca, { other, own })
   assert(either == 204, either_why)
 end
