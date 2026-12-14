@@ -49,7 +49,8 @@
 --- instead ([`Fs.output`]), once the whole binary is in memory (256 MiB
 --- at most) and verified, with no execute bit; a link to one is
 --- refused. A launcher is a file, never a device. The trust
---- rests on TLS to GitHub: the assets are not signed, so the checks
+--- rests on TLS to GitHub, with a classical key exchange (GitHub offers
+--- no post-quantum one yet): the assets are not signed, so the checks
 --- catch a release that disagrees with itself or a broken transfer, not
 --- a forged release.
 ---
@@ -121,8 +122,9 @@ local record verb
     --- of each request in turn, a request past the last given an
     --- empty result.
     script?: {{string}}
-    --- For a test whose script sends a TLS 1.2 flight: every request
-    --- takes a classical key exchange too ([`Http.Options.classical`]).
+    --- Whether every request takes a classical key exchange too
+    --- ([`Http.Options.classical`]), true or false. When it is not given,
+    --- GitHub's own hosts take one and a test's stand-ins do not.
     classical?: boolean
     --- In place of GitHub's, for a test whose script cannot speak TLS:
     --- the API's URL of the repository and the prefix of a release's asset URLs,
@@ -149,6 +151,10 @@ local record verb
   sums_digest: function(text: string): string?, string
   --- The three lines of ci/cosmic-driver.pin for a release.
   pin_text: function(tag: string, commit: string, digest: string): string
+  --- Whether the requests take a classical key exchange too: what
+  --- `asked` says when it is given, else true for GitHub's own API and
+  --- asset hosts (no stand-in for either) and false for a test's.
+  classical_for: function(api_stand_in?: string, downloads_stand_in?: string, asked?: boolean): boolean
 end
 
 --- `release`'s commands, by name: `show`, typed by no word, `list`, `get`, `pin` and `launcher`.
@@ -241,6 +247,18 @@ function verb.sums_digest(text: string): string?, string
   end
   if found == nil then return nil, "SHA256SUMS names no digest for cosmic" end
   return found, ""
+end
+
+-- GitHub offered no hybrid ML-KEM key exchange (api.github.com,
+-- 2026-12-08), so strict post-quantum TLS fails there. A classical one is
+-- taken for GitHub's hosts alone, as ci/ and build/ do. The cost: the
+-- trust in a release, and GH_TOKEN, rest on a classical key exchange, so
+-- a recorded session could be read by a future quantum computer.
+-- TODO: take strict post-quantum TLS with GitHub once api.github.com and
+-- its asset hosts offer a hybrid ML-KEM key exchange.
+function verb.classical_for(api_stand_in?: string, downloads_stand_in?: string, asked?: boolean): boolean
+  if asked ~= nil then return asked end
+  return api_stand_in == nil and downloads_stand_in == nil
 end
 
 function verb.pin_text(tag: string, commit: string, digest: string): string
@@ -388,6 +406,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
 
   local repo_url = to.api or api
+  local classical = verb.classical_for(to.api, to.downloads, to.classical)
   local releases_url = repo_url .. "/releases"
   local assets_url = to.downloads or downloads
   local token = getenv("GH_TOKEN")
@@ -406,21 +425,21 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   --- repository) fails rather than be followed.
   local function asking(headers: {string:string}): Http.GetOptions
     return { timeout_ns = Http.FOREVER, script = scripted(), headers = headers, follow = false,
-      redirect_protocols = https_only, cancelled = never, roots = "minimal", classical = to.classical }
+      redirect_protocols = https_only, cancelled = never, roots = "minimal", classical = classical }
   end
-  --- The options of opening an asset. The API's response names the digest
-  --- each download is checked against, so it trusts the minimal roots
+  --- The options of opening an asset. SHA256SUMS names the digest each
+  --- download is checked against, so it trusts the minimal roots
   --- (and $SSL_CERT_FILE's), not every root the binary carries, as
   --- `cosmic refresh` does.
   local function opening(): Http.OpenOptions
     return { timeout_ns = Http.FOREVER, script = scripted(), follow = true,
-      redirect_protocols = https_only, cancelled = never, roots = "minimal", classical = to.classical }
+      redirect_protocols = https_only, cancelled = never, roots = "minimal", classical = classical }
   end
   --- The options of downloading an asset, checked against `sha256`.
   local function downloading(sha256: string, cancelled: function(): boolean): Http.DownloadOptions
     return { timeout_ns = Http.FOREVER, script = scripted(), follow = true, digests = { ["sha256"] = sha256 },
       redirect_protocols = https_only, cancelled = cancelled, roots = "minimal",
-      classical = to.classical }
+      classical = classical }
   end
 
   --- One request to the API: the body, or nil and why. A 404 is nil and "".
