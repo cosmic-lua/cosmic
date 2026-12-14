@@ -503,8 +503,9 @@ local function test_standard_output_is_non_blocking_for_the_run_and_restored()
 end
 
 --- [`sandbox_connect.run`] puts the output's mode back where the run
---- ends, whether it returns or raises: the process's own [`sandbox_connect.Io`] with its
---- `getenv` raising, then with one that refuses the proxy.
+--- ends, whether it returns or raises: [`sandbox_connect.standard_io`]
+--- over a pipe of the test's own, with its `getenv` raising, then with
+--- one that finds no `ALL_PROXY`, which the run refuses.
 local function test_run_restores_the_output_where_it_returns_or_raises()
   local ends = assert(sys.pipe())
   local function nonblocking(): boolean
@@ -532,8 +533,11 @@ local function test_run_restores_the_output_where_it_returns_or_raises()
   assert(sys.close(ends.writer))
 end
 
---- A write of more than a pipe holds waits for room where the pipe is
---- full (EAGAIN on a non-blocking output) and carries every byte.
+--- A write of more than a pipe holds waits for room ([`Poll.writable`])
+--- while a task of the run drains the pipe, and carries every byte.
+--- TODO: force an EAGAIN or a short write after the wait: a write of at
+--- most PIPE_BUF bytes that polled writable is taken whole, so no test
+--- reaches write_all's retry or its count of a partial write.
 local function test_a_write_larger_than_the_pipe_waits_for_room_and_carries_it_all()
   local ends = assert(sys.pipe())
   local io = connect.standard_io(ends.reader, ends.writer)
