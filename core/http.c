@@ -204,6 +204,10 @@ struct transfer {
   int ready;  /* the final response's headers are known, or it is over */
   int headed; /* the final response's header block has ended */
   int follow; /* curl follows a redirect's Location itself */
+  /* The caller holds the thread through `open` and `read` (`wait`), so a
+   * signal is its to end them on; a task's run says what a signal means
+   * there, as it does for a socket's waits. */
+  int blocking;
   /* The request's body goes again on a followed 307 or 308, and on a
    * 301 or 302 too when `keeps_body` (a method curl sends as a custom
    * one, [`set_method`]). */
@@ -1063,6 +1067,10 @@ static int handle_read (lua_State *L) {
   struct transfer *t = checked(L);
   lua_Integer max_bytes = luaL_optinteger(L, 2, 65536);
   if (max_bytes <= 0) luaL_error(L, "http: read's max_bytes must be positive");
+  /* Outside a task, a caught signal nothing has read ends every read,
+   * data at hand or not, so a guard alone ends a body that keeps coming
+   * faster than it is read. */
+  if (t->blocking && cosmic_signal_caught()) return failed(L, "interrupted");
 
   if (t->body_len == 0) {
     resume(t);
@@ -1535,6 +1543,7 @@ static int http_open (lua_State *L) {
     return failed(L, "curl_easy_init failed");
   }
   t->follow = r.follow;
+  t->blocking = wait;
   t->chosen = r.ca_blob != NULL;
   t->classical = r.classical;
   const char *which = NULL;

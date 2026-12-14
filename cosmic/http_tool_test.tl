@@ -136,21 +136,27 @@ end)
 end
 
 --- A download that waits on a server that sent part of the body and
---- stalls fails "interrupted" when a guard catches a signal, though the
---- caller's `cancelled` returns true by then too, as the verbs' own do,
---- and leaves nothing at its path or beside it.
+--- stalls fails "interrupted" when a guard catches a signal, and leaves
+--- nothing at its path or beside it. The marker goes down once the part
+--- is in the download's staged file, so the signal comes mid-body.
 local function test_a_caught_signal_ends_a_download_that_waits(tmp: string)
   local said = interrupted(tmp, [[
   local target = marker .. ".target"
-  local ok, why = Http.download(url, target, { timeout_ns = Clock.seconds(60),
-    cancelled = function(): boolean
-      if not assert(Fs.status(marker)).exists then assert(Fs.write(marker, "")) end
-      return guard:cancelled() ~= 0
-    end,
-  })
+  local ok, why = Http.download(url, target, { timeout_ns = Clock.seconds(60) })
   local _, _ = Fs.put(Fs.stdout, tostring(ok) .. " " .. tostring(why))
 ]], function(conn: Net.Conn, _head: string)
   assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\npart"))
+  for _ = 1, 2000 do
+    for _, name in ipairs((assert(Fs.list(tmp)))) do
+      local st, _ = Fs.stat(tmp .. "/" .. name)
+      if name:find(".target", 1, true) ~= nil and st ~= nil and st.size >= 4 then
+        assert(Fs.write(tmp .. "/marker", ""))
+        return
+      end
+    end
+    assert(sys.nanosleep(Clock.ms(10)))
+  end
+  error("the part never reached the staged file")
 end)
   assert(said == "nil interrupted " .. tostring(sys.SIGINT), said)
   for _, name in ipairs((assert(Fs.list(tmp)))) do

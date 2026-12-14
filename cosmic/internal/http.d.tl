@@ -22,7 +22,10 @@ local record http
     headers: function(Handle): {string:string}
     -- One chunk of the body, at most `max_bytes` bytes (a default when
     -- omitted), and "". `nil, ""` at a clean end of body; `nil, err`
-    -- on failure, and for a failure of curl's the code `open` names.
+    -- on failure, and for a failure of curl's the code `open` names;
+    -- `nil, "interrupted"` on a handle `open` waited for, while the
+    -- innermost [`Signal.guard`] has caught a signal nothing has read,
+    -- a chunk at hand or not.
     read: function(Handle, max_bytes?: integer): string?, string, string?
     -- What curl has written to a scripted transfer's connections so
     -- far; "" for one over the network. Raises if recording it ran
@@ -116,7 +119,9 @@ local record http
   -- given returns `nil, err`: a URL holding NUL, a `unix_socket` that
   -- is empty or holds NUL. The method and header lines are not checked
   -- here: cosmic.http, the one caller, refuses a method that is no
-  -- token and a line Fields.sendable refuses before it calls.
+  -- token and a line Fields.sendable refuses before it calls. While the
+  -- innermost [`Signal.guard`] has caught a signal nothing has read, a
+  -- waiting `open` returns `nil, "interrupted"`.
   --
   -- A request curl itself failed (not one refused up front, as above)
   -- also returns a third value naming the failure: "couldnt_connect"

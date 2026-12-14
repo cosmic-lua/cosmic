@@ -256,10 +256,13 @@ local record Http
   --- by curl: 300 KiB in one response, and twenty times that across the
   --- redirects of one request, past which it fails.
   ---
-  --- While the innermost open [`Signal.guard`] has caught SIGHUP, SIGINT or SIGTERM, an
-  --- open still waiting for its response fails with "interrupted", and
-  --- so does a body's `read` that has no data to give. The signal stays
-  --- the guard's to read.
+  --- While the innermost open [`Signal.guard`] has caught SIGHUP, SIGINT or SIGTERM
+  --- that nothing has read, an open fails with "interrupted", and so
+  --- does every `read` of a body, data at hand or not, so the guard
+  --- alone ends a download whose body never makes it wait. The signal
+  --- stays the guard's to read. In a task of [`Poll.run`] what a signal
+  --- means is the run's to say, as for a socket: a task's request ends
+  --- when the task is cancelled, not at the signal itself.
   ---
   --- A connection not made within `connect_timeout_ns` (default 30
   --- seconds) fails, and so does a transfer that moves fewer than
@@ -269,9 +272,7 @@ local record Http
   --- it ([`Http.FOREVER`] for no bound): one without it raises. The
   --- transfer counts them in milliseconds, and `low_speed_ns` in whole
   --- seconds, each rounded up, so no span but 0 is read as none.
-  --- `digests` is read only by [`Http.download`], and so is
-  --- `cancelled` but for the waits of `retry` and `pace`, which it ends
-  --- too.
+  --- `digests` is read only by [`Http.download`].
   ---
   --- `via`, a unix address ([`Net.unix`]), sends the request over the
   --- socket file at its path instead of the network. The URL still gives
@@ -329,8 +330,7 @@ local record Http
   --- attempts run out, as a non-2xx status is not a failure here. A
   --- request that fails (`nil` and why) is not retried. While the
   --- innermost open [`Signal.guard`] catches SIGHUP, SIGINT or SIGTERM during a
-  --- wait, the wait ends and the call fails with "interrupted"; so does
-  --- `cancelled` returning true before or during one.
+  --- wait, the wait ends and the call fails with "interrupted".
   ---
   --- `pace`, a [`Http.pacer`], spaces requests out: each request sent
   --- with it, every `retry` attempt included, first waits until the
@@ -347,8 +347,7 @@ local record Http
   --- [pacing guide](../../doc/guides/http-pacing.md#every-redirect-hop)
   --- shows. The same entry points as `retry` pace. The wait ends as a
   --- retry's does: the call fails with "interrupted" when the innermost open
-  --- [`Signal.guard`] catches SIGHUP, SIGINT or SIGTERM during it, or `cancelled`
-  --- returns true before or during it.
+  --- [`Signal.guard`] catches SIGHUP, SIGINT or SIGTERM during it.
   ---
   --- An option of the wrong shape is a bug, and [`Http.open`] raises
   --- for it, naming the option: a value of the wrong Lua type (the
@@ -438,20 +437,6 @@ local record Http
     --- Public key pins, `sha256//<base64>`, one of which the server's
     --- key must match.
     pin?: string | {string}
-    --- Asked during the waits of `retry` and `pace`, which it ends, and
-    --- by [`Http.download`] before each chunk is read and once more when
-    --- the body is complete, before it is renamed into place; when it
-    --- returns true there the download stops, removes its temporary
-    --- file, never creates `path`, and fails with "interrupted", the
-    --- word a caught signal's failure says. It is how a caller holding
-    --- a [`Signal.guard`] ends a download on SIGINT while data keeps
-    --- coming, which the guard alone ends only at a wait for it.
-    -- TODO: drop `cancelled` once cosmic.internal.http's `open` and
-    -- `read` check the innermost Signal.guard whenever they are called, not
-    -- only while they wait for data, so a guard alone ends a download
-    -- whose body never makes them wait: the C waits do not read the
-    -- guard when data is already there.
-    cancelled?: function(): boolean
   end
 
   --- What [`Http.open`] takes: [`Http.Options`], a method and a body.
@@ -1107,19 +1092,19 @@ end
 local PAUSE_SLICE <const> = 100 * MS
 
 --- Waits `ns`, in slices: true and "" once it has, or false and
---- "interrupted" as soon as the innermost open [`Signal.guard`] catches a
---- signal or closes during it, or `cancelled` returns true, asked before
---- the wait and after each slice. A signal caught before the wait began
---- is not one: the stamp is taken when it starts. In a task the other
---- tasks go on meanwhile, and a cancelled task's pause returns false and
---- [`Poll.CANCELLED`].
-local function pause(ns: integer, cancelled: (function(): boolean)?): boolean, string
-  if cancelled ~= nil and cancelled() then return false, "interrupted" end
+--- "interrupted" at once where the innermost open [`Signal.guard`] has
+--- caught a signal nothing has read yet, as an open or a read refuses
+--- then, and as soon as it catches one or closes during the wait, asked
+--- after each slice. In a task the other tasks go on meanwhile, and a
+--- cancelled task's pause returns false and [`Poll.CANCELLED`].
+local function pause(ns: integer): boolean, string
   local guard = Innermost.active()
   local stamp = 0
   if guard ~= nil then
+    local before = guard.state.read
     local _ = guard:cancelled()
     stamp = guard.state.read
+    if stamp ~= before then return false, "interrupted" end
   end
   local began = Clock.monotonic_ns()
   local in_task = Poll.in_task()
@@ -1136,7 +1121,6 @@ local function pause(ns: integer, cancelled: (function(): boolean)?): boolean, s
       local _ = guard:cancelled()
       if guard.state.closed or guard.state.read ~= stamp then return false, "interrupted" end
     end
-    if cancelled ~= nil and cancelled() then return false, "interrupted" end
     if not slept then return true, "" end
   end
 end
@@ -1144,11 +1128,11 @@ end
 --- Waits out what is left of `pacer`'s interval since its last start, ending
 --- as [`pause`] does, then marks now as its start. False and why, and no
 --- start marked, when the wait was cut short.
-local function take_turn(pacer: PacerObject, cancelled: (function(): boolean)?): boolean, string
+local function take_turn(pacer: PacerObject): boolean, string
   if pacer.started then
     local left = pacer.interval_ns - (Clock.monotonic_ns() - pacer.last_ns)
     if left > 0 then
-      local waited, why = pause(left, cancelled)
+      local waited, why = pause(left)
       if not waited then return false, why end
     end
   end
@@ -1192,7 +1176,6 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
   end
   local policy = retry_of(opts, CALLER - 1)
   local pacer = pace_of(opts, CALLER - 1)
-  local cancelled = opts.cancelled
   local attempt = 1
   -- The entry of `opts.script` the attempt starts at: every open starts
   -- its script over, so each is handed the entries after the last
@@ -1200,7 +1183,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
   local first = 1
   while true do
     if pacer ~= nil then
-      local turned, why = take_turn(pacer, cancelled)
+      local turned, why = take_turn(pacer)
       if not turned then return nil, Failure.of_words(why) end
     end
     local handle, trouble, code = http.open(url, raw)
@@ -1231,8 +1214,8 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
       if wait <= policy.max_wait_ns then
         first = first + handle:connections()
         handle:close()
-        if wait > 0 or cancelled ~= nil then
-          local waited, why = pause(wait, cancelled)
+        if wait > 0 then
+          local waited, why = pause(wait)
           if not waited then return nil, Failure.of_words(why) end
         end
         again = true
@@ -1340,7 +1323,7 @@ end
 --- A space or control byte in the host or user info fails, naming
 --- the byte; a user name or password goes in through [`Url.escape`].
 --- A failure is nil and a [`Failure`]: of kind "cancelled" when a caught
---- signal or `opts.cancelled` stopped it, "timeout" when the wait of a
+--- signal stopped it, "timeout" when the wait of a
 --- [`Poll`] task ran out ([`Poll.TIMEOUT`]) or a limit such as
 --- `opts.timeout_ns` did (its message curl's, "Operation timed out after
 --- ..."), else "other".
@@ -1407,36 +1390,7 @@ function Http.request(method: string, url: string, opts: Http.RequestOptions): (
   return body
 end
 
---- A Reader over a Response that fails with "interrupted" once
---- `cancelled` returns true.
-local class CancellableReader is Stream.Reader
-  response: Response
-  cancelled: function(): boolean
-
-  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
-    if self.cancelled() then return nil, Failure.of_words("interrupted") end
-    local chunk, why = self.response:read(max_bytes)
-    if chunk == nil then return nil, why end
-    if chunk == false and self.cancelled() then return nil, Failure.of_words("interrupted") end
-    return chunk
-  end
-
-  function close(self): (true) | (nil, Failure)
-    return self.response:close()
-  end
-end
-
---- `response` as a Reader that fails with "interrupted" once `cancelled`
---- returns true: asked before each read and once more at the end of the
---- body, so a body that came whole is still refused after a cancel.
-local function cancellable(response: Response, cancelled: function(): boolean): Stream.Reader
-  local reader: CancellableReader = {
-    response = response, cancelled = cancelled, skip = nil,
-  }
-  return reader
-end
-
--- Own both resources while user cancellation code may raise: a failed
+-- Own both resources while a writer or a hasher may raise: a failed
 -- call must not leave a staged file waiting for garbage collection.
 local class PendingDownload
   mut response?: Response
@@ -1557,10 +1511,7 @@ local function downloading(url: string, path: string,
   for _, check in ipairs(checks) do
     sink = Stream.tee(sink, check.hashing)
   end
-  local source: Stream.Reader = response
-  local cancelled = opts.cancelled
-  if cancelled ~= nil then source = cancellable(response, cancelled) end
-  local copied, trouble = Stream.copy(source, sink)
+  local copied, trouble = Stream.copy(response, sink)
   local _, _ = response:close()
   pending.response = nil
   if copied == nil then
@@ -1594,15 +1545,16 @@ end
 --- transfer is complete, synced to disk and, when `opts.digests` is
 --- given, verified: a reader never sees a partial file at the final name. Fails on a non-2xx status (a
 --- redirect `opts.follow` already took does not count) or a checksum
---- mismatch, and removes the temporary file on every failure,
---- `opts.cancelled` returning true ("interrupted", as a caught signal
---- says it) included.
+--- mismatch, and removes the temporary file on every failure, a signal
+--- the innermost [`Signal.guard`] caught ("interrupted") included: every
+--- read of the body asks the guard, the last one, which finds the body's
+--- end, among them.
 ---
 --- It returns `true`, or `false` and a [`Failure`]. An HTTP rejection,
 --- a status `curl -f` fails on too, is of kind "library", its `code` the status and its message
 --- `url: HTTP 404`. A checksum mismatch is of kind "mismatch", its path
 --- `path` and its message naming the algorithm and both digests. Other failures keep their words, of kind
---- "cancelled" where a signal or `opts.cancelled` stopped it and
+--- "cancelled" where a signal stopped it and
 --- "timeout" where a limit ran out, as [`Http.open`] gives them.
 function Http.download(url: string, path: string, opts: Http.DownloadOptions): (true) | (nil, Failure)
   stated(opts)

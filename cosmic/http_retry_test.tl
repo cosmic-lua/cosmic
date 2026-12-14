@@ -6,9 +6,12 @@
 --- A caught signal ending a retry's wait is cosmic/http_retry_tool_test.tl's.
 
 local Clock = require("cosmic.clock")
+local interrupt_fixture = require("build.interrupt_fixture")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 local Time = require("cosmic.time")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -194,37 +197,43 @@ local function test_a_request_retries_with_its_method()
   assert(got.status == 200 and got.body == "done", tostring(got.status))
 end
 
---- A download whose `cancelled` returns true is not parked by a retry's
---- wait: it fails "interrupted" before the wait, sending no second request
---- (the 200 would write a file).
-local function test_a_cancelled_download_does_not_wait_or_retry(tmp: string)
+--- A download under a guard that has caught a signal is not parked by a
+--- retry's wait: it fails "interrupted" before the wait, sending no
+--- second request (the 200 would write a file).
+local function test_an_interrupted_download_does_not_wait_or_retry(tmp: string)
   local began = Clock.monotonic_ns()
-  local ok, why = Http.download(url, tmp .. "/got", { timeout_ns = Clock.seconds(60),
-    retry = { attempts = 2 },
-    cancelled = function(): boolean return true end,
-    script = {
-      reply(1, "429 Too Many Requests", "Retry-After: 30\r\n"),
-      reply(2, "200 OK", "", "body"),
-    },
-  })
+  local got = interrupt_fixture.before(function(): Failure?
+    local _, failed = Http.download(url, tmp .. "/got", { timeout_ns = Clock.seconds(60),
+      retry = { attempts = 2 },
+      script = {
+        reply(1, "429 Too Many Requests", "Retry-After: 30\r\n"),
+        reply(2, "200 OK", "", "body"),
+      },
+    })
+    return failed
+  end)
   assert(Clock.monotonic_ns() - began < Clock.seconds(5), "the download waited")
-  assert(not ok and why.kind == "cancelled" and why.message == "interrupted", why)
+  assert(got.why ~= nil and got.why!.kind == "cancelled" and got.why!.message == "interrupted", got.why)
+  assert(got.caught == sys.SIGINT, tostring(got.caught))
   assert(not assert(Fs.status(tmp .. "/got")).exists, "the 200 was read")
 end
 
---- `cancelled` returning true during the wait ends it between slices.
-local function test_a_download_cancelled_during_the_wait_stops_waiting(tmp: string)
+--- A signal caught during the wait ends it between slices.
+local function test_a_download_interrupted_during_the_wait_stops_waiting(tmp: string)
   local began = Clock.monotonic_ns()
-  local ok, why = Http.download(url, tmp .. "/got", { timeout_ns = Clock.seconds(60),
-    retry = { attempts = 2 },
-    cancelled = function(): boolean return Clock.monotonic_ns() - began > Clock.ms(300) end,
-    script = {
-      reply(1, "429 Too Many Requests", "Retry-After: 30\r\n"),
-      reply(2, "200 OK", "", "body"),
-    },
-  })
+  local got = interrupt_fixture.after(Clock.ms(300), function(): Failure?
+    local _, failed = Http.download(url, tmp .. "/got", { timeout_ns = Clock.seconds(60),
+      retry = { attempts = 2 },
+      script = {
+        reply(1, "429 Too Many Requests", "Retry-After: 30\r\n"),
+        reply(2, "200 OK", "", "body"),
+      },
+    })
+    return failed
+  end)
   local took = Clock.monotonic_ns() - began
-  assert(not ok and tostring(why) == "interrupted", tostring(why))
+  assert(got.why ~= nil and tostring(got.why) == "interrupted", tostring(got.why))
+  assert(got.caught == sys.SIGINT, tostring(got.caught))
   assert(took >= Clock.ms(300) and took < Clock.seconds(5), tostring(took))
   assert(not assert(Fs.status(tmp .. "/got")).exists, "the 200 was read")
 end

@@ -393,24 +393,6 @@ local function test_allow_downgrade_is_a_flag_and_not_a_usage_error()
   assert(ran.code == 0 and ran.out == "ok", ran.err)
 end
 
-local function test_a_cancelled_download_leaves_no_file_and_fails(tmp: string)
-  local path = tmp .. "/got.txt"
-  local argv: {string} = { "fetch", url, "-o", path }
-  local err: mut {string} = {}
-  local code = fetch.run(argv, {
-    script = { reply("200 OK", "", string.rep("y", 200000)) },
-    out = function(_text: string): boolean, string return true, "" end,
-    err = function(line: string) err[#err + 1] = line end,
-    cancelled = function(): boolean return true end,
-  })
-  assert(code == 5, tostring(code))
-  assert(table.concat(err):find("interrupted", 1, true) ~= nil, table.concat(err))
-  assert(not assert(Fs.status(path)).exists, "the target was created")
-  for _, name in ipairs((assert(Fs.list(tmp)))) do
-    assert(not name:find("got.txt", 1, true), "left behind: " .. name)
-  end
-end
-
 --- The guard `-o` holds is closed on every way out, a complaint that
 --- raises included: left open, it would hold SIGHUP, SIGINT and SIGTERM for the
 --- rest of the process, and a later [`Signal.guard`] would be refused.

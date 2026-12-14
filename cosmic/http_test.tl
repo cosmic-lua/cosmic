@@ -11,6 +11,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
+local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
@@ -839,67 +840,48 @@ local function test_the_raw_handle_close_returns_no_values()
   assert(select("#", handle.close(handle)) == 0, "closing twice returns no values")
 end
 
-local function test_a_cancelled_download_removes_its_part_file_and_makes_no_target(tmp: string)
-  local path = tmp .. "/got.bin"
-  local asked: integer = 0
-  local ok, why = Http.download(url, path, { timeout_ns = Clock.seconds(60),
-    script = { reply("200 OK", "", string.rep("x", 200000)) },
-    cancelled = function(): boolean
-      asked = asked + 1
-      return asked > 1
-    end,
-  })
-  assert(not ok and tostring(why) == "interrupted", why)
-  assert(asked > 1, "asked between chunks")
-  assert(not assert(Fs.status(path)).exists, "the target was created")
-  local names = (assert(Fs.list(tmp)))
-  for _, name in ipairs(names) do
-    assert(name ~= "got.bin" and not name:find("got.bin", 1, true), "left behind: " .. name)
-  end
+--- A signal a guard caught ends a read though the body's next bytes are
+--- at hand, so the guard alone ends a body that never makes a read wait.
+local function test_a_caught_signal_ends_a_read_with_data_at_hand()
+  local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60),
+    script = { reply("200 OK", "", string.rep("x", 200000)) } }))
+  local first, _ = response:read(1000)
+  assert(first == string.rep("x", 1000), "the first chunk")
+  local guard = assert(Signal.guard())
+  assert(sys.kill(sys.getpid(), sys.SIGINT))
+  local data, why = response:read(1000)
+  local again, still = response:read(1000)
+  local caught = assert(guard:release())
+  assert(data == nil and why.kind == "cancelled" and why.message == "interrupted", tostring(why))
+  assert(again == nil and tostring(still) == "interrupted", "a later read went on: " .. tostring(still))
+  assert(caught == sys.SIGINT, tostring(caught))
 end
 
-local function test_a_download_never_cancelled_completes(tmp: string)
+--- The read that would find the body's end asks the guard too: a signal
+--- caught once the whole body was read is still one, so a download
+--- never renames a file into place after it.
+local function test_a_caught_signal_ends_the_read_that_finds_the_end()
+  local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60),
+    script = { reply("200 OK", "", "hello") } }))
+  local body, _ = response:read()
+  assert(body == "hello", tostring(body))
+  local guard = assert(Signal.guard())
+  assert(sys.kill(sys.getpid(), sys.SIGINT))
+  local ended, why = response:read()
+  local _ = assert(guard:release())
+  assert(ended == nil and tostring(why) == "interrupted", tostring(why))
+end
+
+local function test_a_download_never_interrupted_completes(tmp: string)
   local path = tmp .. "/got.bin"
+  local guard = assert(Signal.guard())
   local ok, why = Http.download(url, path, { timeout_ns = Clock.seconds(60),
     script = { reply("200 OK", "", "hello") },
-    cancelled = function(): boolean return false end,
   })
+  local caught = assert(guard:release())
   assert(ok, why)
+  assert(caught == 0, tostring(caught))
   assert(assert(Fs.read(path)) == "hello")
-end
-
-local function test_a_download_cancelled_only_at_the_end_makes_no_target(tmp: string)
-  local path = tmp .. "/got.bin"
-  local asked: integer = 0
-  local total: integer = 0
-  -- the ask after the last chunk, before the rename, is the last: an
-  -- interrupt that came in that window still leaves nothing
-  local ok, why = Http.download(url, path, { timeout_ns = Clock.seconds(60),
-    script = { reply("200 OK", "", "hello") },
-    cancelled = function(): boolean
-      asked = asked + 1
-      total = asked
-      return false
-    end,
-  })
-  assert(ok, why)
-  local last = total
-  -- one ask before the chunk, one before the read that finds the end,
-  -- and the last, with the body complete
-  assert(last == 3, "asked " .. tostring(last))
-  assert(Fs.remove(path))
-  asked = 0
-  ok, why = Http.download(url, path, { timeout_ns = Clock.seconds(60),
-    script = { reply("200 OK", "", "hello") },
-    cancelled = function(): boolean
-      asked = asked + 1
-      return asked == last
-    end,
-  })
-  assert(not ok and tostring(why) == "interrupted", tostring(why))
-  assert(not assert(Fs.status(path)).exists, "the target was created")
-  local names = (assert(Fs.list(tmp)))
-  assert(#names == 0, "left behind: " .. table.concat(names, ","))
 end
 
 local function test_a_caught_signal_ends_an_open_that_waits()
@@ -1098,24 +1080,16 @@ local function test_a_download_rename_failure_keeps_target_and_removes_stage(tmp
   assert(assert(Fs.read(path .. "/kept")) == "old" and #assert(Fs.list(tmp)) == 1)
 end
 
-local function test_a_download_cancel_and_callback_exception_keep_target(tmp: string)
+local function test_an_interrupted_download_keeps_the_target(tmp: string)
   local path = tmp .. "/got"
   assert(Fs.write(path, "old"))
-  for _, at in ipairs({ 1, 2, 3 }) do
-    local asked: integer = 0
-    local ok, why = Http.download(url, path, { timeout_ns = Clock.seconds(60),
-      script = { reply("200 OK", "", "body") },
-      cancelled = function(): boolean
-        asked = asked + 1
-        return asked == at
-      end,
-    })
-    assert(not ok and why.kind == "cancelled" and why.message == "interrupted", why)
-    assert(assert(Fs.read(path)) == "old" and #assert(Fs.list(tmp)) == 1)
-  end
-  local options: Http.DownloadOptions = { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "body") },
-    cancelled = function(): boolean error("callback failed") end }
-  Test.raises(function() local _, _ = Http.download(url, path, options) end, "callback failed")
+  local guard = assert(Signal.guard())
+  assert(sys.kill(sys.getpid(), sys.SIGINT))
+  local ok, why = Http.download(url, path, { timeout_ns = Clock.seconds(60),
+    script = { reply("200 OK", "", "body") },
+  })
+  local _ = assert(guard:release())
+  assert(not ok and why.kind == "cancelled" and why.message == "interrupted", why)
   assert(assert(Fs.read(path)) == "old" and #assert(Fs.list(tmp)) == 1)
 end
 
@@ -1166,28 +1140,38 @@ local function test_a_download_guard_interruption_stays_available(tmp: string)
   assert(caught == sys.SIGINT and #assert(Fs.list(tmp)) == 0)
 end
 
+--- Two downloads to one path in tasks of a run, their transfers
+--- interleaved, each stage a file of their own: the one whose digest
+--- matches is what the path holds, whichever finishes first, and neither
+--- leaves its staged file behind.
 local function test_a_download_interleaved_publishers_own_their_staged_files(tmp: string)
   local path = tmp .. "/got"
+  local body = string.rep("o", 300000)
   for _, mismatch in ipairs({ false, true }) do
-    local published: boolean = false
-    local ok, why = Http.download(url, path, { timeout_ns = Clock.seconds(60),
-      script = { reply("200 OK", "", "outer") },
-      digests = { ["sha256"] = if mismatch then string.rep("0", 64) else Hash.hex_sha256("outer") end },
-      cancelled = function(): boolean
-        if not published then
-          published = true
-          assert(Http.download(url, path, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "inner") } }))
-          assert(assert(Fs.read(path)) == "inner")
-        end
-        return false
-      end,
-    })
+    local results: mut {boolean} = {}
+    Poll.run(function()
+      local outer = Poll.spawn(function()
+        local ok, why = Http.download(url, path, { timeout_ns = Clock.seconds(60),
+          script = { reply("200 OK", "", body) },
+          digests = { ["sha256"] = if mismatch then string.rep("0", 64) else Hash.hex_sha256(body) end },
+        })
+        assert((ok == true) == not mismatch, tostring(why))
+        results[#results + 1] = ok == true
+      end)
+      local inner = Poll.spawn(function()
+        assert(Http.download(url, path, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "inner") } }))
+        results[#results + 1] = true
+      end)
+      assert(outer:join())
+      assert(inner:join())
+    end)
+    assert(#results == 2, "both downloads ended")
+    local got = assert(Fs.read(path))
     if mismatch then
-      assert(not ok and why.kind == "mismatch", why)
+      assert(got == "inner", "the mismatched download was published")
     else
-      assert(ok, why)
+      assert(got == "inner" or got == body, "the path holds neither download")
     end
-    assert(assert(Fs.read(path)) == (if mismatch then "inner" else "outer" end))
     assert(#assert(Fs.list(tmp)) == 1, "one publisher left its staged file behind")
   end
 end

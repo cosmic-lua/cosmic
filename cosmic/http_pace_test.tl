@@ -4,9 +4,12 @@
 --- the clock around it.
 
 local Clock = require("cosmic.clock")
+local interrupt_fixture = require("build.interrupt_fixture")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -108,27 +111,32 @@ local function test_every_retry_attempt_is_paced()
   assert(took < Clock.seconds(5), tostring(took))
 end
 
-local function test_cancelled_ends_a_pacer_wait_at_once()
+--- A signal the guard caught before the call, which nothing has read,
+--- ends the pacer's wait at once.
+local function test_a_caught_signal_ends_a_pacer_wait_at_once()
   local pacer = Http.pacer(Clock.seconds(30))
   assert(Http.get(url, { timeout_ns = Clock.seconds(60), pace = pacer, script = ok_script() }))
   local began = Clock.monotonic_ns()
-  local got, why = Http.get(url, { timeout_ns = Clock.seconds(60),
-    pace = pacer, script = ok_script(), cancelled = function(): boolean return true end,
-  })
-  assert(got == nil and tostring(why) == "interrupted", tostring(why))
+  local got = interrupt_fixture.before(function(): Failure?
+    local _, failed = Http.get(url, { timeout_ns = Clock.seconds(60), pace = pacer, script = ok_script() })
+    return failed
+  end)
+  assert(got.why ~= nil and tostring(got.why) == "interrupted", tostring(got.why))
+  assert(got.caught == sys.SIGINT, tostring(got.caught))
   assert(Clock.monotonic_ns() - began < Clock.seconds(5), "the wait was not ended")
 end
 
-local function test_cancelled_during_a_pacer_wait_stops_waiting()
+local function test_a_signal_during_a_pacer_wait_stops_waiting()
   local pacer = Http.pacer(Clock.seconds(30))
   assert(Http.get(url, { timeout_ns = Clock.seconds(60), pace = pacer, script = ok_script() }))
   local began = Clock.monotonic_ns()
-  local got, why = Http.get(url, { timeout_ns = Clock.seconds(60),
-    pace = pacer, script = ok_script(),
-    cancelled = function(): boolean return Clock.monotonic_ns() - began > Clock.ms(300) end,
-  })
+  local got = interrupt_fixture.after(Clock.ms(300), function(): Failure?
+    local _, failed = Http.get(url, { timeout_ns = Clock.seconds(60), pace = pacer, script = ok_script() })
+    return failed
+  end)
   local took = Clock.monotonic_ns() - began
-  assert(got == nil and tostring(why) == "interrupted", tostring(why))
+  assert(got.why ~= nil and tostring(got.why) == "interrupted", tostring(got.why))
+  assert(got.caught == sys.SIGINT, tostring(got.caught))
   assert(took >= Clock.ms(300) and took < Clock.seconds(5), tostring(took))
 end
 
@@ -140,11 +148,11 @@ local function test_an_interrupted_wait_does_not_mark_a_start()
   local pacer = Http.pacer(Clock.seconds(1))
   local began = Clock.monotonic_ns()
   assert(Http.get(url, { timeout_ns = Clock.seconds(60), pace = pacer, script = ok_script() }))
-  local _, why = Http.get(url, { timeout_ns = Clock.seconds(60),
-    pace = pacer, script = ok_script(),
-    cancelled = function(): boolean return Clock.monotonic_ns() - began > Clock.ms(500) end,
-  })
-  assert(tostring(why) == "interrupted", tostring(why))
+  local got = interrupt_fixture.after(Clock.ms(500) - (Clock.monotonic_ns() - began), function(): Failure?
+    local _, failed = Http.get(url, { timeout_ns = Clock.seconds(60), pace = pacer, script = ok_script() })
+    return failed
+  end)
+  assert(tostring(got.why) == "interrupted", tostring(got.why))
   assert(Http.get(url, { timeout_ns = Clock.seconds(60), pace = pacer, script = ok_script() }))
   local took = Clock.monotonic_ns() - began
   assert(took >= Clock.ms(980), "the third request did not wait: " .. tostring(took))
