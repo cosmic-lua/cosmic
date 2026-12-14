@@ -57,7 +57,8 @@ test_child.register("shadowing", function(argv: {string}): integer
     assert(extra is table, name .. " was shadowed by the project's database")
     print("wrapper " .. name)
   end
-  local loader, extra = search(ordinary)
+  local found, extra = search(ordinary)
+  local loader = assert(found, ordinary .. " has no loader")
   assert(extra == ordinary and loader("impostor") == "impostor",
     ordinary .. " did not resolve project first")
   return 0

@@ -166,7 +166,7 @@ global package record
   field config: string
   field loaded: {string: any}
   field preload: {string: function(p1?: string, p2?: any): any}
-  field searchers: {function(string): ((function(p1?: string, p2?: any): any), any)}
+  field searchers: {function(string): ((function(p1?: string, p2?: any): any)?, any)}
 global string record
   field byte: function(string, p2?: integer): integer?
   field byte: function(string, integer, p3?: integer): integer...

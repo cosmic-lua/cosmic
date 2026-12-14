@@ -304,7 +304,8 @@ do
     config: string
     loaded: {string:any}
     preload: {string : function(modname?: string, extra?: any): (any) }
-    mut searchers: { (function(string): (function(modname?: string, extra?: any): (any), any)) }
+    --- Each takes a module's name and gives its loader and the loader's extra value, or no loader where it knows none.
+    mut searchers: { (function(string): ((function(modname?: string, extra?: any): (any))?, any)) }
 
     -- The runtime removes `path`, `cpath`, `loadlib` and `searchpath` (core/surface.c): a module comes only from the
     -- database, so none is declared.

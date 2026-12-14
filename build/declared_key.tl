@@ -1196,23 +1196,23 @@ local dispatched: {string:{string:boolean}} = {
 
 --- The features a core on `machine` chooses code by (`dispatched`), in
 --- byte order, or nil for a machine no audit has read, whose key holds
---- every feature; with no `machine`, the machines audited, in byte
---- order.
-function declared_key.dispatched(machine?: string): {string}
+--- every feature.
+function declared_key.dispatched(machine: string): {string}?
+  local kept = dispatched[machine]
+  if kept == nil then return nil end
   local sorted: mut {string} = {}
-  if machine == nil then
-    for name in pairs(dispatched) do
-      sorted[#sorted + 1] = name
-    end
-  else
-    local kept = dispatched[machine]
-    -- TODO: once build/dispatched_features_test.tl narrows the no-machine call of
-    -- declared_key.dispatched it iterates (and drops that line's stale compare_disjoint
-    -- marker), declare this return an optional list and drop this marker.
-    if kept == nil then return nil end -- checked: nil_not_allowed
-    for flag in pairs(kept) do
-      sorted[#sorted + 1] = flag
-    end
+  for flag in pairs(kept) do
+    sorted[#sorted + 1] = flag
+  end
+  table.sort(sorted)
+  return sorted
+end
+
+--- The machines an audit has read ([`dispatched`]), in byte order.
+function declared_key.audited(): {string}
+  local sorted: mut {string} = {}
+  for name in pairs(dispatched) do
+    sorted[#sorted + 1] = name
   end
   table.sort(sorted)
   return sorted
