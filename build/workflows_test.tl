@@ -2881,3 +2881,38 @@ local function test_prerelease_attests_in_a_job_of_its_own()
   end
   assert(map_of(prerelease.permissions)["id-token"] == nil, "prerelease.yml grants id-token to every job")
 end
+
+--- review.yml's agent holds no GitHub write token: its job's token
+--- reads alone and it mints no App token; `open`, which runs main's ci/
+--- and no byte the agent wrote, alone mints whilpbot's.
+local function test_the_review_agent_holds_no_write_token()
+  local review = assert(decoded_workflows()[DIR .. "/review.yml"])
+  local agent = job_of(review.jobs, "review")
+  for name, level in pairs(map_of(agent.permissions)) do
+    assert(level == "read" or name == "id-token", "review.yml's agent job holds " .. name .. ": " .. level)
+  end
+  for _, step in ipairs(agent.steps) do
+    assert((step.uses or ""):find("create-github-app-token", 1, true) == nil, "review.yml's agent job mints an App token")
+    for name, value in pairs(map_of(step.env)) do
+      assert(value:find("secrets.", 1, true) == nil and value:find("steps.app", 1, true) == nil,
+        "review.yml's agent step " .. tostring(step.name) .. " reads " .. name .. " = " .. value)
+    end
+  end
+  local run = step_named(agent.steps, "run the weekly review")
+  assert(map_of(run.env)["GH_TOKEN"] == "${{ github.token }}", "the agent's GH_TOKEN")
+  local open = job_of(review.jobs, "open")
+  assert(table.concat(needs_of(open), ",") == "review", "review.yml's open does not follow review")
+  local mint, minted_at = step_named(open.steps, "mint the whilpbot token")
+  assert((mint.uses or ""):find("create-github-app-token", 1, true) ~= nil, "open mints no whilpbot token")
+  local opens, opened_at = step_named(open.steps, "push and open the fixes")
+  assert(minted_at == opened_at - 1, "open mints its token before the step before the one that uses it")
+  assert(opens.run == "cosmic-ci review-open" and map_of(opens.env)["GH_TOKEN"] == "${{ steps.app.outputs.token }}",
+    "open's step")
+  for _, step in ipairs(open.steps) do
+    local with = step.with or {}
+    if (step.uses or ""):find("actions/checkout", 1, true) ~= nil then
+      assert(with["ref"] == "${{ github.sha }}" and with["persist-credentials"] == false,
+        "open checks out other than the commit the review started from")
+    end
+  end
+end

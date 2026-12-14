@@ -119,12 +119,12 @@ local function test_review_refreshes_the_token_every_four_minutes(tmp: string)
   local file = tmp .. "/review-identity/token"
   assert(assert(Fs.read(file)) == "three")
   assert(seen.said[1] == "::add-mask::one" and seen.said[3] == "::add-mask::three")
-  assert(seen.runs[1] == "sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0")
-  assert(seen.runs[2] == "gh auth setup-git")
+  assert(seen.runs[1] == "sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0" and #seen.runs == 1)
   local argv = assert(seen.started[1])
   assert(argv[1] == "cosmic-driver" and argv[2] == "agent" and argv[3] == "ask" and seen.cwd == "/work/cosmic")
   assert(seen.log == tmp .. "/review-identity/agent.log")
   assert(seen.env["ANTHROPIC_IDENTITY_TOKEN_FILE"] == file)
+  assert(seen.env["REVIEW_FIXES"] == tmp .. "/review-fixes")
   assert(seen.env["ACTIONS_ID_TOKEN_REQUEST_URL"] == nil)
   assert(seen.env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] == nil)
   assert(seen.env["GH_TOKEN"] == "bot" and seen.env["HOME"] == "/home/runner")
@@ -134,7 +134,7 @@ end
 local function test_review_skips_the_sysctl_where_the_kernel_has_none(tmp: string)
   local seen = new_seen({ "one" }, 0)
   assert(Review.review(env(tmp), fake(seen)) == 3)
-  assert(#seen.runs == 1 and seen.runs[1] == "gh auth setup-git")
+  assert(#seen.runs == 0)
 end
 
 local function test_review_fails_before_the_agent_without_a_token(tmp: string)
@@ -184,10 +184,11 @@ end
 
 local function test_a_failed_setup_starts_no_agent(tmp: string)
   local seen = new_seen({ "one" }, 0)
-  seen.failing = "gh"
+  seen.userns = true
+  seen.failing = "sudo"
   assert(Review.review(env(tmp), fake(seen)) == 1)
   assert(#seen.started == 0)
-  assert(seen.warned[1] == "review: gh auth setup-git failed: status 1")
+  assert(seen.warned[1] == "review: sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 failed: status 1")
 end
 
 local function test_a_missing_variable_is_named(tmp: string)
@@ -197,4 +198,42 @@ local function test_a_missing_variable_is_named(tmp: string)
   assert(Review.review(without, fake(seen)) == 1)
   assert(#seen.gets == 0)
   assert(seen.warned[1] == "review: ACTIONS_ID_TOKEN_REQUEST_URL is not set: the job needs id-token: write")
+end
+
+--- The fixes the agent wrote are packed for `open`: a bundle of their
+--- branches above main, and their list; a directory that is no fix is
+--- left out with a warning, and none packs nothing.
+local function test_the_agents_fixes_are_packed(tmp: string)
+  local fixes = tmp .. "/review-fixes"
+  assert(Fs.mkdirs(fixes .. "/2026-12-13-fix-a-guard"))
+  assert(Fs.write(fixes .. "/2026-12-13-fix-a-guard/title", "Fix a guard\n"))
+  assert(Fs.write(fixes .. "/2026-12-13-fix-a-guard/body.md", "What is wrong."))
+  assert(Fs.mkdirs(fixes .. "/Not A Fix"))
+  assert(Fs.mkdirs(fixes .. "/2026-12-13-no-body"))
+  assert(Fs.write(fixes .. "/2026-12-13-no-body/title", "t"))
+  local seen = new_seen({ "one" }, 0)
+  seen.status = 0
+  assert(Review.review(env(tmp), fake(seen)) == 0)
+  assert(#seen.runs == 2 and seen.runs[1] == "git -C /work/cosmic rev-parse --quiet --verify " ..
+      "refs/heads/weekly-review/2026-12-13-fix-a-guard" and seen.runs[2] == "git -C /work/cosmic bundle create " .. tmp ..
+      "/review-out/fixes.bundle ^refs/remotes/origin/main refs/heads/weekly-review/2026-12-13-fix-a-guard",
+    table.concat(seen.runs, "|"))
+  local listed = assert(Fs.read(tmp .. "/review-out/fixes.json"))
+  assert(listed:find('"branch":"weekly-review/2026-12-13-fix-a-guard"', 1, true) ~= nil and
+      listed:find('"title":"Fix a guard"', 1, true) ~= nil and listed:find('"body":"What is wrong."', 1, true) ~= nil,
+    listed)
+  assert(#seen.warned == 2, table.concat(seen.warned, "|"))
+  -- A branch git cannot find leaves its fix out, and packs nothing more.
+  local missing = new_seen({ "one" }, 0)
+  missing.status = 0
+  missing.failing = "git"
+  assert(Review.review(env(tmp), fake(missing)) == 0)
+  assert(#missing.runs == 1, table.concat(missing.runs, "|"))
+  -- No fix packs nothing, and writes no list.
+  local empty = tmp .. "/empty"
+  assert(Fs.mkdirs(empty))
+  local quiet = new_seen({ "one" }, 0)
+  quiet.status = 0
+  assert(Review.review(env(empty), fake(quiet)) == 0)
+  assert(#quiet.runs == 0 and not assert(Fs.status(empty .. "/review-out/fixes.json")).exists)
 end

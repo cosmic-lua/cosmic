@@ -517,15 +517,40 @@ weekly run. It records no operation. It starts `cosmic-driver agent ask`
 on Opus at high effort, with `--sandbox=off`, told to follow
 [`agents/weekly-review.md`]. It needs `ACTIONS_ID_TOKEN_REQUEST_URL`,
 `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, `RUNNER_TEMP` and `GITHUB_WORKSPACE`.
-Before the agent starts, it lets unprivileged user namespaces be made
-and runs `gh auth setup-git`. While the agent runs, it writes a fresh
+Before the agent starts, it lets unprivileged user namespaces be made.
+While the agent runs, it writes a fresh
 GitHub OIDC token every 4 minutes, for the agent to trade for a Claude
-token. It ends the agent at 130 minutes or on a signal. The job's log
+token. It ends the agent at 130 minutes or on a signal. The agent holds
+no GitHub write token: it commits each fix on a branch
+`weekly-review/<date>-<words>` and writes its `title` and `body.md` in a
+directory of that name under `REVIEW_FIXES`; once it ends, the review
+packs those branches above main into `fixes.bundle` beside `fixes.json`,
+under `$RUNNER_TEMP/review-out`, which the job uploads. The job's log
 gets the agent's reply and its `cosmic:` complaints, not the agent's
 tool calls. The header of review.yml says when it runs and what the
 agent may do; [`ci/review.tl`] says why the token is refreshed
 and the tool calls are kept out of the log. [`ci/review_test.tl`]
 drives it against a fake host.
+
+`review-open` is review.yml's `open` job, on a runner of its own, which
+runs no byte the agent wrote: a checkout of the commit of main the review
+started from (the run's `github.sha`, so main moving on while the agent
+ran costs no fix), its `ci/`, and the pinned driver. It downloads what
+`review` packed and then mints the whilpbot token, which the agent never
+held. Each listed fix is opened only where it is one of the first 3,
+named `weekly-review/<date>-<words>`, held in the bundle (`git bundle
+verify`, then a fetch of that branch alone), 1 to 20 commits above that
+commit with it in its history, changes nothing under `.github/`,
+`ci/agents/`, `ci/images/`, [`ci/images.tl`] or [`ci/cosmic-driver.pin`]
+(what ci-images.yml builds on a push, with a token that writes
+packages; it also skips `weekly-review/**`), and has a one-line title
+and a bounded body. It is pushed with a lease on no value, so it makes
+the branch and refuses one that exists, the token in git's environment
+alone (`GIT_CONFIG_*`, an `http.extraheader`), and opened as a draft
+pull request; one that fails a check is skipped with a warning. It
+reads `FIXES`, `REPOSITORY`, `GITHUB_WORKSPACE`, `GH_TOKEN` and
+`GITHUB_API_URL`; [`ci/review_open_test.tl`] drives it against a fake
+git and API.
 
 ## the workflow
 
@@ -867,12 +892,14 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/build_paths.tl`]: build_paths.tl
 [`ci/cache_trim.tl`]: cache_trim.tl
 [`ci/checks_seal.tl`]: checks_seal.tl
+[`ci/cosmic-driver.pin`]: cosmic-driver.pin
 [`ci/driver.tl`]: driver.tl
 [`ci/driver_fixture.tl`]: driver_fixture.tl
 [`ci/failures.tl`]: failures.tl
 [`ci/github_api.tl`]: github_api.tl
 [`ci/github_api_test.tl`]: github_api_test.tl
 [`ci/host_id.tl`]: host_id.tl
+[`ci/images.tl`]: images.tl
 [`ci/launch.tl`]: launch.tl
 [`ci/orchestration.tl`]: orchestration.tl
 [`ci/prerelease_follow_test.tl`]: prerelease_follow_test.tl
@@ -886,6 +913,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/requeue.tl`]: requeue.tl
 [`ci/requeue_test.tl`]: requeue_test.tl
 [`ci/review.tl`]: review.tl
+[`ci/review_open_test.tl`]: review_open_test.tl
 [`ci/review_test.tl`]: review_test.tl
 [`ci/run-local`]: run-local
 [`ci/run_local.tl`]: run_local.tl
