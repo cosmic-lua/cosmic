@@ -1112,27 +1112,38 @@ local function int8_of(numbers: {number}): {number}
   return out
 end
 
+--- The floats [`Vector.pack`] makes of `numbers`.
+local function as_floats(numbers: {number}): {number}
+  local out: mut {number} = {}
+  for _, x in ipairs(numbers) do
+    out[#out + 1] = f32(x)
+  end
+  return out
+end
+
 --- What a corpus of `storage` holds for a vector it was given, or nil where
---- `add` refuses it.
+--- `add` refuses it. A sum past a float's range is redone in double, where
+--- the floats' own rounding (3e38 is 2.99999995e38) shows.
 local function stored_row(storage: string, numbers: {number}): {number}?
-  if storage == "int8" then return int8_of(numbers) end
+  local floats = as_floats(numbers)
+  if storage == "int8" then return int8_of(floats) end
   if storage == "f16" then
     local out: mut {number} = {}
-    for _, x in ipairs(numbers) do
+    for _, x in ipairs(floats) do
       local half = half_of(x)
       if half == nil then return nil end
       out[#out + 1] = half
     end
     return out
   end
-  return numbers
+  return floats
 end
 
 --- What a search compares the rows with: an int8 corpus quantizes the query;
---- the others compare it as given.
+--- the others compare its floats.
 local function stored_query(storage: string, numbers: {number}): {number}
-  if storage == "int8" then return int8_of(numbers) end
-  return numbers
+  if storage == "int8" then return int8_of(as_floats(numbers)) end
+  return as_floats(numbers)
 end
 
 local function storage_of(name: string): Vector.Storage
@@ -1243,6 +1254,31 @@ local function within(a: number, b: number): boolean
   return math.abs(a - b) <= 1e-5 * math.max(1, math.abs(b))
 end
 
+--- Whether `a` is `b` to the rounding of a sum whose terms are as large
+--- as `size`: past a float's range, terms cancel, and a float sum (or the
+--- reference's double one) keeps their rounding, not the result's.
+local function near_size(a: number, b: number, size: number): boolean
+  if a == b then return true end
+  if b == math.huge or b == -math.huge then return false end
+  return math.abs(a - b) <= 1e-5 * math.max(1, math.abs(b), size)
+end
+
+--- The size of the terms [`key_of`] sums: the products for an inner
+--- product, and for a distance the lengths, whose squares the int8 kernel
+--- sums; a cosine's are at most 1.
+local function size_of(metric: string, row: {number}, query: {number}): number
+  if metric == "cosine" then return 1 end
+  local total, rows, queries = 0.0, 0.0, 0.0
+  for i, x in ipairs(row) do
+    local y = assert(query[i])
+    total = total + math.abs(x * y)
+    rows = rows + x * x
+    queries = queries + y * y
+  end
+  if metric == "l2" then return math.sqrt(rows + queries) end
+  return total
+end
+
 local function check_search(input: string): boolean, string
   local fields = Fuzz.unpack(input)
   local storage = assert(fields[1])
@@ -1266,6 +1302,7 @@ local function check_search(input: string): boolean, string
   local held_query = stored_query(storage, query)
   local corpus = Vector.corpus(dims, { storage = storage_of(storage) })
   local pool: mut {Scored} = {}
+  local sizes: mut {integer: number} = {}
   -- The rows as given, whose signs the first pass reads, and as held.
   local rows: mut {{number}} = {}
   for at = 9, #fields do
@@ -1281,6 +1318,7 @@ local function check_search(input: string): boolean, string
       rows[#rows + 1] = numbers
       if allow == nil or allowed[id] == true then
         table.insert(pool, { id = id, key = key_of(metric, held_row, held_query), row = #rows })
+        sizes[#rows] = size_of(metric, held_row, held_query)
       end
     end
   end
@@ -1289,26 +1327,9 @@ local function check_search(input: string): boolean, string
   local who = ("%s %s k=%d candidates=%s of %d rows (%d eligible), query %s"):format(
     storage, metric, k, tostring(candidates), #rows, #pool, csv(query))
   if #hits.ids ~= #hits.scores then return false, who .. ": ids and scores differ in length" end
-  if kind == 4 then
-    -- Sums that overflow: no reference, but a result still holds together.
-    -- TODO: once the corpus kernels redo a non-finite sum in double (see
-    -- the TODO at the score loop in core/vector.c), hold this to a
-    -- reference too; until then only the structure is checked.
-    Fuzz.label("overflowing")
-    local seen: mut {integer: boolean} = {}
-    for _, id in ipairs(hits.ids) do
-      seen[id] = true
-    end
-    for i, score in ipairs(hits.scores) do
-      if score ~= score then return false, who .. ": a score is not a number" end
-      local before = hits.scores[i - 1]
-      if before ~= nil and ((metric == "l2" and before > score) or (metric ~= "l2" and before < score)) then
-        return false, who .. ": scores out of order " .. shown(hits.ids, hits.scores)
-      end
-    end
-    if #hits.ids > k or #hits.ids > #pool then return false, who .. ": too many hits" end
-    return true, ""
-  end
+  -- Sums that overflow or underflow a float, which the kernels redo in
+  -- double as the reference sums them.
+  if kind == 4 then Fuzz.label("overflowing") end
 
   -- The rows the binary first pass keeps, nearest in sign bits, earliest first.
   if candidates ~= nil and candidates < #pool then
@@ -1344,14 +1365,19 @@ local function check_search(input: string): boolean, string
     if metric == "l2" then return math.sqrt(-s.key) end
     return s.key
   end
-  -- A cosine, or any score from a smaller storage, is held to the rounding
-  -- of a float sum; the others, whose sums are exact, to the bit.
-  if metric == "cosine" or storage ~= "f32" then
+  local function close(got: number, s: Scored): boolean
+    if kind == 4 then return near_size(got, score_of(s), assert(sizes[s.row])) end
+    return within(got, score_of(s))
+  end
+  -- A cosine, any score from a smaller storage, or one past a float's range
+  -- is held to the rounding of a float sum; the others, whose sums are
+  -- exact, to the bit.
+  if metric == "cosine" or storage ~= "f32" or kind == 4 then
     local used: mut {integer: boolean} = {}
     for i = 1, want do
       local expected = assert(order[i])
       local got = assert(hits.scores[i])
-      if not within(got, score_of(expected)) then
+      if not close(got, expected) then
         return false, ("%s: score %d is %.9g, not %.9g: %s"):format(who, i, got, score_of(expected),
           shown(hits.ids, hits.scores))
       end
@@ -1360,18 +1386,23 @@ local function check_search(input: string): boolean, string
       if before ~= nil then
         if metric == "l2" then worse = before > got else worse = before < got end
       end
-      if worse or (before == got and assert(hits.ids[i - 1]) > assert(hits.ids[i])) then
+      -- Past a float's range two squared distances that differ can have
+      -- one square root, and rank by the squares, not by their ids.
+      local tie_by_id = before == got and not (kind == 4 and metric == "l2")
+      if worse or (tie_by_id and assert(hits.ids[i - 1]) > assert(hits.ids[i])) then
         return false, who .. ": out of order " .. shown(hits.ids, hits.scores)
       end
-      local found = false
+      -- The nearest such row: past a float's range one row's tolerance
+      -- can take in another's score.
+      local found: Scored? = nil
       for _, s in ipairs(pool) do
-        if used[s.row] == nil and s.id == hits.ids[i] and within(score_of(s), got) then
-          used[s.row] = true
-          found = true
-          break
+        if used[s.row] == nil and s.id == hits.ids[i] and close(got, s) and (found == nil or
+            math.abs(score_of(s) - got) < math.abs(score_of(found) - got)) then
+          found = s
         end
       end
-      if not found then
+      if found ~= nil then used[found.row] = true end
+      if found == nil then
         return false, who .. ": a hit is no row's: " .. shown(hits.ids, hits.scores)
       end
     end
@@ -1898,6 +1929,7 @@ local function check_nearest(input: string): boolean, string
   end
   local q = floats_of(query)
   local pool: mut {Scored} = {}
+  local sizes: mut {integer: number} = {}
   local overflow = false
   for i = 1, #kinds do
     local centroid = floats_of(assert(blobs[i]))
@@ -1905,16 +1937,24 @@ local function check_nearest(input: string): boolean, string
     -- A product past a float's range is the only way to a sum that differs.
     if math.abs(sim) > 1e30 or not ordinary(centroid) then overflow = true end
     pool[#pool + 1] = { id = i, key = sim, row = i }
+    sizes[i] = size_of("inner_product", centroid, q)
   end
   local order = ranked(pool)
   local want: mut {string} = {}
   for i = 1, math.min(n, #order) do
     want[#want + 1] = tostring(assert(order[i]).id)
   end
-  if overflow then
-    -- Scores that overflow in float have no reference here: the result must
-    -- still be distinct indexes of centroids. They await the TODO at the
-    -- score loop in core/vector.c (the corpus kernels sum in float).
+  -- Whether centroid `at` scores the reference's score at `place`, to the
+  -- rounding of a float sum of its terms.
+  local function at_place(at: integer, place: integer): boolean
+    local expected = assert(order[place])
+    return near_size(assert(pool[at]).key, expected.key,
+      math.max(assert(sizes[at]), assert(sizes[expected.row])))
+  end
+  if many ~= table.concat(want, ",") then
+    -- A float sum and the reference's double one may round apart, so
+    -- centroids of nearly equal scores may swap: each answer must be a
+    -- distinct centroid whose score is the reference's at its place.
     local seen: mut {integer: boolean} = {}
     local count = 0
     for token in many:gmatch("[^,]+") do
@@ -1924,17 +1964,19 @@ local function check_nearest(input: string): boolean, string
       end
       seen[at] = true
       count = count + 1
+      if not at_place(at, count) then
+        return false, ("nearest_n answered %s, not %s, for %d centroids and n=%d: place %d scores %.9g, not %.9g"):format(
+          many, table.concat(want, ","), #kinds, n, count, assert(pool[at]).key, assert(order[count]).key)
+      end
     end
     if count ~= math.min(n, #kinds) then return false, "nearest_n answered " .. many end
+  end
+  if one ~= assert(order[1]).id and not (one >= 1 and one <= #kinds and at_place(one, 1)) then
+    return false, ("nearest answered %d, not %d"):format(one, assert(order[1]).id)
+  end
+  if overflow then
     Fuzz.label("overflowing")
     return true, ""
-  end
-  if many ~= table.concat(want, ",") then
-    return false, ("nearest_n answered %s, not %s, for %d centroids and n=%d"):format(many,
-      table.concat(want, ","), #kinds, n)
-  end
-  if one ~= assert(order[1]).id then
-    return false, ("nearest answered %d, not %d"):format(one, assert(order[1]).id)
   end
   Fuzz.label("ranked")
   if #order > 1 and assert(order[1]).key == assert(order[2]).key then Fuzz.label("tie") end

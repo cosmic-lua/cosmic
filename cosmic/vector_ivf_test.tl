@@ -314,17 +314,21 @@ local function test_nearest_refusals()
       :find("finite", 1, true))
 end
 
-local function test_nearest_survives_scores_that_are_not_finite()
+local function test_nearest_redoes_scores_past_a_float_in_double()
   local big = Vector.pack({ 3e38, 3e38 })
   -- Every product is -infinity.
   local low = Vector.pack({ -3e38, -3e38 })
   assert(Vector.nearest({ big, big }, low) == 1)
   local all = Vector.nearest_n({ big, big, big }, low, 3)
   assert(#all == 3 and all[1] == 1 and all[2] == 2 and all[3] == 3)
-  -- Infinity minus infinity is not a number; it ranks last.
+  -- Infinity less infinity in float is 0 in double, below the 2 of 1s.
   local mixed = Vector.pack({ 3e38, -3e38 })
-  local ranked = Vector.nearest_n({ big, Vector.pack({ 1, 1 }) }, mixed, 2)
+  local ranked = Vector.nearest_n({ big, Vector.pack({ 1, -1 }) }, mixed, 2)
   assert(ranked[1] == 2 and ranked[2] == 1)
+  -- A sum that overflows a float is redone in double, and so outranks one
+  -- that does not.
+  local over = Vector.nearest_n({ Vector.pack({ 3e38, 0 }), big }, big, 2)
+  assert(over[1] == 2 and over[2] == 1, table.concat(over, ","))
 end
 
 local function test_nearest_is_the_best_inner_product_ties_to_the_lower()
