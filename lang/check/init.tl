@@ -1302,7 +1302,7 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
       if want ~= nil then
         local value = s.values[at]
         if ctx.quiet == 0 and want.tag ~= "any" and (value == nil or not literal_kind(value)) then
-          ctx.boundaries[target.id] = { id = s.id, role = "field", name = show(ctx, base) .. "." .. target.name,
+          ctx.boundaries[target.id] = { id = s.id, role = "field", name = "(" .. show(ctx, base) .. ")." .. target.name,
             param = at, owner = "", type = want, optional = false, at = Lexer.offset(ctx.tokens, s.first) }
         end
         return want, false
@@ -1311,11 +1311,17 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
     local read = member_read(ctx, target, base, target.name)
     ctx.cands, ctx.cand_node = nil, nil
     if read.tag ~= "invalid" then
-      -- A union has no one field to write, but one every member declares `mut` alike, and a string's functions are the library's.
-      report(ctx, "field_fixed", target, subject(ctx, target) .. " is a field of " .. tq(ctx, base) ..
-          ", which is fixed: only a record's `mut` field is written",
-        "narrow the value to one record, then write its `mut` field, or declare the field `mut`, of one type, in every " ..
-          "member", { show(ctx, base) })
+      if (base.tag == "union") then
+        report(ctx, "field_fixed", target, subject(ctx, target) .. " is a field of " .. tq(ctx, base) ..
+            ", whose members do not all declare it `mut` with one type",
+          "narrow the value to one record, then write its `mut` field, or declare the field `mut`, of one type, in " ..
+            "every member", { show(ctx, base) })
+      else
+        -- A string's functions are the library's.
+        report(ctx, "field_fixed", target, subject(ctx, target) .. " is a field of " .. tq(ctx, base) ..
+            ", which is fixed: only a record's `mut` field is written",
+          "narrow the value to one record, then write its `mut` field", { show(ctx, base) })
+      end
     end
     return nil, false
   elseif (target.kind == "Index") then

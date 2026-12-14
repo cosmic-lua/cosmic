@@ -1690,6 +1690,13 @@ local function test_a_write_through_a_union_takes_a_field_every_member_declares_
   assert(codes_of(union("mut x: string", "x: string") .. "  u.x = \"wrong\"\nend\n") == "field_fixed")
   assert(codes_of(union("mut x: string", "mut x: integer") .. "  u.x = \"wrong\"\nend\n") == "field_fixed")
   assert(codes_of(union("mut x: string", "mut y: string") .. "  u.x = \"wrong\"\nend\n") == "field_unknown")
+  -- A class member, and a generic one whose field is the same type once its argument is put in.
+  local mixed = "local enum AK \"a\" end\nlocal enum CK \"c\" end\nlocal enum BK \"b\" end\n" ..
+    "local record A\n  kind: AK\n  mut x: string\nend\nlocal class C\n  kind: CK\n  mut x: string\nend\n" ..
+    "local record Box<T>\n  kind: BK\n  mut x: T\nend\n"
+  assert(codes_of(mixed .. "local function f(u: A | C)\n  u.x = \"s\"\nend\n") == "")
+  assert(codes_of(mixed .. "local function f(u: A | Box<string>)\n  u.x = \"s\"\nend\n") == "")
+  assert(codes_of(mixed .. "local function f(u: A | Box<integer>)\n  u.x = \"s\"\nend\n") == "field_fixed")
   local r = Programs.run(union("mut x: string", "x: string") .. "  u.x = \"wrong\"\nend\n")
   -- the program is refused, and the first error carries the fix read below
   local fix = Array.at(r.errors, 1).fix
