@@ -55,7 +55,8 @@ function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
     end
     return of_schema
   end
-  local index: Members = { by_name = {}, array = not value and body.array or nil, selfish = {} } -- checked: and_ternary
+  local index: Members = { by_name = {}, array = not value and body.array or nil, selfish = {}, -- checked: and_ternary
+    array_mut = not value and body.array_mut == true }
   local absent = ctx.program.absent[decl] or {}
   for _, f in ipairs(body.fields) do
     -- A function field that every value holds and no statement gives the table of the functions is not in that table.

@@ -293,6 +293,24 @@ print(#plugin, plugin[1], plugin.name, plugin.run())
 2	a	demo	ran
 ```
 
+The array part is a view, as `{T}` is: `is mut {string}` lets the program write its elements, as a `mut {T}` is
+written. After the array part, the record may name the one interface it implements: `record Rows is {string}, Sized`.
+
+```teal
+local record Lines is mut {string}
+  title: string
+end
+
+local lines: Lines = { title = "notes" }
+lines[#lines + 1] = "first"
+lines[#lines + 1] = "second"
+print(lines.title, #lines, lines[2])
+```
+
+```output
+notes	2	second
+```
+
 A call with a string in place of its arguments, `f "x"`, is not in the grammar (`string_call`): write `f("x")`.
 
 ## an enum of integers

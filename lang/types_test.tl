@@ -781,6 +781,21 @@ local function test_a_schema_class_keeps_its_ddl_through_its_text()
   end, "only a class holds a schema"))
 end
 
+--- A `mut` array part (`record R is mut {T}`) is part of the text, and reads back.
+local function test_a_mut_array_part_keeps_through_its_text()
+  local s = Types.new()
+  local rows = s:declare("record", "m", { "Rows" }, 0)
+  s:define(rows, { tparams = {}, supers = {}, fields = {}, array = s:atom("string"), array_mut = true, methods = {},
+    values = {} })
+  local text = Types.encode_declaration(rows)
+  assert(text:find("(elements mut string)", 1, true) ~= nil, text)
+  local second = Types.new(loading_from(s))
+  local there, why = second:decode_declaration(text)
+  assert(there ~= nil, why)
+  assert(assert(there.body).array_mut == true)
+  same(Types.encode_declaration(there), text)
+end
+
 local function test_a_declaration_without_a_body_has_no_text()
   local s = Types.new()
   local r = s:declare("record", "m", { "R" })
