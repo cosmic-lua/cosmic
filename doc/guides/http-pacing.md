@@ -351,11 +351,12 @@ does an open still waiting for its response. The failure is the loop's
 cue to stop and report: the same `nil` and failure as any other, told apart
 by its kind, "cancelled".
 
-A signal caught before the call is another matter. A wait that begins
-after it does not end on it. What does refuse is the open, if nothing has
-read the guard since: it fails with "interrupted" too. So the loop does
-not leave the guard to the calls. It asks at the top of each round, as
-`crawl_slowly` does through `stopped`, and while it waits.
+A signal caught before the call ends it too, if nothing has read the
+guard since: the wait and the open each fail with "interrupted" at once,
+and so does every read of a body, data at hand or not. A loop that
+reads the guard itself, as `crawl_slowly` does through `stopped` at the
+top of each round, takes that signal as its own, so the calls after it
+no longer see it.
 
 The example below sends the process SIGINT after the first item, as a
 keystroke would, and ends the guard with `release` in place of the
@@ -382,9 +383,7 @@ local signal = assert(guard:release())
 print(#partial, cut_short, signal == sys.SIGINT)
 ```
 
-The module's `cancelled` option ends the same waits when a function of
-the caller's returns true, for a stop that is not a signal. The refusal
-of an open after a signal is this:
+An open after a signal that nothing has read is refused:
 
 ```teal continue
 local again = assert(Signal.guard())

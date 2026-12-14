@@ -412,7 +412,6 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local token = getenv("GH_TOKEN")
   local https_only: {string} = { "https" }
   local requests: Requests = { made = 0 }
-  local function never(): boolean return false end
   --- The canned reply of the next request, when a test gives them.
   local function scripted(): {string}?
     requests.made = requests.made + 1
@@ -425,7 +424,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   --- repository) fails rather than be followed.
   local function asking(headers: {string:string}): Http.GetOptions
     return { timeout_ns = Http.FOREVER, script = scripted(), headers = headers, follow = false,
-      redirect_protocols = https_only, cancelled = never, roots = "minimal", classical = classical }
+      redirect_protocols = https_only, roots = "minimal", classical = classical }
   end
   --- The options of opening an asset. SHA256SUMS names the digest each
   --- download is checked against, so it trusts the minimal roots
@@ -433,12 +432,12 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   --- `cosmic refresh` does.
   local function opening(): Http.OpenOptions
     return { timeout_ns = Http.FOREVER, script = scripted(), follow = true,
-      redirect_protocols = https_only, cancelled = never, roots = "minimal", classical = classical }
+      redirect_protocols = https_only, roots = "minimal", classical = classical }
   end
   --- The options of downloading an asset, checked against `sha256`.
-  local function downloading(sha256: string, cancelled: function(): boolean): Http.DownloadOptions
+  local function downloading(sha256: string): Http.DownloadOptions
     return { timeout_ns = Http.FOREVER, script = scripted(), follow = true, digests = { ["sha256"] = sha256 },
-      redirect_protocols = https_only, cancelled = cancelled, roots = "minimal",
+      redirect_protocols = https_only, roots = "minimal",
       classical = classical }
   end
 
@@ -699,8 +698,8 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
 
   local binary = assets_url .. release.tag .. "/cosmic"
-  local function download_until(path: string, cancelled: function(): boolean): Miss?
-    local done, failed = Http.download(binary, path, downloading(digest, cancelled))
+  local function download_into(path: string): Miss?
+    local done, failed = Http.download(binary, path, downloading(digest))
     if done then
       local changed, mode_why = Fs.chmod(path, 0x1ed)
       if not changed then return { code = bare.undone, why = tostring(mode_why) } end
@@ -724,9 +723,9 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   --- not match its digest, [`bare.undone`] for any other failure.
   local function download(path: string): Miss?
     local held, _ = Signal.guard()
-    if held == nil then return download_until(path, never) end
-    local guard <close> = held
-    return download_until(path, function(): boolean return guard:cancelled() ~= 0 end)
+    if held == nil then return download_into(path) end
+    local _guard <close> = held
+    return download_into(path)
   end
 
   local kept: string? = nil

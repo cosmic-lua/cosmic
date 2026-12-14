@@ -104,9 +104,6 @@ local record verb
     --- [`Http.Options.script`], for a test: canned replies in place of a
     --- connection.
     script?: {string}
-    --- What `-o` asks between chunks, for a test: true ends the download
-    --- as an interrupt does. The verb's own is its [`Signal.guard`]'s.
-    cancelled?: function(): boolean
   end
   --- The schemes a redirect of `url` may lead to, for
   --- `Http.Options.redirect_protocols`: https only when `url` is https
@@ -395,10 +392,10 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     local s256, s512 = wants["sha256"], wants["sha512"]
     if s256 ~= nil then digests["sha256"] = s256 end
     if s512 ~= nil then digests["sha512"] = s512 end
-    local function download(interrupted: function(): boolean): integer
+    local function download(): integer
       local downloaded, why = Http.download(url, target, {
         timeout_ns = Http.FOREVER, script = to.script, roots = roots, ca = ca, pin = pins,
-        redirect_protocols = redirect_protocols, digests = digests, cancelled = to.cancelled or interrupted,
+        redirect_protocols = redirect_protocols, digests = digests,
       })
       if downloaded then return bare.ok end
       local status = why.code
@@ -412,11 +409,9 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     -- descriptor left for its pipe) leaves the download uninterruptible
     -- as it was.
     local held, _ = Signal.guard()
-    if held == nil then
-      return download(function(): boolean return false end)
-    end
-    local guard <close> = held
-    return download(function(): boolean return guard:cancelled() ~= 0 end)
+    if held == nil then return download() end
+    local _guard <close> = held
+    return download()
   end
 
   local response, open_trouble = Http.open(url, {

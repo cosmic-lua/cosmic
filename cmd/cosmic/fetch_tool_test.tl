@@ -57,9 +57,9 @@ local function test_help_names_the_verb_and_its_options(tmp: string)
 end
 
 --- The verb's own interrupt wiring, run as a process: a [`Signal.guard`],
---- [`Http.download`] asking it between chunks, the guard closed after. The
---- interrupt is sent from inside the download (its second ask, so a
---- chunk is already written); the next test sends it from outside.
+--- [`Http.download`] refusing to start while it holds a signal, the
+--- guard closed after. The interrupt is sent before the download; the
+--- next test sends it from outside, mid-body.
 local function test_an_interrupted_download_leaves_no_file_and_dies_of_the_signal(tmp: string)
   local fixture = tmp .. "/interrupted.tl"
   assert(Fs.write(fixture, [[
@@ -67,21 +67,13 @@ local Http = require("cosmic.http")
 local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
 
-local record Calls
-  mut asked: integer
-end
 return function(argv: {string}): integer
   local guard = assert(Signal.guard())
-  local calls: Calls = { asked = 0 }
+  assert(sys.kill(sys.getpid(), sys.SIGINT))
   local body = string.rep("z", 300000)
   local ok, why = Http.download("http://cosmic.test/", assert(argv[1]) .. "/target", { timeout_ns = 60000000000,
     script = { "HTTP/1.1 200 OK\r\nContent-Length: " .. tostring(#body) ..
       "\r\nConnection: close\r\n\r\n" .. body },
-    cancelled = function(): boolean
-      calls.asked = calls.asked + 1
-      if calls.asked == 2 then assert(sys.kill(sys.getpid(), sys.SIGINT)) end
-      return guard:cancelled() ~= 0
-    end,
   })
   assert(not ok and tostring(why) == "interrupted", tostring(why))
   assert(guard:close())
