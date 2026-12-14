@@ -807,3 +807,73 @@ local function test_a_head_for_a_body_the_caller_chunks_is_written()
   local cased = assert(Message.format_response({ status = 200, headers = { ["transfer-encoding"] = "Chunked" } }))
   assert(cased == "HTTP/1.1 200 OK\r\ntransfer-encoding: Chunked\r\n\r\n", cased)
 end
+
+--- `text` fed to a step reader `size` bytes a chunk, then the stream
+--- ended: each step but `more`, a piece as its bytes, the head as its
+--- status, and the final step's status and reason.
+local function stepped(text: string, size: integer, opts?: Message.Options): string
+  local reader = Message.response_steps(opts)
+  local out: mut {string} = {}
+  local function took(step: Message.Step): boolean
+    local head = step.response
+    local line = ""
+    if step.status == "head" and head ~= nil then
+      line = "head " .. tostring(head.status) .. " " .. head.reason .. " " .. head.body
+    elseif step.status == "data" then
+      line = "data " .. tostring(step.piece)
+    elseif step.status ~= "more" then
+      line = step.status .. (if step.reason ~= "" then " " .. step.reason else "" end)
+    end
+    if line ~= "" then out[#out + 1] = line end
+    return step.status ~= "more" and step.status ~= "head" and step.status ~= "data"
+  end
+  for at = 1, #text, size do
+    local chunk = text:sub(at, at + size - 1)
+    local from = 1
+    while true do
+      local step = reader:feed(chunk, from)
+      if took(step) then return table.concat(out, "|") end
+      if step.status == "more" then break end
+      from = step.next
+    end
+  end
+  local _ = took(reader:finish())
+  return table.concat(out, "|")
+end
+
+--- A step reader gives the head as soon as it is read and a chunked body
+--- a piece at a time as the bytes bring it, wherever the feeds split.
+local function test_a_step_reader_gives_the_head_then_the_body_as_it_comes()
+  local chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n2\r\nef\r\n0\r\n\r\n"
+  assert(stepped(chunked, #chunked) == "head 200 OK |data abcd|data ef|done", stepped(chunked, #chunked))
+  local split = stepped(chunked, 3)
+  local body = split:match("^head 200 OK |(.*)|done$")!
+  local pieces = body:gsub("data ", ""):gsub("|", "")
+  assert(pieces == "abcdef", split)
+  -- No length: the body runs to the end of the stream, as a response reader's does.
+  local plain = "HTTP/1.1 200 OK\r\n\r\nhello"
+  assert(stepped(plain, 100) == "head 200 OK |data hello|done", stepped(plain, 100))
+  -- The body is not bounded unless asked: one past the bound is refused.
+  local long = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabcdef"
+  assert(stepped(long, 100) == "head 200 OK |data abcdef|done", stepped(long, 100))
+  -- Past a response reader's 1 MiB, a stream goes on.
+  local size = 2 * 1024 * 1024
+  local huge = Message.response_steps()
+  local head = huge:feed("HTTP/1.1 200 OK\r\nContent-Length: " .. tostring(size) .. "\r\n\r\n")
+  assert(head.status == "head", head.status)
+  local piece = ("x"):rep(64 * 1024)
+  local taken = 0
+  local last: Message.Step = huge:feed(piece)
+  while last.status == "data" do
+    taken = taken + #(last.piece or "")
+    last = huge:feed(piece, last.next)
+    if last.status == "more" and taken < size then last = huge:feed(piece) end
+  end
+  assert(last.status == "done" and taken == size, last.status .. " " .. tostring(taken))
+  local over = stepped(long, 100, { body_bytes = 4 })
+  assert(over == "refused the body is longer than 4 bytes", over)
+  -- What a response reader refuses, a step reader refuses.
+  local bad = stepped("HTTP/1.1 200 OK\nX: y\r\n\r\n", 100)
+  assert(bad == "refused a line ends in a bare LF", bad)
+  assert(stepped("", 10) == "empty", stepped("", 10))
+end
