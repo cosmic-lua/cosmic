@@ -135,11 +135,12 @@ end
 -- cell's kind then its value (`false` for NULL, which a table cannot
 -- hold as nil). A text row is one whose every cell is text. Only the
 -- accessors below look inside. A stored row has the accessors of
--- [`Sqlite.Row`] but is not declared to implement it: a record that has an
--- array part takes no interface, so the rows are cast where they are made.
--- TODO: once the pinned release's grammar takes an array part beside an interface (`record Stored is {any}, Row`),
--- which the seed compiles this module with, delete the cast in [`cells_of`] (and its entry in
--- build/contract_rules.tl's casts) and list [`Sqlite.Row`] on [`Stored`].
+-- [`Sqlite.Row`] but is not declared to implement it: the release that
+-- compiles this module takes no interface beside an array part, so the
+-- rows are cast where they are made.
+-- TODO: once ci/cosmic-driver.pin names a release whose grammar takes an array part beside an interface
+-- (`record Stored is {any}, Row`), delete the cast in [`cells_of`] (and its entry in build/contract_rules.tl's casts)
+-- and list [`Sqlite.Row`] on [`Stored`].
 local record Stored is {any}
   count: function(Stored): integer
   kind: function(Stored, integer): Kind

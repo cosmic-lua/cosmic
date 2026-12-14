@@ -677,6 +677,10 @@ function Calls.hooks(ctx: Ctx): Generics.Hooks
       local part = index ~= nil and index.array or nil -- checked: and_ternary
       return part ~= nil and put_in(ctx, n, part) or nil -- checked: and_ternary
     end,
+    array_part_mut = function(n: Named): boolean
+      local index = members_index(ctx, n.decl, false)
+      return index ~= nil and index.array_mut
+    end,
   }
   ctx.hooks = made
   return made

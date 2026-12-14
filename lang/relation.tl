@@ -1239,7 +1239,15 @@ local function from_named(j: Relation.Judge, a: Named, b: Type, why: boolean): R
       return leaf(j, why, "mismatch", a, b)
     end
     if b.mut then
-      return leaf(j, why, "view_as_mut", a, b)
+      -- A `mut` array part is a `mut {T}` of its elements, as a `mut` array is: of the very type.
+      local body = a.decl.body
+      if body == nil or body.array_mut ~= true then
+        return leaf(j, why, "view_as_mut", a, b)
+      end
+      if part ~= b.element and part.tag ~= "invalid" and b.element.tag ~= "invalid" then
+        return through(why, "array_part", nil, leaf(j, why, "invariant_mut", part, b.element))
+      end
+      return nil
     end
     local r = rel(j, part, b.element, why)
     if r ~= nil then
@@ -1494,6 +1502,10 @@ local function hooks_of(j: Relation.Judge): Generics.Hooks
     end,
     array_part = function(n: Named): Type?
       return array_part_of(j, n)
+    end,
+    array_part_mut = function(n: Named): boolean
+      local body = n.decl.body
+      return body ~= nil and body.array_mut == true
     end,
     fields = function(pattern: Named, actual: Named): {Type}?
       return field_pairs(j, pattern, actual)
@@ -1852,7 +1864,7 @@ function Variance.of(j: Relation.Judge, decl: Types.Decl): {integer: integer}
     end
     local array = body.array
     if array ~= nil then
-      Variance.uses_in(j, array, COVARIANT, 0, uses, decl, current)
+      Variance.uses_in(j, array, if body.array_mut == true then INVARIANT else COVARIANT end, 0, uses, decl, current)
     end
     for _, s in ipairs(body.supers) do
       Variance.uses_in(j, s, COVARIANT, 0, uses, decl, current)
