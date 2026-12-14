@@ -547,6 +547,11 @@ local function serve(r: Repo, request: GithubApi.Request): GithubApi.Reply?, str
     if r.fail["ref-transport"] then return nil, "connection reset" end
     if r.fail["ref"] then return reply(500, said("Server Error")), "" end
     local sha = r.tags[assert(probed)]
+    local lagging = math.tointeger(tonumber(r.fail["lagging"] or "0")) or 0
+    if lagging > 0 then
+      r.fail["lagging"] = tostring(lagging - 1)
+      return not_found(), ""
+    end
     if sha == nil then return not_found(), "" end
     local object: GitObjectJson = { sha = sha, type = "commit" }
     local annotated = r.annotated[assert(probed)]
@@ -581,6 +586,8 @@ local function serve(r: Repo, request: GithubApi.Request): GithubApi.Reply?, str
     end
     if r.tags[made] then return reply(422, said("Reference already exists")), "" end
     r.tags[made] = sha
+    -- A read of the new ref may 404 for a moment: "lag" reads of it do.
+    r.fail["lagging"] = r.fail["lag"] or "0"
     return reply(201, '{"ref":' .. json(ref) .. ',"object":' .. json({ sha = sha }) .. "}"), ""
   end
   if rest == "releases" and method == "POST" then
@@ -661,9 +668,12 @@ local function repo(tmp: string, bytes?: string): Repo
   return r
 end
 
+--- Each wait a publish made, in nanoseconds.
+local waits: mut {integer} = {}
+
 local function publisher(r: Repo): Prerelease.Publish
   return { client = r.client, repository = repository, release = r.release, commit = commit,
-    run_prefix = run_prefix, temp = r.temp }
+    run_prefix = run_prefix, temp = r.temp, wait = function(ns: integer) waits[#waits + 1] = ns end }
 end
 
 local function publish(r: Repo): string
@@ -1258,4 +1268,31 @@ local function test_publish_vendor_libs_takes_the_published_of_two_releases(tmp:
       "vendor libraries already published and verified: " .. vendor_tag, logged(r))
   assert(count(r, "UPLOAD ") == 0 and count(r, "POST") == 0 and count(r, "PATCH ") == 0, logged(r))
   assert(assert(r.releases[1]).draft)
+end
+
+--- A tag GitHub has just made may read as missing for a moment: the
+--- publish reads it again, waiting longer each time, and goes on; one
+--- that stays missing fails it, and nothing is released.
+local function test_publish_reads_a_tag_just_made_until_it_is_there(tmp: string)
+  local r = repo(tmp)
+  r.fail["lag"] = "2"
+  while #waits > 0 do
+    table.remove(waits)
+  end
+  assert(publish(r) == "prerelease published and verified: " .. tag)
+  assert(#waits == 2 and waits[1] == 2000000000 and waits[2] == 4000000000, tostring(#waits))
+  -- The same for the vendor libraries' tag.
+  local v = repo(tmp .. "/vendor-repo")
+  v.fail["lag"] = "1"
+  assert(Prerelease.publish_vendor_libs(publisher(v), vendor_dir(tmp .. "/vendor")) ==
+      "vendor libraries published and verified: " .. vendor_tag)
+  local stuck = repo(tmp .. "/stuck")
+  stuck.fail["lag"] = "5"
+  while #waits > 0 do
+    table.remove(waits)
+  end
+  refused("answered 404 (5 reads)", function() publish(stuck) end)
+  assert(#stuck.releases == 0, logged(stuck))
+  -- Four waits, of 2, 4, 6 and 8 s: none after the last read.
+  assert(#waits == 4 and waits[4] == 8000000000, tostring(#waits))
 end

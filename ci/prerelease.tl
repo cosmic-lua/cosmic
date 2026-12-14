@@ -6,6 +6,7 @@
 -- product is data here. `publish` drives the GitHub API through
 -- [`GithubApi`], whose token comes from GH_TOKEN or GITHUB_TOKEN.
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local ArtifactRow = require("ci.artifact_row")
@@ -57,6 +58,9 @@ local record Prerelease
     --- libraries' tag names its key, which many commits share, and holds
     --- the commit that first made it.
     mut any_commit?: boolean
+    --- Waits `ns` between reads of a tag just made ([`Clock.sleep`]
+    --- where nil): a test passes one that returns at once.
+    mut wait?: function(ns: integer)
   end
   --- The release `publish` makes: a draft prerelease.
   record NewRelease
@@ -591,6 +595,10 @@ end
 -- TODO: publish with a token that holds the `workflows` permission (a
 -- GitHub App's installation token, kept as a secret) rather than
 -- GITHUB_TOKEN, so such a commit is tagged too, and drop the skip.
+--- How many times a tag just made is read before its 404 fails the
+--- publish; the waits between grow by 2 s, 20 s in all.
+local TAG_READS <const> = 5
+
 local function ensure_tag(p: Prerelease.Publish): boolean
   local tag = tag_of(p)
   if not api_probe(p, "repos/" .. p.repository .. "/git/ref/tags/" .. tag) then
@@ -609,6 +617,20 @@ local function ensure_tag(p: Prerelease.Publish): boolean
       end
       error("POST " .. path .. " ref=refs/tags/" .. tag .. " failed (HTTP status " ..
           tostring(made.status) .. ")", 0)
+    end
+    -- GitHub may answer a read of a ref it has just made with a 404 for a
+    -- moment (run 48489454491): read it until it is there, a few times.
+    local ref_path = "repos/" .. p.repository .. "/git/ref/tags/" .. tag
+    for try = 1, TAG_READS do
+      if api_probe(p, ref_path) then break end
+      assert(try < TAG_READS, tag .. ": made, but each read of " .. ref_path .. " answered 404 (" ..
+          tostring(TAG_READS) .. " reads)")
+      local wait = p.wait
+      if wait ~= nil then
+        wait(Clock.seconds(try * 2))
+      else
+        assert(Clock.sleep(Clock.seconds(try * 2)))
+      end
     end
   end
   verify_tag(p)
