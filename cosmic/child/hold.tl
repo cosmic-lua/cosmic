@@ -62,11 +62,6 @@ local record Held
   --- Under Seatbelt, the profile's parameter that names `tmp`'s directory,
   --- which [`make_tmp`] sets; nil without `tmp`.
   tmp_parameter?: string
-  --- Under Seatbelt, whether the child is a cosmic core that applies its
-  --- profile itself at boot ([`seatbelt_boot_env`]), with no `rx` on
-  --- itself, in place of the trampoline: macOS applies one profile to a
-  --- process, so the start's and the policy's cannot stack as Landlock's do.
-  seatbelt_boot?: boolean
   --- The policy's `connect` targets, which the network relay serves; nil
   --- for a policy with none, which starts no relay.
   relay?: {string}
@@ -1215,22 +1210,6 @@ function Hold.relay_held(held: Held, port: integer, token: string): string
     held.env[name] = value
   end
   return ""
-end
-
---- Hands `held`'s Seatbelt profile and its parameters to the cosmic core
---- it starts, which applies them at boot (core/main.c), and leaves the
---- trampoline none to apply (its `boot`). The parameters are each name and value
---- "<length>:<bytes>", after [`make_tmp`] and [`relay_held`] have
---- set the last of them.
-function Hold.seatbelt_boot_env(held: Held)
-  local seatbelt = assert(held.sandbox.seatbelt)
-  local words: mut {string} = {}
-  for name, value in pairs(seatbelt.parameters) do
-    words[#words + 1] = tostring(#name) .. ":" .. name .. tostring(#value) .. ":" .. value
-  end
-  table.sort(words)
-  held.env["COSMIC_SEATBELT_PROFILE"] = seatbelt.profile
-  held.env["COSMIC_SEATBELT_PARAMETERS"] = table.concat(words)
 end
 
 --- `grants` as the core reads them at boot (core/sandbox_rules.c's
