@@ -371,6 +371,29 @@ local function test_a_tcp_connection_names_its_peer()
   assert(again.port == server_sees.port)
 end
 
+--- Each end of a connection on this host names the user that owns the
+--- other: here this process's own, over TCP and over a unix socket.
+local function test_each_end_names_the_user_that_owns_the_other(tmp: string)
+  local p <close> = pair()
+  local me = sys.geteuid()
+  local client_sees, why = p.client:peer_user()
+  assert(client_sees == me, tostring(why))
+  local server_sees, server_why = p.accepted:peer_user()
+  assert(server_sees == me, tostring(server_why))
+  -- Before the listener accepts, the far end is its owner's too.
+  local early <close> = assert(Net.connect(p.server.address))
+  local waiting, waiting_why = early:peer_user()
+  assert(waiting == me, tostring(waiting_why))
+  assert(p.client:close())
+  local gone, gone_why = p.client:peer_user()
+  assert(gone == nil and tostring(gone_why) == "net: the connection is closed", tostring(gone_why))
+  unix_socket.skip_if_refused(tmp)
+  local server <close> = assert(Net.listen(Net.unix(tmp .. "/u.sock")))
+  local client <close> = assert(Net.connect(server.address))
+  local accepted <close> = assert(server:accept())
+  assert(client:peer_user() == me and accepted:peer_user() == me)
+end
+
 --- A closed connection has no peer to name, whichever end closed it.
 local function test_a_closed_connection_has_no_peer()
   local p <close> = pair()

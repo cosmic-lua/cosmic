@@ -219,6 +219,36 @@ local record Endpoint
   via: Net.Address
   --- The same-user proof a port asks for.
   token?: string
+  --- The users one of whom must own the daemon's end of each
+  --- connection, checked before anything is sent; nil for no check. An
+  --- app's proof port and a socket under /tmp, which
+  --- [`Tailscale.connect`] found itself, are checked: another local user
+  --- could listen there first.
+  owners?: {integer}
+end
+
+--- A connection to `endpoint` within `timeout_ns` (nil for no limit),
+--- or why not: where the endpoint names its `owners`, one whose far end
+--- is another user's is refused before anything is sent to it, the
+--- token above all.
+local function dialed(endpoint: Endpoint, timeout_ns: integer?): Net.Conn?, string
+  local conn, why = Net.connect(endpoint.via, { timeout_ns = timeout_ns })
+  if conn == nil then return nil, "tailscale: " .. tostring(why) end
+  local owners = endpoint.owners
+  if owners == nil then return conn, "" end
+  local owner, unknown = conn:peer_user()
+  local names: mut {string} = {}
+  for _, wanted in ipairs(owners) do
+    if owner == wanted then return conn, "" end
+    names[#names + 1] = if wanted == 0 then "root" else "user " .. tostring(wanted) end
+  end
+  local _, _ = conn:close()
+  local where = tostring(endpoint.via.path or (tostring(endpoint.via.host) .. ":" .. tostring(endpoint.via.port)))
+  if owner == nil then
+    return nil, "tailscale: cannot tell who listens at " .. where .. ", so nothing was sent: " .. tostring(unknown)
+  end
+  return nil, "tailscale: " .. where .. " is held by user " .. tostring(owner) .. ", not " ..
+    table.concat(names, " or ") .. " as the daemon there would be, so nothing was sent"
 end
 
 --- The records of a status, kept in [`cosmic.tailscale.node`], which
@@ -709,8 +739,8 @@ local function sent(endpoint: Endpoint, default_ns: integer, method: string, pat
   local sending = body or (if method == "GET" then nil else "" end)
   local request, bad = Message.format_request({ method = method, target = path, headers = headers, body = sending })
   if request == nil then return nil, "tailscale: " .. tostring(bad) end
-  local conn <close>, why = Net.connect(endpoint.via, { timeout_ns = left() })
-  if conn == nil then return nil, "tailscale: " .. tostring(why) end
+  local conn <close>, why = dialed(endpoint, left())
+  if conn == nil then return nil, why end
   conn:set_timeout(left())
   local wrote, refused = conn:write(request)
   if not wrote then return nil, "tailscale: " .. tostring(refused) end
@@ -998,8 +1028,8 @@ local function exchanged(endpoint: Endpoint, wait_ns: integer, method: string, p
   if head == nil then return nil, "tailscale: " .. tostring(bad) end
   -- 0 is no limit, as everywhere in this module.
   local limit = if wait_ns == 0 then nil else wait_ns end
-  local conn, why = Net.connect(endpoint.via, { timeout_ns = limit })
-  if conn == nil then return nil, "tailscale: " .. tostring(why) end
+  local conn, why = dialed(endpoint, limit)
+  if conn == nil then return nil, why end
   local function failed(reason: string): Exchange?, string
     local _, _ = conn:close()
     return nil, "tailscale: " .. reason
@@ -1204,8 +1234,8 @@ local function bus(endpoint: Endpoint, default_ns: integer, mask: integer): Even
   local path = "/localapi/v0/watch-ipn-bus?mask=" .. tostring(mask)
   local request, bad = Message.format_request({ method = "GET", target = path, headers = base_headers(endpoint) })
   if request == nil then return nil, "tailscale: " .. tostring(bad) end
-  local conn, why = Net.connect(endpoint.via, { timeout_ns = default_ns })
-  if conn == nil then return nil, "tailscale: " .. tostring(why) end
+  local conn, why = dialed(endpoint, default_ns)
+  if conn == nil then return nil, why end
   conn:set_timeout(default_ns)
   local wrote, refused = conn:write(request)
   if not wrote then
@@ -1735,6 +1765,13 @@ local record Tailscale
     port?: integer
     --- The token that port asks for, the same-user proof.
     token?: string
+    --- True to refuse, at each call, a daemon whose listener is neither
+    --- root's nor this user's, before anything is sent to it. Without
+    --- `socket` or `port`, [`Tailscale.connect`] checks what it finds
+    --- itself where another local user could listen first: an App Store
+    --- app's proof port must be this user's, the standalone app's root's,
+    --- and a socket under /tmp root's or this user's.
+    owned?: boolean
     --- How long a call may take, in nanoseconds; 10 seconds by default.
     --- [`Client.watch`] takes it to connect and send, and no limit after.
     timeout_ns?: integer
@@ -1749,25 +1786,33 @@ function Tailscale.file_name_ok(name: string): boolean
   return file_name_ok(name)
 end
 
---- `port` of 127.0.0.1 as an endpoint, where something listens there:
---- a proof file outlives the app that wrote it, until the app starts again.
-local function listening(port: integer, token: string): Endpoint?
-  -- TODO: refuse a listener that is not the app, once cosmic.net reports
-  -- the process or user behind a TCP connection (LOCAL_PEERPID on macOS).
-  -- Until then another local user who binds the port of a proof the app
-  -- left behind is handed the token, and handles every call as the daemon.
+--- A proof's endpoint, and whether the app's user holds its port.
+local record Proof
+  endpoint: Endpoint
+  held: boolean
+end
+
+--- `port` of 127.0.0.1 as a proof, where something listens there, and
+--- whether `owner` (the app's user) listens: a proof file outlives the
+--- app that wrote it, until the app starts again, and another local user
+--- may bind its port meanwhile. Each call checks the listener again
+--- ([`dialed`]), since it may change between calls.
+local function listening(port: integer, token: string, owner: integer): Proof?
   if port < 1 or port > 65535 then return nil end
-  local address = Net.tcp("127.0.0.1", port)
-  local conn, _ = Net.connect(address, { timeout_ns = 1000000000 })
-  if conn == nil then return nil end
-  local _, _ = conn:close()
-  return { via = address, token = token }
+  local via = Net.tcp("127.0.0.1", port)
+  local endpoint: Endpoint = { via = via, token = token, owners = { owner } }
+  local probe, _ = Net.connect(via, { timeout_ns = 1000000000 })
+  if probe == nil then return nil end
+  local _, _ = probe:close()
+  local conn, _ = dialed(endpoint, 1000000000)
+  if conn ~= nil then local _, _ = conn:close() end
+  return { endpoint = endpoint, held = conn ~= nil }
 end
 
 --- The same-user proof of macOS's standalone app, which its system
 --- extension writes under /Library/Tailscale: `ipnport`, a link whose
 --- target is the port, and `sameuserproof-<port>`, the token.
-local function macsys_proof(): Endpoint?
+local function macsys_proof(): Proof?
   local port_text, _ = Fs.readlink("/Library/Tailscale/ipnport")
   local port = math.tointeger(tonumber(port_text or ""))
   if port == nil then return nil end
@@ -1775,14 +1820,15 @@ local function macsys_proof(): Endpoint?
   if token == nil then return nil end
   token = token:gsub("%s+$", "")
   if token == "" then return nil end
-  return listening(port, token)
+  -- The standalone app's system extension runs as root.
+  return listening(port, token, 0)
 end
 
 --- The same-user proof of macOS's App Store app: a file named
 --- `sameuserproof-<port>-<token>` in the app's group container, which
 --- only the user who runs the app can list. The first whose port is
 --- listening wins.
-local function app_store_proof(): Endpoint?
+local function app_store_proof(): Proof?
   local home = Env.get("HOME")
   if home == nil or home == "" then return nil end
   local containers = home .. "/Library/Group Containers"
@@ -1793,18 +1839,22 @@ local function app_store_proof(): Endpoint?
     sorted[#sorted + 1] = name
   end
   table.sort(sorted)
+  -- A proof whose port another user holds, kept should none be held.
+  local refused: Proof? = nil
   for _, name in ipairs(sorted) do
     if name:sub(-#"io.tailscale.ipn.macos") == "io.tailscale.ipn.macos" then
       local files, _ = Fs.list(containers .. "/" .. name)
       for _, file in ipairs(files or {}) do
         local port_text, token = file:match("^sameuserproof%-(%d+)%-(%w+)$")
         local port = math.tointeger(tonumber(port_text or ""))
-        local found = if port ~= nil and token ~= nil then listening(port, token) else nil end
-        if found ~= nil then return found end
+        -- The App Store app's network extension runs as its user.
+        local found = if port ~= nil and token ~= nil then listening(port, token, sys.geteuid()) else nil end
+        if found ~= nil and found.held then return found end
+        refused = refused or found
       end
     end
   end
-  return nil
+  return refused
 end
 
 --- Whether `path` is no link, and owned by root or this process's user.
@@ -1879,14 +1929,26 @@ function Tailscale.default_socket(root?: string): string
   return default_socket(on_darwin(), root or "")
 end
 
-local function unix_endpoint(path: string): Endpoint
-  return { via = Net.unix(path) }
+--- The users [`Tailscale.Daemon.owned`] takes: root, or this user.
+local function root_or_me(checked: boolean): {integer}?
+  if not checked then return nil end
+  return { 0, sys.geteuid() }
+end
+
+local function unix_endpoint(path: string, checked: boolean): Endpoint
+  return { via = Net.unix(path), owners = root_or_me(checked) }
 end
 
 --- A client of the machine's tailscaled. With no `opts` it takes, on
 --- macOS, the app's same-user proof (the App Store app's, then the
 --- standalone app's) and else the open-source daemon's socket; elsewhere
---- the socket [`Tailscale.default_socket`] names. An app proof is taken only while its port listens. `opts.socket` names the socket instead, and `opts.port`
+--- the socket [`Tailscale.default_socket`] names. An app proof is taken
+--- only while its port listens, one whose port the app's own user holds
+--- first (this user for the App Store app, root for the standalone one);
+--- each call checks that again, as it does for a socket under /tmp, and
+--- refuses another user's listener before it sends anything
+--- ([`Tailscale.Daemon.owned`]). So under sudo the App Store app's proof
+--- is refused. `opts.socket` names the socket instead, and `opts.port`
 --- a port of 127.0.0.1, with `opts.token` its proof. No connection is
 --- kept open: a daemon that is not there fails the first call.
 --- Raises on options of the wrong shape: both `socket` and `port`, a
@@ -1907,13 +1969,25 @@ function Tailscale.connect(opts?: Tailscale.Daemon): (Client) | (nil, Failure)
   local socket = o.socket
   if socket ~= nil then
     if socket == "" then return nil, Failure.new("tailscale: the socket path is empty") end
-    endpoint = unix_endpoint(socket)
+    endpoint = unix_endpoint(socket, o.owned == true)
   elseif port ~= nil then
-    endpoint = { via = Net.tcp("127.0.0.1", port), token = o.token }
+    endpoint = { via = Net.tcp("127.0.0.1", port), token = o.token, owners = root_or_me(o.owned == true) }
   else
     local darwin = on_darwin()
-    local proof = if darwin then app_store_proof() or macsys_proof() else nil end
-    endpoint = proof or unix_endpoint(default_socket(darwin, ""))
+    -- A proof whose port the app's user holds wins; else one whose port
+    -- another holds, so each call fails saying so; else the socket.
+    local store = if darwin then app_store_proof() else nil end
+    local macsys = if darwin then macsys_proof() else nil end
+    local proof: Proof? = store or macsys
+    if store ~= nil and store.held then
+      proof = store
+    elseif macsys ~= nil and macsys.held then
+      proof = macsys
+    end
+    local path = default_socket(darwin, "")
+    -- A socket under /tmp (QNAP's) is in a directory another user may
+    -- have made first; the others are root's to place.
+    endpoint = if proof ~= nil then proof.endpoint else unix_endpoint(path, path:sub(1, 5) == "/tmp/") end
   end
   local client: Client = { endpoint = endpoint, timeout_ns = timeout_ns }
   return client

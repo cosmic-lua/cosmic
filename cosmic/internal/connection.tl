@@ -335,6 +335,22 @@ local class SocketConn is Duplex
     return address, ""
   end
 
+  --- The user id that owns the far end, where the kernel says: over a
+  --- unix socket the peer's credentials, and over TCP to this host (the
+  --- loopback), the owner of the far end's socket, which is the user
+  --- that made the listener that accepted it -- so a client tells a
+  --- server of root, or its own user, from another user's. Nil and a
+  --- Failure where it cannot be told: a peer elsewhere, or gone (ESRCH),
+  --- a connection closed, or a system with no table to read (ENOSYS).
+  function peer_user(self): (integer) | (nil, Failure)
+    if not self.open then return nil, Failure.new("net: the connection is closed") end
+    local uid, why, errno = raw.peer_user(self.fd)
+    if uid == nil then
+      return nil, Failure.within(Failure.of_errno(errno, why), "net: peer_user")
+    end
+    return uid
+  end
+
   --- Whether the peer has gone: it has closed the connection, ended
   --- what it sends ([`shutdown`] "write" at its end) or reset it. True
   --- too for a connection closed here, or whose reading was shut down

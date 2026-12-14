@@ -32,9 +32,11 @@
 #include <netinet/tcp.h>
 #include <time.h>
 #include <unistd.h>
+#include <stdio.h>
 #if defined(__APPLE__)
 #include <libproc.h>
 #include <sys/proc_info.h>
+#include <sys/sysctl.h>
 #endif
 #if defined(__linux__)
 #include <linux/netlink.h>
@@ -843,6 +845,326 @@ COSMIC_SYSCALL(peer, 1) {
   memset(&address, 0, sizeof address);
   if (getpeername(fd, (struct sockaddr *)&address, &length) != 0) return cosmic_fail(L, errno);
   return address_pushed(L, &address, length);
+}
+
+/* An address as 16 bytes, an IPv4 one mapped into IPv6, so the two
+ * families compare as one. */
+static void address_bytes (const struct sockaddr_storage *address, unsigned char out[16]) {
+  memset(out, 0, 16);
+  if (address->ss_family == AF_INET) {
+    const struct sockaddr_in *in = (const struct sockaddr_in *)address;
+    out[10] = 0xff;
+    out[11] = 0xff;
+    memcpy(out + 12, &in->sin_addr, 4);
+  } else {
+    memcpy(out, &((const struct sockaddr_in6 *)address)->sin6_addr, 16);
+  }
+}
+
+/* An address's port, in network order. */
+static uint16_t address_port (const struct sockaddr_storage *address) {
+  if (address->ss_family == AF_INET) return ((const struct sockaddr_in *)address)->sin_port;
+  return ((const struct sockaddr_in6 *)address)->sin6_port;
+}
+
+#if defined(__linux__)
+/* The hex of an address as /proc/net/tcp and tcp6 print it -- each 32
+ * bits as the host holds them, so an IPv4 one is 8 digits -- into 16
+ * bytes; false for text of another length or not hex. */
+static bool proc_address (const char *hex, unsigned char out[16]) {
+  size_t length = strlen(hex);
+  if (length != 8 && length != 32) return false;
+  unsigned char raw[16];
+  for (size_t word = 0; word < length / 8; word++) {
+    char digits[9];
+    memcpy(digits, hex + word * 8, 8);
+    digits[8] = '\0';
+    char *end = NULL;
+    unsigned long value = strtoul(digits, &end, 16);
+    if (end != digits + 8) return false;
+    uint32_t held = (uint32_t)value;
+    memcpy(raw + word * 4, &held, 4);
+  }
+  if (length == 8) {
+    memset(out, 0, 16);
+    out[10] = 0xff;
+    out[11] = 0xff;
+    memcpy(out + 12, raw, 4);
+  } else {
+    memcpy(out, raw, 16);
+  }
+  return true;
+}
+
+/* What the kernel's table says of a connection's far end: the owner of
+ * its own socket, and of the listener at its address and port. */
+struct proc_found {
+  bool connected;
+  uid_t connected_uid;
+  /* The listener at exactly the address, else one at the wildcard. */
+  bool listener;
+  bool exact;
+  uid_t listener_uid;
+};
+
+/* Whether `bytes` is the wildcard address, of either family. */
+static bool wildcard (const unsigned char bytes[16]) {
+  static const unsigned char any4[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0 };
+  static const unsigned char any6[16] = { 0 };
+  return memcmp(bytes, any4, 16) == 0 || memcmp(bytes, any6, 16) == 0;
+}
+
+/* Reads `path` (/proc/self/net/tcp or tcp6) for the socket whose own end
+ * is `there` and whose far end is `here`, and the listener at `there`,
+ * into `found`: 0, or why the table could not be read. */
+static int proc_owner (const char *path, const unsigned char there[16], uint16_t there_port,
+                       const unsigned char here[16], uint16_t here_port, struct proc_found *found) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return errno == ENOENT ? 0 : errno;
+  FILE *table = fdopen(fd, "r");
+  if (table == NULL) {
+    int failed = errno;
+    close(fd);
+    return failed;
+  }
+  char line[512];
+  /* The first line names the columns. */
+  if (fgets(line, sizeof line, table) == NULL) {
+    int failed = ferror(table) ? EIO : 0;
+    fclose(table);
+    return failed;
+  }
+  while (fgets(line, sizeof line, table) != NULL) {
+    char local[33], remote[33];
+    unsigned int local_port = 0, remote_port = 0, state = 0, owner = 0;
+    /* sl, local, remote, state, tx:rx queues, timer, retransmits, uid. */
+    int fields = sscanf(line, " %*u: %32[0-9A-Fa-f]:%x %32[0-9A-Fa-f]:%x %x %*x:%*x %*x:%*x %*x %u",
+        local, &local_port, remote, &remote_port, &state, &owner);
+    if (fields != 6) continue;
+    unsigned char local_bytes[16], remote_bytes[16];
+    if (!proc_address(local, local_bytes) || !proc_address(remote, remote_bytes)) continue;
+    if (local_port != ntohs(there_port)) continue;
+    if (state == 0x0A) {
+      /* LISTEN: a listener always has its socket, and so its owner. */
+      bool exact = memcmp(local_bytes, there, 16) == 0;
+      if ((exact || wildcard(local_bytes)) && (!found->listener || (exact && !found->exact))) {
+        found->listener = true;
+        found->exact = exact;
+        found->listener_uid = (uid_t)owner;
+      }
+      continue;
+    }
+    /* TIME_WAIT (6) is no socket of a process: the kernel names its
+     * owner 0, which is no owner. */
+    if (state == 6) continue;
+    if (remote_port != ntohs(here_port)) continue;
+    if (memcmp(local_bytes, there, 16) != 0 || memcmp(remote_bytes, here, 16) != 0) continue;
+    found->connected = true;
+    found->connected_uid = (uid_t)owner;
+  }
+  fclose(table);
+  return 0;
+}
+#endif
+
+#if defined(__APPLE__)
+/* The records of the sysctl net.inet.tcp.pcblist_n, as Darwin's
+ * bsd/netinet/in_pcb.h and bsd/sys/socketvar.h lay them out (packed to
+ * 4): each starts with its length and kind, and a connection's socket
+ * follows its protocol control block. Only what is read here is named;
+ * the rest keeps the offsets. */
+#pragma pack(push, 4)
+struct pcb_record {
+  uint32_t length;
+  uint32_t kind;
+  uint64_t inpp;
+  uint16_t foreign_port;
+  uint16_t local_port;
+  uint64_t ppcb;
+  uint64_t gencnt;
+  int flags;
+  uint32_t flow;
+  unsigned char vflag;
+  unsigned char ttl;
+  unsigned char protocol;
+  /* Unions of 32-bit words in Darwin's: aligned to 4, past a byte of
+   * padding. */
+  uint32_t foreign[4];
+  uint32_t local[4];
+};
+struct socket_record {
+  uint32_t length;
+  uint32_t kind;
+  uint64_t so;
+  short type;
+  uint32_t options;
+  short linger;
+  short state;
+  uint64_t pcb;
+  int protocol;
+  int family;
+  short qlen;
+  short incqlen;
+  short qlimit;
+  short timeo;
+  unsigned short error;
+  pid_t pgid;
+  uint32_t oobmark;
+  uid_t uid;
+};
+#pragma pack(pop)
+
+_Static_assert(offsetof(struct pcb_record, foreign) == 48, "xinpcb_n's foreign address is at 48");
+_Static_assert(offsetof(struct pcb_record, local) == 64, "xinpcb_n's local address is at 64");
+_Static_assert(offsetof(struct socket_record, uid) == 64, "xsocket_n's so_uid is at 64");
+
+#define PCB_KIND 0x010
+#define SOCKET_KIND 0x001
+#define PCB_IPV4 0x1
+
+/* A control block's address as 16 bytes: an IPv4 one is the last 4 of
+ * its 16, mapped as [`address_bytes`] maps one. */
+static void pcb_address (const uint32_t held[4], unsigned char vflag, unsigned char out[16]) {
+  if ((vflag & PCB_IPV4) != 0) {
+    memset(out, 0, 16);
+    out[10] = 0xff;
+    out[11] = 0xff;
+    memcpy(out + 12, &held[3], 4);
+  } else {
+    memcpy(out, held, 16);
+  }
+}
+
+/* The owner of the TCP socket whose own end is `there` and whose far end
+ * is `here`, from the kernel's list of them, as netstat reads it. */
+static int pcb_owner (const unsigned char there[16], uint16_t there_port, const unsigned char here[16],
+                      uint16_t here_port, uid_t *uid) {
+  size_t size = 0;
+  char *list = NULL;
+  /* The list grows between asking its size and reading it: ask again. */
+  for (int tries = 0; tries < 4; tries++) {
+    if (sysctlbyname("net.inet.tcp.pcblist_n", NULL, &size, NULL, 0) != 0) return errno;
+    size += size / 4 + 4096;
+    char *grown = cosmic_realloc(list, size);
+    if (grown == NULL) {
+      cosmic_free(list);
+      return ENOMEM;
+    }
+    list = grown;
+    if (sysctlbyname("net.inet.tcp.pcblist_n", list, &size, NULL, 0) == 0) break;
+    if (errno != ENOMEM || tries == 3) {
+      int failed = errno;
+      cosmic_free(list);
+      return failed;
+    }
+  }
+  int found = ESRCH;
+  bool matched = false;
+  size_t at = 0;
+  if (size >= sizeof(uint32_t)) {
+    uint32_t first = 0;
+    memcpy(&first, list, sizeof first);
+    at = first;
+  }
+  while (at + 2 * sizeof(uint32_t) <= size) {
+    uint32_t length = 0, kind = 0;
+    memcpy(&length, list + at, sizeof length);
+    memcpy(&kind, list + at + sizeof length, sizeof kind);
+    if (length < 2 * sizeof(uint32_t) || length > size - at) break;
+    if (kind == PCB_KIND && length >= sizeof(struct pcb_record)) {
+      struct pcb_record pcb;
+      memcpy(&pcb, list + at, sizeof pcb);
+      unsigned char local[16], foreign[16];
+      pcb_address(pcb.local, pcb.vflag, local);
+      pcb_address(pcb.foreign, pcb.vflag, foreign);
+      matched = pcb.local_port == there_port && pcb.foreign_port == here_port &&
+        memcmp(local, there, 16) == 0 && memcmp(foreign, here, 16) == 0;
+    } else if (kind == SOCKET_KIND && matched && length >= sizeof(struct socket_record)) {
+      struct socket_record socket_record;
+      memcpy(&socket_record, list + at, sizeof socket_record);
+      /* A control block with no socket (TIME_WAIT) is listed with its
+       * socket's record zeroed: its owner 0 is no owner. */
+      if (socket_record.so != 0) {
+        *uid = socket_record.uid;
+        found = 0;
+        break;
+      }
+      matched = false;
+    } else {
+      /* The socket comes right after its control block. */
+      matched = false;
+    }
+    /* Each record is padded to 8 bytes. */
+    at += ((size_t)length + 7) & ~(size_t)7;
+  }
+  cosmic_free(list);
+  return found;
+}
+#endif
+
+/* The owner of the other end of the connected stream socket `fd`: the
+ * peer's credentials over a unix socket; over TCP, the owner of the
+ * socket of this host whose ends are this one's, reversed. 0 and `*uid`
+ * set, or why not. */
+static int peer_owner (int fd, uid_t *uid) {
+  struct sockaddr_storage here, there;
+  socklen_t here_size = sizeof here, there_size = sizeof there;
+  memset(&here, 0, sizeof here);
+  memset(&there, 0, sizeof there);
+  if (getsockname(fd, (struct sockaddr *)&here, &here_size) != 0) return errno;
+  if (here.ss_family == AF_UNIX) {
+#if defined(__linux__)
+    struct ucred credentials;
+    socklen_t size = sizeof credentials;
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &size) != 0) return errno;
+    *uid = credentials.uid;
+    return 0;
+#else
+    gid_t group;
+    if (getpeereid(fd, uid, &group) != 0) return errno;
+    return 0;
+#endif
+  }
+  if (here.ss_family != AF_INET && here.ss_family != AF_INET6) return EAFNOSUPPORT;
+  if (getpeername(fd, (struct sockaddr *)&there, &there_size) != 0) return errno;
+  unsigned char here_bytes[16], there_bytes[16];
+  address_bytes(&here, here_bytes);
+  address_bytes(&there, there_bytes);
+#if defined(__linux__)
+  struct proc_found found;
+  memset(&found, 0, sizeof found);
+  int failed = proc_owner("/proc/self/net/tcp", there_bytes, address_port(&there), here_bytes,
+      address_port(&here), &found);
+  if (failed == 0) {
+    failed = proc_owner("/proc/self/net/tcp6", there_bytes, address_port(&there), here_bytes,
+        address_port(&here), &found);
+  }
+  if (failed != 0) return failed;
+  if (!found.connected) return ESRCH;
+  /* Before Linux 6.16 the table names a socket's inode owner: root (0)
+   * for one not yet accepted, which has none, and the accepting process's
+   * user once it is. The listener's owner is right on every kernel, and
+   * stands where the connection's says root; a connection accepted by
+   * another user is that user's. */
+  if (found.connected_uid != 0 || !found.listener) {
+    *uid = found.connected_uid;
+  } else {
+    *uid = found.listener_uid;
+  }
+  return 0;
+#elif defined(__APPLE__)
+  return pcb_owner(there_bytes, address_port(&there), here_bytes, address_port(&here), uid);
+#else
+  return ENOSYS;
+#endif
+}
+
+COSMIC_SYSCALL(peer_user, 1) {
+  uid_t uid = 0;
+  int failure = peer_owner(cosmic_checkfd(L, 1), &uid);
+  if (failure != 0) return cosmic_fail(L, failure);
+  lua_pushinteger(L, (lua_Integer)uid);
+  return 1;
 }
 
 /* Linux says a peer's end (FIN) as POLLRDHUP, and POLLHUP once both
