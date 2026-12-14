@@ -26,6 +26,7 @@ local Report = require("ci.report")
 local Rebaseable = require("ci.rebaseable")
 local Requeue = require("ci.requeue")
 local Review = require("ci.review")
+local ReviewOpen = require("ci.review_open")
 local State = require("ci.state")
 local Unentered = require("ci.unentered")
 local SuiteOutput = require("ci.suite_output")
@@ -202,6 +203,8 @@ local commands: {string:Command} = {
     usage = "", handler = ImagesPrune.command },
   review = { about = "run the weekly review's agent, for review.yml",
     usage = "", handler = Review.command },
+  ["review-open"] = { about = "push and open as draft pull requests the fixes the weekly review packed, each held to what it may open",
+    usage = "", handler = ReviewOpen.command },
   report = { about = "print CI's recent runs' times and suites, from GitHub's API",
     usage = "[options]", spec = Report.spec(), options = Report.command },
 }
