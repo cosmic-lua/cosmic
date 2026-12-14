@@ -196,8 +196,14 @@ local class Dir
       dir_writes = dir_writes + 1
       -- A name of its own length, so the longest name has one too.
       temporary = ".writing." .. tostring(sys.getpid()) .. "." .. tostring(dir_writes)
-      fd, why, errno = sys.openat(self.fd, temporary, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, mode or 0x1a4)
-      if fd ~= nil or errno ~= sys.EEXIST then break end
+      local opened, open_why, open_errno = sys.openat(self.fd, temporary, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL,
+        mode or 0x1a4)
+      if opened ~= nil then
+        fd = opened
+        break
+      end
+      why, errno = open_why, open_errno
+      if errno ~= sys.EEXIST then break end
     end
     if fd == nil then return nil, Failure.of_errno(errno, why, named) end
     local wrote, write_why, write_errno = true, "", 0
@@ -675,9 +681,12 @@ local function exclusive_write(path: string, data: string, mode?: integer): (tru
   if fd == nil then return nil, Failure.of_errno(errno, why, path) end
   local wrote, write_why, write_errno = write_all(fd, data, "")
   local closed, close_why, close_errno = sys.close(fd)
-  if not wrote or not closed then
+  if not wrote then
     local _, _ = sys.unlink(path)
-    if not wrote then return nil, Failure.of_errno(write_errno, write_why, path) end
+    return nil, Failure.of_errno(write_errno, write_why, path)
+  end
+  if not closed then
+    local _, _ = sys.unlink(path)
     return nil, Failure.of_errno(close_errno, close_why, path)
   end
   return true
@@ -826,8 +835,9 @@ function Fs.output(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
     -- Reopened through its name, the descriptor's offset and append mode
     -- are lost: appending keeps what a `>>` redirection kept.
     local _, _ = sys.close(fd)
-    fd, why, errno = sys.open(path, sys.O_WRONLY | sys.O_NOCTTY | sys.O_APPEND)
-    if fd == nil then return nil, Failure.of_errno(errno, why, path) end
+    local reopened, reopen_why, reopen_errno = sys.open(path, sys.O_WRONLY | sys.O_NOCTTY | sys.O_APPEND)
+    if reopened == nil then return nil, Failure.of_errno(reopen_errno, reopen_why, path) end
+    fd = reopened
   end
   local file: InPlaceFile = { path = path, fd = fd, failure = nil, closed = false }
   return file
@@ -953,12 +963,8 @@ function Fs.mkdirs(path: string, mode?: integer): (true) | (nil, Failure)
       return nil, trouble
     end
   end
-  local made, _, number: boolean, string, integer
-  if mode ~= nil then
-    made, _, number = sys.mkdir(path, mode)
-  else
-    made, _, number = sys.mkdir(path)
-  end
+  -- 0o755 is the mode sys.mkdir takes where none is given.
+  local made, _, number = sys.mkdir(path, mode or 493)
   if made then
     return true
   end

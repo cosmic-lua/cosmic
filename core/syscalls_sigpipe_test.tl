@@ -17,10 +17,10 @@ local process = require("cosmic.internal.process")
 --- SIGPIPE's does.
 local function writing_to_a_closed_pipe(probe: string): integer
   local ends = assert(sys.pipe())
-  sys.close(ends.reader)
+  local _, _ = sys.close(ends.reader)
   local pid = assert(process.spawn({ path = probe, argv = { probe, "write-fd", "3", "lost" },
     fds = { [3] = ends.writer } }))
-  sys.close(ends.writer)
+  local _, _ = sys.close(ends.writer)
   local status = assert(process.waitpid(pid, false))
   if status.signal > 0 then return status.signal end
   assert(status.code == 1, tostring(status.code))

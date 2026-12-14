@@ -73,66 +73,66 @@ end
 --- descriptor (build.gen_syscalls's `descriptor`). Each call is refused before it does
 --- anything, so the other arguments need only be well formed.
 local cases: {string: function(at: integer, fd: integer)} = {
-  close = function(_: integer, fd: integer) sys.close(fd) end,
-  read = function(_: integer, fd: integer) sys.read(fd, 1) end,
-  pread = function(_: integer, fd: integer) sys.pread(fd, 1, 0) end,
-  write = function(_: integer, fd: integer) sys.write(fd, "") end,
-  lseek = function(_: integer, fd: integer) sys.lseek(fd, 0, sys.SEEK_CUR) end,
-  fstat = function(_: integer, fd: integer) sys.fstat(fd) end,
-  dup = function(_: integer, fd: integer) sys.dup(fd) end,
+  close = function(_: integer, fd: integer) local _, _ = sys.close(fd) end,
+  read = function(_: integer, fd: integer) local _, _ = sys.read(fd, 1) end,
+  pread = function(_: integer, fd: integer) local _, _ = sys.pread(fd, 1, 0) end,
+  write = function(_: integer, fd: integer) local _, _ = sys.write(fd, "") end,
+  lseek = function(_: integer, fd: integer) local _, _ = sys.lseek(fd, 0, sys.SEEK_CUR) end,
+  fstat = function(_: integer, fd: integer) local _, _ = sys.fstat(fd) end,
+  dup = function(_: integer, fd: integer) local _, _ = sys.dup(fd) end,
   dup2 = function(at: integer, fd: integer)
-    if at == 1 then sys.dup2(fd, 0) else sys.dup2(0, fd) end
+    if at == 1 then local _, _ = sys.dup2(fd, 0) else local _, _ = sys.dup2(0, fd) end
   end,
-  fd_flags = function(_: integer, fd: integer) sys.fd_flags(fd) end,
+  fd_flags = function(_: integer, fd: integer) local _, _ = sys.fd_flags(fd) end,
   isatty = function(_: integer, fd: integer) sys.isatty(fd) end,
-  ttyname = function(_: integer, fd: integer) sys.ttyname(fd) end,
-  tcgetattr = function(_: integer, fd: integer) sys.tcgetattr(fd) end,
+  ttyname = function(_: integer, fd: integer) local _, _ = sys.ttyname(fd) end,
+  tcgetattr = function(_: integer, fd: integer) local _, _ = sys.tcgetattr(fd) end,
   -- The descriptor is checked before the opaque terminal state's length.
-  tcsetattr = function(_: integer, fd: integer) sys.tcsetattr(fd, "") end,
-  tcraw = function(_: integer, fd: integer) sys.tcraw(fd) end,
-  tcflush = function(_: integer, fd: integer) sys.tcflush(fd) end,
-  winsize = function(_: integer, fd: integer) sys.winsize(fd) end,
-  setwinsize = function(_: integer, fd: integer) sys.setwinsize(fd, 24, 80) end,
-  controlling_terminal = function(_: integer, fd: integer) sys.controlling_terminal(fd) end,
-  fsync = function(_: integer, fd: integer) sys.fsync(fd) end,
-  full_fsync = function(_: integer, fd: integer) sys.full_fsync(fd) end,
-  ftruncate = function(_: integer, fd: integer) sys.ftruncate(fd, 0) end,
-  fchmod = function(_: integer, fd: integer) sys.fchmod(fd, 384) end,
-  flock = function(_: integer, fd: integer) sys.flock(fd, "exclusive") end,
-  flock_kind = function(_: integer, fd: integer) sys.flock_kind(fd) end,
-  lock_holder = function(_: integer, fd: integer) sys.lock_holder(fd, 0, 1) end,
-  set_nonblocking = function(_: integer, fd: integer) sys.set_nonblocking(fd, false) end,
-  fd_status = function(_: integer, fd: integer) sys.fd_status(fd) end,
-  accept = function(_: integer, fd: integer) socket.accept(fd) end,
-  adopt = function(_: integer, fd: integer) socket.adopt(fd) end,
-  send = function(_: integer, fd: integer) socket.send(fd, "") end,
+  tcsetattr = function(_: integer, fd: integer) local _, _ = sys.tcsetattr(fd, "") end,
+  tcraw = function(_: integer, fd: integer) local _, _ = sys.tcraw(fd) end,
+  tcflush = function(_: integer, fd: integer) local _, _ = sys.tcflush(fd) end,
+  winsize = function(_: integer, fd: integer) local _, _ = sys.winsize(fd) end,
+  setwinsize = function(_: integer, fd: integer) local _, _ = sys.setwinsize(fd, 24, 80) end,
+  controlling_terminal = function(_: integer, fd: integer) local _, _ = sys.controlling_terminal(fd) end,
+  fsync = function(_: integer, fd: integer) local _, _ = sys.fsync(fd) end,
+  full_fsync = function(_: integer, fd: integer) local _, _ = sys.full_fsync(fd) end,
+  ftruncate = function(_: integer, fd: integer) local _, _ = sys.ftruncate(fd, 0) end,
+  fchmod = function(_: integer, fd: integer) local _, _ = sys.fchmod(fd, 384) end,
+  flock = function(_: integer, fd: integer) local _, _ = sys.flock(fd, "exclusive") end,
+  flock_kind = function(_: integer, fd: integer) local _, _ = sys.flock_kind(fd) end,
+  lock_holder = function(_: integer, fd: integer) local _, _ = sys.lock_holder(fd, 0, 1) end,
+  set_nonblocking = function(_: integer, fd: integer) local _, _ = sys.set_nonblocking(fd, false) end,
+  fd_status = function(_: integer, fd: integer) local _, _ = sys.fd_status(fd) end,
+  accept = function(_: integer, fd: integer) local _, _ = socket.accept(fd) end,
+  adopt = function(_: integer, fd: integer) local _, _ = socket.adopt(fd) end,
+  send = function(_: integer, fd: integer) local _, _ = socket.send(fd, "") end,
   sendfds = function(at: integer, fd: integer)
-    if at == 1 then socket.sendfds(fd, { 0 }) else socket.sendfds(0, { fd }) end
+    if at == 1 then local _, _ = socket.sendfds(fd, { 0 }) else local _, _ = socket.sendfds(0, { fd }) end
   end,
-  recvfds = function(_: integer, fd: integer) socket.recvfds(fd, 1) end,
+  recvfds = function(_: integer, fd: integer) local _, _ = socket.recvfds(fd, 1) end,
   sendto = function(_: integer, fd: integer)
-    socket.sendto(fd, "", { kind = "udp", host = "127.0.0.1", port = 1 })
+    local _, _ = socket.sendto(fd, "", { kind = "udp", host = "127.0.0.1", port = 1 })
   end,
-  recvfrom = function(_: integer, fd: integer) socket.recvfrom(fd, 1) end,
+  recvfrom = function(_: integer, fd: integer) local _, _ = socket.recvfrom(fd, 1) end,
   membership = function(_: integer, fd: integer)
-    socket.membership(fd, "239.255.77.30", "127.0.0.1", true)
+    local _, _ = socket.membership(fd, "239.255.77.30", "127.0.0.1", true)
   end,
   multicast_interface = function(_: integer, fd: integer)
-    socket.multicast_interface(fd, "127.0.0.1")
+    local _, _ = socket.multicast_interface(fd, "127.0.0.1")
   end,
-  multicast_hops = function(_: integer, fd: integer) socket.multicast_hops(fd, 1) end,
-  multicast_loop = function(_: integer, fd: integer) socket.multicast_loop(fd, true) end,
-  multicast_settings = function(_: integer, fd: integer) socket.multicast_settings(fd) end,
-  bound = function(_: integer, fd: integer) socket.bound(fd) end,
-  peer = function(_: integer, fd: integer) socket.peer(fd) end,
+  multicast_hops = function(_: integer, fd: integer) local _, _ = socket.multicast_hops(fd, 1) end,
+  multicast_loop = function(_: integer, fd: integer) local _, _ = socket.multicast_loop(fd, true) end,
+  multicast_settings = function(_: integer, fd: integer) local _, _ = socket.multicast_settings(fd) end,
+  bound = function(_: integer, fd: integer) local _, _ = socket.bound(fd) end,
+  peer = function(_: integer, fd: integer) local _, _ = socket.peer(fd) end,
   peer_gone = function(_: integer, fd: integer) socket.peer_gone(fd) end,
-  connected = function(_: integer, fd: integer) socket.connected(fd) end,
-  reset_on_close = function(_: integer, fd: integer) socket.reset_on_close(fd) end,
-  shutdown = function(_: integer, fd: integer) socket.shutdown(fd, "both") end,
-  wait = function(_: integer, fd: integer) socket.wait(fd, false, 0) end,
-  poll = function(_: integer, fd: integer) sys.poll({ fd }, { sys.POLLIN }, 0) end,
+  connected = function(_: integer, fd: integer) local _, _ = socket.connected(fd) end,
+  reset_on_close = function(_: integer, fd: integer) local _, _ = socket.reset_on_close(fd) end,
+  shutdown = function(_: integer, fd: integer) local _, _ = socket.shutdown(fd, "both") end,
+  wait = function(_: integer, fd: integer) local _, _ = socket.wait(fd, false, 0) end,
+  poll = function(_: integer, fd: integer) local _, _ = sys.poll({ fd }, { sys.POLLIN }, 0) end,
   restrict_self = function(_: integer, fd: integer)
-    process.restrict_self({ grants = {}, promises = {}, rlimits = {} }, { fd })
+    local _, _ = process.restrict_self({ grants = {}, promises = {}, rlimits = {} }, { fd })
   end,
 }
 
@@ -181,9 +181,9 @@ local field_cases: {string: function(field: string, fd: integer)} = {
   SpawnOptions = function(field: string, fd: integer)
     local program, argv = "/nonexistent/program", { "program" }
     if field == "fds" then
-      process.spawn({ path = program, argv = argv, fds = { [3] = fd } })
+      local _, _ = process.spawn({ path = program, argv = argv, fds = { [3] = fd } })
     elseif field == "stdin" or field == "stdout" or field == "stderr" then
-      process.spawn({ path = program, argv = argv, stdin = if field == "stdin" then fd else nil end,
+      local _, _ = process.spawn({ path = program, argv = argv, stdin = if field == "stdin" then fd else nil end,
         stdout = if field == "stdout" then fd else nil end, stderr = if field == "stderr" then fd else nil end })
     else
       error("no case sets SpawnOptions." .. field)
@@ -191,12 +191,12 @@ local field_cases: {string: function(field: string, fd: integer)} = {
   end,
   Bind = function(field: string, fd: integer)
     assert(field == "fd", "no case sets Bind." .. field)
-    process.spawn({ path = "/nonexistent/program", argv = { "program" },
+    local _, _ = process.spawn({ path = "/nonexistent/program", argv = { "program" },
       sandbox = { unveil = { reads = {}, writes = {}, binds = { { path = "/nonexistent/bound", fd = fd, idmap = false } } } } })
   end,
   Relay = function(field: string, fd: integer)
     assert(field == "fd", "no case sets Relay." .. field)
-    process.spawn({ path = "/nonexistent/program", argv = { "program" },
+    local _, _ = process.spawn({ path = "/nonexistent/program", argv = { "program" },
       sandbox = { offline = true, relay = { fd = fd } } })
   end,
 }
@@ -242,7 +242,7 @@ end
 
 local function test_a_descriptor_batch_refuses_the_retained_artifact_as_payload()
   local fd = artifact_fd_or_skip()
-  refused("a descriptor batch payload", function() socket.sendfds(0, { fd }) end)
+  refused("a descriptor batch payload", function() local _, _ = socket.sendfds(0, { fd }) end)
 end
 
 --- The artifact's descriptor is handed on only as [`Proc.relaunch`] hands
@@ -264,14 +264,14 @@ local function test_spawn_hands_the_artifact_descriptor_on_only_to_a_relaunch()
   for name, value in pairs(relaunch.env) do env[name] = value end
   local slot = math.tointeger(tonumber(env["COSMIC_PORTABLE_ARTIFACT_FD"])) as integer -- checked: cast_refused
   refused("a map to another slot", function()
-    process.spawn({ path = core, argv = { core }, environment = env, fds = { [slot - 1] = fd } })
+    local _, _ = process.spawn({ path = core, argv = { core }, environment = env, fds = { [slot - 1] = fd } })
   end)
   refused("a map with no environment", function()
-    process.spawn({ path = core, argv = { core }, fds = { [slot] = fd } })
+    local _, _ = process.spawn({ path = core, argv = { core }, fds = { [slot] = fd } })
   end)
   if sys.getcwd() == "/tree" then
     refused("a relaunch's map, held from running the program", function()
-      process.spawn({ path = core, argv = { core }, environment = env, fds = { [slot] = fd } })
+      local _, _ = process.spawn({ path = core, argv = { core }, environment = env, fds = { [slot] = fd } })
     end)
   end
 end
@@ -289,14 +289,14 @@ local function test_an_open_through_the_artifact_descriptor_is_refused(tmp: stri
       -- As given, spelled otherwise, through a link to it or to its
       -- directory: each refused, EACCES.
       local link, directory = tmp .. "/link", tmp .. "/directory"
-      sys.unlink(link)
-      sys.unlink(directory)
+      local _, _ = sys.unlink(link)
+      local _, _ = sys.unlink(directory)
       assert(sys.symlink(dir .. tostring(fd), link))
       assert(sys.symlink(dir:sub(1, -2), directory))
       for _, name in ipairs({ dir .. tostring(fd), "/" .. dir .. tostring(fd), "/." .. dir .. tostring(fd), link,
           directory .. "/" .. tostring(fd) }) do
         local opened, trouble, errno = sys.open(name, sys.O_RDONLY)
-        if opened ~= nil then sys.close(opened) end
+        if opened ~= nil then local _, _ = sys.close(opened) end
         assert(opened == nil and errno == sys.EACCES, name .. " opened the artifact: " ..
             tostring(opened) .. " " .. tostring(trouble))
       end
@@ -308,24 +308,26 @@ local function test_an_open_through_the_artifact_descriptor_is_refused(tmp: stri
             "/proc/" .. pid .. "/task/" .. pid .. "/fd/" .. tostring(fd) }) do
           if sys.stat(name) ~= nil then
             local opened, trouble, errno = sys.open(name, sys.O_RDONLY)
-            if opened ~= nil then sys.close(opened) end
+            if opened ~= nil then local _, _ = sys.close(opened) end
             assert(opened == nil and errno == sys.EACCES, name .. " opened the artifact: " ..
                 tostring(opened) .. " " .. tostring(trouble))
           end
         end
         local here, _ = sys.getcwd()
-        if sys.chdir("/proc/" .. pid .. "/task/" .. pid) then
+        local entered, _ = sys.chdir("/proc/" .. pid .. "/task/" .. pid)
+        if entered then
           local task, _, task_errno = sys.open("fd/" .. tostring(fd), sys.O_RDONLY)
-          if task ~= nil then sys.close(task) end
+          if task ~= nil then local _, _ = sys.close(task) end
           assert(sys.chdir(assert(here)))
           assert(task == nil and task_errno == sys.EACCES,
             "a name relative to a task opened the artifact")
         end
       end
       local moved, _ = sys.getcwd()
-      if sys.chdir(dir) then
+      local entered, _ = sys.chdir(dir)
+      if entered then
         local relative, _, relative_errno = sys.open(tostring(fd), sys.O_RDONLY)
-        if relative ~= nil then sys.close(relative) end
+        if relative ~= nil then local _, _ = sys.close(relative) end
         assert(sys.chdir(assert(moved)))
         assert(relative == nil and relative_errno == sys.EACCES,
           "a name relative to " .. dir .. " opened the artifact")

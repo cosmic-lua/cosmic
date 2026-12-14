@@ -54,11 +54,11 @@ local function under(tmp: string, promises: {string}, args: {string}, probe?: st
   local pid, trouble = process.spawn({ path = program, argv = argv_of(program, args), stdout = output,
     stderr = output, sandbox = { promises = promises } })
   if pid == nil then
-    sys.close(output)
+    local _, _ = sys.close(output)
     Test.skip("the kernel gives no seccomp filter: " .. tostring(trouble))
   end
   local status = assert(process.waitpid(assert(pid), false))
-  sys.close(output)
+  local _, _ = sys.close(output)
   local got, _ = Fs.read(path)
   return { code = status.code, signal = status.signal, said = (got) or "" }
 end
@@ -119,7 +119,8 @@ local function test_a_signal_to_itself_ends_it_and_to_another_is_refused(tmp: st
   -- Another process, one of this test's own: the filter refuses it with EPERM, and it lives.
   local sleeper = assert(process.spawn({ path = probe, argv = { probe, "sleep-forever" } }))
   local other = under(tmp, {}, { "signal", "KILL", tostring(sleeper) }, probe)
-  assert(sys.kill(sleeper, 0), "the other process is still there")
+  local there, _ = sys.kill(sleeper, 0)
+  assert(there, "the other process is still there")
   assert(sys.kill(sleeper, sys.SIGKILL))
   assert(assert(process.waitpid(sleeper, false)).signal == sys.SIGKILL)
   assert(other.code == 1 and other.said:find("not permitted", 1, true) ~= nil,
@@ -180,7 +181,7 @@ local function test_no_socket_is_made_but_a_socketpair(tmp: string)
   local pid = assert(process.spawn({ path = probe, argv = { probe, "connect-tcp", "127.0.0.1", "9" }, stdout = plain,
     stderr = plain }))
   assert(assert(process.waitpid(pid, false)).code == 0)
-  sys.close(plain)
+  local _, _ = sys.close(plain)
   local said = assert(Fs.read(tmp .. "/plain"))
   local own = assert(Fs.read("/proc/self/status")):match("\nSeccomp:%s*(%d+)") == "2"
   assert((said:find("not permitted", 1, true) ~= nil) == own,
@@ -222,11 +223,11 @@ local function filters(tmp: string, probe: string, sandbox?: raw_process.Sandbox
   local pid = process.spawn({ path = probe, argv = { probe, "status-field", "Seccomp_filters" },
     stdout = output, stderr = output, sandbox = sandbox })
   if pid == nil then
-    sys.close(output)
+    local _, _ = sys.close(output)
     return nil
   end
   assert(assert(process.waitpid(pid, false)).code == 0)
-  sys.close(output)
+  local _, _ = sys.close(output)
   local said = assert(Fs.read(path))
   return math.tointeger(said:match("Seccomp_filters:\t(%d+)")) or error(said)
 end

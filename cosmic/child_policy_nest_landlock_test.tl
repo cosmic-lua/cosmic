@@ -35,7 +35,7 @@ local function test_a_handed_directory_is_held_by_landlock_without_nest(tmp: str
   assert(plain ~= nil, plain_why)
   local _, _ = plain:close()
   local ran = ChildPolicy.under(at.probe, policy, at.work, { "cat", "/proc/self/fd/3/e" }, { [3] = dir })
-  sys.close(dir)
+  local _, _ = sys.close(dir)
   assert(ran.code == 1 and ran.said:find("Permission denied", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.said)
 end
 

@@ -2294,7 +2294,9 @@ local function sealed_for(rec: Recording, m: Module): string?, string
     if bytes ~= nil then keep_sealed(kept_directory, name, key, bytes) end
   end
   local wrote, stat_trouble = sys.stat(path)
-  if wrote == nil then return nil, "its sealed database: " .. path .. ": " .. stat_trouble end
+  if wrote == nil then
+    return nil, "its sealed database: " .. path .. ": " .. tostring(stat_trouble)
+  end
   rec.sealed_written = rec.sealed_written + 1
   rec.sealed_bytes = rec.sealed_bytes + wrote.size
   rec.sealed_ns = rec.sealed_ns + (Clock.monotonic_ns() - started)

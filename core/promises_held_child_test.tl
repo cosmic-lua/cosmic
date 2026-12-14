@@ -140,7 +140,7 @@ local function test_a_descriptor_that_opens_a_directory_or_a_socket_is_not_held_
   -- A file descriptor leads nowhere beyond its file.
   local file = assert(sys.open(tmp .. "/file", sys.O_CREAT | sys.O_RDWR, 420))
   local plain = fixture.in_sandbox(tmp, probe, sandbox, { "connect", "/none.sock" }, { [3] = file })
-  sys.close(file)
+  local _, _ = sys.close(file)
   assert(not fixture.refused(plain.said), "held with a file handed: " .. plain.said)
   -- A directory is a way to its sockets (/proc/self/fd/N/host.sock), and
   -- an O_PATH descriptor of a socket file is a way to connect to it.
@@ -159,8 +159,8 @@ local function test_a_descriptor_that_opens_a_directory_or_a_socket_is_not_held_
       assert(fixture.refused(result.said), "socket() refused below ABI 9: " .. result.said)
     end
   end
-  sys.close(directory)
-  sys.close(named)
+  local _, _ = sys.close(directory)
+  local _, _ = sys.close(named)
   assert(listener:close())
 end
 
@@ -170,7 +170,7 @@ local function start(probe: string, sandbox: raw_process.Sandbox): integer?, str
   local null = assert(sys.open("/dev/null", sys.O_RDWR))
   local pid, trouble = process.spawn({ path = probe, argv = { probe, "print", "started" }, cwd = "/",
     stdout = null, stderr = null, sandbox = sandbox })
-  sys.close(null)
+  local _, _ = sys.close(null)
   if pid == nil then return nil, trouble end
   assert(process.waitpid(pid, false))
   return pid, ""
@@ -222,7 +222,7 @@ local function test_a_path_swapped_for_a_directory_after_the_check_fails_the_sta
   local null = assert(sys.open("/dev/null", sys.O_RDWR))
   local racer, started = process.spawn({ path = probe,
     argv = { probe, "flip", tmp .. "/swap-a", tmp .. "/swap-b" }, cwd = "/", stdout = null, stderr = null })
-  sys.close(null)
+  local _, _ = sys.close(null)
   assert(racer ~= nil, tostring(started))
   -- The racer puts a file and a directory at the path in turn, and leaves it
   -- absent for an instant between: a start whose check meets the file and whose
@@ -242,7 +242,7 @@ local function test_a_path_swapped_for_a_directory_after_the_check_fails_the_sta
       break
     end
   end
-  sys.kill(racer, 9)
+  local _, _ = sys.kill(racer, 9)
   assert(process.waitpid(racer, false))
   if not caught then
     Test.skip("the racer won no start in 1500: this host runs it too seldom to meet the " ..

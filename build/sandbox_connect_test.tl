@@ -498,5 +498,6 @@ local function test_standard_output_is_non_blocking_for_the_run_and_restored()
   local again = connect.standard_io(ends.reader, ends.writer)
   assert(again.restore)()
   assert(nonblocking(ends.writer))
-  assert(sys.close(ends.reader) and sys.close(ends.writer))
+  assert(sys.close(ends.reader))
+  assert(sys.close(ends.writer))
 end

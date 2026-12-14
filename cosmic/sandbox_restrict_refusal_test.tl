@@ -138,7 +138,7 @@ while true do
   if chunk == nil or chunk == "" then break end
   assert(sys.write(target, chunk))
 end
-sys.close(source) sys.close(target)
+local _, _ = sys.close(source) local _, _ = sys.close(target)
 assert(Store.attach(copy, { unchecked_bytecode = true }))
 local mine = assert(sys.open(copy, sys.O_RDWR))
 say("mine", mine)

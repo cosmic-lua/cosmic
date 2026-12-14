@@ -1723,7 +1723,26 @@ local function check_return(ctx: Ctx, s: Ast.Return)
     end
   end
   if frame.declared and ctx.quiet == 0 then
-    returned_boundaries(ctx, s, wants, frame.owner)
+    -- A `return` of names only passes values on, as `return fd, why, errno` of `(integer) | (nil, string, integer)`
+    -- does, and a run sees a shorter list as the longer one with nils after its values (`fd, nil, nil` when it is the
+    -- first), so there a position allows the union over every list: its item there, its tail, or nil past its end. A
+    -- `return` that writes any other value (`return nil, why, errno`) is held to the lists of its length.
+    local names = n > 0
+    for _, e in ipairs(s.values) do
+      if e.kind ~= "Name" then names = false end
+    end
+    local bounds: mut {integer: Type} = wants
+    if names then
+      bounds = {}
+      for i = 1, n do
+        local types: mut {Type} = {}
+        for _, alt in ipairs(alts) do
+          types[#types + 1] = alt.items[i] or alt.tail or ctx.nil_type
+        end
+        bounds[i] = if #types == 1 then types[1] else ctx.store:union(types) end
+      end
+    end
+    returned_boundaries(ctx, s, bounds, frame.owner)
   end
   local vals = values_of(ctx, s.values, wants, rest_want)
   if #candidates > 1 then

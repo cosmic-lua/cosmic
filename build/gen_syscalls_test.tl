@@ -282,6 +282,28 @@ local function test_a_call_with_no_return_is_declared_never()
   assert(source:find("getpid: function(): integer", 1, true) ~= nil, source)
 end
 
+--- A fallible call answers alternatives: its value alone, or nil (false for a boolean) with the reason and errno; a
+--- call whose first result is `false` returns only when it fails, so it keeps its one list.
+local function test_a_fallible_call_answers_alternatives()
+  local function call(name: string, first: string, extra?: string): string
+    local parts: mut {string} = { "/*", " * --- A call.", " * ---@return " .. first .. " v the value",
+      " * ---@return string error what went wrong", " * ---@return integer errno the error number" }
+    if extra ~= nil then
+      parts[#parts + 1] = " * ---@return " .. extra .. " stage where it failed"
+    end
+    parts[#parts + 1] = " */"
+    parts[#parts + 1] = "COSMIC_SYSCALL(" .. name .. ", 0);"
+    parts[#parts + 1] = ""
+    return table.concat(parts, "\n")
+  end
+  local source = assert(gen_syscalls.declaration(call("value", "integer|nil") .. call("effect", "boolean") ..
+      call("staged", "integer|nil", "string|nil") .. call("replace", "false")))
+  assert(source:find("value: function(): (integer) | (nil, string, integer)\n", 1, true) ~= nil, source)
+  assert(source:find("effect: function(): (true) | (false, string, integer)\n", 1, true) ~= nil, source)
+  assert(source:find("staged: function(): (integer) | (nil, string, integer, string?)\n", 1, true) ~= nil, source)
+  assert(source:find("replace: function(): false, string, integer\n", 1, true) ~= nil, source)
+end
+
 --- The `COSMIC_CONSTANT` lines after the `Constants` block are what
 --- core/syscalls.c sets the constants from, so they name its fields
 --- exactly, in order: none missing, none extra, none out of place.
@@ -359,7 +381,7 @@ local function test_a_userdata_class_declares_methods_and_metamethods()
       "    fd: function(self: Owner): integer\n",
       "    close: function(self: Owner): boolean, string, integer\n",
       "    __close: function(self: Owner)\n",
-      "  make: function(): Owner?, string, integer\n",
+      "  make: function(): (Owner) | (nil, string, integer)\n",
   }) do
     assert(source:find(want, 1, true), want .. " missing from:\n" .. source)
   end

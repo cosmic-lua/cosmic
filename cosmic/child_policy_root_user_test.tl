@@ -136,8 +136,10 @@ local function test_a_root_caller_s_named_user_owns_its_files_from_start_to_star
   local dir = tmp .. "/theirs"
   assert(Fs.mkdirs(dir))
   assert(Fs.write(dir .. "/inside", "secret\n"))
-  assert(sys.chown(dir, named, named) and sys.chown(dir .. "/inside", named, named))
-  assert(sys.chmod(dir, octal("700")) and sys.chmod(dir .. "/inside", octal("600")))
+  assert(sys.chown(dir, named, named))
+  assert(sys.chown(dir .. "/inside", named, named))
+  assert(sys.chmod(dir, octal("700")))
+  assert(sys.chmod(dir .. "/inside", octal("600")))
   local policy: Sandbox.Policy = { setup = { user = named }, grants = { { path = at.probe, letters = "rx" },
     { path = dir, letters = "rwc" }, { path = "/proc", letters = "r" } } }
   for round = 1, 2 do
@@ -239,7 +241,8 @@ local function test_a_root_caller_s_named_user_meets_its_own_files_as_the_owner_
   skip_unless_root()
   local at = ChildPolicy.placed(tmp)
   local dir = closed(tmp, "theirs")
-  assert(sys.chown(dir, 2000, 2000) and sys.chown(dir .. "/inside", 2000, 2000))
+  assert(sys.chown(dir, 2000, 2000))
+  assert(sys.chown(dir .. "/inside", 2000, 2000))
   local function owned(name: string, owner: integer, mode: string)
     assert(Fs.write(dir .. "/" .. name, name .. "\n"))
     assert(sys.chown(dir .. "/" .. name, owner, owner))

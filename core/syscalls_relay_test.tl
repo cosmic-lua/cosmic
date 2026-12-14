@@ -50,12 +50,12 @@ end
 --- Starts `probe` running the case `args` under `sandbox`, its output in a file of
 --- `tmp`'s: the pid, or nil and why and the errno (empty text and 0 beside a
 --- pid). Closes the file.
-local function start(tmp: string, probe: string, args: {string}, sandbox: raw_process.Sandbox): integer?, string, integer
+local function start(tmp: string, probe: string, args: {string}, sandbox: raw_process.Sandbox): (integer) | (nil, string, integer)
   local output = assert(sys.open(tmp .. "/said", sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
   local pid, why, errno = process.spawn({ path = probe, argv = { probe, table.unpack(args) }, cwd = "/",
     stdout = output, stderr = output, sandbox = sandbox })
-  sys.close(output)
-  if pid ~= nil then return pid, "", 0 end
+  local _, _ = sys.close(output)
+  if pid ~= nil then return pid end
   return nil, why, errno
 end
 
@@ -99,8 +99,8 @@ local function relays(tmp: string, probe: string, sandbox: raw_process.Sandbox, 
   local args = { "relayed", tostring(first_port), tostring(second_port) }
   local pid, why = start(tmp, probe, args, { ...sandbox, relay = { fd = given, ports = ports } })
   if pid == nil then
-    sys.close(given)
-    sys.close(receiving)
+    local _, _ = sys.close(given)
+    local _, _ = sys.close(receiving)
     assert(unsandboxable(why), "the start was refused: " .. why)
     Test.skip("this host gives no such sandbox: " .. why)
     return
@@ -155,7 +155,8 @@ local function test_the_relay_ports_default_to_http_connect_and_socks(tmp: strin
   assert(first == 3128 and second == 1080, "the defaults are " .. tostring(first) .. " and " .. tostring(second))
   for index = 1, 2 do assert(passed(received, index):close()) end
   finished(tmp, pid)
-  assert(sys.close(given) and sys.close(receiving))
+  assert(sys.close(given))
+  assert(sys.close(receiving))
 end
 
 local function test_an_unveiled_child_hands_out_listeners_too(tmp: string)

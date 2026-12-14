@@ -185,10 +185,10 @@ return function(args)
     for _, path in ipairs({ "/etc/hosts", args[2] }) do
       local fd, why = sys.open(path, sys.O_RDONLY)
       say("read " .. path, fd ~= nil and "read" or why)
-      if fd ~= nil then sys.close(fd) end
+      if fd ~= nil then local _, _ = sys.close(fd) end
     end
   elseif args[1] == "wait" then
-    sys.nanosleep(Clock.seconds(120))
+    local _, _ = sys.nanosleep(Clock.seconds(120))
   end
   return 0
 end

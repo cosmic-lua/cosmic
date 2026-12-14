@@ -49,7 +49,8 @@ local function test_a_forked_restriction_leaves_open_a_file_put_in_its_parents_h
   assert(pid ~= nil, fork_why)
   local status, wait_why = process.waitpid(pid, false)
   assert(status ~= nil, wait_why)
-  assert(sys.close(held.reader) and sys.close(held.writer))
+  assert(sys.close(held.reader))
+  assert(sys.close(held.writer))
   assert(status.code == 0, "child status " .. tostring(status.code) ..
       " (10 + 4 x the parent's handles found, + 1 if the replaced one is not the pipe, + 2 if any is left)")
 end

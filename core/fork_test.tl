@@ -37,8 +37,8 @@ end
 local function test_a_fork_is_refused_while_another_thread_lives()
   local record Forked
     pid: integer?
-    why: string
-    number: integer
+    why: string?
+    number: integer?
   end
   local forked = testing.with_thread(function(): Forked
     local pid, why, number = process.fork(false)
@@ -48,12 +48,12 @@ local function test_a_fork_is_refused_while_another_thread_lives()
   local made = forked.pid
   if made ~= nil then local _ = status_of(made) end
   assert(made == nil, "a fork was made while another thread lived")
-  assert(sys.errno_name(forked.number) == "EBUSY", forked.why)
+  assert(sys.errno_name(forked.number!) == "EBUSY", forked.why)
   -- Joined, the thread may still be counted for a moment, until the
   -- kernel takes it out of the process: a few tries, a millisecond apart.
   local after, after_why, after_number = process.fork(false)
   for _ = 1, 100 do
-    if after ~= nil or sys.errno_name(after_number) ~= "EBUSY" then break end
+    if after ~= nil or sys.errno_name(after_number!) ~= "EBUSY" then break end
     local _, _ = sys.nanosleep(1000000)
     after, after_why, after_number = process.fork(false)
   end
@@ -67,7 +67,7 @@ local function test_a_fork_is_refused_while_a_signal_guard_is_open()
   local guard = assert(process.guard_child_signals())
   local pid, why, number = process.fork(false)
   if pid == 0 then sys.exit(0) end
-  process.unguard_child_signals(guard)
+  assert(process.unguard_child_signals(guard))
   if pid ~= nil then local _ = status_of(pid) end
   assert(pid == nil, "a fork was made while a signal guard was open")
   assert(sys.errno_name(number) == "EBUSY", why)

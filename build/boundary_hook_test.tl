@@ -84,12 +84,31 @@ local function test_a_parameter_declared_outside_the_library_is_recorded_and_pas
   assert(#met == 1 and assert(met[1]).kind == "parameter")
 end
 
-local function test_a_field_declared_in_the_library_is_recorded_and_passes()
+--- A field written or a value returned in the library's code that its declaration refuses ends the call, as a
+--- parameter does, and is recorded.
+local function test_a_field_or_return_in_the_library_raises_and_is_recorded()
   worker.install_checks()
-  local before = #worker.violations()
-  worker.cross("f;cosmic/boundary_hook_fake.tl:9;field;integer", "text")
-  local met = met_since(before)
-  assert(#met == 1 and assert(met[1]).kind == "field")
+  for _, case in ipairs({
+      { spec = "f;cosmic/boundary_hook_fake.tl:9;field;integer", says = "field violated at cosmic/boundary_hook_fake.tl:9" },
+      { spec = "r;cosmic/boundary_hook_fake.tl:12;Fake.g;integer", says = "return value violated at cosmic/boundary_hook_fake.tl:12" },
+  }) do
+    local before = #worker.violations()
+    local ok, why = pcall(function() worker.cross(case.spec, "text") end)
+    assert(not ok and tostring(why):find(case.says, 1, true) ~= nil, tostring(why))
+    assert(#met_since(before) == 1, case.spec)
+  end
+end
+
+--- A test under cosmic/ writes a wrong value on purpose, to see it refused, so a field it writes or a value it returns
+--- is recorded and passes.
+local function test_a_field_or_return_in_a_library_test_is_recorded_and_passes()
+  worker.install_checks()
+  for _, spec in ipairs({ "f;cosmic/boundary_hook_fake_test.tl:9;field;integer",
+      "r;cosmic/boundary_hook_fake_test.tl:12;Fake.g;integer" }) do
+    local before = #worker.violations()
+    worker.cross(spec, "text")
+    assert(#met_since(before) == 1, spec)
+  end
 end
 
 --- A spec the hook cannot read checks nothing and fails nothing, but it is a row: the run reports it and keeps no

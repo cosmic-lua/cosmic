@@ -297,9 +297,9 @@ local function parse_call(name: string, lines: {string}): Call?, string
         "effect that fails with false, or a value that fails with nil -- " ..
         "never boolean|nil"
     end
-    if first ~= "boolean" and first:sub(-1) ~= "?" then
-      return nil, name .. ": a fallible syscall's first return is boolean, or " ..
-        "a value that fails with nil (T|nil)"
+    if first ~= "boolean" and first ~= "false" and first:sub(-1) ~= "?" then
+      return nil, name .. ": a fallible syscall's first return is boolean, " ..
+        "a value that fails with nil (T|nil), or false for a call that returns only when it fails"
     end
     if result_two.kind ~= "string" then
       return nil, name .. ": a fallible syscall's second return is the " ..
@@ -594,7 +594,17 @@ local function signature(call: Call): string
     results[#results + 1] = r.kind
   end
   local text = "function(" .. table.concat(parameters, ", ") .. ")"
-  if #results > 0 then
+  local first = results[1]
+  if #results >= 3 and first ~= nil and first ~= "false" then
+    -- A fallible call gives its value alone, or the failure and its reason: two lists, so that a reason is never read
+    -- as there where the call succeeded.
+    local failed: mut {string} = { if first == "boolean" then "false" else "nil" end }
+    for i = 2, #results do
+      failed[#failed + 1] = results[i]
+    end
+    local value = if first == "boolean" then "true" else first:sub(1, -2) end
+    text = text .. ": (" .. value .. ") | (" .. table.concat(failed, ", ") .. ")"
+  elseif #results > 0 then
     text = text .. ": " .. table.concat(results, ", ")
   else
     -- a call with no @return never returns (read rejects any other zero)

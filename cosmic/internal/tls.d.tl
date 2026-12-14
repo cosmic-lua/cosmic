@@ -69,18 +69,18 @@ local record tls
     userdata
 
     -- True once the handshake is done.
-    handshake: function(Session): boolean, string, integer
+    handshake: function(Session): (true) | (false, string, integer)
     -- At most max bytes, and at most 16 KiB, of what the peer sent.
     -- Raises on a max below 1. ENDED only at the peer's close_notify:
     -- its socket ending with none is FAILED, as what it sent may have
     -- been cut short there.
-    read: function(Session, max: integer): string?, string, integer
+    read: function(Session, max: integer): (string) | (nil, string, integer)
     -- How many bytes of data from `from` were taken; called again with
     -- the same bytes after a wait. Raises on a `from` past the end. An
     -- empty `data`, from 1, sends one empty application record: 0.
-    write: function(Session, data: string, from: integer): integer?, string, integer
+    write: function(Session, data: string, from: integer): (integer) | (nil, string, integer)
     -- True once the alert that ends the session is sent.
-    close_notify: function(Session): boolean, string, integer
+    close_notify: function(Session): (true) | (false, string, integer)
     -- What the handshake settled; meaningful only once it is done.
     info: function(Session): Info
     -- Frees the session, once; its socket is the caller's.

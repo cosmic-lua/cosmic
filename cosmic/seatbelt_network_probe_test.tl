@@ -90,7 +90,7 @@ local function start(tmp: string, text: string, parameters: {string:string}, arg
     sandbox = { seatbelt = { profile = text, parameters = parameters } } })
   local _, _ = sys.close(out)
   local _, _ = sys.close(null)
-  return { pid = pid, why = why, output = path }
+  return { pid = pid, why = why or "", output = path }
 end
 
 --- How a child ended.

@@ -460,7 +460,7 @@ local function declared_in(root: string): {string: rules.Declared}
         end
       end
       out[call.name] = { count = #call.results, fallible = #call.results == 3,
-        effect = #call.results > 0 and call.results[1].kind == "boolean",
+        effect = #call.results > 0 and (call.results[1].kind == "boolean" or call.results[1].kind == "false"),
         descriptors = descriptors }
     end
   end

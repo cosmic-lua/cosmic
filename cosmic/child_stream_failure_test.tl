@@ -55,14 +55,15 @@ local function test_a_read_failure_follows_queued_stdout_and_stderr()
     local refused: boolean = false
     patched(function()
       local read = sys.read
-      sys.read = function(which: integer, count: integer): string?, string, integer -- checked: field_fixed
+      sys.read = function(which: integer, count: integer): (string) | (nil, string, integer) -- checked: field_fixed
         if which == fd and bytes == 6 then
           refused = true
           return nil, reason, sys.EBADF
         end
         local data, trouble, errno = read(which, count)
-        if which == fd and data ~= nil then bytes = bytes + #data end
-        return data, trouble, errno
+        if data == nil then return nil, trouble, errno end
+        if which == fd then bytes = bytes + #data end
+        return data
       end
       assert(assert(h:wait(Clock.seconds(5))).ok)
     end)
@@ -85,7 +86,7 @@ local function test_a_raw_poll_failure_follows_queued_bytes()
   local refused: boolean = false
   patched(function()
     local poll = sys.poll
-    sys.poll = function(fds: {integer}, events: {integer}, ms: integer): {integer}?, string, integer -- checked: field_fixed
+    sys.poll = function(fds: {integer}, events: {integer}, ms: integer): ({integer}) | (nil, string, integer) -- checked: field_fixed
       if pipe.size == 6 and not refused then
         for _, which in ipairs(fds) do
           if which == fd then
@@ -111,7 +112,7 @@ local function test_a_raw_poll_failure_before_any_output_is_sticky()
   local h <close> = output(1)
   local reason = "poll: no output could be read"
   patched(function()
-    sys.poll = function(_fds: {integer}, _events: {integer}, _ms: integer): {integer}?, string, integer -- checked: field_fixed
+    sys.poll = function(_fds: {integer}, _events: {integer}, _ms: integer): ({integer}) | (nil, string, integer) -- checked: field_fixed
       return nil, reason, sys.EBADF
     end
     assert(h:try_wait())
@@ -142,7 +143,7 @@ local function test_a_source_failure_does_not_replace_sticky_guard_cancellation(
   local refused: boolean = false
   patched(function()
     local read = sys.read
-    sys.read = function(which: integer, count: integer): string?, string, integer -- checked: field_fixed
+    sys.read = function(which: integer, count: integer): (string) | (nil, string, integer) -- checked: field_fixed
       if which == fd then
         refused = true
         return nil, reason, sys.EBADF
@@ -163,7 +164,7 @@ local function test_transient_read_errors_leave_the_stream_readable()
   local transient: integer = 0
   patched(function()
     local read = sys.read
-    sys.read = function(which: integer, count: integer): string?, string, integer -- checked: field_fixed
+    sys.read = function(which: integer, count: integer): (string) | (nil, string, integer) -- checked: field_fixed
       if which == fd and transient < 2 then
         transient = transient + 1
         return nil, "transient read", if transient == 1 then sys.EAGAIN else sys.EINTR end
@@ -189,7 +190,7 @@ local function test_a_failed_pump_does_not_close_a_reused_descriptor()
   local ok, why: boolean, any = pcall(function()
     patched(function()
       local poll = sys.poll
-      sys.poll = function(fds: {integer}, events: {integer}, ms: integer): {integer}?, string, integer -- checked: field_fixed
+      sys.poll = function(fds: {integer}, events: {integer}, ms: integer): ({integer}) | (nil, string, integer) -- checked: field_fixed
         if replacement ~= nil then return poll(fds, events, ms) end
         assert(reader:close())
         replacement = assert(Fs.open_read("/dev/null")):release()

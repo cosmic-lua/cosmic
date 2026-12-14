@@ -58,6 +58,10 @@ local function failed(value: any, message: any, number: any)
     "a failure must carry its errno, not " .. tostring(number))
 end
 
+--- How many values `f` answers when called with `...`: untyped Lua counts them, since a call that answers one of
+--- several lists is no value to the checker until its values are bound.
+local answers <const> = assert(load("local f = ... return select('#', f(select(2, ...)))", "=answers"))
+
 --- `failed`, and the errno is `errno` in particular.
 local function failed_with(errno: integer, value: any, message: any, number: any, _stage?: any)
   failed(value, message, number)
@@ -102,7 +106,10 @@ local function test_open_and_close(tmp: string)
   local fd = create(tmp .. "/a")
   local closed, trouble = sys.close(fd)
   assert(closed == true, trouble)
-  failed(sys.close(fd))
+  do
+    local got, got_why, got_errno = sys.close(fd)
+    failed(got, got_why, got_errno)
+  end
 end
 
 --- `fd_status` shows O_NONBLOCK as `set_nonblocking` sets it, so a caller can
@@ -120,12 +127,18 @@ local function test_fd_status_shows_what_set_nonblocking_set(tmp: string)
 end
 
 local function test_open_refuses_a_missing_path(tmp: string)
-  failed_with(sys.ENOENT, sys.open(tmp .. "/missing", sys.O_RDONLY))
+  do
+    local got, got_why, got_errno = sys.open(tmp .. "/missing", sys.O_RDONLY)
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
 end
 
 local function test_open_exclusive_refuses_an_existing_file(tmp: string)
-  sys.close(create(tmp .. "/a"))
-  failed_with(sys.EEXIST, sys.open(tmp .. "/a", sys.O_CREAT | sys.O_EXCL | sys.O_WRONLY))
+  local _, _ = sys.close(create(tmp .. "/a"))
+  do
+    local got, got_why, got_errno = sys.open(tmp .. "/a", sys.O_CREAT | sys.O_EXCL | sys.O_WRONLY)
+    failed_with(sys.EEXIST, got, got_why, got_errno)
+  end
 end
 
 local function test_open_raises_on_a_path_that_is_not_a_string()
@@ -141,23 +154,38 @@ local function test_write_read_and_seek(tmp: string)
   assert(sys.read(fd, 100) == "", "end of file is an empty string")
   assert(sys.lseek(fd, 0, sys.SEEK_END) == 12)
   assert(sys.lseek(fd, -5, sys.SEEK_CUR) == 7)
-  sys.close(fd)
+  local _, _ = sys.close(fd)
 end
 
 local function test_read_zero_bytes_is_an_empty_string(tmp: string)
   local fd = create(tmp .. "/a")
   assert(sys.read(fd, 0) == "")
-  sys.close(fd)
+  local _, _ = sys.close(fd)
 end
 
 local function test_read_and_write_fail_on_a_closed_descriptor(tmp: string)
   local fd = create(tmp .. "/a")
-  sys.close(fd)
-  failed(sys.read(fd, 1))
-  failed(sys.write(fd, "x"))
-  failed(sys.pread(fd, 1, 0))
-  failed(sys.lseek(fd, 0, sys.SEEK_SET))
-  failed(sys.fstat(fd))
+  local _, _ = sys.close(fd)
+  do
+    local got, got_why, got_errno = sys.read(fd, 1)
+    failed(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.write(fd, "x")
+    failed(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.pread(fd, 1, 0)
+    failed(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.lseek(fd, 0, sys.SEEK_SET)
+    failed(got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.fstat(fd)
+    failed(got, got_why, got_errno)
+  end
 end
 
 local function test_read_raises_on_a_negative_count(tmp: string)
@@ -165,17 +193,17 @@ local function test_read_raises_on_a_negative_count(tmp: string)
   raises(sys.read, fd, -1)
   raises(sys.pread, fd, -1, 0)
   raises(sys.pread, fd, 1, -1)
-  sys.close(fd)
+  local _, _ = sys.close(fd)
 end
 
 local function test_pread_reads_at_an_offset_without_moving(tmp: string)
   local fd = create(tmp .. "/a")
-  sys.write(fd, "0123456789")
+  local _, _ = sys.write(fd, "0123456789")
   assert(sys.pread(fd, 3, 4) == "456")
   assert(sys.pread(fd, 10, 8) == "89", "a read past the end is short")
   assert(sys.pread(fd, 1, 100) == "")
   assert(sys.lseek(fd, 0, sys.SEEK_CUR) == 10, "pread leaves the offset alone")
-  sys.close(fd)
+  local _, _ = sys.close(fd)
 end
 
 local function test_a_read_larger_than_any_buffer(tmp: string)
@@ -183,14 +211,14 @@ local function test_a_read_larger_than_any_buffer(tmp: string)
   local big = string.rep("0123456789abcdef", 16384)
   assert(sys.write(fd, big) == #big)
   assert(sys.pread(fd, #big + 1, 0) == big)
-  sys.close(fd)
+  local _, _ = sys.close(fd)
 end
 
 local function test_fstat_and_stat_describe_a_file(tmp: string)
   local fd = create(tmp .. "/a")
-  sys.write(fd, "abc")
+  local _, _ = sys.write(fd, "abc")
   local by_fd = assert(sys.fstat(fd))
-  sys.close(fd)
+  local _, _ = sys.close(fd)
   local by_path = assert(sys.stat(tmp .. "/a"))
   for _, st in ipairs({ by_fd, by_path }) do
     assert(st.kind == "file")
@@ -239,13 +267,19 @@ local function test_stat_names_a_socket_a_fifo_and_a_device(tmp: string)
   assert(found == "char", found)
   local fd = assert(sys.open("/dev/null", sys.O_RDONLY))
   local st = sys.fstat(fd)
-  sys.close(fd)
+  local _, _ = sys.close(fd)
   assert(st ~= nil and st.kind == "char")
 end
 
 local function test_stat_and_lstat_refuse_a_missing_path(tmp: string)
-  failed_with(sys.ENOENT, sys.stat(tmp .. "/missing"))
-  failed_with(sys.ENOENT, sys.lstat(tmp .. "/missing"))
+  do
+    local got, got_why, got_errno = sys.stat(tmp .. "/missing")
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.lstat(tmp .. "/missing")
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
 end
 
 --- Each time is whole seconds and the nanoseconds after them, as a
@@ -270,7 +304,10 @@ local function test_utimensat_sets_either_time_to_the_nanosecond(tmp: string)
   raises(sys.utimensat, path, nil, 5, 7)
   raises(sys.utimensat, path, 1, 1000000000)
   raises(sys.utimensat, path, nil, nil, 1, -1)
-  failed_with(sys.ENOENT, sys.utimensat(tmp .. "/missing", nil, nil, 0))
+  do
+    local got, got_why, got_errno = sys.utimensat(tmp .. "/missing", nil, nil, 0)
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
   -- Setting a time is a change of status, which no call can set back:
   -- the change time is the present's, not the modification time given.
   local before = assert(sys.clock_gettime(sys.CLOCK_REALTIME)) // 1000000000 - 1
@@ -284,10 +321,16 @@ local function test_mkdir_and_rmdir(tmp: string)
   local made, trouble = sys.mkdir(tmp .. "/d")
   assert(made == true, trouble)
   assert(assert(sys.stat(tmp .. "/d")).kind == "dir")
-  failed_with(sys.EEXIST, sys.mkdir(tmp .. "/d"))
+  do
+    local got, got_why, got_errno = sys.mkdir(tmp .. "/d")
+    failed_with(sys.EEXIST, got, got_why, got_errno)
+  end
   local removed, remove_trouble = sys.rmdir(tmp .. "/d")
   assert(removed == true, remove_trouble)
-  failed_with(sys.ENOENT, sys.rmdir(tmp .. "/d"))
+  do
+    local got, got_why, got_errno = sys.rmdir(tmp .. "/d")
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
 end
 
 local function test_mkdir_takes_a_mode(tmp: string)
@@ -297,49 +340,67 @@ end
 
 local function test_rmdir_refuses_a_directory_with_entries(tmp: string)
   assert(sys.mkdir(tmp .. "/d"))
-  sys.close(create(tmp .. "/d/a"))
-  failed_with(sys.ENOTEMPTY, sys.rmdir(tmp .. "/d"))
+  local _, _ = sys.close(create(tmp .. "/d/a"))
+  do
+    local got, got_why, got_errno = sys.rmdir(tmp .. "/d")
+    failed_with(sys.ENOTEMPTY, got, got_why, got_errno)
+  end
 end
 
 local function test_unlink(tmp: string)
-  sys.close(create(tmp .. "/a"))
+  local _, _ = sys.close(create(tmp .. "/a"))
   local removed, trouble = sys.unlink(tmp .. "/a")
   assert(removed == true, trouble)
-  failed_with(sys.ENOENT, sys.unlink(tmp .. "/a"))
+  do
+    local got, got_why, got_errno = sys.unlink(tmp .. "/a")
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
 end
 
 local function test_rename_replaces_the_destination(tmp: string)
   local fd = create(tmp .. "/a")
-  sys.write(fd, "new")
-  sys.close(fd)
-  sys.close(create(tmp .. "/b"))
+  local _, _ = sys.write(fd, "new")
+  local _, _ = sys.close(fd)
+  local _, _ = sys.close(create(tmp .. "/b"))
   local moved, trouble = sys.rename(tmp .. "/a", tmp .. "/b")
   assert(moved == true, trouble)
-  failed_with(sys.ENOENT, sys.stat(tmp .. "/a"))
+  do
+    local got, got_why, got_errno = sys.stat(tmp .. "/a")
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
   assert(assert(sys.stat(tmp .. "/b")).size == 3)
-  failed_with(sys.ENOENT, sys.rename(tmp .. "/a", tmp .. "/c"))
+  do
+    local got, got_why, got_errno = sys.rename(tmp .. "/a", tmp .. "/c")
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
 end
 
 local function test_chmod(tmp: string)
-  sys.close(create(tmp .. "/a"))
+  local _, _ = sys.close(create(tmp .. "/a"))
   local changed, trouble = sys.chmod(tmp .. "/a", 384)
   assert(changed == true, trouble)
   assert(assert(sys.stat(tmp .. "/a")).mode & 511 == 384)
-  failed_with(sys.ENOENT, sys.chmod(tmp .. "/missing", 384))
+  do
+    local got, got_why, got_errno = sys.chmod(tmp .. "/missing", 384)
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
 end
 
 --- chown sets a path's owner and group -- here to what they are, which
 --- any owner may -- or leaves either at -1; an id past a 32-bit one's
 --- range raises.
 local function test_chown(tmp: string)
-  sys.close(create(tmp .. "/a"))
+  local _, _ = sys.close(create(tmp .. "/a"))
   local own = assert(sys.stat(tmp .. "/a"))
   local changed, trouble = sys.chown(tmp .. "/a", own.uid, own.gid)
   assert(changed == true, trouble)
   assert(sys.chown(tmp .. "/a", -1, -1))
   local after = assert(sys.stat(tmp .. "/a"))
   assert(after.uid == own.uid and after.gid == own.gid)
-  failed_with(sys.ENOENT, sys.chown(tmp .. "/missing", own.uid, own.gid))
+  do
+    local got, got_why, got_errno = sys.chown(tmp .. "/missing", own.uid, own.gid)
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
   raises(sys.chown, tmp .. "/a", -2, own.gid)
   raises(sys.chown, tmp .. "/a", own.uid, 4294967295)
 end
@@ -350,12 +411,18 @@ end
 local function test_link_names_a_file_twice(tmp: string)
   local fd = assert(create(tmp .. "/a"))
   assert(sys.write(fd, "bytes"))
-  sys.close(fd)
+  local _, _ = sys.close(fd)
   assert(sys.link(tmp .. "/a", tmp .. "/b"))
   local first, second = assert(sys.stat(tmp .. "/a")), assert(sys.stat(tmp .. "/b"))
   assert(first.ino == second.ino and first.dev == second.dev and first.nlink == 2, tostring(first.nlink))
-  failed_with(sys.EEXIST, sys.link(tmp .. "/a", tmp .. "/b"))
-  failed_with(sys.ENOENT, sys.link(tmp .. "/missing", tmp .. "/c"))
+  do
+    local got, got_why, got_errno = sys.link(tmp .. "/a", tmp .. "/b")
+    failed_with(sys.EEXIST, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.link(tmp .. "/missing", tmp .. "/c")
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
   assert(sys.symlink("a", tmp .. "/ln"))
   assert(sys.link(tmp .. "/ln", tmp .. "/ln2"))
   assert(assert(sys.lstat(tmp .. "/ln2")).kind == "link")
@@ -364,14 +431,17 @@ end
 --- lchown acts on a link itself, to what its owner is, or leaves either at
 --- -1; an id past a 32-bit one's range raises.
 local function test_lchown_changes_the_link_not_its_target(tmp: string)
-  sys.close(create(tmp .. "/a"))
+  local _, _ = sys.close(create(tmp .. "/a"))
   assert(sys.symlink("a", tmp .. "/ln"))
   local own = assert(sys.lstat(tmp .. "/ln"))
   assert(sys.lchown(tmp .. "/ln", own.uid, own.gid))
   assert(sys.lchown(tmp .. "/ln", -1, -1))
   local after = assert(sys.lstat(tmp .. "/ln"))
   assert(after.uid == own.uid and after.gid == own.gid)
-  failed_with(sys.ENOENT, sys.lchown(tmp .. "/missing", own.uid, own.gid))
+  do
+    local got, got_why, got_errno = sys.lchown(tmp .. "/missing", own.uid, own.gid)
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
   raises(sys.lchown, tmp .. "/ln", -2, own.gid)
   -- As root the link takes another owner while its target keeps its own: a
   -- call that followed the link would change the target instead.
@@ -401,8 +471,8 @@ end
 
 local function test_readdir_lists_entries_without_dot_and_dot_dot(tmp: string)
   assert(sys.mkdir(tmp .. "/d"))
-  sys.close(create(tmp .. "/d/a"))
-  sys.close(create(tmp .. "/d/.hidden"))
+  local _, _ = sys.close(create(tmp .. "/d/a"))
+  local _, _ = sys.close(create(tmp .. "/d/.hidden"))
   assert(sys.mkdir(tmp .. "/d/sub"))
   local entries = assert(sys.readdir(tmp .. "/d"))
   local count = 0
@@ -421,7 +491,7 @@ end
 local function linked_directory(tmp: string, socket: boolean): string
   local d = tmp .. "/d"
   assert(sys.mkdir(d))
-  sys.close(create(d .. "/file"))
+  local _, _ = sys.close(create(d .. "/file"))
   assert(sys.mkdir(d .. "/sub"))
   assert(sys.mkfifo(d .. "/fifo"))
   if socket then socket_file(d .. "/socket") end
@@ -455,9 +525,15 @@ local function test_readdir_names_a_socket_file_a_socket(tmp: string)
 end
 
 local function test_readdir_refuses_a_missing_path_and_a_file(tmp: string)
-  failed_with(sys.ENOENT, sys.readdir(tmp .. "/missing"))
-  sys.close(create(tmp .. "/a"))
-  failed_with(sys.ENOTDIR, sys.readdir(tmp .. "/a"))
+  do
+    local got, got_why, got_errno = sys.readdir(tmp .. "/missing")
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
+  local _, _ = sys.close(create(tmp .. "/a"))
+  do
+    local got, got_why, got_errno = sys.readdir(tmp .. "/a")
+    failed_with(sys.ENOTDIR, got, got_why, got_errno)
+  end
 end
 
 local function test_chdir_and_getcwd(tmp: string)
@@ -467,11 +543,14 @@ local function test_chdir_and_getcwd(tmp: string)
   -- Put the directory back before anything below can raise: every test
   -- after this one runs in this same process.
   local here = sys.getcwd()
-  sys.chdir(before)
+  local _, _ = sys.chdir(before)
   assert(moved == true, trouble)
   assert(here == resolved, tostring(here) .. " is not " .. resolved)
   assert(sys.getcwd() == before)
-  failed_with(sys.ENOENT, sys.chdir(tmp .. "/missing"))
+  do
+    local got, got_why, got_errno = sys.chdir(tmp .. "/missing")
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
 end
 
 local function test_realpath_resolves_dot_and_dot_dot(tmp: string)
@@ -479,7 +558,10 @@ local function test_realpath_resolves_dot_and_dot_dot(tmp: string)
   local resolved = assert(sys.realpath(tmp))
   assert(resolved:sub(1, 1) == "/", "the resolved path is absolute")
   assert(sys.realpath(tmp .. "/./d/..") == resolved)
-  failed_with(sys.ENOENT, sys.realpath(tmp .. "/missing"))
+  do
+    local got, got_why, got_errno = sys.realpath(tmp .. "/missing")
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
 end
 
 local function test_mkdtemp_makes_a_fresh_directory(tmp: string)
@@ -493,7 +575,10 @@ end
 local function test_mkdtemp_refuses_a_bad_template(tmp: string)
   raises(sys.mkdtemp, tmp .. "/no-placeholder")
   raises(sys.mkdtemp, "XXXXX")
-  failed_with(sys.ENOENT, sys.mkdtemp(tmp .. "/missing/t-XXXXXX"))
+  do
+    local got, got_why, got_errno = sys.mkdtemp(tmp .. "/missing/t-XXXXXX")
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
   raises(sys.mkdtemp, string.rep("x", 1 << 16) .. "XXXXXX")
 end
 
@@ -527,7 +612,7 @@ local function test_a_failed_execve_keeps_sigpipe_ignored(tmp: string)
     return
   end
   local status = assert(sys.read(fd, 1 << 16))
-  sys.close(fd)
+  local _, _ = sys.close(fd)
   local ignored = assert(status:match("SigIgn:%s*(%x+)"), status)
   local mask = math.tointeger(tonumber(ignored, 16)) or 0
   assert(mask & (1 << (sys.SIGPIPE - 1)) ~= 0,
@@ -546,13 +631,13 @@ local function test_a_read_of_a_huge_count_answers_what_there_is(tmp: string)
   assert(sys.lseek(fd, 1, sys.SEEK_SET) == 1)
   assert(sys.read(fd, 1 << 50) == "mall")
   assert(sys.read(fd, 1 << 50) == "")
-  sys.close(fd)
+  local _, _ = sys.close(fd)
 
   local ends = assert(sys.pipe())
   assert(sys.write(ends.writer, "piped") == 5)
   assert(sys.read(ends.reader, 1 << 50) == "piped")
-  sys.close(ends.reader)
-  sys.close(ends.writer)
+  local _, _ = sys.close(ends.reader)
+  local _, _ = sys.close(ends.writer)
 
   local proc = sys.open("/proc/self/status", sys.O_RDONLY)
   if proc == nil then
@@ -561,7 +646,7 @@ local function test_a_read_of_a_huge_count_answers_what_there_is(tmp: string)
   end
   local st = assert(sys.fstat(proc))
   local text = assert(sys.read(proc, 1 << 50))
-  sys.close(proc)
+  local _, _ = sys.close(proc)
   assert(st.size < #text, "the file says it holds less than it does")
   assert(text:find("SigIgn:", 1, true) ~= nil, text)
 end
@@ -608,24 +693,27 @@ local function test_dup_and_dup2_redirect_a_descriptor(tmp: string)
     return ""
   end)
   assert(sys.dup2(saved, 1))
-  sys.close(saved)
+  local _, _ = sys.close(saved)
   assert(redirected, trouble)
   assert(sys.pread(file, 64, 0) == "printed\n")
   local before = closed_on_exec(file)
   assert(sys.dup2(file, file))
   assert(closed_on_exec(file) == before, "dup2 of a descriptor onto itself changes nothing")
-  sys.close(file)
+  local _, _ = sys.close(file)
 
-  sys.close(copy)
-  failed_with(sys.EBADF, sys.fd_flags(copy))
+  local _, _ = sys.close(copy)
+  do
+    local got, got_why, got_errno = sys.fd_flags(copy)
+    failed_with(sys.EBADF, got, got_why, got_errno)
+  end
   local gone, dup_trouble, errno = sys.dup(copy)
   assert(gone == nil and dup_trouble ~= "" and errno == sys.EBADF, dup_trouble)
   local ok, dup2_trouble, dup2_errno = sys.dup2(copy, ends.writer)
   assert(ok == false and dup2_trouble ~= "" and dup2_errno == sys.EBADF, dup2_trouble)
   assert(sys.write(ends.writer, "kept") == 4)
   assert(sys.read(ends.reader, 64) == "kept")
-  sys.close(ends.reader)
-  sys.close(ends.writer)
+  local _, _ = sys.close(ends.reader)
+  local _, _ = sys.close(ends.writer)
 end
 
 --- A child has a descriptor table of its own, though it starts on this
@@ -648,14 +736,17 @@ local function test_a_child_s_descriptors_are_its_own(tmp: string)
     argv = { probe, "append", "/dev/fd/" .. tostring(target), "mapped" }, fds = { [target] = report } }))
   assert(assert(process.waitpid(pid, false)).code == 0)
   assert(assert(sys.pread(report, 64, 0)) == "mapped\n")
-  failed_with(sys.ENOENT, process.spawn({ path = probe, argv = { probe }, cwd = tmp .. "/missing",
-    fds = { [target] = report } }))
+  do
+    local got, got_why, got_errno, got_stage = process.spawn({ path = probe, argv = { probe }, cwd = tmp .. "/missing",
+    fds = { [target] = report } })
+    failed_with(sys.ENOENT, got, got_why, got_errno, got_stage)
+  end
   for _, fd in ipairs(held) do
     assert(sys.fstat(fd) ~= nil, "a descriptor the child closed is still open here")
-    sys.close(fd)
+    local _, _ = sys.close(fd)
   end
   assert(sys.fstat(report) ~= nil)
-  sys.close(report)
+  local _, _ = sys.close(report)
 end
 
 --- A descriptor this process holds open across exec reaches a child
@@ -667,7 +758,10 @@ local function test_a_child_is_handed_only_the_descriptors_asked_for(tmp: string
   local report = create(tmp .. "/report")
   local below, handed, kept, above = 110, 120, 121, 130
   for _, fd in ipairs({ below, handed, kept, above }) do
-    failed_with(sys.EBADF, sys.fd_flags(fd))
+    do
+      local got, got_why, got_errno = sys.fd_flags(fd)
+      failed_with(sys.EBADF, got, got_why, got_errno)
+    end
     assert(sys.dup2(report, fd))
     assert(not closed_on_exec(fd))
   end
@@ -677,7 +771,7 @@ local function test_a_child_is_handed_only_the_descriptors_asked_for(tmp: string
   assert(status.code == 0, tostring(status.code))
   assert(assert(sys.pread(report, 64, 0)) == "handed\nkept\n")
   for _, fd in ipairs({ below, handed, kept, above, report }) do
-    sys.close(fd)
+    local _, _ = sys.close(fd)
   end
 end
 
@@ -699,7 +793,7 @@ local function test_a_relative_program_is_found_from_the_child_s_directory(tmp: 
   -- Put the directory back before anything below can raise: every test
   -- after this one runs in this same process.
   local pid, trouble = process.spawn({ path = "../bin/probe", argv = { "probe", "exit", "3" }, cwd = "bin" })
-  sys.chdir(before)
+  local _, _ = sys.chdir(before)
   assert(pid ~= nil, trouble)
   assert(assert(process.waitpid(pid, false)).code == 3)
 end
@@ -712,7 +806,10 @@ local function test_descriptors_handed_crosswise_are_each_where_asked(tmp: strin
   local first, second = 140, 141
   local files: mut {integer: integer} = {}
   for _, fd in ipairs({ first, second }) do
-    failed_with(sys.EBADF, sys.fd_flags(fd))
+    do
+      local got, got_why, got_errno = sys.fd_flags(fd)
+      failed_with(sys.EBADF, got, got_why, got_errno)
+    end
     local file = create(tmp .. "/" .. tostring(fd))
     files[fd] = file
     assert(sys.dup2(file, fd))
@@ -725,8 +822,8 @@ local function test_descriptors_handed_crosswise_are_each_where_asked(tmp: strin
   assert(assert(sys.pread(first_file, 64, 0)) == "second\n")
   assert(assert(sys.pread(second_file, 64, 0)) == "first\n")
   for fd, file in pairs(files) do
-    sys.close(fd)
-    sys.close(file)
+    local _, _ = sys.close(fd)
+    local _, _ = sys.close(file)
   end
 end
 
@@ -748,9 +845,15 @@ end
 --- errno.
 local function test_a_start_fails_with_the_errno_exec_failed_with(tmp: string)
   local plain = tmp .. "/plain"
-  sys.close(create(plain))
-  failed_with(sys.EACCES, process.spawn({ path = plain, argv = { plain } }))
-  failed_with(sys.ENOENT, process.spawn({ path = tmp .. "/missing", argv = { "missing" } }))
+  local _, _ = sys.close(create(plain))
+  do
+    local got, got_why, got_errno, got_stage = process.spawn({ path = plain, argv = { plain } })
+    failed_with(sys.EACCES, got, got_why, got_errno, got_stage)
+  end
+  do
+    local got, got_why, got_errno, got_stage = process.spawn({ path = tmp .. "/missing", argv = { "missing" } })
+    failed_with(sys.ENOENT, got, got_why, got_errno, got_stage)
+  end
 end
 
 --- Every signal is blocked while a child starts, so none runs a handler
@@ -765,13 +868,13 @@ local function test_a_child_starts_with_this_process_s_signal_mask(tmp: string)
     return
   end
   local own = assert(sys.read(status, 65536))
-  sys.close(status)
+  local _, _ = sys.close(status)
   local output = create(tmp .. "/status")
   local pid = assert(process.spawn({ path = probe, argv = { probe, "cat", "/proc/self/status" },
     stdout = output }))
   assert(assert(process.waitpid(pid, false)).code == 0)
   local child = assert(sys.pread(output, 65536, 0))
-  sys.close(output)
+  local _, _ = sys.close(output)
   local function mask(text: string, name: string): integer
     return math.tointeger(tonumber(assert(text:match(name .. ":%s*(%x+)")), 16)) as integer -- checked: cast_refused
   end
@@ -865,12 +968,15 @@ local function test_memory_census_counts_external_strings_the_lua_count_leaves_o
   text = ""
   collectgarbage("collect")
   local freed = assert(sys.memory_census())
-  assert(after.allocated - freed.allocated >= 8 << 20, "the string's bytes went back as it was collected")
+  -- A checked run's hook keeps what it parses of a check the first time the check is crossed, here the first reads of
+  -- `after`, so a few bytes stay between the two counts; a page of slack holds the 8 MiB the string gave back.
+  local gave = after.allocated - freed.allocated
+  assert(gave >= (8 << 20) - 4096, "the string's bytes went back as it was collected: " .. tostring(gave))
 end
 
 local function test_uname_reports_nonempty_sysname_and_machine()
   local names = assert(sys.uname())
-  assert(select("#", sys.uname()) == 1, "uname answers with one record")
+  assert(answers(sys.uname) == 1, "uname answers with one record")
   assert(#names.sysname > 0, "sysname is nonempty")
   assert(#names.machine > 0, "machine is nonempty")
   assert(#names.release > 0, "release is nonempty")
@@ -921,30 +1027,93 @@ end
 --- file the truncated path names is never touched.
 local function test_every_path_call_refuses_an_embedded_nul(tmp: string)
   local file = tmp .. "/file"
-  sys.close(create(file))
+  local _, _ = sys.close(create(file))
   local nul = file .. "\0/../escaped"
-  failed_with(sys.EINVAL, sys.open(nul, sys.O_RDONLY))
-  failed_with(sys.EINVAL, sys.open_temporary(nul))
-  failed_with(sys.EINVAL, sys.stat(nul))
-  failed_with(sys.EINVAL, sys.lstat(nul))
-  failed_with(sys.EINVAL, sys.mkdir(tmp .. "/made\0x"))
+  do
+    local got, got_why, got_errno = sys.open(nul, sys.O_RDONLY)
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.open_temporary(nul)
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.stat(nul)
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.lstat(nul)
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.mkdir(tmp .. "/made\0x")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
   assert(sys.stat(tmp .. "/made") == nil, "mkdir acted on the truncated path")
-  failed_with(sys.EINVAL, sys.rmdir(tmp .. "\0x"))
-  failed_with(sys.EINVAL, sys.unlink(nul))
-  failed_with(sys.EINVAL, sys.rename(nul, tmp .. "/moved"))
-  failed_with(sys.EINVAL, sys.rename(file, tmp .. "/moved\0x"))
-  failed_with(sys.EINVAL, sys.chmod(nul, 511))
-  failed_with(sys.EINVAL, sys.chown(nul, -1, -1))
-  failed_with(sys.EINVAL, sys.readdir(tmp .. "\0x"))
-  failed_with(sys.EINVAL, sys.chdir(tmp .. "\0x"))
-  failed_with(sys.EINVAL, sys.realpath(nul))
-  failed_with(sys.EINVAL, sys.mkdtemp(tmp .. "/t\0-XXXXXX"))
-  failed_with(sys.EINVAL, sys.symlink(nul, tmp .. "/link"))
-  failed_with(sys.EINVAL, sys.symlink(file, tmp .. "/link\0x"))
-  failed_with(sys.EINVAL, sys.readlink(nul))
-  failed_with(sys.EINVAL, sys.utimensat(nul, 0, 0))
-  failed_with(sys.EINVAL, sys.access(nul, 0))
-  failed_with(sys.EINVAL, sys.mkfifo(tmp .. "/pipe\0x"))
+  do
+    local got, got_why, got_errno = sys.rmdir(tmp .. "\0x")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.unlink(nul)
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.rename(nul, tmp .. "/moved")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.rename(file, tmp .. "/moved\0x")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.chmod(nul, 511)
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.chown(nul, -1, -1)
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.readdir(tmp .. "\0x")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.chdir(tmp .. "\0x")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.realpath(nul)
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.mkdtemp(tmp .. "/t\0-XXXXXX")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.symlink(nul, tmp .. "/link")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.symlink(file, tmp .. "/link\0x")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.readlink(nul)
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.utimensat(nul, 0, 0)
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.access(nul, 0)
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.mkfifo(tmp .. "/pipe\0x")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
   -- execve, like spawn, refuses a NUL by raising, before it allocates;
   -- the program named is not there, so one that did not would fail
   -- rather than run it.
@@ -984,7 +1153,10 @@ end
 local function test_getpgid_names_a_process_group()
   local group = assert(sys.getpgid(0))
   assert(group > 0 and sys.getpgid(sys.getpid()) == group)
-  failed_with(sys.ESRCH, sys.getpgid(2147483647))
+  do
+    local got, got_why, got_errno = sys.getpgid(2147483647)
+    failed_with(sys.ESRCH, got, got_why, got_errno)
+  end
   raises(sys.getpgid, -1)
   raises(sys.getpgid, 2147483648)
 end
@@ -1061,15 +1233,24 @@ local function test_setrlimit_holds_the_process_to_what_getrlimit_answers()
   assert(sys.setrlimit(sys.RLIMIT_NOFILE, limits.soft, limits.hard))
   assert(assert(sys.getrlimit(sys.RLIMIT_NOFILE)).soft == limits.soft)
   if limits.hard ~= math.maxinteger then
-    failed_with(sys.EINVAL, sys.setrlimit(sys.RLIMIT_NOFILE, limits.hard + 1, limits.hard))
+    do
+      local got, got_why, got_errno = sys.setrlimit(sys.RLIMIT_NOFILE, limits.hard + 1, limits.hard)
+      failed_with(sys.EINVAL, got, got_why, got_errno)
+    end
     assert(assert(sys.getrlimit(sys.RLIMIT_NOFILE)).soft == limits.soft, "a refusal moved it")
   else
     local unbounded, why, errno = sys.setrlimit(sys.RLIMIT_NOFILE, math.maxinteger, limits.hard)
     assert(unbounded or errno == sys.EINVAL, why)
     assert(sys.setrlimit(sys.RLIMIT_NOFILE, limits.soft, limits.hard))
   end
-  failed_with(sys.EINVAL, sys.getrlimit(99999))
-  failed_with(sys.EINVAL, sys.setrlimit(99999, 1, 1))
+  do
+    local got, got_why, got_errno = sys.getrlimit(99999)
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.setrlimit(99999, 1, 1)
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
   raises(sys.setrlimit, sys.RLIMIT_NOFILE, -1, limits.hard)
   raises(sys.setrlimit, sys.RLIMIT_NOFILE, limits.soft, -1)
   raises(sys.getrlimit, (1 << 32) + sys.RLIMIT_NOFILE)
@@ -1105,7 +1286,10 @@ local function test_the_cpu_clocks_read_and_a_sleep_does_not_advance_them()
 end
 
 local function test_clock_gettime_refuses_an_unknown_clock()
-  failed(sys.clock_gettime(12345))
+  do
+    local got, got_why, got_errno = sys.clock_gettime(12345)
+    failed(got, got_why, got_errno)
+  end
 end
 
 local function test_nanosleep_raises_on_a_negative_duration()
@@ -1116,7 +1300,7 @@ end
 local function test_isatty_is_false_for_a_file_and_a_bad_descriptor(tmp: string)
   local fd = create(tmp .. "/a")
   assert(sys.isatty(fd) == false)
-  sys.close(fd)
+  local _, _ = sys.close(fd)
   assert(sys.isatty(fd) == false)
 end
 
@@ -1264,7 +1448,7 @@ local function test_sandbox_platform_answers_true_on_linux_alone()
   local ok, why, errno = process.sandbox_platform()
   if assert(sys.uname()).sysname == "Linux" then
     assert(ok == true, tostring(why))
-    assert(select("#", process.sandbox_platform()) == 1, "a success answers one value")
+    assert(answers(process.sandbox_platform) == 1, "a success answers one value")
   else
     failed(ok, why, errno)
     assert(errno == sys.ENOSYS, why)
@@ -1310,8 +1494,8 @@ local function test_poll_answers_every_entry_of_a_descriptor_given_twice()
   local revents = assert(sys.poll(
     { ends.writer, ends.reader, ends.writer, -1, ends.reader, ends.writer },
     { sys.POLLIN, sys.POLLIN, sys.POLLOUT, sys.POLLIN, sys.POLLOUT, sys.POLLIN | sys.POLLOUT }, 0))
-  sys.close(ends.reader)
-  sys.close(ends.writer)
+  local _, _ = sys.close(ends.reader)
+  local _, _ = sys.close(ends.writer)
   local said = table.concat(revents as {number}, " ") -- cast: an integer is a number -- checked: cast_refused
   assert(#revents == 6, said)
   assert(revents[1] == 0, "a writing end asked to read: " .. said)
@@ -1326,12 +1510,12 @@ end
 --- descriptor given twice, whatever each asked for.
 local function test_poll_answers_a_hangup_and_a_closed_descriptor_in_every_entry()
   local ends = assert(sys.pipe())
-  sys.close(ends.writer)
+  local _, _ = sys.close(ends.writer)
   local closed = assert(sys.dup(ends.reader))
-  sys.close(closed)
+  local _, _ = sys.close(closed)
   local revents = assert(sys.poll({ ends.reader, ends.reader, closed, closed },
     { sys.POLLIN, sys.POLLOUT, sys.POLLIN, sys.POLLOUT }, 0))
-  sys.close(ends.reader)
+  local _, _ = sys.close(ends.reader)
   local said = table.concat(revents as {number}, " ") -- cast: an integer is a number -- checked: cast_refused
   assert(revent(revents, 1) & sys.POLLHUP ~= 0 and revent(revents, 2) & sys.POLLHUP ~= 0, said)
   assert(revent(revents, 3) & sys.POLLNVAL ~= 0 and revent(revents, 4) & sys.POLLNVAL ~= 0, said)
@@ -1352,7 +1536,7 @@ local class Restored
 
   function __close(self)
     for _, fd in ipairs(self.fds) do
-      sys.close(fd)
+      local _, _ = sys.close(fd)
     end
     assert(sys.setrlimit(sys.RLIMIT_NOFILE, self.limits.soft, self.limits.hard))
   end
@@ -1384,7 +1568,7 @@ local function test_poll_watches_past_a_thousand_descriptors()
       ": " .. tostring(trouble))
   fds[#fds + 1] = -1
   events[#events + 1] = sys.POLLIN
-  Test.raises(function() sys.poll({ -2 }, { sys.POLLIN }, 0) end) -- a descriptor below -1 raises
+  Test.raises(function() local _, _ = sys.poll({ -2 }, { sys.POLLIN }, 0) end) -- a descriptor below -1 raises
   local revents, failure = sys.poll(fds, events, 0)
   assert(revents ~= nil, failure)
   assert(#revents == wanted + 1, "one answer per descriptor, not " .. tostring(#revents))
@@ -1417,13 +1601,16 @@ end
 local function test_readdir_leaves_no_descriptor_open(tmp: string)
   assert(sys.mkdir(tmp .. "/d"))
   local before = assert(sys.open(tmp .. "/probe", sys.O_CREAT | sys.O_RDWR, 420))
-  sys.close(before)
+  local _, _ = sys.close(before)
   for _ = 1, 50 do
     assert(sys.readdir(tmp .. "/d"))
-    failed(sys.readdir(tmp .. "/missing"))
+    do
+      local got, got_why, got_errno = sys.readdir(tmp .. "/missing")
+      failed(got, got_why, got_errno)
+    end
   end
   local after = assert(sys.open(tmp .. "/probe", sys.O_RDWR))
-  sys.close(after)
+  local _, _ = sys.close(after)
   assert(after == before, "descriptor " .. tostring(after) .. " opened where " .. tostring(before) .. " was free")
 end
 
@@ -1458,8 +1645,8 @@ local function test_fchmod_sets_the_bits_of_the_descriptors_file(tmp: string)
   local fd = assert(sys.open(tmp .. "/m", sys.O_WRONLY | sys.O_CREAT, 0x180))
   assert(sys.fchmod(fd, 0x1ed))
   assert(assert(sys.stat(tmp .. "/m")).mode & 0xfff == 0x1ed)
-  Test.raises(function() sys.fchmod(fd, -1) end)
-  Test.raises(function() sys.fchmod(fd, 0x1000) end)
+  Test.raises(function() local _, _ = sys.fchmod(fd, -1) end)
+  Test.raises(function() local _, _ = sys.fchmod(fd, 0x1000) end)
   assert(sys.close(fd))
   local ok, why, errno = sys.fchmod(fd, 0x1a4)
   assert(not ok and why ~= "" and errno == sys.EBADF, why)
@@ -1507,13 +1694,13 @@ local function test_flock_excludes_another_open_until_released(tmp: string)
   assert(sys.flock(first, "exclusive"))
   local ok, why, errno = sys.flock(second, "exclusive")
   assert(not ok and sys.errno_name(errno) == "ETIMEDOUT", why)
-  ok, why, errno = sys.flock(second, "shared", 30)
-  assert(not ok and sys.errno_name(errno) == "ETIMEDOUT", why)
+  local shared, shared_why, shared_errno = sys.flock(second, "shared", 30)
+  assert(not shared and sys.errno_name(shared_errno) == "ETIMEDOUT", shared_why)
   assert(sys.flock(first, "unlock"))
   assert(sys.flock(second, "shared"))
   assert(sys.flock(first, "shared"))
-  ok, why, errno = sys.flock(first, "exclusive")
-  assert(not ok and sys.errno_name(errno) == "ETIMEDOUT", why)
+  local again, again_why, again_errno = sys.flock(first, "exclusive")
+  assert(not again and sys.errno_name(again_errno) == "ETIMEDOUT", again_why)
   assert(sys.close(second))
   assert(sys.flock(first, "exclusive", -1))
   local third = assert(sys.open(path, sys.O_RDONLY, 0))
@@ -1690,14 +1877,21 @@ end
 --- a missing path or a mode outside R_OK, W_OK and X_OK fails or raises.
 local function test_access_asks_what_this_process_may_do(tmp: string)
   local path = tmp .. "/file"
-  sys.close(create(path))
+  local _, _ = sys.close(create(path))
   assert(sys.access(path, 0))
   assert(sys.access(path, sys.R_OK | sys.W_OK))
-  failed_with(sys.EACCES, sys.access(path, sys.X_OK))
+  do
+    local got, got_why, got_errno = sys.access(path, sys.X_OK)
+    failed_with(sys.EACCES, got, got_why, got_errno)
+  end
   assert(sys.chmod(path, 0x1c0))
   assert(sys.access(path, sys.X_OK))
-  assert(sys.access(tmp, sys.X_OK), "a directory it may search")
-  failed_with(sys.ENOENT, sys.access(tmp .. "/missing", 0))
+  local searchable, _ = sys.access(tmp, sys.X_OK)
+  assert(searchable, "a directory it may search")
+  do
+    local got, got_why, got_errno = sys.access(tmp .. "/missing", 0)
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
   raises(sys.access, path, 0x100)
 end
 
@@ -1709,20 +1903,26 @@ local function test_mkfifo_makes_a_named_pipe(tmp: string)
   assert(sys.mkfifo(path, 0x180))
   local st = assert(sys.lstat(path))
   assert(st.kind == "fifo" and st.mode & 0x1ff == 0x180, st.kind)
-  failed_with(sys.EEXIST, sys.mkfifo(path))
+  do
+    local got, got_why, got_errno = sys.mkfifo(path)
+    failed_with(sys.EEXIST, got, got_why, got_errno)
+  end
   local reader = assert(sys.open(path, sys.O_RDONLY | sys.O_NONBLOCK))
   assert(sys.read(reader, 64) == "")
-  sys.close(reader)
+  local _, _ = sys.close(reader)
 end
 
 --- O_NOFOLLOW refuses a link where the path ends, and opens the file it
 --- would have led to.
 local function test_o_nofollow_refuses_a_final_link(tmp: string)
   local path = tmp .. "/file"
-  sys.close(create(path))
+  local _, _ = sys.close(create(path))
   assert(sys.symlink("file", tmp .. "/link"))
-  failed(sys.open(tmp .. "/link", sys.O_RDONLY | sys.O_NOFOLLOW))
-  sys.close((assert(sys.open(path, sys.O_RDONLY | sys.O_NOFOLLOW))))
+  do
+    local got, got_why, got_errno = sys.open(tmp .. "/link", sys.O_RDONLY | sys.O_NOFOLLOW)
+    failed(got, got_why, got_errno)
+  end
+  local _, _ = sys.close((assert(sys.open(path, sys.O_RDONLY | sys.O_NOFOLLOW))))
 end
 
 --- Full storage flush is an explicit Darwin operation, not an alias for
@@ -1734,7 +1934,7 @@ local function test_full_fsync_has_native_or_unsupported_effect_shape(tmp: strin
   local names = assert(sys.uname())
   if names.sysname == "Darwin" then
     assert(ok == true, tostring(trouble))
-    assert(select("#", sys.full_fsync(fd)) == 1, "a success answers one value")
+    assert(answers(sys.full_fsync, fd) == 1, "a success answers one value")
   else
     assert(ok == false, "unsupported full flush must not report success")
     failed_with(sys.ENOSYS, ok, trouble, errno)

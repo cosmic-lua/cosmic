@@ -86,7 +86,7 @@ end
 --- each exit every few milliseconds instead.
 local function without_exit_watch(): Entry
   return reloaded(function(copy: {string: any})
-    copy.exit_watch = function(_pid: integer): integer?, string, integer -- checked: map_field
+    copy.exit_watch = function(_pid: integer): (integer) | (nil, string, integer) -- checked: map_field
       return nil, "no exit watch here", sys.ENOSYS
     end
   end)
@@ -161,14 +161,14 @@ end
 --- some 6 ms over it.
 local function test_a_wait_in_a_task_is_woken_by_its_exit_watch()
   local ends: sys.Pipe? = nil
-  local type Watch = function(integer): integer?, string, integer
+  local type Watch = function(integer): (integer) | (nil, string, integer)
   local watch: Watch? = nil
   local module = reloaded(function(copy: {string: any})
     watch = copy.exit_watch as Watch -- cast: the raw table's `exit_watch` -- checked: cast_refused, map_field
     local made = assert(sys.pipe())
     ends = made
-    copy.exit_watch = function(_pid: integer): integer?, string, integer -- checked: map_field
-      return made.reader, "", 0
+    copy.exit_watch = function(_pid: integer): (integer) | (nil, string, integer) -- checked: map_field
+      return made.reader
     end
   end)
   local pipe_ends = assert(ends, "the module was reloaded")
@@ -212,8 +212,8 @@ local function test_every_child_started_here_has_an_exit_watch()
   local given: integer = 0
   local refused: string = ""
   local module = reloaded(function(copy: {string: any})
-    local watch = copy.exit_watch as function(integer): integer?, string, integer -- cast: the raw table's `exit_watch` -- checked: cast_refused, map_field
-    copy.exit_watch = function(pid: integer): integer?, string, integer -- checked: map_field
+    local watch = copy.exit_watch as function(integer): (integer) | (nil, string, integer) -- cast: the raw table's `exit_watch` -- checked: cast_refused, map_field
+    copy.exit_watch = function(pid: integer): (integer) | (nil, string, integer) -- checked: map_field
       local fd, why, errno = watch(pid)
       if fd ~= nil then given = given + 1 else refused = why end
       return fd, why, errno
@@ -241,8 +241,8 @@ end
 local function test_a_child_that_exited_before_its_watch_was_asked_for_is_waited_for()
   local asked: integer = 0
   local module = reloaded(function(copy: {string: any})
-    local watch = copy.exit_watch as function(integer): integer?, string, integer -- cast: the raw table's `exit_watch` -- checked: cast_refused, map_field
-    copy.exit_watch = function(pid: integer): integer?, string, integer -- checked: map_field
+    local watch = copy.exit_watch as function(integer): (integer) | (nil, string, integer) -- cast: the raw table's `exit_watch` -- checked: cast_refused, map_field
+    copy.exit_watch = function(pid: integer): (integer) | (nil, string, integer) -- checked: map_field
       asked = asked + 1
       local fd, _, _ = watch(pid)
       if fd ~= nil then
@@ -314,7 +314,8 @@ local function test_a_cancelled_task_s_wait_answers_cancelled(tmp: string)
       took = Clock.monotonic_ns() - started
       running = assert(h:try_wait()).finished == false
       local pid = assert(math.tointeger(tonumber((assert(Fs.read(report))))))
-      assert(sys.kill(pid, 0) == false, "the run left its child running")
+      local still, _ = sys.kill(pid, 0)
+      assert(not still, "the run left its child running")
       assert(Fs.remove(report))
     end)
     assert(waited == Poll.CANCELLED, waited)
@@ -395,10 +396,12 @@ local function test_a_cancelled_run_ends_its_child_through_the_run(tmp: string)
     end)
     assert(ran == Poll.CANCELLED, ran)
     assert(during >= 10, "the other task ticked " .. tostring(during) .. " times while the run ended its child")
-    assert(sys.kill(assert(run_pid), 0) == false, "the run left its child running")
+    local still, _ = sys.kill(assert(run_pid), 0)
+    assert(not still, "the run left its child running")
     assert(waited == Poll.CANCELLED, waited)
     assert(killed_answer == Poll.CANCELLED, killed_answer)
-    assert(sys.kill(assert(killed_pid), 0) == false, "the killed task left its child running")
+    local killed_still, _ = sys.kill(assert(killed_pid), 0)
+    assert(not killed_still, "the killed task left its child running")
   end
 end
 
@@ -421,7 +424,8 @@ local function test_a_child_that_holds_sigterm_is_ended_within_the_deadline(tmp:
     local took = Clock.monotonic_ns() - started
     assert(r.timed_out and not r.ok and r.signal == sys.SIGKILL, tostring(r.signal))
     assert(took >= Clock.ms(300) and took < Clock.seconds(8), "ended after " .. tostring(took // Clock.ms(1)) .. " ms")
-    assert(sys.kill(pid, 0) == false, "the child outlived its wait")
+    local still, _ = sys.kill(pid, 0)
+    assert(not still, "the child outlived its wait")
     local closing = assert(module.start(lua(holding_term(report))))
     by = Clock.monotonic_ns() + Clock.seconds(30)
     while not assert(Fs.status(report)).exists and Clock.monotonic_ns() < by do
@@ -433,7 +437,8 @@ local function test_a_child_that_holds_sigterm_is_ended_within_the_deadline(tmp:
     assert(closing:close())
     took = Clock.monotonic_ns() - started
     assert(took < Clock.seconds(8), "closed after " .. tostring(took // Clock.ms(1)) .. " ms")
-    assert(sys.kill(closing_pid, 0) == false, "the child outlived its close")
+    local closing_still, _ = sys.kill(closing_pid, 0)
+    assert(not closing_still, "the child outlived its close")
   end
 end
 
@@ -446,7 +451,7 @@ local function test_a_raise_while_ending_a_run_still_kills_the_child(tmp: string
   local report = tmp .. "/raised"
   local poll = sys.poll
   local raised: boolean = false
-  sys.poll = function(fds: {integer}, events: {integer}, ms: integer): {integer}?, string, integer -- checked: field_fixed
+  sys.poll = function(fds: {integer}, events: {integer}, ms: integer): ({integer}) | (nil, string, integer) -- checked: field_fixed
     if assert(Fs.status(report)).exists then
       raised = true
       error("poll refused", 0)
@@ -464,7 +469,8 @@ local function test_a_raise_while_ending_a_run_still_kills_the_child(tmp: string
   assert(raised and not ok and tostring(trouble):find("poll refused", 1, true) ~= nil,
     tostring(trouble))
   local pid = assert(math.tointeger(tonumber((assert(Fs.read(report))))))
-  assert(sys.kill(pid, 0) == false, "the child outlived the raise")
+  local still, _ = sys.kill(pid, 0)
+  assert(not still, "the child outlived the raise")
 end
 
 --- The signals this process catches, as Linux's /proc says; nil
@@ -495,7 +501,8 @@ local function test_a_run_killed_in_its_cleanup_ends_its_child_and_guard(tmp: st
     answer = if why ~= nil then why.message else nil end
   end)
   assert(answer == Poll.CANCELLED, answer)
-  assert(sys.kill(assert(pid), 0) == false, "the killed run left its child running")
+  local still, _ = sys.kill(assert(pid), 0)
+  assert(not still, "the killed run left its child running")
   local after = caught_signals()
   assert(after == before, "caught " .. tostring(before) .. " before the run, " ..
       tostring(after) .. " after")

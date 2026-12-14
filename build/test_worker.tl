@@ -417,13 +417,13 @@ end
 --- hook returns the values (the first, for a field) and records a value of
 --- another kind: "absent" for a return value the `return` gave none of,
 --- which Lua reads as nil, apart from a nil it gave. A violation is
---- recorded, and the value passes on, except for a parameter declared in the
+--- recorded, and the value passes on, except where the check is in the
 --- standard library (a place under "cosmic/"): the call raises "parameter
 --- violated at <caller>: parameter <name> of <function> (<declaration>) is
---- <kind>, declared <kinds>", so the first one fails the test that met it.
---- A return value (which a checked compile checks at a `return` of a
---- declared list), a field written and a parameter declared elsewhere are
---- reported only.
+--- <kind>, declared <kinds>" (or "return value violated", "field violated",
+--- for a `return` of a declared list and a field written there, outside a
+--- `_test.tl` file), so the first one fails the test that met it. A check
+--- elsewhere is reported only.
 ---
 --- Another kind of check fails: "n", a read whose type a test narrowed (an
 --- `if x then`, a `~= nil`, an `is`, `assert`, a type test; the checker's
@@ -482,6 +482,8 @@ end
 
 --- Where the standard library's sources are: a declaration there is held ([`hook`]).
 local LIBRARY <const> = "cosmic/"
+--- What the raise names a violation of, by the kind of its check.
+local VIOLATED <const>: {string: string} = { p = "parameter", r = "return value", f = "field" }
 
 -- The violation `note` last met, which the hook reads after it, since `note` runs under a `pcall`.
 local record Latest
@@ -762,15 +764,12 @@ local function hook(_: integer, text: string, ...: any): any...
         -- Reachable only when recording runs out of memory; the row keeps the verdict out, which fails safe.
         if not noted then note_unreadable("a violation it could not record", check.at) end
         local met = latest.met
-        -- A parameter of the standard library that meets a kind its declaration refuses ends the call, at the first
-        -- one: either the caller or the declaration is wrong, and both are fixed.
-        --
-        -- TODO: raise for a return value and a field written of cosmic/ too, once the checked run meets none (`cosmic sql
-        -- --build "SELECT * FROM type_violations WHERE kind <> 'parameter'"`: the reasons `T?, string` functions give as
-        -- nil, cosmic/fs_test.tl and cosmic/child_*_test.tl among them): until then one of a kind its declaration refuses
-        -- is recorded and let through.
-        if noted and check.kind == "p" and lua_sub(check.at, 1, #LIBRARY) == LIBRARY and met ~= nil then
-          lua_error("parameter violated at " .. met.at .. ": " .. met.target .. " is " .. met.actual ..
+        -- A parameter declared under cosmic/, or a return value or a field written in its library code (not a test,
+        -- which writes a wrong value on purpose to see it refused), that meets a kind its declaration refuses ends the
+        -- call, at the first one: either the code or the declaration is wrong, and both are fixed.
+        if noted and lua_sub(check.at, 1, #LIBRARY) == LIBRARY and met ~= nil and
+            (check.kind == "p" or lua_find(check.at, "_test.tl:", 1, true) == nil) then
+          lua_error((VIOLATED[check.kind] or "a check") .. " violated at " .. met.at .. ": " .. met.target .. " is " .. met.actual ..
               ", declared " .. met.declared, 0)
         end
       end
@@ -1964,11 +1963,15 @@ function worker.relay(): worker.Relay?, string
   -- The runner's word to a worker that has ended must fail, not end the run: a write to a stream whose reader is
   -- gone raises SIGPIPE unless the process ignores it, as [`Child.start`] does for a child's stdin it writes.
   local set, set_trouble = process.ignore_sigpipe()
-  if set then set, set_trouble = sys.set_nonblocking(reader, true) end
-  if not set then
+  local failed: string? = if set then nil else set_trouble end
+  if set then
+    local unblocked, unblock_trouble = sys.set_nonblocking(reader, true)
+    if not unblocked then failed = unblock_trouble end
+  end
+  if failed ~= nil then
     local _, _ = sys.close(reader)
     local _, _ = sys.close(writer)
-    return nil, set_trouble
+    return nil, failed
   end
   return { reader = reader, writer = writer }, ""
 end
@@ -2330,7 +2333,7 @@ local function fork_tests(names: {string}, tested: function(string): (worker.Rep
     local output, output_trouble = sys.pipe()
     local report, report_trouble = sys.pipe()
     if output == nil or report == nil then
-      table.insert(outbox, "retire " .. hex("a pipe: " .. output_trouble .. report_trouble) .. "\n")
+      table.insert(outbox, "retire " .. hex("a pipe: " .. (output_trouble or "") .. (report_trouble or "")) .. "\n")
       send_all()
       return 0
     end
@@ -2543,7 +2546,10 @@ function worker.run(argv: {string}): integer
     local made_real, real_trouble = Fs.mkdirs(scratch .. "/real")
     local made_scratch, scratch_trouble = made_real == true, if made_real then "" else tostring(real_trouble) end
     -- 0700, as the runner's own is.
-    if made_scratch then made_scratch, scratch_trouble = sys.chmod(scratch, 0x1c0) end
+    if made_scratch then
+      local changed, change_trouble = sys.chmod(scratch, 0x1c0)
+      if not changed then made_scratch, scratch_trouble = false, change_trouble end
+    end
     if made_scratch then
       local symlink_ok, symlink_why = Fs.symlink("real", tmp)
       made_scratch, scratch_trouble = symlink_ok == true, if symlink_ok then "" else tostring(symlink_why) end

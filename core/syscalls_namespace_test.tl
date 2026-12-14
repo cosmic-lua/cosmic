@@ -13,9 +13,9 @@ local testing = require("cosmic.internal.testing")
 --- Made so that nothing changes, run as anyone, sandboxed or not: an
 --- unshare of nothing, and the rest on what is not there to act on.
 local function test_the_sandbox_calls_answer_true_or_an_errno(tmp: string)
-  local function shaped(name: string, ok: boolean, why: string, errno: integer)
+  local function shaped(name: string, ok: boolean, why?: string, errno?: integer)
     assert(ok == true or (ok == false and type(why) == "string" and why ~= "" and
-      math.type(errno) == "integer" and errno > 0), name .. ": " .. tostring(why))
+      errno ~= nil and errno > 0), name .. ": " .. tostring(why))
   end
   local missing = tmp .. "/missing"
   local ok, why, errno = testing.unshare(0)
@@ -33,7 +33,7 @@ local function test_the_sandbox_calls_answer_true_or_an_errno(tmp: string)
   ok, why, errno = testing.chroot(missing)
   assert(not ok, "a chroot into nothing")
   shaped("chroot", ok, why, errno)
-  Test.raises(function() testing.mount(nil, missing, nil, -1) end) -- negative mount flags raise
+  Test.raises(function() local _, _ = testing.mount(nil, missing, nil, -1) end) -- negative mount flags raise
 end
 
 --- A listen at an abstract name gives a descriptor that a connect then
@@ -50,7 +50,7 @@ local function test_the_abstract_socket_calls_answer_a_descriptor_or_an_errno()
     assert(errno == sys.ENOSYS or errno == sys.EPERM, "abstract_listen: " .. tostring(why))
   else
     local reached, reach_why = testing.abstract_connect(name)
-    sys.close(fd)
+    local _, _ = sys.close(fd)
     assert(reached == true, "a connect to the listener: " .. tostring(reach_why))
   end
   Test.raises(function() local _, _, _ = testing.abstract_listen("") end)
@@ -72,13 +72,13 @@ local function test_a_handed_socket_reaches_or_answers_an_errno()
     local reached, reach_why = testing.abstract_connect(name, unix)
     assert(reached == true, "a connect of the handed socket: " .. tostring(reach_why))
   end
-  if unix ~= nil then sys.close(unix) end
-  if listener ~= nil then sys.close(listener) end
+  if unix ~= nil then local _, _ = sys.close(unix) end
+  if listener ~= nil then local _, _ = sys.close(listener) end
   -- A connect to a socket file that is not there is refused, or the
   -- call is not this platform's.
   local fresh, _, _ = testing.unbound_socket("unix")
   local nowhere, nowhere_why, nowhere_errno = testing.path_connect(fresh or 0, "/nonexistent/cosmic.sock")
-  if fresh ~= nil then sys.close(fresh) end
+  if fresh ~= nil then local _, _ = sys.close(fresh) end
   assert(not nowhere and math.type(nowhere_errno) == "integer" and nowhere_errno > 0, tostring(nowhere_why))
   Test.raises(function() local _, _, _ = testing.path_connect(0, "") end)
   local tcp, tcp_why, tcp_errno = testing.unbound_socket("tcp")
@@ -87,7 +87,7 @@ local function test_a_handed_socket_reaches_or_answers_an_errno()
     assert(tcp_errno == sys.ENOSYS or tcp_errno == sys.EPERM, "unbound_socket: " .. tostring(tcp_why))
     assert(not reached and math.type(errno) == "integer" and errno > 0, "no socket: " .. tostring(why))
   else
-    sys.close(tcp)
+    local _, _ = sys.close(tcp)
     assert(not reached and why:find("refused", 1, true) ~= nil, "nothing listens at 9: " .. tostring(why))
   end
   Test.raises(function() local _, _, _ = testing.unbound_socket("sctp") end)

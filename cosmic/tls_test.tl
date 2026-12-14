@@ -207,25 +207,27 @@ local function test_a_self_issued_root_that_names_no_address_is_refused_by_a_rea
   for _, first in ipairs({ "read", "write", "handshake" }) do
     local ends = assert(process.stream_pair())
     local near, far = assert(ends[1]), assert(ends[2])
-    assert(sys.set_nonblocking(near, true) and sys.set_nonblocking(far, true))
+    assert(sys.set_nonblocking(near, true))
+    assert(sys.set_nonblocking(far, true))
     local server <close> = assert(raw.session(served, near))
     local client <close> = assert(raw.session(trusting, far, "127.0.0.1"))
     local why, stop = "", raw.READ
     for _ = 1, 100 do
       local _, _, _ = server:handshake()
       if first == "read" then
-        local _, said, stopped = client:read(1)
-        why, stop = said, stopped
+        local got, said, stopped = client:read(1)
+        if not got then why, stop = said, stopped end
       elseif first == "write" then
-        local _, said, stopped = client:write("x", 1)
-        why, stop = said, stopped
+        local got, said, stopped = client:write("x", 1)
+        if not got then why, stop = said, stopped end
       else
-        local _, said, stopped = client:handshake()
-        why, stop = said, stopped
+        local got, said, stopped = client:handshake()
+        if not got then why, stop = said, stopped end
       end
       if stop == raw.FAILED then break end
     end
     assert(stop == raw.FAILED and why:find("does not match the address asked for", 1, true) ~= nil, first .. ": " .. why)
-    assert(sys.close(near) and sys.close(far))
+    assert(sys.close(near))
+    assert(sys.close(far))
   end
 end

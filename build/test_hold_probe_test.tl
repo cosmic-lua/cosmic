@@ -56,7 +56,7 @@ local function test_a_held_worker_runs_its_core_by_no_name()
     local fd, _ = sys.open(name, sys.O_RDONLY)
     if fd ~= nil then
       readable = readable + 1
-      sys.close(fd)
+      local _, _ = sys.close(fd)
     end
     local ran, trouble = Child.run({ name, "--version" }, { timeout_ns = Child.FOREVER, stdout = "capture",
       stderr = "stdout" })
@@ -80,7 +80,7 @@ local function test_a_held_worker_opens_its_store_by_no_name()
       tried = tried + 1
       local fd, trouble = sys.open(path, sys.O_RDONLY)
       if fd ~= nil then
-        sys.close(fd)
+        local _, _ = sys.close(fd)
         opened[#opened + 1] = path
       else
         assert(tostring(trouble):find("Permission denied", 1, true) ~= nil, path .. ": " .. tostring(trouble))

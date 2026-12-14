@@ -40,7 +40,7 @@ local function test_append_open_failures_name_the_path(tmp: string)
     assert(not appended and why.path == path and why.errno ~= 0)
   end
   local real_open = sys.open
-  sys.open = function(_path: string, _flags: integer, _mode?: integer): integer?, string, integer -- checked: field_fixed
+  sys.open = function(_path: string, _flags: integer, _mode?: integer): (integer) | (nil, string, integer) -- checked: field_fixed
     return nil, "permission denied", sys.EACCES
   end
   local ok, why = Fs.append(tmp .. "/denied", "data")
@@ -54,7 +54,7 @@ local function test_append_completes_short_writes(tmp: string)
   assert(Fs.write(path, "before"))
   local real_write = sys.write
   local writes: integer = 0
-  sys.write = function(fd: integer, data: string): integer?, string, integer -- checked: field_fixed
+  sys.write = function(fd: integer, data: string): (integer) | (nil, string, integer) -- checked: field_fixed
     writes = writes + 1
     return real_write(fd, data:sub(1, 2))
   end
@@ -67,10 +67,10 @@ end
 local function test_append_zero_progress_closes_once(tmp: string)
   local real_write, real_close = sys.write, sys.close
   local closes: integer = 0
-  sys.write = function(_fd: integer, _data: string): integer?, string, integer -- checked: field_fixed
-    return 0, "", 0
+  sys.write = function(_fd: integer, _data: string): (integer) | (nil, string, integer) -- checked: field_fixed
+    return 0
   end
-  sys.close = function(fd: integer): boolean, string, integer -- checked: field_fixed
+  sys.close = function(fd: integer): (true) | (false, string, integer) -- checked: field_fixed
     closes = closes + 1
     return real_close(fd)
   end
@@ -87,12 +87,12 @@ local function test_append_partial_failure_keeps_prefix_and_first_error(tmp: str
   local real_write, real_close = sys.write, sys.close
   local writes: integer = 0
   local closes: integer = 0
-  sys.write = function(fd: integer, data: string): integer?, string, integer -- checked: field_fixed
+  sys.write = function(fd: integer, data: string): (integer) | (nil, string, integer) -- checked: field_fixed
     writes = writes + 1
     if writes == 1 then return real_write(fd, data:sub(1, 2)) end
     return nil, "write refused", 0
   end
-  sys.close = function(fd: integer): boolean, string, integer -- checked: field_fixed
+  sys.close = function(fd: integer): (true) | (false, string, integer) -- checked: field_fixed
     closes = closes + 1
     assert(real_close(fd))
     return false, "close refused", 0
@@ -108,7 +108,7 @@ local function test_append_close_failure_does_not_retry_a_recycled_descriptor(tm
   local real_close = sys.close
   local closes: integer = 0
   local recycled: integer = -1
-  sys.close = function(fd: integer): boolean, string, integer -- checked: field_fixed
+  sys.close = function(fd: integer): (true) | (false, string, integer) -- checked: field_fixed
     closes = closes + 1
     assert(real_close(fd))
     recycled = assert(sys.open(tmp .. "/other", sys.O_WRONLY | sys.O_CREAT, 0x180))
@@ -126,10 +126,10 @@ local function test_append_raising_write_releases_descriptor_and_keeps_exception
   local real_write, real_close = sys.write, sys.close
   local closes: integer = 0
   local marker = {} -- checked: literal_needs_type
-  sys.write = function(_fd: integer, _data: string): integer?, string, integer -- checked: field_fixed
+  sys.write = function(_fd: integer, _data: string): (integer) | (nil, string, integer) -- checked: field_fixed
     error(marker)
   end
-  sys.close = function(fd: integer): boolean, string, integer -- checked: field_fixed
+  sys.close = function(fd: integer): (true) | (false, string, integer) -- checked: field_fixed
     closes = closes + 1
     return real_close(fd)
   end

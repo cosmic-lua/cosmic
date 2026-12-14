@@ -38,7 +38,7 @@ local process = require("cosmic.internal.process")
 
 --- Skips the test ([`Test.skip`]) as the kernel refuses the sandbox it is
 --- about, which only the start can tell: `errno` is one a refusal fails with.
-local function refused(what: string, trouble: string, errno: integer)
+local function refused(what: string, trouble?: string, errno?: integer)
   assert(errno == sys.ENOSYS or errno == sys.EPERM or errno == sys.EACCES or
       errno == sys.EINVAL or errno == sys.ENOSPC, trouble)
   Test.skip("the kernel gives no " .. what .. ": " .. tostring(trouble))
@@ -78,7 +78,7 @@ test_child.register("confined", function(args: {string}): integer
   local pid, trouble = process.spawn({ path = program, argv = { program, "sleep", "30000" }, cwd = "/",
     sandbox = sandbox })
   if pid ~= nil then print(tostring(pid)) else print("refused " .. tostring(trouble)) end
-  sys.nanosleep(30 * 1000000000)
+  local _, _ = sys.nanosleep(30 * 1000000000)
   return 0
 end)
 
@@ -90,7 +90,8 @@ end)
 --- that reached it as strays, and pass this with the init's end undone.
 local function test_a_confined_child_ends_with_its_parent(tmp: string)
   local probe = probe_in(tmp)
-  if not process.subreaper() then Test.skip("no subreaper to be") end
+  local became, _ = process.subreaper()
+  if not became then Test.skip("no subreaper to be") end
   local report = create(tmp .. "/parent")
   local started = Test.cosmic(test_child.words(tmp, "core.syscalls_tool_test", "confined",
     { table.concat(probe_reads(probe), ":") }))
@@ -102,7 +103,7 @@ local function test_a_confined_child_ends_with_its_parent(tmp: string)
     assert(sys.nanosleep(Clock.ms(10)))
     said = assert(sys.pread(report, 4096, 0))
   end
-  sys.close(report)
+  local _, _ = sys.close(report)
   assert(sys.kill(parent, sys.SIGKILL))
   assert(process.waitpid(parent, false))
   if said:find("^refused ") then Test.skip("the kernel gives no unveiling: " .. said) end
@@ -145,12 +146,12 @@ local function test_an_offline_child_s_loopback_is_up(tmp: string)
     fds = TestSandboxFixture.spawn_fds(started),
     sandbox = { offline = true } })
   if pid == nil then
-    sys.close(report)
+    local _, _ = sys.close(report)
     refused("network namespace", trouble, errno)
   end
   local status = assert(process.waitpid(assert(pid), false))
   local said = assert(sys.pread(report, 4096, 0))
-  sys.close(report)
+  local _, _ = sys.close(report)
   assert(status.code == 0 and said == "up\n127.0.0.1:1: Connection refused\n", said)
 end
 
@@ -171,8 +172,8 @@ local function test_an_unveiled_child_has_only_what_it_was_given(tmp: string)
   end
   local written = create(inside .. "/f")
   assert(sys.write(written, "in") == 2)
-  sys.close(written)
-  sys.close(create(outside .. "/f"))
+  local _, _ = sys.close(written)
+  local _, _ = sys.close(create(outside .. "/f"))
   assert(sys.symlink(inside, tmp .. "/link"))
   -- Given through a link, a path is had under the name it resolves to and,
   -- as a link to that, under the name given; a file can be given as well
@@ -186,12 +187,12 @@ local function test_an_unveiled_child_has_only_what_it_was_given(tmp: string)
   local pid, trouble, errno = process.spawn({ path = probe, argv = { probe, "unveiled", (assert(sys.realpath(inside))) }, cwd = tmp, stdout = report, stderr = report,
     sandbox = { unveil = { reads = reads, writes = { out } }, offline = true } })
   if pid == nil then
-    sys.close(report)
+    local _, _ = sys.close(report)
     refused("unveiling", trouble, errno)
   end
   assert(assert(process.waitpid(assert(pid), false)).code == 0)
   local said = assert(sys.pread(report, 4096, 0))
-  sys.close(report)
+  local _, _ = sys.close(report)
   assert(said == "in\noutside-absent\nin\nread-only\nw\n" ..
       "CapEff:\t0000000000000000\n1\n", said)
   -- The parent is not held.
@@ -213,7 +214,7 @@ local function test_an_unveiled_child_has_only_what_it_was_given(tmp: string)
     sandbox = { unveil = { reads = mirrored, host_proc = true }, offline = true } }))
   assert(assert(process.waitpid(again, false)).code == 0)
   local seen = assert(sys.pread(second, 4096, 0))
-  sys.close(second)
+  local _, _ = sys.close(second)
   -- And a /tmp of its own, empty but for the paths given beneath the
   -- host's, which it can write to; /proc its own, whose processes'
   -- entries it writes, so it can confine a child in turn; or, where the
@@ -267,7 +268,7 @@ local function run_confined(tmp: string, probe: string, args: {string},
   local pid = start_confined(probe, args, report, online)
   local status = assert(process.waitpid(pid, false))
   local said = assert(sys.pread(report, 65536, 0))
-  sys.close(report)
+  local _, _ = sys.close(report)
   return status, said
 end
 
@@ -276,7 +277,7 @@ local function maps_here(file: string, id: integer): boolean
   local fd = sys.open("/proc/self/" .. file, sys.O_RDONLY)
   if fd == nil then return false end
   local text = sys.read(fd, 65536) or ""
-  sys.close(fd)
+  local _, _ = sys.close(fd)
   for line in text:gmatch("[^\n]+") do
     local inside, _, count = line:match("^%s*(%d+)%s+(%d+)%s+(%d+)")
     local first, many = math.tointeger(tonumber(inside)), math.tointeger(tonumber(count))
@@ -293,7 +294,7 @@ local function may_run_as(id: integer): boolean
   local fd = sys.open("/proc/self/status", sys.O_RDONLY)
   if fd == nil then return false end
   local status = assert(sys.read(fd, 65536))
-  sys.close(fd)
+  local _, _ = sys.close(fd)
   local caps = status:match("\nCapEff:%s+(%x+)") or "0"
   local low = math.tointeger(tonumber(caps:sub(-8), 16)) or 0
   return status:match("\nUid:%s+%d+%s+(%d+)") == "0" and (low >> 6) & 1 == 1 and
@@ -344,14 +345,14 @@ local function test_an_unveiled_child_runs_as_the_user_given(tmp: string)
     assert(held == 0, "the caller was left dumpable: " .. tostring(held))
   end
   if pid == nil then
-    sys.close(report)
+    local _, _ = sys.close(report)
     assert(not root, "root, mapping " .. tostring(user) .. ", refused it: " .. trouble)
     if errno ~= sys.EPERM then Test.skip("the kernel gives no unveiling: " .. trouble) end
     return
   end
   local status = assert(process.waitpid(pid, false))
   local said = assert(sys.pread(report, 65536, 0))
-  sys.close(report)
+  local _, _ = sys.close(report)
   assert(status.code == 0, said)
   local id = tostring(user)
   local ids = id .. "%s+" .. id .. "%s+" .. id .. "%s+" .. id
@@ -384,7 +385,7 @@ local function test_an_idmapped_bind_is_the_users_where_it_is_mapped(tmp: string
   assert(sys.mkdir(dir, 0x1c0))
   local inside = create(dir .. "/inside")
   assert(sys.write(inside, "secret\n") == 7)
-  sys.close(inside)
+  local _, _ = sys.close(inside)
   local real = assert(sys.realpath(dir))
   local user = if sys.getuid() == 65533 then 65531 else 65533 end
   -- `proc` takes a user as `unveil` does: a caller that may not map it
@@ -399,7 +400,7 @@ local function test_an_idmapped_bind_is_the_users_where_it_is_mapped(tmp: string
   local pid, why, errno = process.spawn({ path = probe, argv = { probe, "cat", dir .. "/inside" }, cwd = "/",
     stdout = report, stderr = report, sandbox = sandbox })
   if pid == nil then
-    sys.close(report)
+    local _, _ = sys.close(report)
     assert(not may_run_as(user), "root, mapping " .. tostring(user) .. ", refused it: " .. why)
     if errno ~= sys.EPERM then Test.skip("the kernel gives no unveiling: " .. why) end
     assert(why:find("idmapped mount of " .. real, 1, true) or why:find("namespace", 1, true), why)
@@ -407,7 +408,7 @@ local function test_an_idmapped_bind_is_the_users_where_it_is_mapped(tmp: string
   end
   local status = assert(process.waitpid(pid, false))
   local said = assert(sys.pread(report, 65536, 0))
-  sys.close(report)
+  local _, _ = sys.close(report)
   assert(status.code == 0 and said == "secret\n", said)
   -- The path's owner is what the mapping makes the user, and no other:
   -- the child's user owns it there, though the host's owner is root.
@@ -435,19 +436,19 @@ local function test_a_bind_from_a_descriptor_fails_where_its_path_was_swapped(tm
     local pid, why, errno = process.spawn({ path = probe, argv = { probe, "bound", real }, cwd = "/",
       stdout = report, stderr = report, sandbox = sandbox })
     if pid == nil then
-      sys.close(report)
+      local _, _ = sys.close(report)
       return nil, why, errno
     end
     local status = assert(process.waitpid(pid, false))
     local said = assert(sys.pread(report, 65536, 0))
-    sys.close(report)
+    local _, _ = sys.close(report)
     assert(status.code == 0, said)
     return said, "", 0
   end
   local said, why, errno = start()
   if said == nil then
-    sys.close(kept)
-    sys.close(held)
+    local _, _ = sys.close(kept)
+    local _, _ = sys.close(held)
     refused("unveiling", why, errno)
     return
   end
@@ -460,11 +461,11 @@ local function test_a_bind_from_a_descriptor_fails_where_its_path_was_swapped(tm
   -- Another file at the path: the descriptor holds the first.
   local other = create(tmp .. "/swapped")
   assert(sys.write(other, "swapped\n") == 8)
-  sys.close(other)
+  local _, _ = sys.close(other)
   assert(sys.rename(tmp .. "/swapped", path))
   local swapped, swapped_why = start()
-  sys.close(kept)
-  sys.close(held)
+  local _, _ = sys.close(kept)
+  local _, _ = sys.close(held)
   assert(swapped == nil, "a swapped path was bound: " .. tostring(swapped))
   assert(swapped_why:find("Stale file handle", 1, true), swapped_why)
 end
@@ -488,7 +489,7 @@ local function test_a_bind_is_never_a_link_swapped_in_while_it_starts(tmp: strin
   for path, text in pairs({ [granted .. "/d/sub/inside"] = "granted\n", [secret .. "/sub/inside"] = "secret\n" }) do
     local fd = create(path)
     assert(sys.write(fd, text) == #text)
-    sys.close(fd)
+    local _, _ = sys.close(fd)
   end
   -- `w` is writable, so the start reaches `w/d/sub` through no link
   -- there; one swapped in for `d` after that leads into `secret`.
@@ -499,12 +500,12 @@ local function test_a_bind_is_never_a_link_swapped_in_while_it_starts(tmp: strin
     local pid, why, errno = process.spawn({ path = probe, argv = { probe, "cat", "/placed/inside" }, cwd = "/",
       stdout = report, stderr = report, sandbox = sandbox })
     if pid == nil then
-      sys.close(report)
+      local _, _ = sys.close(report)
       return nil, why, errno
     end
     assert(process.waitpid(pid, false))
     local said = assert(sys.pread(report, 65536, 0))
-    sys.close(report)
+    local _, _ = sys.close(report)
     return said, "", 0
   end
   local said, why, errno = start()
@@ -535,7 +536,7 @@ local function test_a_bind_is_never_a_link_swapped_in_while_it_starts(tmp: strin
       end
     end
   end)
-  sys.close(create(stop))
+  local _, _ = sys.close(create(stop))
   local ended = assert(process.waitpid(swapping, false))
   assert(looped, tostring(trouble_looping))
   assert(leaked == "", "a link swapped in was bound: " .. leaked)
@@ -570,12 +571,12 @@ local function test_a_bind_is_placed_at_its_walked_name_while_its_way_is_renamed
     local pid, _, _ = process.spawn({ path = probe, argv = { probe, "pid-and-mounts" }, cwd = "/",
       stdout = report, stderr = report, sandbox = sandbox })
     if pid == nil then
-      sys.close(report)
+      local _, _ = sys.close(report)
       return nil
     end
     assert(process.waitpid(pid, false))
     local said = assert(sys.pread(report, 65536, 0))
-    sys.close(report)
+    local _, _ = sys.close(report)
     return said
   end
   local first = start()
@@ -616,7 +617,7 @@ local function test_a_bind_is_placed_at_its_walked_name_while_its_way_is_renamed
       end
     end
   end)
-  sys.close(create(stop))
+  local _, _ = sys.close(create(stop))
   local ended = assert(process.waitpid(renaming, false))
   assert(looped, tostring(trouble_looping))
   assert(misplaced == "", "a bind was placed at a renamed name: " .. misplaced)
@@ -636,7 +637,7 @@ local function test_an_unveiled_child_takes_up_to_the_most_paths_and_no_more(tmp
   local first = table.concat(probe_reads(probe), "\n")
   local base = #String.split(first, "\n")
   for i = 1, process.UNVEIL_MAX do
-    sys.close(create(many .. "/f" .. tostring(i)))
+    local _, _ = sys.close(create(many .. "/f" .. tostring(i)))
   end
   --- `count` paths in all: the probe's, and a file each of the rest.
   local function paths(count: integer): {string}
@@ -646,13 +647,14 @@ local function test_an_unveiled_child_takes_up_to_the_most_paths_and_no_more(tmp
     end
     return String.split(listing, "\n")
   end
-  local function run(reads: {string}, report: integer): integer?, string, integer
+  local function run(reads: {string}, report: integer): (integer) | (nil, string, integer)
     local sandbox: raw_process.Sandbox = { unveil = { reads = reads }, offline = true }
     local last = assert(reads[#reads])
     local pid, trouble, errno, _ = process.spawn({ path = probe,
       argv = { probe, "first-and-last", many .. "/f1", last }, cwd = tmp, stdout = report, stderr = report,
       sandbox = sandbox })
-    return pid, trouble, errno
+    if pid == nil then return nil, trouble, errno end
+    return pid
   end
   assert(process.UNVEIL_MAX > 400, "the limit is below the 400 paths this gives")
   for _, count in ipairs({ 400, process.UNVEIL_MAX }) do
@@ -661,15 +663,17 @@ local function test_an_unveiled_child_takes_up_to_the_most_paths_and_no_more(tmp
     local report = create(tmp .. "/report" .. tostring(count))
     local pid, trouble, errno = run(reads, report)
     if pid == nil then
-      sys.close(report)
+      local _, _ = sys.close(report)
       refused("unveiling", trouble, errno)
     end
     assert(assert(process.waitpid(assert(pid), false)).code == 0)
     local said = assert(sys.pread(report, 4096, 0))
-    sys.close(report)
+    local _, _ = sys.close(report)
     assert(said == "first\nlast\n", tostring(count) .. " paths: " .. said)
   end
-  local ok, why = pcall(run, paths(process.UNVEIL_MAX + 1), 1)
+  local ok, why = pcall(function()
+    local _, _ = run(paths(process.UNVEIL_MAX + 1), 1)
+  end)
   assert(not ok, "a sandbox over the most was started")
   assert(tostring(why):find("too many unveiled paths", 1, true), tostring(why))
 end
@@ -690,7 +694,7 @@ local function test_an_unveiled_path_is_bound_at_the_name_given(tmp: string)
   end
   local written = create(tree .. "/sub/f")
   assert(sys.write(written, "in") == 2)
-  sys.close(written)
+  local _, _ = sys.close(written)
   local real_tree = assert(sys.realpath(tree))
   local given: mut {string} = { tree }
   for _, path in ipairs(reads) do
@@ -703,17 +707,17 @@ local function test_an_unveiled_path_is_bound_at_the_name_given(tmp: string)
     sandbox = { unveil = { reads = given, writes = { scratch },
       at = { [tree] = "/tree", [scratch] = "/tmp", [probe] = "/probe" } }, offline = true } })
   if pid == nil then
-    sys.close(report)
+    local _, _ = sys.close(report)
     refused("unveiling", trouble, errno)
   end
   assert(assert(process.waitpid(assert(pid), false)).code == 0)
   local said = assert(sys.pread(report, 4096, 0))
-  sys.close(report)
+  local _, _ = sys.close(report)
   assert(said == "in\n/tree\nno-own-name\ntmp-written\ntree-read-only\n", said)
   -- What it wrote at /tmp is in the directory bound there.
   local fd = assert(sys.open(scratch .. "/g", sys.O_RDONLY))
   assert(sys.read(fd, 16) == "w\n")
-  sys.close(fd)
+  local _, _ = sys.close(fd)
   -- A name placed beneath a path bound from the host goes through no
   -- link there: one leading out, or climbing, refuses the start rather
   -- than make a file where the link leads.
@@ -724,7 +728,7 @@ local function test_an_unveiled_path_is_bound_at_the_name_given(tmp: string)
   for _, placed in ipairs({ "/tree/out/new.txt", "/tree/up/new.txt", "/tree/out" }) do
     local escaped, _, escaped_errno = process.spawn({ path = probe, argv = { probe }, cwd = "/", sandbox = { unveil = { reads = { tree, tree .. "/sub/f", table.unpack(reads) },
         at = { [tree] = "/tree", [tree .. "/sub/f"] = placed } }, offline = true } })
-    if escaped ~= nil then process.waitpid(escaped, false) end
+    if escaped ~= nil then local _, _ = process.waitpid(escaped, false) end
     assert(escaped == nil, "placed through a link at " .. placed)
     if sys.errno_name(escaped_errno) ~= "ELOOP" then
       refused("unveiling", tostring(sys.errno_name(escaped_errno)), escaped_errno)
@@ -755,7 +759,7 @@ local function test_an_unveiled_path_is_bound_at_the_name_given(tmp: string)
     -- It started above, so it starts here, as it would anywhere.
     error("the host's /proc could not be bound through at")
   end
-  sys.close(proc_report)
+  local _, _ = sys.close(proc_report)
 end
 
 --- An unveiled child is pid 2 of a pid namespace of its own, beneath the
@@ -831,12 +835,12 @@ local function test_an_unveiled_child_s_status_is_its_program_s(tmp: string)
   local children = sys.open("/proc/thread-self/children", sys.O_RDONLY)
   if children ~= nil then
     local listed = sys.read(children, 65536) or ""
-    sys.close(children)
+    local _, _ = sys.close(children)
     for number in listed:gmatch("%d+") do
       local comm = sys.open("/proc/" .. number .. "/comm", sys.O_RDONLY)
       if comm ~= nil then
         local name = sys.read(comm, 64)
-        sys.close(comm)
+        local _, _ = sys.close(comm)
         assert(name ~= "cosmic-init\n", "an init is still a child: " .. number)
       end
     end
@@ -845,7 +849,7 @@ local function test_an_unveiled_child_s_status_is_its_program_s(tmp: string)
   assert(own.code == -1 and own.signal == sys.SIGTERM, "a signal of its own: " .. tostring(own.code))
   local quiet = create(tmp .. "/quiet")
   local sleeping = assert(start_confined(probe, { "sleep", "30000" }, quiet))
-  sys.close(quiet)
+  local _, _ = sys.close(quiet)
   assert(sys.kill(sleeping, sys.SIGTERM))
   local ended = assert(process.waitpid(sleeping, false))
   assert(ended.code == -1 and ended.signal == sys.SIGTERM,
@@ -853,7 +857,7 @@ local function test_an_unveiled_child_s_status_is_its_program_s(tmp: string)
   local ends = assert(sys.pipe())
   local left = assert(start_confined(probe, { "start-then-print", probe, "sleep", "30000" },
     ends.writer))
-  sys.close(ends.writer)
+  local _, _ = sys.close(ends.writer)
   assert(assert(process.waitpid(left, false)).code == 0)
   assert(sys.set_nonblocking(ends.reader, true))
   local read = ""
@@ -870,7 +874,7 @@ local function test_an_unveiled_child_s_status_is_its_program_s(tmp: string)
       assert(errno == sys.EAGAIN, "read: " .. tostring(errno))
     end
   end
-  sys.close(ends.reader)
+  local _, _ = sys.close(ends.reader)
   assert(read == "started\n" and closed, "what it left running outlived it: " .. read)
   -- One it runs starts one more, which outlives it: an orphan.
   local status, said = run_confined(tmp, probe, { "orphan", probe })
@@ -972,12 +976,12 @@ local function test_proc_given_to_write_changes_nothing_of_the_host_s(tmp: strin
   local pid, trouble, errno = process.spawn({ path = probe, argv = { probe, "proc-writes" }, cwd = "/", stdout = report, stderr = report,
     sandbox = { unveil = { reads = without, writes = writes }, offline = true } })
   if pid == nil then
-    sys.close(report)
+    local _, _ = sys.close(report)
     refused("unveiling", trouble, errno)
   end
   assert(assert(process.waitpid(assert(pid), false)).code == 0)
   local said = assert(sys.pread(report, 4096, 0))
-  sys.close(report)
+  local _, _ = sys.close(report)
   assert(said == "sys-read-only\nname-read-only\n", said)
 end
 

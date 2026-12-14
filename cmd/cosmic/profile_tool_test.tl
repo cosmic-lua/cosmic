@@ -151,7 +151,7 @@ local function test_a_profile_leaves_sigterm_to_the_program(tmp: string)
   vars["COSMIC_PROFILE"] = tmp .. "/prof"
   local started = Test.cosmic({ "-e", "local sys = require('cosmic.sys') local Clock = require('cosmic.clock') " ..
       "local s = 0 for i = 1, 5000000 do s = s + i end " ..
-      "print(sys.disposition(sys.SIGTERM, 'ignore')) print(sys.disposition(sys.SIGTERM)) " ..
+      "print(assert(sys.disposition(sys.SIGTERM, 'ignore'))) print(assert(sys.disposition(sys.SIGTERM))) " ..
       "assert(sys.kill(sys.getpid(), sys.SIGTERM)) print('alive', s > 0)" },
     { env = vars, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
   local result = assert(Child.run(started.argv, started.options))

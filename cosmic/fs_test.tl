@@ -103,14 +103,13 @@ local function test_interleaved_writers_have_distinct_temporary_files(tmp: strin
   local real_write = sys.write
   local temporaries: mut {string} = {}
   local nested: boolean = false
-  sys.open_temporary = function(destination: string, mode?: integer): sys.TemporaryFile?, string, integer -- checked: field_fixed
+  sys.open_temporary = function(destination: string, mode?: integer): (sys.TemporaryFile) | (nil, string, integer) -- checked: field_fixed
     local file, trouble, number = real_open_temporary(destination, mode)
-    if file ~= nil then
-      temporaries[#temporaries + 1] = file.path
-    end
-    return file, trouble, number
+    if file == nil then return nil, trouble, number end
+    temporaries[#temporaries + 1] = file.path
+    return file
   end
-  sys.write = function(fd: integer, data: string): integer?, string, integer -- checked: field_fixed
+  sys.write = function(fd: integer, data: string): (integer) | (nil, string, integer) -- checked: field_fixed
     if not nested then
       nested = true
       assert(Fs.write(path, "inner"))
@@ -131,12 +130,13 @@ local function test_write_failure_preserves_destination_and_cleans_its_temp(tmp:
   local real_write = sys.write
   local created: string = ""
   local real_open_temporary = sys.open_temporary
-  sys.open_temporary = function(destination: string, mode?: integer): sys.TemporaryFile?, string, integer -- checked: field_fixed
+  sys.open_temporary = function(destination: string, mode?: integer): (sys.TemporaryFile) | (nil, string, integer) -- checked: field_fixed
     local file, trouble, number = real_open_temporary(destination, mode)
-    if file ~= nil then created = file.path end
-    return file, trouble, number
+    if file == nil then return nil, trouble, number end
+    created = file.path
+    return file
   end
-  sys.write = function(_fd: integer, _data: string): integer?, string, integer -- checked: field_fixed
+  sys.write = function(_fd: integer, _data: string): (integer) | (nil, string, integer) -- checked: field_fixed
     return nil, "injected write failure", 0
   end
   local ok, trouble = Fs.write(path, "new")
@@ -154,21 +154,19 @@ local function test_close_failure_preserves_destination_and_cleans_its_temp(tmp:
   local real_open_temporary = sys.open_temporary
   local created: string = ""
   local injected_fd: integer = -1
-  sys.open_temporary = function(destination: string, mode?: integer): sys.TemporaryFile?, string, integer -- checked: field_fixed
+  sys.open_temporary = function(destination: string, mode?: integer): (sys.TemporaryFile) | (nil, string, integer) -- checked: field_fixed
     local file, trouble, number = real_open_temporary(destination, mode)
-    if file ~= nil then
-      created = file.path
-      injected_fd = file.fd
-    end
-    return file, trouble, number
+    if file == nil then return nil, trouble, number end
+    created = file.path
+    injected_fd = file.fd
+    return file
   end
-  sys.close = function(fd: integer): boolean, string, integer -- checked: field_fixed
+  sys.close = function(fd: integer): (true) | (false, string, integer) -- checked: field_fixed
     if fd == injected_fd then
-      real_close(fd)
+      local _, _ = real_close(fd)
       return false, "injected close failure", 0
     end
-    local ok, trouble, number = real_close(fd)
-    return ok, trouble, number
+    return real_close(fd)
   end
   local ok, trouble = Fs.write(path, "new")
   sys.close = real_close -- checked: field_fixed
@@ -184,12 +182,13 @@ local function test_rename_failure_preserves_destination_and_cleans_its_temp(tmp
   local real_rename = sys.rename
   local real_open_temporary = sys.open_temporary
   local created: string = ""
-  sys.open_temporary = function(destination: string, mode?: integer): sys.TemporaryFile?, string, integer -- checked: field_fixed
+  sys.open_temporary = function(destination: string, mode?: integer): (sys.TemporaryFile) | (nil, string, integer) -- checked: field_fixed
     local file, trouble, number = real_open_temporary(destination, mode)
-    if file ~= nil then created = file.path end
-    return file, trouble, number
+    if file == nil then return nil, trouble, number end
+    created = file.path
+    return file
   end
-  sys.rename = function(_from: string, _to: string): boolean, string, integer -- checked: field_fixed
+  sys.rename = function(_from: string, _to: string): (true) | (false, string, integer) -- checked: field_fixed
     return false, "injected rename failure", sys.EACCES
   end
   local ok, trouble = Fs.write(path, "new")
@@ -231,7 +230,7 @@ local function test_create_failures_name_the_path_and_stay(tmp: string)
   local path = tmp .. "/target"
   local real_write = sys.write
   local file = assert(Fs.create(path))
-  sys.write = function(_fd: integer, _data: string): integer?, string, integer -- checked: field_fixed
+  sys.write = function(_fd: integer, _data: string): (integer) | (nil, string, integer) -- checked: field_fixed
     return nil, "injected write failure", 0
   end
   local ok, trouble = file:write("data")
@@ -253,8 +252,8 @@ local function test_put_rejects_zero_progress(tmp: string)
   local path = tmp .. "/stream"
   local fd = assert(Fs.open_write(path)):release()
   local real_write = sys.write
-  sys.write = function(_fd: integer, _data: string): integer?, string, integer -- checked: field_fixed
-    return 0, "", 0
+  sys.write = function(_fd: integer, _data: string): (integer) | (nil, string, integer) -- checked: field_fixed
+    return 0
   end
   local ok, trouble = Fs.put(fd, "data")
   sys.write = real_write -- checked: field_fixed
@@ -514,7 +513,7 @@ end
 local function test_scratch_holds_its_owner_lock_while_open(tmp: string)
   local scratch <close> = assert(Fs.scratch(tmp))
   local other = assert(sys.open(scratch.path .. "/owner", sys.O_RDWR))
-  local locked = sys.flock(other, "exclusive", 0)
+  local locked, _ = sys.flock(other, "exclusive", 0)
   assert(not locked, "another opener of the owner file must not get its lock")
   local _, _ = sys.close(other)
 end
@@ -531,7 +530,7 @@ local function test_a_flock_of_zero_milliseconds_does_not_wait(tmp: string)
   local quickest = Clock.ms(1)
   for _ = 1, 200 do
     local began = Clock.monotonic_ns()
-    local locked = sys.flock(other, "exclusive", 0)
+    local locked, _ = sys.flock(other, "exclusive", 0)
     local took = Clock.monotonic_ns() - began
     assert(not locked, "the lock is held")
     if took < quickest then quickest = took end
@@ -705,7 +704,7 @@ local function test_read_takes_a_file_in_the_one_read_its_size_asks_for(tmp: str
   assert(Fs.write(path, data))
   local real_read = sys.read
   local reads: integer = 0
-  sys.read = function(fd: integer, count: integer): string?, string, integer -- checked: field_fixed
+  sys.read = function(fd: integer, count: integer): (string) | (nil, string, integer) -- checked: field_fixed
     reads = reads + 1
     return real_read(fd, count)
   end
@@ -738,7 +737,7 @@ end
 local function test_write_resumes_a_short_write(tmp: string)
   local path = tmp .. "/short"
   local real_write = sys.write
-  sys.write = function(fd: integer, bytes: string): integer?, string, integer -- checked: field_fixed
+  sys.write = function(fd: integer, bytes: string): (integer) | (nil, string, integer) -- checked: field_fixed
     return real_write(fd, bytes:sub(1, 3))
   end
   local ok, trouble = Fs.write(path, "abcdefghij")
@@ -787,7 +786,8 @@ local function test_copy_tree_keeps_bytes_modes_times_and_links(tmp: string)
   assert(link_st.mtime == 1500000000 and link_st.mtime_ns == 5,
     tostring(link_st.mtime) .. "." .. tostring(link_st.mtime_ns))
   assert(assert(Fs.readlink(to .. "/dangling")) == "nowhere")
-  assert(sys.chmod(from .. "/sub", 0x1ed) and sys.chmod(to .. "/sub", 0x1ed))
+  assert(sys.chmod(from .. "/sub", 0x1ed))
+  assert(sys.chmod(to .. "/sub", 0x1ed))
 end
 
 --- Names of one file in the tree are names of one file in the copy, a
@@ -820,7 +820,11 @@ local function test_copy_tree_keeps_the_owner_as_root(tmp: string)
   assert(Fs.write(from .. "/sub/file", "f"))
   assert(Fs.symlink("file", from .. "/sub/link"))
   -- Root of a user namespace that maps no other id gives none away.
-  local root = sys.geteuid() == 0 and sys.lchown(from .. "/sub", 4242, 4343) == true
+  local root = false
+  if sys.geteuid() == 0 then
+    local changed, _ = sys.lchown(from .. "/sub", 4242, 4343)
+    root = changed == true
+  end
   if root then
     for _, path in ipairs({ from .. "/sub/file", from .. "/sub/link" }) do
       assert(sys.lchown(path, 4242, 4343))

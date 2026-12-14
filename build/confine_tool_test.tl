@@ -202,7 +202,7 @@ local function refusing_sandboxes(fn: function()): integer
   local process = require("cosmic.internal.process")
   local spawn = process.spawn
   local refused = 0
-  process.spawn = function(options: raw_process.SpawnOptions): integer?, string, integer, string? -- checked: field_fixed
+  process.spawn = function(options: raw_process.SpawnOptions): (integer) | (nil, string, integer, string?) -- checked: field_fixed
     if options.sandbox ~= nil then
       refused = refused + 1
       return nil, "Operation not permitted", sys.EPERM, "namespace"

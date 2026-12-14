@@ -21,20 +21,20 @@ local process = require("cosmic.internal.process")
 
 --- What the case `args` printed in a fake started with `rlimits`, or nil and why
 --- the start was refused.
-local function run(tmp: string, rlimits: {string:integer}, args: {string}): string?, string, integer
+local function run(tmp: string, rlimits: {string:integer}, args: {string}): (string) | (nil, string, integer)
   local program = assert(Fake.build(tmp .. "/fake", "build.rlimits_child_fake"))
   local path = tmp .. "/said"
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
   local pid, trouble, errno = process.spawn({ path = program, argv = { program, table.unpack(args) }, stdout = output,
     stderr = output, sandbox = { rlimits = rlimits } })
   if pid == nil then
-    sys.close(output)
+    local _, _ = sys.close(output)
     return nil, trouble, errno
   end
   local status = assert(process.waitpid(pid, false))
-  sys.close(output)
+  local _, _ = sys.close(output)
   assert(status.code == 0, "the fake ended " .. tostring(status.code) .. ": " .. tostring((assert(Fs.read(path)))))
-  return (assert(Fs.read(path))), "", 0
+  return (assert(Fs.read(path)))
 end
 
 local function test_every_limit_is_the_childs_soft_and_hard(tmp: string)

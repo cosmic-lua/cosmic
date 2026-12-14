@@ -1,4 +1,4 @@
---- A checked run fails for a parameter declared under cosmic/ that the hook met, even where a `pcall` swallowed the raise.
+--- A checked run fails for a parameter declared under cosmic/ (or a return or field written in its code) that the hook met, even where a `pcall` swallowed the raise.
 local Test = require("cosmic.test")
 local TypeViolations = require("build.type_violations")
 local worker = require("build.test_worker")
@@ -22,6 +22,21 @@ local function test_a_row_that_is_no_library_parameter_fails_nothing()
   assert(TypeViolations.library({ row("parameter", "parameter x of F (build/f.tl:1)"),
     row("field", "field y (cosmic/a.tl:9)"), row("return", "return value 1 (cosmic/a.tl:9)"),
     row("fact", "x") }) == "")
+end
+
+local function test_a_return_or_field_in_library_code_is_named_and_one_in_a_test_is_not()
+  local function at(kind: string, place: string, test?: string): TypeViolations.Row
+    return { kind = kind, at = place, target = kind .. " y", declared = "string", actual = "table",
+      test = test or "cosmic.a_test test_f" }
+  end
+  for _, kind in ipairs({ "return", "field" }) do
+    local line = TypeViolations.library({ at(kind, "cosmic/a.tl:9") })
+    assert(line == "type violation: cosmic/a.tl:9: " .. kind .. " y declared string, got table (met by cosmic.a_test test_f)",
+      line)
+    assert(TypeViolations.library({ at(kind, "cosmic/a_test.tl:9"), at(kind, "build/a.tl:9") }) == "")
+    assert(TypeViolations.library({ at(kind, "cosmic/boundary_hook_fake.tl:9") }) ~= "")
+    assert(TypeViolations.library({ at(kind, "cosmic/boundary_hook_fake.tl:9", "build.boundary_hook_test test_f") }) == "")
+  end
 end
 
 --- A call whose raise is swallowed, as the library's own `pcall` swallows one.

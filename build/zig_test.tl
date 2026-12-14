@@ -468,8 +468,8 @@ end
 
 local function test_boot_lock_classifies_the_begin_result_not_its_reason(tmp: string)
   local real_open, real_kind = Sqlite.open, sys.flock_kind
-  sys.flock_kind = function(_fd: integer): string?, string, integer -- checked: field_fixed
-    return "apart", "", 0
+  sys.flock_kind = function(_fd: integer): (string) | (nil, string, integer) -- checked: field_fixed
+    return "apart"
   end
   local outcomes: {Failure} = {
     Failure.coded("another connection owns it", Sqlite.BUSY, Sqlite.BUSY),
@@ -530,12 +530,13 @@ local function test_snapshot_names_a_same_size_rewrite_with_preserved_mtime(tmp:
   assert(Fs.set_mtime(path, 0, 0))
   local stat = sys.stat
   local tick = 1
-  sys.stat = function(name: string): sys.Stat?, string, integer -- checked: field_fixed
+  sys.stat = function(name: string): (sys.Stat) | (nil, string, integer) -- checked: field_fixed
     local st, trouble, errno = stat(name)
-    if st ~= nil and name == path then
-      return { ...st, ctime = 100, ctime_ns = tick }, trouble, errno
+    if st == nil then return nil, trouble, errno end
+    if name == path then
+      return { ...st, ctime = 100, ctime_ns = tick }
     end
-    return st, trouble, errno
+    return st
   end
   local ok, trouble = pcall(function()
     local was = assert(Fs.stat(path))

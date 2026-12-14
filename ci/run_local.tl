@@ -34,8 +34,8 @@ local record Local
     mut proc_user: function(name: string): Proc.User?, string
     mut signal_guard: function(): Signal.Guard?, string
     mut sys_getuid: function(): integer
-    mut sys_mkdtemp: function(template: string): string?, string, integer
-    mut sys_pread: function(fd: integer, count: integer, offset: integer): string?, string, integer
+    mut sys_mkdtemp: function(template: string): (string) | (nil, string, integer)
+    mut sys_pread: function(fd: integer, count: integer, offset: integer): (string) | (nil, string, integer)
   end
   --- The calls in force: the library's, until a test assigns its own to a field and puts the library's back.
   calls: function(): Calls
@@ -76,8 +76,18 @@ local current: Local.Calls = {
     return guard, ""
   end,
   sys_getuid = sys.getuid,
-  sys_mkdtemp = sys.mkdtemp,
-  sys_pread = sys.pread,
+  -- Bound and given back, on both checkers: the pinned release declares one list `string?, string, integer`, this
+  -- checkout two, the string alone or the failure.
+  sys_mkdtemp = function(template: string): (string) | (nil, string, integer)
+    local path, why, errno = sys.mkdtemp(template)
+    if path == nil then return nil, why, errno end
+    return path
+  end,
+  sys_pread = function(fd: integer, count: integer, offset: integer): (string) | (nil, string, integer)
+    local read, why, errno = sys.pread(fd, count, offset)
+    if read == nil then return nil, why, errno end
+    return read
+  end,
 }
 
 function Local.calls(): Local.Calls

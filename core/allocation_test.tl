@@ -96,7 +96,7 @@ end
 local function test_readdir_releases_its_directory_whenever_an_allocation_fails(tmp: string)
   assert(sys.mkdir(tmp .. "/d"))
   for i = 1, 40 do
-    sys.close((assert(sys.open(tmp .. "/d/entry-" .. tostring(i), sys.O_CREAT | sys.O_WRONLY, 420))))
+    local _, _ = sys.close((assert(sys.open(tmp .. "/d/entry-" .. tostring(i), sys.O_CREAT | sys.O_WRONLY, 420))))
   end
   local before = AllocationFixture.next_descriptor(tmp)
   local ended = AllocationFixture.under_every_failure(function()
@@ -148,7 +148,7 @@ local function test_open_temporary_closes_its_descriptor_whenever_an_allocation_
   end, function()
     local value = received
     if value ~= nil then
-      sys.close(value.fd)
+      local _, _ = sys.close(value.fd)
       received = nil
       opened = opened + 1
     end
@@ -185,8 +185,8 @@ local function test_pipe_leaves_no_end_open_whenever_an_allocation_fails(tmp: st
   end, function()
     local pipe = received
     if pipe ~= nil then
-      sys.close(pipe.reader)
-      sys.close(pipe.writer)
+      local _, _ = sys.close(pipe.reader)
+      local _, _ = sys.close(pipe.writer)
       received = nil
       made = made + 1
     end
@@ -1504,8 +1504,8 @@ local function test_openpty_closes_both_descriptors_whenever_an_allocation_fails
   end, function()
     local pty = received
     if pty ~= nil then
-      sys.close(pty.master)
-      sys.close(pty.slave)
+      local _, _ = sys.close(pty.master)
+      local _, _ = sys.close(pty.slave)
       received = nil
     end
   end)
@@ -1562,7 +1562,10 @@ local function test_descriptor_census_sees_a_descriptor_above_the_lowest_free(tm
   local lowest = original
   local high = original + 32
   while true do
-    local ok, flags = pcall(sys.fd_flags, high)
+    local ok, flags = pcall(function(): integer?
+      local got, _ = sys.fd_flags(high)
+      return got
+    end)
     if ok and flags == nil then break end
     high = high + 1
   end

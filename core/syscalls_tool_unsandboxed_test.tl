@@ -105,30 +105,31 @@ local function test_a_sandbox_the_platform_lacks_is_refused(tmp: string)
     assert(pid == nil and (errno == sys.ENOSYS or errno == sys.EPERM or errno == sys.EACCES or
       errno == sys.EINVAL or errno == sys.ENOSPC), tostring(index) .. ": " .. tostring(trouble))
   end
-  assert(not process.subreaper(), "there is no subreaper to be")
+  local became, _ = process.subreaper()
+  assert(not became, "there is no subreaper to be")
 end
 
 --- `exit_watch`'s descriptor is readable once its child has exited, and
 --- not before; a pid reaped has none to give. The child is this program, reading its stdin to the
 --- end: it exits once this process closes the other end.
 local function test_an_exit_watch_is_readable_once_its_child_exits()
-  Test.raises(function() process.exit_watch(0) end, "pid is out of range")
+  Test.raises(function() local _, _ = process.exit_watch(0) end, "pid is out of range")
   local ends = assert(sys.pipe())
   local started = Test.cosmic({ "-e",
     'local Fs = require("cosmic.fs") while assert(Fs.take(0, 4096)) ~= "" do end' })
   local pid = process.spawn({ path = assert(started.argv[1], "Test.cosmic puts the executable first"), argv = started.argv, environment = started.options.env,
     stdin = ends.reader, fds = TestSandboxFixture.spawn_fds(started) })
-  sys.close(ends.reader)
+  local _, _ = sys.close(ends.reader)
   assert(pid, "the child did not start")
   local watch = assert(process.exit_watch(pid))
   assert(assert(sys.poll({ watch }, { sys.POLLIN }, 50))[1] == 0,
     "the watch was readable while its child ran")
-  sys.close(ends.writer)
+  local _, _ = sys.close(ends.writer)
   local ready = assert(sys.poll({ watch }, { sys.POLLIN }, 30000))
   local watched = assert(ready[1], "the poll answers for the watch")
   assert(watched & sys.POLLIN ~= 0, "the child's exit left its watch unreadable")
   assert(process.waitpid(pid, false))
-  sys.close(watch)
+  local _, _ = sys.close(watch)
   local none, _, errno = process.exit_watch(pid)
   assert(none == nil and errno == sys.ESRCH, "a reaped child's pid was watched")
 end

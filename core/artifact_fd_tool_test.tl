@@ -83,17 +83,18 @@ local relaunch = assert(require("cosmic.proc").relaunch())
 local fd = assert(relaunch.fds[assert(math.tointeger(tonumber(relaunch.env["COSMIC_PORTABLE_ARTIFACT_FD"])))])
 local link = "/proc/self/fd/" .. tostring(fd)
 if sys.stat(link) == nil then link = "/dev/fd/" .. tostring(fd) end
-local function said(what: string, ok: (integer | boolean)?, errno: integer)
-  if ok is integer then sys.close(ok) end
+local function said(what: string, ok: (integer | boolean)?, errno?: integer)
+  if ok is integer then local _, _ = sys.close(ok) end
   print(what .. " " .. (if ok == nil or ok == false then tostring(errno) else "done" end))
 end
 local written, _, written_errno = sys.open(link, sys.O_WRONLY | sys.O_APPEND)
 said("write", written, written_errno)
-if sys.stat(link) ~= nil then
+local linked, _ = sys.stat(link)
+if linked ~= nil then
   local fd2 = sys.open(link, sys.O_WRONLY | sys.O_APPEND)
   if fd2 ~= nil then
-    sys.write(fd2, "x")
-    sys.close(fd2)
+    local _, _ = sys.write(fd2, "x")
+    local _, _ = sys.close(fd2)
   end
 end
 local read_write, _, read_write_errno = sys.open(link, sys.O_RDWR)
@@ -162,7 +163,7 @@ local function test_the_artifact_reached_by_names_is_not_refused(tmp: string)
   local script = { 'local sys = require("cosmic.sys")' }
   for _, name in ipairs(names) do
     script[#script + 1] = string.format("do local fd, _, e = sys.open(%q, sys.O_RDONLY) " ..
-        "print(if fd ~= nil then 'open' else tostring(e) end) if fd ~= nil then sys.close(fd) end end", name)
+        "print(if fd ~= nil then 'open' else tostring(e) end) if fd ~= nil then local _, _ = sys.close(fd) end end", name)
   end
   local env: mut {string: string} = {}
   for name, value in pairs(relaunch.env) do env[name] = value end
@@ -185,7 +186,9 @@ end
 local function test_descriptor_passing_refuses_an_open_alias_of_the_artifact()
   local artifact = assert(Proc.executable())
   local fd = assert(sys.open(artifact, sys.O_RDONLY))
-  local ok, why = pcall(socket.sendfds, 0, { fd })
+  local ok, why = pcall(function()
+    local _, _ = socket.sendfds(0, { fd })
+  end)
   assert(sys.close(fd))
   assert(not ok and tostring(why):find("retained artifact descriptor", 1, true) ~= nil,
     "an artifact alias was not refused: " .. tostring(why))
@@ -230,7 +233,9 @@ local function test_descriptor_receive_refuses_and_closes_an_artifact_alias(tmp:
   assert(socket.wait(receiver:fd(), false, 5000))
   local before_fd = assert(sys.open(tmp .. "/probe", sys.O_CREAT | sys.O_RDWR, 420))
   assert(sys.close(before_fd))
-  local ok, why = pcall(socket.recvfds, receiver:fd(), 1)
+  local ok, why = pcall(function()
+    local _, _ = socket.recvfds(receiver:fd(), 1)
+  end)
   assert(not ok and tostring(why):find("retained artifact descriptor", 1, true) ~= nil,
     "a received artifact alias was not refused: " .. tostring(why))
   collectgarbage("collect")

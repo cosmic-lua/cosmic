@@ -34,7 +34,8 @@ local function marking(tmp: string): string
 end
 
 local function alive(pid: integer): boolean
-  return sys.kill(pid, 0) == true
+  local running, _ = sys.kill(pid, 0)
+  return running == true
 end
 
 --- A `stop` that gives up, failing the test, past the deadline.

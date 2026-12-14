@@ -675,7 +675,7 @@ COSMIC_SYSCALL(rand_draw, 5);
  * ---@param path string the executable to run
  * ---@param argv {string} the arguments, the program's own name first
  * ---@param environment {string:string} the environment the program starts with
- * ---@return boolean ok false, since the call returns only on failure
+ * ---@return false ok false, since the call returns only on failure
  * ---@return string error what went wrong
  * ---@return integer errno the error number
  */

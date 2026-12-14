@@ -181,7 +181,7 @@ function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
     end
     sys.exit = function(_?: integer) refuse("sys.exit") end -- checked: field_fixed
     sys.execve = function(_: string, _: {string}, _: {string:string}): -- checked: field_fixed
-        boolean, string, integer
+        false, string, integer
       refuse("sys.execve")
     end
     Store.attach = function(_: string, _?: Store.AttachOptions): (true) | (nil, Failure) -- checked: field_fixed
