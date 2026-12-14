@@ -709,10 +709,17 @@ as it is. A declared record is not, since a value of it may hold other fields.
 
 An empty literal with no type (`local rows = {}`, or one of several locals: `local total, rows = 0, {}`) takes its
 type from the first thing stored in it: `rows[#rows + 1] = row` or `table.insert(rows, row)` makes an array of the
-row, and `seen[name] = true` a map of the key. A field written first (`counts.ok = 1`) makes a map of string, whose
-fields that local writes and reads as the keys of their names: `counts.ok` is `counts["ok"]`, an `integer?` where read.
-Another name for the map reads it by key, as any map is read (`map_field`). A read of it before any store, where no
-array or map is wanted, is `literal_needs_type`. One that is never stored in nor read is left as it is, like any other local that is never read.
+row, and `seen[name] = true` a map of the key. A field written first makes a map of string. The local's fields are
+then the keys of their names, and a read of one may be nil:
+
+```teal
+local counts = {}
+counts.ok = 1 -- counts is mut {string: integer}
+counts.failed = (counts.failed or 0) + 1
+```
+
+Another name for the map reads it by key, as any map is read (`map_field`). A read of the local before any store, where
+no array or map is wanted, is `literal_needs_type`. One that is never stored in nor read is left as it is, like any other local that is never read.
 
 ## a record type in braces
 

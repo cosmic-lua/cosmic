@@ -738,9 +738,10 @@ local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: bool
   end
   local t: Type = ctx.invalid
   local at = ctx.spine[#ctx.spine]
-  local held = if ctx.unfilled_n > 0 and at ~= nil and #ctx.spine > base and at.kind == "Index" and at.object == node then
+  local held = if ctx.unfilled_n > 0 and at ~= nil and #ctx.spine > base and (at.kind == "Index" or at.kind == "Field") and
+      at.object == node then
     Unfilled.held_by_key(ctx, node, at, function(): Type
-      return quiet_key(ctx, at.key)
+      return if (at.kind == "Index") then quiet_key(ctx, at.key) else ctx.store:atom("string") end
     end)
     else
     nil

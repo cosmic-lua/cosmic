@@ -60,6 +60,9 @@ local function test_a_field_store_gives_the_map_of_string()
   refused("local c = {}\nc.x = 1\nc.y = \"s\"\n", "not_assignable")
   refused("local c = {}\nc.x = 1\nlocal n: integer = c.x\nprint(n)\n", "nil_not_allowed")
   refused("local c = {}\nc.x = nil\n", "literal_needs_type")
+  -- A field asked of it before the first store, as a key is.
+  typed("local c = {}\nif c.x == nil then\n  c.x = 1\nend\n", "c", "mut {string: integer}")
+  typed("local c = {}\nif not c.x then\n  c.x = true\nend\n", "c", "mut {string: boolean}")
   -- Another name for the map reads it by key, as any map is read.
   refused("local c = {}\nc.x = 1\nlocal d = c\nprint(d.x)\n", "map_field")
   -- A map declared so keeps the rule.
