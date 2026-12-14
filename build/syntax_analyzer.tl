@@ -405,7 +405,7 @@ end
 --- declared inside it, whose returns are that function's.
 local function returns_of(body: Ast.Block): {Ast.Return}
   local out: mut {Ast.Return} = {}
-  Node.walk_until(body, function(node: Ast.Node): boolean
+  Ast.walk(body, function(node: Ast.Node): boolean
     if (node.kind == "Return") then
       out[#out + 1] = node
     end

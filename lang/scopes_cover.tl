@@ -37,10 +37,7 @@ end
 local function survey(chunk: Ast.Chunk): Found
   local found: Found = { names = {}, types = {}, bindings = {}, members = {}, colons = {}, functions = { [chunk.id] = true } }
   local parents: mut {integer: Ast.Node} = {}
-  local stack: mut {Ast.Node} = { chunk }
-  while #stack > 0 do
-    local node = stack[#stack]
-    stack[#stack] = nil
+  Ast.walk(chunk, function(node: Ast.Node): boolean
     if (node.kind == "Name") then
       found.names[#found.names + 1] = node
     elseif (node.kind == "TypeName") then
@@ -64,19 +61,11 @@ local function survey(chunk: Ast.Chunk): Found
     elseif node.kind == "Fn" or node.kind == "Method" then
       found.functions[base_of(node).id] = true
     end
-    local children: mut {Ast.Node} = {}
     Ast.children(node, function(child: Ast.Node)
-      children[#children + 1] = child
       parents[base_of(child).id] = node
     end)
-    while true do
-      local child = table.remove(children)
-      if child == nil then
-        break
-      end
-      stack[#stack + 1] = child
-    end
-  end
+    return true
+  end)
   return found
 end
 

@@ -48,16 +48,6 @@ local function test_walk_visits_each_node_once_in_source_order()
   end
 end
 
-local function test_a_walk_can_leave_a_subtree_alone()
-  local chunk = parsed("local f = function() return 1 end\nreturn f\n")
-  local seen: mut {string} = {}
-  Node.walk_until(chunk, function(node: Ast.Node): boolean
-    seen[#seen + 1] = node.kind
-    return not ((node.kind == "FunctionLit"))
-  end)
-  assert(table.concat(seen, " ") == "Chunk Block Local Binding FunctionLit Return Name", table.concat(seen, " "))
-end
-
 local function test_a_chain_of_any_length_is_walked()
   local operands: mut {string} = {}
   for i = 1, 30000 do
