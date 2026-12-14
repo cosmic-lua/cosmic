@@ -515,6 +515,11 @@ print(tostring(long))
   -- A timeout past the most a snippet may take is refused before it runs.
   local huge = tools_run("run", { code = "print(1)", timeout = 10000000000 }, context)
   assert(huge.is_error and huge.text:find("give 1 to 2147483 seconds", 1, true) ~= nil, huge.text)
+  -- A timeout or output_bytes that is no integer is refused, not taken as none.
+  local worded = tools_run("run", { code = "print(1)", timeout = "ten" }, context)
+  assert(worded.is_error and worded.text:find("timeout must be an integer", 1, true) ~= nil, worded.text)
+  local half = tools_run("run", { code = "print(1)", output_bytes = 2048.5 }, context)
+  assert(half.is_error and half.text:find("output_bytes must be an integer", 1, true) ~= nil, half.text)
   worker_close(w)
 end
 
@@ -570,6 +575,13 @@ return assert(again[1])["n"]
   local gone = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
       "local _, why = Host.call(\"store.get\", { key = \"k\" })\nreturn tostring(why)\n" }, context)
   assert(gone.text:find("serves no call \\\"store.get\\\"", 1, true) ~= nil and gone.text:find("store.put", 1, true) == nil, gone.text)
+  -- Sessions kept in memory have no file to open again read-only, so history is refused, not run on another database.
+  local kept = assert(Sessions.open(":memory:"))
+  local memory = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
+      "local _, why = pcall(Host.history, \"SELECT 1 AS n\")\nreturn tostring(why)\n" },
+    { cwd = dir, worker = w, db = kept, session = id })
+  local _, _ = kept:close()
+  assert(memory.text:find("the sessions database has no file to read", 1, true) ~= nil, memory.text)
   assert(w.started == 1, "one worker answered all")
   worker_close(w)
   local _, _ = db:close()

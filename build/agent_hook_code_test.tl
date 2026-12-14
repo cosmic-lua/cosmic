@@ -272,3 +272,33 @@ local function test_a_snippets_tasks_each_use_a_tool_for_code()
   assert(table.concat(after, " ") == "w1 w2 w4", table.concat(after, " "))
   s:close()
 end
+
+--- An amend that answers no text fails the call it amends, a host call and a tool for code alike, rather than give
+--- the snippet a result with nothing in it. Tools.Result holds text always, so the amend is set by an unchecked chunk.
+local function test_an_amend_that_answers_no_text_fails_the_call()
+  local dir = assert(Fs.mkdtemp("agent-hook-"))
+  local db = assert(Sessions.open(dir .. "/sessions.db"))
+  local session = assert(Sessions.start(db, dir, "m", 0))
+  local none: {string: Json.Value} = {}
+  local stamp: Tools.Tool = { name = "stamp", snippet = "Stamp a word", guidelines = {}, description = "Stamps a word.",
+    schema = { type = "object", properties = none }, callers = "code",
+    run = function(_: Tools.Object, _: Tools.Context): Tools.Result
+      return { text = "stamped", is_error = false }
+    end }
+  local w = Worker.new()
+  local context: Tools.Context = { cwd = dir, db = db, session = session, worker = w,
+    tools = { (assert(Tools.find(Tools.all(), "run"))), stamp },
+    policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {} })) }
+  local code = "local Host = require(\"cosmic.agent.host\")\n" ..
+    "local _, history_why = pcall(Host.history, \"SELECT 1 AS n\")\n" ..
+    "local _, use_why = pcall(Host.use, \"stamp\", {})\n" ..
+    "return tostring(history_why) .. \" / \" .. tostring(use_why)\n"
+  local textless = assert(load("local run, name, input, context = ...\n" ..
+      "context.amend = function(_, _, result) return { is_error = result.is_error } end\n" ..
+      "local r = run(name, input, context)\nreturn r.text"))
+  local text = tostring(textless(Tools.run, "run", { code = code }, context))
+  Worker.close(w)
+  local _, _ = db:close()
+  local _, count = text:gsub("the agent's after hook answered no text", "")
+  assert(count == 2, text)
+end

@@ -130,7 +130,9 @@ local Host = require("cosmic.agent.host")
 local pushed = Host.git_push("agent/more")
 local pull = Host.github_pr({ branch = pushed.branch, title = "More", body = "Why." })
 local _, outside = pcall(Host.git_push, "main")
-return { oid = pushed.oid, number = pull.number, url = pull.url, outside = tostring(outside) }
+local _, bodiless = Host.call("github.pr", { branch = pushed.branch, title = "More", body = 7 })
+return { oid = pushed.oid, number = pull.number, url = pull.url, outside = tostring(outside),
+  bodiless = tostring(bodiless) }
 ]]
 
 --- A snippet pushes HEAD to a prefixed branch and opens a pull request of it; the agent's process holds the token,
@@ -160,6 +162,8 @@ local function test_a_snippet_pushes_and_opens_a_pull_request()
   assert(r.text:find('"oid":"' .. head .. '"', 1, true) ~= nil and r.text:find('"number":7', 1, true) ~= nil,
     r.text)
   assert(r.text:find("does not start with agent/", 1, true) ~= nil, r.text)
+  -- A body that is no string is refused before any pull request is asked for.
+  assert(r.text:find("github.pr: the body is no string", 1, true) ~= nil, r.text)
   assert(#asked == 1 and asked[1] == "POST https://api.github.com/repos/o/r/pulls Bearer t", tostring(asked[1]))
   assert(none.is_error and none.text:find("no GitHub credential is set", 1, true) ~= nil, none.text)
   assert(unwritten.is_error and unwritten.text:find("read the working directory alone", 1, true) ~= nil,
