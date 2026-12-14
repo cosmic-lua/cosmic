@@ -2,8 +2,8 @@
 --- ([`cmd.cosmic.fetch.Io.script`]: a canned reply per connection, so no test reaches the
 --- network), refusals on a local port closed for them, and real https
 --- starts against a TLS server of the test's own on loopback. Like
---- cosmic/http_test.tl it declares only loopback, so it is keyed and
---- runs offline. The program run as a process is cmd/cosmic/fetch_tool_test.tl's.
+--- cosmic/http_test.tl it declares only loopback (and reads the TLS
+--- fixtures), so it is keyed and runs offline. The program run as a process is cmd/cosmic/fetch_tool_test.tl's.
 
 local Array = require("cosmic.array")
 local Signal = require("cosmic.signal")
@@ -323,14 +323,16 @@ local function test_a_real_https_start_refuses_a_redirect_to_http_and_follows_on
     end
     return run(all)
   end
-  local plain = "http://127.0.0.1:1/plain"
+  local closed = "127.0.0.1:" .. tostring(closed_port())
+  local plain = "http://" .. closed .. "/plain"
   serving_tls({ ["/down"] = reply("302 Found", "Location: " .. plain .. "\r\n") }, function(base: string)
     local refused = fetched({ base .. "/down" })
     assert(refused.code == 5 and refused.out == "", tostring(refused.code) .. " " .. refused.err)
     assert(refused.err:find("refused a redirect from https to http", 1, true) ~= nil, refused.err)
-    -- Allowed, the hop is attempted: port 1 of loopback refuses it.
+    -- Allowed, the hop is attempted: the closed port refuses it.
     local allowed = fetched({ "--allow-downgrade", base .. "/down" })
     assert(allowed.code == 5 and allowed.err:find("refused a redirect", 1, true) == nil, allowed.err)
+    assert(allowed.err:find(closed, 1, true) ~= nil, allowed.err)
   end)
   serving_tls({
     ["/a"] = reply("302 Found", "Location: /b\r\n"),
