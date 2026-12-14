@@ -35,10 +35,7 @@ end
 --- record` inside a function) are declared under a name no other module can write.
 local function in_bodies(chunk: Ast.Chunk): {integer: boolean}
   local inside: mut {integer: boolean} = {}
-  local pending: mut {Ast.Node} = { chunk }
-  while #pending > 0 do
-    local node = assert(pending[#pending])
-    pending[#pending] = nil
+  local function visit(node: Ast.Node): boolean
     if (node.kind == "Fn") then
       local body = node.body
       for i = body.first, body.last do
@@ -46,14 +43,15 @@ local function in_bodies(chunk: Ast.Chunk): {integer: boolean}
       end
       -- Its parameters and returns are read; its body is not, nor anything nested in it.
       for _, p in ipairs(node.params) do
-        pending[#pending + 1] = p
+        Ast.walk(p, visit)
       end
       local rets = node.rets
-      if rets ~= nil then pending[#pending + 1] = rets end
-    else
-      Ast.children(node, function(child: Ast.Node) pending[#pending + 1] = child end)
+      if rets ~= nil then Ast.walk(rets, visit) end
+      return false
     end
+    return true
   end
+  Ast.walk(chunk, visit)
   return inside
 end
 

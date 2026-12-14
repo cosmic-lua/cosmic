@@ -52,9 +52,6 @@ local record Node
   --- order of the nodes' ids).
   walk: function(root: Ast.Node, visit: function(Ast.Node))
 
-  --- As [`Node.walk`], and where `visit` returns false the nodes under that node are not visited.
-  walk_until: function(root: Ast.Node, visit: function(Ast.Node): boolean)
-
   --- The nodes directly under `node`, in source order.
   children: function(node: Ast.Node): {Ast.Node}
 
@@ -147,33 +144,8 @@ function Node.children(node: Ast.Node): {Ast.Node}
   return out
 end
 
-function Node.walk_until(root: Ast.Node, visit: function(Ast.Node): boolean)
-  local stack: mut {Ast.Node} = { root }
-  -- One buffer for each node's children, emptied as they go on the stack, rather than a table made for each node: a walk
-  -- of a tree meets every node, and a build walks every tree several times.
-  local kids: mut {Ast.Node} = {}
-  local function push(child: Ast.Node)
-    kids[#kids + 1] = child
-  end
-  while #stack > 0 do
-    local node = stack[#stack]
-    stack[#stack] = nil
-    if visit(node) then
-      Ast.children(node, push)
-      -- The children are met in source order and go on in the reverse, so that the first is the next node taken.
-      while true do
-        local child = table.remove(kids)
-        if child == nil then
-          break
-        end
-        stack[#stack + 1] = child
-      end
-    end
-  end
-end
-
 function Node.walk(root: Ast.Node, visit: function(Ast.Node))
-  Node.walk_until(root, function(node: Ast.Node): boolean
+  Ast.walk(root, function(node: Ast.Node): boolean
     visit(node)
     return true
   end)

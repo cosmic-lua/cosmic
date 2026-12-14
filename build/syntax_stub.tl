@@ -96,7 +96,7 @@ end
 
 --- The bodies of `stat` left out, in source order. What a body left out holds is not walked.
 local function bodies_of(chunk: Ast.Chunk, stat: Ast.Stat, found: mut {Span})
-  Node.walk_until(stat, function(node: Ast.Node): boolean
+  Ast.walk(stat, function(node: Ast.Node): boolean
     local span: Span? = nil
     if (node.kind == "LocalFunction") then
       span = body_span(chunk, node.fn.body, node.fn.rets, false)

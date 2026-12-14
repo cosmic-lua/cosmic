@@ -166,9 +166,7 @@ local function type_facts(program: Declarations.Program, result: Driver.Outcome,
   local kinds: mut {integer: string} = {}
   local refused: mut {string} = {}
   local library = program.globals["table"]
-  -- Every node, the walk's own list growing as it goes.
-  local nodes: mut {Ast.Node} = { result.chunk.body }
-  for _, node in ipairs(nodes) do
+  Ast.walk(result.chunk.body, function(node: Ast.Node): boolean
     if (node.kind == "TypeName") then
       local t = lowered.types[node.id]
       if t ~= nil then
@@ -203,15 +201,14 @@ local function type_facts(program: Declarations.Program, result: Driver.Outcome,
         refused[#refused + 1] = where .. "no type was lowered for this test"
       end
       if why ~= nil and tokens.y[at] ~= nil then
-        refused[#refused + 1] = tostring(Lexer.y(tokens, at)) .. ":" .. tostring(Lexer.x(tokens, at)) ..
+        local line = tostring(Lexer.y(tokens, at)) .. ":" .. tostring(Lexer.x(tokens, at)) ..
           ": a test the Lua cannot tell: " .. why ..
           " (is_on_record): test a tag (`x.kind == \"...\"`), declare a class, or validate the data"
+        refused[#refused + 1] = line
       end
     end
-    Ast.children(node, function(child: Ast.Node)
-      nodes[#nodes + 1] = child
-    end)
-  end
+    return true
+  end)
   return kinds, refused
 end
 

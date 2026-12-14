@@ -158,10 +158,7 @@ end
 
 function Places.within(chunk: Ast.Chunk, id: integer): {Places.Found}
   local out, add, add_type = collector(chunk)
-  local pending: mut {Ast.Node} = { chunk }
-  while #pending > 0 do
-    local node = assert(pending[#pending])
-    pending[#pending] = nil
+  Ast.any(chunk, function(node: Ast.Node): boolean
     if node.kind == "Block" then
       for _, stat in ipairs(node.stats) do
         local held = declared(stat)
@@ -180,12 +177,12 @@ function Places.within(chunk: Ast.Chunk, id: integer): {Places.Found}
               end
             end
           end
-          return out
+          return true
         end
       end
     end
-    Ast.children(node, function(child: Ast.Node) pending[#pending + 1] = child end)
-  end
+    return false
+  end)
   return out
 end
 

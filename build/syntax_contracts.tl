@@ -1828,7 +1828,7 @@ local function sound_lines(run: Run, errors: {Driver.Problem}): {integer: boolea
       end
     end
     if not tainted then
-      Node.walk_until(statement, function(n: Ast.Node): boolean
+      Ast.walk(statement, function(n: Ast.Node): boolean
         local t = subject.types[Node.base(n).id]
         if (t ~= nil and t.tag == "invalid") or (is_call(n) and callee_fn(run, n) == nil and not is_require(n)) then
           tainted = true
