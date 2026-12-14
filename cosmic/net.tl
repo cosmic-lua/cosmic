@@ -866,33 +866,36 @@ local function connection(address: Net.Address, timeout_ns: integer?): Attempt
   return { socket = socket }
 end
 
---- What [`Net.listen`] opens, with its descriptor; it raises at `level`
---- above its caller.
+--- What [`Net.listen`] opens, with its descriptor, or why not, with
+--- the errno of the system call that failed; it raises at `level` above
+--- its caller.
 local function listening(address: Net.Address, opts: Net.ListenOptions,
-                         level: integer): Opened?, string
+                         level: integer): (Opened) | (nil, Failure)
   local unusable = address_trouble(address)
   if unusable ~= "" then error("net: address must be " .. unusable, level + 1) end
   local backlog = opts.backlog or DEFAULT_BACKLOG
   if backlog < 1 then error("net: backlog must be at least 1", level + 1) end
   Poll.checked_ns(opts.timeout_ns, "net", "timeout_ns", level + 1)
   local socket, trouble, errno = raw.listen(address, backlog)
-  if socket == nil then return nil, named(address) .. ": " .. said(trouble, errno, address) end
+  if socket == nil then
+    -- Where `said` adds to the errno's words, they are kept, and the
+    -- errno lost; elsewhere the failure keeps it.
+    local hinted = errno == 0 or errno == raw.ENAMETOOLONG or errno == raw.EINVAL or errno == raw.EAGAIN or
+      errno == raw.EINTR or errno == raw.ETIMEDOUT
+    if hinted then
+      return nil, Failure.new(named(address) .. ": " .. said(trouble, errno, address))
+    end
+    return nil, Failure.within(Failure.system(errno), named(address))
+  end
   if address.kind ~= "tcp" then
-    return new_listener(socket, Net.unix(assert(address.path)), opts.timeout_ns), ""
+    return new_listener(socket, Net.unix(assert(address.path)), opts.timeout_ns)
   end
   local bound, why = raw.bound(socket:fd())
   if bound == nil then
     local _, _ = socket:close()
-    return nil, named(address) .. ": " .. why
+    return nil, Failure.new(named(address) .. ": " .. why)
   end
-  return new_listener(socket, Net.tcp(assert(bound.host), assert(bound.port)), opts.timeout_ns), ""
-end
-
--- Net.listen, its failure in words.
-local function listen_text(address: Net.Address, opts?: Net.ListenOptions): Net.Listener?, string
-  local opened, why = listening(address, opts or {}, 3)
-  if opened == nil then return nil, why end
-  return opened.listener, ""
+  return new_listener(socket, Net.tcp(assert(bound.host), assert(bound.port)), opts.timeout_ns)
 end
 
 --- Listens at `address`. A unix one makes its socket file, and fails
@@ -902,12 +905,15 @@ end
 --- another listens at; its `address` names the port it has.
 --- A unix path too long to bind whole is bound from its directory,
 --- and raises where the process cannot return to its working directory
---- after. An `address` that is no [`Net.Address`] (a unix one with an
---- empty path, a TCP port past 65535) raises, as does a `backlog` below 1.
+--- after. A failure a system call returned keeps its errno, which
+--- [`sys.errno_name`] names: EADDRNOTAVAIL for an address no interface
+--- has, EAFNOSUPPORT for IPv6 where the kernel has it off. An `address`
+--- that is no [`Net.Address`] (a unix one with an empty path, a TCP
+--- port past 65535) raises, as does a `backlog` below 1.
 function Net.listen(address: Net.Address, opts?: Net.ListenOptions): (Net.Listener) | (nil, Failure)
-  local value, why = listen_text(address, opts)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  local opened, why = listening(address, opts or {}, 2)
+  if opened == nil then return nil, why end
+  return opened.listener
 end
 
 -- Net.datagram, its failure in words.
@@ -1466,7 +1472,7 @@ local function serving(spec: Net.ServeSpec): boolean, string
     local in_clear = i > #spec.listeners
     local address = if in_clear then clear[i - #spec.listeners] else spec.listeners[i] end
     local opened, trouble = listening(assert(address), {}, 1)
-    if opened == nil then return false, trouble end
+    if opened == nil then return false, tostring(trouble) end
     s.accepts[#s.accepts + 1] = { listener = opened.listener, fd = opened.fd, clear = in_clear, failing = 0 }
     addresses[#addresses + 1] = opened.listener.address
   end

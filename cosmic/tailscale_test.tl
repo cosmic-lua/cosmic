@@ -391,6 +391,50 @@ local function test_connect_refuses_options_that_conflict()
   assert(client == nil and tostring(empty) == "tailscale: the socket path is empty", tostring(empty))
 end
 
+--- The default socket is the system's own: a NAS's or gokrazy's where
+--- the marker of that system is there, the first that exists else.
+local function test_the_default_socket_is_where_the_system_puts_it(tmp: string)
+  local names = assert(require("cosmic.sys").uname())
+  if names.sysname == "Darwin" then
+    assert(Tailscale.default_socket(tmp) == tmp .. "/var/run/tailscaled.socket")
+    return
+  end
+  local function made(root: string, paths: {string}): string
+    for _, path in ipairs(paths) do
+      assert(Fs.mkdirs(root .. path:match("^(.*)/[^/]*$")!, 0x1c0))
+      assert(Fs.write(root .. path, ""))
+    end
+    return root
+  end
+  -- None there: the first, which a call then fails to reach.
+  local bare = made(tmp .. "/bare", {})
+  assert(Tailscale.default_socket(bare) == bare .. "/var/run/tailscale/tailscaled.sock")
+  local run = made(tmp .. "/run", { "/run/tailscale/tailscaled.sock" })
+  assert(Tailscale.default_socket(run) == run .. "/run/tailscale/tailscaled.sock")
+  -- DSM 7's socket, else DSM 6's, else the usual one.
+  local dsm7 = made(tmp .. "/dsm7", { "/usr/syno/x", "/var/packages/Tailscale/var/tailscaled.sock",
+    "/var/run/tailscale/tailscaled.sock" })
+  assert(Tailscale.default_socket(dsm7) == dsm7 .. "/var/packages/Tailscale/var/tailscaled.sock")
+  local dsm6 = made(tmp .. "/dsm6", { "/usr/syno/x", "/var/packages/Tailscale/etc/tailscaled.sock" })
+  assert(Tailscale.default_socket(dsm6) == dsm6 .. "/var/packages/Tailscale/etc/tailscaled.sock")
+  local syno = made(tmp .. "/syno", { "/usr/syno/x" })
+  assert(Tailscale.default_socket(syno) == syno .. "/var/packages/Tailscale/var/tailscaled.sock")
+  local gokrazy = made(tmp .. "/gokrazy", { "/gokrazy/x" })
+  assert(Tailscale.default_socket(gokrazy) == gokrazy .. "/perm/tailscaled/tailscaled.sock")
+  -- QNAP's is under /tmp, taken only from a directory no other user can write in.
+  local qnap = made(tmp .. "/qnap", { "/etc/config/uLinux.conf", "/tmp/tailscale/tailscaled.sock" })
+  assert(Tailscale.default_socket(qnap) == qnap .. "/tmp/tailscale/tailscaled.sock")
+  -- One a group can write in is not taken, nor one reached by a link.
+  assert(Fs.chmod(qnap .. "/tmp/tailscale", 0x1f8))
+  assert(Tailscale.default_socket(qnap) == qnap .. "/var/run/tailscale/tailscaled.sock")
+  local linked = made(tmp .. "/linked", { "/etc/config/uLinux.conf", "/elsewhere/tailscaled.sock", "/tmp/x" })
+  assert(Fs.symlink(linked .. "/elsewhere", linked .. "/tmp/tailscale"))
+  assert(Tailscale.default_socket(linked) == linked .. "/var/run/tailscale/tailscaled.sock")
+  -- A marker that is a file where the system has a directory is not it.
+  local file = made(tmp .. "/file", { "/usr/syno", "/gokrazy" })
+  assert(Tailscale.default_socket(file) == file .. "/var/run/tailscale/tailscaled.sock")
+end
+
 --- A call waits as a task of the run it is made in, so a server's own
 --- handler can ask the daemon while the run goes on: here the stand-in is
 --- served by the very run that asks it, which a call that held the thread

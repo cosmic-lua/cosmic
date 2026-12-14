@@ -7,6 +7,7 @@ local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
 local Server = require("cosmic.http.server")
 local Tailscale = require("cosmic.tailscale")
+local Tailnet = require("cosmic.web.tailnet")
 local Test = require("cosmic.test")
 local Web = require("cosmic.web")
 
@@ -386,7 +387,6 @@ end
 --- Serving through Serve refuses what cannot be served before it asks
 --- any daemon.
 local function test_serving_through_serve_refuses_options_out_of_range()
-  local Tailnet = require("cosmic.web.tailnet")
   Test.raises(function() local _, _ = Tailnet.serving({ via = "serve", port = 0 }) end, "from 1 to 65535")
   Test.raises(function() local _, _ = Tailnet.serving({ via = "funnel", port = 8080 }) end, "443, 8443 and 10000")
   Test.raises(function() local _, _ = Tailnet.serving({ caps = { "example.com/cap/admin" } }) end, "needs via serve")
@@ -448,6 +448,51 @@ local function test_the_middleware_asks_a_daemon_in_the_requests_own_run(tmp: st
   })
   local got = table.concat(said, "|")
   assert(got == "will@example.com Will whois laptop.tail1234.ts.net tagged=false|200|403|403", got)
+end
+
+--- `serving` listens at each of the node's addresses the host can listen
+--- at, and leaves out one it cannot (here one of TEST-NET, which is no
+--- address of this host), rather than fail the serve.
+local function test_serving_leaves_out_an_address_the_host_cannot_listen_at(tmp: string)
+  local function status_of(ips: string): string
+    return '{"Version": "1.90.0", "BackendState": "Running", "MagicDNSSuffix": "", ' ..
+      '"CertDomains": ["box.tail1234.ts.net"], "TailscaleIPs": [' .. ips .. '], ' ..
+      '"Self": {"ID": "nSELF", "HostName": "box", "DNSName": "box.tail1234.ts.net.", "OS": "linux", ' ..
+      '"UserID": 42, "TailscaleIPs": [' .. ips .. '], "Online": true, "Active": false, "ExitNode": false, ' ..
+      '"ExitNodeOption": false, "Relay": "", "CurAddr": "", "LastSeen": "0001-01-01T00:00:00Z"}}'
+  end
+  local ips = '"127.0.0.1", "192.0.2.1"'
+  local said: mut {string} = {}
+  assert(Server.serve{
+    listeners = { Net.unix(tmp .. "/ts.sock") },
+    on_stop = function(_: Net.Server) end,
+    handle = function(req: Server.Request): Server.Reply
+      if req.path == "/localapi/v0/status" then return { status = 200, body = status_of(ips) } end
+      return { status = 404, body = "no match\n" }
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local ts = assert(Tailscale.connect({ socket = assert(Array.at(addresses, 1).path),
+        timeout_ns = Clock.seconds(5) }))
+      local reached, why = Tailnet.serving({ client = ts, port = 8443 })
+      if reached == nil then
+        local text = tostring(why)
+        said[#said + 1] = text
+      else
+        for _, listener in ipairs(reached.listeners) do
+          local text = tostring(listener.host) .. ":" .. tostring(listener.port)
+          said[#said + 1] = text
+        end
+      end
+      ips = '"192.0.2.1"'
+      local none, refused = Tailnet.serving({ client = ts, port = 8443 })
+      local text = if none == nil then tostring(refused) else "listened" end
+      said[#said + 1] = text
+      server:stop()
+    end,
+  })
+  local got = table.concat(said, "|")
+  assert(got:find("^127%.0%.0%.1:8443|web: tailnet: the host can listen at none of the node's addresses: " ..
+      "192%.0%.2%.1:0: Address not available$") ~= nil, got)
 end
 
 --- A peer that a listener on `::` names in IPv6 (`::ffff:100.64.0.2`) is

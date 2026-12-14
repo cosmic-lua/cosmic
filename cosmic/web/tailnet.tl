@@ -99,6 +99,7 @@ local Identities = require("cosmic.web.identity")
 local Request = require("cosmic.web.request")
 local Response = require("cosmic.web.response")
 local Tailscale = require("cosmic.tailscale")
+local sys = require("cosmic.sys")
 local type Tls = require("cosmic.tls")
 local Types = require("cosmic.web.types")
 
@@ -537,8 +538,10 @@ end
 --- presents: each of the node's tailnet addresses at `o.port` (443), and
 --- the certificate of `o.domain`, the node's first name by default,
 --- from the daemon of `o.client`, [`Tailscale.connect`]'s by default.
---- Nil and a Failure where the daemon cannot be asked, the node is not
---- running, or it has no address or no name to get a certificate for.
+--- An address the host cannot listen at (an IPv6 one where the kernel
+--- has IPv6 off) is left out. Nil and a Failure where the daemon cannot
+--- be asked, the node is not running, or it has no address the host can
+--- listen at or no name to get a certificate for.
 --- With `o.via` "serve" or "funnel", it listens at a private unix
 --- socket instead, and the daemon serves the node's name, passing each
 --- request on: see [`Types.TailnetVia`].
@@ -576,15 +579,28 @@ function Tailnet.serving(o: Types.TailnetServe): (Reached) | (nil, Failure)
   if domain == nil then
     return nil, Failure.new("web: tailnet: the node has no name to get a certificate for: enable HTTPS in the tailnet's DNS settings")
   end
+  if #status.addresses == 0 then
+    return nil, Failure.new("web: tailnet: the node has no tailnet address")
+  end
   local listeners: mut {Net.Address} = {}
-  -- TODO: leave out an address the host cannot listen at (an IPv6 one
-  -- where the kernel has IPv6 off) once Net.ServeSpec can take a
-  -- listener that may fail; today one such address fails the serve.
+  local unlistened: mut {string} = {}
   for _, address in ipairs(status.addresses) do
-    listeners[#listeners + 1] = Net.tcp(address, port)
+    -- An address the host has no interface for, or of a family the
+    -- kernel has off (IPv6), is left out so it does not fail the serve:
+    -- a listen at its port 0 tells. Any other failure is the serve's to
+    -- meet, at the real port.
+    local probe, refused = Net.listen(Net.tcp(address, 0))
+    local cause = if probe == nil then sys.errno_name(refused.errno) else "" end
+    if probe ~= nil then local _, _ = probe:close() end
+    if cause == "EADDRNOTAVAIL" or cause == "EAFNOSUPPORT" then
+      unlistened[#unlistened + 1] = tostring(refused)
+    else
+      listeners[#listeners + 1] = Net.tcp(address, port)
+    end
   end
   if #listeners == 0 then
-    return nil, Failure.new("web: tailnet: the node has no tailnet address")
+    return nil, Failure.new("web: tailnet: the host can listen at none of the node's addresses: " ..
+        table.concat(unlistened, "; "))
   end
   return { listeners = listeners, certs = client:certs(domain) }
 end

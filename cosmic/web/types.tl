@@ -711,8 +711,9 @@ local record Types
   --- field is optional.
   --- How [`TailnetServe`] reaches the tailnet.
   enum TailnetVia
-    --- The server listens at each of the node's tailnet addresses and
-    --- presents the node's certificate itself (the default).
+    --- The server listens at each of the node's tailnet addresses (but
+    --- one the host has no interface for, or IPv6 where the kernel has
+    --- it off) and presents the node's certificate itself (the default).
     "listen"
     --- The machine's tailscaled serves HTTPS on the node's name and
     --- passes each request to the server at a unix socket of a private
