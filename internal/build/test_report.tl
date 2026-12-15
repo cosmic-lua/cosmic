@@ -260,6 +260,32 @@ function test_report.stopped_prefix(): string
   return "fuzz stopped: "
 end
 
+--- The line a fuzz property prints, in the output of the worker running it, under a case (FUZZ_CASE,
+--- cosmic/fuzz.tl): the rest of the line is "checked <slug>" where the case names the property, and "skipped <slug>"
+--- where it names another.
+function test_report.case_prefix(): string
+  return "fuzz case: "
+end
+
+--- Why a run under `FUZZ_CASE=case` in which no property checked the case fails, naming the slugs of the properties
+--- that skipped it, sorted and each once; "" when one checked it.
+function test_report.case_unmatched(case: string, checked: integer, skipped: {string}): string
+  if checked > 0 then return "" end
+  local seen: mut {string: boolean} = {}
+  local names: mut {string} = {}
+  for _, name in ipairs(skipped) do
+    if seen[name] == nil then
+      seen[name] = true
+      names[#names + 1] = name
+    end
+  end
+  table.sort(names)
+  local ran = if #names == 0 then "the selected tests ran no fuzz property" else
+    "the selected tests ran " .. table.concat(names, ", ") end
+  return "FUZZ_CASE=" .. case .. " names no property that ran: " .. ran ..
+    "; a case is <property>:<case seed>, as a failure's reproduce line prints it"
+end
+
 --- The one line that says which properties stopped drawing at their time
 --- limit, sorted, or none when none did: what they drew of what was asked.
 function test_report.stopped(entries: mut {string}): {string}

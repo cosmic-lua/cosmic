@@ -205,6 +205,10 @@ local record test_state
     --- What each property a test ran stopped drawing for, said on a line of
     --- its worker's output ([`test_report.stopped_prefix`]), one entry per line.
     stopped: mut {string}
+    --- Under `FUZZ_CASE`: how many properties checked the case, and the slugs of those that skipped it, as the
+    --- tests that passed said on lines of their workers' output ([`test_report.case_prefix`]).
+    mut cases_checked: integer
+    cases_skipped: mut {string}
     --- Whether the run is held ([`Run.held`]).
     held: boolean
     --- The requirements the run's leg promises and the leg's name ([`Run.promises`], [`Run.leg`]), which a

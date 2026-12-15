@@ -88,3 +88,47 @@ local function test_a_deep_run_is_no_bench_run(tmp: string)
   assert(code == 2, out)
   assert(out:find("--fuzz-deep and --bench are runs of their own", 1, true), out)
 end
+
+local function test_a_case_that_no_property_checks_fails_the_run(tmp: string)
+  local root = project(tmp)
+  local out, code = run(root, {}, { FUZZ_CASE = "uncounted:5" })
+  assert(code ~= 0, out)
+  assert(out:find("FUZZ_CASE=uncounted:5 names no property that ran: the selected tests ran counts", 1, true), out)
+  local plain, plain_code = run(root, { "plain_test.tl" }, { FUZZ_CASE = "counts:5" })
+  assert(plain_code ~= 0, plain)
+  assert(plain:find("the selected tests ran no fuzz property", 1, true), plain)
+end
+
+local function test_a_case_a_property_checks_passes_every_time_it_runs(tmp: string)
+  local root = project(tmp)
+  for _ = 1, 2 do
+    local out, code = run(root, {}, { FUZZ_CASE = "counts:5" })
+    assert(code == 0, out)
+    assert(out:find("3 ran, 0 stood", 1, true), out)
+  end
+end
+
+local function test_a_property_with_a_case_of_its_own_checks_no_case_of_the_run(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/own_test.tl", [[
+local Fuzz = require("cosmic.fuzz")
+
+local function test_own_case()
+  local n = Fuzz.run({ name = "mine", case = "mine:1",
+    gen = function(src: Fuzz.Source): string return tostring(src:int(0, 9)) end,
+    check = function(_: string): (boolean, string) return true, "" end })
+  assert(n == 1)
+end
+]]))
+  local out, code = run(root, {}, { FUZZ_CASE = "uncounted:5" })
+  assert(code ~= 0, out)
+  assert(out:find("the selected tests ran counts;", 1, true), out)
+end
+
+local function test_a_shard_is_not_held_to_a_case_another_shard_may_check(tmp: string)
+  local root = project(tmp)
+  for _, shard in ipairs({ "1/2", "2/2" }) do
+    local out, code = run(root, { "--shard", shard }, { FUZZ_CASE = "counts:5" })
+    assert(code == 0, out)
+  end
+end

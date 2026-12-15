@@ -120,6 +120,11 @@ local MIN_BUDGETED <const> = DEFAULT_ITERS
 --- (internal/build/test_report.tl's `stopped_prefix`).
 local STOPPED_PREFIX <const> = "fuzz stopped: "
 
+--- What the line a property prints under `FUZZ_CASE` (not under a `case` of its own) starts with: "checked <slug>" where
+--- the case names it, "skipped <slug>" where it names another. `cosmic test` fails a run under `FUZZ_CASE` in which no
+--- property checked it (internal/build/test_report.tl's `case_prefix`).
+local CASE_PREFIX <const> = "fuzz case: "
+
 --- VM instructions one check may spend: seconds of work even under
 --- coverage, far past what one parse of a small input should need.
 local DEFAULT_BUDGET <const> = 50000000
@@ -680,15 +685,19 @@ end
 --- `run`'s work, with no labels being counted when it starts.
 local function run(p: Fuzz.Property, given_dir?: string): integer
   local case_name, case_seed = named_case(p)
-  -- TODO: a well-formed case naming no property in the file passes
-  -- silently, every property skipping it; the runner could fail a run in
-  -- which none matched, once a test can report such a thing to it.
   for name, share in pairs(p.shares or {}) do
     if not (share > 0 and share <= 1) then
       error(("fuzz %s: the share of %q is %s, not in (0, 1]"):format(p.name, name, tostring(share)), 0)
     end
   end
-  if case_name ~= nil and case_name ~= slug(p.name) then return 0 end
+  if case_name ~= nil then
+    local matched = case_name == slug(p.name)
+    -- Only the run's own case is the runner's: a property's `case` is its test's.
+    if p.case == nil then
+      print(CASE_PREFIX .. (if matched then "checked " else "skipped " end) .. slug(p.name))
+    end
+    if not matched then return 0 end
+  end
   local seed = nonnegative_env("FUZZ_SEED", DEFAULT_SEED)
   local iters = p.iters or nonnegative_env("FUZZ_ITERS", DEFAULT_ITERS)
   -- Fewer inputs than the default, as reproducing one failure asks for,
