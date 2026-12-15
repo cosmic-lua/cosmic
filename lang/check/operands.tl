@@ -14,7 +14,7 @@ local base_of = Context.base_of
 local below = Context.below
 local is_bool = Context.is_bool
 local is_integer_enum = Context.is_integer_enum
-local is_text = Context.is_text
+local all_text = Context.all_text
 local members_of = Context.members_of
 local nilable = Context.nilable
 local peel = Context.peel
@@ -123,7 +123,7 @@ function Operands.arithmetic_operand(ctx: Ctx, node: Ast.Node, t: Type, op: stri
     return 3
   end
   local inner = nilable(t) and ctx.store:non_nil(t) or t -- checked: and_ternary
-  local fix = if is_text(t) then "convert it with `tonumber(" .. text_of(ctx, node) .. ")`" else
+  local fix = if all_text(t) then "convert it with `tonumber(" .. text_of(ctx, node) .. ")`" else
     "use a number: " .. quoted(op) .. " converts nothing" end
   Operands.bad_operand(ctx, node, t, op, "numbers", fix)
   if nilable(t) and inner.tag == "integer" then
@@ -149,20 +149,9 @@ end
 
 --- Whether `t` is a string, as an operand of `..`; reports it where not.
 function Operands.string_operand(ctx: Ctx, node: Ast.Node, t: Type): boolean
-  if is_text(t) or t.tag == "never" then
-    return true
-  end
   -- A union of enums and strings, none of it nil, is a string whichever member it is.
-  -- TODO: take the same union as the operand of `#` and of the orderings, which [`is_text`] refuses where it is not one enum or
-  -- `string`, once a program of the tree writes one.
-  if (t.tag == "union") and not t.nilable then
-    local text = true
-    for _, m in ipairs(t.members) do
-      text = text and is_text(m)
-    end
-    if text then
-      return true
-    end
+  if all_text(t) or t.tag == "never" then
+    return true
   end
   if t.tag == "invalid" then
     return false
@@ -180,7 +169,7 @@ end
 
 --- Whether `t` has a length: a string, an array, a record with an array part.
 function Operands.length_operand(ctx: Ctx, node: Ast.Node, t: Type): boolean
-  if is_text(t) or (t.tag == "array") or t.tag == "never" then
+  if all_text(t) or (t.tag == "array") or t.tag == "never" then
     return true
   elseif t.tag == "invalid" then
     return false
@@ -319,7 +308,7 @@ function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: As
         "or a write to what it indexes)" else
       "" end) ..
       ", so the default is never used: " .. cut
-  elseif is_text(t) then
+  elseif all_text(t) then
     fix = "write the test: `" .. text_of(ctx, node) .. " ~= \"\"`"
   elseif tag == "integer" or tag == "number" then
     fix = "write the test: `" .. text_of(ctx, node) .. " ~= 0`"

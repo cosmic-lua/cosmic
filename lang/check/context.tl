@@ -628,7 +628,22 @@ function Context.is_bool(t: Type): boolean
 end
 
 function Context.is_text(t: Type): boolean
-  return t.tag == "string" or ((t.tag == "named") and t.decl.kind == "enum")
+  return t.tag == "string" or ((t.tag == "named") and t.decl.kind == "enum" and not t.value)
+end
+
+--- Whether `t` is a string whichever value it holds: [`Context.is_text`], or a union of enums and strings with no nil in it.
+function Context.all_text(t: Type): boolean
+  if Context.is_text(t) then
+    return true
+  elseif (t.tag == "union") and not t.nilable then
+    for _, m in ipairs(t.members) do
+      if not Context.is_text(m) then
+        return false
+      end
+    end
+    return true
+  end
+  return false
 end
 
 function Context.is_enum(t: Type): boolean
