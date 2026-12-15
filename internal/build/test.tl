@@ -3213,10 +3213,9 @@ local function select_tests(ctx: Run): integer?
             wanted = true
           end
         end
-        -- A bench run chooses only benches, and a deep fuzz run only fuzz properties: the `fuzz_*` functions, and
-        -- every test of a `*_fuzz_test.tl` file, which calls [`Fuzz.run`] itself.
+        -- A bench run chooses only benches, and a deep fuzz run only fuzz properties: the `fuzz_*` functions.
         local kind_wanted = if ctx.bench ~= nil then test_names.is_bench(name)
-          elseif ctx.fuzz_deep == true then test_names.is_fuzz(name) or m.file:match("_fuzz_test%.tl$") ~= nil
+          elseif ctx.fuzz_deep == true then test_names.is_fuzz(name)
           else true end
         if wanted and kind_wanted then
           chosen[#chosen + 1] = name

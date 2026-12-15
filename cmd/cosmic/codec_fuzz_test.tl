@@ -45,11 +45,11 @@ local function run_cut(coder: codec.Coder, input: string, cuts: string): string?
   return table.concat(out), "", empty
 end
 
-local function test_chunked_encoding_equals_the_whole_string(tmp: string)
+local function fuzz_chunked_encoding_equals_the_whole_string(): Fuzz.Target
+  local properties: mut {Fuzz.Property} = {}
   for _, p in ipairs(PAIRS) do
-    Fuzz.run({
+    properties[#properties + 1] = {
       name = p.name .. " chunked encode",
-      dir = tmp,
       gen = function(src: Fuzz.Source): string
         return Fuzz.pack({ Fuzz.bytes(src, 200), Sources.cuts(src) })
       end,
@@ -64,15 +64,16 @@ local function test_chunked_encoding_equals_the_whole_string(tmp: string)
         return true, ""
       end,
       requires = { "whole groups", "leftover", "empty chunk" },
-    })
+    }
   end
+  return Fuzz.targets(properties)
 end
 
-local function test_chunked_decoding_equals_the_whole_string(tmp: string)
+local function fuzz_chunked_decoding_equals_the_whole_string(): Fuzz.Target
+  local properties: mut {Fuzz.Property} = {}
   for _, p in ipairs(PAIRS) do
-    Fuzz.run({
+    properties[#properties + 1] = {
       name = p.name .. " chunked decode",
-      dir = tmp,
       gen = function(src: Fuzz.Source): string
         local text = Sources.text(src)
         if src:int(0, 2) == 0 then
@@ -96,6 +97,7 @@ local function test_chunked_decoding_equals_the_whole_string(tmp: string)
         return true, ""
       end,
       requires = { "refused", "accepted", "empty chunk" },
-    })
+    }
   end
+  return Fuzz.targets(properties)
 end

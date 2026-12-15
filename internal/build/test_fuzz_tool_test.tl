@@ -132,3 +132,11 @@ local function test_a_shard_is_not_held_to_a_case_another_shard_may_check(tmp: s
     assert(code == 0, out)
   end
 end
+
+local function test_a_deep_run_takes_no_plain_test_of_a_fuzz_test_file(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/loose_fuzz_test.tl", "local function test_loose()\n  assert(true)\nend\n"))
+  local out, code = run(root, { "--fuzz-deep" }, { FUZZ_ITERS = "80" })
+  assert(code == 0, out)
+  assert(out:find("test: 1 test passed", 1, true), out)
+end

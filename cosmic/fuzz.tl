@@ -58,8 +58,7 @@
 ---
 --- A project fuzzes its own parser from a `fuzz_*` function, which a plain
 --- `cosmic test` checks at a few inputs and `cosmic test --fuzz-deep` at
---- many, in a file named
---- `*_fuzz_test.tl`:
+--- many, in any test file (`parse_fuzz_test.tl`, say, beside `parse_test.tl`):
 ---
 --- ```teal
 --- local Fuzz = require("cosmic.fuzz")
@@ -156,11 +155,11 @@ local WHOLE_BYTES <const> = 4096
 --- property, named for it, under this one at the tree's root.
 local CORPUS_ROOT <const> = "testdata/fuzz"
 
---- A property that a test file's `fuzz_*` function returns, made by [`Fuzz.target`]: the test runner checks it
---- ([`Fuzz.run_target`]).
+--- The properties a test file's `fuzz_*` function returns, made by [`Fuzz.target`] or [`Fuzz.targets`]: the test
+--- runner checks them ([`Fuzz.run_target`]).
 local class Target
-  --- The property the runner checks.
-  property: Fuzz.Property
+  --- The properties the runner checks, in order; at least one.
+  properties: {Fuzz.Property}
 end
 
 local record Fuzz
@@ -915,18 +914,41 @@ end
 ---       return Fuzz.target({ name = "parse total", gen = gen, check = check })
 ---     end
 function Fuzz.target(p: Fuzz.Property): Fuzz.Target
-  return { property = p }
+  return { properties = { p } }
 end
 
---- Checks the property `value` holds, a [`Fuzz.Target`] that a `fuzz_*` function returned, as [`Fuzz.run`] does,
---- keeping the input under test in `dir` where the property names no directory of its own.
---- Raises when `value` is no target. The test runner's call of a `fuzz_*` function.
+--- What a test file's `fuzz_*` function returns for the properties `ps` it builds alike, one for each of a list (each
+--- codec, each reader): the test runner checks each in order, as [`Fuzz.target`]'s one. Raises for an empty list.
+---
+---     local function fuzz_each_codec_is_total(): Fuzz.Target
+---       local ps: mut {Fuzz.Property} = {}
+---       for _, name in ipairs(NAMES) do
+---         ps[#ps + 1] = { name = name .. " total", gen = gen, check = checker(name) }
+---       end
+---       return Fuzz.targets(ps)
+---     end
+function Fuzz.targets(ps: {Fuzz.Property}): Fuzz.Target
+  if #ps == 0 then error("fuzz: Fuzz.targets takes at least one property", 2) end
+  local held: mut {Fuzz.Property} = {}
+  for i, p in ipairs(ps) do
+    held[i] = p
+  end
+  return { properties = held }
+end
+
+--- Checks the properties `value` holds, a [`Fuzz.Target`] that a `fuzz_*` function returned, in order, as
+--- [`Fuzz.run`] does, keeping the input under test in `dir` where a property names no directory of its own: the inputs
+--- they drew, together. Raises when `value` is no target. The test runner's call of a `fuzz_*` function.
 function Fuzz.run_target(value: any, dir: string): integer
   if not (value is Target) then
-    error("a fuzz_* function returns a Fuzz.Target, made by Fuzz.target(property), and this returned a " ..
-        type(value), 0)
+    error("a fuzz_* function returns a Fuzz.Target, made by Fuzz.target(property) or Fuzz.targets(properties), " ..
+        "and this returned a " .. type(value), 0)
   end
-  return Fuzz.run(value.property, dir)
+  local n = 0
+  for _, p in ipairs(value.properties) do
+    n = n + Fuzz.run(p, dir)
+  end
+  return n
 end
 
 --- The inputs a run of `target` checks, for another body of its file to
@@ -934,7 +956,7 @@ end
 --- property's corpus, in name order, then `n` drawn as `run` draws them
 --- from `seed` (`FUZZ_SEED`, else 1), so the drawn ones are the inputs a
 --- run checks at iterations 1 through `n`. Raises when the corpus cannot
---- be read, or the generator raises.
+--- be read, the generator raises, or `target` holds more than one property.
 ---
 ---     local function bench_decode_drawn(b: Bench.B)
 ---       local inputs = Fuzz.inputs(fuzz_decode_is_total(), 256)
@@ -944,7 +966,10 @@ end
 ---       end
 ---     end
 function Fuzz.inputs(target: Fuzz.Target, n: integer, seed?: integer): {string}
-  local p = target.property
+  if #target.properties ~= 1 then
+    error(("fuzz: Fuzz.inputs takes a target of one property, and this holds %d"):format(#target.properties), 2)
+  end
+  local p = target.properties[1]
   local inputs: mut {string} = {}
   for _, path in ipairs(corpus_paths(p)) do
     inputs[#inputs + 1] = corpus_input(p, path)

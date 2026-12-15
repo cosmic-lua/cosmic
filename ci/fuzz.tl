@@ -391,8 +391,8 @@ function Fuzz.execute(r: Fuzz.Run): integer
   env["COSMIC_AUTO_BOOT"] = "0"
   env["COSMIC_TEST_TIMEOUT"] = "1200"
   env["FUZZ_SECONDS"] = r.env["FUZZ_SECONDS"] or property_seconds
-  -- A deep run checks each fuzz property of the tree, and each test of a *_fuzz_test.tl file, at the job's
-  -- FUZZ_ITERS, whatever verdict stands for it.
+  -- A deep run checks each fuzz property of the tree (each `fuzz_*` function) at the job's FUZZ_ITERS, whatever
+  -- verdict stands for it.
   local argv: {string} = { BuildPaths.directory(r.root, env) .. executable, "test", "--fuzz-deep" }
   local out = r.temp .. "/fuzz.out"
   -- Streamed to the log as it runs, and kept for the summary: a run

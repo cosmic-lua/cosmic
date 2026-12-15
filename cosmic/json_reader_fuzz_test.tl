@@ -341,8 +341,8 @@ end
 -- option reads, `refused_extended` those another combination of the
 -- options reads, `placed` the refusals that are `decode`'s own message,
 -- held to its line and column, and `placed_json5` those under `json5`.
-local function test_the_reader_agrees_with_decode(tmp: string)
-  Fuzz.run({ name = "json reader", dir = tmp, gen = gen, check = holds,
+local function fuzz_the_reader_agrees_with_decode(): Fuzz.Target
+  return Fuzz.target({ name = "json reader", gen = gen, check = holds,
     requires = { "decoded", "refused", "json5", "hash", "refused_extended", "placed", "placed_json5" },
     shares = { decoded = 0.06, json5 = 0.015, hash = 0.01, refused_extended = 0.01, placed = 0.015,
       placed_json5 = 0.015 } })

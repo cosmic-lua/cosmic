@@ -460,8 +460,8 @@ end
 -- a fifth fails the run. A key twice is too rare among them (one input
 -- in fifty) for a share of 64 inputs to hold; the key-twice property
 -- below draws it.
-local function test_decode_is_total_on_mutated_json(tmp: string)
-  Fuzz.run({ name = "json decode total", dir = tmp, gen = gen_text, check = decode_holds, starved = decode_starved,
+local function fuzz_decode_is_total_on_mutated_json(): Fuzz.Target
+  return Fuzz.target({ name = "json decode total", gen = gen_text, check = decode_holds, starved = decode_starved,
     shares = { decoded = 0.2, ["decoded as JSON5"] = 0.2, ["oracle saw no key twice"] = 0.2 } })
 end
 
@@ -941,8 +941,8 @@ local function text_holds(input: string): boolean, string
   return true, ""
 end
 
-local function test_text_to_text_holds_on_mutated_json(tmp: string)
-  Fuzz.run({ name = "json text to text", dir = tmp, gen = gen_text, check = text_holds,
+local function fuzz_text_to_text_holds_on_mutated_json(): Fuzz.Target
+  return Fuzz.target({ name = "json text to text", gen = gen_text, check = text_holds,
     shares = { formatted = 0.15, ["formatted JSON5"] = 0.15, canonical = 0.1 } })
 end
 

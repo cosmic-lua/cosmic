@@ -27,11 +27,11 @@ local function strewn(text: string, where: string): string
   return out
 end
 
-local function test_decoding_takes_back_what_encoding_writes(tmp: string)
+local function fuzz_decoding_takes_back_what_encoding_writes(): Fuzz.Target
+  local properties: mut {Fuzz.Property} = {}
   for _, name in ipairs(NAMES) do
-    Fuzz.run({
+    properties[#properties + 1] = {
       name = name .. " verb round trip",
-      dir = tmp,
       gen = function(src: Fuzz.Source): string
         return Fuzz.pack({ Fuzz.bytes(src, 200), tostring(src:int(0, 9)),
           tostring(src:int(0, 1)), Fuzz.bytes(src, 12) })
@@ -56,17 +56,18 @@ local function test_decoding_takes_back_what_encoding_writes(tmp: string)
         end
         return true, ""
       end,
-    })
+    }
   end
+  return Fuzz.targets(properties)
 end
 
-local function test_decoding_is_total_and_exact(tmp: string)
+local function fuzz_decoding_is_total_and_exact(): Fuzz.Target
+  local properties: mut {Fuzz.Property} = {}
   for _, name in ipairs(NAMES) do
     for _, lenient in ipairs({ false, true }) do
       if not (name == "hex" and lenient) then
-        Fuzz.run({
+        properties[#properties + 1] = {
           name = name .. (if lenient then " lenient" else "" end) .. " verb decoder total",
-          dir = tmp,
           gen = function(src: Fuzz.Source): string
             local text = Sources.text(src)
             if src:int(0, 2) == 0 then
@@ -102,10 +103,11 @@ local function test_decoding_is_total_and_exact(tmp: string)
             return true, ""
           end,
           requires = { "refused", "accepted" },
-        })
+        }
       end
     end
   end
+  return Fuzz.targets(properties)
 end
 
 --- What decoding `text` gives in chunks whose sizes are the bytes of
@@ -128,13 +130,13 @@ local function decode_cut(name: codec.Name, text: string, lenient: boolean, cuts
   return table.concat(out), ""
 end
 
-local function test_chunked_decoding_answers_as_the_whole_text_does(tmp: string)
+local function fuzz_chunked_decoding_answers_as_the_whole_text_does(): Fuzz.Target
+  local properties: mut {Fuzz.Property} = {}
   for _, name in ipairs(NAMES) do
     for _, lenient in ipairs({ false, true }) do
       if not (name == "hex" and lenient) then
-        Fuzz.run({
+        properties[#properties + 1] = {
           name = name .. (if lenient then " lenient" else "" end) .. " verb chunked decode",
-          dir = tmp,
           gen = function(src: Fuzz.Source): string
             local text = Sources.text(src)
             local shape = src:int(0, 2)
@@ -157,8 +159,9 @@ local function test_chunked_decoding_answers_as_the_whole_text_does(tmp: string)
             return true, ""
           end,
           requires = { "refused", "accepted" },
-        })
+        }
       end
     end
   end
+  return Fuzz.targets(properties)
 end
