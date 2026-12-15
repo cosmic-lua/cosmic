@@ -58,9 +58,9 @@ body and what it keeps of the call.
    ([`Fuzz.Property`]'s `gen`) another body can draw from:
    [`Fuzz.inputs`] returns a property's corpus and the first `n` inputs
    a run draws, so a bench of the same file times the module on them. A fuzz failure
-   is kept in the corpus, so it is a test and a bench input both. A test
-   that builds its properties in a loop still calls [`Fuzz.run`];
-   `--fuzz-deep` takes every test of a `*_fuzz_test.tl` file for it.
+   is kept in the corpus, so it is a test and a bench input both. A
+   `fuzz_*` function that builds its properties in a loop returns
+   them all ([`Fuzz.targets`]).
 5. **Examples keep their own file.** An example is documentation that
    `cosmic docs` shows and a built program carries; it stays the record
    `Example` that `<module>_example.tl` returns, run as a test as it is
@@ -129,6 +129,7 @@ say); `<module>_example.tl` for what the docs show.
 [`Fuzz.run_target`]: ../../cosmic/fuzz.tl
 [`Fuzz.run`]: ../../cosmic/fuzz.tl
 [`Fuzz.target`]: ../../cosmic/fuzz.tl
+[`Fuzz.targets`]: ../../cosmic/fuzz.tl
 [`internal.build.results`]: ../../internal/build/results.tl
 [`internal/build/test_against.tl`]: ../../internal/build/test_against.tl
 [`Test.policy`]: ../../cosmic/test.tl

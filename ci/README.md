@@ -506,8 +506,8 @@ pull_request_target run. [`ci/rebaseable_test.tl`] drives it against a fake clie
 
 `fuzz` and `fuzz-cancelled` are fuzz.yml's, and record no operation.
 `fuzz` runs the sanitized tool (`sanitized/bin/cosmic` in the build
-directory `internal/build/paths.tl` names) as `test --all` from `GITHUB_WORKSPACE`
-over every `*_fuzz_test.tl` outside its top-level `o/`, `vendor/` and
+directory `internal/build/paths.tl` names) as `test --fuzz-deep` from `GITHUB_WORKSPACE`,
+over every fuzz property (`fuzz_*` function) outside its top-level `o/`, `vendor/` and
 `ci/`, with the environment it was given (`FUZZ_SEED` and `FUZZ_ITERS`
 among it), `TMPDIR` at `$RUNNER_TEMP/fuzz`, `COSMIC_AUTO_BOOT=0`,
 `COSMIC_TEST_TIMEOUT=1200` and `FUZZ_SECONDS=120` unless the environment

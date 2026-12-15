@@ -88,3 +88,11 @@ local function test_a_deep_run_is_no_bench_run(tmp: string)
   assert(code == 2, out)
   assert(out:find("--fuzz-deep and --bench are runs of their own", 1, true), out)
 end
+
+local function test_a_deep_run_takes_no_plain_test_of_a_fuzz_test_file(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/loose_fuzz_test.tl", "local function test_loose()\n  assert(true)\nend\n"))
+  local out, code = run(root, { "--fuzz-deep" }, { FUZZ_ITERS = "80" })
+  assert(code == 0, out)
+  assert(out:find("test: 1 test passed", 1, true), out)
+end

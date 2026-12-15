@@ -1066,19 +1066,17 @@ holds one piece of work to a multiple of another ([`lang.speed`]) reads
 
 A parser that reads untrusted bytes gets a `*_fuzz_test.tl` beside it.
 Each property is a top-level `local function fuzz_<name>(): Fuzz.Target`
-that returns [`Fuzz.target`] of the property; it may take the test's
-`tmp` as a test does. A generator draws each input from a seeded source.
+that returns [`Fuzz.target`] of the property, or [`Fuzz.targets`] of
+several it builds alike in a loop; it may take the test's `tmp` as a
+test does. A generator draws each input from a seeded source.
 A check must hold for all of them. The module doc of [`cosmic.fuzz`] has
 the full contract.
 
 - `cosmic test` checks each property as a test, at `FUZZ_ITERS` inputs.
 - `cosmic test --fuzz-deep [selector...]` checks only the properties
-  (and the other tests of a `*_fuzz_test.tl` file), whatever verdict
+  (the `fuzz_*` functions, in any `*_test.tl`), whatever verdict
   stands, at `FUZZ_ITERS=10000` and `FUZZ_SECONDS=120` unless the
   environment says other numbers. The weekly `fuzz.yml` runs it.
-- A test that calls [`Fuzz.run`] itself, for a property it builds in a
-  loop, still runs; `--fuzz-deep` reaches it by its file's name.
-
 - `FUZZ_SEED` and `FUZZ_ITERS` (64 by default) choose the inputs.
 - `FUZZ_SECONDS` bounds the seconds a property spends drawing (none by
   default): past them, with 64 inputs drawn, it stops, says how many it
@@ -1576,8 +1574,8 @@ Other rules:
 [`Fuzz.inputs`]: ../cosmic/fuzz.tl
 [`Fuzz.label`]: ../cosmic/fuzz.tl
 [`Fuzz.more`]: ../cosmic/fuzz.tl
-[`Fuzz.run`]: ../cosmic/fuzz.tl
 [`Fuzz.target`]: ../cosmic/fuzz.tl
+[`Fuzz.targets`]: ../cosmic/fuzz.tl
 [`importer.checked_tool`]: ../internal/build/importer.tl
 [`internal.build.c`]: ../internal/build/c/init.tl
 [`internal.build.checker_declarations`]: ../internal/build/checker_declarations.tl

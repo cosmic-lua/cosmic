@@ -3,6 +3,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Fuzz = require("cosmic.fuzz")
+local Test = require("cosmic.test")
 local shrink = require("internal.cosmic.fuzz_shrink")
 
 --- The report [`Fuzz.run`] raises for `p`, which must fail.
@@ -333,6 +334,25 @@ local function test_inputs_are_the_corpus_then_what_a_run_draws(tmp: string)
   local none = Fuzz.inputs(Fuzz.target({ name = "no corpus", corpus = tmp .. "/absent", gen = any_bytes,
     check = function(_input: string): boolean, string return true, "" end }), 0)
   assert(#none == 0, "no corpus and no draws are no inputs")
+end
+
+-- A target of several properties checks each in order, and says so of the inputs: a body that wants one property's
+-- inputs names that one.
+local function test_a_target_of_several_properties_checks_each_in_order(tmp: string)
+  local order: mut {string} = {}
+  local function property(name: string): Fuzz.Property
+    return { name = name, iters = 3, gen = any_bytes, check = function(_: string): boolean, string
+      if order[#order] ~= name then order[#order + 1] = name end
+      return true, ""
+    end }
+  end
+  local target = Fuzz.targets({ property("first"), property("second") })
+  assert(Fuzz.run_target(target, tmp) == 6)
+  assert(#order == 2 and order[1] == "first" and order[2] == "second", table.concat(order, ","))
+  Test.raises(function() local _ = Fuzz.targets({}) end, "Fuzz.targets takes at least one property")
+  Test.raises(function() local _ = Fuzz.inputs(target, 1) end, "takes a target of one property, and this holds 2")
+  Test.raises(function() local _ = Fuzz.run_target({ property = property("old") }, tmp) end,
+    "made by Fuzz.target(property) or Fuzz.targets(properties)")
 end
 
 -- A report says where to keep the shrunk input so it stays fixed: the

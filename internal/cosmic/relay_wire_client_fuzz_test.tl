@@ -102,11 +102,11 @@ local READERS <const>: {Format} = {
   { name = "socks answer", fresh = answer_fresh, gen = gen_answer },
 }
 
-local function test_no_client_reader_raises_or_takes_more_than_it_was_given(tmp: string)
+local function fuzz_no_client_reader_raises_or_takes_more_than_it_was_given(): Fuzz.Target
+  local properties: mut {Fuzz.Property} = {}
   for _, format in ipairs(READERS) do
-    Fuzz.run({
+    properties[#properties + 1] = {
       name = format.name .. " is total and bounded",
-      dir = tmp,
       gen = function(src: Fuzz.Source): string
         if src:int(0, 7) == 0 then return Fuzz.bytes(src, 40) end
         return format.gen(src)
@@ -129,15 +129,16 @@ local function test_no_client_reader_raises_or_takes_more_than_it_was_given(tmp:
         Fuzz.label(status as string) -- checked: cast_refused
         return true, ""
       end,
-    })
+    }
   end
+  return Fuzz.targets(properties)
 end
 
-local function test_feeding_in_pieces_agrees_with_feeding_the_whole(tmp: string)
+local function fuzz_feeding_in_pieces_agrees_with_feeding_the_whole(): Fuzz.Target
+  local properties: mut {Fuzz.Property} = {}
   for _, format in ipairs(READERS) do
-    Fuzz.run({
+    properties[#properties + 1] = {
       name = format.name .. " in pieces",
-      dir = tmp,
       gen = format.gen,
       requires = { "done", "refused", "pieces" },
       shares = { done = 0.05, refused = 0.1 },
@@ -170,8 +171,9 @@ local function test_feeding_in_pieces_agrees_with_feeding_the_whole(tmp: string)
         end
         return true, ""
       end,
-    })
+    }
   end
+  return Fuzz.targets(properties)
 end
 
 --- Characters a host is drawn from when it is not meant to be sound: those of

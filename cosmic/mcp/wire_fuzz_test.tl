@@ -154,7 +154,7 @@ local function fuzz_decoders_are_total(): Fuzz.Target
   })
 end
 
-local function test_a_challenge_is_read_and_reading_is_total(tmp: string)
+local function test_a_challenge_is_read()
   local clean = assert(wire.challenge(CHALLENGE))
   assert(clean.error == "insufficient_scope" and clean.resource_metadata ==
       "https://mcp.example.com/.well-known/oauth-protected-resource/mcp")
@@ -179,9 +179,12 @@ local function test_a_challenge_is_read_and_reading_is_total(tmp: string)
   assert(wire.challenge('Foo "Bearer scope=x"') == nil)
   -- An escaped quote is the value's.
   assert(assert(wire.challenge('bearer error="a\\"b,c"')).error == 'a"b,c')
-  Fuzz.run({
+end
+
+--- A changed challenge reads as one only where it says Bearer.
+local function fuzz_reading_a_changed_challenge_is_total(): Fuzz.Target
+  return Fuzz.target({
     name = "read a changed challenge",
-    dir = tmp,
     requires = { "bearer" },
     gen = function(src: Fuzz.Source): string
       return Fuzz.mutate(src, CHALLENGE, 6)
@@ -195,12 +198,14 @@ local function test_a_challenge_is_read_and_reading_is_total(tmp: string)
       return true, ""
     end,
   })
-  -- A header made of known parameters, among other schemes, reads back as made.
+end
+
+--- A header made of known parameters, among other schemes, reads back as made.
+local function fuzz_a_made_challenge_reads_back_as_made(): Fuzz.Target
   local NAMES <const>: {string} = { "resource_metadata", "scope", "error", "realm", "error_description" }
   local KEYS <const>: {string} = { "resource_metadata", "scope", "error" }
-  Fuzz.run({
+  return Fuzz.target({
     name = "read a made challenge",
-    dir = tmp,
     requires = { "quoted", "token", "another scheme first", "another scheme after" },
     gen = function(src: Fuzz.Source): string
       local parts: mut {string} = {}

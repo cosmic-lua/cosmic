@@ -18,17 +18,12 @@ local Test = require("cosmic.test")
 
 Test.policy{ cpu_features = true }
 
--- The in-memory database the SQL-reading properties ask; each opens it
--- before its run and closes it after.
+-- The in-memory database the SQL-reading properties ask: the first to be built opens it, and it lasts as long as
+-- the test's worker.
 local held: mut {string: Sqlite.Handle} = {}
 
 local function open_database()
-  held["db"] = assert(Sqlite.memory())
-end
-
-local function close_database()
-  local _, _ = assert(held["db"]):close()
-  held["db"] = nil
+  if held["db"] == nil then held["db"] = assert(Sqlite.memory()) end
 end
 
 --- The largest finite float, as a double.
@@ -274,17 +269,15 @@ local function check_text(input: string): boolean, string
   return true, ""
 end
 
-local function test_vector_reads_text_exactly_or_refuses(tmp: string)
+local function fuzz_vector_reads_text_exactly_or_refuses(): Fuzz.Target
   open_database()
-  Fuzz.run({
+  return Fuzz.target({
     name = "vector text",
-    dir = tmp,
     gen = gen_text_input,
     check = check_text,
     requires = { "read", "refused", "clean read", "clean refused", "hex", "exponent", "nul" },
     shares = { read = 0.1, refused = 0.1, ["clean read"] = 0.05, ["clean refused"] = 0.1 },
   })
-  close_database()
 end
 
 --------------------------------------------------------------------------
@@ -760,11 +753,10 @@ local function check_functions(input: string): boolean, string
   return true, ""
 end
 
-local function test_sql_functions_answer_or_refuse_by_a_reference(tmp: string)
+local function fuzz_sql_functions_answer_or_refuse_by_a_reference(): Fuzz.Target
   open_database()
-  Fuzz.run({
+  return Fuzz.target({
     name = "vector sql functions",
-    dir = tmp,
     gen = gen_functions_input,
     check = check_functions,
     requires = { "distance compared", "distance of extremes", "normalized", "normalized zeros",
@@ -773,7 +765,6 @@ local function test_sql_functions_answer_or_refuse_by_a_reference(tmp: string)
     shares = { ["distance compared"] = 0.1, quantized = 0.1, converted = 0.1, ["subvector clipped"] = 0.05,
       ["bits compared"] = 0.05 },
   })
-  close_database()
 end
 
 --------------------------------------------------------------------------
@@ -951,17 +942,15 @@ local function check_pack(input: string): boolean, string
   return true, ""
 end
 
-local function test_pack_takes_numbers_and_nothing_else(tmp: string)
+local function fuzz_pack_takes_numbers_and_nothing_else(): Fuzz.Target
   open_database()
-  Fuzz.run({
+  return Fuzz.target({
     name = "vector pack",
-    dir = tmp,
     gen = gen_pack_input,
     check = check_pack,
     requires = { "pack refused", "packed" },
     shares = { ["pack refused"] = 0.2, packed = 0.1 },
   })
-  close_database()
 end
 
 local function gen_bytes_input(src: Fuzz.Source): string
@@ -1007,17 +996,15 @@ local function check_bytes(blob: string): boolean, string
   return true, ""
 end
 
-local function test_unpack_and_normalize_read_any_whole_floats(tmp: string)
+local function fuzz_unpack_and_normalize_read_any_whole_floats(): Fuzz.Target
   open_database()
-  Fuzz.run({
+  return Fuzz.target({
     name = "vector unpack and normalize",
-    dir = tmp,
     gen = gen_bytes_input,
     check = check_bytes,
     requires = { "unaligned", "aligned", "agreed with sql" },
     shares = { unaligned = 0.05, aligned = 0.2 },
   })
-  close_database()
 end
 
 --------------------------------------------------------------------------
@@ -1555,11 +1542,10 @@ local function check_blocks(input: string): boolean, string
   return true, ""
 end
 
-local function test_blocks_answer_what_a_corpus_does(tmp: string)
+local function fuzz_blocks_answer_what_a_corpus_does(): Fuzz.Target
   open_database()
-  Fuzz.run({
+  return Fuzz.target({
     name = "packed blocks",
-    dir = tmp,
     gen = gen_search_input,
     check = check_blocks,
     requires = { "blocks inner_product", "blocks cosine", "blocks l2", "blocks f32", "blocks f16",
@@ -1567,7 +1553,6 @@ local function test_blocks_answer_what_a_corpus_does(tmp: string)
     shares = { ["blocks inner_product"] = 0.1, ["blocks cosine"] = 0.1, ["blocks l2"] = 0.1,
       ["blocks f16"] = 0.1, ["blocks int8"] = 0.2 },
   })
-  close_database()
 end
 
 --------------------------------------------------------------------------
@@ -1689,17 +1674,15 @@ local function check_hostile(input: string): boolean, string
   return true, ""
 end
 
-local function test_hostile_blocks_are_refused_or_read_in_bounds(tmp: string)
+local function fuzz_hostile_blocks_are_refused_or_read_in_bounds(): Fuzz.Target
   open_database()
-  Fuzz.run({
+  return Fuzz.target({
     name = "hostile blocks",
-    dir = tmp,
     gen = gen_hostile_input,
     check = check_hostile,
     requires = { "not a block", "block read", "block added" },
     shares = { ["not a block"] = 0.1, ["block read"] = 0.1 },
   })
-  close_database()
 end
 
 --------------------------------------------------------------------------
