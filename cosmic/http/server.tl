@@ -195,17 +195,22 @@ local record Server
     end
     --- Bounds on what the server takes on; nil for every default.
     limits?: Limits
-    --- The most bytes of the body of a request of `method` to `path`
-    --- (still %-escaped), in place of `limits.body_bytes`, which nil
-    --- keeps: so an upload route takes more than the rest, or a form
-    --- route less. Called in the connection's task once the head is
-    --- read, before the body: a Content-Length past it gets 413 at
-    --- once, before a client waiting with `Expect: 100-continue` sends
-    --- the body, and a chunked body 413 once past it. What it raises,
-    --- or a value but nil or an integer from 0, gets 500, and goes to
-    --- `on_error`. It must not wait: a head with a large Content-Length
-    --- is held by nothing else until it returns.
-    body_limit?: function(method: string, path: string): integer?
+    --- The most bytes of the body of `req`, in place of
+    --- `limits.body_bytes`, which nil keeps: so an upload route takes
+    --- more than the rest, or a form route less. Called in the
+    --- connection's task once the head is read, before the body, with
+    --- the request the handler then gets: its method, path, headers,
+    --- peer and `tls`, so a request the app refuses anyway (a host it
+    --- does not answer to, a request in the clear) keeps the server's
+    --- limit. Its body reads nothing yet: a read fails; and it must not
+    --- call [`wait_gone`]. A
+    --- Content-Length past the limit gets 413 at once, before a client
+    --- waiting with `Expect: 100-continue` sends the body, and a
+    --- chunked body 413 once past it. What it raises, or a value but
+    --- nil or an integer from 0, gets 500, and goes to `on_error`. It
+    --- must not wait: a head with a large Content-Length is held by
+    --- nothing else until it returns.
+    body_limit?: function(req: Request): integer?
     --- Serves HTTPS, presenting these certificates: see
     --- [`Net.ServeSpec.tls`]. Nil to serve in the clear.
     tls?: Tls.Certs
@@ -314,6 +319,7 @@ local record Server
     --- for "span".
     last?: integer
   end
+
 end
 
 -- The server. Each connection is a task of [`Net.serve`]'s, reading one
@@ -800,6 +806,54 @@ local function compressed(min_bytes: integer, accepts: string?, reply: Server.Re
   return { status = status, headers = out_headers, body = smaller, close = reply.close, until_gone = reply.until_gone }
 end
 
+--- The body [`Server.ServeSpec.body_limit`] sees: no read is its yet.
+local class Unread is Stream.Reader
+  --- Not offered: nothing is read.
+  skip?: function(Unread, integer): (true) | (nil, Failure)
+
+  --- Fails: the body is read only after the limit is chosen.
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    if max_bytes ~= nil and max_bytes < 1 then
+      error("http: read's max_bytes must be positive", 2)
+    end
+    return nil, Failure.new("http: body_limit reads no body: it is chosen before the body is read")
+  end
+
+  --- Does nothing.
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- Holds `head`'s body to the limit [`Server.ServeSpec.body_limit`]
+--- gives `request`, its body not yet given it: true where the request
+--- may go on; false where the server answered it (413, or 500 for a
+--- limit it could not take) and the connection closes.
+local function limited(s: Serving, conn: Net.Conn, head: wire.Head, request: Server.Request): boolean
+  local choose = assert(s.spec.body_limit)
+  local ok, chosen = xpcall(choose, traced, request)
+  local trouble = ""
+  if not ok then
+    trouble = "body_limit raised: " .. tostring(chosen)
+  elseif chosen ~= nil and not (math.type(chosen) == "integer" and chosen >= 0) then
+    trouble = "body_limit returned " .. tostring(chosen) .. ", not nil or an integer from 0"
+  end
+  if trouble ~= "" then
+    report(s, head.method .. " " .. head.target .. ": " .. trouble)
+    answer(s, conn, head, 500, "")
+    linger(conn)
+    return false
+  end
+  local bytes: integer = if chosen is integer then chosen else s.limits.body_bytes end
+  local refused = head.parser:limit_body(bytes)
+  if refused ~= nil then
+    answer(s, conn, head, refused.code, refused.reason)
+    linger(conn)
+    return false
+  end
+  return true
+end
+
 --- Serves the request `head` read from `input`: calls the handler and
 --- writes its reply, or the server's own. True where the connection
 --- stays open for the next request.
@@ -821,15 +875,18 @@ local function exchange(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
     timed.deadline = Clock.monotonic_ns() + s.body_ns
     go_on()
   end)
+  local unread: Unread = { skip = nil }
   local request: Server.Request = {
     method = head.method, target = head.target, path = head.path, query = head.query,
-    version = head.version, headers = head.headers, body = body, length = head.length, peer = peer,
+    version = head.version, headers = head.headers, body = unread, length = head.length, peer = peer,
     listener = conn.listener, tls = conn:tls(), gone = function(): boolean return conn:gone() end,
     wait_gone = function(timeout_ns?: integer): boolean
       local gone, _ = conn:wait_gone(timeout_ns)
       return gone == true
     end,
   }
+  if s.spec.body_limit ~= nil and not limited(s, conn, head, request) then return false end
+  request.body = body
   local ok, reply = xpcall(s.spec.handle, traced, request)
   -- A body that failed sets the reply, whatever the handler made of
   -- it: its raise, or its reply, followed from the failed read.
@@ -991,35 +1048,6 @@ local function exchange(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
   return true
 end
 
---- Holds `head`'s body to the limit [`Server.ServeSpec.body_limit`]
---- gives its route: true where the request may go on; false where the
---- server answered it (413, or 500 for a limit it could not take) and
---- the connection closes.
-local function limited(s: Serving, conn: Net.Conn, head: wire.Head): boolean
-  local choose = assert(s.spec.body_limit)
-  local ok, chosen = xpcall(choose, traced, head.method, head.path)
-  local trouble = ""
-  if not ok then
-    trouble = "body_limit raised: " .. tostring(chosen)
-  elseif chosen ~= nil and not (math.type(chosen) == "integer" and chosen >= 0) then
-    trouble = "body_limit returned " .. tostring(chosen) .. ", not nil or an integer from 0"
-  end
-  if trouble ~= "" then
-    report(s, head.method .. " " .. head.target .. ": " .. trouble)
-    answer(s, conn, head, 500, "")
-    linger(conn)
-    return false
-  end
-  local bytes: integer = if chosen is integer then chosen else s.limits.body_bytes end
-  local refused = head.parser:limit_body(bytes)
-  if refused ~= nil then
-    answer(s, conn, head, refused.code, refused.reason)
-    linger(conn)
-    return false
-  end
-  return true
-end
-
 --- Serves `conn`, one request after another, until it closes, fails,
 --- or idles past `idle_ns`.
 local function serve_conn(s: Serving, conn: Net.Conn)
@@ -1059,7 +1087,6 @@ local function serve_conn(s: Serving, conn: Net.Conn)
       end
       return
     end
-    if s.spec.body_limit ~= nil and not limited(s, conn, head) then return end
     local kept = exchange(s, conn, input, head, timed, peer)
     timed.deadline = nil
     if not kept then return end
