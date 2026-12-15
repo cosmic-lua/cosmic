@@ -1,4 +1,4 @@
-local Compiled = require("cosmic.internal.compiled")
+local Compiled = require("internal.cosmic.compiled")
 local Hits = require("internal.build.coverage_hits")
 
 local function test_long_source_names_remain_distinct()

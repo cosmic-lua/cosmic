@@ -3,7 +3,7 @@
 --- per-request state of [`Web.key`].
 
 local Failure = require("cosmic.failure")
-local Ip = require("cosmic.internal.ip")
+local Ip = require("internal.cosmic.ip")
 local Stream = require("cosmic.stream")
 local Types = require("cosmic.web.types")
 local Negotiate = require("cosmic.web.negotiate")

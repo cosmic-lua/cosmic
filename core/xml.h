@@ -7,7 +7,7 @@
 #include "lua.h"
 
 /* Opens the table that backs the [`cosmic.xml`] wrapper, registered under
- * the raw [`cosmic.internal.xml`] name. */
+ * the raw [`internal.cosmic.xml`] name. */
 int cosmic_open_xml (lua_State *L);
 
 #endif

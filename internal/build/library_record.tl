@@ -4,7 +4,7 @@
 --- ([`internal.build.identity`]'s `compiler_roots`) holds neither; the code the checker's readers hash does hold it.
 
 local Store = require("cosmic.store")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 local type positions = require("internal.build.positions")
 
 local record library_record

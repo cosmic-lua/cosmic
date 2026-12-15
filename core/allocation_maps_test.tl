@@ -5,12 +5,12 @@
 
 local AllocationFixture = require("internal.build.allocation_fixture")
 local sys = require("cosmic.sys")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 local Test = require("cosmic.test")
 
 Test.policy{ requires = { "checked", "os:linux" } }
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 local assert_c_heap = AllocationFixture.assert_c_heap
 
 --- `maps_id` reads each map into a block of the core's C heap, and

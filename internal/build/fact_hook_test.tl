@@ -4,7 +4,7 @@
 --- (`type_violations`). The programs are compiled with the wraps and run in this process, beside the fork's checks
 --- (internal.build.checked_narrowing_test).
 local Test = require("cosmic.test")
-local Compiled = require("cosmic.internal.compiled")
+local Compiled = require("internal.cosmic.compiled")
 local programs = require("internal.build.fact_programs")
 local worker = require("internal.build.test_worker")
 

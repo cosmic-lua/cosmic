@@ -78,10 +78,10 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
-local RelayConfig = require("cosmic.internal.relay_config")
-local RelayStart = require("cosmic.internal.relay_start")
-local Innermost = require("cosmic.internal.innermost_guard")
-local Waits = require("cosmic.internal.waits")
+local RelayConfig = require("internal.cosmic.relay_config")
+local RelayStart = require("internal.cosmic.relay_start")
+local Innermost = require("internal.cosmic.innermost_guard")
+local Waits = require("internal.cosmic.waits")
 local Signal = require("cosmic.signal")
 local Rules = require("cosmic.sandbox")
 local Tailnet = require("cosmic.sandbox.tailnet")
@@ -96,14 +96,14 @@ local isatty = sys.isatty
 
 -- The calls that start, feed and reap a child, and hold this process's
 -- signals while it does, live in the raw process table, under the
--- reserved `cosmic.internal.` namespace -- see cosmic/store.tl for
+-- reserved `internal.cosmic.` namespace -- see cosmic/store.tl for
 -- why. It is off the public surface so that
 -- nothing but a handle reaps a child a handle owns: in an adopting
 -- process `collect` reaps every child with `waitpid(-1)`, and a
 -- public one would take a status from under it.
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 
-local raw = require("cosmic.internal.process")
+local raw = require("internal.cosmic.process")
 
 local Hold = require("cosmic.child.hold")
 local type Held = Hold.Held
@@ -3445,7 +3445,7 @@ local record RelayPrep
   --- relay never starts, and the relay's handle once it has.
   handover: RelayConfig.Handover
   --- Whether the relay is held by Seatbelt and listens on the host's
-  --- loopback itself, as on macOS ([`cosmic.internal.relay_config`]'s `listeners`).
+  --- loopback itself, as on macOS ([`internal.cosmic.relay_config`]'s `listeners`).
   seatbelt: boolean
   --- The token the program presents to a relay on the host's loopback; nil
   --- for Linux's, whose listeners are in the program's own network.

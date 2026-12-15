@@ -1,7 +1,7 @@
 --- Helpers for the tests of [`lang.check`]: a source checked the way a project's modules are (lexed, parsed, scoped,
 --- lowered, checked) against a small standard library written in the grammar.
 local Ast = require("lang.ast")
-local Compiled = require("cosmic.internal.compiled")
+local Compiled = require("internal.cosmic.compiled")
 local Check = require("lang.check")
 local Codegen = require("lang.codegen")
 local Codes = require("lang.check_codes")

@@ -1,6 +1,6 @@
 /*
  * The socket table: the calls [`cosmic.net`] listens, accepts, connects,
- * sends and resolves names with, registered as the raw [`cosmic.internal.socket`]
+ * sends and resolves names with, registered as the raw [`internal.cosmic.socket`]
  * module, which only that wrapper is handed. Every socket it makes is
  * closed on exec and nonblocking, so a caller waits on it through
  * [`Poll.wait`], which a deadline and a [`Signal.guard`] end; reading is [`cosmic.sys`]'s `read`.
@@ -15,7 +15,7 @@
  * The grammar and the two shapes are core/syscalls.h's: each entry is a
  * LuaCATS annotation block followed by COSMIC_SYSCALL naming it, which
  * [`internal/build/gen_syscalls.tl`] turns into the declaration of
- * [`cosmic.internal.socket`].
+ * [`internal.cosmic.socket`].
  */
 
 #ifndef COSMIC_SOCKET_H
@@ -24,7 +24,7 @@
 #include "lua.h"
 #include "syscalls.h"
 
-/* Opens the table as the raw [`cosmic.internal.socket`] module. */
+/* Opens the table as the raw [`internal.cosmic.socket`] module. */
 int cosmic_open_socket (lua_State *L);
 
 #endif

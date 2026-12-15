@@ -6,7 +6,7 @@
 
 local Compress = require("cosmic.compress")
 local type Failure = require("cosmic.failure")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 local Test = require("cosmic.test")
 
 Test.policy{ cpu_features = true, requires = { "checked" } }

@@ -26,6 +26,7 @@ local schema = require("internal.build.schema")
 -- is in this test's closure, which the worker lets it load.
 local _ = require("cosmic.removed")
 local support = require("internal.build.test_support_fixture")
+local LibraryNames = require("internal.cosmic.library_names")
 
 --- The projection, asked directly, and whether the tree is cosmic's own.
 Test.policy{
@@ -287,8 +288,8 @@ local function test_stored_edges_equal_the_parsed_ones()
   local databases = Store.databases()
   local binary = assert(databases[#databases])
   local paths = assert(binary:rows(
-    "SELECT path, 'decl' FROM decls WHERE path LIKE 'cosmic.%' " ..
-      "UNION SELECT path, 'tl' FROM modules WHERE path LIKE 'cosmic.%' AND path NOT IN (SELECT path FROM decls) " ..
+    "SELECT path, 'decl' FROM decls WHERE " .. LibraryNames.where("path") .. " " ..
+      "UNION SELECT path, 'tl' FROM modules WHERE " .. LibraryNames.where("path") .. " AND path NOT IN (SELECT path FROM decls) " ..
       "ORDER BY path"))
   assert(#paths > 0)
   for _, row in ipairs(paths) do
@@ -375,6 +376,6 @@ local function test_an_edit_to_an_embedded_source_moves_the_key_of_what_reaches_
   assert(key_with("cosmic.json") ~= plain, "an edit to a required module kept the key")
   assert(key_with("cosmic.json", true) ~= plain,
     "a required module served as a stub rather than its source, or the other way, kept the key")
-  assert(key_with("cosmic.internal.json") ~= plain,
+  assert(key_with("internal.cosmic.json") ~= plain,
     "an edit to a module required by a required module kept the key")
 end

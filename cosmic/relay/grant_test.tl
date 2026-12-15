@@ -1,10 +1,10 @@
 local Grant = require("cosmic.relay.grant")
 local Test = require("cosmic.test")
-local Ip = require("cosmic.internal.ip")
+local Ip = require("internal.cosmic.ip")
 local Sandbox = require("cosmic.sandbox")
 local Address = require("cosmic.relay.address")
 
-local Wire = require("cosmic.internal.relay_wire")
+local Wire = require("internal.cosmic.relay_wire")
 
 --- The text of a target that parses, else a failed assert naming `text`.
 local function canonical(text: string): string

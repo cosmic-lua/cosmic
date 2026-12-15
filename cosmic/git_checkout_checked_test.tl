@@ -8,7 +8,7 @@ local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local GitFixture = require("internal.build.git_fixture")
 local Test = require("cosmic.test")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 
 Test.policy{ requires = { "checked" } }
 

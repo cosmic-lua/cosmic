@@ -8,7 +8,7 @@ local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Rand = require("cosmic.rand")
 local Test = require("cosmic.test")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 
 Test.policy{ requires = { "checked" } }
 

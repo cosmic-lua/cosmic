@@ -7,7 +7,7 @@
 
 local AllocationFixture = require("internal.build.allocation_fixture")
 local sys = require("cosmic.sys")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 local Test = require("cosmic.test")
 
 --- The program itself, which the checked core starts again in
@@ -15,7 +15,7 @@ local Test = require("cosmic.test")
 --- spawn refusal names it, and never starts it).
 Test.policy{ requires = { "checked" }, profiles = { "cosmic" } }
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 --- This program again, past its launcher, as [`Test.cosmic`]
 --- starts it, handed the chunk `chunk`. A test's worker

@@ -13,7 +13,7 @@ local TestSandboxFixture = require("internal.build.test_sandbox_fixture")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 local confine = require("internal.build.confine")
 local Fake = require("cosmic.fake")
 -- Required, so the fake's main is of this test's closure.
@@ -34,7 +34,7 @@ Test.policy{
   requires = { "nest" },
 }
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 --- Skips the test ([`Test.skip`]) as the kernel refuses the sandbox it is
 --- about, which only the start can tell: `errno` is one a refusal fails with.

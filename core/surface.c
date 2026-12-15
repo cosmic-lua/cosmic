@@ -529,7 +529,7 @@ static int surface_getmetatable (lua_State *L) {
  * anything else an instruction can do, through any environment. So a
  * mode that holds 'b' is refused, as is one that holds 'c', which reads
  * the class forms; the tree loads its own bytecode through
- * cosmic.internal.compiled's `load_binary`, and the Lua the compiler
+ * internal.cosmic.compiled's `load_binary`, and the Lua the compiler
  * writes through its `load`. A binary chunk passed with no mode, or the
  * mode "t", is refused by Lua itself ("attempt to load a binary chunk").
  * An environment passed as the fourth argument, nil included, is Lua's
@@ -540,7 +540,7 @@ static int surface_load (lua_State *L) {
     const char *mode = lua_tostring(L, 3);
     if (strchr(mode, 'c') != NULL)
       return luaL_argerror(L, 3,
-                           "mode 'c' is the compiler's (cosmic.internal.compiled)");
+                           "mode 'c' is the compiler's (internal.cosmic.compiled)");
     if (strchr(mode, 'b') != NULL)
       return luaL_argerror(L, 3,
                            "mode 'b' is refused: a binary chunk is code no checker "
@@ -638,10 +638,10 @@ static int open_compiled (lua_State *L) {
 /* The prefix of the modules that are the tool's own raw C tables
  * (core/store.c's `raw_values`), which a program reaches only through the
  * public modules that wrap them. */
-static const char internal_prefix[] = "cosmic.internal";
+static const char internal_prefix[] = "internal.cosmic";
 
 /* Lua's `require` (upvalue 1), except that a module under
- * `cosmic.internal` is refused to a chunk the global `load` built. The
+ * `internal.cosmic` is refused to a chunk the global `load` built. The
  * checker refuses such a `require` in a project's code
  * (internal/build/project_refusals.tl), but no checker read the text a program
  * hands to `load`, which may name any module through a `require` its
@@ -680,7 +680,7 @@ static int surface_require (lua_State *L) {
       break;
     }
     if (!trusted)
-      return luaL_error(L, "require(\"%s\"): cosmic.internal, `package` and "
+      return luaL_error(L, "require(\"%s\"): internal.cosmic, `package` and "
                            "`_G` are the tool's own, and a chunk that load built "
                            "may not require them: require the public module "
                            "that wraps what it needs", name);
@@ -830,7 +830,7 @@ lua_State *cosmic_surface_open (const char *logical_executable) {
   /* The native coverage collector hooks lines in C and is exposed only
    * through the store searcher's trust-gated internal module. */
   cosmic_coverage_install(L);
-  cosmic_store_set_raw(L, "cosmic.internal.debug");
+  cosmic_store_set_raw(L, "internal.cosmic.debug");
   cosmic_profile_install(L);
 
   lua_pushnil(L);
@@ -862,13 +862,13 @@ lua_State *cosmic_surface_open (const char *logical_executable) {
   lua_pushcfunction(L, cosmic_open_syscalls);
   lua_setfield(L, -2, "cosmic.sys");
   lua_pushcfunction(L, open_errors);
-  lua_setfield(L, -2, "cosmic.internal.errors");
+  lua_setfield(L, -2, "internal.cosmic.errors");
   lua_pushcfunction(L, open_globals);
-  lua_setfield(L, -2, "cosmic.internal.globals");
+  lua_setfield(L, -2, "internal.cosmic.globals");
   lua_pushcfunction(L, open_compiled);
-  lua_setfield(L, -2, "cosmic.internal.compiled");
+  lua_setfield(L, -2, "internal.cosmic.compiled");
   lua_pushcfunction(L, cosmic_open_testing);
-  lua_setfield(L, -2, "cosmic.internal.testing");
+  lua_setfield(L, -2, "internal.cosmic.testing");
   lua_pop(L, 1);
 
   lua_newtable(L);

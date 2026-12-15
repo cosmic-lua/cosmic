@@ -11,7 +11,7 @@ local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
 local Rand = require("cosmic.rand")
 local Test = require("cosmic.test")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 
 Test.policy{ requires = { "checked" }, loopback = { "127.0.0.1" } }
 

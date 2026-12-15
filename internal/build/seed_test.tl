@@ -17,6 +17,7 @@ Test.policy{ grants = {
   { path = "internal/build/", letters = "r" },
   { path = "lang/", letters = "r" },
   { path = "cosmic/", letters = "r" },
+  { path = "internal/cosmic/", letters = "r" },
 } }
 
 local ENTRY <const> = "internal/build/seed.tl"

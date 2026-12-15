@@ -6,7 +6,7 @@
 --- every platform, so none of it needs a sandbox.
 
 local Test = require("cosmic.test")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 local Fake = require("cosmic.fake")
 -- Required, so the module whose loader is handed the raw table is of this
 -- test's import closure, and the store has it to hand it from.
@@ -16,7 +16,7 @@ local type _ = require("cosmic.child")
 --- test's own directory and never started.
 Test.policy{}
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 --- A table of up to three fields, each value as untrusted as an untyped
 --- caller's (`any`).

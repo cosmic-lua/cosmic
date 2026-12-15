@@ -22,7 +22,7 @@ local Driver = require("internal.build.driver")
 local ParseDerive = require("internal.build.parse_derive")
 local RemovedFix = require("internal.build.removed_fix")
 local Sqlite = require("cosmic.sqlite")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 
 local record ErrorRender
   --- The databases a pointer looks a name up in, and whether each is read as the public standard library, asked for only

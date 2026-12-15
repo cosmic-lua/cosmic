@@ -29,7 +29,7 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
-local Der = require("cosmic.internal.der")
+local Der = require("internal.cosmic.der")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")

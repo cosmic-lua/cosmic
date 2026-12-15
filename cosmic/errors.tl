@@ -8,8 +8,8 @@
 
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
-local errors = require("cosmic.internal.errors")
-local source_run = require("cosmic.internal.source_run")
+local errors = require("internal.cosmic.errors")
+local source_run = require("internal.cosmic.source_run")
 
 local record Errors
 end
@@ -160,7 +160,7 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
   if query == nil then
     return nil
   end
-  -- The program's modules, where the run is a program's main run from source (cosmic.internal.source_run) and
+  -- The program's modules, where the run is a program's main run from source (internal.cosmic.source_run) and
   -- `handle` holds that main: those its main requires, directly or not, those under its own `cmd/<name>/`, and the
   -- module it names as its pages, as internal.build.embed carries them; internal.build.embed and cosmic.doc's scope_to_program hold
   -- the same rule, which a change to one changes in all. A build that does not hold the main is read whole.

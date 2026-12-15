@@ -51,10 +51,10 @@ local function read_all(path)
   return table.concat(parts)
 end
 
-local hash = require('cosmic.internal.hash')
+local hash = require('internal.cosmic.hash')
 -- The compiler's Lua holds the class forms, which only this loader reads (core/surface.c).
-local load_compiled = require('cosmic.internal.compiled').load
-local sqlite = require('cosmic.internal.sqlite')
+local load_compiled = require('internal.cosmic.compiled').load
+local sqlite = require('internal.cosmic.sqlite')
 
 -- Names the row digests and the keys, so a change to what a row holds
 -- or how it is keyed makes every earlier row a miss.

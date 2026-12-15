@@ -9,7 +9,7 @@
 
 /* Opens the table that backs [`cosmic.shell`]'s line and sort calls and
  * [`cosmic.codec`]'s base64 decoders, registered under the raw
- * [`cosmic.internal.text`] name. */
+ * [`internal.cosmic.text`] name. */
 int cosmic_open_text (lua_State *L);
 
 #endif

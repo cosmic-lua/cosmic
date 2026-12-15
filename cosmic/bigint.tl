@@ -76,9 +76,9 @@
 --- width, not [`Bigint.compare`].
 
 -- The raw module behind every function here lives under the reserved
--- `cosmic.internal.` namespace -- see cosmic/store.tl for why it is off
+-- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off
 -- the public surface.
-local raw = require("cosmic.internal.bigint")
+local raw = require("internal.cosmic.bigint")
 
 local String = require("cosmic.string")
 local Failure = require("cosmic.failure")

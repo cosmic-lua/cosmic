@@ -5,8 +5,8 @@
 local Fs = require("cosmic.fs")
 local Removed = require("cosmic.removed")
 local sys = require("cosmic.sys")
-local errors = require("cosmic.internal.errors")
-local Globals = require("cosmic.internal.globals")
+local errors = require("internal.cosmic.errors")
+local Globals = require("internal.cosmic.globals")
 
 --- What `fn` printed to descriptor 1, which it was pointed at a file of
 --- `tmp` for, and restored after.

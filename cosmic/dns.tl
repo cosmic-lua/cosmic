@@ -28,7 +28,7 @@
 
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
-local Ip = require("cosmic.internal.ip")
+local Ip = require("internal.cosmic.ip")
 local String = require("cosmic.string")
 
 local record Dns

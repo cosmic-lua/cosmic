@@ -11,7 +11,7 @@
 #include "lua.h"
 
 /* Opens the table that backs the [`cosmic.compress`] wrapper's streaming
- * codecs, registered under the raw [`cosmic.internal.compress`] name. */
+ * codecs, registered under the raw [`internal.cosmic.compress`] name. */
 int cosmic_open_compress (lua_State *L);
 
 /* The raw deflate (RFC 1951) of the `len` bytes at `data`, at the level

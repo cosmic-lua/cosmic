@@ -3,6 +3,7 @@
 
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
+local LibraryNames = require("internal.cosmic.library_names")
 
 local record standard_text
   --- What is read for a standard-library module: [`standard_text.of`].
@@ -51,14 +52,14 @@ local function read(name: string): standard_text.Standard?
 end
 
 function standard_text.of(name: string): standard_text.Standard?
-  if name:sub(1, 7) ~= "cosmic." then
+  if not LibraryNames.has(name) then
     return nil
   end
   return read(name)
 end
 
 function standard_text.source(name: string): string?
-  if name ~= "cosmic" and name:sub(1, 7) ~= "cosmic." then
+  if name ~= "cosmic" and not LibraryNames.has(name) then
     return nil
   end
   local source, _ = Store.source(name)

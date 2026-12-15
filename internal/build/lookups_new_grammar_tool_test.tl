@@ -242,12 +242,13 @@ local function test_a_call_through_a_class_value_is_a_use_of_the_method_it_calls
   local by_class = looked_up(root, tmp, { "uses", "Counter.add" })
   assert(by_class == uses_of_add, by_class)
   -- The last name alone also names the `add` of the standard library's modules ([`cosmic.bigint`]'s, a store's
-  -- method), whose uses there are listed beside the project's: every line of `cosmic/` is one of those, and the
+  -- method), whose uses there are listed beside the project's: every line of `cosmic/` or `internal/cosmic/` is one of those, and the
   -- rest are the project's.
   local of_the_project: mut {string} = {}
   for use in looked_up(root, tmp, { "uses", "add" }):gmatch("[^\n]+\n") do
-    if use:sub(1, 7) == "cosmic/" then
-      assert(use:match(": cosmic%.[%w_.]+ [%w_]*%.?add\n$") ~= nil, use)
+    if use:sub(1, 7) == "cosmic/" or use:sub(1, 16) == "internal/cosmic/" then
+      assert(use:match(": cosmic%.[%w_.]+ [%w_]*%.?add\n$") ~= nil or
+          use:match(": internal%.cosmic%.[%w_.]+ [%w_]*%.?add\n$") ~= nil, use)
     else
       of_the_project[#of_the_project + 1] = use
     end

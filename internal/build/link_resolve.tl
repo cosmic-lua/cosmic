@@ -8,7 +8,7 @@
 
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
-local link_text = require("cosmic.internal.link_text")
+local link_text = require("internal.cosmic.link_text")
 
 local record link_resolve
   --- A symbol a context names: its module and its `symbol` as

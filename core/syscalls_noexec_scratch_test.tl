@@ -5,7 +5,7 @@
 
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 --- `nests`, since a worker held by a Landlock ruleset is refused a start
 --- that unveils a root before the start reads its arguments

@@ -358,7 +358,7 @@ local function test_a_closure_store_records_which_of_its_modules_are_public(tmp:
 end
 
 --- An edit to a declaration of one of the core's raw modules --
---- here `raw`, as cosmic.internal.store is to cosmic.store -- moves the
+--- here `raw`, as internal.cosmic.store is to cosmic.store -- moves the
 --- store, and so the key, of each test whose import closure holds the
 --- wrapper that requires it ([`test_inputs.modules`]), and of no other.
 local function test_a_declaration_moves_only_the_stores_that_hold_it(tmp: string)

@@ -7,9 +7,9 @@ local Sqlite = require("cosmic.sqlite")
 local docs = require("internal.build.docs")
 local Doc = require("cosmic.doc")
 local ErrorRender = require("internal.build.error_render")
-local link_text = require("cosmic.internal.link_text")
+local link_text = require("internal.cosmic.link_text")
 local PluralSites = require("internal.build.plural_sites")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 local String = require("cosmic.string")
 local _ = require("internal.build.reads.all")
 local tree_common = require("internal.build.tree_checks.common")
@@ -96,7 +96,7 @@ end
 --- exported member names, and then those that a member of such a type
 --- names, a method declared outside its record included and a member
 --- whose name starts with `_` (private by convention) left out. The returned
---- record itself is no member of itself, and `cosmic/internal/` is not
+--- record itself is no member of itself, and `internal/cosmic/` is not
 --- asked.
 ---
 --- A member is found by text, not by resolving the name: `type Any = Name`
@@ -105,8 +105,7 @@ end
 function tree_docs.unnamed_types(db: Build): {string}
   local rows, trouble = db:rows(
     "SELECT d.module, d.symbol, d.kind, d.signature, d.file, d.line, d.exported " ..
-      "FROM docs d WHERE d.file GLOB 'cosmic/*.tl' " ..
-      "AND d.file NOT GLOB 'cosmic/internal/*' AND d.file NOT GLOB '*_test.tl' " ..
+      "FROM docs d WHERE d.file GLOB 'cosmic/*.tl' AND d.file NOT GLOB '*_test.tl' " ..
       "AND d.file NOT GLOB '*.d.tl' ORDER BY d.module, d.line")
   if rows == nil then
     return { "reading the docs: " .. tostring(trouble) }
@@ -414,12 +413,12 @@ local doc_rules: {DocRule} = {
     breaks = function(_b: string, _h: string, _a: string, _m: {string: boolean}): boolean
       return true
     end },
-  { name = "path", pattern = "cosmic%.internal%f[^%w_]",
+  { name = "path", pattern = "internal%.cosmic%f[^%w_]",
     fix = "say what a caller needs, not which internal module does it",
     breaks = function(_b: string, _h: string, _a: string, _m: {string: boolean}): boolean
       return true
     end },
-  { name = "path", pattern = "cosmic/internal/", fix = "say what a caller needs, not which internal module does it",
+  { name = "path", pattern = "internal/cosmic/", fix = "say what a caller needs, not which internal module does it",
     breaks = function(_b: string, _h: string, _a: string, _m: {string: boolean}): boolean
       return true
     end },
@@ -451,8 +450,8 @@ local doc_rules: {DocRule} = {
 --- off from the doc by a blank line (doc/writing.md); a path or an `internal.build.`
 --- module is a fact about the implementation, which the doc says as
 --- what a caller can rely on. The paths refused are `internal/build/`, a
---- `internal.build.<module>` the tree has, `core/`, `cosmic.internal`,
---- `cosmic/internal/`, `vendor/` and a C file's name (`foo.c`, not a
+--- `internal.build.<module>` the tree has, `core/`, `internal.cosmic`,
+--- `internal/cosmic/`, `vendor/` and a C file's name (`foo.c`, not a
 --- header in angle brackets). `build.zig` is a file name, not a module.
 --- @param files where given, the files (paths from the tree's root) whose docs are checked, as a run of `cosmic fix` over
 ---   some paths checks them: no word is said of an exemption, since the files not named may match it
@@ -611,7 +610,7 @@ function tree_docs.plurals(db: Build, extra?: {{string}}, excused?: {string: str
   local rows, trouble = db:rows(
     "SELECT file, CAST(inflate(source) AS TEXT) FROM modules WHERE kind <> 'test' " ..
       "AND file GLOB '*.tl' AND file NOT GLOB '*.d.tl' AND (file GLOB 'internal/build/*' " ..
-      "OR file GLOB 'cmd/*' OR file GLOB 'cosmic/*') ORDER BY file")
+      "OR file GLOB 'cmd/*' OR file GLOB 'cosmic/*' OR file GLOB 'internal/cosmic/*') ORDER BY file")
   if rows == nil then
     return { "reading the sources: " .. tostring(trouble) }
   end

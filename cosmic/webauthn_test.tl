@@ -9,7 +9,7 @@ local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Rand = require("cosmic.rand")
 -- The raw signing operations on bytes, which the fixtures build keys of.
-local Sign = require("cosmic.internal.sign")
+local Sign = require("internal.cosmic.sign")
 local Test = require("cosmic.test")
 local Webauthn = require("cosmic.webauthn")
 local x509_fixture = require("internal.build.x509_fixture")

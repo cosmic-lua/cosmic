@@ -14,7 +14,7 @@ local Test = require("cosmic.test")
 local artifact = require("internal.build.artifact")
 local embed = require("internal.build.embed")
 local invoke = require("cmd.cosmic.invoke")
-local layout = require("cosmic.internal.artifact_layout")
+local layout = require("internal.cosmic.artifact_layout")
 local pack = require("cmd.cosmic.pack")
 
 --- The worker reads its own prefix and database; the host program it writes runs.

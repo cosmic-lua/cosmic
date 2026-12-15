@@ -8,9 +8,9 @@ local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 local record promises_held_child_fixture
   --- What a case left on stdout and stderr, and how its program ended.

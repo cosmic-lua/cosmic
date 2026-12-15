@@ -3,7 +3,7 @@
 --- bytes, its source, its imports, or the binary's own tables. An
 --- ordinary program has no use for it.
 
--- The raw module behind this one lives under `cosmic.internal.`, a
+-- The raw module behind this one lives under `internal.cosmic.`, a
 -- reserved namespace that never satisfies an ordinary `require` for
 -- any caller: `require` caches a result under the name it was asked
 -- for, and a value that must be checked on every access can never be
@@ -14,20 +14,21 @@
 -- binary's own tree. Boot mode, before any such check exists, falls
 -- back to requiring it by name, which only boot's own preload resolves.
 
-local type raw_store = require("cosmic.internal.store")
+local type raw_store = require("internal.cosmic.store")
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
-local layout = require("cosmic.internal.artifact_layout")
+local layout = require("internal.cosmic.artifact_layout")
+local LibraryNames = require("internal.cosmic.library_names")
 
 local extra: any = select(2, ...) -- checked: any_use
 local store: raw_store
 if type(extra) == "table" then
   store = extra as raw_store -- checked: cast_refused
 else
-  store = require("cosmic.internal.store")
+  store = require("internal.cosmic.store")
 end
 
 local record Store
@@ -321,12 +322,12 @@ local function text(value: string): Sqlite.Value
 end
 
 --- Whether the searcher resolves `name` from the binary's own database
---- ahead of any other: everything under `cosmic.*`, and each wrapper of
+--- ahead of any other: everything under `cosmic.*` and `internal.cosmic.*`, and each wrapper of
 --- a raw binding, which the searcher alone knows (it hands such a
 --- module a second value when it loads). It takes the store's searcher
 --- to be the last of `package.searchers`, where the core installs it.
 local function reserved(name: string): boolean
-  if name:sub(1, 7) == "cosmic." then
+  if LibraryNames.has(name) then
     return true
   end
   -- Only the binary's own tree has wrappers, and the searcher loads the
@@ -759,7 +760,7 @@ function Store.seal(names: {string}, path?: string,
     -- A name a program's own `require` would find in the store (or in the
     -- core's namespace) is not one to take over.
     local holder, _ = locate(script.name)
-    if script.name:sub(1, 7) == "cosmic." or holder ~= nil then
+    if LibraryNames.has(script.name) or holder ~= nil then
       error("store: seal: extra " .. script.name .. " is a module the store holds or the " ..
           "core's namespace, which a main must not shadow", 2)
     end

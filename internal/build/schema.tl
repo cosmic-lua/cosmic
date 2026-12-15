@@ -66,7 +66,7 @@ local DECL_IMPORTS <const> = "CREATE TABLE decl_imports " .. [[(path TEXT NOT NU
 -- Each name a module's own block binds to another module, once and to
 -- nothing else ([`internal.build.syntax_analyzer`]'s `Bound`): what a type the module
 -- declares means by `name.Member` (`record Entry is
--- Stream.ArchiveEntry`), which [`cosmic.internal.alias_members`] follows. Unlike
+-- Stream.ArchiveEntry`), which [`internal.cosmic.alias_members`] follows. Unlike
 -- `imports`, `requires` need not be a module the projection holds.
 local BOUND <const> = "CREATE TABLE bound " .. [[(path TEXT NOT NULL,
                 name TEXT NOT NULL,
@@ -77,7 +77,7 @@ local DECLS <const> = "CREATE TABLE decls " .. [[(path TEXT PRIMARY KEY,
                 source BLOB NOT NULL) WITHOUT ROWID]]
 
 -- Each module a reader with the binary alone is told of: what a public
--- source covers ([`cosmic.internal.symbols`]'s `public_only`). The projection
+-- source covers ([`internal.cosmic.symbols`]'s `public_only`). The projection
 -- writes it ([`internal.build.writer`]), the tool carries the standard library's
 -- rows and a program its project's.
 local PUBLIC_MODULES <const> = "CREATE TABLE public_modules (path TEXT PRIMARY KEY) WITHOUT ROWID"
@@ -303,11 +303,11 @@ local settings: {string} = {
 --- last name, its source spelling or its module rather than scanning
 --- every row. A module is found by the end of its name in the index of
 --- the modules' own rows. A public source's filter
---- ([`cosmic.internal.symbols`]'s `shown_docs`) finds a module's `local` declarations in
+--- ([`internal.cosmic.symbols`]'s `shown_docs`) finds a module's `local` declarations in
 --- the index of those alone. A query finds the same rows with them or
 --- without them, so a database written before they existed is only
 --- slower to read.
---- `docs_by_last_name` is on `last_name("symbol")` of [`cosmic.internal.symbols`], and `docs_by_local` is its
+--- `docs_by_last_name` is on `last_name("symbol")` of [`internal.cosmic.symbols`], and `docs_by_local` is its
 --- `local_index`: a query uses an index only when it spells the same expression, which internal/build/schema_test.tl checks.
 local DOCS_INDEXES <const> = "CREATE INDEX docs_by_last_name ON docs (replace(replace(symbol, ':', '.'), " ..
   "rtrim(replace(symbol, ':', '.'), replace(replace(symbol, ':', '.'), '.', '')), ''));\n" ..

@@ -1,13 +1,13 @@
 local _net = require("cosmic.net")
 local sys = require("cosmic.sys")
 local unix_socket = require("internal.build.unix_socket")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 local Test = require("cosmic.test")
-local type raw_socket = require("cosmic.internal.socket")
+local type raw_socket = require("internal.cosmic.socket")
 
 Test.policy{ requires = { "checked" }, loopback = { "127.0.0.1" } }
 
-local raw = require("cosmic.internal.socket")
+local raw = require("internal.cosmic.socket")
 local socket_fixture = require("internal.build.socket_fixture")
 
 local function pair(path: string): raw_socket.Socket, raw_socket.Socket

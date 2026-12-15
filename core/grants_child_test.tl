@@ -16,7 +16,7 @@ local unix_socket = require("internal.build.unix_socket")
 local sys = require("cosmic.sys")
 local Fake = require("cosmic.fake")
 local _ = require("internal.build.grants_child_fake")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 -- Required, so the module whose loader is handed the raw table is of this
 -- test's import closure, and the store has it to hand it from.
 local type _ = require("cosmic.child")
@@ -30,8 +30,8 @@ Test.policy{
   requires = { "landlock" },
 }
 
-local process = require("cosmic.internal.process")
-local testing = require("cosmic.internal.testing")
+local process = require("internal.cosmic.process")
+local testing = require("internal.cosmic.testing")
 
 --- What a case left on stdout and stderr, and how its program ended.
 local record Outcome

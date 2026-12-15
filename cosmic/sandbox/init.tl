@@ -50,7 +50,7 @@
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
-local interpreter = require("cosmic.internal.interpreter")
+local interpreter = require("internal.cosmic.interpreter")
 local Proc = require("cosmic.proc")
 local rules = require("cosmic.sandbox.policy")
 local Seatbelt = require("cosmic.sandbox.seatbelt")
@@ -58,11 +58,11 @@ local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
 
 -- What holds the running process lives in the raw process table, under
--- the reserved `cosmic.internal.` namespace -- see cosmic/store.tl for
+-- the reserved `internal.cosmic.` namespace -- see cosmic/store.tl for
 -- why: its restriction takes the checks (threads, descriptors) with it.
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 
-local raw = require("cosmic.internal.process")
+local raw = require("internal.cosmic.process")
 
 local record Sandbox
   --- How far a program is isolated from the host
@@ -845,7 +845,7 @@ end
 --- as the kernel does (it follows four).
 local MAX_CHAIN <const> = 4
 
---- The file the kernel reads to start a program ([`cosmic.internal.interpreter`]).
+--- The file the kernel reads to start a program ([`internal.cosmic.interpreter`]).
 local interpreter_of <const> = interpreter.of
 
 --- `path` made absolute against `cwd` (the process's own when nil).

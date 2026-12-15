@@ -9,7 +9,7 @@ local Fake = require("cosmic.fake")
 -- Required, so the fake's main is of this test's closure.
 local _fake = require("internal.build.syscalls_sigpipe_fake")
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 --- How a fake program ([`cosmic.fake`]) ends writing to a pipe no
 --- one reads, handed as its descriptor 3: the signal that ended it, or

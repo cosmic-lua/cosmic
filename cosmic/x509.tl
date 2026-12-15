@@ -28,11 +28,11 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
-local Der = require("cosmic.internal.der")
+local Der = require("internal.cosmic.der")
 local Failure = require("cosmic.failure")
 -- The raw module behind it; see cosmic/store.tl for why it is off the
 -- public surface.
-local http = require("cosmic.internal.http")
+local http = require("internal.cosmic.http")
 
 local record X509
   --- The digest a signature is over, or "none" for a key that signs the

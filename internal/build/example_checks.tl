@@ -34,7 +34,7 @@ local build_schema = require("internal.build.schema")
 local type Build = build_schema.Build
 local String = require("cosmic.string")
 local doctest = require("internal.build.doctest")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 local type Pipeline = require("internal.build.pipeline")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): the docs, examples, uses or links of the database it is handed.
 local _ = require("internal.build.reads.all")
@@ -62,7 +62,7 @@ function example_checks.salt(db: Build, work: Sqlite.Handle): string?, string
   local rows, trouble = work:rows(
     "SELECT DISTINCT i.file, coalesce(s.digest, i.source_hash) FROM inputs i " ..
       "LEFT JOIN shapes s ON s.source_hash = i.source_hash " ..
-      "WHERE i.file GLOB 'cosmic/*' OR i.file GLOB 'lang/*.d.tl' OR i.file GLOB 'core/*.h' ORDER BY 1, 2")
+      "WHERE i.file GLOB 'cosmic/*' OR i.file GLOB 'internal/cosmic/*' OR i.file GLOB 'lang/*.d.tl' OR i.file GLOB 'core/*.h' ORDER BY 1, 2")
   if rows == nil then return nil, "reading the inputs: " .. tostring(trouble) end
   local parts: mut {string} = { code }
   for _, row in ipairs(rows) do

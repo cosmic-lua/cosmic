@@ -42,8 +42,10 @@ end
 function TypeViolations.library(rows: {TypeViolations.Row}): string
   for _, met in ipairs(rows) do
     -- A parameter's target names where it is declared, in parentheses; a return value or a field written is where it is.
-    local library = if met.kind == "parameter" then met.target:find("(cosmic/", 1, true) ~= nil
-      else (met.kind == "return" or met.kind == "field") and met.at:sub(1, 7) == "cosmic/" and
+    local library = if met.kind == "parameter" then
+      met.target:find("(cosmic/", 1, true) ~= nil or met.target:find("(internal/cosmic/", 1, true) ~= nil
+      else (met.kind == "return" or met.kind == "field") and
+        (met.at:sub(1, 7) == "cosmic/" or met.at:sub(1, 16) == "internal/cosmic/") and
         met.at:find("_test.tl:", 1, true) == nil end
     if library and not fixture(met) then
       return string.format("type violation: %s: %s declared %s, got %s (met by %s)", met.at, met.target, met.declared,

@@ -8,7 +8,7 @@
 #include "lua.h"
 
 /* Opens the table that backs the `cosmic.json` wrapper, registered under
- * the raw `cosmic.internal.json` name. */
+ * the raw `internal.cosmic.json` name. */
 int cosmic_open_json (lua_State *L);
 
 /* Pushes the table at `index` as `fractured` JSON text and returns

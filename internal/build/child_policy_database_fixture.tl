@@ -3,7 +3,7 @@
 --- sealed by [`Store.seal`] whose main is a fixture module of the test's, and
 --- the reading of what that program prints.
 
-local Compiled = require("cosmic.internal.compiled")
+local Compiled = require("internal.cosmic.compiled")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local Proc = require("cosmic.proc")
@@ -26,7 +26,7 @@ local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local Child = require("cosmic.child")
 local sys = require("cosmic.sys")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 local function say(name, value) print(name .. "\t" .. tostring(value)) end
 -- "ok" where `path` opens for writing, else the errno.
 local function writes(path)
@@ -169,7 +169,7 @@ local function attach(tmp: string)
   }) do
     assert(db:exec(statement))
   end
-  -- Named with '@' and dumped with its source: the core refuses `cosmic.internal` to a chunk the global `load` built
+  -- Named with '@' and dumped with its source: the core refuses `internal.cosmic` to a chunk the global `load` built
   -- or whose source a stripped dump dropped (core/surface.c).
   local chunk = assert(Compiled.load(MAIN, "@fixture.main", {}))
   assert(db:run("INSERT INTO modules VALUES ('fixture.main', 'fixture.main.tl', 'main', " ..

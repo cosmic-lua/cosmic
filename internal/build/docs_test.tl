@@ -10,7 +10,7 @@ local rebuild = require("internal.build.rebuild")
 local sys = require("cosmic.sys")
 local fixture = require("internal.build.docs_fixture")
 local schema = require("internal.build.schema")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 local support = require("internal.build.test_support_fixture")
 local help_source = require("internal.build.help_source")
 
@@ -501,7 +501,7 @@ end
 --- that is no module's still finds its symbols.
 local function test_a_short_module_name_finds_the_public_module(dir: string)
   local db = built(dir, fs_tree({
-    ["cosmic/internal/fs.d.tl"] = source(
+    ["internal/cosmic/fs.d.tl"] = source(
       "--- @kind binding",
       "local record fs",
       "end",
@@ -565,7 +565,7 @@ end
 --- finds the member spelled from the module's last name too.
 local function test_a_modules_member_in_full_is_exact(dir: string)
   local db = built(dir, {
-    ["cosmic/internal/raw.tl"] = source(
+    ["internal/cosmic/raw.tl"] = source(
       "--- Raw things.",
       "local record raw",
       "  --- One box.",
@@ -578,7 +578,7 @@ local function test_a_modules_member_in_full_is_exact(dir: string)
       "return raw"),
     ["cosmic/thing.tl"] = source(
       "--- Things.",
-      "local type raw = require(\"cosmic.internal.raw\")",
+      "local type raw = require(\"internal.cosmic.raw\")",
       "",
       "--- What a thing answers.",
       "local record Result",
@@ -955,7 +955,7 @@ local function test_a_short_module_name_keeps_its_symbols(dir: string)
       "local module: Shape = { string = \"s\" }",
       "",
       "return module"),
-    ["cosmic/internal/string.d.tl"] = source(
+    ["internal/cosmic/string.d.tl"] = source(
       "--- @kind binding",
       "local record string",
       "end",
@@ -972,7 +972,7 @@ end
 local function test_a_short_module_name_skips_test_example_and_internal(dir: string)
   local db = built(dir, {
     ["cosmic/fs.tl"] = source("--- Files.", "", "local record Fs", "end", "", "return Fs"),
-    ["cosmic/internal/only.tl"] = source("--- Inside.", "", "local record Only", "end",
+    ["internal/cosmic/only.tl"] = source("--- Inside.", "", "local record Only", "end",
       "", "return Only"),
     ["cosmic/fs_test.tl"] = source("--- Tests.", "", "local record T", "end", "", "return T"),
     ["cosmic/thing_example.tl"] = source("--- Shows.", "", "local record E", "end", "",
@@ -2063,7 +2063,7 @@ end
 
 --- From outside cosmic's own tree, the binary's database is a public
 --- source: it covers the standard library's own modules and
---- nothing behind them -- not the build, not `cosmic.internal.*`, not
+--- nothing behind them -- not the build, not `internal.cosmic.*`, not
 --- a test -- and counts only the uses those modules make.
 local function test_a_public_source_answers_only_for_the_standard_library(dir: string)
   local db = built(dir, {
@@ -2091,7 +2091,7 @@ local function test_a_public_source_answers_only_for_the_standard_library(dir: s
       "end",
       "",
       "return importer"),
-    ["cosmic/internal/sqlite.d.tl"] = source(
+    ["internal/cosmic/sqlite.d.tl"] = source(
       "--- SQLite at the Lua boundary.",
       "--- @kind binding",
       "",
@@ -2532,7 +2532,7 @@ end
 --- record's fields, and an alias of a class (`type Lid = Lid`) its methods too.
 local function test_a_public_type_lists_what_it_takes_from_another(dir: string)
   local db = built(dir, {
-    ["cosmic/internal/raw.tl"] = source(
+    ["internal/cosmic/raw.tl"] = source(
       "--- Raw things.",
       "",
       "local record raw",
@@ -2554,7 +2554,7 @@ local function test_a_public_type_lists_what_it_takes_from_another(dir: string)
     ["cosmic/thing.tl"] = source(
       "--- Things.",
       "",
-      "local type raw = require(\"cosmic.internal.raw\")",
+      "local type raw = require(\"internal.cosmic.raw\")",
       "",
       "local record Config",
       "  --- The depth.",

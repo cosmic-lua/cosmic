@@ -14,7 +14,7 @@
 #include "sqlite3.h"
 
 /* Opens the table that backs the [`cosmic.sqlite`] wrapper, registered
- * under the raw [`cosmic.internal.sqlite`] name. */
+ * under the raw [`internal.cosmic.sqlite`] name. */
 int cosmic_open_sqlite (lua_State *L);
 
 /* Pushes a handle over a connection something else owns: the store's

@@ -21,7 +21,7 @@ local Clock = require("cosmic.clock")
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
 --- What a worker loads that is no module of the tree: Lua's own
---- libraries, beside the core's [`cosmic.sys`] and `cosmic.internal.*`,
+--- libraries, beside the core's [`cosmic.sys`] and `internal.cosmic.*`,
 --- which the runtime's identity keys.
 local lua <const>: {string:boolean} = {
   _G = true, coroutine = true, debug = true, io = true, math = true, os = true,
@@ -53,7 +53,7 @@ local function test_a_worker_loads_what_worker_loads_names(tmp: string)
     assert(ran[name] == true, "worker.loads names " .. name .. ", which a worker did not load")
   end
   for _, name in ipairs(report.modules) do
-    if lua[name] ~= true and name ~= "cosmic.sys" and name:match("^cosmic%.internal%.") == nil then
+    if lua[name] ~= true and name ~= "cosmic.sys" and name:match("^internal%.cosmic%.") == nil then
       assert(listed[name] == true, "a worker loaded " .. name .. ", which worker.loads does not name")
     end
   end

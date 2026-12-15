@@ -16,7 +16,7 @@
 
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
-local Waits = require("cosmic.internal.waits")
+local Waits = require("internal.cosmic.waits")
 
 --- What the spans of one name have added up to.
 local record Total

@@ -10,7 +10,7 @@ local Codec = require("cosmic.codec")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 -- The raw signing operations on bytes, which the fixtures build keys of.
-local Sign = require("cosmic.internal.sign")
+local Sign = require("internal.cosmic.sign")
 
 local record acme_fixture
   --- What a CSR says: the public key (a P-256 point, or a DER

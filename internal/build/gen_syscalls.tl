@@ -623,7 +623,7 @@ local syscalls_target: Target = {
   },
 }
 
---- The raw process table, [`cosmic.internal.process`], which only
+--- The raw process table, [`internal.cosmic.process`], which only
 --- cosmic's own tree requires.
 local process_target: Target = {
   header = "core/process.h",
@@ -634,7 +634,7 @@ local process_target: Target = {
   },
 }
 
---- The raw socket table, [`cosmic.internal.socket`], which only
+--- The raw socket table, [`internal.cosmic.socket`], which only
 --- cosmic's own tree requires.
 local socket_target: Target = {
   header = "core/socket.h",
@@ -649,8 +649,8 @@ local socket_target: Target = {
 --- one's declaration goes by.
 generator.targets = {
   { path = "cosmic.sys", target = syscalls_target },
-  { path = "cosmic.internal.process", target = process_target },
-  { path = "cosmic.internal.socket", target = socket_target },
+  { path = "internal.cosmic.process", target = process_target },
+  { path = "internal.cosmic.socket", target = socket_target },
 }
 
 --- The Teal declaration of the module the header describes: `target`'s

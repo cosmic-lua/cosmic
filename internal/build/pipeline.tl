@@ -66,6 +66,7 @@ local _ = require("internal.build.reads.pipeline")
 -- catalog a compile writes. A compile loads this module anyway, and a run that compiles nothing loads neither.
 local _ = require("internal.build.code_identity")
 local _ = require("internal.build.error_catalog")
+local LibraryNames = require("internal.cosmic.library_names")
 local type Module = Plans.Module
 
 -- A build lowers each [`Template.text`] of a literal before it checks the module ([`internal.build.template_lower`]).
@@ -283,7 +284,7 @@ end
 --- Whether the stub of the module `module` of the file `file` is held to its source's type: a standard-library module that
 --- the error-slot discipline covers.
 local function judges_stub(file: string, module: string): boolean
-  return AnalysisSchema.kind_of(file) == "module" and module:sub(1, 7) == "cosmic."
+  return AnalysisSchema.kind_of(file) == "module" and LibraryNames.has(module)
 end
 
 --- Why the stub `made` of a module does not stand for its source `source` (the module read by `built`), or "" where it does.
@@ -374,7 +375,7 @@ local function withheld_or_absent(module: string): string?
   end
   if withheld is string then
     -- A standard-library module is served from its stub, which a test keeps by naming the module.
-    if module:sub(1, 7) == "cosmic." then
+    if LibraryNames.has(module) then
       error("the stub of '" .. module .. "' is withheld: the store carries the module without it; a test that type-checks " ..
           "a snippet requiring it names it with `local type _ = require(\"" .. module ..
           "\")` at its top level, or declares `Test.policy { store_text = true }`", 0)
@@ -452,7 +453,7 @@ function Pipeline.build(db: Sqlite.Handle, options: Pipeline.Options, refusal?: 
   -- stage keeps each by source already, so the first module compiled does not parse the whole library again.
   if options.project ~= true then
     local rows, _ = db:rows("SELECT s.source_hash, s.text, s.pruned FROM inputs i JOIN stubs s ON s.source_hash = i.source_hash " ..
-        "WHERE i.path GLOB 'cosmic.*' AND i.kind = 'module'")
+        "WHERE " .. LibraryNames.where("i.path") .. " AND i.kind = 'module'")
     for _, row in ipairs(rows or {}) do
       built.stored[row:text(1)] = { text = row:text(2), pruned = row:integer(3) == 1 }
     end
@@ -784,7 +785,7 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
   if subject == nil or not built.types then
     return nil, m.file .. ": the new checker kept no type report of it, which the discipline and the record-field uses read"
   end
-  if m.kind == "module" and m.path:sub(1, 7) == "cosmic." then
+  if m.kind == "module" and LibraryNames.has(m.path) then
     local trouble = stub_trouble(m, built, result)
     if trouble ~= "" and judged ~= false then
       return nil, trouble

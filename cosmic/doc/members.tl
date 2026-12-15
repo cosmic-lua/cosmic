@@ -2,8 +2,8 @@
 
 local Removed = require("cosmic.removed")
 local Sqlite = require("cosmic.sqlite")
-local alias_members = require("cosmic.internal.alias_members")
-local symbols = require("cosmic.internal.symbols")
+local alias_members = require("internal.cosmic.alias_members")
+local symbols = require("internal.cosmic.symbols")
 local Types = require("cosmic.doc.types")
 local Examples = require("cosmic.doc.examples")
 local Search = require("cosmic.doc.search")
@@ -81,7 +81,7 @@ function Members.by_last_name(view: View, query: string): {Entry}?, string
   for module in pairs(view.owners) do
     local tail = module:match("[^.]+$")
     if tail ~= nil and tail:lower() == qualifier:lower() and module ~= qualifier and
-        module:sub(1, 16) ~= "cosmic.internal." and module:sub(-5) ~= "_test" and
+        module:sub(1, 16) ~= "internal.cosmic." and module:sub(-5) ~= "_test" and
         module:sub(-8) ~= "_example" then
       modules[#modules + 1] = module
     end

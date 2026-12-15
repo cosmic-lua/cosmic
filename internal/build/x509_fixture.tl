@@ -2,7 +2,7 @@
 --- run, for the tests of [`cosmic.x509`] and of the modules that check a
 --- chain with it. Test support.
 
-local Der = require("cosmic.internal.der")
+local Der = require("internal.cosmic.der")
 local Key = require("cosmic.key")
 
 local record x509_fixture

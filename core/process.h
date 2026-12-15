@@ -1,7 +1,7 @@
 /*
  * The process table: the calls [`cosmic.child`] starts, feeds and reaps a
  * child with, and [`cosmic.proc`] looks up accounts and relaunches with.
- * Registered as the raw [`cosmic.internal.process`] module, which only
+ * Registered as the raw [`internal.cosmic.process`] module, which only
  * those wrappers (and [`internal.build.confine`], which starts a test's sandboxed
  * children through it) are handed: none of it is public. A
  * public `waitpid(-1)` would reap a child a `Child` handle owns in an
@@ -10,7 +10,7 @@
  * The grammar and the two shapes are core/syscalls.h's: each entry is a
  * LuaCATS annotation block followed by COSMIC_SYSCALL naming it, which
  * [`internal/build/gen_syscalls.tl`] turns into the declaration of
- * [`cosmic.internal.process`]. The functions themselves live in
+ * [`internal.cosmic.process`]. The functions themselves live in
  * core/syscalls.c and core/spawn.c, with the sandbox setup in
  * core/sandbox_root.c and core/sandbox_rules.c.
  */
@@ -79,7 +79,7 @@
  * limit as it was. `main` calls it before anything starts a child. */
 void cosmic_raise_descriptor_limit (void);
 
-/* Opens the table as the raw [`cosmic.internal.process`] module. */
+/* Opens the table as the raw [`internal.cosmic.process`] module. */
 int cosmic_open_process (lua_State *L);
 
 /* Records the working directory the runtime was entered in, for

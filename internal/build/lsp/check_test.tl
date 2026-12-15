@@ -95,7 +95,7 @@ local function test_cosmics_own_library_never_requires_the_tool()
   local text = 'local importer = require("internal.build.importer")\nreturn importer\n'
   local built = assert(tree.built_from(root))
   local refused = only(nth(served(root, { initialize(root), open(root, "lang/thing.tl", text) }, nil, built), 1))
-  assert(refused.message == "internal.build.importer is outside the library (cosmic/, lang/); in cosmic's own tree a module of " ..
+  assert(refused.message == "internal.build.importer is outside the library (cosmic/, internal/cosmic/, lang/); in cosmic's own tree a module of " ..
       "the library requires only the library, which sits below the tool and everything else: drop the require, or " ..
       "move lang/thing.tl out of the library", refused.message)
   local test = served(root, { initialize(root), open(root, "lang/thing_test.tl",

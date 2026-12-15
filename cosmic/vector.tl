@@ -70,11 +70,11 @@ local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 
 -- The raw module behind every function here lives under the reserved
--- `cosmic.internal.` namespace -- see cosmic/store.tl for why it is off
+-- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off
 -- the public surface.
-local type raw_vector = require("cosmic.internal.vector")
+local type raw_vector = require("internal.cosmic.vector")
 
-local raw = require("cosmic.internal.vector")
+local raw = require("internal.cosmic.vector")
 
 local record Vector
   --- The k nearest, best first: ids and scores side by side. A score is

@@ -3,7 +3,7 @@
 --- the rest are that case's words.
 
 local Steps = require("cosmic.fake.steps")
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 --- Each case, handed the words past its name.
 local cases: {string:function({string}): integer} = {

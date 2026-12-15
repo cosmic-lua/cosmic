@@ -1156,7 +1156,7 @@ bool cosmic_tls_push_public_key (lua_State *L, X509_PUBKEY *key) {
 }
 
 /* Pushes what the peer's certificate `crt` says of itself, as
- * cosmic/internal/tls.d.tl's Peer, `sans` its Subject Alternative
+ * internal/cosmic/tls.d.tl's Peer, `sans` its Subject Alternative
  * Names. */
 static void push_peer (lua_State *L, struct session *s, X509 *crt,
                        const GENERAL_NAMES *sans) {

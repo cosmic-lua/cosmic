@@ -130,7 +130,7 @@ end
 --- ROOT, `tmp`, the terminal and each grant are a parameter; a start takes at most
 --- SEATBELT_PARAMETER_MAX.
 local function test_more_parameters_than_a_start_takes_are_refused()
-  local most = require("cosmic.internal.process").SEATBELT_PARAMETER_MAX
+  local most = require("internal.cosmic.process").SEATBELT_PARAMETER_MAX
   local function policy_of(n: integer, tmp: boolean): Sandbox.Policy, {string:Seatbelt.Path}
     local grants: mut {Sandbox.Grant} = {}
     local paths: mut {string:Seatbelt.Path} = {}

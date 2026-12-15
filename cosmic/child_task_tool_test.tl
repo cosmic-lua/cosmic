@@ -32,7 +32,7 @@ end
 --- `start` and are put back after it: `start` asks for the exit watch once,
 --- and the handle it returns waits on what it was given.
 local function reloaded(alter: function({string: any})): Entry
-  local real = require("cosmic.internal.process") as mut {string: any} -- cast: to replace members by name -- checked: cast_refused
+  local real = require("internal.cosmic.process") as mut {string: any} -- cast: to replace members by name -- checked: cast_refused
   local copy: mut {string: any} = {}
   for name, value in pairs(real) do
     copy[name] = value

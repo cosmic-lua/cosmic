@@ -1,7 +1,7 @@
---- The tests of [`cosmic.internal.alias_members`]: a reference that names no type gets nil beside an empty reason, and a source
+--- The tests of [`internal.cosmic.alias_members`]: a reference that names no type gets nil beside an empty reason, and a source
 --- that cannot be read gets nil beside why.
 local Test = require("cosmic.test")
-local alias_members = require("cosmic.internal.alias_members")
+local alias_members = require("internal.cosmic.alias_members")
 
 Test.policy{}
 

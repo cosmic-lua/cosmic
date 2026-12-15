@@ -84,12 +84,12 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Rand = require("cosmic.rand")
-local shrink = require("cosmic.internal.fuzz_shrink")
-local type Budget = require("cosmic.internal.budget")
-local testing = require("cosmic.internal.testing")
+local shrink = require("internal.cosmic.fuzz_shrink")
+local type Budget = require("internal.cosmic.budget")
+local testing = require("internal.cosmic.testing")
 local String = require("cosmic.string")
 local Test = require("cosmic.test")
-local Globals = require("cosmic.internal.globals")
+local Globals = require("internal.cosmic.globals")
 
 --- The instruction budget, handed to this module only when it loads from
 --- the binary's own tree (core/store.c's `raw_modules`). It shares the

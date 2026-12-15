@@ -67,19 +67,19 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
-local Ip = require("cosmic.internal.ip")
+local Ip = require("internal.cosmic.ip")
 local Poll = require("cosmic.poll")
-local errors = require("cosmic.internal.errors")
-local Resolv = require("cosmic.internal.relay_resolv")
-local Connection = require("cosmic.internal.connection")
+local errors = require("internal.cosmic.errors")
+local Resolv = require("internal.cosmic.relay_resolv")
+local Connection = require("internal.cosmic.connection")
 local Signal = require("cosmic.signal")
 local Tls = require("cosmic.tls")
 
 --- The raw module behind this one lives under the reserved
---- `cosmic.internal.` namespace, which only cosmic's own tree may require.
-local type raw_socket = require("cosmic.internal.socket")
+--- `internal.cosmic.` namespace, which only cosmic's own tree may require.
+local type raw_socket = require("internal.cosmic.socket")
 
-local raw = require("cosmic.internal.socket")
+local raw = require("internal.cosmic.socket")
 
 local waited = Connection.waited
 
@@ -87,7 +87,7 @@ local waited = Connection.waited
 -- public interface it is returned as, so one costs one table and no
 -- closure: its methods are defined once, on the class, which an object
 -- reaches through `__index`, and its state is in fields. (A connection is
--- the class [`Connection.Conn`] of cosmic/internal/connection.tl.) The
+-- the class [`Connection.Conn`] of internal/cosmic/connection.tl.) The
 -- note on how an object is made in cosmic/stream.tl says why Teal makes
 -- the public types interfaces. One dropped unclosed needs no __gc: its
 -- socket, which only the object holds, is closed by the collector.
@@ -1042,7 +1042,7 @@ end
 -- TODO: receive the pair in the process that started the child, and hand
 -- the relay's process the listeners as descriptors of their own, once
 -- Child.start binds the listeners itself (cosmic.child can require
--- cosmic.internal.socket now that the raw tables are plain modules): until
+-- internal.cosmic.socket now that the raw tables are plain modules): until
 -- then the relay's process receives them itself, so that Child only moves
 -- the channel.
 --

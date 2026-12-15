@@ -3,7 +3,7 @@
 --- @public
 
 local Sqlite = require("cosmic.sqlite")
-local alias_members = require("cosmic.internal.alias_members")
+local alias_members = require("internal.cosmic.alias_members")
 
 local record Types
   --- A command of the view's program, which a row of `docs` describes: `cosmic test`, documented by the

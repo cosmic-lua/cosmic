@@ -14,7 +14,7 @@
 local AllocationFixture = require("internal.build.allocation_fixture")
 local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 local Test = require("cosmic.test")
 
 Test.policy{ requires = { "checked" } }

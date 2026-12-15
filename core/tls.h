@@ -14,7 +14,7 @@
 
 #include "lua.h"
 
-/* Opens the table registered under the raw [`cosmic.internal.tls`]
+/* Opens the table registered under the raw [`internal.cosmic.tls`]
  * name. */
 int cosmic_open_tls (lua_State *L);
 

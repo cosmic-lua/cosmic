@@ -17,7 +17,7 @@ local type _ = require("cosmic.child")
 
 Test.policy{}
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 --- What the case `args` printed in a fake started with `rlimits`, or nil and why
 --- the start was refused.

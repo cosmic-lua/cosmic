@@ -8,9 +8,9 @@ local Test = require("cosmic.test")
 local unix_socket = require("internal.build.unix_socket")
 local sys = require("cosmic.sys")
 local type _net = require("cosmic.net")
-local type raw_socket = require("cosmic.internal.socket")
+local type raw_socket = require("internal.cosmic.socket")
 
-local raw = require("cosmic.internal.socket")
+local raw = require("internal.cosmic.socket")
 local socket_fixture = require("internal.build.socket_fixture")
 
 --- A TCP socket refused on the worker's own loopback.

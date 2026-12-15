@@ -602,7 +602,7 @@ local TOP_DIRS <const>: {{string: string}} = { { dir = "cosmic" }, { dir = "inte
 --- Trees with lines the todos task finds, but not hundreds (internal/build/ has about 400).
 local TODO_DIRS <const>: {{string: string}} = { { dir = "cosmic" }, { dir = "lang" }, { dir = "cmd" }, { dir = "ci" } }
 local DEEP_DIRS <const>: {{string: string}} = { { dir = "cosmic/agent" }, { dir = "cosmic/web" }, { dir = "internal/build/lsp" }, { dir = "internal/build/fix" } }
-local FLAT_DIRS <const>: {{string: string}} = { { dir = "cosmic/agent" }, { dir = "internal/build/lsp" }, { dir = "cosmic/internal" }, { dir = "lang/check" } }
+local FLAT_DIRS <const>: {{string: string}} = { { dir = "cosmic/agent" }, { dir = "internal/build/lsp" }, { dir = "internal/cosmic" }, { dir = "lang/check" } }
 
 Agent.tasks = {
   {

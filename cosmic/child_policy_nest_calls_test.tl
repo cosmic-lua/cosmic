@@ -2,7 +2,7 @@
 --- kernel's verdict on a program inside such a sandbox that makes the
 --- namespaces and mounts the filter lets it make, and tries the ones it must
 --- not. The program is this one, making them through the raw calls every
---- core carries (cosmic.internal.testing); the rest of the `nest` cases are
+--- core carries (internal.cosmic.testing); the rest of the `nest` cases are
 --- in cosmic/child_policy_nest_test.tl and
 --- cosmic/child_policy_nest_landlock_test.tl. Where the platform cannot nest a sandbox
 --- it is not applicable, and where this host gives no seccomp it skips itself
@@ -15,7 +15,7 @@ local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local searchable = require("internal.build.searchable")
 local test_child = require("internal.build.test_child")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 local ChildPolicy = require("internal.build.child_policy_fixture")
 
 --- The temporary directory, which a start's root is built in; this

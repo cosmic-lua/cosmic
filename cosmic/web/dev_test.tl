@@ -9,7 +9,7 @@ local Headers = require("cosmic.web.headers")
 local Html = require("cosmic.html")
 local Net = require("cosmic.net")
 local Test = require("cosmic.test")
-local source_run = require("cosmic.internal.source_run")
+local source_run = require("internal.cosmic.source_run")
 local sys = require("cosmic.sys")
 local Web = require("cosmic.web")
 

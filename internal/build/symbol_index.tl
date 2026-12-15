@@ -11,8 +11,8 @@
 --- it names a declaration of its own file ([`internal.build.link_resolve`]).
 
 local Sqlite = require("cosmic.sqlite")
-local alias_members = require("cosmic.internal.alias_members")
-local doc_symbols = require("cosmic.internal.symbols")
+local alias_members = require("internal.cosmic.alias_members")
+local doc_symbols = require("internal.cosmic.symbols")
 local type link_resolve = require("internal.build.link_resolve")
 
 local record symbol_index
@@ -203,7 +203,7 @@ local function members_under(index: symbol_index.Index, target: symbol_index.Row
   return out
 end
 
---- `index`'s rows, as [`cosmic.internal.alias_members`] follows a declaration
+--- `index`'s rows, as [`internal.cosmic.alias_members`] follows a declaration
 --- through them.
 local function source_of(index: symbol_index.Index): alias_members.Source<symbol_index.Row>
   return {

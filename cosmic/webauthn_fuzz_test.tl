@@ -12,7 +12,7 @@ local Fuzz = require("cosmic.fuzz")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 -- The raw signing operations on bytes, which the stand-in key is built of.
-local Sign = require("cosmic.internal.sign")
+local Sign = require("internal.cosmic.sign")
 local Webauthn = require("cosmic.webauthn")
 
 local RP <const> = "example.com"

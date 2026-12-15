@@ -9,15 +9,15 @@
 --- token that `start` and `stop` check stands between this file and the
 --- collection window [`internal.build.test`] has open.
 
-local Compiled = require("cosmic.internal.compiled")
-local Globals = require("cosmic.internal.globals")
+local Compiled = require("internal.cosmic.compiled")
+local Globals = require("internal.cosmic.globals")
 local Store = require("cosmic.store")
 local Coverage = require("cosmic.coverage")
 local Hits = require("internal.build.coverage_hits")
 local Test = require("cosmic.test")
 
 local function test_internal_debug_not_reachable_by_name()
-  Test.raises(function() require("cosmic.internal.debug") end)
+  Test.raises(function() require("internal.cosmic.debug") end)
 end
 
 --- The module's bytecode loads only through the tree's loader of bytecode (the global `load` takes text alone), but even
@@ -28,7 +28,7 @@ local function test_untrusted_load_cannot_reach_raw_debug()
   local chunk, load_trouble = Compiled.load_binary(bytes, "@cosmic.coverage", Globals.table())
   assert(chunk ~= nil, tostring(load_trouble))
   -- Given anything but a table as `extra`, as an untrusted loader does,
-  -- cosmic.coverage requires "cosmic.internal.debug" by name, which
+  -- cosmic.coverage requires "internal.cosmic.debug" by name, which
   -- never resolves (test_internal_debug_not_reachable_by_name), so the
   -- module fails to load instead of returning a working collector.
   Test.raises(function() chunk("cosmic.coverage", "not a table") end)

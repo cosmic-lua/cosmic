@@ -2,7 +2,7 @@
 --- (core/fork_test.tl, core/fork_scoped_test.tl, core/fork_darwin_test.tl).
 --- Test support.
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 local record fork_fixture
 end

@@ -37,6 +37,7 @@ local plural = require("internal.build.plural")
 local results = require("internal.build.results")
 local tree = require("internal.build.tree")
 local sys = require("cosmic.sys")
+local LibraryNames = require("internal.cosmic.library_names")
 local log = logger.log
 
 local record test_against
@@ -146,7 +147,7 @@ local function add(root: string, copy: Copy, path: string)
   if path:sub(1, 9) == "testdata/" then return end
   local text = assert(Fs.read(root .. "/" .. path))
   for name in text:gmatch('require%("([%w_%.]+)"%)') do
-    if name:sub(1, 7) ~= "cosmic." then
+    if not LibraryNames.has(name) then
       local module = name:gsub("%.", "/") .. ".tl"
       local there, _ = Fs.status(root .. "/" .. module)
       if there ~= nil and there.exists and not there.is_dir then add(root, copy, module) end

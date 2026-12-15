@@ -2,7 +2,7 @@
 
 local logger = require("internal.build.logger")
 local type Failure = require("cosmic.failure")
-local type raw_store = require("cosmic.internal.store")
+local type raw_store = require("internal.cosmic.store")
 local log = logger.log
 
 local record version

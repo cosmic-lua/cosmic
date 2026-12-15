@@ -343,13 +343,13 @@ function tree_build.fixture_promises(declared: {string:{string}}, legs: {string:
 end
 
 --- Whether `path`, relative to the tree's root, is a source of the
---- public standard library: `cosmic/` outside `cosmic/internal/`. A
+--- public standard library: `cosmic/` (its internals are in `internal/cosmic/`). A
 --- note [`internal.build.fix.near`] makes on one fails the whole tree's check: the
 --- standard library as it stands earns no note against itself, so a
 --- note on a file is about what that file adds.
 function tree_build.standard(path: string): boolean
   while path:sub(1, 2) == "./" do path = path:sub(3) end
-  return path:sub(1, 7) == "cosmic/" and path:sub(1, 16) ~= "cosmic/internal/"
+  return path:sub(1, 7) == "cosmic/"
 end
 
 --- Builds the tree at `root`, cosmic's own, into its projection,

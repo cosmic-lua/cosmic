@@ -8,7 +8,7 @@
 #include "lua.h"
 
 /* Opens the table that backs the [`cosmic.hash`] wrapper, registered
- * under the raw [`cosmic.internal.hash`] name. */
+ * under the raw [`internal.cosmic.hash`] name. */
 int cosmic_open_hash (lua_State *L);
 
 #endif

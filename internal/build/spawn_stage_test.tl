@@ -27,7 +27,7 @@ local function test_a_refused_namespace_names_its_step(tmp: string)
   if assert(sys.uname()).sysname ~= "Linux" then
     Test.skip("only Linux builds a sandbox's namespaces in steps")
   end
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   local probe = probe_in(tmp)
   local pid, trouble, errno, stage = process.spawn({ path = probe, argv = { probe, "exit", "0" },
     environment = {}, cwd = "/", sandbox = { offline = true } })
@@ -43,7 +43,7 @@ end
 --- not there fails at the start's own opens, a start with no sandbox
 --- has none to build.
 local function test_a_failure_of_the_program_names_no_step(tmp: string)
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   local pid, _, errno, stage = process.spawn({ path = tmp .. "/no-such-program", argv = { "x" },
     environment = {}, cwd = "/" })
   assert(pid == nil and errno == sys.ENOENT, tostring(errno))

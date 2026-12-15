@@ -6,7 +6,7 @@
 --- What each comment line sees declared is held once for each distinct set of names, since many lines share one, and
 --- each set holds only its own names: the names every comment sees (`everywhere`) are held once, and each set inherits
 --- them again when it is read ([`SyntaxLinkText.seeing`]).
-local LinkText = require("cosmic.internal.link_text")
+local LinkText = require("internal.cosmic.link_text")
 local SyntaxLinkText = require("internal.build.syntax_link_text")
 local SyntaxLinks = require("internal.build.syntax_links")
 local check_memo = require("internal.build.check_memo")

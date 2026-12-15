@@ -3,7 +3,7 @@
 
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
 
 --- Whether `call` raised saying the connection was disowned.

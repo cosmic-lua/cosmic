@@ -15,7 +15,7 @@ local Store = require("cosmic.store")
 local Stream = require("cosmic.stream")
 local importer = require("internal.build.importer")
 local schema = require("internal.build.schema")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 local work = require("internal.build.work")
 local writer = require("internal.build.writer")
 local shared_compiles = require("internal.build.shared_compiles")
@@ -412,12 +412,12 @@ local function test_the_carried_docs_are_the_public_standard_library_s(tmp: stri
       "INSERT INTO docs (module, symbol, source_symbol, exported, kind, signature, " ..
         "text, file, line) VALUES " ..
         "('cosmic.fs', 'Fs.read', 'Fs.read', 1, 'function', '', 'Reads a file.', 'f', 1), " ..
-        "('cosmic.internal.fs', 'raw', 'raw', 1, 'function', '', 'Raw.', 'f', 1), " ..
-        "('cosmic.internal.fs', 'Stat', 'raw.Stat', 1, 'record', '', 'A stat.', 'f', 1), " ..
-        "('cosmic.internal.fs', 'Stat.size', 'raw.Stat.size', 1, 'field', '', 'Its size.', 'f', 1), " ..
-        "('cosmic.internal.fs', 'open', 'raw.open', 1, 'field', '', 'Opens.', 'f', 1), " ..
-        "('cosmic.internal.fs', 'Other', 'raw.Other', 1, 'record', '', 'Unreached.', 'f', 1), " ..
-        "('cosmic.internal.fs', 'Other.n', 'raw.Other.n', 1, 'field', '', 'Unreached.', 'f', 1), " ..
+        "('internal.cosmic.fs', 'raw', 'raw', 1, 'function', '', 'Raw.', 'f', 1), " ..
+        "('internal.cosmic.fs', 'Stat', 'raw.Stat', 1, 'record', '', 'A stat.', 'f', 1), " ..
+        "('internal.cosmic.fs', 'Stat.size', 'raw.Stat.size', 1, 'field', '', 'Its size.', 'f', 1), " ..
+        "('internal.cosmic.fs', 'open', 'raw.open', 1, 'field', '', 'Opens.', 'f', 1), " ..
+        "('internal.cosmic.fs', 'Other', 'raw.Other', 1, 'record', '', 'Unreached.', 'f', 1), " ..
+        "('internal.cosmic.fs', 'Other.n', 'raw.Other.n', 1, 'field', '', 'Unreached.', 'f', 1), " ..
         "('cosmic.fs', 'Fs.Stat', 'Fs.Stat', 1, 'field', 'type Stat = Native.Stat', 'A stat.', " ..
         "'f', 1), " ..
         "('cosmic.fs_example', 'Example.read', 'Example.read', 1, 'function', '', " ..
@@ -429,7 +429,7 @@ local function test_the_carried_docs_are_the_public_standard_library_s(tmp: stri
       -- The name cosmic.fs binds the internal module to is no spelling of
       -- the module's own.
       "INSERT INTO bound (path, name, requires) VALUES " ..
-        "('cosmic.fs', 'Native', 'cosmic.internal.fs'), " ..
+        "('cosmic.fs', 'Native', 'internal.cosmic.fs'), " ..
         "('cosmic.fs_example', 'Fs', 'cosmic.fs')",
       "INSERT INTO catalog (kind, module, symbol, message, text, file, line) " ..
         "VALUES ('error', 'internal.build.work', 'work.open', 'cannot open', NULL, 'f', 1)",
@@ -473,7 +473,7 @@ local function test_the_carried_docs_are_the_public_standard_library_s(tmp: stri
   assert(out:close())
   -- The internal rows carried are the nested type and its member, which a
   -- public alias's page lists, not the module's own function or field.
-  assert(docs == "cosmic.fs cosmic.internal.fs cosmic.internal.fs cosmic.fs",
+  assert(docs == "cosmic.fs internal.cosmic.fs internal.cosmic.fs cosmic.fs",
     "the docs carried: " .. docs)
   assert(uses == "cosmic.fs>cosmic.fs", "the uses carried: " .. uses)
   assert(examples == "cosmic.fs", "the examples carried: " .. examples)
@@ -500,16 +500,16 @@ local function test_the_carried_internal_types_are_the_ones_a_public_signature_n
   for _, statement in ipairs({
       "INSERT INTO docs (module, symbol, source_symbol, exported, kind, signature, " ..
         "text, file, line) VALUES " ..
-        internal("cosmic.internal.net", "Alias") .. ", " ..
-        internal("cosmic.internal.net", "First") .. ", " ..
-        internal("cosmic.internal.net", "Second") .. ", " ..
-        internal("cosmic.internal.net", "Suffixed") .. ", " ..
-        internal("cosmic.internal.other", "Elsewhere") .. ", " ..
-        internal("cosmic.internal.net", "Hidden") .. ", " ..
-        internal("cosmic.internal.net", "Base") .. ", " ..
-        "('cosmic.internal.net', 'Alias.size', 'raw.Alias.size', 1, 'field', '', " ..
+        internal("internal.cosmic.net", "Alias") .. ", " ..
+        internal("internal.cosmic.net", "First") .. ", " ..
+        internal("internal.cosmic.net", "Second") .. ", " ..
+        internal("internal.cosmic.net", "Suffixed") .. ", " ..
+        internal("internal.cosmic.other", "Elsewhere") .. ", " ..
+        internal("internal.cosmic.net", "Hidden") .. ", " ..
+        internal("internal.cosmic.net", "Base") .. ", " ..
+        "('internal.cosmic.net', 'Alias.size', 'raw.Alias.size', 1, 'field', '', " ..
         "'A member.', 'f', 1), " ..
-        "('cosmic.internal.net', 'Hidden.size', 'raw.Hidden.size', 1, 'field', '', " ..
+        "('internal.cosmic.net', 'Hidden.size', 'raw.Hidden.size', 1, 'field', '', " ..
         "'Not reached.', 'f', 1), " ..
         "('cosmic.net', 'Net.Alias', 'Net.Alias', 1, 'field', 'type Alias = Native.Alias', " ..
         "'An alias.', 'f', 1), " ..
@@ -529,9 +529,9 @@ local function test_the_carried_internal_types_are_the_ones_a_public_signature_n
         "('cosmic.net.wire', 'Frame.size', 'raw.Frame.size', 1, 'field', '', 'A member.', 'f', 1), " ..
         "('cosmic.net', 'Net.Frame', 'Net.Frame', 1, 'field', 'type Frame = Wire.Frame', 'A frame.', 'f', 1)",
       "INSERT INTO bound (path, name, requires) VALUES " ..
-        "('cosmic.net', 'Native', 'cosmic.internal.net'), " ..
+        "('cosmic.net', 'Native', 'internal.cosmic.net'), " ..
         "('cosmic.net', 'Wire', 'cosmic.net.wire'), " ..
-        "('internal.build.net', 'Native', 'cosmic.internal.net')",
+        "('internal.build.net', 'Native', 'internal.cosmic.net')",
   }) do
     assert(db:exec(statement))
   end
@@ -543,7 +543,7 @@ local function test_the_carried_internal_types_are_the_ones_a_public_signature_n
   local out = assert(Sqlite.open(tmp .. "/carried.db"))
   local found = assert(out:rows(
     "SELECT coalesce(group_concat(symbol, ' '), '') FROM (SELECT symbol FROM docs " ..
-      "WHERE module LIKE 'cosmic.internal.%' ORDER BY id)"))
+      "WHERE module LIKE 'internal.cosmic.%' ORDER BY id)"))
   local kept = assert(out:rows(
     "SELECT coalesce(group_concat(symbol, ' '), '') FROM (SELECT symbol FROM docs " ..
       "WHERE module = 'cosmic.net.wire' ORDER BY id)"))

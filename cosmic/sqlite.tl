@@ -48,14 +48,14 @@
 --- `uuid`, `sha3`, `base64`, `compress`, ...).
 
 -- The raw module behind this one lives under the reserved
--- `cosmic.internal.` namespace, which only cosmic's own tree may require
+-- `internal.cosmic.` namespace, which only cosmic's own tree may require
 -- (see cosmic/store.tl for why it is off the public surface).
-local type raw_sqlite = require("cosmic.internal.sqlite")
+local type raw_sqlite = require("internal.cosmic.sqlite")
 
-local sqlite = require("cosmic.internal.sqlite")
+local sqlite = require("internal.cosmic.sqlite")
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
-local Waits = require("cosmic.internal.waits")
+local Waits = require("internal.cosmic.waits")
 
 --- The SQLite storage class of a result cell, as [`Sqlite.Row.kind`] names
 --- it.

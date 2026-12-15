@@ -1,7 +1,7 @@
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Address = require("cosmic.relay.address")
-local Resolv = require("cosmic.internal.relay_resolv")
+local Resolv = require("internal.cosmic.relay_resolv")
 local Test = require("cosmic.test")
 
 --- The addresses `found` holds, one "family address" each, sorted.

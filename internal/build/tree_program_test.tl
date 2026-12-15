@@ -73,7 +73,7 @@ end
 local function test_a_binding_of_c_is_typed_where_the_tree_declares_it_and_untyped_where_nothing_does()
   local globals = TreeProgram.tree_globals(".")
   local none = TreeProgram.build(TreeProgram.index({}, {}), globals)
-  for _, name in ipairs({ "cosmic.sys", "cosmic.internal.process", "cosmic.internal.socket" }) do
+  for _, name in ipairs({ "cosmic.sys", "internal.cosmic.process", "internal.cosmic.socket" }) do
     assert(none.program.external[name] == true, name)
   end
   local bindings = TreeProgram.bindings_of(".")
@@ -90,7 +90,7 @@ local function test_a_binding_of_c_is_typed_where_the_tree_declares_it_and_untyp
   local provided = TreeProgram.build(TreeProgram.index({}, {}), globals, false, nil, function(module: string): Driver.Source?
     return if module == "cosmic.sys" then Driver.declarations(module, "cosmic/sys.d.tl", "local record S\nend\nreturn S\n", {}) else nil end
   end)
-  assert(provided.program.external["cosmic.sys"] ~= true and provided.program.external["cosmic.internal.process"] == true)
+  assert(provided.program.external["cosmic.sys"] ~= true and provided.program.external["internal.cosmic.process"] == true)
   -- the declarations the headers give have no error of their own: no ceiling holds them
   typed:lower(names)
   for _, name in ipairs(names) do

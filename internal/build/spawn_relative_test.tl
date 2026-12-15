@@ -19,7 +19,7 @@ Test.policy{
 --- directory the child starts in, as an exec after the change of
 --- directory finds it, not one beneath this process's directory.
 local function test_a_relative_program_is_found_from_the_childs_directory(tmp: string)
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   local probe = assert(Fake.build(tmp .. "/fake", "internal.build.confine_fake"))
   local directory, name = probe:match("^(.*)/([^/]+)$")
   assert(directory ~= nil and name ~= nil, probe)

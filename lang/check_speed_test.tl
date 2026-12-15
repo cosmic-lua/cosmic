@@ -18,7 +18,7 @@ local Parser = require("lang.parser")
 local Scopes = require("lang.scopes")
 local Speed = require("lang.speed")
 local Test = require("cosmic.test")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 
 Test.policy{}
 

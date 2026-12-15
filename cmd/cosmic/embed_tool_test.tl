@@ -22,7 +22,7 @@ local tree = require("internal.build.tree")
 local build_verb = require("cmd.cosmic.build")
 local invoke = require("cmd.cosmic.invoke")
 local Test = require("cosmic.test")
-local source_run = require("cosmic.internal.source_run")
+local source_run = require("internal.cosmic.source_run")
 local String = require("cosmic.string")
 local Clock = require("cosmic.clock")
 local support = require("internal.build.test_support_fixture")
@@ -499,10 +499,10 @@ local function test_each_program_carries_only_what_its_main_requires(tmp: string
     end
     return table.concat(out, " ")
   end
-  local modules = listed("SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' ORDER BY path")
+  local modules = listed("SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' AND path NOT LIKE 'internal.cosmic.%' ORDER BY path")
   assert(modules == "cmd.spam.commands cmd.spam.internal.secret cmd.spam.main cmd.spam.pages paged shared",
     "spam's main, what it requires and its own modules: " .. modules)
-  local imports = listed("SELECT DISTINCT path FROM imports WHERE path NOT LIKE 'cosmic.%' ORDER BY path")
+  local imports = listed("SELECT DISTINCT path FROM imports WHERE path NOT LIKE 'cosmic.%' AND path NOT LIKE 'internal.cosmic.%' ORDER BY path")
   assert(imports == "cmd.spam.main cmd.spam.pages", "the edges of what it carries alone: " .. imports)
   local recorded = listed("SELECT path FROM public_modules ORDER BY path")
   assert(recorded == "cmd.spam.commands cmd.spam.pages paged shared",
@@ -555,7 +555,7 @@ local function test_a_pages_module_no_module_requires_is_carried(tmp: string)
   local path = tmp .. "/carried.db"
   assert(Fs.write(path, database))
   local modules: mut {string} = {}
-  for _, row in ipairs(rows_of(path, "SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' ORDER BY path")) do
+  for _, row in ipairs(rows_of(path, "SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' AND path NOT LIKE 'internal.cosmic.%' ORDER BY path")) do
     modules[#modules + 1] = row:text(1)
   end
   assert(table.concat(modules, " ") == "cmd.spam.main store.helper store.pages", table.concat(modules, " "))
@@ -595,7 +595,7 @@ local function test_a_pages_module_named_by_a_local_is_carried(tmp: string)
   local path = tmp .. "/carried.db"
   assert(Fs.write(path, database))
   local modules: mut {string} = {}
-  for _, row in ipairs(rows_of(path, "SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' ORDER BY path")) do
+  for _, row in ipairs(rows_of(path, "SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' AND path NOT LIKE 'internal.cosmic.%' ORDER BY path")) do
     modules[#modules + 1] = row:text(1)
   end
   assert(table.concat(modules, " ") == "by_constant by_local cmd.spam.main", table.concat(modules, " "))
@@ -634,7 +634,7 @@ local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp
   local path = tmp .. "/carried.db"
   assert(Fs.write(path, database))
   local modules: mut {string} = {}
-  for _, row in ipairs(rows_of(path, "SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' ORDER BY path")) do
+  for _, row in ipairs(rows_of(path, "SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' AND path NOT LIKE 'internal.cosmic.%' ORDER BY path")) do
     modules[#modules + 1] = row:text(1)
   end
   assert(table.concat(modules, " ") == "by_module cmd.spam.main names", table.concat(modules, " "))

@@ -1,6 +1,6 @@
 --- The environment `load` gives a chunk it is handed none for: the base functions that reach nothing else and the pure
 --- libraries, and no path to `require`, `package` or the globals. A program that needs more passes an environment.
-local Globals = require("cosmic.internal.globals")
+local Globals = require("internal.cosmic.globals")
 local Test = require("cosmic.test")
 
 Test.policy{}
@@ -164,7 +164,7 @@ local function test_a_loaded_chunk_may_not_require_cosmic_internal()
   for _, chunkname in ipairs({ "=loaded", "@cosmic.proc", "plain" }) do
     for _, call in ipairs({ "require(name)", "(function() return require(name) end)()", "select(2, pcall(require, name))",
         "coroutine.wrap(require)(name)", "coroutine.wrap(function() return require(name) end)()" }) do
-      for _, name in ipairs({ "cosmic.internal.process", "cosmic.internal", "package", "_G" }) do
+      for _, name in ipairs({ "internal.cosmic.process", "internal.cosmic", "package", "_G" }) do
         -- `pcall(require, name)` returns the message where the others raise it.
         local _, value = required_by_loaded(call, name, chunkname)
         assert(tostring(value):find("are the tool's own", 1, true),
@@ -175,7 +175,7 @@ local function test_a_loaded_chunk_may_not_require_cosmic_internal()
     assert(ok and value == require("cosmic.fs"), chunkname .. ": the public module: " .. tostring(value))
   end
   -- A name that only begins with the prefix's letters is any other module's.
-  local ok, value = required_by_loaded("require(name)", "cosmic.internalx", "=loaded")
+  local ok, value = required_by_loaded("require(name)", "internal.cosmicx", "=loaded")
   assert(not ok and not tostring(value):find("the tool's own", 1, true), tostring(value))
 end
 

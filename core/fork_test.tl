@@ -4,8 +4,8 @@
 --- core/fork_darwin_test.tl's.
 
 local sys = require("cosmic.sys")
-local process = require("cosmic.internal.process")
-local testing = require("cosmic.internal.testing")
+local process = require("internal.cosmic.process")
+local testing = require("internal.cosmic.testing")
 local status_of = require("internal.build.fork_fixture").status_of
 
 --- The child is a copy that runs on from the call: it sees the parent's

@@ -20,7 +20,7 @@ Test.policy{
   requires = { "seccomp", "path:/bin/sh" },
 }
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 local SHELL <const> = "/bin/sh"
 

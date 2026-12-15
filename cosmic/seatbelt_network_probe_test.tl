@@ -86,7 +86,7 @@ local function start(tmp: string, text: string, parameters: {string:string}, arg
   local path = tmp .. "/out-" .. tostring(counter)
   local out = assert(sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 420))
   local null = assert(sys.open("/dev/null", sys.O_RDONLY))
-  local pid, why = require("cosmic.internal.process").spawn({ path = Array.at(argv, 1), argv = argv, stdin = null, stdout = out, stderr = out,
+  local pid, why = require("internal.cosmic.process").spawn({ path = Array.at(argv, 1), argv = argv, stdin = null, stdout = out, stderr = out,
     sandbox = { seatbelt = { profile = text, parameters = parameters } } })
   local _, _ = sys.close(out)
   local _, _ = sys.close(null)
@@ -108,7 +108,7 @@ local function reap(running: Running, seconds: number): Ended
   if running.pid == nil then
     return { started = false, why = running.why, code = -1, signal = -1, timed_out = false, text = "" }
   end
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   local deadline = Clock.monotonic_ns() + Clock.seconds(seconds)
   local timed_out = false
   local status = assert(process.waitpid(running.pid, true))

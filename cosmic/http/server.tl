@@ -29,7 +29,7 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Time = require("cosmic.time")
 local type Tls = require("cosmic.tls")
-local errors = require("cosmic.internal.errors")
+local errors = require("internal.cosmic.errors")
 local wire = require("cosmic.http.wire")
 
 local record Server

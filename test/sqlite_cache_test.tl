@@ -3,7 +3,7 @@
 --- back when done ([`raw_sqlite.Statement.release`]), rewound and with its bindings cleared.
 local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
-local type raw_sqlite = require("cosmic.internal.sqlite")
+local type raw_sqlite = require("internal.cosmic.sqlite")
 
 --- A writable database in memory with a table `t (id, name)`.
 local function fresh(): Sqlite.Handle

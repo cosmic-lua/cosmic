@@ -5,11 +5,11 @@ local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
 
 -- `relaunch` lives in the raw process table, under the reserved
--- `cosmic.internal.` namespace -- see cosmic/store.tl for why.
-local type raw_process = require("cosmic.internal.process")
+-- `internal.cosmic.` namespace -- see cosmic/store.tl for why.
+local type raw_process = require("internal.cosmic.process")
 
-local raw = require("cosmic.internal.process")
-local source_run = require("cosmic.internal.source_run")
+local raw = require("internal.cosmic.process")
+local source_run = require("internal.cosmic.source_run")
 
 local record Proc
   --- A named account's numeric user and primary group identifiers.

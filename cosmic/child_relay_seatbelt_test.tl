@@ -1,6 +1,6 @@
 --- [`Child.start`]'s `policy` with `connect` on macOS (cosmic/child/init.tl),
 --- where Seatbelt holds the program and its network relay
---- (cosmic/internal/relay_main.tl): the relay listens at a port of the host's
+--- (internal/cosmic/relay_main.tl): the relay listens at a port of the host's
 --- loopback behind a token drawn for the start, and the program's profile
 --- lets it reach that port and nothing else. The program is this program's
 --- core on a database sealed for it, which speaks to the relay through the
@@ -17,14 +17,14 @@ local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
-local RelayStart = require("cosmic.internal.relay_start")
+local RelayStart = require("internal.cosmic.relay_start")
 local Sandbox = require("cosmic.sandbox")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local SeatbeltFixture = require("internal.build.seatbelt_fixture")
 local fixture = require("internal.build.child_policy_database_fixture")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 
 --- [`Store.seal`] reads the rows of every module it carries through
 --- [`Store.databases()`] (the grant of o/cosmic.db), as the start's own
@@ -408,7 +408,7 @@ local function run_under(held: raw_process.Seatbelt, argv: {string}, tmp: string
   local out_path = tmp .. "/run.out"
   local out = assert(sys.open(out_path, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 384))
   local null = assert(sys.open("/dev/null", sys.O_RDONLY))
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   -- Every caller passes the program as the first word.
   local program = Array.at(argv, 1)
   local pid, why = process.spawn({ path = program, argv = argv, environment = { COSMIC_STANDALONE = "1" }, cwd = "/", stdin = null, stdout = out, stderr = out,

@@ -2051,7 +2051,7 @@ local function link_memo(root: string): Sqlite.Handle?, fix.LinkMemo?
   local projection, _ = Sqlite.open(paths.projection)
   if projection == nil then return nil, nil end
   local code, _ = check_memo.closure_salt(projection, { "internal.build.syntax_links", "internal.build.links", "internal.build.link_resolve",
-    "internal.build.link_files", "cosmic.internal.link_text" }, "links 2")
+    "internal.build.link_files", "internal.cosmic.link_text" }, "links 2")
   local _, _ = projection:close()
   local own, _ = Fs.read(root .. "/internal/build/fix/init.tl")
   local prelude, _ = Fs.read(root .. "/lang/prelude.d.tl")

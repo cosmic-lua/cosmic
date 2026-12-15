@@ -1,9 +1,9 @@
 --- The reserved form the patched Lua parser (patch/lua/) reads for the code the compiler writes for a class:
 --- `{ ... } @ C` makes the table the constructor makes with the table `C` as its metatable, and `@v` is the
---- metatable of `v`. Only the compiler's loader ([`cosmic.internal.compiled`]) reads them: a chunk of text a program
+--- metatable of `v`. Only the compiler's loader ([`internal.cosmic.compiled`]) reads them: a chunk of text a program
 --- loads cannot spell either.
 local Test = require("cosmic.test")
-local Compiled = require("cosmic.internal.compiled")
+local Compiled = require("internal.cosmic.compiled")
 
 Test.policy{}
 

@@ -14,7 +14,7 @@ local Session = require("cosmic.web.session")
 local SessionCookie = require("cosmic.web.session.cookie")
 local SessionSqlite = require("cosmic.web.session.sqlite")
 -- The raw signing operations on bytes, which the fixtures build keys of.
-local Sign = require("cosmic.internal.sign")
+local Sign = require("internal.cosmic.sign")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Url = require("cosmic.url")

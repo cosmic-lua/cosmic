@@ -1,6 +1,6 @@
 --- The tests of [`internal.build.lua_tail`]: the tail a test module's Lua gets and the bytecode of any module's, whichever compiler wrote it.
 local LuaTail = require("internal.build.lua_tail")
-local Compiled = require("cosmic.internal.compiled")
+local Compiled = require("internal.cosmic.compiled")
 local Hits = require("internal.build.coverage_hits")
 local Test = require("cosmic.test")
 

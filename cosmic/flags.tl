@@ -32,9 +32,9 @@
 --- [`Flags.main`] runs a program's whole line with them, writing its help
 --- and refusals and returning its exit status.
 
-local Distance = require("cosmic.internal.distance")
+local Distance = require("internal.cosmic.distance")
 local Fs = require("cosmic.fs")
-local source_run = require("cosmic.internal.source_run")
+local source_run = require("internal.cosmic.source_run")
 local type Doc = require("cosmic.doc")
 local type Stream = require("cosmic.stream")
 

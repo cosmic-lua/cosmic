@@ -832,8 +832,8 @@ end
 --- The raw handle's close returns nothing: it cannot fail, so a `true`
 --- would tell its caller nothing.
 local function test_the_raw_handle_close_returns_no_values()
-  local raw = require("cosmic.internal.http") as {string: function(string, {string: any}): any, string} -- cast: the table -- checked: cast_refused
-  -- cosmic/internal/http.d.tl declares, called with a script that its `Options` have no field for
+  local raw = require("internal.cosmic.http") as {string: function(string, {string: any}): any, string} -- cast: the table -- checked: cast_refused
+  -- internal/cosmic/http.d.tl declares, called with a script that its `Options` have no field for
   local handle = assert(raw.open(url, { script = { reply("200 OK", "", "body") } })) -- checked: cast_refused
     as {string: function(any): any...}
   assert(select("#", handle.close(handle)) == 0, "close returns no values")

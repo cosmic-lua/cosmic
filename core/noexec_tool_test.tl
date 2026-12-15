@@ -61,7 +61,7 @@ local function test_noexec_is_inherited_through_an_explicit_child_sandbox(tmp: s
   })
   assert(result ~= nil, trouble)
   assert(result.ok, result.stderr)
-  local raw = require("cosmic.internal.process")
+  local raw = require("internal.cosmic.process")
   local pid, why, errno = raw.spawn({ path = path, argv = { path, "exit", "0" }, cwd = "/",
     sandbox = { unveil = { reads = { "/noexec", "/proc", "/dev/null" } }, offline = true } })
   if pid ~= nil then local _, _ = raw.waitpid(pid, false) end

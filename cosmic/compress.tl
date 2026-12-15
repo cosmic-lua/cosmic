@@ -8,14 +8,14 @@
 ---     local back = assert(Compress.decode("zstd", packed, { max_bytes = #text }))
 
 -- The raw module behind the streaming codecs lives under the reserved
--- `cosmic.internal.` namespace -- see cosmic/store.tl for why it is off
+-- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off
 -- the public surface.
-local type raw_compress = require("cosmic.internal.compress")
+local type raw_compress = require("internal.cosmic.compress")
 
 local Failure = require("cosmic.failure")
 local Stream = require("cosmic.stream")
 
-local raw = require("cosmic.internal.compress")
+local raw = require("internal.cosmic.compress")
 
 -- A codec of the core as a Stream.Transform: the core's text failures
 -- become Failures here, and the rest passes through.

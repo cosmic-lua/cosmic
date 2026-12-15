@@ -34,7 +34,7 @@
 --- @public
 
 local Failure = require("cosmic.failure")
-local Ip = require("cosmic.internal.ip")
+local Ip = require("internal.cosmic.ip")
 
 local record Grant
   --- What a target's host is.

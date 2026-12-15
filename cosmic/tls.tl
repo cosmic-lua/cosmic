@@ -58,9 +58,9 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
-local type raw_tls = require("cosmic.internal.tls")
+local type raw_tls = require("internal.cosmic.tls")
 
-local raw = require("cosmic.internal.tls")
+local raw = require("internal.cosmic.tls")
 
 local NS <const> = 1000000000
 
@@ -499,7 +499,7 @@ function Tls.client(opts?: ClientOptions): (Client) | (nil, Failure)
   if verify then
     -- Required here, so a program that only serves loads none of the
     -- trust store.
-    local Trust = require("cosmic.internal.trust")
+    local Trust = require("internal.cosmic.trust")
     local chosen, untold = Trust.chosen(o.roots, o.ca, "tls", 2)
     if untold ~= "" then return nil, Failure.new(untold) end
     local pem, why = Trust.pem(chosen or Trust.everything(), "tls")

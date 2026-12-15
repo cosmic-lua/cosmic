@@ -15,8 +15,8 @@ local core_image = require("internal.build.core_image")
 local hashing = require("internal.build.digest")
 local key_parts = require("internal.build.key_parts")
 local launcher_template = require("internal.build.launcher")
-local layout = require("cosmic.internal.artifact_layout")
-local type raw_store = require("cosmic.internal.store")
+local layout = require("internal.cosmic.artifact_layout")
+local type raw_store = require("internal.cosmic.store")
 
 -- Hashed and spelled through internal.build.digest and internal.build.key_parts, not
 -- cosmic.hash or cosmic.codec: a verdict key that holds a program's

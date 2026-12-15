@@ -563,7 +563,7 @@ end
 
 local function test_a_close_local_holds_a_userdata_record_that_declares_close_as_a_method()
   -- from any module: the declaration is taken as true, in the core's or a program's
-  for _, module in ipairs({ "dev", "cosmic.internal.dev" }) do
+  for _, module in ipairs({ "dev", "internal.cosmic.dev" }) do
     accepted(with_dev(module, "local h <close> = dev.open()\nlocal g <close> = dev.make()\n" ..
         "local function f(handle: dev.Handle)\n  local x <close> = handle\nend\n"), nil, { [module] = DEV })
   end

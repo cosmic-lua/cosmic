@@ -111,7 +111,7 @@ end
 local function test_a_target_names_its_own_record_and_header()
   local process: gen_syscalls.Target? = nil -- declared: member_missing
   for _, derivation in ipairs(gen_syscalls.targets) do
-    if derivation.path == "cosmic.internal.process" then process = derivation.target end
+    if derivation.path == "internal.cosmic.process" then process = derivation.target end
   end
   assert(process ~= nil and process.header == "core/process.h", "no process target")
   local source = assert(gen_syscalls.declaration(header, process))

@@ -4,11 +4,11 @@
 
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 local type _ = require("cosmic.child")
 
 local function test_unix_socket_creation_reports_the_hosts_permission()
-  local fd, why, errno = require("cosmic.internal.process").unix_socket()
+  local fd, why, errno = require("internal.cosmic.process").unix_socket()
   if fd ~= nil then
     local flags = assert(sys.fd_flags(fd))
     assert(sys.close(fd))
@@ -26,7 +26,7 @@ local function test_a_named_descriptor_that_is_not_open_refuses_before_inspectio
   -- On macOS the restriction is a profile, read before the descriptors.
   local restriction: raw_process.Restriction = { promises = {}, grants = {}, rlimits = {},
     seatbelt = if assert(sys.uname()).sysname == "Darwin" then { profile = "(version 1)", parameters = {} } else nil end }
-  local ok, why, errno = require("cosmic.internal.process").restrict_self(restriction, { fd })
+  local ok, why, errno = require("internal.cosmic.process").restrict_self(restriction, { fd })
   assert(not ok)
   if errno == sys.ENOSYS then
     assert(why == "Function not implemented", why)
@@ -39,7 +39,7 @@ end
 --- unveil: the filter is installed before exec reports the absent file.
 local function test_a_promises_filter_is_applied_before_an_absent_program_is_refused(tmp: string)
   local path = tmp .. "/absent"
-  local pid, why, errno = require("cosmic.internal.process").spawn({ path = path, argv = { path },
+  local pid, why, errno = require("internal.cosmic.process").spawn({ path = path, argv = { path },
     sandbox = { promises = {} } })
   assert(pid == nil)
   local names = assert(sys.uname())

@@ -116,9 +116,9 @@ Name the host's loopback for a sandboxed program, so that a service of the
 host and a service of the sandbox's own can share 127.0.0.1. Today a
 `connect` target at 127.0.0.1 or ::1 is the host's service and leaves
 `NO_PROXY`, so the sandbox's own services use another 127.x address and a
-policy naming both is refused (cosmic/internal/relay_config.tl's `proxy_env`,
+policy naming both is refused (internal/cosmic/relay_config.tl's `proxy_env`,
 cosmic/sandbox/policy.tl). A grant of `localhost:P` does not move `localhost`
-out of `NO_PROXY`; only a literal 127.0.0.1 does. A reserved alias, such as `host.cosmic.internal`,
+out of `NO_PROXY`; only a literal 127.0.0.1 does. A reserved alias, such as `host.internal.cosmic`,
 that the relay maps to the host's loopback would let a program say which it
 means by the name it dials, with no renumbering of the in-sandbox services:
 a `connect` target on the alias, the relay resolving it to 127.0.0.1 (and
@@ -146,7 +146,7 @@ The sandbox's own next steps, none of which a caller needs yet:
 - carry UDP to the hosts `connect` grants. The relay takes only TCP: it
   refuses SOCKS5's UDP ASSOCIATE, so a program held to `connect` reaches no
   host over UDP.
-- forward plain HTTP. The relay ([`cosmic.internal.relay_server`]) takes
+- forward plain HTTP. The relay ([`internal.cosmic.relay_server`]) takes
   only CONNECT and SOCKS5's CONNECT, and responds to a proxy request for an
   `http://` URL with 405.
 - a transparent network mode, for a program that ignores the proxy
@@ -154,7 +154,7 @@ The sandbox's own next steps, none of which a caller needs yet:
   today such a program reaches nothing.
 - a DNS stub in the sandbox that resolves the names the policy grants, for
   a program that resolves a name before it uses the proxy. The sandbox has
-  no DNS of its own ([`cosmic.internal.relay_config`]).
+  no DNS of its own ([`internal.cosmic.relay_config`]).
 - nested sandboxes through a broker outside the sandbox, which starts a
   narrower one on the program's behalf. Today a program builds its own
   under the `nest` promise, which needs `isolate` "file" and gives up
@@ -168,10 +168,10 @@ design.md's core tier names modules the tree does not have yet. the ones the
 promises lean on come first:
 
 - a public relay API. the relay's startup and wire machinery are internal
-  (relay_start, relay_config and relay_wire in cosmic/internal), and
+  (relay_start, relay_config and relay_wire in internal/cosmic), and
   the package's public modules are [`cosmic.relay.address`] and
   [`cosmic.relay.grant`], and it has no entry. add a thin public
-  `start` in a new entry of cosmic/relay over [`cosmic.internal.relay_start`], taking a
+  `start` in a new entry of cosmic/relay over [`internal.cosmic.relay_start`], taking a
   narrow input (connect grants, the upstream proxy, a log destination) rather
   than a [`Sandbox.Policy`], so that the entry never loads [`cosmic.sandbox`]
   and the entry and the sandbox do not import each other. where it must name a sandbox
@@ -543,9 +543,6 @@ four-producer provenance join.
 [`cosmic.http.message`]: ../cosmic/http/message.tl
 [`cosmic.http.server`]: ../cosmic/http/server.tl
 [`cosmic.http`]: ../cosmic/http/init.tl
-[`cosmic.internal.relay_config`]: ../cosmic/internal/relay_config.tl
-[`cosmic.internal.relay_server`]: ../cosmic/internal/relay_server.tl
-[`cosmic.internal.relay_start`]: ../cosmic/internal/relay_start.tl
 [`cosmic.mdns`]: ../cosmic/mdns.tl
 [`cosmic.net`]: ../cosmic/net.tl
 [`cosmic.plist`]: ../cosmic/plist.tl
@@ -573,6 +570,9 @@ four-producer provenance join.
 [`eval/summarize.tl`]: ../eval/summarize.tl
 [`Html.url_part`]: ../cosmic/html.tl
 [`Input.Invalid`]: ../cosmic/web/input.tl
+[`internal.cosmic.relay_config`]: ../internal/cosmic/relay_config.tl
+[`internal.cosmic.relay_server`]: ../internal/cosmic/relay_server.tl
+[`internal.cosmic.relay_start`]: ../internal/cosmic/relay_start.tl
 [`internal/build/c/tree.tl`]: ../internal/build/c/tree.tl
 [`internal/build/dataset.tl`]: ../internal/build/dataset.tl
 [`internal/build/flow.tl`]: ../internal/build/flow.tl

@@ -2,8 +2,8 @@
 
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
-local link_text = require("cosmic.internal.link_text")
-local symbols = require("cosmic.internal.symbols")
+local link_text = require("internal.cosmic.link_text")
+local symbols = require("internal.cosmic.symbols")
 local Types = require("cosmic.doc.types")
 local Examples = require("cosmic.doc.examples")
 local type Example = Types.Example
@@ -83,7 +83,7 @@ end
 --- `query` (`json` for `cosmic.json`, `util` for a project's
 --- `myproj.util`), as their own rows, a project's own ahead of the
 --- standard library's. A module
---- under `cosmic.internal`, a test module and an example module are
+--- under `internal.cosmic`, a test module and an example module are
 --- never one, whatever database is read, as in [`Doc.index`], so a bare
 --- name means what a user of a library means by it.
 function Search.modules_ending(db: Sqlite.Handle, query: string): {Entry}?, string

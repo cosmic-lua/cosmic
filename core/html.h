@@ -10,7 +10,7 @@
 #include "lua.h"
 
 /* Opens the table that backs the [`cosmic.html`] wrapper, registered
- * under the raw [`cosmic.internal.html`] name. */
+ * under the raw [`internal.cosmic.html`] name. */
 int cosmic_open_html (lua_State *L);
 
 #endif

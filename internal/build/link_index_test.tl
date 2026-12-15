@@ -240,7 +240,7 @@ end
 --- another record the module exports.
 local function test_a_member_through_an_alias_or_a_typed_value_is_a_row(dir: string)
   local db = fixture.database(dir, {
-    ["cosmic/internal/raw.tl"] = source(
+    ["internal/cosmic/raw.tl"] = source(
       "--- Raw things.",
       "local record raw",
       "  --- One box.",
@@ -253,7 +253,7 @@ local function test_a_member_through_an_alias_or_a_typed_value_is_a_row(dir: str
       "return raw"),
     ["cosmic/thing.tl"] = source(
       "--- Things.",
-      "local type raw = require(\"cosmic.internal.raw\")",
+      "local type raw = require(\"internal.cosmic.raw\")",
       "",
       "local record Thing",
       "  --- A box.",
@@ -732,7 +732,7 @@ local function library(dir: string, identity: string, with_write: boolean): link
   lines[#lines + 1] = "return Fs"
   local db = fixture.database(dir, {
     ["cosmic/fs.tl"] = source(table.unpack(lines)),
-    ["cosmic/internal/raw.tl"] = source("--- Raw.", "local record raw", "end", "",
+    ["internal/cosmic/raw.tl"] = source("--- Raw.", "local record raw", "end", "",
       "--- Opens.", "function raw.open(): integer", "  return 0", "end", "", "return raw"),
   })
   return { identity = identity,
@@ -744,7 +744,7 @@ local function write_linking_project(root: string)
   write_project(root, "greet.hello", "bye")
   assert(Fs.write(root .. "/greet.tl", source(
     "--- Greets; reads with [`cosmic.fs.read`] and [`Fs.write`],",
-    "--- never [`cosmic.internal.raw.open`] or [`cosmic.fs.gone`].",
+    "--- never [`internal.cosmic.raw.open`] or [`cosmic.fs.gone`].",
     "local record greet",
     "end",
     "",

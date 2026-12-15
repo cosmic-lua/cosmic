@@ -276,7 +276,7 @@ local function closure(m: Module, by_path: {string:Module},
   if declared ~= nil and declared.store_text == true then
     local guides: mut {string} = {}
     for name in pairs(by_path) do
-      -- A guide directly under `doc/guides/`, as [`cosmic.internal.symbols`]'s `is_public_guide` has it, which
+      -- A guide directly under `doc/guides/`, as [`internal.cosmic.symbols`]'s `is_public_guide` has it, which
       -- this module, loaded by every worker, does not require; or a program's own, which its built program carries in
       -- that one's place ([`internal.build.embed`]).
       if name:match("^doc%.guides%.[^.]+$") ~= nil or name:match("^cmd%.[^.]+%.doc%.guides%.[^.]+$") ~= nil then

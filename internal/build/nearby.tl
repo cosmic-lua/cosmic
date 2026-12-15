@@ -14,6 +14,7 @@ local Fs = require("cosmic.fs")
 local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
 local type Pipeline = require("internal.build.pipeline")
+local LibraryNames = require("internal.cosmic.library_names")
 
 local record Nearby
 end
@@ -22,7 +23,7 @@ end
 --- under the root, the name's dots as slashes, its path the root's and the file's joined (`./util.tl`). nil for a
 --- `cosmic.*` name, a module the binary carries, and a name with no file.
 function Nearby.find(roots: {string}, name: string): Pipeline.Nearby?
-  if name == "cosmic" or name:sub(1, 7) == "cosmic." or name:find("^[%w_]+[%w_.]*$") == nil then
+  if name == "cosmic" or LibraryNames.has(name) or name:find("^[%w_]+[%w_.]*$") == nil then
     return nil
   end
   local carried, _ = Store.holds(name)

@@ -2,9 +2,9 @@
 
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
-local alias_members = require("cosmic.internal.alias_members")
-local link_text = require("cosmic.internal.link_text")
-local symbols = require("cosmic.internal.symbols")
+local alias_members = require("internal.cosmic.alias_members")
+local link_text = require("internal.cosmic.link_text")
+local symbols = require("internal.cosmic.symbols")
 local Types = require("cosmic.doc.types")
 local Examples = require("cosmic.doc.examples")
 local Search = require("cosmic.doc.search")
@@ -134,7 +134,7 @@ local function members_under(view: View, target: Entry): {Entry}?, string
   return out, ""
 end
 
---- The rows of `view` that [`cosmic.internal.alias_members`] follows a
+--- The rows of `view` that [`internal.cosmic.alias_members`] follows a
 --- declaration through, each read from whichever database holds it.
 function Pages.type_source(view: View): alias_members.Source<Entry>
   local types = "(d.kind IN ('record', 'interface', 'enum') OR d.signature GLOB 'type * = *') "

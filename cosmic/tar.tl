@@ -16,7 +16,7 @@ local String = require("cosmic.string")
 --- The raw hash table, [`cosmic.hash`]'s too, for `byte_sum`: a header's checksum
 --- is no hash and the C sum keeps the bytes off the Lua loop.
 
-local sums = require("cosmic.internal.hash")
+local sums = require("internal.cosmic.hash")
 
 local record Tar
   --- A tar's entry: a [`Stream.ArchiveEntry`] that also says who owns it

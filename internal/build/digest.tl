@@ -13,9 +13,9 @@
 local key_parts = require("internal.build.key_parts")
 
 --- The raw hash module, taken as this loads.
-local type raw_hash = require("cosmic.internal.hash")
+local type raw_hash = require("internal.cosmic.hash")
 
-local raw = require("cosmic.internal.hash")
+local raw = require("internal.cosmic.hash")
 
 local digest_of, hasher_of, hex = raw.digest, raw.hasher, key_parts.hex
 

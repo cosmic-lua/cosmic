@@ -4,12 +4,12 @@
 --- signs and checks, and what [`Key.secret`] and [`Key.public`] refuse.
 
 local Codec = require("cosmic.codec")
-local Der = require("cosmic.internal.der")
+local Der = require("internal.cosmic.der")
 local Hash = require("cosmic.hash")
 local Key = require("cosmic.key")
 local Test = require("cosmic.test")
-local raw_cipher = require("cosmic.internal.cipher")
-local raw_sign = require("cosmic.internal.sign")
+local raw_cipher = require("internal.cosmic.cipher")
+local raw_sign = require("internal.cosmic.sign")
 local Rand = require("cosmic.rand")
 local rsa_fixture = require("internal.build.rsa_fixture")
 local Bench = require("cosmic.bench")

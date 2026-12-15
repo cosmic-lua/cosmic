@@ -30,7 +30,7 @@ local Sandbox = require("cosmic.sandbox")
 local Signal = require("cosmic.signal")
 local TermRelay = require("cosmic.sandbox.term_relay")
 local sys = require("cosmic.sys")
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 local record HeldRun
   --- The options of [`HeldRun.run`] beside the start's own.

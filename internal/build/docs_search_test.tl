@@ -92,13 +92,13 @@ local function test_the_tool_records_the_public_library()
   local rows = assert(binary:rows(
     "SELECT (SELECT count(*) FROM public_modules WHERE path IN ('cosmic.fs', 'cosmic.sys', 'cosmic.web', " ..
       "'cosmic.web.input', 'cosmic.http.server')), " ..
-      "(SELECT count(*) FROM public_modules WHERE path LIKE 'cosmic.internal.%' OR path LIKE '%\\_test' ESCAPE '\\' " ..
+      "(SELECT count(*) FROM public_modules WHERE path LIKE 'internal.cosmic.%' OR path LIKE '%\\_test' ESCAPE '\\' " ..
       "OR (path NOT LIKE 'cosmic.%' AND path NOT LIKE 'cmd.cosmic.help.%')), " ..
       "(SELECT count(*) FROM public_modules WHERE path IN ('cosmic.web.router', 'cosmic.template.lex')), " ..
-      "(SELECT count(*) FROM modules WHERE path LIKE 'cosmic.%' AND path NOT LIKE 'cosmic.internal.%' " ..
+      "(SELECT count(*) FROM modules WHERE path LIKE 'cosmic.%' " ..
       "AND file NOT GLOB 'cosmic/*/*' AND path NOT IN (SELECT path FROM public_modules)), " ..
       "(SELECT group_concat(path, ' ' ORDER BY path) FROM modules WHERE kind = 'module' AND path LIKE 'cosmic.%' " ..
-      "AND path NOT LIKE 'cosmic.internal.%' AND path NOT IN (SELECT path FROM public_modules)), " ..
+      "AND path NOT IN (SELECT path FROM public_modules)), " ..
       "(SELECT count(*) FROM public_modules WHERE path IN ('cmd.cosmic.help.hash', 'cmd.cosmic.help.test'))"))
   local row = assert(rows[1])
   assert(row:integer(1) == 5, "a module any module may require is public, a declaration among them: " .. tostring(row:integer(1)))

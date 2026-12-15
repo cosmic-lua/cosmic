@@ -7,7 +7,7 @@
 #include "lua.h"
 
 /* Opens the table that backs [`cosmic.key`], registered
- * under the raw [`cosmic.internal.sign`] name. */
+ * under the raw [`internal.cosmic.sign`] name. */
 int cosmic_open_sign (lua_State *L);
 
 #endif

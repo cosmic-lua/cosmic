@@ -13,8 +13,8 @@ local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local Fake = require("cosmic.fake")
-local type raw_process = require("cosmic.internal.process")
-local type raw_socket = require("cosmic.internal.socket")
+local type raw_process = require("internal.cosmic.process")
+local type raw_socket = require("internal.cosmic.socket")
 -- Required, so the modules whose loaders are handed the raw tables are of
 -- this test's import closure, and the store has them to hand them from.
 local type _ = require("cosmic.child")
@@ -31,8 +31,8 @@ Test.policy{
   requires = { "nest" },
 }
 
-local process = require("cosmic.internal.process")
-local socket = require("cosmic.internal.socket")
+local process = require("internal.cosmic.process")
+local socket = require("internal.cosmic.socket")
 
 --- Whether `why`, a start's failure, is this host giving no sandbox of the
 --- kind: a namespace, or the filter, refused. Never a failure of the relay's

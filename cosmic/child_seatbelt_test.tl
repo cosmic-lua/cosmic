@@ -249,7 +249,7 @@ end
 local function test_more_paths_than_a_start_takes_are_refused(tmp: string)
   SeatbeltFixture.macos_only()
   local grants: mut {Sandbox.Grant} = {}
-  for i = 1, require("cosmic.internal.process").SEATBELT_PARAMETER_MAX + 1 do
+  for i = 1, require("internal.cosmic.process").SEATBELT_PARAMETER_MAX + 1 do
     local path = tmp .. "/many-" .. tostring(i)
     assert(Fs.write(path, "x"))
     grants[i] = { path = path, letters = "r" }
@@ -340,7 +340,7 @@ end
 local function test_a_profile_the_system_refuses_fails_the_start_and_never_runs_the_program(tmp: string)
   SeatbeltFixture.macos_only()
   local marker = tmp .. "/ran"
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   local argv = { SH, "-c", "echo ran > \"$1\"", "sh", marker }
   local pid, why, errno = process.spawn({ path = SH, argv = argv,
     sandbox = { seatbelt = { profile = "(version 1)\n(allow default\n", parameters = {} } } })
@@ -352,7 +352,7 @@ end
 
 local function test_a_profile_the_system_accepts_holds_the_program_by_its_parameters(tmp: string)
   SeatbeltFixture.macos_only()
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   local marker = tmp .. "/marker"
   local profile = "(version 1)\n(allow default)\n(deny file-write* (literal (param \"MARKER\")))\n"
   local real_tmp = assert(sys.realpath(tmp))
@@ -374,7 +374,7 @@ end
 --- status pipe is 3 and the profile's 4 in the trampoline.
 local function test_parameters_past_the_room_of_argv_hold_the_program(tmp: string)
   SeatbeltFixture.macos_only()
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   local marker, allowed = tmp .. "/marker", tmp .. "/allowed"
   local denied = assert(sys.realpath(tmp)) .. "/marker"
   local parameters: mut {string:string} = { MARKER = denied }
@@ -431,7 +431,7 @@ end
 --- The process table a test starts a child through hands its twelfth
 --- argument on: a terminal asked of a path that is none starts nothing.
 local function test_a_terminal_asked_of_no_terminal_starts_nothing()
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   local pid, why = process.spawn({ path = SH, argv = { SH, "-c", "exit 0" }, process_group = true,
     terminal = "/dev/null" })
   if pid ~= nil then local _, _ = process.waitpid(pid, false) end
@@ -446,7 +446,7 @@ end
 --- "terminal" rather than giving the program a terminal that is not its stdin.
 local function test_a_terminal_that_is_not_stdins_fails_the_start_at_the_terminal_step()
   SeatbeltFixture.macos_only()
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   local mine = assert(sys.openpty())
   local other = assert(sys.openpty())
   local other_name = assert(sys.ttyname(other.slave))
@@ -505,7 +505,7 @@ local function test_a_seatbelt_profile_is_no_argument_where_there_is_no_seatbelt
   if assert(sys.uname()).sysname == "Darwin" then
     Test.skip("macOS takes a profile: the tests above start a child under one")
   end
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   local ok, why = pcall(process.spawn, { path = "/nowhere", argv = { "/nowhere" }, -- checked: overload_none
     sandbox = { seatbelt = { profile = "(version 1)\n", parameters = {} } } })
   assert(not ok and tostring(why):find("seatbelt is macOS's", 1, true) ~= nil, tostring(why))

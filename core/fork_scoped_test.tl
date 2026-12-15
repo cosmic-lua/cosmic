@@ -5,7 +5,7 @@
 
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 local status_of = require("internal.build.fork_fixture").status_of
 
 Test.policy{ requires = { "os:linux" } }

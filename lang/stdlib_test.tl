@@ -2,7 +2,7 @@
 --- function that returns nil where Lua does is declared so, a use of its result is held to that, and a callback of
 --- `string.gsub` is typed by its arity. The fork's own reading is pinned by internal/build/stdlib_declarations_test.tl.
 local Fs = require("cosmic.fs")
-local Globals = require("cosmic.internal.globals")
+local Globals = require("internal.cosmic.globals")
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
 local Types = require("lang.types")

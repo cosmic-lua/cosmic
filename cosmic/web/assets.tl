@@ -18,7 +18,7 @@ local Hash = require("cosmic.hash")
 local Mime = require("cosmic.mime")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
-local source_run = require("cosmic.internal.source_run")
+local source_run = require("internal.cosmic.source_run")
 
 local record Assets
   --- An algorithm an [`Assets.Asset`]'s `integrity` can name.
@@ -356,7 +356,7 @@ end
 
 --- Whether this program is a built executable, which carries its own
 --- database with its main module recorded: the `cosmic` tool records none,
---- and a file it runs from source ([`cosmic.internal.source_run`]) is none,
+--- and a file it runs from source ([`internal.cosmic.source_run`]) is none,
 --- though the project's projection it attaches records the main of a
 --- `cmd/<name>/main.tl`, and holds every program's static files.
 local function is_built(): boolean

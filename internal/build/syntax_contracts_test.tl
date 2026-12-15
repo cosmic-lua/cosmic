@@ -416,12 +416,12 @@ local function test_an_exported_bare_boolean_over_a_binding_is_flagged()
 end
 
 local function test_the_raw_process_table_is_held_as_the_syscall_table_is()
-  local process = "local process = require('cosmic.internal.process')\n"
+  local process = "local process = require('internal.cosmic.process')\n"
   keeps({
     process .. "local spawn = process.spawn\nprocess.spawn = function(options: process.SpawnOptions): integer?, string, integer\n" ..
       "  local pid, trouble, errno = spawn(options)\n  return pid, trouble, errno\nend",
   })
-  breaches("M.adopt: calls cosmic.internal.process.subreaper itself and answers a bare boolean", {
+  breaches("M.adopt: calls internal.cosmic.process.subreaper itself and answers a bare boolean", {
     process .. "local record M end\nfunction M.adopt(): boolean\n  local ok, _ = process.subreaper()\n  return ok\nend\nreturn M",
   })
 end

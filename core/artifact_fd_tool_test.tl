@@ -17,12 +17,12 @@ local _net = require("cosmic.net")
 local test_child = require("internal.build.test_child")
 local ArtifactFd = require("internal.build.artifact_fd_fixture")
 local unix_socket = require("internal.build.unix_socket")
-local type raw_socket = require("cosmic.internal.socket")
+local type raw_socket = require("internal.cosmic.socket")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" },
   grants = { { path = "o/bin", letters = "rx" } } }
 
-local socket = require("cosmic.internal.socket")
+local socket = require("internal.cosmic.socket")
 local socket_fixture = require("internal.build.socket_fixture")
 
 --- The child of the test below, run in a copy of the artifact: it sends the file in `args[2]` over the channel in `args[1]`.

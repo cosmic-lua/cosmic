@@ -689,7 +689,7 @@ local compiler_roots: {string} = {
   -- The analyzer ([`internal.build.importer`]'s `analyzer_roots`): the extractors,
   -- generators and parser a parse runs, whose `tests` rows a compile
   -- appends a test module's tail from (`with_test_tail`).
-  "internal.build.analysis_schema", "internal.build.bind", "internal.build.doctest", "internal.build.gen_syscalls", "cosmic.internal.link_text",
+  "internal.build.analysis_schema", "internal.build.bind", "internal.build.doctest", "internal.build.gen_syscalls", "internal.cosmic.link_text",
   -- The compile's own: the tree the rules hold in and the globals the checker is stripped of.
   "internal.build.tree", "internal.build.withheld",
   -- What reads the identities a compile and a parse are keyed by from the binary's stamps: a stamp it
@@ -756,7 +756,7 @@ end
 --- from one, or is the compile or the parse of the first item
 --- ([`internal.build.pipeline`], [`internal.build.parse_derive`]), keyed as it says. What
 --- it leaves out only stages (internal.build.work),
---- fingerprints, reports (cosmic.internal.symbols' hints, in a refusal's message,
+--- fingerprints, reports (internal.cosmic.symbols' hints, in a refusal's message,
 --- which no compile keeps), fails a whole build before any key is looked
 --- up (internal.build.positions), or finds the host's caches (internal.build.caches,
 --- internal/build/zig.tl): an edit to one compiles and parses nothing again.

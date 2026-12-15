@@ -958,22 +958,27 @@ function importer.derive(handle: work.Handle, shared?: importer.Shared,
                          broken?: mut {derivation.Broken}, outcome?: importer.Outcome): importer.Parses?, string
   local db = handle.db
   if not work.standing(handle).own then
-    local reserved_status, reserved_trouble = Fs.status(handle.root .. "/cosmic")
-    if reserved_status == nil then
-      return nil, tostring(reserved_trouble)
-    end
-    local reserved = reserved_status.is_dir
-    if reserved then
-      return nil, "the 'cosmic' directory is reserved to cosmic's own tree, which only the tool built from it reads; " ..
-        "run bin/cosmic, which runs that tool"
+    -- The standard library's two directories, its public `cosmic/` and its internals' `internal/cosmic/`: a project's
+    -- module there would take a name the binary resolves first ([`internal.cosmic.library_names`]).
+    for _, dir in ipairs({ "cosmic", "internal/cosmic" }) do
+      local reserved_status, reserved_trouble = Fs.status(handle.root .. "/" .. dir)
+      if reserved_status == nil then
+        return nil, tostring(reserved_trouble)
+      end
+      if reserved_status.is_dir then
+        return nil, "the '" .. dir .. "' directory is reserved to cosmic's own tree, which only the tool built from " ..
+          "it reads; run bin/cosmic, which runs that tool"
+      end
     end
     local claimed, trouble = db:rows(
-      "SELECT path FROM files WHERE path GLOB 'cosmic/*' ORDER BY path LIMIT 1")
+      "SELECT path FROM files WHERE path GLOB 'cosmic/*' OR path GLOB 'internal/cosmic/*' ORDER BY path LIMIT 1")
     if claimed == nil then
       return nil, tostring(trouble)
     end
-    if #claimed > 0 then
-      return nil, claimed[1]:text(1) .. ": the 'cosmic' directory is reserved to " ..
+    local first = claimed[1]
+    if first ~= nil then
+      local dir = if first:text(1):sub(1, 7) == "cosmic/" then "cosmic" else "internal/cosmic" end
+      return nil, first:text(1) .. ": the '" .. dir .. "' directory is reserved to " ..
         "cosmic's own tree, which only the tool built from it reads; run bin/cosmic, which runs that tool"
     end
   end

@@ -33,8 +33,8 @@ Test.policy{
   },
 }
 
-local process = require("cosmic.internal.process")
-local socket = require("cosmic.internal.socket")
+local process = require("internal.cosmic.process")
+local socket = require("internal.cosmic.socket")
 
 --- The descriptor this process retains on its artifact, or nil for a
 --- start from none: the one [`Proc.relaunch`] hands a child as its own.

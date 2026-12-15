@@ -890,7 +890,7 @@ int cosmic_vector_functions (sqlite3 *db) {
   return register_blocks(db);
 }
 
-/* The Lua side: [`cosmic.internal.vector`]. A corpus is a userdata
+/* The Lua side: [`internal.cosmic.vector`]. A corpus is a userdata
  * holding its vectors in one buffer, with the id of each and, once a
  * search asks for a binary first pass, a bit vector of each.
  *
@@ -1892,7 +1892,7 @@ static int vector_nearest (lua_State *L) {
 /* vector_kernel(name?): the int8 dot product in use, "generic",
  * "avx512_vnni" or "avx_vnni"; given a name, switches to it and returns
  * it. Raises on a name this CPU cannot run. It is a member of
- * [`cosmic.internal.testing`], for tests that compare the kernels: a
+ * [`internal.cosmic.testing`], for tests that compare the kernels: a
  * corpus's `search` returns the same under each. */
 static int vector_kernel (lua_State *L) {
   if (!lua_isnoneornil(L, 1)) {

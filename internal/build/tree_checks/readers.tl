@@ -541,7 +541,7 @@ local text_read_allowed <const>: {string:string} = {
   ["internal.build.closure_store"] = "reads the projection it writes the stores of, which a test is never given and which no test's store holds",
   ["internal.build.perf"] = "a standalone script a release program runs; its SQL is the argument of a `cosmic sql` it starts and times against a project's own store, not a read of the store a test is given, and it cannot require a module of the tree it benchmarks",
   ["internal.build.writer"] = "writes the projection from the working database it is handed, whose tables a test's store never holds",
-  ["cosmic.internal.symbols"] = "words a hint of a refusal from the docs and examples of the databases it is handed; in a pure store those tables are absent and it raises ([`cosmic.internal.symbols`]'s `refuse_withheld`)",
+  ["internal.cosmic.symbols"] = "words a hint of a refusal from the docs and examples of the databases it is handed; in a pure store those tables are absent and it raises ([`internal.cosmic.symbols`]'s `refuse_withheld`)",
   ["cosmic.doc"] = "with its parts in cosmic/doc/, answers a caller from the docs, uses, links and examples of the databases it is handed; in a pure store those tables are absent and it raises, naming `store_text`; a standard-library module, which cannot require a module of the build",
   ["cosmic.errors"] = "asks the catalog for the guidance on an error; a pure store has no catalog and the lookup raises there ([`Errors.guidance_in`]); a standard-library module, which cannot require a module of the build",
 }

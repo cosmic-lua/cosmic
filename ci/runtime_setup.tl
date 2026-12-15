@@ -65,7 +65,7 @@ function RuntimeSetup.closure(root: string, entry: string, stood_for?: {string:s
     local text = Fixture.read(root .. "/" .. relative)
     for _, pattern in ipairs({ "require%(%s*\"([%w_%.]+)\"%s*%)", "pcall%(%s*require%s*,%s*\"([%w_%.]+)\"%s*%)" }) do
       for name in text:gmatch(pattern) do
-        if name ~= "cosmic" and name:sub(1, 7) ~= "cosmic." then
+        if name ~= "cosmic" and name:sub(1, 7) ~= "cosmic." and name:sub(1, 16) ~= "internal.cosmic." then
           local base = name:gsub("%.", "/")
           for _, candidate in ipairs({ base .. ".tl", base .. "/init.tl" }) do
             if assert(Fs.status(root .. "/" .. candidate)).exists then

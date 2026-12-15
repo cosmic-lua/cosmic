@@ -82,7 +82,7 @@
 --- whose label is a code span must name the file the label names, or
 --- the file that declares its symbol.
 ---
---- The parse is [`cosmic.internal.link_text`]'s, C's, Zig's and Markdown's text
+--- The parse is [`internal.cosmic.link_text`]'s, C's, Zig's and Markdown's text
 --- [`internal.build.link_files`]', and the resolution [`internal.build.link_resolve`]'s,
 --- which the build shares to index each link ([`internal.build.link_index`]);
 --- this module looks symbols up in the project's databases.
@@ -90,9 +90,9 @@
 local Fs = require("cosmic.fs")
 local Doc = require("cosmic.doc")
 local link_resolve = require("internal.build.link_resolve")
-local link_text = require("cosmic.internal.link_text")
+local link_text = require("internal.cosmic.link_text")
 local symbol_index = require("internal.build.symbol_index")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 local String = require("cosmic.string")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): the docs, examples, uses or links of the database it is handed.
 local _ = require("internal.build.reads.all")

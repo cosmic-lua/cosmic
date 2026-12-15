@@ -4,7 +4,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
-local source_run = require("cosmic.internal.source_run")
+local source_run = require("internal.cosmic.source_run")
 local sys = require("cosmic.sys")
 
 Test.policy{}
