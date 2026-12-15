@@ -618,31 +618,11 @@ local function declared_results(run: Run, rets: Ast.Rets?): {Types.Type}?
   return out
 end
 
---- Rules 2 to 5, over one function's declared results and returns. A stand-in for a [`cosmic.sys`] binding keeps the
---- binding's third slot, so rule 5 does not read it, nor does rule 2 read a return that hands the binding's whole result on,
---- errno and all.
-local function check_function(run: Run, fn: Ast.Node, parts: Parts, stand_in: boolean)
-  local rets = parts.rets
-  local declared = declared_results(run, rets)
-  if rets == nil or declared == nil or #declared < 2 then
-    return
-  end
-  local effect = tag_of(declared[1]) == "boolean"
-  local value = admits_nil(declared[1])
-  if not effect and not value then
-    return
-  end
-  judged(run, "functions")
-  local file = run.subject.file
-  local name = function_name(run.index, fn)
-  local scope = known(run.scopes, Node.base(fn).id)
-  -- TODO: mark an exemption used only where a rule 2 to 5 would have refused the function, so an entry for a function that
-  -- keeps the discipline is reported stale too; that wants the rules run whole and their problems dropped, rather than
-  -- skipped at this lookup (carried over from build/contracts.tl).
-  if run.exemptions.exempt[file .. ":" .. scope] ~= nil then
-    run.used.exempt[file .. ":" .. scope] = true
-    return
-  end
+--- Rules 2 to 5 over a function [`check_function`] found fallible: `declared` its results, `effect` whether the first is
+--- a boolean, `value` whether it admits nil.
+local function rules_2_to_5(run: Run, fn: Ast.Node, parts: Parts, stand_in: boolean, declared: {Types.Type},
+                            effect: boolean, value: boolean, name: string)
+  local rets = assert(parts.rets)
   local line = line_of(run.subject, fn)
   local second = declared[2]
   if tag_of(second) ~= "string" then
@@ -681,6 +661,41 @@ local function check_function(run: Run, fn: Ast.Node, parts: Parts, stand_in: bo
   if value and all_values then
     report(run, line, string.format("%s: every return answers a value, so the declared failure never happens; " ..
         "return the value alone", name))
+  end
+end
+
+--- Rules 2 to 5, over one function's declared results and returns. A stand-in for a [`cosmic.sys`] binding keeps the
+--- binding's third slot, so rule 5 does not read it, nor does rule 2 read a return that hands the binding's whole result on,
+--- errno and all.
+local function check_function(run: Run, fn: Ast.Node, parts: Parts, stand_in: boolean)
+  local rets = parts.rets
+  local declared = declared_results(run, rets)
+  if rets == nil or declared == nil or #declared < 2 then
+    return
+  end
+  local effect = tag_of(declared[1]) == "boolean"
+  local value = admits_nil(declared[1])
+  if not effect and not value then
+    return
+  end
+  judged(run, "functions")
+  local file = run.subject.file
+  local name = function_name(run.index, fn)
+  local scope = known(run.scopes, Node.base(fn).id)
+  local key = file .. ":" .. scope
+  if run.exemptions.exempt[key] == nil then
+    rules_2_to_5(run, fn, parts, stand_in, declared, effect, value, name)
+    return
+  end
+  -- An exempt function is judged whole and its problems dropped: the entry is used only where a rule refused it, so an
+  -- entry for a function that keeps the discipline is told stale.
+  local before = #run.problems
+  rules_2_to_5(run, fn, parts, stand_in, declared, effect, value, name)
+  if #run.problems > before then
+    run.used.exempt[key] = true
+    for i = #run.problems, before + 1, -1 do
+      table.remove(run.problems, i)
+    end
   end
 end
 

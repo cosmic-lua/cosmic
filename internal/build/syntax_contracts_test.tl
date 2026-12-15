@@ -151,6 +151,33 @@ local function test_an_exempt_function_is_not_held_to_the_return_rules()
   assert(#problems_of(nested, exempting("exempt", { "x.tl:f.g" })) == 0)
 end
 
+local function test_an_exemption_of_a_function_that_keeps_the_discipline_is_stale()
+  local kept = "local function f(): integer?, string\n  if use(1) then return nil, 'why' end\n  return 1, ''\nend\nuse(f)"
+  keeps({ kept })
+  local found = problems_of(kept, exempting("exempt", { "x.tl:f" }))
+  assert(#found == 1 and found[1]:find("contracts.exempt names x.tl:f, which no longer needs it", 1, true) ~= nil,
+    table.concat(found, "\n"))
+end
+
+local function test_an_exemption_is_used_by_each_of_rules_2_to_5()
+  local refused_by: {string} = {
+    "local function f(): integer?, integer\n  return nil, 1\nend\nuse(f)",
+    "local function f(): integer?, string, integer\n  return nil, 'no', 1\nend\nuse(f)",
+    "local function f(): integer?, string\n  return 1, 'why'\nend\nuse(f)",
+    "local function f(): integer?, string\n  return 1, ''\nend\nuse(f)",
+  }
+  for _, source in ipairs(refused_by) do
+    assert(#problems_of(source) >= 1, source)
+    local found = problems_of(source, exempting("exempt", { "x.tl:f" }))
+    assert(#found == 0, table.concat(found, "\n") .. "\nof:\n" .. source)
+  end
+  local nested = "local function f()\n  local function g(): integer?, string\n    if use(1) then return nil, 'x' end\n" ..
+    "    return 1, ''\n  end\n  use(g)\nend\nuse(f)"
+  local found = problems_of(nested, exempting("exempt", { "x.tl:f.g" }))
+  assert(#found == 1 and found[1]:find("contracts.exempt names x.tl:f.g, which no longer needs it", 1, true) ~= nil,
+    table.concat(found, "\n"))
+end
+
 local function test_a_quiet_records_method_may_stand_alone_and_a_record_named_like_it_may_not()
   local source = 'local Log = require("cosmic.log")\nlocal logger = Log.new()\n'
   keeps({ source .. "logger:say('hello')", source .. "do logger:say('trouble') end" })
