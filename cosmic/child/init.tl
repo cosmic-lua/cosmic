@@ -81,6 +81,7 @@ local Proc = require("cosmic.proc")
 local RelayConfig = require("cosmic.internal.relay_config")
 local RelayStart = require("cosmic.internal.relay_start")
 local Innermost = require("cosmic.internal.innermost_guard")
+local Waits = require("cosmic.internal.waits")
 local Signal = require("cosmic.signal")
 local Rules = require("cosmic.sandbox")
 local Tailnet = require("cosmic.sandbox.tailnet")
@@ -768,8 +769,6 @@ local KILL_REAP_NS <const> = Clock.seconds(1)
 --- How long a network relay is given to end once its standard input has
 --- closed, before it is ended.
 local RELAY_STOP_NS <const> = Clock.seconds(1)
---- One millisecond, which [`sys.poll`] counts its waits in.
-local MS <const> = Clock.ms(1)
 local INT_MAX <const> = 2147483647
 local CHUNK <const> = 65536
 local DEFAULT_CAPTURE_LIMIT <const> = 16 * 1024 * 1024
@@ -1008,10 +1007,13 @@ local function end_input(self: Handle)
 end
 
 --- Whether a wait here goes through [`Poll.run`]: in one of its tasks,
---- where the task can yield -- not in a finalizer, say, which a handle's
---- [`__gc`] runs in, and which waits on its own.
+--- where the task can yield and is not being killed -- not in a
+--- finalizer, say, which a handle's [`__gc`] runs in, nor in a killed
+--- task's `<close>` handler, where Poll.ready and Clock.sleep hold the
+--- thread and a shield would raise.
 local function through_run(): boolean
-  return Poll.in_task() and coroutine.isyieldable()
+  local parks = Waits.parks
+  return parks ~= nil and parks()
 end
 
 --- What the descriptor a [`pump`] waits on is for.
@@ -1175,18 +1177,10 @@ end
 --- serves -- ending a child, emptying its pipes -- must finish.
 local function pump(entries: mut {Entry}, timeout_ns: integer,
                     cancellable?: boolean, signalled?: boolean): boolean, Failure?
-  -- TODO: wait through Clock.sleep and Poll.ready alone, here and in
-  -- Child.end_strays's sleep, once it is decided what Poll.ready returns
-  -- where no task can wait. Clock.sleep already holds the thread there.
-  -- (a) Poll.ready goes on, holding the thread, outside a run and in the
-  -- `<close>` handler of a task being killed, as Poll.wait does outside
-  -- a run: this module's cleanup, which must wait there, loses its
-  -- thread-held branches, and poll_test's
-  -- test_waiting_outside_a_task_raises and
-  -- test_kill_raises_what_a_close_handler_raises and net_serve_test's
-  -- test_a_killed_protocols_close_cannot_wait, which hold those waits
-  -- to raising, break with it. (b) It stays task-only, and the
-  -- branches here stay.
+  -- Clock.sleep and Poll.ready wait through the run in a task, and hold
+  -- the thread anywhere else -- outside a run, or in the `<close>`
+  -- handler of a task being killed -- so one call serves both; only a
+  -- wait of the run's is shielded from a cancel.
   --
   -- A wait that yields never, as one with no time to wait does, is
   -- no wait of the run's: it looks and goes on.
@@ -1205,42 +1199,45 @@ local function pump(entries: mut {Entry}, timeout_ns: integer,
   if #fds == 0 then
     -- Nothing here could end a wait with no limit: it waits a slice.
     if timeout_ns < 0 then timeout_ns = POLL_NS end
-    if in_run then
-      local waited: Delayed = {}
-      local function pause()
-        local paused, why = Clock.sleep(timeout_ns)
-        waited.paused = paused
-        if why ~= nil then waited.cancelled = why end
-      end
-      if cancellable == true then pause() else Poll.shielded(pause) end
-      if waited.paused == true then return false, nil end
-      return false, waited.cancelled
+    if timeout_ns == 0 then return false, nil end
+    local waited: Delayed = {}
+    local function pause()
+      local paused, why = Clock.sleep(timeout_ns)
+      waited.paused = paused
+      if why ~= nil then waited.cancelled = why end
     end
-    if timeout_ns > 0 then local _, _ = sys.nanosleep(timeout_ns) end
-    return false, nil
+    if in_run and cancellable ~= true then Poll.shielded(pause) else pause() end
+    if waited.paused == true then return false, nil end
+    return false, waited.cancelled
   end
   local revents: {integer}? = nil
   local trouble = ""
-  if in_run then
+  if timeout_ns == 0 then
+    local polled, why = sys.poll(fds, events, 0)
+    if polled == nil then trouble = why else revents = polled end
+  else
     local looked: Readied = {}
     local function look()
       local answers, why = Poll.ready(fds, events, if timeout_ns >= 0 then timeout_ns else nil end)
       looked.answers = answers
       if why ~= nil then looked.why = why end
     end
-    if cancellable == true then look() else Poll.shielded(look) end
+    if in_run and cancellable ~= true then Poll.shielded(look) else look() end
     local answers = looked.answers
     if answers == nil then
       local why = looked.why
       -- A wait that ran out of time found nothing: no stream moved.
       if why == nil or why.kind == "timeout" then return false, nil end
-      return false, why
+      -- Where no task waits, the poll itself failed: every live stream
+      -- is broken with its words, as before.
+      if not in_run and why.kind ~= "cancelled" then
+        trouble = why.message
+      else
+        return false, why
+      end
+    else
+      revents = answers
     end
-    revents = answers
-  else
-    -- Rounded up: a wait with time left polls for at least a millisecond.
-    local polled, why = sys.poll(fds, events, if timeout_ns >= 0 then Clock.ceil(timeout_ns, MS) else -1 end)
-    if polled == nil then trouble = why else revents = polled end
   end
   if revents == nil then
     for _, e in ipairs(entries) do
@@ -4498,15 +4495,10 @@ function Child.end_strays(spared?: {integer}): integer
         ended = ended + 1
       end
     end
-    if through_run() then
-      -- Shielded: ending the strays is a cleanup, which a cancel does
-      -- not cut short.
-      Poll.shielded(function()
-        local _, _ = Clock.sleep(POLL_NS // 10)
-      end)
-    else
-      local _, _ = sys.nanosleep(POLL_NS // 10)
-    end
+    -- Shielded in a run: ending the strays is a cleanup, which a cancel
+    -- does not cut short. Anywhere else Clock.sleep holds the thread.
+    local function settle() local _, _ = Clock.sleep(POLL_NS // 10) end
+    if through_run() then Poll.shielded(settle) else settle() end
   end
 end
 

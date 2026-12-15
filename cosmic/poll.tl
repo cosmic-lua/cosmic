@@ -103,8 +103,8 @@ local record Poll
     --- when nil): true once one came, nil and a Failure of kind "timeout"
     --- once `timeout_ns` passes first, nil and a Failure of kind "cancelled" once
     --- the task is cancelled. Waiters are woken in the order they began
-    --- to wait. Like [`Poll.ready`] it raises outside a task, and in a
-    --- `<close>` handler of a task being ended.
+    --- to wait. It raises outside a task, and in a `<close>` handler of a
+    --- task being ended.
     wait: function(Notifier, timeout_ns?: integer): (true) | (nil, Failure)
     --- Wakes the task that has waited longest, if any: a no-op when none
     --- waits. The woken task runs on the run's next turn, so it is
@@ -807,8 +807,9 @@ end
 --- [`cosmic.net`], [`cosmic.http`] and [`cosmic.child`] end. The signal
 --- is left for the guard to read.
 --- In a `<close>` handler of a task the run is ending -- killed, or
---- closed as the run fails -- it raises, as every wait but a finalizer's
---- does: such a handler must not hold the thread. In a task, true is no
+--- closed as the run fails -- it raises, as the other waits on one
+--- descriptor and a notifier's do, where [`Poll.ready`] and
+--- [`Clock.sleep`] hold the thread. In a task, true is no
 --- promise that `fd` is ready: [`Poll.closing`] wakes a wait as though
 --- it were, so a caller reads or writes without waiting
 --- (a nonblocking descriptor) and waits again on EAGAIN.
@@ -834,6 +835,32 @@ function Poll.writable(fd: integer, timeout_ns?: integer): (true) | (nil, Failur
   return answered(ok, why)
 end
 
+--- The task of a running loop the caller runs in, or nil.
+local function own_task(): State?
+  local loop = ongoing.loop
+  if loop == nil or loop.closing == true then return nil end
+  return loop.tasks[coroutine.running()] -- checked: field_unknown -- untyped: call
+end
+
+--- [`Poll.ready`] where no task can wait: holds the thread in
+--- [`sys.poll`] until one of `fds` is ready or `timeout_ns` (no limit when
+--- nil) has passed, polling again where a signal ends a poll early with
+--- nothing ready.
+local function held_ready(fds: {integer}, events: {integer}, timeout_ns: integer?): ({integer}) | (nil, Failure)
+  local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+  while true do
+    local left = if deadline ~= nil then math.max(deadline - Clock.monotonic_ns(), 0) else nil end
+    local revents, trouble = sys.poll(fds, events, Poll.milliseconds(left))
+    if revents == nil then return nil, Failure.new(trouble) end
+    for _, happened in ipairs(revents) do
+      if happened ~= 0 then return revents end
+    end
+    if deadline ~= nil and Clock.monotonic_ns() >= deadline then
+      return nil, Failure.of_words(Poll.TIMEOUT)
+    end
+  end
+end
+
 --- Waits until any of `fds` is ready for its mask of `events`
 --- ([`sys.POLLIN`], [`sys.POLLOUT`]), at most `timeout_ns` nanoseconds
 --- (no limit when nil), as [`sys.poll`] does: the events each descriptor
@@ -842,8 +869,16 @@ end
 --- first, as [`Poll.readable`] fails, or nil and a Failure of kind "cancelled" once
 --- the task is cancelled. A descriptor another module is about to close
 --- ([`Poll.closing`]) has [`sys.POLLNVAL`].
+---
+--- Where no task can wait -- outside a run, in a coroutine of its own,
+--- in the `<close>` handler of a task being killed, or while a run closes
+--- its tasks -- it holds the thread in [`sys.poll`] for as long as it
+--- would have waited, as [`Clock.sleep`] does there, and returns as a
+--- task's wait does. A signal does not end it: a caller that would stop
+--- at one watches the guards' wake pipe among `fds`. So a module's
+--- cleanup, which must wait for a child even as its task is killed, waits
+--- through this one call wherever it runs.
 function Poll.ready(fds: {integer}, events: {integer}, timeout_ns?: integer): ({integer}) | (nil, Failure)
-  local task = current("Poll.ready", 2)
   Poll.checked_ns(timeout_ns, "poll", "timeout_ns", 2)
   if #fds == 0 or #events ~= #fds then
     error("poll: Poll.ready takes one or more descriptors, and events for each", 2)
@@ -856,6 +891,10 @@ function Poll.ready(fds: {integer}, events: {integer}, timeout_ns?: integer): ({
     checked_events(mask, "events[" .. tostring(i) .. "]", 2)
     local checked = assert(mask)
     watched[#watched + 1], masks[#masks + 1] = fd, checked
+  end
+  local task = own_task()
+  if task == nil or task.killed or not coroutine.isyieldable() then
+    return held_ready(watched, masks, timeout_ns)
   end
   local ok, why = park(task,
     { task = task, fds = watched, masks = masks, answers = answers }, timeout_ns)
@@ -1137,19 +1176,13 @@ function Poll.answer(fd: integer, events: integer)
   wake_hits(hits)
 end
 
---- The task of a running loop the caller runs in, or nil.
-local function own_task(): State?
-  local loop = ongoing.loop
-  if loop == nil or loop.closing == true then return nil end
-  return loop.tasks[coroutine.running()] -- checked: field_unknown -- untyped: call
-end
-
 --- Whether the caller is a task of a running [`Poll.run`], whose waits
 --- let the other tasks run: what a module asks that must act
 --- differently there -- refuse a call that cannot run in a task, or
 --- wait through the run for what a task of it holds. It returns true,
---- too, in a `<close>` handler of a task being killed, where waits
---- raise: a wait there fails at once rather than hold the thread.
+--- too, in a `<close>` handler of a task being killed, where no wait
+--- goes through the run: a wait on one descriptor or a notifier raises
+--- there, and [`Poll.ready`] and [`Clock.sleep`] hold the thread.
 function Poll.in_task(): boolean
   return own_task() ~= nil
 end
