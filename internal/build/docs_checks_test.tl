@@ -260,6 +260,16 @@ local function test_a_module_the_index_lists_must_resolve()
   assert(#found >= 1 and #mentioning(found, "cosmic.ghost") >= 1, table.concat(found, "\n"))
 end
 
+--- A public module's page holds a doc of its own: a row with no text (that of a module typed as another record and
+--- no doc comment) is named.
+local function test_a_public_module_row_with_no_text_is_named()
+  local rows = clean()
+  rows[MODULE]!.text = ""
+  local found = docs_checks.rendered(projection(rows), none)
+  assert(#mentioning(found, "cosmic.thing: no doc comment of its own") == 1, table.concat(found, "\n"))
+  assert(#docs_checks.rendered(projection(clean()), none) == 0)
+end
+
 --- What a page and a help text refer to must exist: a `cosmic docs`
 --- query, a verb of `cosmic help`, and a `Module.symbol`.
 local function test_a_dangling_reference_is_named()

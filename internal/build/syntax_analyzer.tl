@@ -977,7 +977,7 @@ end
 
 --- The entries the analysis gives: `entries` with what `marks` settled, and with `module_signature` for the row of the
 --- module itself where there is one.
-local function settle(entries: {Entry}, marks: Marks, module_signature: string?): {Entry}
+local function settle(entries: {Entry}, marks: Marks, module_signature: string?): mut {Entry}
   local out: mut {Entry} = {}
   for _, entry in ipairs(entries) do
     local from = shown(marks, entry)
@@ -1611,6 +1611,14 @@ function Analyzer.docs(chunk: Ast.Chunk, source: string): {Entry}
   return settle(entries, marks, nil)
 end
 
+--- Whether `docs` holds the module's own row.
+local function has_module_row(docs: {Entry}): boolean
+  for _, entry in ipairs(docs) do
+    if entry.kind == "module" then return true end
+  end
+  return false
+end
+
 function Analyzer.analysis_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, source: string,
                               name: string): Analyzer.Analysis?, string
   local facts = facts_of(chunk)
@@ -1628,18 +1636,20 @@ function Analyzer.analysis_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, source: s
   mark_reachable_types(entries, marks, surface, export)
   -- The record the value is typed as, when the returned name is not that record, is the module's row's signature, as
   -- its declaration reads: a lookup finds the module's members under it ([`alias_members.value_record`]), since their
-  -- rows keep the record's name.
-  --
-  -- TODO: record it for a module with no doc comment of its own too, which has no row to hold it, so no lookup finds
-  -- its members by the module's name: that wants a row of kind `module` with no text, once `cosmic docs`' index and
-  -- internal.build.docs_checks' rendered-docs checks take one.
+  -- rows keep the record's name. A module with no doc comment of its own gets a row with no text, which holds that
+  -- signature, at the file's start.
   local module_signature: string? = nil
   if surface ~= export then
     module_signature = "local " .. export .. ": " .. surface
   end
+  local docs = settle(entries, marks, module_signature)
+  if module_signature ~= nil and not has_module_row(docs) then
+    table.insert(docs, 1, { symbol = "", source_symbol = "", exported = true, kind = "module",
+      signature = module_signature, text = "", line = 1 })
+  end
   return {
     tests = facts.tests, inputs = declared, has_top_level_return = facts.has_return, export = export,
-    catalog = catalog_of(chunk), docs = settle(entries, marks, module_signature),
+    catalog = catalog_of(chunk), docs = docs,
     examples = examples_of(chunk, scoped, lines), references = references, bound = bound_of(bindings),
   }, ""
 end
