@@ -1848,6 +1848,12 @@ local function test_an_append_in_a_statement_that_calls_stands_only_for_a_table_
   assert(holes(escapes .. "keep[1] = out\nout[#out + 1] = tostring(1)\n") == "array_hole")
   assert(holes(escapes .. "local function hold(a: mut {string}): string\n  keep[1] = a\n  return \"\"\nend\nout[#out + 1] = hold(out)\n") == "array_hole")
   assert(holes(escapes .. "for i = 1, 2 do\n  out[#out + 1] = tostring(i)\n  keep[1] = out\nend\n") == "array_hole")
+  -- a loop over the local as a list reads it as `ipairs` does, and lets it out no more
+  local looped = "local out: mut {string} = {}\nlocal ys: mut {string} = {}\n"
+  assert(holes(looped .. "for _, s in ipairs(out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = tostring(1)\n") == "")
+  assert(holes(looped .. "for s in out do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = tostring(1)\n") == "")
+  assert(holes(escapes .. "for s in out do\n  keep[1] = out\nend\nout[#out + 1] = tostring(1)\n") == "array_hole")
+  assert(holes(looped .. "for s in (out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = tostring(1)\n") == "array_hole")
   -- one let out after the write, and outside any loop that holds it, is not yet out when the write runs
   assert(holes(escapes .. "out[#out + 1] = tostring(1)\nkeep[1] = out\n") == "")
   -- a read of the table by the code of the statement reaches it in the call that may shorten it
@@ -3255,4 +3261,15 @@ local function test_two_types_of_one_name_are_written_with_their_modules()
   for _, err in ipairs(local_box.errors) do
     assert(not has(err.msg, "@"), err.msg)
   end
+end
+
+--- A union of enums and strings, none of it nil, is a string whichever member it is: `..`, `#` and the orderings take it.
+local function test_a_union_of_enums_and_strings_is_text_to_every_string_operator()
+  local two = "local enum A\n  \"a\"\nend\nlocal enum B\n  \"b\"\nend\nlocal function f(x: A | B, y: A | B, s: string)\n"
+  local all = codes_of(two .. "  print(x .. s, #x, x < y, x <= s, s > x)\nend\n")
+  assert(all == "", all)
+  -- With nil in it, it is no string, and an operand of something else is still refused.
+  local maybe = "local enum A\n  \"a\"\nend\nlocal enum B\n  \"b\"\nend\nlocal function f(x: (A | B)?, n: A | integer)\n"
+  assert(codes_of(maybe .. "  print(#x)\nend\n") == "nil_not_allowed", codes_of(maybe .. "  print(#x)\nend\n"))
+  assert(codes_of(maybe .. "  print(n < \"a\")\nend\n") == "operand_type", codes_of(maybe .. "  print(n < \"a\")\nend\n"))
 end

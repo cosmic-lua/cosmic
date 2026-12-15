@@ -21,7 +21,7 @@ local below = Context.below
 local has_enum = Context.has_enum
 local is_bool = Context.is_bool
 local is_integer_enum = Context.is_integer_enum
-local is_text = Context.is_text
+local all_text = Context.all_text
 local listed = Context.listed
 local members_of = Context.members_of
 local nilable = Context.nilable
@@ -72,7 +72,7 @@ function Operators.disjoint_fix(ctx: Ctx, node: Ast.Binary, left: Type, right: T
     return quoted(text_of(ctx, subject_node)) .. " is never nil: remove the test, or give it a type that admits nil (`" ..
       show(ctx, shown) .. "?`) where it is made"
   end
-  local texty, numbery = is_text(left) or is_text(right), below(ctx, left, ctx.store.number) or
+  local texty, numbery = all_text(left) or all_text(right), below(ctx, left, ctx.store.number) or
     below(ctx, right, ctx.store.number)
   if texty and numbery then
     return "convert one side so both have one type: `tostring(n) == s`, or `tonumber(s) == n`"
@@ -174,7 +174,7 @@ function Operators.ordered(ctx: Ctx, node: Ast.Binary, left: Type, right: Type)
   if l.tag == "invalid" or r.tag == "invalid" or l.tag == "never" or r.tag == "never" then
     return
   end
-  if number(l) and number(r) or is_text(l) and is_text(r) then
+  if number(l) and number(r) or all_text(l) and all_text(r) then
     return
   end
   -- Two values of one parameter bounded by `Ordered` are both numbers or both strings; one bounded by `Numeric` is a number.
@@ -211,14 +211,14 @@ function Operators.ordered(ctx: Ctx, node: Ast.Binary, left: Type, right: Type)
     return
   end
   local fix = "compare two numbers or two strings: " .. quoted(node.op) .. " converts nothing"
-  if number(l) or is_text(l) then
+  if number(l) or all_text(l) then
     local wanted = if number(l) then "a number" else "a string" end
     if nilable(r) or r.tag == "any" or (r.tag == "var") then
       Operands.bad_operand(ctx, node.right, r, node.op, wanted .. ", as its left operand is", fix)
     else
       Operands.bad_operand(ctx, node.right, r, node.op, wanted .. ", as its left operand is", fix)
     end
-  elseif number(r) or is_text(r) then
+  elseif number(r) or all_text(r) then
     Operands.bad_operand(ctx, node.left, l, node.op, (if number(r) then "a number" else "a string" end) .. ", as its right operand is", fix)
   else
     Operands.bad_operand(ctx, node.left, l, node.op, "numbers or strings", fix)
