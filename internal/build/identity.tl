@@ -376,13 +376,23 @@ local core_sources <const> = "(path GLOB 'core/*' AND NOT path GLOB 'core/*.tl')
 --- The files of the core's own C through which a projection's bytes pass as it is written: its SQLite bindings and the SQL
 --- functions they add (`deflate`, `sha256`, the vector functions), the hashes, the compressors, and the decoders the
 --- rows of the CA roots and revocations are parsed with (JSON, base64), and the store and regular expressions the
---- writer's modules call. A C-only edit to one of them moves [`identity.writer_code`], so no projection is reused across
---- it; an edit to any other core C file does not.
+--- writer's modules call, with what they include that holds code (regex.c's tables of Unicode, the inline helpers of
+--- bytes.h, chars.h, guard.h and text.h). A C-only edit to one of them moves [`identity.writer_code`] and the links'
+--- code identity (`links_image`), so no projection is reused and no link stays resolved across it; an edit to any other
+--- core C file does not.
 local projection_core <const> = "path IN (" ..
   "'core/compress.c', 'core/compress.h', 'core/crypto.c', 'core/crypto.h', 'core/hash.c', 'core/hash.h', " ..
-  "'core/json.c', 'core/json.h', 'core/regex.c', 'core/regex.h', 'core/simd_text.cpp', 'core/simd_text.h', " ..
+  "'core/json.c', 'core/json.h', 'core/regex.c', 'core/regex.h', 'core/regex_unicode.c', " ..
+  "'core/simd_text.cpp', 'core/simd_text.h', 'core/bytes.h', 'core/chars.h', 'core/guard.h', 'core/text.h', " ..
   "'core/sqlite.c', 'core/sqlite.h', 'core/store.c', 'core/store.h', 'core/vector.c', 'core/vector.h', " ..
   "'core/vfs.c', 'core/vfs.h')"
+
+--- The row of `meta` [`identity.record_fingerprint`] writes beside `image_hash`: the same hash with the core's own C
+--- narrowed to `projection_core`, which the links' code identity ([`Identities.linker`]) holds in place of the image's.
+--- Resolving a link runs no core C but that a projection's bytes pass through (the store, SQLite, the regular expressions
+--- and decoders), so a C-only edit to any other core file keeps the links resolved ([`internal.build.link_index`]'s memo)
+--- where it moves the image. It is the working database's alone: no projection carries it.
+local links_image <const> = "links_image"
 
 --- The rest of what the image hash holds beside the seed: how the core is built (build.zig, the zig pin) and laid out,
 --- and the vendored trees' pins and patches -- the SQLite, zlib and zstd whose bytes a projection holds.
@@ -480,9 +490,14 @@ function identity.record_fingerprint(db: Database, root: string): identity.Finge
   if image == nil then
     return nil, image_trouble
   end
+  local links, links_trouble = identity.hash_over(db, "(" .. core_sources .. " AND " .. projection_core .. ") OR " ..
+      image_rest)
+  if links == nil then
+    return nil, links_trouble
+  end
   -- Each seed file by its code text ([`internal.build.code_text`]), not its bytes: an edit to a comment of one moves no
   -- fingerprint, so it does not boot the tool.
-  local lines: mut {string} = { image }
+  local lines: mut {string} = {}
   for _, path in ipairs(seed) do
     local rows, rows_trouble = db:rows("SELECT data FROM files WHERE path = ?1", { text(path) })
     if rows == nil then
@@ -495,13 +510,16 @@ function identity.record_fingerprint(db: Database, root: string): identity.Finge
       lines[#lines + 1] = path .. " " .. seed_code_hash(db, row:blob(1), path)
     end
   end
-  image = Hash.hex_sha256(table.concat(lines, "\n"))
+  local seeded = table.concat(lines, "\n")
+  if seeded ~= "" then seeded = "\n" .. seeded end
+  image = Hash.hex_sha256(image .. seeded)
+  links = Hash.hex_sha256(links .. seeded)
   local built_from, built_trouble = tree.built_from(root)
   if built_from == nil then
     return nil, built_trouble
   end
   local fingerprints: {MetaRow} = { { key = "boot_hash", value = boot }, { key = "image_hash", value = image },
-    { key = "built_from", value = built_from } }
+    { key = links_image, value = links }, { key = "built_from", value = built_from } }
   for _, pair in ipairs(fingerprints) do
     local ok, why = db:run(
       "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
@@ -825,6 +843,21 @@ function identity.linker_modules(requires: CodeWalk.Requires): ({string}) | (nil
   return reach({ "internal.build.link_index" }, requires)
 end
 
+--- The code that finds the links of the files as the tree holds it, recorded nowhere: the code text of each module
+--- `require` reaches from [`internal.build.link_files`] ([`internal.build.code_walk`]'s `links`) over the `requires` the
+--- working database holds now. A boot, which runs the tree's own code, names the code it finds links with by this
+--- ([`internal.build.work`]'s `links_finder`), so an edit elsewhere, to the core's C or another module, reads no file's
+--- links again. A module whose source moved since it was parsed has no `requires` yet, so the walk may stop at it: its
+--- own text moved the identity then, and the next stage, which has them, moves it again rather than hold rows found
+--- by code it did not name.
+function identity.links_code(db: Database): string?, string
+  local names, trouble = CodeWalk.reach(CodeWalk.links, requires_in(db))
+  if names == nil then
+    return nil, tostring(trouble)
+  end
+  return hash_of(db, names, "'links'")
+end
+
 --- What `writer_left_out` names, for internal/build/importer_test.tl to hold
 --- the roots' requires to.
 function identity.writer_left_out(): {string:string}
@@ -874,15 +907,15 @@ local function stamper_identity(db: Database): string?, string
 end
 
 --- The links' code identity ([`Identities.linker`]) over what the working database holds now, recorded nowhere: the code
---- text of each of [`identity.linker_modules`] the tree holds, and the core image's hash, as [`writer_identity`] takes the
---- writer's.
+--- text of each of [`identity.linker_modules`] the tree holds, and the core image's hash less the core C no link runs
+--- (`links_image`), so a C-only edit outside `projection_core` resolves no link again.
 local function linker_identity(db: Database): string?, string
   local names, trouble = identity.linker_modules(requires_in(db))
   if names == nil then
     return nil, tostring(trouble)
   end
   return hash_of(db, names,
-    "coalesce((SELECT value FROM meta WHERE key = 'image_hash'), '')")
+    "coalesce((SELECT value FROM meta WHERE key = '" .. links_image .. "'), '')")
 end
 
 --- The runtime basis ([`Identities.runtime_basis`]) over what the working
