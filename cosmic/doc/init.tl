@@ -973,7 +973,7 @@ local function records_text(view: View, words: {string}, stale?: boolean): Types
     if #found == 0 then all = false end
     for index, entry in ipairs(found) do
       local symbol = if entry.symbol == "" then "" else entry.source_symbol end
-      local said = entry.text
+      local said = link_text.untagged(entry.text)
       local file: string? = nil
       local line: integer? = nil
       local code: string? = nil
