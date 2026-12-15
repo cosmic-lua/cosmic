@@ -41,7 +41,7 @@ body and what it keeps of the call.
    functions of what the selectors name, runs each whatever verdict
    stands, one worker at a time, and in each worker runs the body once as
    a test and then, with coverage off, doubles `b.n` until a batch takes
-   the target time (`--target-ms`, 50) and times `--rounds` batches (5).
+   the target time (`--target-ms`, 50) and times `--rounds` batches (6).
    It prints the fastest and the median ns per operation of each, or one
    JSON object per bench with `--json`. Selectors, the sandbox, policies,
    deadlines and reruns are `cosmic test`'s.

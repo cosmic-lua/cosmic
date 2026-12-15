@@ -133,16 +133,19 @@ function Bench.ns(value: number): string
 end
 
 --- One timing's line of a table: its name, padded to `width` (32 by default), its fastest and median ns per
---- operation, its batch size, and its rate where it reads bytes.
+--- operation, its batch size, and its rate where it reads bytes and its fastest took time.
 function Bench.line(t: Bench.Timing, width?: integer): string
   local text = string.format("%-" .. tostring(width or 32) .. "s %12s ns/op  (median %s, n=%d)", t.name,
     Bench.ns(t.best), Bench.ns(t.median), t.n)
-  if t.bytes > 0 then text = text .. string.format("  %.3f GB/s", t.bytes / t.best) end
+  if t.bytes > 0 and t.best > 0 then
+    text = text .. string.format("  %.3f GB/s", t.bytes / t.best)
+  end
   return text
 end
 
 --- One timing as a JSON object on one line: `name`, `unit` ("ns/op"), `best`, `median`, `n`, `rounds` and
---- `samples`, with `bytes` and `gb_per_s` where it reads bytes.
+--- `samples`, with `bytes` where it reads bytes, and `gb_per_s` where its fastest also took time: an operation
+--- faster than the clock's resolution has a best of 0, and JSON has no infinity.
 function Bench.record(t: Bench.Timing): string
   local samples: mut {Json.Value} = {}
   for i, v in ipairs(t.samples) do
@@ -152,7 +155,7 @@ function Bench.record(t: Bench.Timing): string
     n = t.n, rounds = #t.samples, samples = Json.array(samples) }
   if t.bytes > 0 then
     out["bytes"] = t.bytes
-    out["gb_per_s"] = t.bytes / t.best
+    if t.best > 0 then out["gb_per_s"] = t.bytes / t.best end
   end
   return assert(Json.encode(out))
 end

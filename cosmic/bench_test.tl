@@ -56,6 +56,15 @@ local function test_a_record_is_one_line_of_json_with_every_sample()
   assert(without["bytes"] == nil and without["gb_per_s"] == nil)
 end
 
+local function test_a_best_of_zero_ns_keeps_its_bytes_and_names_no_rate()
+  -- An operation faster than the clock's resolution times 0 ns; its rate is infinite, which JSON cannot hold.
+  local zero = Bench.timing("tiny", 1024, { 0, 0, 1 }, 64)
+  local value = assert(Json.decode_object(Bench.record(zero)))
+  assert(value["best"] == 0 and value["bytes"] == 64 and value["gb_per_s"] == nil)
+  local line = Bench.line(zero)
+  assert(line:find("GB/s", 1, true) == nil and line:find("inf", 1, true) == nil, line)
+end
+
 --- A bench of the statistics themselves: a plain run calls it once, and `cosmic test --bench` times it.
 local function bench_timing_of_twenty_samples(b: Bench.B)
   local twenty = samples(20, 100, 1.1)

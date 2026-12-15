@@ -7,7 +7,8 @@
 --- in tables of its own (`eval_rounds`, `eval_arms`), as `bench_runs` is a bench's. Times are integer nanoseconds.
 ---
 --- `cosmic test --bench` keeps a round of one arm, "this", with every timed batch of each bench a row of
---- `bench_runs`. `cosmic test --bench --against` keeps a round of two arms, "old" and "new", with each round's best
+--- `bench_runs`, and the sha256 of each source file its benches' modules load a row of [`bench_files`].
+--- `cosmic test --bench --against` keeps a round of two arms, "old" and "new", with each round's best
 --- batch of each side a row. `bench_rounds` says how a bench round timed: the least length of a batch, and whether
 --- each sample was a batch of one child that timed them all, or the fastest of a child's batches, a child a sample.
 --- A plain `cosmic test` keeps a round of one arm, "this" ("checked" for a checked run), with the time of each test
@@ -99,6 +100,9 @@ local record results
     started_ns: integer
     timing: Timing
     arms: {Arm}
+    --- The lowercase hex sha256 of each source file the benches' modules load, by its path from the checkout's root:
+    --- what a later compare with the round reads again to say what changed since. Nil where the round names none.
+    files?: {string: string}
   end
 
   --- A results store, open.
@@ -139,6 +143,12 @@ CREATE TABLE IF NOT EXISTS bench_rounds (
   target_ms INTEGER NOT NULL,
   best_of INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bench_files (
+  round TEXT NOT NULL REFERENCES rounds (id),
+  path TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  PRIMARY KEY (round, path)
+) WITHOUT ROWID;
 ]]
 
 results.TESTS = [[
@@ -217,6 +227,7 @@ local function drop(db: results.Store, kind: string, keep: integer): (integer) |
   if #rows == 0 then return 0 end
   for _, statement in ipairs({ "DELETE FROM bench_runs WHERE round IN (" .. doomed .. ")",
       "DELETE FROM bench_rounds WHERE round IN (" .. doomed .. ")",
+      "DELETE FROM bench_files WHERE round IN (" .. doomed .. ")",
       "DELETE FROM test_runs WHERE round IN (" .. doomed .. ")",
       "DELETE FROM arms WHERE round IN (" .. doomed .. ")",
       "DELETE FROM rounds WHERE id IN (" .. doomed .. ")" }) do
@@ -265,6 +276,11 @@ function results.keep_bench(db: results.Store, round: results.Round): (string) |
       end
     end
     sample:close()
+    for path, sha in pairs(round.files or {}) do
+      local put, put_why = db:run("INSERT INTO bench_files (round, path, sha256) VALUES (?1, ?2, ?3)",
+        { { text = id }, { text = path }, { text = sha } })
+      if not put then return nil, put_why end
+    end
     local _, drop_why = drop(db, "bench", results.KEEP["bench"] or 100)
     if drop_why ~= nil then return nil, drop_why end
     return true
@@ -372,6 +388,18 @@ function results.bench_timing(db: results.Store, round: string): (results.Timing
     return nil, "results: round " .. round .. " does not say how it timed its benches"
   end
   return { target_ms = row:integer(1), best_of = row:integer(2) }
+end
+
+--- The sha256 of each source file the bench round `round` names, by path ([`results.Round`]'s `files`); empty for a
+--- round that names none.
+function results.bench_files(db: results.Store, round: string): ({string: string}) | (nil, string)
+  local rows, why = db:rows("SELECT path, sha256 FROM bench_files WHERE round = ?1", { { text = round } })
+  if rows == nil then return nil, "results: " .. tostring(why) end
+  local found: mut {string: string} = {}
+  for _, row in ipairs(rows) do
+    found[row:text(1)] = row:text(2)
+  end
+  return found
 end
 
 --- The samples of `arm` in the round `round`, in the order of their bench and rep.

@@ -58,7 +58,7 @@ to the bytes one operation reads for a rate in GB/s.
 - `cosmic test --bench [selector...]` runs only the benches of what the
   selectors name, whatever verdict stands, one worker at a time. Each
   runs once as a test. Then, with coverage off, `b.n` doubles until one
-  call takes `--target-ms` (50), and `--rounds` (5) calls of that size
+  call takes `--target-ms` (50), and `--rounds` (6) calls of that size
   are timed. It prints the fastest and the median ns per operation of
   each bench, or one JSON object per bench with `--json`.
 - `--rounds`, `--target-ms` and `--json` without `--bench` are refused,
@@ -87,7 +87,7 @@ to the bytes one operation reads for a rate in GB/s.
     one child of as many batches, or for a compare's round a child a
     round. The round's binary runs no more, which halves the time. Its
     samples, not `--rounds`, set how many rounds there are, so a round
-    needs 6 or more: keep it with `cosmic test --bench --rounds 6`.
+    needs 6 or more, as a plain `cosmic test --bench` keeps by default.
     `--rounds`, `--binary` and another `--target-ms` are refused, and so
     is a round kept before rounds said how they timed. By default each
     bench of the round is compared; one whose file is gone, or with fewer
@@ -97,15 +97,22 @@ to the bytes one operation reads for a rate in GB/s.
     round the other side it alternated with), and against a plain bench
     round each side is one process, so the band is of its batches: read
     a small difference with care. The run says where the round ran this
-    same binary. It keeps its samples as a round of one arm, "new",
-    timed as the old round was, and the children it starts keep none.
+    same binary. A plain bench round keeps the sha256 of each source file
+    its benches' modules load, so the run names each one changed since,
+    or says none did: with the same binary too, the compare is an A/A.
+    What the benches read that no module holds (testdata, the
+    environment) is not in it. It keeps its samples as a round of one
+    arm, "new", timed as the old round was, and the children it starts
+    keep none.
     A word shaped as a round's id is a round where the store keeps one,
     before any commit of that name; else it is taken as a commit or a
     binary.
 - A Ctrl-C or SIGTERM during `--against` ends the child that runs,
   removes a binary compare's copies and ends the run by the signal. A
   commit's checkout that was written in part is written again by the next
-  compare.
+  compare. A commit's checkout no compare used for thirty days, or one
+  whose write did not finish, is removed by the pass that prunes build
+  directories, and its own build directory goes with it.
 - A bench that needs a fixture declares it with [`Test.policy`], as a test
   does. Put a costly fixture in the body before `b.reset()`, not at the
   file's top level, where every test of the file would pay for it.

@@ -124,6 +124,7 @@ local Coverage = require("cosmic.coverage")
 local Env = require("cosmic.env")
 local Bench = require("cosmic.bench")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local type test_inputs = require("internal.build.test_inputs")
 local build_paths = require("internal.build.paths")
 local cache_lifetime = require("internal.build.cache_lifetime")
@@ -2912,6 +2913,10 @@ local function prune_trees(root: string)
     log:say("test: removed " .. plural.count(#report.removed, "build directory") ..
         " unused for thirty days or whose checkout is gone")
   end
+  if #report.checkouts > 0 then
+    log:say("test: removed the checkout of a compare against a commit (--against) that no compare used for " ..
+        "thirty days")
+  end
   for _, line in ipairs(report.troubles) do
     log:complain("test: pruning build directories: " .. line)
   end
@@ -4099,6 +4104,33 @@ local function floor_clause(ctx: Run): string
   return "; " .. shortfall.clause
 end
 
+--- The sha256 of each source file the modules of the benches `names` load, by its path from the root: each bench's
+--- module's import closure ([`State.Recording`]'s `closures`). A file that cannot be read now is left out.
+local function bench_files(ctx: Run, names: {string}): {string: string}
+  local by_path: mut {string: Module} = {}
+  local by_file: mut {string: Module} = {}
+  for _, m in ipairs(assert(ctx.result).modules) do
+    by_path[m.path] = m
+    by_file[m.file] = m
+  end
+  local root, closures = assert(ctx.root), assert(ctx.rec).closures
+  local files: mut {string: string} = {}
+  for _, name in ipairs(names) do
+    local m = by_file[name:match("^(.+):[%w_]+$") or name]
+    if m ~= nil then
+      for _, loaded in ipairs(closures[m.path] or { m.path }) do
+        local other = by_path[loaded]
+        if other ~= nil and files[other.file] == nil and other.generated ~= true then
+          local whole = if other.file:sub(1, 1) == "/" then other.file else root .. "/" .. other.file end
+          local sha, _ = Hash.hex_file("sha256", whole)
+          if sha ~= nil then files[other.file] = sha end
+        end
+      end
+    end
+  end
+  return files
+end
+
 --- A bench run's result, on stdout, in the order of the benches' names: a line of each bench's fastest and median
 --- ns per operation ([`Bench.line`]), or with `--json` a JSON object of each on a line of its own ([`Bench.record`]).
 --- Each timed batch is kept in the results store ([`internal.build.results`]) as a round of one arm, "this", unless
@@ -4140,7 +4172,7 @@ local function say_timings(ctx: Run): string
   if db == nil then return open_trouble end
   local id, keep_trouble = results.keep_bench(db, { started_ns = ctx.run_at_ns,
     timing = { target_ms = ask.target_ns // 1000000, best_of = 0 },
-    arms = { { name = "this", path = binary, samples = kept } } })
+    arms = { { name = "this", path = binary, samples = kept } }, files = bench_files(ctx, names) })
   local _, _ = db:close()
   if id == nil then return keep_trouble end
   log:say("test: bench: kept round " .. id .. " in " .. path)

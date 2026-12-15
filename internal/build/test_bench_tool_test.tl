@@ -4,9 +4,11 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
+local GitFixture = require("internal.build.git_fixture")
 local Json = require("cosmic.json")
 local results = require("internal.build.results")
 local sys = require("cosmic.sys")
@@ -330,6 +332,29 @@ local function test_against_a_commit_runs_it_written_into_the_build_directory(tm
   assert(code == 2, out)
 end
 
+-- A commit's link is written as a link, after every file, and its submodule is left out: a submodule's commit is
+-- no object of this repository.
+local function test_against_a_commit_writes_its_links_and_leaves_out_its_submodules(tmp: string)
+  local root = project(tmp)
+  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
+  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"))
+  local checkout = old_checkout(tmp)
+  local cosmic = GitFixture.loose(root, "blob", assert(Fs.read(checkout .. "/bin/cosmic")))
+  local bin = GitFixture.loose(root, "tree", "100755 cosmic\0" .. Codec.unhex(cosmic)!)
+  local tally = GitFixture.loose(root, "blob", assert(Fs.read(root .. "/tally_test.tl")))
+  local link = GitFixture.loose(root, "blob", "tally_test.tl")
+  local oid = GitFixture.loose_commit(root, { { "40000", "bin", bin }, { "120000", "linked.tl", link },
+    { "160000", "sub", string.rep("ab", 20) }, { "100644", "tally_test.tl", tally } })
+  local out, code = run(root, { "--bench", "--against", oid, "--rounds", "6", "--target-ms", "1", "tally_test.tl" })
+  assert(code == 0, out)
+  assert(out:find("writing " .. oid .. " into ", 1, true), out)
+  local dir = Fs.dirname((assert(out:match("kept round bench%-%d+ in ([^\n]+)"), out))) .. "/against"
+  -- readlink fails on anything but a link.
+  assert(assert(Fs.readlink(dir .. "/linked.tl")) == "tally_test.tl", out)
+  assert(not assert(Fs.status(dir .. "/sub")).exists, out)
+end
+
 --- Starts `--against old` on `root` with the old side held asleep, waits for it, ends the compare by SIGTERM and
 --- checks it ended the held child, removed its copies, and died of the signal.
 local function ended_by_a_signal(tmp: string, root: string, old: string)
@@ -435,6 +460,45 @@ local function test_against_a_stored_round_runs_only_this_cosmic(tmp: string)
   assert(code == 0 and not out:find("the same binary as this", 1, true), out)
   local line = assert(out:match("\n(tally_test%.tl:bench_sum [^\n]*)"), out)
   assert(line:sub(-6) == "faster", line)
+end
+
+-- A bench round keeps the sha256 of each source file its benches' modules load, so a compare with it says when the
+-- code is the same (with the same binary, an A/A) and names each file changed since.
+local function test_against_a_stored_round_names_the_files_changed_since(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/adder.tl", "local function add(a: integer, b: integer): integer return a + b end\n" ..
+      "return add\n"))
+  assert(Fs.write(root .. "/adding_test.tl", [[
+local Bench = require("cosmic.bench")
+local add = require("adder")
+
+local function bench_add(b: Bench.B)
+  b.reset()
+  local total = 0
+  for i = 1, b.n do total = add(total, i) end
+end
+]]))
+  local out, code = run(root, { "--bench", "--rounds", "6", "--target-ms", "1", "adding_test.tl" })
+  assert(code == 0, out)
+  local id, path = out:match("kept round (bench%-%d+) in ([^\n]+)")
+  assert(id ~= nil and path ~= nil, out)
+  local db = assert(results.open(path))
+  local files = assert(results.bench_files(db, id))
+  local _, _ = db:close()
+  assert(files["adder.tl"] ~= nil and files["adding_test.tl"] ~= nil and files["tally_test.tl"] == nil, out)
+  out, code = run(root, { "--bench", "--against", id })
+  assert(code == 0, out)
+  assert(out:find("none of the round's 2 source files changed since, and the binary is the same: an A/A", 1,
+    true), out)
+  assert(Fs.write(root .. "/adder.tl", "local function add(a: integer, b: integer): integer return b + a end\n" ..
+      "return add\n"))
+  out, code = run(root, { "--bench", "--against", id })
+  assert(code == 0, out)
+  assert(out:find("1 source file of the round's 2 changed since: adder.tl\n", 1, true), out)
+  -- A compare's round keeps none: what changed since it is not known.
+  local newer = assert(out:match("kept round (bench%-%d+) in"), out)
+  out, code = run(root, { "--bench", "--against", newer })
+  assert(code == 0 and out:find("names none of its source files", 1, true) ~= nil, out)
 end
 
 local function test_against_a_stored_round_refuses_what_it_cannot_compare(tmp: string)
