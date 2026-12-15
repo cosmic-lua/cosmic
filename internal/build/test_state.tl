@@ -114,6 +114,8 @@ local record test_state
     mut handle?: Child.Handle
     mut started_ns?: integer
     mut deadline_ns?: integer
+    --- Where its worker's processes waited when it ran past its deadline ([`internal.build.test_worker`]'s `waited`).
+    mut waited?: string
   end
 
   --- Why a module's tests are not run on this host: a requirement of its

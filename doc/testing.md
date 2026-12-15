@@ -1279,9 +1279,18 @@ test: PASS  suite.chatty_test test_prints_values
   | second line
 ```
 
-Only a test that ran prints. A test whose verdict stands is not run, so the
-flag says how many stood and prints nothing for them: add `--all` to run
-them. The flag changes nothing a verdict is keyed or kept by. A run with it
+Only a test that ran prints. A run that names the files of its tests, or
+the tests (`cosmic test --show-output suite/chatty_test.tl`), runs them
+whatever verdict stands. A run of the tree or of a directory does not: the
+flag says how many stood and prints nothing for them, and `--all` runs
+them.
+
+A test that runs past its timeout fails, and on Linux the line beneath its
+failure (`as it ran out:`) says where its processes waited: the kernel
+function each waits in, read from `/proc/<pid>/wchan`, with what the common
+ones mean (`wait_for_partner` is a FIFO opened with nothing at its other
+end), or that it was running. A process the runner may not inspect says
+only its state. The flag changes nothing a verdict is keyed or kept by. A run with it
 stands on the verdicts of a run without it.
 
 ### time

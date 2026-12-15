@@ -128,6 +128,12 @@ Programs.library = [[
 do
   global record string
     upper: function(string): string
+    lower: function(string): string
+    len: function(string): integer
+    rep: function(string, integer, p3?: string): string
+    reverse: function(string): string
+    byte: function(string, p2?: integer, p3?: integer): integer...
+    char: function(...: integer): string
     sub: function(string, integer, p3?: integer): string
     format: function(string, ...: any): string
     find: function(string, string, p3?: integer, p4?: boolean): integer?, integer?, string...

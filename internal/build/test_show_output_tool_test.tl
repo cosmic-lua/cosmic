@@ -105,6 +105,21 @@ local function test_show_output_prints_what_a_passing_test_printed(tmp: string)
   assert(after:find("test: show-output: 2 tests stood and so printed nothing", 1, true), after)
 end
 
+--- Given the tests it runs, the flag runs them though their verdicts stand,
+--- so it shows what they print with no `--all`.
+local function test_show_output_runs_the_tests_named(tmp: string)
+  local root = project(tmp)
+  local plain = invoke(root, tmp .. "/plain.out", {})
+  assert(plain:find("1 of 3 tests failed", 1, true), plain)
+  local shown = invoke(root, tmp .. "/named.out", { "--show-output", "suite/chatty_test.tl" })
+  local passing = beneath(shown, "test: PASS  suite.chatty_test test_prints_values")
+  assert(passing:find("\n  | value=42\n  | second line", 1, true), passing)
+  assert(not shown:find("stood", 1, true), shown)
+  -- A directory is a part of the tree, not a test's file: what stands stands.
+  local part = invoke(root, tmp .. "/part.out", { "--show-output", "suite" })
+  assert(part:find("stood and so printed nothing", 1, true), part)
+end
+
 --- Named with other flags and on one test, the output is that test's alone.
 local function test_show_output_follows_the_tests_chosen(tmp: string)
   local root = project(tmp)

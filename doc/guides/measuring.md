@@ -211,7 +211,7 @@ count  3 spans, N ms wall, N ms cpu
 ```
 
 A test prints its report where `cosmic test --show-output` shows it, beside
-the pass (add `--all` to run a test whose verdict stands). A program prints
+the pass. The flag runs the test files a line names, whatever verdict stands. A program prints
 it when it ends.
 
 ## a profiler

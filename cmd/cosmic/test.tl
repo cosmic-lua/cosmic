@@ -262,6 +262,8 @@ local function options_of(argv: {string}): Read
   -- projection and the binary's own modules in a checked run.
   local bail = parsed.set["--bail"] == true or Env.read("COSMIC_TEST_BAIL") == "1"
   local show_output = parsed.set["--show-output"] == true
+  -- A test that stands prints nothing, so a run that names its tests' files and asks for their output runs them.
+  if show_output and test.names_files(selectors, root) then forced = true end
   -- A run asked to profile runs what it selects, since a test that stands writes no profile.
   local profile_dir = parsed.values["--profile"]
   if profile_dir ~= nil then

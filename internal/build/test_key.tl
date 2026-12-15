@@ -3104,7 +3104,7 @@ function test_key.judge(rec: Recording, job: Job, result: Child.Result?,
       sandboxed = rec.sandbox, refused = refused == true,
       carried = rec.carried,
       closure = closure_set(rec, job.m),
-      checks = rec.checks,
+      checks = rec.checks, waited = job.waited,
     })
   end
   local passed, message = judgement.passed, judgement.message
