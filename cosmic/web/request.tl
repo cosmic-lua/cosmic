@@ -320,6 +320,22 @@ local function forwarded_client(proxies: Types.Proxies, value: string?): string?
   return nil
 end
 
+--- The host `raw` is for, as [`Request.new`] sets `host`: its Host
+--- header, or the last `X-Forwarded-Host` entry where it came through one
+--- of the app's `proxies`; nil where it names none. The server's
+--- [`Server.ServeSpec.body_limit`] reads it before the request is made.
+--- @param app Types.App The app
+--- @param raw Server.Request The server's request
+--- @return string|nil The host
+function Request.host_of(app: Types.App, raw: Server.Request): string?
+  local host = raw.headers["host"]
+  local proxies = app.proxies
+  if proxies ~= nil and from_proxy(proxies, raw) then
+    host = last_entry(raw.headers["x-forwarded-host"]) or host
+  end
+  return host
+end
+
 --- Wraps `raw`, the server's request, for `app`, with the path `parts`
 --- the app made canonical.
 --- @param app Types.App The app serving the request
@@ -329,7 +345,7 @@ end
 function Request.new(app: Types.App, raw: Server.Request, parts: Request.Parts): Types.Request
   local headers = raw.headers
   local scheme = if raw.tls ~= nil then "https" else "http" end
-  local host = headers["host"]
+  local host = Request.host_of(app, raw)
   local client: Types.Client? = nil
   local peer = raw.peer
   local peer_host = if peer ~= nil then peer.host else nil end
@@ -340,7 +356,6 @@ function Request.new(app: Types.App, raw: Server.Request, parts: Request.Parts):
   if proxies ~= nil and from_proxy(proxies, raw) then
     local proto = last_entry(headers["x-forwarded-proto"])
     if proto ~= nil and proto:lower() == "https" then scheme = "https" end
-    host = last_entry(headers["x-forwarded-host"]) or host
     local from = forwarded_client(proxies, headers["x-forwarded-for"])
     if from ~= nil then client = { host = from } end
   end

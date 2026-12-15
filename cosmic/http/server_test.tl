@@ -140,7 +140,7 @@ local record Tuning
   body_ns?: integer
   compress?: boolean | Server.Compression
   on_stop?: function(server: Net.Server)
-  body_limit?: function(method: string, path: string): integer?
+  body_limit?: function(req: Server.Request): integer?
   on_start?: function(): (true) | (nil, Failure)
 end
 
@@ -397,8 +397,11 @@ end
 --- [`body_limit`] sets each route's own limit in place of body_bytes: an
 --- upload route takes past it, a form route less, at once by the
 --- Content-Length (before 100 Continue) and once past it for a chunked
---- body; a route it gives nil keeps body_bytes.
+--- body; a route it gives nil keeps body_bytes. It sees the head (a
+--- host it does not raise the limit for keeps body_bytes), and a read of
+--- the body there fails.
 local function test_body_limit_is_each_routes_own()
+  local peeked: mut {string} = {}
   local troubles = serving(function(req: Server.Request): Server.Reply
     return { status = 200, body = tostring(#assert(Stream.read_all(req.body))) }
   end, function(address: Net.Address)
@@ -437,13 +440,26 @@ local function test_body_limit_is_each_routes_own()
     end
     assert(put("/none", 1).status == 413)
     assert(put("/none", 0).body == "0")
-  end, { limits = { body_bytes = 100 }, body_limit = function(_method: string, path: string): integer?
-    if path == "/upload" then return 1000 end
+    local stranger <close> = peer(address)
+    send(stranger, "PUT /upload HTTP/1.1\r\nHost: elsewhere\r\nContent-Length: 101\r\n\r\n")
+    assert(reply(stranger).status == 413)
+    assert(put("/peek", 50).body == "50")
+  end, { limits = { body_bytes = 100 }, body_limit = function(req: Server.Request): integer?
+    local path = req.path
+    if path == "/peek" then
+      local got, why = req.body:read()
+      local said = tostring(got) .. " " .. tostring(why)
+      peeked[#peeked + 1] = said
+      return nil
+    end
+    if path == "/upload" and req.headers["host"] == "test" then return 1000 end
     if path == "/none" then return 0 end
     if path == "/form" then return 10 end
     return nil
   end })
   assert(#troubles == 0, troubles[1])
+  assert(#peeked == 1, tostring(#peeked))
+  assert(assert(peeked[1]):find("^nil http: body_limit reads no body") ~= nil, peeked[1])
 end
 
 --- A [`body_limit`] that raises, or gives what is no limit, gets 500 and
@@ -460,8 +476,8 @@ local function test_body_limit_that_fails_gets_500()
       local got = reply(p)
       assert(got.status == 500 and got.headers["connection"] == "close", tostring(got.status))
     end
-  end, { body_limit = function(_method: string, path: string): integer?
-    if path == "/raise" then error("no limit here") end
+  end, { body_limit = function(req: Server.Request): integer?
+    if req.path == "/raise" then error("no limit here") end
     return -1
   end })
   assert(handled == 0, tostring(handled))

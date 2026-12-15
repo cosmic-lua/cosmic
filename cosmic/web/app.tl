@@ -367,12 +367,21 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
     return true
   end
   -- The matched route's own limit; nil, the server's, for any other
-  -- outcome (a miss, a redirect, a mount of a handler). The request is
-  -- matched again in `app.handle`: a match does not wait or raise, and
-  -- the head's size bounds its cost.
+  -- outcome (a miss, a redirect, a mount of a handler) and for a request
+  -- the app refuses before any route runs: a host outside
+  -- `trusted_hosts`, or one in the clear under `acme`, which only
+  -- redirects it or answers a challenge. Nil, not 0: a 0 would make the
+  -- app's own refusal (its redirect, its bad host page) a 413. The
+  -- request is matched again in `app.handle`: a match does not wait or
+  -- raise, and the head's size bounds its cost.
   local router = app.router
-  local function body_limit(method: string, path: string): integer?
-    local outcome = router:match(method, path)
+  local trusted = app.spec.trusted_hosts
+  local function body_limit(raw: Server.Request): integer?
+    if acme ~= nil and raw.tls == nil then return nil end
+    if trusted ~= nil and not Request.trusts_host(trusted, Request.host_of(app, raw)) then
+      return nil
+    end
+    local outcome = router:match(raw.method, raw.path)
     local route = outcome.route
     if outcome.kind ~= "match" or route == nil then return nil end
     return route.body_limit

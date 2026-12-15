@@ -372,6 +372,37 @@ local function test_a_route_sets_the_servers_body_limit_for_itself()
   refused("/page", "HEAD", 1, "HEAD keeps the GET route's")
 end
 
+--- A route's raised body_limit is not given a request the app refuses
+--- before any route runs: one for a host outside `trusted_hosts` keeps
+--- the server's limit.
+local function test_a_host_the_app_refuses_keeps_the_servers_body_limit()
+  local reached = 0
+  local app = Web.app{ trusted_hosts = { "127.0.0.1" }, routes = {
+    Web.post("/up", function(req: Web.Request): Web.Response
+      reached = reached + 1
+      return Web.text(tostring(#assert(req:bytes())))
+    end, { body_limit = 2 * 1024 * 1024 }),
+  } }
+  local big = 1536 * 1024
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local taken = assert(client:post("/up", { body = ("x"):rep(big), content_type = "text/plain" }))
+    assert(taken.status == 200 and taken:text() == tostring(big), taken.status)
+  end)
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    -- Only the head: the server refuses on the Content-Length.
+    local reply = assert(client:raw("POST /up HTTP/1.1\r\nHost: elsewhere\r\nContent-Type: text/plain\r\n" ..
+        "Content-Length: " .. tostring(big) .. "\r\n\r\n"))
+    assert(reply.status == 413, reply.status)
+  end)
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    -- X-Forwarded-Host counts only from one of the app's proxies: this app has none.
+    local reply = assert(client:raw("POST /up HTTP/1.1\r\nHost: elsewhere\r\nX-Forwarded-Host: 127.0.0.1\r\n" ..
+        "Content-Type: text/plain\r\nContent-Length: " .. tostring(big) .. "\r\n\r\n"))
+    assert(reply.status == 413, reply.status)
+  end)
+  assert(reached == 1, tostring(reached))
+end
+
 local function test_a_body_limit_that_is_not_a_count_is_refused_at_the_route()
   local handler = function(_req: Web.Request): Web.Response return Web.text("") end
   Test.raises(function() Web.post("/a", handler, { body_limit = -1 }) end, "not an integer from 0")

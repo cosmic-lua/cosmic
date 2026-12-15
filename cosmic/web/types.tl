@@ -279,12 +279,12 @@ local record Types
     --- upload route takes more than the rest, or a form route less. The
     --- server refuses a larger body with 413 before the handler runs. It
     --- bounds what the server reads; a reader's own `max_bytes` still
-    --- bounds what the handler takes. An integer from 0. The server knows
-    --- only the method and path when it chooses: a request the app then
-    --- refuses (a host outside `trusted_hosts`, middleware that turns it
-    --- away) may still have that much read and dropped, so raise it only
-    --- on routes that take large bodies. A mount of a handler
-    --- ([`Web.mount_handler`]) keeps the server's limit.
+    --- bounds what the handler takes. An integer from 0. A request to a
+    --- host outside `trusted_hosts`, or in the clear under `acme`, keeps
+    --- the server's limit; one that middleware turns away may still have
+    --- this much read and dropped, so raise it only on routes that take
+    --- large bodies. A mount of a handler ([`Web.mount_handler`]) keeps
+    --- the server's limit.
     body_limit?: integer
   end
 
