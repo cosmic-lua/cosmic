@@ -85,7 +85,8 @@
  * write of PIPE_BUF bytes at most that no other writer cuts (core/profile.c's
  * `relay_chunks`). One that names no such descriptor of its own -- a
  * child started with the relay closed, as [`Child.start`] closes what it
- * is not given -- is as none, and COSMIC_PROFILE decides. A test runner
+ * is not given, unless spawn hands it on ([`cosmic_profile_relay`]) -- is
+ * as none, and COSMIC_PROFILE decides. A test runner
  * hands one to each sandboxed worker ([`internal.build.test_worker`]), whose root a
  * profile directory would put a host directory in. */
 void cosmic_profile_prepare (int argc, char **argv);
@@ -102,9 +103,19 @@ void cosmic_profile_release (lua_State *L);
 
 /* The `NAME=value` entries of the profile's variables, for a child this
  * process starts to profile itself into the same directory (made
- * absolute): how many, 0 where no profile is taken. Built once, as the
+ * absolute), or on the same relay where spawn hands it on: how many, 0
+ * where no profile is taken. Built once, as the
  * profile is prepared; never freed. */
 size_t cosmic_profile_entries (char *const **entries);
+
+/* The relay this process writes its profile to (COSMIC_PROFILE_FD), or
+ * -1 where the profile goes to a directory or none is taken. spawn hands
+ * it on at the same number to an unheld child that runs this core and
+ * names no profile directory of its own (core/spawn.c). The child's
+ * COSMIC_PROFILE_FD ([`cosmic_profile_entries`]) names it by number,
+ * device and inode, so a child that finds another file there takes no
+ * relay. */
+int cosmic_profile_relay (void);
 
 /* Called on both sides of a fork that goes on running Lua, with what
  * fork answered: in the child (`pid` 0) it starts a profile of its own,

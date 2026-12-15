@@ -1493,6 +1493,9 @@ local function promises_nest(policy: Sandbox.Policy): boolean
   return false
 end
 
+--- How much of a sandboxed worker's profile relay a run keeps: 256 MiB.
+local RELAY_CAPTURE_LIMIT <const> = 256 * 1024 * 1024
+
 --- The command line and the start options of the worker `given`
 --- describes: `start`'s program (`program`), then `test --worker
 --- <root> <module> <test> <scratch>/tmp <scratch>/children <needs>
@@ -1618,9 +1621,11 @@ function worker.invocation(given: worker.Invocation): worker.Command
       setup = { tmp = (held.setup or {}).tmp, database = (held.setup or {}).database, set_env = env } }
     -- `timeout_ns` is Child.FOREVER, which the harness cannot read: it
     -- requires no cosmic.child value. The runner ends a worker past its limit.
+    -- The relay carries the profile of each cosmic the worker's tests start too: more than the 16 MiB a stream keeps
+    -- by default, whose beginning, cut, loses them all.
     return { argv = argv, profile_fd = profile_fd, options = { timeout_ns = -1,
       policy = policy, cwd = given.cwd, stdin = "null", stdout = "capture", stderr = "stdout",
-      fds = fds, process_group = false,
+      fds = fds, process_group = false, capture_limit = if profile_fd ~= nil then RELAY_CAPTURE_LIMIT else nil end,
     } }
   end
   return { argv = argv, options = { timeout_ns = -1, -- Child.FOREVER, as above

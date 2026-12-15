@@ -534,6 +534,13 @@ size_t cosmic_profile_entries (char *const **entries) {
   return out_fd >= 0 || profiled == getpid() ? child_entry_count : 0;
 }
 
+int cosmic_profile_relay (void) {
+  struct stat st;
+  if (!relaying || out_fd < 0) return -1;
+  if (fstat(out_fd, &st) != 0 || st.st_dev != out_dev || st.st_ino != out_ino) return -1;
+  return out_fd;
+}
+
 bool cosmic_profile_holds_descriptor (int fd) {
   struct stat st;
   return fd >= 0 && fd == out_fd && fstat(fd, &st) == 0 && st.st_dev == out_dev && st.st_ino == out_ino;
@@ -774,6 +781,22 @@ static void relay_chunks (int fd, const char *bytes, size_t size) {
   } while (at < size);
 }
 
+/* The profile's variables a child is given ([`cosmic_profile_entries`]):
+ * `name` (COSMIC_PROFILE or COSMIC_PROFILE_FD) as `value`, and the clock
+ * and rate. */
+static void set_child_entries (const char *name, const char *value) {
+  char rate[32];
+  snprintf(rate, sizeof rate, "%d", hz);
+  const char *values[3][2] = {{name, value}, {"COSMIC_PROFILE_CLOCK", clock_name}, {"COSMIC_PROFILE_HZ", rate}};
+  for (size_t i = 0; i < 3; i++) {
+    size_t size = strlen(values[i][0]) + 1 + strlen(values[i][1]) + 1;
+    char *entry = cosmic_malloc(size);
+    if (entry == NULL) break;
+    snprintf(entry, size, "%s=%s", values[i][0], values[i][1]);
+    child_entries[child_entry_count++] = entry;
+  }
+}
+
 void cosmic_profile_prepare (int argc, char **argv) {
   const char *dir = getenv("COSMIC_PROFILE");
   const char *relay = getenv("COSMIC_PROFILE_FD");
@@ -793,7 +816,8 @@ void cosmic_profile_prepare (int argc, char **argv) {
   if (relay_fd < 0 && (dir == NULL || dir[0] == '\0')) return;
   if (relay_fd >= 0) {
     /* Closed on exec, as the directory's file is: a program a raw start
-     * runs holds only what it was given. */
+     * runs holds only what it was given, and spawn gives it only to a
+     * child that is this core ([`cosmic_profile_relay`]). */
     int fd_flags = fcntl(relay_fd, F_GETFD);
     if (fd_flags < 0 || fcntl(relay_fd, F_SETFD, fd_flags | FD_CLOEXEC) != 0) return;
     out_fd = relay_fd;
@@ -801,8 +825,11 @@ void cosmic_profile_prepare (int argc, char **argv) {
     note_out();
     /* A directory named beside a relay is not this process's to profile
      * into (a sandboxed worker's runner passes on its own), nor its
-     * children's: they take no profile, as the relay is not theirs. */
+     * children's: a child spawn starts is handed the relay instead
+     * ([`cosmic_profile_relay`]), and relays its own profile. */
     unsetenv("COSMIC_PROFILE");
+    const char *named = getenv("COSMIC_PROFILE_FD");
+    if (named != NULL) set_child_entries("COSMIC_PROFILE_FD", named);
   } else {
     /* The directory is made where it is missing; one that is there is
      * used as it is. */
@@ -827,18 +854,7 @@ void cosmic_profile_prepare (int argc, char **argv) {
     size_t dir_size = strlen(named) + 1;
     profile_dir = cosmic_malloc(dir_size);
     if (profile_dir != NULL) memcpy(profile_dir, named, dir_size);
-    const char *values[3][2] = {{"COSMIC_PROFILE", named}, {"COSMIC_PROFILE_CLOCK", clock_name},
-      {"COSMIC_PROFILE_HZ", NULL}};
-    char rate[32];
-    snprintf(rate, sizeof rate, "%d", hz);
-    values[2][1] = rate;
-    for (size_t i = 0; i < 3; i++) {
-      size_t size = strlen(values[i][0]) + 1 + strlen(values[i][1]) + 1;
-      char *entry = cosmic_malloc(size);
-      if (entry == NULL) break;
-      snprintf(entry, size, "%s=%s", values[i][0], values[i][1]);
-      child_entries[child_entry_count++] = entry;
-    }
+    set_child_entries("COSMIC_PROFILE", named);
   }
   size_t n = 1;
   for (int i = 0; i < argc; i++) n += strlen(argv[i]) + 1;
