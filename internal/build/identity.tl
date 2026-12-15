@@ -843,19 +843,28 @@ function identity.linker_modules(requires: CodeWalk.Requires): ({string}) | (nil
   return reach({ "internal.build.link_index" }, requires)
 end
 
---- The code that finds the links of the files as the tree holds it, recorded nowhere: the code text of each module
---- `require` reaches from [`internal.build.link_files`] ([`internal.build.code_walk`]'s `links`) over the `requires` the
---- working database holds now. A boot, which runs the tree's own code, names the code it finds links with by this
---- ([`internal.build.work`]'s `links_finder`), so an edit elsewhere, to the core's C or another module, reads no file's
---- links again. A module whose source moved since it was parsed has no `requires` yet, so the walk may stop at it: its
---- own text moved the identity then, and the next stage, which has them, moves it again rather than hold rows found
---- by code it did not name.
+--- The code that finds the links of the files as the tree holds it, recorded nowhere: [`CodeHash.identity`] of each
+--- module `require` reaches from [`internal.build.link_files`] ([`internal.build.code_walk`]'s `links`) over the
+--- `requires` the working database holds now, by its Teal source there (a native module, whose input is a declaration
+--- or a C header, has none, as in a binary). A tool names that code the same way by what it
+--- carries ([`internal.build.work`]'s `links_finder`), so a boot, which runs the tree's own code, names it by this: an
+--- edit elsewhere, to the core's C or another module, reads no file's links again, nor does the next tool the tree's
+--- code is the same in. A module whose source moved since it was parsed has no `requires` yet, so the walk may stop at
+--- it: its own text moved the identity then, and the next stage, which has them, moves it again rather than hold rows
+--- found by code it did not name.
 function identity.links_code(db: Database): string?, string
   local names, trouble = CodeWalk.reach(CodeWalk.links, requires_in(db))
   if names == nil then
     return nil, tostring(trouble)
   end
-  return hash_of(db, names, "'links'")
+  return CodeHash.identity({ names = names, source = function(name: string): string?, string
+    local rows, rows_trouble = db:rows("SELECT source FROM inputs WHERE path = ?1 AND file GLOB '*.tl' AND file NOT GLOB '*.d.tl' LIMIT 1",
+      { text(name) })
+    if rows == nil then return nil, tostring(rows_trouble) end
+    local row = rows[1]
+    if row == nil then return nil, "" end
+    return row:text(1), ""
+  end })
 end
 
 --- What `writer_left_out` names, for internal/build/importer_test.tl to hold
