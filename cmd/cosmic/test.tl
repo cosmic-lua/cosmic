@@ -244,6 +244,11 @@ local function options_of(argv: {string}): Read
     return { code = 1 }
   end
   local forced = parsed.set["--all"] == true or Env.read("COSMIC_TEST_ALL") == "1"
+  -- A run under a case reproduces one input, and must see a property check it: a verdict that stood would print
+  -- nothing of the case, so every test it selects runs.
+  local fuzz_case = Env.read("FUZZ_CASE")
+  if fuzz_case == "" then fuzz_case = nil end
+  if fuzz_case ~= nil then forced = true end
   -- A run that stands on nothing another checkout reached, though it
   -- still shares what it reaches: what settles every test is this
   -- checkout's own evidence, or a run.
@@ -318,7 +323,7 @@ local function options_of(argv: {string}): Read
     argv = argv, root = root, limits = limits, sandbox_mode = sandbox_mode, selectors = selectors, forced = forced,
     consult = consult, accept_foreign = accept_foreign, census = census, checks = checks, bail = bail,
     show_output = show_output, shard = shard, floors = floors, profile = profile, bench = bench,
-    fuzz_deep = fuzz_deep,
+    fuzz_deep = fuzz_deep, fuzz_case = fuzz_case,
   } }
 end
 

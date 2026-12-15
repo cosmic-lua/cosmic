@@ -1090,8 +1090,10 @@ the full contract.
   it is refused: a property must have time to shrink and report what
   failed.
 - A failure is shrunk and kept in the test's directory.
-- `FUZZ_CASE=<property>:<case>` checks the one input a report names.
-  `FUZZ_SEED=<seed> FUZZ_ITERS=<iteration>` reruns the way to it.
+- `FUZZ_CASE=<property>:<case>` checks the one input a report names;
+  a run that passes with no property of that name fails, and says
+  which properties it ran. Its verdicts never stand: every selected
+  test runs. `FUZZ_SEED=<seed> FUZZ_ITERS=<iteration>` reruns the way to it.
 - Draw a collection's elements with [`Fuzz.more`], not a count drawn
   first. Shrinking can then cut any one element.
 - A check calls [`Fuzz.label`] for what an input reached. A property

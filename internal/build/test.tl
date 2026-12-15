@@ -264,6 +264,8 @@ local record test
     bench?: BenchAsk
     --- Whether `--fuzz-deep` asks for a deep fuzz run, of only the fuzz properties it selects.
     fuzz_deep?: boolean
+    --- The case `FUZZ_CASE` names, which some property of the run must check; nil where it is unset.
+    fuzz_case?: string
   end
 end
 
@@ -1884,16 +1886,24 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   local deliberate = judged.deliberate
   local printed = result and result.stdout
   if passed and printed ~= nil and printed ~= "" then
-    local prefix = test_report.stopped_prefix()
+    local prefix, case_prefix = test_report.stopped_prefix(), test_report.case_prefix()
     local own: mut {string} = {}
     for line in printed:gmatch("[^\n]+") do
       if line:sub(1, #prefix) == prefix then
         table.insert(rec.stopped, line:sub(#prefix + 1))
+      elseif line:sub(1, #case_prefix) == case_prefix then
+        local said = line:sub(#case_prefix + 1)
+        local other = said:match("^skipped (.*)$")
+        if other ~= nil then
+          table.insert(rec.cases_skipped, other)
+        else
+          rec.cases_checked = rec.cases_checked + 1
+        end
       else
         own[#own + 1] = line
       end
     end
-    -- What the runner reports on its own account (a stopped fuzz property)
+    -- What the runner reports on its own account (a stopped fuzz property, a case checked or skipped)
     -- is listed apart, so what is shown is the test's own.
     if rec.show_output and #own > 0 then
       rec.shown[id] = placed_positions(rec, table.concat(own, "\n"))
@@ -2826,6 +2836,8 @@ local record Run
   mut bench?: test.BenchAsk
   --- Whether `--fuzz-deep` asks for a deep fuzz run, of only the fuzz properties it selects.
   mut fuzz_deep?: boolean
+  --- The case `FUZZ_CASE` names, which some property must check; nil where it is unset.
+  mut fuzz_case?: string
 
   -- The checkout ([`hold_checkout`]).
   mut started?: integer
@@ -3395,7 +3407,7 @@ local function make_recording(ctx: Run)
     parameter_checks = assert(ctx.result).parameter_checks, violation_met = {}, violators = {}, violator_ns = {},
     ran_ns = {}, ran_times = {}, failures = failures, errors = errors, outputs = {}, reruns = {},
     show_output = ctx.show_output == true, shown = {}, printed = 0,
-    failed = {}, skips = {}, unchecked = {}, deliberate = {}, stopped = {}, held = ctx.held == true, promises = ctx.promises or {}, leg = ctx.leg or "", nas = {}, unmet = {}, answered = {},
+    failed = {}, skips = {}, unchecked = {}, deliberate = {}, stopped = {}, cases_checked = 0, cases_skipped = {}, held = ctx.held == true, promises = ctx.promises or {}, leg = ctx.leg or "", nas = {}, unmet = {}, answered = {},
     hits = hits, by_test = by_test, packed_by_test = {}, packs = {}, unowned = unowned,
     identities = test.identities(assert(ctx.result).modules), stale = {}, timed = false, own_tree = ctx.own_tree == true, tally = tally, not_run = 0,
     owed = { kept = {}, used = {}, failed = {}, stores = {} }, shared_keys = {},
@@ -3928,6 +3940,14 @@ local function settle(ctx: Run)
     errors[#errors + 1] = said
   end
 
+  -- A case that no property checked is a typo or the wrong file: the run that passed checked nothing of it, and
+  -- fails as a failing test does, the line counting as one failure in the summary's figures. A shard sees only its
+  -- own share of the properties, so only a run of the whole selection is held to it.
+  local case = ctx.fuzz_case
+  if case ~= nil and ctx.shard == nil and #failures == 0 and rec.not_run == 0 then
+    local unmatched = test_report.case_unmatched(case, rec.cases_checked, rec.cases_skipped)
+    if unmatched ~= "" then failures[#failures + 1] = unmatched end
+  end
   -- Every C function must be one some test enters, in this run or in
   -- the run whose verdict stands for it: a standing verdict's hits are
   -- among those credited to it just above. Only a whole run of cosmic's
@@ -4259,7 +4279,7 @@ local function run(options: test.Options): integer
     selectors = options.selectors, forced = options.forced, consult = options.consult,
     accept_foreign = options.accept_foreign, census = options.census, checks = options.checks, bail = options.bail,
     floors = options.floors, show_output = options.show_output, profile = options.profile, bench = options.bench,
-    fuzz_deep = options.fuzz_deep,
+    fuzz_deep = options.fuzz_deep, fuzz_case = options.fuzz_case,
   }
   local code = hold_checkout(ctx)
   if code ~= nil then return code end
