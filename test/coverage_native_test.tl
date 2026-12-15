@@ -6,7 +6,7 @@
 --- test/coverage_native_tool_test.tl.
 
 local Coverage = require("cosmic.coverage")
-local Hits = require("build.coverage_hits")
+local Hits = require("internal.build.coverage_hits")
 local Hash = require("cosmic.hash")
 
 local function is_core_c(path: string): boolean

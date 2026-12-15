@@ -2,7 +2,7 @@
 --- comparing a `Stat`'s `kind`, or one a walk's `skip` is told, with a
 --- name no path has (`"directory"`) does not compile, and one naming
 --- the kinds there are does.
-local Snippet = require("build.snippet_fixture")
+local Snippet = require("internal.build.snippet_fixture")
 local Test = require("cosmic.test")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }

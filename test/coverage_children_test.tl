@@ -8,7 +8,7 @@ local sys = require("cosmic.sys")
 local Child = require("cosmic.child")
 local Coverage = require("cosmic.coverage")
 local Fs = require("cosmic.fs")
-local confine = require("build.confine")
+local confine = require("internal.build.confine")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 

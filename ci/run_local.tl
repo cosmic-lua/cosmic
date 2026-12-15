@@ -1,7 +1,7 @@
 --- Runs the checkout's CI phases from a private snapshot and CI copy.
 --- [`./run-local`] loads this file standalone on the pinned library;
 --- the phase driver remains the checkout's own tool, in the build
---- directory build/paths.tl names.
+--- directory internal/build/paths.tl names.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -277,7 +277,7 @@ local function execute(argv: {string}, program: string): integer
     resolver_fds[number] = fd
   end
   resolver_argv[#resolver_argv + 1] = "--standalone"
-  resolver_argv[#resolver_argv + 1] = root .. "/build/paths.tl"
+  resolver_argv[#resolver_argv + 1] = root .. "/internal/build/paths.tl"
   resolver_argv[#resolver_argv + 1] = root
   local named = assert(current.child_run(resolver_argv, { env = resolver_env, fds = resolver_fds,
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
@@ -599,11 +599,11 @@ local function execute(argv: {string}, program: string): integer
       -- worktree it was built from. The candidate's own resolver names
       -- it, under the driver's environment and user but on the pinned
       -- library, which names a build directory as the tree's does
-      -- (build/paths.tl runs standalone on it for bin/cosmic too). A
+      -- (internal/build/paths.tl runs standalone on it for bin/cosmic too). A
       -- candidate whose old build could not be cleared is removed, so no
       -- named phase runs it on that build.
       local cleared, clear_trouble = pcall(function()
-        local named_build = driven({ "--standalone", candidate .. "/build/paths.tl", candidate }, driver_env, nil,
+        local named_build = driven({ "--standalone", candidate .. "/internal/build/paths.tl", candidate }, driver_env, nil,
           Clock.seconds(30))
         successful(named_build, "candidate build directory")
         local candidate_build = assert((named_build.stdout or ""):match("^(/[^\n]+)\n$"),
@@ -646,7 +646,7 @@ local function execute(argv: {string}, program: string): integer
         tostring((Clock.monotonic_ns() - start) // Clock.seconds(1)) .. " s, log " .. path)
     if status ~= 0 then
       -- Diagnostics must not replace the phase status, or retain an entire
-      -- build/fuzzer log in memory. Stop at an overlong line as well.
+      -- internal/build/fuzzer log in memory. Stop at an overlong line as well.
       local opened, read_why = open_read(path)
       if opened then
         local reading <close>: Opened = { fd = opened }

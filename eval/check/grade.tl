@@ -8,7 +8,7 @@
 ---
 --- [`notes`] and its siblings, one for each task under
 --- eval/task/, run this on the bootstrap cosmic, as bin/vendor runs
---- build/vendor.tl. `--standalone` loads no module beside this file, so
+--- internal/build/vendor.tl. `--standalone` loads no module beside this file, so
 --- every task's checks live here, after the plumbing they share, and
 --- the file requires `cosmic.*` modules only. The arena's own
 --- [`bin/cosmic`] does the testing and building.
@@ -2319,14 +2319,14 @@ local TASKS <const>: {string: Task} = {
 
 --- Where the arena's cosmic at `cosmic` builds the project at `project`,
 --- asked of that cosmic, since the arena holds a bare binary and no
---- checkout whose bin/cosmic could tell: what its own build/paths.tl
+--- checkout whose bin/cosmic could tell: what its own internal/build/paths.tl
 --- returns, or, for one that carries none, or prints nothing (a
 --- stand-in), the project's o/, where a cosmic from before it built.
 function Grader.build_directory(cosmic: string, project: string, env?: {string:string}): string
   local asked, _ = Child.run({ cosmic, "-e", [[
 local Store = require("cosmic.store")
 local root = ...
-if root ~= nil and Store.source("build.paths") ~= nil then print(require("build.paths").required(root)) end
+if root ~= nil and Store.source("internal.build.paths") ~= nil then print(require("internal.build.paths").required(root)) end
 ]], project }, { env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
   local answer: string? = nil
   if asked ~= nil and asked.ok then answer = (asked.stdout or ""):match("^(/[^\n]+)\n$") end

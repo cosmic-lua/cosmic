@@ -24,7 +24,7 @@ local verbs_fixture = require("cmd.cosmic.verbs_fixture")
 --- to find or fetch zig.
 Test.policy{
   profiles = { "cosmic" },
-  grants = { { path = "build", letters = "r" }, { path = "o/bin", letters = "rx" }, { path = "vendor/cacert/certdata.txt", letters = "r" } },
+  grants = { { path = "internal/build", letters = "r" }, { path = "o/bin", letters = "rx" }, { path = "vendor/cacert/certdata.txt", letters = "r" } },
   env = { "ALL_PROXY", "COSMIC_BOOTSTRAP", "COSMIC_BOOTSTRAP_ATTEMPTS", "COSMIC_BOOTSTRAP_VERIFY",
     "COSMIC_ZIG", "COSMIC_ZIG_CACHE", "COSMIC_ZIG_GLOBAL_CACHE", "CURL_CA_BUNDLE", "HTTPS_PROXY",
     "HTTP_PROXY", "NO_PROXY", "SSL_CERT_DIR", "SSL_CERT_FILE", "all_proxy", "http_proxy",
@@ -112,7 +112,7 @@ local function test_a_file_run_refuses_an_exit_status_out_of_range(tmp: string)
 end
 
 --- Text naming a whole number is that number, as `cosmic_tostatus`
---- reads what a built program returns (build/exit_status_test.tl).
+--- reads what a built program returns (internal/build/exit_status_test.tl).
 local function test_a_file_run_that_returns_numeric_text_exits_with_it(tmp: string)
   assert(Fs.write(tmp .. "/text.tl", "return function(): string\n  return \"3\"\nend\n"))
   local result = verbs_fixture.run(tmp, { "text.tl" })

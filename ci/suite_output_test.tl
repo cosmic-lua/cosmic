@@ -12,7 +12,7 @@ local key_parts <const> = "test: key parts: host kernel 0123456789abcdef, host a
   "system , runtime bbbbbbbbbbbb, compiler cccccccccccc, harness dddddddddddd, " ..
   "store eeeeeeeeeeee"
 
---- A sandboxed run's lines as build/test.tl says them, --census asked.
+--- A sandboxed run's lines as internal/build/test.tl says them, --census asked.
 local function test_a_passing_sandboxed_run()
   local figures = SuiteOutput.parse("boot: 3 targets, 2344 ms\n" ..
       "test: sandbox: each worker is held to its inputs, the tree at /tree\n" ..
@@ -68,7 +68,7 @@ end
 --- count; the failures' own lines are not its summary.
 local function test_a_failing_run()
   local figures = SuiteOutput.parse(key_parts .. "\n" ..
-      "test: FAIL  build/x_test.tl: test_y (assertion failed!)\n" ..
+      "test: FAIL  internal/build/x_test.tl: test_y (assertion failed!)\n" ..
       "test: 2 of 1994 tests failed, 1 infrastructure errors, 4100 ms; sandboxed\n")
   assert(figures.verdict == "fail" and figures.failed == 2 and figures.tests == 1994)
   assert(figures.errors == 1 and figures.elapsed_ms == 4100 and figures.sandbox == "sandboxed")

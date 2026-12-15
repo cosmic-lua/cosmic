@@ -14,7 +14,7 @@ local TreeMarkers = require("ci.tree_markers")
 --- ([`Fixture.inherited`], which each of them hands on and no more, and
 --- which ci/orchestration_test.tl holds this list to). It
 --- declares `tool`, as [`BuildPaths.directory`] starts the running
---- program on the candidate's build/paths.tl, whose modules a worker run
+--- program on the candidate's internal/build/paths.tl, whose modules a worker run
 --- on its closure alone would lack.
 Test.policy{
   profiles = { "cosmic" },
@@ -81,7 +81,7 @@ Test.policy{
 local stage_timeout_ns <const> = Clock.seconds(210)
 
 --- What one rebuild said it compiled and took back, in the order the
---- rebuilds ran: build.reboot's "rebuilt the tool in ... (N modules
+--- rebuilds ran: internal.build.reboot's "rebuilt the tool in ... (N modules
 --- compiled, M cached)".
 local record Rebuild
   compiled: integer
@@ -100,7 +100,7 @@ end
 --- A copy of the leg's compiles (COSMIC_FIXTURE_COMPILES, orchestration.tl's
 --- `seed_compiles`) for one case's edited stage to take back
 --- (COSMIC_BUILD_CACHE), in a directory of its own and 0700, since
---- build/shared_compiles.tl's `open` refuses a file in a directory another
+--- internal/build/shared_compiles.tl's `open` refuses a file in a directory another
 --- user could write, as a umask of 002 leaves the case's.
 local function seeded_compiles(case_root: string): string
   local dir = case_root .. "/compiles"
@@ -117,20 +117,20 @@ end
 -- that names the tree it is built from, which is the case's. The second
 -- rebuild is done by a tool the first built, so this holds only when a
 -- tool built by a rebuild compiles and writes what a boot does.
--- `settles` is whether the edit moves the writer's identity (`build.identity`'s
+-- `settles` is whether the edit moves the writer's identity (`internal.build.identity`'s
 -- `writer_modules`), the compiler's (`compiler_modules`) or the code that
--- works out the tool's stamps (build.stamps' `code_of`): the first two hash a
+-- works out the tool's stamps (internal.build.stamps' `code_of`): the first two hash a
 -- module's code text, so only an edit to its code moves them, and the third
 -- its source, so a comment does too. Then each
 -- rebuilt tool finds its database built by other code than its own and
--- builds it again once (`build.reboot`). Outside all three, neither does.
+-- builds it again once (`internal.build.reboot`). Outside all three, neither does.
 --
 -- `shares` is whether the case's rebuilds share compiles and parses with
 -- the group's other sharing cases, through one file the driver names
 -- afresh for each run (COSMIC_FIXTURE_SHARED_COMPILES) and nothing else
 -- reads; otherwise they share none ([`Fixture.environment`]). A shared
 -- row is keyed by the module's key, which holds the compiler's identity,
--- the module's source and its imports' keys (build/shared_compiles.tl),
+-- the module's source and its imports' keys (internal/build/shared_compiles.tl),
 -- so a rebuild takes a row only where it would compile the same
 -- sources under the same compiler's identity, and every row was
 -- compiled cold in this run by another case's rebuild. Only a case whose
@@ -167,7 +167,7 @@ local function run_fixed_point_case(tmp: string, name: string, file: string,
   local original = Fixture.read(path)
   -- Each rebuild compiles in the one process (COSMIC_COMPILE_COPIES=1):
   -- the runner already gives each case a processor of its own, so a
-  -- rebuild's copies (build.compile_fanout, one a processor) only take
+  -- rebuild's copies (internal.build.compile_fanout, one a processor) only take
   -- processors from the other cases. Four compiler cases' stages run at
   -- once on a four-core host take 130 s with them and 78 s without.
   local base = Fixture.environment({
@@ -244,7 +244,7 @@ local function commented(source: string): string
   return source .. "-- a fixed-point fixture\n"
 end
 
--- A statement put before a module's code: an edit to its code text (build/code_text.tl), which an identity hashes
+-- A statement put before a module's code: an edit to its code text (internal/build/code_text.tl), which an identity hashes
 -- where a comment moves none.
 local function coded(source: string): string
   return "local _ = \"a fixed-point fixture\"\n" .. source
@@ -259,7 +259,7 @@ end
 -- and the other sharing cases after them: on three or four workers each
 -- of those starts once `outside` has ended.
 
--- `build.plans` is in the compiler's identity (`build.identity`'s
+-- `internal.build.plans` is in the compiler's identity (`internal.build.identity`'s
 -- `compiler_roots`) and not the writer's: each rebuilt tool compiles
 -- the whole tree again with its own compiler.
 --
@@ -277,35 +277,35 @@ end
 -- that redefine the identity alike compile under the redefined identity
 -- what the first already had.
 local function test_a_rebuilt_compiler_lands_on_the_booted_tool(tmp: string)
-  run_fixed_point_case(tmp, "compiler", "build/plans.tl", coded, true, false)
+  run_fixed_point_case(tmp, "compiler", "internal/build/plans.tl", coded, true, false)
 end
 
--- `build.todos` is in neither identity, nor in the code a compile is
--- keyed by (build.pipeline's `coded`, which a rebuilt tool's
+-- `internal.build.todos` is in neither identity, nor in the code a compile is
+-- keyed by (internal.build.pipeline's `coded`, which a rebuilt tool's
 -- `compiled_by` is held to), nor in the code the tool's stamps are worked
--- out by (build.stamps and what it requires): the stale tool's compiler,
+-- out by (internal.build.stamps and what it requires): the stale tool's compiler,
 -- writer and stamping code are the tree's, and each rebuild is final.
--- build.positions, which build.tree_program requires for its hints, is in
+-- internal.build.positions, which internal.build.tree_program requires for its hints, is in
 -- the code a compile is keyed by.
--- build/fixed_point_walks_test.tl holds it outside all four, on every
+-- internal/build/fixed_point_walks_test.tl holds it outside all four, on every
 -- change, so a require that brings it into one fails there and not only
 -- in this case, on Sunday's scheduled run.
 local function test_a_self_rebuild_lands_on_the_booted_tool(tmp: string)
-  run_fixed_point_case(tmp, "outside", "build/todos.tl", commented, false, true)
+  run_fixed_point_case(tmp, "outside", "internal/build/todos.tl", commented, false, true)
 end
 
--- An edit to how the compiler's identity is defined (`build.identity`'s
+-- An edit to how the compiler's identity is defined (`internal.build.identity`'s
 -- `compiler_identity`): the stale tool records the tree's identity by
 -- its own, older definition, so the tool it writes carries a name its
 -- own code does not give the tree. Settling, that tool keys its compiles
--- by the identity its own code takes (`build.reboot`'s `into`), which is
+-- by the identity its own code takes (`internal.build.reboot`'s `into`), which is
 -- what the tool it writes carries, so each stage settles once. Keyed by
 -- the carried name instead, the settled tool would be unsettled still,
 -- and refuse (exit 3).
 local function test_a_redefined_compiler_lands_on_the_booted_tool(tmp: string)
-  run_fixed_point_case(tmp, "identity", "build/identity.tl", function(source: string): string
+  run_fixed_point_case(tmp, "identity", "internal/build/identity.tl", function(source: string): string
     local roots = TreeMarkers.compiler_roots_last
-    return at_marker(source, roots, roots.line .. " \"build.clock\",")
+    return at_marker(source, roots, roots.line .. " \"internal.build.clock\",")
   end, true, false)
 end
 
@@ -313,41 +313,41 @@ end
 -- compiler's identity is defined. The tool the stale tool writes is
 -- stale by its own code and carries the identity the older definition
 -- takes. Settling on the "teal" path, it carries the tree's code
--- (`build.reboot`'s `carries_tree_code`), so it keys its compiles, and
+-- (`internal.build.reboot`'s `carries_tree_code`), so it keys its compiles, and
 -- signs what it writes, by the identities its own code takes, and the
 -- tool it writes is settled: each stage rebuilds once and settles once.
 -- Keyed by the carried names, it would be unsettled still, and refuse
 -- (exit 3).
 local function test_a_redefined_fingerprint_and_compiler_land_on_the_booted_tool(tmp: string)
-  run_fixed_point_case(tmp, "fingerprint-identity", "build/identity.tl", function(source: string): string
+  run_fixed_point_case(tmp, "fingerprint-identity", "internal/build/identity.tl", function(source: string): string
     local zon, roots = TreeMarkers.tool_files_zon, TreeMarkers.compiler_roots_last
     local covered = at_marker(source, zon, zon.line .. "\n  [\"README.md\"] = true,")
-    return at_marker(covered, roots, roots.line .. " \"build.clock\",")
+    return at_marker(covered, roots, roots.line .. " \"internal.build.clock\",")
   end, true, false)
 end
 
 -- Staging, scans and transaction history do not define projection bytes,
--- but build.work is code the tool's stamps are worked out by (build.stamps
--- requires it through build.importer): the stale tool writes a tool without
+-- but internal.build.work is code the tool's stamps are worked out by (internal.build.stamps
+-- requires it through internal.build.importer): the stale tool writes a tool without
 -- stamps, which builds its database again once, compiling nothing. That
--- build.work is in neither the writer's identity nor the compiler's is
--- build/importer_test.tl's to hold (its tests of each identity's closure).
+-- internal.build.work is in neither the writer's identity nor the compiler's is
+-- internal/build/importer_test.tl's to hold (its tests of each identity's closure).
 local function test_a_staging_edit_settles_for_its_stamps_alone(tmp: string)
-  run_fixed_point_case(tmp, "staging", "build/work.tl", commented, true, true)
+  run_fixed_point_case(tmp, "staging", "internal/build/work.tl", commented, true, true)
 end
 
--- `build.clock` is in the writer's identity and not the compiler's.
+-- `internal.build.clock` is in the writer's identity and not the compiler's.
 local function test_a_rebuilt_writer_lands_on_the_booted_tool(tmp: string)
-  run_fixed_point_case(tmp, "writer", "build/clock.tl", coded, true, true)
+  run_fixed_point_case(tmp, "writer", "internal/build/clock.tl", coded, true, true)
 end
 
--- An edit to what the tool's fingerprint covers (`build.identity`'s
+-- An edit to what the tool's fingerprint covers (`internal.build.identity`'s
 -- `tool_files`): the stale tool records the tree's fingerprint by its
 -- own, older definition, so the tool it writes is stale by its own
--- code, and builds itself again once (`build.reboot`) rather than
+-- code, and builds itself again once (`internal.build.reboot`) rather than
 -- refusing as still stale after a reboot.
 local function test_a_rebuilt_fingerprint_lands_on_the_booted_tool(tmp: string)
-  run_fixed_point_case(tmp, "fingerprint", "build/identity.tl", function(source: string): string
+  run_fixed_point_case(tmp, "fingerprint", "internal/build/identity.tl", function(source: string): string
     local zon = TreeMarkers.tool_files_zon
     return at_marker(source, zon, zon.line .. "\n  [\"README.md\"] = true,")
   end, true, true)

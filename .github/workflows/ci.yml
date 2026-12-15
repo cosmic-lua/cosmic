@@ -1,4 +1,4 @@
-# Flow-style YAML, held by build/workflows_test.tl to what YAML and
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
 # JSON5 read alike; a longer script lives under .github/scripts/.
 # ci/README.md's "the workflow" says what runs where, and why the caches,
 # the container and the concurrency are as they are.
@@ -64,7 +64,7 @@
     # to main and the scheduled run, no other. The driver does not read it.
     COSMIC_CI_SAVES: "${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}",
     # Every boot compiles the vendor libraries from source rather than link
-    # a published bundle (build/vendor_libs.tl), so what a run tests and
+    # a published bundle (internal/build/vendor_libs.tl), so what a run tests and
     # releases, the bundles it packs among them, is built from the tree.
     COSMIC_VENDOR_LIBS: "0",
   },
@@ -140,11 +140,11 @@
     # entry: their macOS jobs took the few macOS runners from the queue's
     # (45561589392 waited 35 min).
     # A batch's pull request (a branch of this repository named
-    # claude/batch-*, which build/batch.tl stacks from members whose own
+    # claude/batch-*, which internal/build/batch.tl stacks from members whose own
     # newest `ci` jobs passed, macOS's suite among them) runs no leg, and
     # its gate passes: the merge queue tests the
     # batch, on every leg, before it lands. The skip goes by the branch's
-    # name: what vouches for the members is build/batch.tl's check. The
+    # name: what vouches for the members is internal/build/batch.tl's check. The
     # run it skips takes 22 min (p50) of each batch's way to main.
     platform: {
       needs: ["queue-ref"],
@@ -337,7 +337,7 @@
           shell: "sh",
           run: "test -s \"$RUNNER_TEMP/queue-compiles/cache.db\" && rm -rf \"$RUNNER_TEMP/build-cache\" && mv \"$RUNNER_TEMP/queue-compiles\" \"$RUNNER_TEMP/build-cache\"",
         },
-        # What the tree checks found in each file (build/check_memo.tl's
+        # What the tree checks found in each file (internal/build/check_memo.tl's
         # shared rows, in the cache directory and apart from the compiles),
         # for the format check: main's newest, which the relay (relay.yml)
         # took from the queue's check of the commit (ci/checks_seal.tl).
@@ -356,7 +356,7 @@
         # the weekly and on a manual run. Never on main's push or the
         # daily run: main moves only through the queue, whose check of the
         # very commit passed. It holds the markers of the tree to the
-        # merge base of the commit with main (build/ceilings_base.tl): a
+        # merge base of the commit with main (internal/build/ceilings_base.tl): a
         # marker only falls. Never to the queue's own base
         # (merge_group.base_sha), the entry ahead, whose markers the
         # commit already holds. The base step finds it with git alone,
@@ -464,7 +464,7 @@
           name: "name the built tool for the root tests",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'suite')",
           "working-directory": ".",
-          run: "echo \"COSMIC_ROOT_TOOL=$(bin/cosmic-bootstrap --standalone build/paths.tl \"$PWD\")/bin/cosmic\" >> \"$GITHUB_ENV\"",
+          run: "echo \"COSMIC_ROOT_TOOL=$(bin/cosmic-bootstrap --standalone internal/build/paths.tl \"$PWD\")/bin/cosmic\" >> \"$GITHUB_ENV\"",
         },
         {
           name: "run the root caller's tests as root",

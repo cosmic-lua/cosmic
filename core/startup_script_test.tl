@@ -5,7 +5,7 @@
 
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local startup_fixture = require("build.startup_fixture")
+local startup_fixture = require("internal.build.startup_fixture")
 
 --- The program itself, which its tests start past its launcher.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, requires = { "os:linux" } }

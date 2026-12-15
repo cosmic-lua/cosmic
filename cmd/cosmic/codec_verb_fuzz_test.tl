@@ -10,7 +10,7 @@
 local Fuzz = require("cosmic.fuzz")
 local Sources = require("cmd.cosmic.codec_fuzz_sources")
 local codec = require("cmd.cosmic.codec")
-local support = require("build.test_support_fixture")
+local support = require("internal.build.test_support_fixture")
 
 local NAMES <const>: {codec.Name} = { "hex", "base64", "base64url" }
 

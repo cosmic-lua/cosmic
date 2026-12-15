@@ -117,8 +117,8 @@ end
 --- record declares as a field and its file defines (`function
 --- RunDb.years`) has the field's row, exported, and the definition's,
 --- private (kind "function"), which lent the field its signature and doc
---- ([`build.syntax_analyzer`]): one declaration, so the private row goes,
---- as a link to it resolves once ([`build.symbol_index`]). Other rows of
+--- ([`internal.build.syntax_analyzer`]): one declaration, so the private row goes,
+--- as a link to it resolves once ([`internal.build.symbol_index`]). Other rows of
 --- one source symbol stay: the overloads of a field are a row each.
 local function one_per_declaration(entries: {Entry}): {Entry}
   local exported: mut {string: boolean} = {}

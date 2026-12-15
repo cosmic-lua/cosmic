@@ -117,7 +117,7 @@ to the bytes one operation reads for a rate in GB/s.
   the property is checked on: [`Fuzz.inputs`] returns its corpus and
   the first `n` inputs a run draws, from the same seed.
 - Each bench run keeps its timings in `results.db` in the build
-  directory ([`build.results`]): a round, its arms (each binary, by the
+  directory ([`internal.build.results`]): a round, its arms (each binary, by the
   sha256 of its bytes) and a row of `bench_runs` for each timed batch.
   `--against` keeps a round of two arms, "old" and "new". A plain
   `cosmic test` keeps the time and outcome of each test it ran
@@ -125,7 +125,7 @@ to the bytes one operation reads for a rate in GB/s.
   followed across runs ([`results.test_times`]): `cosmic sql --db
   <build directory>/results.db "select t.round, t.ns, t.outcome from
   test_runs t join tests n on n.id = t.test where n.path =
-  'build/results_test.tl' and n.test = 'test_a_prune_keeps_the_newest_rounds_of_one_kind'
+  'internal/build/results_test.tl' and n.test = 'test_a_prune_keeps_the_newest_rounds_of_one_kind'
   order by t.round desc"`. Bench rounds keep their newest 100 and test
   rounds their newest 30; keeping one more drops the oldest. The
   store is history, kept apart from `build.db`, which a schema change
@@ -159,12 +159,12 @@ stands on another checkout's pass.
   it. Such a row is a share that ran on an image with another kernel. It
   never reaches a row of another processor's features (below). Unset, a
   run reuses only the rows of its own host's keys.
-- The new checker is the tool's only one. [`build.pipeline`] reads the
+- The new checker is the tool's only one. [`internal.build.pipeline`] reads the
   tree, checks it against its markers and writes the Lua.
 
   A project outside cosmic's own holds no marker. There, every error
   refuses. Its globals are the declarations of the standard library the
-  tool carries ([`build.checker_declarations`]). A form of the old grammar
+  tool carries ([`internal.build.checker_declarations`]). A form of the old grammar
   is refused with the new checker's words and fix.
 
   The checker also builds a lone file run (`cosmic --standalone`,
@@ -198,12 +198,12 @@ stands on another checkout's pass.
 
   The Teal a template compiles to is written in the new grammar
   ([`cosmic.template`]'s `Options`). The examples `fix --check` compiles
-  as shown are compiled as files alone ([`build.example_checks`]).
+  as shown are compiled as files alone ([`internal.build.example_checks`]).
   `cosmic sandbox --closure` takes a script's requires from its syntax
   tree. The coverage of a project counts the lines of the text it read.
 
   `cosmic docs` and `cosmic uses` build the project before they look
-  anything up ([`build.rebuild`]). So they find a symbol declared with
+  anything up ([`internal.build.rebuild`]). So they find a symbol declared with
   `mut` or `name?: T`. A call is a use of the method it calls when it
   goes through a value of:
 
@@ -403,8 +403,8 @@ started. core/vector.c selects some code by a feature: the kernel
 compiled for VNNI, the lines that call the one chosen, and
 `vector_kernel`, which names it. A test that passes having run a line of
 that code fails if its module does not declare `cpu_features`. The
-failure names the function and the fix ([`build/dispatch_sites.tl`],
-derived from the audit of [`build/dispatched_features_test.tl`]). A pass
+failure names the function and the fix ([`internal/build/dispatch_sites.tl`],
+derived from the audit of [`internal/build/dispatched_features_test.tl`]). A pass
 that stands without running is not checked again, since its key held the
 module's declaration when it was earned. These are not checked:
 
@@ -468,7 +468,7 @@ refuses a module of the tree outside the closure.
 - A chunk is Teal and cannot reach what a test module reaches by a cast
   (the C bindings' raw tables) or by changing a library's table. Code that
   must run in a process of the program for that reason goes in the test
-  module. Register it with [`build.test_child`] at the module's top level.
+  module. Register it with [`internal.build.test_child`] at the module's top level.
   Start it with `test_child.words(tmp, "<the module>", "<name>", args)` as
   the words after the program, where the chunk is written for it.
 - A test that starts cosmic's core past the launcher uses
@@ -487,9 +487,9 @@ refuses a module of the tree outside the closure.
   does so runs again on every edit to the tree. Put it in a module of
   its own, with a comment above the grant saying why. Only a test of
   one module reads the store so. A check over the whole tree is no test:
-  it goes in [`build.tree_checks`].
+  it goes in [`internal.build.tree_checks`].
 - `o/` in a grant names the build directory wherever it is. A test
-  reaches what is there by the path [`build.paths`]'s `resolve(".")`
+  reaches what is there by the path [`internal.build.paths`]'s `resolve(".")`
   names, never by `o/...`.
 - To confine a process in a root of its own, or to start a
   `cosmic test` whose workers are sandboxed, declare
@@ -505,7 +505,7 @@ A test's key holds the store of its closure. A comment, a blank line or a
 moved line of an imported module changes that store's rows: the source,
 the docs, the uses with their lines, the debug information of the
 bytecode. It changes them without changing what the module does. So a
-sandboxed test is given a pure store by default ([`build.closure_store`]'s
+sandboxed test is given a pure store by default ([`internal.build.closure_store`]'s
 `write` with `own`). It is not given one when it declares `store`,
 `store_text`, `lua` or `tool`, or when a module of its closure declares
 that it reads text (below). What a pure store holds and leaves out:
@@ -520,18 +520,18 @@ that it reads text (below). What a pure store holds and leaves out:
   `local type _ = require("cosmic.x")`, and of those the stubs require. A
   `<const>` after the name is allowed. The checker types a snippet from a
   module's stub and follows only the stub's requires
-  ([`build.standard_text`]). So these are all it reads, and the source of
+  ([`internal.build.standard_text`]). So these are all it reads, and the source of
   no module is kept. A stub is the module's declared types, with no
   comment or body, each token at its source line and column.
 - another exception to the first item: the sources of what a module in
   the closure declares it reads. Some modules hash other modules' sources
   into an identity: the checker's readers, the analyzer, the readers of
   the record-field uses, the links finder. Such a module requires one of
-  [`build.reads.pipeline`], [`build.reads.analyzer`],
-  [`build.reads.receivers`] or [`build.reads.links`] ([`build.code_walk`]
+  [`internal.build.reads.pipeline`], [`internal.build.reads.analyzer`],
+  [`internal.build.reads.receivers`] or [`internal.build.reads.links`] ([`internal.build.code_walk`]
   holds the walks). A test importing it is given the source of the
   modules that walk reaches, and its key holds that source. A module that
-  reads any other text ([`build.reads.all`]: docs, uses, places, the
+  reads any other text ([`internal.build.reads.all`]: docs, uses, places, the
   language server) demotes every test importing it. That test is given
   the store of its closure with its text, keyed by its bytes, as
   `store_text` does for a test that declares it.
@@ -544,7 +544,7 @@ that it reads text (below). What a pure store holds and leaves out:
   checker's own codes (`kind = 'code'`) do not move, but no test that
   reads module text wants them alone.
 - the bytecode of each module it imports, stripped of its debug
-  information and numbered by instruction ([`build.lua_tail`]'s
+  information and numbered by instruction ([`internal.build.lua_tail`]'s
   `numbered`). Each function names its module as its source. Each but the
   chunk's own is defined on line 16777216 + `k`, whatever line of the
   text it came from. `k` is the number of the chunk's instructions before
@@ -579,7 +579,7 @@ places declares `store_text`. A test that starts the program (`lua`,
 What makes the store sound is that a read of text it withholds fails: a
 source is withheld ([`Store.withheld`]) and a table is absent.
 `cosmic fix --check .` also runs a lint, `text_readers`
-([`build.tree_checks`]). It finds most modules that read text and asks
+([`internal.build.tree_checks`]). It finds most modules that read text and asks
 them to declare it, so the failure is met early. A reader it misses (a
 table named at run time) is met by the first test that reaches it. That
 test declares `store_text`, or its module declares the read. The lint is
@@ -601,9 +601,9 @@ What a test declares to be given more than the pure store:
   closure's text, so the test is given the store of its closure with its text.
 - `store`: the whole projection, for a test of one module that reads the rest
   of the tree.
-- a read grant (`grants = { { path = "build/zig.tl", letters = "r" } }`)
+- a read grant (`grants = { { path = "internal/build/zig.tl", letters = "r" } }`)
   for a file of the tree that a process it starts reads. An example is
-  [`build/zig.tl`], which [`bin/zig`] hands to
+  [`internal/build/zig.tl`], which [`bin/zig`] hands to
   `cosmic-bootstrap --standalone`. A sandboxed worker is given the files
   of the tree that its test declares and that its closure supplies. A pure
   store's rows supply no module's source file. So an undeclared read of
@@ -611,10 +611,10 @@ What a test declares to be given more than the pure store:
 
 What a module that reads other modules' text declares: it requires the marker
 of what it reads, and every test importing it is given that, keyed by it.
-[`build.results`]: ../build/results.tl
-[`build.reads.pipeline`], [`build.reads.analyzer`], [`build.reads.receivers`] and
-[`build.reads.links`] ([`build.code_walk`]) name a walk of sources, and a test
-importing the module is given the sources that walk reaches. [`build.reads.all`]
+[`internal.build.results`]: ../internal/build/results.tl
+[`internal.build.reads.pipeline`], [`internal.build.reads.analyzer`], [`internal.build.reads.receivers`] and
+[`internal.build.reads.links`] ([`internal.build.code_walk`]) name a walk of sources, and a test
+importing the module is given the sources that walk reaches. [`internal.build.reads.all`]
 (docs, uses, places, the language server) gives every test importing it the
 store of its closure with its text, as `store_text` does.
 
@@ -709,7 +709,7 @@ derives that requirement from the declared addresses, so it need not be
 written.
 Nothing else is inferred from its promises or grants.
 
-The names come from the closed table in [`build.host_names`]. The
+The names come from the closed table in [`internal.build.host_names`]. The
 table says what each means. Read it before writing one. An unknown name
 or a name written twice fails the build.
 
@@ -745,7 +745,7 @@ what the tool carries. So the module is skipped there, naming the
 requirement. Every CI leg promises it, since CI boots `-Dboot-cores=all`.
 Run `bin/zig build boot -Dboot-cores=all` to run them.
 
-A test that checks the core's C through [`build.c`] declares
+A test that checks the core's C through [`internal.build.c`] declares
 `requires = { "pinned_zig" }`. A seeded boot takes a release core and
 installs no zig. The [`bin/zig`] that a check falls back to cannot start
 in a sandboxed worker. So the module is skipped there, naming the
@@ -805,7 +805,7 @@ start it again, requires `relaunch`: a native start, a core run with no
 artifact, has nothing to start again, and its tests are n/a there.
 
 `bin/cosmic fix --check .` fails a test that returns early from its own
-body ([`build.test_returns`]). That is an `if <condition> then return end`
+body ([`internal.build.test_returns`]). That is an `if <condition> then return end`
 or a bare `return` standing directly in a top-level
 `local function test_*`. A `return` that follows a `Test.skip(...)` call
 is allowed. A `return` in a branch of its own, a loop, a callback or a
@@ -924,7 +924,7 @@ tree with a check at the reads of a place a test narrowed (below).
 Its verdicts are its own. A checked run stands on the pass an earlier
 checked run earned under the same key, and never on an unchecked run's.
 That key holds the mode by name: a `checks` part, with the harness digest
-of [`build.test_worker`], where the hooks live. The key holds the checked
+of [`internal.build.test_worker`], where the hooks live. The key holds the checked
 bytecode of the closure. So an edit that changes what the checks do moves
 the keys of the tests that load it and no others. A checked run keeps its
 verdicts in `verdicts/verdicts-checked.db` beside `verdicts.db` (or the
@@ -959,8 +959,8 @@ checks the values a type cannot express and data from outside the
 program.
 
 Three tests compare the bytecode of a module with the binary's
-([`build/harness_epoch_test.tl`], [`cosmic/store_seal_test.tl`],
-[`build/rebuild_lock_tool_test.tl`]) and skip in a checked run, whose
+([`internal/build/harness_epoch_test.tl`], [`cosmic/store_seal_test.tl`],
+[`internal/build/rebuild_lock_tool_test.tl`]) and skip in a checked run, whose
 modules carry checks.
 
 The run ends with the count, the distinct violations and the commonest
@@ -1025,7 +1025,7 @@ properties ([`lang/check_flow_fuzz_test.tl`]) hold every program the
 checker takes to run without one.
 
 Those properties run it with the hook the tool's worker defines
-([`build.test_worker`]'s `install_checks`). That hook is `__fact`.
+([`internal.build.test_worker`]'s `install_checks`). That hook is `__fact`.
 [`lang.fact_wraps`] gives a read a call of it, which passes the place,
 the kinds, the enum strings, the classes and the tag. A narrowing is
 checked once ([`FactWraps.once`]): the reads of the same narrowing of the
@@ -1041,11 +1041,11 @@ where there is none ([`lang.codegen`]). So a wrapped read still gets its
 value in a `cosmic` that such a test starts, in a relay, or in a library
 the worker loads before it installs its hook.
 
-[`build.compile_grammar`]'s `compile` writes the wraps given `facts` (no
+[`internal.build.compile_grammar`]'s `compile` writes the wraps given `facts` (no
 flag of `cosmic compile` asks for them). `cosmic test --check-types` has
-the build write them for the tree ([`build.pipeline`]'s `generate`). So a
+the build write them for the tree ([`internal.build.pipeline`]'s `generate`). So a
 read the checker narrowed wrongly is a failing test and a row of
-`type_violations` of a real run ([`build/fact_hook_tool_test.tl`] plants
+`type_violations` of a real run ([`internal/build/fact_hook_tool_test.tl`] plants
 one).
 
 CI runs the whole suite so in the `checked-narrowing` job
@@ -1060,7 +1060,7 @@ it anywhere.
 The wraps slow some code more than other code, so a speed test that
 holds one piece of work to a multiple of another ([`lang.speed`]) reads
 [`Test.mode`]'s `types_checked` and gives that run a limit of its own
-([`build/fix/format_speed_test.tl`]'s `budget`).
+([`internal/build/fix/format_speed_test.tl`]'s `budget`).
 
 ## fuzz tests
 
@@ -1386,7 +1386,7 @@ is lines 5 to 8. The older table `coverage_by_test` writes each line as a
 number of its own. A binary from before `hits_by_test` reads only that
 table, so it never reads `5+3` as the two lines 5 and 3. A module a pure store imported
 is the exception. For it the row holds the numbers of the instructions it
-ran, each past 2^24 ([`build.lua_tail`]'s `ordinal_base`). They are beside
+ran, each past 2^24 ([`internal.build.lua_tail`]'s `ordinal_base`). They are beside
 a prefix of the digest of its bytecode stripped. A row taken from another
 checkout's verdict begins with the line `lines as distances`. Each of its
 numbers after a module's first is the distance from the one before. The run's own `test: coverage`
@@ -1400,7 +1400,7 @@ chunk. core/coverage.c does the counting, told by Lua through
 `patch/lua/`'s instruction coverage. The core counts after an instruction budget
 has had its turn, so an instruction a budget stops before is not counted.
 The runner places each instruction at the line this run's text has it on
-([`build.lua_tail`]'s `instruction_lines`).
+([`internal.build.lua_tail`]'s `instruction_lines`).
 
 Its row keeps the instructions' numbers, not those lines. The row names
 them by the module's bytecode stripped, not by its text. So a comment
@@ -1418,7 +1418,7 @@ no later run stands on a row that lacks its lines.
 ## other hazards
 
 - Every test's directory is at a path padded to macOS's length
-  (`scratch_length` in [`build.test_sandbox`]). A bound on a path's
+  (`scratch_length` in [`internal.build.test_sandbox`]). A bound on a path's
   length is met on every leg.
 - The directory's name holds a `-`. Escape a path before putting it in
   a Lua pattern: `(path:gsub("%p", "%%%0"))`.
@@ -1442,7 +1442,7 @@ no later run stands on a row that lacks its lines.
   integer` keys with a typed comparator, not a bare `table.sort`
   (cosmic/json_fuzz_test.tl's `any_table`, `same_layout` and
   `sorted_keys`).
-- [`build.confine`]'s `confine` holds a process in a root of its own,
+- [`internal.build.confine`]'s `confine` holds a process in a root of its own,
   which needs a user namespace and a procfs of its own pid namespace
   ([`confine.userns_available`], [`confine.own_proc_given`]). A host that
   lacks either runs the process unconfined (COSMIC_SANDBOX_HOST_PROC=1
@@ -1468,7 +1468,7 @@ Most authors skip this section. It is for a change to the code that
 runs, sandboxes or keys tests, and it asks nothing of them.
 
 Every verdict key holds a digest of the harness's code, beside `epoch`
-in [`build.harness_epoch`]. The digest (`harness` in [`build/test_key.tl`])
+in [`internal.build.harness_epoch`]. The digest (`harness` in [`internal/build/test_key.tl`])
 is taken over each harness module's bytecode with its debug information
 stripped, computed once per run. An edit to the harness that changes
 what it does (a constant, an instruction, a function's shape) therefore
@@ -1479,25 +1479,25 @@ harness moves it as an edit does.
 
 The harness is what every worker loads, the sandbox's maker, and the
 code that makes a key, looks a verdict up or keeps one:
-[`build/test_key.tl`] and [`build/stamp.tl`], each of which it holds
-alone, and the closure of [`build/declared_key.tl`] and the shared verdicts.
-[`build.harness_epoch_test`] holds that set to everything a worker runs
+[`internal/build/test_key.tl`] and [`internal/build/stamp.tl`], each of which it holds
+alone, and the closure of [`internal/build/declared_key.tl`] and the shared verdicts.
+[`internal.build.harness_epoch_test`] holds that set to everything a worker runs
 and to the standard-library modules `library` in
-[`build.harness_epoch`] names. The runner around it,
-[`build/test.tl`], and the types they share, [`build/test_state.tl`], are
+[`internal.build.harness_epoch`] names. The runner around it,
+[`internal/build/test.tl`], and the types they share, [`internal/build/test_state.tl`], are
 not held: an edit to either (a progress line, the coverage, the summary)
 moves no digest. Where a part of the runner could be either, it is in
-[`build/test_key.tl`].
+[`internal/build/test_key.tl`].
 
 The hooks of a checked run (`install_checks`, the hooks it defines, what
-they record) are the code of [`build.test_worker`], a harness module. So
+they record) are the code of [`internal.build.test_worker`], a harness module. So
 an edit to them moves every key, the ordinary suites' too.
 
 `epoch` stays as a lever for a change the modules' code does not show:
 the host or the toolchain a verdict stands on, or verdicts cached wrongly
 under the keys as they were. Bump it in that edit. A bump appends the old
 token to `retired` and draws a new one;
-[`build.harness_epoch_test`] prints both lines. On a merge conflict in
+[`internal.build.harness_epoch_test`] prints both lines. On a merge conflict in
 `epoch`, keep neither side. Set the bare count, and the test prints a
 fresh value. Two bumps conflict on that line by design.
 
@@ -1511,24 +1511,24 @@ Other rules:
   `COSMIC_CI_REQUIRE_SANDBOX=1`. CI's Linux legs hold theirs.
 - Never set `COSMIC_TEST_HARNESS_EPOCH`, `COSMIC_TEST_HARNESS_SALT` or
   `COSMIC_TEST_PLATFORM=other` to run a suite. They are for the runner's own tests
-  ([`build.sandboxed_verdicts_test`]).
+  ([`internal.build.sandboxed_verdicts_test`]).
 - A tool's database carries, as stamps, the identities a run keys by that
-  are functions of the tool's own rows ([`build.stamps`]).
+  are functions of the tool's own rows ([`internal.build.stamps`]).
   `COSMIC_STAMPS=0` has a run work them out instead, and reach the same
-  keys ([`build.sandboxed_verdicts_test`] holds it to that). It is never
+  keys ([`internal.build.sandboxed_verdicts_test`] holds it to that). It is never
   needed to run a suite. A sealed worker reads the runner's stamps of the
   code it carries whatever it says ([`test_key.sealed_stamps`]), as a
   worker does not see the runner's environment.
 - Harness modules reach the host through raw bindings and the
-  standard-library modules `library` in [`build.harness_epoch`] names,
-  each with its reason. [`build.harness_epoch_test`] holds them to it.
+  standard-library modules `library` in [`internal.build.harness_epoch`] names,
+  each with its reason. [`internal.build.harness_epoch_test`] holds them to it.
 - What else of the tree the runner calls, such as the sandbox probe
-  ([`build.test_sandbox_probe`]), must fail loudly and never pass.
+  ([`internal.build.test_sandbox_probe`]), must fail loudly and never pass.
 - Only the sandbox's own tests nest one sandbox in another with
-  [`build.confine`]'s `confine`. Where the kernel cannot confine, it
+  [`internal.build.confine`]'s `confine`. Where the kernel cannot confine, it
   starts the process unconfined. `must_confine` fails the spawn
   instead.
-- [`build.confine`]'s `sandbox_platform` is for the probe of the host
+- [`internal.build.confine`]'s `sandbox_platform` is for the probe of the host
   alone. `bin/cosmic fix --check .` fails a use elsewhere.
 - A root confines only two deep, so a root runner runs each sandboxed
   worker as a user of its own. Where the kernel refuses a sandbox that
@@ -1536,51 +1536,11 @@ Other rules:
 
 [`bin/cosmic`]: ../bin/cosmic
 [`bin/zig`]: ../bin/zig
-[`build.c`]: ../build/c/init.tl
-[`build.checker_declarations`]: ../build/checker_declarations.tl
-[`build.closure_store`]: ../build/closure_store.tl
-[`build.code_walk`]: ../build/code_walk.tl
-[`build.compile_grammar`]: ../build/compile_grammar.tl
-[`build.confine`]: ../build/confine.tl
-[`build.example_checks`]: ../build/example_checks.tl
-[`build.harness_epoch_test`]: ../build/harness_epoch_test.tl
-[`build.harness_epoch`]: ../build/harness_epoch.tl
-[`build.host_names`]: ../build/host_names.tl
-[`build.lua_tail`]: ../build/lua_tail.tl
-[`build.paths`]: ../build/paths.tl
-[`build.pipeline`]: ../build/pipeline.tl
-[`build.reads.all`]: ../build/reads/all.tl
-[`build.reads.analyzer`]: ../build/reads/analyzer.tl
-[`build.reads.links`]: ../build/reads/links.tl
-[`build.reads.pipeline`]: ../build/reads/pipeline.tl
-[`build.reads.receivers`]: ../build/reads/receivers.tl
-[`build.rebuild`]: ../build/rebuild.tl
-[`build.sandboxed_verdicts_test`]: ../build/sandboxed_verdicts_test.tl
-[`build.stamps`]: ../build/stamps.tl
-[`build.standard_text`]: ../build/standard_text.tl
-[`build.test_child`]: ../build/test_child.tl
-[`build.test_returns`]: ../build/test_returns.tl
-[`build.test_sandbox_probe`]: ../build/test_sandbox_probe.tl
-[`build.test_sandbox`]: ../build/test_sandbox.tl
-[`build.test_worker`]: ../build/test_worker.tl
-[`build.tree_checks`]: ../build/tree_checks/init.tl
-[`build/declared_key.tl`]: ../build/declared_key.tl
-[`build/dispatch_sites.tl`]: ../build/dispatch_sites.tl
-[`build/dispatched_features_test.tl`]: ../build/dispatched_features_test.tl
-[`build/fact_hook_tool_test.tl`]: ../build/fact_hook_tool_test.tl
-[`build/fix/format_speed_test.tl`]: ../build/fix/format_speed_test.tl
-[`build/harness_epoch_test.tl`]: ../build/harness_epoch_test.tl
-[`build/rebuild_lock_tool_test.tl`]: ../build/rebuild_lock_tool_test.tl
-[`build/stamp.tl`]: ../build/stamp.tl
-[`build/test.tl`]: ../build/test.tl
-[`build/test_key.tl`]: ../build/test_key.tl
-[`build/test_state.tl`]: ../build/test_state.tl
-[`build/zig.tl`]: ../build/zig.tl
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
 [`ci/capabilities.json`]: ../ci/capabilities.json
 [`ci/README.md`]: ../ci/README.md
-[`confine.own_proc_given`]: ../build/confine.tl
-[`confine.userns_available`]: ../build/confine.tl
+[`confine.own_proc_given`]: ../internal/build/confine.tl
+[`confine.userns_available`]: ../internal/build/confine.tl
 [`cosmic.bench`]: ../cosmic/bench.tl
 [`cosmic.fake.steps`]: ../cosmic/fake/steps.tl
 [`cosmic.fake`]: ../cosmic/fake/init.tl
@@ -1596,9 +1556,9 @@ Other rules:
 [`cosmic/store_seal_test.tl`]: ../cosmic/store_seal_test.tl
 [`cosmic/time_example.tl`]: ../cosmic/time_example.tl
 [`Coverage.native_functions`]: ../cosmic/coverage.tl
-[`declared_key.dispatched`]: ../build/declared_key.tl
-[`declared_key.host_cpu`]: ../build/declared_key.tl
-[`declared_key.host_split`]: ../build/declared_key.tl
+[`declared_key.dispatched`]: ../internal/build/declared_key.tl
+[`declared_key.host_cpu`]: ../internal/build/declared_key.tl
+[`declared_key.host_split`]: ../internal/build/declared_key.tl
 [`doc/performance.md`]: performance.md
 [`FactWraps.once`]: ../lang/fact_wraps.tl
 [`Fake.given`]: ../cosmic/fake/init.tl
@@ -1610,7 +1570,47 @@ Other rules:
 [`Fuzz.more`]: ../cosmic/fuzz.tl
 [`Fuzz.run`]: ../cosmic/fuzz.tl
 [`Fuzz.target`]: ../cosmic/fuzz.tl
-[`importer.checked_tool`]: ../build/importer.tl
+[`importer.checked_tool`]: ../internal/build/importer.tl
+[`internal.build.c`]: ../internal/build/c/init.tl
+[`internal.build.checker_declarations`]: ../internal/build/checker_declarations.tl
+[`internal.build.closure_store`]: ../internal/build/closure_store.tl
+[`internal.build.code_walk`]: ../internal/build/code_walk.tl
+[`internal.build.compile_grammar`]: ../internal/build/compile_grammar.tl
+[`internal.build.confine`]: ../internal/build/confine.tl
+[`internal.build.example_checks`]: ../internal/build/example_checks.tl
+[`internal.build.harness_epoch_test`]: ../internal/build/harness_epoch_test.tl
+[`internal.build.harness_epoch`]: ../internal/build/harness_epoch.tl
+[`internal.build.host_names`]: ../internal/build/host_names.tl
+[`internal.build.lua_tail`]: ../internal/build/lua_tail.tl
+[`internal.build.paths`]: ../internal/build/paths.tl
+[`internal.build.pipeline`]: ../internal/build/pipeline.tl
+[`internal.build.reads.all`]: ../internal/build/reads/all.tl
+[`internal.build.reads.analyzer`]: ../internal/build/reads/analyzer.tl
+[`internal.build.reads.links`]: ../internal/build/reads/links.tl
+[`internal.build.reads.pipeline`]: ../internal/build/reads/pipeline.tl
+[`internal.build.reads.receivers`]: ../internal/build/reads/receivers.tl
+[`internal.build.rebuild`]: ../internal/build/rebuild.tl
+[`internal.build.sandboxed_verdicts_test`]: ../internal/build/sandboxed_verdicts_test.tl
+[`internal.build.stamps`]: ../internal/build/stamps.tl
+[`internal.build.standard_text`]: ../internal/build/standard_text.tl
+[`internal.build.test_child`]: ../internal/build/test_child.tl
+[`internal.build.test_returns`]: ../internal/build/test_returns.tl
+[`internal.build.test_sandbox_probe`]: ../internal/build/test_sandbox_probe.tl
+[`internal.build.test_sandbox`]: ../internal/build/test_sandbox.tl
+[`internal.build.test_worker`]: ../internal/build/test_worker.tl
+[`internal.build.tree_checks`]: ../internal/build/tree_checks/init.tl
+[`internal/build/declared_key.tl`]: ../internal/build/declared_key.tl
+[`internal/build/dispatch_sites.tl`]: ../internal/build/dispatch_sites.tl
+[`internal/build/dispatched_features_test.tl`]: ../internal/build/dispatched_features_test.tl
+[`internal/build/fact_hook_tool_test.tl`]: ../internal/build/fact_hook_tool_test.tl
+[`internal/build/fix/format_speed_test.tl`]: ../internal/build/fix/format_speed_test.tl
+[`internal/build/harness_epoch_test.tl`]: ../internal/build/harness_epoch_test.tl
+[`internal/build/rebuild_lock_tool_test.tl`]: ../internal/build/rebuild_lock_tool_test.tl
+[`internal/build/stamp.tl`]: ../internal/build/stamp.tl
+[`internal/build/test.tl`]: ../internal/build/test.tl
+[`internal/build/test_key.tl`]: ../internal/build/test_key.tl
+[`internal/build/test_state.tl`]: ../internal/build/test_state.tl
+[`internal/build/zig.tl`]: ../internal/build/zig.tl
 [`Json.diff`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.check_programs`]: ../lang/check_programs.tl
@@ -1621,7 +1621,7 @@ Other rules:
 [`lang/check_flow_fuzz_test.tl`]: ../lang/check_flow_fuzz_test.tl
 [`lang/check_total_fuzz_test.tl`]: ../lang/check_total_fuzz_test.tl
 [`Proc.relaunch`]: ../cosmic/proc.tl
-[`results.test_times`]: ../build/results.tl
+[`results.test_times`]: ../internal/build/results.tl
 [`Store.withheld`]: ../cosmic/store.tl
 [`sys.cpu_features`]: ../core/syscalls.h
 [`Test.cosmic`]: ../cosmic/test.tl
@@ -1631,4 +1631,4 @@ Other rules:
 [`Test.policy`]: ../cosmic/test.tl
 [`Test.relaunch`]: ../cosmic/test.tl
 [`Test.skip`]: ../cosmic/test.tl
-[`test_key.sealed_stamps`]: ../build/test_key.tl
+[`test_key.sealed_stamps`]: ../internal/build/test_key.tl

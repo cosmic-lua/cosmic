@@ -13,8 +13,8 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local fixture = require("build.child_policy_database_fixture")
-local SeatbeltFixture = require("build.seatbelt_fixture")
+local fixture = require("internal.build.child_policy_database_fixture")
+local SeatbeltFixture = require("internal.build.seatbelt_fixture")
 
 --- [`Store.seal`] reads the rows of every module it carries through
 --- [`Store.databases()`], which a worker without the store is not given

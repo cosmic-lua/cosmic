@@ -11,7 +11,7 @@ local Test = require("cosmic.test")
 local raw_cipher = require("cosmic.internal.cipher")
 local raw_sign = require("cosmic.internal.sign")
 local Rand = require("cosmic.rand")
-local rsa_fixture = require("build.rsa_fixture")
+local rsa_fixture = require("internal.build.rsa_fixture")
 local Bench = require("cosmic.bench")
 
 --- A P-256 key as `openssl ecparam -genkey` writes it: the curve's own

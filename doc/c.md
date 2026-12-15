@@ -18,8 +18,8 @@ file whose inputs have not changed is not analyzed again.
 ## what `cosmic fix` checks
 
 `cosmic fix` writes each C file back in Lua's own layout
-([`build/c/layout.tl`]), then holds it to the items marked (checked) below, as
-[`build/c/rules.tl`] defines them. A case a rule cannot see past goes in
+([`internal/build/c/layout.tl`]), then holds it to the items marked (checked) below, as
+[`internal/build/c/rules.tl`] defines them. A case a rule cannot see past goes in
 `exempt` there, with its reason.
 
 ## the checklist
@@ -58,15 +58,12 @@ When writing or reviewing C, check for:
   is checked at once, as CI's `fix --check .` does)
 - A function that never returns without `_Noreturn`.
 - A new C function without a test that enters it: a whole run fails for
-  one unless [`build/c_functions.tl`] exempts it with the reason no test
+  one unless [`internal/build/c_functions.tl`] exempts it with the reason no test
   can. Allocation-failure paths are walked on the checked core in
   [`core/allocation_test.tl`].
 
 A change to C also runs [`ci/run-local`] ([`doc/contributing.md`]).
 
-[`build/c/layout.tl`]: ../build/c/layout.tl
-[`build/c/rules.tl`]: ../build/c/rules.tl
-[`build/c_functions.tl`]: ../build/c_functions.tl
 [`ci/run-local`]: ../ci/run-local
 [`core/allocation_test.tl`]: ../core/allocation_test.tl
 [`core/check.h`]: ../core/check.h
@@ -74,3 +71,6 @@ A change to C also runs [`ci/run-local`] ([`doc/contributing.md`]).
 [`core/guard.h`]: ../core/guard.h
 [`core/syscalls.h`]: ../core/syscalls.h
 [`doc/contributing.md`]: contributing.md
+[`internal/build/c/layout.tl`]: ../internal/build/c/layout.tl
+[`internal/build/c/rules.tl`]: ../internal/build/c/rules.tl
+[`internal/build/c_functions.tl`]: ../internal/build/c_functions.tl

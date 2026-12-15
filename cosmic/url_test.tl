@@ -1,6 +1,6 @@
 local Array = require("cosmic.array")
 local Url = require("cosmic.url")
-local StringList = require("build.string_list_fixture")
+local StringList = require("internal.build.string_list_fixture")
 local Bench = require("cosmic.bench")
 
 local function test_escape_keeps_only_the_unreserved_bytes()

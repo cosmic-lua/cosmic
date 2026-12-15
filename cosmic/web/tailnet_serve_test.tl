@@ -16,7 +16,7 @@ local Test = require("cosmic.test")
 -- The app's modules, so that its run in a child finds them.
 local type _Tailscale = require("cosmic.tailscale")
 local type _Web = require("cosmic.web")
-local _ = require("build.standalone")
+local _ = require("internal.build.standalone")
 local type Failure = require("cosmic.failure")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, requires = { "unix_socket" } }

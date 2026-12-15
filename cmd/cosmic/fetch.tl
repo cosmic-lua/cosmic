@@ -80,14 +80,14 @@
 --- be read is exit 5; a choice that leaves nothing to trust, or a
 --- `--cacert` that holds no certificate, fails the fetch (exit 5).
 
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local Signal = require("cosmic.signal")
 local Verb = require("cmd.cosmic.help.fetch")
 local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local plural = require("build.plural")
+local plural = require("internal.build.plural")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")

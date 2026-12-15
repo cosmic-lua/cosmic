@@ -216,7 +216,7 @@ local darwin <const> = Sandbox.on_macos
 --- What a checkout's launcher is, beneath its root: its `bin`, the file naming what to run, and what
 --- bin/cosmic-bootstrap reads: the pin of the release it downloads and runs, and the list of files that
 --- release may run.
-local LAUNCHER <const>: {string} = { "bin", "build/paths.tl", "ci/cosmic-driver.pin", "ci/bootstrap-files.txt" }
+local LAUNCHER <const>: {string} = { "bin", "internal/build/paths.tl", "ci/cosmic-driver.pin", "ci/bootstrap-files.txt" }
 --- What a checkout's tool rebuilds itself from, beneath its root: every
 --- directory that holds the tree's modules, mains, C or vendored code,
 --- and the build's own files. The rest is not what the next [`bin/cosmic`]
@@ -224,7 +224,7 @@ local LAUNCHER <const>: {string} = { "bin", "build/paths.tl", "ci/cosmic-driver.
 --- apart, [`LAUNCHER`]), and the modules of test/ and eval/, which a
 --- rebuild compiles but nothing it carries requires, run when a person
 --- runs them, as any project's tests do.
-local SOURCES <const>: {string} = { "build", "build.zig", "build.zig.zon", "cmd", "core", "cosmic", "lang", "patch",
+local SOURCES <const>: {string} = { "internal", "build.zig", "build.zig.zon", "cmd", "core", "cosmic", "lang", "patch",
   "vendor" }
 
 --- Whether a file is at `path`; false where nothing is, or it cannot be looked at.
@@ -552,7 +552,7 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   end
   -- A checkout's launcher, and the sources the tool rebuilds itself
   -- from, run outside the sandbox when the person next runs the tool:
-  -- bin/cosmic, the bootstrap it starts and build/paths.tl that names
+  -- bin/cosmic, the bootstrap it starts and internal/build/paths.tl that names
   -- what to run, and the tree the next [`bin/cosmic`] compiles itself
   -- from. A snippet changes none of them. A --grant of a source with w
   -- or c (`--grant cosmic:rwc`), or of what holds it, reopens that

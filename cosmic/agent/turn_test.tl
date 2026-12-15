@@ -2,7 +2,7 @@
 --- whole, and the user's stop and steer. The tool is the tests' own ([`agent_fixture.SAY`]).
 
 local Agent = require("cosmic.agent")
-local agent_fixture = require("build.agent_fixture")
+local agent_fixture = require("internal.build.agent_fixture")
 local Json = require("cosmic.json")
 local type Provider = require("cosmic.agent.provider")
 local Sessions = require("cosmic.agent.sessions")

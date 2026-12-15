@@ -30,7 +30,7 @@ local Net = require("cosmic.net")
 local Proc = require("cosmic.proc")
 local Url = require("cosmic.url")
 local String = require("cosmic.string")
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic mcp` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.

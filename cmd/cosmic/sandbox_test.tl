@@ -4,7 +4,7 @@
 --- and that every field of a policy has a flag.
 --- cmd/cosmic/sandbox_tool_test.tl starts programs in a sandbox.
 
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local Child = require("cosmic.child")
 local Verb = require("cmd.cosmic.help.sandbox")
 local Fs = require("cosmic.fs")
@@ -13,7 +13,7 @@ local Sandbox = require("cosmic.sandbox")
 local Shape = require("cosmic.shape")
 local sys = require("cosmic.sys")
 local sandbox = require("cmd.cosmic.sandbox")
-local support = require("build.test_support_fixture")
+local support = require("internal.build.test_support_fixture")
 
 --- The node a record's spec describes.
 local function described<T>(spec: Shape.Spec<T>): Shape.Node

@@ -16,7 +16,7 @@ local Sandbox = require("cosmic.sandbox")
 local Seatbelt = require("cosmic.sandbox.seatbelt")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local SeatbeltFixture = require("build.seatbelt_fixture")
+local SeatbeltFixture = require("internal.build.seatbelt_fixture")
 
 --- The system's own paths, which the child's program, its loader and its
 --- libraries are read and run from, and the temporary directory.

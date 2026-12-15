@@ -3,7 +3,7 @@
 --- allocates nothing, and there is nothing to walk. It needs the checked
 --- core's instruments as well.
 
-local AllocationFixture = require("build.allocation_fixture")
+local AllocationFixture = require("internal.build.allocation_fixture")
 local sys = require("cosmic.sys")
 local testing = require("cosmic.internal.testing")
 local Test = require("cosmic.test")

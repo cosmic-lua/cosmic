@@ -2,7 +2,7 @@
 --- boundary (a parameter, a return value or a field written) holds the value to.
 ---
 --- [`Boundaries.kinds`] returns the kinds, and [`Boundaries.spec`] spells them as the
---- worker's `__cosmic_tc` reads them ([`build.test_worker`]): `type`'s names joined by "|",
+--- worker's `__cosmic_tc` reads them ([`internal.build.test_worker`]): `type`'s names joined by "|",
 --- and "integer" for a number that `math.type` says is one. The mapping:
 ---
 --- * `integer`: "integer"; `number`: "number"

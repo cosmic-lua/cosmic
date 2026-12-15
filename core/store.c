@@ -90,7 +90,7 @@ static bool out_of_memory (int rc) { return (rc & 0xff) == SQLITE_NOMEM; }
  * returns the C table, which the module's declaration
  * (cosmic/internal/process.d.tl) types, and `require` caches it like any
  * other. What keeps a project from requiring one is the build, not the
- * store: a project's program is checked (build/project_refusals.tl) and
+ * store: a project's program is checked (internal/build/project_refusals.tl) and
  * may not `require` anything under `cosmic.internal`, by a name it
  * computes, through `package`, `debug`, `_G` or `_ENV`, or in a chunk of
  * bytecode; a chunk that `load` builds with no environment has no
@@ -149,11 +149,11 @@ static const struct raw_value {
  * raw value's name. Being listed here is also what reserves a name
  * outside `cosmic.*` for the binary's own tree ([`names_reserved`]), so
  * one entry is the whole grant: a project database can never shadow a
- * wrapper named here, and any `build.*` name not named here stays
- * project first. [`build.test_worker`] gets the store's to attach the
+ * wrapper named here, and any `internal.build.*` name not named here stays
+ * project first. [`internal.build.test_worker`] gets the store's to attach the
  * store its test is given, as a loader no test can replace.
- * [`build.coverage_hits`] gets the collector's, to read the open window
- * in place, which [`cosmic.coverage`] does not offer. [`build.assertions`]
+ * [`internal.build.coverage_hits`] gets the collector's, to read the open window
+ * in place, which [`cosmic.coverage`] does not offer. [`internal.build.assertions`]
  * gets the counting `assert`. [`cosmic.fuzz`] gets the instruction budget
  * alone, which shares the coverage collector's hook but none of its
  * collection. */
@@ -162,19 +162,19 @@ static const struct raw_module {
   const char *raw;
 } raw_modules[] = {
   {"cosmic.store", "cosmic.internal.store"},
-  {"build.artifact", "cosmic.internal.store"},
-  {"build.test_worker", "cosmic.internal.store"},
+  {"internal.build.artifact", "cosmic.internal.store"},
+  {"internal.build.test_worker", "cosmic.internal.store"},
   {"cosmic.coverage", "cosmic.internal.debug"},
-  {"build.coverage_hits", "cosmic.internal.debug"},
+  {"internal.build.coverage_hits", "cosmic.internal.debug"},
   {"cosmic.fuzz", "cosmic.internal.budget"},
-  {"build.assertions", "cosmic.internal.assertions"},
+  {"internal.build.assertions", "cosmic.internal.assertions"},
 };
 #define RAW_MODULE_COUNT (sizeof raw_modules / sizeof *raw_modules)
 
 /* The harness modules that were wrappers of a raw value and still must not
- * be shadowed by a project's database: [`build.digest`] computes the key
- * of a verdict and [`build.confine`] confines each child a test starts. */
-static const char *const reserved_build[] = {"build.confine", "build.digest"};
+ * be shadowed by a project's database: [`internal.build.digest`] computes the key
+ * of a verdict and [`internal.build.confine`] confines each child a test starts. */
+static const char *const reserved_build[] = {"internal.build.confine", "internal.build.digest"};
 
 /* Whether `name` is a raw value `require` returns by its name. */
 static int names_plain_raw (const char *name) {
@@ -212,7 +212,7 @@ static int names_reserved (const char *name) {
  * raw value behind its wrapper, handed at the moment it is loaded. */
 static int names_trusted_kind (const char *name, const char *kind) {
   int reserved = strncmp(name, "cosmic.", 7) == 0 ||
-                strncmp(name, "build.", 6) == 0;
+                strncmp(name, "internal.build.", 15) == 0;
   int runnable = kind != NULL &&
                 (strcmp(kind, "module") == 0 || strcmp(kind, "main") == 0);
   return reserved && runnable;
@@ -271,7 +271,7 @@ static size_t inflate_limit (sqlite3 *db) {
  * `is_binary` says whether `db` is the one attached to the running
  * executable, as opposed to a project's own build database. `*trusted`
  * is set to whether this load earns the raw store: compiled into the
- * binary's own tree, under `cosmic.*` or `build.*`, kind "module" or
+ * binary's own tree, under `cosmic.*` or `internal.build.*`, kind "module" or
  * "main". */
 static int load_from (lua_State *L, sqlite3 *db, const char *name,
                       int is_binary, int *trusted) {
@@ -317,7 +317,7 @@ static int load_from (lua_State *L, sqlite3 *db, const char *name,
   *trusted = is_binary && names_trusted_kind(name, kind);
   char chunk[256];
   snprintf(chunk, sizeof chunk, "@%s", name);
-  /* A chunk the build stored as it is ([`build.writer`]) is loaded from the
+  /* A chunk the build stored as it is ([`internal.build.writer`]) is loaded from the
    * row itself: `luaL_loadbufferx` runs protected and so returns, never
    * raises, and the statement is finalized after it. */
   if (cosmic_stored_chunk(bytes, (size_t)len)) {
@@ -602,7 +602,7 @@ static const char *inflate_top (lua_State *L, sqlite3 *db) {
 /* One module's compiled bytes, for a caller that must load a chunk in
  * an environment of its own -- which is how the compiler runs
  * without the names the surface removed. A build stores it as it is
- * ([`build.writer`]); what one stored deflated is inflated here. */
+ * ([`internal.build.writer`]); what one stored deflated is inflated here. */
 static int store_bytecode (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
   int list = lua_upvalueindex(1);
@@ -635,7 +635,7 @@ static int store_bytecode (lua_State *L) {
  * some other tree needs in order to type a `require` of this one's
  * modules. Only the binary's rows count, so a project's own database
  * can never stand in for the standard library's types. The build stores
- * both deflated ([`build.writer`]), so each is inflated here. */
+ * both deflated ([`internal.build.writer`]), so each is inflated here. */
 static int store_source (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
   sqlite3 *db = binary_database(L, lua_upvalueindex(1));
@@ -1019,7 +1019,7 @@ static int store_zone_names (lua_State *L) {
   return cosmic_succeeded(L);
 }
 
-/* Private capability handed only to the trusted build.artifact and
+/* Private capability handed only to the trusted internal.build.artifact and
  * cosmic.store chunks. */
 static int store_trusted_prefix (lua_State *L) {
   const struct cosmic_artifact *artifact =
@@ -1091,7 +1091,7 @@ static bool read_running_core (const struct cosmic_portable_entry *entry,
   return read;
 }
 
-/* Private capability handed only to the trusted build.artifact and
+/* Private capability handed only to the trusted internal.build.artifact and
  * cosmic.store chunks (cosmic.store's `host_program`): the
  * running core's exact bytes, checked against its manifest digest, and the
  * identity a host program made from them declares. A raw entry's bytes are
@@ -1193,7 +1193,7 @@ static int store_trusted_database (lua_State *L) {
   return cosmic_succeeded(L);
 }
 
-/* Private capability handed only to the trusted build.artifact and
+/* Private capability handed only to the trusted internal.build.artifact and
  * cosmic.store chunks: the whole file the running program was started
  * from, read from the retained descriptor -- `size`, `mode`, `dev`, `ino`, `mtime`,
  * `mtime_ns`, `ctime` and `ctime_ns` from an fstat of it, and its `bytes`

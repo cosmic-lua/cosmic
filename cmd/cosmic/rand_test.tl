@@ -10,8 +10,8 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Rand = require("cosmic.rand")
 local rand = require("cmd.cosmic.rand")
-local support = require("build.test_support_fixture")
-local bare = require("build.bare")
+local support = require("internal.build.test_support_fixture")
+local bare = require("internal.build.bare")
 
 local record Ran
   mut code: integer

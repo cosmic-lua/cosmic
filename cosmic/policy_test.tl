@@ -6,7 +6,7 @@ local Sandbox = require("cosmic.sandbox")
 local Shape = require("cosmic.shape")
 local PolicyJson = require("cosmic.policy")
 local Test = require("cosmic.test")
-local PolicyMerge = require("build.policy_merge_fixture")
+local PolicyMerge = require("internal.build.policy_merge_fixture")
 
 --- Why `json` is refused, asserting that it is, and names `field`, a path
 --- like `$.grants[0].letters`.

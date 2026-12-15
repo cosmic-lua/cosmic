@@ -1,6 +1,6 @@
 local Array = require("cosmic.array")
 local Signal = require("cosmic.signal")
-local unix_socket = require("build.unix_socket")
+local unix_socket = require("internal.build.unix_socket")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")

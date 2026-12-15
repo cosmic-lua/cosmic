@@ -1,5 +1,5 @@
 --- The new checker's warnings ([`lang.check`]): what the fork's checker reports as a warning and no error, in three of its
---- four kinds. A warning is not a mistake in the program's types: a build that rejects any warning ([`build.driver`]) does so by
+--- four kinds. A warning is not a mistake in the program's types: a build that rejects any warning ([`internal.build.driver`]) does so by
 --- choice, and a check of the tree counts them by code.
 ---
 --- **`unused`** (a variable, argument, function or type that nothing reads, writes or, for a type, names) and

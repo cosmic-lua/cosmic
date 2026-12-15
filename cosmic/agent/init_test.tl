@@ -3,7 +3,7 @@
 --- unfinished taken up again.
 
 local Agent = require("cosmic.agent")
-local agent_fixture = require("build.agent_fixture")
+local agent_fixture = require("internal.build.agent_fixture")
 local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
 local type Failure = require("cosmic.failure")

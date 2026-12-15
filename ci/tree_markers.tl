@@ -2,7 +2,7 @@
 --- ci/fixtures/fixed_point_test.tl) edit a copy of the tree at: each fixture finds its line, whole, and puts its edit
 --- beside it. Those fixtures run only under the CI driver, the fixed-point one weekly, so a move or a rename of a line
 --- here would fail first in CI; ci/tree_markers_test.tl finds each in the tree on every local run instead. The lines the
---- self-rebuild fixture puts in are here too ([`Markers.edits`]), so build/tree_marker_edits_test.tl can type-check each
+--- self-rebuild fixture puts in are here too ([`Markers.edits`]), so internal/build/tree_marker_edits_test.tl can type-check each
 --- edited file on every local run: an edit that uses a name its file no longer declares, or calls a function with a wrong
 --- argument, fails there, not on macOS in CI.
 local record Markers
@@ -17,11 +17,11 @@ local record Markers
   test_run: Marker
   --- cmd/cosmic/docs.tl's verb, after which the docs-marker edit puts its line.
   docs_run: Marker
-  --- build/fix/init.tl's verb, after which the fix-marker edit puts its line.
+  --- internal/build/fix/init.tl's verb, after which the fix-marker edit puts its line.
   fix_run: Marker
-  --- The last line of build/identity.tl's `compiler_roots`, which the fixed-point identity cases extend.
+  --- The last line of internal/build/identity.tl's `compiler_roots`, which the fixed-point identity cases extend.
   compiler_roots_last: Marker
-  --- build/identity.tl's `tool_files` line for build.zig.zon, after which the fixed-point fingerprint cases add one.
+  --- internal/build/identity.tl's `tool_files` line for build.zig.zon, after which the fixed-point fingerprint cases add one.
   tool_files_zon: Marker
   --- Every marker, in a fixed order.
   all: {Marker}
@@ -40,7 +40,7 @@ local record Markers
   step8: Edit
   --- cmd/cosmic/docs.tl's verb says a line, so a self-rebuilt `docs` can be told from the stale tool's own.
   docs_marker: Edit
-  --- build/fix/init.tl's verb prints a line, as the docs marker does for `docs`.
+  --- internal/build/fix/init.tl's verb prints a line, as the docs marker does for `docs`.
   fix_marker: Edit
   --- cmd/cosmic/test.tl's verb prints a line, as the docs marker does for `docs`.
   test_marker: Edit
@@ -55,9 +55,9 @@ end
 local test_clock: Markers.Marker = { path = "cmd/cosmic/test.tl", line = "local Clock = require(\"cosmic.clock\")" }
 local test_run: Markers.Marker = { path = "cmd/cosmic/test.tl", line = "function verb.run(argv: {string}): integer" }
 local docs_run: Markers.Marker = { path = "cmd/cosmic/docs.tl", line = "local function run(argv: {string}): integer" }
-local fix_run: Markers.Marker = { path = "build/fix/init.tl", line = "function fix.run(argv: {string}): integer" }
-local compiler_roots_last: Markers.Marker = { path = "build/identity.tl", line = "  \"build.tree\", \"build.withheld\"," }
-local tool_files_zon: Markers.Marker = { path = "build/identity.tl", line = "  [\"build.zig.zon\"] = true," }
+local fix_run: Markers.Marker = { path = "internal/build/fix/init.tl", line = "function fix.run(argv: {string}): integer" }
+local compiler_roots_last: Markers.Marker = { path = "internal/build/identity.tl", line = "  \"internal.build.tree\", \"internal.build.withheld\"," }
+local tool_files_zon: Markers.Marker = { path = "internal/build/identity.tl", line = "  [\"build.zig.zon\"] = true," }
 
 local step8: Markers.Edit = {
   path = test_run.path,
@@ -67,7 +67,7 @@ local step8: Markers.Edit = {
       marker = test_run,
       lines = {
         "  assert(argv[1] == \"test\")",
-        "  assert(argv[2] == \"build/embed_test.tl\")",
+        "  assert(argv[2] == \"internal/build/embed_test.tl\")",
         "  assert(argv[3] == \"argument with spaces\")",
         "  assert(argv[4] == nil)",
         "  assert(step8_sys.getenv(\"COSMIC_STEP8_REENTRY\") == \"kept with spaces\")",

@@ -1,5 +1,5 @@
---- The `test` verb: its command line and the environment's say, read once into [`build.test`]'s `Options`, and the
---- run of them. The harness it runs is [`build.test`], which the store, coverage and the doctests share.
+--- The `test` verb: its command line and the environment's say, read once into [`internal.build.test`]'s `Options`, and the
+--- run of them. The harness it runs is [`internal.build.test`], which the store, coverage and the doctests share.
 
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -8,15 +8,15 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local testing = require("cosmic.internal.testing")
 local Verb = require("cmd.cosmic.help.test")
-local logger = require("build.logger")
+local logger = require("internal.build.logger")
 local log = logger.log
-local plural = require("build.plural")
-local test = require("build.test")
-local test_against = require("build.test_against")
-local test_key = require("build.test_key")
-local test_report = require("build.test_report")
-local test_sandbox = require("build.test_sandbox")
-local type State = require("build.test_state")
+local plural = require("internal.build.plural")
+local test = require("internal.build.test")
+local test_against = require("internal.build.test_against")
+local test_key = require("internal.build.test_key")
+local test_report = require("internal.build.test_report")
+local test_sandbox = require("internal.build.test_sandbox")
+local type State = require("internal.build.test_state")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 local record verb
@@ -254,8 +254,8 @@ local function options_of(argv: {string}): Read
   local accept_foreign = Env.read("COSMIC_TEST_FOREIGN_KERNEL") == "1"
   local census = parsed.set["--census"] == true
   -- TODO: run a checked run's three tests that compare the bytecode of a
-  -- module with the binary's (build/harness_epoch_test.tl,
-  -- cosmic/store_seal_test.tl, build/rebuild_lock_tool_test.tl), which skip
+  -- module with the binary's (internal/build/harness_epoch_test.tl,
+  -- cosmic/store_seal_test.tl, internal/build/rebuild_lock_tool_test.tl), which skip
   -- there. A checked worker is given the checked projection (the run's `database`
   -- below) where they read the tree's, so their bytecode is not the one they
   -- compare it with: it waits on a way for a test to read the tree's
@@ -332,7 +332,7 @@ end
 verb.spec = {
   name = "test",
   guide = "none: the verb is for the tree's own checks and is described by `cosmic help test`; the quickstart is about reading data and writing programs, not running a tree's suite",
-  tests = { "build.test_test", "build.test_selection_test" },
+  tests = { "internal.build.test_test", "internal.build.test_selection_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = false,
   takes = "exact module names, source paths and directories",

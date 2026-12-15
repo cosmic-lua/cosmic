@@ -18,7 +18,7 @@ Both go in the build directory, outside the checkout:
 checkout's canonical path. When `$XDG_CACHE_HOME` is set, the build
 directory is `$XDG_CACHE_HOME/cosmic/trees/<key>`. When
 `COSMIC_BUILD_HOME` is set, it must be an absolute path, and the build
-directory is under it ([`build/paths.tl`]).
+directory is under it ([`internal/build/paths.tl`]).
 
 [`bin/cosmic`] runs the tool from the build directory, from any
 directory. It boots first if there is no tool yet. `bin/cosmic db` says
@@ -101,4 +101,4 @@ built. [doc/writing.md](doc/writing.md) says how this documentation is
 written and what its examples promise.
 
 [`bin/cosmic`]: bin/cosmic
-[`build/paths.tl`]: build/paths.tl
+[`internal/build/paths.tl`]: internal/build/paths.tl

@@ -1,5 +1,5 @@
 --- `cosmic agent` (cmd/cosmic/agent.tl), run in this process against a
---- stand-in Messages API ([`build.agent_fixture`]), its standard streams,
+--- stand-in Messages API ([`internal.build.agent_fixture`]), its standard streams,
 --- environment and data directory stood in for. A run that names no
 --- --sandbox runs its tools with none: a sandbox nested in the worker
 --- needs the whole system in the test's key, and
@@ -11,7 +11,7 @@ local Clock = require("cosmic.clock")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local agent = require("cmd.cosmic.agent")
-local agent_fixture = require("build.agent_fixture")
+local agent_fixture = require("internal.build.agent_fixture")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Worker = require("cosmic.agent.worker")

@@ -16,7 +16,7 @@ local Tailnet = require("cosmic.web.tailnet")
 local Tailscale = require("cosmic.tailscale")
 local Tls = require("cosmic.tls")
 local Web = require("cosmic.web")
-local _ = require("build.standalone")
+local _ = require("internal.build.standalone")
 --- What the client script requires, as in cosmic/http_tool_test.tl.
 local type _ = require("cosmic.http")
 local type Stream = require("cosmic.stream")

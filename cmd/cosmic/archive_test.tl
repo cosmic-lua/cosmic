@@ -16,7 +16,7 @@ local Test = require("cosmic.test")
 local Zip = require("cosmic.zip")
 local sys = require("cosmic.sys")
 local archive = require("cmd.cosmic.archive")
-local support = require("build.test_support_fixture")
+local support = require("internal.build.test_support_fixture")
 
 local record Ran
   mut code: integer

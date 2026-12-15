@@ -15,7 +15,7 @@ Test.policy{
   grants = {
     { path = "doc/guides/quickstart.md", letters = "r" },
     { path = "cmd/cosmic", letters = "r" },
-    { path = "build", letters = "r" },
+    { path = "internal/build", letters = "r" },
   },
 }
 

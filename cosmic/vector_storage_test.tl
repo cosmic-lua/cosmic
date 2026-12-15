@@ -10,7 +10,7 @@ local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Vector = require("cosmic.vector")
-local VectorFixture = require("build.vector_fixture")
+local VectorFixture = require("internal.build.vector_fixture")
 local Test = require("cosmic.test")
 
 Test.policy{ cpu_features = true }

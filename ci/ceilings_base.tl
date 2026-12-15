@@ -1,5 +1,5 @@
 --- The base ci.yml's format check holds the markers of the tree to
---- (build/ceilings_base.tl): the merge base of the run's commit with main,
+--- (internal/build/ceilings_base.tl): the merge base of the run's commit with main,
 --- which `driver.tl ceilings-base` finds with the checkout's git alone
 --- (SHA, EVENT, REF, in the merge queue BASE_REF, and on a pull request
 --- PR_BASE_REF, the branch it is for), from origin with the credentials

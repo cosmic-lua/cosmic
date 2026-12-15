@@ -10,11 +10,11 @@
 --- ~= "table"`, `__cosmic_mt(x) ~= "integer"`, `x ~= nil`; the tests of a parameter's kinds joined by `and`, those of the
 --- parameters by `or`), so that a call whose values all fit costs a few comparisons and no call of the hook, which a hot
 --- function would otherwise pay at every entry. The spec is a literal, read only on a mismatch. `__cosmic_ty` and
---- `__cosmic_mt` are `type` and `math.type`, which [`build.test_worker`]'s `install_checks` defines with the hook: a program's
+--- `__cosmic_mt` are `type` and `math.type`, which [`internal.build.test_worker`]'s `install_checks` defines with the hook: a program's
 --- own `type` (a parameter of that name) cannot stand in their place.
 ---
 --- where `<line>` is the line the function begins on and `<kinds>` the kinds of Lua value its parameter's type admits,
---- joined by "|" ([`lang.boundaries`]'s `spec`). The hook ([`build.test_worker`]'s `install_checks` defines one for a checked
+--- joined by "|" ([`lang.boundaries`]'s `spec`). The hook ([`internal.build.test_worker`]'s `install_checks` defines one for a checked
 --- run) returns nothing: it records a value of another kind as a violation that names the caller's line, and the function
 --- runs on, except for a parameter declared under "cosmic/", where it raises there. A statement of its own, not a
 --- wrapper, so that the body is as it was written: a tail call stays a tail call. Where no hook is defined (a process a test

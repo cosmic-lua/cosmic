@@ -13,7 +13,7 @@ end
 
 local s <const> = 1000000000
 
---- A cache of the shape build/shared_verdicts.tl keeps, in its
+--- A cache of the shape internal/build/shared_verdicts.tl keeps, in its
 --- write-ahead mode: a row of `declared_v1` used at each of `used` (in
 --- seconds), each with a few KB of hits, as the lines a test hit are;
 --- a row of an older format's table (`verdicts_v3`) used long before;
@@ -121,7 +121,7 @@ local function test_no_cache_is_created_or_named_by_a_digest(tmp: string)
   end
 end
 
---- A cache holding only build/shared_verdicts.tl's `stores_v1`: the
+--- A cache holding only internal/build/shared_verdicts.tl's `stores_v1`: the
 --- digest of a closure store's bytes by its address, one row used at
 --- each of `used` (in seconds), addressed `a<i>`.
 local function stores(path: string, used: {integer})

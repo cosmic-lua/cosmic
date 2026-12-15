@@ -17,8 +17,8 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local fixture = require("build.child_lua_fixture")
-local support = require("build.test_support_fixture")
+local fixture = require("internal.build.child_lua_fixture")
+local support = require("internal.build.test_support_fixture")
 
 --- The next chunk of `reader`: raises where it ended or failed.
 
@@ -55,7 +55,7 @@ end
 local FS <const> = fixture.FS
 local SYS <const> = 'local sys = require("cosmic.sys") '
 
---- The child each test starts ([`build/child_lua_fixture.tl`]'s `lua`): its
+--- The child each test starts ([`internal/build/child_lua_fixture.tl`]'s `lua`): its
 --- argv and options, for [`Child.run`] or [`Child.start`].
 local function lua(chunk: string, args?: {string}, opts?: Child.Options): {string}, Child.Options
   local started = fixture.lua(chunk, args, opts)

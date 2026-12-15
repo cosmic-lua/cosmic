@@ -306,7 +306,7 @@ goes on in words (`[0]: the first slot`). a name with
 no `.` or `:` resolves only to a declaration of its own file, the Lua
 standard library or a file: write another module's symbol in full
 ([`cosmic.fs.read`]). a shortcut that matches two things fails, so spell
-it in full. [`build/links.tl`] holds the rules, the order of
+it in full. [`internal/build/links.tl`] holds the rules, the order of
 resolution and what counts as prose.
 
 ```text
@@ -326,16 +326,16 @@ resolution and what counts as prose.
 4. a comment that is wrong because the code is wrong is a bug report,
    not a comment fix. leave the comment, add a `TODO:` naming the
    defect, and list it in the PR.
-5. a comment edit in a harness module ([`build/harness_epoch.tl`]) moves
+5. a comment edit in a harness module ([`internal/build/harness_epoch.tl`]) moves
    no digest: the harness is held by its bytecode without debug
    information. do nothing more, and do not bump `epoch`.
 6. one PR per coherent part of the tree, titled `<area>: audit
    comments`. its description gives the kinds of change made with a few
    examples, any refactor, and any defect found.
 
-[`build/harness_epoch.tl`]: ../build/harness_epoch.tl
-[`build/links.tl`]: ../build/links.tl
 [`cosmic.fs.read`]: ../cosmic/fs.tl
 [`cosmic.test`]: ../cosmic/test.tl
 [`doc/contributing.md`]: contributing.md
 [`doc/roadmap.md`]: roadmap.md
+[`internal/build/harness_epoch.tl`]: ../internal/build/harness_epoch.tl
+[`internal/build/links.tl`]: ../internal/build/links.tl

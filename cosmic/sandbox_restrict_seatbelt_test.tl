@@ -10,7 +10,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local build_paths = require("build.paths")
+local build_paths = require("internal.build.paths")
 local Net = require("cosmic.net")
 local sys = require("cosmic.sys")
 local Proc = require("cosmic.proc")
@@ -19,13 +19,13 @@ local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local _sqlite = require("cosmic.sqlite")
 local _store = require("cosmic.store")
-local test_child = require("build.test_child")
+local test_child = require("internal.build.test_child")
 local testing = require("cosmic.internal.testing")
 local Test = require("cosmic.test")
-local SeatbeltFixture = require("build.seatbelt_fixture")
+local SeatbeltFixture = require("internal.build.seatbelt_fixture")
 local Fake = require("cosmic.fake")
 -- The fake a case leaves running.
-local _ = require("build.sandbox_restrict_fake")
+local _ = require("internal.build.sandbox_restrict_fake")
 
 --- The program is this one, which a test starts only with `tool`; its
 --- temporary directory is the test's own.
@@ -403,7 +403,7 @@ local function test_another_process_s_environment_is_hidden_from_a_restricted_pr
   SeatbeltFixture.macos_only("a process")
   assert(Fs.write(tmp .. "/ps", assert(Fs.read("/bin/ps")), tonumber("755", 8)))
   local key = "sk-cosmic-test-" .. tostring(Proc.pid())
-  local probe = assert(Fake.build(tmp .. "/fake", "build.sandbox_restrict_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.sandbox_restrict_fake"))
   local sleeper <close> = assert(Child.start({ probe, "sleep-forever" }, { timeout_ns = Child.FOREVER,
     env = { COSMIC_TEST_KEY = key } }))
   local said = in_child(string.format([[

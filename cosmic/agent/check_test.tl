@@ -1,7 +1,7 @@
 --- An agent's before and after hooks, and the checks of cosmic.agent.check.
 
 local Agent = require("cosmic.agent")
-local agent_fixture = require("build.agent_fixture")
+local agent_fixture = require("internal.build.agent_fixture")
 local Check = require("cosmic.agent.check")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")

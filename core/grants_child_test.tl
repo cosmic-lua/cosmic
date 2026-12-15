@@ -1,7 +1,7 @@
 --- `spawn`'s `grants` (core/process.h) on a live child: the kernel's own
 --- verdict on the Landlock ruleset `grants_ruleset` (core/sandbox_rules.c)
 --- builds from each grant's descriptor. The child is a fake built from
---- build/grants_child_fake.tl, which runs the case its args name, so a path the
+--- internal/build/grants_child_fake.tl, which runs the case its args name, so a path the
 --- ruleset refuses shows as a command that fails, with Landlock's
 --- errno. Where the platform has no Landlock they are not applicable, and
 --- where this host's kernel gives none they are skipped (`requires`). What
@@ -12,10 +12,10 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Test = require("cosmic.test")
-local unix_socket = require("build.unix_socket")
+local unix_socket = require("internal.build.unix_socket")
 local sys = require("cosmic.sys")
 local Fake = require("cosmic.fake")
-local _ = require("build.grants_child_fake")
+local _ = require("internal.build.grants_child_fake")
 local type raw_process = require("cosmic.internal.process")
 -- Required, so the module whose loader is handed the raw table is of this
 -- test's import closure, and the store has it to hand it from.
@@ -109,7 +109,7 @@ end
 local DENIED <const> = "Permission denied"
 
 local function test_a_granted_path_is_read_and_its_sibling_is_not(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   assert(Fs.mkdirs(tmp .. "/ro"))
   assert(Fs.mkdirs(tmp .. "/other"))
   assert(Fs.write(tmp .. "/ro/a", "alpha\n"))
@@ -136,7 +136,7 @@ local function test_a_granted_path_is_read_and_its_sibling_is_not(tmp: string)
 end
 
 local function test_a_write_needs_w_and_a_truncate_too(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   local file = tmp .. "/f"
   assert(Fs.write(file, "kept"))
   local without = under(tmp, probe, { { path = file, access = "r" } },
@@ -163,7 +163,7 @@ end
 --- Landlock's verdict decides.
 local function test_a_truncation_that_writes_nothing_is_held_on_every_abi(tmp: string)
   local abi = abi_or_skip()
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   local file = tmp .. "/f"
   local args = { "truncate-unwritten", file }
   local refusal = if abi >= 3 then DENIED else "not permitted" end
@@ -184,7 +184,7 @@ local function test_a_truncation_that_writes_nothing_is_held_on_every_abi(tmp: s
 end
 
 local function test_c_creates_and_removes_where_granted_and_nowhere_else(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   assert(Fs.mkdirs(tmp .. "/open"))
   assert(Fs.mkdirs(tmp .. "/shut"))
   assert(Fs.write(tmp .. "/shut/old", "x"))
@@ -205,7 +205,7 @@ local function test_c_creates_and_removes_where_granted_and_nowhere_else(tmp: st
 end
 
 local function test_a_rename_between_grants_needs_c_on_both(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   assert(Fs.mkdirs(tmp .. "/a"))
   assert(Fs.mkdirs(tmp .. "/b"))
   assert(Fs.mkdirs(tmp .. "/c"))
@@ -230,9 +230,9 @@ local function test_a_rename_between_grants_needs_c_on_both(tmp: string)
 end
 
 local function test_x_runs_a_granted_program_and_no_other(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   assert(Fs.mkdirs(tmp .. "/bin"))
-  local other = assert(Fake.build(tmp .. "/bin/other", "build.grants_child_fake"))
+  local other = assert(Fake.build(tmp .. "/bin/other", "internal.build.grants_child_fake"))
   local args = { "run", other, "print", "inner" }
   local without = under(tmp, probe, { { path = other, access = "r" } }, args)
   assert(without.code == 127 and without.said == "", "not run: " .. tostring(without.code) .. " " .. without.said)
@@ -241,7 +241,7 @@ local function test_x_runs_a_granted_program_and_no_other(tmp: string)
 end
 
 local function test_a_grant_that_does_not_exist_fails_the_start_naming_it(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   local missing = tmp .. "/missing"
   local outcome = start(tmp, probe, { { path = probe, access = "rx" }, { path = missing, access = "r" } },
     { "print", "never" })
@@ -253,7 +253,7 @@ local function test_a_grant_that_does_not_exist_fails_the_start_naming_it(tmp: s
 end
 
 local function test_a_link_is_followed_to_its_target(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   assert(Fs.mkdirs(tmp .. "/real"))
   assert(Fs.write(tmp .. "/real/a", "alpha\n"))
   assert(sys.symlink(tmp .. "/real", tmp .. "/link"))
@@ -265,7 +265,7 @@ end
 local function test_u_connects_to_a_granted_socket_where_the_kernel_can_hold_it(tmp: string)
   local abi = abi_or_skip()
   unix_socket.skip_if_refused(tmp)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   assert(Fs.mkdirs(tmp .. "/s"))
   local socket = tmp .. "/s/sock"
   local _listener <close> = assert(Net.listen(Net.unix(socket), { timeout_ns = Clock.seconds(5) }))
@@ -300,7 +300,7 @@ end
 --- `whole` it goes on in any case, held as well as the kernel can.
 local function test_a_start_held_whole_is_refused_a_socket_the_kernel_cannot_hold(tmp: string)
   local abi = abi_or_skip()
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   local needs: {string:integer} = { tcp = 4, udp = 10, unix = 9 }
   for _, kind in ipairs({ "tcp", "udp", "unix" }) do
     local socket, why, number = testing.unbound_socket(kind)
@@ -356,7 +356,7 @@ end
 
 local function test_the_child_is_held_to_no_tcp_where_the_kernel_can(tmp: string)
   local abi = abi_or_skip()
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   local tcp = reach_handed(tmp, probe, "tcp")
   -- ABI 4 refuses a connect outright, whatever the port, and no grant gives
   -- one; below it the connection reaches the stack and is refused as nothing
@@ -372,7 +372,7 @@ end
 
 local function test_the_child_is_held_to_no_udp_where_the_kernel_can(tmp: string)
   local abi = abi_or_skip()
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   local udp = reach_handed(tmp, probe, "udp")
   -- ABI 10 refuses the send, and no grant gives one; below it the datagram
   -- leaves, as nothing holds UDP.
@@ -386,7 +386,7 @@ end
 
 local function test_a_signal_to_a_process_outside_is_refused(tmp: string)
   abi_or_skip()
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   local sleeper = assert(process.spawn({ path = probe, argv = { probe, "sleep-forever" } }))
   -- The start may skip the test, which must not leave the sleeper running.
   local sent: Outcome? = nil
@@ -411,7 +411,7 @@ end
 local function test_an_abstract_socket_outside_is_refused_where_the_kernel_scopes_it(tmp: string)
   local abi = abi_or_skip()
   if abi < 6 then Test.skip("Landlock ABI " .. tostring(abi) .. " scopes no abstract socket") end
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   local name = "cosmic-grants-child-test-" .. tostring(sys.getpid())
   local listener, why, number = testing.abstract_listen(name)
   if listener == nil and number == sys.EPERM then Test.skip("this worker makes no unix socket: " .. why) end
@@ -452,7 +452,7 @@ end
 
 local function test_a_forked_process_signals_itself_where_the_kernel_scopes_signals(tmp: string)
   local abi = abi_or_skip()
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   -- The grandchild's pid is not the one the filter was built for.
   local own = forking(tmp, probe, { "run", probe, "signal", "TERM" })
   if abi >= 6 then
@@ -465,7 +465,7 @@ end
 
 local function test_a_process_signals_what_it_forked_where_the_kernel_scopes_signals(tmp: string)
   local abi = abi_or_skip()
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   local pidfile = tmp .. "/grandchild.pid"
   local killed = forking(tmp, probe, { "start-and-kill", probe, pidfile })
   end_left_by(pidfile)
@@ -479,7 +479,7 @@ end
 
 local function test_a_signal_outside_the_domain_is_refused_though_the_filter_lets_it_pass(tmp: string)
   abi_or_skip()
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   local sleeper = assert(process.spawn({ path = probe, argv = { probe, "sleep-forever" } }))
   -- The start may skip the test, which must not leave the sleeper running.
   local sent: Outcome? = nil
@@ -499,7 +499,7 @@ local function test_a_signal_outside_the_domain_is_refused_though_the_filter_let
 end
 
 local function test_no_grants_grant_nothing_and_the_program_needs_its_own(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   local none = start(tmp, probe, {}, { "print", "never" })
   if unsandboxable(none) then Test.skip(assert(none.refused)) end
   local refused = none.refused
@@ -511,7 +511,7 @@ local function test_no_grants_grant_nothing_and_the_program_needs_its_own(tmp: s
 end
 
 local function test_c_on_a_file_grants_nothing(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.grants_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.grants_child_fake"))
   local file = tmp .. "/f"
   assert(Fs.write(file, "kept\n"))
   -- A file takes no creation right, so the grant adds no rule: the start goes on and

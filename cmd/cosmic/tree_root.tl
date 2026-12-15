@@ -3,7 +3,7 @@
 --- at its root is the root's, not a new tree of `greet/`'s own, whose
 --- `require("greet")` finds nothing.
 ---
---- A tree is established where its build directory ([`build.paths`])
+--- A tree is established where its build directory ([`internal.build.paths`])
 --- holds the projection, `cosmic.db`, and a working directory is in one
 --- when that tree's last build also staged a source at or under it
 --- (`build.db`'s `files`), or walked a file of the tool's own there (its
@@ -27,11 +27,11 @@
 --- run in a subdirectory it builds that directory as a project, which
 --- then makes it a root of its own.
 
-local build_paths = require("build.paths")
+local build_paths = require("internal.build.paths")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
-local narrow = require("build.narrow")
+local narrow = require("internal.build.narrow")
 local verb_list = require("cmd.cosmic.verb_list")
 
 local record tree_root

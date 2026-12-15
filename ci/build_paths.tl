@@ -61,7 +61,7 @@ end
 
 --- Where the running driver builds the project at `root`, which a
 --- `cosmic test` it runs there reads what is placed for it from: the
---- directory its cosmic.project names, which its build.paths gives too.
+--- directory its cosmic.project names, which its internal.build.paths gives too.
 function BuildPaths.driven(root: string): string
   local location, trouble = Project.directory(root)
   assert(location, "build directory: " .. trouble)
@@ -74,7 +74,7 @@ end
 --- project, which does not contain the build system itself.
 function BuildPaths.directory(root: string, environment?: {string:string}, source?: string): string
   local values = environment or Env.all()
-  local resolver = (source or root) .. "/build/paths.tl"
+  local resolver = (source or root) .. "/internal/build/paths.tl"
   local parts = { resolver, root }
   for _, name in ipairs({ "COSMIC_BUILD_HOME", "XDG_CACHE_HOME", "HOME" }) do
     parts[#parts + 1] = name .. "=" .. (values[name] or "")
@@ -82,7 +82,7 @@ function BuildPaths.directory(root: string, environment?: {string:string}, sourc
   local key = Hash.hex_sha256(table.concat(parts, "\0"))
   local known = directories[key]
   if known ~= nil then return known end
-  -- The resolver is build/paths.tl of a checkout, which ci/bootstrap-files.txt lists (check-islands holds that); this is
+  -- The resolver is internal/build/paths.tl of a checkout, which ci/bootstrap-files.txt lists (check-islands holds that); this is
   -- the one run of a file standalone by the driver's own path in this module.
   local driver = BuildPaths.driver({}, values)
   local argv: mut {string} = {}

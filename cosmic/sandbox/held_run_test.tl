@@ -6,8 +6,8 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local ChildPolicy = require("build.child_policy_fixture")
-local searchable = require("build.searchable")
+local ChildPolicy = require("internal.build.child_policy_fixture")
+local searchable = require("internal.build.searchable")
 --- What the script requires, as its run loads it.
 local type _ = require("cosmic.sandbox.held_run")
 

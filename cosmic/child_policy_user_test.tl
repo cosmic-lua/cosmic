@@ -2,7 +2,7 @@
 --- processes it may start (cosmic/child/init.tl): a caller that is not root meets
 --- one user, itself, and `limits.processes` is the count of the sandbox's
 --- user namespace. The kernel's own verdict on live children: the child is a
---- fake built from build/child_policy_fake.tl, a static program that
+--- fake built from internal/build/child_policy_fake.tl, a static program that
 --- runs the case its args name. They need a sandbox that nests (`requires`): where the platform has
 --- none they are not applicable, and where this host gives no user
 --- namespace, Landlock or seccomp each skips itself (Test.skip). The tests
@@ -13,7 +13,7 @@
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local ChildPolicy = require("build.child_policy_fixture")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 
 --- The temporary directory. `nests`: a policy's isolation makes a root of
 --- its own, which a worker held by a Landlock ruleset cannot.

@@ -598,11 +598,11 @@ end
 
 --- The targets of the template tasks ([`Agent.Task`]'s `choices`): trees of many .tl files, of subdirectories with
 --- tests, and of .tl files directly in them, each of which every task of its kind has an answer on.
-local TOP_DIRS <const>: {{string: string}} = { { dir = "cosmic" }, { dir = "build" }, { dir = "lang" }, { dir = "cmd" } }
---- Trees with lines the todos task finds, but not hundreds (build/ has about 400).
+local TOP_DIRS <const>: {{string: string}} = { { dir = "cosmic" }, { dir = "internal/build" }, { dir = "lang" }, { dir = "cmd" } }
+--- Trees with lines the todos task finds, but not hundreds (internal/build/ has about 400).
 local TODO_DIRS <const>: {{string: string}} = { { dir = "cosmic" }, { dir = "lang" }, { dir = "cmd" }, { dir = "ci" } }
-local DEEP_DIRS <const>: {{string: string}} = { { dir = "cosmic/agent" }, { dir = "cosmic/web" }, { dir = "build/lsp" }, { dir = "build/fix" } }
-local FLAT_DIRS <const>: {{string: string}} = { { dir = "cosmic/agent" }, { dir = "build/lsp" }, { dir = "cosmic/internal" }, { dir = "lang/check" } }
+local DEEP_DIRS <const>: {{string: string}} = { { dir = "cosmic/agent" }, { dir = "cosmic/web" }, { dir = "internal/build/lsp" }, { dir = "internal/build/fix" } }
+local FLAT_DIRS <const>: {{string: string}} = { { dir = "cosmic/agent" }, { dir = "internal/build/lsp" }, { dir = "cosmic/internal" }, { dir = "lang/check" } }
 
 Agent.tasks = {
   {
@@ -1494,7 +1494,7 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
           local work = own.fresh(marker)
           copied(work, task)
           -- Each run's own build home and temporary directory, as a test's worker has them in its scratch
-          -- directory (build/test_sandbox.tl): no run reads what another built.
+          -- directory (internal/build/test_sandbox.tl): no run reads what another built.
           local scratch = own.fresh("scratch-" .. marker)
           -- Searchable by every user, its tmp as /tmp is: where the agent is root, its sandboxed programs run as a user
           -- of their own, which is granted files beneath it.
@@ -1509,7 +1509,7 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
           run_env["TMPDIR"] = scratch .. "/tmp"
           local program = tool.path
           if task.own == true then
-            local found = own.run({ tool.path, "--standalone", work .. "/build/paths.tl", work }, work, run_env, 60)
+            local found = own.run({ tool.path, "--standalone", work .. "/internal/build/paths.tl", work }, work, run_env, 60)
             local directory = Agent.first_line(found.stdout)
             assert(found.code == 0 and directory ~= nil,
               "the build directory of " .. task.name .. "'s copy was not named: " .. found.stderr)

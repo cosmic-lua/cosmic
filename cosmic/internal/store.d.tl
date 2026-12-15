@@ -80,7 +80,7 @@ local record store
   --- or nil and why when the query failed.
   zone_names: function(): {string:boolean}?, string
 
-  --- Private retained-artifact capability. Only trusted build.artifact receives
+  --- Private retained-artifact capability. Only trusted internal.build.artifact receives
   --- this raw table; cosmic.store deliberately exposes no wrapper for it.
   trusted_prefix: function(): string?, string
 

@@ -529,7 +529,7 @@ end
 local literal, identifier = Sqlite.literal, Sqlite.identifier
 
 --- An SQL expression for `column`'s cell, typed as `cosmic sql --from`
---- types a CSV's cells (build/dataset.tl): NULL when empty, an INTEGER or
+--- types a CSV's cells (internal/build/dataset.tl): NULL when empty, an INTEGER or
 --- REAL when it is plainly a number, and its text otherwise. `toreal`
 --- returns NULL for a number that underflows, which `--from` reads as
 --- 0.0, or overflows, which it keeps as text; adding 0.0 makes -0.0 the

@@ -1,4 +1,4 @@
---- A store that carries a module's row without its source (the pure store of a test, [`build.closure_store`]) makes
+--- A store that carries a module's row without its source (the pure store of a test, [`internal.build.closure_store`]) makes
 --- [`Store.source`] return a Failure that says why, not a failure to inflate nothing, and what decides a module is
 --- held from its source ([`Store.withheld`]) tells it from one the binary does not hold. The program runs on a sealed database whose rows
 --- were emptied, so no switch of the test run is needed.
@@ -9,7 +9,7 @@ local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
-local searchable = require("build.searchable")
+local searchable = require("internal.build.searchable")
 
 Test.policy{
   profiles = { "cosmic" },
@@ -20,16 +20,16 @@ Test.policy{
 }
 
 local function test_a_withheld_source_is_said_so_and_not_taken_for_absent(tmp: string)
-  local roots = { "build.importer", "build.pipeline", "build.derivation", "build.analysis_schema", "build.bind",
-    "build.doctest", "build.gen_syscalls", "cosmic.internal.link_text", "cosmic.json", "cosmic.fs" }
+  local roots = { "internal.build.importer", "internal.build.pipeline", "internal.build.derivation", "internal.build.analysis_schema", "internal.build.bind",
+    "internal.build.doctest", "internal.build.gen_syscalls", "cosmic.internal.link_text", "cosmic.json", "cosmic.fs" }
   local path = tmp .. "/withheld.db"
   -- The program asks the store about a module whose source is withheld, one whose source it carries and one it
   -- does not hold, and what the importer and the checker's provider make of the withheld one, and prints what it
   -- finds. It holds no upvalue but the environment, so its bytecode is the program sealed.
   local program = string.dump(function(...: any): any
     local sealed_store = require("cosmic.store")
-    local importer = require("build.importer")
-    local Pipeline = require("build.pipeline")
+    local importer = require("internal.build.importer")
+    local Pipeline = require("internal.build.pipeline")
     local standard = Pipeline.carried()
     local function show(label: string, ...: any)
       local words: mut {string} = {}
@@ -72,9 +72,9 @@ local function test_a_withheld_source_is_said_so_and_not_taken_for_absent(tmp: s
   end)
   assert(Store.seal(Store.closure(roots), path, { unchecked_bytecode = true,
     extra = { name = "main", bytecode = program, source = "", requires = { "cosmic.store", "cosmic.sqlite",
-      "build.importer", "build.pipeline" } } }))
+      "internal.build.importer", "internal.build.pipeline" } } }))
   local db = assert(Sqlite.open(path, { writable = true }))
-  assert(db:run("UPDATE modules SET source = X'' WHERE path IN ('cosmic.json', 'build.bind')"))
+  assert(db:run("UPDATE modules SET source = X'' WHERE path IN ('cosmic.json', 'internal.build.bind')"))
   assert(db:run("INSERT INTO decls (path, source) VALUES ('cosmic.decl_only', X'')"))
   assert(db:close())
 
@@ -107,8 +107,8 @@ local function test_a_withheld_source_is_said_so_and_not_taken_for_absent(tmp: s
   assert(line("decl"):find("^nil\t.*'cosmic.decl_only' is withheld"), detail)
   assert(line("decl_flag") == "true", detail)
   -- The analyzer's identity is refused with the reason, not named for a binary that carries none of the source.
-  assert(line("identity"):find("^false\t.*'build.bind' is withheld"), detail)
-  assert(line("analyzer"):find("^nil\t.*'build.bind' is withheld"), detail)
+  assert(line("identity"):find("^false\t.*'internal.build.bind' is withheld"), detail)
+  assert(line("analyzer"):find("^nil\t.*'internal.build.bind' is withheld"), detail)
   -- The checker's provider raises for a withheld module and returns nil only for an absent one.
   assert(line("provider"):find("^false\t.*'cosmic.json' is withheld"), detail)
   assert(line("provider_held") == "true", detail)

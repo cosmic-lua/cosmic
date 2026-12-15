@@ -10,7 +10,7 @@ local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
 local TermRelay = require("cosmic.sandbox.term_relay")
 local sys = require("cosmic.sys")
-local SeatbeltFixture = require("build.seatbelt_fixture")
+local SeatbeltFixture = require("internal.build.seatbelt_fixture")
 
 --- The system's own paths, which the child's shell is run and loaded from.
 Test.policy{ env = { "TMPDIR" }, profiles = { "system" } }

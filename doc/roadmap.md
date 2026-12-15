@@ -94,7 +94,7 @@ curl, c-ares and yyjson are fuzzed upstream; record that as their evidence
 rather than fuzzing them here. [`core/json.c`]'s own walk into Lua values and
 its encoder are fuzzed here, in [`cosmic/json_fuzz_test.tl`].
 
-- fuzz the portable launch. [`build/locator_fuzz_test.tl`] covers a host
+- fuzz the portable launch. [`internal/build/locator_fuzz_test.tl`] covers a host
   program's trailer and manifest, which share `decode_blocks` with a portable
   artifact, but not the launcher's own reading of the shell header or the core
   a portable start adopts from the cache.
@@ -186,12 +186,12 @@ promises lean on come first:
     `draft_ids`' messages, and it asks for an `id` only of the drafts that
     carry the tag, which a record would ask of every release.
   - the workflow files, read as JSON5 and cast to maps in
-    [`build/workflows_test.tl`] and
+    [`internal/build/workflows_test.tl`] and
     `ci/orchestration_test.tl`: a record per job, step and matrix
     entry would restate GitHub's schema for the few keys a test reads.
   - readers that are lenient on purpose ([`eval/summarize.tl`] reads a
     transcript as Python's `json` does) or hold no record ([`cmd/cosmic/json.tl`],
-    [`build/dataset.tl`], [`build/flow.tl`]).
+    [`internal/build/dataset.tl`], [`internal/build/flow.tl`]).
   The call shapes: `record_of(...):decode_into(text)` needs no annotation. A
   top-level array of records does, `Shape.list(ROW.spec)` with `local rows,
   why: {Row} | nil, string` ([`cmd/cosmic/archive_test.tl`] and [`cmd/cosmic/hash_test.tl`]
@@ -228,7 +228,7 @@ promises lean on come first:
     `Shape.list(RECORD)` is `Shape.list(RECORD.spec)`. Teal has no
     polymorphic function a module can implement, so `into` and `decode_into`
     cannot take both without a second name.
-- read clang's JSON syntax tree in [`build/c/tree.tl`]. It reads the text form
+- read clang's JSON syntax tree in [`internal/build/c/tree.tl`]. It reads the text form
   of `-Xclang -ast-dump`, and `rules.tl` digs about sixteen facts out of a
   node's text line (an operator, a cast's kind, a type, `static`, a literal's
   value). `-ast-dump=json` names each of those as a field, and clang keeps it
@@ -296,8 +296,8 @@ promises lean on come first:
 - `format`, `check`: small modules a program
   otherwise hand-rolls.
 - `ast`, `teal`, `doc` and `embed` exist only as build internals under
-  `build/`, and of `test` only [`cosmic.test`]'s `policy` and `skip` are public, the
-  runner staying in `build/`. decide which become public `cosmic.*`
+  `internal/build/`, and of `test` only [`cosmic.test`]'s `policy` and `skip` are public, the
+  runner staying in `internal/build/`. decide which become public `cosmic.*`
   modules and what a program gets from each.
 - `shape` specs a caller may come to need, each added once one does: a
   `nullable` that tells `null` from a missing key (a PATCH body's two
@@ -448,14 +448,14 @@ promises lean on come first:
     a stream, which the XML form allows and the binary form, whose trailer
     is at its end, does not.
 
-- `cosmic lsp` ([`build/lsp/session.tl`]) gives diagnostics and responds to hover, go to definition, completion and formatting requests. Definition and completion read
+- `cosmic lsp` ([`internal/build/lsp/session.tl`]) gives diagnostics and responds to hover, go to definition, completion and formatting requests. Definition and completion read
   the open document's last check, [`check.read`] and [`check.last`] (its tree, scopes and types), and the working database for
-  the other modules: the `places` rows for a declaration's position ([`build/lsp/source.tl`]), the docs for a member's text.
+  the other modules: the `places` rows for a declaration's position ([`internal/build/lsp/source.tl`]), the docs for a member's text.
   The direction is for the server to read the working database for all per-source data, extending it and triggering its
   refreshes as needed, rather than parsing or checking on its own: a member's docs of an unsaved module, and the members of
   other modules that completion takes from the checker's declarations of their stubs, are the data still to move there.
   Unsaved open buffers are derived into a private in-memory scratch database that the lsp process owns
-  ([`build/lsp/source.tl`]), by the rows a build writes, so no unsaved text or scratch row is written to `build.db`, and the
+  ([`internal/build/lsp/source.tl`]), by the rows a build writes, so no unsaved text or scratch row is written to `build.db`, and the
   build never sees a buffer.
 
 ## documentation and examples
@@ -524,15 +524,8 @@ four-producer provenance join.
 [`Archive.create`]: ../cosmic/archive.tl
 [`bin/vendor`]: ../bin/vendor
 [`bin/zig`]: ../bin/zig
-[`build/c/tree.tl`]: ../build/c/tree.tl
-[`build/dataset.tl`]: ../build/dataset.tl
-[`build/flow.tl`]: ../build/flow.tl
-[`build/locator_fuzz_test.tl`]: ../build/locator_fuzz_test.tl
-[`build/lsp/session.tl`]: ../build/lsp/session.tl
-[`build/lsp/source.tl`]: ../build/lsp/source.tl
-[`build/workflows_test.tl`]: ../build/workflows_test.tl
-[`check.last`]: ../build/lsp/check.tl
-[`check.read`]: ../build/lsp/check.tl
+[`check.last`]: ../internal/build/lsp/check.tl
+[`check.read`]: ../internal/build/lsp/check.tl
 [`Child.end_strays`]: ../cosmic/child/init.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/prerelease.tl`]: ../ci/prerelease.tl
@@ -580,6 +573,13 @@ four-producer provenance join.
 [`eval/summarize.tl`]: ../eval/summarize.tl
 [`Html.url_part`]: ../cosmic/html.tl
 [`Input.Invalid`]: ../cosmic/web/input.tl
+[`internal/build/c/tree.tl`]: ../internal/build/c/tree.tl
+[`internal/build/dataset.tl`]: ../internal/build/dataset.tl
+[`internal/build/flow.tl`]: ../internal/build/flow.tl
+[`internal/build/locator_fuzz_test.tl`]: ../internal/build/locator_fuzz_test.tl
+[`internal/build/lsp/session.tl`]: ../internal/build/lsp/session.tl
+[`internal/build/lsp/source.tl`]: ../internal/build/lsp/source.tl
+[`internal/build/workflows_test.tl`]: ../internal/build/workflows_test.tl
 [`Json.decode`]: ../cosmic/json.tl
 [`Json.Number`]: ../cosmic/json.tl
 [`lang/flow.tl`]: ../lang/flow.tl

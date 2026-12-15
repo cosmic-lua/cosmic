@@ -6,10 +6,10 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local _ = require("build.standalone")
+local _ = require("internal.build.standalone")
 
 --- The program itself, which its tests start to run a file `--standalone`
---- ([`build.standalone`]).
+--- ([`internal.build.standalone`]).
 Test.policy{ profiles = { "cosmic" } }
 
 --- Runs `body` as a standalone script and returns what it wrote.

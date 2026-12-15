@@ -1,5 +1,5 @@
 local Clock = require("cosmic.clock")
-local Fixture = require("build.relay_wire_fixture")
+local Fixture = require("internal.build.relay_wire_fixture")
 local Test = require("cosmic.test")
 local Wire = require("cosmic.internal.relay_wire")
 

@@ -1,5 +1,5 @@
 --- `cosmic bom`, run in this process, over the running program's own
---- rows (build/bom_test.tl holds what they are made from).
+--- rows (internal/build/bom_test.tl holds what they are made from).
 
 local Fs = require("cosmic.fs")
 local Shape = require("cosmic.shape")

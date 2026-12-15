@@ -17,8 +17,8 @@
 
 local Fs = require("cosmic.fs")
 local Ast = require("lang.ast")
-local AnalysisSchema = require("build.analysis_schema")
-local gen_syscalls = require("build.gen_syscalls")
+local AnalysisSchema = require("internal.build.analysis_schema")
+local gen_syscalls = require("internal.build.gen_syscalls")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local testing = require("cosmic.internal.testing")
@@ -28,13 +28,13 @@ local Test = require("cosmic.test")
 -- and has made the raw module ready, as cosmic.http loads the CA roots its
 -- raw `open` needs. The store's searcher, asked by hand for a wrapper in
 -- `wrappers` below, hands its raw value only for a module the closure holds.
-local type _artifact = require("build.artifact")
-local type _assertions = require("build.assertions")
-local type _digest = require("build.digest")
-local type _test_worker = require("build.test_worker")
-local type _confine = require("build.confine")
+local type _artifact = require("internal.build.artifact")
+local type _assertions = require("internal.build.assertions")
+local type _digest = require("internal.build.digest")
+local type _test_worker = require("internal.build.test_worker")
+local type _confine = require("internal.build.confine")
 local type _fuzz = require("cosmic.fuzz")
-local type _coverage_hits = require("build.coverage_hits")
+local type _coverage_hits = require("internal.build.coverage_hits")
 local type _child = require("cosmic.child")
 local type _compress = require("cosmic.compress")
 local type _coverage = require("cosmic.coverage")
@@ -348,11 +348,11 @@ local makers: {string: function(raw: {string: any}): Made} = {
 --- which it repeats: [`test_every_raw_module_has_a_declaration`] fails when
 --- the two part.
 local wrappers <const>: {string: string} = {
-  ["build.artifact"] = "store",
-  ["build.test_worker"] = "store",
-  ["build.assertions"] = "assertions",
+  ["internal.build.artifact"] = "store",
+  ["internal.build.test_worker"] = "store",
+  ["internal.build.assertions"] = "assertions",
   ["cosmic.fuzz"] = "budget",
-  ["build.coverage_hits"] = "debug",
+  ["internal.build.coverage_hits"] = "debug",
   ["cosmic.coverage"] = "debug",
   ["cosmic.store"] = "store",
 }
@@ -394,7 +394,7 @@ local function raw_module(name: string): any
 end
 
 --- The raw modules whose declaration the build derives from a header
---- (build/gen_syscalls.tl) rather than a cosmic/internal/*.d.tl, by
+--- (internal/build/gen_syscalls.tl) rather than a cosmic/internal/*.d.tl, by
 --- name, and the target that derives it.
 local derived <const>: mut {string: gen_syscalls.Target} = {} -- declared: member_missing
 for _, derivation in ipairs(gen_syscalls.targets) do
@@ -419,7 +419,7 @@ local record Declaration
 end
 
 --- The raw modules among `declarations`, by the kind `binding` the build
---- gives a declaration ([`build.analysis_schema`]'s `kind_of`, which the
+--- gives a declaration ([`internal.build.analysis_schema`]'s `kind_of`, which the
 --- `inputs` view of the build's database also yields), and a line for each
 --- declaration that is none. Such a declaration is no raw module for this
 --- test to skip: it is named, with the line that makes it one.
@@ -593,7 +593,7 @@ local function test_an_unreadable_raw_modules_entry_is_refused()
 end
 
 --- Every raw module the core preloads, but the syscall table, which
---- core/syscalls.h declares (build/gen_syscalls.tl), has a declaration
+--- core/syscalls.h declares (internal/build/gen_syscalls.tl), has a declaration
 --- here, so a preloaded module cannot go undeclared.
 local function test_every_preloaded_raw_module_has_a_declaration()
   local found = 0

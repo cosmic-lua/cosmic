@@ -44,7 +44,7 @@ eval/round all --model "$model"      # or notes,kv --jobs 2 --max-turns 150 --ti
 ```
 
 It takes `<task,...|all>`, `--model` (required), `--tool PATH` (the
-binary under test; by default this checkout's, from build/paths.tl),
+binary under test; by default this checkout's, from internal/build/paths.tl),
 `--out DIR` (default `~/.cache/cosmic/evals/<model>-<short commit>`;
 a shared directory such as /tmp lets another user swap what a round runs),
 `--run N` (the arena is `<out>/<task>/run-<NNN>`, 1 by default),
@@ -67,12 +67,12 @@ Codex use the same task, journal, binary and grader, but each gets a new
 arena and a fresh agent. Do not show either agent another run's output.
 
 ```sh
-tool=$(bin/cosmic-bootstrap --standalone build/paths.tl "$PWD")/bin/cosmic
+tool=$(bin/cosmic-bootstrap --standalone internal/build/paths.tl "$PWD")/bin/cosmic
 eval/arena notes "$tool" ~/.cache/cosmic/evals/notes/claude/run-001
 eval/arena notes "$tool" ~/.cache/cosmic/evals/notes/codex/run-001
 ```
 
-The arena takes the tool itself, from the build directory build/paths.tl
+The arena takes the tool itself, from the build directory internal/build/paths.tl
 names, not this checkout's [`bin/cosmic`], a script that runs it.
 
 Choose new absolute paths outside the checkout; an existing destination
@@ -184,7 +184,7 @@ proxy allows; the prompt's rule and the transcript still govern that.
 The solver runs as the caller's user, in a user namespace of its own,
 holding no capability, with every path but the arena's four mounted
 read-only. With no capability, cosmic cannot sandbox a test worker
-there (build/test_policy.tl's `unmet`), so the environment also carries
+there (internal/build/test_policy.tl's `unmet`), so the environment also carries
 `COSMIC_TEST_SANDBOX=0`: the solver's `cosmic test` runs its workers
 unsandboxed, which it would do anyway, and says so. The grader runs
 under the same pin (below).
@@ -355,7 +355,7 @@ something the agent was never told. Beyond that bar, what has worked:
   item's head before a `:` (`` - `jobs.Plan`: a record ``), and write
   no other code span spelling a name in the module (a file named
   `notes.db`, under notes, spells its `db`): `fix` would link it once
-  the project declares it ([`build/eval_task_links_test.tl`] holds every task to
+  the project declares it ([`internal/build/eval_task_links_test.tl`] holds every task to
   this).
 
 ## grading
@@ -446,7 +446,7 @@ ranking. Then:
 
 [`bin/cosmic-bootstrap`]: https://github.com/cosmic-lua/cosmic/blob/main/bin/cosmic-bootstrap
 [`bin/cosmic`]: https://github.com/cosmic-lua/cosmic/blob/main/bin/cosmic
-[`build/eval_task_links_test.tl`]: https://github.com/cosmic-lua/cosmic/blob/main/build/eval_task_links_test.tl
+[`internal/build/eval_task_links_test.tl`]: https://github.com/cosmic-lua/cosmic/blob/main/internal/build/eval_task_links_test.tl
 [`eval/arena`]: arena
 [`eval/check/grade.tl`]: check/grade.tl
 [`eval/check/testdata_test.tl`]: check/testdata_test.tl

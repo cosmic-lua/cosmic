@@ -15,7 +15,7 @@
 local Verb = require("cmd.cosmic.help.profile")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic profile` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -192,7 +192,7 @@ local record Places
 end
 
 --- A frame or line past this is an instruction's ordinal in a chunk numbered by instruction, which holds no line
---- information (a store's pure import): build/lua_tail.tl's `ordinal_base`, and core/profile.c's.
+--- information (a store's pure import): internal/build/lua_tail.tl's `ordinal_base`, and core/profile.c's.
 local ORDINAL_BASE <const> = 1 << 24
 
 --- `samples` with each frame (`name@module:defined`) and line (`module:line`) of a chunk numbered by instruction
@@ -208,7 +208,7 @@ local function place(samples: {verb.Sample}, chunk?: function(name: string): str
     if chunk == nil then return nil end
     local bytecode = chunk(module)
     if bytecode == nil then return nil end
-    local lua_tail = require("build.lua_tail")
+    local lua_tail = require("internal.build.lua_tail")
     local lines, _ = lua_tail.instruction_lines(bytecode, module)
     local defines, _ = lua_tail.defined_lines(bytecode, module)
     if lines == nil or defines == nil then return nil end
@@ -591,9 +591,9 @@ local standard: verb.Io = {
   chunk = function(name: string): string?
     local here, _ = Fs.absolute(".")
     if here == nil then return nil end
-    local directory, _ = require("build.paths").optional(here)
+    local directory, _ = require("internal.build.paths").optional(here)
     if directory == nil then return nil end
-    local projection = require("build.paths").under(directory).projection
+    local projection = require("internal.build.paths").under(directory).projection
     local Sqlite = require("cosmic.sqlite")
     local db, _ = Sqlite.open(projection)
     if db == nil then return nil end

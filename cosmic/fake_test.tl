@@ -1,11 +1,11 @@
 --- [`cosmic.fake`]: what a fake is built of, and a build that fails.
---- What a fake of a main runs and reads is build/fake_main_test.tl's,
+--- What a fake of a main runs and reads is internal/build/fake_main_test.tl's,
 --- whose main is a module of the tree.
 
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Fake = require("cosmic.fake")
-local artifact = require("build.artifact")
+local artifact = require("internal.build.artifact")
 
 --- A build that cannot be written says why.
 local function test_a_failed_build_says_why(tmp: string)
@@ -35,7 +35,7 @@ local function test_the_fake_carries_its_main_and_little_else(tmp: string)
     return assert(assert(db:rows(sql))[1]):integer(1)
   end
   assert(one("SELECT value FROM meta WHERE key = 'main'") == Fake.REPLY)
-  assert(count("SELECT count(*) FROM modules WHERE path LIKE 'build.%'") == 0)
+  assert(count("SELECT count(*) FROM modules WHERE path LIKE 'internal.build.%'") == 0)
   assert(count("SELECT count(*) FROM modules WHERE path IN " ..
       "('cosmic.errors', 'cosmic.json')") == 2)
   assert(count("SELECT count(*) FROM modules WHERE path = 'cosmic.removed'") == 0)

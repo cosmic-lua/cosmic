@@ -31,7 +31,7 @@ end
 --- none, as [`cosmic.string.byte_at`] does, with a message of its own. Written here rather than required:
 --- the test harness reaches this module (through [`cosmic.hash`]), and an
 --- edit to a module it reaches moves every verdict's key
---- (build/harness_epoch.tl's `library`).
+--- (internal/build/harness_epoch.tl's `library`).
 local function byte_at(text: string, index: integer): integer
   local byte = if index >= 1 then text:byte(index) else nil end
   if byte == nil then

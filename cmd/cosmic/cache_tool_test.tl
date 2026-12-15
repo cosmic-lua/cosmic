@@ -32,8 +32,8 @@ end
 
 local function test_bare_success_usage_and_help_ignore_broken_project(tmp: string)
   assert(Fs.write(tmp .. "/cosmic.tl", "this is not a valid project"))
-  assert(Fs.mkdirs(tmp .. "/build"))
-  assert(Fs.write(tmp .. "/build/boot.tl", "syntax nonsense"))
+  assert(Fs.mkdirs(tmp .. "/internal/build"))
+  assert(Fs.write(tmp .. "/internal/build/boot.tl", "syntax nonsense"))
   local result = run(tmp, { "cache", "trim", "compiles", tmp .. "/missing", "--since-ns", "0", "--json" })
   assert(result.code == 0, result.stderr)
   assert((result.stdout or ""):find('"state":"missing"', 1, true), result.stdout)

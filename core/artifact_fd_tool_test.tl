@@ -14,16 +14,16 @@ local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 local _net = require("cosmic.net")
-local test_child = require("build.test_child")
-local ArtifactFd = require("build.artifact_fd_fixture")
-local unix_socket = require("build.unix_socket")
+local test_child = require("internal.build.test_child")
+local ArtifactFd = require("internal.build.artifact_fd_fixture")
+local unix_socket = require("internal.build.unix_socket")
 local type raw_socket = require("cosmic.internal.socket")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" },
   grants = { { path = "o/bin", letters = "rx" } } }
 
 local socket = require("cosmic.internal.socket")
-local socket_fixture = require("build.socket_fixture")
+local socket_fixture = require("internal.build.socket_fixture")
 
 --- The child of the test below, run in a copy of the artifact: it sends the file in `args[2]` over the channel in `args[1]`.
 test_child.register("send_file", function(args: {string}): integer
@@ -58,7 +58,7 @@ end
 --- worker has it there, as it has the rest of the tree, and by no name
 --- of the host's: [`Proc.executable()`] returns /tree/o/bin/cosmic, and
 --- so does a relaunch, which starts it again there
---- (build/test_sandbox.tl's `program_name`).
+--- (internal/build/test_sandbox.tl's `program_name`).
 local function test_a_tool_has_the_tree_s_own_program_in_the_tree()
   local relaunch = ArtifactFd.relaunch_or_skip()
   if sys.getcwd() ~= "/tree" then Test.skip("this worker's root is not the sandbox's /tree") end

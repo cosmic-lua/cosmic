@@ -5,7 +5,7 @@
 local Fs = require("cosmic.fs")
 local Qr = require("cosmic.qr")
 local Test = require("cosmic.test")
-local tool_fixture = require("build.tool_fixture")
+local tool_fixture = require("internal.build.tool_fixture")
 
 --- The program itself, which its tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }

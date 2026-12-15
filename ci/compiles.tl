@@ -1,5 +1,5 @@
 --- The compiles and parses a leg keeps from one run to the next: the file
---- COSMIC_BUILD_CACHE names (build/shared_compiles.tl in the candidate),
+--- COSMIC_BUILD_CACHE names (internal/build/shared_compiles.tl in the candidate),
 --- which ci.yml restores before the leg's builds and saves after them.
 ---
 --- The file bounds itself only at 256 MB and thirty days, and a change

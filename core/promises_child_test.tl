@@ -1,7 +1,7 @@
 --- `spawn`'s `promises` (core/process.h) on a live child: the kernel's own
 --- verdict on the filter core/promises.c builds, which core/promises_test.tl
 --- can only judge against an interpreter of its own. The child is a fake
---- built from build/promises_child_fake.tl: this program's own static
+--- built from internal/build/promises_child_fake.tl: this program's own static
 --- core, which starts under the basics and runs the case its args name,
 --- so a call the filter refuses shows as a case that fails, with the
 --- filter's errno.
@@ -28,7 +28,7 @@ Test.policy{
 
 local process = require("cosmic.internal.process")
 -- Required, so the fake's main is of this test's closure.
-local _ = require("build.promises_child_fake")
+local _ = require("internal.build.promises_child_fake")
 
 --- `program` and the case `args` it runs, as its argv.
 local function argv_of(program: string, args: {string}): {string}
@@ -48,7 +48,7 @@ end
 --- `tmp`'s: its output and how it ended. Skips the test where the kernel
 --- gives no seccomp filter, which only the start can tell.
 local function under(tmp: string, promises: {string}, args: {string}, probe?: string): Outcome
-  local program = probe or assert(Fake.build(tmp .. "/fake", "build.promises_child_fake"))
+  local program = probe or assert(Fake.build(tmp .. "/fake", "internal.build.promises_child_fake"))
   local path = tmp .. "/said"
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
   local pid, trouble = process.spawn({ path = program, argv = argv_of(program, args), stdout = output,
@@ -74,7 +74,7 @@ local PROMISE_SETS: {{string}} = {
 local function test_a_child_with_no_jit_is_held_to_mdwe(tmp: string)
   local own, why = process.mdwe()
   if own == nil then Test.skip("the kernel has no PR_SET_MDWE: " .. why) end
-  local probe = assert(Fake.build(tmp .. "/fake", "build.promises_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.promises_child_fake"))
   for _, promises in ipairs(PROMISE_SETS) do
     local jit = false
     for _, promise in ipairs(promises) do jit = jit or promise == "jit" end
@@ -113,7 +113,7 @@ local function test_the_static_core_runs_under_the_basics(tmp: string)
 end
 
 local function test_a_signal_to_itself_ends_it_and_to_another_is_refused(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.promises_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.promises_child_fake"))
   local own = under(tmp, {}, { "signal", "TERM" }, probe)
   assert(own.signal == sys.SIGTERM, "its own pid is a signal it may send: " .. own.said)
   -- Another process, one of this test's own: the filter refuses it with EPERM, and it lives.
@@ -128,7 +128,7 @@ local function test_a_signal_to_itself_ends_it_and_to_another_is_refused(tmp: st
 end
 
 local function test_a_child_forks_only_with_fork(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.promises_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.promises_child_fake"))
   local without = under(tmp, {}, { "run", probe, "print", "inner" }, probe)
   assert(without.code == 127 and without.said == "", "a clone is refused: " .. tostring(without.code) .. " " .. without.said)
   for _, promises in ipairs({ { "fork" }, { "fork", "jit" }, { "fork", "jit", "fattr" } }) do
@@ -141,7 +141,7 @@ local function test_a_child_forks_only_with_fork(tmp: string)
 end
 
 local function test_the_mode_of_a_file_changes_only_with_fattr(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.promises_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.promises_child_fake"))
   local file = tmp .. "/target"
   assert(Fs.write(file, "x", 420))
   local without = under(tmp, { "fork", "jit" }, { "chmod", file, "600" }, probe)
@@ -158,7 +158,7 @@ local function test_the_mode_of_a_file_changes_only_with_fattr(tmp: string)
       bits .. " is refused: " .. tostring(special.code) .. " " .. special.said)
     assert(assert(sys.stat(file)).mode & 0xfff == 384)
   end
-  -- The sticky bit gives none: a directory's keeps others from replacing a file in it (build/launcher.tl).
+  -- The sticky bit gives none: a directory's keeps others from replacing a file in it (internal/build/launcher.tl).
   local dir = tmp .. "/sticky"
   assert(Fs.mkdirs(dir))
   local sticky = under(tmp, { "fattr" }, { "chmod", dir, "1700" }, probe)
@@ -167,7 +167,7 @@ local function test_the_mode_of_a_file_changes_only_with_fattr(tmp: string)
 end
 
 local function test_no_socket_is_made_but_a_socketpair(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.promises_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.promises_child_fake"))
   for _, promises in ipairs(PROMISE_SETS) do
     local inet = under(tmp, promises, { "connect-tcp", "127.0.0.1", "9" }, probe)
     assert(inet.said:find("not permitted", 1, true) ~= nil, "an inet socket is refused: " .. inet.said)
@@ -197,7 +197,7 @@ local function holds_resource_capability(): boolean
 end
 
 local function test_a_child_that_cannot_raise_a_hard_limit_sets_its_own_limits(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.promises_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.promises_child_fake"))
   local lowers = under(tmp, {}, { "setrlimit", "nofile", "64" }, probe)
   local raises = under(tmp, {}, { "set-twice", "nofile", "64", "128" }, probe)
   if holds_resource_capability() then
@@ -236,7 +236,7 @@ end
 --- one more than this worker inherits, which a container's runtime may
 --- have installed.
 local function test_the_filter_stacks_on_an_inherited_one(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.promises_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.promises_child_fake"))
   under(tmp, {}, { "status-field", "Seccomp" }, probe) -- skips where the kernel gives no filter
   local inherited = assert(filters(tmp, probe, nil))
   local held = assert(filters(tmp, probe, { promises = {} }))
@@ -246,7 +246,7 @@ end
 --- No grants, no Landlock domain, so no scope: the filter keeps its signal
 --- calls to the starting pid, on every ABI.
 local function test_promises_without_grants_keep_the_filter_to_the_starting_pid(tmp: string)
-  local probe = assert(Fake.build(tmp .. "/fake", "build.promises_child_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.promises_child_fake"))
   local outcome = under(tmp, { "fork" }, { "run", probe, "signal", "TERM" }, probe)
   assert(outcome.code == 1 and outcome.said:find("not permitted", 1, true) ~= nil,
     "its own pid only: " .. tostring(outcome.code) .. " " .. outcome.said)

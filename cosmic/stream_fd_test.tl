@@ -2,7 +2,7 @@
 --- non-blocking descriptor waits for it through [`Poll.wait`], bounded
 --- by `timeout_ns`, in a task of [`Poll.run`] or out of one.
 
-local support = require("build.test_support_fixture")
+local support = require("internal.build.test_support_fixture")
 local Clock = require("cosmic.clock")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")

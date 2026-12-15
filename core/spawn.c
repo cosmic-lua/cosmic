@@ -1939,7 +1939,7 @@ COSMIC_SYSCALL(spawn, 1) {
 #else
   if (o.unveiling && !sandbox_room()) return cosmic_fail(L, errno);
   /* A test worker a Landlock ruleset holds is started with
-   * COSMIC_TEST_HELD naming its module (build/confine.tl's
+   * COSMIC_TEST_HELD naming its module (internal/build/confine.tl's
    * `held_variable`), and every process it starts inherits the hold. The
    * kernel refuses such a process every mount, so a root of its own fails
    * there with EPERM, which a caller takes for a kernel that cannot

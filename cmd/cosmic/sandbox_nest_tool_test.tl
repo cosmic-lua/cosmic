@@ -9,8 +9,8 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local ChildPolicy = require("build.child_policy_fixture")
-local searchable = require("build.searchable")
+local ChildPolicy = require("internal.build.child_policy_fixture")
+local searchable = require("internal.build.searchable")
 
 --- The program itself, which runs the verb and is the held program, and `nest`, which the held program promises.
 Test.policy{

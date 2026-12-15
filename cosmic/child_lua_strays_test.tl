@@ -2,7 +2,7 @@
 --- process adopted in /proc's list of its children
 --- (/proc/thread-self/children, which a kernel built without
 --- CONFIG_PROC_CHILDREN lacks). Each child is this program again
---- (build/child_lua_fixture.tl), as in cosmic/child_lua_test.tl.
+--- (internal/build/child_lua_fixture.tl), as in cosmic/child_lua_test.tl.
 
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
@@ -10,7 +10,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local fixture = require("build.child_lua_fixture")
+local fixture = require("internal.build.child_lua_fixture")
 
 --- /proc, where a test reads a stray's name; and the program itself,
 --- started past its launcher (`lua`).
@@ -23,7 +23,7 @@ local FS <const> = fixture.FS
 local AGAIN <const> = fixture.AGAIN
 local sleep = fixture.sleeping
 
---- The child each test starts ([`build/child_lua_fixture.tl`]'s `lua`): its
+--- The child each test starts ([`internal/build/child_lua_fixture.tl`]'s `lua`): its
 --- argv and options, for [`Child.run`] or [`Child.start`].
 local function lua(chunk: string, args?: {string}, opts?: Child.Options): {string}, Child.Options
   local started = fixture.lua(chunk, args, opts)

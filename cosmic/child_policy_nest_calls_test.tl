@@ -13,10 +13,10 @@ local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local searchable = require("build.searchable")
-local test_child = require("build.test_child")
+local searchable = require("internal.build.searchable")
+local test_child = require("internal.build.test_child")
 local testing = require("cosmic.internal.testing")
-local ChildPolicy = require("build.child_policy_fixture")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 
 --- The temporary directory, which a start's root is built in; this
 --- program, which the child runs; and `nests`, since the sandbox the test

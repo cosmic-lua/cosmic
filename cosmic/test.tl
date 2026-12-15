@@ -60,12 +60,12 @@
 
 -- The core's own `trace`, which cosmic.errors wraps: not cosmic.errors,
 -- which would bring cosmic.sqlite and cosmic.store into every worker
--- (build/harness_epoch.tl's `library`).
+-- (internal/build/harness_epoch.tl's `library`).
 local errors = require("cosmic.internal.errors")
 -- The policy's terms, which the build's read of one shares: a leaf.
 local TestPolicy = require("cosmic.internal.test_policy")
 -- What `cosmic` and `environment` take: every worker loads these
--- already, and build/harness_epoch.tl's `library` names each.
+-- already, and internal/build/harness_epoch.tl's `library` names each.
 local Env = require("cosmic.env")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
@@ -759,7 +759,7 @@ function Test.environment(): mut {string:string}
       if value ~= nil then out[name] = value end
     end
   end
-  -- How the runner keyed this program (build.declared_key's `launcher_seed`), which a `cosmic test` started
+  -- How the runner keyed this program (internal.build.declared_key's `launcher_seed`), which a `cosmic test` started
   -- with this takes rather than read the whole program again: no key holds it, so it is not pinned.
   local launcher = sys.getenv("COSMIC_TEST_LAUNCHER")
   if launcher ~= nil then out["COSMIC_TEST_LAUNCHER"] = launcher end

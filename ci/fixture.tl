@@ -350,13 +350,13 @@ end
 ---   which `confine` reads).
 --- - COSMIC_BUILD_HOME: the generated-directory base, shared by a child
 ---   and the driver resolving its products.
---- - COSMIC_BOOTSTRAP: the cosmic bin/zig runs build/zig.tl on, where a
+--- - COSMIC_BOOTSTRAP: the cosmic bin/zig runs internal/build/zig.tl on, where a
 ---   run names one (AGENTS.md's Bootstrap).
 --- - COSMIC_ZIG, COSMIC_ZIG_CACHE and COSMIC_ZIG_GLOBAL_CACHE: the zig
----   build/zig.tl runs and where it keeps its caches, which CI restores
+---   internal/build/zig.tl runs and where it keeps its caches, which CI restores
 ---   (the driver sets the project cache, cosmic-driver.sh the global).
 --- - ZIG_LIB_DIR, ZIG_GLOBAL_CACHE_DIR and ZIG_LOCAL_CACHE_DIR: zig's own,
----   which build/zig.tl leaves as the caller names them.
+---   which internal/build/zig.tl leaves as the caller names them.
 --- - SDKROOT, DEVELOPER_DIR and MACOSX_DEPLOYMENT_TARGET: where zig and
 ---   the system's toolchain shims (xcrun) find macOS's SDK, and the
 ---   target zig builds for there. Unset on the Linux legs.
@@ -370,7 +370,7 @@ end
 ---   SSL_CERT_DIR, CURL_CA_BUNDLE and the proxy variables (HTTPS_PROXY,
 ---   HTTP_PROXY, NO_PROXY, ALL_PROXY, and their lower-case forms): how
 ---   a cold cache fetches. bin/cosmic-bootstrap's curl or wget read
----   them, core/trust.c reads SSL_CERT_FILE, and build/c/init.tl's
+---   them, core/trust.c reads SSL_CERT_FILE, and internal/build/c/init.tl's
 ---   `passed` names the same set for the C compiles.
 -- TODO: list what a macOS leg's zig and system shims read beyond these
 -- (TOOLCHAINS for xcrun, say) once a macOS leg's run has been read for

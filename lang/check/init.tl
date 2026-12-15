@@ -218,7 +218,7 @@ local record Check
     --- and the fields of a record, class or interface an assignment writes.
     boundaries: {Boundary}
     --- The type of each expression that was typed, by the id of its node (empty where the check was asked not to keep them,
-    --- `typed` false; kept by default): the type report the readers of the build take ([`build.driver`]). A name, a
+    --- `typed` false; kept by default): the type report the readers of the build take ([`internal.build.driver`]). A name, a
     --- literal, a call (the first value of the first list it returns), an operator and each link of a chain has one, as the
     --- checker left it after the narrowing there; the callee of a call of an overloaded function has the overload taken. These
     --- have none: the target of an assignment, the string of a `require`, the head name of a `function M.f()` statement, a `...`,
@@ -227,7 +227,7 @@ local record Check
     --- The function each call and method call took, by the id of the call node (empty where `typed` is false): the type of
     --- the callee for a call of one function, the overload taken (instantiated, for a generic one) for a call of several.
     --- A method call has no node for its callee, so this is the only place its function type is kept
-    --- ([`build.syntax_contracts`] reads whether a method returns a reason). A call whose callee is no function has none.
+    --- ([`internal.build.syntax_contracts`] reads whether a method returns a reason). A call whose callee is no function has none.
     callees: {integer: Type}
     --- The warnings ([`lang.warnings`]), in source order: the unused and unread names, and the `hint` ones.
     warnings: {Warnings.Warning}
@@ -1673,7 +1673,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
   if frame.chunk then
     -- Reports the value `node`, of type `got`, that an entry point returns ([`Declarations.Input.entry`]), where the run
     -- would refuse it: cmd/cosmic/dispatch.tl's `run` calls a function, or a record's `main`, with the command line's words,
-    -- `{string}`, and reads what it returns as the exit code (build/exit_status.tl: nil, a whole number or text naming
+    -- `{string}`, and reads what it returns as the exit code (internal/build/exit_status.tl: nil, a whole number or text naming
     -- one); a built program's main module must be a function (core/main.c). Here, not at the top, where the main
     -- chunk holds as many locals as it may.
     local function entry_return(node: Ast.Exp, got: Type)

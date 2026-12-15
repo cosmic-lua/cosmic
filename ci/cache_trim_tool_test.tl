@@ -56,10 +56,10 @@ end
 local function test_wrapper_maintenance_does_not_build_a_broken_candidate(tmp: string)
   local project, candidate = tmp .. "/driver", tmp .. "/broken-candidate"
   assert(Fs.mkdirs(project))
-  assert(Fs.mkdirs(candidate .. "/build"))
+  assert(Fs.mkdirs(candidate .. "/internal/build"))
   Fixture.driver_project(project)
   assert(Fs.write(candidate .. "/cosmic.tl", "invalid candidate source"))
-  assert(Fs.write(candidate .. "/build/boot.tl", "invalid bootstrap source"))
+  assert(Fs.write(candidate .. "/internal/build/boot.tl", "invalid bootstrap source"))
   local script = ([=[
 local Compiles = require("ci.compiles")
 local Maps = require("ci.maps")

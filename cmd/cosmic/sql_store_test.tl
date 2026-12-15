@@ -7,7 +7,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local sql = require("cmd.cosmic.sql")
-local support = require("build.test_support_fixture")
+local support = require("internal.build.test_support_fixture")
 
 --- The program's own database is read through a handle
 --- ([`Store.databases()`]), which reads every module's rows too.

@@ -21,7 +21,7 @@
  * The promises filter (core/promises.h), whose tables and argument rules
  * are ported by hand from Cosmopolitan libc's libc/calls/pledge-linux.c,
  * whose notice heads this file and whose commit is recorded in
- * build/bom/cosmopolitan.pin. Where that file
+ * internal/build/bom/cosmopolitan.pin. Where that file
  * names promises after OpenBSD's pledge(2) and filters by the calls a
  * promise needs, this one is an allow list over four promises (`fork`,
  * `jit`, `fattr`, `nest`) and the basics every program has, for a sandbox
@@ -125,7 +125,7 @@ enum { AARCH64_CALLS(NUMBER_OF) };
  * the rest are as the kernel's own list numbers them.
  * TODO: check both lists in full against the pinned zig's
  * asm/unistd_64.h, once a test can find the pinned zig install (as the
- * TODO in build/bom_test.tl waits on): only bin/zig's own Teal knows
+ * TODO in internal/build/bom_test.tl waits on): only bin/zig's own Teal knows
  * where it unpacked it. */
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #define HOST_NUMBER(name) \

@@ -39,22 +39,22 @@
 --- the first snippet that requires it, the worker asks the agent for the server's tools, and the checker reads the
 --- module's types from then on. A server whose tools cannot be listed refuses the snippet.
 
-local Driver = require("build.driver")
+local Driver = require("internal.build.driver")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Host = require("cosmic.agent.host")
 local Json = require("cosmic.json")
 local McpModule = require("cosmic.agent.mcp_module")
-local Nearby = require("build.nearby")
-local Pipeline = require("build.pipeline")
+local Nearby = require("internal.build.nearby")
+local Pipeline = require("internal.build.pipeline")
 local Rewrite = require("lang.rewrite")
 local Sandbox = require("cosmic.sandbox")
 local Poll = require("cosmic.poll")
 local Worker = require("cosmic.agent.worker")
 local Store = require("cosmic.store")
-local StandardText = require("build.standard_text")
+local StandardText = require("internal.build.standard_text")
 local String = require("cosmic.string")
-local standalone = require("build.standalone")
+local standalone = require("internal.build.standalone")
 local sys = require("cosmic.sys")
 
 local record worker
@@ -314,7 +314,7 @@ end
 local record Loading
   --- Whether it may require the standard library's modules (`cosmic.*`).
   cosmic: boolean
-  --- The trees whose modules it may require ([`build.nearby`]).
+  --- The trees whose modules it may require ([`internal.build.nearby`]).
   roots: {string}
   --- The modules of those trees the checker read, by module ([`Pipeline.Options.nearby`]).
   found: mut {string: Pipeline.Nearby}

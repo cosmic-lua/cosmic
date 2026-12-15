@@ -1,7 +1,7 @@
 --- The memo of the tree checks the merge queue's format check made, sealed
 --- for the relay of the same commit (relay.yml), which keeps it for the
 --- next pull requests and queue entries. The memo is the
---- shared rows of the candidate's build/check_memo.tl (its table
+--- shared rows of the candidate's internal/build/check_memo.tl (its table
 --- `check_memo_v1`), in `checks.db` of the cache directory. A run of the
 --- format check writes them in write-ahead mode and exits with them still
 --- in the `-wal` file beside it, which neither the artifact nor the cache
@@ -27,7 +27,7 @@ local record ChecksSeal
   end
 end
 
---- The shared rows' table, as build/check_memo.tl names it.
+--- The shared rows' table, as internal/build/check_memo.tl names it.
 local TABLE <const> = "check_memo_v1"
 
 --- Seals the memo at `path`, keeping the rows used at or after `since_s` (all of them where nil). 1 where the file

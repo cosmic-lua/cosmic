@@ -138,7 +138,7 @@ function Store.meta(key: string): string?
     for name in withheld:gmatch("[^\n]+") do
       if name == key then
         error("meta " .. key .. " is withheld from this test's store: a module that reads it " ..
-            "is declared in build/key_parts.tl's meta_readers", 2)
+            "is declared in internal/build/key_parts.tl's meta_readers", 2)
       end
     end
   end
@@ -331,7 +331,7 @@ local function reserved(name: string): boolean
   end
   -- Only the binary's own tree has wrappers, and the searcher loads the
   -- chunk it returns, which a name outside it need not be one.
-  if name:sub(1, 6) ~= "build." then
+  if name:sub(1, 15) ~= "internal.build." then
     return false
   end
   local search = Array.at(package.searchers, #package.searchers)
@@ -374,7 +374,7 @@ end
 --- The names `name` requires according to `db`'s `imports` rows. With
 --- `types` false, an edge is dropped when the importer's bytecode lacks
 --- the required name as a string constant, which is what Teal leaves of
---- a type-only require: the rule build/test_key.tl's `erased` holds
+--- a type-only require: the rule internal/build/test_key.tl's `erased` holds
 --- its closures to, so a sealed program's modules are those the tests of
 --- it ran against. Keep the two in step.
 local function requires_of(db: Handle, name: string, types: boolean): {string}
@@ -474,7 +474,7 @@ end
 --- standard-library module it imports), declaration sources (empty here:
 --- only a type checker reads one), the zones and CA roots
 --- it falls back on, and what was decided at the writing. Their
---- columns are build/schema.tl's, so a database written here and one
+--- columns are internal/build/schema.tl's, so a database written here and one
 --- written by the build give the same rows for the same queries.
 local seal_schema: {string} = {
   "PRAGMA page_size = 4096",
@@ -820,7 +820,7 @@ function Store.seal(names: {string}, path?: string,
       -- TODO: prune this directory: nothing removes a sealed database
       -- once its run is over, so it grows with every distinct program
       -- sealed with no path (`cosmic sandbox` seals into a directory of
-      -- its own, removed after the run). The test runner (build.test)
+      -- its own, removed after the run). The test runner (internal.build.test)
       -- should own it, deleting what no recorded run names, once it seals
       -- through this.
       local dir, dir_trouble = Fs.cache_dir("sandbox")

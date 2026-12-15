@@ -1,5 +1,5 @@
 --- The checker never raises, whatever it is given. Programs are drawn by the generator of the totality property
---- ([`build.check_draws`]: a well-formed program over the narrowing work's shapes, one in three cut and flipped at random
+--- ([`internal.build.check_draws`]: a well-formed program over the narrowing work's shapes, one in three cut and flipped at random
 --- bytes) and checked two ways: put in the new grammar ([`lang.check_drawn`]), which most of the well-formed ones are taken
 --- for, and as they are, which for most is text the new grammar's parser has never seen. Each is read, scoped, lowered and
 --- checked, and none of them raises; each error it gives has a code, a message and a place inside the source. The corpus of
@@ -11,7 +11,7 @@ local Env = require("cosmic.env")
 local Fuzz = require("cosmic.fuzz")
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
-local drawn = require("build.check_draws")
+local drawn = require("internal.build.check_draws")
 
 Test.policy{}
 

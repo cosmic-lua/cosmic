@@ -1,6 +1,6 @@
 --- [`cosmic.fake.steps`], the steps a fake main is made of: what
 --- each says, and the status it ends with, run in a fake of
---- build/fake_steps_fake.tl.
+--- internal/build/fake_steps_fake.tl.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -9,7 +9,7 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Fake = require("cosmic.fake")
 -- Required, so the fake's main is of this test's closure.
-local _fake = require("build.fake_steps_fake")
+local _fake = require("internal.build.fake_steps_fake")
 
 --- Runs the fake on `args` with only `env`, its output captured.
 local function run(program: string, args: {string}, env?: {string:string}): Child.Result
@@ -18,7 +18,7 @@ local function run(program: string, args: {string}, env?: {string:string}): Chil
 end
 
 local function built(tmp: string): string
-  return (assert(Fake.build(tmp .. "/fake", "build.fake_steps_fake")))
+  return (assert(Fake.build(tmp .. "/fake", "internal.build.fake_steps_fake")))
 end
 
 --- A case it has no name for fails, saying which.

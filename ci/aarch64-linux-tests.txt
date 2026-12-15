@@ -2,7 +2,7 @@
 # takes, one a line from the checkout's root. The checked suite runs on
 # linux-x86_64 alone, so the aarch64 Linux leg runs these, every test,
 # on its checked cosmic (ci/orchestration.tl's `platform_words`), and
-# its native suite runs them as any leg does. build/ci_tree_test.tl
+# its native suite runs them as any leg does. internal/build/ci_tree_test.tl
 # holds each line to a test module of the tree.
 #
 # cpu_features by AT_HWCAP's bits (core/syscalls.c).

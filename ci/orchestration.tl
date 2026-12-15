@@ -2,7 +2,7 @@ local BuildPaths = require("ci.build_paths")
 local Capabilities = require("ci.capabilities")
 local Clock = require("cosmic.clock")
 local ContextEnv = require("ci.context")
--- TODO: read the COSMIC_CI_* variables through Env.read once build/ci_tree_test.tl also lets cosmic/env.tl name them (it keeps
+-- TODO: read the COSMIC_CI_* variables through Env.read once internal/build/ci_tree_test.tl also lets cosmic/env.tl name them (it keeps
 -- the variables a suite forgets out of the tree's sources); they join Env.Name then.
 local Env = require("cosmic.env")
 local Failures = require("ci.failures")
@@ -114,7 +114,7 @@ local function write(path: string, data: string) assert(Fs.write(path, data)) en
 local standing_events: {string:boolean} = { push = true, pull_request = true, merge_group = true }
 
 --- Whether a suite in `env` stands on verdicts other runs reached, keyed
---- by what its tests declare (build/declared_key.tl) and shared through
+--- by what its tests declare (internal/build/declared_key.tl) and shared through
 --- COSMIC_VERDICT_CACHE, which ci.yml restores per leg. It does when
 --- both hold:
 ---
@@ -125,7 +125,7 @@ local standing_events: {string:boolean} = { push = true, pull_request = true, me
 --- Nothing holds a macOS worker to its declaration, but a Linux leg's
 --- sandbox holds the same test under the same declaration and closure,
 --- so a declaration that lies fails there before it merges. Only what
---- reads something only on macOS is the gap (build/test_key.tl's
+--- reads something only on macOS is the gap (internal/build/test_key.tl's
 --- `prepare`), which the darwin suite covers for the modules
 --- ci/darwin-tests.txt lists ([`darwin_words`]).
 ---
@@ -144,7 +144,7 @@ local standing_events: {string:boolean} = { push = true, pull_request = true, me
 --- edited its cron line (the TODO on ci.yml's `schedule`).
 -- TODO: share a Linux leg's verdicts across its runners only once the
 -- key holds what a host's package database does not say (the TODO on
--- build/declared_key.tl's `system_identity`). Today they are keyed by
+-- internal/build/declared_key.tl's `system_identity`). Today they are keyed by
 -- the leg's container as ci.yml names it (COSMIC_HOST_ID: a hash of
 -- .github/scripts/leg-container.sh and the seccomp profile, which hold
 -- every option and host setting it starts with, and the engine's
@@ -155,7 +155,7 @@ local standing_events: {string:boolean} = { push = true, pull_request = true, me
 -- which every module given the system's paths is keyed by.
 ---
 --- A change to the test harness needs no run of its own: every key holds
---- a digest of the harness's code (build/declared_key.tl), so a verdict
+--- a digest of the harness's code (internal/build/declared_key.tl), so a verdict
 --- reached under other code is not looked up, and such a change runs every
 --- test whichever run it is in.
 ---
@@ -205,7 +205,7 @@ end
 --- than count it so. No leg promises it in ci/capabilities.json, which
 --- every suite of the leg is given: the tree's tool, which the native
 --- suite runs, is a portable artifact too, but the other suites' programs
---- are not all held to be one. build/tree_checks/build.tl's `unpromised`
+--- are not all held to be one. internal/build/tree_checks/build.tl's `unpromised`
 --- knows this suite promises it.
 function Orchestration.portable_promise(env: {string:string}): {string:string}
   local promised = env["COSMIC_TEST_PROMISES"]
@@ -224,10 +224,10 @@ end
 --- runner, linux-x86_64's) each leg runs a test, by COSMIC_WORKER's name,
 --- which its suites are given as COSMIC_TEST_SLOWDOWN: each test's limit,
 --- 10 s or its module's own, is that many times longer there
---- (build/test_key.tl's `timeout_ns_of`). The legs not named are 1. Sized
+--- (internal/build/test_key.tl's `timeout_ns_of`). The legs not named are 1. Sized
 --- from the timeouts the merge queue met in November and December 2026:
---- tests of 1 to 3 s on linux-x86_64 (build.importer_store_test,
---- ci.github_api_test, ci.fixture_test, build.test_test's four-times
+--- tests of 1 to 3 s on linux-x86_64 (internal.build.importer_store_test,
+--- ci.github_api_test, ci.fixture_test, internal.build.test_test's four-times
 --- forms) ran past 10 s on a loaded macos-aarch64 or linux-aarch64
 --- runner. A test that grows past its limit still fails on
 --- linux-x86_64 and locally first, where the factor is 1. The checked
@@ -260,10 +260,10 @@ local function environment(extra?: {string:string}): {string:string}
   -- none another run reached, only on what it runs itself.
   all = Orchestration.shares(all)
   -- Where the leg is given what spawn's sandbox needs, every suite runs
-  -- each worker sandboxed (build/test_sandbox.tl), as `cosmic test`
+  -- each worker sandboxed (internal/build/test_sandbox.tl), as `cosmic test`
   -- does by default wherever it can, and fails where it cannot rather
-  -- than run them unsandboxed. Every build.confine `confine` of a test
-  -- is a `must_confine` there (COSMIC_SANDBOX=must, build/confine.tl),
+  -- than run them unsandboxed. Every internal.build.confine `confine` of a test
+  -- is a `must_confine` there (COSMIC_SANDBOX=must, internal/build/confine.tl),
   -- so a process a test confines runs confined or fails the test, and
   -- the sandbox tests of core/syscalls_test.tl cannot pass unchecked.
   -- The mode also runs every test no key can hold, as --all does; a
@@ -326,17 +326,17 @@ end
 --- suite's, `env`'s. The portable artifact carries the cores the tree's
 --- tool does, from its build directory's core/ (`ProductSetup`), and a
 --- key holds what runs the core wherever a worker is started by a launcher
---- (build/declared_key.tl's `launcher_identity`): a test that runs the
+--- (internal/build/declared_key.tl's `launcher_identity`): a test that runs the
 --- program (`tool`) or opens the store (`store`) is keyed by the
 --- artifact it ran under, so it reruns under the portable build. A
 --- worker run on a sealed database of its closure never sees an
---- artifact (build/test_key.tl's `seals`); its key holds the core and the
+--- artifact (internal/build/test_key.tl's `seals`); its key holds the core and the
 --- sealed inputs in the launcher's place, so the same key under either
 --- artifact stands for the same run, and the portable suite stands on
 --- the native suite's verdict rather than run the test twice, where the
 --- two give their workers the same environment ([`suite_env`]). A test
 --- module that reads the launcher or artifact without being
---- unsealed fails `cosmic fix --check .` (build/tree_checks/build.tl's
+--- unsealed fails `cosmic fix --check .` (internal/build/tree_checks/build.tl's
 --- `sealed_launch`).
 ---
 --- Nor is the checked suite's file either's (`checked`): the local
@@ -345,7 +345,7 @@ end
 --- suite's rows when the file is its own. The checked narrowing run's
 --- (`narrowing`) is another: its rows are keyed by the checked
 --- compile, share no key with the others, and the tool bounds that
---- name at 16384 rows, the checked suite's (build/shared_verdicts.tl's
+--- name at 16384 rows, the checked suite's (internal/build/shared_verdicts.tl's
 --- `rows_kept`).
 function Orchestration.suite_verdicts(env: {string:string}, name: string): string
   local shared = env["COSMIC_VERDICT_CACHE"] or ""
@@ -355,10 +355,10 @@ function Orchestration.suite_verdicts(env: {string:string}, name: string): strin
 end
 
 --- Where the native and the portable suite keep the cores a portable cosmic extracts (COSMIC_PORTABLE_CACHE): one place
---- under `work`, the leg's. A worker is keyed by each variable it is given pinned (build/test_inputs.tl's
---- `pinned_env`), this one by whether it names a place, not which (build/declared_key.tl's `cache_places`), so a suite
+--- under `work`, the leg's. A worker is keyed by each variable it is given pinned (internal/build/test_inputs.tl's
+--- `pinned_env`), this one by whether it names a place, not which (internal/build/declared_key.tl's `cache_places`), so a suite
 --- that named none would key every test apart from the other's and stand on none of its verdicts. The cache is
---- content-addressed (build/caches.tl), so sharing it changes no verdict. It does change what the portable suite's
+--- content-addressed (internal/build/caches.tl), so sharing it changes no verdict. It does change what the portable suite's
 --- start meets: the native tool's launcher has extracted the same cores there first, so the portable artifact verifies
 --- an entry and the portable boundary's read-only run reads it; a cold extraction is the launcher fixtures'
 --- (phase_fixtures).
@@ -442,7 +442,7 @@ local function request_for(c: Context, command: {string}, timeout: integer,
     child_environment[name] = value
   end
   -- bin/zig shares one project cache among checkouts unless told otherwise
-  -- (build/zig.tl). A candidate uses the zig-cache under
+  -- (internal/build/zig.tl). A candidate uses the zig-cache under
   -- COSMIC_ZIG_CACHE_SEED where CI restored it, else keeps its own in
   -- its build directory, which the build phase seeds. zig keys what it
   -- compiles by its own cache's path too, and CI puts the checkout at a
@@ -454,7 +454,7 @@ local function request_for(c: Context, command: {string}, timeout: integer,
     child_environment["COSMIC_ZIG_CACHE"] = if seed then seed .. "/zig-cache" else BuildPaths.directory(c.root, child_environment) .. "/zig-cache" end
   end
   -- The driver boots the candidate itself; a tool that finds its core
-  -- stale is a fault to report, not one to boot past (build/reboot.tl).
+  -- stale is a fault to report, not one to boot past (internal/build/reboot.tl).
   if not child_environment["COSMIC_AUTO_BOOT"] then
     child_environment["COSMIC_AUTO_BOOT"] = "0"
   end
@@ -763,7 +763,7 @@ local checked_suite_timeout_ns <const> = Clock.seconds(2100)
 -- Each test's bound on the checked core: the release suites' (below)
 -- scaled by how much slower the checked core runs a test, about 2.9
 -- times over the suite and 5.5 times for a compile-heavy module
--- (build/shape_specs_test.tl, about 3 s a test on the release core, past
+-- (internal/build/shape_specs_test.tl, about 3 s a test on the release core, past
 -- the release suites' 10 s on CI's checked job when no verdict stood),
 -- and doubled for a loaded runner.
 local checked_suite_test_timeout_s <const> = "120"
@@ -810,7 +810,7 @@ local performance_per_test_timeout_s <const> = "60"
 local performance_test_timeout_ns <const> = Clock.seconds(150)
 -- The checked cosmic's first file in the tree after the checked build
 -- ([`checked_suite`]). A boot names the analyzer as the tool it writes
--- does (build/importer.tl's `tree_code`), so that file builds nothing
+-- does (internal/build/importer.tl's `tree_code`), so that file builds nothing
 -- again: 0.3-0.7 s here. A reparse of every source would take 30-35 s by
 -- the checked cosmic under ci/run-local on a 4-core host, once 41 s.
 -- TODO: lower this bound once CI's own runs show the step's time
@@ -864,7 +864,7 @@ end
 local suite_timeout_ns <const> = Clock.seconds(1200)
 
 --- `env`, a suite's, with the deadline its `cosmic test` stops starting
---- tests at (COSMIC_TEST_DEADLINE, build/test.tl): `margin_ns` before
+--- tests at (COSMIC_TEST_DEADLINE, internal/build/test.tl): `margin_ns` before
 --- `timeout_ns`, the bound the driver ends it at. The tests running then
 --- finish and the run keeps the verdicts it reached, so a suite that
 --- runs out of time (every key moved, and nothing stood) leaves the next
@@ -1258,7 +1258,7 @@ local function performance_spec(c: Context, work: string, kind: string, program:
       local inputs = work .. "/performance-" .. kind .. "-inputs"
       mkdir(inputs)
       assert(Fs.write(inputs .. "/program", read(program), 0x1ed))
-      write(inputs .. "/perf.tl", read(c.root .. "/build/perf.tl"))
+      write(inputs .. "/perf.tl", read(c.root .. "/internal/build/perf.tl"))
     end,
   }
 end
@@ -1319,7 +1319,7 @@ local function checked_suite(c: Context, target: string, work: string,
   -- The checked core keeps its debug information but names no path of
   -- the run that built it (build.zig's `debug_dir` and the generated
   -- map's `-g0`). The checked suite's verdicts are keyed by the core's
-  -- image, its debug sections left out (build/core_image.tl). A core
+  -- image, its debug sections left out (internal/build/core_image.tl). A core
   -- that names the tree root (per commit in CI, place_tree.tl) or the
   -- map's zig-cache directory (new on every relink) in what it loads,
   -- such as an assert's __FILE__, would move every key each run and
@@ -1427,9 +1427,9 @@ local function checked_suite(c: Context, target: string, work: string,
   -- runner keys the checked core by the same digest, since its image
   -- names no path of the run (asserted above), and its debug sections,
   -- where musl's units still name one, are no part of the key
-  -- (build/core_image.tl). It keeps its verdicts in checked.db
+  -- (internal/build/core_image.tl). It keeps its verdicts in checked.db
   -- ([`suite_verdicts`]), and says which key parts a run that stands on
-  -- none reached (`--census`, build/test.tl).
+  -- none reached (`--census`, internal/build/test.tl).
   -- --all where it stands on no verdict (`stands`): CI is responsible for
   -- every test then, whatever its build directory holds.
   local checked_argv: mut {string} = { cosmic }
@@ -1491,7 +1491,7 @@ local function snapshot(c: Context, diagnostics: string, label: string,
   mkdir(out)
   -- The file, and beside it what SQLite reads with it: a rollback
   -- journal, or the write-ahead log the working database is kept in
-  -- (build/work.tl), which holds the commits not yet copied into the file.
+  -- (internal/build/work.tl), which holds the commits not yet copied into the file.
   local sidecars <const> = { "build.db-journal", "build.db-wal" }
   write(out .. "/build.db", read(BuildPaths.directory(c.root) .. "/build.db"))
   for _, name in ipairs(sidecars) do
@@ -1653,7 +1653,7 @@ local function boot(p: PlatformContext): integer
   local root = p.root
   assert(not assert(Fs.status(BuildPaths.directory(root) .. "/build.db")).exists, "build requires fresh working database")
   -- zig's caches are used where CI restored them: its global cache
-  -- (COSMIC_ZIG_GLOBAL_CACHE, build/zig.tl) and the project cache, the
+  -- (COSMIC_ZIG_GLOBAL_CACHE, internal/build/zig.tl) and the project cache, the
   -- zig-cache under COSMIC_ZIG_CACHE_SEED (see `operation`). Only a
   -- local run's is copied into the build directory, from the project cache
   -- COSMIC_ZIG_CACHE_FROM names, a developer's shared one.
@@ -1812,7 +1812,7 @@ end
 --- doc/testing.md's "checked narrowing"). A checked run stands on verdicts of its own, kept in `narrowing.db`
 --- ([`suite_verdicts`]): where [`stands`] says it may, it runs the tests whose key moved, else every test
 --- (`--all`). ci.yml runs it in the `narrowing` job, after `boot`. It need make no check that some test enters
---- each C function (build/test.tl): that check
+--- each C function (internal/build/test.tl): that check
 --- is held on this core by the linux-x86_64 leg's whole native suite in every
 --- run, since a checked run enters no C function a plain one does not:
 --- the tests that run differently in a checked run only skip there.
@@ -1908,7 +1908,7 @@ end
 
 --- What the candidate's own sandbox (core/process.h's `Sandbox`) can
 --- hold a child to on this worker, part by part, as
---- build/sandbox_probe.tl finds it, written to the run's summary: whether
+--- internal/build/sandbox_probe.tl finds it, written to the run's summary: whether
 --- a test run here could be confined to its declared inputs at all.
 --- Where COSMIC_CI_REQUIRE_SANDBOX=1 it fails when a part a confined test
 --- needs did not hold: ci.yml gives each Linux leg what the sandbox needs
@@ -1919,7 +1919,7 @@ local function phase_sandbox(p: PlatformContext): integer
   local c = p.operation
   local report = p.work .. "/sandbox-probe.md"
   local s = capture_small(c, "sandbox probe", { BuildPaths.directory(p.root) .. "/bin/cosmic",
-    "build/sandbox_probe.tl" }, report, sandbox_probe_timeout_ns)
+    "internal/build/sandbox_probe.tl" }, report, sandbox_probe_timeout_ns)
   if s ~= 0 then return s end
   local said = read(report)
   ContextEnv.summarize("## Sandbox probe (" .. c.worker .. ")\n\n" .. said .. "\n")
@@ -1987,7 +1987,7 @@ local function format_check(p: PlatformContext): integer
 end
 
 --- The release vendor libraries of every target, built and packed into
---- `<work>/vendor-libs` (build/vendor_libs.tl's `pack`): a bundle per
+--- `<work>/vendor-libs` (internal/build/vendor_libs.tl's `pack`): a bundle per
 --- target and the vendor-libs.pin naming them, which prerelease.yml
 --- publishes as the release of their key. A full run's x86_64 Linux leg
 --- runs it after `assemble`, which compiled them for every core, so
@@ -2009,7 +2009,7 @@ local function phase_vendor_libs(p: PlatformContext): integer
   if s ~= 0 then return s end
   local out = p.work .. "/vendor-libs"
   s = checked(c, "vendor library bundles",
-    { root .. "/bin/cosmic", "--standalone", root .. "/build/vendor_libs.tl", "pack", root,
+    { root .. "/bin/cosmic", "--standalone", root .. "/internal/build/vendor_libs.tl", "pack", root,
       built .. "/vendor-libs-manifest.tsv", built .. "/vendor-libs", out })
   if s ~= 0 then return s end
   write(out .. "/vendor-libs.source", "commit " .. commit .. "\n")
@@ -2201,14 +2201,14 @@ local function fixture_source(p: PlatformContext, destination: string): integer
 end
 
 --- Copies the leg's compiles and parses -- `env`'s COSMIC_BUILD_CACHE, or
---- the default file build/shared_compiles.tl names where it names none --
+--- the default file internal/build/shared_compiles.tl names where it names none --
 --- to `destination`, which must not exist: the self-rebuild and
 --- fixed-point fixtures' seed (COSMIC_FIXTURE_COMPILES). The leg's boot compiled the candidate
 --- into that file, so a tool it built rebuilding itself from the
 --- candidate's tree takes back every module it has not edited. A copy,
 --- taken through SQLite since the file is in WAL mode, so the rows the
 --- fixture's rebuilds write are never saved with the leg's. A row's
---- bytecode runs, so the file is held to what build/shared_compiles.tl
+--- bytecode runs, so the file is held to what internal/build/shared_compiles.tl
 --- holds it to before a build reads it: an absolute path, a file and
 --- no link, it and its directory this user's and writable by no one
 --- else. False and why
@@ -2536,7 +2536,7 @@ end
 
 --- What ci/run-local's `performance` phase runs: the performance lifecycle regression ([`fixtures/performance_test.tl`]) on
 --- the product, made from the booted tree (`build`) as `assemble` makes it, without the rest of `assemble` or `fixtures`.
---- A build-history break in build/perf.tl or the builds rows was found only in PR CI (#4742): this runs it on this
+--- A build-history break in internal/build/perf.tl or the builds rows was found only in PR CI (#4742): this runs it on this
 --- machine in a few minutes. The phase makes the product again, so run `assemble` again before a later `fixtures`.
 local function phase_performance(p: PlatformContext): integer
   -- Made again each time, as `self-rebuild` makes them: a product left by `assemble` or a run before is refused.

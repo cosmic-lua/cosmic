@@ -342,7 +342,7 @@ static long take (volatile long *ticks) {
   return __atomic_exchange_n(ticks, 0, __ATOMIC_SEQ_CST);
 }
 
-/* The first ordinal of a chunk numbered by instruction (build/lua_tail.tl's
+/* The first ordinal of a chunk numbered by instruction (internal/build/lua_tail.tl's
  * `ordinal_base`; core/coverage.c's ORDINAL_BASE is the same): a function
  * of such a chunk is defined on line ORDINAL_BASE + k, k the instructions
  * before its first, and holds no line information. */
@@ -747,7 +747,7 @@ static bool write_whole (int fd, const char *bytes, size_t size) {
  * relay at once cuts one: a line "cosmic-profile-chunk <id> <more> <size>",
  * where `id` names this profile among all written there (the pid and a
  * draw of the clock) and `more` is 1 before its last chunk and 0 at it,
- * then `size` bytes of the profile. [`build.test_worker`]'s `keep_relayed`
+ * then `size` bytes of the profile. [`internal.build.test_worker`]'s `keep_relayed`
  * joins them. A chunk not written ends the profile there: the reader finds
  * no last chunk of it. */
 static void relay_chunks (int fd, const char *bytes, size_t size) {

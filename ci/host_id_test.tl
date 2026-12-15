@@ -11,7 +11,7 @@ local HostId = require("ci.host_id")
 local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
 
---- The recorded hosts, which build/host_features_test.tl holds
+--- The recorded hosts, which internal/build/host_features_test.tl holds
 --- `declared_key.host_kernel` and `host_cpu` to as well.
 Test.policy{
   grants = { { path = "ci/testdata/host_features", letters = "r" } },

@@ -431,7 +431,7 @@ end
 local chunk_size = 1 << 16
 
 -- cosmic.fs reads and copies with loops of its own, not cosmic.stream's:
--- it is a harness module (build/harness_epoch.tl's `library`), and
+-- it is a harness module (internal/build/harness_epoch.tl's `library`), and
 -- requiring cosmic.stream would add it, cosmic.poll, cosmic.clock and the
 -- rest it requires to `library`, where an edit to any one moves every
 -- test key. cosmic.stream also requires cosmic.fs, so the require would

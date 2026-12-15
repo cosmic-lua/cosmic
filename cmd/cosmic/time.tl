@@ -52,7 +52,7 @@ local Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
 local Clock = require("cosmic.clock")
 local Time = require("cosmic.time")
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic time` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.

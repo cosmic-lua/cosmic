@@ -1,8 +1,8 @@
 /* The Unicode tables of core/regex.c, which includes this file: it is
  * built only there (the checks of each core C file read it alone, so each table is
- * marked unused for them). Made by build/unicode_tables.tl from Unicode 17.0.0's
+ * marked unused for them). Made by internal/build/unicode_tables.tl from Unicode 17.0.0's
  * CaseFolding.txt, DerivedGeneralCategory.txt and Scripts.txt (vendor/ucd-*):
- * do not edit it; `bin/cosmic build/write_unicode_tables.tl` writes it again. */
+ * do not edit it; `bin/cosmic internal/build/write_unicode_tables.tl` writes it again. */
 
 #include <stdint.h>
 

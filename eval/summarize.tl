@@ -23,7 +23,7 @@
 ---     cosmic --standalone eval/summarize.tl <arena>/transcript.jsonl
 ---
 --- [`summarize`] runs this on the bootstrap cosmic, as bin/vendor
---- runs build/vendor.tl: it requires `cosmic.*` modules only. The arena
+--- runs internal/build/vendor.tl: it requires `cosmic.*` modules only. The arena
 --- is the transcript's own directory, and the repository is found from
 --- this script's path, both with every link resolved.
 local Fs = require("cosmic.fs")

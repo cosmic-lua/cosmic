@@ -9,7 +9,7 @@ local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
 local Fake = require("cosmic.fake")
 -- Required, so the fake's main is of this test's closure.
-local _fake = require("build.proc_tool_fake")
+local _fake = require("internal.build.proc_tool_fake")
 -- In the closure, so the program the startup benches run finds them.
 local _json = require("cosmic.json")
 local _http = require("cosmic.http")
@@ -68,7 +68,7 @@ local function test_exec_hands_on_sigpipe_at_its_default(tmp: string)
   -- The program it becomes, and the child it feeds: a fake, which
   -- starts with no descriptors and no environment handed it, and says
   -- which signals it arrived ignoring.
-  local probe = assert(Fake.build(tmp .. "/fake", "build.proc_tool_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.proc_tool_fake"))
   local chunk = [[
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
@@ -114,7 +114,7 @@ end
 --- and, left out, this process's own.
 local function test_exec_takes_argv_and_the_whole_environment(tmp: string)
   local _ = Test.relaunch()
-  local probe = assert(Fake.build(tmp .. "/fake", "build.proc_tool_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.proc_tool_fake"))
   local given = becomes(tmp, probe, 'Proc.exec({ probe, "env-of", "FOO" }, { env = { FOO = "given" } })')
   assert(given == "FOO=given\n", given)
   local replaced = becomes(tmp, probe, 'Proc.exec({ probe, "env-of", "FOO" }, { env = { OTHER = "x" } })')

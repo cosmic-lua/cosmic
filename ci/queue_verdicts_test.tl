@@ -1,5 +1,5 @@
 --- [`QueueVerdicts.find`] against a fake API, and [`QueueVerdicts.merge`]
---- over caches of the shape build/shared_verdicts.tl keeps.
+--- over caches of the shape internal/build/shared_verdicts.tl keeps.
 local Fs = require("cosmic.fs")
 local GithubFake = require("ci.github_fake")
 local QueueVerdicts = require("ci.queue_verdicts")
@@ -215,7 +215,7 @@ local function test_an_entry_looks_back_along_the_queue()
     GithubFake.text(none.summaries))
 end
 
---- A cache with the table build/shared_verdicts.tl keeps, its rows by key
+--- A cache with the table internal/build/shared_verdicts.tl keeps, its rows by key
 --- and origin; `extra` adds a column the other side may lack.
 local function cache(path: string, rows: {string:string}, extra?: boolean)
   local db = assert(Sqlite.open(path, { writable = true }))

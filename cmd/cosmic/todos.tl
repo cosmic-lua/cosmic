@@ -1,20 +1,20 @@
---- The `todos` verb: its command line, and the listing of what [`build.todos`] indexes and blames. The other
---- commands (`items`, `add`, `search`, ...) are [`build.todo_items_cli`]'s.
+--- The `todos` verb: its command line, and the listing of what [`internal.build.todos`] indexes and blames. The other
+--- commands (`items`, `add`, `search`, ...) are [`internal.build.todo_items_cli`]'s.
 
 local Clock = require("cosmic.clock")
-local Code = require("build.todo_code")
+local Code = require("internal.build.todo_code")
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local Items = require("build.todo_items_cli")
+local Items = require("internal.build.todo_items_cli")
 local Verb = require("cmd.cosmic.help.todos")
-local clock = require("build.clock")
-local logger = require("build.logger")
-local narrow = require("build.narrow")
-local plural = require("build.plural")
-local reboot = require("build.reboot")
-local todos = require("build.todos")
-local todo_scan = require("build.todo_scan")
+local clock = require("internal.build.clock")
+local logger = require("internal.build.logger")
+local narrow = require("internal.build.narrow")
+local plural = require("internal.build.plural")
+local reboot = require("internal.build.reboot")
+local todos = require("internal.build.todos")
+local todo_scan = require("internal.build.todo_scan")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local log = logger.log
 
@@ -24,7 +24,7 @@ local record verb
   run: function(argv: {string}, at?: string, seen?: reboot.Seen): integer
 end
 
---- Whether `miss` is one `todos` names: not a bare `TODO` in Markdown ([`build.todos`] reads them).
+--- Whether `miss` is one `todos` names: not a bare `TODO` in Markdown ([`internal.build.todos`] reads them).
 local function shown_miss(miss: todos.Miss): boolean
   return miss.spelling ~= "TODO" or miss.file:match("%.md$") == nil
 end
@@ -167,7 +167,7 @@ end
 --- unchecked ([`reboot.unchecked`]), it lists what is committed there
 --- (`read`), staging nothing and waiting for none.
 --- @param argv the command line, re-entered if this binary embeds a
----   stale copy of [`cmd.cosmic.todos`] itself -- see [`build.reboot.stale_exit`]
+---   stale copy of [`cmd.cosmic.todos`] itself -- see [`internal.build.reboot.stale_exit`]
 --- @param at the tree, the working directory by default
 --- @param seen how a test has the check see the running tool ([`reboot.Seen`])
 function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
@@ -205,9 +205,9 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     end)
   end
   -- TODO: list TODOs when only the core is stale, since nothing here
-  -- runs it: after a C edit build.reboot's guard boots before any verb
+  -- runs it: after a C edit internal.build.reboot's guard boots before any verb
   -- goes on (or refuses, under COSMIC_AUTO_BOOT=0). A read-only verb
-  -- could go on once the Teal side is fresh, which build.reboot's
+  -- could go on once the Teal side is fresh, which internal.build.reboot's
   -- state_of would have to tell apart from both.
   local code = reboot.stale_exit(argv, true, root, seen)
   if code ~= nil then
@@ -320,7 +320,7 @@ end
 
 --- The slot of the command word in `argv` (`cosmic todos [--overlay DIR] <command> ...`): from it on, the
 --- words are the command's own, so `cosmic todos promote --help` is `promote`'s help, which
---- [`build.todo_items_cli`] prints, rather than the verb's. nil for `list`, which the verb's help
+--- [`internal.build.todo_items_cli`] prints, rather than the verb's. nil for `list`, which the verb's help
 --- describes, and for a line that names no command.
 --- @param argv the command line, the verb first
 local function command_slot(argv: {string}): integer?
@@ -344,7 +344,7 @@ verb.spec = {
   name = "todos",
   summarizes_failure = true,
   guide = "none: lists the tree's TODO comments for its maintainers, described by `cosmic help todos`",
-  tests = { "cmd.cosmic.todos_test", "build.todos_git_test", "build.rebuild_lock_tool_test" },
+  tests = { "cmd.cosmic.todos_test", "internal.build.todos_git_test", "internal.build.rebuild_lock_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   program_slot = command_slot,
   bare = false,

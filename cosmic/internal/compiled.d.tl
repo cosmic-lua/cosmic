@@ -3,7 +3,7 @@
 --- global `load` refuses the mode that reads them, so a chunk of text a program loads cannot spell either. It is also
 --- the one loader of bytecode ([`load_binary`]): the global `load` takes text alone, since Lua checks no bytecode. Only the
 --- modules that load what the compiler wrote may require this one (the tree check `requirers`), and a program outside
---- the tree is refused its `require` ([`build.project_refusals`]).
+--- the tree is refused its `require` ([`internal.build.project_refusals`]).
 --- @kind binding
 
 local record compiled

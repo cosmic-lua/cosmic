@@ -11,7 +11,7 @@ local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local Fake = require("cosmic.fake")
-local test_child = require("build.test_child")
+local test_child = require("internal.build.test_child")
 local testing = require("cosmic.internal.testing")
 
 --- The declared scratch; this program, which the child runs; and

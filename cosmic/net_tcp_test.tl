@@ -3,7 +3,7 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
-local unix_socket = require("build.unix_socket")
+local unix_socket = require("internal.build.unix_socket")
 local sys = require("cosmic.sys")
 local Clock = require("cosmic.clock")
 

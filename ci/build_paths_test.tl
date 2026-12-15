@@ -6,8 +6,8 @@ local Test = require("cosmic.test")
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
 local function source(path: string, body: string, environment?: boolean)
-  assert(Fs.mkdirs(path .. "/build"))
-  assert(Fs.write(path .. "/build/paths.tl", (if environment == true then 'local Env = require("cosmic.env")\n' else "" end) .. [[
+  assert(Fs.mkdirs(path .. "/internal/build"))
+  assert(Fs.write(path .. "/internal/build/paths.tl", (if environment == true then 'local Env = require("cosmic.env")\n' else "" end) .. [[
 local Fs = require("cosmic.fs")
 local record Paths end
 function Paths.main(_argv: {string}): integer
@@ -58,6 +58,6 @@ end
 
 --- A file run standalone by the driver's own path is not the helper's to start: the words refuse it.
 local function test_the_driver_does_not_run_a_file_standalone()
-  Test.raises(function() BuildPaths.driver({ "--standalone", "build/paths.tl" }, {}) end,
+  Test.raises(function() BuildPaths.driver({ "--standalone", "internal/build/paths.tl" }, {}) end,
     "does not run a file standalone")
 end

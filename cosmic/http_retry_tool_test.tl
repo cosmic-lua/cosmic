@@ -8,13 +8,13 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local _ = require("build.standalone")
+local _ = require("internal.build.standalone")
 --- What the scripts its tests run standalone require, which a child
 --- is typed and run against only where the closure holds it (`lua`).
 local type _ = require("cosmic.http")
 
 --- The program itself, which a test starts only to run a script
---- standalone (`lua`, [`build.standalone`]).
+--- standalone (`lua`, [`internal.build.standalone`]).
 Test.policy{ profiles = { "cosmic" } }
 
 --- A request that is told to wait 30 seconds before its retry is ended

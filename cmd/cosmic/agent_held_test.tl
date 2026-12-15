@@ -9,9 +9,9 @@
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local searchable = require("build.searchable")
+local searchable = require("internal.build.searchable")
 local sys = require("cosmic.sys")
-local ChildPolicy = require("build.child_policy_fixture")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 
 Test.policy{
   profiles = { "system", "cosmic" },

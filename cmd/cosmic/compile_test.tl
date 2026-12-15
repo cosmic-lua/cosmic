@@ -7,8 +7,8 @@ local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local compile = require("cmd.cosmic.compile")
-local Grammar = require("build.compile_grammar")
-local bare = require("build.bare")
+local Grammar = require("internal.build.compile_grammar")
+local bare = require("internal.build.bare")
 
 -- With no declaration file named the files are typed against the declarations the tool carries, which only a worker that holds
 -- the tool's database ("cosmic") has.

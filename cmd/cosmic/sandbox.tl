@@ -55,7 +55,7 @@
 --- its own, not through the program's pty. A `https_proxy` of this process's
 --- is the relay's upstream, which it says once as it starts.
 --- `cosmic sandbox connect HOST PORT`, the word right after the verb, is the
---- relay's SOCKS5 client ([`build.sandbox_connect`]), which ssh's
+--- relay's SOCKS5 client ([`internal.build.sandbox_connect`]), which ssh's
 --- ProxyCommand runs inside the sandbox; a program of that name is run after
 --- an option or a `--`.
 ---
@@ -84,10 +84,10 @@ local sys = require("cosmic.sys")
 local Defer = require("cosmic.defer")
 local Compiled = require("cosmic.internal.compiled")
 local Globals = require("cosmic.internal.globals")
-local bare = require("build.bare")
-local connect_client = require("build.sandbox_connect")
-local plural = require("build.plural")
-local standalone = require("build.standalone")
+local bare = require("internal.build.bare")
+local connect_client = require("internal.build.sandbox_connect")
+local plural = require("internal.build.plural")
+local standalone = require("internal.build.standalone")
 local HeldRun = require("cosmic.sandbox.held_run")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
@@ -103,7 +103,7 @@ local record verb
     --- it is when nil.
     run?: function(argv: {string}, opts: Child.Options): Child.Result?, string
     --- Runs `cosmic sandbox connect`'s client on the words after `connect`
-    --- and returns its exit status, as [`build.sandbox_connect`]'s `run`
+    --- and returns its exit status, as [`internal.build.sandbox_connect`]'s `run`
     --- does, which is what it is when nil.
     connect?: function(args: {string}): integer
     --- Standard input, for `--database -`; [`bare.stdin`] when nil.
@@ -798,8 +798,8 @@ end
 verb.spec = {
   name = "sandbox",
   guide = "a program held to what you grant it",
-  tests = { "cmd.cosmic.sandbox_test", "cmd.cosmic.sandbox_tool_test", "build.sandbox_connect_test",
-    "build.sandbox_connect_tool_test", "cmd.cosmic.sandbox_seal_tool_test",
+  tests = { "cmd.cosmic.sandbox_test", "cmd.cosmic.sandbox_tool_test", "internal.build.sandbox_connect_test",
+    "internal.build.sandbox_connect_tool_test", "cmd.cosmic.sandbox_seal_tool_test",
     "cmd.cosmic.sandbox_closure_tool_test", "cmd.cosmic.sandbox_refusal_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,

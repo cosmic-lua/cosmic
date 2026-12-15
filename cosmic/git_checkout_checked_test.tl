@@ -6,7 +6,7 @@
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
-local GitFixture = require("build.git_fixture")
+local GitFixture = require("internal.build.git_fixture")
 local Test = require("cosmic.test")
 local testing = require("cosmic.internal.testing")
 

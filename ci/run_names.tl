@@ -5,10 +5,10 @@
 --- own switches -- but those of `kept`. `exact` holds systemd's per-unit
 --- ones where a runner is a service, CI, and the container's HOSTNAME
 --- (its ID, new every job); `kept` holds COSMIC_CI_REQUIRE_SANDBOX,
---- which a test reads (build/sandboxed_verdicts_test.tl).
+--- which a test reads (internal/build/sandboxed_verdicts_test.tl).
 ---
 --- Data alone, in run_names.json beside this module: the tree's own
---- build/ci_tree_test.tl, which cannot require a module of ci/, reads it
+--- internal/build/ci_tree_test.tl, which cannot require a module of ci/, reads it
 --- to find a tree source that names one of them.
 local DataPath = require("ci.data_path")
 local Fs = require("cosmic.fs")

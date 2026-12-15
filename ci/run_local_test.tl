@@ -229,10 +229,10 @@ local function checkout(tmp: string): string, {string:string}
   assert(Fs.mkdirs(root .. "/o/bin"))
   assert(Fs.mkdirs(root .. "/ci"))
   assert(Fs.write(root .. "/ci/driver.tl", "fixture driver\n"))
-  assert(Fs.mkdirs(root .. "/build"))
+  assert(Fs.mkdirs(root .. "/internal/build"))
   -- The checkout builds in its o/, where the phase tool is; a candidate under the cache its driver is given, as
-  -- build/paths.tl names a build directory outside its project.
-  assert(Fs.write(root .. "/build/paths.tl", [[
+  -- internal/build/paths.tl names a build directory outside its project.
+  assert(Fs.write(root .. "/internal/build/paths.tl", [[
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local record Paths end
@@ -444,7 +444,7 @@ end
 --- A candidate whose last build directory cannot be named is not left for a named phase to run on that build.
 local function test_a_candidate_whose_build_directory_is_not_named_is_removed(tmp: string)
   local root, env = checkout(tmp)
-  assert(Fs.write(root .. "/build/paths.tl", [[
+  assert(Fs.write(root .. "/internal/build/paths.tl", [[
 local Fs = require("cosmic.fs")
 local record Paths end
 function Paths.main(argv: {string}): integer

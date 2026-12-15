@@ -1,6 +1,6 @@
 --- Tests of [`lang.boundary_checks`] and of the list of typed parameters the checker keeps ([`Check.Checked.boundaries`]):
 --- which parameters are listed, what each is named for, and the statement written for a function. What the code generator
---- does with the statements is in [`lang.codegen_test`]; the run end to end in [`build.boundary_hook_tool_test`].
+--- does with the statements is in [`lang.codegen_test`]; the run end to end in [`internal.build.boundary_hook_tool_test`].
 local BoundaryChecks = require("lang.boundary_checks")
 local Boundaries = require("lang.boundaries")
 local Hash = require("cosmic.hash")
@@ -322,7 +322,7 @@ local SAMPLES <const>: {string} = {
 
 -- The statement's test is the hook's own: for every set of kinds a parameter may be declared with and every kind of
 -- value, the test is true exactly where the worker's hook would record a violation (a value none of the kinds admits;
--- "integer" admits no float, whole or not). [`build.boundary_hook_tool_test`] and [`lang.boundaries_fuzz_test`] hold the
+-- "integer" admits no float, whole or not). [`internal.build.boundary_hook_tool_test`] and [`lang.boundaries_fuzz_test`] hold the
 -- hook itself to the same kinds; this test plants no row of its own in a checked run's report.
 local function test_the_inline_test_is_true_exactly_where_the_hook_records_a_violation()
   local hasher = assert(Hash.hasher("sha256"))
@@ -345,7 +345,7 @@ local function test_the_inline_test_is_true_exactly_where_the_hook_records_a_vio
           " f(x, " .. test .. ")"
         local feed = assert(load(source, "=sample"))
         feed(function(value: any, answer: boolean)
-          -- What the hook admits ([`build.test_worker`]'s): a value of one of the kinds, "integer" for a number that
+          -- What the hook admits ([`internal.build.test_worker`]'s): a value of one of the kinds, "integer" for a number that
           -- `math.type` says is one.
           local admitted = false
           for _, kind in ipairs(list) do

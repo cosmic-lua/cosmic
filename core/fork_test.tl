@@ -6,7 +6,7 @@
 local sys = require("cosmic.sys")
 local process = require("cosmic.internal.process")
 local testing = require("cosmic.internal.testing")
-local status_of = require("build.fork_fixture").status_of
+local status_of = require("internal.build.fork_fixture").status_of
 
 --- The child is a copy that runs on from the call: it sees the parent's
 --- values, gets 0 from the call, has a pid of its own, and what it writes

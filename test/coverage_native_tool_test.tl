@@ -7,11 +7,11 @@ local Child = require("cosmic.child")
 local Coverage = require("cosmic.coverage")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local _ = require("build.standalone")
+local _ = require("internal.build.standalone")
 local Clock = require("cosmic.clock")
 
 --- The program itself, which its test starts to run a file `--standalone`
---- ([`build.standalone`]).
+--- ([`internal.build.standalone`]).
 Test.policy{ profiles = { "cosmic" } }
 
 --- A process's first window keeps the C that ran before it opened --

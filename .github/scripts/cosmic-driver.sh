@@ -14,7 +14,7 @@
 # ci/bootstrap-files.txt. ci/ is a part of the checkout's tree, whose modules
 # are ci.*, so the pin runs the CI driver from a copy of it,
 # $RUNNER_TEMP/ci-stage/ci, made again each time: `cosmic-ci <command>` runs
-# ci/driver.tl there (build/fix/pinned_ci.tl checks the same copy locally).
+# ci/driver.tl there (internal/build/fix/pinned_ci.tl checks the same copy locally).
 # `zig-cache` also points the job's later steps at the caches the platform
 # job restores.
 set -eu
@@ -69,8 +69,8 @@ if [ "${1-}" = zig-cache ]; then
   # host's path, which does not exist there, so the seed would not be
   # found and the leg would recompile vendor/ and core/ each run.
   echo "COSMIC_ZIG_CACHE_SEED=$RUNNER_TEMP/zig-build" >> "$GITHUB_ENV"
-  # The test verdicts every checkout shares (build/shared_verdicts.tl),
-  # keyed by what each test declares (build/declared_key.tl), kept in a
+  # The test verdicts every checkout shares (internal/build/shared_verdicts.tl),
+  # keyed by what each test declares (internal/build/declared_key.tl), kept in a
   # cache of their own that ci.yml restores before the leg's suites and
   # saves after them, each leg its own, trimmed to what the run reached
   # where it passed (ci/verdicts.tl). Whether a suite stands on
@@ -82,7 +82,7 @@ if [ "${1-}" = zig-cache ]; then
   # The portable suite stands on this file too (`suite_verdicts`).
   echo "COSMIC_VERDICT_CACHE=$RUNNER_TEMP/verdicts/verdicts.db" >> "$GITHUB_ENV"
   # The compiles and parses every build of the leg shares
-  # (build/shared_compiles.tl), in a cache of their own that ci.yml
+  # (internal/build/shared_compiles.tl), in a cache of their own that ci.yml
   # restores before the leg's builds and saves after them, trimmed to
   # what the run used; the fixtures, which check what a fresh tree
   # compiles, share none (ci/orchestration.tl's `fixture`),

@@ -2,7 +2,7 @@
 --- otherwise start the binary only to see what a verb prints and exits
 --- with. This avoids a process start and keeps the verb's coverage in
 --- the caller's test. Either form can stand on its declared inputs
---- ([`build.test`]); a process is needed where the isolation below demands it.
+--- ([`internal.build.test`]); a process is needed where the isolation below demands it.
 ---
 --- The run is the binary's own: [`cmd.cosmic.dispatch`]'s `main`, given the
 --- command line, in the directory asked for, with descriptors 1 and 2
@@ -33,9 +33,9 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Store = require("cosmic.store")
 local dispatch = require("cmd.cosmic.dispatch")
-local exit_status = require("build.exit_status")
+local exit_status = require("internal.build.exit_status")
 local sys = require("cosmic.sys")
-local logger = require("build.logger")
+local logger = require("internal.build.logger")
 
 local record invoke
   --- How to run.

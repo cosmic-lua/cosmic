@@ -32,8 +32,8 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Stream = require("cosmic.stream")
-local bare = require("build.bare")
-local plural = require("build.plural")
+local bare = require("internal.build.bare")
+local plural = require("internal.build.plural")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic hash` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.

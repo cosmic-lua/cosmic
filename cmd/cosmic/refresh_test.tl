@@ -7,7 +7,7 @@
 local Verb = require("cmd.cosmic.help.refresh")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local Vendor = require("build.vendor")
+local Vendor = require("internal.build.vendor")
 local refresh = require("cmd.cosmic.refresh")
 
 --- The vendored bundle, and the tzdata PIN whose rules a refresh keeps.

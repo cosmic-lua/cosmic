@@ -31,5 +31,5 @@ chmod 4755 "$proof/setuid-probe"
 export COSMIC_AUTO_BOOT=0
 for mode in success groups gid uid caps nnp capture restore; do
   timeout 20 "$output/credentials-probe" setup "$mode" "$output/bin/cosmic" \
-    "$root/build/credentials_proof.tl" "$proof/helper" "$proof"
+    "$root/internal/build/credentials_proof.tl" "$proof/helper" "$proof"
 done

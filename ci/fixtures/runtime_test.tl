@@ -314,7 +314,7 @@ local function test_runtime_environment_scrubbing(tmp: string)
     argv[#argv + 1] = name
   end
 
-  -- probe.tl's require("build.artifact") and require("test.portable")
+  -- probe.tl's require("internal.build.artifact") and require("test.portable")
   -- resolve relative to the process cwd, so this (like every other probe.tl
   -- invocation here) runs from `tool`, not `work`.
   local outcome = Fixture.run("environment-clean", argv, tool, diagnostics,
@@ -562,7 +562,7 @@ local function test_runtime_warm_core_stamp_and_repair(tmp: string)
   -- An entry damaged with its old modification time kept is not newer
   -- than its stamp, so the warm start runs it: startup hashes it, removes
   -- it and its stamp, and exits 2, and the next start extracts it again.
-  -- Only the default leaf under HOME starts warm (build/launcher.tl).
+  -- Only the default leaf under HOME starts warm (internal/build/launcher.tl).
   local home = work .. "/home"
   local default: mut {string:string} = {}
   for name, value in pairs(Fixture.environment({ HOME = home, XDG_CACHE_HOME = home .. "/.cache" })) do

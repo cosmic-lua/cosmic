@@ -6,7 +6,7 @@
 local Cover = require("lang.lexer_cover")
 local Fuzz = require("cosmic.fuzz")
 local Lexer = require("lang.lexer")
-local Sources = require("build.lexer_sources")
+local Sources = require("internal.build.lexer_sources")
 
 local function fuzz_the_tokens_tile_the_source_and_every_error_says_how_to_fix_it(): Fuzz.Target
   return Fuzz.target({

@@ -322,7 +322,7 @@ local function test_signals_while_the_stub_is_decoding(tmp: string)
 end
 
 --- The cost of a signed stub's first exec on macOS, which the launcher's
---- TODO (build/launcher.tl) waits on: the stub the launcher would cut out is
+--- TODO (internal/build/launcher.tl) waits on: the stub the launcher would cut out is
 --- written to a new file and run with no arguments, which it refuses with its
 --- usage status, then run again. The first run pays for validating the
 --- signature of a binary no process has run; the second runs the same file.

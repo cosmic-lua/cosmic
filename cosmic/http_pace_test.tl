@@ -4,7 +4,7 @@
 --- the clock around it.
 
 local Clock = require("cosmic.clock")
-local interrupt_fixture = require("build.interrupt_fixture")
+local interrupt_fixture = require("internal.build.interrupt_fixture")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")

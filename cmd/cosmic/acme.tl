@@ -54,7 +54,7 @@ local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Key = require("cosmic.key")
 local sys = require("cosmic.sys")
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic acme` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.

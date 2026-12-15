@@ -10,10 +10,10 @@ local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local searchable = require("build.searchable")
+local searchable = require("internal.build.searchable")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
-local confine = require("build.confine")
+local confine = require("internal.build.confine")
 
 --- The temporary directory, and `nest`, which a start of `isolate` file
 --- checks for as a root of its own.

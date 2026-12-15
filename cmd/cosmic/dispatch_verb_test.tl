@@ -3,7 +3,7 @@
 --- The verb runs in this process ([`cmd.cosmic.invoke`]), and the modules it loaded are read after it. A child that ran it
 --- would name [`cmd.cosmic.dispatch`] in the module its chunk requires. The checker types that module from its sources at
 --- every start of the child, which loads the whole compiler's closure and costs seconds of CPU time before the first
---- line. [`build.dispatch_tool_test`] holds the `-e` path. This module keeps one verb-running test, because
+--- line. [`internal.build.dispatch_tool_test`] holds the `-e` path. This module keeps one verb-running test, because
 --- `package.loaded` is shared by the tests of a process.
 
 local invoke = require("cmd.cosmic.invoke")

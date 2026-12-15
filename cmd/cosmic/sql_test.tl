@@ -2,8 +2,8 @@ local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
 local Sqlite = require("cosmic.sqlite")
 local sql = require("cmd.cosmic.sql")
-local bare = require("build.bare")
-local support = require("build.test_support_fixture")
+local bare = require("internal.build.bare")
+local support = require("internal.build.test_support_fixture")
 
 local function argv_of(words: {string}): {string}
   local argv: mut {string} = { "sql" }
@@ -300,7 +300,7 @@ end
 
 --- `--build` reads a working database of another schema, another
 --- tool's, as it is, and says once that it does: every other verb reads
---- none of one ([`build.work.tell_other_schema`]).
+--- none of one ([`internal.build.work.tell_other_schema`]).
 local function test_build_says_it_reads_a_database_of_another_schema()
   local root = support.sql_project()
   local working = support.build_dir(root) .. "/build.db"

@@ -60,7 +60,7 @@ local function controller(): string
 end
 
 -- One real timestamp-settlement wait, shared by the four fixtures, adds two
--- seconds of setup (build/perf.tl's `fixture_sources`). Six pairs
+-- seconds of setup (internal/build/perf.tl's `fixture_sources`). Six pairs
 -- still cross the three-warmup boundary and run both orders; the checked core
 -- executes 36 sampled commands. Keep its child deadline below the driver's
 -- 60-second per-test bound so diagnostics can be checked.
@@ -100,8 +100,8 @@ local function test_independent_fixture_histories_match_through_warmups_and_samp
     assert(recorded ~= nil and recorded.id == name and recorded.root == root .. "/" .. name)
   end
   for _, phase in ipairs({ "aa", "ab" }) do
-    -- The fixture's build directory, beside it (the tree's build/perf.tl
-    -- gives each COSMIC_BUILD_HOME=<fixture>-build), as build/paths.tl names it.
+    -- The fixture's build directory, beside it (the tree's internal/build/perf.tl
+    -- gives each COSMIC_BUILD_HOME=<fixture>-build), as internal/build/paths.tl names it.
     local real = (assert(sys.realpath(tmp .. "/results")))
     local built = real .. "/" .. phase .. "-a-build/" .. Hash.hex_sha256(real .. "/" .. phase .. "-a")
     local observations, observed_trouble: {Observation}?, string = Shape.decode_into(

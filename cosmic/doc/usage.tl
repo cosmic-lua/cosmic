@@ -39,7 +39,7 @@ local function has_catalog(db: Sqlite.Handle): boolean?, string
   return held, ""
 end
 
---- The entries of the catalog rows of kind `code` ([`build.error_catalog`]) that `where` selects, from the first database
+--- The entries of the catalog rows of kind `code` ([`internal.build.error_catalog`]) that `where` selects, from the first database
 --- that holds any: the rule behind a code of the checker, its reason and its fix, in the text of the row. None in a
 --- program's own view ([`Doc.program`]): its users are asked about the program, not the checker the tool documents,
 --- so it finds no code, built or run from its source.

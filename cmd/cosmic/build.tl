@@ -1,20 +1,20 @@
 --- The `build` verb: its command line, parsed once, and the run that answers it. The library it calls is
---- [`build.embed`], which boot, the store and the tests share.
+--- [`internal.build.embed`], which boot, the store and the tests share.
 
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Verb = require("cmd.cosmic.help.build")
-local artifact = require("build.artifact")
-local build_paths = require("build.paths")
-local clock = require("build.clock")
-local embed = require("build.embed")
-local exit_status = require("build.exit_status")
-local type importer = require("build.importer")
-local logger = require("build.logger")
+local artifact = require("internal.build.artifact")
+local build_paths = require("internal.build.paths")
+local clock = require("internal.build.clock")
+local embed = require("internal.build.embed")
+local exit_status = require("internal.build.exit_status")
+local type importer = require("internal.build.importer")
+local logger = require("internal.build.logger")
 local log = logger.log
-local narrow = require("build.narrow")
-local tree = require("build.tree")
+local narrow = require("internal.build.narrow")
+local tree = require("internal.build.tree")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 local record verb
@@ -64,7 +64,7 @@ local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: 
         "it takes --out alone")
     return 2
   end
-  local code = require("build.reboot").stale_exit(argv, false, root)
+  local code = require("internal.build.reboot").stale_exit(argv, false, root)
   if code ~= nil then return code end
   local tool, trouble = embed.tree_tool(root, out)
   if tool == nil then
@@ -189,7 +189,7 @@ verb.run = run
 verb.spec = {
   name = "build",
   guide = "none: builds a program for shipping, which doc/guides/internal/portable-runtime.md covers; the quickstart does not",
-  tests = { "build.embed_test", "cmd.cosmic.embed_tool_test", "cmd.cosmic.embed_portable_tool_test" },
+  tests = { "internal.build.embed_test", "cmd.cosmic.embed_tool_test", "cmd.cosmic.embed_portable_tool_test" },
   run = function(argv: {string}): integer return run(argv) end,
   bare = false,
   takes = "the files or directories to act on",

@@ -61,9 +61,9 @@ local Flags = require("cosmic.flags")
 local Rand = require("cosmic.rand")
 local type Failure = require("cosmic.failure")
 local Clock = require("cosmic.clock")
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
-local plural = require("build.plural")
+local plural = require("internal.build.plural")
 
 --- The `cosmic rand` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb

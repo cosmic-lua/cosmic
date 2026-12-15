@@ -3,7 +3,7 @@
 --- choice and of its reply. The request is checked against the relay's
 --- own reader of it, and each reader at every cut of its input.
 
-local Fixture = require("build.relay_wire_fixture")
+local Fixture = require("internal.build.relay_wire_fixture")
 local Wire = require("cosmic.internal.relay_wire")
 
 --- What `feed`, a fresh reader's, returns for `input` fed whole, in

@@ -7,7 +7,7 @@ local Clock = require("cosmic.clock")
 local Dev = require("cosmic.web.dev")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local fixture = require("build.child_lua_fixture")
+local fixture = require("internal.build.child_lua_fixture")
 local sys = require("cosmic.sys")
 
 Test.policy{ profiles = { "cosmic" } }

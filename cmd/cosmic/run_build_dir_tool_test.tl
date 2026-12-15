@@ -1,14 +1,14 @@
 --- `cosmic <file.tl>`, run as this program, where the tree cannot be
 --- written (another user's, a read-only checkout): it builds, as every
 --- tree does, in a build directory of this user's cache of its own for
---- the tree ([`build.paths`]), and reuses it the next run.
+--- the tree ([`internal.build.paths`]), and reuses it the next run.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local build_paths = require("build.paths")
+local build_paths = require("internal.build.paths")
 
 --- The program itself, which builds the tree around the file it runs.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }

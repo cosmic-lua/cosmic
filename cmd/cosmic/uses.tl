@@ -1,5 +1,5 @@
 --- The `uses` verb: its command line, and what it prints of where the tree's symbols are used, from the databases
---- [`build.docs`] opens.
+--- [`internal.build.docs`] opens.
 
 local Clock = require("cosmic.clock")
 local Doc = require("cosmic.doc")
@@ -8,11 +8,11 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
 local UsesCommand = require("cmd.cosmic.help.uses")
-local clock = require("build.clock")
-local docs = require("build.docs")
+local clock = require("internal.build.clock")
+local docs = require("internal.build.docs")
 local docs_verb = require("cmd.cosmic.docs")
-local logger = require("build.logger")
-local narrow = require("build.narrow")
+local logger = require("internal.build.logger")
+local narrow = require("internal.build.narrow")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local log = logger.log
 
@@ -36,7 +36,7 @@ end
 --- and where it is used: `(used nowhere)`, `(used by its own file)`, `(used by tests)` or `(used by its own file and
 --- tests)`. With `--json` each is a line of JSON instead: `path`, `line`, `module`, `symbol`, `own_file` and `tests`.
 local function run_unused(words: {string}, json: boolean): integer
-  local built, build_trouble = require("build.rebuild").here_built("uses")
+  local built, build_trouble = require("internal.build.rebuild").here_built("uses")
   local started = Clock.monotonic_ns()
   local sources = docs.databases()
   local stale = docs_verb.stale_note("uses", built, build_trouble, sources)
@@ -93,7 +93,7 @@ local function run_uses(argv: {string}): integer
     return 2
   end
   if parsed.set["--unused"] == true then
-    local exit = require("build.reboot").stale_exit(argv, true)
+    local exit = require("internal.build.reboot").stale_exit(argv, true)
     if exit ~= nil then return exit end
     return run_unused(parsed.words, parsed.set["--json"] == true)
   end
@@ -103,11 +103,11 @@ local function run_uses(argv: {string}): integer
         "or which file (doc/writing.md, doc/writing.md#heading)")
     return 2
   end
-  local exit = require("build.reboot").stale_exit(argv, true)
+  local exit = require("internal.build.reboot").stale_exit(argv, true)
   if exit ~= nil then
     return exit
   end
-  local built, build_trouble = require("build.rebuild").here_built("uses")
+  local built, build_trouble = require("internal.build.rebuild").here_built("uses")
   local started = Clock.monotonic_ns()
   local sources = docs.databases()
   local stale = docs_verb.stale_note("uses", built, build_trouble, sources)
@@ -163,7 +163,7 @@ uses_verb.spec = {
   name = "uses",
   summarizes_failure = true,
   guide = "looking up a symbol and where it is used",
-  tests = { "build.docs_test" },
+  tests = { "internal.build.docs_test" },
   run = run_uses,
   bare = false,
   reads = true,

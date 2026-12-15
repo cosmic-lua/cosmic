@@ -7,7 +7,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
-local tool_fixture = require("build.tool_fixture")
+local tool_fixture = require("internal.build.tool_fixture")
 
 --- The program itself, which its tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -73,7 +73,7 @@ local function test_help_names_the_verb_and_its_options(tmp: string)
   assert(ran.out:find("cosmic time", 1, true) and ran.out:find("--disambiguate", 1, true), ran.out)
 end
 
---- `time` reads no standard input, so a run of it loads no [`cosmic.stream`], which [`build.bare`] requires only for a
+--- `time` reads no standard input, so a run of it loads no [`cosmic.stream`], which [`internal.build.bare`] requires only for a
 --- verb that does: a command line pays at its start for every module it loads.
 local function test_time_loads_no_stream(tmp: string)
   local env = Test.environment()
@@ -83,6 +83,6 @@ local function test_time_loads_no_stream(tmp: string)
   local r = assert(Child.run(started.argv, started.options))
   assert(r.ok, tostring(r.stdout) .. tostring(r.stderr))
   local loaded = tool_fixture.loaded(tmp .. "/prof")
-  assert(loaded["build.bare"] == true, "the run's profile names no load of build.bare")
+  assert(loaded["internal.build.bare"] == true, "the run's profile names no load of internal.build.bare")
   assert(loaded["cosmic.stream"] ~= true, "time loaded cosmic.stream")
 end

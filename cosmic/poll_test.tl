@@ -1,6 +1,6 @@
 local Array = require("cosmic.array")
 local Defer = require("cosmic.defer")
-local support = require("build.test_support_fixture")
+local support = require("internal.build.test_support_fixture")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local Clock = require("cosmic.clock")

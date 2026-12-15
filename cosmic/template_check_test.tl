@@ -12,10 +12,10 @@
 -- grammar's, and the guarantee these tests hold, that a slot of the wrong safe type is refused, is the checker's.
 local Fs = require("cosmic.fs")
 local Html = require("cosmic.html")
-local GrammarMode = require("build.grammar_mode")
+local GrammarMode = require("internal.build.grammar_mode")
 local Test = require("cosmic.test")
-local importer = require("build.importer")
-local work = require("build.work")
+local importer = require("internal.build.importer")
+local work = require("internal.build.work")
 
 -- Its builds word hints of the store's catalog and examples.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, store_text = true }

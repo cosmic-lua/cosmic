@@ -9,7 +9,7 @@ local Server = require("cosmic.http.server")
 local Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
-local _ = require("build.standalone")
+local _ = require("internal.build.standalone")
 local sys = require("cosmic.sys")
 local Clock = require("cosmic.clock")
 local Url = require("cosmic.url")
@@ -26,7 +26,7 @@ local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
 end
 
 --- A server on the worker's own loopback, and the program itself,
---- started to run a script `--standalone` ([`build.standalone`]).
+--- started to run a script `--standalone` ([`internal.build.standalone`]).
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" } }
 
 --- cosmic.http's client and server speak the same HTTP/1.1: a GET, a

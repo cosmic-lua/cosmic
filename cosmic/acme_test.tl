@@ -1,5 +1,5 @@
 --- Proves [`cosmic.acme`] against the fake ACME server of
---- build/acme_fixture.tl: every request it sends is a JWS whose
+--- internal/build/acme_fixture.tl: every request it sends is a JWS whose
 --- signature, nonce and URL the server checks, and the certificate
 --- signing request it finalizes with is read back and its signature
 --- checked.
@@ -13,8 +13,8 @@ local Http = require("cosmic.http")
 local Key = require("cosmic.key")
 local Test = require("cosmic.test")
 local Json = require("cosmic.json")
-local acme_fixture = require("build.acme_fixture")
-local rsa_fixture = require("build.rsa_fixture")
+local acme_fixture = require("internal.build.acme_fixture")
+local rsa_fixture = require("internal.build.rsa_fixture")
 
 --- What a client call answered, as a value a test compares: a failure
 --- fails the test.

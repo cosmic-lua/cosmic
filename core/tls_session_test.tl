@@ -6,7 +6,7 @@ local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local type raw_socket = require("cosmic.internal.socket")
 local raw = require("cosmic.internal.socket")
-local socket_fixture = require("build.socket_fixture")
+local socket_fixture = require("internal.build.socket_fixture")
 local tls = require("cosmic.internal.tls")
 local sys = require("cosmic.sys")
 

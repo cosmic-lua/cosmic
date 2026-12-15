@@ -9,10 +9,10 @@ local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local confine = require("build.confine")
-local searchable = require("build.searchable")
+local confine = require("internal.build.confine")
+local searchable = require("internal.build.searchable")
 local Fake = require("cosmic.fake")
-local ChildPolicy = require("build.child_policy_fixture")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 
 --- The temporary directory and the environment the tests read; the system's
 --- own paths, whose profile one test reads; and `nests`, since a start of

@@ -139,7 +139,7 @@ end
 -- compiles this module takes no interface beside an array part, so the
 -- rows are cast where they are made.
 -- TODO: once ci/cosmic-driver.pin names a release whose grammar takes an array part beside an interface
--- (`record Stored is {any}, Row`), delete the cast in [`cells_of`] (and its entry in build/contract_rules.tl's casts)
+-- (`record Stored is {any}, Row`), delete the cast in [`cells_of`] (and its entry in internal/build/contract_rules.tl's casts)
 -- and list [`Sqlite.Row`] on [`Stored`].
 local record Stored is {any}
   count: function(Stored): integer

@@ -39,12 +39,12 @@ end
 
 -- Assembly always supplies prebuilt cores and all input paths.
 local record RuntimeSetup
-  --- The file packed as `build/artifact.tl` in the tool tree, by the file of the checkout that stands for it: a project's
+  --- The file packed as `internal/build/artifact.tl` in the tool tree, by the file of the checkout that stands for it: a project's
   --- row of a module the runtime carries is compiled whole, and the checkout's takes the raw store as its loader's argument.
   mut artifact_row: {string:string}
 end
 
-RuntimeSetup.artifact_row = { ["build/artifact.tl"] = "ci/testdata/portable/artifact_row.tl" }
+RuntimeSetup.artifact_row = { ["internal/build/artifact.tl"] = "ci/testdata/portable/artifact_row.tl" }
 
 --- The files of the tree at `root`, relative to it and sorted, that the
 --- module at `entry` (relative too) requires by a literal name, as
@@ -221,7 +221,7 @@ function RuntimeSetup.build(root: string, prebuilt: string, writer: string,
   -- What the fixtures would otherwise read of the candidate's tree, which
   -- a sandboxed fixture is given none of (ci/fixtures/*_test.tl's
   -- [`Test.policy`]): test/portable/probe.tl with the modules of the tree it
-  -- requires, and a row of `build.artifact` that stands for the checkout's
+  -- requires, and a row of `internal.build.artifact` that stands for the checkout's
   -- (which the runtime carries itself, and which no rule of the checker
   -- admits as a row of a project: it takes the raw store as its loader's
   -- argument). It is one file, a tar a fixture unpacks where it writes

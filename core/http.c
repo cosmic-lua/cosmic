@@ -1058,7 +1058,7 @@ static int failed (lua_State *L, const char *why) {
  * MULTI_FAILED returns it as `nil, err`. Macros rather than functions:
  * nothing a test does on a release core makes a multi call fail, and
  * every function of a core is one a test must enter
- * (build/c_functions.tl). */
+ * (internal/build/c_functions.tl). */
 #define MULTI_MESSAGE(L, which, mc) \
   lua_pushfstring((L), "%s: %s", (which), curl_multi_strerror(mc))
 #define MULTI_FAILED(L, which, mc) failed((L), MULTI_MESSAGE(L, which, mc))

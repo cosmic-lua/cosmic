@@ -1,5 +1,5 @@
 --- [`Client.spawn`] with a server that is a process of this program,
---- run `--standalone` ([`build.standalone`]) on a script that serves
+--- run `--standalone` ([`internal.build.standalone`]) on a script that serves
 --- stdio.
 
 local Child = require("cosmic.child")
@@ -8,7 +8,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
-local _ = require("build.standalone")
+local _ = require("internal.build.standalone")
 --- What the server script requires, as the standalone run loads it.
 local type _ = require("cosmic.mcp.server")
 

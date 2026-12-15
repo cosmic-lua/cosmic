@@ -1,10 +1,10 @@
 --- [`cosmic.test`]'s `skip`, in this process. What its `policy` takes is
 --- cosmic/test_policy_test.tl's; what the build holds a declaration to, in
---- build/analyzer_test.tl.
+--- internal/build/analyzer_test.tl.
 
 local Child = require("cosmic.child")
 local Test = require("cosmic.test")
-local test_child = require("build.test_child")
+local test_child = require("internal.build.test_child")
 
 --- The program itself, which the policy test below starts again, past its launcher.
 Test.policy{ profiles = { "cosmic" } }

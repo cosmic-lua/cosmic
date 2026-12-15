@@ -1,7 +1,7 @@
 --- Internal: the file the kernel reads to start a program, past its own
 --- bytes -- the interpreter a `#!` line names, or the ELF interpreter
 --- (PT_INTERP) a header names -- read with the core's raw bindings alone,
---- for cosmic.sandbox's `loaders` and `interpreter` and for build.confine,
+--- for cosmic.sandbox's `loaders` and `interpreter` and for internal.build.confine,
 --- which the test harness holds and so may reach no larger module.
 
 local sys = require("cosmic.sys")

@@ -27,7 +27,7 @@ local annotated <const> = 10
 local width <const> = 400
 
 --- Patterns of a line that says what failed: a test's or the tree
---- check's verdict (build/test_report.tl, build/fix/init.tl), a finding
+--- check's verdict (internal/build/test_report.tl, internal/build/fix/init.tl), a finding
 --- of the checker or of a C compiler (`file:line:column: ...`), of the
 --- linker or of git, and a refusal of the tool itself.
 local patterns <const>: {string} = {

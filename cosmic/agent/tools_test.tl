@@ -1,7 +1,7 @@
 --- The tools as values: run, the one an agent offers, and a tool of one's own.
 
 local Agent = require("cosmic.agent")
-local agent_fixture = require("build.agent_fixture")
+local agent_fixture = require("internal.build.agent_fixture")
 local Json = require("cosmic.json")
 local Sessions = require("cosmic.agent.sessions")
 local Test = require("cosmic.test")

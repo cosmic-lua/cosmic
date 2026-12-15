@@ -1,7 +1,7 @@
 --- What names an exact query as a symbol, and what is a use of it: one
 --- rule, shared by `cosmic docs` and `cosmic uses` ([`cosmic.doc`]) and by
 --- the compiler's hint for a name it could not resolve
---- ([`build.importer`]), so a hint never names a row `cosmic docs <word>`
+--- ([`internal.build.importer`]), so a hint never names a row `cosmic docs <word>`
 --- would disagree with. It requires neither, so both may require it.
 
 local Sqlite = require("cosmic.sqlite")
@@ -16,7 +16,7 @@ symbols.local_index = "docs_by_local"
 --- The SQL for the last dotted name of the SQL `symbol`, a method's `:`
 --- read as `.` (`Box:grow` and `X.Box.grow` both end in `grow`): what
 --- follows `symbol`'s last `.`, by dropping the longest prefix that ends
---- in one. The `docs` index on it ([`build.schema`]'s `create`) is found by the
+--- in one. The `docs` index on it ([`internal.build.schema`]'s `create`) is found by the
 --- planner only through this very text, so a query that means to use it
 --- builds the expression here.
 function symbols.last_name(symbol: string): string
@@ -28,7 +28,7 @@ end
 --- Whether a module's name is in the standard library's namespace and is
 --- none of its internals or tests: `cosmic.*`, which no project may
 --- define. cosmic's own projection records as public those of them any
---- module may require ([`build.writer`]). Whether a source covers a
+--- module may require ([`internal.build.writer`]). Whether a source covers a
 --- module is asked of its database ([`symbols.public_modules`],
 --- [`symbols.public_only`]); this says only whose the module is.
 function symbols.is_library_module(module: string): boolean
@@ -171,7 +171,7 @@ end
 --- stays. Every other source shows them, since it is a reader's own
 --- tree or cosmic's.
 --- `indexed` says the database has the index of `local` declarations
---- ([`build.schema`]'s `create`, [`symbols.shown_in`]): each row is then checked
+--- ([`internal.build.schema`]'s `create`, [`symbols.shown_in`]): each row is then checked
 --- against the module's declarations by a lookup in it. Without it the
 --- declarations are gathered once, since a lookup for every row would scan
 --- them all each time.
@@ -207,7 +207,7 @@ end
 
 --- [`shown_docs`] as the database `db` can run it quickest: with the
 --- lookup of `local` declarations when it has the index for it, which a
---- database written before [`build.schema`]'s `create` made one does not. The rows
+--- database written before [`internal.build.schema`]'s `create` made one does not. The rows
 --- are the same either way.
 function symbols.shown_in(db: Sqlite.Handle, alias: string, public: boolean): string
   if not public then
@@ -304,7 +304,7 @@ function symbols.used_where(alias: string): string
     owned .. "))"
 end
 
---- Raises where `db` is a test's pure store ([`build.closure_store`]'s `write`), which leaves the tables of text-derived rows
+--- Raises where `db` is a test's pure store ([`internal.build.closure_store`]'s `write`), which leaves the tables of text-derived rows
 --- out: a hint asked of it would find no match and a test would pass on that. A binary from before the table
 --- finds no match, as a hint may.
 local function refuse_withheld(db: Sqlite.Handle, table_name: string)

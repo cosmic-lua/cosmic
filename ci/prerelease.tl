@@ -249,7 +249,7 @@ end
 
 local required <const> = StepEnv.required
 
---- The programs the tool's launcher (build/launcher.tl, whose build/launcher_test.tl lists them) runs on its first
+--- The programs the tool's launcher (internal/build/launcher.tl, whose internal/build/launcher_test.tl lists them) runs on its first
 --- start, which unpacks its core: the "system" profile lets them be read, and a grant of `x` alone lets them run.
 --- Its shell, the script's interpreter, comes with the start.
 local launcher_programs <const> = { "uname", "id", "mkdir", "stat", "mktemp", "dd", "head", "sha256sum", "chmod",
@@ -837,7 +837,7 @@ function Prerelease.publish(p: Prerelease.Publish): string
 end
 
 --- The pin of the vendor library bundles a full run packed
---- (build/vendor_libs.tl's `pack`).
+--- (internal/build/vendor_libs.tl's `pack`).
 local vendor_pin <const> = "vendor-libs.pin"
 
 --- The commit a full run packed its vendor library bundles at
@@ -890,7 +890,7 @@ end
 --- Publishes the vendor library bundles in `dir` as the release
 --- `vendor-libs-<key>` of the key their pin names, or verifies the one
 --- there: one release per key, made by the first full run that packs it,
---- which bin/vendor-libs.pin is moved to (build/vendor_libs.tl's `pin`).
+--- which bin/vendor-libs.pin is moved to (internal/build/vendor_libs.tl's `pin`).
 --- It is a prerelease, so it is never the repository's latest release,
 --- and its tag is no `<YYYYMMDD>-<commit>`, so the prereleases' readers
 --- (cmd/cosmic/release.tl, seeded boot) pass over it. A release of the key
@@ -940,7 +940,7 @@ function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): str
     end
     local made: Prerelease.NewRelease = { tag_name = tag, name = tag,
       body = "The release vendor libraries of every target, for the vendor inputs of key " .. assets.key ..
-        ", compiled at " .. p.commit .. ": bin/vendor-libs.pin names them (build/vendor_libs.tl).\n",
+        ", compiled at " .. p.commit .. ": bin/vendor-libs.pin names them (internal/build/vendor_libs.tl).\n",
       draft = true, prerelease = true }
     local created_text, trouble = GithubApi.object(p.client, "POST",
       "repos/" .. p.repository .. "/releases", made)

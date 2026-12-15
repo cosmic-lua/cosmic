@@ -3,16 +3,16 @@
 --- no grant opens is never looked up, and a granted one is. A relay whose
 --- lookups go to a name server of this test's own holds its thread while
 --- it looks up, so it runs in a process of its own (this program, running
---- a child of build.relay_children_test) while this one is the name server,
+--- a child of internal.build.relay_children_test) while this one is the name server,
 --- on a loopback port it binds for UDP, to see each query.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
-local Udp = require("build.udp_fixture")
-local _ = require("build.relay_children_test")
-local test_child = require("build.test_child")
+local Udp = require("internal.build.udp_fixture")
+local _ = require("internal.build.relay_children_test")
+local test_child = require("internal.build.test_child")
 
 --- The program itself, which runs a relay; only a loopback is reachable.
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { calls = "fork" } } }
@@ -61,7 +61,7 @@ local function test_the_upstream_is_resolved_once_and_an_ungranted_name_never(tm
         end
       end
     end)
-    local started = Test.cosmic(test_child.words(tmp, "build.relay_children_test", "serve", { tostring(port) }),
+    local started = Test.cosmic(test_child.words(tmp, "internal.build.relay_children_test", "serve", { tostring(port) }),
       { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
     local child <close> = assert(Child.start(started.argv, started.options))
     local result: Child.Result?

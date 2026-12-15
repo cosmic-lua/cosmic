@@ -9,7 +9,7 @@
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
-local startup_fixture = require("build.startup_fixture")
+local startup_fixture = require("internal.build.startup_fixture")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 

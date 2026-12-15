@@ -1,5 +1,5 @@
 local Compiled = require("cosmic.internal.compiled")
-local Hits = require("build.coverage_hits")
+local Hits = require("internal.build.coverage_hits")
 
 local function test_long_source_names_remain_distinct()
   -- Both names exceed short_src's display limit. Their identical suffix

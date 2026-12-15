@@ -27,7 +27,7 @@ local Verb = require("cmd.cosmic.help.qr")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Qr = require("cosmic.qr")
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic qr` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.

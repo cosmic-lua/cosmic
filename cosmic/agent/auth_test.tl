@@ -1,7 +1,7 @@
 --- Workload Identity Federation: the identity token exchanged for an
 --- access token, kept, and exchanged again before it ends.
 
-local agent_fixture = require("build.agent_fixture")
+local agent_fixture = require("internal.build.agent_fixture")
 local Auth = require("cosmic.agent.auth")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")

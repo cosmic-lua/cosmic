@@ -1,5 +1,5 @@
 #!/bin/sh
-# Records what the system's git prints, for build/todos_git_test.tl to
+# Records what the system's git prints, for internal/build/todos_git_test.tl to
 # replay, into this directory's scenarios (run from anywhere):
 #
 #     sh testdata/todos_git/record.sh

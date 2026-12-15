@@ -63,8 +63,8 @@ local whole <const> = StepEnv.whole
 -- (test/portable/), and the steps that run them: a path named here, or one under a directory named (ending in
 -- `/`).
 local fixture_paths <const>: {string} = {
-  "build/artifact.tl", "build/code_identity.tl", "build/identity.tl", "build/launcher.tl", "build/pinned_launcher.tl",
-  "build/rebuild.tl", "build/rebuild_lock.tl",
+  "internal/build/artifact.tl", "internal/build/code_identity.tl", "internal/build/identity.tl", "internal/build/launcher.tl", "internal/build/pinned_launcher.tl",
+  "internal/build/rebuild.tl", "internal/build/rebuild_lock.tl",
   "core/portable.c", "core/portable.h", "core/startup.c", "core/startup.h", "core/startup_hook.c", "core/unzstd.c",
   "core/unzstd.h",
   "test/portable/", "ci/fixtures/", "ci/testdata/portable/", ".github/workflows/ci.yml",

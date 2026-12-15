@@ -1,5 +1,5 @@
 --- The programs the fork accepts and the new checker refuses, as questions of expressions: the pinned holes of
---- build/teal_test.tl, translated into the grammar. The comment of each test names the test of that file that
+--- internal/build/teal_test.tl, translated into the grammar. The comment of each test names the test of that file that
 --- pins the hole, and each program is refused with the code of the rule that closes it. A hole that is a relation
 --- question is [`lang.relation_refused_test`]'s, one of flow (a narrowing the fork loses at a join, a function that
 --- reaches its end) waits for the flow piece, and the metatables are the class piece's.
@@ -173,7 +173,7 @@ end
 --- A type declared in a function's body is named by the lowering as its module, `@` and its node's id, which only the
 --- body can name: no value of it reaches another module. A function declares what it returns, outside the body; a
 --- field, a parameter or an outer record's field cannot name it; `any` takes no typed value; and a type of the same name
---- as one outside is another type. ([`build.lsp.definition`] therefore looks up a type of another module named so only
+--- as one outside is another type. ([`internal.build.lsp.definition`] therefore looks up a type of another module named so only
 --- among its top-level declarations of a repeated name.)
 local function test_a_value_of_a_type_declared_in_a_body_reaches_nothing_outside_it()
   local body = "  local record R\n    x: integer\n  end\n  local r: R = { x = 1 }\n"

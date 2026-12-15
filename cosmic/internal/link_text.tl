@@ -1,12 +1,12 @@
 --- The links a text holds, read off the text alone: what the build's
---- parse records of every Teal source ([`build.importer`]), keyed by the
---- source's hash, and what `cosmic fix` checks ([`build.links`]). Nothing
+--- parse records of every Teal source ([`internal.build.importer`]), keyed by the
+--- source's hash, and what `cosmic fix` checks ([`internal.build.links`]). Nothing
 --- here reads a file, a database or the tree: a link's words, where
 --- it is and what the file it is in declares are functions of the
 --- source's bytes, which is what lets a parse keep them. What a link
---- resolves to is [`build.link_resolve`]'s.
+--- resolves to is [`internal.build.link_resolve`]'s.
 ---
---- See [`build.links`] for the forms a link takes and what is prose.
+--- See [`internal.build.links`] for the forms a link takes and what is prose.
 
 local String = require("cosmic.string")
 
@@ -88,7 +88,7 @@ local record link_text
   --- A link a Teal source's comments hold, as the build records it:
   --- the link, whether its comment is a doc comment, and what the
   --- first step of resolution reads of the file for its target
-  --- ([`build.link_resolve`]): whether the file declares the name
+  --- ([`internal.build.link_resolve`]): whether the file declares the name
   --- (`own`), and the module the name's first part is an alias of
   --- (`alias`, "" for none).
   record Found
@@ -100,7 +100,7 @@ local record link_text
 end
 
 --- The byte of `source` each of its lines starts at, counted from 1: a line
---- ends at "\n". The text files of [`build.link_files`] are read by it, as the
+--- ends at "\n". The text files of [`internal.build.link_files`] are read by it, as the
 --- comments of a Teal source's tokens are by their own offsets.
 function link_text.line_starts(source: string): {integer}
   local starts: mut {integer} = { 1 }

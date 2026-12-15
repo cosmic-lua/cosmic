@@ -15,15 +15,15 @@ request, the checks a change needs, the pin), [`doc/testing.md`] (tests),
   build.
 - Keep `vendor/` unedited: a vendor change is a record under `patch/`.
   [`bin/vendor`] refetches a tree from its PIN.
-- Workflows and `.github/actions/` are flow-style YAML ([`build/flow.tl`]).
+- Workflows and `.github/actions/` are flow-style YAML ([`internal/build/flow.tl`]).
   After a change under `.github/`, run `bin/cosmic fix` and
-  `bin/cosmic test build/workflows_test.tl`. A script longer than a line or
+  `bin/cosmic test internal/build/workflows_test.tl`. A script longer than a line or
   two lives under `.github/scripts/`; a job gets the pinned CI driver with
   `uses: ./.github/actions/cosmic-driver`.
 - `ci/` is part of the tree (modules `ci.*`, which require only `ci.*` and
   `cosmic.*`), but CI runs it on the pinned release, from a staged copy.
   `bin/cosmic fix --check .` (and `--changed`) at the root checks it with
-  this tool and with the pin, as CI does ([`build/fix/pinned_ci.tl`]): a
+  this tool and with the pin, as CI does ([`internal/build/fix/pinned_ci.tl`]): a
   stdlib change can break it without editing it. Its tests are the tree's:
   `bin/cosmic test ci`. `ci/fixtures/` runs only under the CI driver.
 - Run the tool only as [`bin/cosmic`], from any directory; never by its
@@ -34,7 +34,7 @@ request, the checks a change needs, the pin), [`doc/testing.md`] (tests),
 ## the build directory
 
 Each worktree builds into its own directory outside the checkout
-([`build/paths.tl`]; `COSMIC_BUILD_HOME=/absolute/path` moves it). A
+([`internal/build/paths.tl`]; `COSMIC_BUILD_HOME=/absolute/path` moves it). A
 checkout's `o/` is stale and never read. Delete a worktree's build
 directory with the worktree.
 
@@ -50,7 +50,7 @@ directory with the worktree.
    any test or boot.
    Before pushing a change to what the tree checks
    read, run `bin/cosmic fix --check .`, as CI does: only the whole tree
-   runs [`build/tree_checks/`].
+   runs [`internal/build/tree_checks/`].
 3. A tool older than the tree rebuilds itself when a verb runs (`fix`,
    `test`, `docs` and the rest; not `--version`, `-e` or `-`, which note
    on stderr that the tool is older than its checkout). A change to the core's C, `build.zig`, the launcher, the
@@ -121,10 +121,6 @@ change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
 [`bin/vendor`]: bin/vendor
 [`bin/verify-codesign`]: bin/verify-codesign
 [`bin/zig`]: bin/zig
-[`build/fix/pinned_ci.tl`]: build/fix/pinned_ci.tl
-[`build/flow.tl`]: build/flow.tl
-[`build/paths.tl`]: build/paths.tl
-[`build/tree_checks/`]: build/tree_checks/init.tl
 [`ci/cosmic-driver.pin`]: ci/cosmic-driver.pin
 [`ci/README.md`]: ci/README.md
 [`ci/run-local`]: ci/run-local
@@ -135,4 +131,8 @@ change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
 [`doc/design.md`]: doc/design.md
 [`doc/testing.md`]: doc/testing.md
 [`doc/writing.md`]: doc/writing.md
+[`internal/build/fix/pinned_ci.tl`]: internal/build/fix/pinned_ci.tl
+[`internal/build/flow.tl`]: internal/build/flow.tl
+[`internal/build/paths.tl`]: internal/build/paths.tl
+[`internal/build/tree_checks/`]: internal/build/tree_checks/init.tl
 [`Test.policy`]: cosmic/test.tl

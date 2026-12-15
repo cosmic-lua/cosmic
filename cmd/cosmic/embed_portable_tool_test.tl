@@ -10,13 +10,13 @@
 
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
-local artifact = require("build.artifact")
-local embed = require("build.embed")
+local artifact = require("internal.build.artifact")
+local embed = require("internal.build.embed")
 local invoke = require("cmd.cosmic.invoke")
 local refresh = require("cmd.cosmic.refresh")
 local Test = require("cosmic.test")
 local String = require("cosmic.string")
-local build_paths = require("build.paths")
+local build_paths = require("internal.build.paths")
 
 --- This program's database, which every executable's is joined from
 --- (`store`: [`embed.database`] reads every `cosmic.*` module's rows), the
@@ -61,7 +61,7 @@ local function write_project(root: string, names?: {string})
   end
 end
 
---- `root`'s build directory ([`build.paths`]).
+--- `root`'s build directory ([`internal.build.paths`]).
 local function build_dir(root: string): string
   return (assert(build_paths.prepare(root)))
 end

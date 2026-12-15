@@ -1,7 +1,7 @@
 --- The one row of a tool's database that names the tree it was built from (`built_from`, in `meta`), read and
 --- rewritten in an artifact (a portable or a host program). A tool records the root of the checkout a boot or a
 --- rebuild built it from; a release is built from no checkout, so it carries none ([`ci.prerelease`]).
---- This project cannot require build/artifact.tl, so the artifact is read apart at its trailer here.
+--- This project cannot require internal/build/artifact.tl, so the artifact is read apart at its trailer here.
 
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")

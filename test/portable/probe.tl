@@ -1,7 +1,7 @@
 --- The subcommands of test/portable/tool.tl that the fixtures run from an unpacked tree ([`Fixture.tool_tree`] in
 --- ci/fixture.tl), under a runtime they start: those that read an artifact, a database or the environment, and
 --- write no artifact. The tree holds this file's closure (ci/runtime_setup.tl), with ci/testdata/portable/artifact_row.tl
---- as its row of [`build.artifact`]: the runtime carries [`build.artifact`] itself, a project's row of it is compiled whole under
+--- as its row of [`internal.build.artifact`]: the runtime carries [`internal.build.artifact`] itself, a project's row of it is compiled whole under
 --- the checker's every rule though the runtime's module is the one that loads, and the checkout's holds a hand-off
 --- of the raw store that no rule admits. tool.tl runs these too, as subcommands of its own. Run as:
 ---   cosmic test/portable/probe.tl SUBCOMMAND ARGS...
@@ -13,7 +13,7 @@ local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
-local artifact = require("build.artifact")
+local artifact = require("internal.build.artifact")
 local fixture = require("test.portable")
 local sys = require("cosmic.sys")
 
@@ -97,7 +97,7 @@ end
 --- distinct: three runtimes in the counter. The runs kept four verdicts:
 --- runtime.new's differs from runtime.old's only in its launcher's
 --- padding, which the key of a run a portable artifact starts holds
---- (build/declared_key.tl's `launcher_identity`), though its runtime is
+--- (internal/build/declared_key.tl's `launcher_identity`), though its runtime is
 --- the release's.
 local function verify_verdicts(argv: {string}): integer
   local database, counter = argv[1], argv[2]
@@ -133,7 +133,7 @@ local function retained_prefix_probe(argv: {string}): integer
   local expected_prefix = assert(argv[1])
   local expected_marker = assert(argv[2])
   phase("prefix entering")
-  -- This checkout has its own build/artifact.tl. The reserved binary module
+  -- This checkout has its own internal/build/artifact.tl. The reserved binary module
   -- must win over that project row or it receives no retained-FD capability.
   local prefix = assert(artifact.trusted_prefix())
   phase("prefix read")

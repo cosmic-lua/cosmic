@@ -8,7 +8,7 @@
 # download.
 # COSMIC_ZIG names an already-installed zig binary and skips all of this.
 #
-# The fetch/verify/run logic itself is build/zig.tl, which bin/zig
+# The fetch/verify/run logic itself is internal/build/zig.tl, which bin/zig
 # hands off to, run with `cosmic --standalone` -- against the bootstrap
 # binary's own standard library, never the tree, so a core edit nobody
 # has booted yet, or a broken file elsewhere in the tree, cannot stop
@@ -21,4 +21,4 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-exec "$root/bin/cosmic-bootstrap" --standalone "$root/build/zig.tl" "$@"
+exec "$root/bin/cosmic-bootstrap" --standalone "$root/internal/build/zig.tl" "$@"

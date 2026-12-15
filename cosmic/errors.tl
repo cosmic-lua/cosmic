@@ -162,7 +162,7 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
   end
   -- The program's modules, where the run is a program's main run from source (cosmic.internal.source_run) and
   -- `handle` holds that main: those its main requires, directly or not, those under its own `cmd/<name>/`, and the
-  -- module it names as its pages, as build.embed carries them; build.embed and cosmic.doc's scope_to_program hold
+  -- module it names as its pages, as internal.build.embed carries them; internal.build.embed and cosmic.doc's scope_to_program hold
   -- the same rule, which a change to one changes in all. A build that does not hold the main is read whole.
   local carried = ""
   local main = source_run.main
@@ -189,7 +189,7 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
       "WHERE catalog_fts MATCH ?1" .. carried .. " ORDER BY bm25(catalog_fts) LIMIT 1",
     values)
   if rows == nil then
-    -- A test's pure store leaves the catalog out ([`build.closure_store`]): that is no database without guidance, which
+    -- A test's pure store leaves the catalog out ([`internal.build.closure_store`]): that is no database without guidance, which
     -- yields none, but a store a test was not given the text of, and the lookup says so.
     local pure, _ = handle:rows("SELECT 1 FROM meta WHERE key = 'pure_store'")
     if pure ~= nil and #pure > 0 then

@@ -439,7 +439,7 @@ local function run(argv: {string}, program: string): integer
     tool = options_tool
   else
     local built = system.run({ root .. "/bin/cosmic-bootstrap", "--standalone",
-      root .. "/build/paths.tl", root })
+      root .. "/internal/build/paths.tl", root })
     if built.code ~= 0 then
       complain("cannot find this checkout's build directory (bin/zig build boot first?): " .. built.text)
       return 2

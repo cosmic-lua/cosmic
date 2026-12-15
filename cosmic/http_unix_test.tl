@@ -10,10 +10,10 @@ local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Server = require("cosmic.http.server")
 local Test = require("cosmic.test")
-local _ = require("build.standalone")
+local _ = require("internal.build.standalone")
 
 --- The program itself, started to run a script `--standalone`
---- ([`build.standalone`]), and a socket file in the test's directory.
+--- ([`internal.build.standalone`]), and a socket file in the test's directory.
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, requires = { "unix_socket" } }
 
 --- What the client's run came to, once it has.

@@ -1,4 +1,4 @@
---- [`Acme.auto`] against the fake ACME server of build/acme_fixture.tl,
+--- [`Acme.auto`] against the fake ACME server of internal/build/acme_fixture.tl,
 --- whose check of an http-01 challenge fetches the response from the
 --- server under test, at its `clear` listener, while that server waits
 --- for its first certificate. The certificate the fake CA hands back is
@@ -18,7 +18,7 @@ local Tls = require("cosmic.tls")
 local sys = require("cosmic.sys")
 local Server = require("cosmic.http.server")
 local Test = require("cosmic.test")
-local acme_fixture = require("build.acme_fixture")
+local acme_fixture = require("internal.build.acme_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 

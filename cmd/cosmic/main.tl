@@ -1,16 +1,16 @@
 --- The binary's main: [`cmd.cosmic.dispatch`] runs the command line, but for
 --- one test's worker (`cosmic test --worker` or `--worker-no-tool`),
---- which [`build.test`] starts and [`build.test_worker`] runs. A worker
+--- which [`internal.build.test`] starts and [`internal.build.test_worker`] runs. A worker
 --- comes here first, ahead of dispatch, since what a worker loads is
---- in every sandboxed test's key (build/test_worker.tl's
+--- in every sandboxed test's key (internal/build/test_worker.tl's
 --- [`worker.loads`]): dispatch, and what only it requires, would run
 --- every test again on every edit to it. So each is required only on
 --- the way that runs it.
 ---
 --- The probe of whether a worker can be sandboxed (`cosmic test
---- --sandbox-probe <restriction>`, started by [`build.test_sandbox_probe`]'s
+--- --sandbox-probe <restriction>`, started by [`internal.build.test_sandbox_probe`]'s
 --- `available` once a run) comes here too: every `cosmic test` waits for
---- it, and it needs [`build.test_hold`] alone, where dispatch's `-e` would
+--- it, and it needs [`internal.build.test_hold`] alone, where dispatch's `-e` would
 --- load the checker to type a chunk.
 
 --- Runs the command line and returns its exit code.
@@ -20,7 +20,7 @@ local function main(argv: {string}): integer
   if argv[1] == "test" and (mode == "--worker" or mode == "--worker-no-tool") then
     -- Never stale-checked or rebuilt, since the run that started it
     -- already was.
-    return require("build.test_worker").run(argv)
+    return require("internal.build.test_worker").run(argv)
   end
   if argv[1] == "test" and mode == "--sandbox-probe" then
     local hold = argv[3]
@@ -30,7 +30,7 @@ local function main(argv: {string}): integer
       return 2
     end
     -- As a worker whose test does not declare `tool` holds itself.
-    local ok, why = require("build.test_hold").restrict(hold, {})
+    local ok, why = require("internal.build.test_hold").restrict(hold, {})
     if not ok then
       local _, _ = Fs.put(Fs.stderr, why .. "\n")
       return 1

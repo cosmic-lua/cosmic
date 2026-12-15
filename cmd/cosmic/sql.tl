@@ -27,7 +27,7 @@
 ---
 --- `--from <file|->` asks the same of a data file instead of a database.
 --- Each `--from` is loaded as a table of an in-memory database
---- ([`build.dataset`] says how: the columns, how a value is stored, the
+--- ([`internal.build.dataset`] says how: the columns, how a value is stored, the
 --- `_json` column), and the statement runs on that, under the same
 --- read-only guard, with the same rows and summary. `--as <format>`,
 --- `--at '<path>'` and `--raw` belong to the `--from` they follow. With
@@ -36,7 +36,7 @@
 --- `no such table` list the names that exist. The database
 --- is built from the data alone, so no build directory is read.
 
-local build_paths = require("build.paths")
+local build_paths = require("internal.build.paths")
 local Verb = require("cmd.cosmic.help.sql")
 local Clock = require("cosmic.clock")
 local Csv = require("cosmic.csv")
@@ -45,14 +45,14 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
-local bare = require("build.bare")
-local clock = require("build.clock")
-local dataset = require("build.dataset")
-local logger = require("build.logger")
+local bare = require("internal.build.bare")
+local clock = require("internal.build.clock")
+local dataset = require("internal.build.dataset")
+local logger = require("internal.build.logger")
 local verb_spec = require("cmd.cosmic.verb_spec")
-local work = require("build.work")
--- Declares what text this module reads ([`build.code_walk`]'s `markers`): all.
-local _ = require("build.reads.all")
+local work = require("internal.build.work")
+-- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): all.
+local _ = require("internal.build.reads.all")
 
 local log = logger.log
 

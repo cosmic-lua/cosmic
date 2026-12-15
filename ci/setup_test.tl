@@ -10,8 +10,8 @@ local Test = require("cosmic.test")
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
 local function test_product_setup_rejects_missing_boot_outputs(tmp: string)
-  assert(Fs.mkdirs(tmp .. "/root/build"))
-  assert(Fs.write(tmp .. "/root/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths end\nfunction Paths.main(argv: {string}): integer\n  assert(Fs.put(Fs.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n"))
+  assert(Fs.mkdirs(tmp .. "/root/internal/build"))
+  assert(Fs.write(tmp .. "/root/internal/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths end\nfunction Paths.main(argv: {string}): integer\n  assert(Fs.put(Fs.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n"))
   Test.raises(function()
     ProductSetup.build(tmp .. "/root", tmp .. "/product", tmp .. "/work")
   end, "/o/bin/cosmic")
@@ -19,8 +19,8 @@ local function test_product_setup_rejects_missing_boot_outputs(tmp: string)
 end
 
 local function test_launcher_setup_rejects_missing_targets(tmp: string)
-  assert(Fs.mkdirs(tmp .. "/root/build"))
-  assert(Fs.write(tmp .. "/root/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths end\nfunction Paths.main(argv: {string}): integer\n  assert(Fs.put(Fs.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n"))
+  assert(Fs.mkdirs(tmp .. "/root/internal/build"))
+  assert(Fs.write(tmp .. "/root/internal/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths end\nfunction Paths.main(argv: {string}): integer\n  assert(Fs.put(Fs.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n"))
   Test.raises(function()
     LauncherSetup.build(tmp .. "/root", tmp .. "/launcher", "target",
       tmp .. "/work")
@@ -75,20 +75,20 @@ end
 local function test_the_runtime_setup_packs_a_closure_the_same_each_time(tmp: string)
   local root = tmp .. "/root"
   assert(Fs.mkdirs(root .. "/test/portable"))
-  assert(Fs.mkdirs(root .. "/build"))
+  assert(Fs.mkdirs(root .. "/internal/build"))
   assert(Fs.mkdirs(root .. "/cosmic"))
   assert(Fs.write(root .. "/test/portable/tool.tl",
     'local Fs = require("cosmic.fs")\nlocal fixture = require("test.portable")\n' ..
-      'local a = require( "build.a" )\nlocal gone = require("build.gone")\n' ..
-      'local found = pcall(require, "build.c")\n'))
-  assert(Fs.write(root .. "/test/portable/init.tl", 'local a = require("build.a")\n'))
-  assert(Fs.write(root .. "/build/a.tl", 'local b = require("build.b")\n', 0x1ed))
-  assert(Fs.write(root .. "/build/b.tl", "return {}\n"))
-  assert(Fs.write(root .. "/build/c.tl", "return {}\n"))
+      'local a = require( "internal.build.a" )\nlocal gone = require("internal.build.gone")\n' ..
+      'local found = pcall(require, "internal.build.c")\n'))
+  assert(Fs.write(root .. "/test/portable/init.tl", 'local a = require("internal.build.a")\n'))
+  assert(Fs.write(root .. "/internal/build/a.tl", 'local b = require("internal.build.b")\n', 0x1ed))
+  assert(Fs.write(root .. "/internal/build/b.tl", "return {}\n"))
+  assert(Fs.write(root .. "/internal/build/c.tl", "return {}\n"))
   assert(Fs.write(root .. "/cosmic/fs.tl", "return {}\n"))
   local closure = RuntimeSetup.closure(root, "test/portable/tool.tl")
   assert(table.concat(closure, " ") ==
-      "build/a.tl build/b.tl build/c.tl test/portable/init.tl test/portable/tool.tl",
+      "internal/build/a.tl internal/build/b.tl internal/build/c.tl test/portable/init.tl test/portable/tool.tl",
     table.concat(closure, " "))
   -- The files' times move between the two packs, as a checkout's do
   -- from one run to the next: the tars must not.
@@ -106,7 +106,7 @@ local function test_the_runtime_setup_packs_a_closure_the_same_each_time(tmp: st
   for _, relative in ipairs(closure) do
     assert(assert(Fs.read(out .. "/" .. relative)) == assert(Fs.read(root .. "/" .. relative)), relative)
   end
-  assert(assert(Fs.stat(out .. "/build/a.tl")).mode & 0x1ff == 0x1ed, "a mode was not kept")
+  assert(assert(Fs.stat(out .. "/internal/build/a.tl")).mode & 0x1ff == 0x1ed, "a mode was not kept")
 end
 
 --- A file the closure is told another stands for is listed and not read, so
@@ -115,18 +115,18 @@ end
 local function test_the_runtime_setup_packs_a_stand_in_for_a_row_of_the_runtime(tmp: string)
   local root = tmp .. "/root"
   assert(Fs.mkdirs(root .. "/test/portable"))
-  assert(Fs.mkdirs(root .. "/build"))
+  assert(Fs.mkdirs(root .. "/internal/build"))
   assert(Fs.mkdirs(root .. "/stand"))
-  assert(Fs.write(root .. "/test/portable/probe.tl", 'local a = require("build.artifact")\n'))
-  assert(Fs.write(root .. "/build/artifact.tl", 'local b = require("build.b")\n'))
-  assert(Fs.write(root .. "/build/b.tl", "return {}\n"))
+  assert(Fs.write(root .. "/test/portable/probe.tl", 'local a = require("internal.build.artifact")\n'))
+  assert(Fs.write(root .. "/internal/build/artifact.tl", 'local b = require("internal.build.b")\n'))
+  assert(Fs.write(root .. "/internal/build/b.tl", "return {}\n"))
   assert(Fs.write(root .. "/stand/row.tl", "return {}\n"))
-  local stood_for = { ["build/artifact.tl"] = "stand/row.tl" }
+  local stood_for = { ["internal/build/artifact.tl"] = "stand/row.tl" }
   local closure = RuntimeSetup.closure(root, "test/portable/probe.tl", stood_for)
-  assert(table.concat(closure, " ") == "build/artifact.tl test/portable/probe.tl", table.concat(closure, " "))
+  assert(table.concat(closure, " ") == "internal/build/artifact.tl test/portable/probe.tl", table.concat(closure, " "))
   RuntimeSetup.pack(root, closure, tmp .. "/stand.tar", stood_for)
   local out = Fixture.unpack(tmp .. "/stand.tar", tmp .. "/out")
-  assert(assert(Fs.read(out .. "/build/artifact.tl")) == "return {}\n")
-  local missing, _ = Fs.stat(out .. "/build/b.tl")
+  assert(assert(Fs.read(out .. "/internal/build/artifact.tl")) == "return {}\n")
+  local missing, _ = Fs.stat(out .. "/internal/build/b.tl")
   assert(missing == nil, "a module the stand-in replaced was packed")
 end

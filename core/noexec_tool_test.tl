@@ -8,7 +8,7 @@ local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local Fake = require("cosmic.fake")
 -- Required, so the fake's main is of this test's closure.
-local _fake = require("build.noexec_tool_fake")
+local _fake = require("internal.build.noexec_tool_fake")
 
 --- The declared scratch, and permission to create the root the unveiled
 --- child's sandbox is.
@@ -18,7 +18,7 @@ Test.policy{
 
 local function executable(tmp: string): string, string
   local ordinary = tmp .. "/ordinary"
-  assert(Fake.place(assert(Fake.build(tmp .. "/fake", "build.noexec_tool_fake")), ordinary))
+  assert(Fake.place(assert(Fake.build(tmp .. "/fake", "internal.build.noexec_tool_fake")), ordinary))
   local noexec = assert(Env.get("COSMIC_TEST_NOEXEC"))
   assert(noexec == "/noexec" and noexec ~= Env.get("TMPDIR"))
   local path = noexec .. "/program"

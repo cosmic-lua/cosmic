@@ -6,7 +6,7 @@ local Array = require("cosmic.array")
 
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
-local schema = require("build.schema")
+local schema = require("internal.build.schema")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
@@ -174,7 +174,7 @@ end
 local function test_seal_takes_a_reserved_name_from_the_binary(tmp: string)
   -- TODO: check this on a checked run too. It waits on a way to read the
   -- tree's projection and the binary's own modules there, as the checked
-  -- worker is given the checked ones (build/test.tl's TODO on the same).
+  -- worker is given the checked ones (internal/build/test.tl's TODO on the same).
   if Test.mode().types_checked then
     Test.skip("a checked run's modules carry checks, so their bytecode is not the binary's")
   end
@@ -365,7 +365,7 @@ end
 --- A sealed module carries every edge the checker follows from it, as
 --- the database it came from holds them, an edge to a name left out
 --- among them: a compile of a project on the sealed database resolves
---- the standard library by them ([`build.plans`]).
+--- the standard library by them ([`internal.build.plans`]).
 local function test_seal_carries_the_checkers_edges(tmp: string)
   local path = tmp .. "/edges.db"
   assert(Store.seal({ "cosmic.time" }, path))

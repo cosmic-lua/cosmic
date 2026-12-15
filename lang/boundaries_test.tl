@@ -5,7 +5,7 @@ local BoundaryChecks = require("lang.boundary_checks")
 local Programs = require("lang.types_programs")
 local Test = require("cosmic.test")
 local Types = require("lang.types")
-local worker = require("build.test_worker")
+local worker = require("internal.build.test_worker")
 
 Test.policy{}
 

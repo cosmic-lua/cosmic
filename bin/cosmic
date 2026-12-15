@@ -1,6 +1,6 @@
 #!/bin/sh
 # The stable way to run the tree's own tool, from any directory and with
-# the checkout at any path: it asks build/paths.tl, through the bootstrap
+# the checkout at any path: it asks internal/build/paths.tl, through the bootstrap
 # release as bin/zig does, where the tree's build directory is, and runs
 # the tool there with the arguments given, in the caller's directory,
 # exiting with its status. The tool, once started, rebuilds itself
@@ -13,7 +13,7 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-output=$("$root/bin/cosmic-bootstrap" --standalone "$root/build/paths.tl" "$root")
+output=$("$root/bin/cosmic-bootstrap" --standalone "$root/internal/build/paths.tl" "$root")
 tool=$output/bin/cosmic
 if [ ! -x "$tool" ]; then
   if [ "${COSMIC_AUTO_BOOT:-}" = 0 ]; then
@@ -26,14 +26,14 @@ if [ ! -x "$tool" ]; then
   (cd "$root" && exec "$root/bin/zig" build boot) >&2 || status=$?
   if [ "$status" -ne 0 ]; then
     printf 'bin/cosmic: bin/zig build boot failed (status %s)\n' "$status" >&2
-    # build/zig.tl runs on the pinned release, not on the tree: where that
+    # internal/build/zig.tl runs on the pinned release, not on the tree: where that
     # release's checker refuses it (an API the same change reshapes), say
     # so. A boot ended by a signal runs no check, and one whose check
     # finds nothing gets no note.
     if [ "$status" -lt 128 ] &&
-        "$root/bin/cosmic-bootstrap" --standalone --check "$root/build/zig.tl" 2>&1 >/dev/null |
+        "$root/bin/cosmic-bootstrap" --standalone --check "$root/internal/build/zig.tl" 2>&1 >/dev/null |
           grep -Eq '^.+:[0-9]+:[0-9]+: '; then
-      printf 'bin/cosmic: build/zig.tl is in ci/bootstrap-files.txt, so it runs on the release ci/cosmic-driver.pin names, not on the tree, and that release'\''s checker refuses it (bin/cosmic-bootstrap --standalone --check build/zig.tl lists what; the check is stricter than a run): where the tree changed an API it uses, keep the old call, or a shape both the pinned release and the tree accept, until the pin moves (doc/contributing.md, "moving the driver pin")\n' >&2
+      printf 'bin/cosmic: internal/build/zig.tl is in ci/bootstrap-files.txt, so it runs on the release ci/cosmic-driver.pin names, not on the tree, and that release'\''s checker refuses it (bin/cosmic-bootstrap --standalone --check internal/build/zig.tl lists what; the check is stricter than a run): where the tree changed an API it uses, keep the old call, or a shape both the pinned release and the tree accept, until the pin moves (doc/contributing.md, "moving the driver pin")\n' >&2
     fi
     exit "$status"
   fi
