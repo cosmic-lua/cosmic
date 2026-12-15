@@ -98,20 +98,22 @@ local function is_test_side(m: positions.Module): boolean
   return m.kind == "test" or AnalysisSchema.is_support(m.file)
 end
 
---- Whether a file may import `build.*` in cosmic's own tree: one inside `build/` itself, a program under `cmd/` (a main
---- and the modules beside it, as cmd/cosmic/'s verbs are), a test or test support. A module beside a main may only
---- while no other directory can reach it: its home is a directory under `cmd/` with no `init.tl`, and it does not say
---- `--- @public`. So `build/` and the standard library never require the tool through it.
+--- The directories of the library in cosmic's own tree: the standard library and the language. A module of the library
+--- (not a test or test support) requires only modules of the library, so that it never requires the tool, a program or
+--- anything else the binary carries above it.
 --
--- TODO: move `build/` under `internal/` at the root and delete this clause, once the layering it keeps (the standard
--- library and the language must not require the compiler) can be said by the directory rule, which a tree-wide
--- `internal/` does not: every module is under the root.
-local function may_import_build(m: positions.Module, entries: {string: string}): boolean
-  if m.kind == "main" or is_test_side(m) or Fs.within(m.file, "build") then
-    return true
+-- TODO: move `build/` under `internal/` at the root. A root `internal/` is internal to the root, so it keeps nothing out
+-- of it: this layering, not the directory, keeps the library from requiring the tool.
+local LIBRARY: {string} = { "cosmic", "lang" }
+
+--- Whether `file` sits in the library ([`LIBRARY`]).
+local function in_library(file: string): boolean
+  for _, dir in ipairs(LIBRARY) do
+    if Fs.within(file, dir) then
+      return true
+    end
   end
-  local home = home_of(m.file)
-  return home:sub(1, 4) == "cmd/" and entries[home] == nil and not AnalysisSchema.declares_public(m.source)
+  return false
 end
 
 --- Whether every require in `modules` respects position, and if not,
@@ -136,10 +138,10 @@ end
 --- Three more hold in cosmic's own tree alone (`standing.own`). A test and test support (a file of the top-level
 --- `test/` directory) may be required only by a test or test support, since the tool carries neither
 --- ([`build.work`]'s `is_tool`) and a test the tool carried for a module requiring it could change under that module
---- unseen; a project's program may require a test, its binary being built from its tree whole. And two places do not
---- fit the directory rule and are stated exceptions: the standard library's `cosmic/internal/` is internal to the tree
---- root, not to `cosmic/` (the tool and its tests are the library's implementation too), and `build/` is private to the
---- tool ([`may_import_build`]).
+--- unseen; a project's program may require a test, its binary being built from its tree whole. A module of the library
+--- ([`LIBRARY`]: the standard library and the language) requires only the library, so that it never requires the tool.
+--- And one place does not fit the directory rule and is a stated exception: the standard library's `cosmic/internal/` is
+--- internal to the tree root, not to `cosmic/` (the tool and its tests are the library's implementation too).
 ---
 --- `cosmic.internal.*` is the standard library's shared machinery that users do not see: a project tree's module
 --- requiring one is refused, one of the tree's own, or a Teal module the running binary carries (`carried`). A raw table
@@ -190,8 +192,8 @@ end
 --- every importer may, else the directory a module must sit under to require it. `entries` are the tree's, as
 --- [`positions.entries`] gives them. `public` says whether the module says `--- @public`, and is asked only of a module
 --- of a closed directory, since reading its source costs. `own` is whether the tree is cosmic's own, whose
---- `cosmic/internal/` is internal to the root. The rules of cosmic's own tree alone (`build/`, a test and test support)
---- are not this one's.
+--- `cosmic/internal/` is internal to the root. The rules of cosmic's own tree alone (the library's layer, a test and test
+--- support) are not this one's.
 function positions.reach(file: string, entries: {string: string}, public: function(): boolean,
                          own: boolean): positions.Reach?
   local internal = internal_scope(file)
@@ -284,13 +286,14 @@ function positions.violations(modules: {positions.Module}, standing: tree.Standi
         return m.file .. ": " .. name .. " is private to " .. reach.within ..
           "/; only a file inside it may import it (" .. entry .. "), or the module can say `--- @public`"
       end
-      if standing.own and Fs.within(other.file, "build") and not may_import_build(m, entries) then
-        return m.file .. ": " .. name .. " is private to build/ in cosmic's own tree; " ..
-          "only build/, a program under cmd/, a test and test support may import it"
-      end
       if standing.own and is_test_side(other) and not is_test_side(m) then
         return m.file .. ": " .. name .. " is a test or test support; only a test or test " ..
           "support may import one, since the tool carries none"
+      end
+      if standing.own and in_library(m.file) and not is_test_side(m) and not in_library(other.file) then
+        return m.file .. ": " .. name .. " is outside the library (" .. table.concat(LIBRARY, "/, ") ..
+          "/); in cosmic's own tree a module of the library requires only the library, which sits below the tool " ..
+          "and everything else: drop the require, or move " .. m.file .. " out of the library"
       end
     end
     return nil

@@ -1783,8 +1783,8 @@ core/process.h      the same for the raw cosmic.internal.process table
 core/bridge.lua     the boot bridge: its compile of the seed's files and of the build, by hand
 lang/               the Teal checker and compiler: lexer, parser, scopes, types, flow, code generator
 cosmic/             the standard library; entry files are public, siblings not
-cmd/cosmic/         the binary: its main, dispatch and verbs (closed; may import build/)
-build/              the importer, checker driver, embed (Teal; private to build/, cmd/, tests, test/)
+cmd/cosmic/         the binary: its main, dispatch and verbs (closed)
+build/              the importer, checker driver, embed (Teal; cosmic/ and lang/ never import it)
 doc/                prose
 bin/cosmic          the stable way to run the tree's tool, wherever the build directory is
 ```
@@ -1827,12 +1827,11 @@ nothing in it is reachable from outside it. a top-level directory
 with none, as `cosmic/` and `build/` are, is a namespace whose every
 file is a flat module of its own.
 
-`build/` is private besides. in cosmic's own tree only `build/`
-itself, a program under `cmd/` (its main and the modules beside it),
-a test, and test support under `test/` may import `build.*`. a
-program's directory has no `init.tl`, so it is closed: neither
-`build/` nor the standard library can require it, and the standard
-library never depends on the tool that builds it.
+in cosmic's own tree the library (`cosmic/` and `lang/`) is the
+bottom layer: a module of it requires only the library, so the
+standard library never depends on the tool that builds it. a
+program's directory has no `init.tl`, so it is closed: `build/`
+cannot require it either.
 
 two more rules hold in every project:
 
@@ -1847,13 +1846,13 @@ two more rules hold in every project:
 
 test support is a file of the top-level `test/` directory. in
 cosmic's own tree, a test or test support may be required only by a
-test or test support, since the tool carries neither. two places do not fit the
-directory rule. they are stated exceptions, with a `TODO:` each in
-[`build/positions.tl`]:
-
-- `cosmic/internal/` is internal to the tree root, since the tool and
-  its tests are the library's implementation too.
-- `build/` is private to the tool.
+test or test support, since the tool carries neither. a module of the
+library (`cosmic/` and `lang/`) requires only the library, so the
+library never requires the tool. one place does not fit the directory
+rule. it is a stated exception, with a `TODO:` in
+[`build/positions.tl`]: `cosmic/internal/` is internal to the tree
+root, since the tool and its tests are the library's implementation
+too.
 
 that is the position rule again, rather than a list to maintain. it
 names places (the binary the tool is, and the tests that check it),
