@@ -298,7 +298,8 @@ local function options_of(argv: {string}): Read
       log:complain("test: --binary names the new side of --against")
       return { code = 2 }
     end
-    local rounds = parsed.integers["--rounds"] or 5
+    -- At least the rounds a band needs, so the round this run keeps can be an `--against bench-<ns>` baseline.
+    local rounds = parsed.integers["--rounds"] or test_against.MIN_ROUNDS
     bench = { target_ns = target_ms * 1000000, rounds = rounds, json = parsed.set["--json"] == true }
     forced = true
     limits.jobs = 1

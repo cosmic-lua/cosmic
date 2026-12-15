@@ -65,6 +65,9 @@ local record test_against
     target_given: boolean
     --- One JSON object per bench in place of the table.
     json: boolean
+    --- The checkout the tool was built from ([`tree.standing`]'s `carried`), which a test gives to stand in
+    --- cosmic's own tree; nil reads this binary's.
+    built?: string
   end
 end
 
@@ -495,12 +498,18 @@ local function commit_of(root: string, spec: string): string?, {string: Git.Tree
 end
 
 --- Writes `files`, the files of the commit `oid` of `root`'s repository, into `into`, which it makes again unless
---- `stamp`, written last, already names `oid`. Links are written last, so no write goes through one. Raises
+--- `stamp`, written last, already names `oid`; then it writes `stamp` again, which dates the use. Links are
+--- written last, so no write goes through one. Raises
 --- where it cannot, or where `guard` caught a signal.
 local function write_commit(root: string, oid: string, files: {string: Git.TreeEntry}, into: string, stamp: string,
                             guard: Signal.Guard)
   local kept, _ = Fs.read(stamp)
-  if kept == oid .. "\n" and is_file(into .. "/bin/cosmic") then return end
+  if kept == oid .. "\n" and is_file(into .. "/bin/cosmic") then
+    -- Written again to date this use: a cache pass removes a checkout no compare used for thirty days
+    -- ([`internal.build.cache_lifetime`]).
+    local _, _ = Fs.write(stamp, oid .. "\n")
+    return
+  end
   local repo = assert(Git.open(root))
   local _, _ = Fs.remove(stamp)
   local there, _ = Fs.status(into)
@@ -575,7 +584,7 @@ local function old_of(ask: test_against.Ask): Old
     local also = if commit_trouble ~= "" then "; as a commit, " .. commit_trouble else "" end
     return { commit = "", why = "--against " .. binary_trouble .. also, code = 2 }
   end
-  local standing, standing_trouble = tree.standing(ask.root)
+  local standing, standing_trouble = tree.standing(ask.root, ask.built)
   if standing == nil then
     return { commit = "", why = "--against: " .. standing_trouble, code = 1 }
   end
@@ -667,6 +676,29 @@ local function sha_of(path: string): string
   return sha or ""
 end
 
+--- How many of a compare's changed files it names.
+local CHANGED_SHOWN <const> = 10
+
+local function count_of(map: {string: string}): integer
+  local n = 0
+  for _ in pairs(map) do
+    n = n + 1
+  end
+  return n
+end
+
+--- The paths of `files` (sha256 by path from `root`) whose file is gone or holds other bytes now, sorted.
+local function changed_files(root: string, files: {string: string}): {string}
+  local changed: mut {string} = {}
+  for path, sha in pairs(files) do
+    if sha_of(if path:sub(1, 1) == "/" then path else root .. "/" .. path end) ~= sha then
+      changed[#changed + 1] = path
+    end
+  end
+  table.sort(changed)
+  return changed
+end
+
 --- Compares the benches of the round `id` of the checkout's results store (its arm `arm`, or "this", else "new",
 --- where none is named) with this cosmic, which runs as the round timed ([`results.Timing`]): where each sample
 --- was a batch of one child, this side runs one child of as many batches; where each was the fastest of a child's
@@ -740,9 +772,10 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
     return 2
   end
   local samples, samples_why = results.bench_samples(db, id, arm)
+  local files, files_why = results.bench_files(db, id)
   local _, _ = db:close()
-  if samples == nil then
-    log:complain("test: --against " .. id .. ": " .. tostring(samples_why))
+  if samples == nil or files == nil then
+    log:complain("test: --against " .. id .. ": " .. tostring(samples_why or files_why))
     return 1
   end
   -- The old side is shown as the round and arm it is, not as a binary that ran.
@@ -895,6 +928,22 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
         "), which ran no more: the band holds no change between the two runs" ..
         (if timing.best_of == 0 then ", and each side is one child, so it is a band of that child's batches"
           else "" end))
+    local changed = changed_files(ask.root, files)
+    if next(files) == nil then
+      log:say("test: --against " .. id .. ": the round names none of its source files, so what changed since " ..
+          "is not known")
+    elseif #changed == 0 then
+      log:say("test: --against " .. id .. ": none of the round's " .. plural.count(count_of(files), "source file") ..
+          " changed since" .. (if same then ", and the binary is the same: an A/A of the benches' modules" else "" end))
+    else
+      local named_changed: mut {string} = {}
+      for i = 1, math.min(#changed, CHANGED_SHOWN) do
+        named_changed[i] = assert(changed[i])
+      end
+      log:say("test: --against " .. id .. ": " .. plural.count(#changed, "source file") .. " of the round's " ..
+          tostring(count_of(files)) .. " changed since: " .. table.concat(named_changed, ", ") ..
+          (if #changed > CHANGED_SHOWN then ", and " .. tostring(#changed - CHANGED_SHOWN) .. " more" else "" end))
+    end
     report(ask, copy, old, new, fewest)
     local kept_dir, kept_trouble = paths.prepare(ask.root)
     if kept_dir == nil then error("test: --against: results: " .. kept_trouble, 0) end

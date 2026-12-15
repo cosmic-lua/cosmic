@@ -40,6 +40,17 @@
 --- base is touched, and a removal never follows a link
 --- ([`Fs.remove_tree`]).
 ---
+--- A pass also removes the checkout `cosmic test --bench --against
+--- <commit>` writes into the caller's own directory ([`internal.build.test_against`]),
+--- `against/`, where no compare has used it in thirty days: the
+--- modification time of its stamp, `against.commit`, which each compare
+--- against a commit sets; or at once where the stamp is gone, a write
+--- that did not finish, which the next compare makes again. It takes the compare's lock, `against.lock`,
+--- without waiting, and sets the checkout aside before removing it. The
+--- checkout's own build directory is then one whose checkout is gone, and
+--- goes as such. This removal is not held to the pass's five seconds; it
+--- comes at most once a day.
+---
 --- A pass stops starting removals after five seconds and runs again at
 --- the next `cosmic test`, so one run is not held up by a base of many
 --- large directories; it spares its base for a day only once it has
@@ -71,6 +82,8 @@ local record cache_lifetime
   record Report
     --- The build directories it removed.
     removed: mut {string}
+    --- The commit checkouts of compares it removed ([`prune_against`]).
+    checkouts: mut {string}
     --- The directories it left because a run held their lock.
     busy: mut {string}
     --- What it could not do, one line each; a failure keeps what it
@@ -255,13 +268,72 @@ local function sweep(base: string, name: string, now: integer, report: cache_lif
   end
 end
 
+--- Removes `own`/against, the checkout a compare against a commit wrote, where its stamp is stale, under the
+--- compare's lock, and any such checkout a pass set aside and did not finish removing.
+local function prune_against(own: string, now: integer, report: cache_lifetime.Report)
+  local names, _ = Fs.list(own)
+  if names == nil then return end
+  for _, name in ipairs(names) do
+    if name:find("^against" .. aside_infix:gsub("%p", "%%%0") .. "%d+$") ~= nil then
+      local path = own .. "/" .. name
+      local st = look(path)
+      if st ~= nil and st.kind == "dir" and st.uid == sys.getuid() then
+        local gone, gone_why = Fs.remove_tree(path)
+        if not gone then
+          local said = tostring(gone_why)
+          report.troubles[#report.troubles + 1] = said
+        end
+      end
+    end
+  end
+  local checkout = own .. "/against"
+  local st = look(checkout)
+  if st == nil or st.kind ~= "dir" or st.uid ~= sys.getuid() then return end
+  local stamp = own .. "/against.commit"
+  -- A checkout with no stamp is one a compare began to write and did not finish: it is written again.
+  local dated = age(stamp, now)
+  if dated ~= "stale" and dated ~= "missing" then return end
+  local fd, open_why = sys.open(own .. "/against.lock", sys.O_RDWR | sys.O_CREAT, 0x180)
+  if fd == nil then
+    report.troubles[#report.troubles + 1] = own .. "/against.lock: " .. open_why
+    return
+  end
+  local held, _ = sys.flock(fd, "exclusive", 0)
+  if not held then
+    report.busy[#report.busy + 1] = checkout
+    local _, _ = sys.close(fd)
+    return
+  end
+  -- Read again under the lock: a compare may have used it since.
+  dated = age(stamp, now)
+  if dated == "stale" or dated == "missing" then
+    local _, _ = Fs.remove(stamp)
+    local aside = checkout .. aside_infix .. tostring(sys.getpid())
+    local moved, move_why = Fs.rename(checkout, aside)
+    if not moved then
+      local said = tostring(move_why)
+      report.troubles[#report.troubles + 1] = said
+    else
+      local gone, gone_why = Fs.remove_tree(aside)
+      if gone then
+        report.checkouts[#report.checkouts + 1] = checkout
+      else
+        local said = tostring(gone_why)
+        report.troubles[#report.troubles + 1] = said
+      end
+    end
+  end
+  local _, _ = sys.close(fd)
+end
+
 --- Prunes the build directories beside `own`, the one a run of this
 --- checkout holds the lock of ([`rebuild_lock.hold`]), as the rules above
 --- say, at `now` (default the present), starting no removal after `budget`
 --- nanoseconds (default five seconds), judging records of use in `view`
---- (default this process's, [`internal.build.paths`]' `view`). Never removes `own`.
+--- (default this process's, [`internal.build.paths`]' `view`). Never removes `own`, only the checkout a compare
+--- wrote in it.
 function cache_lifetime.prune(own: string, now?: integer, budget?: integer, view?: string): cache_lifetime.Report
-  local report: cache_lifetime.Report = { removed = {}, busy = {}, troubles = {}, ran = false }
+  local report: cache_lifetime.Report = { removed = {}, checkouts = {}, busy = {}, troubles = {}, ran = false }
   viewing.current = view or build_paths.view()
   now = now or (Clock.now_ns() // 1000000000)
   local base = Fs.dirname(own)
@@ -281,6 +353,7 @@ function cache_lifetime.prune(own: string, now?: integer, budget?: integer, view
     return report
   end
   report.ran = true
+  prune_against(own, now, report)
   local own_name = Fs.basename(own)
   local started_ns = Clock.monotonic_ns()
   local finished = true

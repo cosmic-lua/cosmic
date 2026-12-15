@@ -258,3 +258,78 @@ local function test_a_directory_of_a_removed_checkout_goes(tmp: string)
   assert(exists(moved .. "/build.db"), "a root whose parent is on another device now counted")
   assert(exists(linked .. "/build.db"), "a link at the root counted as nothing there")
 end
+
+--- The checkout a compare against a commit wrote into the caller's own directory, dated `days` ago by its stamp.
+local function against(own: string, days: integer): string
+  local checkout = own .. "/against"
+  assert(Fs.mkdirs(checkout .. "/bin"))
+  assert(Fs.write(checkout .. "/bin/cosmic", "#!/bin/sh\n", 0x1ed))
+  assert(Fs.write(own .. "/against.commit", string.rep("ab", 20) .. "\n"))
+  local then_s = (Clock.now_ns() // 1000000000) - days * DAY
+  assert(sys.utimensat(own .. "/against.commit", nil, nil, then_s, 0))
+  return checkout
+end
+
+--- A compare's checkout no compare used for thirty days goes, with its stamp; one used within them stays, and so
+--- does one a compare holds the lock of. One a pass set aside is finished.
+local function test_a_compare_s_checkout_unused_for_thirty_days_goes(tmp: string)
+  local base = base_of(tmp)
+  local own = made(base, "own", 0)
+  local checkout = against(own, 29)
+  local report = cache_lifetime.prune(own)
+  assert(report.ran and #report.removed == 0, table.concat(report.removed, ","))
+  assert(exists(checkout .. "/bin/cosmic"), "a recent checkout went")
+  checkout = against(own, 31)
+  assert(Fs.remove(base .. "/.pruned"))
+  local holding = assert(sys.open(own .. "/against.lock", sys.O_RDWR | sys.O_CREAT, 0x180))
+  assert(sys.flock(holding, "exclusive"))
+  report = cache_lifetime.prune(own)
+  assert(#report.removed == 0 and report.busy[1] == checkout, table.concat(report.busy, ","))
+  assert(exists(checkout .. "/bin/cosmic"), "a checkout a compare holds went")
+  assert(sys.close(holding))
+  assert(Fs.mkdirs(own .. "/against.pruning-1/bin"))
+  assert(Fs.remove(base .. "/.pruned"))
+  report = cache_lifetime.prune(own)
+  assert(#report.troubles == 0, table.concat(report.troubles, "; "))
+  assert(#report.removed == 0 and #report.checkouts == 1 and report.checkouts[1] == checkout,
+    table.concat(report.checkouts, ","))
+  assert(not exists(checkout) and not exists(own .. "/against.commit") and not exists(own .. "/against.pruning-1"))
+  assert(exists(own .. "/build.db"), "the caller's own directory went")
+end
+
+--- A compare's checkout with no stamp is one whose write did not finish: it goes at once. A pass's leftover goes on
+--- its own, and a link named as the checkout is never followed or removed.
+local function test_a_compare_s_checkout_unstamped_goes_and_a_link_stays(tmp: string)
+  local base = base_of(tmp)
+  local own = made(base, "own", 0)
+  local checkout = against(own, 0)
+  assert(Fs.remove(own .. "/against.commit"))
+  local report = cache_lifetime.prune(own)
+  assert(report.checkouts[1] == checkout and not exists(checkout), table.concat(report.troubles, "; "))
+  assert(Fs.mkdirs(own .. "/against.pruning-7/bin"))
+  local elsewhere = assert(sys.realpath(tmp)) .. "/elsewhere"
+  assert(Fs.mkdirs(elsewhere))
+  assert(Fs.write(elsewhere .. "/kept", "x"))
+  assert(sys.symlink(elsewhere, checkout))
+  assert(Fs.remove(base .. "/.pruned"))
+  report = cache_lifetime.prune(own)
+  assert(#report.troubles == 0 and #report.checkouts == 0, table.concat(report.troubles, "; "))
+  assert(not exists(own .. "/against.pruning-7"), "a leftover of a pass stayed")
+  assert(exists(checkout) and exists(elsewhere .. "/kept"), "a link named as the checkout was followed or removed")
+end
+
+--- Once its checkout is gone, the build directory a compare's checkout was built in goes as one of a checkout gone.
+local function test_a_compare_s_checkout_s_build_directory_goes_after_it(tmp: string)
+  local base = base_of(tmp)
+  local own = made(base, "own", 0)
+  local checkout = against(own, 31)
+  local directory = build_paths.in_home(checkout, base)
+  assert(Fs.mkdirs(directory .. "/bin"))
+  assert(Fs.write(directory .. "/build.db", "x"))
+  local record = build_paths.record(checkout, VIEW)
+  assert(record ~= "", "no record of " .. checkout)
+  assert(Fs.write(build_paths.under(directory).used, record))
+  local report = cache_lifetime.prune(own, nil, nil, VIEW)
+  assert(report.checkouts[1] == checkout, table.concat(report.troubles, "; "))
+  assert(report.removed[1] == directory and not exists(directory), table.concat(report.removed, ","))
+end
