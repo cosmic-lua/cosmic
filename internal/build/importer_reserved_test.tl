@@ -8,7 +8,7 @@ local work = require("internal.build.work")
 
 Test.policy{ grants = { { path = "core", letters = "r" } }, timeout = 30 }
 
---- Why deriving a project tree that holds `file` stops.
+--- Why deriving a project tree that holds `file` stops, a refusal of the tree.
 local function refusal(root: string, file: string): string
   local dir = Fs.dirname(root .. "/" .. file)
   assert(Fs.mkdirs(dir))
@@ -16,9 +16,11 @@ local function refusal(root: string, file: string): string
   assert(Fs.write(root .. "/" .. file, "return {}\n"))
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = false }))
-  local parses, why = importer.derive(handle)
+  local outcome: importer.Outcome = { refused = false }
+  local parses, why = importer.derive(handle, nil, nil, outcome)
   work.close(handle)
   assert(parses == nil, file .. " was derived")
+  assert(outcome.refused, "the derive did not say it refused the tree: " .. why)
   return why
 end
 

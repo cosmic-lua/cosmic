@@ -11,16 +11,19 @@
 --- Nothing here requires the checker ([`lang.check`]) or a module that does, a type import included, so an edit to the
 --- checker parses nothing again. [`internal.build.pipeline`], [`internal.build.tree_program`] and [`internal.build.error_render`] hold the pieces
 --- they share with a compile from here.
+local Analyzer = require("internal.build.syntax_analyzer")
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local ShapeKey = require("internal.build.shape_key")
+local Node = require("internal.build.syntax_node")
 local SourceParse = require("internal.build.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local SyntaxDerivation = require("internal.build.syntax_derivation")
 local type Derivation = require("internal.build.derivation")
 
 local record ParseDerive
-  --- Whether the tree was refused for what it holds (a declaration beside its source), rather than for a trouble reading it.
+  --- Whether the tree was refused for what it holds (a declaration beside its source, a source that does not parse, a
+  --- policy the build cannot read), rather than for a trouble reading it.
   record Refusal
     mut refused: boolean
   end
@@ -194,11 +197,21 @@ function ParseDerive.derive(db: Sqlite.Handle, own: boolean, fresh: {Derivation.
       end
       if broken == nil then
         restore_collector(previous)
+        if refusal ~= nil then refusal.refused = true end
         return false, message
       end
       broken[#broken + 1] = { source_hash = one.source_hash, file = one.file, message = message, repaired = repaired }
     else
-      local put, why = SyntaxDerivation.insert(db, one.source_hash, one.file, read.text, read.chunk, one.mapped)
+      -- A policy the build cannot read is the tree's refusal; a row that cannot be written, the host's failure.
+      local scoped = Node.scope(read.chunk, one.file)
+      local analysis, unread = Analyzer.analysis_of(read.chunk, scoped, read.text, one.file)
+      if analysis == nil then
+        restore_collector(previous)
+        if refusal ~= nil then refusal.refused = true end
+        return false, one.file .. ": " .. unread
+      end
+      local put, why = SyntaxDerivation.insert(db, one.source_hash, one.file, read.text, read.chunk, one.mapped, nil,
+        { scoped = scoped, analysis = analysis })
       if not put then
         restore_collector(previous)
         return false, why

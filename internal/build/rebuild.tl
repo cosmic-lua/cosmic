@@ -315,13 +315,13 @@ function rebuild.stage(root: string, carried?: string): rebuild.Where?, string
     return nil, stage_trouble
   end
   local shared = shared_compiles.for_build()
-  local parses, derive_trouble = importer.derive(handle, shared)
+  local outcome: importer.Outcome = { refused = false }
+  local parses, derive_trouble = importer.derive(handle, shared, nil, outcome)
   if shared ~= nil then shared.finish() end
   if parses == nil then
     local _, _ = work.abort(handle)
-    -- TODO: tell a failure of the host in the derive (a database that errors, a directory that cannot be read) from a refusal
-    -- of the tree: [`importer.derive`] returns both as one string, so a database error is worded as the build's refusal; this
-    -- waits on [`importer.derive`] returning a refusal apart from a failure.
+    -- A failure of the host (a database that errors, a directory that cannot be read) is no refusal of the tree.
+    if not outcome.refused then return nil, derive_trouble end
     return { project = true, standing = found.standing, directory = found.directory,
       busy = false, other_schema = nil, unchecked = false, refused = derive_trouble }, ""
   end
