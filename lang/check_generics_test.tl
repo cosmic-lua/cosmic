@@ -1033,7 +1033,8 @@ local function test_a_generic_function_whose_result_nothing_solves_is_no_functio
 end
 
 --- Where arguments that have no type between them are both below the type the call is expected to have, that type is
---- the bound ([`Generics.expect`]); a conflict with it names the expected type as its source, not an argument.
+--- the bound ([`Generics.expect`]); a conflict with it names the expected type as its source, not an argument. Where a
+--- `mut` collection fixes the parameter exactly to a type the expected one is not below, the arguments' conflict stands.
 local function test_a_conflict_with_the_expected_type_names_it_as_the_source()
   local function only(body: string): Codes.Error
     local r = Programs.run(body)
@@ -1041,12 +1042,16 @@ local function test_a_conflict_with_the_expected_type_names_it_as_the_source()
     return Array.at(r.errors, 1)
   end
   local args = "local i: integer = 1\nlocal s: string = \"s\"\n"
-  -- An exact bound from a `mut` collection.
+  -- An exact bound from a `mut` collection, which the expected type is not below: argument 2 disagrees.
   local exact = only("local function f<T>(a: T, _b: T, c: mut {T}): T\n  return c[1] or a\nend\n" ..
       "local xs: mut {integer} = { 1 }\n" .. args .. "local x: integer | string = f(i, s, xs)\nprint(x)\n")
-  assert(exact.msg:find("`T` of `f` is `integer` from argument 3 and `integer | string` from the type the call is " ..
-      "expected to have", 1, true) ~= nil, exact.msg)
-  assert(exact.fix:find("declare what takes its result `integer`", 1, true) ~= nil, exact.fix)
+  assert(exact.msg:find("`T` of `f` is `integer` from argument 1 and `string` from argument 2", 1, true) ~= nil,
+    exact.msg)
+  assert(not exact.msg:find("expected to have", 1, true), exact.msg)
+  -- An exact bound the expected type is below still lets it settle the arguments.
+  local below = Programs.run("local function f<T>(a: T, _b: T, c: mut {T}): T\n  return c[1] or a\nend\n" ..
+      "local xs: mut {integer | string} = { 1 }\n" .. args .. "local x: integer | string = f(i, s, xs)\nprint(x)\n")
+  assert(Programs.codes(below) == "", Programs.codes(below))
   -- An upper bound from a function that takes it.
   local upper = only("local function g<T>(a: T, b: T, h: function(T)): T\n  h(a)\n  return b\nend\n" ..
       "local function hi(n: integer)\n  print(n)\nend\n" .. args .. "local x: integer | string = g(i, s, hi)\nprint(x)\n")
