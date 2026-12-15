@@ -8,9 +8,9 @@
 local Fs = require("cosmic.fs")
 local build_paths = require("internal.build.paths")
 local fixture = require("internal.build.declared_unenforced_fixture")
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
+local nested = require("internal.build.nested_test_fixture")
 
 --- What a run of `cosmic test` needs of the host, and the program it runs, a portable artifact.
 Test.policy{
@@ -21,16 +21,10 @@ Test.policy{
 
 --- Runs every test of `root` (`--all`, so none stands), which must pass, and returns what it printed.
 local function run_all(root: string, output: string, env: {string:string}): string
-  local fd = assert(Fs.open_write(output)):release()
-  local started = Test.cosmic({ "test", "--all" }, {
-    cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  local text = assert(Fs.read(output))
-  assert(result ~= nil, tostring(trouble) .. text)
-  assert(result.code == 0, text)
-  return text
+  local ran = nested.run({ "--all" }, { cwd = root, env = env, timeout_ns = Clock.seconds(60) })
+  assert(Fs.write(output, ran.text))
+  assert(ran.result.code == 0, ran.text)
+  return ran.text
 end
 
 --- How many sealed databases `text` says the run wrote, and how many it copied from those kept.

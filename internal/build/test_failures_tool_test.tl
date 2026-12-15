@@ -7,6 +7,7 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local support = require("internal.build.test_support_fixture")
+local nested = require("internal.build.nested_test_fixture")
 
 Test.policy{
   profiles = { "cosmic" },
@@ -40,24 +41,15 @@ local function test_fixed()
   assert(assert(Fs.read("]] .. answer .. [[")) == "pass\n", "not fixed yet")
 end
 ]]))
-  local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  env["COSMIC_SANDBOX"] = nil
-  env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_VERDICT_CACHE"] = tmp .. "/cache/verdicts.db"
-  local function run(name: string, passes: boolean)
-    local output = tmp .. "/" .. name .. ".out"
-    local fd = assert(Fs.open_write(output)):release()
-    local start = Test.cosmic({ "test", "--jobs", "1" },
-      { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = fd, stderr = fd })
-    local result = assert(Child.run(start.argv, start.options))
-    assert(Fs.close(fd))
-    assert(result.ok == passes, assert(Fs.read(output)))
+  local function run(passes: boolean)
+    local ran = nested.run({ "--jobs", "1" }, { cwd = root, set = { COSMIC_VERDICT_CACHE = tmp .. "/cache/verdicts.db" },
+      unset = { "COSMIC_SANDBOX" }, timeout_ns = Child.FOREVER })
+    assert(ran.result.ok == passes, ran.text)
   end
-  run("failed", false)
+  run(false)
   assert(Fs.set_mtime(flag, 1700000000))
   assert(Fs.write(answer, "pass\n"))
-  run("passed", true)
+  run(true)
   local db = assert(Sqlite.open(support.build_dir(root) .. "/build.db"))
   local failed = assert(db:rows("SELECT f.test, f.message FROM failures f " ..
       "JOIN runs r USING (path, test) WHERE r.passed = 1 ORDER BY f.test"))

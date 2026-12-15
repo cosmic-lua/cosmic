@@ -9,11 +9,11 @@
 --- held run (COSMIC_SANDBOX=must, COSMIC_CI_REQUIRE_SANDBOX=1) fails only
 --- for an absence its leg promised (COSMIC_TEST_PROMISES).
 
-local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
+local nested = require("internal.build.nested_test_fixture")
 
 --- The program itself, which its tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -44,21 +44,11 @@ end
 --- What `cosmic test` in `root` printed and its status, run unsandboxed
 --- with `extra` set in its environment.
 local function run(root: string, extra?: {string:string}): string, integer
-  local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  env["COSMIC_SANDBOX"] = nil
-  env["COSMIC_CI_REQUIRE_SANDBOX"] = nil
-  env["COSMIC_TEST_PROMISES"], env["COSMIC_TEST_LEG"] = nil, nil
-  for name, value in pairs(extra or {}) do
-    env[name] = value
-  end
-  local started = Test.cosmic({ "test" }, {
-    cwd = root, env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(90),
-  })
-  local result = assert(Child.run(started.argv, started.options))
-  local code = result.code
-  assert(code ~= nil, "a signal ended the run: " .. tostring(result.signal))
-  return (result.stdout or "") .. (result.stderr or ""), code
+  local ran = nested.run({}, { cwd = root, set = extra, timeout_ns = Clock.seconds(90),
+    unset = { "COSMIC_SANDBOX", "COSMIC_CI_REQUIRE_SANDBOX", "COSMIC_TEST_PROMISES", "COSMIC_TEST_LEG" } })
+  local code = ran.result.code
+  assert(code ~= nil, "a signal ended the run: " .. tostring(ran.result.signal))
+  return ran.text, code
 end
 
 --- A present requirement lets the module run, under a key that holds the

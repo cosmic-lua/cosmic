@@ -8,6 +8,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Test = require("cosmic.test")
 local CheckerDeclarations = require("internal.build.checker_declarations")
+local nested = require("internal.build.nested_test_fixture")
 
 --- The program itself, which this test starts, and the two projects it builds.
 Test.policy{ profiles = { "cosmic" }, grants = {
@@ -25,18 +26,8 @@ end
 --- Runs `cosmic test` in `root`, unsandboxed (a sandbox nested in this test's own may be
 --- refused where the host nests only two deep), and returns what it said.
 local function tested(root: string, tmp: string): Child.Result, string
-  local output = tmp .. "/out." .. tostring(Clock.monotonic_ns())
-  local fd = assert(Fs.open_write(output)):release()
-  local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  env["COSMIC_BUILD_CACHE"] = "0"
-  env["TMPDIR"] = tmp
-  local started = Test.cosmic({ "test" }, {
-    cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(120),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  return assert(result, trouble), (assert(Fs.read(output)))
+  local ran = nested.run({}, { cwd = root, set = { COSMIC_BUILD_CACHE = "0", TMPDIR = tmp } })
+  return ran.result, ran.text
 end
 
 local function test_a_project_outside_the_tree_is_built_and_tested_with_the_new_checker(tmp: string)

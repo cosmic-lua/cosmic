@@ -3,7 +3,6 @@
 --- store once whoever wrote it. A copy that fails leaves its stores to keying, which writes them as it would have.
 --- Where this host cannot sandbox a worker, there are no stores to write, and the test is skipped.
 
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
@@ -11,6 +10,7 @@ local build_paths = require("internal.build.paths")
 local confine = require("internal.build.confine")
 local test_key = require("internal.build.test_key")
 local Test = require("cosmic.test")
+local nested = require("internal.build.nested_test_fixture")
 
 --- What a sandboxed run of `cosmic test` needs of the host, the program it runs and roots of their own for its
 --- workers (`nests`), as internal/build/sandboxed_verdicts_test.tl's runs do.
@@ -58,15 +58,10 @@ end
 
 --- Runs `cosmic test` on `root` under `env`, returning what it printed, which must say it passed.
 local function run(root: string, output: string, env: {string:string}): string
-  local fd = assert(Fs.open_write(output)):release()
-  local started = Test.cosmic({ "test" }, {
-    cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(90),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  local text = assert(Fs.read(output))
-  assert(result ~= nil and result.ok, tostring(trouble) .. text)
-  return text
+  local ran = nested.run({}, { cwd = root, env = env, timeout_ns = Clock.seconds(90) })
+  assert(Fs.write(output, ran.text))
+  assert(ran.result.ok, ran.text)
+  return ran.text
 end
 
 --- Ends the test as skipped where the run sandboxed no worker, so wrote no store.

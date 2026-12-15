@@ -8,47 +8,25 @@ local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 local support = require("internal.build.test_support_fixture")
+local nested = require("internal.build.nested_test_fixture")
 
 --- The program itself, which its tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
-local function invoke(root: string, output: string, selector: string): Child.Result
-  local fd = assert(Fs.open_write(output)):release()
-  -- Unsandboxed, whatever this run's switch: what is chosen, and what
-  -- a choice runs and reports, is the same either way, and a sandbox
-  -- nested in this test's own is one a host may refuse (root nests one
-  -- only two deep, where its runner cannot run its workers as a user of
-  -- their own). The rerun line it prints repeats the switch.
-  local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  -- What its failing tests keep stays in this test's directory.
-  env["TMPDIR"] = Fs.dirname(output)
-  local started = Test.cosmic({ "test", selector }, {
-    cwd = root, env = env, stdout = fd, stderr = fd,
-    process_group = true, timeout_ns = Clock.seconds(30),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  return (assert(result, trouble))
+--- A run of `cosmic test` with `words` in `root`, its output written to `output`. Unsandboxed, whatever this run's
+--- switch: what is chosen, and what a choice runs and reports, is the same either way, and a sandbox nested in this
+--- test's own is one a host may refuse (root nests one only two deep, where its runner cannot run its workers as a user
+--- of their own). The rerun line it prints repeats the switch. What its failing tests keep stays in this test's
+--- directory.
+local function invoke_words(root: string, output: string, words: {string}): Child.Result
+  local ran = nested.run(words, { cwd = root, set = { TMPDIR = Fs.dirname(output) }, timeout_ns = Clock.seconds(30) })
+  assert(Fs.write(output, ran.text))
+  return ran.result
 end
 
---- A run of `cosmic test` with `words` in `root`, as `invoke`'s.
-local function invoke_words(root: string, output: string, words: {string}): Child.Result
-  local fd = assert(Fs.open_write(output)):release()
-  local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  env["TMPDIR"] = Fs.dirname(output)
-  local argv: mut {string} = { "test" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local started = Test.cosmic(argv, {
-    cwd = root, env = env, stdout = fd, stderr = fd,
-    process_group = true, timeout_ns = Clock.seconds(30),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  return (assert(result, trouble))
+--- A run of `cosmic test` on `selector` in `root`, as [`invoke_words`] runs one.
+local function invoke(root: string, output: string, selector: string): Child.Result
+  return invoke_words(root, output, { selector })
 end
 
 local function project(tmp: string): string
@@ -587,20 +565,12 @@ end
 --- failure, and the run reports it rather than ending on it.
 local function test_a_test_without_a_directory_fails_alone(tmp: string)
   local root = project(tmp)
-  local output = tmp .. "/nowhere.out"
-  local environment = Test.environment()
-  environment["TMPDIR"] = tmp .. "/missing"
   -- Unsandboxed, as `invoke` runs one: the directory is made before a
   -- worker starts, sandboxed or not.
-  environment["COSMIC_TEST_SANDBOX"] = "0"
-  local fd = assert(Fs.open_write(output)):release()
-  local started = Test.cosmic({ "test", "suite/selected_test.tl" }, {
-    cwd = root, env = environment, stdout = fd, stderr = fd, timeout_ns = Clock.seconds(30),
-  })
-  local result = assert(Child.run(started.argv, started.options))
-  assert(Fs.close(fd))
-  local text = assert(Fs.read(output))
-  assert(not result.ok, text)
+  local ran = nested.run({ "suite/selected_test.tl" }, { cwd = root, set = { TMPDIR = tmp .. "/missing" },
+    timeout_ns = Clock.seconds(30) })
+  local text = ran.text
+  assert(not ran.result.ok, text)
   assert(text:find("could not make a temporary directory", 1, true), text)
   assert(not text:find("attempt to perform arithmetic", 1, true), text)
 end

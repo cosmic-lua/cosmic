@@ -3,7 +3,6 @@
 --- internal/build/must_confine_children_test.tl: a spawn `must_confine` refuses fails every running stand-in, the one that runs a
 --- test included. The cases that need a sandbox to confine a process are in `must_confine_sandboxed_test.tl`.
 
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
@@ -11,6 +10,7 @@ local Test = require("cosmic.test")
 local confine = require("internal.build.confine")
 local fixture = require("internal.build.must_confine_fixture")
 local _ = require("internal.build.must_confine_children_test")
+local nested = require("internal.build.nested_test_fixture")
 
 --- What these tests start is this very program, which runs the tool's own modules besides the closure's, in a root of its
 --- own (`nests`).
@@ -67,17 +67,11 @@ local function test_a_run_started_in_a_held_worker_refuses_to_sandbox_its_worker
   local root = tmp .. "/root"
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.write(root .. "/suite/plain_test.tl", "local function test_plain()\n  assert(true)\nend\n"))
-  local env = Test.environment()
-  env["COSMIC_VERDICT_CACHE"] = "0"
-  env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_TEST_SANDBOX"] = nil
-  env["COSMIC_SANDBOX"] = nil
-  env[confine.held_variable] = "suite.outer_test"
-  local started = Test.cosmic({ "test" }, { cwd = root, env = env, stdout = "capture", stderr = "stdout",
+  local ran = nested.run({}, { cwd = root, set = { COSMIC_VERDICT_CACHE = "0",
+    [confine.held_variable] = "suite.outer_test" }, unset = { "COSMIC_TEST_SANDBOX", "COSMIC_SANDBOX" },
     timeout_ns = Clock.seconds(60) })
-  local result = assert(Child.run(started.argv, started.options))
-  local text = result.stdout or ""
-  assert(not result.ok and text:find("test: this run was started in suite.outer_test's worker, " ..
+  local text = ran.text
+  assert(not ran.result.ok and text:find("test: this run was started in suite.outer_test's worker, " ..
       "which a Landlock ruleset holds", 1, true) ~= nil and
       text:find("declare the grant { calls = \"nest\" } in its Test.policy", 1, true) ~= nil, text)
 end
@@ -104,16 +98,11 @@ local function test_the_sandbox_mode_is_part_of_the_key_of_a_verdict(tmp: string
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.write(root .. "/suite/plain_test.tl", "local function test_plain()\n  assert(true)\nend\n"))
   local function run(held: boolean): string
-    local env = Test.environment()
-    env["COSMIC_VERDICT_CACHE"] = "0"
-    env["COSMIC_TEST_ALL"] = nil
-    env["COSMIC_TEST_SANDBOX"] = nil
-    env["COSMIC_SANDBOX"] = nil
-    if held then env["COSMIC_SANDBOX"] = "must" end
-    local started = Test.cosmic({ "test" }, { cwd = root, env = env, stdout = "capture", stderr = "stdout",
+    local set: {string:string} = if held then { COSMIC_VERDICT_CACHE = "0", COSMIC_SANDBOX = "must" }
+      else { COSMIC_VERDICT_CACHE = "0" } end
+    local ran = nested.run({}, { cwd = root, set = set, unset = { "COSMIC_TEST_SANDBOX", "COSMIC_SANDBOX" },
       timeout_ns = Clock.seconds(60) })
-    local result = assert(Child.run(started.argv, started.options))
-    return result.stdout or ""
+    return ran.text
   end
   local first = run(false)
   assert(first:find("1 ran", 1, true) ~= nil, first)
