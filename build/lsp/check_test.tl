@@ -86,7 +86,7 @@ local function test_a_require_of_a_private_library_module_is_refused_at_it()
   assert(counts(entry) == "0", messages_of(nth(entry, 1)))
 end
 
-local function test_cosmics_own_tree_keeps_build_to_itself()
+local function test_cosmics_own_library_never_requires_the_tool()
   local root = assert(Fs.mkdtemp("cosmic-lsp-"))
   -- What tells cosmic's own tree ([`build.tree`]).
   assert(Fs.mkdirs(root .. "/core"))
@@ -94,10 +94,11 @@ local function test_cosmics_own_tree_keeps_build_to_itself()
   assert(Fs.write(root .. "/build/importer.tl", EMPTY))
   local text = 'local importer = require("build.importer")\nreturn importer\n'
   local built = assert(tree.built_from(root))
-  local refused = only(nth(served(root, { initialize(root), open(root, "lib/thing.tl", text) }, nil, built), 1))
-  assert(refused.message == "build.importer is private to build/ in cosmic's own tree; only build/, a program under cmd/, " ..
-      "a test and test support may import it", refused.message)
-  local test = served(root, { initialize(root), open(root, "lib/thing_test.tl",
+  local refused = only(nth(served(root, { initialize(root), open(root, "lang/thing.tl", text) }, nil, built), 1))
+  assert(refused.message == "build.importer is outside the library (cosmic/, lang/); in cosmic's own tree a module of " ..
+      "the library requires only the library, which sits below the tool and everything else: drop the require, or " ..
+      "move lang/thing.tl out of the library", refused.message)
+  local test = served(root, { initialize(root), open(root, "lang/thing_test.tl",
     'local importer = require("build.importer")\nlocal function test_it() assert(importer) end\n') }, nil, built)
   assert(counts(test) == "0", messages_of(nth(test, 1)))
 end

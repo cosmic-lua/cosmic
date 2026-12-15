@@ -124,42 +124,43 @@ local function test_position_closes_an_entry_nested_in_a_closed_directory()
   assert(ok, trouble)
 end
 
---- In cosmic's own tree `build/` is private to the tool: the standard
---- library and its examples may not import it, while a program under cmd/, tests
---- and test support may. A project's own `build/` is its own business.
-local function test_position_keeps_build_private_in_cosmics_own_tree()
-  local ok, trouble = positioned({
-    { "build/clock.tl" }, { "cosmic/time.tl", "build.clock" },
-  }, true)
-  assert(not ok and trouble:find("cosmic/time.tl: build.clock is private to build/ in cosmic's own tree", 1, true) ~= nil,
-    trouble)
-  -- A module beside a main under `cmd/` is the program's, as cmd/cosmic/'s verbs are, and may import build/.
-  ok, trouble = positioned({ { "build/clock.tl" }, { "cmd/cosmic/helper.tl", "build.clock" } }, true)
-  assert(ok, trouble)
-  -- cmd/cosmic/ has no init.tl, so it is closed: build/ and the library never require the program.
+--- In cosmic's own tree the library (the standard library and the language) requires only the library, so it never
+--- requires the tool: its modules and examples may not import `build/`, a program or any other module outside it, while
+--- its tests may. Anything outside the library may import `build/`. A project's own `build/` is its own business.
+local function test_position_keeps_the_library_below_the_tool_in_cosmics_own_tree()
+  for _, importer in ipairs({ "cosmic/time.tl", "cosmic/time_example.tl", "cosmic/internal/clock.tl", "lang/check.tl" }) do
+    local ok, trouble = positioned({ { "build/clock.tl" }, { importer, "build.clock" } }, true)
+    assert(not ok and trouble:find(importer .. ": build.clock is outside the library (cosmic/, lang/)", 1, true) ~= nil,
+      trouble)
+  end
+  -- Not only the tool: a program's module, or any directory outside the library, is above it too.
+  local ok, trouble = positioned({ { "eval/grade.tl" }, { "lang/check.tl", "eval.grade" } }, true)
+  assert(not ok and trouble:find("lang/check.tl: eval.grade is outside the library", 1, true) ~= nil, trouble)
+  -- cmd/cosmic/ has no init.tl, so it is closed: build/ never requires the program.
   ok, trouble = positioned({ { "cmd/cosmic/helper.tl" }, { "build/test.tl", "cmd.cosmic.helper" } }, true)
   assert(not ok and trouble:find("build/test.tl: cmd.cosmic.helper is private to cmd/cosmic/", 1, true) ~= nil, trouble)
-  -- A module the library could reach may not: one directly in cmd/, and one of a cmd/ directory with an entry.
-  ok, trouble = positioned({ { "build/clock.tl" }, { "cmd/helper.tl", "build.clock" } }, true)
-  assert(not ok and trouble:find("cmd/helper.tl: build.clock is private to build/", 1, true) ~= nil, trouble)
-  ok, trouble = positioned({ { "build/clock.tl" }, { "cmd/tool/init.tl" }, { "cmd/tool/helper.tl", "build.clock" } },
+  -- The library requires itself, and the language the standard library.
+  ok, trouble = positioned({ { "cosmic/fs.tl" }, { "lang/check.tl", "cosmic.fs" }, { "cosmic/time.tl", "cosmic.fs" } },
     true)
-  assert(not ok and trouble:find("cmd/tool/helper.tl: build.clock is private to build/", 1, true) ~= nil, trouble)
-  ok, trouble = positioned({ { "build/clock.tl" }, { "cmd/cosmic/open.tl", "build.clock" } }, true, nil,
-    { ["cmd/cosmic/open.tl"] = "--- An open module.\n--- @public\nreturn {}\n" })
-  assert(not ok and trouble:find("cmd/cosmic/open.tl: build.clock is private to build/", 1, true) ~= nil, trouble)
-  ok, trouble = positioned({
-    { "build/clock.tl" }, { "cosmic/time_example.tl", "build.clock" },
-  }, true)
-  assert(not ok, "an example may not import build/")
-  ok, trouble = positioned({
-    { "build/clock.tl" }, { "build/test.tl", "build.clock" },
-    { "cmd/cosmic/main.tl", "build.clock" }, { "cosmic/time_test.tl", "build.clock" },
-    { "test/portable/tool.tl", "build.clock" },
-  }, true)
   assert(ok, trouble)
   ok, trouble = positioned({
-    { "build/clock.tl" }, { "lib/time.tl", "build.clock" },
+    { "build/clock.tl" }, { "build/test.tl", "build.clock" },
+    { "cmd/cosmic/main.tl", "build.clock" }, { "cmd/cosmic/helper.tl", "build.clock" }, { "cmd/helper.tl", "build.clock" },
+    { "cosmic/time_test.tl", "build.clock" }, { "lang/check_test.tl", "build.clock" },
+    { "test/portable/tool.tl", "build.clock" }, { "eval/grade.tl", "build.clock" },
+    { "cmd/tool/init.tl" }, { "cmd/tool/helper.tl", "build.clock" }, { "cmd/cosmic/open.tl", "build.clock" },
+  }, true, nil, { ["cmd/cosmic/open.tl"] = "--- An open module.\n--- @public\nreturn {}\n" })
+  assert(ok, trouble)
+  -- A directory's entry and a template are the library's too.
+  for _, importer in ipairs({ "cosmic/x/init.tl", "cosmic/x/page.tmpl" }) do
+    ok, trouble = positioned({ { "build/clock.tl" }, { importer, "build.clock" } }, true)
+    assert(not ok and trouble:find(importer .. ": build.clock is outside the library", 1, true) ~= nil, trouble)
+  end
+  -- Test support is refused as a test, the more telling of the two.
+  ok, trouble = positioned({ { "test/support.tl" }, { "cosmic/time.tl", "test.support" } }, true)
+  assert(not ok and trouble:find("cosmic/time.tl: test.support is a test or test support", 1, true) ~= nil, trouble)
+  ok, trouble = positioned({
+    { "build/clock.tl" }, { "cosmic/time.tl", "build.clock" },
   }, false)
   assert(ok, trouble)
 end
@@ -355,17 +356,17 @@ local function test_position_holds_an_internal_directory_to_the_modules_around_i
   assert(ok, trouble)
 end
 
---- The two exceptions hold in cosmic's own tree alone. A project's `cosmic/internal/` is refused whole (the reserved
---- namespace), and its `build/` is its own: neither takes the exception the library's does.
-local function test_position_keeps_the_two_exceptions_to_cosmics_own_tree()
+--- The exception and the library's layer hold in cosmic's own tree alone. A project's `cosmic/internal/` is refused whole
+--- (the reserved namespace), and its `build/` and library are its own.
+local function test_position_keeps_the_exception_and_the_layer_to_cosmics_own_tree()
   local ok, trouble = positioned({ { "lang/x/internal/y.tl" }, { "eval/z.tl", "lang.x.internal.y" } }, true)
   assert(not ok and trouble:find("is internal to lang/x/", 1, true) ~= nil, trouble)
   ok, trouble = positioned({ { "cosmic/internal/s.tl" }, { "lang/user.tl", "cosmic.internal.s" } }, false)
   assert(not ok and trouble:find("cosmic.internal.s is internal to cosmic's own tree", 1, true) ~= nil, trouble)
   ok, trouble = positioned({ { "build/clock.tl" }, { "lib/time.tl", "build.clock" } }, false)
   assert(ok, trouble)
-  ok, trouble = positioned({ { "build/clock.tl" }, { "lib/time.tl", "build.clock" } }, true)
-  assert(not ok, "in the tree itself the directory is the tool's")
+  ok, trouble = positioned({ { "build/clock.tl" }, { "lang/time.tl", "build.clock" } }, true)
+  assert(not ok, "in the tree itself the library may not require the tool")
 end
 
 --- `violations` names every breach with the module that makes it, and `check` says each of them: a caller that refuses
