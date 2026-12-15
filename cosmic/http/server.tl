@@ -65,7 +65,9 @@ local record Server
     --- [`Server.ServeSpec.body_limit`] gives its route. A read past that fails, and
     --- the server sends 413 in place of the handler's reply (so a
     --- handler may simply `assert` the read); a chunked body
-    --- malformed fails the same way, and gets 400. A body the handler
+    --- malformed fails the same way, and gets 400. The failure's `code`
+    --- is that status ([`Failure.coded`]); a read that waited too long
+    --- fails with kind "timeout". A body the handler
     --- leaves unread is read and dropped after its reply, the
     --- connection closed instead where it fails. Closing it does
     --- nothing more than end the handler's reads.

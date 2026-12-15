@@ -218,7 +218,12 @@ local function body_of(text: string, limits?: wire.Limits): string, string
   local input = wire.input(Stream.from_string(text))
   local head = assert(wire.read_head(input, limits or LIMITS).head)
   local body = wire.body(input, head)
-  local got, _ = Stream.read_all(body)
+  local got, why = Stream.read_all(body)
+  if got == nil and (body.state == "over" or body.state == "bad") then
+    -- The failure's code is the status the server sends.
+    local status = if body.state == "over" then 413 else 400 end
+    assert(why.kind == "library" and why.code == status, why)
+  end
   return got or "", body.state
 end
 

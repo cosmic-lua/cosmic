@@ -516,10 +516,10 @@ end
 --- whose body reader fails with `why` on its first read, and the
 --- body_failure left after, and the status a second read with a larger
 --- limit returns.
-local function failing_body(why: string): integer, integer
+local function failing_body(why: Failure): integer, integer
   local reader: Stream.Reader = { -- checked: literal_shape
     read = function(_self: Stream.Reader, _max_bytes?: integer): (string | false) | (nil, Failure)
-      return nil, if why == Poll.TIMEOUT then Failure.timeout(why) else Failure.new(why) end
+      return nil, why
     end,
     close = function(_self: Stream.Reader): (true) | (nil, Failure)
       return true
@@ -542,12 +542,23 @@ local function failing_body(why: string): integer, integer
 end
 
 local function test_the_servers_over_limit_failure_is_413()
-  local first, second = failing_body("http: the body is longer than limits.body_bytes")
+  -- The server's code says it, whatever its words.
+  local first, second = failing_body(Failure.coded("http: the body is longer than 100 bytes", 413))
   assert(first == 413 and second == 413, "413 both times: " .. tostring(first) .. " " .. tostring(second))
 end
 
+--- The status is read from the failure's code, not its words: the
+--- server's words with no code, or its framing refusal (400), are 400.
+local function test_a_body_read_failure_without_413_is_400()
+  for _, why in ipairs({ Failure.new("http: the body is longer than limits.body_bytes"),
+      Failure.coded("http: a chunk's extension is malformed", 400) }) do
+    local first, second = failing_body(why)
+    assert(first == 400 and second == 400, tostring(why) .. ": " .. tostring(first) .. " " .. tostring(second))
+  end
+end
+
 local function test_a_body_read_that_times_out_is_408()
-  local first, second = failing_body(Poll.TIMEOUT)
+  local first, second = failing_body(Failure.timeout(Poll.TIMEOUT))
   assert(first == 408 and second == 408, "408 both times: " .. tostring(first) .. " " .. tostring(second))
 end
 

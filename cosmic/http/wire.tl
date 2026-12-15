@@ -112,7 +112,8 @@ local record wire
 
   --- A request's body, decoded as it is read: a [`Stream.Reader`] that
   --- fails, and says how in `state`, past `body_bytes` or on framing it
-  --- cannot read.
+  --- cannot read. Its failure then is [`Failure.coded`] with the status
+  --- the server sends: 413 past `body_bytes`, 400 for framing.
   interface Body is Stream.Reader
     --- How the body stands.
     mut state: BodyState
@@ -644,7 +645,9 @@ local class BodyReader is wire.Body
         -- Past a limit is 413; any other refusal is framing the server
         -- cannot read (400).
         local state: wire.BodyState = if event.code == 413 then "over" else "bad" end
-        return self:fail(state, Failure.new("http: " .. event.reason))
+        -- The status is the failure's code: a reader tells "too large"
+        -- from "malformed" by it, not by the words.
+        return self:fail(state, Failure.coded("http: " .. event.reason, event.code))
       end
       input.at = event.next
       if step == "data" then

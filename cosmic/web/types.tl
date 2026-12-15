@@ -192,8 +192,10 @@ local record Types
     cleanups: mut {Stream.Reader}
     --- The body once read, nil until then.
     mut body_text?: string
-    --- Why reading the body failed, nil until it did.
-    mut body_failure?: string
+    --- Why reading the body failed, nil until it did: the server's
+    --- failure, whose `code` is 413 past its limit and kind "timeout"
+    --- where the body came too slowly.
+    mut body_failure?: Failure
 
     --- The first value of header `name`, matched in any case; nil when
     --- the request has none.
