@@ -291,6 +291,10 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
         if entry.module == summary.module and entry.symbol == "" then
           answered = true
           inspect(summary.module, entry)
+          -- A module typed as another record has a row with no text where it has no doc comment.
+          if entry.text:match("%S") == nil then
+            out[#out + 1] = summary.module .. ": no doc comment of its own; write one at the top of its file"
+          end
         end
       end
       if not answered then

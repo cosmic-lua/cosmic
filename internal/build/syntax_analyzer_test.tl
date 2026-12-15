@@ -619,6 +619,23 @@ local function test_the_opening_comment_documents_the_module_or_the_function_bel
   assert(symbols(lines("local a = 1", "--- A value.", "local LIMIT <const> = 3", "return LIMIT")) == "value:LIMIT=A value.")
 end
 
+--- A module whose value is typed as a record of another name has a row that names the record, so a lookup by the
+--- module's name finds its members: one with no doc comment of its own too, whose row has no text.
+local function test_a_module_typed_as_another_record_has_a_row_without_a_doc()
+  local function module_row(source: string): string?
+    for _, entry in ipairs(analyzed(source).docs) do
+      if entry.kind == "module" then return entry.signature .. "=" .. entry.text end
+    end
+    return nil
+  end
+  local body = { "local record Box", "  n: integer", "end", "local box: Box = { n = 1 }", "return box" }
+  local bare = module_row(lines(table.unpack(body)))
+  assert(bare == "local box: Box=", bare)
+  assert(module_row(lines("--- Boxes.", "", table.unpack(body))) == "local box: Box=Boxes.")
+  -- A module that returns its record by its own name needs no row.
+  assert(module_row(lines("local record Box", "  n: integer", "end", "return Box")) == nil)
+end
+
 --- A `TODO:` note is the maintainers', never documentation: a module whose opening run of `--` lines is one has no doc.
 local function test_a_todo_comment_is_no_module_documentation()
   local function module_text(source: string): string?
