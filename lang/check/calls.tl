@@ -1983,6 +1983,8 @@ end
 --- is the type the call is expected to return, which solves a type parameter no argument does.
 function Calls.dispatch(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, callee: string, ft: Type, cands: {Type}?,
                         args: {Ast.Exp}, recv: Type?, recv_node: Ast.Node?, expected: Type?): {Alt}
+  -- The mark says what the last dispatch of the call found: a loop's body is walked again until it settles.
+  ctx.plain_calls[node.id] = nil
   local list = cands or { ft }
   local first = list[1]
   if first.tag == "invalid" then -- checked: nil_not_allowed

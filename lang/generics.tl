@@ -581,7 +581,7 @@ function Generics.expect(s: Generics.Solver, pattern: Type, expected: Type)
   for _, c in ipairs(s.conflicts) do
     local want = s.hint[c.index] or s.fallback[c.index]
     -- Where a `mut` collection fixes the parameter exactly to a type the expected one is not below, the expected type
-    -- settles nothing: the arguments' own conflict stands, naming the argument that disagrees.
+    -- settles nothing: the arguments' own conflict stands, naming the two arguments rather than the expected type.
     local exact = s.exact[c.index]
     if want ~= nil and not c.exact and (exact == nil or s.hooks.below(want, exact)) and s.hooks.below(c.first, want) and
         s.hooks.below(c.second, want) then
