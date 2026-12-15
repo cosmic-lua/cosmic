@@ -441,6 +441,67 @@ local function test_emit_writes_the_lua_of_a_module_checked_with_its_bodies_and_
   assert(Grammar.emit(unchecked, assert(unchecked:result("m", false))).code == nil)
 end
 
+--- A build of `text` as the module `m` whose checker keeps the type of each node.
+local function typed_build(text: string): Driver.Build
+  local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = true })
+  build:provide(Driver.files(Driver.index({ { "m.tl", text } }, function(_file: string): boolean
+    return false
+  end)))
+  return build
+end
+
+-- A module the checker found no error in takes what the type report says of a name, a call, a field and an index: one
+-- that can be neither false nor nil makes its `if` expression `c and a or b`, and one that may be stays a function.
+local function test_emit_takes_truthiness_from_the_type_report_of_a_module_with_no_error()
+  local text = table.concat({
+    "local record R",
+    "  s: string",
+    "  o: string?",
+    "  b: boolean",
+    "end",
+    "local function g(): string return \"g\" end",
+    "local function h(): string? return nil end",
+    "local type V = (string | integer | boolean)?",
+    "local function id(v: V): V return v end",
+    "local function pick(c: boolean, r: R, n: integer, s: string?): V, V, V, V, V, V, V, V",
+    "  return id(if c then r.s else \"d\" end), id(if c then g() else \"d\" end), id(if c then n else 0 end),",
+    "    id(if c then (r.s) else \"d\" end), id(if c then r.o else \"d\" end), id(if c then r.b else true end),",
+    "    id(if c then h() else \"d\" end), id(if c then s else \"d\" end)",
+    "end",
+    "return pick",
+  }, "\n") .. "\n"
+  local build = typed_build(text)
+  local result = assert(build:result("m", true))
+  assert(#result.errors == 0, if #result.errors > 0 then assert(result.errors[1]).msg else "" end)
+  local written = assert(Grammar.emit(build, result).code)
+  for _, plain in ipairs({ "c and r.s or \"d\"", "c and g() or \"d\"", "c and n or 0", "c and (r.s) or \"d\"" }) do
+    assert(written:find(plain, 1, true) ~= nil, plain .. " in\n" .. written)
+  end
+  for _, held in ipairs({ "return (r.o)", "return (r.b)", "return (h())", "return (s)" }) do
+    assert(written:find(held, 1, true) ~= nil, held .. " in\n" .. written)
+  end
+  -- The module returns `pick`, which the Lua around it calls.
+  local called = "return (function()\n" .. written .. "\nend)()(true, { s = \"s\", b = false }, 3, nil)\n"
+  local got = table.pack(assert(load(called, "=compiled"))())
+  local want: {string} = { "s", "g", "3", "s", "nil", "false", "nil", "nil" }
+  for i, v in ipairs(want) do
+    assert(tostring(got[i]) == v, tostring(i) .. ": " .. tostring(got[i]))
+  end
+end
+
+-- An error a marker holds may be a value that is nil where its type says it is not: a module with any error takes the
+-- syntax alone.
+local function test_emit_takes_the_syntax_alone_for_a_module_with_an_error()
+  local text = "local m: {string: string} = {}\nlocal v: string = m[\"k\"]\nlocal function id(s: string?): string? return s end\n" ..
+    "local function f(c: boolean): string?\n  return id(if c then v else \"d\" end)\nend\nreturn f(true)\n"
+  local build = typed_build(text)
+  local result = assert(build:result("m", true))
+  assert(#result.errors > 0)
+  local written = assert(Grammar.emit(build, result).code)
+  assert(written:find("c and v or", 1, true) == nil, written)
+  assert(value_of(written) == nil, tostring(value_of(written)))
+end
+
 -- A file writes an `if` expression only for a middle value that is never false. The generator is told so for every source, or
 -- it writes a function called on the spot where a file writes `and` and `or`.
 local function test_emit_tells_the_generator_what_is_never_false_of_an_if_expression()

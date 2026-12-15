@@ -1,6 +1,7 @@
 --- The tests of [`internal.build.pipeline`]: a module read, checked against its markers and written as Lua and bytecode by the
 --- new checker. The Lua is run, and compared with what the generator writes alone ([`lang.codegen`]) over the files of the tree.
 local ShapeStub = require("internal.build.shape_stub")
+local type Ast = require("lang.ast")
 local Codegen = require("lang.codegen")
 local CompileGrammar = require("internal.build.compile_grammar")
 local Compiled = require("internal.cosmic.compiled")
@@ -207,11 +208,12 @@ local CORPUS <const>: {string} = {
 }
 
 --- The Lua the generator writes of `source` alone, as the check of the tree has it: no module served, no globals, and
---- what an `if` expression holds that is never false.
-local function alone(file: string, source: string): string
+--- what an `if` expression holds that is never false: by `truthy`, the rule the pipeline gave the module (a parse of the
+--- same text numbers its nodes alike, so the type report of the pipeline's parse holds for this one).
+local function alone(file: string, source: string, truthy: function(e: Ast.Exp): boolean): string
   local parsed = Parser.parse(Lexer.lex(source, file), file, "tl")
   assert(#parsed.errors == 0, file)
-  return Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, file, {}), Truthy.never_false).text
+  return Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, file, {}), truthy).text
 end
 
 local function test_the_lua_over_the_files_of_the_tree_is_the_generators()
@@ -225,7 +227,9 @@ local function test_the_lua_over_the_files_of_the_tree_is_the_generators()
     local result = assert(pipeline.build:result(module, true))
     local emitted = CompileGrammar.emit(pipeline.build, result)
     local ours = assert(emitted.code, file .. ": " .. emitted.trouble)
-    local oracle = alone(file, source)
+    -- A module with no error takes the type report as well as the syntax ([`Truthy.typed`]).
+    local truthy = if #result.errors == 0 then Truthy.typed(assert(result.checked).types) else Truthy.never_false end
+    local oracle = alone(file, source, truthy)
     assert(Codegen.compared(ours) == Codegen.compared(oracle), file .. " differs from the generator alone")
     compared = compared + 1
     for _ in ours:gmatch("\n") do
@@ -234,7 +238,7 @@ local function test_the_lua_over_the_files_of_the_tree_is_the_generators()
   end
   assert(compared == #CORPUS and lines > 100, tostring(compared) .. " files, " .. tostring(lines) .. " lines")
   -- a difference planted in the Lua is told apart, in the line, in the order and in the count of lines
-  local base = alone("internal/build/bind.tl", (assert(Fs.read("internal/build/bind.tl"))))
+  local base = alone("internal/build/bind.tl", (assert(Fs.read("internal/build/bind.tl"))), Truthy.never_false)
   local planted: {string} = {
     (base:gsub("return", "return nil or", 1)), (base:gsub("\n", "\n\n", 1)), (base:gsub("^[^\n]*\n", "")),
   }
