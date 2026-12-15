@@ -7,7 +7,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local tool_fixture = require("build.tool_fixture")
+local tool_fixture = require("internal.build.tool_fixture")
 
 --- The program itself, which its tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -62,7 +62,7 @@ local function test_the_profile_flag_profiles_the_command(tmp: string)
 end
 
 --- COSMIC_PROFILE_FD names a relay (core/profile.h): the process writes its profile there in chunks, as a test
---- runner joins them (build/test_worker.tl's `keep_relayed`), and none into the directory COSMIC_PROFILE names; one
+--- runner joins them (internal/build/test_worker.tl's `keep_relayed`), and none into the directory COSMIC_PROFILE names; one
 --- whose relay names another file at that number than the one it was handed -- a child the relay was closed in --
 --- takes it as none, and writes its profile into that directory.
 local function test_a_relay_takes_the_profile_in_chunks(tmp: string)

@@ -11,9 +11,9 @@ local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Test = require("cosmic.test")
 local Child = require("cosmic.child")
-local fixture = require("build.child_lua_fixture")
+local fixture = require("internal.build.child_lua_fixture")
 local Bench = require("cosmic.bench")
-local GitFixture = require("build.git_fixture")
+local GitFixture = require("internal.build.git_fixture")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "testdata/git", letters = "r" } } }
 
@@ -782,10 +782,10 @@ end
 --- file turned into a directory.
 local function test_untracked_agrees_with_git(tmp: string)
   local root = scratch(tmp)
-  put(root, ".gitignore", "*.log\n!keep.log\nbuild/\n/top-only\ndeep/**/x\n# a comment\n\\#hash\n")
+  put(root, ".gitignore", "*.log\n!keep.log\ninternal/build/\n/top-only\ndeep/**/x\n# a comment\n\\#hash\n")
   put(root, "keep.log", "kept\n")
   put(root, "drop.log", "dropped\n")
-  put(root, "build/out", "built\n")
+  put(root, "internal/build/out", "built\n")
   put(root, "top-only", "ignored at the top\n")
   put(root, "dir/top-only", "not ignored below\n")
   put(root, "deep/a/b/x", "ignored\n")

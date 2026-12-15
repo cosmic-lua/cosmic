@@ -38,18 +38,18 @@ checked core is a test artifact, not a fourth shipped target.
 
 The `boot` step runs the new host core in bridge mode. It loads the bridge,
 [`core/bridge.lua`], and the vendored Teal compiler from the staged tree, then calls
-[`build.boot`](../../../build/boot.tl). This is the path that works when no older
+[`internal.build.boot`](../../../internal/build/boot.tl). This is the path that works when no older
 Cosmic executable exists.
 
 ## separate working and shipped state
 
-Boot opens the build directory's `build.db` through [`build.work`](../../../build/work.tl). This is a
+Boot opens the build directory's `build.db` through [`internal.build.work`](../../../internal/build/work.tl). This is a
 mutable working database. It holds staged source, parsed forms, compiled
 modules, test verdicts, coverage, and recent build records. Raw cores remain
 files under the build directory's `core/`; they are never database rows.
 
-[`build.importer`](../../../build/importer.tl) derives generated modules and
-compiles the staged tree. [`build.writer`](../../../build/writer.tl) projects the
+[`internal.build.importer`](../../../internal/build/importer.tl) derives generated modules and
+compiles the staged tree. [`internal.build.writer`](../../../internal/build/writer.tl) projects the
 result into the build directory's `cosmic.db`, a fresh host-neutral database. The projection has a
 smaller schema, deterministic insertion order, natural keys, and no working
 history. In cosmic's own tree, the database the tool carries is
@@ -87,9 +87,9 @@ from one runtime context from standing in another.
 
 ## write the portable layout
 
-[`build.artifact`](../../../build/artifact.tl) parses `targets.tsv`, reads each raw
+[`internal.build.artifact`](../../../internal/build/artifact.tl) parses `targets.tsv`, reads each raw
 core, and renders launcher arms with
-[`build.launcher`](../../../build/launcher.tl). A release writes each core as one
+[`internal.build.launcher`](../../../internal/build/launcher.tl). A release writes each core as one
 zstd frame ([`Compress.encode`]) beside the decoder stub built for its target. It
 aligns every stored range, hashes the exact bytes, and writes one fixed-size
 manifest entry per range. An entry has a kind (a core, or the stub of a
@@ -122,12 +122,12 @@ The database must begin with the SQLite header.
 runtime trusts a range.
 
 The running build receives a private capability for its validated artifact.
-[`build.artifact.trusted_prefix`] reads the reusable prefix through that
+[`internal.build.artifact.trusted_prefix`] reads the reusable prefix through that
 capability and never reopens the executable pathname. This tested example
 observes the prefix's shell header and manifest marker:
 
 ```teal
-local artifact = require("build.artifact")
+local artifact = require("internal.build.artifact")
 
 local prefix = assert(artifact.trusted_prefix())
 assert(prefix:sub(1, 10) == "#!/bin/sh\n")
@@ -147,7 +147,7 @@ across rename, unlink, replacement, and database-only rebuilds.
 
 ## select and cache one core
 
-The generated shell in [`build.launcher`](../../../build/launcher.tl) maps
+The generated shell in [`internal.build.launcher`](../../../internal/build/launcher.tl) maps
 the OS and machine (`/proc/sys/kernel`'s `ostype` and `arch`, or
 `uname -sm`) to a generated release record. It reads no CPU flags: a CPU
 older than the core's build (x86-64-v3, or Armv8.2-A with dot-product and
@@ -371,7 +371,7 @@ separately; the core only reads it.
 ## build a project with the same prefix
 
 `cosmic build` ([`cmd/cosmic/build.tl`](../../../cmd/cosmic/build.tl)) calls
-[`build.embed`](../../../build/embed.tl). It stages and
+[`internal.build.embed`](../../../internal/build/embed.tl). It stages and
 compiles the project into its build directory's `cosmic.db`. The projection copies
 needed standard-library modules, then adds project modules, files, and a main
 entry.
@@ -416,7 +416,7 @@ prefix, its host core put back and every range checked against its digest
 
 Running a Teal file, `cosmic test`, and the verbs `fix`, `docs`, `uses`, `db`,
 `todos`, `bom`, `refresh` and `help` compare fingerprints in cosmic's own tree through
-[`build.reboot`](../../../build/reboot.tl) before going on. A Teal-only change can
+[`internal.build.reboot`](../../../internal/build/reboot.tl) before going on. A Teal-only change can
 reuse the validated prefix. The rebuild projects a new database, combines it
 with that prefix, atomically replaces the logical artifact, and re-executes the
 original arguments and environment once.
@@ -455,8 +455,8 @@ portable program declare `all_cores` and are skipped, saying so.
 
 ## test identity and transport
 
-[`build.test`](../../../build/test.tl) keys a verdict by what the test declares,
-before it runs ([`build/declared_key.tl`](../../../build/declared_key.tl)): its
+[`internal.build.test`](../../../internal/build/test.tl) keys a verdict by what the test declares,
+before it runs ([`internal/build/declared_key.tl`](../../../internal/build/declared_key.tl)): its
 import closure, the inputs its [`Test.policy`] names and their contents and
 values, the core and runtime identity, and the host. Sandboxed, where the
 kernel allows it, a worker sees only those inputs, so a test that reads what it
@@ -588,24 +588,24 @@ print("manifest: names the running core")
 manifest: names the running core
 ```
 
-[`artifact.host_only`]: ../../../build/artifact.tl
-[`artifact.placeholder`]: ../../../build/artifact.tl
-[`artifact.portable_prefix`]: ../../../build/artifact.tl
-[`artifact.program`]: ../../../build/artifact.tl
-[`build.artifact.trusted_prefix`]: ../../../build/artifact.tl
+[`artifact.host_only`]: ../../../internal/build/artifact.tl
+[`artifact.placeholder`]: ../../../internal/build/artifact.tl
+[`artifact.portable_prefix`]: ../../../internal/build/artifact.tl
+[`artifact.program`]: ../../../internal/build/artifact.tl
 [`Child.start`]: ../../../cosmic/child/init.tl
 [`ci/orchestration.tl`]: ../../../ci/orchestration.tl
 [`Compress.encode`]: ../../../cosmic/compress.tl
 [`core/bridge.lua`]: ../../../core/bridge.lua
 [`core/check.h`]: ../../../core/check.h
 [`core/unzstd.c`]: ../../../core/unzstd.c
-[`embed.tree`]: ../../../build/embed.tl
+[`embed.tree`]: ../../../internal/build/embed.tl
+[`internal.build.artifact.trusted_prefix`]: ../../../internal/build/artifact.tl
 [`Proc.executable()`]: ../../../cosmic/proc.tl
 [`Proc.relaunch`]: ../../../cosmic/proc.tl
-[`reboot.every_core_into`]: ../../../build/reboot.tl
+[`reboot.every_core_into`]: ../../../internal/build/reboot.tl
 [`Store.attach`]: ../../../cosmic/store.tl
 [`Store.databases()`]: ../../../cosmic/store.tl
 [`Store.requires`]: ../../../cosmic/store.tl
 [`Store.seal`]: ../../../cosmic/store.tl
 [`Test.policy`]: ../../../cosmic/test.tl
-[`writer.carried`]: ../../../build/writer.tl
+[`writer.carried`]: ../../../internal/build/writer.tl

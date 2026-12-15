@@ -11,7 +11,7 @@ local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Vector = require("cosmic.vector")
 local Test = require("cosmic.test")
-local VectorFixture = require("build.vector_fixture")
+local VectorFixture = require("internal.build.vector_fixture")
 
 Test.policy{ cpu_features = true }
 

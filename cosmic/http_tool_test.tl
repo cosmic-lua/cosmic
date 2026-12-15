@@ -10,7 +10,7 @@ local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local _ = require("build.standalone")
+local _ = require("internal.build.standalone")
 local type Stream = require("cosmic.stream")
 --- What the scripts its tests run standalone require, which a child
 --- is typed and run against only where the closure holds it (`lua`).
@@ -28,7 +28,7 @@ end
 --- Requests to a local port, closed or one a test serves, which a
 --- loopback alone reaches: the worker runs offline, and is keyed. And
 --- the program itself, which its tests start only to run a script
---- standalone (`lua`, [`build.standalone`]).
+--- standalone (`lua`, [`internal.build.standalone`]).
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" },
   grants = { { path = "testdata/tls", letters = "r" } } }
 

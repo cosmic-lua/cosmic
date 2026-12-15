@@ -1,7 +1,7 @@
 --- `cosmic pack`: shows the launcher and cores a binary carries, or writes
 --- a copy that carries other parts ([`cmd.cosmic.help.pack`]).
 ---
---- The layouts are [`build.artifact`]'s: a portable program (launcher,
+--- The layouts are [`internal.build.artifact`]'s: a portable program (launcher,
 --- stored cores, manifest, database, trailer) and a host program (one raw
 --- core at offset 0, then the database). A host program `pack` writes keeps
 --- the portable prefix too, less its own core's stored range
@@ -17,15 +17,15 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Defer = require("cosmic.defer")
 local Sqlite = require("cosmic.sqlite")
-local artifact = require("build.artifact")
+local artifact = require("internal.build.artifact")
 local bom_verb = require("cmd.cosmic.bom")
-local build_schema = require("build.schema")
-local embed = require("build.embed")
+local build_schema = require("internal.build.schema")
+local embed = require("internal.build.embed")
 local refresh = require("cmd.cosmic.refresh")
 local type raw_store = require("cosmic.internal.store")
-local clock = require("build.clock")
-local plural = require("build.plural")
-local logger = require("build.logger")
+local clock = require("internal.build.clock")
+local plural = require("internal.build.plural")
+local logger = require("internal.build.logger")
 local log = logger.log
 local verb_spec = require("cmd.cosmic.verb_spec")
 

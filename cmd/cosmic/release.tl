@@ -76,7 +76,7 @@
 --- * `launcher <file>`: sets a project up to run on the release. It
 ---   writes the pin as `pin <file>.pin` does, then at `<file>`, mode
 ---   0755, the shell script that fetches, verifies, caches and runs the
----   release that pin names ([`build.pinned_launcher`]), which a project
+---   release that pin names ([`internal.build.pinned_launcher`]), which a project
 ---   keeps as its own bin/cosmic. `pin <file>.pin` moves the pin
 ---   from then on.
 ---
@@ -94,7 +94,7 @@
 --- The repository is cosmic-lua/cosmic, fixed: a fork's releases are
 --- not the ones the pin and bin/cosmic-bootstrap name.
 
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local Verb = require("cmd.cosmic.help.release")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -104,8 +104,8 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
-local pinned_launcher = require("build.pinned_launcher")
-local plural = require("build.plural")
+local pinned_launcher = require("internal.build.pinned_launcher")
+local plural = require("internal.build.plural")
 local Shape = require("cosmic.shape")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
@@ -251,7 +251,7 @@ end
 
 -- GitHub offered no hybrid ML-KEM key exchange (api.github.com,
 -- 2026-12-08), so strict post-quantum TLS fails there. A classical one is
--- taken for GitHub's hosts alone, as ci/ and build/ do. The cost: the
+-- taken for GitHub's hosts alone, as ci/ and internal/build/ do. The cost: the
 -- trust in a release, and GH_TOKEN, rest on a classical key exchange, so
 -- a recorded session could be read by a future quantum computer.
 -- TODO: take strict post-quantum TLS with GitHub once api.github.com and
@@ -823,7 +823,7 @@ end
 verb.spec = {
   name = "release",
   guide = "none: finds and fetches cosmic's own releases, described by `cosmic help release`",
-  tests = { "cmd.cosmic.release_test", "build.pinned_launcher_test" },
+  tests = { "cmd.cosmic.release_test", "internal.build.pinned_launcher_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "the criteria a release must meet",

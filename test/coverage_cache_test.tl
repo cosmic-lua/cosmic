@@ -1,6 +1,6 @@
 local Compiled = require("cosmic.internal.compiled")
 local Globals = require("cosmic.internal.globals")
-local Hits = require("build.coverage_hits")
+local Hits = require("internal.build.coverage_hits")
 
 --- The hits `snapshot` holds for the chunk `name`.
 local function hits_of(snapshot: {string: {integer: boolean}}, name: string): {integer: boolean}

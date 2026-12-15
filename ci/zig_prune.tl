@@ -304,7 +304,7 @@ function ZigPrune.plan(caches: {ZigPrune.Cache}): ZigPrune.Plan?, string
   -- a cache restored on a runner of another model builds it again, so
   -- one is kept for each model a cache meets, 89 MB apiece. It goes,
   -- with its manifest, whatever the run: it builds again in 10 s
-  -- (build/zig.tl's `build_environment`).
+  -- (internal/build/zig.tl's `build_environment`).
   for output, list in pairs(vouching) do
     local listed = files[output]
     local names: {string} = {}

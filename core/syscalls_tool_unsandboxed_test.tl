@@ -4,7 +4,7 @@
 --- starts this very program to run a chunk. They run on every platform,
 --- as the cases that unveil a child's root are Linux's alone.
 
-local TestSandboxFixture = require("build.test_sandbox_fixture")
+local TestSandboxFixture = require("internal.build.test_sandbox_fixture")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local type raw_process = require("cosmic.internal.process")
@@ -13,7 +13,7 @@ local Fake = require("cosmic.fake")
 --- The program itself, which the exit watch starts only to run a chunk
 --- (`lua`); and `nests`, since a worker held by a Landlock ruleset is
 --- refused a start that unveils a root before the start reads its
---- arguments (build/test_hold.tl), and these cases pass
+--- arguments (internal/build/test_hold.tl), and these cases pass
 --- such starts to see them refused. The fake they name is built in
 --- the test's own directory and never started.
 Test.policy{

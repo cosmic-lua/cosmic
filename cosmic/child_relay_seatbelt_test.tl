@@ -22,8 +22,8 @@ local Sandbox = require("cosmic.sandbox")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local SeatbeltFixture = require("build.seatbelt_fixture")
-local fixture = require("build.child_policy_database_fixture")
+local SeatbeltFixture = require("internal.build.seatbelt_fixture")
+local fixture = require("internal.build.child_policy_database_fixture")
 local type raw_process = require("cosmic.internal.process")
 
 --- [`Store.seal`] reads the rows of every module it carries through

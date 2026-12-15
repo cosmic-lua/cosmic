@@ -333,7 +333,7 @@ static uid_t overflow_uid (void) {
  * root's shared cores directory: its entry is hashed every start.
  * Why the cache entry this core runs from, in the leaf `directory`, may not
  * run, or NULL where it may: what a warm launch takes on trust, since its
- * shell sees no mode or length (build/launcher.tl). The leaf is this
+ * shell sees no mode or length (internal/build/launcher.tl). The leaf is this
  * user's, or root's, and no group or others can write it, so no one else
  * can plant an entry there; the entry is mode 0500 and the manifest's
  * length, as the launcher publishes it, or root's own 0555 (the copies a
@@ -513,7 +513,7 @@ bool cosmic_startup_adopt (const struct cosmic_startup *startup,
    * replaced, which the retained descriptor exists to survive -- or the
    * name a parent gives the child for it where the child sees the file
    * elsewhere: `cosmic test` names a sandboxed worker's program
-   * /tree/o/bin/cosmic (build/test_sandbox.tl's `program_name`). */
+   * /tree/o/bin/cosmic (internal/build/test_sandbox.tl's `program_name`). */
   struct stat path_stat;
   if (startup->artifact_path_names_descriptor &&
       (stat(startup->artifact_path, &path_stat) != 0 ||

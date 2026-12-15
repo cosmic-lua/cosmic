@@ -1,6 +1,6 @@
 --- [`Shape.record_of`] in modules the build compiled: the check the build wrote off a record returns the record, and the
 --- node it describes the fields with is what the binders read. Which records
---- the build refuses is build/shape_specs_test.tl's.
+--- the build refuses is internal/build/shape_specs_test.tl's.
 local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
 

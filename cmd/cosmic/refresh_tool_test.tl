@@ -12,7 +12,7 @@ local Proc = require("cosmic.proc")
 local Stream = require("cosmic.stream")
 local Tar = require("cosmic.tar")
 local Test = require("cosmic.test")
-local artifact = require("build.artifact")
+local artifact = require("internal.build.artifact")
 local refresh = require("cmd.cosmic.refresh")
 local Clock = require("cosmic.clock")
 

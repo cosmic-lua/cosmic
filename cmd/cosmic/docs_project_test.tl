@@ -10,7 +10,7 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
-local build_paths = require("build.paths")
+local build_paths = require("internal.build.paths")
 local invoke = require("cmd.cosmic.invoke")
 
 Test.policy{

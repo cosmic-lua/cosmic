@@ -43,7 +43,7 @@ static int guarded (void) {
   if (call_strnlen(bounded + 1, 31) != 14) return 1;
 
   /* snprintf reaches libc's real %s measurement path. */
-  static const char text[] = "build.fix.rule_test";
+  static const char text[] = "internal.build.fix.rule_test";
   char *s = pages + page - sizeof text;
   memcpy(s, text, sizeof text);
   char out[64];

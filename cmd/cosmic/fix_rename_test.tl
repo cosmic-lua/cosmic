@@ -1,4 +1,4 @@
---- `cosmic fix --rename Old=new` in a project ([`build.fix.rename`]): it renames a member or a field where it is
+--- `cosmic fix --rename Old=new` in a project ([`internal.build.fix.rename`]): it renames a member or a field where it is
 --- declared, at each place `cosmic uses` finds and at each key or write the checker then refuses, and the run builds
 --- the tree after. Run in this process ([`cmd.cosmic.invoke`]), as cmd/cosmic/docs_project_test.tl runs its lookups.
 local Env = require("cosmic.env")

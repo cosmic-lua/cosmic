@@ -10,8 +10,8 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local database_start_fixture = require("build.database_start_fixture")
-local launcher_cache_fixture = require("build.launcher_cache_fixture")
+local database_start_fixture = require("internal.build.database_start_fixture")
+local launcher_cache_fixture = require("internal.build.launcher_cache_fixture")
 
 --- The core is started past its launcher.
 Test.policy{

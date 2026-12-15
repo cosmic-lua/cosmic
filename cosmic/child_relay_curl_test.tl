@@ -12,7 +12,7 @@ local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
 local type Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
-local ChildPolicy = require("build.child_policy_fixture")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 
 Test.policy{
   profiles = { "cosmic", "system" },

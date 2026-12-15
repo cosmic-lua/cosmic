@@ -1,6 +1,6 @@
 --- The `--version` verb: the SHA-256 of the file this binary runs from.
 
-local logger = require("build.logger")
+local logger = require("internal.build.logger")
 local type Failure = require("cosmic.failure")
 local type raw_store = require("cosmic.internal.store")
 local log = logger.log
@@ -11,12 +11,12 @@ end
 --- The file the program was started from, as the descriptor startup
 --- retained shows it (`bytes` asks for its contents too), or nil and why
 --- where none is retained. Standalone (`COSMIC_STANDALONE=1`) finds no
---- build.* module: it has none to ask, and the caller keeps the path.
+--- internal.build.* module: it has none to ask, and the caller keeps the path.
 local function retained_file(bytes: boolean): raw_store.ArtifactFile?, string
   if require("cosmic.env").get("COSMIC_STANDALONE") == "1" then
     return nil, "standalone"
   end
-  return require("build.artifact").trusted_file(bytes)
+  return require("internal.build.artifact").trusted_file(bytes)
 end
 
 --- The SHA-256 of the file at `path`, hashed once per file: the digest is
@@ -32,7 +32,7 @@ local function file_digest(path: string): (string) | (nil, Failure)
   -- The file the program was started from, from the descriptor startup
   -- retained: a file renamed over `path` since, or unlinked, is not what
   -- is described or hashed. Where none is retained, `path` is.
-  -- Standalone (`COSMIC_STANDALONE=1`) finds no build.* module: it has
+  -- Standalone (`COSMIC_STANDALONE=1`) finds no internal.build.* module: it has
   -- none to ask, and keeps the path.
   local retained, _ = retained_file(false)
   local key, entry = "", ""

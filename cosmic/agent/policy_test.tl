@@ -4,7 +4,7 @@
 
 local Child = require("cosmic.child")
 local Failure = require("cosmic.failure")
-local agent_fixture = require("build.agent_fixture")
+local agent_fixture = require("internal.build.agent_fixture")
 local Fs = require("cosmic.fs")
 local Policy = require("cosmic.agent.policy")
 local Sandbox = require("cosmic.sandbox")
@@ -224,19 +224,19 @@ local function test_the_agents_own_program_is_read_and_run()
   assert(not allows(outside, beside .. "/other", "r"))
 end
 
---- In a checkout, the launcher is read and run too: bin, and build/paths.tl that names what to run. Elsewhere
+--- In a checkout, the launcher is read and run too: bin, and internal/build/paths.tl that names what to run. Elsewhere
 --- nothing of the sort is capped.
 local function test_a_checkouts_launcher_is_held()
   local dir, plain = scratch(), scratch()
   assert(Fs.mkdirs(dir .. "/bin"))
-  assert(Fs.mkdirs(dir .. "/build"))
+  assert(Fs.mkdirs(dir .. "/internal/build"))
   assert(Fs.write(dir .. "/bin/cosmic", "x"))
   assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
-  assert(Fs.write(dir .. "/build/paths.tl", "x"))
-  assert(Fs.write(dir .. "/build/other.tl", "x"))
+  assert(Fs.write(dir .. "/internal/build/paths.tl", "x"))
+  assert(Fs.write(dir .. "/internal/build/other.tl", "x"))
   -- Under an executable beside it, as a checkout run by a release's binary is.
   local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {}, executable = plain .. "/cosmic" }))
-  for _, name in ipairs({ "bin/cosmic", "bin/cosmic-bootstrap", "build/paths.tl" }) do
+  for _, name in ipairs({ "bin/cosmic", "bin/cosmic-bootstrap", "internal/build/paths.tl" }) do
     assert(allows(p, dir .. "/" .. name, "r") and not allows(p, dir .. "/" .. name, "w"), name)
   end
   assert(not allows(p, dir .. "/bin/new", "c"), "nothing new in bin")
@@ -262,15 +262,15 @@ end
 --- sources are read and run alone, the rest of the tree is written as ever, and a --grant of a source reopens it.
 local function test_a_checkouts_rebuild_sources_are_held()
   local dir = scratch()
-  for _, name in ipairs({ "bin", "build", "cosmic/agent", "core", "doc", "ci" }) do
+  for _, name in ipairs({ "bin", "internal/build", "cosmic/agent", "core", "doc", "ci" }) do
     assert(Fs.mkdirs(dir .. "/" .. name))
   end
   assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
   assert(Fs.write(dir .. "/ci/cosmic-driver.pin", "x"))
-  assert(Fs.write(dir .. "/build/paths.tl", "x"))
+  assert(Fs.write(dir .. "/internal/build/paths.tl", "x"))
   assert(Fs.write(dir .. "/cosmic/agent/policy.tl", "x"))
   local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
-  for _, name in ipairs({ "cosmic/agent/policy.tl", "build/paths.tl", "build/other.tl", "core/new.c",
+  for _, name in ipairs({ "cosmic/agent/policy.tl", "internal/build/paths.tl", "internal/build/other.tl", "core/new.c",
       "ci/cosmic-driver.pin" }) do
     assert(allows(p, dir .. "/" .. name, "r") and not allows(p, dir .. "/" .. name, "w"), name)
   end
@@ -292,16 +292,16 @@ local function test_a_checkouts_rebuild_sources_are_held()
   local opened = assert(Policy.of(dir, { mode = "write", network = false,
     grants = { { path = dir .. "/cosmic", letters = "rwc" } } }))
   assert(allows(opened, dir .. "/cosmic/agent/policy.tl", "w") and allows(opened, dir .. "/cosmic/new.tl", "c"))
-  assert(not allows(opened, dir .. "/core/new.c", "c") and not allows(opened, dir .. "/build/paths.tl", "w"))
+  assert(not allows(opened, dir .. "/core/new.c", "c") and not allows(opened, dir .. "/internal/build/paths.tl", "w"))
   local reopened_build = assert(Policy.of(dir, { mode = "write", network = false,
-    grants = { { path = dir .. "/build", letters = "rw" } } }))
-  assert(allows(reopened_build, dir .. "/build/other.tl", "w") and not allows(reopened_build, dir .. "/build/paths.tl", "w"),
+    grants = { { path = dir .. "/internal", letters = "rw" } } }))
+  assert(allows(reopened_build, dir .. "/internal/build/other.tl", "w") and not allows(reopened_build, dir .. "/internal/build/paths.tl", "w"),
     "a reopened build keeps the launcher held")
   -- A grant beneath a source that another grant reopens is no conflict.
   assert(Policy.of(dir, { mode = "write", network = false,
     grants = { { path = dir, letters = "rwxc" }, { path = dir .. "/cosmic/agent", letters = "rw" } } }))
   local all = assert(Policy.of(dir, { mode = "write", network = false, grants = { { path = dir, letters = "rwxc" } } }))
-  assert(allows(all, dir .. "/core/new.c", "c") and not allows(all, dir .. "/build/paths.tl", "w"))
+  assert(allows(all, dir .. "/core/new.c", "c") and not allows(all, dir .. "/internal/build/paths.tl", "w"))
   local beneath, why = Policy.of(dir, { mode = "write", network = false,
     grants = { { path = dir .. "/cosmic/agent", letters = "rw" } } })
   assert(beneath == nil and why:find("grant " .. assert(Fs.absolute(dir)) .. "/cosmic itself", 1, true) ~= nil, why)
@@ -336,7 +336,7 @@ end
 --- a --grant reopened is not, and the launcher still is.
 local function test_a_source_a_grant_reopened_is_not_told_as_held()
   local dir = scratch()
-  for _, name in ipairs({ "bin", "cosmic/agent", "build" }) do
+  for _, name in ipairs({ "bin", "cosmic/agent", "internal" }) do
     assert(Fs.mkdirs(dir .. "/" .. name))
   end
   assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
@@ -354,7 +354,7 @@ local function test_a_source_a_grant_reopened_is_not_told_as_held()
   assert(Policy.held_why(dir, "cosmic/agent/x.tl", refused, plain) ~= nil, "held where no grant reopens it")
   local reopened = held_of({ { path = dir .. "/cosmic", letters = "rwc" } })
   assert(Policy.held_why(dir, "cosmic/agent/x.tl", refused, reopened) == nil, "a grant of cosmic:rwc reopens it")
-  assert(Policy.held_why(dir, "build/x.tl", refused, reopened) ~= nil, "another source stays held")
+  assert(Policy.held_why(dir, "internal/build/x.tl", refused, reopened) ~= nil, "another source stays held")
   local launcher = assert(Policy.held_why(dir, "bin/cosmic", refused, held_of({ { path = dir, letters = "rwxc" } })))
   assert(launcher:find("launcher", 1, true) ~= nil, launcher)
   assert(Policy.held_why(dir, "cosmic/agent/x.tl", refused, {}) == nil, "nothing held, nothing told")

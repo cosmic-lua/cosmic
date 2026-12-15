@@ -13,7 +13,7 @@ local Codec = require("cosmic.codec")
 local Test = require("cosmic.test")
 local codec = require("cmd.cosmic.codec")
 local String = require("cosmic.string")
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local type Failure = require("cosmic.failure")
 
 local record Ran

@@ -136,7 +136,7 @@ function fixture.prefix_hash(artifact: fixture.Artifact): string
 end
 
 --- Reads a generated target-record TSV and returns one blob per target, read
---- from MAKE_PATH(target), beside the raw TSV text (which build.artifact's own
+--- from MAKE_PATH(target), beside the raw TSV text (which internal.build.artifact's own
 --- writers also take directly). The three fixture writers differ only in
 --- where each target's blob lives (a raw core under a per-target directory,
 --- or a flat native payload file), so they share this loop.

@@ -15,7 +15,7 @@
 --- The queue's next entries, built on that commit once it is on main,
 --- take them in the same way ([`QueueVerdicts.find_base`]).
 ---
---- A row is keyed by everything its test was given (build/declared_key.tl):
+--- A row is keyed by everything its test was given (internal/build/declared_key.tl):
 --- the host, the runtime, the harness, the store and the test. A row
 --- of the queue's stands for a test of the push only where the push's key
 --- is the same. So taking them in decides how many tests stand, never

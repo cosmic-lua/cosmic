@@ -13,7 +13,7 @@ local Dump = require("lang.ast_dump")
 local Fuzz = require("cosmic.fuzz")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
-local Programs = require("build.parser_programs")
+local Programs = require("internal.build.parser_programs")
 
 local function dialect_of(input: string): Ast.Dialect
   return if #input % 2 == 0 then "tl" else "decl" end

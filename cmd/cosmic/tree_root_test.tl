@@ -7,8 +7,8 @@ local Sqlite = require("cosmic.sqlite")
 local invoke = require("cmd.cosmic.invoke")
 local sys = require("cosmic.sys")
 local tree_root = require("cmd.cosmic.tree_root")
-local build_paths = require("build.paths")
-local support = require("build.test_support_fixture")
+local build_paths = require("internal.build.paths")
+local support = require("internal.build.test_support_fixture")
 
 --- The move a command line gets, or nil.
 local function moved_by(argv: {string}, options: {string:boolean | Flags.Option},

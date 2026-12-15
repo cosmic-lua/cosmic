@@ -1,7 +1,7 @@
 --- The system prompt: its tools, rules, project context and directory.
 
 local Agent = require("cosmic.agent")
-local agent_fixture = require("build.agent_fixture")
+local agent_fixture = require("internal.build.agent_fixture")
 local AgentMcp = require("cosmic.agent.mcp")
 local Fs = require("cosmic.fs")
 local type Json = require("cosmic.json")
@@ -154,7 +154,7 @@ local function test_a_prompt_that_offers_run_lists_the_modules_a_snippet_may_req
 end
 
 --- Given no modules, a prompt that offers run reads them from this binary's docs; where they cannot be read, as under
---- this test's store, it lists none rather than raise (build/agent_modules_tool_test.tl reads a built binary's).
+--- this test's store, it lists none rather than raise (internal/build/agent_modules_tool_test.tl reads a built binary's).
 local function test_a_prompt_whose_binary_withholds_its_docs_lists_no_modules()
   local run = assert(Tools.find(Tools.all(), "run"))
   local built = Prompt.build("/w", {}, { tools = { run } })

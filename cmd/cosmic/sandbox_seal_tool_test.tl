@@ -19,7 +19,7 @@ local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local searchable = require("build.searchable")
+local searchable = require("internal.build.searchable")
 
 Test.policy{
   profiles = { "cosmic" },

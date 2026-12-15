@@ -2,7 +2,7 @@
 --- caller (cosmic/child/init.tl): a user of a range of its own, never root, the
 --- files it cannot use mounted idmapped or refused. The kernel's own verdict
 --- on live children: the child is a fake built from
---- build/child_policy_fake.tl, a static program that runs the case its
+--- internal/build/child_policy_fake.tl, a static program that runs the case its
 --- args name.
 ---
 --- A root caller's paths need a root that holds CAP_SETUID, CAP_SETGID,
@@ -15,7 +15,7 @@
 -- .github/scripts/root-tests.sh runs this module as root on CI's linux-x86_64
 -- leg. The leg refuses idmapped mounts, so the sandbox cases skip there.
 -- TODO: require `root`, and that the worker is, once a CI leg promises
--- `root` (ci/capabilities.json; build/tree_checks/ refuses a
+-- `root` (ci/capabilities.json; internal/build/tree_checks/ refuses a
 -- name no leg promises) and a requirement names the worker's user: `root`
 -- is the runner's, and a root run that sandboxes its workers starts each as
 -- a user of its own, so it would pass `root` and still skip every test here.
@@ -29,8 +29,8 @@ local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local searchable = require("build.searchable")
-local ChildPolicy = require("build.child_policy_fixture")
+local searchable = require("internal.build.searchable")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 
 --- The temporary directory. `nests`: a policy's isolation makes a root of
 --- its own, which a worker held by a Landlock ruleset cannot.

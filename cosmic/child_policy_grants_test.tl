@@ -10,10 +10,10 @@ local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
-local searchable = require("build.searchable")
-local confine = require("build.confine")
+local searchable = require("internal.build.searchable")
+local confine = require("internal.build.confine")
 local Fake = require("cosmic.fake")
-local ChildPolicy = require("build.child_policy_fixture")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 
 --- As cosmic/child_policy_isolate_test.tl: the temporary directory, and a
 --- sandbox that nests (a root of its own cannot be made under a worker held

@@ -1,7 +1,7 @@
 --- What cmd/cosmic/sandbox_tool_test.tl and cmd/cosmic/sandbox_refusal_tool_test.tl
 --- share: a run of `cosmic sandbox` as this program from a directory. Test
 --- support. The tests of other verbs, which feed standard input and need
---- 30 s, have [`build.tool_fixture`].
+--- 30 s, have [`internal.build.tool_fixture`].
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -19,7 +19,7 @@ end
 --- Runs `cosmic <words>` in `dir` with the descriptors `fds` handed on,
 --- and returns how it ended. A root caller's program runs as a user of its
 --- own, who must be able to search `dir`: a caller makes it searchable
---- first ([`build.searchable`]).
+--- first ([`internal.build.searchable`]).
 --- @param dir the directory it starts in
 --- @param words its command line after the program
 --- @param fds descriptors of this process to hand on, by their number there

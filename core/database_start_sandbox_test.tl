@@ -6,7 +6,7 @@
 --- own, skipped (`requires`, and Test.skip for what only the start can tell).
 
 local Test = require("cosmic.test")
-local database_start_fixture = require("build.database_start_fixture")
+local database_start_fixture = require("internal.build.database_start_fixture")
 
 --- The core is started past its launcher, as core/database_start_test.tl
 --- does, and `/proc` is what the sandboxed child reads of its own descriptors.

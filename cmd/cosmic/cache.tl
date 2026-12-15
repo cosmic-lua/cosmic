@@ -3,8 +3,8 @@
 local Verb = require("cmd.cosmic.help.cache")
 local Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
-local bare = require("build.bare")
-local maintenance = require("build.cache_maintenance")
+local bare = require("internal.build.bare")
+local maintenance = require("internal.build.cache_maintenance")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 local record verb

@@ -3,8 +3,8 @@
 -- root. It builds, over the syscall table, the compiler a boot needs in two stages, and then the searcher that loads
 -- the build's code for `require` from that compiler:
 --
---   * The SEED is a directory holding the Lua the pinned release wrote for the files of [`build/seed.txt`] (build.zig's
---     `seedCompiler`), each as `<basename>.lua`: build/seed.tl and the files it requires. Stage one loads it, every
+--   * The SEED is a directory holding the Lua the pinned release wrote for the files of [`internal/build/seed.txt`] (build.zig's
+--     `seedCompiler`), each as `<basename>.lua`: internal/build/seed.tl and the files it requires. Stage one loads it, every
 --     module by the name its path gives, in an environment of its own.
 --   * Stage one compiles the same files again, from the tree, to stage two, which the bridge compares with the seed. The
 --     tool never depends on the pin's emitter: it is the tree's own generator applied to the tree's own source. A file
@@ -12,17 +12,17 @@
 --     change to what the generator writes adds it; the move of ci/cosmic-driver.pin to a release carrying the change
 --     removes it). A seed that `COSMIC_BOOTSTRAP` names instead of the pin is not held to a listed file that does not
 --     differ (the boot of the tree by its own tool); the pinned seed is.
---   * Stage two is loaded the same way, as [`build.seed`]: its `program(root, declared)` is a build of the new checker over
---     the tree, and the searcher loads `build.*` and the rest up to [`build.boot`] from the Lua it writes, a module at
+--   * Stage two is loaded the same way, as [`internal.build.seed`]: its `program(root, declared)` is a build of the new checker over
+--     the tree, and the searcher loads `internal.build.*` and the rest up to [`internal.build.boot`] from the Lua it writes, a module at
 --     a time. Type errors are not refused (the tree's checks hold the code to its ceilings); a syntax error and a
 --     construct the generator does not write are.
 --
 -- The compiles are kept in the file every checkout shares where the cache is on, in a table of its own, `bridge_v2`
--- (build/cache_formats.tl lists the tables the file holds):
+-- (internal/build/cache_formats.tl lists the tables the file holds):
 --
 --   * `compiler`: stage two's Lua for the seed's files, keyed by the digests of the seed's Lua, of the files' sources,
 --     of the seed list and of this file.
---   * `modules`: the Lua of every module loaded until [`build.boot`]'s function returns, keyed by the compiler's key
+--   * `modules`: the Lua of every module loaded until [`internal.build.boot`]'s function returns, keyed by the compiler's key
 --     and the digest of every `.tl` and `.h` under the root (`manifest`). A row is kept only if the tree is, after the
 --     run, the tree the key names.
 --
@@ -71,7 +71,7 @@ local wal_wait_ns = 3 * 1000000000
 
 -- The statements that make the table.
 --
--- build/cache_formats.tl holds the same statements.
+-- internal/build/cache_formats.tl holds the same statements.
 local schema = {
   'CREATE TABLE IF NOT EXISTS bridge_v2 (key TEXT PRIMARY KEY, ' ..
     'kind TEXT NOT NULL, declared TEXT NOT NULL, payload BLOB NOT NULL, ' ..
@@ -145,7 +145,7 @@ local function variable(variables, name)
   return sys.getenv(name) or ''
 end
 
--- Where the cache file is, as [`build.shared_compiles`] places it: the
+-- Where the cache file is, as [`internal.build.shared_compiles`] places it: the
 -- absolute path `COSMIC_BUILD_CACHE` names, else `build/cache.db` in
 -- `$XDG_CACHE_HOME/cosmic` or `$HOME/.cache/cosmic`. Returns the path
 -- and, for the default, the base directory above `cosmic`; nil when
@@ -253,7 +253,7 @@ end
 
 -- Puts `db` in write-ahead mode so a run's reads never wait on
 -- another's write, retrying while another run holds the file, as
--- [`build.shared_sqlite`] does.
+-- [`internal.build.shared_sqlite`] does.
 local function to_wal(db)
   db:busy_timeout(0)
   local deadline = clock(sys.CLOCK_MONOTONIC) + wal_wait_ns
@@ -400,7 +400,7 @@ end
 local self_file = 'core/bridge.lua'
 
 -- Where the seed list and the declared differences are, below the root.
-local seed_list_file = 'build/seed.txt'
+local seed_list_file = 'internal/build/seed.txt'
 local seed_differs_file = 'lang/SEED_DIFFERS'
 
 -- The module a path below the root is: [`lang/ast.tl`] is [`lang.ast`], `a/init.tl` is `a`.
@@ -524,7 +524,7 @@ end
 -- Set by `bootstrap` for `searcher_for`, which keys its modules by it.
 local compiler_key = nil
 
--- Modules handed in as text, never written anywhere: the declarations boot generates with build.gen_syscalls (the
+-- Modules handed in as text, never written anywhere: the declarations boot generates with internal.build.gen_syscalls (the
 -- syscall table's and the raw process table's) before the bridge checks any module, and which every module that
 -- requires one is checked against. The program reads this table when a module is asked for.
 local declared = {}
@@ -559,7 +559,7 @@ local function differing(list, a, b)
   return out
 end
 
--- The file names a source path a line ([`lang/codegen.tl`]); build/lang_proof.tl, which holds the same file to the proof of lang/, reads
+-- The file names a source path a line ([`lang/codegen.tl`]); internal/build/lang_proof.tl, which holds the same file to the proof of lang/, reads
 -- that spelling and its older bare output names (`codegen.lua`) both.
 
 -- Where two texts of Lua first differ, as a line: its number and the line of each (cut to 100 characters).
@@ -637,9 +637,9 @@ local function hold_to_declared(list, seed, stage_two, seed_dir, variables)
   end
 end
 
--- The compiler a boot builds the tool with: [`build/seed.tl`], the file at `entry`, and the files it requires, listed in
--- [`build/seed.txt`], in two stages (see the top of this file). `seed_dir` is the directory of the seed (build.zig's seed
--- step). Returns the module stage two makes of the entry, which has `compile` and `program` ([`build.seed`]).
+-- The compiler a boot builds the tool with: [`internal/build/seed.tl`], the file at `entry`, and the files it requires, listed in
+-- [`internal/build/seed.txt`], in two stages (see the top of this file). `seed_dir` is the directory of the seed (build.zig's seed
+-- step). Returns the module stage two makes of the entry, which has `compile` and `program` ([`internal.build.seed`]).
 --
 -- Only a syntax error or a refusal of the generator stops stage one. The files do not obey the rules the new checker
 -- holds a program to when they are compiled without the standard library's declarations, which the seed is not given.
@@ -740,7 +740,7 @@ end
 
 -- `stage_two`, the entry that `bootstrap` returned, makes the searcher for `require`: every module loaded is taken
 -- from the `modules` row where one stands (see the top of this file), without reading or compiling it. Otherwise it is
--- compiled, and what is loaded until [`build.boot`]'s function returns -- the whole of its closure, which it requires at
+-- compiled, and what is loaded until [`internal.build.boot`]'s function returns -- the whole of its closure, which it requires at
 -- its top, and every module it requires as it runs -- is kept as the row.
 --
 -- `variables`, when given, is the variables `COSMIC_BUILD_CACHE`, `XDG_CACHE_HOME` and `HOME` are read from, in place
@@ -773,7 +773,7 @@ local function searcher_for(stage_two, variables)
   end
 
   -- Whether the declarations `declare` has been given are those the row was made with. None given yet is a yes: a
-  -- module loaded before the first ([`build.gen_syscalls`]) imports none.
+  -- module loaded before the first ([`internal.build.gen_syscalls`]) imports none.
   local checked_version, checked = 0, true
   local function declared_agree()
     if declared_version ~= checked_version then
@@ -783,14 +783,14 @@ local function searcher_for(stage_two, variables)
     return checked
   end
 
-  -- Writes the row once [`build.boot`] has run, unless the row was hit and this run compiled nothing, or the tree is no
+  -- Writes the row once [`internal.build.boot`] has run, unless the row was hit and this run compiled nothing, or the tree is no
   -- longer the one the key names.
   -- A row hit with a module it lacks (one a later boot's mode loads alone) is written again with the module added and
   -- those of the row this boot did not load kept, so the row grows to what every mode loads and stops changing.
   local function seal()
     if sealed then return end
     sealed = true
-    trace(string.format('build.boot ran: %d modules compiled in %.2f s', compiled, compile_ns / 1e9))
+    trace(string.format('internal.build.boot ran: %d modules compiled in %.2f s', compiled, compile_ns / 1e9))
     if key and (not from or rewrite or compiled > 0) and manifest(root) == tree then
       local file = cache_file(variables, true)
       if file then
@@ -848,13 +848,13 @@ local function searcher_for(stage_two, variables)
       dump(name, module.code)
       remember(name, module.file, module.code)
     end
-    if name == 'build.boot' then
-      -- The row is written once build.boot's function returns or raises, so that it holds the modules the boot loads
-      -- as it runs (the parser and the checker a stage requires when it needs them) as well as build.boot's closure.
+    if name == 'internal.build.boot' then
+      -- The row is written once internal.build.boot's function returns or raises, so that it holds the modules the boot loads
+      -- as it runs (the parser and the checker a stage requires when it needs them) as well as internal.build.boot's closure.
       local loader = chunk
       chunk = function(...)
         local loaded = table.pack(loader(...))
-        trace(string.format('build.boot loaded: %d modules compiled in %.2f s', compiled, compile_ns / 1e9))
+        trace(string.format('internal.build.boot loaded: %d modules compiled in %.2f s', compiled, compile_ns / 1e9))
         local run = loaded[1]
         if type(run) == 'function' then
           loaded[1] = function(...)

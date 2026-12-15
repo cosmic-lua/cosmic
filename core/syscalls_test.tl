@@ -16,11 +16,11 @@ local Address = require("cosmic.relay.address")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local unix_socket = require("build.unix_socket")
+local unix_socket = require("internal.build.unix_socket")
 local type raw_process = require("cosmic.internal.process")
 local Fake = require("cosmic.fake")
 -- Required, so the fake's main is of this test's closure.
-local _fake = require("build.syscalls_fake")
+local _fake = require("internal.build.syscalls_fake")
 
 --- What the syscall table is tested on: /proc. A fake program
 --- ([`cosmic.fake`]) is what a child here runs, reading nothing of the system's. The cases
@@ -35,15 +35,15 @@ Test.policy{
 }
 
 local process = require("cosmic.internal.process")
-local fork_status_of = require("build.fork_fixture").status_of
+local fork_status_of = require("internal.build.fork_fixture").status_of
 local cipher = require("cosmic.internal.cipher")
 local hash = require("cosmic.internal.hash")
 
---- A fake program built under `tmp` from build/syscalls_fake.tl, which runs
+--- A fake program built under `tmp` from internal/build/syscalls_fake.tl, which runs
 --- the case its first argument names: a static executable that reads
 --- only itself, so one confined needs nothing of the system's own.
 local function probe_in(tmp: string): string
-  return (assert(Fake.build(tmp .. "/fake", "build.syscalls_fake")))
+  return (assert(Fake.build(tmp .. "/fake", "internal.build.syscalls_fake")))
 end
 
 --- Asserts `value, message, number` is the failure shape: `nil` or
@@ -1417,7 +1417,7 @@ end
 --- true, or false with the errno the kernel refused one with -- as it
 --- does a worker a Landlock ruleset holds, which may mount nothing --
 --- and off Linux, ENOSYS. That a sandbox then gets what it says is
---- build/confine_test.tl's.
+--- internal/build/confine_test.tl's.
 local function test_own_proc_answers_or_says_why_not()
   local ok, why, errno = process.own_proc()
   if assert(sys.uname()).sysname ~= "Linux" then

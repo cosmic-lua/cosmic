@@ -3,7 +3,7 @@
 --- tables brought to the new, and what an earlier round says.
 local Runs = require("eval.runs")
 local Sqlite = require("cosmic.sqlite")
-local results = require("build.results")
+local results = require("internal.build.results")
 local Test = require("cosmic.test")
 
 Test.policy{}
@@ -126,7 +126,7 @@ end
 
 local function test_the_rounds_and_arms_are_the_shared_tables_and_an_earlier_round_gives_its_binaries()
   local db = open()
-  -- eval/ cannot require build/, the tool's: the tables it makes are held to build.results's here.
+  -- eval/ cannot require internal/build/, the tool's: the tables it makes are held to internal.build.results's here.
   local bench = assert(results.open(":memory:"))
   assert(shared_sql(db) == shared_sql(bench), shared_sql(db))
   assert(bench:close())

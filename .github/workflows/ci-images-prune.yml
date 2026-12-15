@@ -1,4 +1,4 @@
-# Flow-style YAML, held by build/workflows_test.tl to what YAML and
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
 # JSON5 read alike; a longer script lives under .github/scripts/.
 {
   name: "ci-images-prune",

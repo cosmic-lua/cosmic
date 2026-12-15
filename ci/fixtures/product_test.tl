@@ -176,7 +176,7 @@ local function test_the_product_keeps_a_chunks_compile_under_its_own_key(tmp: st
   local product = Fixture.placed("product")
   local diagnostics = tmp .. "/logs"
   Fixture.mkdir(tmp .. "/run")
-  local chunk = 'local exit_status = require("build.exit_status") print("ran", exit_status.uncompiled) return 0'
+  local chunk = 'local exit_status = require("internal.build.exit_status") print("ran", exit_status.uncompiled) return 0'
   local env = { COSMIC_PORTABLE_CACHE = tmp .. "/cache", XDG_CACHE_HOME = tmp .. "/xdg" }
   for round = 1, 2 do
     local profile = tmp .. "/prof-" .. tostring(round)
@@ -184,7 +184,7 @@ local function test_the_product_keeps_a_chunks_compile_under_its_own_key(tmp: st
       diagnostics, { COSMIC_PORTABLE_CACHE = env.COSMIC_PORTABLE_CACHE, XDG_CACHE_HOME = env.XDG_CACHE_HOME,
         COSMIC_PROFILE = profile })
     Fixture.contains(ran.out, "ran\t4")
-    local checked = loaded(profile, "build.pipeline")
+    local checked = loaded(profile, "internal.build.pipeline")
     assert(checked == (round == 1), ("run %d of the chunk loaded the checker: %s"):format(round, tostring(checked)))
   end
   Fixture.write(tmp .. "/run/spelled.tl", "own\0" .. chunk)
@@ -196,7 +196,7 @@ end
 
 --- The product runs from outside the build directory of the checkout it
 --- was built from. So in a project it is held to no tree, as a release is.
---- `help`'s index, and one verb's help, then start without build.reboot
+--- `help`'s index, and one verb's help, then start without internal.build.reboot
 --- and the build modules it requires, and one verb's help loads no other
 --- verb's module.
 local function test_the_product_answers_help_without_the_reboot_guard(tmp: string)
@@ -215,7 +215,7 @@ local function test_the_product_answers_help_without_the_reboot_guard(tmp: strin
     local shown = table.concat(words, " ")
     Fixture.contains(helped.out, if #words == 1 then "cosmic help" else "cosmic hash" end)
     assert(loaded(profile, "cmd.cosmic.dispatch"), shown .. "'s profile names no load of cmd.cosmic.dispatch")
-    for _, name in ipairs({ "build.reboot", "build.writer", "build.test", "build.fix" }) do
+    for _, name in ipairs({ "internal.build.reboot", "internal.build.writer", "internal.build.test", "internal.build.fix" }) do
       assert(not loaded(profile, name), "the product's " .. shown .. " loaded " .. name)
     end
   end

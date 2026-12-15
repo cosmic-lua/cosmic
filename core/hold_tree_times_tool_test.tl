@@ -3,7 +3,7 @@
 --- inode of its place, by every stat call; one beside it reads as it is;
 --- a file reached at two places reads as one, and one removed since it was
 --- opened as it is; and the hold refuses a file, a relative path and a second directory.
---- Run on every host, sandboxed or not; build/test_tree_times_test.tl
+--- Run on every host, sandboxed or not; internal/build/test_tree_times_test.tl
 --- checks the hold a sandboxed worker puts up on its tree.
 
 local Child = require("cosmic.child")

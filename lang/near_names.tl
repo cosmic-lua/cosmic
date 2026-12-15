@@ -1,5 +1,5 @@
 --- The names a wrong name may have meant, for a refusal that says what to write instead: [`lang.check`]'s of a field a
---- record does not have, and the driver's of a module there is none of ([`build.standard_meant`]).
+--- record does not have, and the driver's of a module there is none of ([`internal.build.standard_meant`]).
 
 local record NearNames
   --- At most this many members a refusal shows with their types, and this many more by name.

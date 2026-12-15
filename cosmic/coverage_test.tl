@@ -4,16 +4,16 @@
 --- failing name, as [`cosmic.store`] and [`cosmic.sqlite`] do.
 ---
 --- The load-time check does not cover this file's own
---- `require("cosmic.coverage")`. That resolves trusted, as [`build.test`]'s
+--- `require("cosmic.coverage")`. That resolves trusted, as [`internal.build.test`]'s
 --- does, and returns the same cached module table. Only the session
 --- token that `start` and `stop` check stands between this file and the
---- collection window [`build.test`] has open.
+--- collection window [`internal.build.test`] has open.
 
 local Compiled = require("cosmic.internal.compiled")
 local Globals = require("cosmic.internal.globals")
 local Store = require("cosmic.store")
 local Coverage = require("cosmic.coverage")
-local Hits = require("build.coverage_hits")
+local Hits = require("internal.build.coverage_hits")
 local Test = require("cosmic.test")
 
 local function test_internal_debug_not_reachable_by_name()
@@ -34,17 +34,17 @@ local function test_untrusted_load_cannot_reach_raw_debug()
   Test.raises(function() chunk("cosmic.coverage", "not a table") end)
 end
 
---- The collector's other wrapper, [`build.coverage_hits`], is gated the
+--- The collector's other wrapper, [`internal.build.coverage_hits`], is gated the
 --- same way: an untrusted load of it fails rather than returning hits.
 local function test_untrusted_load_of_the_hits_reader_cannot_reach_raw_debug()
-  local bytes, trouble = Store.bytecode("build.coverage_hits")
+  local bytes, trouble = Store.bytecode("internal.build.coverage_hits")
   assert(bytes ~= nil, tostring(trouble))
-  local chunk, load_trouble = Compiled.load_binary(bytes, "@build.coverage_hits", Globals.table())
+  local chunk, load_trouble = Compiled.load_binary(bytes, "@internal.build.coverage_hits", Globals.table())
   assert(chunk ~= nil, tostring(load_trouble))
-  Test.raises(function() chunk("build.coverage_hits", "not a table") end)
+  Test.raises(function() chunk("internal.build.coverage_hits", "not a table") end)
 end
 
---- [`build.test`] has a collection window open around every test body,
+--- [`internal.build.test`] has a collection window open around every test body,
 --- this one included. A `start` from inside it must be refused, not
 --- reset the window: a reset would drop the whole run's reported
 --- coverage to 0.0%.
@@ -71,7 +71,7 @@ end
 --- run once has the lines it executed marked hit, and a line in a branch
 --- it never took not.
 ---
---- It runs under the window [`build.test`] has open. [`build.coverage_hits`]'s `snapshot`
+--- It runs under the window [`internal.build.test`] has open. [`internal.build.coverage_hits`]'s `snapshot`
 --- only copies the lines hit so far, so reading it here leaves the
 --- window as it was.
 local function test_native_collector_hits_executed_lines_only()

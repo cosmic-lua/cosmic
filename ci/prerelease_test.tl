@@ -931,7 +931,7 @@ end
 local function test_publish_skips_a_commit_the_default_branchs_workflows_moved_past(tmp: string)
   local r = repo(tmp)
   r.fail["create-ref"] = ""
-  r.compare = { "build/x.tl", ".github/workflows/ci.yml" }
+  r.compare = { "internal/build/x.tl", ".github/workflows/ci.yml" }
   local line = publish(r)
   assert(line == "::warning::prerelease skipped: " .. tag .. ": GitHub refused the tag, " ..
       "the default branch's workflows having moved past it", line)
@@ -945,7 +945,7 @@ end
 local function test_publish_refuses_a_forbidden_tag_the_workflows_do_not_explain(tmp: string)
   local r = repo(tmp)
   r.fail["create-ref"] = ""
-  r.compare = { "build/x.tl", ".github/scripts/y.sh" }
+  r.compare = { "internal/build/x.tl", ".github/scripts/y.sh" }
   refused("POST repos/owner/repo/git/refs ref=refs/tags/" .. tag .. " failed (HTTP status 403)",
     function() publish(r) end)
   assert(#r.releases == 0)

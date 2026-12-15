@@ -45,7 +45,7 @@
 #include "tls.h"
 
 /* The trust store: every CA root the binary's own database carries
- * (`ca_roots`, which build/roots.tl fills from Mozilla's bundle), plus
+ * (`ca_roots`, which internal/build/roots.tl fills from Mozilla's bundle), plus
  * the certificates in $SSL_CERT_FILE when it names a readable file --
  * which is how a TLS-intercepting proxy's own CA gets trusted. Parsed
  * once and kept for the life of the process: core/http.c's `use_roots`
@@ -59,7 +59,7 @@ static STACK_OF(X509) *root_list;
 static int roots_ready;
 
 /* A carried root Mozilla trusts for no server certificate issued after a
- * date (`ca_roots.distrust_after`, build/roots.tl): the certificate, its
+ * date (`ca_roots.distrust_after`, internal/build/roots.tl): the certificate, its
  * label, and that date as `YYYYMMDDHHMMSS` in UTC. */
 struct distrusted {
   X509 *cert;
@@ -67,7 +67,7 @@ struct distrusted {
   char after[15];
 };
 
-/* A certificate Mozilla's OneCRL revokes (`ca_revoked`, build/onecrl.tl):
+/* A certificate Mozilla's OneCRL revokes (`ca_revoked`, internal/build/onecrl.tl):
  * by its issuer's DER Name and its serial number's bytes, or, `by_key`,
  * by its subject's DER Name and the SHA-256 of its SubjectPublicKeyInfo,
  * which catches every certificate of that name and key. */

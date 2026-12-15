@@ -13,7 +13,7 @@
 -- - whether it qualifies: it moved neither the core nor what every key
 --   holds of the harness (its epoch and the workers' timeout, which
 --   `cosmic test` says as `harness e<epoch>-t<timeout ns>`, the epoch a
---   count and a token, build/test.tl).
+--   count and a token, internal/build/test.tl).
 --   Its checked and native suites show that when their runtime and
 --   harness key parts are among those the verdict cache it restored held,
 --   as `cosmic test --census` says them. For a row from before the census
@@ -352,7 +352,7 @@ end
 --- suites keyed its tests by a runtime and harness part (the harness's
 --- epoch and the workers' timeout) that rows of the verdict cache it
 --- restored were keyed by too, as its census said them
---- (`cosmic test --census`, build/test.tl): it moved neither the core
+--- (`cosmic test --census`, internal/build/test.tl): it moved neither the core
 --- nor the harness from what the cache held. A row from before the
 --- census, which says none, or whose restored rows name no parts, is
 --- compared instead with the same leg's same suite in the next older

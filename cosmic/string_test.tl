@@ -1,6 +1,6 @@
 local String = require("cosmic.string")
 local Test = require("cosmic.test")
-local StringList = require("build.string_list_fixture")
+local StringList = require("internal.build.string_list_fixture")
 local Bench = require("cosmic.bench")
 
 local function collected(text: string): {string}

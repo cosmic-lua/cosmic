@@ -9,7 +9,7 @@ local Fuzz = require("cosmic.fuzz")
 local Sources = require("cmd.cosmic.codec_fuzz_sources")
 local codec = require("cmd.cosmic.codec")
 local type Failure = require("cosmic.failure")
-local support = require("build.test_support_fixture")
+local support = require("internal.build.test_support_fixture")
 
 local record Pair
   name: codec.Name

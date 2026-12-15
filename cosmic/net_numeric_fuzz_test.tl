@@ -1,6 +1,6 @@
 local Fuzz = require("cosmic.fuzz")
 local Test = require("cosmic.test")
-local Udp = require("build.udp_fixture")
+local Udp = require("internal.build.udp_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 

@@ -334,7 +334,7 @@ local function test_a_database_s_own_schema_is_not_trusted()
     CREATE VIEW pragmas AS SELECT count(*) FROM pragma_table_info('todos');
     CREATE VIEW middle AS SELECT median(id) FROM todos;
     CREATE VIEW listed AS SELECT value FROM carray(1, 1);]]))
-  -- A trigger still writes to an FTS5 table, as build/work.tl's do, and a
+  -- A trigger still writes to an FTS5 table, as internal/build/work.tl's do, and a
   -- view still uses the built-in functions.
   assert(handle:exec("INSERT INTO todos (text) VALUES ('fix the thing')"))
   rows = assert(handle:rows(

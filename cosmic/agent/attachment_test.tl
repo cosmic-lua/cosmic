@@ -1,7 +1,7 @@
 --- What a prompt carries beside its words: how a file or bytes are read, the block the conversation keeps, the limits
 --- of each kind, and the provider that refuses a sound.
 
-local agent_fixture = require("build.agent_fixture")
+local agent_fixture = require("internal.build.agent_fixture")
 local Attachment = require("cosmic.agent.attachment")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")

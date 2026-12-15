@@ -117,7 +117,7 @@ local MIN_BUDGETED <const> = DEFAULT_ITERS
 
 --- What the line a stopped run prints starts with; `cosmic test` lists the
 --- properties that printed it even when their tests pass
---- (build/test_report.tl's `stopped_prefix`).
+--- (internal/build/test_report.tl's `stopped_prefix`).
 local STOPPED_PREFIX <const> = "fuzz stopped: "
 
 --- VM instructions one check may spend: seconds of work even under

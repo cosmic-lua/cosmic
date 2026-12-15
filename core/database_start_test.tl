@@ -10,7 +10,7 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local database_start_fixture = require("build.database_start_fixture")
+local database_start_fixture = require("internal.build.database_start_fixture")
 
 --- The core is started past its launcher, and `/proc` is what a probe
 --- reads of its own descriptors.

@@ -10,9 +10,9 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local confine = require("build.confine")
-local child_lua_fixture = require("build.child_lua_fixture")
-local child_tool_fixture = require("build.child_tool_fixture")
+local confine = require("internal.build.confine")
+local child_lua_fixture = require("internal.build.child_lua_fixture")
+local child_tool_fixture = require("internal.build.child_tool_fixture")
 
 --- The same as cosmic/child_tool_test.tl reads: the program itself
 --- (`tool`), started past its launcher, `/proc`, and `nests`, for a child

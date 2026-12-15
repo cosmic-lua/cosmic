@@ -5,7 +5,7 @@
 
 local Qr = require("cosmic.qr")
 local qr = require("cmd.cosmic.qr")
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 
 local record Ran
   mut code: integer

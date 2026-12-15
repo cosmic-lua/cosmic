@@ -12,7 +12,7 @@ local Test = require("cosmic.test")
 local Tools = require("cosmic.agent.tools")
 local Worker = require("cosmic.agent.worker")
 local sys = require("cosmic.sys")
-local _ = require("build.standalone")
+local _ = require("internal.build.standalone")
 --- What `cosmic agent worker` loads, which the store of this module's run must hold: the tests start that verb of
 --- this program. cmd.cosmic.verb_list names every verb's module, so an edit to any of them reruns these tests.
 local type _ = require("cmd.cosmic.agent")
@@ -60,7 +60,7 @@ local function tools_run(name: string, input: {string: Json.Value}, context: Too
 end
 
 --- A set whose worker is `cosmic agent worker` of this program, as the agent starts it. Its first snippet ends in
---- about 60 ms; a child of this module ([`build.test_child`]) took 1.3 s, checking its `-e` chunk and loading the
+--- about 60 ms; a child of this module ([`internal.build.test_child`]) took 1.3 s, checking its `-e` chunk and loading the
 --- module first.
 local function set_of_worker(): Worker.Set
   local started = Test.cosmic({ "agent", "worker" }, { env = Test.environment(), timeout_ns = -1 })
@@ -1044,17 +1044,17 @@ end
 local function test_a_refusal_of_a_tree_module_the_binary_carries_says_why()
   local w = set_of_worker()
   local dir = Fs.mkdtemp("agent-worker-")!
-  assert(Fs.mkdirs(dir .. "/build"))
-  assert(Fs.write(dir .. "/build/nearby.tl", "local record N\nend\nfunction N.mine(): integer return 7 end\nreturn N\n"))
-  local refused = run(w, "local N = require(\"build.nearby\")\nreturn { n = N.mine() }\n", nil, dir)
+  assert(Fs.mkdirs(dir .. "/internal/build"))
+  assert(Fs.write(dir .. "/internal/build/nearby.tl", "local record N\nend\nfunction N.mine(): integer return 7 end\nreturn N\n"))
+  local refused = run(w, "local N = require(\"internal.build.nearby\")\nreturn { n = N.mine() }\n", nil, dir)
   local said = tostring(Json.to_array(refused["refused"])![1])
-  assert(said:find("build/nearby.tl is in the tree, but this binary carries a module of that name", 1, true) ~= nil,
+  assert(said:find("internal/build/nearby.tl is in the tree, but this binary carries a module of that name", 1, true) ~= nil,
     shown(refused))
-  assert(said:find("Host.check(\"build/nearby.tl\")", 1, true) ~= nil, shown(refused))
+  assert(said:find("Host.check(\"internal/build/nearby.tl\")", 1, true) ~= nil, shown(refused))
   -- Host.check reads the tree's file, and a file that requires it.
-  local checked = run(w, "Host.check(\"build/nearby.tl\")\nreturn { passed = true }\n", nil, dir)
+  local checked = run(w, "Host.check(\"internal/build/nearby.tl\")\nreturn { passed = true }\n", nil, dir)
   assert(checked["ok"] == true, shown(checked))
-  assert(Fs.write(dir .. "/top.tl", "local N = require(\"build.nearby\")\nlocal s: string = N.mine()\nreturn s\n"))
+  assert(Fs.write(dir .. "/top.tl", "local N = require(\"internal.build.nearby\")\nlocal s: string = N.mine()\nreturn s\n"))
   local caller = run(w, "Host.check(\"top.tl\")\n", nil, dir)
   assert(caller["ok"] ~= true and tostring(caller["error"]):find("top.tl:2:", 1, true) ~= nil, shown(caller))
   worker_close(w)

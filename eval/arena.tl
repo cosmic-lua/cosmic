@@ -6,7 +6,7 @@
 ---
 --- `<task>` names eval/task/<task>.md; eval/journal.md is appended to
 --- it. [`arena`] runs this on the bootstrap cosmic, as bin/vendor
---- runs build/vendor.tl: it requires `cosmic.*` modules only, and finds
+--- runs internal/build/vendor.tl: it requires `cosmic.*` modules only, and finds
 --- eval/ from this script's own path.
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -31,7 +31,7 @@ end
 --- link no span naming a module or a file under a directory, whatever
 --- the solver's project declares or holds: a path or file-like name is
 --- quoted as a value (`"sub/b.bin"`), and an API is named only as a
---- list item's head before a `:` ([`build/eval_task_links_test.tl`] of
+--- list item's head before a `:` ([`internal/build/eval_task_links_test.tl`] of
 --- cosmic's own tree).
 function Arena.task_text(eval: string, task: string): string?, string
   if task:find("/", 1, true) then

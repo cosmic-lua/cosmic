@@ -5,7 +5,7 @@
 --- of its checker are gone: the grammar has no `setmetatable` (a program that calls it is refused with `setmetatable_call`,
 --- lang/check_class_test.tl), and a class makes its value with a table literal typed as the class.
 
-local Snippet = require("build.snippet_fixture")
+local Snippet = require("internal.build.snippet_fixture")
 local Test = require("cosmic.test")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }

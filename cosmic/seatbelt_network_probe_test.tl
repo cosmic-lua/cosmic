@@ -22,9 +22,9 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Test = require("cosmic.test")
-local Udp = require("build.udp_fixture")
+local Udp = require("internal.build.udp_fixture")
 local sys = require("cosmic.sys")
-local SeatbeltFixture = require("build.seatbelt_fixture")
+local SeatbeltFixture = require("internal.build.seatbelt_fixture")
 
 --- Nothing a profile here reads is the tree's: it is the host's, which the
 --- children run from.

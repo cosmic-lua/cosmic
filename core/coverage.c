@@ -201,7 +201,7 @@ static void native_collect (lua_State *L, int hits, enum native_want want) {
 #endif
 
 /* A process a test starts reports the C it ran to a directory that test's
- * worker names, so it counts for the test (build/test_worker.tl). The
+ * worker names, so it counts for the test (internal/build/test_worker.tl). The
  * directory travels as COSMIC_COVERAGE_CHILDREN in every environment the
  * core starts a process with, whatever environment the program gave it.
  * It is taken out of this process's own environment before any Lua runs,
@@ -371,9 +371,9 @@ void cosmic_coverage_count (lua_State *L) {
 }
 
 /* The line a function with no line information (a pure store's import,
- * numbered by instruction: build/lua_tail.tl's `numbered`) counts its
+ * numbered by instruction: internal/build/lua_tail.tl's `numbered`) counts its
  * instruction `pc` on: the ordinal of the instruction in its chunk, past
- * ORDINAL_BASE, which build/lua_tail.tl's `ordinal_base` names too. A
+ * ORDINAL_BASE, which internal/build/lua_tail.tl's `ordinal_base` names too. A
  * numbered function but the chunk's own is defined on the ordinal before
  * its first instruction; the chunk's own, on line 0, starts the count. */
 #define ORDINAL_BASE (1u << 24)

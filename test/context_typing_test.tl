@@ -18,10 +18,10 @@
 --- binds none early), overloads that disagree give no context, and a
 --- `...` away from the expected vararg stays `any`.
 ---
---- Each fixture is a module of its own, read by the new checker alone ([`build.snippet_fixture`]).
+--- Each fixture is a module of its own, read by the new checker alone ([`internal.build.snippet_fixture`]).
 
 local Programs = require("lang.check_programs")
-local Snippet = require("build.snippet_fixture")
+local Snippet = require("internal.build.snippet_fixture")
 local Test = require("cosmic.test")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }

@@ -15,7 +15,7 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
-local gen_syscalls = require("build.gen_syscalls")
+local gen_syscalls = require("internal.build.gen_syscalls")
 local _child = require("cosmic.child")
 local _net = require("cosmic.net")
 
@@ -70,7 +70,7 @@ end
 
 --- Each binding that takes a descriptor, as a call that puts `fd` at
 --- argument `at`, one of the positions its declaration names a
---- descriptor (build.gen_syscalls's `descriptor`). Each call is refused before it does
+--- descriptor (internal.build.gen_syscalls's `descriptor`). Each call is refused before it does
 --- anything, so the other arguments need only be well formed.
 local cases: {string: function(at: integer, fd: integer)} = {
   close = function(_: integer, fd: integer) local _, _ = sys.close(fd) end,
@@ -137,7 +137,7 @@ local cases: {string: function(at: integer, fd: integer)} = {
 }
 
 --- The bindings whose parameters `descriptor` names but that are
---- no descriptors of this process, as build/c/rules.tl exempts them.
+--- no descriptors of this process, as internal/build/c/rules.tl exempts them.
 local not_descriptors: {string: boolean} = {
   relaunch = true, -- the numbers the child is to see its descriptors as
 }
@@ -173,7 +173,7 @@ local function test_every_descriptor_argument_refuses_the_artifact_descriptor()
 end
 
 --- Each class whose descriptor fields a binding reads out of a table
---- (build.gen_syscalls's `descriptor_field`), as a call that puts `fd` in
+--- (internal.build.gen_syscalls's `descriptor_field`), as a call that puts `fd` in
 --- field `field` of one. Each call is refused before it does anything,
 --- so the rest need only be well formed; a field with no case raises
 --- naming itself, which fails the test.
@@ -250,7 +250,7 @@ end
 --- -- elsewhere in the map, or with no such environment, it is refused
 --- -- and only by a process that may still run this program: a
 --- sandboxed worker whose module does not declare `tool`, as this one
---- does not, is held from running it (build/test_hold.tl), and refused
+--- does not, is held from running it (internal/build/test_hold.tl), and refused
 --- it even so. That a relaunch's own map
 --- is taken, every start of this program through [`Test.cosmic`]
 --- shows -- core/syscalls_test.tl hands one to [`process.spawn`] itself,
@@ -370,7 +370,7 @@ end
 
 --- A sandboxed worker whose test does not declare `tool`, as this one's
 --- does not, has no name to read the program by: only its core, which
---- carries no database (build/confine.tl's `worker_unveil`).
+--- carries no database (internal/build/confine.tl's `worker_unveil`).
 local function test_a_worker_that_is_not_a_tool_cannot_open_the_program()
   artifact_fd_or_skip()
   if sys.getcwd() ~= "/tree" then Test.skip("this worker's root is not the sandbox's /tree") end
@@ -391,7 +391,7 @@ end
 --- later connection naming the program's path through that VFS -- raw
 --- SQL's ATTACH, which reads a `file:` URI's `vfs=` on a connection
 --- opened for URIs, as an immutable one is -- is refused every time, so
---- a test reads no module past build/test_worker.tl's hold on the
+--- a test reads no module past internal/build/test_worker.tl's hold on the
 --- store. An ordinary database still attaches on the same connection.
 local function test_the_program_s_database_cannot_be_reopened(tmp: string)
   artifact_fd_or_skip()

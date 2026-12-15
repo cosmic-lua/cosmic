@@ -1,13 +1,13 @@
---- The `docs` verb: its command line, and what it prints of the databases [`build.docs`] opens.
+--- The `docs` verb: its command line, and what it prints of the databases [`internal.build.docs`] opens.
 
 local Clock = require("cosmic.clock")
 local DocsCommand = require("cmd.cosmic.help.docs")
 local Doc = require("cosmic.doc")
 local Flags = require("cosmic.flags")
 local String = require("cosmic.string")
-local clock = require("build.clock")
-local docs = require("build.docs")
-local logger = require("build.logger")
+local clock = require("internal.build.clock")
+local docs = require("internal.build.docs")
+local logger = require("internal.build.logger")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local log = logger.log
 
@@ -29,9 +29,9 @@ end
 function docs_verb.stale_note(verb: string, built: boolean, trouble: string, sources: docs.Sources): string
   local why = trouble
   if built then
-    why = require("build.rebuild").held()
+    why = require("internal.build.rebuild").held()
     if why == "" then return "" end
-  elseif #require("build.rebuild").refused() == 0 then
+  elseif #require("internal.build.rebuild").refused() == 0 then
     log:complain(verb .. ": not rebuilt: " .. trouble)
     why = "not rebuilt"
   end
@@ -49,11 +49,11 @@ local function run(argv: {string}): integer
     log:complain("docs: " .. parse_trouble)
     return 2
   end
-  local exit = require("build.reboot").stale_exit(argv, true)
+  local exit = require("internal.build.reboot").stale_exit(argv, true)
   if exit ~= nil then
     return exit
   end
-  local built, build_trouble = require("build.rebuild").here("docs")
+  local built, build_trouble = require("internal.build.rebuild").here("docs")
   local started = Clock.monotonic_ns()
   local sources = docs.databases()
   local stale = docs_verb.stale_note("docs", built, build_trouble, sources)
@@ -99,7 +99,7 @@ docs_verb.spec = {
   name = "docs",
   summarizes_failure = true,
   guide = "looking up a symbol and where it is used",
-  tests = { "build.docs_test" },
+  tests = { "internal.build.docs_test" },
   run = function(argv: {string}): integer return run(argv) end,
   bare = false,
   reads = true,

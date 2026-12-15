@@ -46,7 +46,7 @@ that holds a finding of the checker on its line, see "markers only fall"
 in [`doc/contributing.md`]); `bin/cosmic fix .` removes it, and the
 whole-tree check refuses it until then. Changing a harness module needs
 nothing recorded (every key holds its code); a change the modules' code
-does not show bumps `epoch` in [`build/harness_epoch.tl`], as
+does not show bumps `epoch` in [`internal/build/harness_epoch.tl`], as
 [`doc/testing.md`] says. Both are found by
 `bin/cosmic fix --check .` and the tests, run as step 2 and the guide's
 "check before pushing" say.
@@ -90,7 +90,7 @@ implementing subagent of its own, in its own worktree and branch.
 - Before starting, list the files each change will touch. Changes that
   share one (a test helper, a signature many callers pass, the `epoch`
   line of
-  [`build/harness_epoch.tl`]) go one after another: the later starts
+  [`internal/build/harness_epoch.tl`]) go one after another: the later starts
   from main once the earlier merges, or merges `origin/main` as the
   guide says, since the merge queue drops a PR on any conflict and does
   not update it.
@@ -139,7 +139,7 @@ is correct. Keep the report under 40 lines.
 ```
 
 [`AGENTS.md`]: ../../../AGENTS.md
-[`build/harness_epoch.tl`]: ../../../build/harness_epoch.tl
 [`ci/failures.tl`]: ../../../ci/failures.tl
 [`doc/contributing.md`]: ../../../doc/contributing.md
 [`doc/testing.md`]: ../../../doc/testing.md
+[`internal/build/harness_epoch.tl`]: ../../../internal/build/harness_epoch.tl

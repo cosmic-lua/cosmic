@@ -2,7 +2,7 @@
 
 `ci/` is a part of cosmic's own tree: its modules are `ci.*`, the root's
 `bin/cosmic test` runs its tests and `bin/cosmic fix --check .` checks it. The
-tool does not carry it ([build/identity.tl](https://github.com/cosmic-lua/cosmic/blob/main/build/identity.tl)'s
+tool does not carry it ([internal/build/identity.tl](https://github.com/cosmic-lua/cosmic/blob/main/internal/build/identity.tl)'s
 `not_carried`), so an edit of ci/ alone changes no boot. `testdata/` holds
 fixture input and is excluded from module and test discovery; `fixtures/` holds
 the tests the driver places in a fixture project of its own
@@ -15,7 +15,7 @@ driver from a staged copy, `$RUNNER_TEMP/ci-stage/ci`, with cwd at the stage,
 so the host's project is the stage (a real copy, not a link: the pin resolves
 links, and refuses a project that holds `cosmic/`). Its working database lands
 in the stage's build directory, outside the checkout, where
-[build/paths.tl](https://github.com/cosmic-lua/cosmic/blob/main/build/paths.tl)
+[internal/build/paths.tl](https://github.com/cosmic-lua/cosmic/blob/main/internal/build/paths.tl)
 names it. The driver finds the checkout through `GITHUB_WORKSPACE`.
 
 `bin/cosmic-bootstrap` downloads and verifies the pinned host, caching it by
@@ -37,12 +37,12 @@ pin's own.
 The pinned release reads the new grammar by default, and
 the CI driver is put on the job's PATH by a two-line wrapper that runs the entry
 point (below), so the release reads `ci/`, the scripts `bin/cosmic-bootstrap` runs and the
-ones `build/zig.tl` runs on that release's binary (`build/patch.tl`,
-`build/zig_fetch.tl`, `build/seeded_boot.tl`) in the new checker's grammar, held to every rule and to
+ones `internal/build/zig.tl` runs on that release's binary (`internal/build/patch.tl`,
+`internal/build/zig_fetch.tl`, `internal/build/seeded_boot.tl`) in the new checker's grammar, held to every rule and to
 no ceiling. `islands.txt` lists nothing: the pinned release reads a file it
 lists as Teal. The `check-islands` command (`cosmic-ci
 check-islands ROOT`, which `bin/cosmic fix --check .` runs on a staged copy,
-build/fix/pinned_ci.tl) checks each of those scripts with
+internal/build/fix/pinned_ci.tl) checks each of those scripts with
 `--standalone --check` on the running driver (it type-checks the file without
 running it), and fails on a syntax error or any finding. It also runs the
 release's `fix --check` over the staged copy of `ci/`, since the driver runs
@@ -83,14 +83,14 @@ holds, and what does not:
   Deliberate use of the raw binary is a review matter.
 - `check-islands` type-checks each listed file on the release (`--standalone
   --check`, which does not run it). It fails on a
-  listed file that is gone, on a `build/zig.tl` `standalone(` call that names a
+  listed file that is gone, on a `internal/build/zig.tl` `standalone(` call that names a
   file the list lacks or does not name one in a string literal on its line, and
-  on a list without `build/paths.tl`. It also runs the release's `fix --check`
+  on a list without `internal/build/paths.tl`. It also runs the release's `fix --check`
   over all of `ci/`, which the driver's tests, compiling only what they
-  require, do not. `build/ci_tree_test.tl` holds the list to
+  require, do not. `internal/build/ci_tree_test.tl` holds the list to
   [`ci/strict-files.txt`].
 - The list is read one way in shell, in [`Islands.paths`] and in
-  `build/ci_tree_test.tl` (which cannot require `ci/`): one path a line, what a
+  `internal/build/ci_tree_test.tl` (which cannot require `ci/`): one path a line, what a
   `#` starts dropped, white space trimmed from both ends.
 - A refusal of a type error names the file, the list and the pinned release, and
   says to use only that release's APIs or move the pin.
@@ -101,10 +101,10 @@ it. The users of the binary's own path found by reading every `Proc.executable` 
 `Proc.relaunch` of `ci/` and the tree's scripts are these; a new one is the
 residual below:
 
-- `build/zig.tl`, which runs `build/patch.tl`, `build/zig_fetch.tl` and
-  `build/seeded_boot.tl` that way: its `standalone(` calls are counted, and
+- `internal/build/zig.tl`, which runs `internal/build/patch.tl`, `internal/build/zig_fetch.tl` and
+  `internal/build/seeded_boot.tl` that way: its `standalone(` calls are counted, and
   each file must be in the list.
-- `build/seeded_boot.tl`, which starts the release again to compile the
+- `internal/build/seeded_boot.tl`, which starts the release again to compile the
   seed (`Proc.relaunch`), and starts the repository's newest release, a
   binary it fetched, with `--standalone` on itself to ask where that
   release's core is (`COSMIC_BOOT_SEED=pin` keeps it to the pinned one).
@@ -113,9 +113,9 @@ residual below:
   the cache, against a stale or poisoned cache, not a racing writer.
 - `check-islands` ([`Islands.complaint`]), which checks the listed files.
 - [`BuildPaths.directory`] in [`ci/build_paths.tl`], which runs
-  `build/paths.tl` that way as the build directory's resolver (checked to be
+  `internal/build/paths.tl` that way as the build directory's resolver (checked to be
   listed). [`BuildPaths.driver`] refuses a `--standalone` of its own.
-- [`ci/run_local.tl`], which starts only `build/paths.tl` that way and cannot use
+- [`ci/run_local.tl`], which starts only `internal/build/paths.tl` that way and cannot use
   ci/'s modules: it runs standalone, which finds none.
 - [`ci/run_local_proof.tl`] (`Proc.relaunch()`), which reads and hashes the cached
   binary; it runs the proof's runner through the entry point it is given, so
@@ -174,13 +174,13 @@ cores and the fixture runtime, and leaves out the format check, the launcher,
 the checked suite and the other fixtures, which `assemble` and `fixtures`
 still run. On four cores, with the zig caches warm, it takes about 3 minutes
 (157 s of them the fixture); `ci/run-local self-rebuild` runs it again on the
-last candidate, for a fixture edit. It remakes the product and the runtime, so run `assemble` again before a later `fixtures` or `portable`. A change to `build/reboot`,
-`build/identity`, the seed or the startup handshake passed the suite and
+last candidate, for a fixture edit. It remakes the product and the runtime, so run `assemble` again before a later `fixtures` or `portable`. A change to `internal/build/reboot`,
+`internal/build/identity`, the seed or the startup handshake passed the suite and
 `fix --check` and failed this fixture in PR CI (PRs #4561 and #4563).
 
 `ci/run-local build performance` runs only the performance lifecycle
 regression ([`fixtures/performance_test.tl`]) on the product the booted tree
-makes, as `assemble` makes it. A build-history break in build/perf.tl
+makes, as `assemble` makes it. A build-history break in internal/build/perf.tl
 passed the suite and failed only this fixture in PR CI (#4742). After the
 `build` phase it takes about 20 s; `ci/run-local performance` runs it again
 on the last candidate. It remakes the product, so run `assemble` again
@@ -192,7 +192,7 @@ skips it as its slowest fixture; on a host of four CPUs its compiles also
 outlast the 340 s per-test bound. Any other value, such as `run`, runs it.
 
 The `sandbox` phase writes what spawn's sandbox can hold on this machine
-(`build/sandbox_probe.tl`) to its log and the summary, and fails only when
+(`internal/build/sandbox_probe.tl`) to its log and the summary, and fails only when
 `COSMIC_CI_REQUIRE_SANDBOX=1` and a part a confined test needs did not hold:
 that probe alone is fatal, and a test skipped for a part the host lacks
 fails no `cosmic test` run, held or not.
@@ -213,7 +213,7 @@ requirement no leg promises.
 
 Where `COSMIC_CI_REQUIRE_SANDBOX=1`, every phase's `cosmic test` runs each
 worker sandboxed to its declared inputs (`COSMIC_TEST_SANDBOX=1`), under
-a `cosmic.sandbox` policy (`build/test_policy.tl`), as it does by default
+a `cosmic.sandbox` policy (`internal/build/test_policy.tl`), as it does by default
 wherever it can, and fails where none can be rather than run them
 unsandboxed.
 
@@ -501,7 +501,7 @@ pull_request_target run. [`ci/rebaseable_test.tl`] drives it against a fake clie
 
 `fuzz` and `fuzz-cancelled` are fuzz.yml's, and record no operation.
 `fuzz` runs the sanitized tool (`sanitized/bin/cosmic` in the build
-directory `build/paths.tl` names) as `test --all` from `GITHUB_WORKSPACE`
+directory `internal/build/paths.tl` names) as `test --all` from `GITHUB_WORKSPACE`
 over every `*_fuzz_test.tl` outside its top-level `o/`, `vendor/` and
 `ci/`, with the environment it was given (`FUZZ_SEED` and `FUZZ_ITERS`
 among it), `TMPDIR` at `$RUNNER_TEMP/fuzz`, `COSMIC_AUTO_BOOT=0`,
@@ -610,7 +610,7 @@ branch's push runs nothing.
   only those and makes every check spanning files, the markers held to
   that base among them, over the whole tree). Where a path it changed
   reaches the launcher and startup fixtures (the list in
-  `ci/changed_paths.tl`: `build/launcher.tl`, `core/startup.c`,
+  `ci/changed_paths.tl`: `internal/build/launcher.tl`, `core/startup.c`,
   `ci/fixtures/` and the like), or the paths changed are not known, it
   also builds the artifacts and runs those fixtures, which nothing else
   before main's push runs. ci/'s tests are the tree's, so its native
@@ -625,7 +625,7 @@ branch's push runs nothing.
   first, before the change takes a queue slot: a macOS-only test, for one,
   or a test of the built binary's verbs. It saves nothing.
   A batch's pull request (a branch of this repository named
-  `claude/batch-*`, stacked by `build/batch.tl` from members whose newest
+  `claude/batch-*`, stacked by `internal/build/batch.tl` from members whose newest
   `ci` jobs passed, macOS's suite among them) runs no leg, and its gate passes: the
   merge queue tests the batch on every leg. The skip goes by the
   branch's name alone. The run it skips takes 22 min (p50) of each
@@ -737,7 +737,7 @@ first attempt counts (an attempt again keeps the earlier one's artifacts
 and jobs), and the download takes the one artifact the lookup checked,
 by its id.
 The queue's format job, where its check passed, seals the memo of the
-tree checks (the shared rows of `build/check_memo.tl`, in the cache
+tree checks (the shared rows of `internal/build/check_memo.tl`, in the cache
 directory: `driver.tl checks-seal` keeps the rows the run used, in one
 file with no write-ahead log) and uploads it (`queue-checks-linux-x86_64`);
 the relay downloads it, holds it to a memo with rows, and saves it
@@ -768,7 +768,7 @@ no dimension holds would start that leg anyway (GitHub adds an entry that
 fits no combination as one of its own). Each entry names the job
 (`name`), the host it is (`leg`: its caches, its verdicts,
 `COSMIC_WORKER`) and what of the leg it runs (`part`: `all`, or the
-queue's `suite`, `product` or `format`). build/workflows_test.tl reads each list as
+queue's `suite`, `product` or `format`). internal/build/workflows_test.tl reads each list as
 GitHub would.
 
 A newer manual run supersedes a branch's, but every main run finishes and
@@ -829,7 +829,7 @@ nobody collects). The runners are ephemeral VMs.
 ### the leg's host
 
 Every declared-key verdict's key holds what of the host no file on it
-tells (`COSMIC_HOST_ID`, `build/declared_key.tl`'s `host_identity`): on
+tells (`COSMIC_HOST_ID`, `internal/build/declared_key.tl`'s `host_identity`): on
 a Linux leg how its container is started (all of it
 `leg-container.sh`'s and `seccomp-profile.sh`'s, which are hashed) and
 the engine's version; on macOS the runner's image label. What the host
@@ -900,7 +900,7 @@ changes nothing and the consumer fails: `provenance` ("no product to compare") a
 products. A download that tolerates failure and has no second try is left
 as it is.
 
-`build/workflows_test.tl` holds every workflow to this: a download that
+`internal/build/workflows_test.tl` holds every workflow to this: a download that
 fails its job is the second try of an earlier one with the same inputs,
 the first tried once, with the clearing and sleeping step between them.
 

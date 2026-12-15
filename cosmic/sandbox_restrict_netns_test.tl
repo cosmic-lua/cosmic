@@ -10,7 +10,7 @@ local _store = require("cosmic.store")
 local Test = require("cosmic.test")
 local Net = require("cosmic.net")
 local Sandbox = require("cosmic.sandbox")
-local Restrict = require("build.sandbox_restrict_fixture")
+local Restrict = require("internal.build.sandbox_restrict_fixture")
 
 --- The program is this one; its temporary directory is the test's own; `nest`, since the child's start is a root
 --- of its own, which a worker held by a Landlock ruleset cannot make; and the loopback, since the child's start is

@@ -11,8 +11,8 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
-local artifact = require("build.artifact")
-local embed = require("build.embed")
+local artifact = require("internal.build.artifact")
+local embed = require("internal.build.embed")
 local invoke = require("cmd.cosmic.invoke")
 local layout = require("cosmic.internal.artifact_layout")
 local pack = require("cmd.cosmic.pack")
@@ -20,7 +20,7 @@ local pack = require("cmd.cosmic.pack")
 --- The worker reads its own prefix and database; the host program it writes runs.
 Test.policy{
   profiles = { "cosmic" },
-  grants = { { path = "build", letters = "r" }, { path = "o/bin", letters = "rx" }, { path = "o/cosmic.db", letters = "r" },
+  grants = { { path = "internal/build", letters = "r" }, { path = "o/bin", letters = "rx" }, { path = "o/cosmic.db", letters = "r" },
     { path = "vendor/cacert/certdata.txt", letters = "r" } },
 }
 

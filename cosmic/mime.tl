@@ -103,7 +103,7 @@ local MIN_BYTES <const> = 1024
 
 --- The level the zstd of a file is written at. The projection writer keeps
 --- each file's compressed pair by its bytes and the rules
---- (`compressed` in [`build.work`]), so a file is compressed once per content
+--- (`compressed` in [`internal.build.work`]), so a file is compressed once per content
 --- and a warm write pays nothing for it: on 10.6 MB of text in 693 files
 --- (loaded machine) a write took 22.3 s cold and 0.5 s warm at level 12, and
 --- 51.4 s cold and 0.6 s warm at level 19. Level 19 costs 2.3 times level 12

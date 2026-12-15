@@ -1,4 +1,4 @@
---- [`ChecksSeal.seal`] over memos of the shape build/check_memo.tl shares.
+--- [`ChecksSeal.seal`] over memos of the shape internal/build/check_memo.tl shares.
 local ChecksSeal = require("ci.checks_seal")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")

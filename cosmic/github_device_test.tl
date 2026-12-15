@@ -1,7 +1,7 @@
 --- cosmic.github_device against a fake transport that answers as GitHub does. No network.
 
 local GithubDevice = require("cosmic.github_device")
-local GithubFixture = require("build.github_fixture")
+local GithubFixture = require("internal.build.github_fixture")
 
 local type Sent = GithubFixture.Sent
 

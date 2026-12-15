@@ -12,9 +12,9 @@ local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
-local confine = require("build.confine")
-local child_lua_fixture = require("build.child_lua_fixture")
-local child_tool_fixture = require("build.child_tool_fixture")
+local confine = require("internal.build.confine")
+local child_lua_fixture = require("internal.build.child_lua_fixture")
+local child_tool_fixture = require("internal.build.child_tool_fixture")
 
 --- What the tests read: /proc, where a test finds a child's processes;
 --- the program itself (`tool`), which every child is, started past its

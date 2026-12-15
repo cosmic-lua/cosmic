@@ -1,14 +1,14 @@
 --- `cosmic acme` (cmd/cosmic/acme.tl), run in this process against the fake
---- ACME server of build/acme_fixture.tl, with its files, hooks and
+--- ACME server of internal/build/acme_fixture.tl, with its files, hooks and
 --- output stood in for: the keys it writes, the challenges it completes
 --- and what it refuses.
 
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Key = require("cosmic.key")
-local rsa_fixture = require("build.rsa_fixture")
+local rsa_fixture = require("internal.build.rsa_fixture")
 local acme = require("cmd.cosmic.acme")
-local acme_fixture = require("build.acme_fixture")
+local acme_fixture = require("internal.build.acme_fixture")
 
 local DIRECTORY <const> = acme_fixture.BASE .. "/directory"
 

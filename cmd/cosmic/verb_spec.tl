@@ -23,12 +23,12 @@ local record verb_spec
     --- staleness is not checked after it.
     bare: boolean
     --- True when a tool older than the tree rebuilds itself before the verb
-    --- runs, for a verb that does not check as it goes ([`build.reboot`]'s
+    --- runs, for a verb that does not check as it goes ([`internal.build.reboot`]'s
     --- `stale_exit`): one whose rows, or whose own code, are the tree's.
     fresh?: boolean
     --- True for a verb that only reads the tree's databases: it waits for
     --- no other run's lock, the working database's write lock or the
-    --- checkout's rebuild lock ([`build.rebuild_lock`]), and reads
+    --- checkout's rebuild lock ([`internal.build.rebuild_lock`]), and reads
     --- what is there. It writes only where no other run holds the lock it
     --- writes under: its staleness check stages the tree, makes a working
     --- database of another schema again ([`work.try_open_remaking`]) and

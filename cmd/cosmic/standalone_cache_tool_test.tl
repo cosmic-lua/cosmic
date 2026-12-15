@@ -1,4 +1,4 @@
---- The compile cache a standalone run and `cosmic -e` keep ([`build.standalone`]), run as this program. Its key is the
+--- The compile cache a standalone run and `cosmic -e` keep ([`internal.build.standalone`]), run as this program. Its key is the
 --- binary's boot hash, which only the tree's projection records (a test's closure store records none, and its children
 --- keep nothing), so these tests read the projection (`o/cosmic.db`).
 
@@ -9,7 +9,7 @@ local Fs = require("cosmic.fs")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local tool_fixture = require("build.tool_fixture")
+local tool_fixture = require("internal.build.tool_fixture")
 
 --- The program itself, started with the projection as its store: a kept compile is keyed on the boot hash the
 --- projection records, and the closure store a test is otherwise given records none.
@@ -105,7 +105,7 @@ end
 --- checked as a file, and refused for the tool's own module a chunk may take.
 local function test_a_chunks_compile_is_kept_apart_from_a_files(tmp: string)
   assert(Store.meta("boot_hash") ~= nil, "the projection records no boot hash")
-  local chunk = 'local exit_status = require("build.exit_status") print(exit_status.uncompiled) return 0'
+  local chunk = 'local exit_status = require("internal.build.exit_status") print(exit_status.uncompiled) return 0'
   assert(Fs.write(tmp .. "/same.tl", chunk))
   local env = { XDG_CACHE_HOME = tmp .. "/cache" }
   local function run(words: {string}, profile?: string): Child.Result
@@ -125,7 +125,7 @@ local function test_a_chunks_compile_is_kept_apart_from_a_files(tmp: string)
     local dir = tmp .. "/prof-" .. tostring(round)
     local r = run({ "-e", chunk }, dir)
     assert(r.ok and r.stdout == "4\n", tostring(round) .. tostring(r.stdout) .. tostring(r.stderr))
-    local checked = tool_fixture.loaded(dir)["build.pipeline"] == true
+    local checked = tool_fixture.loaded(dir)["internal.build.pipeline"] == true
     assert(checked == (round == 1), ("run %d of the chunk loaded the checker: %s"):format(round, tostring(checked)))
   end
   refused_as_a_file()

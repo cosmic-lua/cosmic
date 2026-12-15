@@ -16,7 +16,7 @@ local TreeMarkers = require("ci.tree_markers")
 --- ([`Fixture.inherited`], which each of them hands on and no more, and
 --- which ci/orchestration_test.tl holds this list to). It
 --- declares `tool`, as [`BuildPaths.directory`] starts the running
---- program on the candidate's build/paths.tl, whose modules a worker run
+--- program on the candidate's internal/build/paths.tl, whose modules a worker run
 --- on its closure alone would lack.
 Test.policy{
   profiles = { "cosmic" },
@@ -96,7 +96,7 @@ local rebuild_timeout_ns <const> = Clock.seconds(270)
 -- A wait that runs out ends the child with SIGTERM, which says nothing
 -- on its streams; the assert after it reports the status and stderr.
 -- TODO: share a module's executable lines across checkouts as its
--- compiles are (build/shared_compiles.tl), keyed by its source, so a
+-- compiles are (internal/build/shared_compiles.tl), keyed by its source, so a
 -- fresh build directory's first `cosmic test` does not compute them for
 -- the whole tree; then this bound can come back down.
 local rerun_timeout_ns <const> = Clock.seconds(90)
@@ -105,7 +105,7 @@ local rerun_timeout_ns <const> = Clock.seconds(90)
 --- `seed_compiles`) for one case's rebuild to take back
 --- (COSMIC_BUILD_CACHE), so one case's rows never stand in another's,
 --- and the rows it holds. Its directory is its own and 0700, since
---- build/shared_compiles.tl's `open` refuses a file in a directory
+--- internal/build/shared_compiles.tl's `open` refuses a file in a directory
 --- another user could write, as a umask of 002 leaves the case's.
 local record Seed
   path: string
@@ -119,7 +119,7 @@ end
 
 --- How many compiles `path` holds, and how many of them a build took
 --- or made at `since_ns` or later. The table's name carries its
---- format's version (build/cache_formats.tl), so each that matches is
+--- format's version (internal/build/cache_formats.tl), so each that matches is
 --- counted.
 local function compiles_in(path: string, since_ns: integer): integer, integer
   local db = assert(Sqlite.open(path))
@@ -209,7 +209,7 @@ local function place_runtime(fixture_dir: string, tree: string): string
 end
 
 -- Makes `edit` (one of ci/tree_markers.tl's, whose edited files
--- build/tree_marker_edits_test.tl type-checks on every local run) to the copy of
+-- internal/build/tree_marker_edits_test.tl type-checks on every local run) to the copy of
 -- the tree at `tree`; fails loudly where a marker line is not found, rather
 -- than leave the edit unapplied.
 local function apply_edit(tree: string, edit: TreeMarkers.Edit)
@@ -277,7 +277,7 @@ local function run_rebuild_case(fixture_dir: string,
       COSMIC_STEP8_REENTRY = "kept with spaces",
     })
     local child = start("rebuild-" .. action,
-      { program, "test", "build/embed_test.tl", "argument with spaces" }, tree, values,
+      { program, "test", "internal/build/embed_test.tl", "argument with spaces" }, tree, values,
       diagnostics)
     Process.adopt(active, child)
 
@@ -342,7 +342,7 @@ local function run_rebuild_case(fixture_dir: string,
       COSMIC_AUTO_BOOT = "0",
     })
     local refused = Fixture.call_with_environment("core-change-" .. action,
-      { program, "test", "build/embed_test.tl", "argument with spaces" }, tree, diagnostics,
+      { program, "test", "internal/build/embed_test.tl", "argument with spaces" }, tree, diagnostics,
       refusal_values)
     assert(refused.result.code == 3,
       action .. ": core-change refusal exit status was " ..
@@ -363,7 +363,7 @@ local function run_rebuild_case(fixture_dir: string,
     Fixture.contains(optioned.err, "the tool is stale; run bin/zig build boot")
     -- Running a file builds the tree as `test` does, and meets the same guard.
     local ran = Fixture.call_with_environment("core-change-file-" .. action,
-      { program, "build/embed_test.tl" }, tree, diagnostics, refusal_values)
+      { program, "internal/build/embed_test.tl" }, tree, diagnostics, refusal_values)
     assert(ran.result.code == 3,
       action .. ": a stale tool ran a file with exit status " ..
         tostring(ran.result.code) .. ", want 3")
@@ -396,7 +396,7 @@ local function run_refusal_case(fixture_dir: string,
     assert(edits == 1, "lang/check/init.tl no longer ends with `return Check`: the refusal case edits nothing")
     Fixture.write(checker, moved)
   elseif name == "launcher" then
-    local launcher = tree .. "/build/launcher.tl"
+    local launcher = tree .. "/internal/build/launcher.tl"
     Fixture.write(launcher, Fixture.read(launcher) ..
         "\n-- refusal fixture\n")
   else
@@ -447,8 +447,8 @@ local function test_self_rebuild_refusals(tmp: string)
 end
 
 -- `cosmic docs` never compiles the tree itself, unlike `test`, so it relies
--- entirely on `build.reboot.stale_exit` to notice a stale embedded copy of
--- `build.docs` and rebuild before running. That is the case AGENTS.md's
+-- entirely on `internal.build.reboot.stale_exit` to notice a stale embedded copy of
+-- `internal.build.docs` and rebuild before running. That is the case AGENTS.md's
 -- promise that a tool older than the tree rebuilds itself depends on for
 -- a verb other than `test`. A first call against an edited tree rebuilds
 -- once and shows the edit; a second, now-fresh call shows it again without
@@ -505,7 +505,7 @@ local function test_self_rebuild_past_a_refused_test(tmp: string)
   local program = place_runtime(fixture_dir, tree)
   local before_hash = Fixture.hash(program)
   apply_docs_marker_edit(tree)
-  Fixture.write(tree .. "/build/zz_refused_test.tl",
+  Fixture.write(tree .. "/internal/build/zz_refused_test.tl",
     "local function test_refused()\n  local x: integer = \"no\"\n  assert(x)\nend\n")
 
   local seed = seeded_compiles(case_root)
@@ -520,7 +520,7 @@ local function test_self_rebuild_past_a_refused_test(tmp: string)
       tostring(outcome.result.code) .. ", want 0: " .. err)
   took_compiles("refused test", seed, since, err)
   Fixture.contains(outcome.out, "step8-docs-marker")
-  Fixture.contains(outcome.err, "build/zz_refused_test.tl")
+  Fixture.contains(outcome.err, "internal/build/zz_refused_test.tl")
   Fixture.contains(outcome.err, "only files the tool carries none of")
   assert(Fixture.hash(program) ~= before_hash,
     "refused test: the rebuild did not write the tool")
@@ -533,7 +533,7 @@ local function test_self_rebuild_past_a_refused_test(tmp: string)
     "refused test: the second run found the tool stale, though it was written")
 end
 
--- Marks `build/fix/init.tl`'s verb with an extra line, as the docs marker
+-- Marks `internal/build/fix/init.tl`'s verb with an extra line, as the docs marker
 -- does for `docs`: a `fix` the stale tool ran itself would not print it.
 local function apply_fix_marker_edit(tree: string)
   apply_edit(tree, TreeMarkers.fix_marker)
@@ -556,7 +556,7 @@ end
 -- so waits for a run that holds it, as `fix` does, but it does not check
 -- the tree, which took most of this test's time on a leg with no
 -- whole-tree memo. `docs` and `todos` only read, and wait for no run
--- (build/reboot.tl's `stale_exit`): one started while another holds the
+-- (internal/build/reboot.tl's `stale_exit`): one started while another holds the
 -- working database says so and prints at once, from what that run last
 -- committed.
 local function test_self_rebuild_by_concurrent_runs(tmp: string)
@@ -645,7 +645,7 @@ local function test_a_rebooted_run_refuses_without_waiting(tmp: string)
   apply_docs_marker_edit(tree)
 
   -- The rebuild lock's SQLite half, which a tool from before the flock
-  -- holds alone and every run still waits for (build.rebuild_lock).
+  -- holds alone and every run still waits for (internal.build.rebuild_lock).
   local lock = assert(Sqlite.open(BuildPaths.directory(tree) .. "/rebuild.lock", { writable = true }))
   assert(lock:exec("BEGIN IMMEDIATE"))
   local held_ok, failure = pcall(function(): boolean
@@ -687,7 +687,7 @@ local function test_self_rebuild_fix_verb(tmp: string)
   local values = Fixture.environment({ COSMIC_PORTABLE_CACHE = cache,
     COSMIC_BUILD_CACHE = seed.path })
   local outcome = Fixture.call_with_environment("fix-rebuild",
-    { program, "fix", "--check", "build/clock.tl" }, tree, diagnostics, values,
+    { program, "fix", "--check", "internal/build/clock.tl" }, tree, diagnostics, values,
     rebuild_timeout_ns)
   assert(outcome.result.code == 0, "fix: exit status was " ..
       tostring(outcome.result.code) .. ", want 0")
@@ -701,7 +701,7 @@ local function test_self_rebuild_fix_verb(tmp: string)
     "fix: self-rebuild did not change the artifact")
 
   local second = Fixture.call_with_environment("fix-fresh",
-    { program, "fix", "--check", "build/clock.tl" }, tree, diagnostics, values)
+    { program, "fix", "--check", "internal/build/clock.tl" }, tree, diagnostics, values)
   assert(second.result.code == 0, "fix: second exit status was " ..
       tostring(second.result.code) .. ", want 0")
   Fixture.contains(second.out, "step8-fix-marker")
@@ -733,8 +733,8 @@ local function test_a_cosmic_outside_the_tree_is_a_project_to_it_and_rebuilds_no
   local values = Fixture.environment({ COSMIC_PORTABLE_CACHE = cache })
   for _, verb in ipairs({
       { "docs", "cosmic.child" },
-      { "test", "build/embed_test.tl" },
-      { "build/embed_test.tl" },
+      { "test", "internal/build/embed_test.tl" },
+      { "internal/build/embed_test.tl" },
       { "db", "--an-option-this-tool-lacks" },
   }) do
     local argv = { program }
@@ -744,7 +744,7 @@ local function test_a_cosmic_outside_the_tree_is_a_project_to_it_and_rebuilds_no
     local outcome = Fixture.call_with_environment("foreign-" .. (assert(verb[1]):gsub("/", "-")),
       argv, tree, diagnostics, values)
     local err = Fixture.read(outcome.err)
-    if verb[1] == "test" or verb[1] == "build/embed_test.tl" then
+    if verb[1] == "test" or verb[1] == "internal/build/embed_test.tl" then
       assert(outcome.result.code ~= 0, assert(verb[1]) .. ": a tool outside the tree compiled it")
       Fixture.contains(outcome.err, "run bin/cosmic")
     end
@@ -779,7 +779,7 @@ local function test_a_tool_of_the_trees_build_directory_built_from_another_refus
     if index == 1 then recorded = "/where/the/checkout/was" end
     Fixture.retargeted(fixture_dir .. "/runtime.old", program, recorded, 0x1ed)
     local before_hash = Fixture.hash(program)
-    for _, verb in ipairs({ { "docs", "cosmic.child" }, { "todos", "list" }, { "test", "build/embed_test.tl" } }) do
+    for _, verb in ipairs({ { "docs", "cosmic.child" }, { "todos", "list" }, { "test", "internal/build/embed_test.tl" } }) do
       local argv = { program }
       for _, word in ipairs(verb) do
         argv[#argv + 1] = word

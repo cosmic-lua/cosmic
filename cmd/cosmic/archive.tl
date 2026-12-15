@@ -12,7 +12,7 @@
 --- that is not there, or files that `extract` would overwrite without
 --- `--force`, 2 a command line, or an archive or input it cannot read
 --- or will not unpack. Complaints go to standard error. Its spec's
---- `bare = true` makes it one of the bare verbs (build/bare.tl).
+--- `bare = true` makes it one of the bare verbs (internal/build/bare.tl).
 
 local Archive = require("cosmic.archive")
 local type Failure = require("cosmic.failure")
@@ -22,9 +22,9 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
-local plural = require("build.plural")
+local plural = require("internal.build.plural")
 local String = require("cosmic.string")
 
 --- The `cosmic archive` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.

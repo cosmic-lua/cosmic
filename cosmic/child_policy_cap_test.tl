@@ -12,7 +12,7 @@ local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local ChildPolicy = require("build.child_policy_fixture")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 
 --- The temporary directory, which a start's root is built in, and `nest`,
 --- since the sandboxes this test makes are roots a worker held by a

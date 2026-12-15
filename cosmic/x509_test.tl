@@ -9,7 +9,7 @@ local Der = require("cosmic.internal.der")
 local Key = require("cosmic.key")
 local X509 = require("cosmic.x509")
 local raw_http = require("cosmic.internal.http")
-local x509_fixture = require("build.x509_fixture")
+local x509_fixture = require("internal.build.x509_fixture")
 
 --- 2030-01-01T00:00:00Z, within every fixture's validity period, in
 --- nanoseconds.

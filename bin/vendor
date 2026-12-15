@@ -2,7 +2,7 @@
 # Refetch vendored trees from the archives their PINs name, keeping only
 # what the build reads: `bin/vendor [name...]`, every tree by default.
 #
-# All the logic lives in build/vendor.tl, run with `cosmic --standalone`:
+# All the logic lives in internal/build/vendor.tl, run with `cosmic --standalone`:
 # against that binary's own standard library, never the tree, so it
 # works from any directory, writes nothing in the build directory, and
 # does not care whether the tree has been booted. It fetches into
@@ -15,4 +15,4 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-exec "$root/bin/cosmic-bootstrap" --standalone "$root/build/vendor.tl" "$@"
+exec "$root/bin/cosmic-bootstrap" --standalone "$root/internal/build/vendor.tl" "$@"

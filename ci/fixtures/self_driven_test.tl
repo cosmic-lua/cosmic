@@ -12,7 +12,7 @@ local Test = require("cosmic.test")
 --- ([`Fixture.inherited`], which each of them hands on and no more, and
 --- which ci/orchestration_test.tl holds this list to). It
 --- declares `tool`, as [`BuildPaths.directory`] starts the running
---- program on the candidate's build/paths.tl, whose modules a worker run
+--- program on the candidate's internal/build/paths.tl, whose modules a worker run
 --- on its closure alone would lack.
 Test.policy{
   profiles = { "cosmic" },
@@ -65,7 +65,7 @@ Test.policy{
 }
 
 -- The tree boots with any cosmic as its bootstrap: bin/zig runs
--- build/zig.tl on the release ci/cosmic-driver.pin names, or on
+-- internal/build/zig.tl on the release ci/cosmic-driver.pin names, or on
 -- `COSMIC_BOOTSTRAP`. The product is itself such a cosmic, so it can
 -- drive the boot of the tree it was booted from -- the next pin, proved
 -- before it is one -- and a boot it drives, from another path, must write

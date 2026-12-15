@@ -2,18 +2,18 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
-local todo_scan = require("build.todo_scan")
-local todos = require("build.todos")
+local todo_scan = require("internal.build.todo_scan")
+local todos = require("internal.build.todos")
 local invoke = require("cmd.cosmic.invoke")
-local narrow = require("build.narrow")
-local work = require("build.work")
-local support = require("build.test_support_fixture")
+local narrow = require("internal.build.narrow")
+local work = require("internal.build.work")
+local support = require("internal.build.test_support_fixture")
 
 --- Nothing beyond its closure: the trees these tests list are in no
 --- repository, so `cosmic todos` starts no git for them
 --- ([`test_a_tree_in_no_repository_starts_no_git`]). The tests that
 --- blame a repository's lines, against recorded output of git, are
---- build/todos_git_test.tl's.
+--- internal/build/todos_git_test.tl's.
 
 --- Lines joined into one file's text, so no line of this file opens
 --- with a comment marker and is listed itself.
@@ -611,21 +611,21 @@ end
 local function test_a_path_naming_the_tree_or_a_directory_in_it_is_a_path()
   local made = assert(Fs.mkdtemp("cosmic-todos-test-"))
   local root = assert(Fs.absolute(made))
-  assert(Fs.mkdirs(root .. "/build"))
+  assert(Fs.mkdirs(root .. "/internal/build"))
   assert(Fs.mkdirs(root .. "/core"))
-  assert(Fs.write(root .. "/build/a.tl", ""))
-  -- Which of build/a.tl and core/b.tl the paths hold, then the words.
+  assert(Fs.write(root .. "/internal/build/a.tl", ""))
+  -- Which of internal/build/a.tl and core/b.tl the paths hold, then the words.
   local function split(argv: {string}): string
     local split_up = todos.arguments(root, argv)
     local held: mut {string} = {}
-    for _, file in ipairs({ "build/a.tl", "core/b.tl" }) do
+    for _, file in ipairs({ "internal/build/a.tl", "core/b.tl" }) do
       if narrow.holds(split_up.paths, file) then
         held[#held + 1] = file
       end
     end
     return table.concat(held, ",") .. "|" .. table.concat(split_up.words, ",")
   end
-  local both = "build/a.tl,core/b.tl"
+  local both = "internal/build/a.tl,core/b.tl"
   local record Split
     held: string
     argv: {string}
@@ -635,14 +635,14 @@ local function test_a_path_naming_the_tree_or_a_directory_in_it_is_a_path()
     { held = both .. "|", argv = { "." } },
     { held = both .. "|", argv = { "./" } },
     { held = both .. "|", argv = { root } },
-    { held = both .. "|", argv = { ".", "build" } },
+    { held = both .. "|", argv = { ".", "internal" } },
     { held = both .. "|ftruncate", argv = { ".", "ftruncate" } },
     -- A directory or file in it, however written, holds what is under it.
-    { held = "build/a.tl|", argv = { "build" } },
-    { held = "build/a.tl|", argv = { "./build/" } },
-    { held = "core/b.tl|", argv = { "build/../core" } },
+    { held = "internal/build/a.tl|", argv = { "internal/build" } },
+    { held = "internal/build/a.tl|", argv = { "./internal/build/" } },
+    { held = "core/b.tl|", argv = { "internal/build/../../core" } },
     { held = "core/b.tl|", argv = { root .. "/core" } },
-    { held = "build/a.tl|", argv = { "build/a.tl" } },
+    { held = "internal/build/a.tl|", argv = { "internal/build/a.tl" } },
     -- A name nothing has is words; so is the empty word.
     { held = both .. "|ftruncate,cosmic.sys", argv = { "ftruncate", "cosmic.sys" } },
     { held = both .. "|", argv = { "" } },

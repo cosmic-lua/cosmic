@@ -1,5 +1,5 @@
 //! The C build: the core executable for each target, from the patched
-//! vendor trees bin/zig writes first (build/patch.tl).
+//! vendor trees bin/zig writes first (internal/build/patch.tl).
 //!
 //!     bin/zig build cores     the core for all three targets
 //!     bin/zig build boot      the host's release core, then the boot bridge
@@ -7,15 +7,15 @@
 //!                             every release core, then the boot bridge
 //!
 //! Everything lands in the install prefix bin/zig hands it: the build
-//! directory build/paths.tl names. Run it through [`bin/zig`], which pins the
+//! directory internal/build/paths.tl names. Run it through [`bin/zig`], which pins the
 //! compiler and names zig's two caches, which every checkout shares
-//! (build/zig.tl): everything, vendored or the tree's own, compiles from
+//! (internal/build/zig.tl): everything, vendored or the tree's own, compiles from
 //! copies in the project cache, so a checkout at a path no build has seen
 //! compiles nothing another has ([`Own`]).
 
 const std = @import("std");
 const builtin = @import("builtin");
-const aws_lc_files = @import("build/aws_lc.zig");
+const aws_lc_files = @import("internal/build/aws_lc.zig");
 
 /// [`bin/zig.pin`], read at comptime so that it is the one place that names
 /// the pinned version.
@@ -85,7 +85,7 @@ const targets = [_]Target{
     // AMD Excavator 2015 or newer), not the architecture's baseline, so the
     // numeric kernels compile to wide vectors and fused multiply-add with
     // no runtime dispatch. The launcher refuses an older CPU by name
-    // ([`build/launcher.tl`]) instead of letting the core die with SIGILL.
+    // ([`internal/build/launcher.tl`]) instead of letting the core die with SIGILL.
     .{ .id = 1, .name = "x86_64-linux-musl", .uname_os = "Linux", .uname_arch = "x86_64", .query = .{
         .cpu_arch = .x86_64,
         .cpu_model = .{ .explicit = &std.Target.x86.cpu.x86_64_v3 },
@@ -185,7 +185,7 @@ const own_warnings = [_][]const u8{
 // same from every checkout, and ci/orchestration.tl cannot
 // hold every unit's DW_AT_comp_dir to `.`. No verdict's key moves with
 // it: a core carrying DWARF is keyed by its image, which leaves the
-// debug sections out (build/core_image.tl). Building from a fixed cwd
+// debug sections out (internal/build/core_image.tl). Building from a fixed cwd
 // (bin/zig starting zig elsewhere than the tree) would do it now, at
 // the cost of every relative path bin/zig and build.zig take.
 const debug_dir = "-fdebug-compilation-dir=.";
@@ -696,7 +696,7 @@ pub fn build(b: *std.Build) void {
     // cache, where its path is the same from every checkout of the tree:
     // zig keys a C object by its source's path and its flags' bytes, and a
     // path into the tree is an absolute one. The patched trees are
-    // build/patch.tl's output, which bin/zig writes before it runs zig into
+    // internal/build/patch.tl's output, which bin/zig writes before it runs zig into
     // directories named by their contents ([`patchedTrees`]), and the
     // configuration headers the libraries read from core/ are copied here.
     // A checkout sharing another's zig cache then compiles none of vendor/
@@ -754,9 +754,9 @@ pub fn build(b: *std.Build) void {
     // default, which is all the edit, check and test loop of a checkout
     // runs, or every release core (`-Dboot-cores=all`), which is what CI
     // verifies and what a tool needs to make a portable program
-    // ([`build/embed.tl`]). A tool of the host's alone is the same portable
+    // ([`internal/build/embed.tl`]). A tool of the host's alone is the same portable
     // artifact, with a placeholder script where each other core goes
-    // ([`build/boot.tl`]); every core is built by `cores` either way.
+    // ([`internal/build/boot.tl`]); every core is built by `cores` either way.
     const boot_cores = b.option(
         BootCores,
         "boot-cores",
@@ -917,7 +917,7 @@ pub fn build(b: *std.Build) void {
 
     const host_name = hostName(b);
     // Every target's release vendor libraries, as a prerelease publishes them
-    // (build/vendor_libs.tl packs them).
+    // (internal/build/vendor_libs.tl packs them).
     const vendor_libs = b.step("vendor-libs", "build every target's release vendor libraries into vendor-libs/");
     // With the manifest of the patched trees they were compiled from, which
     // their key is read from.
@@ -983,7 +983,7 @@ pub fn build(b: *std.Build) void {
             // or failing before then leaves the previous tool, and the
             // next boot stages again. A host-only boot reads the host's
             // alone, which is all it waits for: it puts a placeholder
-            // where each other core goes ([`build/boot.tl`]), and the
+            // where each other core goes ([`internal/build/boot.tl`]), and the
             // other cores are not built.
             const assembly = bootBridge(b, exe, target_records, seed, t.name, "--assemble", all);
             assembly.step.dependOn(&bridge.step);
@@ -1162,13 +1162,13 @@ fn unzstdStub(
 /// source: its own complaint, `file:line:column: message`, is above it.
 const seed_refused =
     "build.zig: the pinned release could not compile the seed (see the file:line above). " ++
-    "If it names a syntax error, a file of build/seed.txt uses syntax the release in ci/cosmic-driver.pin " ++
+    "If it names a syntax error, a file of internal/build/seed.txt uses syntax the release in ci/cosmic-driver.pin " ++
     "does not parse: move the pin to a release that parses it (doc/contributing.md, " ++
     "\"moving the driver pin\"), or name a cosmic that does with COSMIC_BOOTSTRAP=<path>.";
 
 /// The seed boot builds its compiler from: a directory holding the Lua the
 /// pinned release ([`bin/cosmic-bootstrap`], which `COSMIC_BOOTSTRAP` can
-/// point at another cosmic) writes, with its `cosmic compile`, for the files of [`build/seed.txt`]: [`build/seed.tl`] and what it
+/// point at another cosmic) writes, with its `cosmic compile`, for the files of [`internal/build/seed.txt`]: [`internal/build/seed.tl`] and what it
 /// requires. It is raw: the bridge loads it as the first-stage compiler and
 /// has that compile the same files again (core/bridge.lua's `bootstrap`),
 /// so what the tool carries never depends on this release's emitter.
@@ -1194,10 +1194,10 @@ fn seedCompiler(b: *std.Build) std.Build.LazyPath {
     compile.setCwd(b.path("."));
     compile.addArgs(&.{ "bin/cosmic-bootstrap", "compile", "-o" });
     const out = compile.addOutputDirectoryArg("seed");
-    const listing = b.path("build/seed.txt");
-    const at = b.root.joinString(b.allocator, "build/seed.txt") catch @panic("OOM");
+    const listing = b.path("internal/build/seed.txt");
+    const at = b.root.joinString(b.allocator, "internal/build/seed.txt") catch @panic("OOM");
     const text = std.Io.Dir.cwd().readFileAlloc(b.graph.io, at, b.allocator, .limited(1 << 16)) catch |err| {
-        std.debug.print("build.zig: cannot read build/seed.txt: {s}\n", .{@errorName(err)});
+        std.debug.print("build.zig: cannot read internal/build/seed.txt: {s}\n", .{@errorName(err)});
         std.process.exit(1);
     };
     b.dependOnFileContents(listing);
@@ -1222,14 +1222,14 @@ fn seedCompiler(b: *std.Build) std.Build.LazyPath {
 }
 
 /// A run of the host core's `--boot` bridge in `mode`, `--stage` or
-/// `--assemble` ([`build/boot.tl`]), over the release targets alone, the
+/// `--assemble` ([`internal/build/boot.tl`]), over the release targets alone, the
 /// cores of all of them where `all`, else the host's.
 fn bootBridge(b: *std.Build, exe: *std.Build.Step.Compile, target_records: std.Build.LazyPath, seed: std.Build.LazyPath, host: []const u8, mode: []const u8, all: bool) *std.Build.Step.Run {
     const run = b.addRunArtifact(exe);
     run.addArg("--boot");
     run.addDirectoryArg2(b.path("."), .{});
     run.addDirectoryArg2(seed, .{});
-    // `--host-only` leads the mode ([`build/boot.tl`]): the records are
+    // `--host-only` leads the mode ([`internal/build/boot.tl`]): the records are
     // the same, but the cores are the host's alone.
     if (!all) run.addArg("--host-only");
     run.addArg(mode);
@@ -1336,7 +1336,7 @@ fn launcherHelper(
 }
 
 /// The patched vendor trees bin/zig wrote before it ran zig
-/// (build/patch.tl), as the manifest it names with `-Dpatched=` holds them:
+/// (internal/build/patch.tl), as the manifest it names with `-Dpatched=` holds them:
 /// a name, a tab and a directory per line. Each directory is named by its contents, so its path is the
 /// same from every checkout.
 fn patchedTrees(b: *std.Build) []const u8 {
@@ -1382,7 +1382,7 @@ fn patched(b: *std.Build, trees: []const u8, name: []const u8) std.Build.LazyPat
 /// is built: zig's native target would take the build machine's libc
 /// (glibc on a glibc runner), which no core links, and whose headers hide
 /// what musl's declare, so a file passed `cosmic fix` (which analyzes for
-/// x86_64-linux-musl, build/c/init.tl) and failed here alone.
+/// x86_64-linux-musl, internal/build/c/init.tl) and failed here alone.
 fn analyze(
     b: *std.Build,
     step: *std.Build.Step,
@@ -1454,7 +1454,7 @@ fn closureChecks(b: *std.Build, step: *std.Build.Step, sources: Sources) void {
     const checker = b.addExecutable(.{
         .name = "closure-check",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("build/closure_check.zig"),
+            .root_source_file = b.path("internal/build/closure_check.zig"),
             .target = baselineHostTarget(b),
             .optimize = .debug,
         }),
@@ -2051,7 +2051,7 @@ fn vendorLibraries(
     // in C alone: the x86_64 Huffman decoder in assembly is left out
     // (ZSTD_DISABLE_ASM), and so is BMI2's runtime dispatch
     // (DYNAMIC_BMI2=0), which would choose code by what the processor
-    // has, a feature no key holds (build/dispatched_features_test.tl).
+    // has, a feature no key holds (internal/build/dispatched_features_test.tl).
     // No legacy formats (before v0.8, 2016), no tracing hooks (weak
     // symbols nothing defines), and xxhash's names under zstd's prefix,
     // as zstd's own makefile builds it.
@@ -2144,7 +2144,7 @@ fn vendorLibraries(
     // AWS-LC: libssl, then the libcrypto it calls, so a link that reads
     // the archives in order finds libssl's references in the next one,
     // as curl's are found in libssl. The files and flags are AWS-LC's own CMake build's
-    // (build/aws_lc.zig). CPU jitter entropy is off on every target (its
+    // (internal/build/aws_lc.zig). CPU jitter entropy is off on every target (its
     // macOS source needs CoreServices.h, which zig's headers lack): the
     // DRBG's seed is the kernel's, getrandom() on Linux and getentropy()
     // on macOS, with RDRAND or RNDR, where the CPU has it, as the second
@@ -2263,7 +2263,7 @@ fn vendorLibraries(
 /// The vendored libraries of one core, in the order [`vendorLibraries`] makes
 /// them and the core links them: the archives' names are `libcosmic-<name>.a`,
 /// in the build directory's `vendor-libs/<target>/` and in a bundle a
-/// prerelease publishes (build/vendor_libs.tl).
+/// prerelease publishes (internal/build/vendor_libs.tl).
 const vendor_library_names = [_][]const u8{
     "sqlite",        "sqlite-ext", "yyjson", "simdutf", "expat", "lua",   "miniz", "sha1dc",
     "nanopb",        "monocypher", "bzip2",  "xz",      "zstd",  "cares", "curl",  "aws-lc-ssl",
@@ -2278,7 +2278,7 @@ fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const std
 }
 
 /// The archives of [`vendor_library_names`] in `dir`, a directory of a
-/// bundle build/vendor_libs.tl unpacked and checked: what the host's release
+/// bundle internal/build/vendor_libs.tl unpacked and checked: what the host's release
 /// core links in place of the libraries it would compile. `dir` is named by
 /// the bundle's sha256, so the option's value keys zig's configuration cache
 /// as the bundle's bytes do.

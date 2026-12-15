@@ -2,7 +2,7 @@
 --- (`driver.tl unentered-join DIR`).
 ---
 --- Every C function of the core must be one some test enters, which only
---- a whole run settles (build/test.tl, build/c_functions.tl). The queue
+--- a whole run settles (internal/build/test.tl, internal/build/c_functions.tl). The queue
 --- runs the checked suite in shares, each a job of its own (ci.yml's
 --- `checked`), so no share could tell; main's push, which runs it whole,
 --- was the first to: on 2026-11-27 three push runs of main failed on

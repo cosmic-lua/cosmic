@@ -30,7 +30,7 @@ local record Fuzz
   --- What a run's output says of how it went, besides its end.
   record Scanned
     --- The last progress line `cosmic test` said, which names the failures
-    --- so far and the tests that have run longest (build/test.tl's
+    --- so far and the tests that have run longest (internal/build/test.tl's
     --- `running_detail`), or nil when it said none.
     mut progress?: string
   --- The line `cosmic test` ends a run with when properties stopped drawing
@@ -51,7 +51,7 @@ local failing_lines <const> = 30
 local report_lines <const> = 60
 local tail_lines <const> = 40
 local chunk <const> = 65536
---- Seconds a property may spend drawing inputs (build/fuzz/init.tl's
+--- Seconds a property may spend drawing inputs (internal/build/fuzz/init.tl's
 --- `FUZZ_SECONDS`), unless the job's environment says another number. A
 --- property whose inputs cost 0.1 s to 0.5 s on the checked core (the
 --- checker's, the relation's, the R*Tree's) would otherwise spend hours
@@ -227,7 +227,7 @@ function Fuzz.tail(path: string): {string}?
 end
 
 --- A progress line, and the line that ends a test that ran slow
---- (build/test.tl's `slow_ns`), as `cosmic test` says them.
+--- (internal/build/test.tl's `slow_ns`), as `cosmic test` says them.
 local progress_prefix <const> = "test: running "
 local slow_prefix <const> = "test: slow: "
 local stopped_prefix <const> = "test: fuzz: "
@@ -380,7 +380,7 @@ function Fuzz.execute(r: Fuzz.Run): integer
   local seed, iters = r.env["FUZZ_SEED"] or "", r.env["FUZZ_ITERS"] or ""
   r.summarize(Fuzz.header(seed, iters))
   -- A failing test's directory is left under TMPDIR, holding the
-  -- shrunk input it kept (build/test.tl's sweep).
+  -- shrunk input it kept (internal/build/test.tl's sweep).
   local scratch = r.temp .. "/fuzz"
   assert(Fs.mkdirs(scratch))
   local env: mut {string:string} = {}

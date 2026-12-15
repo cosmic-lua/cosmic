@@ -48,9 +48,9 @@ local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Stream = require("cosmic.stream")
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
-local plural = require("build.plural")
+local plural = require("internal.build.plural")
 
 --- The `cosmic codec` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb

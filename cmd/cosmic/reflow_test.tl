@@ -1,7 +1,7 @@
 --- [`cmd.cosmic.reflow`]: help prose laid out again at one width.
 
 local Reflow = require("cmd.cosmic.reflow")
-local tool_fixture = require("build.tool_fixture")
+local tool_fixture = require("internal.build.tool_fixture")
 local Test = require("cosmic.test")
 
 --- The program itself, which the check of every verb's help starts.
@@ -49,7 +49,7 @@ end
 local function test_every_help_text_keeps_its_prose_within_the_width(tmp: string)
   local chunk = [[
 local Reflow = require("cmd.cosmic.reflow")
-local texts = assert(require("build.help_source").texts())
+local texts = assert(require("internal.build.help_source").texts())
 local names = {}
 for name in pairs(texts) do names[#names + 1] = name end
 table.sort(names)

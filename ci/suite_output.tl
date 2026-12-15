@@ -1,11 +1,11 @@
 -- What a suite's `cosmic test` said of itself, read from its output: the
--- summary line build/test.tl ends a run with,
+-- summary line internal/build/test.tl ends a run with,
 --
 --     test: 1994 tests passed in 193 modules; 0 ran, 1994 stood, 2385 ms; sandboxed
 --     test: 2 of 1994 tests failed, 0 infrastructure errors, 2385 ms; sandboxed
 --
 -- and the key parts a keyed run says under `--census`
--- (build/shared_verdicts.tl's `key_parts`, or the `unmatched` line that
+-- (internal/build/shared_verdicts.tl's `key_parts`, or the `unmatched` line that
 -- says them in its place):
 --
 --     test: key parts: host kernel X, host Y, system Z, runtime R, compiler C, harness H

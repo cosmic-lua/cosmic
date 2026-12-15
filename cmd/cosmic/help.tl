@@ -4,10 +4,10 @@
 --- load none of it.
 
 local reflow = require("cmd.cosmic.reflow")
-local logger = require("build.logger")
+local logger = require("internal.build.logger")
 local type Doc = require("cosmic.doc")
 local type flags = require("cosmic.flags")
-local type help_source = require("build.help_source")
+local type help_source = require("internal.build.help_source")
 local type verb_spec = require("cmd.cosmic.verb_spec")
 local log = logger.log
 
@@ -21,7 +21,7 @@ local record help
   page: function(argv: {string}, asked: string?, asked_subs?: {string}): integer
   --- Every text `cosmic help` prints, by what asks for it.
   texts: function(): {string: string}
-  --- The verbs as build/ reads them ([`build.help_source`]).
+  --- The verbs as internal/build/ reads them ([`internal.build.help_source`]).
   verbs: function(): help_source.Verbs
   --- What a refusal of a mistyped `word` ends with when one of `verbs` is near it.
   meant: function(word: string, verbs: {string}): string
@@ -65,7 +65,7 @@ local help_width <const> = 70
 --- @return each verb's text, by verb
 local function verb_help(verbs: {string}, binary_only?: boolean): {string: string}
   local Cli = require("cmd.cosmic.cli")
-  local docs = require("build.docs")
+  local docs = require("internal.build.docs")
   local link_text = require("cosmic.internal.link_text")
   local sources: docs.Sources
   if binary_only == true then
@@ -340,7 +340,7 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
     return 0
   end
   -- The staleness guard `test` applies: a fingerprint compare when the
-  -- tool is fresh. A verb's help reads build.docs, so an edit to it must
+  -- tool is fresh. A verb's help reads internal.build.docs, so an edit to it must
   -- rebuild. A cache subcommand's help is this binary's alone, as above.
   local cache_asked = asked == "cache" or (asked == nil and argv[2] == "cache")
   local code = if cache_asked then nil else require("cmd.cosmic.stale").exit(argv, true) end
@@ -472,7 +472,7 @@ function help.texts(): {string: string}
   return out
 end
 
---- The verbs as build/ reads them ([`build.help_source`]): in the order help prints them, and each as a command of
+--- The verbs as internal/build/ reads them ([`internal.build.help_source`]): in the order help prints them, and each as a command of
 --- a docs view, documented by its module's overview ([`cmd.cosmic.help.test`]), with its options as data (a `spec` of
 --- [`cmd.cosmic.cli.verbs`]), shown and searched as the binary doing the lookup has them.
 function help.verbs(): help_source.Verbs

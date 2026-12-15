@@ -13,7 +13,7 @@
 --- lookup and no query language, and `grep` over `--flat` does what they
 --- would.
 ---
---- Like the other bare verbs (build/bare.tl) it prints no summary: its
+--- Like the other bare verbs (internal/build/bare.tl) it prints no summary: its
 --- standard output is data for a pipe or a `$(...)`, and what it found is
 --- the value itself. Its exit status says how it went: 0 found, 1 the path is not
 --- there, 2 a command line, 5 a file or a text it cannot read. Complaints
@@ -30,9 +30,9 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local json_query = require("cmd.cosmic.json_query")
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
-local plural = require("build.plural")
+local plural = require("internal.build.plural")
 
 --- The `cosmic json` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb

@@ -42,7 +42,7 @@ end
 local function caller_pty(): Caller
   -- TODO: run these on Linux workers too, once a test policy can grant a
   -- pty (/dev/ptmx and the slave /dev/pts/N, which an absolute-path grant
-  -- cannot name) or build/host_names.tl has a name for one: a sandboxed
+  -- cannot name) or internal/build/host_names.tl has a name for one: a sandboxed
   -- worker has no pty, so these skip there and the CI fixture
   -- test/terminal/relay.tl covers the relay on a pty.
   local opened, why = sys.openpty()

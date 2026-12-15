@@ -175,7 +175,7 @@ local function run_sanitized(fixture_dir: string, tool: string,
     "/cosmic-core"
 
   local entry_cache = work .. "/entry-cache"
-  -- probe.tl's own require("build.artifact") and require("test.portable")
+  -- probe.tl's own require("internal.build.artifact") and require("test.portable")
   -- resolve relative to the process cwd, so this runs from `tool`.
   local entry_out = Fixture.run("sanitized-entry",
     { fixture_dir .. "/runtime.old", tool .. "/test/portable/probe.tl",
@@ -353,7 +353,7 @@ local function test_identity_primary(tmp: string)
   -- padding, but exactly the same selected raw core and runtime basis:
   -- the runtime identity is the release's (verify-verdicts, below). The
   -- test runs again all the same: each key holds what selected the core,
-  -- the artifact's launcher and manifest (build/declared_key.tl's
+  -- the artifact's launcher and manifest (internal/build/declared_key.tl's
   -- `launcher_identity`), whose padding moved, as a sandboxed run's does.
   expect_tally(run_release(project, cache, counter, diagnostics,
     fixture_dir .. "/runtime.new", "application"), 1, 0)
@@ -362,8 +362,8 @@ local function test_identity_primary(tmp: string)
   -- rows must not override validated portable context or the binary's
   -- basis.
   -- Both probe.tl calls below run from `tool`, not `project`: probe.tl's
-  -- require("build.artifact") and require("test.portable") resolve
-  -- relative to the process cwd, and `project` has no build/ or test/
+  -- require("internal.build.artifact") and require("test.portable") resolve
+  -- relative to the process cwd, and `project` has no internal/build/ or test/
   -- tree for them to find.
   Fixture.run("spoof-database", { fixture_dir .. "/runtime.old",
     tool .. "/test/portable/probe.tl", "spoof-database",

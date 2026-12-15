@@ -2,7 +2,7 @@
 --- process before anything holds it: a field only a child can be held to,
 --- a descriptor open and not named or named and not open, a child not
 --- waited for, a grant of a path that is not there. Each case restricts a
---- child of this program (build/sandbox_restrict_fixture.tl); one whose
+--- child of this program (internal/build/sandbox_restrict_fixture.tl); one whose
 --- every restriction is refused ends unrestricted, reporting the C it
 --- entered (the checks of core/sandbox_rules.c's `restrict_self`) to the
 --- test's coverage.
@@ -12,17 +12,17 @@
 
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
-local build_paths = require("build.paths")
-local confine = require("build.confine")
+local build_paths = require("internal.build.paths")
+local confine = require("internal.build.confine")
 -- The child loads these from the store, which holds this test's closure alone.
 local _net = require("cosmic.net")
 local _sandbox = require("cosmic.sandbox")
 local _store = require("cosmic.store")
 local Test = require("cosmic.test")
 local Fake = require("cosmic.fake")
-local Restrict = require("build.sandbox_restrict_fixture")
+local Restrict = require("internal.build.sandbox_restrict_fixture")
 -- Required, so the fake's main is of this test's closure.
-local _ = require("build.sandbox_restrict_fake")
+local _ = require("internal.build.sandbox_restrict_fake")
 
 --- The program is this one, which a test starts only with `tool`; its
 --- temporary directory is the test's own; and /proc, which the checks read.
@@ -65,7 +65,7 @@ local REFUSED <const>: {Refusal} = {
 local function test_every_refusal_holds_nothing(tmp: string)
   assert(Fs.write(tmp .. "/free", "free"))
   assert(Fs.write(tmp .. "/held", "held"))
-  local probe = assert(Fake.build(tmp .. "/fake", "build.sandbox_restrict_fake"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.sandbox_restrict_fake"))
   local lines: mut {string} = {}
   for i, case in ipairs(REFUSED) do
     lines[#lines + 1] = string.format("do local ok, trouble = Sandbox.restrict(%s); say(%q, ok, if trouble == nil then '' else tostring(trouble) end) end", case.policy, "case" .. tostring(i))

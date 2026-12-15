@@ -4,7 +4,7 @@
 ---
 --- `runs` has a row for each round, arm, task and rep: its grade, its spending, and its refusal causes (as JSON
 --- objects, which `json_each` reads: the `causes` view lists them a row each). `rounds` and `arms` are the tables any
---- kind of round shares, as [`build.results`]'s `SHARED` declares them (build/ is the tool's, so eval/ cannot require
+--- kind of round shares, as [`internal.build.results`]'s `SHARED` declares them (internal/build/ is the tool's, so eval/ cannot require
 --- it: eval/runs_test.tl holds the two the same): `arms` names the binary of each arm by its sha256, so two
 --- rounds' arms compare by what they ran and not by the name they were given. What only an eval has is in tables of its
 --- own: `eval_rounds` (model, reps, fixture) and `eval_arms` (effort, the bullets dropped, commands).
@@ -106,7 +106,7 @@ local record Runs
   type Store = Sqlite.Handle
 end
 
---- The tables any kind of round shares, as [`build.results`]'s `SHARED` declares them, word for word.
+--- The tables any kind of round shares, as [`internal.build.results`]'s `SHARED` declares them, word for word.
 local SHARED <const> = [[
 CREATE TABLE IF NOT EXISTS rounds (
   id TEXT PRIMARY KEY,

@@ -17,12 +17,12 @@ local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local Tar = require("cosmic.tar")
 local Test = require("cosmic.test")
-local artifact = require("build.artifact")
-local embed = require("build.embed")
+local artifact = require("internal.build.artifact")
+local embed = require("internal.build.embed")
 local invoke = require("cmd.cosmic.invoke")
 local refresh = require("cmd.cosmic.refresh")
 local Clock = require("cosmic.clock")
-local support = require("build.test_support_fixture")
+local support = require("internal.build.test_support_fixture")
 
 --- The vendored bundle and zones a refresh replaces, and this program,
 --- whose core a program it builds runs on.

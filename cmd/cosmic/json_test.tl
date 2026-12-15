@@ -4,8 +4,8 @@
 
 local Fs = require("cosmic.fs")
 local json = require("cmd.cosmic.json")
-local support = require("build.test_support_fixture")
-local bare = require("build.bare")
+local support = require("internal.build.test_support_fixture")
+local bare = require("internal.build.bare")
 
 local DOC <const> = [[
 {"name": "cosmic", "n": 3, "tags": ["lua", "teal"], "nothing": null,

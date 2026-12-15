@@ -77,9 +77,9 @@ body and what it keeps of the call.
    own tree is checked as a project's file, which the tree's markers do
    not excuse, so in the tree `--against` takes a commit or a checkout
    instead: each side runs in its own checkout with its own tool
-   ([`build/test_against.tl`]).
+   ([`internal/build/test_against.tl`]).
 7. **One results store.** A bench run keeps its timings in `results.db`
-   in the build directory ([`build.results`]), keyed by the binary's
+   in the build directory ([`internal.build.results`]), keyed by the binary's
    sha256: `rounds`, `arms` and `bench_runs`, a row for each timed batch,
    and `--against` keeps both sides, so a run keeps a history of each
    bench. It is not `build.db`: that is a cache, which a change of its
@@ -113,7 +113,7 @@ say); `<module>_example.tl` for what the docs show.
 - `bench/` empties into the modules' test files, and `bench/harness.tl`'s
   statistics move to [`cosmic.bench`], where a project's own benches use
   them too. Its `--against` is `cosmic test --bench --against`
-  ([`build/test_against.tl`]).
+  ([`internal/build/test_against.tl`]).
 - A bench that needs a fixture declares it with the module's
   [`Test.policy`], like any test; a bench can no longer read the tree
   without saying so.
@@ -123,12 +123,12 @@ say); `<module>_example.tl` for what the docs show.
 - Comparing two binaries needs both to have `cosmic test --bench`.
 
 [`Bench.compare`]: ../../cosmic/bench.tl
-[`build.results`]: ../../build/results.tl
-[`build/test_against.tl`]: ../../build/test_against.tl
 [`cosmic.bench`]: ../../cosmic/bench.tl
 [`Fuzz.inputs`]: ../../cosmic/fuzz.tl
 [`Fuzz.Property`]: ../../cosmic/fuzz.tl
 [`Fuzz.run_target`]: ../../cosmic/fuzz.tl
 [`Fuzz.run`]: ../../cosmic/fuzz.tl
 [`Fuzz.target`]: ../../cosmic/fuzz.tl
+[`internal.build.results`]: ../../internal/build/results.tl
+[`internal/build/test_against.tl`]: ../../internal/build/test_against.tl
 [`Test.policy`]: ../../cosmic/test.tl

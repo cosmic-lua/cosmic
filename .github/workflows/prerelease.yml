@@ -1,4 +1,4 @@
-# Flow-style YAML, held by build/workflows_test.tl to what YAML and
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
 # JSON5 read alike; a longer script lives under .github/scripts/.
 {
   name: "publish prerelease",
@@ -32,7 +32,7 @@
 
   # What a job that runs only the pinned CI driver checks out: ci/, and
   # what the cosmic-driver action and its script read. One list for the
-  # four such jobs, which build/workflows_test.tl reads through this
+  # four such jobs, which internal/build/workflows_test.tl reads through this
   # value as it reads one written in the step.
   env: {
     DRIVER_FILES: "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
@@ -302,7 +302,7 @@
     # commit): check it with `gh attestation verify cosmic --repo
     # cosmic-lua/cosmic --signer-workflow
     # cosmic-lua/cosmic/.github/workflows/prerelease.yml`. A verifier of
-    # cosmic's own for build/seeded_boot.tl is to come. A job of its own,
+    # cosmic's own for internal/build/seeded_boot.tl is to come. A job of its own,
     # so the OIDC and attestation permissions are held where no candidate
     # byte runs: it checks out nothing, and runs only the download (tried
     # twice) and the attestation of the SHA256SUMS `publish` handed it once

@@ -310,7 +310,7 @@ do
 
     -- The runtime removes `path`, `cpath`, `loadlib` and `searchpath` (core/surface.c): a module comes only from the
     -- database, so none is declared.
-    -- A program outside the tree may not read `package` ([`build.project_refusals`]): it would be handed the raw table of a
+    -- A program outside the tree may not read `package` ([`internal.build.project_refusals`]): it would be handed the raw table of a
     -- C binding by `package.searchers[n]("cosmic.net")`, which unchecked calls then reach. The tree check `package_readers`
     -- holds the tree to the files that read it.
   end

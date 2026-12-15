@@ -5,9 +5,9 @@ local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local cache = require("cmd.cosmic.cache")
-local formats = require("build.cache_formats")
-local maintenance = require("build.cache_maintenance")
-local support = require("build.test_support_fixture")
+local formats = require("internal.build.cache_formats")
+local maintenance = require("internal.build.cache_maintenance")
+local support = require("internal.build.test_support_fixture")
 
 local function database(path: string, schema: {string}): Sqlite.Handle
   local db = assert(Sqlite.open(path, { writable = true }))

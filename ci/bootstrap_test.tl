@@ -468,8 +468,8 @@ end
 local function test_each_tool_runs_its_script_through_the_bootstrap(tmp: string)
   local root, _ = bootstrap_root(tmp, string.rep("f", 40), string.rep("0", 64))
   local cosmic = stand_in(tmp)
-  assert(Fs.mkdirs(root .. "/build"))
-  assert(Fs.write(root .. "/ci/bootstrap-files.txt", "# listed\nbuild/zig.tl\nbuild/vendor.tl\nbuild/verify_codesign.tl\n"))
+  assert(Fs.mkdirs(root .. "/internal/build"))
+  assert(Fs.write(root .. "/ci/bootstrap-files.txt", "# listed\ninternal/build/zig.tl\ninternal/build/vendor.tl\ninternal/build/verify_codesign.tl\n"))
   for tool, script in pairs({ ["zig"] = "zig.tl", ["vendor"] = "vendor.tl",
       ["verify-codesign"] = "verify_codesign.tl" }) do
     assert(Fs.write(root .. "/bin/" .. tool,
@@ -479,32 +479,32 @@ local function test_each_tool_runs_its_script_through_the_bootstrap(tmp: string)
         DOWNLOAD_SOURCE = tmp .. "/missing", XDG_CACHE_HOME = tmp .. "/xdg" })
     local out = assert(Fs.read(tmp .. "/tool.out"))
     assert(result.ok and out == "ran\n" .. physical(tmp) .. "\n--standalone\n" ..
-        root .. "/build/" .. script .. "\nx\ny z\n", tool .. ": " .. out)
+        root .. "/internal/build/" .. script .. "\nx\ny z\n", tool .. ": " .. out)
   end
 end
 
 --- The list as the wrapper reads it: comments, a CR, leading and trailing space, and entries that are only a prefix of
 --- a path.
-local list_text = "# why\n  build/listed.tl  # trailing\r\nbuild/crlf.tl\r\n  build/space.tl \n# build/commented.tl\nbuild/paths.tl\n"
+local list_text = "# why\n  internal/build/listed.tl  # trailing\r\ninternal/build/crlf.tl\r\n  internal/build/space.tl \n# internal/build/commented.tl\ninternal/build/paths.tl\n"
 
-local refusal = "bin/cosmic-bootstrap: build/unlisted.tl is not in ci/bootstrap-files.txt, so it is not type-checked " ..
+local refusal = "bin/cosmic-bootstrap: internal/build/unlisted.tl is not in ci/bootstrap-files.txt, so it is not type-checked " ..
   "on the pinned release: list it there, then run `bin/cosmic fix --check .`, which checks it on the pinned release\n"
 
 --- A checkout at `tmp/root` whose list is `list_text` and whose files are all there, with files outside it.
 local function listed_checkout(tmp: string): string
   local root, _ = bootstrap_root(tmp, string.rep("1", 40), string.rep("0", 64))
-  assert(Fs.mkdirs(root .. "/build/sub"))
+  assert(Fs.mkdirs(root .. "/internal/build/sub"))
   assert(Fs.mkdirs(tmp .. "/outside"))
-  -- ci/d is a link to build/sub: `ci/d/..` is build/ where it stands, and ci/ only to a reader that takes `..` before the link.
-  assert(Fs.symlink("../build/sub", root .. "/ci/d"))
+  -- ci/d is a link to internal/build/sub: `ci/d/..` is internal/build/ where it stands, and ci/ only to a reader that takes `..` before the link.
+  assert(Fs.symlink("../internal/build/sub", root .. "/ci/d"))
   assert(Fs.write(root .. "/ci/bootstrap-files.txt", list_text))
   for _, name in ipairs({ "listed.tl", "crlf.tl", "space.tl", "commented.tl", "paths.tl", "paths.tl.evil", "paths",
       "unlisted.tl" }) do
-    assert(Fs.write(root .. "/build/" .. name, "return 1\n"))
+    assert(Fs.write(root .. "/internal/build/" .. name, "return 1\n"))
   end
   assert(Fs.write(tmp .. "/outside/free.tl", "return 1\n"))
-  assert(Fs.symlink(root .. "/build/unlisted.tl", tmp .. "/outside/link.tl"))
-  assert(Fs.symlink(root .. "/build", tmp .. "/outside/dir"))
+  assert(Fs.symlink(root .. "/internal/build/unlisted.tl", tmp .. "/outside/link.tl"))
+  assert(Fs.symlink(root .. "/internal/build", tmp .. "/outside/dir"))
   return root
 end
 
@@ -536,9 +536,9 @@ local function test_standalone_runs_only_the_files_the_list_names(tmp: string)
   local wrapper = { "/bin/sh", root .. "/bin/cosmic-bootstrap" }
   -- Refused before anything is fetched or run: the pin's branch, the stand-in's, a relative path, links into the
   -- checkout from outside it (to the file, and to its directory), an entry that is only a prefix of a path.
-  local files = { root .. "/build/unlisted.tl", "root/build/unlisted.tl", tmp .. "/outside/link.tl",
-    tmp .. "/outside/dir/unlisted.tl", root .. "/build/commented.tl", root .. "/build/paths.tl.evil", root .. "/build/paths",
-    root .. "/build", root .. "/build/gone.tl" }
+  local files = { root .. "/internal/build/unlisted.tl", "root/internal/build/unlisted.tl", tmp .. "/outside/link.tl",
+    tmp .. "/outside/dir/unlisted.tl", root .. "/internal/build/commented.tl", root .. "/internal/build/paths.tl.evil", root .. "/internal/build/paths",
+    root .. "/internal/build", root .. "/internal/build/gone.tl" }
   for _, file in ipairs(files) do
     for _, stand in ipairs({ "", cosmic }) do
       local given: string? = nil
@@ -548,10 +548,10 @@ local function test_standalone_runs_only_the_files_the_list_names(tmp: string)
         file .. ": " .. out)
     end
   end
-  local out, ok = ran(tmp, wrapper, cosmic, { "--standalone", root .. "/build/unlisted.tl" })
+  local out, ok = ran(tmp, wrapper, cosmic, { "--standalone", root .. "/internal/build/unlisted.tl" })
   assert(not ok and out == refusal, out)
   assert(not assert(Fs.status(tmp .. "/calls")).exists, "a refused run fetched the pin's cosmic")
-  -- A `..` after a linked directory is the physical one: ci/d/../x.tl is build/x.tl, not ci/x.tl, for the list and for
+  -- A `..` after a linked directory is the physical one: ci/d/../x.tl is internal/build/x.tl, not ci/x.tl, for the list and for
   -- the first-word form alike.
   out, ok = ran(tmp, wrapper, cosmic, { "--standalone", root .. "/ci/d/../unlisted.tl" })
   assert(not ok and out == refusal, out)
@@ -575,7 +575,7 @@ local function test_standalone_runs_only_the_files_the_list_names(tmp: string)
   assert(Fs.write(root .. "/ci/driver.tl", "return 1\n"))
   assert(Fs.mkdirs(root .. "/eval"))
   assert(Fs.write(root .. "/eval/agent.tl", "return 1\n"))
-  for _, file in ipairs({ root .. "/build/unlisted.tl", root .. "/build/listed.tl", root .. "/ci/driver.tl" }) do
+  for _, file in ipairs({ root .. "/internal/build/unlisted.tl", root .. "/internal/build/listed.tl", root .. "/ci/driver.tl" }) do
     out, ok = ran(tmp, wrapper, cosmic, { file })
     assert(not ok and out:find("outside eval/, which runs on the pinned release only as `--standalone <file>`", 1, true) ~= nil,
       file .. ": " .. out)
@@ -585,31 +585,31 @@ local function test_standalone_runs_only_the_files_the_list_names(tmp: string)
     assert(ok and out == "ran\n" .. physical(tmp) .. "\n" .. file .. "\nplatform\n", file .. ": " .. out)
   end
   -- Under COSMIC_STANDALONE=1 the same first word is a standalone run, held to the list: an unlisted file of ci/ too.
-  for _, file in ipairs({ root .. "/build/unlisted.tl", root .. "/ci/driver.tl" }) do
+  for _, file in ipairs({ root .. "/internal/build/unlisted.tl", root .. "/ci/driver.tl" }) do
     out, ok = ran(tmp, wrapper, cosmic, { file }, { COSMIC_STANDALONE = "1" })
     assert(not ok and out:find("is not in ci/bootstrap-files.txt", 1, true) ~= nil, file .. ": " .. out)
   end
-  for _, file in ipairs({ root .. "/build/listed.tl", tmp .. "/outside/free.tl" }) do
+  for _, file in ipairs({ root .. "/internal/build/listed.tl", tmp .. "/outside/free.tl" }) do
     out, ok = ran(tmp, wrapper, cosmic, { file }, { COSMIC_STANDALONE = "1" })
     assert(ok and out == "ran\n" .. physical(tmp) .. "\n" .. file .. "\n", file .. ": " .. out)
   end
   -- The listed files, whatever the list's spelling of them (a comment before, a CR, white space), and one outside the
   -- checkout, run.
-  for _, file in ipairs({ root .. "/build/listed.tl", root .. "/build/crlf.tl", root .. "/build/space.tl",
-      root .. "/build/paths.tl", tmp .. "/outside/free.tl" }) do
+  for _, file in ipairs({ root .. "/internal/build/listed.tl", root .. "/internal/build/crlf.tl", root .. "/internal/build/space.tl",
+      root .. "/internal/build/paths.tl", tmp .. "/outside/free.tl" }) do
     out, ok = ran(tmp, wrapper, cosmic, { "--standalone", file })
     assert(ok and out == "ran\n" .. physical(tmp) .. "\n--standalone\n" .. file .. "\n", file .. ": " .. out)
   end
   -- `--standalone --check <file>` is held to the list by the file, from inside the checkout too.
-  out, ok = ran(root, wrapper, cosmic, { "--standalone", "--check", root .. "/build/listed.tl" })
-  assert(ok and out == "ran\n" .. physical(root) .. "\n--standalone\n--check\n" .. root .. "/build/listed.tl\n", out)
-  out, ok = ran(root, wrapper, cosmic, { "--standalone", "--check", root .. "/build/unlisted.tl" })
+  out, ok = ran(root, wrapper, cosmic, { "--standalone", "--check", root .. "/internal/build/listed.tl" })
+  assert(ok and out == "ran\n" .. physical(root) .. "\n--standalone\n--check\n" .. root .. "/internal/build/listed.tl\n", out)
+  out, ok = ran(root, wrapper, cosmic, { "--standalone", "--check", root .. "/internal/build/unlisted.tl" })
   assert(not ok and out == refusal, out)
   out, ok = ran(tmp, wrapper, cosmic, { "--standalone", "--check" })
   assert(not ok and out == "bin/cosmic-bootstrap: --standalone --check names no file\n", out)
   -- With no list at all, the checkout's files are refused rather than let by.
   assert(Fs.remove(root .. "/ci/bootstrap-files.txt"))
-  out, ok = ran(tmp, wrapper, cosmic, { "--standalone", root .. "/build/listed.tl" })
+  out, ok = ran(tmp, wrapper, cosmic, { "--standalone", root .. "/internal/build/listed.tl" })
   assert(not ok and out:find("ci/bootstrap-files.txt, which lists the files of the checkout that may run --standalone", 1, true) ~= nil, out)
 end
 
@@ -628,10 +628,10 @@ local function test_the_entry_point_holds_the_list_and_the_raw_path_is_asked_for
   local raw, raw_ok = ran(tmp, wrapper, cosmic, { "--raw-path" })
   assert(raw_ok and raw == cosmic .. "\n", raw)
   -- It refuses what the wrapper does, without running the release, and runs what the list names.
-  local out, run_ok = ran(tmp, { entry }, nil, { "--standalone", root .. "/build/unlisted.tl" })
+  local out, run_ok = ran(tmp, { entry }, nil, { "--standalone", root .. "/internal/build/unlisted.tl" })
   assert(not run_ok and out == refusal, out)
-  out, run_ok = ran(tmp, { entry }, nil, { "--standalone", root .. "/build/listed.tl" }, { COSMIC_BOOTSTRAP_VERIFY = "1" })
-  assert(run_ok and out == "ran\n" .. physical(tmp) .. "\n--standalone\n" .. root .. "/build/listed.tl\n", out)
+  out, run_ok = ran(tmp, { entry }, nil, { "--standalone", root .. "/internal/build/listed.tl" }, { COSMIC_BOOTSTRAP_VERIFY = "1" })
+  assert(run_ok and out == "ran\n" .. physical(tmp) .. "\n--standalone\n" .. root .. "/internal/build/listed.tl\n", out)
   out, run_ok = ran(tmp, { entry }, nil, { "x y" })
   assert(run_ok and out == "ran\n" .. physical(tmp) .. "\nx y\n", out)
   out, run_ok = ran(tmp, { entry }, nil, {})

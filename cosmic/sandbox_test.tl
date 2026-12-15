@@ -6,7 +6,7 @@ local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
-local PolicyMerge = require("build.policy_merge_fixture")
+local PolicyMerge = require("internal.build.policy_merge_fixture")
 
 --- What a call answered, as a value a test compares: a failure fails the test.
 local function text_of(call: function(): (string) | (nil, Failure)): string

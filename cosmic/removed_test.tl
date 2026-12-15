@@ -2,7 +2,7 @@ local Removed = require("cosmic.removed")
 
 --- Every module a replacement quotes, required by a literal name so the
 --- test's import closure holds each: a `require` of a computed name is
---- refused under `cosmic test` ([`build.test_worker`]).
+--- refused under `cosmic test` ([`internal.build.test_worker`]).
 local modules <const>: {string:any} = {
   ["cosmic.child"] = require("cosmic.child"), -- checked: any_use
   ["cosmic.clock"] = require("cosmic.clock"), -- checked: any_use

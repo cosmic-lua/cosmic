@@ -14,7 +14,7 @@
  *
  * The grammar and the two shapes are core/syscalls.h's: each entry is a
  * LuaCATS annotation block followed by COSMIC_SYSCALL naming it, which
- * [`build/gen_syscalls.tl`] turns into the declaration of
+ * [`internal/build/gen_syscalls.tl`] turns into the declaration of
  * [`cosmic.internal.socket`].
  */
 

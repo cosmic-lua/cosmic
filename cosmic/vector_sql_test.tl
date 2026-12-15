@@ -5,7 +5,7 @@
 
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
-local VectorFixture = require("build.vector_fixture")
+local VectorFixture = require("internal.build.vector_fixture")
 
 local function close_to(a: number, b: number): boolean
   return math.abs(a - b) < 1e-6

@@ -6,7 +6,7 @@
 --- run but the schema's DDL, once per text, with `ATTACH` refused: a prepare only compiles.
 
 -- The core's binding, not cosmic.sqlite: the checker is in the seed a boot compiles
--- (build/seed.txt), which then needs no more than this.
+-- (internal/build/seed.txt), which then needs no more than this.
 local sqlite = require("cosmic.internal.sqlite")
 
 local record Sql

@@ -17,7 +17,7 @@
 --- nothing of the narrowing. A read that runs a metamethod (`__index`) is not a
 --- call to the walk: a second read through one that returns differently is not checked again.
 ---
---- The hook returns `v`, or raises where the conclusion is false of it ([`build.test_worker`]'s `install_checks` defines
+--- The hook returns `v`, or raises where the conclusion is false of it ([`internal.build.test_worker`]'s `install_checks` defines
 --- one for a checked run; [`lang.check_programs`] defines another for the tests of the checker). A chunk with wraps begins,
 --- on its first line, by defining one that returns `v` where there is none ([`lang.codegen`]), so the program that runs wrapped
 --- code before the worker installs the hook (the worker's own libraries) or in a process that defines none (a relay, a

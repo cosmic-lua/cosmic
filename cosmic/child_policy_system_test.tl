@@ -11,7 +11,7 @@ local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local searchable = require("build.searchable")
+local searchable = require("internal.build.searchable")
 
 --- A host program starts, so the system's own paths are given, and the
 --- program itself, which the host must have.

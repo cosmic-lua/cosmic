@@ -6,7 +6,7 @@
 --- A caught signal ending a retry's wait is cosmic/http_retry_tool_test.tl's.
 
 local Clock = require("cosmic.clock")
-local interrupt_fixture = require("build.interrupt_fixture")
+local interrupt_fixture = require("internal.build.interrupt_fixture")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")

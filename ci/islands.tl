@@ -22,9 +22,9 @@
 ---
 --- The users of the pinned binary's own path, which bin/cosmic-bootstrap's check does not see (a process running on the
 --- release can always run its own binary), as found by reading the [`Proc.executable`] and [`Proc.relaunch`] of ci/ (the
---- list is in ci/README.md; a new one is the residual): this command ([`Islands.complaint`]), build/zig.tl (its
+--- list is in ci/README.md; a new one is the residual): this command ([`Islands.complaint`]), internal/build/zig.tl (its
 --- `standalone(` calls, each counted here and named in the list), [`BuildPaths.directory`] of ci/build_paths.tl,
---- which runs build/paths.tl that way (checked to be listed), and ci/run_local.tl, which runs only build/paths.tl that
+--- which runs internal/build/paths.tl that way (checked to be listed), and ci/run_local.tl, which runs only internal/build/paths.tl that
 --- way and cannot use ci/'s modules: it runs standalone. A host program of the driver, as a test runs it, runs the cosmic
 --- ci/launch.tl names instead (never under a source run). [`BuildPaths.driver`] refuses a `--standalone` of its own. A new
 --- site in ci/ that relaunches the driver on a file is not caught by anything; code review holds it.
@@ -69,7 +69,7 @@ local function is_comment(line: string): boolean
   return line:find("^%s*#") ~= nil or line:find("^%s*%-%-") ~= nil
 end
 
---- The `standalone(root, "<file>.tl", ...)` calls of build/zig.tl, which run `<file>` on the pinned release's binary,
+--- The `standalone(root, "<file>.tl", ...)` calls of internal/build/zig.tl, which run `<file>` on the pinned release's binary,
 --- by path. Nil with why where a call is not one this reads: its file not a string literal on the call's own line,
 --- which would leave the file unchecked. Every call site is counted, not only the ones that match.
 local function zig_runs(zig: string): {string}?, string
@@ -85,8 +85,8 @@ local function zig_runs(zig: string): {string}?, string
         found = found + 1
       end
       if calls ~= found then
-        return nil, "build/zig.tl:" .. tostring(number) .. ": calls standalone( with a file that is not a string literal " ..
-          "on that line, which would leave it unchecked; write it as standalone(root, \"build/<file>.tl\", ...)"
+        return nil, "internal/build/zig.tl:" .. tostring(number) .. ": calls standalone( with a file that is not a string literal " ..
+          "on that line, which would leave it unchecked; write it as standalone(root, \"internal/build/<file>.tl\", ...)"
       end
     end
   end
@@ -95,7 +95,7 @@ end
 
 --- The paths `text`, a list such as ci/bootstrap-files.txt, names: one a line, with what a `#` starts dropped, blank
 --- lines left out and white space (a CR too) trimmed from both ends of each. bin/cosmic-bootstrap reads the list the
---- same way in shell, and build/ci_tree_test.tl, which cannot require ci/, copies this.
+--- same way in shell, and internal/build/ci_tree_test.tl, which cannot require ci/, copies this.
 function Islands.paths(text: string): {string}
   local paths: mut {string} = {}
   for line in text:gmatch("[^\n]+") do
@@ -105,8 +105,8 @@ function Islands.paths(text: string): {string}
   return paths
 end
 
---- The files ci/bootstrap-files.txt of `root` lists, each checked to be there (build/ci_tree_test.tl holds them to
---- ci/strict-files.txt, since the pinned release runs them with no ceiling), and the files build/zig.tl runs on that release's binary,
+--- The files ci/bootstrap-files.txt of `root` lists, each checked to be there (internal/build/ci_tree_test.tl holds them to
+--- ci/strict-files.txt, since the pinned release runs them with no ceiling), and the files internal/build/zig.tl runs on that release's binary,
 --- each checked to be listed. Nil with why where the lists cannot be read or one disagrees.
 function Islands.files(root: string): {string}?, string
   local text, trouble = Fs.read(root .. "/ci/bootstrap-files.txt")
@@ -120,18 +120,18 @@ function Islands.files(root: string): {string}?, string
       return nil, "ci/bootstrap-files.txt lists " .. path .. ", which is not in the checkout: remove the stale entry"
     end
   end
-  local zig, zig_trouble = Fs.read(root .. "/build/zig.tl")
-  if zig == nil then return nil, "build/zig.tl: " .. tostring(zig_trouble) end
+  local zig, zig_trouble = Fs.read(root .. "/internal/build/zig.tl")
+  if zig == nil then return nil, "internal/build/zig.tl: " .. tostring(zig_trouble) end
   local runs, runs_why = zig_runs(zig)
   if runs == nil then return nil, runs_why end
   -- ci/build_paths.tl runs it by the driver's own path, as the resolver of the build directory.
-  local run_paths: mut {string} = { "build/paths.tl" }
+  local run_paths: mut {string} = { "internal/build/paths.tl" }
   for _, path in ipairs(runs) do
     run_paths[#run_paths + 1] = path
   end
   for _, path in ipairs(run_paths) do
     if known[path] ~= true then
-      return nil, path .. " is run on the pinned release's binary (by build/zig.tl, or as the build directory's resolver " ..
+      return nil, path .. " is run on the pinned release's binary (by internal/build/zig.tl, or as the build directory's resolver " ..
         "by ci/build_paths.tl) and ci/bootstrap-files.txt does not list it: add it, so it is type-checked there"
     end
   end

@@ -13,7 +13,7 @@ local Hash = require("cosmic.hash")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local hash = require("cmd.cosmic.hash")
-local support = require("build.test_support_fixture")
+local support = require("internal.build.test_support_fixture")
 local Test = require("cosmic.test")
 local type Failure = require("cosmic.failure")
 

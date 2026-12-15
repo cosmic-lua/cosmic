@@ -12,7 +12,7 @@ local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local refresh = require("cmd.cosmic.refresh")
-local roots = require("build.roots")
+local roots = require("internal.build.roots")
 
 --- The tree's CA bundle, which the parser is fuzzed from.
 Test.policy{ grants = { { path = "vendor/cacert/certdata.txt", letters = "r" } } }

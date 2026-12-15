@@ -3,7 +3,7 @@
 --- the type checker in another's place, and that `raw` and `concat`
 --- hold to their types.
 local Html = require("cosmic.html")
-local Snippet = require("build.snippet_fixture")
+local Snippet = require("internal.build.snippet_fixture")
 local String = require("cosmic.string")
 local Test = require("cosmic.test")
 local Url = require("cosmic.url")

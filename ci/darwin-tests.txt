@@ -6,15 +6,15 @@
 # gap), and a Linux leg's sandbox never takes their macOS branch, so a
 # macOS verdict would keep standing after an input only that branch
 # reads, and no declaration names, changed. The scheduled run's `--all`
-# is the backstop for every other test. build/ci_tree_test.tl holds each
+# is the backstop for every other test. internal/build/ci_tree_test.tl holds each
 # line to a test module of the tree.
 #
 # The core's platform-conditional C: the checked suite runs on
 # linux-x86_64 alone, so the macOS leg also runs these on its checked
 # cosmic, every test, with the received-channel regressions
 # (orchestration.tl's `platform_words`, during assemble). `fix` checks
-# no darwin C (build/c/init.tl compiles each file for the host's target
-# alone). Nor are build/c_functions.tl's
+# no darwin C (internal/build/c/init.tl compiles each file for the host's target
+# alone). Nor are internal/build/c_functions.tl's
 # Darwin exemptions tallied here: only a whole run, the scheduled one's,
 # tallies which C functions a test entered.
 #
@@ -35,12 +35,12 @@ cosmic/child_tool_test.tl
 # fork with the threads counted by proc_pidinfo, a copy's kqueue closed
 # and a scoped one refused (core/spawn.c's `fork`); and the build's
 # copies of itself, which that fork makes: what they compile is what one
-# process does (build/compile_fanout.tl, build/shared_compiles.tl's `fan`).
+# process does (internal/build/compile_fanout.tl, internal/build/shared_compiles.tl's `fan`).
 core/fork_test.tl
 core/fork_darwin_test.tl
-build/compile_fanout_test.tl
-build/shared_compiles_test.tl
-build/importer_test.tl
+internal/build/compile_fanout_test.tl
+internal/build/shared_compiles_test.tl
+internal/build/importer_test.tl
 # A process's children listed by libproc where Linux reads /proc
 # (core/spawn.c's `children`).
 core/children_darwin_test.tl
@@ -66,18 +66,18 @@ core/startup_test.tl
 cosmic/fs_test.tl
 #
 # Teal that branches on the host's system name ("Darwin"): the host's
-# identity and system sources (build/declared_key.tl), a run keyed by
+# identity and system sources (internal/build/declared_key.tl), a run keyed by
 # declarations with no sandbox, and codesign's real check
-# (build/verify_codesign.tl).
-build/declared_key_test.tl
-build/declared_unenforced_test.tl
-build/verify_codesign_test.tl
+# (internal/build/verify_codesign.tl).
+internal/build/declared_key_test.tl
+internal/build/declared_unenforced_test.tl
+internal/build/verify_codesign_test.tl
 # ci/host_id.tl's Darwin branch runs everywhere (the recorded
 # macOS hosts in ci/testdata/host_features); listed for its default,
 # what `uname` prints.
-build/host_features_test.tl
+internal/build/host_features_test.tl
 # The launcher's Darwin shell: `stat -f` (portable_lstat), `ln -h`
-# (portable_link) and the $HOME/Library/Caches leaf (build/launcher.tl).
+# (portable_link) and the $HOME/Library/Caches leaf (internal/build/launcher.tl).
 core/launcher_cache_test.tl
 # The processor's features through sysctlbyname (core/syscalls.c's
 # `cpu_features`).

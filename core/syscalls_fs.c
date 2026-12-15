@@ -801,7 +801,7 @@ static uint64_t held_inode (const struct stat *st, uint64_t hash) {
  * its path where `real`, a path with no link in it, is the held tree or
  * beneath it: every time COSMIC_TREE_TIME and the inode a hash of its
  * place in the tree, so a test reads what every checkout of the same
- * content gives (build/test_key.tl's rule). */
+ * content gives (internal/build/test_key.tl's rule). */
 static void hold_fields (lua_State *L, const char *real, const struct stat *st) {
   /* A leading "//" is one "/" here, but realpath may keep it. */
   while (real[0] == '/' && real[1] == '/') real++;

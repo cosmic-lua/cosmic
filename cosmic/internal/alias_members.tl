@@ -4,11 +4,11 @@
 --- Options is raw_http.Options` those of its base. One rule for
 --- `cosmic docs` ([`cosmic.doc`]), which reads it off a database, and
 --- for the links `cosmic fix` checks and the build indexes
---- ([`build.symbol_index`]), which read it off rows held in memory: each
+--- ([`internal.build.symbol_index`]), which read it off rows held in memory: each
 --- gives the rule its rows through a [`Source`].
 
 local record alias_members
-  --- What the rule reads of a row of `docs` ([`build.schema`]).
+  --- What the rule reads of a row of `docs` ([`internal.build.schema`]).
   interface Declared
     mut module: string
     mut symbol: string
@@ -27,7 +27,7 @@ local record alias_members
     --- exports as `name`, or nil for none.
     exported: function(module: string, name: string): T?, string
     --- The module that `module`'s own block binds `name` to
-    --- ([`build.syntax_analyzer`]'s `Bound`), or nil for none.
+    --- ([`internal.build.syntax_analyzer`]'s `Bound`), or nil for none.
     bound: function(module: string, name: string): string?, string
     --- The fields and values declared directly under `target`, less any
     --- named `_...`: what it hands to a declaration that stands for it.
@@ -59,7 +59,7 @@ function alias_members.references(declared: alias_members.Declared): {string}
 end
 
 --- The record a module's value is typed as, read off the signature of
---- the module's own row, which [`build.syntax_analyzer`] writes as the value's
+--- the module's own row, which [`internal.build.syntax_analyzer`] writes as the value's
 --- declaration (`local module: Module`) when the module returns a name
 --- other than that record; nil for any other signature. The value's
 --- members are that record's: `order` of cmd.cosmic.cli is the row

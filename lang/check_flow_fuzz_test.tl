@@ -1,4 +1,4 @@
---- The soundness property of the flow of [`lang.check`], over the programs of [`build.check_draws`] (locals and record
+--- The soundness property of the flow of [`lang.check`], over the programs of [`internal.build.check_draws`] (locals and record
 --- fields of `integer?`, `if`/`elseif`/`else` on nil tests, `and`/`or`, the four loops with `break` and `continue`, function
 --- literals, early exits), put in the new grammar by [`lang.check_drawn`] and checked; a program the checker takes is written
 --- as Lua and run with every read of a narrowed place checked ([`Programs.execute`]), and must run to its end, or to an
@@ -10,18 +10,18 @@
 --- Fixed fields get their own generator: records whose paths (`r.a`, `r.leaf.n`) are tested, read, copied and
 --- replaced by an assignment of the record, with reads of a path after that, which the checker has to refuse.
 ---
---- The wraps are run with the `__fact` hook of the tool's worker ([`build.test_worker`]'s `fact`, which `install_checks`
+--- The wraps are run with the `__fact` hook of the tool's worker ([`internal.build.test_worker`]'s `fact`, which `install_checks`
 --- defines), which a violation also records as a row of `type_violations` in a checked run.
 ---
 --- The programs of the corpus the checker takes also run in a real `cosmic test --check-types` run, their Lua written by
---- the tool and not by [`Programs.execute`] ([`build.fact_hook_tool_test`]).
+--- the tool and not by [`Programs.execute`] ([`internal.build.fact_hook_tool_test`]).
 local Env = require("cosmic.env")
 local Fuzz = require("cosmic.fuzz")
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
 local adapt = require("lang.check_drawn")
-local drawn = require("build.check_draws")
-local worker = require("build.test_worker")
+local drawn = require("internal.build.check_draws")
+local worker = require("internal.build.test_worker")
 
 Test.policy{}
 

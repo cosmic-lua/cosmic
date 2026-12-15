@@ -1,7 +1,7 @@
 --- The header's `Kind` ([`sys.Kind`]) against the core that returns it.
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local gen_syscalls = require("build.gen_syscalls")
+local gen_syscalls = require("internal.build.gen_syscalls")
 
 Test.policy{
   grants = {

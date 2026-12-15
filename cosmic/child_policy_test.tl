@@ -1,7 +1,7 @@
 --- [`Child.start`]'s `policy` (cosmic/child/init.tl) on a live child: the kernel's
 --- own verdict on the Landlock ruleset, the seccomp filter and the rlimits
 --- a policy is made into. The child is a fake ([`cosmic.fake`]) of
---- build/child_policy_fake.tl, a static program whose first argument
+--- internal/build/child_policy_fake.tl, a static program whose first argument
 --- names a case, so a refusal shows as a case that fails. They need a sandbox (`requires`): where the platform
 --- has none they are not applicable, and where this host's kernel gives no
 --- Landlock or seccomp each skips itself (Test.skip). The refusals that come
@@ -12,9 +12,9 @@ local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local searchable = require("build.searchable")
+local searchable = require("internal.build.searchable")
 local Fake = require("cosmic.fake")
-local _ = require("build.child_policy_fake")
+local _ = require("internal.build.child_policy_fake")
 local Sandbox = require("cosmic.sandbox")
 
 --- The temporary directory and the environment the tests read.
@@ -66,7 +66,7 @@ local function itself(program: string, more?: {Sandbox.Grant}): {Sandbox.Grant}
 end
 
 local function test_a_granted_path_is_read_and_its_sibling_is_not(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   assert(Fs.mkdirs(tmp .. "/ro"))
   assert(Fs.mkdirs(tmp .. "/other"))
   assert(Fs.write(tmp .. "/ro/a", "alpha\n"))
@@ -85,7 +85,7 @@ end
 --- it, by that name, to the path the grant's rule is on; a grant named by
 --- its real path is not reported.
 local function test_a_start_reports_a_grant_whose_name_leads_elsewhere(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   local real = assert(sys.realpath(tmp))
   assert(Fs.mkdirs(real .. "/ro"))
   assert(Fs.mkdirs(real .. "/plain"))
@@ -110,7 +110,7 @@ local function test_a_start_reports_a_grant_whose_name_leads_elsewhere(tmp: stri
 end
 
 local function test_a_relative_grant_is_relative_to_the_childs_directory(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   assert(Fs.mkdirs(tmp .. "/work/ro"))
   assert(Fs.mkdirs(tmp .. "/work/shut"))
   assert(Fs.write(tmp .. "/work/ro/a", "alpha\n"))
@@ -123,7 +123,7 @@ local function test_a_relative_grant_is_relative_to_the_childs_directory(tmp: st
 end
 
 local function test_a_grant_of_a_path_that_is_not_there_fails_naming_it(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   local policy: Sandbox.Policy = { grants = itself(probe, { { path = tmp .. "/absent", letters = "r" } }) }
   local result, why = Child.run({ probe, "print", "hi" }, { timeout_ns = Child.FOREVER, policy = policy })
   assert(result == nil)
@@ -135,13 +135,13 @@ local function test_a_grant_of_a_path_that_is_not_there_fails_naming_it(tmp: str
 end
 
 local function test_a_grant_on_the_directory_above_a_program_gives_it_both_r_and_x(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   local above = under(probe, { grants = { { path = tmp, letters = "rx" } } }, { "print", "hi" })
   assert(above.code == 0 and above.said == "hi\n", above.said)
 end
 
 local function test_an_interpreter_that_is_granted_too_runs_the_script(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   assert(Fs.mkdirs(tmp .. "/scripts"))
   assert(Fs.write(tmp .. "/scripts/run", "#!" .. probe .. "\nscripted\n", 493))
   local policy: Sandbox.Policy = { grants = { { path = tmp .. "/scripts", letters = "rx" },
@@ -156,7 +156,7 @@ local function test_an_interpreter_that_is_granted_too_runs_the_script(tmp: stri
 end
 
 local function test_a_program_named_through_a_link_is_granted_by_what_it_leads_to(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   assert(Fs.mkdirs(tmp .. "/bin"))
   assert(Fs.symlink(probe, tmp .. "/bin/tool"))
   -- Named through a link, the grant it needs is of what the link leads to.
@@ -171,7 +171,7 @@ local function test_a_program_named_through_a_link_is_granted_by_what_it_leads_t
 end
 
 local function test_the_environment_is_the_policys_alone(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   local passed = sys.getenv("TMPDIR")
   assert(passed ~= nil, "the test has no TMPDIR to pass through")
   local hidden: string?
@@ -200,7 +200,7 @@ local function test_the_environment_is_the_policys_alone(tmp: string)
 end
 
 local function test_tmp_is_made_writable_named_by_tmpdir_and_removed(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   local policy: Sandbox.Policy = { grants = itself(probe), setup = { tmp = true } }
   local out = under(probe, policy,
     { "use-tmp", "hello", "deep" })
@@ -228,7 +228,7 @@ local function sandbox_directories(): {string}
 end
 
 local function test_tmp_is_removed_after_a_child_ended_for_its_timeout(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   local policy: Sandbox.Policy = { grants = itself(probe), setup = { tmp = true } }
   local handle, why = Child.start({ probe, "write-tmp-and-wait" },
     { timeout_ns = Child.FOREVER, policy = policy, stdout = "null", stderr = "null" })
@@ -244,7 +244,7 @@ local function test_tmp_is_removed_after_a_child_ended_for_its_timeout(tmp: stri
 end
 
 local function test_a_start_that_fails_leaves_no_tmp_behind(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   local policy: Sandbox.Policy = { grants = itself(probe, { { path = tmp .. "/absent", letters = "r" } }), setup = { tmp = true } }
   local none, why = Child.start({ probe, "print", "hi" }, { timeout_ns = Child.FOREVER, policy = policy })
   assert(none == nil)
@@ -256,7 +256,7 @@ local function test_a_start_that_fails_leaves_no_tmp_behind(tmp: string)
 end
 
 local function test_limits_default_and_as_given(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   local script = { "rlimits", "nofile", "core", "fsize", "cpu" }
   local default = under(probe, { grants = itself(probe) }, script)
   local hard = assert(sys.getrlimit(sys.RLIMIT_NOFILE)).hard
@@ -274,7 +274,7 @@ local function test_limits_default_and_as_given(tmp: string)
 end
 
 local function test_a_limit_above_this_processs_hard_limit_fails_the_start(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   local ceiling = 1 << 20
   local held = assert(sys.getrlimit(sys.RLIMIT_NOFILE))
   -- A hard limit of none leaves nothing to exceed: give this process one
@@ -299,7 +299,7 @@ local function test_a_limit_above_this_processs_hard_limit_fails_the_start(tmp: 
 end
 
 local function test_without_fattr_no_promise_lets_a_child_change_a_mode(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   local file = tmp .. "/f"
   assert(Fs.write(file, "x"))
   searchable.share(file)
@@ -315,7 +315,7 @@ local function test_fattr_lets_a_child_change_a_mode_of_its_own_file(tmp: string
     Test.skip("this process is root, whose child owns none of the host's files")
     return
   end
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   local file = tmp .. "/f"
   assert(Fs.write(file, "x"))
   searchable.share(file)
@@ -324,7 +324,7 @@ local function test_fattr_lets_a_child_change_a_mode_of_its_own_file(tmp: string
 end
 
 local function test_only_the_descriptors_named_reach_the_program(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   assert(Fs.write(tmp .. "/f", "x"))
   local kept = assert(sys.open(tmp .. "/f", sys.O_RDONLY))
   local dropped = assert(sys.open(tmp .. "/f", sys.O_RDONLY))
@@ -340,7 +340,7 @@ local function test_only_the_descriptors_named_reach_the_program(tmp: string)
 end
 
 local function test_the_tmp_directory_is_absolute_and_usable_from_another_directory(tmp: string)
-  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "build.child_policy_fake"))
+  local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
   assert(Fs.mkdirs(tmp .. "/elsewhere"))
   local out = under(probe, { grants = itself(probe), setup = { tmp = true } },
     { "use-tmp", "hi" }, { timeout_ns = Child.FOREVER, cwd = tmp .. "/elsewhere" })

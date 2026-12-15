@@ -11,19 +11,19 @@
 --- database is the only module source at run time, so running a file
 --- and building a project are one path.
 
-local exit_status = require("build.exit_status")
-local help_source = require("build.help_source")
-local logger = require("build.logger")
+local exit_status = require("internal.build.exit_status")
+local help_source = require("internal.build.help_source")
+local logger = require("internal.build.logger")
 local type verb_spec = require("cmd.cosmic.verb_spec")
 local type flags = require("cosmic.flags")
-local type tree_type = require("build.tree")
+local type tree_type = require("internal.build.tree")
 
 local log = logger.log
 
 -- Require modules lazily inside what needs them, so a verb's command line
 -- loads that verb's module alone ([`verb_list.find`]), and `-e`,
 -- `--version` and `--standalone`, which a test's child runs most, load
--- none of what the verbs and their help read (build/dispatch_tool_test.tl
+-- none of what the verbs and their help read (internal/build/dispatch_tool_test.tl
 -- holds `-e` to that). Only `cosmic help` of a verb loads its spec, and
 -- `cosmic help exit` loads them all.
 
@@ -98,7 +98,7 @@ end
 
 --- The module a file is, as its path relative to the root says: a
 --- directory's `init.tl` is the directory's, as the build's `inputs`
---- view (build/work.tl) names it.
+--- view (internal/build/work.tl) names it.
 local function module_of(root: string, file: string): string?, string
   local Fs = require("cosmic.fs")
   local String = require("cosmic.string")
@@ -144,7 +144,7 @@ local function with_standalone_hint(trouble: string, file: string, name: string)
     return trouble
   end
   -- The requires as the checker's syntax tree reads them, the way `--standalone` itself reads them.
-  local required, _ = require("build.standalone").requires(file, source)
+  local required, _ = require("internal.build.standalone").requires(file, source)
   if required == nil then
     return trouble
   end
@@ -188,7 +188,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
     return 1
   end
 
-  local standalone = require("build.standalone")
+  local standalone = require("internal.build.standalone")
   -- `arg[0]` is the script, so the table is keyed by position and not a sequence.
   local arguments: mut {integer: string} = {}
   arguments[0] = file
@@ -208,7 +208,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   -- What [`Assets.default`] reads to serve a program's own `cmd/<name>/static/` from disk, as a built one carries it.
   source_run.main = name
   source_run.projection = database
-  local load_module = require("build.load_module")
+  local load_module = require("internal.build.load_module")
   local entry = standalone.entry(load_module.load(name))
   if entry ~= nil then
     return exit_status.of(file, entry(arguments))
@@ -217,7 +217,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
 end
 
 --- Runs `file`, the module `name` of the tree `tree_root`, as `run` does where its last good run stands
---- ([`build.run_stamp`]), but without the working database's write lock, which another run holds: the database read
+--- ([`internal.build.run_stamp`]), but without the working database's write lock, which another run holds: the database read
 --- without writing ([`work.settled_read`]) stands as the tree does, the tool is as new as cosmic's own tree
 --- ([`reboot.settled`]), and the projection that run left is the one a build would write again. Nil where any of
 --- that does not hold, or cannot be read: the run then waits for the lock, as ever. The projection is attached as
@@ -225,17 +225,17 @@ end
 --- @param standing what the tree is to the running tool ([`tree.standing`])
 local function run_unlocked(file: string, argv: {string}, tree_root: Root, name: string,
                             standing: tree_type.Standing): integer?
-  local build_paths = require("build.paths")
+  local build_paths = require("internal.build.paths")
   local root = tree_root.dir
   local dir, _ = build_paths.optional(root)
   if dir == nil then return nil end
-  local db, _ = require("build.work").settled_read(root, standing)
+  local db, _ = require("internal.build.work").settled_read(root, standing)
   if db == nil then return nil end
-  if standing.own and not require("build.reboot").settled(db) then
+  if standing.own and not require("internal.build.reboot").settled(db) then
     local _, _ = db:close()
     return nil
   end
-  local run_stamp = require("build.run_stamp")
+  local run_stamp = require("internal.build.run_stamp")
   local key = run_stamp.key(db, root, standing.own, run_stamp.own_tool(), name)
   local _, _ = db:close()
   local database = build_paths.under(dir).projection
@@ -258,7 +258,7 @@ end
 --- loop starts before 1; a caller that wants its own name reads
 --- `argv[0]` directly. A record whose `main` field is a function is
 --- called the same way, through that field. What the function returns
---- is the exit code as a built program's is -- see build/exit_status.tl: nil
+--- is the exit code as a built program's is -- see internal/build/exit_status.tl: nil
 --- is 0, and anything but a whole number from 0 to 255, or text naming
 --- one, exits 2. No function at all is 0.
 --- @param file the path named on the command line
@@ -266,12 +266,12 @@ end
 ---   what follows it, as its own `argv`
 local function run(file: string, argv: {string}): integer
   local Clock = require("cosmic.clock")
-  local clock = require("build.clock")
-  local type importer = require("build.importer")
+  local clock = require("internal.build.clock")
+  local type importer = require("internal.build.importer")
   local Store = require("cosmic.store")
-  local tree = require("build.tree")
-  local build_paths = require("build.paths")
-  local work = require("build.work")
+  local tree = require("internal.build.tree")
+  local build_paths = require("internal.build.paths")
+  local work = require("internal.build.work")
   local tree_root, trouble = root_of(file)
   if tree_root == nil then
     log:complain(trouble)
@@ -294,7 +294,7 @@ local function run(file: string, argv: {string}): integer
   -- rebuilds from that checkout and re-enters this command line first
   -- ([`reboot.checkout_exit`]); cosmic's own tree is checked below. A release is built from none.
   if not standing.own and Store.meta("built_from") ~= nil then
-    local code = require("build.reboot").checkout_exit(argv, root)
+    local code = require("internal.build.reboot").checkout_exit(argv, root)
     if code ~= nil then
       return code
     end
@@ -333,20 +333,20 @@ local function run(file: string, argv: {string}): integer
   -- A stale tool refuses, or rebuilds itself or has zig boot the core
   -- and re-enters this command line ([`reboot.guard`]).
   if standing.own then
-    local code = require("build.reboot").guard(handle, root, argv)
+    local code = require("internal.build.reboot").guard(handle, root, argv)
     if code ~= nil then
       return code
     end
   end
 
   -- The compiler this binary is, as the build that made it recorded ([`run_stamp.own_tool`]).
-  local run_stamp = require("build.run_stamp")
+  local run_stamp = require("internal.build.run_stamp")
   local tool = run_stamp.own_tool()
 
   local database = build_paths.under(handle.dir).projection
 
   -- Nothing the build reads has moved since the last good run of this module: the projection that run left is the
-  -- one a build would write again ([`build.run_stamp`]).
+  -- one a build would write again ([`internal.build.run_stamp`]).
   local stamp_key = run_stamp.key(handle.db, root, standing.own, tool, name)
   if stamp_key ~= nil and run_stamp.holds(handle.dir, stamp_key, name, database) then
     local _, _ = work.close(handle)
@@ -354,22 +354,22 @@ local function run(file: string, argv: {string}): integer
   end
 
   local outcome: importer.Outcome = { refused = false }
-  local result, compile_trouble = require("build.importer").compile_for(handle, tool, name,
-    require("build.shared_compiles").for_build(), outcome)
+  local result, compile_trouble = require("internal.build.importer").compile_for(handle, tool, name,
+    require("internal.build.shared_compiles").for_build(), outcome)
   if result == nil then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local hinted = with_tree_hint(with_standalone_hint(compile_trouble, file, name), tree_root)
     local _, _ = work.close(handle)
-    log:complain(require("build.error_render").annotated(hinted, function(named: string): string?
+    log:complain(require("internal.build.error_render").annotated(hinted, function(named: string): string?
       local text, _ = require("cosmic.fs").read(root .. "/" .. named)
       return text
     end))
     return if outcome.refused then exit_status.uncompiled else 1 end
   end
-  local writer = require("build.writer")
+  local writer = require("internal.build.writer")
   local written, write_trouble = writer.write_recorded(handle, database, result, started, staged)
   -- Keyed again over the plan this build made, the one the next run's stage finds, and the links the write signed
-  -- ([`build.run_stamp`]).
+  -- ([`internal.build.run_stamp`]).
   local signed = writer.signed()
   local made_key = if written and signed.signature ~= "" and #result.refused == 0 and #result.left_out == 0 then
     run_stamp.key(handle.db, root, standing.own, tool, name, signed.links) else nil end
@@ -408,7 +408,7 @@ end
 --- @param argv the whole command line, the file at slot 1
 local function run_alone(file: string, argv: {string}): integer?
   local Fs = require("cosmic.fs")
-  local standalone = require("build.standalone")
+  local standalone = require("internal.build.standalone")
   local source, _ = Fs.read(file)
   if source == nil then
     return nil
@@ -422,12 +422,12 @@ local function run_alone(file: string, argv: {string}): integer?
   if name == nil or not standalone.runs_alone(tree_root.file:sub(#tree_root.dir + 2), source) then
     return nil
   end
-  local standing, _ = require("build.tree").standing(tree_root.dir)
+  local standing, _ = require("internal.build.tree").standing(tree_root.dir)
   if standing == nil or standing.own then
     return nil
   end
   if require("cosmic.store").meta("built_from") ~= nil then
-    local code = require("build.reboot").checkout_exit(argv, tree_root.dir)
+    local code = require("internal.build.reboot").checkout_exit(argv, tree_root.dir)
     if code ~= nil then
       return code
     end
@@ -452,7 +452,7 @@ local function spec_of(word: string): verb_spec.Spec?
   if found ~= nil and found.fresh == true then
     local inner = found.run
     local reads = found.reads == true
-    -- A tool older than the tree rebuilds first ([`build.reboot`]).
+    -- A tool older than the tree rebuilds first ([`internal.build.reboot`]).
     found = {
       name = found.name,
       run = function(argv: {string}): integer
@@ -484,7 +484,7 @@ help_source.provide_verbs(function(): help_source.Verbs
   return require("cmd.cosmic.help").verbs()
 end)
 
---- Loads [`cosmic.removed`], which [`build.removed_fix`] reads from `package.loaded` and requires by no name: the catalog
+--- Loads [`cosmic.removed`], which [`internal.build.removed_fix`] reads from `package.loaded` and requires by no name: the catalog
 --- decides only what an error says, so it is no part of the compiler's identity, and this module is outside it. Where the
 --- module is not in the store the tool is given, the load fails and no fix is offered.
 local function load_removed_catalog()
@@ -629,9 +629,9 @@ function Dispatch.main(argv: {string}): integer
   if word == "--standalone" then
     -- One file against this binary's own standard library: no tree is
     -- staged or built and no staleness is checked -- see
-    -- build.standalone. What bin/zig and bin/vendor run, so a stale
+    -- internal.build.standalone. What bin/zig and bin/vendor run, so a stale
     -- core never stops the tool that rebuilds it.
-    local standalone = require("build.standalone")
+    local standalone = require("internal.build.standalone")
     return standalone.run(argv)
   end
   -- COSMIC_STANDALONE=1 runs a file (a first word ending .tl, which no
@@ -643,7 +643,7 @@ function Dispatch.main(argv: {string}): integer
     for _, given in ipairs(argv) do
       shifted[#shifted + 1] = given
     end
-    return require("build.standalone").run(shifted, "this file ran as --standalone, which " ..
+    return require("internal.build.standalone").run(shifted, "this file ran as --standalone, which " ..
         "finds only cosmic.* modules, because COSMIC_STANDALONE=1 (as under `cosmic " ..
         "sandbox`); COSMIC_STANDALONE=0 builds the tree around it, which finds its own")
   end
@@ -670,7 +670,7 @@ function Dispatch.main(argv: {string}): integer
   -- first, as `time` has them. A `fresh` verb and `todos` keep reading their own lines whatever is done: they
   -- rebuild a stale tool first.
   -- `-e`, `--standalone` and `--version` stay outside Flags.dispatch on purpose: they load neither cosmic.flags
-  -- nor cmd.cosmic.cli (build/dispatch_tool_test.tl holds `-e` to it), being what runs when the tree cannot build.
+  -- nor cmd.cosmic.cli (internal/build/dispatch_tool_test.tl holds `-e` to it), being what runs when the tree cannot build.
 
   -- The verb's own module of cmd.cosmic.cli alone: [`cmd.cosmic.cli`] loads every verb's.
   local entry = require("cmd.cosmic.verb_list").verbs[verb]
@@ -805,7 +805,7 @@ function Dispatch.main(argv: {string}): integer
       -- tool's refusal above the rebuild. Each verb would check
       -- staleness before reading its command line, or complain through
       -- a logger that holds usage lines back until main flushes them.
-      local stale = require("build.reboot").stale_exit(argv, chosen.reads == true)
+      local stale = require("internal.build.reboot").stale_exit(argv, chosen.reads == true)
       if stale ~= nil then
         code = stale
       end

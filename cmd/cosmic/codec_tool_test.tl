@@ -7,7 +7,7 @@ local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
-local tool_fixture = require("build.tool_fixture")
+local tool_fixture = require("internal.build.tool_fixture")
 
 --- The program itself, which its tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -37,7 +37,7 @@ end
 
 local function test_a_failed_standard_output_write_exits_5(tmp: string)
   -- /dev/full, where a write fails with ENOSPC, is Linux's, and every
-  -- worker there is given it (build.confine's `runtime_paths`): one
+  -- worker there is given it (internal.build.confine's `runtime_paths`): one
   -- without it, or a host that has none, is skipped.
   if not assert(Fs.status("/dev/full")).exists then
     Test.skip("this worker has no /dev/full")

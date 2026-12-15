@@ -15,7 +15,7 @@ local Poll = require("cosmic.poll")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local SeatbeltFixture = require("build.seatbelt_fixture")
+local SeatbeltFixture = require("internal.build.seatbelt_fixture")
 
 --- The system's own paths, the program's PATH for the host-program check,
 --- and the temporary directory.

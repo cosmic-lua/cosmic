@@ -32,7 +32,7 @@
 --- Every error has a `code`, a `msg` that says what is wrong and a `fix`
 --- that says how to put it right in the program's own terms. [`Code`] is
 --- an enum of [`lang.syntax_codes`], which holds the rule behind each code
---- beside the parser's; [`build.error_catalog`] adds the checker's.
+--- beside the parser's; [`internal.build.error_catalog`] adds the checker's.
 ---
 --- The core never calls `setlocale`, so `%w` in the patterns below is ASCII.
 local SyntaxCodes = require("lang.syntax_codes")
@@ -174,7 +174,7 @@ local record Lexer
   end
 
   --- What `lex` returns. A record, not two results: an exported function
-  --- returns one (build.syntax_contracts).
+  --- returns one (internal.build.syntax_contracts).
   record Lexed
     --- Every token in source order, the last an `$EOF$`.
     tokens: Tokens

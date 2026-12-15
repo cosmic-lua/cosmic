@@ -2,16 +2,16 @@
 --- listener's socket file, from the moment the call makes them, so one
 --- dropped before [`cosmic.net`] has wrapped it leaks neither.
 
-local AllocationFixture = require("build.allocation_fixture")
+local AllocationFixture = require("internal.build.allocation_fixture")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local unix_socket = require("build.unix_socket")
+local unix_socket = require("internal.build.unix_socket")
 local sys = require("cosmic.sys")
 local type _net = require("cosmic.net")
 local type raw_socket = require("cosmic.internal.socket")
 
 local raw = require("cosmic.internal.socket")
-local socket_fixture = require("build.socket_fixture")
+local socket_fixture = require("internal.build.socket_fixture")
 
 --- A TCP socket refused on the worker's own loopback.
 Test.policy{ loopback = { "127.0.0.1" } }

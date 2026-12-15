@@ -1,12 +1,12 @@
 --- A link swapped between the check that refuses the program's artifact
 --- descriptor and the call that acts changes nothing under a policy
---- either (build/artifact_fd_fixture.tl): a `tool` test, as
+--- either (internal/build/artifact_fd_fixture.tl): a `tool` test, as
 --- core/artifact_fd_tool_test.tl's are, in a module of its own since the
 --- policy's grants are held by Landlock (`requires`), which the other
 --- tests there do not need.
 
-local ArtifactFd = require("build.artifact_fd_fixture")
-local searchable = require("build.searchable")
+local ArtifactFd = require("internal.build.artifact_fd_fixture")
+local searchable = require("internal.build.searchable")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 

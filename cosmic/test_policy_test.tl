@@ -5,9 +5,9 @@
 
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local Analyzer = require("build.syntax_analyzer")
-local type PolicyRules = require("build.policy_rules")
-local test_inputs = require("build.test_inputs")
+local Analyzer = require("internal.build.syntax_analyzer")
+local type PolicyRules = require("internal.build.policy_rules")
+local test_inputs = require("internal.build.test_inputs")
 
 -- The source of cosmic.sandbox.policy, whose `Policy` fields [`Test.Policy`] repeats.
 Test.policy{ grants = { { path = "cosmic/sandbox/policy.tl", letters = "r" } } }

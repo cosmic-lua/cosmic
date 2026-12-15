@@ -12,7 +12,7 @@ local Rand = require("cosmic.rand")
 local Sign = require("cosmic.internal.sign")
 local Test = require("cosmic.test")
 local Webauthn = require("cosmic.webauthn")
-local x509_fixture = require("build.x509_fixture")
+local x509_fixture = require("internal.build.x509_fixture")
 
 local RP <const> = "example.com"
 local ORIGIN <const> = "https://example.com"

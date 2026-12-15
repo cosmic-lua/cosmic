@@ -189,11 +189,11 @@ analysis, fixture programs, installation and the boot bridge.
 zig's bundled musl is the libc on Linux, and its libSystem stubs are
 the link target on macOS. the zig pin is therefore the libc pin. a
 file names the zig version and the sha256 of each host's tarball.
-[`bin/zig`] hands off to [`build/zig.tl`]. the pinned bootstrap
+[`bin/zig`] hands off to [`internal/build/zig.tl`]. the pinned bootstrap
 cosmic runs that file standalone to fetch zig into a cache, verify it,
-and exec it. the fetch is [`build/zig_fetch.tl`]'s, run standalone in
+and exec it. the fetch is [`internal/build/zig_fetch.tl`]'s, run standalone in
 turn on a cache miss. so what downloads and unpacks stays out of the
-import closure of build/zig.tl, which the C checks require. the fetch
+import closure of internal/build/zig.tl, which the C checks require. the fetch
 tries a few of zig's community mirrors first, as zig asks automated
 downloaders to, then ziglang.org, retrying in rounds. the sha256 is
 what is trusted, so any mirror will do.
@@ -453,9 +453,9 @@ are ordinary modules, with rows, closures and tests of their own.
 `cosmic.internal.<name>` reaches one at runtime by name, like any
 module of `cosmic.*`. but they are not documented and are no part of
 the public API. each export is still held to be used. Only cosmic's
-own `cosmic/`, `build/`, `cmd/`, `test/` and tests may require one. a
+own `cosmic/`, `internal/build/`, `cmd/`, `test/` and tests may require one. a
 project tree's module that requires a Teal one is refused
-([`build.positions`]).
+([`internal.build.positions`]).
 
 A caller that asks `package.searchers` for a raw wrapper by hand is
 handed its raw table too. that is no escalation, since that table
@@ -501,11 +501,11 @@ input to the build, never to the runtime. one database holds:
 - **places**: the tool's alone. it holds where each standard-library
   module declares its types and their members, by dotted symbol, as
   lines and columns of the source `modules` holds
-  (build/syntax_places.tl). `cosmic lsp` resolves a go to definition
+  (internal/build/syntax_places.tl). `cosmic lsp` resolves a go to definition
   of a `cosmic.*` symbol in a project from it, with the module's text
   written below the build directory.
 - **members**: the tool's alone. it holds what each standard-library
-  module declares its types to have (build/syntax_members.tl), with
+  module declares its types to have (internal/build/syntax_members.tl), with
   the doc comment of each member. `cosmic lsp` completes the members
   of a `cosmic.*` type in a project from it.
 - **docs**: one row per symbol a module declares at its top level. that
@@ -525,7 +525,7 @@ input to the build, never to the runtime. one database holds:
   `local Fs = require("cosmic.fs")`). it is resolved against the name
   the other module returns. `cosmic uses Fs.read` lists them.
 - **links**: one row per link in a module's comments that resolves
-  ([`build/link_index.tl`]). a row holds what the link names (a
+  ([`internal/build/link_index.tl`]). a row holds what the link names (a
   symbol, a file, or a heading of one) and where it is. A parse keeps
   each link as written. it is resolved as the database is written,
   when every module is known. what the files it names said signs the
@@ -605,7 +605,7 @@ input to the build, never to the runtime. one database holds:
   what it requires. Two rows are no module: `lang.prelude` and
   `lang.stdlib`. they are the text of [`lang/prelude.d.tl`] and of
   [`lang/stdlib.d.tl`], the globals the new checker types a project
-  against ([`build/checker_declarations.tl`]).
+  against ([`internal/build/checker_declarations.tl`]).
 - **catalog**: the errors a program can meet. there is one row per
   literal `return nil, ...` or `return false, ...` message under a
   top-level function, naming that function. hand-authored rows add the
@@ -764,7 +764,7 @@ other than its own.
 
 inside cosmic's own tree, every run first compares the boot hash with
 the one the running binary carries. the boot hash is a fingerprint of
-everything the tool is made of: `build/`, `core/`, `cosmic/`, `cmd/`,
+everything the tool is made of: `internal/build/`, `core/`, `cosmic/`, `cmd/`,
 `patch/`, `lang/`, each vendored tree's `PIN`, `build.zig` and the zig
 wrapper. it leaves out the Teal tests among them, which no binary
 carries. so an edit to a test rebuilds no tool, and only a test may
@@ -799,10 +799,10 @@ a plain `bin/zig build boot` first asks git a question. is the tree's
 C the C of a release this host has or can fetch? it asks of the pinned
 release, and then of the repository's newest. where it is, the boot takes that
 release's core, installs the patched trees and runs the bridge itself,
-with no zig ([`build/seeded_boot.tl`]). a core is a function of its C
+with no zig ([`internal/build/seeded_boot.tl`]). a core is a function of its C
 alone, and the tool written is the same bytes either way.
 
-`zig build boot` bridges. it runs the fresh host core over `build/` to
+`zig build boot` bridges. it runs the fresh host core over `internal/build/` to
 compile the importer, with the compiler built from the checker,
 `lang/`, in two stages (below). it writes `cosmic.db` and one portable
 [`bin/cosmic`], each in the build directory. the tool carries
@@ -818,22 +818,22 @@ standard library for cosmic's own tree, and of a project for its own.
 a program `cosmic build` writes carries the same of its project, for
 its users. that is the docs, uses, links and examples of the modules
 any module may require, by position, and its guides
-([`build/embed.tl`]). a fresh clone and CI run `boot`. a developer
+([`internal/build/embed.tl`]). a fresh clone and CI run `boot`. a developer
 runs `bin/cosmic build` the other hundred times a day.
 
 the modules of the build:
 
-- [`build.work`] stages inputs and manages the working database.
-- [`build.identity`] defines input policy, fingerprints and semantic
+- [`internal.build.work`] stages inputs and manages the working database.
+- [`internal.build.identity`] defines input policy, fingerprints and semantic
   identities.
-- [`build.derivation`] writes generated inputs and analysis rows, and
-  [`build.parse_derive`] the rows of a parse.
-- [`build.pipeline`] defines compilation and acceptance.
-- [`build.importer`] coordinates parses, compiles and cache lookups.
+- [`internal.build.derivation`] writes generated inputs and analysis rows, and
+  [`internal.build.parse_derive`] the rows of a parse.
+- [`internal.build.pipeline`] defines compilation and acceptance.
+- [`internal.build.importer`] coordinates parses, compiles and cache lookups.
   its `compile_tree` owns the shared caches through derivation,
   identity selection and compilation. the caller controls the
   transaction and publication.
-- [`build.writer`] publishes deterministic projections. it fills an
+- [`internal.build.writer`] publishes deterministic projections. it fills an
   attached in-memory schema, including its signature, inside the
   transaction that staged and compiled the inputs. after committing,
   it takes the publication lock and vacuums only those frozen rows
@@ -852,12 +852,12 @@ every run in cosmic's own tree fingerprints the tree first.
 a run of the tree's own tool elsewhere, in a project, checks the tool
 against the checkout it was built from. it checks once a process,
 before a file run or any verb but `sql` and the bare ones
-([`build.reboot.checkout_exit`]). it goes on unchecked while another
+([`internal.build.reboot.checkout_exit`]). it goes on unchecked while another
 run holds that checkout's rebuild lock or database. a copy of the
 tool, or a tool whose checkout is gone, is checked against nothing.
 
 only the tree's own tool in its build directory rebuilds itself
-([`build.reboot.own_tool`]). a stale release or an externally copied
+([`internal.build.reboot.own_tool`]). a stale release or an externally copied
 tool refuses with exit 3. when only Teal differs, the tree's tool
 compiles the tree and projects the database. it combines the database
 with the exact retained portable prefix, before re-entering the
@@ -867,9 +867,9 @@ can build it. so the tree's tool runs `bin/zig build boot` and
 re-enters. under `COSMIC_AUTO_BOOT=0` it refuses with exit 3 instead.
 a rebuild or a boot that the checker refuses writes no tool, unless it
 refused only files the tool carries none of
-([`build.refusals.uncarried_only`]): tests and test support
+([`internal.build.refusals.uncarried_only`]): tests and test support
 (`*_test.tl`, `test/`), a script at the root, and an app under `cmd/`
-but `cmd/cosmic/` ([`build.identity.apart_from_tool`]). it then says the
+but `cmd/cosmic/` ([`internal.build.identity.apart_from_tool`]). it then says the
 refusals and writes the tool. a run of a refused file fails.
 
 semantic identities keep different kinds of reuse separate:
@@ -877,18 +877,18 @@ semantic identities keep different kinds of reuse separate:
 - the compiler identity holds the modules that decide generated code,
   stored analysis and acceptance. it also holds the checker's source,
   the Teal compiler's and Lua's pins, and Lua's patches
-  ([`build.identity.compiler_identity`]). module keys carry it.
+  ([`internal.build.identity.compiler_identity`]). module keys carry it.
   importer coordination, diagnostic presentation and general
   standard-library plumbing stay outside it.
 - the analyzer identity keys stored parses
-  ([`build.importer.analyzer_identity`]). it holds the runtime basis,
+  ([`internal.build.importer.analyzer_identity`]). it holds the runtime basis,
   and the source of every module a parse runs. those modules are found
   by walking `require` from the derivation and the parse
-  ([`build.parse_derive`]): the lexer, the parser, the readers of the
+  ([`internal.build.parse_derive`]): the lexer, the parser, the readers of the
   syntax tree and the statements that write their rows. it is not the
   whole compiler identity. it holds nothing of the checker, which no
   module of that walk requires. so an edit that only a compile runs
-  (build.plans, lang/check/, [`build.driver`]) parses nothing again.
+  (internal.build.plans, lang/check/, [`internal.build.driver`]) parses nothing again.
   an edit to the lexer or the parser parses every source again.
 - the writer identity holds the code and core image that determine a
   projection's bytes, including its standard-library dependencies. the
@@ -907,7 +907,7 @@ the harness's modules by their stripped bytecode. so a compiler that
 compiles the harness otherwise runs every test. and an edit to the
 importer that compiles every module as before runs again only the
 tests whose closure holds or reads the compiler
-([`build/declared_key.tl`]).
+([`internal/build/declared_key.tl`]).
 
 the C stage is hermetic and checked. `build.zig` runs with both of
 zig's caches, keyed by content, in the user's cosmic cache directory.
@@ -939,7 +939,7 @@ not build, and they are named here:
 
 everything else is vendored or built from them.
 
-[`build/zig.tl`] and [`build/rebuild_lock.tl`] serialize rebuilds on
+[`internal/build/zig.tl`] and [`internal/build/rebuild_lock.tl`] serialize rebuilds on
 the same lock file. they take flock first, then SQLite's transaction,
 where the two lock kinds are independent. the SQLite half excludes
 older tools that take only that lock, including a checkout visited
@@ -949,7 +949,7 @@ only reads (`reads` in [`cmd/cosmic/verb_spec.tl`]) never waits on either
 lock. where another run holds one, the verb rebuilds no tool and
 writes no projection, and reads what is there.
 
-[`build/patch.tl`] and [`build/zig_fetch.tl`] each use a persistent
+[`internal/build/patch.tl`] and [`internal/build/zig_fetch.tl`] each use a persistent
 gate while sweeping scratch directories and creating a new wrapper,
 with the wrapper's owner file locked. the gate is released before
 patching or downloading. the owner lock remains held through
@@ -1001,12 +1001,12 @@ does run runs in a process of its own.
   runtime identity. the second is a digest of the zones and CA roots
   the running binary carries, which `cosmic refresh` replaces without
   moving that identity. the third is the inputs the test declares
-  ([`build/declared_key.tl`]). an unchanged key is a stat. a changed
+  ([`internal/build/declared_key.tl`]). an unchanged key is a stat. a changed
   one recompiles and re-records only what depended on it.
 
   no path is in a module's key. so every checkout of a host shares its
   compiles through `$XDG_CACHE_HOME/cosmic/build/cache.db`
-  (`~/.cache/cosmic/build/cache.db`) ([`build/shared_compiles.tl`]).
+  (`~/.cache/cosmic/build/cache.db`) ([`internal/build/shared_compiles.tl`]).
   `COSMIC_BUILD_CACHE` moves it, and `0` turns it off. a compile is
   keyed there by the module's key. it is also keyed by what else
   decides whether the compile is accepted. that is cosmic's own tree
@@ -1017,12 +1017,12 @@ does run runs in a process of its own.
   under the analyzer that made it and the source's hash. a boot names
   its analyzer by the very parse it has yet to make. so it takes an
   analyzer's parses only where the `requires` rows that analyzer found
-  name it again over this tree ([`build/importer.tl`]'s
+  name it again over this tree ([`internal/build/importer.tl`]'s
   `shared_analyzer`).
 
   the boot bridge's own compiles share the file too, in a table of
   their own ([`core/bridge.lua`]). they are the compiler's, and every
-  module it loads up to [`build.boot`]. they are keyed by the digest
+  module it loads up to [`internal.build.boot`]. they are keyed by the digest
   of every `.tl` and `.h` under the root, and of the compiler and the
   bridge, since no import graph exists yet to key them by. a boot of a
   tree none of whose `.tl` or `.h` has changed compiles nothing in the
@@ -1037,7 +1037,7 @@ does run runs in a process of its own.
   copy holds the tree as it was read. a copy keeps what it made in a
   file of its own, and writes nothing else. the build takes each parse
   and each compile where it would have made one
-  ([`build/compile_fanout.tl`]).
+  ([`internal/build/compile_fanout.tl`]).
 
   a copy reports at once a module it cannot compile. so no copy
   compiles what requires that module, and the build reports it while
@@ -1091,7 +1091,7 @@ and their attestations.
 #### what a verdict's key leaves out
 
 CI's Linux legs stand on shared verdicts of sandboxed runs. those are
-keyed by each test's declared inputs ([`build/declared_key.tl`]),
+keyed by each test's declared inputs ([`internal/build/declared_key.tl`]),
 which the sandbox holds the test to. they are also keyed by the host's
 identity: its kernel, processor, user and capabilities. what the host
 has installed is keyed only for a module that declares `system` or a
@@ -1129,16 +1129,16 @@ goes:
   keyed so are CI's, whose image the variable names.
 - *the program's own modules*: a worker whose module does not declare
   `store` is given the store of its import closure alone, at its build
-  directory's `cosmic.db`. that store is [`build/closure_store.tl`]'s
+  directory's `cosmic.db`. that store is [`internal/build/closure_store.tl`]'s
   `write`, kept under the build directory's `stores/` by the address
   its key holds. `require` refuses the worker a module of the tree
-  outside the closure ([`build/test_worker.tl`]'s `hold_requires`).
+  outside the closure ([`internal/build/test_worker.tl`]'s `hold_requires`).
   nothing else in the worker holds a lookup in the store to the
   closure.
 
   A worker whose module declares neither `store` nor `tool` also runs
   on a sealed database of that closure, in the program's place
-  ([`build/test_key.tl`]'s `sealed_for`). a `nests` module is among
+  ([`internal/build/test_key.tl`]'s `sealed_for`). a `nests` module is among
   them. so what the worker, and every process it starts, reads of the
   program is what its key holds.
 
@@ -1146,22 +1146,22 @@ goes:
   own database holds every module of the tree. [`Store.bytecode`],
   [`Store.source`], [`Store.requires`], [`Store.databases()`],
   [`Store.meta`] and a searcher called by hand read it with no key to
-  hold them ([`build/test_key.tl`], `seals`). some modules the program
+  hold them ([`internal/build/test_key.tl`], `seals`). some modules the program
   carries are no module of the tree: in a project's tree, the standard
   library's. neither mechanism holds those. the runtime's identity
   names the core and the pins, not those modules
-  ([`build/test_worker.tl`], the TODO on `refusal`). An unsandboxed run
+  ([`internal/build/test_worker.tl`], the TODO on `refusal`). An unsandboxed run
   narrows none of it.
 
 the processor is keyed, for good, by the features a core chooses code
-by, alone (`dispatched` in [`build/declared_key.tl`], which
+by, alone (`dispatched` in [`internal/build/declared_key.tl`], which
 [`ci/host_id.tl`] mirrors). they are AWS-LC's AES, SHA and
 carry-less multiply instructions, xz's CRC instructions, and the VNNI instructions of the core's own int8
 vector search. no Linux core links a libm that dispatches. every one,
 the checked core too, is static musl. the rest of /proc/cpuinfo's
 flags, its model and its microcode choose no code a test runs. keying
 them split hosted runners of one leg for nothing.
-[`build/dispatched_features_test.tl`] fails when the tree comes to ask
+[`internal/build/dispatched_features_test.tl`] fails when the tree comes to ask
 the processor anything else.
 
 no run keys a verdict by what its test was seen to read. a sandboxed
@@ -1169,23 +1169,23 @@ test that reads what it does not declare finds nothing there, and
 fails with its own error. what a declared key rests on beside the
 list above:
 
-- *the tree's location*, by rule ([`build/key_parts.tl`], above
+- *the tree's location*, by rule ([`internal/build/key_parts.tl`], above
   `tree_name`). a test may not turn on where the tree is, nor where the
   program is. a worker no sandbox holds (the macOS leg, or
   `COSMIC_TEST_SANDBOX=0`) sees the tree where it is, rather than at
   /tree. so its key holds the tree's path whole
-  ([`build/declared_key.tl`]'s [`Spec.tree`]). CI moves its checkout,
+  ([`internal/build/declared_key.tl`]'s [`Spec.tree`]). CI moves its checkout,
   and the tool with it, to a path that a hash of the commit and the
   leg chooses ([`ci/place_tree.tl`]). so a test that breaks
   the rule fails a run that meets a path it breaks on.
-- *a stat's times and inode*, by rule ([`build/test_key.tl`], above
+- *a stat's times and inode*, by rule ([`internal/build/test_key.tl`], above
   `declared_of`). a key holds a file of the tree by its contents. so a
   test must not depend on the times, inode, device, link count or
   owner of a file it did not make. a test that needs them makes its
   own files in its temporary directory, and sets them. intended: a
   worker's hold returns fixed times and inode for a stat of the tree,
   which takes C and a boot. nothing enforces the rule now.
-- *the binary's data tables* ([`build/test_key.tl`], in its
+- *the binary's data tables* ([`internal/build/test_key.tl`], in its
   `runtime_of`). a refresh changes `zoneinfo` and `ca_roots` without
   the runtime identity. so every verdict is keyed on a digest of them
   ([`schema.tables_digest`]). it is computed from the running binary's
@@ -1197,7 +1197,7 @@ reach the network by accident. it says how it holds the workers as it
 starts (`test: sandbox: ...`). CI requires the fence: where
 `COSMIC_CI_REQUIRE_SANDBOX=1`, `cosmic test` fails where no sandbox
 can hold a worker, rather than run it unsandboxed. CI's Linux legs
-also run [`build/sandbox_probe.tl`]. it reports in Markdown what the
+also run [`internal/build/sandbox_probe.tl`]. it reports in Markdown what the
 host can hold a child to, and CI writes that report to the run's
 summary. intended: `cosmic build` and `cosmic test` fence their own
 processes with the sandbox core, so a build cannot read outside its
@@ -1209,7 +1209,7 @@ tree. intended: the sandbox's conformance matrix runs on every lane
 `vendor/<name>/` holds the files the build reads from the upstream
 archive its `PIN` names, never edited. `PIN` gives the version, the
 url, the archive's sha256, and globs for which files are kept.
-[`bin/vendor`] runs [`build/vendor.tl`] with `cosmic --standalone`. it
+[`bin/vendor`] runs [`internal/build/vendor.tl`] with `cosmic --standalone`. it
 fetches the archive with [`cosmic.http`] and verifies its sha256. it
 unpacks the archive with [`cosmic.archive`], and rewrites the tree to
 exactly the kept files. it needs no `curl`, `tar` or `unzip`. it runs
@@ -1218,7 +1218,7 @@ but the one file.
 
 `patch/<name>/` holds records. each is an exact `find`, a `replace`,
 and a `note` saying why it exists. `bin/zig build` runs
-[`build/patch.tl`] standalone on the bootstrap cosmic before zig. it
+[`internal/build/patch.tl`] standalone on the bootstrap cosmic before zig. it
 writes each patched copy whole into zig's project cache, and hands
 zig their manifest. the directory is named by a hash of the patched
 tree as written. so it is the same path from every checkout, and
@@ -1266,8 +1266,8 @@ each PIN also names its component's SPDX license, and the notices a
 copy must travel with (`license`, `notice`). some of what the build
 links is not vendored: zig's runtime, musl, and the license the
 standard library's declarations inherit from tl. each has a record of
-the same grammar under `build/bom/`. the tool's database carries them
-as a bill of materials ([`build/bom.tl`]). every executable `cosmic
+the same grammar under `internal/build/bom/`. the tool's database carries them
+as a bill of materials ([`internal/build/bom.tl`]). every executable `cosmic
 build` writes carries the same rows. `cosmic bom` prints them, their
 notices, or a CycloneDX document. a pin with no license fails the
 build.
@@ -1303,11 +1303,11 @@ it:
 - [`lang/codegen.tl`] writes the Lua, one file at a time, from the
   tree and what the checker concluded. [`lang/fact_wraps.tl`] adds the
   checks of a checked run (below).
-- [`build/pipeline.tl`] and [`build/driver.tl`] drive them over a
+- [`internal/build/pipeline.tl`] and [`internal/build/driver.tl`] drive them over a
   tree. each module's declarations come first, in the order its
   requires give. then comes its body, its errors judged against the
   markers (above), then its Lua and bytecode.
-  [`build/compile_grammar.tl`] is the same for `cosmic compile` and a
+  [`internal/build/compile_grammar.tl`] is the same for `cosmic compile` and a
   lone file.
 
 the Lua standard library's declarations are not in the checker. they
@@ -1315,16 +1315,16 @@ are [`lang/stdlib.d.tl`], the typing the checker takes without proof.
 [`lang/prelude.d.tl`] holds the names of the language itself (`any`,
 `thread`, `userdata`). both are written in the new grammar from tl's
 declarations. the tl license travels in the bill of materials, as
-[`build/bom/tl.pin`]. auditing or changing one is an edit of that file
+[`internal/build/bom/tl.pin`]. auditing or changing one is an edit of that file
 and touches no checker logic. the binary carries both as rows of
-`decls` ([`build/checker_declarations.tl`]). so a project is typed
+`decls` ([`internal/build/checker_declarations.tl`]). so a project is typed
 against the declarations of the tool that builds it. `cosmic docs`
 does not show them. it indexes the tree's modules, and these are
 neither.
 
 the boot compiles the checker once with the pinned release
 ([`ci/cosmic-driver.pin`]), as a seed. a `build.zig` step runs
-`bin/cosmic-bootstrap compile` over the files [`build/seed.txt`]
+`bin/cosmic-bootstrap compile` over the files [`internal/build/seed.txt`]
 lists, and zig caches the Lua it writes. the bridge
 ([`core/bridge.lua`]) loads that Lua as stage one. stage one compiles
 the same files again from the tree, to stage two. stage two is the
@@ -1459,22 +1459,22 @@ the rules the checker holds, each with its own codes, are these.
 - there is no implicit conversion. `integer` is not concatenated
   without `tostring`, and a number does not compare with a string.
 - the error-slot discipline of the third principle
-  ([`build/syntax_contracts.tl`]) holds the tree's functions that
+  ([`internal/build/syntax_contracts.tl`]) holds the tree's functions that
   return `T?, string` to the checks on their callers.
 
 an error carries a `code`, and the places and values it is about. its
 message is written from them. each code has a row in the catalog
-([`build/error_catalog.tl`]) with the rule, why the language holds it
+([`internal/build/error_catalog.tl`]) with the rule, why the language holds it
 and the fix. so `cosmic docs <code>` shows it. a refusal of a form the
 old grammar wrote carries the fix that says how to write it now
-([`build/removed_fix.tl`]). a rule that refuses more lands with its
+([`internal/build/removed_fix.tl`]). a rule that refuses more lands with its
 code and its row together.
 
 the tree is held to the rules by markers. a stage of the checker may
 still make a finding in the tree. the stages are `scoped`, `declared`,
 `checked`, and `untyped` (for the calls whose callee the checker could
 not type). such a finding is held where it occurs, by a trailing
-comment such as `-- checked: map_field` ([`build/markers.tl`]). the
+comment such as `-- checked: map_field` ([`internal/build/markers.tl`]). the
 examples a reader copies hold theirs the same way. a module is refused
 for a finding with no marker. a tree check fails for a marker whose
 finding is gone, and `cosmic fix` removes such a marker. the markers
@@ -1557,7 +1557,7 @@ checked is exactly what a test concluded, and nothing the declared
 type said. the programs the checker accepts that the run fails are its
 holes, found by real runs ([`doc/testing.md`] has the rest). the run
 changes the Lua. so its compiler has an identity of its own
-([`build.importer`]'s `checked_tool`) in every compile key. its
+([`internal.build.importer`]'s `checked_tool`) in every compile key. its
 projection is written aside (`cosmic.checked.db`). the tree's
 projection, the tool and every executable `cosmic build` writes never
 carry a check.
@@ -1570,7 +1570,7 @@ closed to Teal, because Lua erases record types. so shapes construct
 their records rather than asserting them. there is no planned `cosmic
 check` verb: compilation performs checking. `cosmic fix` reads and
 checks the files it is given, and writes each Teal file in the layout
-of [`build.fix.format`].
+of [`internal.build.fix.format`].
 
 ### the runtime
 
@@ -1590,7 +1590,7 @@ later addition that rewrites no bindings.
 ### tls
 
 AWS-LC, vendored whole and built by `build.zig` from its own source
-lists and its pre-generated assembly ([`build/aws_lc.zig`]), with no
+lists and its pre-generated assembly ([`internal/build/aws_lc.zig`]), with no
 CMake. it serves TLS with post-quantum key exchange. cosmic pins its
 own policy, for both curl and [`core/tls.c`] (`cosmic_tls_policy` in
 [`core/http.c`], the lists in [`core/http.h`]), rather than take
@@ -1770,9 +1770,9 @@ anything it would have changed.
 
 ```
 README.md           what cosmic is and the one command to build it
-bin/zig             POSIX sh: hand off to build/zig.tl, which fetches, verifies, execs the pinned zig
+bin/zig             POSIX sh: hand off to internal/build/zig.tl, which fetches, verifies, execs the pinned zig
 bin/zig.pin         version and per-host sha256; build.zig reads it
-bin/vendor          POSIX sh: hand off to build/vendor.tl, which refetches vendor/<name>/
+bin/vendor          POSIX sh: hand off to internal/build/vendor.tl, which refetches vendor/<name>/
 bin/cosmic-bootstrap POSIX sh: fetch, verify, cache the cosmic ci/cosmic-driver.pin names
 build.zig           the C build; build.zig.zon names the package
 vendor/<name>/      the upstream files the build reads, unedited, with a PIN
@@ -1784,12 +1784,12 @@ core/bridge.lua     the boot bridge: its compile of the seed's files and of the 
 lang/               the Teal checker and compiler: lexer, parser, scopes, types, flow, code generator
 cosmic/             the standard library; entry files are public, siblings not
 cmd/cosmic/         the binary: its main, dispatch and verbs (closed)
-build/              the importer, checker driver, embed (Teal; cosmic/ and lang/ never import it)
+internal/build/     the importer, checker driver, embed (cosmic/, lang/ never import it)
 doc/                prose
 bin/cosmic          the stable way to run the tree's tool, wherever the build directory is
 ```
 
-the build directory, which build/paths.tl names, is outside the tree.
+the build directory, which internal/build/paths.tl names, is outside the tree.
 it is `$XDG_CACHE_HOME/cosmic/trees/<sha256 of the canonical root>`,
 or under the absolute base that `COSMIC_BUILD_HOME` names. it holds
 cosmic.db, carried.db, build.db, stores/, bin/, core/ and the rebuild
@@ -1800,7 +1800,7 @@ every verb of `cosmic` is one entry of one table, [`cmd/cosmic/verb_list.tl`]:
 how to load its help (cmd/cosmic/help/<verb>.tl) and its spec
 ([`cmd/cosmic/verb_spec.tl`]), with its place in `cosmic help`. a verb's
 code is cmd/cosmic/<verb>.tl: its command line, parsed once, and its run.
-a library the verb calls, such as build/embed.tl, stays in build/ and
+a library the verb calls, such as internal/build/embed.tl, stays in internal/build/ and
 takes typed options, never argv.
 
 a module path is singular: [`cosmic.doc`], not `cosmic.docs`. a module
@@ -1808,7 +1808,7 @@ that grows past one file becomes a directory of the same name, so the
 rule reaches those directories too. a CLI verb is an exception, as in
 `cosmic docs`: a verb names an action, not a thing. intended: other
 directories singular too. today some are plural, such as doc/guides,
-doc/decisions and build/reads.
+doc/decisions and internal/build/reads.
 
 every module path is lowercase. no name is spelled differently
 because of what it is. reachability is a question of position
@@ -1824,13 +1824,13 @@ checker refuses an import of it from any file outside `cosmic/fs/`.
 the same rule applies everywhere in the tree, not only under
 `cosmic/`. a nested directory with no `init.tl` has no entry, so
 nothing in it is reachable from outside it. a top-level directory
-with none, as `cosmic/` and `build/` are, is a namespace whose every
+with none, as `cosmic/` and `internal/build/` are, is a namespace whose every
 file is a flat module of its own.
 
 in cosmic's own tree the library (`cosmic/` and `lang/`) is the
 bottom layer: a module of it requires only the library, so the
 standard library never depends on the tool that builds it. a
-program's directory has no `init.tl`, so it is closed: `build/`
+program's directory has no `init.tl`, so it is closed: `internal/build/`
 cannot require it either.
 
 two more rules hold in every project:
@@ -1850,13 +1850,13 @@ test or test support, since the tool carries neither. a module of the
 library (`cosmic/` and `lang/`) requires only the library, so the
 library never requires the tool. one place does not fit the directory
 rule. it is a stated exception, with a `TODO:` in
-[`build/positions.tl`]: `cosmic/internal/` is internal to the tree
+[`internal/build/positions.tl`]: `cosmic/internal/` is internal to the tree
 root, since the tool and its tests are the library's implementation
 too.
 
 that is the position rule again, rather than a list to maintain. it
 names places (the binary the tool is, and the tests that check it),
-never modules. so a new file under `build/`, or a new test, needs no
+never modules. so a new file under `internal/build/`, or a new test, needs no
 entry anywhere. a project tree may hold no `cosmic`-prefixed path at
 all, unless it is cosmic's own tree. so a project can never place
 itself as a false sibling, to claim another module's private surface.
@@ -1885,8 +1885,8 @@ target. a name marked intended is no module yet.
   [`cosmic.log`], [`cosmic.test`], [`cosmic.coverage`], [`cosmic.doc`]
   and [`cosmic.shape`]. the checker and the syntax tree are
   [`lang/check/init.tl`] and [`lang/ast.tl`], and the Teal compiler is the
-  rest of `lang/`. the formatter is [`build.fix.format`], and embedding
-  is [`build/embed.tl`].
+  rest of `lang/`. the formatter is [`internal.build.fix.format`], and embedding
+  is [`internal/build/embed.tl`].
 - **second**: [`cosmic.http`], [`cosmic.net`], [`cosmic.dns`],
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`],
   [`cosmic.codec`], [`cosmic.bigint`], [`cosmic.url`],
@@ -1903,58 +1903,58 @@ target. a name marked intended is no module yet.
 what comes next, and the open questions that stand in the way, are
 in [roadmap.md](roadmap.md).
 
-[`artifact.split`]: ../build/artifact.tl
+[`artifact.split`]: ../internal/build/artifact.tl
 [`bin/cosmic-bootstrap`]: ../bin/cosmic-bootstrap
 [`bin/cosmic`]: ../bin/cosmic
 [`bin/vendor`]: ../bin/vendor
 [`bin/zig.pin`]: ../bin/zig.pin
 [`bin/zig`]: ../bin/zig
-[`build/compile_fanout.tl`]: ../build/compile_fanout.tl
-[`build/seeded_boot.tl`]: ../build/seeded_boot.tl
-[`build.boot`]: ../build/boot.tl
-[`build.driver`]: ../build/driver.tl
-[`build.parse_derive`]: ../build/parse_derive.tl
-[`build.derivation`]: ../build/derivation.tl
-[`build.identity.compiler_identity`]: ../build/identity.tl
-[`build.identity`]: ../build/identity.tl
-[`build.importer.analyzer_identity`]: ../build/importer.tl
-[`build.importer`]: ../build/importer.tl
-[`build.positions`]: ../build/positions.tl
-[`build.reboot.own_tool`]: ../build/reboot.tl
-[`build.reboot.checkout_exit`]: ../build/reboot.tl
-[`build.test_worker`]: ../build/test_worker.tl
-[`build.fix.format`]: ../build/fix/format.tl
-[`build.work`]: ../build/work.tl
-[`build.writer`]: ../build/writer.tl
-[`build/bom.tl`]: ../build/bom.tl
-[`build/bom/tl.pin`]: ../build/bom/tl.pin
-[`build/checker_declarations.tl`]: ../build/checker_declarations.tl
-[`build/closure_store.tl`]: ../build/closure_store.tl
-[`build/compile_grammar.tl`]: ../build/compile_grammar.tl
-[`build/declared_key.tl`]: ../build/declared_key.tl
-[`build/dispatched_features_test.tl`]: ../build/dispatched_features_test.tl
-[`build/driver.tl`]: ../build/driver.tl
-[`build/error_catalog.tl`]: ../build/error_catalog.tl
-[`build/identity.tl`]: ../build/identity.tl
-[`build/importer.tl`]: ../build/importer.tl
-[`build/key_parts.tl`]: ../build/key_parts.tl
-[`build/link_index.tl`]: ../build/link_index.tl
-[`build/patch.tl`]: ../build/patch.tl
-[`build/pipeline.tl`]: ../build/pipeline.tl
-[`build/rebuild_lock.tl`]: ../build/rebuild_lock.tl
+[`internal/build/compile_fanout.tl`]: ../internal/build/compile_fanout.tl
+[`internal/build/seeded_boot.tl`]: ../internal/build/seeded_boot.tl
+[`internal.build.boot`]: ../internal/build/boot.tl
+[`internal.build.driver`]: ../internal/build/driver.tl
+[`internal.build.parse_derive`]: ../internal/build/parse_derive.tl
+[`internal.build.derivation`]: ../internal/build/derivation.tl
+[`internal.build.identity.compiler_identity`]: ../internal/build/identity.tl
+[`internal.build.identity`]: ../internal/build/identity.tl
+[`internal.build.importer.analyzer_identity`]: ../internal/build/importer.tl
+[`internal.build.importer`]: ../internal/build/importer.tl
+[`internal.build.positions`]: ../internal/build/positions.tl
+[`internal.build.reboot.own_tool`]: ../internal/build/reboot.tl
+[`internal.build.reboot.checkout_exit`]: ../internal/build/reboot.tl
+[`internal.build.test_worker`]: ../internal/build/test_worker.tl
+[`internal.build.fix.format`]: ../internal/build/fix/format.tl
+[`internal.build.work`]: ../internal/build/work.tl
+[`internal.build.writer`]: ../internal/build/writer.tl
+[`internal/build/bom.tl`]: ../internal/build/bom.tl
+[`internal/build/bom/tl.pin`]: ../internal/build/bom/tl.pin
+[`internal/build/checker_declarations.tl`]: ../internal/build/checker_declarations.tl
+[`internal/build/closure_store.tl`]: ../internal/build/closure_store.tl
+[`internal/build/compile_grammar.tl`]: ../internal/build/compile_grammar.tl
+[`internal/build/declared_key.tl`]: ../internal/build/declared_key.tl
+[`internal/build/dispatched_features_test.tl`]: ../internal/build/dispatched_features_test.tl
+[`internal/build/driver.tl`]: ../internal/build/driver.tl
+[`internal/build/error_catalog.tl`]: ../internal/build/error_catalog.tl
+[`internal/build/identity.tl`]: ../internal/build/identity.tl
+[`internal/build/importer.tl`]: ../internal/build/importer.tl
+[`internal/build/key_parts.tl`]: ../internal/build/key_parts.tl
+[`internal/build/link_index.tl`]: ../internal/build/link_index.tl
+[`internal/build/patch.tl`]: ../internal/build/patch.tl
+[`internal/build/pipeline.tl`]: ../internal/build/pipeline.tl
+[`internal/build/rebuild_lock.tl`]: ../internal/build/rebuild_lock.tl
 [`cmd/cosmic/refresh.tl`]: ../cmd/cosmic/refresh.tl
-[`build/removed_fix.tl`]: ../build/removed_fix.tl
-[`build/seed.txt`]: ../build/seed.txt
-[`build/shared_compiles.tl`]: ../build/shared_compiles.tl
-[`build/syntax_contracts.tl`]: ../build/syntax_contracts.tl
-[`build/test.tl`]: ../build/test.tl
-[`build/test_key.tl`]: ../build/test_key.tl
-[`build/test_worker.tl`]: ../build/test_worker.tl
-[`build/vendor.tl`]: ../build/vendor.tl
+[`internal/build/removed_fix.tl`]: ../internal/build/removed_fix.tl
+[`internal/build/seed.txt`]: ../internal/build/seed.txt
+[`internal/build/shared_compiles.tl`]: ../internal/build/shared_compiles.tl
+[`internal/build/syntax_contracts.tl`]: ../internal/build/syntax_contracts.tl
+[`internal/build/test.tl`]: ../internal/build/test.tl
+[`internal/build/test_key.tl`]: ../internal/build/test_key.tl
+[`internal/build/test_worker.tl`]: ../internal/build/test_worker.tl
+[`internal/build/vendor.tl`]: ../internal/build/vendor.tl
 [`cmd/cosmic/verb_list.tl`]: ../cmd/cosmic/verb_list.tl
 [`cmd/cosmic/verb_spec.tl`]: ../cmd/cosmic/verb_spec.tl
-[`build/zig.tl`]: ../build/zig.tl
-[`build/zig_fetch.tl`]: ../build/zig_fetch.tl
+[`internal/build/zig.tl`]: ../internal/build/zig.tl
+[`internal/build/zig_fetch.tl`]: ../internal/build/zig_fetch.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/host_id.tl`]: ../ci/host_id.tl
 [`ci/orchestration.tl`]: ../ci/orchestration.tl
@@ -2018,9 +2018,9 @@ in [roadmap.md](roadmap.md).
 [`lang/prelude.d.tl`]: ../lang/prelude.d.tl
 [`lang/stdlib.d.tl`]: ../lang/stdlib.d.tl
 [`Proc.exit`]: ../cosmic/proc.tl
-[`schema.tables_digest`]: ../build/schema.tl
+[`schema.tables_digest`]: ../internal/build/schema.tl
 [`Server.serve`]: ../cosmic/http/server.tl
-[`Spec.tree`]: ../build/declared_key.tl
+[`Spec.tree`]: ../internal/build/declared_key.tl
 [`Store.bytecode`]: ../cosmic/store.tl
 [`Store.databases()`]: ../cosmic/store.tl
 [`Store.meta`]: ../cosmic/store.tl
@@ -2029,14 +2029,6 @@ in [roadmap.md](roadmap.md).
 [`Store.web_asset`]: ../cosmic/store.tl
 [`Test.policy`]: ../cosmic/test.tl
 
-[`build.identity.apart_from_tool`]: ../build/identity.tl
-[`build.pipeline`]: ../build/pipeline.tl
-[`build.refusals.uncarried_only`]: ../build/refusals.tl
-[`build/aws_lc.zig`]: ../build/aws_lc.zig
-[`build/embed.tl`]: ../build/embed.tl
-[`build/markers.tl`]: ../build/markers.tl
-[`build/positions.tl`]: ../build/positions.tl
-[`build/sandbox_probe.tl`]: ../build/sandbox_probe.tl
 [`Child.start`]: ../cosmic/child/init.tl
 [`core/http.h`]: ../core/http.h
 [`cosmic.codec`]: ../cosmic/codec.tl
@@ -2075,6 +2067,14 @@ in [roadmap.md](roadmap.md).
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.status`]: ../cosmic/fs.tl
+[`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
+[`internal.build.pipeline`]: ../internal/build/pipeline.tl
+[`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl
+[`internal/build/aws_lc.zig`]: ../internal/build/aws_lc.zig
+[`internal/build/embed.tl`]: ../internal/build/embed.tl
+[`internal/build/markers.tl`]: ../internal/build/markers.tl
+[`internal/build/positions.tl`]: ../internal/build/positions.tl
+[`internal/build/sandbox_probe.tl`]: ../internal/build/sandbox_probe.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.uuid`]: ../cosmic/rand.tl

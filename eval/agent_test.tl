@@ -971,7 +971,7 @@ local function own_runs(args: {string}): OwnRuns
     end,
     run = function(a: {string}, cwd: string, env: {string: string}?, _: integer): Agent.Output
       if a[1] == "/c" and a[2] == "--standalone" then
-        assert(a[3] == cwd .. "/build/paths.tl" and a[4] == cwd, table.concat(a, " "))
+        assert(a[3] == cwd .. "/internal/build/paths.tl" and a[4] == cwd, table.concat(a, " "))
         local e = assert(env)
         found[#found + 1] = e
         return { code = 0, stdout = "/tmp/scratch/build/abc\n", stderr = "" }

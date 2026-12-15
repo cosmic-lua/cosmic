@@ -11,8 +11,8 @@ local _ = require("cosmic.net") -- in the closure: the scripts require it
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local Udp = require("build.udp_fixture")
-local _ = require("build.standalone")
+local Udp = require("internal.build.udp_fixture")
+local _ = require("internal.build.standalone")
 
 --- The program itself, which runs the lookup; only a server on the loopback
 --- can respond.

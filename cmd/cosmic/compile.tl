@@ -1,5 +1,5 @@
 --- `cosmic compile`: Lua source for `.tl` files, one text per file, written by this binary's own carried compiler
---- ([`build.compile_grammar`]). It reads only the files it is given and the `cosmic.*` modules the binary carries, never the
+--- ([`internal.build.compile_grammar`]). It reads only the files it is given and the `cosmic.*` modules the binary carries, never the
 --- tree around them, so a released binary runs it in any directory: a release can compile the tool's own source with it,
 --- to seed a boot.
 ---
@@ -34,10 +34,10 @@
 local Verb = require("cmd.cosmic.help.compile")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local bare = require("build.bare")
-local exit_status = require("build.exit_status")
+local bare = require("internal.build.bare")
+local exit_status = require("internal.build.exit_status")
 local verb_spec = require("cmd.cosmic.verb_spec")
-local type Grammar = require("build.compile_grammar")
+local type Grammar = require("internal.build.compile_grammar")
 local type Ast = require("lang.ast")
 local type Scopes = require("lang.scopes")
 
@@ -224,15 +224,15 @@ function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
       end
       relative = below_root
     end
-    local name = require("build.compile_grammar").module_of(relative)
+    local name = require("internal.build.compile_grammar").module_of(relative)
     local declaration = base_of(path):match("%.d%.tl$") ~= nil
     local holder = holders[name]
     if holder ~= nil then
-      local Driver = require("build.driver")
+      local Driver = require("internal.build.driver")
       if holder_is_declaration[name] == declaration then
         local first, second = holder, path
         if second < first then first, second = second, first end
-        complain(require("build.analysis_schema").sharing(first .. " and " .. second, name) ..
+        complain(require("internal.build.analysis_schema").sharing(first .. " and " .. second, name) ..
             ", or compile them in two runs")
       elseif declaration then
         complain(Driver.pairing(path, holder, name))
@@ -263,9 +263,9 @@ function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
   end
 
   -- With no `.d.tl` named the files are checked as a standalone run checks one: its globals, its `cosmic.*` modules and
-  -- the warnings it refuses ([`build.pipeline`]'s `alone`). The exit contract stays: type errors are listed, not refused.
+  -- the warnings it refuses ([`internal.build.pipeline`]'s `alone`). The exit contract stays: type errors are listed, not refused.
   local alone: Grammar.Standalone? = nil
-  local Pipeline = require("build.pipeline")
+  local Pipeline = require("internal.build.pipeline")
   local options, options_why = Pipeline.alone()
   if options == nil then
     complain(options_why)
@@ -277,8 +277,8 @@ function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
     entries[#entries + 1] = { source.relative, source.text }
   end
   -- A declaration beside a source of its module, or one that says nothing of what it is, is refused as a build refuses it
-  -- ([`build.driver.declared`]); the files given are a project's, which has no declarations of the language.
-  local declared = require("build.driver").declared(entries, function(_path: string): boolean
+  -- ([`internal.build.driver.declared`]); the files given are a project's, which has no declarations of the language.
+  local declared = require("internal.build.driver").declared(entries, function(_path: string): boolean
     return false
   end, false)
   if declared ~= "" then
@@ -286,7 +286,7 @@ function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
     complain(declared)
     return exit_status.uncompiled
   end
-  local TreeProgram = require("build.tree_program")
+  local TreeProgram = require("internal.build.tree_program")
   local library = TreeProgram.library_modules(options.globals)
   local reserved = TreeProgram.reserved(entries, library)
   if reserved ~= "" then
@@ -294,7 +294,7 @@ function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
     return bare.refused
   end
   if #skipped == 0 then
-    local ProjectRefusals = require("build.project_refusals")
+    local ProjectRefusals = require("internal.build.project_refusals")
     alone = {
       globals = options.globals.sources, adjust = options.globals.adjust, library = library, standard = Pipeline.carried(),
       refusals = function(chunk: Ast.Chunk, scoped: Scopes.Scoped): {Grammar.Problem}
@@ -306,7 +306,7 @@ function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
       end,
     }
   end
-  local made = require("build.compile_grammar").compile(todo, nil, alone)
+  local made = require("internal.build.compile_grammar").compile(todo, nil, alone)
   local refused = false
   for _, compiled in ipairs(made) do
     for _, e in ipairs(compiled.syntax_errors) do

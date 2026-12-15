@@ -1,4 +1,4 @@
---- A `.tmpl` file is a module the build makes ([`build.derivation`]): its
+--- A `.tmpl` file is a module the build makes ([`internal.build.derivation`]): its
 --- import path is its path's, a refusal and a type error name the file's
 --- own line, and an edit to it makes the module again. Each test writes a
 --- small project into the temporary directory and compiles it with
@@ -8,10 +8,10 @@
 -- new grammar's, and the guarantee these tests hold, that a slot of the wrong safe type is refused, is the checker's.
 local Fs = require("cosmic.fs")
 local Html = require("cosmic.html")
-local GrammarMode = require("build.grammar_mode")
+local GrammarMode = require("internal.build.grammar_mode")
 local Test = require("cosmic.test")
-local importer = require("build.importer")
-local work = require("build.work")
+local importer = require("internal.build.importer")
+local work = require("internal.build.work")
 local profile_page = require("test.profile_page")
 local sample = require("test.profile_page_sample")
 

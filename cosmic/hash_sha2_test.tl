@@ -7,7 +7,7 @@
 --- every digest it makes: the vectors and the independent Lua SHA-256
 --- below hold both paths to the same results. The verdict is keyed by
 --- the processor features [`sys.cpu_features`] returns
---- (build/declared_key.tl), so each kind of processor runs this on its
+--- (internal/build/declared_key.tl), so each kind of processor runs this on its
 --- own path.
 
 local Codec = require("cosmic.codec")

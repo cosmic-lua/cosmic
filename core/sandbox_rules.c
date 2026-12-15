@@ -113,7 +113,7 @@ COSMIC_SYSCALL(mdwe, 0) {
  * (`restrict_self`) by grants none of which gives `x` at or above it --
  * and so hands its artifact's descriptor on to no child (core/spawn.c's `handed_on`):
  * none could be a relaunch of it. A worker of `cosmic test` whose
- * module does not declare `tool` is held so (build/test_hold.tl)
+ * module does not declare `tool` is held so (internal/build/test_hold.tl)
  * before its test loads.
  *
  * Such a process is made undumpable too ([`keep_artifact`]), so what it
@@ -1866,7 +1866,7 @@ COSMIC_SYSCALL(restrict_self, 2) {
   lua_pop(L, 1);
   /* `sockets` and `pids` leave sockets, and the calls that name another
    * process by pid, to the hold the process is under already, which the
-   * caller has checked (build/test_hold.tl): the filter allows unix and
+   * caller has checked (internal/build/test_hold.tl): the filter allows unix and
    * inet sockets and the ruleset handles no TCP or UDP right, and the filter
    * lets getpgid, getsid, setpgid and capget take any pid. Filters and
    * rulesets stack, so what the earlier hold refuses stays refused. */

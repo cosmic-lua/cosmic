@@ -14,7 +14,7 @@ local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
-local _ = require("build.standalone")
+local _ = require("internal.build.standalone")
 local type Failure = require("cosmic.failure")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, requires = { "unix_socket" } }

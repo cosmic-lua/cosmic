@@ -22,8 +22,8 @@ local Store = require("cosmic.store")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local ChildPolicy = require("build.child_policy_fixture")
-local fixture = require("build.child_policy_database_fixture")
+local ChildPolicy = require("internal.build.child_policy_fixture")
+local fixture = require("internal.build.child_policy_database_fixture")
 
 --- [`Store.seal`] reads the rows of every module it carries through
 --- [`Store.databases()`], which a worker without the store is not given (the

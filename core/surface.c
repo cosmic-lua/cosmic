@@ -600,7 +600,7 @@ static int compiled_load (lua_State *L) {
   return 1;
 }
 
-/* `load` for bytecode the tree dumped itself (build.lua_tail's checks of
+/* `load` for bytecode the tree dumped itself (internal.build.lua_tail's checks of
  * what it wrote, and the tests of the dump format and the class forms):
  * the binary chunk at argument 1, as the chunk named by argument 2, with
  * the table at argument 3 as its environment. Lua checks no bytecode, so
@@ -643,7 +643,7 @@ static const char internal_prefix[] = "cosmic.internal";
 /* Lua's `require` (upvalue 1), except that a module under
  * `cosmic.internal` is refused to a chunk the global `load` built. The
  * checker refuses such a `require` in a project's code
- * (build/project_refusals.tl), but no checker read the text a program
+ * (internal/build/project_refusals.tl), but no checker read the text a program
  * hands to `load`, which may name any module through a `require` its
  * environment holds. The caller is the first Lua function below this
  * call, so `pcall(require, name)` is held too, and so is a coroutine

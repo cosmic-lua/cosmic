@@ -6,7 +6,7 @@
 manifest entries, corrupting core ranges, and related operations. Run it as
 `cosmic test/portable/tool.tl SUBCOMMAND ARGS...`. `init.tl` ([`test.portable`]) is
 the reusable v2 artifact reader and writer-input helper used by `tool.tl` and
-the [`build/artifact.tl`] fixtures.
+the [`internal/build/artifact.tl`] fixtures.
 
 Product assembly, transport validation, the cross-language format contract,
 launcher construction and regression, runtime construction and regression,
@@ -90,7 +90,7 @@ still rejects a corrupt selected range while extracting it; and three
 atomic races at the FIFO pause -- replace, unlink, and a pre-open mismatched
 replacement that must be rejected rather than falling back to "no tree to
 boot". Atomic replacement and unlink at that pause prove both VFS and the
-trusted [`build.artifact`] prefix capability keep reading the retained
+trusted [`internal.build.artifact`] prefix capability keep reading the retained
 artifact descriptor; writing that same inode in place remains unsupported
 and is deliberately not presented as safe. It finishes with informational
 cold/warm entry-timing observations that set no threshold.
@@ -119,7 +119,7 @@ in all supported platform environments.
 `self_rebuild_test.tl` archives a fresh `git archive HEAD` tree per case
 (`COSMIC_FIXTURE_ROOT`) and places the fixture-only runtime
 (`COSMIC_FIXTURE_RUNTIME`) as its tool, in the build directory its
-[`build/paths.tl`] names. Each child selects only
+[`internal/build/paths.tl`] names. Each child selects only
 `embed_test.tl`, so unrelated tests remain untouched and cannot run. It uses
 the same fixture-only startup pause to
 rename and unlink the artifact after descriptor adoption. In each case a
@@ -130,7 +130,7 @@ the retained prefix and cache entry count, and its bytes change. A subsequent
 core input edit ([`core/startup.h`]) is refused, under `COSMIC_AUTO_BOOT=0`,
 with the named `bin/zig build boot` remedy and touches neither the artifact
 nor the cache. Three further cases -- an edited [`vendor/lua/PIN`], an
-edited [`lang/check/init.tl`] and an edited [`build/launcher.tl`] -- are refused
+edited [`lang/check/init.tl`] and an edited [`internal/build/launcher.tl`] -- are refused
 outright, before [`test.run`] or the artifact is ever reached. A last,
 dependency-free case exercises the prefix comparison itself: an exact match, a
 too-short program, and a single mutated byte.
@@ -144,14 +144,14 @@ runs on `alpine-x86_64` (musl/BusyBox, in its job container), on
 scheduled and a manual run (`COSMIC_CI_PORTABLE_SUITE` in ci.yml). Its isolated project and
 command contracts are documented in `ci`.
 
-[`build.artifact`]: ../../build/artifact.tl
-[`build/artifact.tl`]: ../../build/artifact.tl
-[`build/launcher.tl`]: ../../build/launcher.tl
-[`build/paths.tl`]: ../../build/paths.tl
 [`core/portable.c`]: ../../core/portable.c
 [`core/startup.h`]: ../../core/startup.h
+[`internal.build.artifact`]: ../../internal/build/artifact.tl
+[`internal/build/artifact.tl`]: ../../internal/build/artifact.tl
+[`internal/build/launcher.tl`]: ../../internal/build/launcher.tl
+[`internal/build/paths.tl`]: ../../internal/build/paths.tl
 [`lang/check/init.tl`]: ../../lang/check/init.tl
 [`RuntimeSetup.build`]: ../../ci/runtime_setup.tl
 [`test.portable`]: init.tl
-[`test.run`]: ../../build/test.tl
+[`test.run`]: ../../internal/build/test.tl
 [`vendor/lua/PIN`]: ../../vendor/lua/PIN

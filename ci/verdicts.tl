@@ -1,6 +1,6 @@
 --- The test verdicts a leg keeps from one run to the next: the
 --- directory of the file COSMIC_VERDICT_CACHE names
---- (build/shared_verdicts.tl in the candidate), which ci.yml restores
+--- (internal/build/shared_verdicts.tl in the candidate), which ci.yml restores
 --- before the leg's suites and saves after them. It holds `verdicts.db`,
 --- the native suite's and the portable suite's alike;
 --- `fixtures.db`, the sandboxed fixtures' (ci/orchestration.tl's
@@ -17,7 +17,7 @@
 --- push to main, which runs the whole portable suite. Locally nothing
 --- trims but age and the bound (`cosmic cache trim verdicts PATH`). A row is keyed by
 --- everything its test was given, the harness and the runtime among
---- them, which every change to build/ moves. So most of what a file
+--- them, which every change to internal/build/ moves. So most of what a file
 --- holds is under keys no later run reaches, and a leg's save of both
 --- carried some 42 MB compressed each main push into the repository's
 --- cache, which holds 10 GB in all, the zig caches among them. A leg

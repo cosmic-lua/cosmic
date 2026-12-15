@@ -9,7 +9,7 @@ local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
-local artifact = require("build.artifact")
+local artifact = require("internal.build.artifact")
 local fixture = require("test.portable")
 local probe = require("test.portable.probe")
 
@@ -233,7 +233,7 @@ local function product_extract(argv: {string}): integer
 end
 
 --- Checks that DATABASE holds the bytes of the database PROGRAM carries
---- ([`build.artifact`]'s `split`): the product's cosmic.db, which the
+--- ([`internal.build.artifact`]'s `split`): the product's cosmic.db, which the
 --- runtime setup writes its artifacts from, is the one its cosmic runs
 --- on, so a fixture keyed by those artifacts is keyed by what it runs.
 local function product_database(argv: {string}): integer

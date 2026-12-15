@@ -5,7 +5,7 @@
 --- (core/testing.h), and CI runs this suite on it; on any other the
 --- walk returns at once.
 
-local AllocationFixture = require("build.allocation_fixture")
+local AllocationFixture = require("internal.build.allocation_fixture")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")

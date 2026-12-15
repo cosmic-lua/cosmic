@@ -1,7 +1,7 @@
 --- [`Net.Shutdown`] is the enum "read" | "write" | "both": a `shutdown` that
 --- names a direction there is not does not compile, and the three there are,
 --- written as plain strings, do.
-local Snippet = require("build.snippet_fixture")
+local Snippet = require("internal.build.snippet_fixture")
 local Test = require("cosmic.test")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }

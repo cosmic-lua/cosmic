@@ -13,7 +13,7 @@ local Hash = require("cosmic.hash")
 local Shape = require("cosmic.shape")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
-local pinned_launcher = require("build.pinned_launcher")
+local pinned_launcher = require("internal.build.pinned_launcher")
 local release = require("cmd.cosmic.release")
 local sys = require("cosmic.sys")
 
@@ -467,7 +467,7 @@ local function test_pin_to_a_dash_prints_it(tmp: string)
   assert(#assert(Fs.list(tmp)) == 0, "no file is written")
 end
 
---- `launcher` sets a project up: the launcher [`build.pinned_launcher`]
+--- `launcher` sets a project up: the launcher [`internal.build.pinned_launcher`]
 --- writes for the file's name, executable, and beside it the pin `pin`
 --- writes, each only once the binary's bytes check.
 local function test_launcher_writes_the_script_and_its_pin(tmp: string)

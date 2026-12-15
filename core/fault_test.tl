@@ -11,7 +11,7 @@
 --- walks a fault in a fresh process, which starts this program, is in
 --- core/fault_tool_test.tl.
 
-local AllocationFixture = require("build.allocation_fixture")
+local AllocationFixture = require("internal.build.allocation_fixture")
 local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
 local testing = require("cosmic.internal.testing")

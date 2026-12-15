@@ -548,8 +548,8 @@ local function test_one_run_reports_every_problem()
 end
 
 local function test_an_error_names_the_file()
-  local e = Lexer.lex("@", "build/x.tl").errors[1]
-  assert(e ~= nil and e.filename == "build/x.tl")
+  local e = Lexer.lex("@", "internal/build/x.tl").errors[1]
+  assert(e ~= nil and e.filename == "internal/build/x.tl")
 end
 
 --- One source for each code, whose first error has that code.

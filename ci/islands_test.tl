@@ -28,17 +28,17 @@ end
 
 --- The list is one path a line: comments, a CR, white space and blank lines are not paths.
 local function test_the_list_is_one_path_a_line_without_comments_or_white_space()
-  local paths = Islands.paths("# why\n\nbuild/a.tl  # trailing\r\n  build/b.tl \n\t\nci/\n# build/c.tl\n")
-  assert(#paths == 3 and paths[1] == "build/a.tl" and paths[2] == "build/b.tl" and paths[3] == "ci/",
+  local paths = Islands.paths("# why\n\ninternal/build/a.tl  # trailing\r\n  internal/build/b.tl \n\t\nci/\n# internal/build/c.tl\n")
+  assert(#paths == 3 and paths[1] == "internal/build/a.tl" and paths[2] == "internal/build/b.tl" and paths[3] == "ci/",
     table.concat(paths, ","))
 end
 
---- build/paths.tl is run by the driver's own path (the build directory's resolver), so the list must name it.
+--- internal/build/paths.tl is run by the driver's own path (the build directory's resolver), so the list must name it.
 local function test_the_resolver_of_the_build_directory_must_be_listed(tmp: string)
-  local root = checkout(tmp, { ["ci/bootstrap-files.txt"] = "build/zig.tl\n", ["build/zig.tl"] = "return 1\n", ["build/paths.tl"] = "return 1\n" })
+  local root = checkout(tmp, { ["ci/bootstrap-files.txt"] = "internal/build/zig.tl\n", ["internal/build/zig.tl"] = "return 1\n", ["internal/build/paths.tl"] = "return 1\n" })
   local files, why = Islands.files(root)
-  assert(files == nil and why:find("build/paths.tl is run on the pinned release's binary", 1, true) == 1, tostring(why))
-  assert(Fs.write(root .. "/ci/bootstrap-files.txt", "build/zig.tl\nbuild/paths.tl\n"))
+  assert(files == nil and why:find("internal/build/paths.tl is run on the pinned release's binary", 1, true) == 1, tostring(why))
+  assert(Fs.write(root .. "/ci/bootstrap-files.txt", "internal/build/zig.tl\ninternal/build/paths.tl\n"))
   assert(Islands.files(root) ~= nil)
 end
 
@@ -47,20 +47,20 @@ end
 local function test_a_script_is_checked_and_not_run(tmp: string)
   local marker = tmp .. "/ran"
   local root = checkout(tmp, {
-    ["build/ok.tl"] = 'local Fs = require("cosmic.fs")\nassert(Fs.write("' .. marker .. '", "ran"))\nreturn function(_: {string}): integer return 0 end\n',
-    ["build/syntax.tl"] = "local x: integer =\n",
-    ["build/typed.tl"] = 'local x: integer = "a"\nprint(x)\n',
-    ["build/crash.tl"] = 'error("no such module")\n',
-    ["build/exits.tl"] = "return function(_: {string}): integer return 7 end\n",
+    ["internal/build/ok.tl"] = 'local Fs = require("cosmic.fs")\nassert(Fs.write("' .. marker .. '", "ran"))\nreturn function(_: {string}): integer return 0 end\n',
+    ["internal/build/syntax.tl"] = "local x: integer =\n",
+    ["internal/build/typed.tl"] = 'local x: integer = "a"\nprint(x)\n',
+    ["internal/build/crash.tl"] = 'error("no such module")\n',
+    ["internal/build/exits.tl"] = "return function(_: {string}): integer return 7 end\n",
   })
-  local report = Islands.check(root, { "build/ok.tl", "build/syntax.tl", "build/typed.tl", "build/crash.tl", "build/exits.tl" }, Env.all())
+  local report = Islands.check(root, { "internal/build/ok.tl", "internal/build/syntax.tl", "internal/build/typed.tl", "internal/build/crash.tl", "internal/build/exits.tl" }, Env.all())
   local complaints, checked = report.complaints, report.checked
   assert(checked == 5, tostring(checked))
   assert(#complaints == 2, table.concat(complaints, "\n"))
   local syntax, typed = assert(complaints[1]), assert(complaints[2])
-  assert(syntax:find("build/syntax.tl (listed in ci/bootstrap-files.txt): ", 1, true) == 1, syntax)
-  assert(syntax:find("build/syntax.tl:2:", 1, true) ~= nil, syntax)
-  assert(typed:find("build/typed.tl (listed in ci/bootstrap-files.txt): ", 1, true) == 1, typed)
+  assert(syntax:find("internal/build/syntax.tl (listed in ci/bootstrap-files.txt): ", 1, true) == 1, syntax)
+  assert(syntax:find("internal/build/syntax.tl:2:", 1, true) ~= nil, syntax)
+  assert(typed:find("internal/build/typed.tl (listed in ci/bootstrap-files.txt): ", 1, true) == 1, typed)
   assert(typed:find("(not_assignable)", 1, true) ~= nil, typed)
   assert(typed:find("use only APIs of the pinned release, or move the pin", 1, true) ~= nil, typed)
   assert(assert(Fs.status(marker)).exists == false, "a script was run")
@@ -70,9 +70,9 @@ end
 --- view.
 local function test_a_write_to_a_view_is_a_complaint(tmp: string)
   local root = checkout(tmp, {
-    ["build/view.tl"] = 'local lines: {string} = {}\nlines[#lines + 1] = "x"\nprint(#lines)\n',
+    ["internal/build/view.tl"] = 'local lines: {string} = {}\nlines[#lines + 1] = "x"\nprint(#lines)\n',
   })
-  local report = Islands.check(root, { "build/view.tl" }, Env.all())
+  local report = Islands.check(root, { "internal/build/view.tl" }, Env.all())
   assert(#report.complaints == 1 and assert(report.complaints[1]):find("(view_written)", 1, true) ~= nil,
     table.concat(report.complaints, "\n"))
 end
@@ -80,38 +80,38 @@ end
 --- The list is read, and an entry whose file is gone is refused, so that the list cannot rot.
 local function test_a_stale_entry_is_refused(tmp: string)
   local root = checkout(tmp, {
-    ["ci/bootstrap-files.txt"] = "# why\nbuild/zig.tl\nbuild/paths.tl\nbuild/gone.tl\n",
-    ["build/zig.tl"] = "return 1\n", ["build/paths.tl"] = "return 1\n",
+    ["ci/bootstrap-files.txt"] = "# why\ninternal/build/zig.tl\ninternal/build/paths.tl\ninternal/build/gone.tl\n",
+    ["internal/build/zig.tl"] = "return 1\n", ["internal/build/paths.tl"] = "return 1\n",
   })
   local files, why = Islands.files(root)
   assert(files == nil, "a stale entry was accepted")
-  assert(why:find("ci/bootstrap-files.txt lists build/gone.tl, which is not in the checkout: remove the stale entry", 1, true) == 1, why)
-  assert(Fs.write(root .. "/ci/bootstrap-files.txt", "build/zig.tl\nbuild/paths.tl\n"))
+  assert(why:find("ci/bootstrap-files.txt lists internal/build/gone.tl, which is not in the checkout: remove the stale entry", 1, true) == 1, why)
+  assert(Fs.write(root .. "/ci/bootstrap-files.txt", "internal/build/zig.tl\ninternal/build/paths.tl\n"))
   local listed = assert(Islands.files(root))
-  assert(#listed == 2 and listed[1] == "build/zig.tl")
+  assert(#listed == 2 and listed[1] == "internal/build/zig.tl")
 end
 
---- B1: a `standalone(` call of build/zig.tl runs a file on the pinned binary, which the list must hold; one whose file is
+--- B1: a `standalone(` call of internal/build/zig.tl runs a file on the pinned binary, which the list must hold; one whose file is
 --- not a string literal on its line (the name on the next line, or in a variable) is refused, every call site being
 --- counted, and a comment is no call.
 local function test_the_calls_of_zig_are_listed_and_all_read(tmp: string)
   local root = checkout(tmp, {
-    ["ci/bootstrap-files.txt"] = "build/zig.tl\nbuild/paths.tl\n",
-    ["build/paths.tl"] = "return 1\n",
-    ["build/zig.tl"] = "-- standalone(root, \"build/x.tl\", words)\nlocal function standalone(a: string)\nend\nstandalone(root, \"build/fetch.tl\", w)\n",
+    ["ci/bootstrap-files.txt"] = "internal/build/zig.tl\ninternal/build/paths.tl\n",
+    ["internal/build/paths.tl"] = "return 1\n",
+    ["internal/build/zig.tl"] = "-- standalone(root, \"internal/build/x.tl\", words)\nlocal function standalone(a: string)\nend\nstandalone(root, \"internal/build/fetch.tl\", w)\n",
   })
   local files, why = Islands.files(root)
   assert(files == nil, "a run not listed was accepted")
-  assert(why:find("build/fetch.tl is run on the pinned release's binary", 1, true) == 1, why)
+  assert(why:find("internal/build/fetch.tl is run on the pinned release's binary", 1, true) == 1, why)
   local forms = {
-    'local r = standalone(root,\n  "build/fetch.tl", words)\n',
-    'local script = "build/fetch.tl"\nlocal r = standalone(root, script, words)\n',
+    'local r = standalone(root,\n  "internal/build/fetch.tl", words)\n',
+    'local script = "internal/build/fetch.tl"\nlocal r = standalone(root, script, words)\n',
   }
   for _, form in ipairs(forms) do
-    assert(Fs.write(root .. "/build/zig.tl", form))
+    assert(Fs.write(root .. "/internal/build/zig.tl", form))
     files, why = Islands.files(root)
     assert(files == nil, "a call that is not read was accepted: " .. form)
-    assert(why:find("^build/zig.tl:%d+: calls standalone%( with a file that is not a string literal") ~= nil, why)
+    assert(why:find("^internal/build/zig.tl:%d+: calls standalone%( with a file that is not a string literal") ~= nil, why)
   end
 end
 
@@ -138,30 +138,30 @@ end
 --- A listed file that is not there is no clean file: the check says why it stopped, though it said no finding.
 local function test_a_listed_file_that_is_missing_is_a_complaint(tmp: string)
   local root = checkout(tmp, {})
-  local report = Islands.check(root, { "build/missing.tl" }, Env.all())
+  local report = Islands.check(root, { "internal/build/missing.tl" }, Env.all())
   assert(#report.complaints == 1, table.concat(report.complaints, "\n"))
   local missing = assert(report.complaints[1])
-  assert(missing:find("build/missing.tl (listed in ci/bootstrap-files.txt): exited 1 with --check, not 0: ", 1, true) == 1, missing)
+  assert(missing:find("internal/build/missing.tl (listed in ci/bootstrap-files.txt): exited 1 with --check, not 0: ", 1, true) == 1, missing)
   assert(missing:find("No such file or directory", 1, true) ~= nil, missing)
 end
 
 --- Each refusal and the pass, through the command.
 local function test_the_command_fails_for_a_refused_script_a_stale_entry_and_a_missing_list(tmp: string)
   local root = checkout(tmp, {
-    ["ci/bootstrap-files.txt"] = "build/zig.tl\nbuild/patch.tl\neval/result.tl\nbuild/paths.tl\n",
-    ["build/paths.tl"] = clean(),
-    ["build/zig.tl"] = 'local note = \'standalone(root, "build/patch.tl", args)\'\nprint(note)\n' .. clean(),
-    ["build/patch.tl"] = clean(),
+    ["ci/bootstrap-files.txt"] = "internal/build/zig.tl\ninternal/build/patch.tl\neval/result.tl\ninternal/build/paths.tl\n",
+    ["internal/build/paths.tl"] = clean(),
+    ["internal/build/zig.tl"] = 'local note = \'standalone(root, "internal/build/patch.tl", args)\'\nprint(note)\n' .. clean(),
+    ["internal/build/patch.tl"] = clean(),
     ["eval/result.tl"] = clean(),
   })
   assert(Islands.verdict(root) == 0)
-  assert(Fs.write(root .. "/build/zig.tl", "return\n  =\n"))
+  assert(Fs.write(root .. "/internal/build/zig.tl", "return\n  =\n"))
   assert(Islands.verdict(root) == 1)
-  assert(Fs.write(root .. "/build/zig.tl", clean()))
-  assert(Fs.write(root .. "/ci/islands.txt", "build/zig.tl\n"))
+  assert(Fs.write(root .. "/internal/build/zig.tl", clean()))
+  assert(Fs.write(root .. "/ci/islands.txt", "internal/build/zig.tl\n"))
   assert(Islands.verdict(root) == 1)
   assert(Fs.write(root .. "/ci/islands.txt", "\n"))
-  assert(Fs.write(root .. "/ci/bootstrap-files.txt", "build/zig.tl\nbuild/paths.tl\nbuild/gone.tl\n"))
+  assert(Fs.write(root .. "/ci/bootstrap-files.txt", "internal/build/zig.tl\ninternal/build/paths.tl\ninternal/build/gone.tl\n"))
   assert(Islands.verdict(root) == 1)
   assert(Fs.remove(root .. "/ci/bootstrap-files.txt"))
   assert(Islands.verdict(root) == 1)

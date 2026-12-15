@@ -3,7 +3,7 @@
 --- "proc", a pid namespace and a /proc of its own; `loopback` and `u`
 --- grants, which give it a network namespace of its own. The kernel's own
 --- verdict on live children: the child is a fake built from
---- build/child_policy_fake.tl, a static program that runs the case its
+--- internal/build/child_policy_fake.tl, a static program that runs the case its
 --- args name, so a refusal shows as a case that fails. They need a sandbox that nests (`requires`): where the
 --- platform has none they are not applicable, and where this host gives no
 --- user namespace, Landlock or seccomp each skips itself (Test.skip). The
@@ -17,10 +17,10 @@ local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
-local searchable = require("build.searchable")
+local searchable = require("internal.build.searchable")
 local Fake = require("cosmic.fake")
-local unix_socket = require("build.unix_socket")
-local ChildPolicy = require("build.child_policy_fixture")
+local unix_socket = require("internal.build.unix_socket")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 
 --- The temporary directory, and a loopback address for the host's own
 --- listener the child must not reach. `nests`: a policy's isolation makes

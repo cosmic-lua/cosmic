@@ -1,7 +1,7 @@
 --- `cosmic refresh`: a copy of a cosmic binary whose data is newer.
 ---
 --- A binary carries data the build read from the tree -- the CA roots
---- it trusts ([`build.roots`]), the time zones [`cosmic.time`] falls back
+--- it trusts ([`internal.build.roots`]), the time zones [`cosmic.time`] falls back
 --- on -- and that data goes stale on its own schedule, not the code's.
 --- This rewrites the database an executable carries ([`artifact.split`])
 --- with each dataset replaced from a newer release, and puts it back
@@ -11,7 +11,7 @@
 --- binary it reads is never written.
 ---
 --- Each dataset is one entry of `datasets`: the component its
---- release is recorded under in the bill of materials ([`build.bom`]),
+--- release is recorded under in the bill of materials ([`internal.build.bom`]),
 --- how to fetch the newest release upstream, and how to read one --
 --- fetched, or a file given on the command line -- into the rows the
 --- binary carries. It is read with the very functions a boot reads the
@@ -40,19 +40,19 @@ local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
 local Clock = require("cosmic.clock")
 local Time = require("cosmic.time")
-local Vendor = require("build.vendor")
-local artifact = require("build.artifact")
+local Vendor = require("internal.build.vendor")
+local artifact = require("internal.build.artifact")
 local type raw_store = require("cosmic.internal.store")
-local bind = require("build.bind")
-local clock = require("build.clock")
-local onecrl = require("build.onecrl")
-local roots = require("build.roots")
-local work = require("build.work")
+local bind = require("internal.build.bind")
+local clock = require("internal.build.clock")
+local onecrl = require("internal.build.onecrl")
+local roots = require("internal.build.roots")
+local work = require("internal.build.work")
 
-local logger = require("build.logger")
+local logger = require("internal.build.logger")
 local log = logger.log
 local verb_spec = require("cmd.cosmic.verb_spec")
-local plural = require("build.plural")
+local plural = require("internal.build.plural")
 
 local record refresh
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.

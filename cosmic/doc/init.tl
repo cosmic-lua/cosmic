@@ -126,7 +126,7 @@ function Doc.view(databases: {Sqlite.Handle}, public?: {boolean}): (Doc.View) | 
 end
 
 --- Returns the documentation of the project's last build as a `cmd/<name>/main.tl` run from its source would
---- carry it built ([`build.embed`]), in place of `db`, the store's connection to that build. The run names the
+--- carry it built ([`internal.build.embed`]), in place of `db`, the store's connection to that build. The run names the
 --- program and the build ([`cosmic.internal.source_run`]'s `main` and `projection`). What it carries: the docs of
 --- each module it carries that any module may require, or that sits under its own `cmd/<name>/` (the main, a
 --- test, an example and one under `internal/` aside), and the guides, its own in place of the project's of the
@@ -137,7 +137,7 @@ end
 --- schema, a `public_modules` and a `docs` of those rows, an `examples` of the examples of those modules and a
 --- `catalog` of the rows of every module it carries, as its build carries them, each with the stored table's
 --- indexes; and the index of each (`docs_fts`, `examples_fts`, `catalog_fts`) and the words `docs_words` of that
---- `docs`, as the program's build makes them of the rows it carries ([`build.schema`]'s `rebuild`), so a word
+--- `docs`, as the program's build makes them of the rows it carries ([`internal.build.schema`]'s `rebuild`), so a word
 --- is searched, ranked and put right among them alone. They stand in for the stored ones in every statement here
 --- that does not name its schema. `db` itself for any other run, and for a database that does not hold the main
 --- (the tool's own). Nil and why where the build cannot be read so.
@@ -160,7 +160,7 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
   local own = "cmd." .. name .. "."
   local own_guides = own .. "doc.guides."
   -- The module the program names as its pages, which its build carries for being named
-  -- ([`build.embed`]'s `pages_named`) where it is the project's, and none a program would not carry for its own:
+  -- ([`internal.build.embed`]'s `pages_named`) where it is the project's, and none a program would not carry for its own:
   -- the rule [`embed.database`] holds a build to, which a change to one changes in both.
   local paged = "(m.path = " .. Sqlite.literal(pages or "") .. " AND m.kind = 'module' AND " ..
     "instr('/' || m.file, '/internal/') = 0 AND (m.path NOT GLOB 'cmd.*' OR substr(m.path, 1, " .. tostring(#own) ..
@@ -222,7 +222,7 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
     end
   end
   -- The examples of the modules it documents, and the catalog of every module it carries, as its build carries
-  -- them ([`build.embed`]'s `copy_documentation`, and its catalog of the modules it carries).
+  -- them ([`internal.build.embed`]'s `copy_documentation`, and its catalog of the modules it carries).
   statements[#statements + 1] = "INSERT INTO temp.examples SELECT * FROM main.examples " ..
     "WHERE module IN (SELECT path FROM temp.public_modules) ORDER BY id"
   statements[#statements + 1] = "INSERT INTO temp.catalog SELECT * FROM main.catalog " ..
@@ -236,7 +236,7 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
     symbols.guide_module("d.module") .. " AND NOT EXISTS (SELECT 1 FROM main.docs o WHERE o.symbol = '' AND " ..
     "o.module = " .. Sqlite.literal(own_guides) .. " || substr(d.module, 12))) ORDER BY d.id"
   -- And the rows of a type a module it documents aliases from a module it keeps to itself, and of its members, as
-  -- its build carries them ([`build.embed`]'s `copy_documentation`).
+  -- its build carries them ([`internal.build.embed`]'s `copy_documentation`).
   statements[#statements + 1] = "INSERT INTO temp.docs (" .. table.concat(names, ", ") .. ") SELECT " ..
     table.concat(names, ", ") .. " FROM main.docs d WHERE d.id IN (SELECT d.id FROM main.docs d JOIN " ..
     "(SELECT b.requires, b.name, p.signature FROM main.docs p JOIN main.bound b ON b.path = p.module WHERE " ..
@@ -244,7 +244,7 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
     ") a ON a.requires = d.module WHERE d.module NOT IN (SELECT path FROM temp.public_modules) AND " ..
     "d.symbol <> '' AND " .. symbols.reached_by_alias("d", "a") .. ") ORDER BY d.id"
   -- The index of each and the words of those rows: each stored index made again in `temp`, where its content
-  -- table is the one above, and the words counted as [`build.schema`]'s `rebuild` counts them, unstemmed.
+  -- table is the one above, and the words counted as [`internal.build.schema`]'s `rebuild` counts them, unstemmed.
   for _, row in ipairs(indexes) do
     local index_name = row:text(1)
     local sql = row:text(2)

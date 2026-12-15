@@ -196,7 +196,7 @@ end
 --- it -- double-quoted strings, a space after each `:` and before each
 --- `#`, keys such as `on` that YAML reads as booleans quoted -- reads
 --- with `json5` and `hash_comments`, and GitHub reads the same text as
---- YAML. build/workflows_test.tl holds the tree's own workflows to that
+--- YAML. internal/build/workflows_test.tl holds the tree's own workflows to that
 --- subset.
 function Example.yaml_flow_style()
   local workflow = [[

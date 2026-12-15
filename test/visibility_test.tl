@@ -1,4 +1,4 @@
---- Proves the privacy by position [`build.positions`] enforces on every
+--- Proves the privacy by position [`internal.build.positions`] enforces on every
 --- directory in the tree, not only cosmic's own, end to end through
 --- [`importer.compile`]. A directory's own `init.tl` is the one path in
 --- from outside, and only a file inside the directory may require a
@@ -13,10 +13,10 @@
 --- in one pass.
 
 local Fs = require("cosmic.fs")
-local importer = require("build.importer")
-local Pipeline = require("build.pipeline")
+local importer = require("internal.build.importer")
+local Pipeline = require("internal.build.pipeline")
 local Test = require("cosmic.test")
-local work = require("build.work")
+local work = require("internal.build.work")
 -- Names what the last test's fixtures require, so that the test's store carries the package with its private modules.
 local type _ = require("cosmic.web")
 local type _ = require("cosmic.web.input")

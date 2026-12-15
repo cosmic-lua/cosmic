@@ -86,7 +86,7 @@
  * `relay_chunks`). One that names no such descriptor of its own -- a
  * child started with the relay closed, as [`Child.start`] closes what it
  * is not given -- is as none, and COSMIC_PROFILE decides. A test runner
- * hands one to each sandboxed worker ([`build.test_worker`]), whose root a
+ * hands one to each sandboxed worker ([`internal.build.test_worker`]), whose root a
  * profile directory would put a host directory in. */
 void cosmic_profile_prepare (int argc, char **argv);
 

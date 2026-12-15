@@ -4,19 +4,19 @@
 --- noticed, and how a change to what the build stores is judged by
 --- what it costs.
 
-local build_paths = require("build.paths")
+local build_paths = require("internal.build.paths")
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local quoted = Sqlite.identifier
-local clock = require("build.clock")
-local narrow = require("build.narrow")
-local plural = require("build.plural")
-local reboot = require("build.reboot")
-local work = require("build.work")
+local clock = require("internal.build.clock")
+local narrow = require("internal.build.narrow")
+local plural = require("internal.build.plural")
+local reboot = require("internal.build.reboot")
+local work = require("internal.build.work")
 
-local logger = require("build.logger")
+local logger = require("internal.build.logger")
 local log = logger.log
 local verb_spec = require("cmd.cosmic.verb_spec")
 
@@ -276,7 +276,7 @@ end
 --- those tests. The coverage rows counted are every kept run's, not only
 --- the latest.
 --- @param argv the command line, re-entered if this binary embeds a
----   stale copy of [`cmd.cosmic.db`] itself -- see [`build.reboot.stale_exit`]
+---   stale copy of [`cmd.cosmic.db`] itself -- see [`internal.build.reboot.stale_exit`]
 local function run(argv: {string}): integer
   local started = Clock.monotonic_ns()
   local parsed, parse_trouble = Flags.parse(argv, 2, {})
@@ -364,9 +364,9 @@ local function run(argv: {string}): integer
     end
   end
   -- The stores of test modules' closures a sandboxed `cosmic test`
-  -- gives its workers ([`build.closure_store`]'s `write`), as a whole:
+  -- gives its workers ([`internal.build.closure_store`]'s `write`), as a whole:
   -- not the store of no module beside them (`base-<address>.db`,
-  -- build.test_key's `base_name`), which the census digests and no worker
+  -- internal.build.test_key's `base_name`), which the census digests and no worker
   -- is given.
   if #paths == 0 then
     local stores = layout.stores

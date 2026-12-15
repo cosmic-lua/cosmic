@@ -1,6 +1,6 @@
---- The `lsp` verb's registration: the server is [`build.lsp`], whose `run` reads the command line.
+--- The `lsp` verb's registration: the server is [`internal.build.lsp`], whose `run` reads the command line.
 
-local lsp = require("build.lsp")
+local lsp = require("internal.build.lsp")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 local record verb
@@ -19,7 +19,7 @@ verb.spec = {
   -- ([`reboot.unchecked`]) serves the stubs last staged, or none, until it is
   -- restarted. Only a session over standard input and output holds its tool to
   -- the tree at each stage ([`reboot.recheck`]), handing itself to the rebuilt
-  -- tool that replaces the process ([`build.lsp.handoff`]); a listener's
+  -- tool that replaces the process ([`internal.build.lsp.handoff`]); a listener's
   -- process serves many editors, and replacing it would end every connection
   -- but the one that asked. It waits on a hand-over of every connection's
   -- session, which a listener with the sockets inherited (`SO_REUSEPORT` or a
@@ -38,8 +38,8 @@ verb.spec = {
     "2 for a command line it refuses",
   passthrough = "it serves until its editor exits, which a case of the verb list cannot be",
   guide = "none: an editor starts it, not a person",
-  tests = { "build.lsp.check_test", "build.lsp.dependents_test", "build.lsp.handoff_test", "build.lsp.lines_test", "build.lsp.protocol_test", "build.lsp.session_test",
-    "build.lsp.source_test", "build.lsp.tool_test" },
+  tests = { "internal.build.lsp.check_test", "internal.build.lsp.dependents_test", "internal.build.lsp.handoff_test", "internal.build.lsp.lines_test", "internal.build.lsp.protocol_test", "internal.build.lsp.session_test",
+    "internal.build.lsp.source_test", "internal.build.lsp.tool_test" },
 }
 
 return verb

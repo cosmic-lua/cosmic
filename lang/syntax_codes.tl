@@ -2,7 +2,7 @@
 --- generator ([`lang.codegen`]), each stage's enum and the rule behind each code, as [`lang.check_codes`] holds them for
 --- the checker's: the rule the code stands for, why the language holds it, and the fix with the placeholders `<...>` the
 --- error fills from the program. Each module's `codes` is read from its rows. `cosmic docs <code>` and the error read
---- alike ([`build.error_catalog`]).
+--- alike ([`internal.build.error_catalog`]).
 ---
 local record SyntaxCodes
   --- The lexer's codes ([`lang.lexer`]'s `Code`). Every code is a lexical error and sets the fields of its `Error`.
@@ -104,7 +104,7 @@ local record SyntaxCodes
     "require_value"
     -- `local schema Name = <exp>` whose expression is no constant text
     "schema_not_constant"
-    -- a template literal of [`Template.text`] the template compiler refuses (build/template_lower.tl)
+    -- a template literal of [`Template.text`] the template compiler refuses (internal/build/template_lower.tl)
     "template_refused"
   end
 

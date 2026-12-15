@@ -5,7 +5,7 @@
 --- by the relay's own reader as the host and port it was written for.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
-local Fixture = require("build.relay_wire_fixture")
+local Fixture = require("internal.build.relay_wire_fixture")
 local Fuzz = require("cosmic.fuzz")
 local Wire = require("cosmic.internal.relay_wire")
 

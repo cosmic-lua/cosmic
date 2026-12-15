@@ -9,22 +9,22 @@
 --- core/syscalls_tool_unsandboxed_test.tl's. The executable's own path,
 --- which only a `tool` test can read, is core/artifact_fd_tool_test.tl's.
 
-local TestSandboxFixture = require("build.test_sandbox_fixture")
+local TestSandboxFixture = require("internal.build.test_sandbox_fixture")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local type raw_process = require("cosmic.internal.process")
-local confine = require("build.confine")
+local confine = require("internal.build.confine")
 local Fake = require("cosmic.fake")
 -- Required, so the fake's main is of this test's closure.
-local _fake = require("build.syscalls_tool_fake")
-local test_child = require("build.test_child")
+local _fake = require("internal.build.syscalls_tool_fake")
+local test_child = require("internal.build.test_child")
 local Clock = require("cosmic.clock")
 
 --- What these cases are tested on: /proc and the program itself, which
 --- they start only to run a chunk (`lua`); and `nests`, since the
 --- unveiling cases give a child a root of its own, which a worker held
---- by a Landlock ruleset cannot (build/test_hold.tl); and
+--- by a Landlock ruleset cannot (internal/build/test_hold.tl); and
 --- loopback, which the offline child's own `lo` carries, as a worker under a
 --- policy makes no inet socket without it.
 Test.policy{
@@ -44,9 +44,9 @@ local function refused(what: string, trouble?: string, errno?: integer)
   Test.skip("the kernel gives no " .. what .. ": " .. tostring(trouble))
 end
 
---- A fake program built under `tmp` from build/syscalls_tool_fake.tl.
+--- A fake program built under `tmp` from internal/build/syscalls_tool_fake.tl.
 local function probe_in(tmp: string): string
-  return (assert(Fake.build(tmp .. "/fake", "build.syscalls_tool_fake")))
+  return (assert(Fake.build(tmp .. "/fake", "internal.build.syscalls_tool_fake")))
 end
 
 --- What a confined `probe` is given to read: itself, and /proc and
@@ -988,7 +988,7 @@ end
 --- Starting and waiting for a confined child costs milliseconds, not the
 --- second `waitpid` gives a sandbox's init to end once its program has
 --- (core/spawn.c's `end_sandbox_init`): a run of `cosmic test` that
---- confines each of its processes, as build/shared_verdicts_tool_test.tl's
+--- confines each of its processes, as internal/build/shared_verdicts_tool_test.tl's
 --- nested runs do, would pay that second for every one. A run of a
 --- confined program that exits at once leaves no init behind, and the
 --- middle of five runs takes well under half a second: a wait that sits

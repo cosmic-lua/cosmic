@@ -279,7 +279,7 @@ static bool source_position (lua_State *L, const char *message) {
     if (sqlite3_step(stmt) == SQLITE_ROW) {
       owned = true;
       const char *file = (const char *)sqlite3_column_text(stmt, 0);
-      /* The build stores source deflated ([`build.writer`]). A row that
+      /* The build stores source deflated ([`internal.build.writer`]). A row that
        * will not inflate prints no line rather than a wrong one. */
       const void *stream = sqlite3_column_blob(stmt, 1);
       size_t stream_len = (size_t)sqlite3_column_bytes(stmt, 1);

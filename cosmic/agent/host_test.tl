@@ -131,7 +131,7 @@ local function test_git_calls_commit_one_file_and_guard_dot_git(tmp: string)
     local diff = Host.git_diff({ "a.txt" })
     assert(diff:find("+more", 1, true) ~= nil and diff:find("a/a.txt", 1, true) ~= nil and
         diff:find("b.txt", 1, true) == nil, diff)
-    -- Host.git_add and Host.git_commit are served by the agent (build/agent_git_test.tl).
+    -- Host.git_add and Host.git_commit are served by the agent (internal/build/agent_git_test.tl).
     assert(repo:add({ "a.txt" }))
     local oid = assert(repo:commit({ message = "a: add more", author = who, committer = who }))
     local log = Host.git_log(2)

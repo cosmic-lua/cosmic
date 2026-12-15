@@ -13,7 +13,7 @@ local Stream = require("cosmic.stream")
 local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
 local tailscale = require("cmd.cosmic.tailscale")
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, requires = { "unix_socket" } }
 

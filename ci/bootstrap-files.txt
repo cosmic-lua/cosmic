@@ -3,15 +3,15 @@
 # other file of the checkout, and `check-islands` (ci/islands.tl, which `bin/cosmic fix` runs on the release) type-checks each of these on that
 # release (an entry whose file is gone, or that ci/strict-files.txt does not list, fails it). Add a file here when a
 # script is to run on the bootstrap; the wrappers of bin/ and eval/ say which.
-build/patch.tl
-build/paths.tl
-build/perf.tl
-build/seeded_boot.tl
-build/vendor.tl
-build/vendor_libs.tl
-build/verify_codesign.tl
-build/zig.tl
-build/zig_fetch.tl
+internal/build/patch.tl
+internal/build/paths.tl
+internal/build/perf.tl
+internal/build/seeded_boot.tl
+internal/build/vendor.tl
+internal/build/vendor_libs.tl
+internal/build/verify_codesign.tl
+internal/build/zig.tl
+internal/build/zig_fetch.tl
 eval/arena.tl
 eval/check/grade.tl
 eval/result.tl

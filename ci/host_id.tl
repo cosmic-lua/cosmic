@@ -1,5 +1,5 @@
 --- `leg-host-id`, which names a CI leg's host: what of it no file on it
---- tells, which every declared-key verdict's key holds (build/declared_key.tl's
+--- tells, which every declared-key verdict's key holds (internal/build/declared_key.tl's
 --- `host_identity`, through COSMIC_HOST_ID), and the name of the leg's
 --- verdict cache, which that and the host's kernel
 --- ([`HostId.kernel`]) make, as ci.yml's restore, lookup and save
@@ -33,7 +33,7 @@
 --- verdicts falls back to. The processor's features are no part of the
 --- name, so runners of other processors restore one cache; a key holds
 --- them only for a module that declares `cpu_features`
---- (build/declared_key.tl's `host_cpu`). Each defaults to standard
+--- (internal/build/declared_key.tl's `host_cpu`). Each defaults to standard
 --- output, for a run by hand. The step also says, on standard error, what
 --- it hashed and read of the host ([`HostId.describe`]): the kernel's
 --- release and version and the processor's features a core chooses code
@@ -45,7 +45,7 @@
 --- Both digests must stay what they were: they name every verdict
 --- cache, so a byte that moves renames them all. host_id_test.tl holds
 --- them to vectors recorded from the original shell implementation, and
---- build/host_features_test.tl holds `declared_key.host_kernel` to the
+--- internal/build/host_features_test.tl holds `declared_key.host_kernel` to the
 --- same vectors (testdata/host_features), as it holds the features
 --- `describe` lists to `declared_key.host_cpu`'s.
 local Child = require("cosmic.child")
@@ -77,7 +77,7 @@ local record HostId
   live: function(env: {string:string}): Facts
   --- The first 16 hex digits of a sha256 of what of this host every
   --- sandboxed verdict's key holds and differs between runners of one
-  --- leg (build/declared_key.tl's `host_identity` and `host_kernel`,
+  --- leg (internal/build/declared_key.tl's `host_identity` and `host_kernel`,
   --- which return the same digest): the series of the kernel's release
   --- (`7.0` of `7.0.0-1017-azure`), or the whole release where it names
   --- none, a missing one as empty -- on macOS, the system volume's
@@ -88,7 +88,7 @@ local record HostId
   --- a procfs of its own). The processor's features are not part of it.
   kernel: function(facts: Facts): string
   --- The processor's features a key holds for a module that declares
-  --- `cpu_features` (build/declared_key.tl's `host_cpu`), by the names
+  --- `cpu_features` (internal/build/declared_key.tl's `host_cpu`), by the names
   --- /proc/cpuinfo lists them under ("flags" on x86, "Features" on arm),
   --- each once, in byte order, less those a core on this machine chooses
   --- no code by (`keep`), with the vector state the system saves on x86
@@ -116,7 +116,7 @@ local record HostId
 end
 
 -- The features a core on this machine chooses code by, as
--- build/declared_key.tl's `dispatched` lists them, where `host_identity`
+-- internal/build/declared_key.tl's `dispatched` lists them, where `host_identity`
 -- says which code reads each: a feature added there is added here. A
 -- machine no audit has read keeps every feature (nil).
 local keep: {string:{string}} = {
@@ -227,7 +227,7 @@ end
 --- release's series alone (`7.0` of `7.0.0-1017-azure`), or the whole
 --- release where it names none; on macOS, the system volume's
 --- SystemVersion.plist whole, and the OS cryptex's after it where there
---- is one, as build/declared_key.tl's [`kernel_text`] reads them.
+--- is one, as internal/build/declared_key.tl's [`kernel_text`] reads them.
 local function kernel_text(facts: HostId.Facts): string
   local parts = kernel_parts(facts)
   local release = parts[1] or ""

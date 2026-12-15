@@ -14,7 +14,7 @@ local Test = require("cosmic.test")
 local type _ = require("cosmic.child")
 
 --- The shell, which the host must have; its loader and libraries come
---- with the grant ([`build.host_program`]).
+--- with the grant ([`internal.build.host_program`]).
 Test.policy{
   grants = { { path = "/bin/sh", letters = "r" } },
   requires = { "seccomp", "path:/bin/sh" },

@@ -6,7 +6,7 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
-local Fixture = require("build.relay_wire_fixture")
+local Fixture = require("internal.build.relay_wire_fixture")
 local Fuzz = require("cosmic.fuzz")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")

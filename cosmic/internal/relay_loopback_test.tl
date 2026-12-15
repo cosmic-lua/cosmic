@@ -15,8 +15,8 @@ local RelayConfig = require("cosmic.internal.relay_config")
 local RelayStart = require("cosmic.internal.relay_start")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
-local _ = require("build.relay_children_test")
-local test_child = require("build.test_child")
+local _ = require("internal.build.relay_children_test")
+local test_child = require("internal.build.test_child")
 
 --- The next line of `lines`: raises where they ended or failed.
 local function line_of(lines: Stream.Lines): string
@@ -53,7 +53,7 @@ end
 --- Starts the relay's main on `config`, handed `fds`: the process, a writer of
 --- its standard input and the lines of its standard output.
 local function relay_started(tmp: string, fds: {integer:integer}): Child.Handle
-  local started = Test.cosmic(test_child.words(tmp, "build.relay_children_test", "relay"), { stdin = "stream", stdout = "stream",
+  local started = Test.cosmic(test_child.words(tmp, "internal.build.relay_children_test", "relay"), { stdin = "stream", stdout = "stream",
     stderr = "capture", fds = fds, timeout_ns = Clock.seconds(60) })
   return (assert(Child.start(started.argv, started.options)))
 end

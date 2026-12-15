@@ -6,13 +6,13 @@ local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
-local _ = require("build.standalone")
+local _ = require("internal.build.standalone")
 local Clock = require("cosmic.clock")
 --- Required for the zones the binary carries, which [`Store.zoneinfo`] reads.
 local _ = require("cosmic.time")
 
 --- The program itself, which the test starts, running a file `--standalone`
---- ([`build.standalone`]). No zone is read from the host's files: a program
+--- ([`internal.build.standalone`]). No zone is read from the host's files: a program
 --- reads only the zones it carries.
 Test.policy{ profiles = { "cosmic" } }
 

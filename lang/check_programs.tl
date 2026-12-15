@@ -97,7 +97,7 @@ local record Programs
   --- checker concluded: that the value is none of the kinds taken out, a member of the enum, of a class, or of the
   --- members a tag tells apart, which raises `fact violated: <place> is ...`. `kind_only` writes `v is E` of an enum as the
   --- fork does, a test for the kind, to show that the checks see what that lets through. `hook` is the `__fact` to run
-  --- the wraps with, in place of this module's own: the one the tool's worker defines ([`build.test_worker`]'s
+  --- the wraps with, in place of this module's own: the one the tool's worker defines ([`internal.build.test_worker`]'s
   --- `install_checks`) can be run on the programs a test draws.
   --- With `anyway` the Lua of a program the checker refuses (but for a syntax error) runs as well, which shows the fault the
   --- refusal keeps from a program.

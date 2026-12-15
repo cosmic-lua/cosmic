@@ -130,9 +130,9 @@ end
 local function test_the_fixtures_run_where_a_path_changed_reaches_them()
   assert(ChangedPaths.reaching_fixtures("doc/a.md\0core/startup.c\0") == "core/startup.c")
   assert(ChangedPaths.reaching_fixtures("ci/fixtures/launcher_test.tl\0") == "ci/fixtures/launcher_test.tl")
-  assert(ChangedPaths.reaching_fixtures("build/launcher.tl\0") == "build/launcher.tl")
+  assert(ChangedPaths.reaching_fixtures("internal/build/launcher.tl\0") == "internal/build/launcher.tl")
   assert(ChangedPaths.reaching_fixtures("test/portable/tool.tl\0") == "test/portable/tool.tl")
-  for _, listed in ipairs({ "", "build/launcher_test.tl\0", "ci/fixtures\0", "core/startup.cc\0", "build/launcher.tl.md\0" }) do
+  for _, listed in ipairs({ "", "internal/build/launcher_test.tl\0", "ci/fixtures\0", "core/startup.cc\0", "internal/build/launcher.tl.md\0" }) do
     assert(ChangedPaths.reaching_fixtures(listed) == nil, listed)
   end
 end

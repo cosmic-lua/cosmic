@@ -23,7 +23,7 @@
 --- unsandboxed, keyed by what their tests declare
 --- ($COSMIC_CI_DECLARED_KEYS=1, the macOS leg): there the leg alone
 --- chooses the name. Such a worker sees the tree where it is, so its key
---- holds the tree's path (build/declared_key.tl's `Spec.tree`): a path
+--- holds the tree's path (internal/build/declared_key.tl's `Spec.tree`): a path
 --- that moved with every commit would run every test there on every
 --- commit, and a path that stays cannot let a verdict stand where the
 --- test would fail, since a test is keyed by where it ran. What a moving

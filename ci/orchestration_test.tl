@@ -121,8 +121,8 @@ end
 --- Synthetic candidates keep their selected physical output layout. The resolver is a script the pinned release runs
 --- in the new grammar, as it is in the tree.
 local function build_resolver(root: string)
-  assert(Fs.mkdirs(root .. "/build"))
-  assert(Fs.write(root .. "/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths\n  main: function(argv: {string}): integer\nend\nfunction Paths.main(argv: {string}): integer\n  assert(Fs.put(Fs.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n"))
+  assert(Fs.mkdirs(root .. "/internal/build"))
+  assert(Fs.write(root .. "/internal/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths\n  main: function(argv: {string}): integer\nend\nfunction Paths.main(argv: {string}): integer\n  assert(Fs.put(Fs.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n"))
 end
 
 --- The driver reads its context (GITHUB_WORKSPACE, GITHUB_RUN_ID,
@@ -488,7 +488,7 @@ local function test_the_sandbox_phase_fails_where_confinement_is_unavailable(tmp
         COSMIC_CI_REQUIRE_SANDBOX = case.require,
         -- Unset for the driver, whatever this test's own run was given
         -- (a developer's COSMIC_TEST_SANDBOX=0, or ci.yml's driver
-        -- check's; build/test_inputs.tl pins COSMIC_SANDBOX): the leg
+        -- check's; internal/build/test_inputs.tl pins COSMIC_SANDBOX): the leg
         -- sets each, or leaves it.
         COSMIC_TEST_SANDBOX = "", COSMIC_SANDBOX = "",
       }))
@@ -540,7 +540,7 @@ local function test_a_suite_stands_on_verdicts_in_a_push_a_pull_request_or_the_m
   local scheduled: {string:string} = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "schedule" }
   scheduled = Orchestration.shares(scheduled)
   assert(scheduled["COSMIC_TEST_NO_SHARED"] == "1", "main's scheduled run")
-  -- A change to the harness is no reason to stand on nothing: its keys move (build/declared_key.tl).
+  -- A change to the harness is no reason to stand on nothing: its keys move (internal/build/declared_key.tl).
   assert(Orchestration.stands({ COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "merge_group",
     COSMIC_CI_BASE_SHA = string.rep("a", 40) }),
     "a merge queue run with a base and a harness change")
@@ -864,7 +864,7 @@ end
 --- release that keys every unsandboxed run by declaration gives its
 --- worker only the variables it declares. Any fixture that asks
 --- ci.build_paths for a directory starts the running program on the
---- candidate's build/paths.tl, and so declares `tool`: a worker run on
+--- candidate's internal/build/paths.tl, and so declares `tool`: a worker run on
 --- its closure alone lacks that resolver's modules.
 local function test_every_sandboxed_fixture_is_keyed_by_the_product(tmp: string)
   local _ = tmp
@@ -882,7 +882,7 @@ local function test_every_sandboxed_fixture_is_keyed_by_the_product(tmp: string)
       local policy = assert(code:match("\nTest%.policy%s*%(?%s*(%b{})"), name .. ": no Test.policy")
       assert(policy:find('profiles = { "cosmic" }', 1, true) and
           policy:find('{ path = "o/bin", letters = "rx" }', 1, true),
-        name .. ": a fixture that starts the running program on build/paths.tl does not declare tool")
+        name .. ": a fixture that starts the running program on internal/build/paths.tl does not declare tool")
     end
     if Orchestration.sandboxed_fixtures()[name] == true then
       sandboxed = sandboxed + 1
@@ -1301,7 +1301,7 @@ end
 
 --- ci.yml's platform legs on a full run, by name: the entries of the
 --- `include` list every run but the merge queue's takes, the last of the
---- two the expression chooses between (build/workflows_test.tl reads both).
+--- two the expression chooses between (internal/build/workflows_test.tl reads both).
 local function full_run_legs(platform: CiWorkflow.Job): {string: {string: string}}
   local matrix = assert(assert(platform.strategy).matrix)
   local include = matrix.include
@@ -1679,7 +1679,7 @@ end
 
 --- A darwin list names one path a line; a comment, on a line of its
 --- own or after a path, names nothing. That the list names test modules
---- of the tree, each once, the tree's own build/ci_tree_test.tl holds.
+--- of the tree, each once, the tree's own internal/build/ci_tree_test.tl holds.
 local function test_a_darwin_list_names_a_path_a_line()
   local Orchestration = require("ci.orchestration")
   local parsed = Orchestration.darwin_modules("# why\n\n  a_test.tl  # because\n#b_test.tl\n")
@@ -1691,14 +1691,14 @@ end
 --- run of every test already (the scheduled run's `--all`) runs them.
 local function test_the_darwin_list_runs_where_the_native_suite_stands()
   local Orchestration = require("ci.orchestration")
-  local modules = { "core/a_test.tl", "build/b_test.tl" }
+  local modules = { "core/a_test.tl", "internal/build/b_test.tl" }
   local words = Orchestration.darwin_words({ "test" }, modules)
   assert(words ~= nil and table.concat(words, " ") ==
-      "test --all --census core/a_test.tl build/b_test.tl", tostring(words and
+      "test --all --census core/a_test.tl internal/build/b_test.tl", tostring(words and
           table.concat(words, " ")))
   local queued = Orchestration.darwin_words({ "test", "--bail" }, modules)
   assert(queued ~= nil and table.concat(queued, " ") ==
-      "test --all --census --bail core/a_test.tl build/b_test.tl", "the merge queue's darwin suite")
+      "test --all --census --bail core/a_test.tl internal/build/b_test.tl", "the merge queue's darwin suite")
   assert(Orchestration.darwin_words({ "test", "--all" }, modules) == nil,
     "a run of every test ran the darwin list again")
   assert(Orchestration.darwin_words({ "test" }, {}) == nil)
@@ -1740,7 +1740,7 @@ end
 --- change's), and a Linux leg has none: there it does nothing.
 local function test_the_darwin_suite_runs_on_the_macos_legs_gating_runs_alone(tmp: string)
   local base, project = command(tmp)
-  local darwin = "test --all --census core/a_test.tl build/b_test.tl"
+  local darwin = "test --all --census core/a_test.tl internal/build/b_test.tl"
   local cases: {DarwinCase} = {
     { name = "macos-push", target = "aarch64-macos", event = "push", sandbox = "0",
       ran = "test --census\n" .. darwin .. "\n", suites = "local darwin", ok = true,
@@ -1764,7 +1764,7 @@ local function test_the_darwin_suite_runs_on_the_macos_legs_gating_runs_alone(tm
     assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
     assert(Fs.write(fake .. "/ci/testdata/portable/work_db_integrity.tl", "\n"))
     assert(Fs.write(fake .. "/ci/darwin-tests.txt",
-      "# why\ncore/a_test.tl\n\nbuild/b_test.tl # and why\n"))
+      "# why\ncore/a_test.tl\n\ninternal/build/b_test.tl # and why\n"))
     -- bin/zig's boot leaves a cosmic that logs each command line and
     -- says a suite's figures: the native suite's with the case's stood
     -- count, and a failure, in the failing case, for the darwin suite's

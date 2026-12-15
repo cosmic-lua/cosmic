@@ -1,6 +1,6 @@
 --- The terms of a test module's `policy` ([`Test.policy`]): the fields a
 --- policy has, and what it stands for. [`cosmic.test`] translates the table a
---- module hands `policy`, and the build ([`build.policy_rules`]) the one it
+--- module hands `policy`, and the build ([`internal.build.policy_rules`]) the one it
 --- reads from the source, both through [`test_policy.declared`]. It requires
 --- nothing, since every worker loads it.
 ---
@@ -200,7 +200,7 @@ local NOT_YET <const> = "is not yet taken: a worker is held to, and a key made o
 ---
 --- `o/` in a grant is a name of the policy language for the tree's build
 --- directory, not a path in the tree: the harness gives what it names
---- from wherever build/paths.tl puts that directory, the sandbox at its
+--- from wherever internal/build/paths.tl puts that directory, the sandbox at its
 --- own fixed place. It stays `o/` for good: every module that declares
 --- `store` or `tool` spells it, and every verdict key holds it, so
 --- another name would move every such key and every such declaration for

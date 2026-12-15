@@ -27,9 +27,9 @@
 --- also requires the children file in this process's mounted /proc. The
 --- maps walk, which only Linux takes, is core/allocation_maps_test.tl's.
 
-local AllocationFixture = require("build.allocation_fixture")
-local rsa_fixture = require("build.rsa_fixture")
-local x509_fixture = require("build.x509_fixture")
+local AllocationFixture = require("internal.build.allocation_fixture")
+local rsa_fixture = require("internal.build.rsa_fixture")
+local x509_fixture = require("internal.build.x509_fixture")
 local Bigint = require("cosmic.bigint")
 local Cipher = require("cosmic.cipher")
 -- The raw X25519 on bytes, whose allocations are checked here.
@@ -59,8 +59,8 @@ local type raw_socket = require("cosmic.internal.socket")
 local type raw_process = require("cosmic.internal.process")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
-local Udp = require("build.udp_fixture")
-local unix_socket = require("build.unix_socket")
+local Udp = require("internal.build.udp_fixture")
+local unix_socket = require("internal.build.unix_socket")
 local Vector = require("cosmic.vector")
 local Xml = require("cosmic.xml")
 
@@ -79,7 +79,7 @@ Test.policy{ cpu_features = true, requires = { "checked" }, loopback = { "127.0.
 local process = require("cosmic.internal.process")
 
 local socket = require("cosmic.internal.socket")
-local socket_fixture = require("build.socket_fixture")
+local socket_fixture = require("internal.build.socket_fixture")
 local Stream = require("cosmic.stream")
 
 local function test_a_refused_allocation_raises_and_is_counted()

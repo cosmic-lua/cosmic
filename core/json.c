@@ -894,7 +894,7 @@ static size_t repair_surrogates (char *s, size_t n) {
  * bit upstream leaves unused.
  * TODO: name YYJSON_READ_ALLOW_HASH_COMMENTS from yyjson.h once
  * `cosmic fix` compiles the core against the patched vendor trees
- * rather than vendor/ itself (build/c/init.tl's include_dirs). */
+ * rather than vendor/ itself (internal/build/c/init.tl's include_dirs). */
 #define READ_ALLOW_HASH_COMMENTS ((yyjson_read_flag)1 << 14)
 
 /* Pushes that `key`, a member's key in `doc`, read from

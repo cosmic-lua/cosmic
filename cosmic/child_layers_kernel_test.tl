@@ -9,8 +9,8 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
-local searchable = require("build.searchable")
-local ChildPolicy = require("build.child_policy_fixture")
+local searchable = require("internal.build.searchable")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 
 --- The temporary directory, and this program, which the child runs.
 Test.policy{

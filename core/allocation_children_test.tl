@@ -2,7 +2,7 @@
 --- core/allocation_test.tl because it needs a children file in this
 --- process's mounted /proc as well as the checked core's instruments.
 
-local AllocationFixture = require("build.allocation_fixture")
+local AllocationFixture = require("internal.build.allocation_fixture")
 local testing = require("cosmic.internal.testing")
 local Test = require("cosmic.test")
 

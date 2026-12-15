@@ -118,7 +118,7 @@ local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
 local Url = require("cosmic.url")
 local HeldRun = require("cosmic.sandbox.held_run")
-local bare = require("build.bare")
+local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic agent` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -836,7 +836,7 @@ end
 --- A run call's code as `cosmic fix` lays out a Teal file, for showing; nil where the formatter refuses it. The fix
 --- module is required at the first call, so a turn with no run call never loads it.
 local function laid_out(code: string): string?
-  local laid = require("build.fix").format_text(code, "run.tl").text
+  local laid = require("internal.build.fix").format_text(code, "run.tl").text
   if laid == nil then return nil end
   return (laid:gsub("\n+$", ""))
 end

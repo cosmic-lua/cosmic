@@ -6,7 +6,7 @@
 local Child = require("cosmic.child")
 local Cli = require("cmd.cosmic.cli")
 local Clock = require("cosmic.clock")
-local exit_status = require("build.exit_status")
+local exit_status = require("internal.build.exit_status")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
@@ -16,8 +16,8 @@ local verb_cases = require("cmd.cosmic.verb_cases")
 local verb_list = require("cmd.cosmic.verb_list")
 local verbs_fixture = require("cmd.cosmic.verbs_fixture")
 local String = require("cosmic.string")
-local support = require("build.test_support_fixture")
-local tool_fixture = require("build.tool_fixture")
+local support = require("internal.build.test_support_fixture")
+local tool_fixture = require("internal.build.tool_fixture")
 
 --- The tool itself, whose core a program `build` writes runs on, the CA
 --- bundle `refresh` reads, and what bin/zig reads to find or fetch zig.
@@ -147,7 +147,7 @@ local function test_help_of_a_verb_is_that_verb_alone(tmp: string)
 end
 
 --- A chunk or file the checker refuses exits [`exit_status.uncompiled`], as
---- [`build/standalone_tool_test.tl`] holds it to; the help of `--standalone --check` and `-e` says so.
+--- [`internal/build/standalone_tool_test.tl`] holds it to; the help of `--standalone --check` and `-e` says so.
 local function test_help_gives_the_exit_code_of_a_refused_chunk(tmp: string)
   local said = "and exits " .. tostring(exit_status.uncompiled) .. ","
   local refused = "it exits " .. tostring(exit_status.uncompiled) .. ","
@@ -459,8 +459,8 @@ end
 --- its working database will not open.
 local function test_sql_never_stages_the_tree(tmp: string)
   assert(Fs.mkdirs(tmp .. "/core"))
-  assert(Fs.mkdirs(tmp .. "/build"))
-  assert(Fs.write(tmp .. "/build/importer.tl", ""))
+  assert(Fs.mkdirs(tmp .. "/internal/build"))
+  assert(Fs.write(tmp .. "/internal/build/importer.tl", ""))
   assert(support.build_dir(tmp))
   local garbage = string.rep("not a database. ", 16)
   assert(Fs.write(support.build_dir(tmp) .. "/build.db", garbage))
@@ -500,7 +500,7 @@ local function test_sql_never_stages_the_tree(tmp: string)
 end
 
 --- `db` counts the closures' stores under o/stores, and not the store of
---- no module beside them (build/test_key.tl's `base_name`).
+--- no module beside them (internal/build/test_key.tl's `base_name`).
 local function test_db_counts_the_closure_stores_alone(tmp: string)
   local tree = write_programs(tmp)
   local _ = verbs_fixture.expect(tree, "build", { "build", "--host" }, 0)
@@ -547,10 +547,10 @@ end
 
 --- Whether the tool these tests start is a checkout's own ([`tree.checkout`]): it is unsandboxed, where the
 --- tool runs from its checkout's build directory, and is not in the sandbox, where that checkout is out of sight.
---- Only a tool that is no checkout's own skips build.reboot, as a release does.
+--- Only a tool that is no checkout's own skips internal.build.reboot, as a release does.
 local function checkouts_own_tool(tmp: string): boolean
   local started = Test.cosmic({ "-e",
-    'local Fs = require("cosmic.fs") local own = require("build.tree").checkout(require("cosmic.store").meta(' ..
+    'local Fs = require("cosmic.fs") local own = require("internal.build.tree").checkout(require("cosmic.store").meta(' ..
       '"built_from")) local _, _ = Fs.put(Fs.stdout, tostring(own ~= nil))' },
     { env = Test.environment(), cwd = tmp, stdout = "capture", stderr = "capture",
       timeout_ns = Clock.seconds(30) })
@@ -560,7 +560,7 @@ local function checkouts_own_tool(tmp: string): boolean
 end
 
 --- `help <verb>` and `<verb> --help` read that verb's spec alone: the modules of the other verbs are not loaded.
---- On a tool that is no checkout's own, nor are build.reboot and the build modules cmd/cosmic/docs.tl requires only
+--- On a tool that is no checkout's own, nor are internal.build.reboot and the build modules cmd/cosmic/docs.tl requires only
 --- where it reads a projection or checks the tool is fresh.
 local function test_one_verbs_help_loads_no_other_verb(tmp: string)
   local own = checkouts_own_tool(tmp)
@@ -574,9 +574,9 @@ local function test_one_verbs_help_loads_no_other_verb(tmp: string)
     assert(r.ok and (r.stdout or ""):find("cosmic hash", 1, true) ~= nil, tostring(r.stdout) .. tostring(r.stderr))
     local loaded = tool_fixture.loaded(dir)
     assert(loaded["cmd.cosmic.hash"] == true, "the profile names no load of cmd.cosmic.hash")
-    local absent: mut {string} = { "build.test", "build.fix", "build.lsp", "cmd.cosmic.sql", "cmd.cosmic.archive" }
+    local absent: mut {string} = { "internal.build.test", "internal.build.fix", "internal.build.lsp", "cmd.cosmic.sql", "cmd.cosmic.archive" }
     if not own then
-      for _, name in ipairs({ "build.reboot", "build.rebuild", "build.work", "build.writer" }) do
+      for _, name in ipairs({ "internal.build.reboot", "internal.build.rebuild", "internal.build.work", "internal.build.writer" }) do
         absent[#absent + 1] = name
       end
     end
@@ -586,12 +586,12 @@ local function test_one_verbs_help_loads_no_other_verb(tmp: string)
   end
 end
 
---- A verb that is not bare, fresh or `reads` asks build.reboot's checkout check only of a tool that is a
---- checkout's own, so on any other `build` in a directory with no program loads no build.reboot. A refused line
+--- A verb that is not bare, fresh or `reads` asks internal.build.reboot's checkout check only of a tool that is a
+--- checkout's own, so on any other `build` in a directory with no program loads no internal.build.reboot. A refused line
 --- (exit 2) would load it all the same, for the stale-tool check after a refusal.
 local function test_a_tool_of_no_checkout_loads_no_reboot(tmp: string)
   if checkouts_own_tool(tmp) then
-    Test.skip("the tool is its checkout's own, which build.reboot holds to that checkout")
+    Test.skip("the tool is its checkout's own, which internal.build.reboot holds to that checkout")
   end
   local spec = assert(verb_list.find("build"))
   assert(not spec.bare and spec.fresh ~= true and spec.reads ~= true, "build no longer reaches the checkout check")
@@ -604,6 +604,6 @@ local function test_a_tool_of_no_checkout_loads_no_reboot(tmp: string)
   assert(r.code == 1, tostring(r.code) .. ": " .. said:sub(-400))
   assert(said:find("no cmd/<name>/main.tl", 1, true), said:sub(-400))
   local loaded = tool_fixture.loaded(tmp .. "/prof")
-  assert(loaded["build.embed"] == true, "the profile names no load of build.embed")
-  assert(loaded["build.reboot"] ~= true, "build loaded build.reboot")
+  assert(loaded["internal.build.embed"] == true, "the profile names no load of internal.build.embed")
+  assert(loaded["internal.build.reboot"] ~= true, "build loaded internal.build.reboot")
 end

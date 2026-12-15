@@ -9,19 +9,19 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
-local launcher_cache_fixture = require("build.launcher_cache_fixture")
+local launcher_cache_fixture = require("internal.build.launcher_cache_fixture")
 
 --- The program itself, which its tests start through its launcher, and
 --- the host's programs the launcher runs: `sh`, and the `uname`, `id`,
 --- `stat`, `mkdir`, `mktemp`, `dd`, `head`, `sha256sum`, `chmod`,
 --- `ln`, `rm` and `rmdir` it calls, and the kernel's names of the OS and
---- machine it reads in uname's place (build/launcher.tl;
---- build/launcher_test.tl holds what this module grants to what the
+--- machine it reads in uname's place (internal/build/launcher.tl;
+--- internal/build/launcher_test.tl holds what this module grants to what the
 --- launcher's text runs), each granted
 --- where a host has it, under /bin or /usr/bin: a grant of a path a host
 --- lacks gives nothing. The `shasum` it falls back to is macOS's, where no
 --- worker is sandboxed. A portable artifact is a `#!/bin/sh` script by
---- design (build/artifact_test.tl), and what is checked here is what
+--- design (internal/build/artifact_test.tl), and what is checked here is what
 --- that script does, so no start past it will do.
 Test.policy{ profiles = { "cosmic" }, grants = {
   -- The setgid cases set the bit, which a worker's filter refuses otherwise.

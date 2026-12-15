@@ -33,7 +33,7 @@ conflict with the parent's squash.
    worktree's commits.
 4. `bin/zig build boot` there: the host's core, taken from a release
    where the tree's C is the pinned release's or the newest one's
-   ([`build/seeded_boot.tl`]; `COSMIC_BOOT_SEED=0` builds the core, `pin`
+   ([`internal/build/seeded_boot.tl`]; `COSMIC_BOOT_SEED=0` builds the core, `pin`
    takes the pinned release alone and asks the network nothing), and the
    tree, which is all the loop below runs. Copying an existing cosmic
    executable is not a substitute. That tool carries the host's core
@@ -45,11 +45,11 @@ conflict with the parent's squash.
    every checkout, so a fresh worktree compiles little. A boot that
    builds the core with zig links the vendored libraries prebuilt by a
    full run where [`bin/vendor-libs.pin`] names bundles built from the same
-   inputs ([`build/vendor_libs.tl`]; `COSMIC_VENDOR_LIBS=0` compiles
+   inputs ([`internal/build/vendor_libs.tl`]; `COSMIC_VENDOR_LIBS=0` compiles
    them). Each key's bundles are the release `vendor-libs-<key>`, which
    the first full run of that key publishes. After a change to those
    inputs lands and its full run publishes, move the pin with
-   `bin/cosmic --standalone build/patch.tl . "$(mktemp -d)" | bin/cosmic --standalone build/vendor_libs.tl pin . -`. only
+   `bin/cosmic --standalone internal/build/patch.tl . "$(mktemp -d)" | bin/cosmic --standalone internal/build/vendor_libs.tl pin . -`. only
    the tree's own tool rebuilds or boots: another cosmic (a release) run
    in a stale tree refuses and exits 3. a tool built from another path
    (a worktree's copied build directory, a moved checkout) refuses the
@@ -70,13 +70,13 @@ conflict with the parent's squash.
 - `bin/cosmic fix --check .` when the change touches what the whole-tree
   checks read, or a stdlib API that `ci/` or a file of
   [`ci/bootstrap-files.txt`] uses: it also checks `ci/` on the pinned
-  release, from a staged copy ([`build/fix/pinned_ci.tl`]). it takes 5 to 11 minutes (`timeout 2400`) where no
+  release, from a staged copy ([`internal/build/fix/pinned_ci.tl`]). it takes 5 to 11 minutes (`timeout 2400`) where no
   checkout of the host has checked the tree's files with the same
   checking code, and about 3 where one has: what a check found of a file
   is kept by the file's content, and the checkouts whose `cosmic fix`
   is the same bytecode on a core of the same declarations (on CI, the same core) share it
-  ([`build/check_memo.tl`]). it says which of its checks it is on.
-- a change under `.github/`: `bin/cosmic test build/workflows_test.tl`.
+  ([`internal/build/check_memo.tl`]). it says which of its checks it is on.
+- a change under `.github/`: `bin/cosmic test internal/build/workflows_test.tl`.
 - a change to the artifact format, the launcher or `cosmic build`:
   `bin/zig build boot -Dboot-cores=all` first, so that the tool carries
   every core and the tests that need one (`all_cores`) run rather than
@@ -113,7 +113,7 @@ comment (`-- declared: float_key -- checked: map_field, nil_not_allowed`),
 and `code*2` holds two findings of a code on a line. a line that ends
 inside a long string cannot take a comment, so its marker is a comment
 of its own on the line above, which begins `-- checked:` and holds the
-line below it. [`build/markers.tl`] has the rules.
+line below it. [`internal/build/markers.tl`] has the rules.
 
 - a finding with no marker for its code on its line is refused, by a
   compile of the module and by the tree check: fix the code. a marker is
@@ -126,7 +126,7 @@ line below it. [`build/markers.tl`] has the rules.
   it, and `fix --check` and the tree check name it. run `fix .` after
   a change that removes findings and commit what it wrote.
 - the markers only fall. the tree check `ceilings`
-  ([`build/ceilings_base.tl`]) counts each file's markers of each code and
+  ([`internal/build/ceilings_base.tl`]) counts each file's markers of each code and
   refuses a file that holds more than it did at the merge base with
   main, so a marker cannot be added, and one that is written over a
   line that moved is not new. it reads the base with git alone (`git
@@ -158,7 +158,7 @@ the block: a finding there is fixed, and so is one in a file under
 ## teal layout
 
 `bin/cosmic fix <paths>` lays out every Teal file it is given
-([`build.fix.format`]), and `fix --check` fails on a file that is not
+([`internal.build.fix.format`]), and `fix --check` fails on a file that is not
 laid out or that the formatter refuses (a syntax error, a layout that
 is not the same file, or one that is not a fixed point). run `fix` on
 the files you changed and commit what it wrote. the rules, which the
@@ -302,7 +302,7 @@ git branch -D <branch>
 ```
 
 a squash merge leaves the branch looking unmerged, so `-D`. delete the
-worktree's build directory too ([`build/paths.tl`] names it).
+worktree's build directory too ([`internal/build/paths.tl`] names it).
 
 ## moving the driver pin
 
@@ -318,9 +318,9 @@ newest is some hours behind main, and it may name a later commit than
 the merge's own.
 
 [`bin/zig`], [`bin/vendor`] and [`bin/verify-codesign`] each run their
-Teal ([`build/zig.tl`], ...) through [`bin/cosmic-bootstrap`], which
+Teal ([`internal/build/zig.tl`], ...) through [`bin/cosmic-bootstrap`], which
 fetches that release once and caches it by digest. [`bin/cosmic`] asks
-[`build/paths.tl`] for the build directory the same way.
+[`internal/build/paths.tl`] for the build directory the same way.
 `COSMIC_BOOTSTRAP=<path>` makes [`bin/cosmic-bootstrap`] use another
 cosmic instead, such as the tree's own tool (by its path in the build
 directory, which `bin/cosmic build` prints; [`bin/cosmic`] itself is
@@ -344,11 +344,11 @@ that the pin was left alone.
 
 the pin is also the seed a boot compiles the tool's compiler from: a
 `build.zig` step runs the release's `cosmic compile` over the
-files of [`build/seed.txt`] ([`build/seed.tl`] and what it requires), and the
+files of [`internal/build/seed.txt`] ([`internal/build/seed.tl`] and what it requires), and the
 bridge ([`core/bridge.lua`]) loads the Lua it writes as the boot's first
 stage. The first stage compiles the same files again from the tree (the
 second stage, the tree's own generator applied to the tree's own source), and
-the second stage compiles everything up to [`build.boot`]. The seed's source
+the second stage compiles everything up to [`internal.build.boot`]. The seed's source
 may use only what that release parses; a boot whose seed refuses it fails
 naming the file and line, and the pin must move to a release that parses it.
 the guide examples in `doc/guides/` are checked while the tool boots, with
@@ -377,18 +377,6 @@ the tool named can be older than the tree's generator.
 [`bin/vendor`]: ../bin/vendor
 [`bin/verify-codesign`]: ../bin/verify-codesign
 [`bin/zig`]: ../bin/zig
-[`build.boot`]: ../build/boot.tl
-[`build.fix.format`]: ../build/fix/format.tl
-[`build/ceilings_base.tl`]: ../build/ceilings_base.tl
-[`build/check_memo.tl`]: ../build/check_memo.tl
-[`build/fix/pinned_ci.tl`]: ../build/fix/pinned_ci.tl
-[`build/markers.tl`]: ../build/markers.tl
-[`build/paths.tl`]: ../build/paths.tl
-[`build/seed.tl`]: ../build/seed.tl
-[`build/seed.txt`]: ../build/seed.txt
-[`build/seeded_boot.tl`]: ../build/seeded_boot.tl
-[`build/vendor_libs.tl`]: ../build/vendor_libs.tl
-[`build/zig.tl`]: ../build/zig.tl
 [`ci/bootstrap-files.txt`]: ../ci/bootstrap-files.txt
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/README.md`]: ../ci/README.md
@@ -399,5 +387,17 @@ the tool named can be older than the tree's generator.
 [`doc/design.md`]: design.md
 [`doc/testing.md`]: testing.md
 [`doc/writing.md`]: writing.md
+[`internal.build.boot`]: ../internal/build/boot.tl
+[`internal.build.fix.format`]: ../internal/build/fix/format.tl
+[`internal/build/ceilings_base.tl`]: ../internal/build/ceilings_base.tl
+[`internal/build/check_memo.tl`]: ../internal/build/check_memo.tl
+[`internal/build/fix/pinned_ci.tl`]: ../internal/build/fix/pinned_ci.tl
+[`internal/build/markers.tl`]: ../internal/build/markers.tl
+[`internal/build/paths.tl`]: ../internal/build/paths.tl
+[`internal/build/seed.tl`]: ../internal/build/seed.tl
+[`internal/build/seed.txt`]: ../internal/build/seed.txt
+[`internal/build/seeded_boot.tl`]: ../internal/build/seeded_boot.tl
+[`internal/build/vendor_libs.tl`]: ../internal/build/vendor_libs.tl
+[`internal/build/zig.tl`]: ../internal/build/zig.tl
 [`lang/codegen.tl`]: ../lang/codegen.tl
 [`Proc.find`]: ../cosmic/proc.tl

@@ -48,15 +48,15 @@ static int run_bridge (lua_State *L, const char *root) {
 }
 
 /* Has the bridge build the compiler from the seed: the Lua the pinned
- * release wrote for the files of build/seed.txt, in `seed_dir` (build.zig's
+ * release wrote for the files of internal/build/seed.txt, in `seed_dir` (build.zig's
  * seed step). The bridge's `bootstrap` loads it under the environment the
  * bridge built as the first-stage compiler and has that compile the same
  * files again, from the tree; it leaves the second stage's entry module,
- * `root`/build/seed.tl, on the stack. */
+ * `root`/internal/build/seed.tl, on the stack. */
 static int run_compiler (lua_State *L, const char *root, const char *seed_dir,
                          int bridge) {
   char entry[4096];
-  if (!join_path(entry, sizeof entry, root, "build/seed.tl")) {
+  if (!join_path(entry, sizeof entry, root, "internal/build/seed.tl")) {
     return 1;
   }
   lua_getfield(L, bridge, "bootstrap");
@@ -102,7 +102,7 @@ static int slurp (lua_State *L, const char *path) {
 }
 
 /* The declarations derived from a header -- the syscall table's and
- * the raw process table's, each of [`build.gen_syscalls`]' targets -- have
+ * the raw process table's, each of [`internal.build.gen_syscalls`]' targets -- have
  * to exist before any module that requires one is compiled, so the
  * generator runs first and on its own. It imports nothing, which is
  * what makes that possible. Each result is handed to the bridge, which
@@ -111,15 +111,15 @@ static int declare_syscalls (lua_State *L, const char *root, int bridge) {
   char path[4096];
 
   lua_getglobal(L, "require");
-  lua_pushstring(L, "build.gen_syscalls");
+  lua_pushstring(L, "internal.build.gen_syscalls");
   if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
-    return report(L, "build.gen_syscalls would not load");
+    return report(L, "internal.build.gen_syscalls would not load");
   }
   int generator = lua_gettop(L);
   lua_getfield(L, generator, "targets");
   int targets = lua_gettop(L);
   if (!lua_istable(L, targets)) {
-    fprintf(stderr, "cosmic boot: build.gen_syscalls names no targets\n");
+    fprintf(stderr, "cosmic boot: internal.build.gen_syscalls names no targets\n");
     return 1;
   }
   lua_Integer count = (lua_Integer)lua_rawlen(L, targets);
@@ -127,7 +127,7 @@ static int declare_syscalls (lua_State *L, const char *root, int bridge) {
     lua_rawgeti(L, targets, i);
     int derivation = lua_gettop(L);
     if (!lua_istable(L, derivation)) {
-      fprintf(stderr, "cosmic boot: build.gen_syscalls target %lld is not a table\n",
+      fprintf(stderr, "cosmic boot: internal.build.gen_syscalls target %lld is not a table\n",
               (long long)i);
       return 1;
     }
@@ -139,7 +139,7 @@ static int declare_syscalls (lua_State *L, const char *root, int bridge) {
       header = lua_tostring(L, -1);
     }
     if (header == NULL) {
-      fprintf(stderr, "cosmic boot: build.gen_syscalls target %lld names no header\n",
+      fprintf(stderr, "cosmic boot: internal.build.gen_syscalls target %lld names no header\n",
               (long long)i);
       return 1;
     }
@@ -201,12 +201,12 @@ int cosmic_boot (lua_State *L, const char *root, const char *seed_dir, int argc,
   }
 
   lua_getglobal(L, "require");
-  lua_pushstring(L, "build.boot");
+  lua_pushstring(L, "internal.build.boot");
   if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
-    return report(L, "build.boot would not load");
+    return report(L, "internal.build.boot would not load");
   }
   if (!lua_isfunction(L, -1)) {
-    fprintf(stderr, "cosmic boot: build.boot is not a function\n");
+    fprintf(stderr, "cosmic boot: internal.build.boot is not a function\n");
     return 1;
   }
 
@@ -217,11 +217,11 @@ int cosmic_boot (lua_State *L, const char *root, const char *seed_dir, int argc,
     lua_seti(L, -2, i);
   }
   if (lua_pcall(L, 2, 1, 0) != LUA_OK) {
-    return report(L, "build.boot failed");
+    return report(L, "internal.build.boot failed");
   }
   int status = cosmic_tostatus(L, -1);
   if (status < 0) {
-    fprintf(stderr, "cosmic boot: build.boot returned no exit status\n");
+    fprintf(stderr, "cosmic boot: internal.build.boot returned no exit status\n");
     return 1;
   }
   return status;

@@ -13,9 +13,9 @@ local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
-local searchable = require("build.searchable")
-local build_paths = require("build.paths")
-local ChildPolicy = require("build.child_policy_fixture")
+local searchable = require("internal.build.searchable")
+local build_paths = require("internal.build.paths")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 
 --- The temporary directory, this program, which the child runs, and
 --- `nest`, since a child of `isolate` file is a root of its own, which a

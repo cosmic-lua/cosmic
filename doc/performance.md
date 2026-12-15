@@ -11,7 +11,7 @@ bin/perf <parent-build-directory>/bin/cosmic <candidate-build-directory>/bin/cos
 ```
 
 Each executable is a checkout's own tool, in the build directory
-`bin/cosmic-bootstrap --standalone build/paths.tl <checkout>` prints, not its
+`bin/cosmic-bootstrap --standalone internal/build/paths.tl <checkout>` prints, not its
 [`bin/cosmic`], which is a script that runs it.
 
 [`bin/perf`] uses the pinned bootstrap as one fixed controller. It copies and hashes
@@ -141,7 +141,7 @@ project of its own, not in a cosmic checkout.
 From the checkout's root:
 
 ```sh
-cp "$(bin/cosmic-bootstrap --standalone build/paths.tl "$PWD")/bin/cosmic" /tmp/cosmic-timed
+cp "$(bin/cosmic-bootstrap --standalone internal/build/paths.tl "$PWD")/bin/cosmic" /tmp/cosmic-timed
 cd /some/project && time /tmp/cosmic-timed f.tl
 ```
 

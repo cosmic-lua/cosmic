@@ -399,7 +399,7 @@ end
 --- records one, and one that runs the last build's projection records none.
 local function builds_of(root: string): integer
   local Sqlite = require("cosmic.sqlite")
-  local layout = require("build.paths").resolve(root, Test.environment())
+  local layout = require("internal.build.paths").resolve(root, Test.environment())
   local db = assert(Sqlite.open(layout.working))
   local rows = assert(db:rows("SELECT count(*) FROM builds"))
   local _, _ = db:close()
@@ -443,7 +443,7 @@ local function test_an_unchanged_tree_runs_while_another_run_holds_its_lock(tmp:
   local first = run_in(root, "main.tl")
   assert(first.code == 0 and first.stdout == "one\n", tostring(first.stdout) .. tostring(first.stderr))
   local built = builds_of(root)
-  local writer_db = assert(Sqlite.open(require("build.paths").resolve(root, Test.environment()).working,
+  local writer_db = assert(Sqlite.open(require("internal.build.paths").resolve(root, Test.environment()).working,
     { writable = true }))
   local ok, failure = pcall(function()
     assert(writer_db:exec("BEGIN IMMEDIATE"))
@@ -480,7 +480,7 @@ local function test_a_run_whose_projection_is_gone_builds_again(tmp: string)
   local first = run_in(root, "main.tl")
   assert(first.code == 0 and first.stdout == "one\n", tostring(first.stdout) .. tostring(first.stderr))
   local built = builds_of(root)
-  assert(Fs.remove(require("build.paths").resolve(root, Test.environment()).projection))
+  assert(Fs.remove(require("internal.build.paths").resolve(root, Test.environment()).projection))
   local again = run_in(root, "main.tl")
   assert(again.code == 0 and again.stdout == "one\n", tostring(again.stdout) .. tostring(again.stderr))
   assert(builds_of(root) == built + 1, "a run whose projection was gone did not build the tree")
