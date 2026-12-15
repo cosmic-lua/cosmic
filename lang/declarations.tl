@@ -321,6 +321,11 @@ local record Declarations
     --- The types of the values a declaration file declares as globals (`global print <const> = Lib.print`,
     --- `global arg: {string}`), by name: one type, or the overloads of a function in the order they are declared.
     values: {string: {Type}}
+    --- The names of the parameters of each global a declaration file binds to a function field of a record
+    --- (`global tostring <const> = StandardLibrary.tostring`), as the field writes them (as `params` keeps them), by
+    --- name: a function type holds no names, so a tool that names the arguments of a call (completion) reads them here.
+    --- None for a global with a written type.
+    value_params: mut {string: {string}}
     --- The functions its `function R.m(...)` statements gave a declaration, by name: members of the declaration used
     --- as a value (`R.m(...)`), the table of its functions, and of no instance of it ([`Types.Named`]'s `value`).
     --
@@ -3489,6 +3494,22 @@ end
 
 -- The walk ------------------------------------------------------------------------------------
 
+--- The names of the parameters the field `value` names (`StandardLibrary.tostring`) writes, where its record is a
+--- declaration of the program: nil for any other value.
+local function bound_params(ctx: Ctx, value: Ast.Field): {string}?
+  local head = value.object
+  if not (head.kind == "Name") then return nil end
+  local binding = head.binding
+  if binding == nil then return nil end
+  local entry = ctx.by_binding[binding]
+  if entry == nil then return nil end
+  local decl = entry.decl
+  if decl == nil then return nil end
+  local written = ctx.program.params[decl]
+  if written == nil then return nil end
+  return written[value.name]
+end
+
 --- The types of the globals a `global` statement of a declaration file declares: the annotation of a binding, or
 --- the fields of a record that its value names (`global print <const> = Lib.print`), one for each overload.
 local function declare_values(ctx: Ctx, node: Ast.Local)
@@ -3496,9 +3517,11 @@ local function declare_values(ctx: Ctx, node: Ast.Local)
     local annotation = node.types[i]
     local value = node.values[i]
     local found: mut {Type} = {}
+    local named: {string}? = nil
     if annotation ~= nil then
       found[1] = ctx.types[annotation.id] or ctx.store.invalid
     elseif value ~= nil and (value.kind == "Field") then
+      named = bound_params(ctx, value)
       local head = value.object
       local binding: integer? = nil
       if (head.kind == "Name") then
@@ -3515,6 +3538,12 @@ local function declare_values(ctx: Ctx, node: Ast.Local)
     end
     if #found > 0 then
       ctx.program.values[b.name] = found -- checked: view_written
+      -- A binding again drops the names of the one before.
+      if named ~= nil then
+        ctx.program.value_params[b.name] = named
+      else
+        ctx.program.value_params[b.name] = nil
+      end
       ctx.info.globals = true
     end
   end
@@ -3821,7 +3850,7 @@ end
 function Declarations.new(store?: Store, library?: {string: boolean}): Program
   local s = store or Types.new()
   local program: Made = {
-    store = s, judge = Relation.new(s), modules = {}, entries = {}, globals = {}, waiting = {}, requires = {}, external = {}, library = library or {}, values = {}, statics = {}, absent = {}, params = {}, provider = nil,
+    store = s, judge = Relation.new(s), modules = {}, entries = {}, globals = {}, waiting = {}, requires = {}, external = {}, library = library or {}, values = {}, statics = {}, absent = {}, params = {}, value_params = {}, provider = nil,
   }
   return program
 end
@@ -3864,10 +3893,14 @@ function Declarations.layer(base: Program): Program
   for k, v in pairs(base.params) do
     params[k] = v
   end
+  local value_params: mut {string: {string}} = {}
+  for k, v in pairs(base.value_params) do
+    value_params[k] = v
+  end
   local program: Made = {
     store = s, judge = Relation.new(s), modules = modules, entries = entries, globals = globals, waiting = {},
     requires = requires, external = base.external, library = base.library, values = values, statics = statics,
-    absent = absent, params = params, provider = nil,
+    absent = absent, params = params, value_params = value_params, provider = nil,
   }
   return program
 end
