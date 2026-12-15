@@ -59,11 +59,6 @@
 -- broken statement declares again (`local type Bar = `, or a `local x: Foo` inside a function a broken statement leaves
 -- open) is typed by the outer binding the last text that parsed has, as before this probe.
 
--- TODO: name the placeholders of a call inserted for a global function of the standard library (`tostring(`) and for a
--- local bound to a function value: they are `arg1`, `arg2`, ... there. A member is named by the parameters its field
--- writes ([`Declarations.Program`]'s `params`); a global is a value a declaration file binds to such a field
--- (`global tostring <const> = StandardLibrary.tostring`), which the program does not yet keep.
-
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local Driver = require("internal.build.driver")
@@ -768,15 +763,25 @@ local function call_snippet(name: string, params: {string}): string
   end
   return escaped(name) .. "(" .. table.concat(parts, ", ") .. ")"
 end
---- The names of the parameters a local function statement (`local function f(a: A, b: B)`) writes, in order, which the binding
---- `var` is the name of, or nil where `var` is no such function. A function type does not carry them: types are shared by
---- their digest, so the names of the first function of a signature would stand for every other of it.
+--- The names, in order, of the parameters written by the function `var` names: a `local function f(a: A, b: B)`, or a
+--- function literal a `local` binds (`local f = function(a: A, b: B)`); nil where `var` names neither. A function type
+--- does not carry them: types are shared by their digest, so the names of the first function of a signature would stand
+--- for every other of it.
 local function written_names(chunk: Ast.Chunk, var: Scopes.Var): {string}?
   local node: Ast.Node = chunk
-  local found: Ast.LocalFunction? = nil
+  local found: Ast.Fn? = nil
   local descending = true
   while descending do
-    if node.kind == "LocalFunction" then found = node end
+    if node.kind == "LocalFunction" and node.name.id == var.id then
+      found = node.fn
+    elseif node.kind == "Local" then
+      for i, binding in ipairs(node.bindings) do
+        local value = node.values[i]
+        if binding.id == var.id and value ~= nil and value.kind == "FunctionLit" then
+          found = value.fn
+        end
+      end
+    end
     local inside: mut {Ast.Node} = {}
     Ast.children(node, function(child: Ast.Node)
       if child.first <= var.declared and var.declared <= child.last then inside[1] = child end
@@ -788,9 +793,9 @@ local function written_names(chunk: Ast.Chunk, var: Scopes.Var): {string}?
       node = child
     end
   end
-  if found == nil or found.name.id ~= var.id then return nil end
+  if found == nil then return nil end
   local names: mut {string} = {}
-  for _, p in ipairs(found.fn.params) do
+  for _, p in ipairs(found.params) do
     local binding = p.name
     if not p.variadic then
       if binding ~= nil then names[#names + 1] = binding.name else names[#names + 1] = "" end
@@ -1024,7 +1029,7 @@ local function name_items(request: Request, scope: {string: Scopes.Var}, types: 
         sortText = string.format("1%02d%s", 99 - used, name), textEdit = { range = edit, newText = name },
         insertTextFormat = nil, data = nil }
       if request.call and kind == FUNCTION and overloads ~= nil then
-        local params = typed_params(overloads[1], false)
+        local params = typed_params(overloads[1], false, program.value_params[name])
         if params ~= nil then
           item.textEdit = { range = edit, newText = call_snippet(name, params) }
           item.insertTextFormat = 2

@@ -1234,6 +1234,52 @@ local function test_a_function_of_the_standard_library_is_inserted_with_the_name
   assert(concat.textEdit.newText == "concat(${1:list}, ${2:sep}, ${3:i}, ${4:j})", concat.textEdit.newText)
 end
 
+--- A global a declaration file binds to a field of the standard library (`global tostring <const> =
+--- StandardLibrary.tostring`) is named by the parameters the field writes, as a member is.
+local function test_a_global_function_is_inserted_with_the_names_its_field_gives()
+  local root = session_fixture.project()
+  local ran = served(root, { initialize(root, SNIPPETS), open(root, "main.tl", "local _ = 1\n"),
+    change(root, "main.tl", "local _ = tostr\n"), ask(2, root, "main.tl", 0, 15),
+    change(root, "main.tl", "local _ = rawge\n"), ask(3, root, "main.tl", 0, 15),
+  })
+  local tostring_item = assert(items(ran, 2)["tostring"], ran.err)
+  assert(tostring_item.textEdit.newText == "tostring(${1:v})", tostring_item.textEdit.newText)
+  local got = assert(items(ran, 3)["rawget"], ran.err)
+  assert(got.textEdit.newText == "rawget(${1:t}, ${2:index})", got.textEdit.newText)
+end
+
+--- A local bound to a function literal is named by the parameters the literal writes: one of several bindings, one with
+--- `...` and one inside a function's body.
+local function test_a_local_bound_to_a_function_literal_is_inserted_with_the_names_it_writes()
+  local root = session_fixture.project()
+  local text = 'local area, other = function(width: integer, height: integer): integer\n  return width\nend, ' ..
+    'function(b: string): string return b end\n' ..
+    'local some = function(first: integer, ...: string): integer return first end\n' ..
+    'local function outer(): integer\n  local inner = function(deep: integer): integer return deep end\n' ..
+    '  local _ = 1\n  return inner(1)\nend\nlocal _ = 1\n'
+  local function typed(nth: integer, word: string): string
+    local seen = 0
+    return (text:gsub("local _ = 1\n", function(line: string): string
+      seen = seen + 1
+      if seen == nth then return "local _ = " .. word .. "\n" end
+      return line
+    end))
+  end
+  local ran = served(root, { initialize(root, SNIPPETS), open(root, "main.tl", text),
+    change(root, "main.tl", typed(2, "ar")), ask(2, root, "main.tl", 9, 12),
+    change(root, "main.tl", typed(2, "oth")), ask(3, root, "main.tl", 9, 13),
+    change(root, "main.tl", typed(2, "som")), ask(4, root, "main.tl", 9, 13),
+    change(root, "main.tl", typed(1, "inn")), ask(5, root, "main.tl", 6, 15),
+  })
+  local function inserted(id: integer, name: string): string
+    return assert(items(ran, id)[name], name .. ": " .. answer(ran, id) .. ran.err).textEdit.newText
+  end
+  assert(inserted(2, "area") == "area(${1:width}, ${2:height})", inserted(2, "area"))
+  assert(inserted(3, "other") == "other(${1:b})", inserted(3, "other"))
+  assert(inserted(4, "some") == "some(${1:first})", inserted(4, "some"))
+  assert(inserted(5, "inner") == "inner(${1:deep})", inserted(5, "inner"))
+end
+
 local function test_a_local_function_is_inserted_with_the_names_it_writes_not_those_of_a_function_of_its_type()
   local root = session_fixture.project()
   -- Both have the one function type, which the checker shares: each call is named by its own function.
