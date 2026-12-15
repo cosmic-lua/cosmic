@@ -77,6 +77,12 @@ local record RecordCalls
   stray_use: function(chunk: Ast.Chunk, source: string, module: string, alias: string?, members: {string: boolean},
     marker: string): Stray?
 
+  --- `source`'s lines, in order.
+  lines: function(source: string): {string}
+
+  --- Whether the line `text` ends in the comment `marker`, exactly (no more text after it, not inside a string).
+  marked: function(text: string, marker: string): boolean
+
   --- `source` with each of `splices` put in. They come ordered by `at`, the greatest first, which the caller sorts: a
   --- splice then moves no offset of one still to go in.
   spliced: function(source: string, splices: {Splice}): string
@@ -250,6 +256,14 @@ local function marked(text: string, marker: string): boolean
   return false
 end
 
+function RecordCalls.lines(source: string): {string}
+  local lines: mut {string} = {}
+  for text in (source .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = text
+  end
+  return lines
+end
+
 function RecordCalls.stray_use(chunk: Ast.Chunk, source: string, module: string, alias: string?, members: {string: boolean},
                                marker: string): RecordCalls.Stray?
   local function requires_it(e: Ast.Exp): boolean
@@ -278,10 +292,7 @@ function RecordCalls.stray_use(chunk: Ast.Chunk, source: string, module: string,
       end
     end
   end)
-  local lines: mut {string} = {}
-  for text in (source .. "\n"):gmatch("([^\n]*)\n") do
-    lines[#lines + 1] = text
-  end
+  local lines = RecordCalls.lines(source)
   local found: RecordCalls.Stray? = nil
   Node.walk(chunk, function(node: Ast.Node)
     if found ~= nil then return end
@@ -308,6 +319,7 @@ function RecordCalls.stray_use(chunk: Ast.Chunk, source: string, module: string,
 end
 
 RecordCalls.required = required
+RecordCalls.marked = marked
 RecordCalls.resolve_name = resolve_name
 
 function RecordCalls.visible(outcome: Driver.Outcome, at: integer): {string: boolean}
