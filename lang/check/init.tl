@@ -1033,8 +1033,9 @@ local function tie_locals(ctx: Ctx, s: Ast.Local, vals: Values, errors: integer)
     return
   end
   -- An argument whose type was refused (`invalid`) made overload resolution take the overload that fits what is left
-  -- of it, whose lists say nothing of the function: tying them would cascade that error into the tests of the results.
-  if call.kind == "Call" or call.kind == "MethodCall" then
+  -- of it, or solved a type parameter from it, whose lists say nothing of the function: tying them would cascade that
+  -- error into the tests of the results. A call of one plain function has its own lists whatever it is given.
+  if (call.kind == "Call" or call.kind == "MethodCall") and ctx.plain_calls[call.id] ~= true then
     for _, given in ipairs(call.args) do
       local at = peel(given)
       local id = if at.kind == "Name" then at.binding else nil end
@@ -2865,7 +2866,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, declared = {}, union_fields = {}, spine = {},
-    ternaries = {}, right_types = {}, spare = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
+    ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
     loops = {}, ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, field_maps = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })

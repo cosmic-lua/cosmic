@@ -129,6 +129,17 @@ local function test_a_first_value_that_may_be_false_is_told_by_nil_and_not_by_tr
   stands("local v, why = flag(true)\nif v ~= nil then\n  print(v)\nend\n", "false")
 end
 
+--- A call of one plain function has the function's own lists whatever it is given: an argument of a refused type, an
+--- error of its own, still leaves the locals tied (cosmic/json.tl's [`Check.changed`] reads a `{any: any}`).
+local function test_an_argument_of_a_refused_type_keeps_a_plain_call_tied()
+  local body = "local function g(n: integer): (integer) | (nil, string)\n  local bad: Nope = n\n  local v, why = f(bad)\n" ..
+    "  if v == nil then\n    return nil, why\n  end\n  return v\nend\nlocal a, b = g(1)\nprint(a, b)\n"
+  local r = Programs.run("local function f(x: integer): (integer) | (nil, string)\n  return x\nend\n" .. body)
+  -- The refused type is its one error: no `return_arity` of `why`, which the tie shows is a `string`.
+  assert(table.concat(r.before, " ") == "unknown_type" and Programs.codes(r) == "", table.concat(r.before, " ") .. " | " ..
+      Programs.codes(r))
+end
+
 local function test_an_assignment_to_a_local_ends_the_tie()
   refused("local n, why = parse(\"x\")\nwhy = nil\nif n == nil then\n  print(#why)\nend\n", "nil_not_allowed")
   refused("local n, why = parse(\"x\")\nn = nil\nif n == nil then\n  print(#why)\nend\n", "nil_not_allowed")

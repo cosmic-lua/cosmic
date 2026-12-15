@@ -328,6 +328,9 @@ local record Ctx
   right_types: mut {integer: Type}
   --- The calls whose one value was taken where they may return more, by id: `or` after one cuts the rest.
   spare: mut {integer: boolean}
+  --- The calls of one function that is neither overloaded nor generic, by id: their lists are the function's own, whatever
+  --- their arguments are ([`Calls.dispatch`]).
+  plain_calls: mut {integer: boolean}
   --- The offsets of the names the scope builder reported unknown, once asked for.
   mut unknown: {integer: boolean}?
   invalid: Type
