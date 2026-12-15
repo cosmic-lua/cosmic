@@ -1,5 +1,6 @@
 --- The environment `load` gives a chunk it is handed none for: the base functions that reach nothing else and the pure
 --- libraries, and no path to `require`, `package` or the globals. A program that needs more passes an environment.
+local Env = require("cosmic.env")
 local Globals = require("cosmic.internal.globals")
 local Test = require("cosmic.test")
 
@@ -177,6 +178,28 @@ local function test_a_loaded_chunk_may_not_require_cosmic_internal()
   -- A name that only begins with the prefix's letters is any other module's.
   local ok, value = required_by_loaded("require(name)", "cosmic.internalx", "=loaded")
   assert(not ok and not tostring(value):find("the tool's own", 1, true), tostring(value))
+end
+
+--- Nor may it borrow the trust of a tree function that raises again what a function it was handed raised
+--- ([`Env.with`]), with `require` as the handler of an `xpcall` around it: the handler runs on the frame of `error`, a C
+--- function between it and the tree function, and a call through any C function but `pcall` and `xpcall` is refused.
+local function test_a_loaded_chunk_may_not_require_cosmic_internal_as_a_message_handler()
+  local chunk = assert(load([=[
+    local name, with = ...
+    -- A refusal raises in the handler, which Lua calls again on the refusal's message: loaded as a module of that
+    -- name, the message ends it there, where a search for it would raise again on a longer one, and so on.
+    local refused = select(2, pcall(require, name))
+    package.loaded[refused] = refused
+    local _, value = xpcall(function()
+      with("COSMIC_LOAD_ENV_TEST", nil, function() error(name, 0) end)
+    end, require)
+    package.loaded[refused] = nil
+    return value
+  ]=], "=loaded", "t", Globals.table()))
+  for _, name in ipairs({ "cosmic.internal.process", "package", "_G" }) do
+    local value: any = chunk(name, Env.with)
+    assert(tostring(value):find("are the tool's own", 1, true), name .. ": " .. tostring(value))
+  end
 end
 
 --- A chunk named with '@' by `load` is named with '=' instead, which Lua shows the same way.
