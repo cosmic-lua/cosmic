@@ -18,7 +18,8 @@
 --- an interface is written as the test for a table (`counted`), as the fork writes it and as the pins of `[checked]` count,
 --- and a type import that is never read as a value is not loaded (`served`). The type errors of a module are not
 --- refused (the code of the tool is held to its ceilings by the checks of the tree, not by a boot); a syntax error is,
---- and so is a construct the generator does not write.
+--- and so is a construct the generator does not write. The seed keeps no type of a node, so an `if` expression is written by
+--- its syntax alone, where the build reads the type report too ([`Truthy.typed`]): the same values, in other Lua.
 
 local AnalysisSchema = require("internal.build.analysis_schema")
 local CompileGrammar = require("internal.build.compile_grammar")

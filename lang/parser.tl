@@ -1458,8 +1458,8 @@ end
 --- Records a call of `require` with one literal string, or of `pcall(require, "m")`, for the chunk's list. A
 --- `pcall(require, "m")` probes a module that may be absent and is a dependency all the same: it is carried and keyed
 --- as a `require("m")` is. A name that is no literal is an error ([`report_computed_require`]).
--- TODO: refuse a `require` that a local shadows, which this reads as the global, once the scope builder reports a use of
--- the global `require` (lang/scopes.tl): until then a shadowing function is held to the same rules as the global.
+--- A local, a parameter or a loop variable named `require` is refused by the scope builder (`shadows`, [`lang.scopes`]), and
+--- `local require = require` holds the global, so the name this reads as the global is the global.
 local function note_require(call: Ast.Call)
   local callee, args = call.callee, call.args
   local at = 0

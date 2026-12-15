@@ -45,8 +45,10 @@
 --- [`generate`] needs the names the scope builder ([`lang.scopes`]) resolved:
 --- a `local record R` is written as `local R = {}` only where `R` is read
 --- as a value, and an `is` of a local enum or alias writes the Lua type it
---- stands for. It reads nothing of other modules, so an `is` of an imported
---- type is a test for a table.
+--- stands for. It reads nothing of other modules itself: what an `is` of an
+--- imported type tests is what the caller passes ([`generate`]'s `enums`,
+--- `kinds` and `classes`, which [`internal.build.compile_grammar`] takes from
+--- the checker), and without them it is a test for a table.
 ---
 --- The generator keeps its state in a table of its own, so it is not
 --- re-entrant: it runs one generation at a time, as the one thread of a cosmic
@@ -59,15 +61,6 @@
 -- TODO: reach the table of a class of another module, for a class literal or an `is` of it there, once the checker
 -- has a use for one ([`lang.check`]'s `class_scope` refuses both): the table is the module's own local.
 --
--- TODO: take truthiness from the new checker's types, in place of the syntactic rule
--- ([`lang.truthy`]), once the nil codes (`nil_not_allowed`, `index_may_be_nil`) are closed, so that a type cannot
--- lie about nil: a name or a call whose type is
--- neither boolean nor optional is then truthy, and its `if` expression is `c and a or b` and not a function called
--- on the spot.
---
--- TODO: write `local _ = require("m")` as nothing where `m` returns a type, and an `is` of an imported enum as a
--- test for a string and of an imported userdata record as one for userdata, once the new checker's type report
--- reaches the generator: this generator is given a single file, and knows nothing of what a required module returns.
 local type BoundaryChecks = require("lang.boundary_checks")
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")

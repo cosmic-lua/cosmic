@@ -36,6 +36,7 @@
 local Ast = require("lang.ast")
 local Check = require("lang.check")
 local Codegen = require("lang.codegen")
+local Truthy = require("lang.truthy")
 local Declarations = require("lang.declarations")
 local Driver = require("internal.build.driver")
 local BoundaryChecks = require("lang.boundary_checks")
@@ -118,7 +119,9 @@ local record compile_grammar
   --- what [`lang.codegen`] writes of its syntax tree given what the checker concluded (the classes its table literals
   --- make, the values of the enums it tests, the kinds its type names resolved to, and with `facts` the wraps of the
   --- reads a test narrowed), and the tests it cannot write. The generator is told what the syntax of the text shows
-  --- ([`Driver.Outcome.never_false`]). With `counted` the test of a record, an interface or a userdata is written as the fork
+  --- ([`Driver.Outcome.never_false`]) and, for a module the checker kept the types of and found no error in, what the type
+  --- report shows ([`Truthy.typed`]): an `if` expression whose values are a name, a call, a field or an index that can be
+  --- neither false nor nil is then `c and a or b`. With `counted` the test of a record, an interface or a userdata is written as the fork
   --- writes it, the test for a table (for userdata): the tree's own, which the `checked` markers hold as the checker's
   --- `is_on_record` and let no more of, so that the program is not refused for a test the fork wrote. Without it such a test
   --- is refused, as it is of a program that has no marker for it. With `served` the Lua is that of a build that serves every
@@ -130,6 +133,8 @@ local record compile_grammar
   --- any file no file has Lua and the other stages did not run. With `facts` the Lua checks the conclusions of the
   --- checker about the places a test narrowed. With `standalone` and no declaration file among `sources`, they are checked
   --- against its globals and `cosmic.*` modules, and a warning is reported with the errors, as a standalone run refuses it.
+  --- The checker keeps no type of a node, so an `if` expression is written by its syntax alone ([`Truthy.never_false`]): this
+  --- is the seed's compile too ([`internal.build.seed`]), whose Lua the boot holds to the pinned seed's.
   compile: function(sources: {Source}, facts?: boolean, standalone?: Standalone): {Compiled}
 end
 
@@ -241,7 +246,12 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
       check_count = check_count + 1
     end
   end
-  local generated = Codegen.generate(result.chunk, result.scoped, result.never_false, classes, Check.enums(lowered), wraps, kinds,
+  -- The type report is as true as the check: a module with an error, even one a marker holds, takes the syntax alone.
+  local truthy = result.never_false
+  if #result.errors == 0 and next(checked.types) ~= nil then
+    truthy = Truthy.typed(checked.types)
+  end
+  local generated = Codegen.generate(result.chunk, result.scoped, truthy, classes, Check.enums(lowered), wraps, kinds,
     served == true, boundary_checks, checked.spreads, checked.tags, checked.lists, return_checks,
     field_checks)
   local lines: mut {string} = {}
