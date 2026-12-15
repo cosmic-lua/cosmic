@@ -6,6 +6,7 @@
 --- cosmic/agent/policy_test.tl holds the tools to one already.
 
 local Flags = require("cosmic.flags")
+local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Clock = require("cosmic.clock")
 local Json = require("cosmic.json")
@@ -281,6 +282,30 @@ local function test_json_rpc_and_resume_on_the_command_line()
   r = cli({ "rpc", "--continue" }, KEYED, { text_reply("x") }, { '{"type":"resume"}' })
   assert(r.out:find('"error":"no unfinished turn"', 1, true) ~= nil, r.out)
   assert(cli({ "rpc", "x" }, KEYED, {}).code == Flags.REFUSED)
+  -- An rpc prompt carries images as base64; a bad one is an error event, and no turn.
+  local png = Codec.base64("\137PNG\r\n\26\nrest")
+  r, a = cli({ "rpc", "--new" }, KEYED, { text_reply("a shot") },
+    { '{"type":"prompt","text":"what is this?","attachments":["' .. png .. '"]}',
+      '{"type":"prompt","text":"x","attachments":["bm90IGFuIGltYWdl"]}',
+      '{"type":"prompt","text":"x","attachments":"' .. png .. '"}',
+      '{"type":"steer","text":"x","attachments":["' .. png .. '"]}' })
+  assert(r.code == 0 and #a.sent == 1, r.out .. r.err)
+  local shot = assert(Json.encode(sent(a, 1)))
+  assert(shot:find('"type":"image"', 1, true) ~= nil and shot:find(png, 1, true) ~= nil, shot)
+  -- follow_up takes them, an empty list is none, and audio meets the Messages API's refusal as the turn's end.
+  local wav = Codec.base64("RIFF\0\0\0\0WAVEfmt ")
+  local r2, a2 = cli({ "rpc", "--new" }, KEYED, { text_reply("seen"), text_reply("plain") },
+    { '{"type":"follow_up","text":"and this?","attachments":["' .. png .. '"]}',
+      '{"type":"prompt","text":"words","attachments":[]}',
+      '{"type":"prompt","text":"hear","attachments":["' .. wav .. '"]}',
+      '{"type":"prompt","text":"x","attachments":[1]}' })
+  assert(r2.code == 0 and #a2.sent == 2, r2.out .. r2.err)
+  assert(assert(Json.encode(sent(a2, 1))):find(png, 1, true) ~= nil)
+  assert(r2.out:find("takes no audio", 1, true) ~= nil and r2.out:find("attachment 1 is not a string", 1, true) ~= nil,
+    r2.out)
+  assert(r.out:find("attachment 1: neither an image", 1, true) ~= nil and
+      r.out:find("attachments is a list", 1, true) ~= nil and r.out:find("steer takes no attachments", 1, true) ~= nil,
+    r.out)
   -- chat at a terminal: a line typed meanwhile steers; /later waits for the turn.
   r, a = cli({ "chat" }, KEYED, { { content = { run_call("t1", "local _ = 1") }, stop_reason = "tool_use" },
     text_reply("one"), text_reply("two") }, { "first" }, { "steer it", "/later after", "/exit" })

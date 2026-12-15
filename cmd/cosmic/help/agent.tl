@@ -92,7 +92,10 @@
 ---
 --- The rpc commands are:
 ---
---- - `{"type":"prompt","text":"..."}` runs a turn.
+--- - `{"type":"prompt","text":"..."}` runs a turn. `"attachments"`, a
+---   list of files each as its bytes in base64, adds images (PNG, JPEG,
+---   GIF, WebP) and sounds (WAV, MP3), as `ask --image` and `--audio`
+---   do, with their limits; `follow_up` takes them too, `steer` none.
 --- - `steer` goes to the model after the running tool, and skips the
 ---   calls after it.
 --- - `follow_up` runs after the turn.

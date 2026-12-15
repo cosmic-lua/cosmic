@@ -91,6 +91,7 @@ local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
 local Attachment = require("cosmic.agent.attachment")
+local Codec = require("cosmic.codec")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Provider = require("cosmic.agent.provider")
 local Child = require("cosmic.child")
@@ -165,8 +166,32 @@ end
 
 local subcommands = Verb.subcommands or {}
 
--- What standard input holds past the last line read.
+-- What standard input holds past the last line read: `pending`, then the chunks of `stdin_held`, none of which holds a
+-- newline. A line of many megabytes (an rpc prompt with images) is joined once, not chunk by chunk.
 local pending = ""
+local stdin_held: mut {string} = {}
+
+--- Takes `chunk`, read from standard input, after what is pending.
+local function took(chunk: string)
+  if chunk:find("\n", 1, true) == nil then
+    stdin_held[#stdin_held + 1] = chunk
+    return
+  end
+  pending = pending .. table.concat(stdin_held) .. chunk
+  stdin_held = {}
+end
+
+--- What is pending, with what is held.
+local function flushed(): string
+  if #stdin_held > 0 then
+    pending = pending .. table.concat(stdin_held)
+    stdin_held = {}
+  end
+  return pending
+end
+
+-- Bytes read from standard input at once.
+local CHUNK <const> = 64 * 1024
 
 local function read_line(prompt: string): string?
   if Proc.is_tty(Fs.stdin) then local _, _ = Fs.put(Fs.stdout, prompt) end
@@ -177,14 +202,14 @@ local function read_line(prompt: string): string?
       pending = pending:sub(nl + 1)
       return line
     end
-    local chunk, _ = Fs.take(Fs.stdin, 4096)
+    local chunk, _ = Fs.take(Fs.stdin, CHUNK)
     if chunk == nil or chunk == "" then
-      if pending == "" then return nil end
+      if flushed() == "" then return nil end
       local line = pending
       pending = ""
       return line
     end
-    pending = pending .. chunk
+    took(chunk)
   end
 end
 
@@ -195,10 +220,10 @@ local function wait(ns: integer): boolean
     if left <= 0 then return false end
     local ready, _ = Poll.readable(Fs.stdin, left)
     if not ready then return false end
-    local chunk, _ = Fs.take(Fs.stdin, 4096)
+    local chunk, _ = Fs.take(Fs.stdin, CHUNK)
     -- The end is for read_line to see.
     if chunk == nil or chunk == "" then return true end
-    pending = pending .. chunk
+    took(chunk)
   end
   return true
 end
@@ -207,9 +232,9 @@ local function typed(): string?
   while pending:find("\n", 1, true) == nil do
     local ready, _ = Poll.readable(Fs.stdin, 0)
     if not ready then return nil end
-    local chunk, _ = Fs.take(Fs.stdin, 4096)
+    local chunk, _ = Fs.take(Fs.stdin, CHUNK)
     if chunk == nil or chunk == "" then return nil end
-    pending = pending .. chunk
+    took(chunk)
   end
   local nl = assert(pending:find("\n", 1, true))
   local line = pending:sub(1, nl - 1)
@@ -1036,6 +1061,37 @@ local function resume(r: Run, got: Flags.Parsed): integer
   end, true)
 end
 
+--- The attachments rpc command `c` carries: its `attachments`, each a file's bytes in base64, of the kinds
+--- [`cosmic.agent.attachment`] takes. Nil and why for one that is not.
+local function attachments_of(c: {string: Json.Value}): {Attachment.Item}?, string
+  local given = c["attachments"]
+  if given == nil then return {}, "" end
+  local list = Json.array_of(given)
+  if list == nil then return nil, "attachments is a list of files, each its bytes in base64" end
+  local items: mut {Attachment.Item} = {}
+  for i, v in ipairs(list) do
+    if not v is string then
+      return nil, "attachment " .. tostring(i) .. " is not a string of base64"
+    end
+    local bytes, bad = Codec.unbase64(v)
+    if bytes == nil then
+      return nil, "attachment " .. tostring(i) .. " is not base64: " .. tostring(bad)
+    end
+    local item, why = Attachment.new(bytes)
+    if item == nil then return nil, "attachment " .. tostring(i) .. ": " .. why end
+    items[#items + 1] = item
+  end
+  for _, kind in ipairs({ "image", "audio" }) do
+    local of_kind: mut {Attachment.Item} = {}
+    for _, item in ipairs(items) do
+      if item.kind == kind then of_kind[#of_kind + 1] = item end
+    end
+    local fits, fit_why = Attachment.check(of_kind)
+    if not fits then return nil, fit_why end
+  end
+  return items, ""
+end
+
 local function rpc(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("rpc: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "rpc" }))
@@ -1066,7 +1122,7 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         if line == nil then return stopping end
         local c = command(line)
         local text = c and c["text"]
-        if c ~= nil and c["type"] == "steer" and text is string then
+        if c ~= nil and c["type"] == "steer" and text is string and c["attachments"] == nil then
           steers[#steers + 1] = text
         elseif c ~= nil and c["type"] == "abort" then
           stopping = true
@@ -1086,15 +1142,19 @@ local function rpc(r: Run, got: Flags.Parsed): integer
       if c ~= nil then
         local kind, text = c["type"], c["text"]
         local go: Go? = nil
-        if (kind == "prompt" or kind == "steer" or kind == "follow_up") and text is string and
+        local refusal = "not a command: prompt, steer, follow_up (each with text, and prompt and follow_up with " ..
+          "attachments if any), abort or resume"
+        if kind == "steer" and c["attachments"] ~= nil then
+          refusal = "steer takes no attachments: send them with a prompt or follow_up"
+        elseif (kind == "prompt" or kind == "steer" or kind == "follow_up") and text is string and
             not text:match("^%s*$") then
-          go = prompting(text)
+          local items, items_why = attachments_of(c)
+          if items == nil then refusal = items_why else go = prompting(text, items) end
         elseif kind == "resume" then
           go = resuming
         end
         if go == nil then
-          emit(r, { type = "error", error = "not a command: prompt, steer, follow_up (each with text), abort " ..
-              "or resume" })
+          emit(r, { type = "error", error = refusal })
         else
           stopping = false
           local ok, trouble = turn(r, s, events, go, poll, steers)

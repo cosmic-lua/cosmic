@@ -13,6 +13,11 @@
 --- A request must name this machine's loopback as its Host, and a command
 --- must come from the page itself (a custom header, and an Origin that is
 --- this server's).
+---
+--- A prompt (or follow-up) from the page may carry images and sounds, as
+--- `ask --image` and `--audio` do: the page sends each file's bytes in
+--- base64, and the rpc child holds them to its own limits. A command is at
+--- most 32 MiB ([`Serve.MAX_COMMAND`]).
 
 local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
@@ -64,6 +69,8 @@ local record Serve
   KEPT_BYTES: integer
   --- The longest event the page is sent whole.
   MAX_EVENT: integer
+  --- The longest command the page may send: a prompt with its images and sounds in base64.
+  MAX_COMMAND: integer
   --- How long the server stays up after the session ends, so the page reads why.
   LINGER_NS: integer
   --- How long the session may take to write its first line before serve refuses it, where `main` is given no other.
@@ -80,6 +87,8 @@ local record Serve
 end
 
 Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false }
+-- A session keeps at most 24 MiB of base64 media; the rest is the prompt's words and the JSON around them.
+Serve.MAX_COMMAND = 32 * 1024 * 1024
 Serve.KEPT = 2000
 Serve.KEPT_BYTES = 8 * 1024 * 1024
 Serve.MAX_EVENT = 1024 * 1024
@@ -101,6 +110,8 @@ local INDEX <const> = [==[<!doctype html>
 <textarea id="text" rows="3" placeholder="Ask the agent (Enter sends, Shift+Enter adds a line)" autofocus></textarea>
 <div class="row">
 <button id="send" type="submit">Send</button>
+<label class="files">Attach <input id="files" type="file" multiple
+  accept="image/png,image/jpeg,image/gif,image/webp,audio/wav,audio/mpeg"></label>
 <button id="abort" type="button" hidden>Stop</button>
 <span id="cost"></span>
 </div>
@@ -248,11 +259,36 @@ async function command(body) {
   return res.ok;
 }
 
+// A file's bytes in base64, read from its data URL.
+function base64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^[^,]*,/, ""));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
 form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const text = box.value;
   if (!text.trim()) return;
-  if (await command({ type: busy ? "steer" : "prompt", text })) box.value = "";
+  const picked = Array.from($("files").files);
+  const body = { type: busy ? "steer" : "prompt", text };
+  if (picked.length > 0) {
+    if (busy) { add("bad", "files go with a prompt: send them when the turn ends"); return; }
+    // The most the session takes, checked before any file is read: the session checks again.
+    let total = 0;
+    for (const f of picked) {
+      const audio = f.type.startsWith("audio/");
+      const most = audio ? 10 * 1024 * 1024 : 3932160;
+      if (f.size > most) { add("bad", f.name + " is more than " + (audio ? "10 MiB" : "3.75 MiB")); return; }
+      total += f.size;
+    }
+    if (total > 18 * 1024 * 1024) { add("bad", "the files are more than 18 MiB in all: send fewer"); return; }
+    body.attachments = await Promise.all(picked.map(base64));
+  }
+  if (await command(body)) { box.value = ""; $("files").value = ""; }
 });
 box.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
@@ -261,7 +297,6 @@ abort.addEventListener("click", () => command({ type: "abort" }));
 ]==]
 
 local TOPIC <const> = "agent"
-local MAX_COMMAND <const> = 256 * 1024
 
 --- An event whose line is too long for the page, as a small one that says so.
 local function stub(line: string): string
@@ -378,7 +413,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       local body, why = req:text()
       if body == nil then return Web.text(tostring(why) .. "\n", { status = 400 }) end
-      if #body > MAX_COMMAND then
+      if #body > Serve.MAX_COMMAND then
         return Web.text("that command is too long\n", { status = 413 })
       end
       local command, bad = Json.decode_object(body)
@@ -390,10 +425,19 @@ function Serve.build(options: Serve.Options): Serve.Built
         return Web.text("type is prompt, steer, follow_up, abort or resume\n", { status = 400 })
       end
       local line: string?
+      local attachments = command["attachments"]
+      if attachments ~= nil and kind ~= "prompt" and kind ~= "follow_up" then
+        return Web.text(kind .. " takes no attachments\n", { status = 400 })
+      end
+      if attachments ~= nil and Json.array_of(attachments) == nil then
+        return Web.text("attachments is a list of files, each its bytes in base64\n", { status = 400 })
+      end
       if Serve.COMMANDS[kind] == true then
         if not text is string then return Web.text(kind .. " takes text\n", { status = 400 }) end
         if text:match("^%s*$") then return Web.text(kind .. " takes text\n", { status = 400 }) end
-        line = Json.encode({ type = kind, text = text })
+        -- The child reads the files and refuses those it takes not, as an error event.
+        line = Json.encode(if attachments ~= nil then { type = kind, text = text, attachments = attachments }
+          else { type = kind, text = text } end)
       else
         line = Json.encode({ type = kind })
       end
@@ -482,12 +526,27 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
     return if result ~= nil and result.code ~= nil and result.code ~= 0 then result.code else 2 end
   end
   local over = false
+  -- One line is written at a time: a prompt of many megabytes waits on the pipe, and an abort sent meanwhile would
+  -- land in its middle.
+  local writing = false
+  local turn: Poll.Notifier? = nil
   local built = Serve.build{
     token = token,
     port = port,
     send = function(line: string): boolean, string
       if over then return false, "its process ended" end
+      while writing do
+        local gate = turn or Poll.notifier()
+        turn = gate
+        local woke, woke_why = gate:wait()
+        if woke == nil then return false, tostring(woke_why) end
+        if over then return false, "its process ended" end
+      end
+      writing = true
       local ok, trouble = stdin:write(line .. "\n")
+      writing = false
+      local gate = turn
+      if gate ~= nil then gate:notify_one() end
       if ok == nil then return false, tostring(trouble) end
       return true, ""
     end,
@@ -497,6 +556,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   local signalled: integer? = nil
   local served, trouble = Web.serve(built.app, {
     listeners = { Net.tcp(at, port) },
+    limits = { body_bytes = Serve.MAX_COMMAND },
     on_ready = function(_addresses: {Net.Address}, server: Net.Server)
       say(("serve: open http://127.0.0.1:%d/login?token=%s"):format(port, token))
       built.feed(opening)
