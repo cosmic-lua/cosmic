@@ -230,6 +230,16 @@ local function test_a_pure_stores_instruction_ordinals_are_placed_at_this_runs_l
   local own: {string:{integer:boolean}} = { ["m"] = { [base + 1] = true } }
   local own_out = test.place_hits(own, modules, lines_of, placed, unplaced)
   assert(own_out.hits == own and own_out.whole and unplaced["m"] == nil)
+  -- Lines a report wrote ascending end on their largest, which alone says whether any is an ordinal: a text that
+  -- ends under the base leaves the table as it is, and one that ends past it has the table placed.
+  local fresh: mut {string:mut {test_state.Placed}} = {}
+  local said_plain: {string:{integer:boolean}} = { ["internal.build.lib"] = { [base + 1] = true } }
+  local by_text = test.place_hits(said_plain, modules, lines_of, fresh, unplaced, { ["internal.build.lib"] = "2" })
+  assert(by_text.hits == said_plain and next(fresh) == nil, "lines whose text ends under the base were walked")
+  local said_past: {string:{integer:boolean}} = { ["internal.build.lib"] = { [base + 1] = true, [2] = true } }
+  local by_run = test.place_hits(said_past, modules, lines_of, fresh, unplaced, { ["internal.build.lib"] = "2," ..
+      tostring(base + 1) })
+  assert(assert(by_run.hits["internal.build.lib"])[4] == true and by_run.whole, "ordinals the text names are not placed")
 end
 
 --- A traceback's frame of a function of a pure store's import names it by the instruction before its first, which

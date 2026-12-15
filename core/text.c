@@ -2,6 +2,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bytes.h"
@@ -482,11 +484,182 @@ static int text_url_unescape (lua_State *L) {
   return 1;
 }
 
+/* The order `runs` sorts its integers in. */
+static int integer_order (const void *a, const void *b) {
+  lua_Integer x = *(const lua_Integer *)a, y = *(const lua_Integer *)b;
+  return (x > y) - (x < y);
+}
+
+/* Writes the run from `first` to `last` to `b`: `first` alone, or `first`,
+ * a `+` and how many follow it. */
+static void add_run (luaL_Buffer *b, lua_Integer first, lua_Integer last) {
+  char spelled[64];
+  int n = last > first
+    ? snprintf(spelled, sizeof spelled, LUA_INTEGER_FMT "+" LUA_INTEGER_FMT, first, last - first)
+    : snprintf(spelled, sizeof spelled, LUA_INTEGER_FMT, first);
+  luaL_addlstring(b, spelled, (size_t)n);
+}
+
+/* `runs(set)`: the integer keys of `set`, ascending, comma-separated, each
+ * run of adjacent ones as its first, a `+` and how many follow it (`5+3` is
+ * 5 to 8), and one alone as itself; "" for an empty set. A key that is no
+ * integer is an error. */
+static int text_runs (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  size_t count = 0;
+  lua_pushnil(L);
+  while (lua_next(L, 1) != 0) {
+    lua_pop(L, 1);
+    count++;
+  }
+  if (count == 0) {
+    lua_pushliteral(L, "");
+    return 1;
+  }
+  if (count > SIZE_MAX / sizeof(lua_Integer))
+    return luaL_error(L, "runs: a set of %I keys is past the most it spells", (lua_Integer)count);
+  /* Userdata, so the collector frees it however this call ends. */
+  lua_Integer *keys = lua_newuserdatauv(L, count * sizeof *keys, 0);
+  size_t n = 0;
+  lua_Integer low = LUA_MAXINTEGER, high = LUA_MININTEGER;
+  lua_pushnil(L);
+  while (lua_next(L, 1) != 0) {
+    lua_pop(L, 1);
+    if (!lua_isinteger(L, -1))
+      return luaL_error(L, "runs: a key is a %s, not an integer", luaL_typename(L, -1));
+    if (n == count) return luaL_error(L, "runs: the set grew while it was read");
+    lua_Integer key = lua_tointeger(L, -1);
+    keys[n++] = key;
+    if (key < low) low = key;
+    if (key > high) high = key;
+  }
+  /* Keys as dense as the instructions a pure store's import numbers, each on a line of its own, are marked in a
+   * bitmap and read back in order; others are sorted. The bitmap is made before the buffer, which takes the top
+   * of the stack. */
+  lua_Unsigned span = (lua_Unsigned)high - (lua_Unsigned)low;
+  luaL_Buffer b;
+  if (span < 4 * (lua_Unsigned)n) {
+    size_t words = (size_t)(span / 64) + 1;
+    uint64_t *marks = lua_newuserdatauv(L, words * sizeof *marks, 0);
+    memset(marks, 0, words * sizeof *marks);
+    for (size_t i = 0; i < n; i++) {
+      lua_Unsigned at = (lua_Unsigned)keys[i] - (lua_Unsigned)low;
+      marks[at / 64] |= (uint64_t)1 << (at % 64);
+    }
+    luaL_buffinit(L, &b);
+    int open = 0, written = 0;
+    lua_Integer first = low;
+    for (lua_Unsigned at = 0; at <= span; at++) {
+      int marked = (marks[at / 64] >> (at % 64)) & 1;
+      lua_Integer key = (lua_Integer)((lua_Unsigned)low + at);
+      if (marked && !open) {
+        first = key;
+        open = 1;
+      } else if (!marked && open) {
+        if (written++) luaL_addchar(&b, ',');
+        add_run(&b, first, key - 1);
+        open = 0;
+      }
+    }
+    if (written) luaL_addchar(&b, ',');
+    add_run(&b, first, high);
+    luaL_pushresult(&b);
+    return 1;
+  }
+  qsort(keys, n, sizeof *keys, integer_order);
+  luaL_buffinit(L, &b);
+  lua_Integer first = keys[0], last = keys[0];
+  for (size_t i = 1; i < n; i++) {
+    if (keys[i] == last + 1) {
+      last = keys[i];
+      continue;
+    }
+    add_run(&b, first, last);
+    luaL_addchar(&b, ',');
+    first = last = keys[i];
+  }
+  add_run(&b, first, last);
+  luaL_pushresult(&b);
+  return 1;
+}
+
+/* Reads the decimal digits of `s` from `*at`, at least one, into `*value`,
+ * and moves `*at` past them. False where there is none, or where they name
+ * more than the largest integer. */
+static int read_digits (const char *s, size_t len, size_t *at, lua_Integer *value) {
+  size_t i = *at;
+  lua_Unsigned v = 0;
+  while (i < len && s[i] >= '0' && s[i] <= '9') {
+    unsigned d = (unsigned)(s[i] - '0');
+    if (v > ((lua_Unsigned)LUA_MAXINTEGER - d) / 10) return 0;
+    v = v * 10 + d;
+    i++;
+  }
+  if (i == *at) return 0;
+  *at = i;
+  *value = (lua_Integer)v;
+  return 1;
+}
+
+/* `line_set(text, longest)`: the set of the integers `text` spells as
+ * `runs` writes them, the largest of them, and whether `text` is as `runs`
+ * would write that set: ascending, no run that could be joined to the one
+ * before it, no `+0`, no leading zero. Nil where `text` is empty or no such
+ * list, or a run counts `longest` or more past its first. */
+static int text_line_set (lua_State *L) {
+  size_t len = 0;
+  const char *s = luaL_checklstring(L, 1, &len);
+  lua_Integer longest = luaL_checkinteger(L, 2);
+  if (len == 0) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_newtable(L);
+  int canonical = 1;
+  lua_Integer last = LUA_MININTEGER, highest = LUA_MININTEGER;
+  size_t at = 0;
+  for (;;) {
+    size_t low_at = at, more_at = 0;
+    lua_Integer from = 0, count = 0;
+    if (!read_digits(s, len, &at, &from)) goto refused;
+    size_t low_len = at - low_at, more_len = 0;
+    int plus = at < len && s[at] == '+';
+    if (plus) {
+      more_at = ++at;
+      if (!read_digits(s, len, &at, &count)) goto refused;
+      more_len = at - more_at;
+    }
+    if (count >= longest || from > LUA_MAXINTEGER - count) goto refused;
+    if (from - 1 <= last || (plus && count == 0) || (low_len > 1 && s[low_at] == '0') ||
+        (more_len > 1 && s[more_at] == '0'))
+      canonical = 0;
+    lua_Integer to = from + count;
+    last = to;
+    if (to > highest) highest = to;
+    for (lua_Integer line = from;; line++) {
+      lua_pushboolean(L, 1);
+      lua_rawseti(L, -2, line);
+      if (line == to) break;
+    }
+    if (at == len) break;
+    if (s[at] != ',' || at + 1 == len) goto refused;
+    at++;
+  }
+  lua_pushinteger(L, highest);
+  lua_pushboolean(L, canonical);
+  return 3;
+  refused:
+  lua_pushnil(L);
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"base64", text_base64},
   {"hex", text_hex},
+  {"line_set", text_line_set},
   {"lines", text_lines},
   {"newlines", text_newlines},
+  {"runs", text_runs},
   {"sort", text_sort},
   {"unbase64", text_unbase64},
   {"unhex", text_unhex},
