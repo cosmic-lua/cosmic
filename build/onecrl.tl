@@ -126,7 +126,9 @@ end
 
 --- Every certificate the changeset `text` revokes, in its order: a
 --- change of an issuer and a serial number, or of a subject and a key's
---- hash. A change marked `enabled: false` revokes nothing. Nil and why
+--- hash. A change marked `enabled: false` revokes nothing, nor does one
+--- marked `deleted: true`, a tombstone, which is no part of what the
+--- changeset's signature signs ([`onecrl.signed_message`]). Nil and why
 --- when `text` is no changeset, or a change names neither pair whole.
 function onecrl.parse(text: string): {onecrl.Entry}?, string
   -- Read as JSON values, not through [`cosmic.shape`]: a boot loads this module and has no build to resolve a
@@ -161,7 +163,7 @@ function onecrl.parse(text: string): {onecrl.Entry}?, string
         names[name] = got
       end
     end
-    if enabled ~= false then
+    if enabled ~= false and change["deleted"] ~= true then
       local issuer, serial = bytes(names["issuerName"]), bytes(names["serialNumber"])
       local subject, hash = bytes(names["subject"]), bytes(names["pubKeyHash"])
       if issuer ~= nil and serial ~= nil then
