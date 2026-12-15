@@ -1,0 +1,6 @@
+# Install
+
+Download the binary for your system from the releases page, then put it
+on your PATH. See [Usage](usage.md) for a first run.
+
+On macOS, see the [FAQ](faq.md#macos-says-the-file-is-damaged).

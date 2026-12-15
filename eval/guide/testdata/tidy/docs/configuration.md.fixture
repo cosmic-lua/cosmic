@@ -1,0 +1,10 @@
+# Configuration
+
+tidy reads `~/.config/tidy/rules.toml` if it is there.
+
+    [images]
+    folder = "pictures"
+
+The [ignore] table is not documented yet.
+
+Back to [Usage](usage.md) or the [README](../README.md).

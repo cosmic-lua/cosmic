@@ -1,0 +1,10 @@
+# Usage
+
+    tidy ~/Downloads
+
+tidy moves each file into a folder named for its type: `images/`,
+`documents/`, `archives/` and `other/`.
+
+To change the folder names, see [Configuration](configuration.md).
+
+Use `--dry-run` to see the moves first. See the [FAQ](faq.md).

@@ -1,0 +1,12 @@
+# tidy
+
+tidy sorts the files in a folder into subfolders by type.
+
+- [Install](docs/install.md)
+- [Usage](docs/usage.md)
+- [Configuration](docs/config.md)
+- [FAQ](docs/faq.md)
+
+tidy is MIT licensed: see [LICENSE](LICENSE).
+
+The file types come from [the IANA media types list](https://www.iana.org/assignments/media-types/media-types.xhtml).

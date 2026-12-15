@@ -1,0 +1,9 @@
+# FAQ
+
+## Does tidy delete files?
+
+No. It only moves them. Undo with `tidy --undo`, see [Usage](usage.md#undo).
+
+## macOS says the file is damaged
+
+Run `xattr -d com.apple.quarantine tidy`, then see [Install](instal.md).
