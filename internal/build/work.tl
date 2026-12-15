@@ -1304,10 +1304,12 @@ local function dry_rest(db: Database, known: {string:{string:Known}}): work.Stag
     if gone ~= nil then return nil, gone .. " is gone since the last stage" end
   end
   -- The code a stage records ([`running_tool`]), and the one finding links it keeps ([`links_finder`]): a process
-  -- that carries no boot hash takes the tree's for both.
+  -- that carries no boot hash takes the tree's for both. A stage under the same boot hash (`links_boot`) found links
+  -- with the code it names (`links_by`), which the tree still holds.
+  -- A boot keys its own as `boot <code>` ([`identity.links_code`]); one a tool keyed is another, which it reads again.
   local by, by_trouble = running_tool(db)
   if by == nil then return nil, by_trouble end
-  local finder = if Store.meta("boot_hash") == nil then "IS ?1" else "IS NOT NULL" end
+  local finder = if Store.meta("boot_hash") == nil then "LIKE 'boot %'" else "IS NOT NULL" end
   local row, trouble = db:one("SELECT " ..
       "(SELECT value FROM meta WHERE key = 'staged_by') IS ?1 AND " ..
       "(SELECT value FROM meta WHERE key = 'links_boot') IS ?1 AND " ..
@@ -1745,9 +1747,11 @@ end
 --- `require` reaches from [`internal.build.link_files`], by name and code text
 --- ([`internal.build.code_text`]) as the binary holds it, so that only an edit to that code reads every
 --- file's links again. A boot runs the tree's own code and carries no
---- database: it names its code by the boot hash of the tool it writes
---- ([`identity.record_fingerprint`]'s `boot`), which it keeps as
---- `links_boot` too, so that tool goes on from the boot's rows.
+--- database: it names its code by that code as the tree holds it ([`identity.links_code`]), so a boot after an edit
+--- to the core's C alone reads no file's links again, and keeps the boot hash of the tool it writes
+--- ([`identity.record_fingerprint`]'s `boot`) as `links_boot`, so that tool goes on from the boot's rows. Like a tool's,
+--- the name holds the Teal alone, not the core, seed or bridge that run it: links are found with Lua patterns and
+--- the lexers of internal.build.c_tokens, which no edit there moves.
 local function links_finder(db: Database): string?, string
   local boot_hash = Store.meta("boot_hash")
   if boot_hash == nil then
@@ -1755,12 +1759,16 @@ local function links_finder(db: Database): string?, string
     if fingerprint == nil then
       return nil, trouble
     end
+    local code, code_trouble = identity.links_code(db)
+    if code == nil then
+      return nil, code_trouble
+    end
     local ok, record_trouble = db:run(
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('links_boot', ?1)", { text(fingerprint) })
     if not ok then
       return nil, tostring(record_trouble)
     end
-    return fingerprint, ""
+    return "boot " .. code, ""
   end
   local last, last_trouble = db:rows(
     "SELECT key, value FROM meta WHERE key IN ('links_boot', 'links_by')")
