@@ -82,7 +82,7 @@ local class Counter<T> is Resettable
 end
 local enum Mode "r" "w" end
 local type Key<T> = Types.Key<T>
-local type sqlite = require("cosmic.internal.sqlite")
+local type sqlite = require("internal.cosmic.sqlite")
 local function g(v: any): v is Reader end
 local u: A | B? = true
 local oops: = false

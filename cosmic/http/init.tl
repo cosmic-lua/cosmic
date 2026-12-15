@@ -53,16 +53,16 @@ local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Hash = require("cosmic.hash")
-local Innermost = require("cosmic.internal.innermost_guard")
+local Innermost = require("internal.cosmic.innermost_guard")
 local Poll = require("cosmic.poll")
 
 -- The raw module behind this one lives under the reserved
--- `cosmic.internal.` namespace, which only cosmic's own tree may require
+-- `internal.cosmic.` namespace, which only cosmic's own tree may require
 -- (see cosmic/store.tl for why).
-local type raw_http = require("cosmic.internal.http")
+local type raw_http = require("internal.cosmic.http")
 
-local http = require("cosmic.internal.http")
-local Trust = require("cosmic.internal.trust")
+local http = require("internal.cosmic.http")
+local Trust = require("internal.cosmic.trust")
 
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")

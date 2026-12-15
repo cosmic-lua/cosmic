@@ -34,6 +34,7 @@ local sys = require("cosmic.sys")
 local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
 local schema = require("internal.build.schema")
+local LibraryNames = require("internal.cosmic.library_names")
 
 local record closure_store
   --- The `meta` row that names the keys a store withholds from a test, and
@@ -265,7 +266,7 @@ end
 local function type_requires(source: string): {string}
   local out: mut {string} = {}
   for name in ("\n" .. without_long_text(source)):gmatch("\nlocal type [%w_]+[%s<%w>]-=%s*require%s*%(?%s*[\"']([%w_%.]+)[\"']") do
-    if name:sub(1, 7) == "cosmic." then out[#out + 1] = name end
+    if LibraryNames.has(name) then out[#out + 1] = name end
   end
   return out
 end
@@ -741,7 +742,7 @@ end
 --- ([`test_inputs.modules`]) -- and each that one of
 --- them requires, directly or not, so a declaration the checker reads
 --- to type another's is carried beside it and its edit moves the
---- address too. The core's raw modules (`cosmic.internal.*`) and
+--- address too. The core's raw modules (`internal.cosmic.*`) and
 --- [`cosmic.sys`] are so carried only by the closures whose wrappers
 --- require them, and an edit to one moves only those stores.
 ---
@@ -993,7 +994,7 @@ local function closed(uses_from: string, image: boolean, bare: boolean): {string
     "INSERT INTO main.decls SELECT * FROM whole.decls WHERE path IN temp.declared " ..
       "ORDER BY path",
     "INSERT OR IGNORE INTO main.decls SELECT * FROM whole.decls WHERE path IN temp.sourced ORDER BY path",
-    -- Which of them a public source covers ([`cosmic.internal.symbols`]'s `public_only`): a worker that reads its
+    -- Which of them a public source covers ([`internal.cosmic.symbols`]'s `public_only`): a worker that reads its
     -- store's docs as a project reads the binary's finds them.
     "INSERT INTO main.public_modules SELECT path FROM whole.public_modules " ..
       "WHERE path IN temp.wanted OR path IN temp.declared ORDER BY path",
@@ -1082,7 +1083,7 @@ end
 --- and `catalog` the lines of the error sites its modules document (its `code` rows, the checker's static data, are
 --- of no test that reads module text). `stubs` stays: it holds the rows of the modules a test names
 --- ([`text_kept`]) and the sources withheld otherwise fail ([`Store.withheld`]). The `pure_store` row says so to a
---- reader that would otherwise take a missing table for a missing hint ([`cosmic.internal.symbols`]).
+--- reader that would otherwise take a missing table for a missing hint ([`internal.cosmic.symbols`]).
 local withheld_tables: {string} = {
   "DROP TABLE main.docs_words",
   "DROP TABLE main.docs_fts", "DROP TABLE main.catalog_fts", "DROP TABLE main.examples_fts",

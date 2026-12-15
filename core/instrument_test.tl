@@ -6,7 +6,7 @@
 --- instruments on the checked core, which require `checked`, are
 --- core/allocation_test.tl's and its neighbours'.
 
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 
 local checked = testing.configuration == "sanitized"
 

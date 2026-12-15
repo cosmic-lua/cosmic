@@ -6,12 +6,12 @@
 --- this.
 
 local Failure = require("cosmic.failure")
-local FieldPath = require("cosmic.internal.field_path")
+local FieldPath = require("internal.cosmic.field_path")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
-local Ip = require("cosmic.internal.ip")
+local Ip = require("internal.cosmic.ip")
 local Grant = require("cosmic.relay.grant")
-local RelayConfig = require("cosmic.internal.relay_config")
+local RelayConfig = require("internal.cosmic.relay_config")
 local sys = require("cosmic.sys")
 
 -- Taken at load: a test that replaces a member of the library table does not

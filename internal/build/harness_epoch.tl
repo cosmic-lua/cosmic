@@ -86,16 +86,16 @@ harness_epoch.library = {
     "(`internal.build.host_requires`: `exists`, `is_dir`, `absolute`)",
   ["cosmic.hash"] = "`internal.build.paths` names a project's build directory by the SHA-256 of " ..
     "its root (`hex_sha256`), where the worker finds its tree's and builds its own",
-  ["cosmic.internal.artifact_layout"] = "internal.build.artifact lays out a program by its fixed terms, which " ..
+  ["internal.cosmic.artifact_layout"] = "internal.build.artifact lays out a program by its fixed terms, which " ..
     "cosmic.store's `host_program` shares; it holds constants and pure layout code, and requires nothing",
-  ["cosmic.internal.interpreter"] = "internal.build.confine names the `#!` or ELF interpreter a start " ..
+  ["internal.cosmic.interpreter"] = "internal.build.confine names the `#!` or ELF interpreter a start " ..
     "in a sandboxed worker found missing; it reads the file with raw bindings and requires nothing else",
-  ["cosmic.internal.source_run"] = "cosmic.proc requires it for the file a source run runs, which " ..
+  ["internal.cosmic.source_run"] = "cosmic.proc requires it for the file a source run runs, which " ..
     "`relaunch` names; cosmic.web.assets for the module it is (`main`), and cosmic.doc for that and the " ..
     "build it attaches (`projection`); a worker is no source run, so it holds none there",
-  ["cosmic.internal.waits"] = "cosmic.sqlite asks it whether a call that meets a lock can park its " ..
+  ["internal.cosmic.waits"] = "cosmic.sqlite asks it whether a call that meets a lock can park its " ..
     "task of Poll.run; it holds two fields cosmic.poll sets and no code",
-  ["cosmic.internal.test_policy"] = "cosmic.test translates a policy into its `needs` through it",
+  ["internal.cosmic.test_policy"] = "cosmic.test translates a policy into its `needs` through it",
   ["cosmic.proc"] = "names this program (`executable`), which a worker whose test does " ..
     "not declare `tool` is held from running; and finds a program a module requires " ..
     "of the host (`find`) and whether a portable artifact can start again " ..
@@ -112,7 +112,7 @@ harness_epoch.library = {
   -- its checked values, in some 90 places across internal.build.test_key,
   -- internal.build.shared_verdicts, internal.build.shared_sqlite, internal.build.declared_key and
   -- internal.build.bind, and a copy of those over the raw binding
-  -- (cosmic.internal.sqlite) would be a second SQLite layer inside the
+  -- (internal.cosmic.sqlite) would be a second SQLite layer inside the
   -- key's code to keep in step with this one.
   ["cosmic.sqlite"] = "the key's code digests the rows it reads of the store, and " ..
     "shared verdicts are stored and looked up under exact keys through it",

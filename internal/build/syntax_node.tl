@@ -65,7 +65,7 @@ local record Node
 
   --- Every module `chunk` requires, in source order, each name once: the literal `require("m")` and
   --- `pcall(require, "m")` calls anywhere in the file and the type imports (`local type T = require("m")`), whether or
-  --- not they feed a top-level local, so that `store = require("cosmic.internal.store")` in a branch, a probe for a
+  --- not they feed a top-level local, so that `store = require("internal.cosmic.store")` in a branch, a probe for a
   --- module that may be absent and a type-only import are dependencies as well. A call whose name is no string literal
   --- contributes nothing, since its target is unknown until the program runs: the parser refuses one
   --- (`computed_require`), so a tree that parses has none. Text in a string or a comment is no call.

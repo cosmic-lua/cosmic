@@ -7,8 +7,8 @@
 --- check `requirers` refuses a `require` of this module from any module but the tool's entry ([`cmd/cosmic/dispatch.tl`]) and
 --- the test worker ([`internal.build.test_worker`]), so no alias of it elsewhere matters; any other module requires what it needs
 --- by a literal name, or picks from a table of such requires.
-local Compiled = require("cosmic.internal.compiled")
-local Globals = require("cosmic.internal.globals")
+local Compiled = require("internal.cosmic.compiled")
+local Globals = require("internal.cosmic.globals")
 
 local record LoadModule
   --- What `require` returns for `name`, raising as it does, so a worker that holds `require` to a closure holds this to
@@ -17,8 +17,8 @@ local record LoadModule
 end
 
 function LoadModule.load(name: string): any
-  -- Loaded as the tree's own chunk, named with '@': the core refuses `cosmic.internal` to a chunk the global `load`
-  -- built (core/surface.c), and a test worker loads `cosmic/internal/*_test.tl` here.
+  -- Loaded as the tree's own chunk, named with '@': the core refuses `internal.cosmic` to a chunk the global `load`
+  -- built (core/surface.c), and a test worker loads `internal/cosmic/*_test.tl` here.
   local chunk = assert(Compiled.load("return require((...))", "@internal.build.load_module", Globals.table()))
   local value: any = chunk(name)
   return value

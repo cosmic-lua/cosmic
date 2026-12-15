@@ -44,6 +44,7 @@ local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local Scopes = require("lang.scopes")
 local Types = require("lang.types")
+local LibraryNames = require("internal.cosmic.library_names")
 
 local record compile_grammar
   --- A file to compile.
@@ -274,7 +275,7 @@ local function bindings_of(sources: {compile_grammar.Source}, provided: {string:
       local parsed = Parser.parse(Lexer.lex(source.text, source.relative), source.relative,
         if source.declaration then "decl" else "tl" end)
       for _, r in ipairs(parsed.chunk.requires) do
-        if r.module:sub(1, 7) == "cosmic." and provided[r.module] ~= true and seen[r.module] ~= true then
+        if LibraryNames.has(r.module) and provided[r.module] ~= true and seen[r.module] ~= true then
           seen[r.module] = true
           out[#out + 1] = r.module
         end

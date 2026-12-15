@@ -5,10 +5,10 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
-local Der = require("cosmic.internal.der")
+local Der = require("internal.cosmic.der")
 local Key = require("cosmic.key")
 local X509 = require("cosmic.x509")
-local raw_http = require("cosmic.internal.http")
+local raw_http = require("internal.cosmic.http")
 local x509_fixture = require("internal.build.x509_fixture")
 
 --- 2030-01-01T00:00:00Z, within every fixture's validity period, in

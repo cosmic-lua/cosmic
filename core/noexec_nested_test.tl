@@ -1,7 +1,7 @@
 --- Declared noexec scratch stays so through a namespace of a child's own: a
 --- bind of it is noexec too, and remounting the bind to clear that is
 --- refused. The child is this program, making the calls through the raw ones
---- every core carries (cosmic.internal.testing), in a user namespace of its
+--- every core carries (internal.cosmic.testing), in a user namespace of its
 --- own, so this module requires `userns`; the rest of the noexec cases are
 --- in core/noexec_tool_test.tl.
 local Child = require("cosmic.child")
@@ -12,7 +12,7 @@ local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local Fake = require("cosmic.fake")
 local test_child = require("internal.build.test_child")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 
 --- The declared scratch; this program, which the child runs; and
 --- permission to make the mount namespace the child binds in.

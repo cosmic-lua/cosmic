@@ -25,7 +25,7 @@
 local type Sandbox = require("cosmic.sandbox")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 local confine = require("internal.build.confine")
 
 local record test_hold

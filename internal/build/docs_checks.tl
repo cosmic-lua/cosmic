@@ -16,7 +16,7 @@ local type Build = build_schema.Build
 local String = require("cosmic.string")
 local docs = require("internal.build.docs")
 local Doc = require("cosmic.doc")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 local writer = require("internal.build.writer")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): the docs, examples, uses or links of the database it is handed.
 local _ = require("internal.build.reads.all")
@@ -87,12 +87,12 @@ unresolved["cosmic docs Tally.words"] = "the project guide's own module, which i
 --- fine or what it waits on.
 local undocumented: {string: string} = {}
 
---- Where an internal path (`cosmic/internal/`, `internal/build/`, `core/`) or a
---- module name of the build (`cosmic.internal.`) shows in a rendered
+--- Where an internal path (`internal/cosmic/`, `internal/build/`, `core/`) or a
+--- module name of the build (`internal.cosmic.`) shows in a rendered
 --- page's text, as a Lua pattern for what precedes it.
 local boundary = "[^%w_/%.]"
 
-local internal_paths: {string} = { "cosmic/internal/", "internal/build/", "core/", "cosmic%.internal%." }
+local internal_paths: {string} = { "internal/cosmic/", "internal/build/", "core/", "internal%.cosmic%." }
 
 --- Whether `line` names an internal path outside a code sample.
 local function internal_in(line: string): string?
@@ -160,11 +160,11 @@ end
 --- - Every public function, and every field of a public record, has a
 ---   doc comment; `exempt.undocumented` names the ones left out and
 ---   why, and one now documented is reported as stale.
---- - No internal path (`cosmic/internal/`, `internal/build/`, `core/`) in the
+--- - No internal path (`internal/cosmic/`, `internal/build/`, `core/`) in the
 ---   prose, a note under an inherited member included. The first line
 ---   of a page, which locates the declaration in its file, is not
 ---   prose, and an example's source is a program of its own. A member
----   inherited from a `cosmic.internal` type is shown without a
+---   inherited from a `internal.cosmic` type is shown without a
 ---   location, so no internal file is named for one.
 --- @param exempt what to let stand; defaults to the tree's own
 --- @param files where given, the files whose modules alone are judged, by their paths from the root (a narrowed

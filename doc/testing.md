@@ -538,7 +538,7 @@ that it reads text (below). What a pure store holds and leaves out:
 - the tables of text-derived rows, left out, not left empty. They are
   `docs`, `uses`, `links`, `examples`, `places`, `catalog` and their
   full-text tables. A query of one fails with "no such table". So does a
-  hint ([`cosmic.internal.symbols`]) asked of a store that has none. The
+  hint ([`internal.cosmic.symbols`]) asked of a store that has none. The
   catalog is withheld because most of it moves with the lines of the
   module: the rows of the error sites each module documents. The
   checker's own codes (`kind = 'code'`) do not move, but no test that
@@ -1545,7 +1545,6 @@ Other rules:
 [`cosmic.fake.steps`]: ../cosmic/fake/steps.tl
 [`cosmic.fake`]: ../cosmic/fake/init.tl
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
-[`cosmic.internal.symbols`]: ../cosmic/internal/symbols.tl
 [`cosmic.layout`]: ../cosmic/layout.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`cosmic.store`]: ../cosmic/store.tl
@@ -1599,6 +1598,7 @@ Other rules:
 [`internal.build.test_sandbox`]: ../internal/build/test_sandbox.tl
 [`internal.build.test_worker`]: ../internal/build/test_worker.tl
 [`internal.build.tree_checks`]: ../internal/build/tree_checks/init.tl
+[`internal.cosmic.symbols`]: ../internal/cosmic/symbols.tl
 [`internal/build/declared_key.tl`]: ../internal/build/declared_key.tl
 [`internal/build/dispatch_sites.tl`]: ../internal/build/dispatch_sites.tl
 [`internal/build/dispatched_features_test.tl`]: ../internal/build/dispatched_features_test.tl

@@ -13,7 +13,7 @@ local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local AnalysisSchema = require("internal.build.analysis_schema")
 local positions = require("internal.build.positions")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 local tree = require("internal.build.tree")
 
 local logger = require("internal.build.logger")
@@ -178,9 +178,7 @@ end
 
 --- Who alone may require each module of the tree `db` holds, as [`Doc.Summary`]'s `closed` says it, by module: a
 --- module of the `module` kind only, since a guide, a test or a program is required by none, and none the database
---- records as public ([`symbols.public_modules`]); absent for one any module may require. A module at
---- `cosmic/internal/` is always the standard library's (a project may not define
---- `cosmic.*`), so it is judged as cosmic's own tree judges it. A mark is a hint, not the build's refusal: one that
+--- records as public ([`symbols.public_modules`]); absent for one any module may require. A mark is a hint, not the build's refusal: one that
 --- cannot be judged, the database or the module's source not being read, is left off.
 local function closed_in(db: Sqlite.Handle): {string: string}
   local out: mut {string: string} = {}
@@ -206,7 +204,7 @@ local function closed_in(db: Sqlite.Handle): {string: string}
           "SELECT CAST(inflate(source) AS TEXT) FROM modules WHERE path = ?1 AND length(source) > 0",
           { text(module) })
         return sources == nil or #sources == 0 or AnalysisSchema.declares_public(sources[1]:text(1))
-      end, true)
+      end)
       if reach ~= nil then
         local rule = if reach.internal then "internal to " else "private to " end
         out[module] = rule .. reach.within .. "/"

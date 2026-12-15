@@ -544,7 +544,7 @@ int cosmic_runtime_entry (const struct cosmic_startup *startup, int argc,
      * bridge's searcher, which does not go through the store's trust
      * check -- the wrappers are ordinary tree modules the bridge
      * compiles from source, and each still `require`s its raw half,
-     * under `cosmic.internal.`, by the same name a shipped binary
+     * under `internal.cosmic.`, by the same name a shipped binary
      * resolves through the store's searcher instead (a plain raw value
      * by its name, the four others handed to their wrapper). */
     cosmic_store_preload_raw(L);

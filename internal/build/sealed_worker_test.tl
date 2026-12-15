@@ -11,7 +11,7 @@
 --- program is no portable artifact, which the run's summary says; an
 --- unmarked worker on none is skipped.
 local Array = require("cosmic.array")
-local Globals = require("cosmic.internal.globals")
+local Globals = require("internal.cosmic.globals")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local sealed_fixture = require("internal.build.sealed_fixture")

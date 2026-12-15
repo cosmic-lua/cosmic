@@ -40,7 +40,7 @@ Refusals.advice = {
     "and read them with `Sandbox.calls(policy)`",
   ["cosmic.sandbox.policy rules.Policy .connect"] = "a host is a grant now: write " ..
     "`grants = { { connect = \"github.com:443\" } }`, and read them with `Sandbox.connects(policy)`",
-  ["cosmic.internal.test_policy test_policy.Policy .promises"] = "a promise is a grant now: write " ..
+  ["internal.cosmic.test_policy test_policy.Policy .promises"] = "a promise is a grant now: write " ..
     "`grants = { { calls = \"nest\" } }`",
   -- The names other languages give what these records have under another, which programs guess most.
   ["cosmic.json Json .parse"] = "`Json.decode(text)` reads JSON text: `local value, why = Json.decode(text)`",

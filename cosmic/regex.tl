@@ -80,9 +80,9 @@
 
 local Failure = require("cosmic.failure")
 
-local type raw_regex = require("cosmic.internal.regex")
+local type raw_regex = require("internal.cosmic.regex")
 
-local raw = require("cosmic.internal.regex")
+local raw = require("internal.cosmic.regex")
 
 --- Where a group of a [`Regex.Match`] is in the text.
 local record Span

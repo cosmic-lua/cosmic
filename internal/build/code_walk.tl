@@ -77,7 +77,7 @@ local walks <const>: {string} = { pipeline, analyzer, receivers, links }
 
 local analyzer_roots <const>: {string} = {
   "internal.build.derivation", "internal.build.analysis_schema", "internal.build.bind",
-  "internal.build.doctest", "internal.build.gen_syscalls", "cosmic.internal.link_text", "internal.build.parse_derive",
+  "internal.build.doctest", "internal.build.gen_syscalls", "internal.cosmic.link_text", "internal.build.parse_derive",
 }
 
 local receivers_modules <const>: {string} = { "internal.build.syntax_receivers", "internal.build.syntax_contracts" }

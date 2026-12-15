@@ -6,12 +6,12 @@ local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
-local RelayConfig = require("cosmic.internal.relay_config")
+local RelayConfig = require("internal.cosmic.relay_config")
 local Rules = require("cosmic.sandbox")
 local Seatbelt = require("cosmic.sandbox.seatbelt")
 local sys = require("cosmic.sys")
-local type raw_process = require("cosmic.internal.process")
-local raw = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
+local raw = require("internal.cosmic.process")
 
 --- The unprivileged user and group a root caller's program runs as.
 local record MappedUser
@@ -1311,9 +1311,9 @@ function Hold.nest_descriptors(slots: {integer:integer}): string
 end
 
 --- The module the network relay's process runs: the main of a database
---- sealed for it ([`cosmic.internal.relay_main`]), which this module cannot require
+--- sealed for it ([`internal.cosmic.relay_main`]), which this module cannot require
 --- (it and what it requires start children through this one).
-local RELAY_MAIN <const> = "cosmic.internal.relay_main"
+local RELAY_MAIN <const> = "internal.cosmic.relay_main"
 Hold.RELAY_MAIN = RELAY_MAIN
 
 return Hold

@@ -2,7 +2,7 @@
 --- that hands its tests to the runner, and the bytecode of the chunk, which every target must read alike. Used by
 --- [`internal.build.pipeline`], which the code generator feeds.
 
-local Compiled = require("cosmic.internal.compiled")
+local Compiled = require("internal.cosmic.compiled")
 
 local record LuaTail
   --- `code`, the Lua of a test module, with a generated `return` of the functions `tests` names appended, so a `local

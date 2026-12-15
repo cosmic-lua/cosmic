@@ -7,7 +7,7 @@
 #include "lua.h"
 
 /* Opens the table that backs the [`cosmic.cipher`] wrapper, registered
- * under the raw [`cosmic.internal.cipher`] name. */
+ * under the raw [`internal.cosmic.cipher`] name. */
 int cosmic_open_cipher (lua_State *L);
 
 #endif

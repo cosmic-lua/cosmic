@@ -3,7 +3,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Fuzz = require("cosmic.fuzz")
-local shrink = require("cosmic.internal.fuzz_shrink")
+local shrink = require("internal.cosmic.fuzz_shrink")
 
 --- The report [`Fuzz.run`] raises for `p`, which must fail.
 local function report(p: Fuzz.Property): string

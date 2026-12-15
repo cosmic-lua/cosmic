@@ -26,7 +26,7 @@ struct cosmic_distrust_note {
  * distrust date refuses the chain's root.
  * When it refuses, it sets `ctx`'s error (X509_V_ERR_CERT_REVOKED or
  * X509_V_ERR_CERT_REJECTED), writes why to `note` and returns true.
- * Before the trust store is loaded (`roots` of cosmic.internal.http) it
+ * Before the trust store is loaded (`roots` of internal.cosmic.http) it
  * refuses none. Defined in core/trust.c. */
 bool cosmic_roots_distrust (X509_STORE_CTX *ctx, struct cosmic_distrust_note *note);
 
@@ -49,12 +49,12 @@ const char *cosmic_trust_ready (lua_State *L);
 /* The trust store, once [`cosmic_trust_ready`] made it. */
 X509_STORE *cosmic_trust_store (void);
 
-/* cosmic.internal.http's check_certificate, roots and public_key. */
+/* internal.cosmic.http's check_certificate, roots and public_key. */
 int cosmic_trust_check_certificate (lua_State *L);
 int cosmic_trust_roots (lua_State *L);
 int cosmic_trust_public_key (lua_State *L);
 
-/* cosmic.internal.http's verify_chain and verify_signature, which
+/* internal.cosmic.http's verify_chain and verify_signature, which
  * cosmic.x509 wraps: a chain checked against the caller's own anchors,
  * and a signature under a certificate's key. */
 int cosmic_trust_verify_chain (lua_State *L);

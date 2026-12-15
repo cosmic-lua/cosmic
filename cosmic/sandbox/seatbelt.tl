@@ -8,7 +8,7 @@
 --- @public
 
 local Failure = require("cosmic.failure")
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 local rules = require("cosmic.sandbox.policy")
 local sys = require("cosmic.sys")
 
@@ -415,7 +415,7 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
   end
   if relay_port ~= nil then
     -- `localhost` is ::1 at the port as well: the start holds the port
-    -- there too ([`cosmic.internal.relay_start`]'s `loopback_listeners`).
+    -- there too ([`internal.cosmic.relay_start`]'s `loopback_listeners`).
     table.insert(text, '(allow network-outbound (remote tcp "localhost:' .. tostring(relay_port) .. '"))')
   end
   if serves ~= nil then

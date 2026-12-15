@@ -1,5 +1,5 @@
 --- The raw `lookup` and its `Lookup` (core/socket.h): stepped by hand,
---- the way cosmic/internal/relay_resolv.tl runs one, against a hosts file
+--- the way internal/cosmic/relay_resolv.tl runs one, against a hosts file
 --- and a name server that never responds.
 
 local Fs = require("cosmic.fs")
@@ -7,7 +7,7 @@ local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
-local socket = require("cosmic.internal.socket")
+local socket = require("internal.cosmic.socket")
 
 local function test_a_hosts_entry_and_a_numeric_address_answer_without_a_socket(tmp: string)
   local hosts = tmp .. "/hosts"

@@ -37,7 +37,7 @@ return {
         }
       ]=],
       ["internal.build.boot"] = [=[
-        local store = require("cosmic.internal.store")
+        local store = require("internal.cosmic.store")
         return function(root, argv)
           if argv[4] == "raise" then error("asked to raise in " .. root, 0) end
           return type(store) == "table" and 7 or 3

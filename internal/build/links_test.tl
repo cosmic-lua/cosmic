@@ -4,7 +4,7 @@ local docs = require("internal.build.docs")
 local Doc = require("cosmic.doc")
 local fixture = require("internal.build.docs_fixture")
 local link_resolve = require("internal.build.link_resolve")
-local link_text = require("cosmic.internal.link_text")
+local link_text = require("internal.cosmic.link_text")
 local links = require("internal.build.links")
 local Node = require("internal.build.syntax_node")
 local SyntaxLinks = require("internal.build.syntax_links")
@@ -945,7 +945,7 @@ local function test_the_databases_answer_a_symbol_and_a_member_in_full(dir: stri
       "end",
       "",
       "return Fs"),
-    ["cosmic/internal/raw.tl"] = lines(
+    ["internal/cosmic/raw.tl"] = lines(
       "--- Raw things.",
       "local record raw",
       "  --- One box.",
@@ -958,7 +958,7 @@ local function test_the_databases_answer_a_symbol_and_a_member_in_full(dir: stri
       "return raw"),
     ["cosmic/thing.tl"] = lines(
       "--- Things.",
-      "local type raw = require(\"cosmic.internal.raw\")",
+      "local type raw = require(\"internal.cosmic.raw\")",
       "",
       "local record Thing",
       "  --- A box.",

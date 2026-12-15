@@ -25,7 +25,7 @@
 local type Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 local Fs = require("cosmic.fs")
 local fanout = require("internal.build.compile_fanout")
 local build_paths = require("internal.build.paths")
@@ -2044,7 +2044,7 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
       if not data then return nil, data_trouble end
       if left_out then
         -- A pure worker's database says so and holds no `places`, the closure's rows being withheld: a query of it fails,
-        -- as the readers of a missing text table refuse ([`cosmic.internal.symbols`]'s `refuse_withheld`).
+        -- as the readers of a missing text table refuse ([`internal.cosmic.symbols`]'s `refuse_withheld`).
         for _, statement in ipairs({ "DROP TABLE main.places",
             "INSERT INTO main.meta (key, value) VALUES ('pure_store', X'31')" }) do
           local done, done_trouble = db:exec(statement)

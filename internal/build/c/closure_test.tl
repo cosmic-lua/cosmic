@@ -27,7 +27,7 @@ end
 
 local function test_the_c_checks_closure_holds_no_json_or_network()
   local seen = closure("internal.build.c")
-  assert(seen["cosmic.child"] == true and seen["cosmic.internal.relay_config"] == true,
+  assert(seen["cosmic.child"] == true and seen["internal.cosmic.relay_config"] == true,
     "the walk reaches the child's start and the relay's config")
   for _, heavy in ipairs({ "cosmic.json", "cosmic.http", "cosmic.tls", "cosmic.net", "cosmic.tailscale" }) do
     assert(seen[heavy] == nil, "internal.build.c's closure holds " .. heavy)

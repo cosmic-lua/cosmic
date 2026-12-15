@@ -7,7 +7,7 @@
 local TestSandboxFixture = require("internal.build.test_sandbox_fixture")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 local Fake = require("cosmic.fake")
 
 --- The program itself, which the exit watch starts only to run a chunk
@@ -21,7 +21,7 @@ Test.policy{
   grants = { { calls = "nest" } },
 }
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 --- A fake program built under `tmp` ([`cosmic.fake`]).
 local function probe_in(tmp: string): string

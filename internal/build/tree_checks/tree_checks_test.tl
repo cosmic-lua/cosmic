@@ -14,7 +14,7 @@ local PluralSites = require("internal.build.plural_sites")
 local SyntaxNode = require("internal.build.syntax_node")
 local fixture = require("internal.build.docs_fixture")
 local rebuild = require("internal.build.rebuild")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 local Test = require("cosmic.test")
 local Tree = require("internal.build.tree")
 local tree_checks = require("internal.build.tree_checks")
@@ -162,11 +162,11 @@ local function test_an_export_used_nowhere_is_refused_unless_its_doc_names_its_c
   assert(dead and go and mention and #found == 3, text)
 end
 
---- A Teal module of `cosmic/internal/` has rows in the projection but is
+--- A Teal module of `internal/cosmic/` has rows in the projection but is
 --- not in the public documentation set, as no raw table is.
 local function test_an_internal_module_is_absent_from_the_public_docs(dir: string)
   local db = fixture.database(dir, {
-    ["cosmic/internal/shared.tl"] = source(
+    ["internal/cosmic/shared.tl"] = source(
       "local record shared",
       "end",
       "--- Does the shared thing.",
@@ -182,11 +182,11 @@ local function test_an_internal_module_is_absent_from_the_public_docs(dir: strin
   local all = assert(db:rows("SELECT DISTINCT module FROM docs ORDER BY module"))
   local public = assert(db:rows("SELECT DISTINCT module FROM docs WHERE " ..
       symbols.public_only("module", true) .. " ORDER BY module"))
-  assert(#all == 2 and all[1]:text(1) == "cosmic.fs" and support.nth(all, 2):text(1) == "cosmic.internal.shared",
+  assert(#all == 2 and all[1]:text(1) == "cosmic.fs" and support.nth(all, 2):text(1) == "internal.cosmic.shared",
     tostring(#all) .. " modules")
   assert(#public == 1 and public[1]:text(1) == "cosmic.fs")
   assert(symbols.is_library_module("cosmic.fs"))
-  assert(not symbols.is_library_module("cosmic.internal.shared"))
+  assert(not symbols.is_library_module("internal.cosmic.shared"))
 end
 
 --- An anchor module of one documented string field, `field`.
@@ -747,11 +747,11 @@ local function test_a_declaration_that_requires_a_module_is_refused(dir: string)
 end
 
 --- The files held to earn no note are the public standard library's:
---- `cosmic/` outside `cosmic/internal/`.
+--- `cosmic/` outside `internal/cosmic/`.
 local function test_the_standard_library_is_the_public_cosmic_tree()
   assert(tree_build.standard("cosmic/fs.tl"))
   assert(tree_build.standard("./cosmic/child/group.tl"))
-  assert(not tree_build.standard("cosmic/internal/buffer.tl"))
+  assert(not tree_build.standard("internal/cosmic/buffer.tl"))
   assert(not tree_build.standard("internal/build/fix/init.tl"))
   assert(not tree_build.standard("ci/cosmic/thing.tl"))
 end
@@ -1000,7 +1000,7 @@ local function test_a_public_doc_naming_internals_is_refused(dir: string)
       "function thing.a() end",
       "--- Does it. TODO: do more.",
       "function thing.b() end",
-      "--- Does it through core/thing.c and cosmic.internal.thing.",
+      "--- Does it through core/thing.c and internal.cosmic.thing.",
       "function thing.c() end",
       "--- Does it as internal.build.thing does, or vendor/thing, not build.zig.",
       "function thing.d() end",
@@ -1022,7 +1022,7 @@ local function test_a_public_doc_naming_internals_is_refused(dir: string)
       nil, text)
   assert(support.nth(found, 2):find("^cosmic/thing%.tl:7: .*`TODO:` %(todo rule%).*`%-%-` comment") ~= nil, text)
   assert(support.nth(found, 3):find("^cosmic/thing%.tl:9: .*`core/thing%.c`") ~= nil, text)
-  assert(support.nth(found, 4):find("^cosmic/thing%.tl:9: .*`cosmic%.internal%.thing%.`") ~= nil, text)
+  assert(support.nth(found, 4):find("^cosmic/thing%.tl:9: .*`internal%.cosmic%.thing%.`") ~= nil, text)
   assert(support.nth(found, 5):find("^cosmic/thing%.tl:11: .*`internal%.build%.thing`") ~= nil, text)
   assert(support.nth(found, 6):find("^cosmic/thing%.tl:11: .*`vendor/thing,`") ~= nil, text)
   local excused = {

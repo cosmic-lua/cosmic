@@ -7,7 +7,7 @@
 
 -- The core's binding, not cosmic.sqlite: the checker is in the seed a boot compiles
 -- (internal/build/seed.txt), which then needs no more than this.
-local sqlite = require("cosmic.internal.sqlite")
+local sqlite = require("internal.cosmic.sqlite")
 
 local record Sql
   --- What SQLite says of one statement prepared against a schema.

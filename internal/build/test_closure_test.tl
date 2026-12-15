@@ -6,7 +6,7 @@
 --- is, load as ever. Those cases that run `cosmic test` on a project of
 --- their own are in internal/build/test_closure_tool_test.tl.
 
-local Globals = require("cosmic.internal.globals")
+local Globals = require("internal.cosmic.globals")
 local test_inputs = require("internal.build.test_inputs")
 
 --- A `require` of `first` and `second` joined by a dot at run time. The parser refuses a computed name in a typed file

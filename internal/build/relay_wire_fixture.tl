@@ -1,4 +1,4 @@
---- Builders for the tests of [`cosmic.internal.relay_wire`]: the bytes a program
+--- Builders for the tests of [`internal.cosmic.relay_wire`]: the bytes a program
 --- sends the relay, whole or damaged by a test, and a read of its
 --- reply.
 
@@ -118,7 +118,7 @@ function relay_wire_fixture.connect(target: string, headers?: {string}, version?
 end
 
 --- The sixteen bytes of the IPv6 address `text`, which is in the form
---- [`cosmic.internal.relay_wire`] writes (lower case, `::` at most once).
+--- [`internal.cosmic.relay_wire`] writes (lower case, `::` at most once).
 function relay_wire_fixture.ipv6_bytes(text: string): string
   local function side(part: string): {integer}
     local out: mut {integer} = {}

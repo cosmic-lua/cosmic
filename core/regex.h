@@ -12,7 +12,7 @@
 #include "lua.h"
 
 /* Opens the table that backs the [`cosmic.regex`] wrapper, registered
- * under the raw [`cosmic.internal.regex`] name. */
+ * under the raw [`internal.cosmic.regex`] name. */
 int cosmic_open_regex (lua_State *L);
 
 /* A compiled pattern with its own scratch memory, for C callers such as

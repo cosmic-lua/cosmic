@@ -56,6 +56,7 @@ local StandardText = require("internal.build.standard_text")
 local String = require("cosmic.string")
 local standalone = require("internal.build.standalone")
 local sys = require("cosmic.sys")
+local LibraryNames = require("internal.cosmic.library_names")
 
 local record worker
   --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 1 where it could not start.
@@ -515,10 +516,10 @@ local function stale(line: string): boolean
 end
 
 --- Whether a snippet loading as `loading` says may require `name`: Host, Fs, Shell and an MCP server's module always,
---- any other `cosmic.*` module where it may load the standard library, and a module of one of its trees.
+--- any other module of the standard library (`cosmic.*`, `internal.cosmic.*`) where it may load it, and a module of one of its trees.
 local function may_require(loading: Loading, name: string): boolean
   if ALWAYS[name] == true or name:find("^mcp%.[%w_]+$") ~= nil then return true end
-  if name == "cosmic" or name:sub(1, 7) == "cosmic." then return loading.cosmic end
+  if name == "cosmic" or LibraryNames.has(name) then return loading.cosmic end
   return #loading.roots > 0 and Nearby.find(loading.roots, name) ~= nil
 end
 
@@ -573,7 +574,7 @@ local function unloadable(loading: Loading, code: string): {string}
     for _, name in ipairs(required or {}) do
       if seen[file .. " " .. name] == nil then
         seen[file .. " " .. name] = true
-        local tree_name = name ~= "cosmic" and name:sub(1, 7) ~= "cosmic." and name:find("^mcp%.") == nil
+        local tree_name = name ~= "cosmic" and not LibraryNames.has(name) and name:find("^mcp%.") == nil
         local mine = if tree_name and #loading.roots > 0 then Nearby.file(loading.roots, name) else nil end
         if not may_require(loading, name) and mine ~= nil then
           -- In cosmic's own checkout: Nearby.find leaves a module the binary carries to the binary.
@@ -606,7 +607,7 @@ local function shadowed(loading: Loading, code: string): {string}
   if #loading.roots == 0 or not loading.cosmic then return told end
   local required, _ = Pipeline.requires(SNIPPET, code)
   for _, name in ipairs(required or {}) do
-    if name == "cosmic" or name:sub(1, 7) == "cosmic." then
+    if name == "cosmic" or LibraryNames.has(name) then
       local mine = Nearby.file(loading.roots, name)
       -- The source the binary was built from, not the declarations the checker reads; a module it lacks has no copy.
       local carried = StandardText.source(name)
@@ -659,7 +660,7 @@ local function checks_of(loading: Loading): Host.Checks
     local strict: Pipeline.Options = { globals = given.globals, types = given.types, project = given.project,
       lax = false, nearby = found, standard = function(module: string): Driver.Source?
         -- Only the stdlib's names: the tree's other modules go through `near`, which records them as found.
-        local stdlib = module == "cosmic" or module:sub(1, 7) == "cosmic."
+        local stdlib = module == "cosmic" or LibraryNames.has(module)
         if #own > 0 and stdlib then
           local mine = Nearby.file(own, module)
           if mine ~= nil then return Driver.source(module, mine.file, mine.text, "tl") end

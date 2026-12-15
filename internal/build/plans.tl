@@ -14,6 +14,7 @@ local ShapeKey = require("internal.build.shape_key")
 local standard_text = require("internal.build.standard_text")
 local type module = require("internal.build.module")
 local type work_schema = require("internal.build.work_schema")
+local LibraryNames = require("internal.cosmic.library_names")
 local type Database = work_schema.Database
 local type Module = module.Plan
 
@@ -269,7 +270,7 @@ local function dependency_graph(db: Database, modules: {Module}): Graph?, string
   local function resolve(slot: string, name: string): Dependency?, string
     local dependency = dependencies[slot]
     if dependency == nil then
-      if name:sub(1, 7) ~= "cosmic." then
+      if not LibraryNames.has(name) then
         return nil, ""
       end
       local served = standard_text.of(name)
@@ -750,7 +751,7 @@ function plans.collect(db: Database): {Module}?, string
     "SELECT i.path, i.file, i.kind, i.origin, i.source, i.source_hash, " ..
       "p.has_return, s.source_hash IS NOT NULL, " ..
       -- Only cosmic's own build reads a stub, of a standard-library module.
-      "CASE WHEN i.path GLOB 'cosmic.*' THEN s.text ELSE '' END, coalesce(s.pruned, 0) " ..
+      "CASE WHEN " .. LibraryNames.where("i.path") .. " THEN s.text ELSE '' END, coalesce(s.pruned, 0) " ..
       "FROM inputs i JOIN parsed p ON p.source_hash = i.source_hash " ..
       "LEFT JOIN stubs s ON s.source_hash = i.source_hash " ..
       "WHERE " .. AnalysisSchema.not_declaration("i.kind") .. " AND i.kind <> 'vendor' ORDER BY i.path")

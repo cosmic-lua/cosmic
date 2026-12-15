@@ -7,9 +7,9 @@ local Clock = require("cosmic.clock")
 local type Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
-local type raw_socket = require("cosmic.internal.socket")
+local type raw_socket = require("internal.cosmic.socket")
 
-local raw = require("cosmic.internal.socket")
+local raw = require("internal.cosmic.socket")
 
 local record socket_fixture
 end

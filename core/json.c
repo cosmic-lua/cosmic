@@ -538,7 +538,7 @@ static yyjson_val *member_named (yyjson_val *obj, const char *s, size_t n) {
 }
 
 /* Pushes the part of the container `val` that the selection at stack
- * slot `node` names (Selection in cosmic/internal/json.d.tl): in an
+ * slot `node` names (Selection in internal/cosmic/json.d.tl): in an
  * object, the members its `names` holds; in an array, the elements at
  * its `positions`, from 1. Each is the whole value when its own
  * selection is `whole`, else the part of it that selection names. A
@@ -1077,7 +1077,7 @@ static bool push_decoded (struct decoding *d, struct reading *r,
  * `opened`, that
  * many arrays and objects are open around it there, and count toward
  * `max_depth`. With `only`, a selection (Selection in
- * cosmic/internal/json.d.tl), the text is checked whole first, then only
+ * internal/cosmic/json.d.tl), the text is checked whole first, then only
  * what it selects is built ([`push_only`]). */
 static int json_decode (lua_State *L) {
   struct reading r;

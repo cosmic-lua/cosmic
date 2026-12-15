@@ -28,8 +28,8 @@ local Merge = require("cosmic.merge")
 local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
-local sums = require("cosmic.internal.compress")
-local PackIndex = require("cosmic.internal.git_pack_index")
+local sums = require("internal.cosmic.compress")
+local PackIndex = require("internal.cosmic.git_pack_index")
 
 local record Git
   --- What an object is.

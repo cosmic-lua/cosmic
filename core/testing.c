@@ -1,6 +1,6 @@
 /*
  * The test instruments of every core but the checked one: the same
- * names, so the table cosmic/internal/testing.d.tl declares is the one
+ * names, so the table internal/cosmic/testing.d.tl declares is the one
  * every core registers, but each instrument raises rather than
  * instrument. No shipped core has an allocator a program can make
  * fail. The five raw namespace calls (core/namespace_calls.c), the
@@ -18,7 +18,7 @@
 
 /* The instruments core/testing_checked.c registers, by name: edit the
  * two lists together. core/declarations_test.tl fails the run of
- * whichever core misses one cosmic/internal/testing.d.tl declares. */
+ * whichever core misses one internal/cosmic/testing.d.tl declares. */
 static const char *const instruments[] = {
   "fail_allocations", "allow_allocations", "open_statements", "open_descriptors", "socket_sigpipe", "socket_send_rights",
   "c_heap",           "fail_at",           "heap_peak",         "live_transfers",

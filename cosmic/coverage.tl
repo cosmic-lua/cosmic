@@ -7,20 +7,20 @@
 --- nothing, while another is active, and `stop` accepts only the
 --- session that `start` returned. All callers share this state.
 
--- The collector is exposed as [`cosmic.internal.debug`] only while this
+-- The collector is exposed as [`internal.cosmic.debug`] only while this
 -- trusted wrapper loads from the binary's own tree. The wrapper keeps
 -- the raw table private and exposes collection windows guarded by an
 -- opaque session token. Lua's `debug` library is never opened.
 
 local Failure = require("cosmic.failure")
-local type NativeCoverage = require("cosmic.internal.debug")
+local type NativeCoverage = require("internal.cosmic.debug")
 
 local extra: any = select(2, ...) -- checked: any_use
 local native: NativeCoverage
 if type(extra) == "table" then
   native = extra as NativeCoverage -- checked: cast_refused
 else
-  native = require("cosmic.internal.debug")
+  native = require("internal.cosmic.debug")
 end
 
 local record Coverage

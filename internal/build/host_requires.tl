@@ -35,7 +35,7 @@
 ---   ([`Proc.NO_ARTIFACT`]), and the outcome there is `na`; a program that
 ---   has one and cannot reopen it is a defect, which raises;
 --- - `checked`: this core is the checked build (`checked`, which the runner
----   reads from [`cosmic.internal.testing`]'s `configuration`): another
+---   reads from [`internal.cosmic.testing`]'s `configuration`): another
 ---   core has none of the instruments such a test uses, so it is n/a there;
 --- - `all_cores`: the tool carries a core for every release target, which
 ---   `bin/zig build boot -Dboot-cores=all` gives it and a bare boot does not

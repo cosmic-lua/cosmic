@@ -217,7 +217,7 @@ local function test_the_files_the_portable_probe_reaches_are_listed()
     local shown = if file == "internal/build/artifact.tl" then "ci/testdata/portable/artifact_row.tl" else file end
     assert(listed[shown] == true, shown .. " is reached by test/portable/probe.tl and is not in ci/strict-files.txt")
     for name in (assert(Fs.read(shown))):gmatch('require%(%s*"([%w_%.]+)"%s*%)') do
-      if name:sub(1, 7) ~= "cosmic." then
+      if name:sub(1, 7) ~= "cosmic." and name:sub(1, 16) ~= "internal.cosmic." then
         local base = name:gsub("%.", "/")
         for _, candidate in ipairs({ base .. ".tl", base .. "/init.tl" }) do
           local st, _ = Fs.stat(candidate)

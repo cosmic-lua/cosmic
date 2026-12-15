@@ -66,7 +66,7 @@ local help_width <const> = 70
 local function verb_help(verbs: {string}, binary_only?: boolean): {string: string}
   local Cli = require("cmd.cosmic.cli")
   local docs = require("internal.build.docs")
-  local link_text = require("cosmic.internal.link_text")
+  local link_text = require("internal.cosmic.link_text")
   local sources: docs.Sources
   if binary_only == true then
     local handles = require("cosmic.store").databases()

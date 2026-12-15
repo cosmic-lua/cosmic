@@ -4,7 +4,7 @@
 
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 
 Test.policy{ requires = { "os:linux" } }
 
@@ -13,7 +13,7 @@ Test.policy{ requires = { "os:linux" } }
 --- copy that still names its parent's entry, and leaves open a file the
 --- program put in the number of one -- a file it names in fds.
 local function test_a_forked_restriction_leaves_open_a_file_put_in_its_parents_handles()
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   local restriction: raw_process.Restriction = { promises = {}, grants = {}, rlimits = {} }
   -- An end not named in fds, so each restriction here is refused, after it inspects /proc.
   local held = assert(sys.pipe())

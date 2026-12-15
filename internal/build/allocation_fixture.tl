@@ -4,7 +4,7 @@
 
 local plural = require("internal.build.plural")
 local sys = require("cosmic.sys")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 
 local record allocation_fixture
 end

@@ -1,5 +1,5 @@
-local Compiled = require("cosmic.internal.compiled")
-local Globals = require("cosmic.internal.globals")
+local Compiled = require("internal.cosmic.compiled")
+local Globals = require("internal.cosmic.globals")
 local Hits = require("internal.build.coverage_hits")
 
 --- The hits `snapshot` holds for the chunk `name`.

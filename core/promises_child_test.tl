@@ -15,7 +15,7 @@ local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local Fake = require("cosmic.fake")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 -- Required, so the module whose loader is handed the raw table is of this
 -- test's import closure, and the store has it to hand it from.
 local type _ = require("cosmic.child")
@@ -26,7 +26,7 @@ Test.policy{
   requires = { "seccomp", "proc" },
 }
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 -- Required, so the fake's main is of this test's closure.
 local _ = require("internal.build.promises_child_fake")
 

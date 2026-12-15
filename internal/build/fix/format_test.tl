@@ -10,7 +10,7 @@ Test.policy{
   grants = {
     { path = "internal/build/fix/equiv.tl", letters = "r" }, { path = "internal/build/fix/format.tl", letters = "r" },
     { path = "internal/build/fix/trivia.tl", letters = "r" }, { path = "lang/ast_dump.tl", letters = "r" },
-    { path = "cosmic/internal/json.d.tl", letters = "r" }, { path = "lang/prelude.d.tl", letters = "r" },
+    { path = "internal/cosmic/json.d.tl", letters = "r" }, { path = "lang/prelude.d.tl", letters = "r" },
   },
 }
 
@@ -129,7 +129,7 @@ end
 
 --- Files of the tree, programs and declaration files, which `format` lays out without a refusal.
 local FILES <const>: {string} = {
-  "internal/build/fix/equiv.tl", "internal/build/fix/format.tl", "internal/build/fix/trivia.tl", "lang/ast_dump.tl", "cosmic/internal/json.d.tl",
+  "internal/build/fix/equiv.tl", "internal/build/fix/format.tl", "internal/build/fix/trivia.tl", "lang/ast_dump.tl", "internal/cosmic/json.d.tl",
   "lang/prelude.d.tl",
 }
 

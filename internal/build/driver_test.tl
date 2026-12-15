@@ -516,7 +516,7 @@ local function test_naming_accepts_the_language_kind_only_for_the_files_of_the_g
   local words = " is only for the language's own declarations, lang/prelude.d.tl and lang/stdlib.d.tl, which are the " ..
     "build's globals. If it declares a module implemented in C, add the line `--- @kind binding` to its leading comment; " ..
     "otherwise write it as a .tl (types and code in a .tl are checked and real at run time)."
-  for _, file in ipairs({ "lang/other.d.tl", "lib/lang/stdlib.d.tl", "stdlib.d.tl", "cosmic/internal/x.d.tl", "lang/stdlib/init.d.tl" }) do
+  for _, file in ipairs({ "lang/other.d.tl", "lib/lang/stdlib.d.tl", "stdlib.d.tl", "internal/cosmic/x.d.tl", "lang/stdlib/init.d.tl" }) do
     assert(Driver.naming(file, text, true) == file .. ": `--- @kind language`" .. words, Driver.naming(file, text, true))
   end
   -- Outside cosmic's own tree (a project, `cosmic compile`, the editor of one) the kind is not accepted anywhere, the two

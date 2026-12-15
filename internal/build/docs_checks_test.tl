@@ -8,7 +8,7 @@ local Doc = require("cosmic.doc")
 local docs_checks = require("internal.build.docs_checks")
 local fixture = require("internal.build.docs_fixture")
 local schema = require("internal.build.schema")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 
 --- Lines as one source file's text.
 local function source(...: string): string
@@ -231,7 +231,7 @@ local function test_a_comment_in_a_signature_and_an_internal_path_are_refused()
   assert(#found == 1 and found[1]:find("the signature has a comment in it", 1, true) ~= nil,
     table.concat(found, "\n"))
 
-  for _, path in ipairs({ "internal/build/test.tl", "core/check.h", "cosmic/internal/http.tl" }) do
+  for _, path in ipairs({ "internal/build/test.tl", "core/check.h", "internal/cosmic/http.tl" }) do
     rows = clean()
     Array.at(rows, ADD).text = "Adds one to `a`; " .. path .. " says how."
     found = docs_checks.rendered(projection(rows), none)
@@ -390,7 +390,7 @@ end
 --- each resolves as `Type.member`.
 local function test_a_type_standing_for_another_lists_members_that_resolve(dir: string)
   local db = fixture.database(dir, {
-    ["cosmic/internal/thing.tl"] = source(
+    ["internal/cosmic/thing.tl"] = source(
       "local record thing",
       "  --- A handle.",
       "  record Handle",
@@ -403,7 +403,7 @@ local function test_a_type_standing_for_another_lists_members_that_resolve(dir: 
       "return thing"),
     ["cosmic/thing.tl"] = source(
       "--- Things.",
-      "local raw_thing = require(\"cosmic.internal.thing\")",
+      "local raw_thing = require(\"internal.cosmic.thing\")",
       "local record Thing",
       "  type Handle = raw_thing.Handle",
       "end",

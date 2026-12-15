@@ -32,7 +32,7 @@ local Json = require("cosmic.json")
 local Regex = require("cosmic.regex")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
-local raw = require("cosmic.internal.text")
+local raw = require("internal.cosmic.text")
 
 local record Shell
   --- A row of what [`Shell.sqlite`] returns: each column by its name, NULL as [`Json.null`].

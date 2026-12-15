@@ -22,7 +22,7 @@
 ---     local bytes = assert(Codec.unbase64(text))
 
 local Failure = require("cosmic.failure")
-local raw = require("cosmic.internal.text")
+local raw = require("internal.cosmic.text")
 
 local record Codec
 end

@@ -2,7 +2,7 @@
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
-local type sqlite = require("cosmic.internal.sqlite")
+local type sqlite = require("internal.cosmic.sqlite")
 local type Failure = require("cosmic.failure")
 
 --- The connection [`Sqlite.open`] opens at `path`, under the typed handle

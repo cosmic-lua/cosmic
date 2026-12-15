@@ -6,7 +6,7 @@ local type Json = require("cosmic.json")
 local Response = require("cosmic.web.response")
 local Server = require("cosmic.http.server")
 local Types = require("cosmic.web.types")
-local errors = require("cosmic.internal.errors")
+local errors = require("internal.cosmic.errors")
 
 local record Errors
 end

@@ -1,5 +1,5 @@
 --- The hand-written declarations of the core's raw modules,
---- cosmic/internal/*.d.tl, hold to what the running core registers:
+--- internal/cosmic/*.d.tl, hold to what the running core registers:
 --- every member a declaration names is in the table its C builds, a
 --- function where it declares a function, and every member that table
 --- holds is declared. A userdata record is held to the metatable of one
@@ -21,7 +21,7 @@ local AnalysisSchema = require("internal.build.analysis_schema")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 local Test = require("cosmic.test")
 
 -- Every module that opens a raw module, required so that it is of the closure
@@ -59,7 +59,7 @@ local type _zip = require("cosmic.zip")
 --- the wrapper each raw module is handed to.
 Test.policy{
   grants = {
-    { path = "cosmic/internal/", letters = "r" },
+    { path = "internal/cosmic/", letters = "r" },
     { path = "core/process.h", letters = "r" },
     { path = "core/socket.h", letters = "r" },
     { path = "core/store.c", letters = "r" },
@@ -373,9 +373,9 @@ end
 --- what the store hands the first wrapper that takes them.
 local function raw_module(name: string): any
   if preloaded[name] == true then
-    local open = package.preload["cosmic.internal." .. name]
-    assert(open ~= nil, "cosmic.internal." .. name .. " is not preloaded")
-    return open("cosmic.internal." .. name)
+    local open = package.preload["internal.cosmic." .. name]
+    assert(open ~= nil, "internal.cosmic." .. name .. " is not preloaded")
+    return open("internal.cosmic." .. name)
   end
   local wrapper: string? = nil
   for candidate, declaration in pairs(wrappers) do
@@ -384,9 +384,9 @@ local function raw_module(name: string): any
     end
   end
   if wrapper == nil then
-    local loader, extra = searched("cosmic.internal." .. name)
-    assert(loader ~= nil, "cosmic.internal." .. name .. " is no module the store answers by its name")
-    return loader("cosmic.internal." .. name, extra)
+    local loader, extra = searched("internal.cosmic." .. name)
+    assert(loader ~= nil, "internal.cosmic." .. name .. " is no module the store answers by its name")
+    return loader("internal.cosmic." .. name, extra)
   end
   local _, extra = searched(wrapper)
   assert(type(extra) == "table", wrapper .. " is handed no raw table")
@@ -394,22 +394,22 @@ local function raw_module(name: string): any
 end
 
 --- The raw modules whose declaration the build derives from a header
---- (internal/build/gen_syscalls.tl) rather than a cosmic/internal/*.d.tl, by
+--- (internal/build/gen_syscalls.tl) rather than a internal/cosmic/*.d.tl, by
 --- name, and the target that derives it.
 local derived <const>: mut {string: gen_syscalls.Target} = {} -- declared: member_missing
 for _, derivation in ipairs(gen_syscalls.targets) do
-  local name = derivation.path:match("^cosmic%.internal%.(.+)$")
+  local name = derivation.path:match("^internal%.cosmic%.(.+)$")
   if name ~= nil then derived[name] = derivation.target end
 end
 
---- A raw module's declaration: its cosmic/internal/*.d.tl, or the one
+--- A raw module's declaration: its internal/cosmic/*.d.tl, or the one
 --- the build derives from its header.
 local function declaration_of(name: string): string
   local target = derived[name]
   if target ~= nil then
     return (assert(gen_syscalls.declaration(assert(Fs.read(target.header)), target)))
   end
-  return (assert(Fs.read("cosmic/internal/" .. name .. ".d.tl")))
+  return (assert(Fs.read("internal/cosmic/" .. name .. ".d.tl")))
 end
 
 --- A declaration file: its path below the root and its text.
@@ -439,29 +439,29 @@ local function split_bindings(declarations: {Declaration}): {string}, {string}
   return names, refused
 end
 
---- Every declaration of a raw module: each under cosmic/internal, and each
+--- Every declaration of a raw module: each under internal/cosmic, and each
 --- the build derives from a header.
 local function declarations_of_the_core(): {Declaration}
   local out: mut {Declaration} = {}
-  for _, entry in ipairs((assert(Fs.list("cosmic/internal")))) do
+  for _, entry in ipairs((assert(Fs.list("internal/cosmic")))) do
     if entry:match("%.d%.tl$") ~= nil then
-      local path = "cosmic/internal/" .. entry
+      local path = "internal/cosmic/" .. entry
       out[#out + 1] = { path = path, text = assert(Fs.read(path)) }
     end
   end
   for name in pairs(derived) do
-    out[#out + 1] = { path = "cosmic/internal/" .. name .. ".d.tl", text = declaration_of(name) }
+    out[#out + 1] = { path = "internal/cosmic/" .. name .. ".d.tl", text = declaration_of(name) }
   end
   return out
 end
 
---- Every binding of C -- each declaration under cosmic/internal, and each
+--- Every binding of C -- each declaration under internal/cosmic, and each
 --- the build derives from a header -- is what the running core registers.
 local function test_every_declaration_is_what_the_core_registers()
   local problems: mut {string} = {}
   local names, refused = split_bindings(declarations_of_the_core())
   assert(#refused == 0, table.concat(refused, "\n"))
-  assert(#names > 0, "no bindings under cosmic/internal")
+  assert(#names > 0, "no bindings under internal/cosmic")
   for _, name in ipairs(names) do
     local raw = raw_module(name)
     local maker = makers[name]
@@ -501,10 +501,10 @@ local function table_in(source: string, table_name: string, entry: string, least
 end
 
 --- The `raw_modules` table of core/store.c's `source`: the raw module each
---- wrapper is handed, by the wrapper's name, less the `cosmic.internal.`
+--- wrapper is handed, by the wrapper's name, less the `internal.cosmic.`
 --- prefix; or nil and why.
 local function raw_modules_in(source: string): {string: string}?, string
-  local rows, why = table_in(source, "raw_modules", '{"([%w_.]+)",%s*"cosmic%.internal%.([%w_]+)"},', 5)
+  local rows, why = table_in(source, "raw_modules", '{"([%w_.]+)",%s*"internal%.cosmic%.([%w_]+)"},', 5)
   if rows == nil then return nil, why end
   local out: mut {string: string} = {}
   for _, row in ipairs(rows) do
@@ -514,10 +514,10 @@ local function raw_modules_in(source: string): {string: string}?, string
   return out, ""
 end
 
---- The `raw_values` table of core/store.c's `source`: each raw value by its name, less the `cosmic.internal.` prefix,
+--- The `raw_values` table of core/store.c's `source`: each raw value by its name, less the `internal.cosmic.` prefix,
 --- and whether `require` returns it by that name.
 local function raw_values_in(source: string): {string: boolean}?, string
-  local rows, why = table_in(source, "raw_values", '{"cosmic%.internal%.([%w_]+)",%s*[%w_]+,%s*(%d)},', 5)
+  local rows, why = table_in(source, "raw_values", '{"internal%.cosmic%.([%w_]+)",%s*[%w_]+,%s*(%d)},', 5)
   if rows == nil then return nil, why end
   local out: mut {string: boolean} = {}
   for _, row in ipairs(rows) do
@@ -536,7 +536,7 @@ local function test_every_raw_module_has_a_declaration()
   local in_c = assert(raw_modules_in(source))
   for wrapper, raw in pairs(in_c) do
     local wrapped = assert(wrappers[wrapper], wrapper .. " is a wrapper")
-    assert(raw == wrapped, wrapper .. " is handed cosmic.internal." .. raw .. ", which `wrappers` here names as " ..
+    assert(raw == wrapped, wrapper .. " is handed internal.cosmic." .. raw .. ", which `wrappers` here names as " ..
         wrapped)
   end
   for wrapper in pairs(wrappers) do
@@ -548,20 +548,20 @@ local function test_every_raw_module_has_a_declaration()
   for _, raw in pairs(in_c) do handed[raw] = true end
   local values = assert(raw_values_in(source))
   for name, plain in pairs(values) do
-    assert(assert(Fs.status("cosmic/internal/" .. name .. ".d.tl")).exists or derived[name] ~= nil,
-      "cosmic.internal." .. name .. " is a raw value of core/store.c with no declaration")
+    assert(assert(Fs.status("internal/cosmic/" .. name .. ".d.tl")).exists or derived[name] ~= nil,
+      "internal.cosmic." .. name .. " is a raw value of core/store.c with no declaration")
     if plain then
-      assert(handed[name] == nil, "cosmic.internal." .. name .. " is handed to a wrapper and answered by its name")
-      local loader, extra = searched("cosmic.internal." .. name)
-      assert(loader ~= nil and type(loader("cosmic.internal." .. name, extra)) == "table",
-        "cosmic.internal." .. name .. " is not answered by its name")
+      assert(handed[name] == nil, "internal.cosmic." .. name .. " is handed to a wrapper and answered by its name")
+      local loader, extra = searched("internal.cosmic." .. name)
+      assert(loader ~= nil and type(loader("internal.cosmic." .. name, extra)) == "table",
+        "internal.cosmic." .. name .. " is not answered by its name")
     else
-      assert(handed[name] == true, "cosmic.internal." .. name .. " is neither handed to a wrapper nor plain")
-      assert(searched("cosmic.internal." .. name) == nil, "cosmic.internal." .. name .. " is answered by its name")
+      assert(handed[name] == true, "internal.cosmic." .. name .. " is neither handed to a wrapper nor plain")
+      assert(searched("internal.cosmic." .. name) == nil, "internal.cosmic." .. name .. " is answered by its name")
     end
   end
   for _, name in pairs(wrappers) do
-    assert(values[name] == false, "cosmic.internal." .. name .. " is handed to a wrapper but plain in raw_values")
+    assert(values[name] == false, "internal.cosmic." .. name .. " is handed to a wrapper but plain in raw_values")
   end
 end
 
@@ -569,11 +569,11 @@ end
 --- comparison with the core.
 local function test_an_untagged_declaration_is_named_rather_than_skipped()
   local names, refused = split_bindings({
-    { path = "cosmic/internal/tagged.d.tl", text = "--- A raw module.\n--- @kind binding\n\nlocal record tagged\nend\nreturn tagged\n" },
-    { path = "cosmic/internal/bare.d.tl", text = "--- A raw module.\n\nlocal record bare\nend\nreturn bare\n" },
+    { path = "internal/cosmic/tagged.d.tl", text = "--- A raw module.\n--- @kind binding\n\nlocal record tagged\nend\nreturn tagged\n" },
+    { path = "internal/cosmic/bare.d.tl", text = "--- A raw module.\n\nlocal record bare\nend\nreturn bare\n" },
   })
   assert(#names == 1 and names[1] == "tagged", table.concat(names, ","))
-  assert(#refused == 1 and refused[1]:find("cosmic/internal/bare.d.tl is no binding", 1, true) ~= nil and
+  assert(#refused == 1 and refused[1]:find("internal/cosmic/bare.d.tl is no binding", 1, true) ~= nil and
       refused[1]:find("--- @kind binding", 1, true) ~= nil, table.concat(refused, "\n"))
 end
 
@@ -598,19 +598,19 @@ end
 local function test_every_preloaded_raw_module_has_a_declaration()
   local found = 0
   for key in pairs(package.preload) do
-    local name = key:match("^cosmic%.internal%.(.+)$")
+    local name = key:match("^internal%.cosmic%.(.+)$")
     if name ~= nil then
       found = found + 1
       assert(preloaded[name] == true, key .. " is preloaded but this test does not reach it")
-      assert(assert(Fs.status("cosmic/internal/" .. name .. ".d.tl")).exists,
-        key .. " is preloaded but cosmic/internal/" .. name .. ".d.tl does not declare it")
+      assert(assert(Fs.status("internal/cosmic/" .. name .. ".d.tl")).exists,
+        key .. " is preloaded but internal/cosmic/" .. name .. ".d.tl does not declare it")
     end
   end
   for name in pairs(preloaded) do
-    assert(package.preload["cosmic.internal." .. name] ~= nil,
-      "cosmic.internal." .. name .. " is not preloaded")
+    assert(package.preload["internal.cosmic." .. name] ~= nil,
+      "internal.cosmic." .. name .. " is not preloaded")
   end
-  assert(found > 0, "no cosmic.internal module is preloaded")
+  assert(found > 0, "no internal.cosmic module is preloaded")
 end
 
 local declaration <const> = [[

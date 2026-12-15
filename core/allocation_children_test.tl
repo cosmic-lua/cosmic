@@ -3,7 +3,7 @@
 --- process's mounted /proc as well as the checked core's instruments.
 
 local AllocationFixture = require("internal.build.allocation_fixture")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 local Test = require("cosmic.test")
 
 Test.policy{
@@ -11,7 +11,7 @@ Test.policy{
   profiles = { "proc" },
 }
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 local assert_c_heap = AllocationFixture.assert_c_heap
 

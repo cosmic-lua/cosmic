@@ -7,7 +7,7 @@
 #include "lua.h"
 
 /* Opens the table that backs the [`cosmic.protobuf`] wrapper, registered
- * under the raw [`cosmic.internal.protobuf`] name. */
+ * under the raw [`internal.cosmic.protobuf`] name. */
 int cosmic_open_protobuf (lua_State *L);
 
 #endif

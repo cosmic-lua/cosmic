@@ -1,7 +1,7 @@
 --- The rules a test module's `policy` declaration ([`cosmic.test`]'s `Policy`) is held to, as the build reads it
 --- without running the module: the data a declaration holds, and the [`Declared`] it stands for. [`cosmic.test`] cannot
 --- be required here -- the writer's identity would then hold it -- so the translation of a policy into a declaration is
---- the leaf both require, [`cosmic.internal.test_policy`], and what the build adds is the path and loopback rules, the
+--- the leaf both require, [`internal.cosmic.test_policy`], and what the build adds is the path and loopback rules, the
 --- caches it knows and the host's requirements. A module whose `policy` call was handed anything but what this reads
 --- fails to load, and cosmic/test_policy_test.tl holds both reads to the same cases.
 ---
@@ -11,9 +11,9 @@
 local cache_names = require("internal.build.cache_names")
 local host_names = require("internal.build.host_names")
 -- A leaf that requires nothing, so it adds no module to what this one reaches.
-local Ip = require("cosmic.internal.ip")
+local Ip = require("internal.cosmic.ip")
 -- A leaf too: the terms of a policy, which cosmic.test shares.
-local TestPolicy = require("cosmic.internal.test_policy")
+local TestPolicy = require("internal.cosmic.test_policy")
 
 local record policy_rules
   --- A test module's `policy` declaration ([`cosmic.test`]), read as
@@ -79,7 +79,7 @@ local LOOPBACK_ONLY <const> = "loopback takes loopback addresses 127.a.b.c only:
   "that needs a service starts its own on 127.0.0.1"
 
 --- Why `host` may not be declared in `loopback`, or "" when it may: it
---- is the one spelling [`cosmic.internal.ip`]'s `loopback4` takes. A
+--- is the one spelling [`internal.cosmic.ip`]'s `loopback4` takes. A
 --- name a lookup might resolve elsewhere, `localhost` or `::1`, `*` or
 --- `127.0.0.1:8080` (whose port a request's host leaves out) is none.
 local function loopback_trouble(host: string): string

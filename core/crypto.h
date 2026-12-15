@@ -30,7 +30,7 @@ const EVP_MD *cosmic_hash_algorithm (const char *name);
 int cosmic_entropy (void *out, size_t len);
 
 /* Sets the field `entropy_source` of the table on top of the stack,
- * [`cosmic.internal.testing`]'s in every core: a function that names
+ * [`internal.cosmic.testing`]'s in every core: a function that names
  * where AWS-LC seeds its generator, "os" or "cpu jitter". */
 struct lua_State;
 void cosmic_add_entropy_source (struct lua_State *L);

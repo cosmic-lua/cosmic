@@ -123,11 +123,11 @@
 --- filters, slices and unions. [`Json.select`] runs the query.
 
 -- The raw module behind this one lives under the reserved
--- `cosmic.internal.` namespace -- see cosmic/store.tl for why it is off
+-- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off
 -- the public surface.
-local type raw_json = require("cosmic.internal.json")
+local type raw_json = require("internal.cosmic.json")
 
-local raw = require("cosmic.internal.json")
+local raw = require("internal.cosmic.json")
 
 local type Stream = require("cosmic.stream")
 local Array = require("cosmic.array")

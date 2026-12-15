@@ -98,11 +98,12 @@ local function is_test_side(m: positions.Module): boolean
   return m.kind == "test" or AnalysisSchema.is_support(m.file)
 end
 
---- The directories of the library in cosmic's own tree: the standard library and the language. A module of the library
+--- The directories of the library in cosmic's own tree: the standard library, its internals and the language. A module of the library
 --- (not a test or test support) requires only modules of the library, so that it never requires the tool, a program or
 --- anything else the binary carries above it. The tool sits in `internal/build/`, which a root `internal/` leaves open to
 --- the whole tree: this layering, not the directory, keeps the library from requiring it.
-local LIBRARY: {string} = { "cosmic", "lang" }
+--- `internal/cosmic/` is open to the whole tree because it has no `init.tl`: one there would close its modules to it.
+local LIBRARY: {string} = { "cosmic", "internal/cosmic", "lang" }
 
 --- Whether `file` sits in the library ([`LIBRARY`]).
 local function in_library(file: string): boolean
@@ -138,11 +139,10 @@ end
 --- `test/` directory) may be required only by a test or test support, since the tool carries neither
 --- ([`internal.build.work`]'s `is_tool`) and a test the tool carried for a module requiring it could change under that module
 --- unseen; a project's program may require a test, its binary being built from its tree whole. A module of the library
---- ([`LIBRARY`]: the standard library and the language) requires only the library, so that it never requires the tool.
---- And one place does not fit the directory rule and is a stated exception: the standard library's `cosmic/internal/` is
---- internal to the tree root, not to `cosmic/` (the tool and its tests are the library's implementation too).
+--- ([`LIBRARY`]: the standard library, its internals and the language) requires only the library, so that it never
+--- requires the tool.
 ---
---- `cosmic.internal.*` is the standard library's shared machinery that users do not see: a project tree's module
+--- `internal.cosmic.*` is the standard library's shared machinery that users do not see: a project tree's module
 --- requiring one is refused, one of the tree's own, or a Teal module the running binary carries (`carried`). A raw table
 --- has neither, and its `.d.tl` is the reserved namespace's to guard.
 ---
@@ -153,13 +153,13 @@ end
 --- require by [`internal.build.project_refusals`], in the same words ([`positions.kept`]).
 ---
 --- Declarations (`.d.tl`) never reach this check: `collect` leaves
---- them out, and `cosmic/internal/`'s are guarded by the reserved
---- `cosmic.internal.` namespace, which no ordinary `require` satisfies.
+--- them out, and `internal/cosmic/`'s are guarded by the reserved
+--- `internal.cosmic.` namespace, which no ordinary `require` satisfies.
 --- @param modules every module the tree holds, with its requires
 --- @param standing what the tree is to the running tool: cosmic's own tree may define `cosmic.*` and holds what that
 ---   reserves
 --- @param carried whether the running binary carries a row of a module,
----   which tells a project tree's Teal `cosmic.internal.*` from a raw table
+---   which tells a project tree's Teal `internal.cosmic.*` from a raw table
 --- @param library what the running binary records of the library's modules; nil where it records nothing, and no
 ---   module of the library is then refused as private
 function positions.check(modules: {positions.Module}, standing: tree.Standing,
@@ -190,11 +190,9 @@ end
 --- Who may require the module of `file` by the two rules of [`positions.check`] that hold in every project: nil when
 --- every importer may, else the directory a module must sit under to require it. `entries` are the tree's, as
 --- [`positions.entries`] gives them. `public` says whether the module says `--- @public`, and is asked only of a module
---- of a closed directory, since reading its source costs. `own` is whether the tree is cosmic's own, whose
---- `cosmic/internal/` is internal to the root. The rules of cosmic's own tree alone (the library's layer, a test and test
---- support) are not this one's.
-function positions.reach(file: string, entries: {string: string}, public: function(): boolean,
-                         own: boolean): positions.Reach?
+--- of a closed directory, since reading its source costs. The rules of cosmic's own tree alone (the library's layer, a
+--- test and test support) are not this one's.
+function positions.reach(file: string, entries: {string: string}, public: function(): boolean): positions.Reach?
   local internal = internal_scope(file)
   if internal ~= nil then
     -- Below its `internal` directory a file is judged by the closed-directory rule as if that directory were a root:
@@ -206,15 +204,7 @@ function positions.reach(file: string, entries: {string: string}, public: functi
     if below ~= "" and (below:find("/", 1, true) ~= nil or entries[home] ~= nil) and not public() then
       return { within = home, internal = false, through = "" }
     end
-    -- cosmic's own tree: the library's `cosmic/internal/` is internal to the root, not to `cosmic/`.
-    --
-    -- TODO: move `cosmic/internal/` to `internal/` at the root and delete this exception, which the Go rule
-    -- as it stands then gives for nothing. It waits on the name `internal` being free of the projects that
-    -- have a module of that name, since the library's would take it (`cosmic.internal.*` becomes
-    -- `internal.*`), and on the reserved `cosmic.internal.` namespace moving with it. [`internal.build.docs`]'s `closed_in`
-    -- leans on the same exception (it passes `own` as true, a `cosmic/internal/` module being always the library's):
-    -- delete its comment with it.
-    if internal.parent == "" or (own and internal.through == "cosmic/internal") then
+    if internal.parent == "" then
       return nil
     end
     return { within = internal.parent, internal = true, through = internal.through }
@@ -267,10 +257,10 @@ function positions.violations(modules: {positions.Module}, standing: tree.Standi
   --- The breach of `m` requiring `name`, or nil.
   local function judge(m: positions.Module, name: string): string?
     local other = by_path[name]
-    if name:sub(1, 16) == "cosmic.internal." and not standing.own and
+    if name:sub(1, 16) == "internal.cosmic." and not standing.own and
         (other ~= nil or (carried ~= nil and carried(name))) then
       return m.file .. ": " .. name .. " is internal to cosmic's own tree; " ..
-        "`cosmic.internal.*` is the standard library's, and a project may not require it"
+        "`internal.cosmic.*` is the standard library's, and a project may not require it"
     end
     if other == nil and not standing.own then
       local kept = positions.kept(name, library)
@@ -281,7 +271,7 @@ function positions.violations(modules: {positions.Module}, standing: tree.Standi
     if other ~= nil then
       local reach = positions.reach(other.file, entries, function(): boolean
         return AnalysisSchema.declares_public(other.source)
-      end, standing.own)
+      end)
       if reach ~= nil and not Fs.within(m.file, reach.within) then
         if reach.internal then
           return m.file .. ": " .. name .. " is internal to " .. reach.within .. "/ (it sits in " .. reach.through ..

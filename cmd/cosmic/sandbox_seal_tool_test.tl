@@ -168,7 +168,7 @@ end
 --- program, says so and ends with 127.
 local function test_modules_seals_exactly_the_named_modules(tmp: string)
   local program = (assert(Proc.executable()))
-  local main = "cosmic.internal.fake_reply"
+  local main = "internal.cosmic.fake_reply"
   local alone = cosmic(tmp, { "sandbox", "--modules", main, "--", program })
   assert(alone.code ~= 0 and alone.code < 125 and alone.err:find("cosmic.fs", 1, true) ~= nil,
     tostring(alone.code) .. alone.err)

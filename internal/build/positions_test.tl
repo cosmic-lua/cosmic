@@ -128,9 +128,9 @@ end
 --- requires the tool: its modules and examples may not import `internal/build/`, a program or any other module outside it, while
 --- its tests may. Anything outside the library may import `internal/build/`. A project's own `internal/build/` is its own business.
 local function test_position_keeps_the_library_below_the_tool_in_cosmics_own_tree()
-  for _, importer in ipairs({ "cosmic/time.tl", "cosmic/time_example.tl", "cosmic/internal/clock.tl", "lang/check.tl" }) do
+  for _, importer in ipairs({ "cosmic/time.tl", "cosmic/time_example.tl", "internal/cosmic/clock.tl", "lang/check.tl" }) do
     local ok, trouble = positioned({ { "internal/build/clock.tl" }, { importer, "internal.build.clock" } }, true)
-    assert(not ok and trouble:find(importer .. ": internal.build.clock is outside the library (cosmic/, lang/)", 1, true) ~= nil,
+    assert(not ok and trouble:find(importer .. ": internal.build.clock is outside the library (cosmic/, internal/cosmic/, lang/)", 1, true) ~= nil,
       trouble)
   end
   -- Not only the tool: a program's module, or any directory outside the library, is above it too.
@@ -232,36 +232,41 @@ local function test_position_lets_a_closed_directory_import_an_open_namespace()
   assert(not ok and trouble:find("lib/fs.tl: app.part is private to app/", 1, true) ~= nil, trouble)
 end
 
---- In cosmic's own tree `cosmic/internal/` is internal to the tree root, not to `cosmic/`: the library's implementation
---- includes the tool, its main and its tests, and so everything beside `cosmic/` that the root holds.
-local function test_position_opens_cosmic_internal_to_the_whole_own_tree()
+--- `internal/cosmic/` sits in the root's `internal/`, so the Go rule opens it to the whole tree: the library's
+--- implementation includes the tool, its main and its tests. It is part of the library, so it requires only the library.
+local function test_position_opens_internal_cosmic_to_the_whole_own_tree()
   local ok, trouble = positioned({
-    { "cosmic/internal/shared.tl" },
-    { "cosmic/net.tl", "cosmic.internal.shared" },
-    { "internal/build/user.tl", "cosmic.internal.shared" },
-    { "cmd/tool/main.tl", "cosmic.internal.shared" },
-    { "cosmic/internal/shared_test.tl", "cosmic.internal.shared" },
-    { "lang/user.tl", "cosmic.internal.shared" },
-    { "eval/user.tl", "cosmic.internal.shared" },
-    { "core/user_test.tl", "cosmic.internal.shared" },
+    { "internal/cosmic/shared.tl" },
+    { "cosmic/net.tl", "internal.cosmic.shared" },
+    { "internal/build/user.tl", "internal.cosmic.shared" },
+    { "cmd/tool/main.tl", "internal.cosmic.shared" },
+    { "internal/cosmic/shared_test.tl", "internal.cosmic.shared" },
+    { "lang/user.tl", "internal.cosmic.shared" },
+    { "eval/user.tl", "internal.cosmic.shared" },
+    { "core/user_test.tl", "internal.cosmic.shared" },
   }, true)
   assert(ok, trouble)
+  ok, trouble = positioned({
+    { "internal/cosmic/shared.tl", "internal.build.tool" }, { "internal/build/tool.tl" },
+  }, true)
+  assert(not ok and trouble:find("internal/cosmic/shared.tl: internal.build.tool is outside the library", 1, true) ~= nil,
+    trouble)
 end
 
---- A project tree may not require a `cosmic.internal.*` name, whether its
+--- A project tree may not require a `internal.cosmic.*` name, whether its
 --- own file or the library's: the rule is named in the refusal.
 local function test_position_refuses_cosmic_internal_in_a_project_tree()
   local ok, trouble = positioned({
-    { "cosmic/internal/shared.tl" }, { "cosmic/net.tl", "cosmic.internal.shared" },
+    { "internal/cosmic/shared.tl" }, { "cosmic/net.tl", "internal.cosmic.shared" },
   }, false)
-  assert(not ok and trouble:find("cosmic/net.tl: cosmic.internal.shared is internal to " ..
+  assert(not ok and trouble:find("cosmic/net.tl: internal.cosmic.shared is internal to " ..
       "cosmic's own tree", 1, true) ~= nil, trouble)
   -- A Teal module the binary carries is refused; a raw table, which it
   -- holds no row of, is the reserved namespace's to guard.
-  local function carries(name: string): boolean return name == "cosmic.internal.wire" end
-  ok, trouble = positioned({ { "app/main.tl", "cosmic.internal.wire" } }, false, carries)
+  local function carries(name: string): boolean return name == "internal.cosmic.wire" end
+  ok, trouble = positioned({ { "app/main.tl", "internal.cosmic.wire" } }, false, carries)
   assert(not ok and trouble:find("a project may not require it", 1, true) ~= nil, trouble)
-  ok, trouble = positioned({ { "app/main.tl", "cosmic.internal.json" } }, false, carries)
+  ok, trouble = positioned({ { "app/main.tl", "internal.cosmic.json" } }, false, carries)
   assert(ok, trouble)
 end
 
@@ -271,7 +276,7 @@ end
 local function test_position_refuses_a_private_library_module_in_a_project_tree()
   local held = { ["cosmic.web"] = true, ["cosmic.web.input"] = true, ["cosmic.web.router"] = true,
     ["cosmic.template"] = true, ["cosmic.template.dialect"] = true, ["cosmic.template.dialect.html"] = true,
-    ["cosmic.internal.wire"] = true, ["cosmic.lone.part"] = true, ["internal.build.importer"] = true }
+    ["internal.cosmic.wire"] = true, ["cosmic.lone.part"] = true, ["internal.build.importer"] = true }
   local function carries(name: string): boolean return held[name] == true end
   local library: positions.Library = {
     public = { ["cosmic.web"] = true, ["cosmic.web.input"] = true, ["cosmic.template"] = true },
@@ -291,9 +296,9 @@ local function test_position_refuses_a_private_library_module_in_a_project_tree(
   ok, trouble = positioned({ { "app/main.tl", "cosmic.lone.part" } }, false, carries, nil, library)
   assert(not ok and trouble:find("may not require it: ask that the module say `--- @public`", 1, true) ~= nil, trouble)
   -- Each breach is one line, and an internal module keeps its own refusal.
-  ok, trouble = positioned({ { "app/main.tl", "cosmic.web.router", "cosmic.internal.wire" } }, false, carries, nil, library)
+  ok, trouble = positioned({ { "app/main.tl", "cosmic.web.router", "internal.cosmic.wire" } }, false, carries, nil, library)
   assert(not ok and select(2, trouble:gsub("\n", "")) == 1 and
-      trouble:find("cosmic.internal.wire is internal to cosmic's own tree", 1, true) ~= nil, trouble)
+      trouble:find("internal.cosmic.wire is internal to cosmic's own tree", 1, true) ~= nil, trouble)
   -- A module the binary does not record as kept is not this rule's: one it does not carry, one of another namespace,
   -- one only a database that records no public module carries.
   ok, trouble = positioned({ { "app/main.tl", "cosmic.web.absent", "internal.build.importer" } }, false, carries, nil, library)
@@ -369,13 +374,13 @@ local function test_position_holds_an_internal_directory_to_the_modules_around_i
   assert(ok, trouble)
 end
 
---- The exception and the library's layer hold in cosmic's own tree alone. A project's `cosmic/internal/` is refused whole
+--- The exception and the library's layer hold in cosmic's own tree alone. A project's `internal/cosmic/` is refused whole
 --- (the reserved namespace), and its `internal/build/` and library are its own.
 local function test_position_keeps_the_exception_and_the_layer_to_cosmics_own_tree()
   local ok, trouble = positioned({ { "lang/x/internal/y.tl" }, { "eval/z.tl", "lang.x.internal.y" } }, true)
   assert(not ok and trouble:find("is internal to lang/x/", 1, true) ~= nil, trouble)
-  ok, trouble = positioned({ { "cosmic/internal/s.tl" }, { "lang/user.tl", "cosmic.internal.s" } }, false)
-  assert(not ok and trouble:find("cosmic.internal.s is internal to cosmic's own tree", 1, true) ~= nil, trouble)
+  ok, trouble = positioned({ { "internal/cosmic/s.tl" }, { "lang/user.tl", "internal.cosmic.s" } }, false)
+  assert(not ok and trouble:find("internal.cosmic.s is internal to cosmic's own tree", 1, true) ~= nil, trouble)
   ok, trouble = positioned({ { "internal/build/clock.tl" }, { "lib/time.tl", "internal.build.clock" } }, false)
   assert(ok, trouble)
   ok, trouble = positioned({ { "internal/build/clock.tl" }, { "lang/time.tl", "internal.build.clock" } }, true)

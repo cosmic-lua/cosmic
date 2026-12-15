@@ -26,9 +26,9 @@
 --- running out.
 
 -- The raw module behind every function here lives under the reserved
--- `cosmic.internal.` namespace -- see cosmic/store.tl for why it is off
+-- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off
 -- the public surface.
-local raw = require("cosmic.internal.cipher")
+local raw = require("internal.cosmic.cipher")
 local Hash = require("cosmic.hash")
 
 local record Cipher

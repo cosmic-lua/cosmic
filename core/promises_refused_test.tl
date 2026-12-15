@@ -6,7 +6,7 @@
 --- child, so it needs no sandbox.
 
 local Test = require("cosmic.test")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 local Fake = require("cosmic.fake")
 -- Required, so the module whose loader is handed the raw table is of this
 -- test's import closure, and the store has it to hand it from.
@@ -16,7 +16,7 @@ local type _ = require("cosmic.child")
 --- test's own directory and never started.
 Test.policy{}
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 local function test_a_promise_no_one_keeps_is_refused_before_a_start(tmp: string)
   local probe = assert(Fake.build(tmp .. "/fake", Fake.REPLY))

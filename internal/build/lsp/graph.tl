@@ -58,7 +58,7 @@ local function listed(src: source.View): {Module}
 end
 
 --- Whether the running binary carries a row of the module `name`, as a
---- build asks it of a `cosmic.internal.*` name ([`positions.check`]).
+--- build asks it of a `internal.cosmic.*` name ([`positions.check`]).
 local function carried(name: string): boolean
   local bytecode, _ = Store.bytecode(name)
   return bytecode ~= nil

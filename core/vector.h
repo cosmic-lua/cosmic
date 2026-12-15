@@ -10,13 +10,13 @@
 int cosmic_vector_functions (sqlite3 *db);
 
 /* Opens the table that backs the [`cosmic.vector`] wrapper, registered
- * under the raw [`cosmic.internal.vector`] name: packing, and a corpus
+ * under the raw [`internal.cosmic.vector`] name: packing, and a corpus
  * of vectors searched in memory with the same kernels as the SQL
  * functions. */
 int cosmic_open_vector (lua_State *L);
 
 /* Sets the int8 kernel selector as the field `vector_kernel` of the table
- * on top of the stack: [`cosmic.internal.testing`]'s, in every core. */
+ * on top of the stack: [`internal.cosmic.testing`]'s, in every core. */
 void cosmic_add_vector_kernel (lua_State *L);
 
 #endif

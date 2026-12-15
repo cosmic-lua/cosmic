@@ -4,10 +4,10 @@
 
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local type raw_socket = require("cosmic.internal.socket")
-local raw = require("cosmic.internal.socket")
+local type raw_socket = require("internal.cosmic.socket")
+local raw = require("internal.cosmic.socket")
 local socket_fixture = require("internal.build.socket_fixture")
-local tls = require("cosmic.internal.tls")
+local tls = require("internal.cosmic.tls")
 local sys = require("cosmic.sys")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }

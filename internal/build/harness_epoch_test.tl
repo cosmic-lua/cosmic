@@ -17,6 +17,7 @@ local build_paths = require("internal.build.paths")
 local harness_epoch = require("internal.build.harness_epoch")
 local test_key = require("internal.build.test_key")
 local support = require("internal.build.test_support_fixture")
+local LibraryNames = require("internal.cosmic.library_names")
 
 --- The harness is read from the projection, in the tree's build
 --- directory (`o/cosmic.db`, as a grant names it): its modules
@@ -381,7 +382,7 @@ end
 -- workers are held by a restriction, as Linux's are (internal/build/test_hold.tl):
 -- its reason holds only while no macOS worker is.
 local unheld_split: {string:string} = {
-  ["cosmic.internal.relay_start"] = "it serves the network relay of a policy's `connect`, which no " ..
+  ["internal.cosmic.relay_start"] = "it serves the network relay of a policy's `connect`, which no " ..
     "worker's policy has (a test reaches loopback alone), so it decides no worker's hold",
   ["cosmic.sandbox.seatbelt"] = "it compiles a Seatbelt profile, which holds a process " ..
     "only on macOS, where no worker is sandboxed",
@@ -407,7 +408,7 @@ local function test_what_is_split_off_a_module_of_the_harness_is_held()
   assert(named["cosmic.sandbox.policy"] == true, "cosmic.sandbox.policy is not held")
   local unheld: mut {string} = {}
   for _, name in ipairs(found.names) do
-    if name:match("^cosmic%.") then
+    if LibraryNames.has(name) then
       for _, wanted in ipairs(by_value[name] or {}) do
         local prefix = wanted:sub(1, #name + 1)
         if (prefix == name .. "." or prefix == name .. "_") and named[wanted] ~= true and
@@ -437,7 +438,7 @@ local function test_what_is_split_off_a_module_of_the_harness_is_held()
       ", which the harness holds or no module of it requires: delete its entry")
 end
 
---- The harness's `cosmic.*` modules are exactly those
+--- The harness's standard-library modules (`cosmic.*`, `internal.cosmic.*`) are exactly those
 --- internal/build/harness_epoch.tl's `library` names, each with its reason: a
 --- module of the harness that comes to require another -- cosmic.time
 --- for a clock the raw binding gives -- fails here with the rule,
@@ -450,7 +451,7 @@ local function test_the_harness_names_its_library()
   local held: mut {string:boolean} = {}
   local unnamed: mut {string} = {}
   for _, name in ipairs(found.names) do
-    if name:match("^cosmic%.") then
+    if LibraryNames.has(name) then
       held[name] = true
       if harness_epoch.library[name] == nil then unnamed[#unnamed + 1] = name end
     end

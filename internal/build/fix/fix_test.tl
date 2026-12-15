@@ -7,7 +7,7 @@ local check_memo = require("internal.build.check_memo")
 local tree = require("internal.build.tree")
 local link_resolve = require("internal.build.link_resolve")
 local type links = require("internal.build.links")
-local type link_text = require("cosmic.internal.link_text")
+local type link_text = require("internal.cosmic.link_text")
 local type docs = require("internal.build.docs")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
@@ -156,14 +156,14 @@ local function program_modules(): Sqlite.Handle
   for _, module in ipairs({ "internal.build.syntax_node", "internal.build.syntax_links", "internal.build.syntax_analyzer",
       "internal.build.flow", "internal.build.c", "internal.build.fix.near", "internal.build.fix.laid", "internal.build.logger", "internal.build.tree", "cosmic.flags",
       "cmd.cosmic.help.fix", "cosmic.template",
-      "cosmic.string", "cosmic.child", "cosmic.net", "cosmic.internal.connection", "cosmic.sandbox", "cosmic.fs",
+      "cosmic.string", "cosmic.child", "cosmic.net", "internal.cosmic.connection", "cosmic.sandbox", "cosmic.fs",
       "internal.build.c_rules" }) do
     assert(db:run("INSERT INTO modules VALUES (?1, ?2)",
       { { text = module }, { text = module:gsub("%.", "/") .. ".tl" } }))
   end
   -- The C rules run clang through cosmic.child, whose own requires check no file; cosmic.fs is also the reader's.
   for _, edge in ipairs({ "('internal.build.syntax_node', 'cosmic.string')", "('internal.build.c', 'cosmic.child')",
-      "('cosmic.child', 'cosmic.net')", "('cosmic.net', 'cosmic.internal.connection')",
+      "('cosmic.child', 'cosmic.net')", "('cosmic.net', 'internal.cosmic.connection')",
       "('cosmic.child', 'cosmic.sandbox')", "('cosmic.child', 'cosmic.fs')", "('internal.build.syntax_node', 'cosmic.fs')",
       "('internal.build.c', 'internal.build.c_rules')" }) do
     assert(db:run("INSERT INTO imports VALUES " .. edge))
@@ -248,7 +248,7 @@ local function test_changed_lays_out_only_the_paths_named(tmp: string)
   assert(fix.narrowed(own, every, { "ci/a.tl" }, { db }).c_widened == nil, "a run that changed no C rule holds every C file")
   -- What only runs clang and zig for a check (cosmic.child), and what only it requires, checks no file; what a
   -- check also requires does.
-  for _, path in ipairs({ "cosmic/child/init.tl", "cosmic/child/hold.tl", "cosmic/net.tl", "cosmic/internal/connection.tl", "cosmic/sandbox.tl" }) do
+  for _, path in ipairs({ "cosmic/child/init.tl", "cosmic/child/hold.tl", "cosmic/net.tl", "internal/cosmic/connection.tl", "cosmic/sandbox.tl" }) do
     local runner = fix.narrowed(own, every, { "ci/a.tl", path }, { db })
     assert(runner.widened == nil, path .. ": " .. tostring(runner.widened))
   end

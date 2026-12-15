@@ -746,7 +746,7 @@ end
 --- or hostile store holds, ends the walk of a thin base's chain with a
 --- refusal, not a loop.
 local function test_index_pack_refuses_a_stored_delta_cycle(tmp: string)
-  local PackIndex = require("cosmic.internal.git_pack_index")
+  local PackIndex = require("internal.cosmic.git_pack_index")
   local root = tmp .. "/r"
   empty(root)
   local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
@@ -811,7 +811,7 @@ end
 --- large-offset table, which only a pack of that size has: each object
 --- is found at its offset, beside one below 2^31.
 local function test_pack_index_reads_back_large_offsets()
-  local PackIndex = require("cosmic.internal.git_pack_index")
+  local PackIndex = require("internal.cosmic.git_pack_index")
   local objects: {PackIndex.Object} = {
     { raw = string.rep("\1", 20), offset = 12, crc = 1 },
     { raw = string.rep("\2", 20), offset = 0x7FFFFFFF, crc = 2 },

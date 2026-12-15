@@ -20,7 +20,7 @@ local String = require("cosmic.string")
 --- The raw compress table, [`cosmic.compress`]'s too, for `crc32`: a body's checksum
 --- is no compressor's and the C sum keeps the bytes off the Lua loop.
 
-local sums = require("cosmic.internal.compress")
+local sums = require("internal.cosmic.compress")
 
 local record Zip
   --- A zip's entry: a [`Stream.ArchiveEntry`] that also says how its body

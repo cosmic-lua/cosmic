@@ -22,8 +22,8 @@
 --- and why, under the module's name.
 
 local Failure = require("cosmic.failure")
-local Ip = require("cosmic.internal.ip")
-local raw = require("cosmic.internal.text")
+local Ip = require("internal.cosmic.ip")
+local raw = require("internal.cosmic.text")
 local String = require("cosmic.string")
 
 local record Url

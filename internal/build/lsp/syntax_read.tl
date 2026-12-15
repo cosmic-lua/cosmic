@@ -19,6 +19,7 @@ local plan = require("internal.build.lsp.plan")
 local type build_module = require("internal.build.module")
 local type Derivation = require("internal.build.syntax_derivation")
 local type Driver = require("internal.build.driver")
+local LibraryNames = require("internal.cosmic.library_names")
 
 local record syntax_read
 end
@@ -163,7 +164,7 @@ function syntax_read.plan_of(name: string, text: string, path: string, kind: str
     end
   end
   local made: SyntaxStub.Made? = nil
-  if own_tree and kind == "module" and path:sub(1, 7) == "cosmic." and analysis.has_top_level_return then
+  if own_tree and kind == "module" and LibraryNames.has(path) and analysis.has_top_level_return then
     made = SyntaxStub.made(chunk)
   end
   local made_plan: build_module.Plan = {

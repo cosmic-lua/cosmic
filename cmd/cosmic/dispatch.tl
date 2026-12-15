@@ -203,7 +203,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   -- data as `...`, finds its words in `arg`, as `lua file a b` gives them.
   rawset(_G as {string:any}, "arg", arguments) -- checked: cast_refused, unchecked_binding
   -- What [`Proc.relaunch`] takes as `script`, so the program can start itself again.
-  local source_run = require("cosmic.internal.source_run")
+  local source_run = require("internal.cosmic.source_run")
   source_run.script = tree_root.file
   -- What [`Assets.default`] reads to serve a program's own `cmd/<name>/static/` from disk, as a built one carries it.
   source_run.main = name
@@ -432,7 +432,7 @@ local function run_alone(file: string, argv: {string}): integer?
       return code
     end
   end
-  local source_run = require("cosmic.internal.source_run")
+  local source_run = require("internal.cosmic.source_run")
   source_run.script = tree_root.file
   source_run.main = name
   local shifted: mut {string} = { "--standalone" }

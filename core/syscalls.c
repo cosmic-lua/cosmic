@@ -1555,7 +1555,7 @@ COSMIC_SYSCALL(getifaddrs, 0) {
   lua_setfield(L, -2, #name);
 
 /* core/process.h's calls and the numbers `poll` takes and gives back,
- * which only the raw [`cosmic.internal.process`] module holds. */
+ * which only the raw [`internal.cosmic.process`] module holds. */
 int cosmic_open_process (lua_State *L) {
   lua_newtable(L);
 #include "process.h"

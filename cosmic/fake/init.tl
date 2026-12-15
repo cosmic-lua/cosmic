@@ -44,7 +44,7 @@ local Store = require("cosmic.store")
 -- Required, not only named, so the reply fake's main ([`Fake.reply`])
 -- and what it requires are of the import closure of every module that
 -- requires this one, whose store then holds the rows `build` seals.
-local _ = require("cosmic.internal.fake_reply")
+local _ = require("internal.cosmic.fake_reply")
 local Json = require("cosmic.json")
 -- What the core itself requires of the program it runs, beside its main
 -- module: [`cosmic.errors`], for an uncaught error's guidance (core/main.c's
@@ -69,7 +69,7 @@ local record Fake
   REPLY: string
 end
 
-Fake.REPLY = "cosmic.internal.fake_reply"
+Fake.REPLY = "internal.cosmic.fake_reply"
 
 --- What the fake carries beside its main's closure: what the core
 --- requires of any program it runs (see the requires above).

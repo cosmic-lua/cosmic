@@ -1,6 +1,6 @@
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 
 -- The real lookup consults the host's account service.
 Test.policy{ requires = { "checked" }, profiles = { "system" } }

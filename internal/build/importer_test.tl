@@ -2030,7 +2030,7 @@ local function identity_fixture(case: string): string
     ["cosmic/fs.tl"] = module_requiring({}),
     ["cosmic/removed.tl"] = module_requiring({}),
     ["internal/build/importer.tl"] = module_requiring({ "internal.build.analysis_schema", "internal.build.plans", "internal.build.withheld", "internal.build.tree",
-      "internal.build.work", "internal.build.positions", "cosmic.internal.symbols", "internal.build.caches" }),
+      "internal.build.work", "internal.build.positions", "internal.cosmic.symbols", "internal.build.caches" }),
     ["internal/build/plans.tl"] = module_requiring({ "internal.build.withheld", "internal.build.bind" }),
     ["internal/build/derivation.tl"] = module_requiring({ "internal.build.analysis_schema", "internal.build.cache_names", "internal.build.bind" }),
     ["internal/build/analysis_schema.tl"] = module_requiring({}),
@@ -2042,7 +2042,7 @@ local function identity_fixture(case: string): string
     ["internal/build/work.tl"] = module_requiring({ "internal.build.analysis_schema", "internal.build.todo_scan" }),
     ["internal/build/todo_scan.tl"] = module_requiring({}),
     ["internal/build/positions.tl"] = module_requiring({}),
-    ["cosmic/internal/symbols.tl"] = module_requiring({}),
+    ["internal/cosmic/symbols.tl"] = module_requiring({}),
     ["internal/build/caches.tl"] = module_requiring({ "cosmic.fs", "internal.build.cache_names", "build.zig" }),
     ["internal/build/zig.tl"] = module_requiring({ "cosmic.fs" }),
   }
@@ -2092,7 +2092,7 @@ local function test_compiler_identity_leaves_out_what_shapes_no_compile()
   local original = identities_of(root)
   assert(identities_of(root)[1] == original[1], "a second open moved the identity")
   for _, path in ipairs({ "internal/build/importer.tl", "internal/build/work.tl", "internal/build/todo_scan.tl", "internal/build/positions.tl",
-      "cosmic/internal/symbols.tl", "internal/build/caches.tl", "internal/build/zig.tl",
+      "internal/cosmic/symbols.tl", "internal/build/caches.tl", "internal/build/zig.tl",
       "cosmic/fs.tl", "cosmic/removed.tl" }) do
     edit(root, path)
     local after = identities_of(root)
@@ -2173,7 +2173,8 @@ local function test_the_compiler_modules_are_closed_under_require()
     readers[name] = true
   end
   for _, name in ipairs((assert(importer.analyzer_modules()))) do
-    assert(covered[name] == true or readers[name] == true or name:match("^cosmic%.") ~= nil,
+    assert(covered[name] == true or readers[name] == true or name:match("^cosmic%.") ~= nil or
+        name:match("^internal%.cosmic%.") ~= nil,
       name .. " is the analyzer's but in neither the compiler's identity nor the code that reads")
   end
   for _, name in ipairs({ "internal.build.plans", "internal.build.derivation", "internal.build.module", "internal.build.withheld", "internal.build.tree",
@@ -2227,7 +2228,7 @@ local function test_the_compiler_modules_are_closed_under_require()
     local source = assert(Fs.read(file))
     for _, required in ipairs(requires_of(source, file)) do
       local ours = (required:match("^internal%.build%.") ~= nil or required:match("^cosmic%.") ~= nil) and
-        not required:match("^cosmic%.internal%.") and tree_file_of(required) ~= nil
+        not required:match("^internal%.cosmic%.") and tree_file_of(required) ~= nil
       if ours and covered[required] ~= true then
         if name == "internal.build.importer" and left_out[required] ~= nil then
           used[required] = true
@@ -2268,7 +2269,7 @@ local function test_the_writer_modules_are_closed_under_require()
     covered[name] = true
   end
   for _, name in ipairs({ "internal.build.writer", "internal.build.identity", "internal.build.schema", "internal.build.bom",
-      "internal.build.roots", "internal.build.tree", "internal.build.bind", "cosmic.internal.symbols",
+      "internal.build.roots", "internal.build.tree", "internal.build.bind", "internal.cosmic.symbols",
       "cosmic.sqlite", "cosmic.codec", "cosmic.store" }) do
     assert(covered[name] == true, name .. " is not in the writer's identity: " ..
         table.concat(modules, ", "))
@@ -2371,7 +2372,7 @@ end
 --- it, is in it too -- including a module only reached through another
 --- ([`internal.build.syntax_match`]), and never one the importer alone reaches
 --- ([`internal.build.test`]). No semantic module has an exception. The importer
---- coordinates them from outside the closure. A declaration of a C binding (`cosmic.internal.*`) is
+--- coordinates them from outside the closure. A declaration of a C binding (`internal.cosmic.*`) is
 --- types over the core, not analysis.
 ---
 --- The set holds everything a parse runs ([`internal.build.parse_derive`]): the lexer, the parser, the readers of the syntax
@@ -2416,7 +2417,7 @@ local function test_the_analyzer_modules_are_closed_under_require()
       local source = assert(Fs.read(file))
       for _, required in ipairs(requires_of(source, file)) do
         local ours = (required:match("^internal%.build%.") or required:match("^cosmic%.") or required:match("^lang%.")) and
-          not required:match("^cosmic%.internal%.")
+          not required:match("^internal%.cosmic%.")
         if ours == true and listed[required] ~= true and file_of(required) ~= nil then
           missing[#missing + 1] = name .. " requires " .. required
         end

@@ -7,7 +7,7 @@
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 
 Test.policy{ profiles = { "cosmic" }, requires = { "os:linux" } }
 

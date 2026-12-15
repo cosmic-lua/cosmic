@@ -6,6 +6,7 @@ local Types = require("lang.types")
 local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
 local Refusals = require("lang.check.refusals")
+local LibraryNames = require("internal.cosmic.library_names")
 local type Type = Types.Type
 local type Alt = Types.Alt
 local type Decl = Types.Decl
@@ -70,7 +71,7 @@ function Names.module_value(ctx: Ctx, node: Ast.Node, name: string): Type
     local says = "the project has no module " .. quoted(name)
     if program.library[name] == true then
       fix = quoted(name) .. " is a global the language declares, available without `require`: use it directly"
-    elseif name:sub(1, 7) == "cosmic." then
+    elseif LibraryNames.has(name) then
       -- A program's `cosmic.*` modules are the binary's, which a project cannot add to.
       says = "cosmic has no module " .. quoted(name)
       fix = "`cosmic docs` lists the modules cosmic holds, and `cosmic docs <words>` finds a function by what it does"

@@ -78,6 +78,7 @@ local Fs = require("cosmic.fs")
 local GenSyscalls = require("internal.build.gen_syscalls")
 local Hash = require("cosmic.hash")
 local Derivation = require("internal.build.syntax_derivation")
+local LibraryNames = require("internal.cosmic.library_names")
 local Driver = require("internal.build.driver")
 local Node = require("internal.build.syntax_node")
 local Places = require("internal.build.syntax_places")
@@ -1244,7 +1245,7 @@ end
 --- generated from another file has none, and a module with no declaration), and where the database cannot be read: a
 --- tool made before the table. The database is the last of the view's `store`, which a tool's own is.
 local function carried_places(src: source.View, name: string): source.Placed?
-  if name:sub(1, 7) ~= "cosmic." then return nil end
+  if not LibraryNames.has(name) then return nil end
   local databases = src.store or Store.databases()
   local held = databases[#databases]
   if held == nil then return nil end
@@ -1512,7 +1513,7 @@ end
 --- read: a tool made before the table. The database is the last of the view's `store`, which a tool's own is. The rows
 --- are kept by module, as of the module's hash, which is all a hit reads.
 local function carried_members(src: source.View, name: string): source.Members?
-  if name:sub(1, 7) ~= "cosmic." then return nil end
+  if not LibraryNames.has(name) then return nil end
   local databases = src.store or Store.databases()
   local held = databases[#databases]
   if held == nil then return nil end

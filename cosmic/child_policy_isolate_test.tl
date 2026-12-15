@@ -429,7 +429,7 @@ local function test_a_root_of_files_and_its_own_tmp_makes_unix_sockets_without_u
   local isolated = ChildPolicy.under(at.probe, { isolate = { "file" }, setup = { tmp = true }, grants = at.bare }, at.home, args)
   assert(isolated ~= nil and isolated.said:find("not permitted", 1, true) ~= nil, "no network of its own: " .. -- checked: compare_disjoint
       tostring(isolated.said))
-  local abi, _ = require("cosmic.internal.process").landlock_abi()
+  local abi, _ = require("internal.cosmic.process").landlock_abi()
   local shown = ChildPolicy.under(at.probe, { isolate = { "file" }, setup = { tmp = true },
     grants = ChildPolicy.with(at.grants, { loopback = "127.0.0.1" }) }, at.work, args)
   assert(shown ~= nil, "started") -- checked: compare_disjoint

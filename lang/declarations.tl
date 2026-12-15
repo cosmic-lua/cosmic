@@ -309,8 +309,8 @@ local record Declarations
     --- Modules whose types are not written in the program (the bindings of C): a type name of one is
     --- `invalid` and no error.
     --
-    -- TODO: declare the generated bindings ([`cosmic.sys`], [`cosmic.internal.process`],
-    -- [`cosmic.internal.socket`]) as files of the tree, once the checker reads them from declaration files, and drop this.
+    -- TODO: declare the generated bindings ([`cosmic.sys`], [`internal.cosmic.process`],
+    -- [`internal.cosmic.socket`]) as files of the tree, once the checker reads them from declaration files, and drop this.
     external: {string: boolean}
     --- The names of the language's own modules: a `require` of one resolves to the binary's own module, which no module
     --- of the program can stand for, and a `require` of one the program lacks is a global to use directly.
@@ -1298,7 +1298,7 @@ local function lower_name(ctx: Ctx, t: Ast.TypeName): Type
     end
     return store:atom(primitive)
   end
-  -- TODO: drop `thread` here and from the primitives of lang/scopes.tl once cosmic/errors.tl, cosmic/internal/errors.d.tl and
+  -- TODO: drop `thread` here and from the primitives of lang/scopes.tl once cosmic/errors.tl, internal/cosmic/errors.d.tl and
   -- cosmic/poll.tl (the `thread_type` pins of `[declared]`) no longer name it: the declarations of the standard library name
   -- `Coroutine<Y, R, S>` alone.
   if #path == 1 and head == "thread" then

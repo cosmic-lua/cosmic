@@ -53,10 +53,10 @@
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
-local Compiled = require("cosmic.internal.compiled")
+local Compiled = require("internal.cosmic.compiled")
 local type Driver = require("internal.build.driver")
 local type Checker = require("internal.build.pipeline")
-local Globals = require("cosmic.internal.globals")
+local Globals = require("internal.cosmic.globals")
 local exit_status = require("internal.build.exit_status")
 local type importer = require("internal.build.importer")
 local log = require("internal.build.logger").log

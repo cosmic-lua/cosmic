@@ -214,6 +214,7 @@ function PluralSites.read_by_check(file: string): boolean
   return file:match("%.tl$") ~= nil and file:match("_test%.tl$") == nil and file:match("%.d%.tl$") == nil and
     file:find("/testdata/", 1, true) == nil and
     (file:match("^internal/build/") ~= nil or file:match("^cmd/") ~= nil or file:match("^cosmic/") ~= nil or
+      file:match("^internal/cosmic/") ~= nil or
       file:match("^ci/") ~= nil)
 end
 

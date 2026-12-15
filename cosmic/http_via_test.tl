@@ -5,7 +5,7 @@ local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Test = require("cosmic.test")
-local raw_http = require("cosmic.internal.http")
+local raw_http = require("internal.cosmic.http")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 

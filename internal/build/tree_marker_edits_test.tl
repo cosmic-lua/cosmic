@@ -18,6 +18,7 @@ Test.policy{
     { path = "cmd", letters = "r" },
     { path = "core", letters = "r" },
     { path = "cosmic", letters = "r" },
+    { path = "internal/cosmic", letters = "r" },
     { path = "lang", letters = "r" },
   },
   timeout = 60,

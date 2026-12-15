@@ -1,16 +1,16 @@
---- The children of the relay tests that run the relay's own modules as a program: cosmic/internal/relay_loopback_test.tl
---- and cosmic/internal/relay_upstream_test.tl start this program again with the words
+--- The children of the relay tests that run the relay's own modules as a program: internal/cosmic/relay_loopback_test.tl
+--- and internal/cosmic/relay_upstream_test.tl start this program again with the words
 --- [`internal.build.test_child`]'s `words` makes, and it runs the child registered here. They are here rather than in the tests
---- because a chunk run by `-e` may not require a module of `cosmic.internal`, which a test of one is named for.
+--- because a chunk run by `-e` may not require a module of `internal.cosmic`, which a test of one is named for.
 
 local Clock = require("cosmic.clock")
-local Config = require("cosmic.internal.relay_config")
+local Config = require("internal.cosmic.relay_config")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
-local Relay = require("cosmic.internal.relay_server")
-local SandboxRelay = require("cosmic.internal.relay_start")
-local relay_main = require("cosmic.internal.relay_main")
+local Relay = require("internal.cosmic.relay_server")
+local SandboxRelay = require("internal.cosmic.relay_start")
+local relay_main = require("internal.cosmic.relay_main")
 local test_child = require("internal.build.test_child")
 
 local record relay_children

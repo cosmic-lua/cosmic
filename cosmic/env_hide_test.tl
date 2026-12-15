@@ -3,14 +3,14 @@
 --- KERN_PROCARGS2 on macOS) and keeps it in the environment a child is
 --- handed ([`Env.all`]), and [`Env.set`] writes over an old value
 --- there (D077). The check reads a child's own start memory as another
---- process does (`start_memory` of cosmic.internal.testing), on Linux
+--- process does (`start_memory` of internal.cosmic.testing), on Linux
 --- and macOS alike: macOS is where a process of the user that no sandbox
 --- holds reads it.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local test_child = require("internal.build.test_child")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 local Test = require("cosmic.test")
 
 Test.policy{ profiles = { "cosmic" } }

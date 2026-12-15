@@ -1,0 +1,44 @@
+--- A project tree may hold neither of the standard library's directories: `cosmic/` nor `internal/cosmic/`, whose
+--- module names the binary resolves ahead of a project's ([`internal.cosmic.library_names`]).
+
+local Fs = require("cosmic.fs")
+local Test = require("cosmic.test")
+local importer = require("internal.build.importer")
+local work = require("internal.build.work")
+
+Test.policy{ grants = { { path = "core", letters = "r" } }, timeout = 30 }
+
+--- Why deriving a project tree that holds `file` stops.
+local function refusal(root: string, file: string): string
+  local dir = Fs.dirname(root .. "/" .. file)
+  assert(Fs.mkdirs(dir))
+  assert(Fs.write(root .. "/main.tl", "print(1)\n"))
+  assert(Fs.write(root .. "/" .. file, "return {}\n"))
+  local handle = assert(work.open(root))
+  assert(work.stage(handle, { own = false }))
+  local parses, why = importer.derive(handle)
+  work.close(handle)
+  assert(parses == nil, file .. " was derived")
+  return why
+end
+
+local function test_a_project_may_not_hold_the_library_internals_directory(tmp: string)
+  local why = refusal(tmp, "internal/cosmic/shadow.tl")
+  assert(why:find("the 'internal/cosmic' directory is reserved to cosmic's own tree", 1, true) ~= nil, why)
+end
+
+local function test_a_project_may_not_hold_the_library_directory(tmp: string)
+  local why = refusal(tmp, "cosmic/shadow.tl")
+  assert(why:find("the 'cosmic' directory is reserved to cosmic's own tree", 1, true) ~= nil, why)
+end
+
+local function test_a_project_keeps_its_own_root_internal_directory(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/internal/util"))
+  assert(Fs.write(tmp .. "/main.tl", "print(1)\n"))
+  assert(Fs.write(tmp .. "/internal/util/x.tl", "return {}\n"))
+  local handle = assert(work.open(tmp))
+  assert(work.stage(handle, { own = false }))
+  local parses, why = importer.derive(handle)
+  work.close(handle)
+  assert(parses ~= nil, why)
+end

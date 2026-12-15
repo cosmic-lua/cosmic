@@ -173,4 +173,4 @@ names the source the library chose, and [`core/instrument_test.tl`] checks
 that every core, on every target the suite runs on, says `"os"`.
 
 [`core/instrument_test.tl`]: ../../core/instrument_test.tl
-[`testing.entropy_source()`]: ../../cosmic/internal/testing.d.tl
+[`testing.entropy_source()`]: ../../internal/cosmic/testing.d.tl

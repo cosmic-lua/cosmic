@@ -18,8 +18,8 @@ Test.policy{
   grants = { { path = "o/bin", letters = "rx" } },
 }
 
-local type raw_process = require("cosmic.internal.process")
-local process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
+local process = require("internal.cosmic.process")
 
 local function create(path: string): integer
   local fd, trouble = sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420)

@@ -3,7 +3,7 @@
 --- names the case and the rest are that case's words.
 
 local Steps = require("cosmic.fake.steps")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 
 local int = Steps.int
 

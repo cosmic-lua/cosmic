@@ -13,7 +13,7 @@ local unix_socket = require("internal.build.unix_socket")
 local fixture = require("internal.build.promises_held_child_fixture")
 local sys = require("cosmic.sys")
 local Fake = require("cosmic.fake")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 -- Required, so the module whose loader is handed the raw table is of this
 -- test's import closure, and the store has it to hand it from.
 local type _ = require("cosmic.child")
@@ -34,7 +34,7 @@ Test.policy{
   requires = { "landlock", "nest" },
 }
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 local function test_a_unix_socket_is_made_only_where_the_root_the_network_and_landlock_hold_it(tmp: string)
   local abi, trouble = process.landlock_abi()

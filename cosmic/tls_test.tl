@@ -198,8 +198,8 @@ end
 --- the handshake. The two ends talk over a socket pair in this one
 --- thread, each a step at a time.
 local function test_a_self_issued_root_that_names_no_address_is_refused_by_a_read_too()
-  local raw = require("cosmic.internal.tls")
-  local process = require("cosmic.internal.process")
+  local raw = require("internal.cosmic.tls")
+  local process = require("internal.cosmic.process")
   local sys = require("cosmic.sys")
   local pair: Tls.Pair = { cert = fixture("d.pem"), key = fixture("a.key") }
   local served = assert(raw.config({ pair }))

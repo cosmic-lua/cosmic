@@ -39,9 +39,9 @@
 --- The escapers are for UTF-8 documents.
 
 -- The raw module behind every function here lives under the reserved
--- `cosmic.internal.` namespace -- see cosmic/store.tl for why this
+-- `internal.cosmic.` namespace -- see cosmic/store.tl for why this
 -- indirection exists.
-local type raw_html = require("cosmic.internal.html")
+local type raw_html = require("internal.cosmic.html")
 
 -- The raw JSON reader and writer, not [`cosmic.json`]: that module's types
 -- reach [`cosmic.stream`], which every template that imports this module
@@ -49,8 +49,8 @@ local type raw_html = require("cosmic.internal.html")
 
 local Failure = require("cosmic.failure")
 local Url = require("cosmic.url")
-local raw = require("cosmic.internal.html")
-local json = require("cosmic.internal.json")
+local raw = require("internal.cosmic.html")
+local json = require("internal.cosmic.json")
 
 local record Html
   --- Markup that can go in element content as it is. Opaque: a value

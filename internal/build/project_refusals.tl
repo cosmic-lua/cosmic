@@ -2,13 +2,13 @@
 ---
 --- A program outside cosmic's own tree (`cosmic -e`, a standalone file, a project's modules and tests) is checked by the
 --- checker and run as the Lua it wrote. The tool's own modules that a project must not hold are reachable, in a checked
---- program, by four ways the types do not close: a `require` of the modules under `cosmic.internal` (the raw bindings
+--- program, by four ways the types do not close: a `require` of the modules under `internal.cosmic` (the raw bindings
 --- and the globals of the host), a `require` by a name or through an alias that this check cannot read, `package`
 --- (the table of loaded modules and the searchers, which hand out the core's raw tables), and `load` with a mode other
 --- than text, which with an environment of its own loads bytecode no checker read. So a project says none of them:
 ---
 --- - `require` is called with one literal name, as `require("m")` or `pcall(require, "m")`, and that name is
----   not under `cosmic.internal`, nor, in a file checked alone, a module the standard library keeps to its directory
+---   not under `internal.cosmic`, nor, in a file checked alone, a module the standard library keeps to its directory
 ---   (`kept`), which a type import (`local type M = require("m")`) may not name either;
 --- - `package`, `debug`, `loadfile`, `dofile`, `_G` and `_ENV` are not used (the last two hold every global under a name this check
 ---   cannot read: `_G.load`, `_G["load"]`, `local g = _G`);
@@ -38,7 +38,7 @@
 --- refusing the mode 'b' by name whatever environment it is given (core/surface.c), so no program loads bytecode, which
 --- Lua does not check.
 ---
---- The core closes `require` of `cosmic.internal` as this check does: its `require` refuses one to a chunk the global
+--- The core closes `require` of `internal.cosmic` as this check does: its `require` refuses one to a chunk the global
 --- `load` built, whatever environment holds it, and refuses it `package` and `_G` too, the modules that would reach one
 --- (core/surface.c's `surface_require`), so this check reports in the words of the checker what the core refuses at run
 --- time.
@@ -63,7 +63,7 @@ local record ProjectRefusals
 end
 
 --- The prefix of the modules a project may not require: the tool's own, which are not its interface.
-local INTERNAL <const> = "cosmic.internal"
+local INTERNAL <const> = "internal.cosmic"
 
 --- The module whose loader reads bytecode no checker read, and the fields of it that reach that loader.
 local STORE <const> = "cosmic.store"
@@ -81,7 +81,7 @@ local whole: {string: string} = {
   dofile = "`dofile` runs a chunk no checker read: require a module by a literal name instead",
 }
 
---- Whether `name` is a module under `cosmic.internal`, however its dots are written.
+--- Whether `name` is a module under `internal.cosmic`, however its dots are written.
 local function internal(name: string): boolean
   local dotted = (name:gsub("[/\\]", "."))
   return dotted == INTERNAL or dotted:sub(1, #INTERNAL + 1) == INTERNAL .. "."
@@ -319,7 +319,7 @@ function ProjectRefusals.places(chunk: Ast.Chunk, scoped: Scopes.Scoped,
         end
       end
     elseif node.kind == "Import" then
-      -- A type import loads nothing, so one of `cosmic.internal` reaches no raw table; a kept module's types are its
+      -- A type import loads nothing, so one of `internal.cosmic` reaches no raw table; a kept module's types are its
       -- directory's all the same, as the build has it.
       if kept ~= nil then
         local told = kept(node.module)

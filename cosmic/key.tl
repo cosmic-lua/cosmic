@@ -57,16 +57,16 @@
 --- message, so two signatures of one message differ and both verify.
 
 local Codec = require("cosmic.codec")
-local Der = require("cosmic.internal.der")
+local Der = require("internal.cosmic.der")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Rand = require("cosmic.rand")
 -- The raw modules behind every function here live under the reserved
--- `cosmic.internal.` namespace -- see cosmic/store.tl for why they are
+-- `internal.cosmic.` namespace -- see cosmic/store.tl for why they are
 -- off the public surface.
-local raw_cipher = require("cosmic.internal.cipher")
-local raw_sign = require("cosmic.internal.sign")
+local raw_cipher = require("internal.cosmic.cipher")
+local raw_sign = require("internal.cosmic.sign")
 
 --- The algorithm of a key.
 local enum Alg

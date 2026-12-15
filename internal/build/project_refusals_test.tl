@@ -33,20 +33,20 @@ local function accepted(source: string)
 end
 
 local function test_a_require_of_a_module_under_cosmic_internal_is_refused()
-  refused("local g = require(\"cosmic.internal.globals\")\nreturn g\n", 1, "cosmic.internal.globals")
-  refused("local ok, g = pcall(require, \"cosmic.internal.globals\")\nreturn ok, g\n", 1, "cosmic.internal.globals")
-  refused("\nlocal g = require(\"cosmic/internal/globals\")\nreturn g\n", 2, "cosmic/internal/globals")
-  refused("local g = require(\"cosmic.internal\")\nreturn g\n", 1, "cosmic.internal")
+  refused("local g = require(\"internal.cosmic.globals\")\nreturn g\n", 1, "internal.cosmic.globals")
+  refused("local ok, g = pcall(require, \"internal.cosmic.globals\")\nreturn ok, g\n", 1, "internal.cosmic.globals")
+  refused("\nlocal g = require(\"internal/cosmic/globals\")\nreturn g\n", 2, "internal/cosmic/globals")
+  refused("local g = require(\"internal.cosmic\")\nreturn g\n", 1, "internal.cosmic")
 end
 
 local function test_a_require_of_a_public_module_or_one_that_only_looks_like_the_internal_ones_is_accepted()
   accepted("local Fs = require(\"cosmic.fs\")\nreturn Fs\n")
   accepted("local ok, Fs = pcall(require, \"cosmic.fs\")\nreturn ok, Fs\n")
-  accepted("local x = require(\"cosmic.internals\")\nreturn x\n")
-  accepted("local x = require(\"mine.cosmic.internal.thing\")\nreturn x\n")
+  accepted("local x = require(\"internal.cosmics\")\nreturn x\n")
+  accepted("local x = require(\"mine.internal.cosmic.thing\")\nreturn x\n")
   accepted("local type T = require(\"cosmic.row\")\nreturn 1\n")
   -- a local of that name is the program's own, and a field is no global
-  accepted("local function require(name: string): string\n  return name\nend\nreturn require(\"cosmic.internal.x\")\n")
+  accepted("local function require(name: string): string\n  return name\nend\nreturn require(\"internal.cosmic.x\")\n")
   accepted("local t = { require = 1 }\nreturn t.require\n")
 end
 
@@ -60,10 +60,10 @@ end
 local function test_require_is_not_reached_by_a_value_a_table_or_a_loaded_chunk()
   -- read as a value or by a computed name, it does not parse: the build follows a require only where it is called on a literal
   for _, source in ipairs({
-      "local r = require\nreturn r(\"cosmic.internal.process\")\n",
-      "local t = { r = require }\nreturn t.r(\"cosmic.internal.process\")\n",
-      "local r = select(1, require)\nreturn r(\"cosmic.internal.process\")\n",
-      "local env = { require = require }\nreturn load(\"return require('cosmic.internal.process')\", \"=x\", \"t\", env)\n",
+      "local r = require\nreturn r(\"internal.cosmic.process\")\n",
+      "local t = { r = require }\nreturn t.r(\"internal.cosmic.process\")\n",
+      "local r = select(1, require)\nreturn r(\"internal.cosmic.process\")\n",
+      "local env = { require = require }\nreturn load(\"return require('internal.cosmic.process')\", \"=x\", \"t\", env)\n",
   }) do
     local chunk, why = Node.parse(source, "p.tl")
     assert(chunk == nil and why:find("read as a value", 1, true) ~= nil, source .. "\n" .. tostring(why))
@@ -72,7 +72,7 @@ local function test_require_is_not_reached_by_a_value_a_table_or_a_loaded_chunk(
   assert(computed == nil and why:find("names its module by an expression", 1, true) ~= nil, tostring(why))
   refused("return _G[\"require\"]\n", 1, "`_G`")
   -- the chunk `load` builds with no environment has no `require` to call (core/load_env_test.tl holds that)
-  accepted("local f = load(\"return require('cosmic.internal.process')\")\nreturn f\n")
+  accepted("local f = load(\"return require('internal.cosmic.process')\")\nreturn f\n")
 end
 
 local function test_debug_is_refused_whatever_the_way_it_is_read()
@@ -221,7 +221,7 @@ local function test_a_require_of_a_kept_library_module_is_told_what_it_is_given(
 end
 
 local function test_each_place_is_told_in_source_order_with_its_column()
-  local found = told("local a = package\nlocal b = require(\"cosmic.internal.x\")\nlocal c = loadfile\nreturn a, b, c\n")
+  local found = told("local a = package\nlocal b = require(\"internal.cosmic.x\")\nlocal c = loadfile\nreturn a, b, c\n")
   assert(#found == 3, table.concat(found, "\n"))
   for i, place in ipairs({ "^p%.tl:1:11: ", "^p%.tl:2:11: ", "^p%.tl:3:11: " }) do
     local line = assert(found[i])
@@ -232,7 +232,7 @@ end
 --- The pipeline holds a project to the check and cosmic's own tree to the tree checks alone ([`internal.build.tree_checks`]).
 local function test_a_project_is_refused_and_the_tree_is_not_by_this_check()
   local project = Pipeline.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
-  local source = "local g = require(\"cosmic.internal.globals\")\nreturn g\n"
+  local source = "local g = require(\"internal.cosmic.globals\")\nreturn g\n"
   local code, why = Pipeline.lone("p.tl", source, project)
   assert(code == nil and why:find("is not a module a project may require", 1, true) ~= nil, tostring(why))
   local own: Pipeline.Options = { globals = project.globals, types = true, standard = nil,

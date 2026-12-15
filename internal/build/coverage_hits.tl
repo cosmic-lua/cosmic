@@ -7,14 +7,14 @@
 -- The raw collector is handed to this wrapper alone of the build's
 -- modules (core/store.c's `raw_modules`), as it is to cosmic.coverage,
 -- and only while this module loads from the binary's own tree.
-local type NativeCoverage = require("cosmic.internal.debug")
+local type NativeCoverage = require("internal.cosmic.debug")
 
 local extra: any = select(2, ...) -- checked: any_use
 local native: NativeCoverage
 if type(extra) == "table" then
   native = extra as NativeCoverage -- checked: cast_refused
 else
-  native = require("cosmic.internal.debug")
+  native = require("internal.cosmic.debug")
 end
 
 local record coverage_hits

@@ -51,10 +51,10 @@
 #include "lauxlib.h"
 #include "trust.h"
 
-/* Opens the raw [`cosmic.internal.http`] module: `open`, returning a
+/* Opens the raw [`internal.cosmic.http`] module: `open`, returning a
  * userdata `Handle` with `status`, `url`, `headers`, `read`, `sent` and
  * `close` methods, and `check_certificate`.
- * It is a raw module registered under cosmic.internal.*, as core/sqlite.c
+ * It is a raw module registered under internal.cosmic.*, as core/sqlite.c
  * is, and listed in core/store.c's `raw_modules` the same way. See
  * cosmic/http/init.tl for the typed wrapper this backs. */
 int cosmic_open_http (lua_State *L);

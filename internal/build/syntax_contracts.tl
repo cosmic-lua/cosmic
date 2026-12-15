@@ -96,7 +96,7 @@ local record SyntaxContracts
   --- Whether `file`, a module of `index`, is private to its directory, as [`internal.build.positions`]'s `reach` tells: some
   --- importers may not require it. A module of a directory below the top ([`cosmic/web/request.tl`]), or of a top-level
   --- directory with an `init.tl`, that does not say `--- @public`, and one of an `internal/` directory, are; a module
-  --- at the top, or of a top-level directory with no `init.tl` (a namespace), is not. cosmic's own `cosmic/internal/` is
+  --- at the top, or of a top-level directory with no `init.tl` (a namespace), is not. cosmic's own `internal/cosmic/` is
   --- the library's to every module of the tree, as `reach` takes it, and so is held.
   is_private: function(index: Driver.Index, file: string): boolean
 
@@ -143,7 +143,7 @@ function SyntaxContracts.is_private(index: Driver.Index, file: string): boolean
   end
   return Positions.reach(file, kept.entries, function(): boolean
     return AnalysisSchema.declares_public(text)
-  end, true) ~= nil
+  end) ~= nil
 end
 
 function SyntaxContracts.applies(file: string): boolean

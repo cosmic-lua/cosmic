@@ -12,14 +12,14 @@
 --- SIGUSR1, SIGUSR2 -- and wakes a wait when it comes.
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
-local Innermost = require("cosmic.internal.innermost_guard")
+local Innermost = require("internal.cosmic.innermost_guard")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 
 --- The raw process table, [`cosmic.child`]'s too, which holds this
 --- process's signals.
 
-local raw = require("cosmic.internal.process")
+local raw = require("internal.cosmic.process")
 
 --- The open guards, the innermost last.
 local open_guards: mut {Innermost.Held} = {}

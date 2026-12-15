@@ -93,7 +93,7 @@
 ---     end
 ---     local ARTIST <const> = Shape.record_of("Artist"):lenient()
 
-local FieldPath = require("cosmic.internal.field_path")
+local FieldPath = require("internal.cosmic.field_path")
 local Json = require("cosmic.json")
 
 local record Shape

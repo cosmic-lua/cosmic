@@ -5,7 +5,7 @@
 
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 local Test = require("cosmic.test")
 
 Test.policy{ requires = { "checked" } }

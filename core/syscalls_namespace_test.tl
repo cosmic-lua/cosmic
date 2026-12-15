@@ -1,4 +1,4 @@
---- The raw calls a sandbox's own setup makes (cosmic.internal.testing's
+--- The raw calls a sandbox's own setup makes (internal.cosmic.testing's
 --- mount, umount2, unshare, setns and chroot), which every core carries:
 --- each in its shape, true, or false, the message and the errno, never a
 --- raise. What they do inside a sandbox is
@@ -8,7 +8,7 @@
 
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 
 --- Made so that nothing changes, run as anyone, sandboxed or not: an
 --- unshare of nothing, and the rest on what is not there to act on.

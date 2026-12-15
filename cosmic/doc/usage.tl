@@ -2,8 +2,8 @@
 
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
-local alias_members = require("cosmic.internal.alias_members")
-local symbols = require("cosmic.internal.symbols")
+local alias_members = require("internal.cosmic.alias_members")
+local symbols = require("internal.cosmic.symbols")
 local Types = require("cosmic.doc.types")
 local Examples = require("cosmic.doc.examples")
 local Search = require("cosmic.doc.search")

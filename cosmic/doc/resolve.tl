@@ -2,7 +2,7 @@
 
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
-local Distance = require("cosmic.internal.distance")
+local Distance = require("internal.cosmic.distance")
 local Types = require("cosmic.doc.types")
 local Examples = require("cosmic.doc.examples")
 local Search = require("cosmic.doc.search")
@@ -333,7 +333,7 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
       if library then verb = entry else answers[#answers + 1] = entry end
     end
     for _, entry in ipairs(exact) do
-      local internal = entry.module:sub(1, 16) == "cosmic.internal." and
+      local internal = entry.module:sub(1, 16) == "internal.cosmic." and
         entry.symbol == query
       local command = command_of(view, entry)
       if command ~= nil and command.name == query then

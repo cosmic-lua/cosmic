@@ -109,7 +109,7 @@ local requirers: {string: Restriction} = {
       "time, which is no edge of the build: any other module requires what it needs by a " ..
       "literal name, `require(\"cosmic.fs\")`, or picks from a table of such requires",
   },
-  ["cosmic.internal.compiled"] = {
+  ["internal.cosmic.compiled"] = {
     files = { "internal.build.lua_tail", "cmd.cosmic.sandbox", "internal.build.standalone", "internal.build.test_worker", "internal.build.fact_hook_test",
       "core.class_form_test", "lang.check_programs", "lang.codegen_test", "internal.build.lua_tail_test", "internal.build.pipeline_test",
       "cosmic.coverage_test", "internal.build.load_module", "internal.build.child_policy_database_fixture", "internal.build.coverage.syntax_lines_test",
@@ -118,7 +118,7 @@ local requirers: {string: Restriction} = {
       "answers a metatable whatever `__metatable` says, and only those that check bytecode the tree dumped load it " ..
       "(`load_binary`), which Lua does not check: any other module loads text with `load`, which refuses both",
   },
-  ["cosmic.internal.globals"] = {
+  ["internal.cosmic.globals"] = {
     files = { "cosmic.fuzz", "internal.build.load_module",
       "cmd.cosmic.sandbox", "internal.build.sealed_worker_test", "internal.build.standalone",
       "internal.build.test_closure_diagnostic_test", "internal.build.test_closure_test", "internal.build.test_worker_test", "core.load_env_test", "core.surface_test",

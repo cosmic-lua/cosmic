@@ -46,11 +46,11 @@
 --- that runs during it).
 
 -- The raw module behind the parser lives under the reserved
--- `cosmic.internal.` namespace -- see cosmic/store.tl for why it is off
+-- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off
 -- the public surface.
-local type raw_xml = require("cosmic.internal.xml")
+local type raw_xml = require("internal.cosmic.xml")
 
-local raw = require("cosmic.internal.xml")
+local raw = require("internal.cosmic.xml")
 local Failure = require("cosmic.failure")
 
 local Stream = require("cosmic.stream")

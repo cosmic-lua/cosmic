@@ -7,7 +7,7 @@
 #include "lua.h"
 
 /* Opens the table that backs the [`cosmic.bigint`] wrapper, registered
- * under the raw [`cosmic.internal.bigint`] name. */
+ * under the raw [`internal.cosmic.bigint`] name. */
 int cosmic_open_bigint (lua_State *L);
 
 #endif

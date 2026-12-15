@@ -3,7 +3,7 @@
 --- wrapper's `return assert(...)` is a tail call, which loses the frame
 --- whose position a failure reports.
 
-local type Raw = require("cosmic.internal.assertions")
+local type Raw = require("internal.cosmic.assertions")
 
 --- The counting `assert`, handed to this module only when it loads from
 --- the binary's own tree (core/store.c's `raw_modules`).
@@ -12,7 +12,7 @@ local raw: Raw
 if type(extra) == "table" then
   raw = extra as Raw -- checked: cast_refused
 else
-  raw = require("cosmic.internal.assertions")
+  raw = require("internal.cosmic.assertions")
 end
 
 -- Lua's own `assert`, taken before [`install`] replaces it.

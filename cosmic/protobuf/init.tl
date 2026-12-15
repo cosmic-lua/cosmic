@@ -38,7 +38,7 @@
 --- memory in proportion to the bytes and copies none of them: an embedded message is read in place when it is
 --- asked for.
 
-local Raw = require("cosmic.internal.protobuf")
+local Raw = require("internal.cosmic.protobuf")
 
 local record Protobuf
   --- One field as it is on the wire: `number`, the field's number from 1 to 536870911; `wire`, its wire type

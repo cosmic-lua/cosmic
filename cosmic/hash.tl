@@ -29,11 +29,11 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 
 -- The raw module behind every function here lives under the reserved
--- `cosmic.internal.` namespace -- see cosmic/store.tl for why it is off
+-- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off
 -- the public surface.
-local type raw_hash = require("cosmic.internal.hash")
+local type raw_hash = require("internal.cosmic.hash")
 
-local raw = require("cosmic.internal.hash")
+local raw = require("internal.cosmic.hash")
 
 local record Hash
   --- The digest algorithms, by exactly these lower-case names: the

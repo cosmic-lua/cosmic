@@ -17,17 +17,17 @@
  * inherit that pointer. The userdata itself stays rooted in the registry.
  *
  * Pushes the collector's table onto the stack. Its members, and what
- * each returns, are cosmic/internal/debug.d.tl's, which
+ * each returns, are internal/cosmic/debug.d.tl's, which
  * core/declarations_test.tl holds to what this registers. A C
  * function's lines are how a test is seen to reach it, in a core built
  * with COSMIC_NATIVE_COVERAGE. Registered as the raw value behind
- * [`cosmic.internal.debug`] (core/surface.c), the same trust-gated handoff
+ * [`internal.cosmic.debug`] (core/surface.c), the same trust-gated handoff
  * [`cosmic.store`] and [`cosmic.sqlite`] get through core/store.c's
  * `store_searcher`. */
 void cosmic_coverage_install (lua_State *L);
 
 /* Pushes the instruction budget's table, declared by
- * cosmic/internal/budget.d.tl. The budget shares the one hook with
+ * internal/cosmic/budget.d.tl. The budget shares the one hook with
  * collection, and neither disturbs the other. It is the raw value
  * behind [`cosmic.fuzz`] (core/store.c), and nothing else's. */
 int cosmic_open_budget (lua_State *L);

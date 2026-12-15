@@ -14,7 +14,7 @@
 
 local Failure = require("cosmic.failure")
 local Grant = require("cosmic.relay.grant")
-local Ip = require("cosmic.internal.ip")
+local Ip = require("internal.cosmic.ip")
 local rules = require("cosmic.sandbox.policy")
 local type TsStatus = require("cosmic.tailscale.node")
 

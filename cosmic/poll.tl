@@ -38,15 +38,15 @@
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
-local errors = require("cosmic.internal.errors")
+local errors = require("internal.cosmic.errors")
 local Failure = require("cosmic.failure")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
-local Waits = require("cosmic.internal.waits")
+local Waits = require("internal.cosmic.waits")
 
 --- The raw process table, for the signal guards' wake pipe and whether
 --- the innermost guard has caught a signal it has not read.
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 local record Poll
   --- A function running under [`Poll.run`] beside the others, returned by

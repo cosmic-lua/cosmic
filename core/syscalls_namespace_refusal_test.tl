@@ -5,7 +5,7 @@
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 local type _ = require("cosmic.child")
 
 Test.policy{ grants = { { calls = "nest" } } }
@@ -14,7 +14,7 @@ Test.policy{ grants = { { calls = "nest" } } }
 --- known kernel refusal is explicit and earns no passing verdict.
 local function start(tmp: string, sandbox: raw_process.Sandbox, stage: string, mapping?: boolean)
   local path = tmp .. "/absent"
-  local pid, why, errno = require("cosmic.internal.process").spawn({ path = path, argv = { path },
+  local pid, why, errno = require("internal.cosmic.process").spawn({ path = path, argv = { path },
     sandbox = sandbox })
   assert(pid == nil, "an absent executable started")
   if errno == sys.EPERM or errno == sys.EACCES or errno == sys.ENOSPC or errno == sys.ENOSYS or

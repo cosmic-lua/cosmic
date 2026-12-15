@@ -17,9 +17,9 @@ local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
-local link_text = require("cosmic.internal.link_text")
-local source_run = require("cosmic.internal.source_run")
-local symbols = require("cosmic.internal.symbols")
+local link_text = require("internal.cosmic.link_text")
+local source_run = require("internal.cosmic.source_run")
+local symbols = require("internal.cosmic.symbols")
 local Types = require("cosmic.doc.types")
 local type Command = Types.Command
 local type View = Types.View
@@ -127,7 +127,7 @@ end
 
 --- Returns the documentation of the project's last build as a `cmd/<name>/main.tl` run from its source would
 --- carry it built ([`internal.build.embed`]), in place of `db`, the store's connection to that build. The run names the
---- program and the build ([`cosmic.internal.source_run`]'s `main` and `projection`). What it carries: the docs of
+--- program and the build ([`internal.cosmic.source_run`]'s `main` and `projection`). What it carries: the docs of
 --- each module it carries that any module may require, or that sits under its own `cmd/<name>/` (the main, a
 --- test, an example and one under `internal/` aside), and the guides, its own in place of the project's of the
 --- same name. A module it carries is one its main requires, directly or not, one under its own `cmd/<name>/`, or

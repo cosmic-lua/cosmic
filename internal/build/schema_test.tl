@@ -4,7 +4,7 @@
 local Array = require("cosmic.array")
 local Sqlite = require("cosmic.sqlite")
 local schema = require("internal.build.schema")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 
 local function database(): Sqlite.Handle
   local db = assert(schema.hold(assert(Sqlite.memory())))
@@ -83,7 +83,7 @@ local function test_tables_digest_holds_the_web_assets_and_reads_an_older_databa
   assert(older ~= empty and #older == 64)
 end
 
---- The indexes spell the expressions the queries of [`cosmic.internal.symbols`] spell, so SQLite uses them.
+--- The indexes spell the expressions the queries of [`internal.cosmic.symbols`] spell, so SQLite uses them.
 local function test_the_docs_indexes_are_the_queries_expressions()
   local ddl = schema.Build.ddl
   assert(ddl:find("CREATE INDEX docs_by_last_name ON docs (" .. symbols.last_name("symbol") .. ")", 1, true) ~= nil,

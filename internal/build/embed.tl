@@ -35,7 +35,7 @@ local Failure = require("cosmic.failure")
 local Store = require("cosmic.store")
 local clock = require("internal.build.clock")
 local artifact = require("internal.build.artifact")
-local type raw_store = require("cosmic.internal.store")
+local type raw_store = require("internal.cosmic.store")
 local GrammarMode = require("internal.build.grammar_mode")
 local type Ast = require("lang.ast")
 local SyntaxNode = require("internal.build.syntax_node")
@@ -47,11 +47,12 @@ local schema = require("internal.build.schema")
 local tree = require("internal.build.tree")
 local work = require("internal.build.work")
 local writer = require("internal.build.writer")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 
 local bind = require("internal.build.bind")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): all.
 local _ = require("internal.build.reads.all")
+local LibraryNames = require("internal.cosmic.library_names")
 
 local record embed
   --- What [`embed.tree`] tells of a build beyond the programs it wrote.
@@ -435,7 +436,7 @@ end
 --- is. And the rows of a type a documented module aliases from a module
 --- the project keeps to itself, and of its members
 --- ([`symbols.reached_by_alias`]), as [`internal.build.writer`] carries those of
---- `cosmic.internal.*`: the alias's page in the program's `docs`
+--- `internal.cosmic.*`: the alias's page in the program's `docs`
 --- ([`Flags.dispatch`]) lists them, though no query finds them on their
 --- own ([`symbols.shown_docs`]).
 local function copy_documentation(out: Sqlite.Handle, readable: Readable): boolean, string
@@ -550,13 +551,13 @@ function embed.database(project: string, main: string, roots?: string): string?,
     local copied, copy_trouble = copy_rows(binary, out, "modules",
       module_columns,
       "SELECT " .. module_column_list .. " FROM modules WHERE kind = " ..
-        "'module' AND path LIKE 'cosmic.%' ORDER BY path")
+        "'module' AND " .. LibraryNames.where("path") .. " ORDER BY path")
     if not copied then
       return nil, Failure.new(copy_trouble)
     end
     copied, copy_trouble = copy_rows(binary, out, "imports",
       { "path", "requires" },
-      "SELECT path, requires FROM imports WHERE path LIKE 'cosmic.%' " ..
+      "SELECT path, requires FROM imports WHERE " .. LibraryNames.where("path") .. " " ..
         "ORDER BY path, requires")
     if not copied then
       return nil, Failure.new(copy_trouble)
@@ -573,7 +574,7 @@ function embed.database(project: string, main: string, roots?: string): string?,
     if #has_edges > 0 then
       copied, copy_trouble = copy_rows(binary, out, "decl_imports",
         { "path", "requires" },
-        "SELECT path, requires FROM decl_imports WHERE path LIKE 'cosmic.%' " ..
+        "SELECT path, requires FROM decl_imports WHERE " .. LibraryNames.where("path") .. " " ..
           "ORDER BY path, requires")
       if not copied then
         return nil, Failure.new(copy_trouble)
@@ -598,7 +599,7 @@ function embed.database(project: string, main: string, roots?: string): string?,
     -- [`Errors.guidance`] names the symbol for `cosmic docs` instead.
     copied, copy_trouble = copy_rows(binary, out, "catalog", catalog_columns,
       "SELECT kind, module, symbol, message, text, file, " ..
-        "line FROM catalog WHERE module LIKE 'cosmic.%' ORDER BY id")
+        "line FROM catalog WHERE " .. LibraryNames.where("module") .. " ORDER BY id")
     if not copied then
       return nil, Failure.new(copy_trouble)
     end
@@ -797,7 +798,7 @@ function embed.database(project: string, main: string, roots?: string): string?,
     -- A binary written before `web_assets` existed has no such table:
     -- the program then carries none, and cosmic.web.htmx says to rebuild.
     local wants_web, wants_trouble = out:rows(
-      "WITH RECURSIVE reached(path) AS (SELECT path FROM main.modules WHERE path NOT LIKE 'cosmic.%' " ..
+      "WITH RECURSIVE reached(path) AS (SELECT path FROM main.modules WHERE NOT " .. LibraryNames.where("path") .. " " ..
         "UNION SELECT i.requires FROM main.imports i JOIN reached r ON i.path = r.path) " ..
         "SELECT 1 FROM reached WHERE path = 'cosmic.web.htmx' LIMIT 1")
     if wants_web == nil then

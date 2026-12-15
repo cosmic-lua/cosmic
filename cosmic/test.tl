@@ -61,9 +61,9 @@
 -- The core's own `trace`, which cosmic.errors wraps: not cosmic.errors,
 -- which would bring cosmic.sqlite and cosmic.store into every worker
 -- (internal/build/harness_epoch.tl's `library`).
-local errors = require("cosmic.internal.errors")
+local errors = require("internal.cosmic.errors")
 -- The policy's terms, which the build's read of one shares: a leaf.
-local TestPolicy = require("cosmic.internal.test_policy")
+local TestPolicy = require("internal.cosmic.test_policy")
 -- What `cosmic` and `environment` take: every worker loads these
 -- already, and internal/build/harness_epoch.tl's `library` names each.
 local Env = require("cosmic.env")

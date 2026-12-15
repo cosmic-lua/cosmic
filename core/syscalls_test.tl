@@ -17,7 +17,7 @@ local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local unix_socket = require("internal.build.unix_socket")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 local Fake = require("cosmic.fake")
 -- Required, so the fake's main is of this test's closure.
 local _fake = require("internal.build.syscalls_fake")
@@ -34,10 +34,10 @@ Test.policy{
   loopback = { "127.0.0.1" },
 }
 
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 local fork_status_of = require("internal.build.fork_fixture").status_of
-local cipher = require("cosmic.internal.cipher")
-local hash = require("cosmic.internal.hash")
+local cipher = require("internal.cosmic.cipher")
+local hash = require("internal.cosmic.hash")
 
 --- A fake program built under `tmp` from internal/build/syscalls_fake.tl, which runs
 --- the case its first argument names: a static executable that reads
@@ -2115,7 +2115,7 @@ local function test_the_c_functions_refuse_what_is_no_string_or_count()
   raises(process.user, 123)
   raises(process.user, print)
   local corpus = assert(load("local raw, dims = ... return raw.corpus(dims)", "=raw_corpus", "t"))
-  local vector = require("cosmic.internal.vector")
+  local vector = require("internal.cosmic.vector")
   raises(corpus, vector, 1.5)
   raises(corpus, vector, nil)
 end

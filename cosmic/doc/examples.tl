@@ -2,7 +2,7 @@
 
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 local Types = require("cosmic.doc.types")
 local type Example = Types.Example
 local type Entry = Types.Entry

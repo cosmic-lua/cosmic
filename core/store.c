@@ -84,14 +84,14 @@ static int store_wait (void *context, int tries) {
  * memory, which raises like any allocation, not a database to die of. */
 static bool out_of_memory (int rc) { return (rc & 0xff) == SQLITE_NOMEM; }
 
-/* Where the raw `cosmic.internal.*` values live, and who may take one.
+/* Where the raw `internal.cosmic.*` values live, and who may take one.
  *
- * Most of them are plain modules: `require("cosmic.internal.process")`
+ * Most of them are plain modules: `require("internal.cosmic.process")`
  * returns the C table, which the module's declaration
- * (cosmic/internal/process.d.tl) types, and `require` caches it like any
+ * (internal/cosmic/process.d.tl) types, and `require` caches it like any
  * other. What keeps a project from requiring one is the build, not the
  * store: a project's program is checked (internal/build/project_refusals.tl) and
- * may not `require` anything under `cosmic.internal`, by a name it
+ * may not `require` anything under `internal.cosmic`, by a name it
  * computes, through `package`, `debug`, `_G` or `_ENV`, or in a chunk of
  * bytecode; a chunk that `load` builds with no environment has no
  * `require` at all, and the global `require` refuses one to a chunk that
@@ -114,40 +114,40 @@ static bool out_of_memory (int rc) { return (rc & 0xff) == SQLITE_NOMEM; }
 
 /* Every raw value, in the order it is opened. `open` builds it; it is NULL
  * where other code registers it -- [`cosmic_store_install`] the store,
- * core/surface.c the collector (its raw name, [`cosmic.internal.debug`],
+ * core/surface.c the collector (its raw name, [`internal.cosmic.debug`],
  * holds no debug library). `plain` says `require` returns it by its name. */
 static const struct raw_value {
   const char *raw;
   lua_CFunction open;
   int plain;
 } raw_values[] = {
-  {"cosmic.internal.store", NULL, 0},
-  {"cosmic.internal.debug", NULL, 0},
-  {"cosmic.internal.sqlite", cosmic_open_sqlite, 1},
-  {"cosmic.internal.hash", cosmic_open_hash, 1},
-  {"cosmic.internal.regex", cosmic_open_regex, 1},
-  {"cosmic.internal.cipher", cosmic_open_cipher, 1},
-  {"cosmic.internal.html", cosmic_open_html, 1},
-  {"cosmic.internal.vector", cosmic_open_vector, 1},
-  {"cosmic.internal.process", cosmic_open_process, 1},
-  {"cosmic.internal.compress", cosmic_open_compress, 1},
-  {"cosmic.internal.http", cosmic_open_http, 1},
-  {"cosmic.internal.socket", cosmic_open_socket, 1},
-  {"cosmic.internal.json", cosmic_open_json, 1},
-  {"cosmic.internal.xml", cosmic_open_xml, 1},
-  {"cosmic.internal.protobuf", cosmic_open_protobuf, 1},
-  {"cosmic.internal.sign", cosmic_open_sign, 1},
-  {"cosmic.internal.tls", cosmic_open_tls, 1},
-  {"cosmic.internal.bigint", cosmic_open_bigint, 1},
-  {"cosmic.internal.text", cosmic_open_text, 1},
-  {"cosmic.internal.budget", cosmic_open_budget, 0},
-  {"cosmic.internal.assertions", cosmic_open_assertions, 0},
+  {"internal.cosmic.store", NULL, 0},
+  {"internal.cosmic.debug", NULL, 0},
+  {"internal.cosmic.sqlite", cosmic_open_sqlite, 1},
+  {"internal.cosmic.hash", cosmic_open_hash, 1},
+  {"internal.cosmic.regex", cosmic_open_regex, 1},
+  {"internal.cosmic.cipher", cosmic_open_cipher, 1},
+  {"internal.cosmic.html", cosmic_open_html, 1},
+  {"internal.cosmic.vector", cosmic_open_vector, 1},
+  {"internal.cosmic.process", cosmic_open_process, 1},
+  {"internal.cosmic.compress", cosmic_open_compress, 1},
+  {"internal.cosmic.http", cosmic_open_http, 1},
+  {"internal.cosmic.socket", cosmic_open_socket, 1},
+  {"internal.cosmic.json", cosmic_open_json, 1},
+  {"internal.cosmic.xml", cosmic_open_xml, 1},
+  {"internal.cosmic.protobuf", cosmic_open_protobuf, 1},
+  {"internal.cosmic.sign", cosmic_open_sign, 1},
+  {"internal.cosmic.tls", cosmic_open_tls, 1},
+  {"internal.cosmic.bigint", cosmic_open_bigint, 1},
+  {"internal.cosmic.text", cosmic_open_text, 1},
+  {"internal.cosmic.budget", cosmic_open_budget, 0},
+  {"internal.cosmic.assertions", cosmic_open_assertions, 0},
 };
 #define RAW_VALUE_COUNT (sizeof raw_values / sizeof *raw_values)
 
 /* Every wrapper that is handed a raw value when loaded trusted, and the
  * raw value's name. Being listed here is also what reserves a name
- * outside `cosmic.*` for the binary's own tree ([`names_reserved`]), so
+ * outside `cosmic.*` and `internal.cosmic.*` for the binary's own tree ([`names_reserved`]), so
  * one entry is the whole grant: a project database can never shadow a
  * wrapper named here, and any `internal.build.*` name not named here stays
  * project first. [`internal.build.test_worker`] gets the store's to attach the
@@ -161,13 +161,13 @@ static const struct raw_module {
   const char *wrapper;
   const char *raw;
 } raw_modules[] = {
-  {"cosmic.store", "cosmic.internal.store"},
-  {"internal.build.artifact", "cosmic.internal.store"},
-  {"internal.build.test_worker", "cosmic.internal.store"},
-  {"cosmic.coverage", "cosmic.internal.debug"},
-  {"internal.build.coverage_hits", "cosmic.internal.debug"},
-  {"cosmic.fuzz", "cosmic.internal.budget"},
-  {"internal.build.assertions", "cosmic.internal.assertions"},
+  {"cosmic.store", "internal.cosmic.store"},
+  {"internal.build.artifact", "internal.cosmic.store"},
+  {"internal.build.test_worker", "internal.cosmic.store"},
+  {"cosmic.coverage", "internal.cosmic.debug"},
+  {"internal.build.coverage_hits", "internal.cosmic.debug"},
+  {"cosmic.fuzz", "internal.cosmic.budget"},
+  {"internal.build.assertions", "internal.cosmic.assertions"},
 };
 #define RAW_MODULE_COUNT (sizeof raw_modules / sizeof *raw_modules)
 
@@ -187,11 +187,11 @@ static int names_plain_raw (const char *name) {
 }
 
 /* True when `name` resolves from the binary's own database ahead of any
- * project's: everything under `cosmic.*`, and every wrapper in
+ * project's: everything under `cosmic.*` and `internal.cosmic.*`, and every wrapper in
  * `raw_modules`, which a project could otherwise shadow with a module of
  * its own that loads untrusted and without its raw value. */
 static int names_reserved (const char *name) {
-  if (strncmp(name, "cosmic.", 7) == 0) {
+  if (strncmp(name, "cosmic.", 7) == 0 || strncmp(name, "internal.cosmic.", 16) == 0) {
     return 1;
   }
   for (size_t m = 0; m < sizeof reserved_build / sizeof *reserved_build; m++) {
@@ -212,6 +212,7 @@ static int names_reserved (const char *name) {
  * raw value behind its wrapper, handed at the moment it is loaded. */
 static int names_trusted_kind (const char *name, const char *kind) {
   int reserved = strncmp(name, "cosmic.", 7) == 0 ||
+                strncmp(name, "internal.cosmic.", 16) == 0 ||
                 strncmp(name, "internal.build.", 15) == 0;
   int runnable = kind != NULL &&
                 (strcmp(kind, "module") == 0 || strcmp(kind, "main") == 0);
@@ -271,7 +272,7 @@ static size_t inflate_limit (sqlite3 *db) {
  * `is_binary` says whether `db` is the one attached to the running
  * executable, as opposed to a project's own build database. `*trusted`
  * is set to whether this load earns the raw store: compiled into the
- * binary's own tree, under `cosmic.*` or `internal.build.*`, kind "module" or
+ * binary's own tree, under `cosmic.*`, `internal.cosmic.*` or `internal.build.*`, kind "module" or
  * "main". */
 static int load_from (lua_State *L, sqlite3 *db, const char *name,
                       int is_binary, int *trusted) {
@@ -404,13 +405,13 @@ static int profiled_loader (lua_State *L) {
 /* The one searcher. Its upvalue is the list of databases, in the order
  * they are searched: index `count` is always the one attached to the
  * running binary, because [`store_attach`] only ever prepends. A reserved
- * name ([`names_reserved`]: under `cosmic.*`, or a wrapper in
+ * name ([`names_reserved`]: under `cosmic.*` or `internal.cosmic.*`, or a wrapper in
  * `raw_modules`) resolves there first and a project's own database
  * second, so a database that smuggles in a module of that name can never
  * shadow the binary's own -- everything else stays project first, which
  * is how a project overrides nothing it does not own.
  *
- * The raw `cosmic.internal.*` values are never rows in any database:
+ * The raw `internal.cosmic.*` values are never rows in any database:
  * core C builds and registers them directly (see `raw_values`). A plain
  * one ([`names_plain_raw`]) is returned by its name ahead of every
  * database, so none can shadow it. Loading one of `raw_modules`'
@@ -1411,7 +1412,7 @@ void cosmic_store_install (lua_State *L, sqlite3 *binary,
    * registry instead, where only a trusted caller through the searcher
    * above can reach it. */
   open_store_module(L, artifact);
-  cosmic_store_set_raw(L, "cosmic.internal.store");
+  cosmic_store_set_raw(L, "internal.cosmic.store");
 }
 
 void cosmic_store_set_raw (lua_State *L, const char *name) {

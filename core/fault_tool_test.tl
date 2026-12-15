@@ -9,7 +9,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 local test_child = require("internal.build.test_child")
 local Test = require("cosmic.test")
 

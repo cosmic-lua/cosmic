@@ -8,9 +8,9 @@
 -- check first.
 
 local Poll = require("cosmic.poll")
-local type raw_socket = require("cosmic.internal.socket")
+local type raw_socket = require("internal.cosmic.socket")
 
-local raw = require("cosmic.internal.socket")
+local raw = require("internal.cosmic.socket")
 
 --- A UDP socket bound by [`udp_fixture.bind`]. A class, so a `<close>` local holds one.
 local class Bound

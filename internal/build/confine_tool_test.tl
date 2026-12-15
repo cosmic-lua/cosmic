@@ -15,7 +15,7 @@ local Fake = require("cosmic.fake")
 -- Required, so the fake's main is of this test's closure.
 local _fake = require("internal.build.confine_fake")
 local support = require("internal.build.test_support_fixture")
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 
 --- What the fake is tested holding: /proc, where the fake program
 --- a test starts finds itself; `nests`, since the processes it confines
@@ -53,7 +53,7 @@ end
 --- `call` returns what its call returned, the very table, and puts back
 --- the fake it made, whether the call returned or raised.
 local function test_a_run_answers_what_its_call_made_and_puts_the_spawn_back(tmp: string)
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   local before = process.spawn
   local produced = { answer = 42 }
   local ran = confine.call(function(argument: any): any -- checked: not_assignable
@@ -199,7 +199,7 @@ end
 --- with no user namespaces for this user does, every spawn given a
 --- sandbox, and returns how many it refused.
 local function refusing_sandboxes(fn: function()): integer
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   local spawn = process.spawn
   local refused = 0
   process.spawn = function(options: raw_process.SpawnOptions): (integer) | (nil, string, integer, string?) -- checked: field_fixed
@@ -288,7 +288,7 @@ end
 test_child.register("raw_refusals", function(args: {string}): integer
   local probe, tmp = args[1], args[2]
   if probe == nil or tmp == nil then return 2 end
-  local process = require("cosmic.internal.process")
+  local process = require("internal.cosmic.process")
   refusing_sandboxes(function()
     print(said("passed_over", confine.call(function(...: any): any...
       confine.must_confine({ reads = { probe } })

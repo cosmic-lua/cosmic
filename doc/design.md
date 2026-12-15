@@ -283,7 +283,7 @@ are two headers in the same grammar:
 
 - [`core/syscalls.h`] for the public table, [`cosmic.sys`].
 - [`core/process.h`] for the raw process table,
-  [`cosmic.internal.process`]: the calls that start, feed and reap a
+  [`internal.cosmic.process`]: the calls that start, feed and reap a
   child. only [`cosmic.child`] and [`cosmic.proc`] are handed it.
 
 the annotation grammar is LuaCATS: `---@param`, `---@return`,
@@ -337,7 +337,7 @@ configuration, through Apple's dnsinfo, which reaches a Mach service.
 a lookup that names its own servers reads none of that but the hosts
 file (patch/cares/): the sandbox's network relay asks the servers its
 starter read once, so neither its policy nor its Seatbelt profile
-grants the rest ([`cosmic.internal.relay_start`]).
+grants the rest ([`internal.cosmic.relay_start`]).
 
 Teal by default: filesystem policy (walk, find, atomic write), child
 processes above spawn and wait, sandbox policy over raw enforcement
@@ -427,18 +427,18 @@ Lua is built with `LUA_USE_POSIX` on both OSes and no compatibility
 defines. so assigning an undeclared global is a compile error, and
 nothing can `dlopen`.
 
-the raw C modules behind [`cosmic.internal.store`] and
-[`cosmic.internal.sqlite`] have no requireable name for anything
+the raw C modules behind [`internal.cosmic.store`] and
+[`internal.cosmic.sqlite`] have no requireable name for anything
 outside them. the searcher hands each to its Teal wrapper,
 [`cosmic.store`] and [`cosmic.sqlite`], as the loader's second
 argument. it does so only when the wrapper is loaded, trusted, from
 the binary's own database. nothing else ever calls `require` and gets
-one back. [`cosmic.internal.errors`] is the same shape behind
+one back. [`internal.cosmic.errors`] is the same shape behind
 [`cosmic.errors`]. it is preloaded unconditionally rather than passed
 as an argument, since a traceback carries less risk than a raw
 database handle.
 
-`internal` is a reserved name. a path under `cosmic.internal.` never
+`internal` is a reserved name. a path under `internal.cosmic.` never
 satisfies an ordinary `require`, for any caller. that is stronger than
 positional privacy. it is where every raw C binding belongs that is
 not itself the public surface, not only these three. the process table
@@ -447,10 +447,10 @@ the hash table behind [`cosmic.hash`] and the cipher table behind
 [`cosmic.cipher`]. `internal` means not declared or documented for a
 program to use. it does not mean unreachable.
 
-Teal modules live there too, as `cosmic/internal/<name>.tl`: the
+Teal modules live there too, as `internal/cosmic/<name>.tl`: the
 machinery cosmic's own modules share and a user should not see. They
 are ordinary modules, with rows, closures and tests of their own.
-`cosmic.internal.<name>` reaches one at runtime by name, like any
+`internal.cosmic.<name>` reaches one at runtime by name, like any
 module of `cosmic.*`. but they are not documented and are no part of
 the public API. each export is still held to be used. Only cosmic's
 own `cosmic/`, `internal/build/`, `cmd/`, `test/` and tests may require one. a
@@ -463,7 +463,7 @@ reaches nothing its wrapper does not. what keeps a raw call off the
 public surface is that nothing names it: no type, no doc row. and
 nothing the checker accepts reaches it by accident.
 
-[`cosmic.internal.testing`] is the one exception. its five namespace
+[`internal.cosmic.testing`] is the one exception. its five namespace
 calls (`mount`, `umount2`, `unshare`, `setns`, `chroot`) are real in
 every core, and have no [`cosmic.sys`] wrapper, because the sandbox
 tests need them on every core. They grant nothing a program could not
@@ -1529,9 +1529,9 @@ the host's own `string`, which the chunk cannot change.
 Nor can the chunk spell the class forms of the compiler's Lua:
 `{ ... } @ C`, and `@v`, which reads a metatable whatever
 `__metatable` says. `load` refuses the mode that reads them. only
-[`cosmic.internal.compiled`] passes that mode, for the Lua the
+[`internal.cosmic.compiled`] passes that mode, for the Lua the
 compiler writes. A program that runs a chunk needing the globals
-passes them as its environment, through [`cosmic.internal.globals`].
+passes them as its environment, through [`internal.cosmic.globals`].
 only the tool and its tests may require that module. (the tree check
 `requirers` lists who does.) A module that is no test may read
 `package` only if the tree check `package_readers` names it. so the
@@ -1617,13 +1617,13 @@ runtime is linked.
 libcrypto serves digests and HMAC through the EVP API: MD5 and SHA-1 (named `unsafe-md5` and `unsafe-sha1`), and
 the SHA-2 and SHA-3 sizes. the library seeds its own generator from
 the OS. [`cosmic.hash`] is the Teal face of it. the raw
-[`cosmic.internal.hash`] table's `digest`, `hmac` and streaming hasher
+[`internal.cosmic.hash`] table's `digest`, `hmac` and streaming hasher
 are the bindings. every SQLite handle knows the same functions, so a
 query hashes in place.
 
 libcrypto serves authenticated encryption (ChaCha20-Poly1305) through
 its EVP_AEAD API. [`cosmic.cipher`] is over the raw
-[`cosmic.internal.cipher`] table. [`cosmic.key`] agrees on X25519
+[`internal.cosmic.cipher`] table. [`cosmic.key`] agrees on X25519
 secrets over the same table.
 
 the TLS client under [`cosmic.http`] (TLS 1.3, and 1.2 with
@@ -1647,13 +1647,13 @@ default.
 
 Ed25519 signatures come from Monocypher 4, vendored as its two portable C files: the curve, and RFC
 8032's SHA-512 over it. [`cosmic.key`] is the Teal face of it, and the
-raw [`cosmic.internal.sign`] table holds the bindings. Only Ed25519 is
+raw [`internal.cosmic.sign`] table holds the bindings. Only Ed25519 is
 bound. Monocypher's own `crypto_eddsa_*` signs with BLAKE2b, which no
 Ed25519 implementation verifies.
 
 [`cosmic.bigint`] is arithmetic on integers of thousands of bits. it
 is over AWS-LC's BIGNUM, the one its RSA and ECC use, and the raw
-[`cosmic.internal.bigint`] table holds the bindings. Its arithmetic
+[`internal.cosmic.bigint`] table holds the bindings. Its arithmetic
 for secrets calls the library's functions that take a constant time,
 which no public header declares. [`core/bigint.c`] reads them from
 `crypto/fipsmodule/bn/internal.h`, a header of the library's sources,
@@ -1779,7 +1779,7 @@ vendor/<name>/      the upstream files the build reads, unedited, with a PIN
 patch/<name>/       exact find/replace records, each with a note
 core/               C: entry, locator, VFS, store, sqlite, surface, boot
 core/syscalls.h     the annotated header cosmic.sys's .d.tl and doc rows derive from
-core/process.h      the same for the raw cosmic.internal.process table
+core/process.h      the same for the raw internal.cosmic.process table
 core/bridge.lua     the boot bridge: its compile of the seed's files and of the build, by hand
 lang/               the Teal checker and compiler: lexer, parser, scopes, types, flow, code generator
 cosmic/             the standard library; entry files are public, siblings not
@@ -1850,7 +1850,7 @@ test or test support, since the tool carries neither. a module of the
 library (`cosmic/` and `lang/`) requires only the library, so the
 library never requires the tool. one place does not fit the directory
 rule. it is a stated exception, with a `TODO:` in
-[`internal/build/positions.tl`]: `cosmic/internal/` is internal to the tree
+[`internal/build/positions.tl`]: `internal/cosmic/` is internal to the tree
 root, since the tool and its tests are the library's implementation
 too.
 
@@ -1980,15 +1980,15 @@ in [roadmap.md](roadmap.md).
 [`cosmic.bigint`]: ../cosmic/bigint.tl
 [`cosmic.hash`]: ../cosmic/hash.tl
 [`cosmic.http`]: ../cosmic/http/init.tl
-[`cosmic.internal.cipher`]: ../cosmic/internal/cipher.d.tl
-[`cosmic.internal.errors`]: ../cosmic/internal/errors.d.tl
-[`cosmic.internal.bigint`]: ../cosmic/internal/bigint.d.tl
-[`cosmic.internal.hash`]: ../cosmic/internal/hash.d.tl
-[`cosmic.internal.sign`]: ../cosmic/internal/sign.d.tl
-[`cosmic.internal.process`]: ../core/process.h
-[`cosmic.internal.sqlite`]: ../cosmic/internal/sqlite.d.tl
-[`cosmic.internal.store`]: ../cosmic/internal/store.d.tl
-[`cosmic.internal.testing`]: ../cosmic/internal/testing.d.tl
+[`internal.cosmic.cipher`]: ../internal/cosmic/cipher.d.tl
+[`internal.cosmic.errors`]: ../internal/cosmic/errors.d.tl
+[`internal.cosmic.bigint`]: ../internal/cosmic/bigint.d.tl
+[`internal.cosmic.hash`]: ../internal/cosmic/hash.d.tl
+[`internal.cosmic.sign`]: ../internal/cosmic/sign.d.tl
+[`internal.cosmic.process`]: ../core/process.h
+[`internal.cosmic.sqlite`]: ../internal/cosmic/sqlite.d.tl
+[`internal.cosmic.store`]: ../internal/cosmic/store.d.tl
+[`internal.cosmic.testing`]: ../internal/cosmic/testing.d.tl
 [`cosmic.proc`]: ../cosmic/proc.tl
 [`cosmic.removed`]: ../cosmic/removed.tl
 [`cosmic.key`]: ../cosmic/key.tl
@@ -2041,9 +2041,6 @@ in [roadmap.md](roadmap.md).
 [`cosmic.flags`]: ../cosmic/flags.tl
 [`cosmic.html`]: ../cosmic/html.tl
 [`cosmic.http.server`]: ../cosmic/http/server.tl
-[`cosmic.internal.compiled`]: ../cosmic/internal/compiled.d.tl
-[`cosmic.internal.globals`]: ../cosmic/internal/globals.d.tl
-[`cosmic.internal.relay_start`]: ../cosmic/internal/relay_start.tl
 [`cosmic.json`]: ../cosmic/json.tl
 [`cosmic.log`]: ../cosmic/log.tl
 [`cosmic.net`]: ../cosmic/net.tl
@@ -2070,6 +2067,9 @@ in [roadmap.md](roadmap.md).
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl
+[`internal.cosmic.compiled`]: ../internal/cosmic/compiled.d.tl
+[`internal.cosmic.globals`]: ../internal/cosmic/globals.d.tl
+[`internal.cosmic.relay_start`]: ../internal/cosmic/relay_start.tl
 [`internal/build/aws_lc.zig`]: ../internal/build/aws_lc.zig
 [`internal/build/embed.tl`]: ../internal/build/embed.tl
 [`internal/build/markers.tl`]: ../internal/build/markers.tl

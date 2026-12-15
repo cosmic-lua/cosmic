@@ -18,16 +18,16 @@ local type Bench = require("cosmic.bench")
 local type Child = require("cosmic.child")
 local type Sandbox = require("cosmic.sandbox")
 local Coverage = require("cosmic.coverage")
-local Compiled = require("cosmic.internal.compiled")
+local Compiled = require("internal.cosmic.compiled")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local env_get = Env.get
 local Proc = require("cosmic.proc")
-local type raw_store = require("cosmic.internal.store")
+local type raw_store = require("internal.cosmic.store")
 local sys = require("cosmic.sys")
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 local Test = require("cosmic.test")
-local raw_errors = require("cosmic.internal.errors")
+local raw_errors = require("internal.cosmic.errors")
 local Assertions = require("internal.build.assertions")
 local confine = require("internal.build.confine")
 local test_hold = require("internal.build.test_hold")
@@ -45,7 +45,7 @@ local store: raw_store
 if type(extra) == "table" then
   store = extra as raw_store -- checked: cast_refused
 else
-  store = require("cosmic.internal.store")
+  store = require("internal.cosmic.store")
 end
 
 local record worker
@@ -372,7 +372,7 @@ worker.loads = {
   "internal.build.assertions", "internal.build.cache_names", "internal.build.code_walk", "internal.build.confine", "internal.build.key_parts", "internal.build.load_module",
   "internal.build.test_hold", "internal.build.test_inputs",
   "internal.build.test_worker", "cmd.cosmic.main", "cosmic.coverage",
-  "cosmic.env", "cosmic.failure", "cosmic.fs", "cosmic.internal.interpreter", "cosmic.internal.source_run", "cosmic.internal.test_policy", "cosmic.proc",
+  "cosmic.env", "cosmic.failure", "cosmic.fs", "internal.cosmic.interpreter", "internal.cosmic.source_run", "internal.cosmic.test_policy", "cosmic.proc",
   "cosmic.test",
 }
 
@@ -480,8 +480,10 @@ local record Fact
   mut integral: boolean
 end
 
---- Where the standard library's sources are: a declaration there is held ([`hook`]).
+--- Where the standard library's sources are, its public modules' and its internals': a declaration there is held
+--- ([`hook`]).
 local LIBRARY <const> = "cosmic/"
+local INTERNALS <const> = "internal/cosmic/"
 --- What the raise names a violation of, by the kind of its check.
 local VIOLATED <const>: {string: string} = { p = "parameter", r = "return value", f = "field" }
 
@@ -764,10 +766,11 @@ local function hook(_: integer, text: string, ...: any): any...
         -- Reachable only when recording runs out of memory; the row keeps the verdict out, which fails safe.
         if not noted then note_unreadable("a violation it could not record", check.at) end
         local met = latest.met
-        -- A parameter declared under cosmic/, or a return value or a field written in its library code (not a test,
+        -- A parameter declared under cosmic/ or internal/cosmic/, or a return value or a field written in its library code (not a test,
         -- which writes a wrong value on purpose to see it refused), that meets a kind its declaration refuses ends the
         -- call, at the first one: either the code or the declaration is wrong, and both are fixed.
-        if noted and lua_sub(check.at, 1, #LIBRARY) == LIBRARY and met ~= nil and
+        if noted and (lua_sub(check.at, 1, #LIBRARY) == LIBRARY or lua_sub(check.at, 1, #INTERNALS) == INTERNALS) and
+            met ~= nil and
             (check.kind == "p" or lua_find(check.at, "_test.tl:", 1, true) == nil) then
           lua_error((VIOLATED[check.kind] or "a check") .. " violated at " .. met.at .. ": " .. met.target .. " is " .. met.actual ..
               ", declared " .. met.declared, 0)

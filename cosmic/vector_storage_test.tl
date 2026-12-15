@@ -5,7 +5,7 @@
 --- (metrics, ties, `allow`, `candidates`), growth, k-means and
 --- interruption behave alike in each.
 
-local testing = require("cosmic.internal.testing")
+local testing = require("internal.cosmic.testing")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")

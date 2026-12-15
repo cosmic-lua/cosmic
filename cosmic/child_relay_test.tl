@@ -1,5 +1,5 @@
 --- [`Child.start`]'s `policy` with `connect` (cosmic/child/init.tl), on live
---- children: the network relay it starts for the grants (cosmic/internal/relay_main.tl,
+--- children: the network relay it starts for the grants (internal/cosmic/relay_main.tl,
 --- this program's core on a database sealed for it), the proxy environment
 --- the program is given, and what the relay does to a flow it is asked for.
 --- The program is this program's core on a database sealed for it, which sends
@@ -17,7 +17,7 @@ local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
-local RelayConfig = require("cosmic.internal.relay_config")
+local RelayConfig = require("internal.cosmic.relay_config")
 local Store = require("cosmic.store")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")

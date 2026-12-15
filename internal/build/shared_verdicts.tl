@@ -30,7 +30,7 @@
 --- table in another shape) is reported and done without: it never fails
 --- a run.
 
-local compress = require("cosmic.internal.compress")
+local compress = require("internal.cosmic.compress")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")

@@ -6,7 +6,7 @@ local Test = require("cosmic.test")
 
 Test.policy{ grants = { { path = "lang/stdlib.d.tl", letters = "r" }, { path = "lang/prelude.d.tl", letters = "r" },
   { path = "cosmic/bigint.tl", letters = "r" }, { path = "cosmic/string.tl", letters = "r" },
-  { path = "cosmic/internal/bigint.d.tl", letters = "r" } } }
+  { path = "internal/cosmic/bigint.d.tl", letters = "r" } } }
 
 --- The codes of the errors `source` has, checked against the tree's own cosmic.bigint.
 local function codes_of(source: string): string
@@ -14,7 +14,7 @@ local function codes_of(source: string): string
     'local Bigint = require("cosmic.bigint")\nlocal secret = Bigint.hide("\\7")\nlocal m = "\\13"\n' .. source, {
       ["cosmic.bigint"] = assert(Fs.read("cosmic/bigint.tl")),
       ["cosmic.string"] = assert(Fs.read("cosmic/string.tl")),
-      ["cosmic.internal.bigint"] = assert(Fs.read("cosmic/internal/bigint.d.tl")),
+      ["internal.cosmic.bigint"] = assert(Fs.read("internal/cosmic/bigint.d.tl")),
     })
   assert(#run.before == 0, table.concat(run.before, " "))
   return Programs.codes(run)

@@ -229,7 +229,7 @@ end
 --- and what it starts, which the kernel keeps it for, says so. One that
 --- promises `jit` is left as it was.
 local function test_a_process_with_no_jit_holds_itself_to_mdwe(tmp: string)
-  local own, _ = require("cosmic.internal.process").mdwe()
+  local own, _ = require("internal.cosmic.process").mdwe()
   if own == nil then Test.skip("this kernel has no MDWE") end
   -- A worker held to it already would show it whatever restrict did.
   if own ~= 0 then Test.skip("this worker is held to MDWE already") end
@@ -254,7 +254,7 @@ end
 --- forked, and nothing outside the sandbox. Below ABI 6 the filter keeps
 --- the calls to the pid it was built for.
 local function test_the_signal_scope_lets_a_forked_process_signal_what_is_inside(tmp: string)
-  local abi, _ = require("cosmic.internal.process").landlock_abi()
+  local abi, _ = require("internal.cosmic.process").landlock_abi()
   local probe = assert(Fake.build(tmp .. "/fake", "internal.build.sandbox_restrict_fake"))
   local sibling = assert(Child.start({ probe, "sleep-forever" }, { timeout_ns = Child.FOREVER, process_group = false }))
   local said = Restrict.in_child(restricted(

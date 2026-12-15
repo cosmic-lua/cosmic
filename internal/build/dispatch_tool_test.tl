@@ -159,12 +159,12 @@ end
 --- A one-liner is a program outside the tree: it may not hand the library to text by the modules that hold the tool's own
 --- tables ([`internal.build.project_refusals`]), and what it may do beside them still runs.
 local function test_e_is_refused_what_a_project_is_refused_and_runs_the_near_misses(tmp: string)
-  local globals = evaluate(tmp, 'local Globals = require("cosmic.internal.globals") print("ran") return 0')
-  assert(globals.code == 4 and globals.stdout == "" and says(globals, "cosmic.internal.globals"),
+  local globals = evaluate(tmp, 'local Globals = require("internal.cosmic.globals") print("ran") return 0')
+  assert(globals.code == 4 and globals.stdout == "" and says(globals, "internal.cosmic.globals"),
     tostring(globals.stdout) .. tostring(globals.stderr))
   -- the owner's repro: the globals handed to a chunk of text by `load`
-  local handed = evaluate(tmp, 'local G=require("cosmic.internal.globals") local f=load("return 1","=x","t",G.table()) if f then f() end')
-  assert(handed.code == 4 and says(handed, "cosmic.internal.globals"), tostring(handed.stdout) .. tostring(handed.stderr))
+  local handed = evaluate(tmp, 'local G=require("internal.cosmic.globals") local f=load("return 1","=x","t",G.table()) if f then f() end')
+  assert(handed.code == 4 and says(handed, "internal.cosmic.globals"), tostring(handed.stdout) .. tostring(handed.stderr))
   local underscore = evaluate(tmp, 'local f = _G.load print("ran") return 0')
   assert(underscore.code == 4 and underscore.stdout == "", tostring(underscore.stdout) .. tostring(underscore.stderr))
   local packaged = evaluate(tmp, 'print("ran") return #package.searchers')

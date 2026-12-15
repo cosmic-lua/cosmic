@@ -10,16 +10,16 @@
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
-local Interpreter = require("cosmic.internal.interpreter")
+local Interpreter = require("internal.cosmic.interpreter")
 local sys = require("cosmic.sys")
 
 --- The raw process table, whose `spawn` [`cosmic.child`] starts every
 --- child with: this module stands in for that call, to confine each child a
 --- test starts.
-local type raw_process = require("cosmic.internal.process")
+local type raw_process = require("internal.cosmic.process")
 
-local process = require("cosmic.internal.process")
-local socket = require("cosmic.internal.socket")
+local process = require("internal.cosmic.process")
+local socket = require("internal.cosmic.socket")
 
 --- The process table's questions of this host, as this module loads.
 local sandbox_platform, may_map_ids, own_proc, landlock_abi = process.sandbox_platform,

@@ -32,10 +32,11 @@ local onecrl = require("internal.build.onecrl")
 local roots = require("internal.build.roots")
 local schema = require("internal.build.schema")
 local positions = require("internal.build.positions")
-local symbols = require("cosmic.internal.symbols")
+local symbols = require("internal.cosmic.symbols")
 local work = require("internal.build.work")
 local bind = require("internal.build.bind")
 local rebuild_lock = require("internal.build.rebuild_lock")
+local LibraryNames = require("internal.cosmic.library_names")
 
 local record writer
   --- What a write signed ([`writer.signed`]).
@@ -148,7 +149,7 @@ local insert_modules =
 --- name, as a project's module may require no other.
 local function insert_imports(own: boolean): string
   local library = if own then "" else
-    " OR (r.name GLOB 'cosmic.*' AND r.name NOT GLOB 'cosmic.internal.*')" end
+    " OR r.name GLOB 'cosmic.*'" end
   return "INSERT OR IGNORE INTO out.imports (path, requires) " ..
     "SELECT p.path, r.name FROM plan p " ..
     "JOIN inputs i ON i.path = p.path AND " .. AnalysisSchema.not_declaration("i.kind") .. " " ..
@@ -272,7 +273,7 @@ local insert_stubs =
   "SELECT p.path, deflate(s.text) FROM plan p " ..
   "JOIN inputs i ON i.path = p.path AND i.kind = 'module' " ..
   "JOIN main.stubs s ON s.source_hash = i.source_hash " ..
-  "WHERE p.path GLOB 'cosmic.*' ORDER BY p.path"
+  "WHERE " .. LibraryNames.where("p.path") .. " ORDER BY p.path"
 
 --- The `places` ([`internal.build.syntax_places`]) of each planned `cosmic.*` module's source, which `modules` carries as it was
 --- parsed. A module generated from another file (`mapped`) is no planned module: `insert_mapped_places` has its rows.
@@ -281,7 +282,7 @@ local insert_places =
   "SELECT p.path, l.ordinal, l.symbol, l.kind, l.line, l.column, l.length, l.plain FROM plan p " ..
   "JOIN inputs i ON i.path = p.path AND i.kind = 'module' " ..
   "JOIN main.places l ON l.source_hash = i.source_hash " ..
-  "WHERE p.path GLOB 'cosmic.*' ORDER BY p.path, l.ordinal"
+  "WHERE " .. LibraryNames.where("p.path") .. " ORDER BY p.path, l.ordinal"
 
 --- The `members` ([`internal.build.syntax_members`]) of each planned `cosmic.*` module's source, with the text of the doc comment of
 --- the same symbol (`docs`' `source_symbol`, the longest if two) in `doc`, as the working database reads them for a
@@ -291,7 +292,7 @@ local insert_places =
 local insert_members =
   "WITH best AS MATERIALIZED (SELECT d.source_hash, d.source_symbol, d.text, max(length(d.text)) AS n FROM main.docs d " ..
   "WHERE d.source_hash IN (SELECT i.source_hash FROM plan p JOIN inputs i ON i.path = p.path AND i.kind = 'module' " ..
-  "WHERE p.path GLOB 'cosmic.*') GROUP BY d.source_hash, d.source_symbol) " ..
+  "WHERE " .. LibraryNames.where("p.path") .. ") GROUP BY d.source_hash, d.source_symbol) " ..
   "INSERT INTO out.members (module, ordinal, owner, name, kind, scope, type, doc) " ..
   "SELECT p.path, l.ordinal, l.owner, l.name, l.kind, l.scope, l.type, " ..
   "coalesce(CASE WHEN coalesce(a.n, -1) >= coalesce(b.n, -1) THEN a.text ELSE b.text END, '') FROM plan p " ..
@@ -299,7 +300,7 @@ local insert_members =
   "JOIN main.members l ON l.source_hash = i.source_hash " ..
   "LEFT JOIN best a ON a.source_hash = l.source_hash AND a.source_symbol = l.owner || '.' || l.name " ..
   "LEFT JOIN best b ON b.source_hash = l.source_hash AND b.source_symbol = l.owner || ':' || l.name " ..
-  "WHERE p.path GLOB 'cosmic.*' ORDER BY p.path, l.ordinal"
+  "WHERE " .. LibraryNames.where("p.path") .. " ORDER BY p.path, l.ordinal"
 
 --- The places of each `cosmic.*` module generated from a header (`origin` `syscalls`: [`cosmic.sys`] and the raw process
 --- and socket tables), which are no planned module: the lines of the header its `-- line` map gave
@@ -308,18 +309,18 @@ local insert_mapped_places =
   "INSERT INTO out.places (module, ordinal, symbol, kind, line, column, length, plain) " ..
   "SELECT i.path, l.ordinal, l.symbol, l.kind, l.line, l.column, l.length, l.plain FROM inputs i " ..
   "JOIN main.places l ON l.source_hash = i.source_hash " ..
-  "WHERE i.path GLOB 'cosmic.*' AND i.origin = 'syscalls' ORDER BY i.path, l.ordinal"
+  "WHERE " .. LibraryNames.where("i.path") .. " AND i.origin = 'syscalls' ORDER BY i.path, l.ordinal"
 
 --- The header each module `insert_mapped_places` places is generated from, as the stage read it.
 local insert_origins =
   "INSERT INTO out.origins (module, file, sha256, source) " ..
   "SELECT i.path, i.file, f.sha256, deflate(f.data) FROM inputs i JOIN main.files f ON f.path = i.file " ..
-  "WHERE i.path GLOB 'cosmic.*' AND i.origin = 'syscalls' ORDER BY i.path"
+  "WHERE " .. LibraryNames.where("i.path") .. " AND i.origin = 'syscalls' ORDER BY i.path"
 
 --- Each planned `cosmic.*` module `insert_stubs` found no stub of.
 local unstubbed_modules =
   "SELECT p.path FROM plan p JOIN inputs i ON i.path = p.path AND i.kind = 'module' " ..
-  "WHERE p.path GLOB 'cosmic.*' AND p.path NOT IN (SELECT path FROM out.stubs) " ..
+  "WHERE " .. LibraryNames.where("p.path") .. " AND p.path NOT IN (SELECT path FROM out.stubs) " ..
   "ORDER BY p.path"
 
 --- The catalog entries ([`internal.build.syntax_analyzer`]'s `CatalogEntry`) found while parsing
@@ -912,7 +913,7 @@ local function fill_public(db: Sqlite.Handle, own: boolean): boolean, string
         end
         local source = sources[1]
         return source ~= nil and AnalysisSchema.declares_public(source:text(1))
-      end, false)
+      end)
       if reach ~= nil then
         closed[#closed + 1] = path
       elseif not AnalysisSchema.is_support(file) and ("/" .. file):find("/internal/", 1, true) == nil then
@@ -1566,7 +1567,7 @@ local carried_alias_signatures <const> =
   symbols.public_only("p.module", true) .. " AND " .. symbols.alias_signature("p.signature") .. ") "
 
 --- The condition under which a doc row `d` of a library module that is
---- not public (`cosmic.internal.*`, or a closed directory's own) is a
+--- not public (`internal.cosmic.*`, or a closed directory's own) is a
 --- nested type -- [`sqlite.Handle`] -- or a member of one
 --- ([`Handle.exec`]) that a public declaration reaches
 --- ([`symbols.reached_by_alias`]): an alias
@@ -1581,7 +1582,7 @@ local carried_alias_signatures <const> =
 local carried_internal_types =
   "d.id IN (SELECT d.id FROM whole.docs d " ..
   "JOIN alias_signatures a ON a.requires = d.module WHERE " ..
-  "d.module LIKE 'cosmic.%' AND d.module NOT IN (SELECT path FROM main.public_modules) AND d.symbol <> '' AND " ..
+  LibraryNames.where("d.module") .. " AND d.module NOT IN (SELECT path FROM main.public_modules) AND d.symbol <> '' AND " ..
   symbols.reached_by_alias("d", "a") .. ")"
 
 --- Copies a projection's rows into a fresh schema of the same shape,

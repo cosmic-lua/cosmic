@@ -9,6 +9,7 @@ local Refusals = require("lang.check.refusals")
 local Names = require("lang.check.names")
 local Lookup = require("lang.check.members")
 local TableLiterals = require("lang.check.table_literals")
+local LibraryNames = require("internal.cosmic.library_names")
 local type Type = Types.Type
 local type Named = Types.Named
 local type Decl = Types.Decl
@@ -162,7 +163,7 @@ function Fields.field_unknown(ctx: Ctx, node: Ast.Node, t: Type, name: string)
   elseif (t.tag == "named") and t.value and t.decl.kind == "integer_enum" then
     declare = "add the member `" .. name .. " = n` to " .. owner
   end
-  if (t.tag == "named") and t.decl.module:sub(1, 7) == "cosmic." and ctx.input.module:sub(1, 7) ~= "cosmic." then
+  if (t.tag == "named") and LibraryNames.has(t.decl.module) and not LibraryNames.has(ctx.input.module) then
     -- A record of cosmic's own modules is the binary's to a program, which cannot declare a field in it: what it has
     -- is told here, so the next try needs no lookup.
     told = Naming.members_told(ctx, t, name, close)

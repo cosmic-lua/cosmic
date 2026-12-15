@@ -19,7 +19,7 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
-local process = require("cosmic.internal.process")
+local process = require("internal.cosmic.process")
 
 local record fanout
   --- The fewest pieces of work a copy is forked for: a copy repeats what

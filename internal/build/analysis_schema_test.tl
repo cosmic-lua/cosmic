@@ -5,7 +5,7 @@ local Sqlite = require("cosmic.sqlite")
 local analysis_schema = require("internal.build.analysis_schema")
 
 local paths: {string} = {
-  "cosmic/fs.tl", "cosmic/fs_test.tl", "cosmic/fs_example.tl", "cosmic/internal/store.tl", "lang/prelude.d.tl",
+  "cosmic/fs.tl", "cosmic/fs_test.tl", "cosmic/fs_example.tl", "internal/cosmic/store.tl", "lang/prelude.d.tl",
   "core/syscalls.d.tl", "cmd/tool/main.tl", "cmd/tool/sub/main.tl", "cmd/main.tl", "cmd/tool/main_test.tl",
   "internal/build/init.tl", "a_test.tl.tl", "x.d.tl", "test/portable/tool.tl", "docs/guide_example.tl",
   -- Shapes a pattern language mishandles: the characters `LIKE` and a regular expression take for their own are
