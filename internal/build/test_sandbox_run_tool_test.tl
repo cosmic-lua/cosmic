@@ -17,6 +17,7 @@ local test_sandbox = require("internal.build.test_sandbox")
 local confine = require("internal.build.confine")
 local fixture = require("internal.build.test_sandbox_fixture")
 local Test = require("cosmic.test")
+local nested = require("internal.build.nested_test_fixture")
 
 --- What a worker's plan gives it of the host, the program it runs,
 --- roots of their own for the sandboxed workers it starts (`nests`), and
@@ -60,15 +61,9 @@ end
 --- Runs `cosmic test` on `root`, with no `--all`, returning what it
 --- printed and whether it passed.
 local function run_again(root: string, output: string, env: {string:string}): string, boolean
-  local fd = assert(Fs.open_write(output)):release()
-  local started = Test.cosmic({ "test" }, {
-    cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  local text = assert(Fs.read(output))
-  assert(result ~= nil, tostring(trouble) .. text)
-  return text, result.ok
+  local ran = nested.run({}, { cwd = root, env = env, timeout_ns = Clock.seconds(60) })
+  assert(Fs.write(output, ran.text))
+  return ran.text, ran.result.ok
 end
 
 --- End to end: by default, a test's worker runs in /tree, has its own

@@ -5,11 +5,11 @@
 --- this test's own, so the module is not applicable off Linux and skipped
 --- where the host gives no nest (`requires`).
 
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local confine = require("internal.build.confine")
 local Test = require("cosmic.test")
+local nested = require("internal.build.nested_test_fixture")
 
 --- The program itself, which its test starts, and roots of their own for
 --- the sandboxed workers of the run it starts (`nests`).
@@ -45,15 +45,9 @@ end
 --- sandboxing fails.
 local function test_cosmic_test_runs_a_project_reached_through_links(tmp: string)
   local project = linked_project(tmp)
-  local env = Test.environment()
-  env.COSMIC_TEST_SANDBOX = nil -- checked: map_field
-  local started = Test.cosmic({ "test" }, {
-    cwd = project, env = env, stdout = "capture", stderr = "capture",
-    timeout_ns = Clock.seconds(60),
-  })
-  local result = assert(Child.run(started.argv, started.options))
-  local out = (result.stdout or "") .. (result.stderr or "")
-  assert(result.code == 0, out)
+  local ran = nested.run({}, { cwd = project, unset = { "COSMIC_TEST_SANDBOX" }, timeout_ns = Clock.seconds(60) })
+  local out = ran.text
+  assert(ran.result.code == 0, out)
   assert(out:find("2 tests passed in 2 modules", 1, true), out)
   if not out:find("; sandboxed", 1, true) then
     Test.skip(confine.unsandboxed_reason(out), "nest")

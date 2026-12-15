@@ -3,12 +3,12 @@
 --- tree and is not in the worker's sandbox, which only a run whose own
 --- workers are sandboxed tells from a file that is not there.
 
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local confine = require("internal.build.confine")
 local sys = require("cosmic.sys")
+local nested = require("internal.build.nested_test_fixture")
 
 --- `cosmic test` with sandboxed workers, nested in this test's own sandbox
 --- (`nests`), and the variables that hold a run to sandboxing, which a
@@ -66,21 +66,10 @@ local function test_url()
   error("http://example.com/fixture.txt: No such file or directory")
 end
 ]]))
-  local env = Test.environment()
-  env["COSMIC_VERDICT_CACHE"] = "0"
-  env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
-  env["COSMIC_TEST_SANDBOX"] = nil
-  local output = tmp .. "/out"
-  local fd = assert(Fs.open_write(output)):release()
-  local started = Test.cosmic({ "test", "--all" }, {
-    cwd = root, env = env, stdout = fd, stderr = fd, process_group = true,
-    timeout_ns = Clock.seconds(100),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  local text = assert(Fs.read(output))
-  assert(result ~= nil and not result.ok, tostring(trouble) .. text)
+  local ran = nested.run({ "--all" }, { cwd = root, set = { COSMIC_VERDICT_CACHE = "0" },
+    unset = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" }, timeout_ns = Clock.seconds(100) })
+  local text = ran.text
+  assert(not ran.result.ok, text)
   if text:find("no worker can be sandboxed here", 1, true) then
     if assert(sys.uname()).sysname == "Linux" then
       Test.skip(confine.unsandboxed_reason(text), "nest")
@@ -101,15 +90,15 @@ end
   local top = failure("test_top")
   assert(top:find("fixture.txt: No such file or directory", 1, true), top)
   assert(top:find("\n  " .. hint("fixture.txt"), 1, true), top)
-  local nested = failure("test_nested")
+  local inner = failure("test_nested")
   -- A file in a directory is told the directory's grant too.
-  assert(nested:find("\n  suite/data/present.txt is not in this test's sandbox, though it is in the tree: grant it " ..
+  assert(inner:find("\n  suite/data/present.txt is not in this test's sandbox, though it is in the tree: grant it " ..
       "in Test.policy { grants = { { path = \"suite/data/present.txt\", letters = \"r\" } } }, or, for a test " ..
       "that reads more of suite/data/, grant the directory: { path = \"suite/data/\", letters = \"r\" } " ..
-      "(see cosmic docs cosmic.test)", 1, true), nested)
+      "(see cosmic docs cosmic.test)", 1, true), inner)
   -- Said once.
-  local _, times = nested:gsub("is not in this test's sandbox", "")
-  assert(times == 1, nested)
+  local _, times = inner:gsub("is not in this test's sandbox", "")
+  assert(times == 1, inner)
   -- A file that is not in the tree, a URL and a granted file are none of its business.
   for _, name in ipairs({ "test_absent", "test_url" }) do
     local said = failure(name)

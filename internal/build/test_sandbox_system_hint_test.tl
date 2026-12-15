@@ -4,13 +4,13 @@
 --- internal/build/test_sandbox_system_test.tl that starts /bin/sh and reads
 --- /etc/passwd, so a host with neither skips it (`requires`).
 
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local confine = require("internal.build.confine")
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local nested = require("internal.build.nested_test_fixture")
 
 --- The system's own paths, which a run of `cosmic test` this module starts
 --- gives its own workers; `nests`, since that run's workers are sandboxed
@@ -101,21 +101,10 @@ local function test_declared()
   assert(r.code == 0, "ran|" .. tostring(r.code) .. "|end")
 end
 ]]))
-  local env = Test.environment()
-  env["COSMIC_VERDICT_CACHE"] = "0"
-  env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
-  env["COSMIC_TEST_SANDBOX"] = nil
-  local output = tmp .. "/out"
-  local fd = assert(Fs.open_write(output)):release()
-  local started = Test.cosmic({ "test", "--all" }, {
-    cwd = root, env = env, stdout = fd, stderr = fd, process_group = true,
-    timeout_ns = Clock.seconds(60),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  local text = assert(Fs.read(output))
-  assert(result ~= nil and not result.ok, tostring(trouble) .. text)
+  local ran = nested.run({ "--all" }, { cwd = root, set = { COSMIC_VERDICT_CACHE = "0" },
+    unset = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" }, timeout_ns = Clock.seconds(60) })
+  local text = ran.text
+  assert(not ran.result.ok, text)
   if text:find("no worker can be sandboxed here", 1, true) then
     if assert(sys.uname()).sysname == "Linux" then
       Test.skip(confine.unsandboxed_reason(text), "nest")

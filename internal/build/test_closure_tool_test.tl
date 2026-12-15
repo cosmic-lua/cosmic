@@ -2,10 +2,10 @@
 --- project of their own, whose worker is given the store of its tests' closure. They declare `tool`
 --- because they start this program.
 
-local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
+local nested = require("internal.build.nested_test_fixture")
 
 --- The program itself, which its tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -18,19 +18,9 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 --- may refuse (root nests one only two deep, where its runner cannot
 --- run its workers as a user of their own), so the run means the same
 --- everywhere.
-local function run(root: string, output: string): boolean, string
-  local fd = assert(Fs.open_write(output)):release()
-  local env = Test.environment()
-  env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
-  local started = Test.cosmic({ "test" }, {
-    cwd = root, env = env, stdout = fd, stderr = fd,
-    process_group = true, timeout_ns = Clock.seconds(60),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  local text = assert(Fs.read(output))
-  assert(result ~= nil, tostring(trouble) .. text)
-  return result.ok, text
+local function run(root: string): boolean, string
+  local ran = nested.run({}, { cwd = root, timeout_ns = Clock.seconds(60) })
+  return ran.result.ok, ran.text
 end
 
 --- The helper module of the projects below.
@@ -49,7 +39,7 @@ local function test_a_project_test_probing_a_module_with_pcall_has_it_in_its_clo
     '  assert(type(helper) == "table")',
     "end",
   }, "\n") .. "\n"))
-  local ok, text = run(root, tmp .. "/run.out")
+  local ok, text = run(root)
   assert(ok, text)
 end
 
@@ -80,7 +70,7 @@ local function test_a_project_test_reading_the_store_outside_its_closure_needs_s
     'local Test = require("cosmic.test")',
     'Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }',
   }, "\n") .. "\n" .. reads))
-  local ok, text = run(root, tmp .. "/run.out")
+  local ok, text = run(root)
   assert(not ok, text)
   for _, module in ipairs({ "held_test", "tool_test" }) do
     assert(text:find("test: FAIL  suite." .. module .. " test_bytecode: ", 1, true), text)

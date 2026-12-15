@@ -15,6 +15,7 @@ local shared_compiles = require("internal.build.shared_compiles")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 local support = require("internal.build.test_support_fixture")
+local nested = require("internal.build.nested_test_fixture")
 
 --- The program itself, which its tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -94,17 +95,9 @@ end
 --- Builds the checkout at `root` (`cosmic test`, which has nothing to
 --- run), returning what it printed; it must pass unless `fails`.
 local function build(root: string, env: {string:string}, fails?: boolean): string
-  local output = root .. ".out"
-  local fd = assert(Fs.open_write(output)):release()
-  local started = Test.cosmic({ "test" }, {
-    cwd = root, env = env, stdout = fd, stderr = fd,
-    process_group = true, timeout_ns = Clock.seconds(60),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  local text = assert(Fs.read(output))
-  assert(result ~= nil and result.ok == fails ~= true, tostring(trouble) .. text)
-  return text
+  local ran = nested.run({}, { cwd = root, env = env, timeout_ns = Clock.seconds(60) })
+  assert(ran.result.ok == (fails ~= true), ran.text)
+  return ran.text
 end
 
 --- The environment the builds of a case run in, sharing through a
