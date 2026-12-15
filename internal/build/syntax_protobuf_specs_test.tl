@@ -115,6 +115,21 @@ local function test_an_enum_is_refused_by_what_its_numbers_lack()
   refused("local record Kind\nend", 'Schema.enum_of("Kind", {})', "it is no enum")
 end
 
+local function test_a_call_with_fewer_than_two_arguments_is_refused()
+  refused(RECORD, 'Schema.message_of("R")', 'Schema.message_of: takes the name and a table of its fields')
+  refused(RECORD, 'Schema.message_of("R")', "this call has 1 argument")
+  refused(RECORD, "Schema.message_of()", "this call has 0 arguments")
+  refused('local enum Kind "a" "b" end', 'Schema.enum_of("Kind")', "Schema.enum_of: takes the name and a table of its values")
+  refused(RECORD, "(function(...: any): any return Schema.message_of(...) end)()", "this call's arguments are not written out")
+  local source, trouble = resolved(module_of(RECORD, 'nil\nlocal function f() return Schema.message_of("R") end\nC = f'))
+  assert(source == nil and trouble:find("main.tl:19: Schema.message_of: takes the name", 1, true) == 1, trouble)
+end
+
+local function test_a_short_call_marked_on_purpose_is_left()
+  local main = module_of(RECORD, 'nil\nlocal ok = pcall(function() Schema.message_of("R") end) -- protobuf: unresolved on purpose\nC = ok')
+  assert(resolved(main) == main)
+end
+
 local function test_a_message_is_refused_by_field()
   local one = "local record R\n  id: integer\n  name?: string\nend"
   refused(one, 'Schema.message_of("R", { id = 1 })', "name: the field has no number")

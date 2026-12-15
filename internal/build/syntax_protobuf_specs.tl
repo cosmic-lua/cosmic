@@ -804,6 +804,39 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
   local schema = aliases[SCHEMA]
   if schema == nil then return nothing end
   local splices: mut {RecordCalls.Splice} = {}
+  -- A call with fewer than a name and a table is not one the pattern below meets, so it would be neither completed nor
+  -- refused, and would raise when it runs. The first such call in the file is refused; a guide is not.
+  if file:sub(-3) ~= ".md" then
+    local lines = RecordCalls.lines(source)
+    local short: Ast.Call? = nil
+    Node.walk(chunk, function(node: Ast.Node)
+      if short ~= nil or node.kind ~= "Call" then return end
+      local callee = node.callee
+      if not (callee.kind == "Field" and (callee.name == "message_of" or callee.name == "enum_of") and
+          callee.object.kind == "Name" and callee.object.text == schema) then
+        return
+      end
+      if #node.args >= 2 then return end
+      if RecordCalls.marked(lines[Node.span(chunk, node).y] or "", UNRESOLVED_ON_PURPOSE) then
+        return
+      end
+      short = node
+    end)
+    local met = short
+    if met ~= nil then
+      local callee = met.callee
+      local what = if callee.kind == "Field" then callee.name else "message_of" end
+      local args = met.args
+      local last = args[#args]
+      local counted = if last ~= nil and (last.kind == "Vararg" or last.kind == "Call" or last.kind == "MethodCall") then
+        "this call's arguments are not written out" else
+        ("this call has %d argument%s"):format(#args, if #args == 1 then "" else "s" end) end
+      local y = Node.span(chunk, met).y
+      return { splices = none, line = y, refusal = ("%s:%d: %s.%s: takes the name and a table of its %s, written " ..
+        "%s.%s(\"Name\", { ... }); %s"):format(file, y, schema, what,
+          if what == "message_of" then "fields" else "values" end, schema, what, counted) }
+    end
+  end
   for _, what in ipairs({ "message_of", "enum_of" }) do
     local calls, trouble = calls_of(chunk, schema, ("$S.%s($N, $T, $$$MORE)"):format(what))
     if calls == nil then return { splices = none, refusal = trouble, line = 0 } end
