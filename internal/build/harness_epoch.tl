@@ -92,7 +92,8 @@ harness_epoch.library = {
     "in a sandboxed worker found missing; it reads the file with raw bindings and requires nothing else",
   ["internal.cosmic.source_run"] = "cosmic.proc requires it for the file a source run runs, which " ..
     "`relaunch` names; cosmic.web.assets for the module it is (`main`), and cosmic.doc for that and the " ..
-    "build it attaches (`projection`); a worker is no source run, so it holds none there",
+    "build it attaches (`projection`); a worker is no source run and sets only `test`, the module it loads, which " ..
+    "cosmic.web.assets reads so that a test is no built program",
   ["internal.cosmic.waits"] = "cosmic.sqlite asks it whether a call that meets a lock can park its " ..
     "task of Poll.run; it holds two fields cosmic.poll sets and no code",
   ["internal.cosmic.test_policy"] = "cosmic.test translates a policy into its `needs` through it",
