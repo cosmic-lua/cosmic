@@ -1491,12 +1491,32 @@ local placed_kept <const> = 8
 --- `lines_of` cannot place (nil and why), or a line past the instructions it places, is returned without its
 --- numbered lines, never on the wrong ones, and named with why in `unplaced`; then the result is not `whole`, and
 --- the test's row lacks lines it reached, so the runner keeps no verdict of it. Only a module of the run, a path of
---- `modules`, is placed: a chunk a test numbers itself names none, and its lines are kept as no module's are.
+--- `modules`, is placed: a chunk a test numbers itself names none, and its lines are kept as no module's are. `runs`
+--- holds the text of a module's lines where the report wrote them ascending ([`worker.Report`]'s `load_runs` and
+--- `test_runs`), whose last run ends on its largest line: such lines are not walked to find one past the base.
 function test.place_hits(hits: Coverage.Hits, modules: {string:string}, lines_of: function(string): {integer}?, string,
-                         placed: mut {string:mut {Placed}}, unplaced: mut {string:string}): Placing
+                         placed: mut {string:mut {Placed}}, unplaced: mut {string:string},
+                         runs?: {string:string}): Placing
   local numbered: mut {string} = {}
   for path, per_line in pairs(hits) do
     if modules[path] == nil then continue end
+    -- Lines whose text the report wrote ascending end on the largest, so only lines with no such text are walked.
+    local spelled = if runs ~= nil then runs[path] else nil end
+    local first_digits, more_digits: string?, string? = nil, nil
+    if spelled ~= nil then
+      -- The last item alone, found from the end: a pattern anchored at the end alone is tried at every byte.
+      local at = #spelled
+      while at > 0 and spelled:byte(at) ~= 44 do -- 44 is ","
+        at = at - 1
+      end
+      first_digits, more_digits = spelled:match("^(%d+)%+?(%d*)$", at + 1)
+    end
+    if first_digits ~= nil and more_digits ~= nil then
+      local highest = (math.tointeger(tonumber(first_digits)) or 0) +
+        (if more_digits == "" then 0 else math.tointeger(tonumber(more_digits)) or 0 end)
+      if highest > lua_tail.ordinal_base then numbered[#numbered + 1] = path end
+      continue
+    end
     for line in pairs(per_line) do
       if line > lua_tail.ordinal_base then
         numbered[#numbered + 1] = path
@@ -1896,7 +1916,8 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
       if known.from == reported.load_hits then taken = known end
     end
     if taken == nil then
-      local placing = test.place_hits(reported.load_hits, rec.identities, lines_of, rec.placed, rec.unplaced)
+      local placing = test.place_hits(reported.load_hits, rec.identities, lines_of, rec.placed, rec.unplaced,
+        reported.load_runs)
       local load_packed: mut {string} = {}
       local row = test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, reported.load_hits, {},
         rec.identities, placing.hits, nil, codes_of(rec), reported.load_runs, nil, rec.packs, load_packed)
@@ -1907,7 +1928,8 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
         rec.loads_taken[#rec.loads_taken + 1] = taken
       end
     end
-    local tested = test.place_hits(reported.test_hits, rec.identities, lines_of, rec.placed, rec.unplaced)
+    local tested = test.place_hits(reported.test_hits, rec.identities, lines_of, rec.placed, rec.unplaced,
+      reported.test_runs)
     local test_packed: mut {string} = { taken.packed }
     rec.by_test[id] = taken.row .. test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, {},
       reported.test_hits, rec.identities, nil, tested.hits, codes_of(rec), nil, reported.test_runs, rec.packs,

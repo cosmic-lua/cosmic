@@ -11,6 +11,16 @@ local record text
   -- string.sub counts, clamped to the text), and where the last of them
   -- is, or 0 where none is.
   newlines: function(text: string, i: integer, j: integer): integer, integer
+  -- The integer keys of `set`, ascending, comma-separated, each run of
+  -- adjacent ones as its first, a `+` and how many follow it (`5+3` is 5
+  -- to 8), and one alone as itself; "" for an empty set.
+  runs: function(set: {integer:boolean}): string
+  -- The set of the integers `text` spells as [`runs`] writes them, the
+  -- largest of them, and whether `text` is as `runs` would write that set:
+  -- ascending, no run that could be joined to the one before it, no `+0`
+  -- and no leading zero. Nil where `text` is empty or no such list, or a
+  -- run counts `longest` or more past its first.
+  line_set: function(text: string, longest: integer): (mut {integer:boolean}, integer, boolean) | (nil)
   -- A new list of the strings of `list`, sorted by their bytes as
   -- `LC_ALL=C sort` orders them.
   sort: function(list: {string}): mut {string}

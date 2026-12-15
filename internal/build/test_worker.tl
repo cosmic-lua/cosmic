@@ -26,6 +26,7 @@ local Proc = require("cosmic.proc")
 local type raw_store = require("internal.cosmic.store")
 local sys = require("cosmic.sys")
 local process = require("internal.cosmic.process")
+local raw_text = require("internal.cosmic.text")
 local Test = require("cosmic.test")
 local raw_errors = require("internal.cosmic.errors")
 local Assertions = require("internal.build.assertions")
@@ -379,6 +380,8 @@ worker.loads = {
 -- Taken at load, ahead of any test that could replace them on the
 -- module's table, which a test whose closure holds it shares.
 local hex = key_parts.hex
+local runs_of = raw_text.runs
+local line_set = raw_text.line_set
 local unhex_either = key_parts.unhex
 
 --- The bytes `hex` spelled, or nil for text it would not have written.
@@ -1033,45 +1036,17 @@ local function encode_hits(lines: mut {string}, tag: string, hits: Coverage.Hits
   end
   table.sort(paths)
   for _, path in ipairs(paths) do
-    local numbers: mut {integer} = {}
     -- `path` is a key of `hits`, listed above.
     local hit_lines = hits[path]
     if hit_lines == nil then lua_error("a path listed from hits is in hits", 0) end
-    local count, low, high = 0, math.maxinteger, math.mininteger
-    for line in pairs(hit_lines) do
-      count = count + 1
-      if line < low then low = line end
-      if line > high then high = line end
-    end
-    -- A module with no line hit names none: an empty list of lines is no report.
-    if count == 0 then continue end
-    -- In order: by a walk from the lowest to the highest where they are as dense as the instructions a pure
-    -- store's import runs (each counted on a line of its own), else sorted.
-    if count > 0 and high - low < 4 * count then
-      for line = low, high do
-        if hit_lines[line] == true then numbers[#numbers + 1] = line end
-      end
-    else
-      for line in pairs(hit_lines) do
-        numbers[#numbers + 1] = line
-      end
-      table.sort(numbers)
-    end
     -- Each run of consecutive lines as its first, a `+` and how many follow it, as the runner's row spells it
-    -- ([`internal.build.test`]'s `runs_of`), so the runner writes the row of the text it was given.
-    local text: mut {string} = {}
-    local at = 1
-    while at <= #numbers do
-      local first = assert(numbers[at], "a line at each place up to the count")
-      local last = first
-      while numbers[at + 1] == last + 1 do
-        at = at + 1
-        last = last + 1
-      end
-      text[#text + 1] = if last > first then tostring(first) .. "+" .. tostring(last - first) else tostring(first) end
-      at = at + 1
+    -- ([`internal.build.test`]'s `runs_of`), so the runner writes the row of the text it was given. A module with
+    -- no line hit names none: an empty list of lines is no report.
+    local spelled_runs = runs_of(hit_lines)
+    if spelled_runs ~= "" then
+      local line = tag .. " " .. hex(path) .. " " .. spelled_runs
+      lines[#lines + 1] = line
     end
-    table.insert(lines, tag .. " " .. hex(path) .. " " .. table.concat(text, ","))
   end
 end
 
@@ -1176,34 +1151,10 @@ local function decoded_hit(rest: string): DecodedHit?
   if known ~= nil then return known end
   local path, numbers = rest:match("^([0-9a-f]*) ([0-9,+]*)$")
   local decoded = if path ~= nil then unhex(path) else nil end
-  if decoded == nil or numbers == nil or numbers == "" then return nil end
-  local per_line: mut {integer:boolean} = {}
-  -- Whether the text is the row's spelling: ascending, and no run that could be joined to the one before it.
-  local canonical, last = true, math.mininteger
-  local at, size = 1, #numbers
-  while true do
-    -- Every item a line or a run, none empty, and none a run longer than the instructions of a chunk can be.
-    local _, stop, low, plus, more = numbers:find("^(%d+)(%+?)(%d*)", at)
-    if stop == nil or low == nil or more == nil or (plus == "") ~= (more == "") then return nil end
-    local from = math.tointeger(tonumber(low))
-    local count = if more ~= "" then math.tointeger(tonumber(more)) else 0 end
-    if from == nil or count == nil or count >= longest_run or from > math.maxinteger - count then
-      return nil
-    end
-    -- `runs_of` writes no leading zero and no run of one line, and joins a run to a line right after it.
-    if from - 1 <= last or (plus ~= "" and count == 0) or (#low > 1 and low:byte(1) == 48) or
-        (#more > 1 and more:byte(1) == 48) then
-      canonical = false
-    end
-    local to = from + count
-    last = to
-    for number = from, to do
-      per_line[number] = true
-    end
-    if stop == size then break end
-    if numbers:byte(stop + 1) ~= 44 or stop + 1 == size then return nil end -- 44 is ","
-    at = stop + 2
-  end
+  if decoded == nil or numbers == nil then return nil end
+  -- Every item a line or a run, none empty, and none a run longer than the instructions of a chunk can be.
+  local per_line, _, canonical = line_set(numbers, longest_run)
+  if per_line == nil then return nil end
   local made: DecodedHit = { path = decoded, lines = per_line, runs = if canonical then numbers else nil end }
   decoded_hits[rest] = made
   return made
@@ -1247,6 +1198,10 @@ local function decoded_load(block: string): DecodedLoad?
   decoded_loads[#decoded_loads + 1] = made
   return made
 end
+
+--- The name each `module` line's hex spells, by the hex, as read before: every report names the hundreds of modules
+--- its worker loaded, most of them those of every other worker of its module, and the names are few.
+local module_names: mut {string:string} = {}
 
 --- Reads a report back; nil and why when it is not a whole one. The
 --- tables of its `load_hits` and `test_hits`, and of their runs, are
@@ -1324,7 +1279,11 @@ function worker.decode(text: string): worker.Report?, string
         local spelled = known.runs
         if spelled ~= nil then runs[known.path] = spelled else runs[known.path] = nil end
       elseif tag == "module" then
-        local decoded = unhex(rest)
+        local decoded = module_names[rest]
+        if decoded == nil then
+          decoded = unhex(rest)
+          if decoded ~= nil and decoded ~= "" then module_names[rest] = decoded end
+        end
         if decoded == nil or decoded == "" then return nil, "a malformed module: " .. line end
         report.modules[#report.modules + 1] = decoded
       elseif tag == "skipped" then
