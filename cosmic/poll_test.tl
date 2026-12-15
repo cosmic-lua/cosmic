@@ -172,7 +172,7 @@ local function test_a_raise_names_the_module()
   local raising: {function()} = {
     function() Poll.spawn(function() end) end,
     function() Poll.checked_ns(-1, "poll", "span", 1) end,
-    function() local _, _ = Poll.ready({ 0 }, { sys.POLLIN }) end,
+    function() local _, _ = Poll.ready({ -1 }, { sys.POLLIN }) end,
   }
   for i, call in ipairs(raising) do
     local ok, err: boolean, any = pcall(call)
@@ -189,6 +189,27 @@ local function test_waiting_outside_a_task_raises()
     Test.raises(inner, "outside a task's own coroutine")
     Test.raises(function() local _, _ = notifier:wait(-1) end, "from 0")
   end)
+end
+
+--- Poll.ready goes on where there is no task to wait in -- outside a
+--- run, in a coroutine of its own -- holding the thread for as long as
+--- it would have waited, and answers as a task's does.
+local function test_ready_outside_a_task_holds_the_thread(tmp: string)
+  local reader, writer = fifo(tmp, "r")
+  local function outside()
+    local began = Clock.monotonic_ns()
+    local none, why = Poll.ready({ reader }, { sys.POLLIN }, Clock.ms(8))
+    assert(none == nil and why.kind == "timeout", tostring(why))
+    assert(Clock.monotonic_ns() - began >= Clock.ms(8), "the wait returned early")
+    local answers = assert(Poll.ready({ reader, writer }, { sys.POLLIN, sys.POLLOUT }, Clock.seconds(5)))
+    assert(answers[1] == 0 and (answers[2] or 0) & sys.POLLOUT ~= 0, tostring(answers[2]))
+  end
+  outside()
+  Poll.run(function()
+    coroutine.wrap(outside)()
+  end)
+  local _, _ = sys.close(reader)
+  local _, _ = sys.close(writer)
 end
 
 --- A wait on one descriptor goes on where there is no task to wait in --
@@ -594,13 +615,15 @@ end
 
 --- What a `<close>` handler raises as its task is killed, `kill` raises,
 --- the task ended and its other `<close>` variables closed all the same;
---- uncaught, it ends the run. A handler there cannot wait, though it
---- is in a task, so a module that waits raises rather than hold the
---- thread.
+--- uncaught, it ends the run. A handler there cannot wait through the
+--- run, though it is in a task: a wait on one descriptor raises, while
+--- Clock.sleep and Poll.ready hold the thread, as a module's cleanup
+--- (ending a child) must wait there.
 local function test_kill_raises_what_a_close_handler_raises()
   local closed: boolean = false
   local wait_trouble: string = ""
   local sleep_trouble: string = ""
+  local ready_trouble: string = ""
   local in_task: boolean = false
   local closer = function() closed = true end
   local raiser = function()
@@ -609,6 +632,8 @@ local function test_kill_raises_what_a_close_handler_raises()
     -- Clock.sleep holds the thread here, as a module's cleanup (ending a child) must wait.
     local slept, why = Clock.sleep(Clock.ms(1))
     sleep_trouble = if slept then "" else tostring(why) end
+    local none, held = Poll.ready({ 0 }, { 0 }, Clock.ms(1))
+    ready_trouble = if none == nil and held.kind == "timeout" then "" else tostring(held) end
     local _, trouble: boolean, any = pcall(function() local _, _ = Poll.readable(0, 0) end)
     assert(tostring(trouble):find("while its task is killed", 1, true), tostring(trouble))
     in_task = Poll.in_task()
@@ -629,6 +654,7 @@ local function test_kill_raises_what_a_close_handler_raises()
   assert(closed, "a <close> variable after the raising one was not closed")
   assert(wait_trouble:find("while its task is killed", 1, true), wait_trouble)
   assert(sleep_trouble == "", "a killed task's close handler could not sleep: " .. sleep_trouble)
+  assert(ready_trouble == "", "a killed task's close handler could not wait in Poll.ready: " .. ready_trouble)
   assert(in_task, "in_task answered false for a task being killed")
   Test.raises(function()
     Poll.run(function()
@@ -709,7 +735,8 @@ local function test_a_ready_wait_refuses_what_is_no_wait()
     Test.raises(function() local _, _ = Poll.ready({ -1 }, { sys.POLLIN }) end, "fds[1] must be a descriptor")
     Test.raises(function() local _, _ = Poll.ready({ 0 }, { -1 }) end, "events[1] must be a mask")
   end)
-  Test.raises(function() local _, _ = Poll.ready({ 0 }, { sys.POLLIN }) end, "Poll.ready outside Poll.run")
+  -- Outside a run it holds the thread, and refuses the same calls.
+  Test.raises(function() local _, _ = Poll.ready({ 0 }, { -1 }) end, "events[1] must be a mask")
 end
 
 --- The growth of live memory, in KiB, from `base`, once what is no
@@ -1696,8 +1723,8 @@ local function test_clock_sleep_in_a_task_lets_the_others_run()
 end
 
 --- Under a C call a task cannot yield across, Clock.sleep sleeps the
---- thread. In a killed task's `<close>` handler it raises, as
---- test_kill_raises_what_a_close_handler_raises shows.
+--- thread, as it does in a killed task's `<close>` handler
+--- (test_kill_raises_what_a_close_handler_raises).
 local function test_clock_sleep_sleeps_the_thread_where_a_task_cannot_park()
   local under_c: boolean = false
   Poll.run(function()
