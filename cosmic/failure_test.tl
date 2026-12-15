@@ -27,6 +27,9 @@ local function test_a_system_failure_keeps_its_errno_and_words()
   assert(made.errno == sys.ENOENT)
   assert(made.message == sys.errno_message(sys.ENOENT))
   assert(tostring(made) == "/nowhere: " .. sys.errno_message(sys.ENOENT), tostring(made))
+  -- Words given in its place say the step; the errno stays the cause.
+  local said = Failure.system(sys.EACCES, nil, "child: start: execve")
+  assert(said.errno == sys.EACCES and said.kind == "system" and said.message == "child: start: execve", said)
 end
 
 --- What a function that returns a value or a failure does with one: the

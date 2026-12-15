@@ -35,6 +35,14 @@ local function test_a_bare_name_not_found_points_at_proc_find(tmp: string)
       "answers where a shell would find it: " .. tmp .. "/bin/cosmic-on-path", 1, true) ~= nil, found)
   local _, pathed = Child.run({ tmp .. "/cosmic-no-such-program" }, { timeout_ns = Child.FOREVER })
   assert(assert(pathed).message:find("Proc.find(", 1, true) == nil, pathed)
+  -- The spawn's errno is the cause a caller tests, not the words.
+  for _, why in ipairs({ trouble, pathed }) do
+    assert(why.kind == "system" and why.errno == sys.ENOENT, why)
+  end
+  assert(Fs.write(tmp .. "/not-runnable", "x"))
+  assert(sys.chmod(tmp .. "/not-runnable", 0x180))
+  local _, refused = Child.run({ tmp .. "/not-runnable" }, { timeout_ns = Child.FOREVER })
+  assert(refused ~= nil and refused.kind == "system" and refused.errno == sys.EACCES, refused)
   -- A missing directory, or a script whose interpreter is missing, fails
   -- with the same ENOENT; the name is not what is missing there.
   local _, no_dir = Child.run({ "ls" }, { timeout_ns = Child.FOREVER, cwd = tmp .. "/not-here" })

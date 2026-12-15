@@ -2,7 +2,10 @@
 --- end and returns a [`Child.Result`]: its exit `code` (or the `signal`
 --- that ended it), `ok`, and the output it captured. [`Child.start`]
 --- starts one and returns a handle to wait on or close. Each returns nil
---- and a [`Failure`] when the program cannot start. Each takes an argv and
+--- and a [`Failure`] when the program cannot start: where the system
+--- refused the start, its kind is "system" and its errno the spawn's
+--- (`why.errno == sys.ENOENT`), its words the step and why it may have
+--- come. Each takes an argv and
 --- runs the program with no shell, and options for the environment, the
 --- directory, the descriptors and a timeout. A bare name in `argv[1]` is
 --- not searched on PATH ([`Proc.find`] finds it), except under a
@@ -4026,8 +4029,11 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     if held ~= nil and held.tmp ~= "" then
       local _, _ = Fs.remove_tree(held.tmp)
     end
-    trouble = trouble .. spawn_hint(trouble, errno, held, argv, opts, path, slots)
-    return refuse("start: " .. trouble)
+    -- The errno stays the cause a caller tests; the words say the step
+    -- and why it may have come.
+    local said = "child: start: " .. trouble .. spawn_hint(trouble, errno, held, argv, opts, path, slots)
+    if errno == nil or errno == 0 then return nil, Failure.new(said) end
+    return nil, Failure.system(errno, nil, said)
   end
   local deadline: integer?
   local timeout = opts.timeout_ns

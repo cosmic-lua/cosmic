@@ -341,8 +341,9 @@ local function test_a_catalog_message_is_read_as_the_source_means_it()
   assert(support.nth(found.catalog, 3).message == "the first line break is the string's own", support.nth(found.catalog, 3).message)
 end
 
---- A failure built by [`cosmic.failure`] is cataloged by its message, and one wrapped by [`Failure.within`] by its context:
---- the words a program prints for it. Another call contributes nothing.
+--- A failure built by [`cosmic.failure`] is cataloged by its message, one wrapped by [`Failure.within`] by its context,
+--- and a [`Failure.system`] by the message it is given: the words a program prints for it. Another call contributes
+--- nothing, and neither does a [`Failure.system`] given no message (the errno's words).
 local function test_a_catalog_message_is_read_through_a_failure_constructor()
   local found = analyzed(lines(
     "local function f(): nil, Failure",
@@ -353,10 +354,17 @@ local function test_a_catalog_message_is_read_through_a_failure_constructor()
     "end",
     "local function h(): nil, Failure",
     "  return nil, made(\"not cataloged here\")",
+    "end",
+    "local function s(errno: integer, trouble: string): nil, Failure",
+    "  return nil, Failure.system(errno, nil, \"child: start: \" .. trouble)",
+    "end",
+    "local function e(errno: integer): nil, Failure",
+    "  return nil, Failure.system(errno)",
     "end"))
-  assert(#found.catalog == 2, tostring(#found.catalog))
+  assert(#found.catalog == 3, tostring(#found.catalog))
   assert(support.nth(found.catalog, 1).message == "store: the key is ", support.nth(found.catalog, 1).message)
   assert(support.nth(found.catalog, 2).message == "sessions: store", support.nth(found.catalog, 2).message)
+  assert(support.nth(found.catalog, 3).message == "child: start: ", support.nth(found.catalog, 3).message)
 end
 
 --- csv's parse refusals, each a [`Failure.at`] at a line and column, are cataloged under the module's prefix: the words an
