@@ -12,14 +12,13 @@
 --- of a main of the tree's: both read the store's modules, which the grant
 --- of o/cosmic.db and the program's own database give.
 
-local Child = require("cosmic.child")
-local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local searchable = require("internal.build.searchable")
+local fixture = require("cmd.cosmic.sandbox_tool_fixture")
 
 Test.policy{
   profiles = { "cosmic" },
@@ -27,23 +26,10 @@ Test.policy{
   requires = { "sandbox" },
 }
 
-local record Ran
-  code: integer
-  out: string
-  err: string
-end
-
---- Runs `cosmic <words>` in `dir`, which is made searchable, as the user a
---- root caller's child runs as must reach the database sealed beneath
---- TMPDIR. Skips the test, where the host refused the sandbox the start
---- asked for.
-local function cosmic(dir: string, words: {string}): Ran
-  searchable.open(dir)
-  local started = Test.cosmic(words, {
-    cwd = dir, env = Test.environment(), stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(120),
-  })
-  local result = assert(Child.run(started.argv, started.options))
-  local ran: Ran = { code = result.code or -1, out = result.stdout or "", err = result.stderr or "" }
+--- Runs `cosmic <words>` in `dir` ([`cmd.cosmic.sandbox_tool_fixture`]'s `sealing`). Skips the test, where the host refused the
+--- sandbox the start asked for.
+local function cosmic(dir: string, words: {string}): fixture.Ran
+  local ran = fixture.sealing(dir, words)
   if ran.code == 125 and (ran.err:find("Landlock", 1, true) or ran.err:find("seccomp", 1, true) or
       ran.err:find("not implemented", 1, true)) ~= nil then
     Test.skip(ran.err)
@@ -51,14 +37,7 @@ local function cosmic(dir: string, words: {string}): Ran
   return ran
 end
 
---- What a run left of the directories it seals into, under TMPDIR.
-local function left_over(): {string}
-  local found: mut {string} = {}
-  for _, name in ipairs((assert(Fs.list((assert(sys.getenv("TMPDIR"))))))) do
-    if name:find("^sandbox%-") then found[#found + 1] = name end
-  end
-  return found
-end
+local left_over = fixture.left_over
 
 --- A script that requires one module of this program, probes another with `pcall(require, ...)`, which is followed as a
 --- `require` is, and reports whether a `require` finds a third, whose name it builds inside a chunk of Lua: neither the
