@@ -1,0 +1,231 @@
+--- A fuzz property for `cosmic archive extract` (cmd/cosmic/archive.tl): an archive read from standard input is
+--- unpacked into a stage and moved into place -- into the destination it is staged in, through `resolve_in` for a link
+--- that passes through a directory the destination already holds, and onto the files it holds; or renamed whole to a
+--- destination that did not exist -- and that answers as extracting the same bytes from a file does, straight into the
+--- same destination: the same exit status and, where both wrote, the same tree. A staged extraction that is
+--- refused leaves the destination as it was. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
+
+local Array = require("cosmic.array")
+local Fs = require("cosmic.fs")
+local Fuzz = require("cosmic.fuzz")
+local Stream = require("cosmic.stream")
+local archive = require("cmd.cosmic.archive")
+local fixture = require("internal.build.archive_fuzz_fixture")
+
+--- What a run of the verb said.
+local record Ran
+  mut code: integer
+  mut err: string
+end
+
+--- `cosmic archive` with `words` after it, with `stdin` standing in for standard input.
+local function run(words: {string}, stdin?: string): Ran
+  local argv: mut {string} = { "archive" }
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
+  local ran: Ran = { code = -1, err = "" }
+  ran.code = archive.run(argv, {
+    out = function(_: string): boolean, string return true, "" end,
+    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
+    stdin = function(): Stream.Reader?, string
+      if stdin == nil then return nil, "no standard input in this test" end
+      return Stream.from_string(stdin), ""
+    end,
+  })
+  return ran
+end
+
+--- Paths and link targets of what the destination holds before the extraction: names the archive's safe entries
+--- use too ([`fixture.gen_extraction`]), so its entries land on them, beside them and under them. A held link may lead
+--- out of the destination (`..`), which neither way may write through.
+local HELD_PATHS <const> = { "a", "b", "link", "a/b", "b/a", "a/link", "c" }
+local HELD_TARGETS <const> = { "a", "b", ".", "c", "a/b", ".." }
+
+--- An extraction into a destination, as [`Fuzz.pack`] fields: `--force` or not ("1", "0"); where it goes ("held",
+--- "new" for a destination that does not exist yet); `--max-bytes` ("" for none); a member to select ("" for all);
+--- what the destination holds (packed fields of a kind, a path and a body or target each); then the archive (packed, as
+--- [`fixture.gen_extraction`] draws it). One input in four is a link through a directory the destination holds and the
+--- archive does not, which only `resolve_in` lets pass, and one in eight a held file the archive replaces.
+local function gen_staged(src: Fuzz.Source): string
+  -- The low ends: no force, which refuses an overwrite before anything is written; no limit; no member.
+  local force: string = tostring(src:int(0, 1))
+  local where = if src:int(0, 4) == 4 then "new" else "held" end
+  local cap = if src:int(0, 3) == 3 then tostring(src:int(0, 40)) else "" end
+  local member = if src:int(0, 3) == 3 then Fuzz.pick(src, { "a", "b", "link", "x", "y" }) else "" end
+  local held: mut {string} = {}
+  local extraction: string
+  local shape = src:int(0, 7)
+  if shape == 6 then
+    -- A held file or link, and the archive's file of the same name over it, forced.
+    local path = Fuzz.pick(src, { "a", "link/a", "b" })
+    local kind = Fuzz.pick(src, { "file", "symlink" })
+    held = { "dir", "link", "", kind, path, if kind == "file" then "old" else "c" end }
+    force = "1"
+    extraction = Fuzz.pack({ "tar", "create", "", "file", path, Fuzz.bytes(src, 4) })
+  elseif shape == 5 or shape == 7 then
+    -- The high end: held `<dir>` real, and an archive link `y -> <dir>/..` with a file under it.
+    local dir = Fuzz.pick(src, { "link", "a" })
+    held = { "dir", dir, "" }
+    extraction = Fuzz.pack({ "tar", "create", "", "symlink", "y", dir .. "/..", "file", "z", Fuzz.bytes(src, 4) })
+  else
+    extraction = fixture.gen_extraction(src)
+    -- Held paths are the archive's own as often as not, so its entries land on what is held.
+    local paths: mut {string} = {}
+    local drawn = Fuzz.unpack(extraction)
+    for i = 5, #drawn, 3 do
+      paths[#paths + 1] = Array.at(drawn, i)
+    end
+    while Fuzz.more(src, #held // 3, 4) do
+      local kind = Fuzz.pick(src, { "file", "dir", "symlink" })
+      local path = if #paths > 0 and src:int(0, 1) == 1 then Fuzz.pick(src, paths) else Fuzz.pick(src, HELD_PATHS) end
+      local body = if kind == "symlink" then Fuzz.pick(src, HELD_TARGETS) elseif kind == "file" then
+        Fuzz.bytes(src, 4) else "" end
+      held[#held + 1] = kind
+      held[#held + 1] = path
+      held[#held + 1] = body
+    end
+  end
+  return Fuzz.pack({ force, where, cap, member, Fuzz.pack(held), extraction })
+end
+
+--- `dest` made to hold what `held` says, each entry in order, where its parent can be made: the same bytes always
+--- make the same tree.
+local function lay_out(dest: string, held: {string})
+  assert(Fs.mkdirs(dest))
+  for i = 1, #held - 2, 3 do
+    local kind, path, body = held[i], dest .. "/" .. Array.at(held, i + 1), Array.at(held, i + 2)
+    local parent_made, _ = Fs.mkdirs(Fs.dirname(path))
+    local taken, _ = Fs.status(path)
+    if parent_made == true and taken ~= nil and not taken.exists then
+      if kind == "file" then
+        local _, _ = Fs.write(path, body)
+      elseif kind == "dir" then
+        local _, _ = Fs.mkdirs(path)
+      else
+        local _, _ = Fs.symlink(body, path)
+      end
+    end
+  end
+end
+
+--- The lines of a [`fixture.snapshot`], by the path each starts with.
+local function by_path(snapshot: string): {string: string}
+  local lines: mut {string: string} = {}
+  for line in snapshot:gmatch("[^\n]+") do
+    lines[line:match("^(%S+)") or line] = line
+  end
+  return lines
+end
+
+--- Whether an entry of `extraction` (its fields as [`fixture.gen_extraction`] draws them) is a link whose target
+--- passes through a directory `held` makes that the archive does not: what only `resolve_in` lets pass.
+local function through_held(held: {string}, extraction: {string}): boolean
+  local made: mut {string: boolean} = {}
+  for i = 4, #extraction - 2, 3 do
+    made[Array.at(extraction, i + 1)] = true
+  end
+  for i = 4, #extraction - 2, 3 do
+    if extraction[i] == "symlink" then
+      local first = Array.at(extraction, i + 2):match("^([^/]+)/") or ""
+      for j = 1, #held - 2, 3 do
+        if held[j] == "dir" and held[j + 1] == first and made[first] == nil then return true end
+      end
+    end
+  end
+  return false
+end
+
+-- TODO: check what a move into place keeps that a snapshot does not show (the mtimes of the directories it keeps),
+-- and that a move that fails partway is undone whole, once a test can make one of apply_steps' renames fail.
+local function fuzz_a_staged_extraction_answers_as_a_direct_one_into_the_same_destination(tmp: string): Fuzz.Target
+  local tmp_absolute, _ = Fs.absolute(tmp)
+  local case = (tmp_absolute or tmp) .. "/case"
+  return Fuzz.target({
+    name = "archive verb staged extraction parity",
+    gen = gen_staged,
+    requires = { "both wrote", "both refused", "replaced a held file", "through a held directory", "into a new destination",
+      "a selected member", "under a limit" },
+    shares = { ["both wrote"] = 0.1 },
+    check = function(input: string): boolean, string
+      local _, _ = Fs.remove_tree(case)
+      local outside = case .. "/outside"
+      assert(Fs.mkdirs(outside))
+      local fields = Fuzz.unpack(input)
+      local held = Fuzz.unpack(fields[5] or "")
+      local drawn = Fuzz.unpack(fields[6] or "")
+      local extraction: mut {string} = {}
+      for i, field in ipairs(drawn) do
+        extraction[i] = field
+      end
+      -- A zip on standard input is spooled to a file and extracted directly, with no stage: its entries go in a tar.
+      if extraction[1] == "zip" then extraction[1] = "tar" end
+      local bytes = fixture.build(extraction, outside)
+      if bytes == nil then return true, "" end
+      local file = case .. "/archive"
+      assert(Fs.write(file, bytes))
+      local direct, staged = case .. "/direct", case .. "/staged"
+      local new = fields[2] == "new"
+      if new then
+        direct, staged = direct .. "/new/dest", staged .. "/new/dest"
+      else
+        lay_out(direct, held)
+        lay_out(staged, held)
+      end
+      local before = fixture.snapshot(staged)
+      local words: mut {string} = { "extract" }
+      if fields[1] == "1" then words[#words + 1] = "--force" end
+      if fields[3] ~= nil and fields[3] ~= "" then
+        words[#words + 1] = "--max-bytes"
+        words[#words + 1] = fields[3]
+      end
+      local by_file: mut {string} = { table.unpack(words) }
+      local by_stdin: mut {string} = { table.unpack(words) }
+      for _, word in ipairs({ file, "-C", direct }) do
+        by_file[#by_file + 1] = word
+      end
+      for _, word in ipairs({ "-", "-C", staged }) do
+        by_stdin[#by_stdin + 1] = word
+      end
+      local member = fields[4] or ""
+      if member ~= "" then
+        by_file[#by_file + 1] = member
+        by_stdin[#by_stdin + 1] = member
+      end
+      local from_file, from_stdin = run(by_file), run(by_stdin, bytes)
+      if new then Fuzz.label("into a new destination") end
+      if member ~= "" then Fuzz.label("a selected member") end
+      if fields[3] ~= nil and fields[3] ~= "" then Fuzz.label("under a limit") end
+      -- TODO: compare the words of a refusal too, once a staged extraction refuses an archive at odds with itself as a
+      -- direct one does: a dir `a` then a file `a`, over a held file `a`, is "DEST/a is not a directory" straight in,
+      -- and "DEST/a: Is a directory" from the stage, which wrote the dir and refused the file.
+      if from_file.code ~= from_stdin.code then
+        return false, ("file: exit %d: %s\nstandard input: exit %d: %s"):format(from_file.code, from_file.err,
+          from_stdin.code, from_stdin.err)
+      end
+      local after = fixture.snapshot(staged)
+      if from_file.code ~= 0 then
+        if after ~= before then
+          return false, "a refused staged extraction changed the destination: " .. from_stdin.err ..
+            "\nbefore:\n" .. before .. "\nafter:\n" .. after
+        end
+        Fuzz.label("both refused")
+        return true, ""
+      end
+      local wrote = fixture.snapshot(direct)
+      if wrote ~= after then
+        return false, "file:\n" .. wrote .. "\nstandard input:\n" .. after
+      end
+      Fuzz.label("both wrote")
+      if not new and through_held(held, extraction) then Fuzz.label("through a held directory") end
+      local was = by_path(before)
+      for path, line in pairs(by_path(after)) do
+        local held_line = was[path]
+        if held_line ~= nil and held_line ~= line and held_line:match("^%S+ dir") == nil then
+          Fuzz.label("replaced a held file")
+        end
+      end
+      return true, ""
+    end,
+  })
+end
