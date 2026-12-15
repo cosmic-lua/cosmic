@@ -455,6 +455,37 @@ local function tree_trouble(dir: string, files: {string: string}): string
   return trouble
 end
 
+--- What a derive of the tree `files` as cosmic's own tree says, and whether it set `refused`: a source the tree holds
+--- stops it as a refusal of the tree, a database that errors (`broken` drops a table the derive writes) as the host's
+--- failure.
+local function derive_outcome(dir: string, files: {string: string}, broken: boolean): string, boolean
+  local db = assert(Sqlite.memory({ schema = work_schema.Database }))
+  for path, text in pairs(files) do
+    assert(db:run(
+      "INSERT INTO files (path, size, mtime_ns, ino, dev, sha256, data) " ..
+        "VALUES (?1, length(CAST(?2 AS BLOB)), 0, 0, 0, lower(hex(sha256(?2))), ?2)",
+      { { text = path }, { text = text } }))
+  end
+  if broken then assert(db:exec("DROP TABLE derived")) end
+  local handle: work.Handle = { db = db, root = dir, dir = build_paths.required(dir), run = 1, inside = false,
+    standing = { own = true } }
+  local outcome: importer.Outcome = { refused = false }
+  local parses, trouble = importer.derive(handle, nil, nil, outcome)
+  assert(db:close())
+  assert(parses == nil and trouble ~= "", "the derive did not stop")
+  return trouble, outcome.refused
+end
+
+local function test_a_derive_tells_a_refusal_of_the_tree_from_a_failure_of_the_host(dir: string)
+  local said, refused = derive_outcome(dir, { ["m.tl"] = "local x = = 1\nreturn x\n" }, false)
+  assert(refused and said:find("m.tl:1:", 1, true) == 1, said)
+  local policy = 'local Test = require("cosmic.test")\nTest.policy{}\nTest.policy{}\n'
+  local twice, policy_refused = derive_outcome(dir, { ["m_test.tl"] = policy }, false)
+  assert(policy_refused and twice:find("m_test.tl:", 1, true) == 1, twice)
+  local failed, host_refused = derive_outcome(dir, { ["m.tl"] = "return 1\n" }, true)
+  assert(not host_refused and failed:find("no such table", 1, true) ~= nil, failed)
+end
+
 --- A `.d.tl` must name what it is. In a project it is refused when it names nothing, whether it holds types only, a
 --- global or a module, and is built when its leading comment says `--- @kind binding`.
 local function test_a_declaration_that_names_nothing_is_refused_in_a_project()

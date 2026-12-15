@@ -951,8 +951,9 @@ end
 ---   cache; a compile entry point or the caller must finish it.
 --- @param broken where a source that does not parse is listed, rather
 ---   than stopping the derive, or nil to stop
---- @param outcome set to `refused` where the derive stops on a source the tree holds that cannot be derived (a template
----   that does not compile, two files of one import path)
+--- @param outcome set to `refused` where the derive stops on what the tree holds, not on the host: a template that does
+---   not compile, two files of one import path, a source that does not parse (where `broken` is nil), a directory
+---   reserved to cosmic's own tree
 --- @return what it parsed and took, or nil and why it could not
 function importer.derive(handle: work.Handle, shared?: importer.Shared,
                          broken?: mut {derivation.Broken}, outcome?: importer.Outcome): importer.Parses?, string
@@ -966,6 +967,7 @@ function importer.derive(handle: work.Handle, shared?: importer.Shared,
         return nil, tostring(reserved_trouble)
       end
       if reserved_status.is_dir then
+        if outcome ~= nil then outcome.refused = true end
         return nil, "the '" .. dir .. "' directory is reserved to cosmic's own tree, which only the tool built from " ..
           "it reads; run bin/cosmic, which runs that tool"
       end
@@ -978,6 +980,7 @@ function importer.derive(handle: work.Handle, shared?: importer.Shared,
     local first = claimed[1]
     if first ~= nil then
       local dir = if first:text(1):sub(1, 7) == "cosmic/" then "cosmic" else "internal/cosmic" end
+      if outcome ~= nil then outcome.refused = true end
       return nil, first:text(1) .. ": the '" .. dir .. "' directory is reserved to " ..
         "cosmic's own tree, which only the tool built from it reads; run bin/cosmic, which runs that tool"
     end
