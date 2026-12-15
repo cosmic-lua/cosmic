@@ -22,6 +22,13 @@ local function open_read(path: string): integer?, string
 end
 
 local record Local
+  --- What [`Local.unended`] is told of the process a record names: gone, still there, or not known (another
+  --- user's, or this run's own number).
+  enum Liveness
+    "gone"
+    "alive"
+    "unknown"
+  end
   --- The calls into the host that a test stands another in for: the new checker holds a library's functions
   --- fixed, so [`Local.calls`] hands out this record, which the run reads each call from. This file runs
   --- standalone on the pinned library and cannot require a module of its own project to hold them.
@@ -130,6 +137,67 @@ local class Opened
   function __close(self)
     local _, _ = self:close()
   end
+end
+
+--- The most of a `running` record read: one holds a few short lines.
+local record_limit <const> = 4096
+
+--- The text of the `running` record at `path`, or nil where there is none to read: the driver's user may have
+--- replaced it, so it is read only as a regular file, through no link, without waiting on a FIFO, and only so much.
+local function read_record(path: string): string?
+  local fd, _ = sys.open(path, sys.O_RDONLY | sys.O_NOFOLLOW | sys.O_NONBLOCK)
+  if fd == nil then return nil end
+  local opened <close>: Opened = { fd = fd }
+  local stat, _ = sys.fstat(opened.fd)
+  if stat == nil or stat.kind ~= "file" then return nil end
+  local read, _ = current.sys_pread(opened.fd, record_limit, 0)
+  return read
+end
+
+--- The record of a run in progress, `<state>/running`, which a `<close>` local of it removes however the run ends,
+--- while the record is still this run's. A run killed outright (SIGKILL, the host's out-of-memory killer, a container
+--- restarted under it) leaves it, and the next run says why the last did not end ([`Local.unended`]): its logs just
+--- stop.
+local class Running
+  mut path: string
+  pid: integer
+
+  function __close(self)
+    if self.path == "" then return end
+    local text = read_record(self.path)
+    if text ~= nil and text:find("\npid " .. tostring(self.pid) .. "\n", 1, true) ~= nil then
+      local _, _ = Fs.remove(self.path)
+    end
+    self.path = ""
+  end
+end
+
+--- This boot of the host: Linux's boot id, or "" where none can be read.
+local function boot_id(): string
+  local text, _ = current.fs_read("/proc/sys/kernel/random/boot_id")
+  return ((text or ""):gsub("%s+$", ""))
+end
+
+--- What a `running` record says of a run that did not end, or "" where it names no run whole: `record` is the file's
+--- text, `boot` this boot's id ("" where none is known), `now_s` the time in seconds since 1970, and `liveness` what
+--- the process the record names is now. A boot id that changed says the host restarted; a process that is gone says
+--- it was killed. A process still there may be another's, its number used again (a container restarted under the
+--- run starts its processes at the same numbers), so that says only what is known.
+function Local.unended(record: string, boot: string, now_s: integer, liveness: function(integer): Local.Liveness): string
+  local pid = math.tointeger(tonumber(record:match("\npid (%d+)\n") or ""))
+  local started = math.tointeger(tonumber(record:match("\nstarted (%d+)\n") or ""))
+  local phases = record:match("\nphases ([%w_ -]*)\n")
+  local was_boot = record:match("\nboot ([%w-]*)\n")
+  if pid == nil or started == nil or phases == nil or was_boot == nil then return "" end
+  local head = "the last run here (phases " .. (if phases == "" then "all" else phases end) .. ", started " ..
+    tostring((now_s - started) // 60) .. " min ago) did not end: "
+  if was_boot ~= "" and boot ~= "" and was_boot ~= boot then
+    return head .. "the host restarted under it (its boot id is not this boot's), so its logs stop where it was cut off"
+  end
+  if liveness(pid) == "gone" then
+    return head .. "its process " .. tostring(pid) .. " is gone, killed before it could end (SIGKILL or out of memory)"
+  end
+  return head .. "it was cut off, or its process " .. tostring(pid) .. " still runs it"
 end
 
 --- What [`execute`] returned, kept where the function that runs it under `pcall` can read it.
@@ -441,6 +509,24 @@ local function execute(argv: {string}, program: string): integer
     end
   end
   assert(Fs.mkdirs(state))
+  local running_path = state .. "/running"
+  local boot, now_s = boot_id(), Clock.now_ns() // Clock.seconds(1)
+  local own_pid = sys.getpid()
+  local last_record = read_record(running_path)
+  if last_record ~= nil then
+    local said = Local.unended(last_record, boot, now_s, function(pid: integer): Local.Liveness
+      if pid == own_pid then return "unknown" end
+      local alive, _, errno = sys.kill(pid, 0)
+      if alive then return "alive" end
+      return if errno == sys.ESRCH then "gone" else "unknown" end
+    end)
+    if said ~= "" then say(said) end
+  end
+  -- Whatever stands there goes first, a link or a FIFO included, which a write would refuse to replace.
+  local _, _ = Fs.remove(running_path)
+  assert(Fs.write(running_path, "run-local\npid " .. tostring(own_pid) .. "\nstarted " .. tostring(now_s) ..
+      "\nboot " .. boot .. "\nphases " .. table.concat(argv, " ") .. "\n", 0x180))
+  local _running <close>: Running = { path = running_path, pid = own_pid }
   if credentials then
     if env["COSMIC_CI_LOCAL"] == nil or env["COSMIC_CI_LOCAL"] == "" then
       assert(Fs.chmod(base, 0x1ed))
@@ -701,18 +787,21 @@ end
 --- @param argv the phases to run
 --- @param program this script's own path
 function Local.run(argv: {string}, program: string): integer
-  -- Keep cancellation caught until private-index/log cleanup completes.
-  local _guard <close> = assert(current.signal_guard())
   local ended: Ended = { status = 0 }
-  local ok, answer = pcall(function()
-    ended.status = execute(argv, program)
-  end)
-  local status = ended.status
-  if not ok then
-    say(tostring(answer))
-    status = 2
+  do
+    -- Keep cancellation caught until private-index/log cleanup completes.
+    local _guard <close> = assert(current.signal_guard())
+    local ok, answer = pcall(function()
+      ended.status = execute(argv, program)
+    end)
+    if not ok then
+      say(tostring(answer))
+      ended.status = 2
+    end
   end
-  return status
+  -- The last line, once a signal caught while it ran has been passed on: a log without it is of a run cut off.
+  say("exit " .. tostring(ended.status))
+  return ended.status
 end
 
 --- The entry point: [`Local.run`] with this script's path, Lua's `arg[0]`.

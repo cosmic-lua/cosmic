@@ -403,6 +403,41 @@ local function test_named_rerun_refreshes_ci_but_keeps_candidate(tmp: string)
   assert(assert(Fs.read(assert(env["TRACE"]))) == "build\nfixtures\n")
 end
 
+--- A run keeps a record of itself in its state while it runs and removes it however it ends, and says its status
+--- last. A record left by a run killed outright is said of at the next: a host restarted under it, its process
+--- gone, or still running.
+local function test_a_run_that_did_not_end_is_said_of_by_the_next(tmp: string)
+  local root, env = checkout(tmp)
+  local tried = trying(root, env, { "build" })
+  assert(tried.ok and tried.code == 0, tried.raised)
+  assert(tried.diagnostic:match("run%-local: exit 0%s*$") ~= nil, tried.diagnostic)
+  local state = assert(env["COSMIC_CI_LOCAL"])
+  assert(assert(Fs.status(state .. "/running")).exists == false, "an ended run left its record")
+  assert(Fs.write(state .. "/running", "run-local\npid 2147483646\nstarted 1\nboot gone\nphases build\n"))
+  local next_run = trying(root, env, { "fixtures" })
+  assert(next_run.ok and next_run.code == 0, next_run.raised)
+  assert(next_run.diagnostic:find("the last run here (phases build, ", 1, true) ~= nil, next_run.diagnostic)
+  assert(assert(Fs.status(state .. "/running")).exists == false)
+  local record = "run-local\npid 7\nstarted 600\nboot b1\nphases \n"
+  local function never(_: integer): Local.Liveness return "gone" end
+  local function always(_: integer): Local.Liveness return "alive" end
+  local restarted = Local.unended(record, "b2", 1200, always)
+  assert(restarted:find("^the last run here %(phases all, started 10 min ago%) did not end: the host restarted") ~=
+      nil, restarted)
+  assert(Local.unended(record, "b1", 1200, never):find("its process 7 is gone", 1, true) ~= nil)
+  assert(Local.unended(record, "", 1200, always):find("it was cut off, or its process 7 still runs it", 1, true) ~= nil)
+  assert(Local.unended("not a record\n", "b1", 1200, always) == "")
+  -- A record that names phases or a boot in other bytes than a run writes is no run's: none of it is said.
+  assert(Local.unended("run-local\npid 7\nstarted 600\nboot b1\nphases \27[2J\n", "b1", 1200, never) == "")
+  -- A record another run wrote since is not removed when this one ends; a link or a FIFO there is not read.
+  local state_now = assert(env["COSMIC_CI_LOCAL"])
+  assert(sys.mkfifo(state_now .. "/running", 0x180))
+  local past_fifo = trying(root, env, { "fixtures" })
+  assert(past_fifo.ok and past_fifo.code == 0, past_fifo.raised .. past_fifo.diagnostic)
+  assert(past_fifo.diagnostic:find("the last run here", 1, true) == nil, past_fifo.diagnostic)
+  assert(assert(Fs.status(state_now .. "/running")).exists == false, "the run left its record")
+end
+
 --- A fresh candidate builds in a fresh build directory: what the last one built, outside its worktree, goes when
 --- the worktree does, or the build phase refuses the database there. A named phase, which keeps the candidate,
 --- keeps what it built, and the build directory of another project in the same cache is no candidate's.

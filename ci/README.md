@@ -164,7 +164,12 @@ that leaves it out is refused before anything runs. Each phase's log is under
 keyed by the checkout's path, so worktrees can run at once). Each run on
 that default records its checkout in `<key>.source` beside its state, and
 removes the state of every recorded checkout that is gone. A state with no
-record, as each made before records were, stays until deleted.
+record, as each made before records were, stays until deleted. A run's
+last line is `run-local: exit <status>`; a log without it is of a run cut
+off. While it runs, a run keeps `running` in its state, which it removes
+however it ends; a run killed outright (SIGKILL, out of memory, a container
+restarted under it) leaves it, and the next run says why the last did not
+end.
 
 `ci/run-local build self-rebuild` runs only the self-rebuild regression
 ([`fixtures/self_rebuild_test.tl`]: a rename or unlink under a running tool,
