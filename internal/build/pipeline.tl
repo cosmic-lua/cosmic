@@ -190,8 +190,9 @@ local record Pipeline
 
   --- `made`, the refusal of `text` as the file `file`, made again where it is refused only for names that are the
   --- capitalized names of modules of cosmic's (`Csv` for [`cosmic.csv`], `Json`, `Fs`): the text is checked again with
-  --- `local Csv = require("cosmic.csv")` before its first line, on that line, as if the program had written it, and
-  --- what that makes is told as the text's own (the places on line 1 are moved back by what was added). `again` checks a
+  --- `local Csv = require("cosmic.csv")` before its first line (after a `#!` line, on the line after it), on that line,
+  --- as if the program had written it, and what that makes is told as the text's own (the places of its messages, edits
+  --- and stages on that line are moved back by what was added). `again` checks a
   --- text. A program that binds a name itself declares it, so it is never refused for it. Where the second check is
   --- refused too, its refusal is the answer, so one try tells all the faults and the names are not told twice.
   implied: function(made: Alone, file: string, text: string, again: function(text: string): Alone): Alone
@@ -1107,7 +1108,8 @@ function Pipeline.implied(made: Pipeline.Alone, file: string, text: string, agai
     end
   end
   -- A stage is keyed by the place of its finding (`<line>:<column>:<code>`, as [`note_stages`] writes it): on the requires'
-  -- line, by the column the text has there.
+  -- line, by the column the text has there. A finding within the requires has none: the loop above dropped any require
+  -- with a message there.
   local stages: mut {string: string} = {}
   local row = tostring(y) .. ":"
   for key, stage in pairs(second.stages) do
