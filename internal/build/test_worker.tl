@@ -27,6 +27,7 @@ local type raw_store = require("internal.cosmic.store")
 local sys = require("cosmic.sys")
 local process = require("internal.cosmic.process")
 local raw_text = require("internal.cosmic.text")
+local source_run = require("internal.cosmic.source_run")
 local Test = require("cosmic.test")
 local raw_errors = require("internal.cosmic.errors")
 local Assertions = require("internal.build.assertions")
@@ -2793,6 +2794,7 @@ function worker.run(argv: {string}): integer
   if forks ~= nil then kept_output = keep_output(Fs.dirname(tmp)) end
   local loading = confine.call(function(): any -- checked: not_assignable
     return held(function(): any -- checked: not_assignable
+      source_run.test = module_path
       local module = load_module.load(module_path)
       -- What the closure's modules do once a process ([`internal.build.warm`]), done here, ahead of the fork, so each copy
       -- of a forking worker has it. Only where it forks, since the worker of one test shares it with no copy, and only

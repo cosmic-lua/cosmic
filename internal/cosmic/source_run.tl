@@ -1,6 +1,6 @@
 --- The file a source run (`cosmic <file.tl>`) runs, which cmd/cosmic/dispatch.tl's `run` sets before it loads the file and
 --- [`Proc.relaunch`] returns as its `script`, and the module it is, by which [`cosmic.web.assets`] knows the program a
---- `cmd/<name>/main.tl` run from its source is. It is kept here, not in cosmic.proc's record, so the tool's write stays
+--- `cmd/<name>/main.tl` run from its source is; and, in a test worker, the test module it runs. It is kept here, not in cosmic.proc's record, so the tool's write stays
 --- out of the public module's surface.
 local record source_run
   --- The file's absolute path, also where `cosmic <file.tl>` runs the file as `--standalone` does since it needs no
@@ -16,6 +16,10 @@ local record source_run
   --- [`cosmic.errors`] reads an error's guidance from as the program's build carries it; nil before, and in any run
   --- that is no source run.
   mut pages?: string
+  --- The test module a test worker runs (its module name, `notes_test` for `notes_test.tl`), set before it loads it; nil in any other run.
+  --- A test's database records a `main` (its closure store the project's program's, where the project has one), though
+  --- the test is no built program: [`cosmic.web.assets`] reads its static files from disk all the same.
+  mut test?: string
 end
 
 local state: source_run = {}

@@ -109,18 +109,36 @@ end
 
 --- Calls `fn` as a program whose database records `main` as its main
 --- module ("" for the tool, which records none).
-local function as_program(main: string, fn: function())
+local function as_program(main: string, fn: function(), test?: string)
   local real = Store.meta
   Store.meta = function(key: string): string? -- checked: field_fixed
     if key == "main" then return main end
     return real(key)
   end
+  local running = source_run.test
+  source_run.test = test
   local ok, err = pcall(function(): any
     fn()
     return nil -- checked: any_use
   end)
+  source_run.test = running
   Store.meta = real -- checked: field_fixed
   assert(ok, tostring(err))
+end
+
+--- A test is no built program, though its sealed database names the
+--- project's program as `main`: it reads the directory, which its
+--- database holds none of.
+local function test_a_test_of_a_project_with_a_program_reads_the_directory(tmp: string)
+  assert(source_run.test == "cosmic.web.assets_test", tostring(source_run.test))
+  assert(Fs.write(tmp .. "/a.txt", "x"))
+  local lines: mut {string} = {}
+  local logged = function(text: string) lines[#lines + 1] = text end
+  as_program("cmd.site.main", function()
+    local source = Assets.default({ root = tmp, log = logged })
+    assert(source:dynamic() and assert(source:get("a.txt")).data == "x")
+    assert(#lines == 1 and assert(lines[1]):find("not a built program", 1, true) ~= nil, lines[1])
+  end, "cosmic.web.assets_test")
 end
 
 local function test_default_reads_the_directory_in_dev_and_for_a_program_not_built(tmp: string)
