@@ -1568,6 +1568,27 @@ local function test_linker_identity_keeps_core_c_no_link_runs()
       return source, ""
     end }))
   assert(fresh[3] == carried, "a boot names the code that finds links otherwise than a tool that carries it")
+  -- Staged and not parsed, as a boot finds links: an edit to link_files names the whole tree, so an edit to what it
+  -- requires before any parse moves the name again.
+  local function staged_only(): string
+    local handle = assert(work.open(root))
+    assert(work.stage(handle, { own = true }))
+    local found = assert(identity.links_code(handle.db))
+    work.close(handle)
+    return found
+  end
+  assert(Fs.write(root .. "/internal/build/link_files.tl",
+    "local c_tokens = require(\"internal.build.c_tokens\")\nlocal record link_files\nend\n" ..
+      "link_files.c_tokens = c_tokens\nlink_files.x = 1\nreturn link_files\n"))
+  local unparsed = staged_only()
+  assert(unparsed ~= fresh[3] and unparsed:find("unparsed ", 1, true) == 1, unparsed)
+  assert(Fs.write(root .. "/internal/build/c_tokens.tl", "local record c_tokens\nend\nc_tokens.y = 2\nreturn c_tokens\n"))
+  assert(staged_only() ~= unparsed, "an edit to internal.build.c_tokens before any parse kept the name")
+  assert(Fs.write(root .. "/internal/build/c_tokens.tl", "local record c_tokens\nend\nreturn c_tokens\n"))
+  assert(Fs.write(root .. "/internal/build/link_files.tl",
+    "local c_tokens = require(\"internal.build.c_tokens\")\nlocal record link_files\nend\n" ..
+      "link_files.c_tokens = c_tokens\nreturn link_files\n"))
+  assert(staged_only() == fresh[3], "the tree as it was parsed names the code as it did")
   assert(Fs.write(root .. "/core/bigint.c", "int bigint; /* edited */\n"))
   local bigint = hashes()
   assert(bigint[1] ~= fresh[1], "an edit to core/bigint.c did not move the image hash")

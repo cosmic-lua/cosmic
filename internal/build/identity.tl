@@ -849,13 +849,32 @@ end
 --- or a C header, has none, as in a binary). A tool names that code the same way by what it
 --- carries ([`internal.build.work`]'s `links_finder`), so a boot, which runs the tree's own code, names it by this: an
 --- edit elsewhere, to the core's C or another module, reads no file's links again, nor does the next tool the tree's
---- code is the same in. A module whose source moved since it was parsed has no `requires` yet, so the walk may stop at
---- it: its own text moved the identity then, and the next stage, which has them, moves it again rather than hold rows
---- found by code it did not name.
+--- code is the same in. Where a module the walk reaches has a source not yet parsed, it names the tree's whole hash
+--- instead (`unparsed`), since the walk may have stopped there.
 function identity.links_code(db: Database): string?, string
   local names, trouble = CodeWalk.reach(CodeWalk.links, requires_in(db))
   if names == nil then
     return nil, tostring(trouble)
+  end
+  -- A module whose source has not been parsed has no `requires` yet, so the walk may have stopped at it; and a build
+  -- that ends before it parses would leave it so through an edit to a module it requires. The tree's whole hash then
+  -- names the code, which any edit moves.
+  local slots: mut {string} = {}
+  local values: mut {Sqlite.Value} = {}
+  for index, name in ipairs(names) do
+    slots[#slots + 1] = "?" .. tostring(index)
+    values[#values + 1] = text(name)
+  end
+  local unparsed, unparsed_trouble = db:rows("SELECT count(*) FROM inputs i WHERE i.path IN (" ..
+      table.concat(slots, ", ") .. ") AND i.file GLOB '*.tl' AND i.file NOT GLOB '*.d.tl' AND " ..
+      "NOT EXISTS (SELECT 1 FROM parsed p WHERE p.source_hash = i.source_hash)", values)
+  if unparsed == nil then
+    return nil, tostring(unparsed_trouble)
+  end
+  if assert(unparsed[1], "a count answers one row"):integer(1) > 0 then
+    local whole, whole_trouble = identity.hash_over(db, "1")
+    if whole == nil then return nil, whole_trouble end
+    return "unparsed " .. whole, ""
   end
   return CodeHash.identity({ names = names, source = function(name: string): string?, string
     local rows, rows_trouble = db:rows("SELECT source FROM inputs WHERE path = ?1 AND file GLOB '*.tl' AND file NOT GLOB '*.d.tl' LIMIT 1",
