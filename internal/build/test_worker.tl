@@ -237,6 +237,9 @@ local record worker
     --- Whether the run is checked (`--check-types`): a report that does not say its hooks are the
     --- harness's fails its test.
     checks?: boolean
+    --- Where the worker's processes waited as it ran past its deadline ([`worker.waited`]), "" or nil for not
+    --- known.
+    waited?: string
   end
 
   --- A finished worker's verdict: its report, nil where there is none,
@@ -1713,6 +1716,124 @@ local function unkeyed(modules: {string}, carried: {string:boolean},
   return out
 end
 
+--- What a process waiting in the kernel at a function of this name is doing, said for a reader of a timed-out
+--- test; a name not here is said as it is.
+local waits_in: {string:string} = {
+  wait_for_partner = "opening a FIFO that no process has open at its other end",
+  pipe_read = "waiting to read a pipe",
+  pipe_write = "waiting to write a full pipe",
+  hrtimer_nanosleep = "sleeping",
+  do_nanosleep = "sleeping",
+  do_wait = "waiting for a child to end",
+  kernel_wait4 = "waiting for a child to end",
+  futex_wait_queue = "waiting on a lock or another thread (a futex)",
+  futex_wait_queue_me = "waiting on a lock or another thread (a futex)",
+  do_epoll_wait = "polling descriptors",
+  ep_poll = "polling descriptors",
+  do_sys_poll = "polling descriptors",
+  do_select = "polling descriptors",
+  unix_stream_read_generic = "reading a Unix socket",
+  sk_wait_data = "reading a socket",
+  inet_csk_accept = "accepting on a socket",
+  locks_lock_inode_wait = "waiting for a file lock",
+  flock_lock_inode_wait = "waiting for a file lock",
+}
+
+--- The name, state, parent, process group and session of the process `/proc/<pid>/stat` (`stat`) says, nil where it
+--- is not of that form: the name is between the first `(` and the last `)`, which the name itself may hold.
+local function stat_of(stat: string): {comm: string, state: string, parent: integer, group: integer, session: integer}?
+  local open = stat:find("(", 1, true)
+  local close: integer? = nil
+  for at = #stat, 1, -1 do
+    if stat:byte(at) == 41 then
+      close = at
+      break
+    end
+  end
+  if open == nil or close == nil or close < open then return nil end
+  local state, parent, group, session = stat:sub(close + 1):match("^ (%S+) (%d+) (%d+) (%d+)")
+  if state == nil or parent == nil or group == nil or session == nil then return nil end
+  return { comm = stat:sub(open + 1, close - 1), state = state, parent = math.tointeger(tonumber(parent)) or 0,
+    group = math.tointeger(tonumber(group)) or 0, session = math.tointeger(tonumber(session)) or 0 }
+end
+
+--- Where the processes of the worker `pid` wait as it runs past its deadline, read from `proc` (default "/proc"):
+--- for each of its tree -- its descendants, and those in its process group or session, which an orphan of the tree
+--- stays in -- that started none of the others, its name and pid, and the kernel function it waits in
+--- (`/proc/<pid>/wchan`), with what that means where [`waits_in`] knows, or that it was running. "" where there is no
+--- such `proc` (not Linux) or the worker is gone. At most three are said.
+function worker.waited(pid: integer, proc?: string): string
+  local root = proc or "/proc"
+  local names, _ = Fs.list(root)
+  if names == nil then return "" end
+  local children: mut {integer:mut {integer}} = {}
+  local about: mut {integer:{comm: string, state: string}} = {}
+  -- A process its tree left, which the runner or a sandbox's init adopted, is still in the worker's group or session.
+  local queue: mut {integer} = {}
+  for _, name in ipairs(names) do
+    local each = name:match("^%d+$") and math.tointeger(tonumber(name))
+    if each ~= nil then
+      local stat, _ = Fs.read(root .. "/" .. name .. "/stat")
+      if stat ~= nil then
+        local read = stat_of(stat)
+        if read ~= nil then
+          about[each] = { comm = read.comm, state = read.state }
+          if each ~= pid and (read.group == pid or read.session == pid) then
+            queue[#queue + 1] = each
+          end
+          local siblings = children[read.parent] or {}
+          siblings[#siblings + 1] = each
+          children[read.parent] = siblings
+        end
+      end
+    end
+  end
+  if about[pid] == nil then return "" end
+  table.insert(queue, 1, pid)
+  local leaves: mut {integer} = {}
+  -- A snapshot of /proc read as processes come and go can hold a cycle of reused pids: each is walked once.
+  local seen: mut {integer:boolean} = {}
+  local at = 1
+  while queue[at] ~= nil do
+    local this = assert(queue[at])
+    at = at + 1
+    if seen[this] ~= true then
+      seen[this] = true
+      local below = children[this]
+      if below == nil then
+        leaves[#leaves + 1] = this
+      else
+        for _, child in ipairs(below) do
+          queue[#queue + 1] = child
+        end
+      end
+    end
+  end
+  table.sort(leaves)
+  local said: mut {string} = {}
+  for _, leaf in ipairs(leaves) do
+    if #said == 3 then
+      said[#said + 1] = "and " .. tostring(#leaves - 3) .. " more"
+      break
+    end
+    local stated = assert(about[leaf])
+    local comm, state = stated.comm, stated.state
+    local read, _ = Fs.read(root .. "/" .. tostring(leaf) .. "/wchan")
+    local wchan = (read or ""):match("^%s*(.-)%s*$") or ""
+    local doing: string
+    if state == "R" then
+      doing = "was running"
+    elseif wchan ~= "" and wchan ~= "0" then
+      local meaning = waits_in[wchan]
+      doing = "waited in the kernel at " .. wchan .. (if meaning ~= nil then ", " .. meaning else "" end)
+    else
+      doing = "was in state " .. state
+    end
+    said[#said + 1] = comm .. " (pid " .. tostring(leaf) .. ") " .. doing
+  end
+  return table.concat(said, "; ")
+end
+
 local function ending(result: Child.Result): string
   local signal = result.signal
   if signal ~= nil then return "was killed by signal " .. tostring(signal) end
@@ -1734,9 +1855,11 @@ function worker.judge(judging: worker.Judging): worker.Judgement
       message = "the test process could not be supervised: " .. judging.trouble }
   end
   if result.timed_out then
+    local waited = judging.waited or ""
     return { passed = false, skipped = "", message = "timed out after " ..
         tostring(judging.timeout_ns // SECOND_NS) .. " s; " ..
-        (if judging.sandboxed then "its pid namespace" else "its process group" end) .. " was ended" }
+        (if judging.sandboxed then "its pid namespace" else "its process group" end) .. " was ended" ..
+        (if waited ~= "" then "\n  as it ran out: " .. waited else "" end) }
   end
   local captured = result.captured[worker.report_fd]
   local report: worker.Report? = nil

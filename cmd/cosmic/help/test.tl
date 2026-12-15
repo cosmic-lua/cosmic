@@ -135,7 +135,7 @@ local command: Flags.Command = {
         "files outside the checkout" },
     ["--binary"] = { value = "binary", about = "with --against: the new side's cosmic (default: this one)" },
     ["--show-output"] = { about = "also list what a passing test printed, beneath it; a test " ..
-        "that stands is not run and prints nothing (--all runs it)" },
+        "that stands is not run and prints nothing, unless the line names its file or the test (--all runs every one)" },
     ["--no-shared"] = { about = "stand on no verdict another checkout reached; what " ..
         "this run reaches is still shared (COSMIC_TEST_NO_SHARED=1)" },
     ["--bail"] = { about = "start no test after the first failure; those already running " ..

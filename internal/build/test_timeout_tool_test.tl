@@ -8,6 +8,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 --- The program itself, which its tests start. A test that runs `cosmic test`
 --- takes minutes where the host is loaded.
@@ -126,6 +127,26 @@ end
   assert(text:find("1 of 2 tests failed", 1, true), text)
   assert(text:find("test: FAIL  suite.plain_test test_sleeps: timed out after 1 s", 1, true), text)
   assert(not text:find("FAIL  suite.starts_test", 1, true), text)
+end
+
+--- A test that runs out of time says where its processes waited: one that opens a FIFO no process writes waits in the
+--- kernel at wait_for_partner, which the line says, with what it means. Only Linux has a /proc to read it from.
+local function test_a_test_that_runs_out_says_where_it_waited(tmp: string)
+  local names = assert(sys.uname())
+  if names.sysname ~= "Linux" then Test.skip("only Linux says where a process waits in /proc") end
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root .. "/suite"))
+  assert(Fs.write(root .. "/suite/fifo_test.tl", [[
+
+local function test_opens_a_fifo(tmp: string)
+  assert(require("cosmic.sys").mkfifo(tmp .. "/pipe"))
+  local _, _ = require("cosmic.fs").read(tmp .. "/pipe")
+end
+]]))
+  local text = invoke(root, tmp .. "/fifo.out", { "--timeout", "1" })
+  assert(text:find("test: FAIL  suite.fifo_test test_opens_a_fifo: timed out after 1 s", 1, true), text)
+  assert(text:find("\n  as it ran out: ", 1, true), text)
+  assert(text:find("waited in the kernel at wait_for_partner, opening a FIFO", 1, true), text)
 end
 
 --- A slowdown that is no whole number from 1 to 20 is refused before any test runs, and the run says why.

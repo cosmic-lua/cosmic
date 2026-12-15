@@ -329,6 +329,19 @@ function test.absent(selectors: {string}, root: string): {string}
   return absent
 end
 
+--- Whether every selector names files of tests, not a directory: a path or module of a file, or a test in one. A
+--- selector of the root (`.`) or of a directory under it selects a part of the tree.
+function test.names_files(selectors: {string}, root: string): boolean
+  if #selectors == 0 then return false end
+  for _, selector in ipairs(selectors) do
+    local path = split(selector)
+    if path == "." then return false end
+    local there, _ = Fs.status(root .. "/" .. path)
+    if there ~= nil and there.is_dir then return false end
+  end
+  return true
+end
+
 --- The module name a refused file would have: its path without `.tl`, the slashes dots. A refusal line carries only the
 --- file, so a selector that names the module is matched against this.
 local function module_of_file(file: string): string
@@ -2406,7 +2419,8 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   local flying = batch.flying
   local deadline = deadline_of(batch)
   if Clock.monotonic_ns() >= deadline then
-    -- Past its deadline: `wait(0)` ends it, and its namespace with it.
+    -- Past its deadline: `wait(0)` ends it, and its namespace with it, once where it waits is read.
+    if flying ~= nil then flying.waited = worker.waited(handle.pid) end
     local result, stop_trouble = handle:wait(0)
     if result == nil then local _, _ = handle:close() end
     local guard = run.guard
@@ -2487,7 +2501,8 @@ local function serve(run: JobRun)
       collect(run, job, nil, trouble)
     elseif Clock.monotonic_ns() >= assert(job.deadline_ns) then
       -- Past its deadline: `wait(0)` ends it, and says why when the
-      -- guard's signal came first. `close` makes sure it is gone.
+      -- guard's signal came first. `close` makes sure it is gone. Where it waits is read first.
+      job.waited = worker.waited(handle.pid)
       local result, stop_trouble = handle:wait(0)
       if result == nil then local _, _ = handle:close() end
       if result == nil and guard ~= nil and guard:cancelled() ~= 0 then

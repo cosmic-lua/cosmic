@@ -279,6 +279,10 @@ local function test_a_worker_without_a_report_fails_its_test()
   local late = worker.judge({ result = { ok = false, timed_out = true, truncated = false,
     captured = {} }, trouble = "", timeout_ns = Clock.seconds(30), sandboxed = true })
   assert(late.message == "timed out after 30 s; its pid namespace was ended", late.message)
+  local placed = worker.judge({ result = { ok = false, timed_out = true, truncated = false,
+    captured = {} }, trouble = "", timeout_ns = Clock.seconds(30), sandboxed = false, waited = "cat (pid 7) was running" })
+  assert(placed.message == "timed out after 30 s; its process group was ended\n  as it ran out: cat (pid 7) was running",
+    placed.message)
   local crashed = worker.judge({ result = { ok = false, signal = 9, timed_out = false,
     truncated = false, captured = {} }, trouble = "", timeout_ns = Clock.seconds(1), sandboxed = false })
   assert(crashed.message == "the test process was killed by signal 9 before it reported " ..
@@ -516,4 +520,41 @@ local function test_a_forking_workers_records_are_read_whole_or_not_at_all()
     assert(worker.record_at(text:sub(1, cut), result_from) == nil, "a result cut at " .. tostring(cut))
   end
   assert(assert(worker.record_at(text:sub(1, result_to), result_from)).kind == "result")
+end
+
+--- Where a timed-out worker's processes waited is read from /proc: each process of its tree that started none of the
+--- others, by the kernel function it waits in and what that means, or that it was running. An orphan still in the
+--- worker's group is said; a process outside the tree is not, a name may hold a parenthesis, and with no /proc nothing is.
+local function test_where_a_timed_out_worker_waited_is_read_from_its_processes(tmp: string)
+  local proc = tmp .. "/proc"
+  local function process(pid: integer, comm: string, state: string, parent: integer, wchan: string, group: integer)
+    local dir = proc .. "/" .. tostring(pid)
+    assert(Fs.mkdirs(dir))
+    assert(Fs.write(dir .. "/stat", tostring(pid) .. " (" .. comm .. ") " .. state .. " " .. tostring(parent) ..
+        " " .. tostring(group) .. " " .. tostring(group) .. " 0 -1\n"))
+    assert(Fs.write(dir .. "/wchan", wchan))
+  end
+  process(10, "cosmic", "S", 1, "do_wait", 10)
+  process(11, "sh (x)", "S", 10, "do_wait", 10)
+  process(12, "cat", "S", 11, "wait_for_partner", 10)
+  process(13, "loop", "R", 10, "0", 10)
+  process(14, "odd", "D", 10, "some_kernel_fn", 10)
+  process(20, "elsewhere", "S", 1, "pipe_read", 20)
+  assert(Fs.mkdirs(proc .. "/self"))
+  local said = worker.waited(10, proc)
+  assert(said == "cat (pid 12) waited in the kernel at wait_for_partner, opening a FIFO that no process has open " ..
+      "at its other end; loop (pid 13) was running; odd (pid 14) waited in the kernel at some_kernel_fn", said)
+  process(15, "quiet", "S", 10, "0", 10)
+  assert(worker.waited(10, proc):find("; and 1 more", 1, true), worker.waited(10, proc))
+  assert(worker.waited(15, proc) == "quiet (pid 15) was in state S", worker.waited(15, proc))
+  assert(worker.waited(99, proc) == "")
+  -- An orphan its tree left, adopted by pid 1, is still in the worker's group; a cycle of reused pids ends.
+  process(30, "root", "S", 1, "do_wait", 30)
+  process(31, "orphan", "S", 1, "pipe_read", 30)
+  process(32, "a", "S", 33, "do_wait", 32)
+  process(33, "b", "S", 32, "do_wait", 32)
+  assert(worker.waited(30, proc) == "root (pid 30) waited in the kernel at do_wait, waiting for a child to end; " ..
+      "orphan (pid 31) waited in the kernel at pipe_read, waiting to read a pipe", worker.waited(30, proc))
+  assert(worker.waited(32, proc) == "", worker.waited(32, proc))
+  assert(worker.waited(10, tmp .. "/none") == "")
 end

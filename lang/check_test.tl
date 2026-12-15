@@ -1505,21 +1505,32 @@ local function codes_of(source: string, modules?: {string: string}): string
   return Programs.codes(r)
 end
 
+--- Checks that checking `source` (with `modules`) gives exactly `want`, the codes [`codes_of`] gives, and says the codes it
+--- gave where they differ, with the source.
+local function expect_codes(source: string, want: string, modules?: {string: string})
+  local got = codes_of(source, modules)
+  assert(got == want, "want \"" .. want .. "\", got \"" .. got .. "\" in\n" .. source)
+end
+
+--- The library the checker's test programs are checked against declares the common string functions, so a program
+--- that calls one is not refused for a field the library lacks.
+local function test_the_programs_library_has_the_common_string_functions()
+  expect_codes("local s: string = string.rep(\"ab\", 3, \",\")\nlocal n: integer = string.len(s)\n" ..
+      "print(string.lower(s), string.reverse(s), n, string.byte(s, 1), string.char(65))\n", "")
+end
+
 --- `assert` raises for false as for nil, so its first argument is held to the rule of a condition where it is an optional
 --- that may hold a boolean: a name, a field, an index read, the first value of a call, and a union with `boolean` in it.
 local function test_assert_of_an_optional_that_may_hold_a_boolean_is_refused()
   local pair = "local function g(): boolean?, string\n  return nil, \"none\"\nend\n"
-  assert(codes_of("local function f(x: boolean?)\n  assert(x)\nend\n") == "condition_type")
-  assert(codes_of("local record R\n  flag: boolean?\nend\nlocal function f(r: R)\n  assert(r.flag, \"unset\")\nend\n") ==
-      "condition_type")
-  assert(codes_of("local function f(flags: {boolean})\n  assert(flags[1])\nend\n") == "condition_type")
-  assert(codes_of("local function f(flags: {boolean})\n  if assert(flags[1]) then\n    print(1)\n  end\nend\n") ==
-      "condition_type")
-  assert(codes_of("local function f(seen: {string: boolean}, k: string)\n  assert(seen[k], k)\nend\n") == "condition_type")
-  assert(codes_of(pair .. "print(assert(g()))\n") == "condition_type")
-  assert(codes_of("local function f(v: (boolean | string)?)\n  assert(v)\nend\n") == "condition_type")
-  assert(codes_of("local type V = boolean | number | string | {V}\nlocal function f(v: V?)\n  assert(v)\nend\n") ==
-      "condition_type")
+  expect_codes("local function f(x: boolean?)\n  assert(x)\nend\n", "condition_type")
+  expect_codes("local record R\n  flag: boolean?\nend\nlocal function f(r: R)\n  assert(r.flag, \"unset\")\nend\n", "condition_type")
+  expect_codes("local function f(flags: {boolean})\n  assert(flags[1])\nend\n", "condition_type")
+  expect_codes("local function f(flags: {boolean})\n  if assert(flags[1]) then\n    print(1)\n  end\nend\n", "condition_type")
+  expect_codes("local function f(seen: {string: boolean}, k: string)\n  assert(seen[k], k)\nend\n", "condition_type")
+  expect_codes(pair .. "print(assert(g()))\n", "condition_type")
+  expect_codes("local function f(v: (boolean | string)?)\n  assert(v)\nend\n", "condition_type")
+  expect_codes("local type V = boolean | number | string | {V}\nlocal function f(v: V?)\n  assert(v)\nend\n", "condition_type")
   local named = first_error("local function f(x: boolean?)\n  assert(x)\nend\n", "condition_type")
   assert(has(named.msg, "`x` is `boolean?`: nil and false would not be told apart"), named.msg)
   assert(has(named.fix, "`assert(x ~= nil)` that it is there, or `assert(x == true)` that it is true"), named.fix)
@@ -1540,20 +1551,20 @@ local function test_assert_of_an_optional_that_may_hold_a_boolean_is_refused()
   local cut = first_error(pair .. "assert(g(), \"none\")\n", "condition_type")
   assert(has(cut.fix, "`local value = g()`") and has(cut.fix, "`assert(value ~= nil, ...)`"), cut.fix)
   -- Each fix, written as it says, checks.
-  assert(codes_of(pair .. "local value, reason = g()\nassert(value ~= nil, reason)\nassert(value == true, reason)\n") == "")
-  assert(codes_of(one .. "local value = h()\nassert(value ~= nil)\nassert(value == true)\n") == "")
-  assert(codes_of("local function f(x: boolean?)\n  assert(x ~= nil)\n  assert(x == true)\nend\n") == "")
+  expect_codes(pair .. "local value, reason = g()\nassert(value ~= nil, reason)\nassert(value == true, reason)\n", "")
+  expect_codes(one .. "local value = h()\nassert(value ~= nil)\nassert(value == true)\n", "")
+  expect_codes("local function f(x: boolean?)\n  assert(x ~= nil)\n  assert(x == true)\nend\n", "")
 end
 
 --- A `true?` (an effect's `(true) | (nil, Failure)`) holds no false, so it is a condition like any optional. Of `and` and
 --- `or`, the right operand is the one whose value is asked: an optional that may hold false there is still refused.
 local function test_a_true_optional_is_a_condition_and_the_right_operand_is_held_to_the_rule()
   local head = "local function f(ok: true?, flag: boolean?, n: integer?)\n"
-  assert(codes_of(head .. "  if ok then\n  end\n  assert(ok)\nend\n") == "")
-  assert(codes_of(head .. "  if ok and n == nil then\n  end\n  assert(ok and n == nil)\nend\n") == "")
-  assert(codes_of(head .. "  if ok and flag then\n  end\nend\n") == "condition_type")
-  assert(codes_of(head .. "  if ok or flag then\n  end\nend\n") == "condition_type")
-  assert(codes_of(head .. "  assert(ok and flag)\nend\n") == "condition_type")
+  expect_codes(head .. "  if ok then\n  end\n  assert(ok)\nend\n", "")
+  expect_codes(head .. "  if ok and n == nil then\n  end\n  assert(ok and n == nil)\nend\n", "")
+  expect_codes(head .. "  if ok and flag then\n  end\nend\n", "condition_type")
+  expect_codes(head .. "  if ok or flag then\n  end\nend\n", "condition_type")
+  expect_codes(head .. "  assert(ok and flag)\nend\n", "condition_type")
 end
 
 --- The fix of a value that may be nil sends none that may hold a boolean to `assert(x)`, which is refused in turn: it is
@@ -1576,9 +1587,9 @@ local function test_the_fix_of_an_optional_that_may_hold_a_boolean_names_no_bare
     "nil_not_allowed")
   assert(has(call.fix, "`local v = h()!`") and not has(call.fix, "assert(h())"), call.fix)
   -- Written as the fixes say, each checks.
-  assert(codes_of("local function f(flags: {boolean}): boolean\n  return flags[1]!\nend\n") == "")
-  assert(codes_of("local function f(seen: {string: boolean}, k: string): boolean\n  return seen[k]!\nend\n") == "")
-  assert(codes_of("local function f(x: boolean?): boolean\n  return x!\nend\n") == "")
+  expect_codes("local function f(flags: {boolean}): boolean\n  return flags[1]!\nend\n", "")
+  expect_codes("local function f(seen: {string: boolean}, k: string): boolean\n  return seen[k]!\nend\n", "")
+  expect_codes("local function f(x: boolean?): boolean\n  return x!\nend\n", "")
   -- A value that holds no boolean is taken with `assert` as before.
   local whole = first_error("local function f(xs: {integer}): integer\n  return xs[1]\nend\n", "index_may_be_nil")
   assert(has(whole.fix, "`Array.at(xs, 1)`") and has(whole.fix, "or `xs[1]!`"), whole.fix)
@@ -1592,14 +1603,14 @@ end
 --- What `assert` takes as before: a boolean, an optional that holds no boolean, a value and its reason, an effect and its
 --- reason, and the two tests the refusal sends an optional boolean to, each of which leaves it not nil.
 local function test_assert_of_a_boolean_or_of_an_optional_with_no_boolean_stands()
-  assert(codes_of("local function f(b: boolean)\n  assert(b)\nend\n") == "")
-  assert(codes_of("local function f(s: string?): string\n  assert(s, \"none\")\n  return s\nend\n") == "")
-  assert(codes_of("local function f(xs: {integer}): integer\n  return assert(xs[1])\nend\n") == "")
-  assert(codes_of("local function g(): integer?, string\n  return nil, \"none\"\nend\nprint(assert(g()))\n") == "")
-  assert(codes_of("local function w(): boolean, string\n  return true, \"\"\nend\nassert(w())\n") == "")
-  assert(codes_of("local function f(x: boolean?): boolean\n  assert(x ~= nil)\n  return x\nend\n") == "")
-  assert(codes_of("local function f(x: boolean?): boolean\n  assert(x == true, \"unset\")\n  return x\nend\n") == "")
-  assert(codes_of("local function f(flags: {boolean}): boolean\n  assert(flags[1] ~= nil)\n  return flags[1]\nend\n") == "")
+  expect_codes("local function f(b: boolean)\n  assert(b)\nend\n", "")
+  expect_codes("local function f(s: string?): string\n  assert(s, \"none\")\n  return s\nend\n", "")
+  expect_codes("local function f(xs: {integer}): integer\n  return assert(xs[1])\nend\n", "")
+  expect_codes("local function g(): integer?, string\n  return nil, \"none\"\nend\nprint(assert(g()))\n", "")
+  expect_codes("local function w(): boolean, string\n  return true, \"\"\nend\nassert(w())\n", "")
+  expect_codes("local function f(x: boolean?): boolean\n  assert(x ~= nil)\n  return x\nend\n", "")
+  expect_codes("local function f(x: boolean?): boolean\n  assert(x == true, \"unset\")\n  return x\nend\n", "")
+  expect_codes("local function f(flags: {boolean}): boolean\n  assert(flags[1] ~= nil)\n  return flags[1]\nend\n", "")
 end
 
 --- What equals `true` or `false` is not nil, in the arm where it is equal and after an `assert` of it. What differs from
@@ -1619,17 +1630,16 @@ local function test_a_place_equal_to_true_or_false_is_not_nil_where_it_is_equal(
     assert(arm(test, false) == "", test .. ": " .. arm(test, false))
     assert(arm(test, true) == "nil_not_allowed", test .. ": " .. arm(test, true))
   end
-  assert(codes_of("local function f(x: boolean?): boolean\n  assert(x ~= true)\n  return x\nend\n") == "nil_not_allowed")
-  assert(codes_of("local function f(x: boolean?, y: boolean?): boolean\n  assert(x == true)\n  return y\nend\n") ==
-      "nil_not_allowed")
+  expect_codes("local function f(x: boolean?): boolean\n  assert(x ~= true)\n  return x\nend\n", "nil_not_allowed")
+  expect_codes("local function f(x: boolean?, y: boolean?): boolean\n  assert(x == true)\n  return y\nend\n", "nil_not_allowed")
   -- Only a literal is known not to be nil, and only a place is narrowed: a variable and a call narrow nothing.
-  assert(codes_of("local function f(x: boolean?, y: boolean): boolean\n  if x == y then\n    return x\n  end\n" ..
-      "  return false\nend\n") == "nil_not_allowed")
-  assert(codes_of("local function f(x: boolean?, g: function(): boolean?): boolean\n  if g() == true then\n    return x\n" ..
-      "  end\n  return false\nend\n") == "nil_not_allowed")
+  expect_codes("local function f(x: boolean?, y: boolean): boolean\n  if x == y then\n    return x\n  end\n" ..
+      "  return false\nend\n", "nil_not_allowed")
+  expect_codes("local function f(x: boolean?, g: function(): boolean?): boolean\n  if g() == true then\n    return x\n" ..
+      "  end\n  return false\nend\n", "nil_not_allowed")
   -- An optional union loses its nil alone.
-  assert(codes_of("local function f(v: (boolean | string)?): boolean | string\n  if v == false then\n    return v\n  end\n" ..
-      "  return \"\"\nend\n") == "")
+  expect_codes("local function f(v: (boolean | string)?): boolean | string\n  if v == false then\n    return v\n  end\n" ..
+      "  return \"\"\nend\n", "")
   -- An element read of an array is there where it equals one.
   local element = codes_of("local function f(flags: {boolean}): boolean\n  if flags[1] == true then\n    return flags[1]\n" ..
       "  end\n  return false\nend\n")
@@ -1640,21 +1650,21 @@ local TAILED <const> = "local tailed: function(): string... = function() end\n"
 
 local function test_a_pragma_comment_changes_nothing_a_call_is_held_to_its_declared_arity()
   local call = "local function f(a: integer)\nend\nf(1, 2)\n"
-  assert(codes_of(call) == "arity")
-  assert(codes_of("--#pragma arity off\n" .. call) == "arity")
-  assert(codes_of("--#pragma arity off\nlocal function f(a: integer)\nend\n--#pragma\nf()\n") == "arity")
-  assert(codes_of("--#pragma arity off\nlocal function f(a: integer)\nend\nf(1)\n") == "")
+  expect_codes(call, "arity")
+  expect_codes("--#pragma arity off\n" .. call, "arity")
+  expect_codes("--#pragma arity off\nlocal function f(a: integer)\nend\n--#pragma\nf()\n", "arity")
+  expect_codes("--#pragma arity off\nlocal function f(a: integer)\nend\nf(1)\n", "")
 end
 
 local function test_the_arms_of_an_if_expression_are_held_to_the_type_the_position_wants_when_they_have_no_join()
   local head = "local b: boolean = true\nlocal enum Color \"red\" \"green\" end\n"
-  assert(codes_of(head .. "local x: string = if b then 1 else \"a\" end\n") == "not_assignable")
-  assert(codes_of(head .. "local x: string = if b then \"a\" elseif b then 2 else 3 end\n") == "not_assignable not_assignable")
-  assert(codes_of(head .. "local x: integer? = if b then 1 else nil end\n") == "")
+  expect_codes(head .. "local x: string = if b then 1 else \"a\" end\n", "not_assignable")
+  expect_codes(head .. "local x: string = if b then \"a\" elseif b then 2 else 3 end\n", "not_assignable not_assignable")
+  expect_codes(head .. "local x: integer? = if b then 1 else nil end\n", "")
   -- the position's type reaches the arms: a string is a member of the enum or it is not
-  assert(codes_of(head .. "local c: Color = if b then \"red\" else \"blue\" end\n") == "enum_member")
-  assert(codes_of(head .. "local c: Color = if b then \"red\" else \"green\" end\n") == "")
-  assert(codes_of("local function f(a: any)\nend\nlocal b: boolean = true\nf(if b then 1 else \"a\" end)\n") == "arms_differ")
+  expect_codes(head .. "local c: Color = if b then \"red\" else \"blue\" end\n", "enum_member")
+  expect_codes(head .. "local c: Color = if b then \"red\" else \"green\" end\n", "")
+  expect_codes("local function f(a: any)\nend\nlocal b: boolean = true\nf(if b then 1 else \"a\" end)\n", "arms_differ")
 end
 
 local function test_an_or_or_and_whose_left_operand_is_never_adds_no_type_and_no_refusal()
@@ -1682,21 +1692,21 @@ local function test_a_write_through_a_union_takes_a_field_every_member_declares_
       "local function f(u: A | B, o: (A | B)?, s: string)\n"
   end
   local alike = union("mut x: string", "mut x: string")
-  assert(codes_of(alike .. "  u.x = \"written\"\nend\n") == "")
-  assert(codes_of(alike .. "  u.x = 1\nend\n") == "not_assignable")
-  assert(codes_of(alike .. "  o.x = \"written\"\nend\n") == "nil_not_allowed")
-  assert(codes_of(alike .. "  u.kind = \"a\"\nend\n") == "field_fixed")
-  assert(codes_of(alike .. "  s.upper = nil\nend\n") == "field_fixed")
-  assert(codes_of(union("mut x: string", "x: string") .. "  u.x = \"wrong\"\nend\n") == "field_fixed")
-  assert(codes_of(union("mut x: string", "mut x: integer") .. "  u.x = \"wrong\"\nend\n") == "field_fixed")
-  assert(codes_of(union("mut x: string", "mut y: string") .. "  u.x = \"wrong\"\nend\n") == "field_unknown")
+  expect_codes(alike .. "  u.x = \"written\"\nend\n", "")
+  expect_codes(alike .. "  u.x = 1\nend\n", "not_assignable")
+  expect_codes(alike .. "  o.x = \"written\"\nend\n", "nil_not_allowed")
+  expect_codes(alike .. "  u.kind = \"a\"\nend\n", "field_fixed")
+  expect_codes(alike .. "  s.upper = nil\nend\n", "field_fixed")
+  expect_codes(union("mut x: string", "x: string") .. "  u.x = \"wrong\"\nend\n", "field_fixed")
+  expect_codes(union("mut x: string", "mut x: integer") .. "  u.x = \"wrong\"\nend\n", "field_fixed")
+  expect_codes(union("mut x: string", "mut y: string") .. "  u.x = \"wrong\"\nend\n", "field_unknown")
   -- A class member, and a generic one whose field is the same type once its argument is put in.
   local mixed = "local enum AK \"a\" end\nlocal enum CK \"c\" end\nlocal enum BK \"b\" end\n" ..
     "local record A\n  kind: AK\n  mut x: string\nend\nlocal class C\n  kind: CK\n  mut x: string\nend\n" ..
     "local record Box<T>\n  kind: BK\n  mut x: T\nend\n"
-  assert(codes_of(mixed .. "local function f(u: A | C)\n  u.x = \"s\"\nend\n") == "")
-  assert(codes_of(mixed .. "local function f(u: A | Box<string>)\n  u.x = \"s\"\nend\n") == "")
-  assert(codes_of(mixed .. "local function f(u: A | Box<integer>)\n  u.x = \"s\"\nend\n") == "field_fixed")
+  expect_codes(mixed .. "local function f(u: A | C)\n  u.x = \"s\"\nend\n", "")
+  expect_codes(mixed .. "local function f(u: A | Box<string>)\n  u.x = \"s\"\nend\n", "")
+  expect_codes(mixed .. "local function f(u: A | Box<integer>)\n  u.x = \"s\"\nend\n", "field_fixed")
   local r = Programs.run(union("mut x: string", "x: string") .. "  u.x = \"wrong\"\nend\n")
   -- the program is refused, and the first error carries the fix read below
   local fix = Array.at(r.errors, 1).fix
@@ -1718,25 +1728,25 @@ local function test_the_tail_a_return_ends_in_is_held_to_the_return_list()
   assert(g("string?", "\"a\", tailed()") == "return_arity", g("string?", "\"a\", tailed()"))
   local r = Programs.run("local function g(...: string): string\n  return ...\nend\n")
   assert(#r.before == 0 and Programs.codes(r) == "nil_not_allowed" and has(Array.at(r.errors, 1).fix, "varargs end in nil"))
-  assert(codes_of("local function g(...: string): string?\n  return ...\nend\n") == "")
+  expect_codes("local function g(...: string): string?\n  return ...\nend\n", "")
 end
 
 local function test_the_tail_and_the_lists_of_a_last_item_of_a_literal_are_checked()
-  assert(codes_of(TAILED .. "local xs: {integer} = { tailed() }\n") == "not_assignable")
-  assert(codes_of(TAILED .. "local xs: {string} = { 1, tailed() }\n") == "not_assignable")
-  assert(codes_of(TAILED .. "local xs: {string} = { \"a\", tailed() }\n") == "")
-  assert(codes_of(TAILED .. "local record L is {integer}\nend\nlocal l: L = { tailed() }\n") == "not_assignable")
+  expect_codes(TAILED .. "local xs: {integer} = { tailed() }\n", "not_assignable")
+  expect_codes(TAILED .. "local xs: {string} = { 1, tailed() }\n", "not_assignable")
+  expect_codes(TAILED .. "local xs: {string} = { \"a\", tailed() }\n", "")
+  expect_codes(TAILED .. "local record L is {integer}\nend\nlocal l: L = { tailed() }\n", "not_assignable")
   local lists = "local f: function(): (true, integer) | (false, string) = function() return true, 1 end\n"
-  assert(codes_of(lists .. "local xs = { f() }\n") == "alternatives_as_value")
-  assert(codes_of(lists .. "local xs: {integer} = { f() }\n") == "alternatives_as_value")
-  assert(codes_of(lists .. "local record L is {integer}\nend\nlocal l: L = { f() }\n") == "alternatives_as_value")
+  expect_codes(lists .. "local xs = { f() }\n", "alternatives_as_value")
+  expect_codes(lists .. "local xs: {integer} = { f() }\n", "alternatives_as_value")
+  expect_codes(lists .. "local record L is {integer}\nend\nlocal l: L = { f() }\n", "alternatives_as_value")
 end
 
 local function test_a_local_with_no_type_and_no_value_is_reported()
   local r = Programs.run("local x, y: integer\nlocal z: integer\n")
   assert(Programs.codes(r) == "local_untyped" or Programs.codes(r) == "", Programs.codes(r))
-  assert(codes_of("local x\n") == "local_untyped")
-  assert(codes_of("local x: integer\nlocal y: integer? = nil\n") == "")
+  expect_codes("local x\n", "local_untyped")
+  expect_codes("local x: integer\nlocal y: integer? = nil\n", "")
 end
 
 local function test_a_module_that_returns_a_function_gives_its_importers_the_type_of_the_function()
@@ -1746,12 +1756,12 @@ local function test_a_module_that_returns_a_function_gives_its_importers_the_typ
     typed = "local g: function(string): integer = nil\nreturn g\n",
     plain = "local t = { 1 }\nreturn t\n",
   }
-  assert(codes_of("local f = require(\"f\")\nlocal s: string = f(1)\n", modules) == "not_assignable")
-  assert(codes_of("local f = require(\"f\")\nlocal n: integer = f(1)\n", modules) == "")
-  assert(codes_of("local f = require(\"lit\")\nlocal n: integer = f(\"a\")\n", modules) == "not_assignable")
-  assert(codes_of("local g = require(\"typed\")\nlocal n: integer = g(\"a\")\n", modules) == "")
+  expect_codes("local f = require(\"f\")\nlocal s: string = f(1)\n", "not_assignable", modules)
+  expect_codes("local f = require(\"f\")\nlocal n: integer = f(1)\n", "", modules)
+  expect_codes("local f = require(\"lit\")\nlocal n: integer = f(\"a\")\n", "not_assignable", modules)
+  expect_codes("local g = require(\"typed\")\nlocal n: integer = g(\"a\")\n", "", modules)
   -- a module whose value has no written type is reported where it is returned and where it is required
-  assert(codes_of("local t = require(\"plain\")\n", modules) == "unchecked_binding")
+  expect_codes("local t = require(\"plain\")\n", "unchecked_binding", modules)
   assert(Programs.codes(Programs.run(modules.plain)) == "export_not_declared") -- checked: map_field
 end
 
@@ -1766,8 +1776,8 @@ local function test_a_returned_local_declared_with_a_type_of_an_imported_module_
 end
 
 local function test_a_loop_over_a_call_that_gives_no_iterator_is_reported()
-  assert(codes_of("local function f()\nend\nfor x in f() do\nend\n") == "no_value")
-  assert(codes_of("local f: function(): (true, integer) | (false, string) = function() return true, 1 end\nfor x in f() do\nend\n") == "alternatives_as_value")
+  expect_codes("local function f()\nend\nfor x in f() do\nend\n", "no_value")
+  expect_codes("local f: function(): (true, integer) | (false, string) = function() return true, 1 end\nfor x in f() do\nend\n", "alternatives_as_value")
 end
 
 local function test_a_function_statement_with_no_name_does_not_stop_the_check()
@@ -1778,45 +1788,45 @@ end
 
 local function test_only_a_literal_nil_deletes_a_key_of_a_map()
   local head = "local m: mut {string: integer} = {}\nlocal v: integer? = nil\n"
-  assert(codes_of(head .. "m[\"a\"] = v\n") == "nil_not_allowed")
-  assert(codes_of(head .. "m[\"a\"] = nil\nm[\"b\"] = 1\n") == "")
-  assert(codes_of(head .. "m[\"a\"], m[\"b\"] = nil, v\n") == "nil_not_allowed")
+  expect_codes(head .. "m[\"a\"] = v\n", "nil_not_allowed")
+  expect_codes(head .. "m[\"a\"] = nil\nm[\"b\"] = 1\n", "")
+  expect_codes(head .. "m[\"a\"], m[\"b\"] = nil, v\n", "nil_not_allowed")
 end
 
 local function test_a_write_to_an_array_that_leaves_no_hole_stands()
   local head = "local xs: mut {integer} = {}\nlocal i: integer = 1\nlocal v: integer = 3\n"
   -- the first element: an append where the array is empty, an overwrite where it is not
-  assert(codes_of(head .. "xs[1] = v\nxs[1] = 4\n") == "")
+  expect_codes(head .. "xs[1] = v\nxs[1] = 4\n", "")
   -- the last element goes, and an append at the end is the write that grows
-  assert(codes_of(head .. "xs[#xs] = nil\nxs[#xs + 1] = v\n") == "")
+  expect_codes(head .. "xs[#xs] = nil\nxs[#xs + 1] = v\n", "")
   -- a path of fields that has no call is the same table on both sides
   local record_head = "local record Box\n  mut items: mut {integer}\nend\nlocal box: Box = { items = {} }\n"
-  assert(codes_of(record_head .. "box.items[#box.items] = nil\nbox.items[#box.items + 1] = 1\n") == "")
+  expect_codes(record_head .. "box.items[#box.items] = nil\nbox.items[#box.items + 1] = 1\n", "")
   -- a loop over the keys of the array whose body leaves its length alone writes a value that is not nil at them
-  assert(codes_of(head .. "for n = 1, #xs do\n  xs[n] = n * 2\nend\n") == "")
-  assert(codes_of(head .. "for n = 2, #xs, 2 do\n  xs[n] = v\n  local m = xs[n]\nend\n") == "")
+  expect_codes(head .. "for n = 1, #xs do\n  xs[n] = n * 2\nend\n", "")
+  expect_codes(head .. "for n = 2, #xs, 2 do\n  xs[n] = v\n  local m = xs[n]\nend\n", "")
   -- an inner loop
-  assert(codes_of(head .. "for n = 1, #xs do\n  for m = 1, 2 do\n    xs[n] = m\n  end\nend\n") == "")
+  expect_codes(head .. "for n = 1, #xs do\n  for m = 1, 2 do\n    xs[n] = m\n  end\nend\n", "")
 end
 
 local function test_a_write_that_may_leave_a_hole_is_refused_with_its_fix()
   local head = "local xs: mut {integer} = {}\nlocal i: integer = 1\nlocal v: integer = 3\nlocal m: integer? = nil\n"
-  assert(codes_of(head .. "xs[2] = v\n") == "array_hole")
-  assert(codes_of(head .. "xs[#xs + 2] = v\n") == "array_hole")
-  assert(codes_of(head .. "xs[0] = v\n") == "array_hole")
-  assert(codes_of(head .. "xs[i] = v\n") == "array_hole")
+  expect_codes(head .. "xs[2] = v\n", "array_hole")
+  expect_codes(head .. "xs[#xs + 2] = v\n", "array_hole")
+  expect_codes(head .. "xs[0] = v\n", "array_hole")
+  expect_codes(head .. "xs[i] = v\n", "array_hole")
   -- an element is not taken out of the first place or from the middle, and a nil does not stand for a value
   assert(has(codes_of(head .. "xs[1] = nil\n"), "array_hole"))
   assert(has(codes_of(head .. "xs[1] = m\n"), "array_hole"))
   assert(has(codes_of(head .. "xs[i] = nil\n"), "array_hole"))
   -- the last element is overwritten where there is one, and is no key where the array is empty
-  assert(codes_of(head .. "xs[#xs] = v\n") == "array_hole")
+  expect_codes(head .. "xs[#xs] = v\n", "array_hole")
   -- `#t` at a table other than the one written
   assert(has(codes_of(head .. "local ys: mut {integer} = {}\nys[#xs] = nil\n"), "array_hole"))
   -- a removal and a write in one statement may put the write past the end the removal makes
-  assert(codes_of(head .. "xs[#xs], xs[#xs + 1] = nil, v\n") == "array_hole nil_not_allowed")
+  expect_codes(head .. "xs[#xs], xs[#xs + 1] = nil, v\n", "array_hole nil_not_allowed")
   -- a call can be a different table each time it is evaluated
-  assert(codes_of(head .. "local function pick(): mut {integer}\n  return xs\nend\npick()[#pick() + 1] = v\n") == "array_hole")
+  expect_codes(head .. "local function pick(): mut {integer}\n  return xs\nend\npick()[#pick() + 1] = v\n", "array_hole")
 end
 
 local function test_an_append_in_a_statement_that_calls_stands_only_for_a_table_no_call_can_name()
@@ -1921,8 +1931,8 @@ local function test_a_write_inside_a_range_test_of_its_index_overwrites_only_whi
   -- a read and another write at the index leave the length alone
   assert(guarded("i >= 1 and i <= #xs", "    local old = xs[i]\n    xs[i] = v\n    xs[i] = v + 1") == "")
   -- the guard of an `elseif` arm holds in its block
-  assert(codes_of(head .. "local function put(i: integer)\n  if c then\n  elseif i >= 1 and i <= #xs then\n    xs[i] = v\n" ..
-      "  end\nend\n") == "")
+  expect_codes(head .. "local function put(i: integer)\n  if c then\n  elseif i >= 1 and i <= #xs then\n    xs[i] = v\n" ..
+      "  end\nend\n", "")
   -- refused: one bound alone, a bound that admits 0 or a key past the end, or a bound of another array or local
   assert(guarded("i >= 1", "    xs[i] = v") == "array_hole")
   assert(guarded("i <= #xs", "    xs[i] = v") == "array_hole")
@@ -1935,8 +1945,7 @@ local function test_a_write_inside_a_range_test_of_its_index_overwrites_only_whi
   -- an `or` does not hold both bounds, nor does a negation, nor the `else` of the test
   assert(guarded("i >= 1 and i <= #xs or c", "    xs[i] = v") == "array_hole")
   assert(guarded("not (i < 1) and i <= #xs", "    xs[i] = v") == "array_hole")
-  assert(codes_of(head .. "local function put(i: integer)\n  if i >= 1 and i <= #xs then\n  else\n    xs[i] = v\n  end\nend\n") ==
-      "array_hole")
+  expect_codes(head .. "local function put(i: integer)\n  if i >= 1 and i <= #xs then\n  else\n    xs[i] = v\n  end\nend\n", "array_hole")
   -- a nil, or a value that may be nil, takes an element out of the middle
   assert(has(guarded("i >= 1 and i <= #xs", "    xs[i] = nil"), "array_hole"))
   assert(has(guarded("i >= 1 and i <= #xs", "    xs[i] = m"), "array_hole"))
@@ -1956,8 +1965,7 @@ local function test_a_write_inside_a_range_test_of_its_index_overwrites_only_whi
   -- a function made in the block may run when the array is shorter
   assert(guarded("i >= 1 and i <= #xs", "    local f = function()\n      xs[i] = v\n    end") == "array_hole")
   -- a write after the block is outside the test
-  assert(codes_of(head .. "local function put(i: integer)\n  if i >= 1 and i <= #xs then\n  end\n  xs[i] = v\nend\n") ==
-      "array_hole")
+  expect_codes(head .. "local function put(i: integer)\n  if i >= 1 and i <= #xs then\n  end\n  xs[i] = v\nend\n", "array_hole")
   -- a `number` index is no key of an array, whatever its bounds
   assert(has(codes_of(head .. "local function put(i: number)\n  if i >= 1 and i <= #xs then\n    xs[i] = v\n  end\nend\n"),
     "array_hole"))
@@ -2015,7 +2023,7 @@ local function test_a_loop_that_counts_from_one_and_writes_an_array_it_alone_nam
   assert(fills("for i = 1, n do\n  out[i] = i\n  out[i] = i + 1\n  table.insert(out, 1)\nend\n") == "")
   assert(fills("for i = 1, n do\n  out[i] = i\n  if c then\n    out[i] = f(i)\n  end\nend\n") == "")
   -- two arrays, an inner loop, and a loop in a loop that fills the same array again
-  assert(codes_of(head .. "local other: mut {integer} = {}\nfor i = 1, n do\n  out[i] = i\n  other[i] = f(i)\n  for j = 1, 2 do\n    other[i] = j\n  end\nend\n") == "")
+  expect_codes(head .. "local other: mut {integer} = {}\nfor i = 1, n do\n  out[i] = i\n  other[i] = f(i)\n  for j = 1, 2 do\n    other[i] = j\n  end\nend\n", "")
   assert(fills("for r = 1, 2 do\n  for i = 1, n do\n    out[i] = f(r)\n  end\nend\n") == "")
   assert(fills("while c do\n  local row: mut {integer} = {}\n  for i = 1, n do\n    row[i] = i\n  end\n  c = false\nend\n") == "")
   -- a write at a key that is not the index of the loop is what it was
@@ -2240,8 +2248,7 @@ local function test_a_nil_test_of_an_element_shows_no_more_than_the_key_it_reads
         "    return t[1]\n  end\n  return d\nend\n")
     assert(got == "index_may_be_nil", got .. " for " .. test)
   end
-  assert(codes_of("local function sum<T>(d: T, xs: {T}): T\n  for i = 1, #xs do\n    d = xs[i]\n  end\n  return d\nend\n") ==
-      "index_may_be_nil")
+  expect_codes("local function sum<T>(d: T, xs: {T}): T\n  for i = 1, #xs do\n    d = xs[i]\n  end\n  return d\nend\n", "index_may_be_nil")
 end
 
 -- A value of a class that declares `__tostring` runs code of the program where `tostring` meets it, and that code may shorten
@@ -2319,14 +2326,14 @@ end
 
 local function test_a_call_of_math_given_numbers_leaves_a_fill_loop_a_fill_loop()
   local head = "local u: mut {integer} = { 1, 2, 3 }\nlocal k: integer = 2\nlocal function pick(): integer\n  return 1\nend\n"
-  assert(codes_of(head .. "for i = 1, #u do\n  u[i] = math.max(i, 2)\nend\n") == "")
-  assert(codes_of(head .. "for i = 1, #u do\n  u[i] = math.max(i + 1, #u * 2, -i)\nend\n") == "")
+  expect_codes(head .. "for i = 1, #u do\n  u[i] = math.max(i, 2)\nend\n", "")
+  expect_codes(head .. "for i = 1, #u do\n  u[i] = math.max(i + 1, #u * 2, -i)\nend\n", "")
   -- a name typed as a number is as plain as the index, while a call of a function of the program runs its code
-  assert(codes_of(head .. "for i = 1, #u do\n  u[i] = math.max(i, k)\nend\n") == "")
-  assert(codes_of(head .. "for i = 1, #u do\n  u[i] = math.max(i, pick())\nend\n") == "array_hole")
-  assert(codes_of(head .. "for i = 1, #u do\n  u[i] = pick()\nend\n") == "array_hole")
+  expect_codes(head .. "for i = 1, #u do\n  u[i] = math.max(i, k)\nend\n", "")
+  expect_codes(head .. "for i = 1, #u do\n  u[i] = math.max(i, pick())\nend\n", "array_hole")
+  expect_codes(head .. "for i = 1, #u do\n  u[i] = pick()\nend\n", "array_hole")
   -- a function of `string` given strings runs no code of the program either
-  assert(codes_of(head .. "for i = 1, #u do\n  u[i] = #string.upper(\"a\")\nend\n") == "")
+  expect_codes(head .. "for i = 1, #u do\n  u[i] = #string.upper(\"a\")\nend\n", "")
 end
 
 local function test_no_metamethod_runs_in_the_body_of_a_fill_loop_while_three_refusals_stand()
@@ -2334,12 +2341,12 @@ local function test_no_metamethod_runs_in_the_body_of_a_fill_loop_while_three_re
   local declared = Programs.run("local class C\n  function __add(self)\n  end\nend\n")
   local first = declared.lowered.errors[1]
   assert(first ~= nil and first.code == "class_metamethod")
-  assert(codes_of("local t = setmetatable({}, {})\n") == "setmetatable_call")
+  expect_codes("local t = setmetatable({}, {})\n", "setmetatable_call")
   local got = codes_of("local record R\n  n: integer\nend\nlocal r: R = { n = 1 }\nlocal x = r + r\n")
   assert(got == "operand_type operand_type", got)
   -- a closure made in the loop is refused because a function body has no loop around it, not for what the body does
-  assert(codes_of("local saved: function() = function() end\nlocal u: mut {integer} = { 1, 2, 3 }\nfor i = 1, #u do\n" ..
-      "  saved = function() u[i] = 1 end\nend\n") == "array_hole")
+  expect_codes("local saved: function() = function() end\nlocal u: mut {integer} = { 1, 2, 3 }\nfor i = 1, #u do\n" ..
+      "  saved = function() u[i] = 1 end\nend\n", "array_hole")
 end
 
 local LOOPED <const> = "local record Holder\n  items: {integer}\nend\n" ..
@@ -2410,10 +2417,10 @@ local function test_a_read_at_the_index_of_a_loop_over_the_length_of_the_array_i
   assert(counted("for i = 1, #xs do\n  for j = 1, #xs do\n    total = total + xs[i] * xs[j]\n  end\nend\n") == "")
   assert(counted("for i = 1, #xs do\n  for j = 1, #ys do\n    total = total + xs[i]\n  end\nend\n") == "")
   -- a view parameter, whose elements are views, and a record element
-  assert(codes_of("local function sum(v: {integer}): integer\n  local s = 0\n  for i = 1, #v do\n    s = s + v[i]\n  end\n" ..
-      "  return s\nend\n") == "")
-  assert(codes_of("local record R\n  name: string\nend\nlocal function size(v: {R}): integer\n  local n = 0\n" ..
-      "  for i = 1, #v do\n    n = n + #v[i].name\n  end\n  return n\nend\n") == "")
+  expect_codes("local function sum(v: {integer}): integer\n  local s = 0\n  for i = 1, #v do\n    s = s + v[i]\n  end\n" ..
+      "  return s\nend\n", "")
+  expect_codes("local record R\n  name: string\nend\nlocal function size(v: {R}): integer\n  local n = 0\n" ..
+      "  for i = 1, #v do\n    n = n + #v[i].name\n  end\n  return n\nend\n", "")
   -- an upvalue is a local the loop's function reads
   assert(counted("local function sum(): integer\n  local s = 0\n  for i = 1, #xs do\n    s = s + xs[i]\n  end\n  return s\nend\n" ..
       "total = sum()\n") == "")
@@ -2443,11 +2450,11 @@ local function test_a_read_at_the_index_of_a_loop_over_the_length_of_the_array_i
   assert(counted("for i = 1, #xs do\n  table.insert(ys, xs[i])\n  total = xs[i]\nend\n") == "")
   assert(counted("for i = 1, #xs do\n  table.insert(xs, 1, 0)\n  total = xs[i]\nend\n") == "")
   assert(counted("for i = 1, #xs do\n  local v: integer = xs[i]\n  if v > total then total = v end\nend\n") == "")
-  assert(codes_of("local function longest(lines: {string}): string\n  local best = \"\"\n  for i = 1, #lines do\n" ..
-      "    if lines[i] > best then best = lines[i] end\n  end\n  return best\nend\n") == "")
-  assert(codes_of("local function head(lines: {string}): integer\n  local n = 0\n  for i = 1, #lines do\n" ..
+  expect_codes("local function longest(lines: {string}): string\n  local best = \"\"\n  for i = 1, #lines do\n" ..
+      "    if lines[i] > best then best = lines[i] end\n  end\n  return best\nend\n", "")
+  expect_codes("local function head(lines: {string}): integer\n  local n = 0\n  for i = 1, #lines do\n" ..
       "    if lines[i]:sub(1, 3) == \"---\" then\n      n = i\n    else\n      break\n    end\n  end\n" ..
-      "  for j = 1, math.min(n + 2, #lines) do\n    print(tostring(j) .. \": \" .. lines[j])\n  end\n  return n\nend\n") == "")
+      "  for j = 1, math.min(n + 2, #lines) do\n    print(tostring(j) .. \": \" .. lines[j])\n  end\n  return n\nend\n", "")
 end
 
 --- `math.min` returns the least of its arguments, so a limit of `math.min(n, #t)` is at most `#t`.
@@ -2498,9 +2505,9 @@ local function test_a_read_at_the_index_of_a_counted_loop_stays_optional_where_t
   stays("for i = 1, #xs do\n  local f = print\n  f(i)\n  total = xs[i]\nend\n")
   stays("for i = 1, #xs do\n  print(h)\n  total = xs[i]\nend\n")
   -- an element whose `__tostring` may run code of the program, given to `print`; and a nested loop's call
-  assert(codes_of("local class C\n  function __tostring(self): string\n    return \"c\"\n  end\nend\n" ..
+  expect_codes("local class C\n  function __tostring(self): string\n    return \"c\"\n  end\nend\n" ..
       "local cs: mut {C} = { {} }\nlocal function first(): C\n  local got: C = {}\n  for i = 1, #cs do\n" ..
-      "    print(cs[i])\n    got = cs[i]\n  end\n  return got\nend\n") == "index_may_be_nil")
+      "    print(cs[i])\n    got = cs[i]\n  end\n  return got\nend\n", "index_may_be_nil")
   stays("for i = 1, #xs do\n  for j = 1, #ys do\n    print(j, other(ys))\n  end\n  total = xs[i]\nend\n")
   -- a loop over another iterator, a call of a function the loop over `ipairs` reaches, and a walker of what may be no
   -- table of the library's
@@ -2511,8 +2518,8 @@ local function test_a_read_at_the_index_of_a_counted_loop_stays_optional_where_t
       "for i = 1, #xs do\n  for y in walk(ys) do\n    total = y\n  end\n  total = xs[i]\nend\n")
   -- a comparison of a type parameter that may be a class's, and `pairs` of what may be no table of the library's (a
   -- local named `ipairs` is refused as `shadows` before the check)
-  assert(codes_of("local function top<T is Ordered>(v: {T}, best: T): T\n  for i = 1, #v do\n" ..
-      "    if best < best then best = v[i] end\n  end\n  return best\nend\n") == "index_may_be_nil")
+  expect_codes("local function top<T is Ordered>(v: {T}, best: T): T\n  for i = 1, #v do\n" ..
+      "    if best < best then best = v[i] end\n  end\n  return best\nend\n", "index_may_be_nil")
   stays("local a: any = {}\nfor i = 1, #xs do\n  for _, _ in pairs(a) do\n  end\n  total = xs[i]\nend\n", "literal_needs_type any_use")
   stays("for i = 1, #xs do\n  xs = {}\n  total = xs[i]\nend\n")
   stays("for i = 1, #xs do\n  xs[#xs] = nil\n  total = xs[i]\nend\n")
@@ -2535,8 +2542,8 @@ local function test_a_read_beside_the_index_of_a_counted_loop_is_not_optional_wh
   assert(counted("for i = 1, #xs - 3 do\n  total = xs[i + 2]\nend\n") == "")
   -- the element is the type declared, with no test
   assert(counted("for i = 2, #xs do\n  local before: integer = xs[i - 1]\n  total = before\nend\n") == "")
-  assert(codes_of("local function smooth(v: {number}): number\n  local s = 0.0\n  for i = 2, #v - 1 do\n" ..
-      "    s = s + (v[i - 1] + v[i] + v[i + 1]) / 3\n  end\n  return s\nend\n") == "")
+  expect_codes("local function smooth(v: {number}): number\n  local s = 0.0\n  for i = 2, #v - 1 do\n" ..
+      "    s = s + (v[i - 1] + v[i] + v[i + 1]) / 3\n  end\n  return s\nend\n", "")
 end
 
 local function test_a_read_beside_the_index_of_a_counted_loop_stays_optional_where_the_bounds_do_not_hold_it()
@@ -2585,8 +2592,7 @@ local function test_a_read_beside_the_index_of_a_counted_loop_stays_optional_whe
   -- a function made in the loop may run when the array is shorter
   stays("for i = 2, #xs - 1 do\n  fns[#fns + 1] = function(): integer\n    return xs[i + 1]\n  end\nend\n")
   -- an array of a type variable may hold nil between its keys
-  assert(codes_of("local function last<T>(d: T, v: {T}): T\n  for i = 2, #v do\n    d = v[i - 1]\n  end\n  return d\nend\n") ==
-      "index_may_be_nil")
+  expect_codes("local function last<T>(d: T, v: {T}): T\n  for i = 2, #v do\n    d = v[i - 1]\n  end\n  return d\nend\n", "index_may_be_nil")
 end
 
 local function test_a_read_inside_a_range_test_of_its_index_is_not_optional_while_nothing_moves_the_index_or_the_length()
@@ -2607,10 +2613,10 @@ local function test_a_read_inside_a_range_test_of_its_index_is_not_optional_whil
   assert(guarded("i >= 1 and i <= #xs", "    local a: integer = xs[i]\n    xs[i] = a + 1\n    return xs[i] * 2 + math.max(i, 2)") == "")
   assert(guarded("i >= 1 and i <= #xs", "    local s = 0\n    while s < 9 do\n      s = s + xs[i]\n    end\n    return s") == "")
   -- the guard of an `elseif` arm holds in its block, and a view parameter is read as a local is
-  assert(codes_of(head .. "local function at(i: integer): integer\n  if c then\n    return 1\n  elseif i >= 1 and i <= #xs then\n" ..
-      "    return xs[i]\n  end\n  return 0\nend\n") == "")
-  assert(codes_of("local function at(v: {string}, i: integer): string\n  if i >= 1 and i <= #v then\n    return v[i]\n  end\n" ..
-      "  return \"\"\nend\n") == "")
+  expect_codes(head .. "local function at(i: integer): integer\n  if c then\n    return 1\n  elseif i >= 1 and i <= #xs then\n" ..
+      "    return xs[i]\n  end\n  return 0\nend\n", "")
+  expect_codes("local function at(v: {string}, i: integer): string\n  if i >= 1 and i <= #v then\n    return v[i]\n  end\n" ..
+      "  return \"\"\nend\n", "")
   -- a function made in the block leaves the block's own read standing
   assert(guarded("i >= 1 and i <= #xs", "    fns[#fns + 1] = function(): integer\n      return 0\n    end\n    return xs[i]") == "")
   -- a call that runs no code of the program, by what it is given: `print` and `tostring` of plain values, `string.*`,
@@ -2620,8 +2626,8 @@ local function test_a_read_inside_a_range_test_of_its_index_is_not_optional_whil
     local got = guarded("i >= 1 and i <= #xs", "    local s = string.sub(\"xyz\", 1, i):upper()\n    return xs[i] + #s")
     assert(got == "", got)
   end
-  assert(codes_of("local function at(v: {string}, i: integer): string\n  if i >= 1 and i <= #v then\n" ..
-      "    print(v[i]:sub(1, 3))\n    return v[i]\n  end\n  return \"\"\nend\n") == "")
+  expect_codes("local function at(v: {string}, i: integer): string\n  if i >= 1 and i <= #v then\n" ..
+      "    print(v[i]:sub(1, 3))\n    return v[i]\n  end\n  return \"\"\nend\n", "")
   local function stays(cond: string, body: string, also?: string)
     local got = guarded(cond, body)
     local want = if also == nil then "index_may_be_nil" else also .. " index_may_be_nil" end
@@ -2643,10 +2649,10 @@ local function test_a_read_inside_a_range_test_of_its_index_is_not_optional_whil
   -- an `or` does not hold both bounds, nor does a negation, nor the `else` of the test, nor the code after it
   stays("i >= 1 and i <= #xs or c", "    return xs[i]")
   stays("not (i < 1) and i <= #xs", "    return xs[i]")
-  assert(codes_of(head .. "local function at(i: integer): integer\n  if i >= 1 and i <= #xs then\n    return 1\n  else\n" ..
-      "    return xs[i]\n  end\nend\n") == "index_may_be_nil")
-  assert(codes_of(head .. "local function at(i: integer): integer\n  if i >= 1 and i <= #xs then\n    c = false\n  end\n" ..
-      "  return xs[i]\nend\n") == "index_may_be_nil")
+  expect_codes(head .. "local function at(i: integer): integer\n  if i >= 1 and i <= #xs then\n    return 1\n  else\n" ..
+      "    return xs[i]\n  end\nend\n", "index_may_be_nil")
+  expect_codes(head .. "local function at(i: integer): integer\n  if i >= 1 and i <= #xs then\n    c = false\n  end\n" ..
+      "  return xs[i]\nend\n", "index_may_be_nil")
   -- the block moves the index, shortens the array, writes it elsewhere, assigns it, or calls what may do any of that
   stays("i >= 1 and i <= #xs", "    i = i + 1\n    return xs[i]")
   assert(guarded("i >= 1 and i <= #xs", "    local a = xs[i]\n    i = 2\n    return a") == "nil_not_allowed")
@@ -2657,9 +2663,9 @@ local function test_a_read_inside_a_range_test_of_its_index_is_not_optional_whil
   stays("i >= 1 and i <= #xs", "    xs = {}\n    return xs[i]")
   stays("i >= 1 and i <= #xs", "    local n = shrink()\n    return xs[i]")
   -- a call that runs code of the program: a class value's `__tostring`, which `print` and `tostring` run
-  assert(codes_of("local class C\n  function __tostring(self): string\n    return \"c\"\n  end\nend\n" ..
+  expect_codes("local class C\n  function __tostring(self): string\n    return \"c\"\n  end\nend\n" ..
       "local xs: mut {integer} = { 1 }\nlocal c: C = {}\nlocal function at(i: integer): integer\n" ..
-      "  if i >= 1 and i <= #xs then\n    print(c)\n    return xs[i]\n  end\n  return 0\nend\n") == "index_may_be_nil")
+      "  if i >= 1 and i <= #xs then\n    print(c)\n    return xs[i]\n  end\n  return 0\nend\n", "index_may_be_nil")
   assert(guarded("i >= 1 and i <= #xs", "    return xs[i] + shrink()") == "nil_not_allowed")
   stays("i >= 1 and i <= #xs and shrink() > 0", "    return xs[i]")
   -- an alias may be shortened where the array is not named
@@ -2667,11 +2673,11 @@ local function test_a_read_inside_a_range_test_of_its_index_is_not_optional_whil
   -- a function made in the block may run when the array is shorter
   stays("i >= 1 and i <= #xs", "    fns[#fns + 1] = function(): integer\n      return xs[i]\n    end")
   -- a `number` index is no key of an array, whatever its bounds
-  assert(codes_of(head .. "local function at(i: number): integer\n  if i >= 1 and i <= #xs then\n    return xs[i]\n  end\n" ..
-      "  return 0\nend\n") == "index_may_be_nil float_key")
+  expect_codes(head .. "local function at(i: number): integer\n  if i >= 1 and i <= #xs then\n    return xs[i]\n  end\n" ..
+      "  return 0\nend\n", "index_may_be_nil float_key")
   -- an array of a type variable may hold nil between its keys
-  assert(codes_of("local function at<T>(v: {T}, i: integer, d: T): T\n  if i >= 1 and i <= #v then\n    return v[i]\n  end\n" ..
-      "  return d\nend\n") == "index_may_be_nil")
+  expect_codes("local function at<T>(v: {T}, i: integer, d: T): T\n  if i >= 1 and i <= #v then\n    return v[i]\n  end\n" ..
+      "  return d\nend\n", "index_may_be_nil")
 end
 
 local function test_a_removal_of_the_last_element_is_held_to_a_mut_array_and_a_write_there_is_not_one()
@@ -2679,9 +2685,8 @@ local function test_a_removal_of_the_last_element_is_held_to_a_mut_array_and_a_w
   assert(has(codes_of("local function f(xs: {integer})\n  xs[#xs] = nil\nend\n"), "view_written"))
   assert(has(codes_of("local function f(xs: {integer}?)\n  xs[#xs] = nil\nend\n"), "nil_not_allowed"))
   -- a value at the length is a write at 0 where the array is empty, and a nil of two targets is no removal
-  assert(codes_of("local xs: mut {integer} = {}\nxs[#xs] = 1\n") == "array_hole")
-  assert(codes_of("local xs: mut {integer} = {}\nlocal ys: mut {integer} = {}\nxs[#xs], ys[#ys] = nil, nil\n") ==
-      "array_hole array_hole nil_not_allowed nil_not_allowed")
+  expect_codes("local xs: mut {integer} = {}\nxs[#xs] = 1\n", "array_hole")
+  expect_codes("local xs: mut {integer} = {}\nlocal ys: mut {integer} = {}\nxs[#xs], ys[#ys] = nil, nil\n", "array_hole array_hole nil_not_allowed nil_not_allowed")
   -- a swap of two elements puts each where the other is, and is held to the rule of a write at an index: the values of
   -- it are `T?`
   local swap = "local function f(xs: mut {integer}, i: integer, j: integer)\n"
@@ -2690,19 +2695,19 @@ end
 
 local function test_a_union_of_enums_and_strings_is_a_string_operand_of_concatenation()
   local head = "local enum A \"a\" end\nlocal enum B \"b\" end\nlocal enum C \"c\" end\n"
-  assert(codes_of(head .. "local function f(u: A | B, s: string): string\n  return u .. s .. u\nend\n") == "")
-  assert(codes_of(head .. "local function f(u: A | B | string): string\n  return \"k=\" .. u\nend\n") == "")
-  assert(codes_of(head .. "local function f(u: A | B | C): string\n  return u .. \"\"\nend\n") == "")
-  assert(codes_of(head .. "local function f(u: A | B?): string\n  return u .. \"\"\nend\n") == "nil_not_allowed")
-  assert(codes_of(head .. "local function f(u: A | integer): string\n  return u .. \"\"\nend\n") == "operand_type")
-  assert(codes_of(head .. "local function f(u: A | {string}): string\n  return u .. \"\"\nend\n") == "operand_type")
+  expect_codes(head .. "local function f(u: A | B, s: string): string\n  return u .. s .. u\nend\n", "")
+  expect_codes(head .. "local function f(u: A | B | string): string\n  return \"k=\" .. u\nend\n", "")
+  expect_codes(head .. "local function f(u: A | B | C): string\n  return u .. \"\"\nend\n", "")
+  expect_codes(head .. "local function f(u: A | B?): string\n  return u .. \"\"\nend\n", "nil_not_allowed")
+  expect_codes(head .. "local function f(u: A | integer): string\n  return u .. \"\"\nend\n", "operand_type")
+  expect_codes(head .. "local function f(u: A | {string}): string\n  return u .. \"\"\nend\n", "operand_type")
 end
 
 local function test_a_string_literal_on_the_left_of_an_equality_is_held_to_an_optional_enum()
   local head = "local enum Color \"red\" \"green\" end\nlocal function pick(): Color?\n  return nil\nend\nlocal c: Color? = pick()\n"
-  assert(codes_of(head .. "local a = \"red\" == c\nlocal b = c == \"red\"\n") == "")
-  assert(codes_of(head .. "local a = \"blue\" == c\n") == "enum_member")
-  assert(codes_of(head .. "local b = c == \"blue\"\n") == "enum_member")
+  expect_codes(head .. "local a = \"red\" == c\nlocal b = c == \"red\"\n", "")
+  expect_codes(head .. "local a = \"blue\" == c\n", "enum_member")
+  expect_codes(head .. "local b = c == \"blue\"\n", "enum_member")
 end
 
 local function test_a_default_string_for_an_optional_enum_joins_to_a_string()
@@ -2710,43 +2715,43 @@ local function test_a_default_string_for_an_optional_enum_joins_to_a_string()
   local r = Programs.run(head .. "local s = c or \"x\"\nlocal d: Color = c or \"red\"\n")
   assert(#r.before == 0 and #r.errors == 0, Programs.codes(r))
   assert(Types.display(Programs.var(r, "s")) == "string")
-  assert(codes_of(head .. "local d: Color = c or \"x\"\n") == "enum_member")
+  expect_codes(head .. "local d: Color = c or \"x\"\n", "enum_member")
 end
 
 local function test_a_key_that_is_invalid_names_no_second_error_on_a_record()
   local head = "local record R\n  a: integer\nend\nlocal r: R = { a = 1 }\n"
-  assert(codes_of(head .. "local x = r[r.nam]\n") == "field_unknown")
-  assert(codes_of(head .. "r[r.nam] = 1\n") == "field_unknown")
+  expect_codes(head .. "local x = r[r.nam]\n", "field_unknown")
+  expect_codes(head .. "r[r.nam] = 1\n", "field_unknown")
 end
 
 local function test_the_array_part_of_a_record_is_a_view_and_a_write_to_it_says_so()
   local head = "local record L is {integer}\n  name: string\nend\nlocal l: L = { 1, 2, name = \"a\" }\n"
-  assert(codes_of(head .. "local x: integer? = l[1]\nlocal n: integer = #l\n") == "")
-  assert(codes_of(head .. "l[1] = 3\n") == "view_written")
-  assert(codes_of(head .. "l[#l + 1] = 3\n") == "view_written")
-  assert(codes_of(head .. "local k: string = \"name\"\nl[k] = \"b\"\n") == "record_index")
+  expect_codes(head .. "local x: integer? = l[1]\nlocal n: integer = #l\n", "")
+  expect_codes(head .. "l[1] = 3\n", "view_written")
+  expect_codes(head .. "l[#l + 1] = 3\n", "view_written")
+  expect_codes(head .. "local k: string = \"name\"\nl[k] = \"b\"\n", "record_index")
 end
 
 local function test_a_write_to_a_view_that_may_leave_a_hole_reports_array_hole_beside_view_written()
   local head = "local buf: {integer} = {}\n"
-  assert(codes_of(head .. "buf[3] = 1\n") == "view_written array_hole")
-  assert(codes_of(head .. "buf[#buf + 1] = 1\n") == "view_written")
-  assert(codes_of(head .. "buf[1] = 1\n") == "view_written")
+  expect_codes(head .. "buf[3] = 1\n", "view_written array_hole")
+  expect_codes(head .. "buf[#buf + 1] = 1\n", "view_written")
+  expect_codes(head .. "buf[1] = 1\n", "view_written")
   -- a call that cannot reach a local view cannot shorten it
   local call = "local function f(): integer\n  return 1\nend\n" .. head
-  assert(codes_of(call .. "buf[#buf + 1] = f()\n") == "view_written")
+  expect_codes(call .. "buf[#buf + 1] = f()\n", "view_written")
   -- a call may shorten a view the statement can reach, as it may a `mut` array, so the append lands past the end
   local param = "local function f(): integer\n  return 1\nend\nlocal function put(buf: {integer})\n"
-  assert(codes_of(param .. "  buf[#buf + 1] = f()\nend\n") == "view_written array_hole")
-  assert(codes_of(param .. "  buf[#buf + 1] = 1\nend\n") == "view_written")
+  expect_codes(param .. "  buf[#buf + 1] = f()\nend\n", "view_written array_hole")
+  expect_codes(param .. "  buf[#buf + 1] = 1\nend\n", "view_written")
 end
 
 local function test_a_parenthesised_literal_and_an_if_expression_of_functions_pick_the_overload_they_fit()
   local head = "local b: boolean = true\nlocal function up(c: string): string\n  return c\nend\n"
-  assert(codes_of(head .. "local r = (\"x\"):gsub(\"a\", (function(c: string): string return c end))\n") == "")
-  assert(codes_of(head .. "local r = (\"x\"):gsub(\"a\", if b then up else up end)\n") == "")
-  assert(codes_of(head .. "local r = (\"x\"):gsub(\"a\", if b then function(c: string): string return c end else up end)\n") == "")
-  assert(codes_of(head .. "local r = (\"x\"):gsub(\"a\", if b then \"y\" else \"z\" end)\n") == "")
+  expect_codes(head .. "local r = (\"x\"):gsub(\"a\", (function(c: string): string return c end))\n", "")
+  expect_codes(head .. "local r = (\"x\"):gsub(\"a\", if b then up else up end)\n", "")
+  expect_codes(head .. "local r = (\"x\"):gsub(\"a\", if b then function(c: string): string return c end else up end)\n", "")
+  expect_codes(head .. "local r = (\"x\"):gsub(\"a\", if b then \"y\" else \"z\" end)\n", "")
 end
 
 --- The problems of the variables of type `invalid` that nothing was reported for, in the cases from `first` to `last` and,
@@ -2862,8 +2867,7 @@ local function test_a_generic_for_over_values_that_may_include_a_fourth_is_refus
   local unknown = Programs.run(loop_over({ values = "(Step, nil, nil, Nowhere...)", answer = "st, nil, nil", explist = "mk()" }))
   assert(table.concat(unknown.before, " ") == "unknown_type" and Programs.codes(unknown) == "", Programs.codes(unknown))
   -- the rest parameter of the function is any number of values as well
-  assert(codes_of(COUNTED .. "local function each(...: Step)\n  for x in ... do\n    print(x)\n  end\nend\nprint(each)\n") ==
-      "iterator_extra")
+  expect_codes(COUNTED .. "local function each(...: Step)\n  for x in ... do\n    print(x)\n  end\nend\nprint(each)\n", "iterator_extra")
 end
 
 local function test_a_generic_for_over_the_three_values_it_takes_runs_and_closes_nothing()
@@ -3180,14 +3184,14 @@ local function test_a_write_to_a_view_that_may_leave_a_hole_names_the_map_that_r
   assert(has(fix_of("local buf: {number} = {}\nbuf[1] = 1\nlocal _ = buf\n"), "`mut {number}`"))
   assert(has(fix_of("local buf: {number} = {}\nbuf[#buf + 1] = 1\nlocal _ = buf\n"), "`mut {number}`"))
   -- and the destination it names is clean
-  assert(codes_of("local buf: mut {integer: number} = {}\nbuf[3] = 1\nlocal _ = buf\n") == "")
+  expect_codes("local buf: mut {integer: number} = {}\nbuf[3] = 1\nlocal _ = buf\n", "")
 end
 
 local function test_a_range_as_long_as_its_string_or_not_literal_is_not_a_dead_test()
   local head = "local l = \"x\"\nlocal n = 2\n"
-  assert(codes_of(head .. "assert(l:sub(1, 4) == \"abcd\" or l:sub(-4) ~= \"abcd\" or l:sub(1, 9) == \"ab\")\n") == "")
+  expect_codes(head .. "assert(l:sub(1, 4) == \"abcd\" or l:sub(-4) ~= \"abcd\" or l:sub(1, 9) == \"ab\")\n", "")
   -- a bound that is not a literal, or bounds of two signs, can answer any length
-  assert(codes_of(head .. "assert(l:sub(1, n) == \"abcd\" or l:sub(2, -1) == \"abcd\" or l:sub(2) == \"abcd\")\n") == "")
+  expect_codes(head .. "assert(l:sub(1, n) == \"abcd\" or l:sub(2, -1) == \"abcd\" or l:sub(2) == \"abcd\")\n", "")
 end
 
 local function test_a_json_value_refusal_names_what_to_take_instead()
@@ -3222,8 +3226,8 @@ local function test_only_a_local_with_a_plain_type_is_told_to_be_declared_option
   -- text against a number is told to convert one side; two strings of different types, to compare one type
   assert(has(fix("local n = 1\nlocal s = \"a\"\nif n == s then print(n) end\n"), "tostring(n) == s"))
 -- a method named `sub` of a record is not the string library's
-  assert(codes_of("local record U\n  sub: function(self: U, i: integer, j: integer): string\nend\n" ..
-      "local function h(o: U): boolean return o:sub(1, 1) == \"ab\" end\nprint(h)\n") == "")
+  expect_codes("local record U\n  sub: function(self: U, i: integer, j: integer): string\nend\n" ..
+      "local function h(o: U): boolean return o:sub(1, 1) == \"ab\" end\nprint(h)\n", "")
 end
 
 local function test_two_types_of_one_name_are_written_with_their_modules()
