@@ -274,6 +274,15 @@ static int has_entry (char **envp, const char *entry) {
   return 0;
 }
 
+/* Whether `envp` names COSMIC_PROFILE: a directory, or "" for none. */
+static bool names_profile (char **envp) {
+  static const char name[] = "COSMIC_PROFILE=";
+  for (size_t i = 0; envp[i]; i++) {
+    if (strncmp(envp[i], name, sizeof name - 1) == 0) return true;
+  }
+  return false;
+}
+
 char **cosmic_coverage_environment (char **envp) {
   char *const *profile = NULL;
   size_t profiled = cosmic_profile_entries(&profile);
@@ -286,9 +295,16 @@ char **cosmic_coverage_environment (char **envp) {
   size_t at = count;
   if (children_entry && !has_entry(envp, children_entry)) given[at++] = children_entry;
   /* A profile's variables the child's own environment leaves out: the
-   * child profiles itself into the same directory. One it sets wins. */
+   * child profiles itself into the same directory, or on the same relay
+   * where spawn hands it on (core/spawn.c). One it sets wins, and a
+   * COSMIC_PROFILE it names, a directory or "" for none, wins over a
+   * relay. */
+  static const char relay_name[] = "COSMIC_PROFILE_FD=";
+  bool own_profile = names_profile(envp);
+  bool relayed = cosmic_profile_relay() >= 0;
   for (size_t i = 0; i < profiled; i++) {
-    if (!has_entry(envp, profile[i])) given[at++] = profile[i];
+    bool relay_entry = strncmp(profile[i], relay_name, sizeof relay_name - 1) == 0;
+    if (!has_entry(envp, profile[i]) && !(relayed && own_profile && relay_entry)) given[at++] = profile[i];
   }
   if (at == count) {
     free(given);

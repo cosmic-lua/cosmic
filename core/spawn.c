@@ -759,6 +759,38 @@ static bool handed_on (lua_State *L, lua_Integer target, lua_Integer fd) {
   return exact && named == target;
 }
 
+/* The value of the variable `name` in `envp`, NULL where it has none. */
+static const char *entry_value (char **envp, const char *name) {
+  size_t length = strlen(name);
+  for (size_t i = 0; envp[i] != NULL; i++) {
+    if (strncmp(envp[i], name, length) == 0 && envp[i][length] == '=') return envp[i] + length + 1;
+  }
+  return NULL;
+}
+
+/* Whether a child given `envp` takes this process's relay
+ * (core/profile.h's `cosmic_profile_relay`): it names no COSMIC_PROFILE,
+ * not even an empty one, which opts it out, and no COSMIC_PROFILE_FD but
+ * the one this process was given. */
+static bool relay_wanted (char **envp) {
+  if (entry_value(envp, "COSMIC_PROFILE") != NULL) return false;
+  const char *named = entry_value(envp, "COSMIC_PROFILE_FD");
+  const char *own = getenv("COSMIC_PROFILE_FD");
+  return named == NULL || (own != NULL && strcmp(named, own) == 0);
+}
+
+/* Whether `path` is the file this process's core runs from; false for a
+ * NULL `path`, which a start that hands nothing passes, so that every
+ * start enters it. */
+static bool runs_own_core (const char *path) {
+  if (path == NULL) return false;
+  char core[PATH_MAX];
+  struct stat ran, running;
+  if (!cosmic_executable_path(core, sizeof core)) return false;
+  if (stat(path, &ran) != 0 || stat(core, &running) != 0) return false;
+  return ran.st_dev == running.st_dev && ran.st_ino == running.st_ino;
+}
+
 /* What `spawn`'s descriptor arguments ask: the standard streams
  * (slots 5 to 7) and the map of the rest (slot 9). `source[t]`
  * is the parent descriptor the child sees as t, or -1: for 0..2 that
@@ -2015,6 +2047,28 @@ COSMIC_SYSCALL(spawn, 1) {
       envp[i - 1] = (char *)lua_tostring(L, -1);
       lua_pop(L, 1);
     }
+  }
+
+  /* A relayed profile's descriptor is handed on at its own number to a
+   * child that is this program's core, started unheld, whose environment
+   * names the relay as this process's (core/coverage.c adds it where the
+   * start's leaves it out) and names no profile directory of its own,
+   * where the start names nothing at that number: the child relays its
+   * own profile on it. Any other program, a held one, or one given a
+   * directory or another relay is handed nothing, as a start hands only
+   * what it names. */
+  int relay = cosmic_profile_relay();
+  bool unheld = !o.unveiling && !o.granting && !o.promising && !o.offline && !o.credentials;
+#if defined(__APPLE__)
+  unheld = unheld && o.seatbelt_profile == NULL;
+#endif
+  /* Each check is made for every start, cheap ones first, so a run with
+   * no relay enters each. */
+  bool handing = relay > 2 && relay <= CHILD_FD_MAX && source[relay] < 0 && unheld;
+  handing = relay_wanted(envp) && handing;
+  if (runs_own_core(handing ? path : NULL)) {
+    source[relay] = relay;
+    if (relay > top) top = relay;
   }
 
   int status_pipe[2];

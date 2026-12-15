@@ -166,7 +166,9 @@ never writes over a file that is there, nor through a symbolic link.
 A profiled `cosmic test` gives a sandboxed worker no directory of the
 host's: it and the copies it forks relay their profiles to the runner on
 a pipe (`COSMIC_PROFILE_FD`), which writes them there as
-`<pid>-relayed-*.prof`. A process a sandboxed test starts writes none.
+`<pid>-relayed-*.prof`. A cosmic a sandboxed test starts, unheld and
+with no profile directory of its own, is handed the relay and relays
+its profile too; any other process it starts writes none.
 `cosmic profile <dir>` prints the spans, then the functions with the most
 time of their own and in their stack. `--by line` lists the lines,
 `--by process` the processes, and `--folded` prints folded stacks for a
