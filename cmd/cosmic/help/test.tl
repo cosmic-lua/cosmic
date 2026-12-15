@@ -117,8 +117,8 @@ local command: Flags.Command = {
         "*_test.tl file, which a plain run calls once), whatever verdict stands, one at a time, and print its " ..
         "fastest and median ns per operation on stdout (cosmic docs cosmic.bench)" },
     ["--fuzz-deep"] = { about = "check each fuzz property it selects (a top-level `local function fuzz_*(): " ..
-        "Fuzz.Target` of a *_test.tl file, which a plain run checks at FUZZ_ITERS 64), and each test of a " ..
-        "*_fuzz_test.tl file, whatever verdict stands, at FUZZ_ITERS 10000 and FUZZ_SECONDS 120 unless the " ..
+        "Fuzz.Target` of a *_test.tl file, which a plain run checks at FUZZ_ITERS 64), whatever verdict stands, " ..
+        "at FUZZ_ITERS 10000 and FUZZ_SECONDS 120 unless the " ..
         "environment says (cosmic docs cosmic.fuzz)" },
     ["--rounds"] = { value = "n", integer = { min = 1, max = 1000 }, about = "with --bench: the batches timed of " ..
         "each bench (default 6, the fewest a stored round needs for --against)" },

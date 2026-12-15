@@ -23,7 +23,7 @@ function TestNames.is_bench(name: string): boolean
   return name:sub(1, 6) == "bench_"
 end
 
---- Whether the function named `name` is a fuzz property, which returns the [`Fuzz.Property`] the runner checks.
+--- Whether the function named `name` is a fuzz property, which returns the [`Fuzz.Target`] the runner checks.
 function TestNames.is_fuzz(name: string): boolean
   return name:sub(1, 5) == "fuzz_"
 end

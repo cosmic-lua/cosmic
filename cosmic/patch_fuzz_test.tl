@@ -129,10 +129,9 @@ local function check_patch(tmp: string, text: string, opts: Patch.Options): bool
 end
 
 -- Whatever the patch says, it stays in its root and a refusal changes nothing.
-local function test_a_patch_from_elsewhere_stays_in_its_root(tmp: string)
-  Fuzz.run({
+local function fuzz_a_patch_from_elsewhere_stays_in_its_root(tmp: string): Fuzz.Target
+  return Fuzz.target({
     name = "patch stays in root",
-    dir = tmp,
     gen = gen_patch,
     check = function(input: string): boolean, string
       return check_patch(tmp, input, {})
@@ -141,10 +140,9 @@ local function test_a_patch_from_elsewhere_stays_in_its_root(tmp: string)
 end
 
 -- The same patch undone, or tried with fuzz, holds to the same rules.
-local function test_an_undone_or_fuzzy_patch_stays_in_its_root(tmp: string)
-  Fuzz.run({
+local function fuzz_an_undone_or_fuzzy_patch_stays_in_its_root(tmp: string): Fuzz.Target
+  return Fuzz.target({
     name = "patch reverse and fuzz stay in root",
-    dir = tmp,
     gen = gen_patch,
     check = function(input: string): boolean, string
       local ok, why = check_patch(tmp, input, { reverse = true })

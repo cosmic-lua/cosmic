@@ -37,11 +37,11 @@ local function gen_text(src: Fuzz.Source): string
   return table.concat(out)
 end
 
-local function test_every_decoder_takes_back_what_its_encoder_writes(tmp: string)
+local function fuzz_every_decoder_takes_back_what_its_encoder_writes(): Fuzz.Target
+  local properties: mut {Fuzz.Property} = {}
   for _, p in ipairs(PAIRS) do
-    Fuzz.run({
+    properties[#properties + 1] = {
       name = p.name .. " round trip",
-      dir = tmp,
       gen = function(src: Fuzz.Source): string
         return Fuzz.bytes(src, 300)
       end,
@@ -53,15 +53,16 @@ local function test_every_decoder_takes_back_what_its_encoder_writes(tmp: string
         end
         return true, ""
       end,
-    })
+    }
   end
+  return Fuzz.targets(properties)
 end
 
-local function test_every_decoder_is_total_and_exact(tmp: string)
+local function fuzz_every_decoder_is_total_and_exact(): Fuzz.Target
+  local properties: mut {Fuzz.Property} = {}
   for _, p in ipairs(PAIRS) do
-    Fuzz.run({
+    properties[#properties + 1] = {
       name = p.name .. " decoder total",
-      dir = tmp,
       gen = function(src: Fuzz.Source): string
         local text = gen_text(src)
         if src:int(0, 2) == 0 then
@@ -85,8 +86,9 @@ local function test_every_decoder_is_total_and_exact(tmp: string)
         end
         return true, ""
       end,
-    })
+    }
   end
+  return Fuzz.targets(properties)
 end
 
 --- [`Codec.unbase64_lines`] judges text as [`Codec.unbase64`] judges it

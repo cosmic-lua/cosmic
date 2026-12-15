@@ -229,18 +229,18 @@ local function gen_pointer(src: Fuzz.Source): string
   return Fuzz.mutate(src, Fuzz.pick(src, samples), src:int(0, 3))
 end
 
-local function test_queries_read_or_name_a_column(tmp: string)
-  Fuzz.run({ name = "json query", dir = tmp, gen = gen_query, check = query_holds,
+local function fuzz_queries_read_or_name_a_column(): Fuzz.Target
+  return Fuzz.target({ name = "json query", gen = gen_query, check = query_holds,
     requires = { "read", "refused", "singular" } })
 end
 
-local function test_steps_round_trip_through_both_texts(tmp: string)
-  Fuzz.run({ name = "json steps", dir = tmp, gen = gen_steps, check = steps_hold,
+local function fuzz_steps_round_trip_through_both_texts(): Fuzz.Target
+  return Fuzz.target({ name = "json steps", gen = gen_steps, check = steps_hold,
     requires = { "stepped", "from the end" } })
 end
 
-local function test_pointers_read_or_refuse(tmp: string)
-  Fuzz.run({ name = "json pointer", dir = tmp, gen = gen_pointer, check = pointer_holds,
+local function fuzz_pointers_read_or_refuse(): Fuzz.Target
+  return Fuzz.target({ name = "json pointer", gen = gen_pointer, check = pointer_holds,
     requires = { "read", "refused" } })
 end
 
@@ -393,7 +393,7 @@ local function selection_holds(input: string): boolean, string
   return true, ""
 end
 
-local function test_select_matches_a_step_by_step_reference(tmp: string)
-  Fuzz.run({ name = "json select", dir = tmp, gen = gen_selection, check = selection_holds,
+local function fuzz_select_matches_a_step_by_step_reference(): Fuzz.Target
+  return Fuzz.target({ name = "json select", gen = gen_selection, check = selection_holds,
     requires = { "selected", "selected nothing" } })
 end
