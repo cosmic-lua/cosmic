@@ -652,3 +652,25 @@ local function test_md5_and_sha1_need_their_unsafe_names()
   end
   assert(#Hash.digest("unsafe-md5", "abc") == 16 and #Hash.digest("unsafe-sha1", "abc") == 20)
 end
+
+--- A name is the whole string: one with a NUL and more after it names no
+--- algorithm, though a C string compare stops at the NUL and reads
+--- "sha256\0x" as "sha256", in each way an algorithm is named.
+local function test_a_name_with_a_nul_in_it_is_no_algorithm()
+  local name = "sha256\0x"
+  local wanted = "no such digest algorithm"
+  local ok, trouble = pcall(raw.digest, name, "abc")
+  assert(not ok and tostring(trouble):find(wanted, 1, true) ~= nil, tostring(trouble))
+  ok, trouble = pcall(raw.hmac, name, "key", "abc")
+  assert(not ok and tostring(trouble):find(wanted, 1, true) ~= nil, tostring(trouble))
+  ok, trouble = pcall(function() local _, _ = raw.hasher(name) end)
+  assert(not ok and tostring(trouble):find(wanted, 1, true) ~= nil, tostring(trouble))
+  ok, trouble = pcall(function() local _, _ = raw.hmac_hasher(name, "key") end)
+  assert(not ok and tostring(trouble):find(wanted, 1, true) ~= nil, tostring(trouble))
+  local db = assert(Sqlite.memory())
+  for _, sql in ipairs({ "SELECT digest(?1, 'abc')", "SELECT hmac(?1, 'key', 'abc')" }) do
+    local rows, why = db:rows(sql, { { text = name } })
+    assert(rows == nil and tostring(why):find(wanted, 1, true) ~= nil, sql .. ": " .. tostring(why))
+  end
+  local _, _ = db:close()
+end
