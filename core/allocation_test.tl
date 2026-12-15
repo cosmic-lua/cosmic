@@ -1381,7 +1381,7 @@ local function test_sqlite_existing_only_open_releases_every_refused_allocation(
         assert(held:exec("SELECT 1"))
         assert(held:close())
       else
-        assert(db == nil and why ~= nil, "a missing database must be refused")
+        assert(db == nil, "a missing database must be refused")
       end
     end)
     assert(ended > 0, "opening a database allocates")

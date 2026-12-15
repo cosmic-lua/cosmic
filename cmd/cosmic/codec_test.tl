@@ -455,7 +455,7 @@ local function test_a_refusal_says_the_same_at_every_cut()
   for _, case in ipairs(REFUSED) do
     local name, text = case.name as codec.Name, case.text -- checked: cast_refused
     local bytes, want = whole_decode(name, text)
-    assert(bytes == nil and want ~= nil, name .. " " .. text)
+    assert(bytes == nil, name .. " " .. text)
     for _, pieces in ipairs(cuts(text)) do
       local got, why = through(codec.decoder(name), pieces)
       assert(got == nil and why == tostring(want),

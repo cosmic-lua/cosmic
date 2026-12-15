@@ -1721,7 +1721,7 @@ function Check.changed(at: any, steps: Json.Steps, i: integer, reached: string,
     end
     if child == nil then return refuse("no value at " .. at_pointer(here) .. make_first) end
     local below, why = Check.changed(child, steps, i + 1, here, v)
-    if why ~= nil then return nil, why end
+    if below == nil then return nil, why end
     return members_with(t, step, below)
   end
   if shape ~= "array" then
@@ -1746,7 +1746,7 @@ function Check.changed(at: any, steps: Json.Steps, i: integer, reached: string,
   end
   if child == nil then return refuse("no value at " .. at_pointer(here) .. make_first) end
   local below, why = Check.changed(child, steps, i + 1, here, v)
-  if why ~= nil then return nil, why end
+  if below == nil then return nil, why end
   return items_with(t, position, below)
 end
 
