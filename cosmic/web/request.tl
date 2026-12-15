@@ -107,11 +107,11 @@ local class Made is Types.Request
     local body_text = self.body_text
     if body_text ~= nil then return body_text, "" end
     local body_failure = self.body_failure
-    if body_failure ~= nil then return nil, body_failure end
+    if body_failure ~= nil then return nil, tostring(body_failure) end
     local data, why = Stream.read_all(self.raw.body)
     if data == nil then
       -- The reader is spent: a second call returns the same failure.
-      self.body_failure = tostring(why)
+      self.body_failure = why
       return nil, tostring(why)
     end
     self.body_text = data

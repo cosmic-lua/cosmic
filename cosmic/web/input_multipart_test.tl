@@ -13,7 +13,7 @@ local Test = require("cosmic.test")
 local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
 local Web = require("cosmic.web")
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 
 --- Why `invalid` refuses, or nil for none.
 local function message_of(invalid: Types.Invalid?): string?
@@ -392,6 +392,8 @@ local function test_the_total_is_capped_by_length_and_when_chunked(tmp: string)
   assert(by_length.status == 413 and first_error(by_length).code == "too_large")
   local chunked = refusal(text, { dir = tmp, max_bytes = 900 }, nil, true)
   assert(chunked.status == 413 and #assert(Fs.list(tmp)) == 0)
+  -- Past its own limit, not the server's: the refusal names it.
+  assert(chunked.message:find("max_bytes = 900", 1, true) ~= nil, chunked.message)
   local exact = post(text, function(req: Web.Request): Web.Response
     assert(Input.multipart(req, { dir = tmp, max_bytes = #text }).invalid == nil)
     return Web.empty()
@@ -500,11 +502,11 @@ local function test_the_body_is_read_once_and_kept()
 end
 
 local function test_a_slow_or_failing_source_is_408_or_400(tmp: string)
-  local function with_source(why: string): Types.Invalid
+  local function with_source(why: Failure): Types.Invalid
     local sent: boolean = false
     local body: Stream.Reader = { -- checked: literal_shape
       read = function(_self: Stream.Reader, _max?: integer): (string | false) | (nil, Failure)
-        if sent then return nil, Failure.new(why) end
+        if sent then return nil, why end
         sent = true
         return "--" .. B .. '\r\nContent-Disposition: form-data; name="f"; filename="a"\r\n\r\npartial'
       end,
@@ -522,9 +524,9 @@ local function test_a_slow_or_failing_source_is_408_or_400(tmp: string)
     local refused = assert(got, "the read was never refused")
     return refused
   end
-  assert(with_source(Poll.TIMEOUT).status == 408)
-  assert(with_source("connection reset").status == 400)
-  assert(with_source("http: the body is longer than limits.body_bytes").status == 413)
+  assert(with_source(Failure.timeout(Poll.TIMEOUT)).status == 408)
+  assert(with_source(Failure.new("connection reset")).status == 400)
+  assert(with_source(Failure.coded("http: the body is longer than 100 bytes", 413)).status == 413)
   assert(#assert(Fs.list(tmp)) == 0, "a part cut off mid-file leaves nothing")
 end
 

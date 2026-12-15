@@ -65,7 +65,6 @@ local Fields = require("cosmic.http.fields")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Multipart = require("cosmic.http.multipart")
-local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Request = require("cosmic.web.request")
 local Shape = require("cosmic.shape")
@@ -74,7 +73,7 @@ local String = require("cosmic.string")
 local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
 local sys = require("cosmic.sys")
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 
 local record Input
   --- One refused field: see [`Types.FieldError`].
@@ -160,8 +159,9 @@ local DEFAULT_FILES <const> = 10
 local DEFAULT_PARTS <const> = 100
 
 --- What a body read that passed its limit leaves on the request as
---- `body_failure`, in the words of the server's own for the same fault.
-local OVER_LIMIT <const> = "http: the body is longer than limits.body_bytes"
+--- `body_failure`, in the shape of the server's own for the same fault:
+--- code 413. A read of [`counted`] fails with this very table.
+local OVER_LIMIT <const> = Failure.coded("http: the body is longer than limits.body_bytes", 413)
 
 --- The deepest nesting of records below the top one a form can carry.
 local MAX_DEPTH <const> = 3
@@ -260,16 +260,15 @@ local function wrong_type(req: Types.Request, kind: string): Types.Invalid?
     ("a Content-Type of " .. wanted .. " is needed, not " .. media) end)
 end
 
---- The status and code a failed body read has.
--- TODO: once cosmic.http.server reports why a body read failed as a kind,
--- not only a message, read that in place of the server's words.
-local function read_failed(why: string): Types.Invalid
-  if why == OVER_LIMIT or why:find("longer than limits.body_bytes", 1, true) ~= nil then
+--- The status and code a failed body read has, from the failure's code
+--- (the server's 413 past its limit) and kind, not its words.
+local function read_failed(why: Failure): Types.Invalid
+  if why.code == 413 then
     return stop(413, "body", "", "too_large", "the body is too large")
-  elseif why == Poll.TIMEOUT then
+  elseif why.kind == "timeout" then
     return stop(408, "body", "", "malformed", "the body came too slowly")
   end
-  return stop(400, "body", "", "malformed", (why:gsub("^http: ", "")))
+  return stop(400, "body", "", "malformed", (tostring(why):gsub("^http: ", "")))
 end
 
 --- The body of `req` as text, read at most `limit` bytes, kept on the
@@ -296,8 +295,8 @@ local function body_text(req: Types.Request, kind: string, opts: Types.InputOpti
     if body_failure ~= nil then return nil, read_failed(body_failure) end
     local read, why = Stream.read_all(Stream.limit(req.raw.body, limit + 1))
     if read == nil then
-      req.body_failure = tostring(why)
-      return nil, read_failed(tostring(why))
+      req.body_failure = why
+      return nil, read_failed(why)
     end
     data = read
     if #data <= limit then
@@ -331,11 +330,13 @@ end
 --- The status and code a failed read of a multipart body has: the
 --- parser's own reasons are the client's malformed body, any other is the
 --- body source's (see [`read_failed`]).
-local function multipart_failed(why: string, limit: integer): Types.Invalid
+local function multipart_failed(why: Failure, limit: integer): Types.Invalid
   if why == OVER_LIMIT then
     return stop(413, "body", "", "too_large", ("the body is over the limit, max_bytes = %d"):format(limit))
   end
-  if why:find("^multipart: ") then return stop(400, "body", "", "malformed", why) end
+  if why.message:find("^multipart: ") then
+    return stop(400, "body", "", "malformed", tostring(why))
+  end
   return read_failed(why)
 end
 
@@ -354,7 +355,7 @@ local function counted(source: Stream.Reader, limit: integer): Stream.Reader, fu
       if chunk == nil then return nil, why end
       if chunk == false then return false end
       passed = passed + #chunk
-      if passed > limit then return nil, Failure.new(OVER_LIMIT) end
+      if passed > limit then return nil, OVER_LIMIT end
       return chunk
     end,
     close = function(_self: Stream.Reader): (true) | (nil, Failure) return true end,
@@ -453,7 +454,9 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
   -- The body is spent from here, whatever the outcome: a later reader of
   -- the bytes is told so, not given an empty body.
   local source, total = counted(req.raw.body, limit)
-  if req.body_text == nil then req.body_failure = "http: the multipart body was already read" end
+  if req.body_text == nil then
+    req.body_failure = Failure.new("http: the multipart body was already read")
+  end
   local function stop_with(invalid_: Types.Invalid): Types.Parsed<Input.Multipart>
     m:discard()
     return remember({ invalid = invalid_ })
@@ -468,7 +471,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
   local parts = 0
   while true do
     local part, why = reader:next_part()
-    if part == nil then return stop_with(multipart_failed(tostring(why), limit)) end
+    if part == nil then return stop_with(multipart_failed(why, limit)) end
     if part == false then break end
     parts = parts + 1
     if parts > max_parts then
@@ -482,7 +485,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
       -- file input is a part with no filename and no bytes, which keeps
       -- nothing and makes no directory.
       local first, fwhy = part.body:read(CHUNK)
-      if first == nil then return stop_with(multipart_failed(tostring(fwhy), limit)) end
+      if first == nil then return stop_with(multipart_failed(fwhy, limit)) end
       if first ~= false or part.filename ~= "" then
         local into: string
         if dir == nil then
@@ -501,7 +504,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
         local size = 0
         local verdict, detail = "ok", ""
         local chunk: string | false = first
-        local rwhy = ""
+        local rwhy: Failure? = nil
         while chunk ~= false do
           size = size + #chunk
           if size > max_file then
@@ -515,12 +518,12 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
           end
           local more, more_why = part.body:read(CHUNK)
           if more == nil then
-            rwhy = tostring(more_why)
+            rwhy = more_why
             break
           end
           chunk = more
         end
-        if verdict == "ok" and rwhy ~= "" then verdict, detail = "source", rwhy end
+        if verdict == "ok" and rwhy ~= nil then verdict = "source" end
         if verdict == "ok" then
           local closed, cwhy = writer:close()
           if not closed then verdict, detail = "disk", tostring(cwhy) end
@@ -529,7 +532,9 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
         end
         spooling.writer = nil
         if verdict == "disk" then return storage_failed(detail) end
-        if verdict == "source" then return stop_with(multipart_failed(detail, limit)) end
+        if verdict == "source" and rwhy ~= nil then
+          return stop_with(multipart_failed(rwhy, limit))
+        end
         if verdict == "over" then
           return stop_with(stop(413, "body", "", "too_large",
             ("the file %s is over the limit, max_file_bytes = %d"):format(shown(part.name), max_file)))
@@ -546,7 +551,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
       local size = 0
       while true do
         local chunk, rwhy = part.body:read(CHUNK)
-        if chunk == nil then return stop_with(multipart_failed(tostring(rwhy), limit)) end
+        if chunk == nil then return stop_with(multipart_failed(rwhy, limit)) end
         if chunk == false then
           break
         end
