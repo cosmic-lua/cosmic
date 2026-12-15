@@ -838,11 +838,33 @@ function link_text.name_of(target: string): string?
   return nil
 end
 
---- `text` as a reader is shown it: each shortcut link, and each
---- reference written as one (`` [`x`] `` with a definition), as its
---- code span alone, and the line of each definition whose label is a
---- code span left out, as the link it serves is.
-function link_text.unlinked(text: string): string
+--- `text` with each `@entry <who calls it>` line left out: the tag
+--- tells the tree's dead-code check ([`Doc.unused`]) who
+--- calls a function from outside the tree, and is no part of what a
+--- reader is shown.
+function link_text.untagged(text: string): string
+  if text:find("@entry", 1, true) == nil then
+    return text
+  end
+  local out: mut {string} = {}
+  local cut = false
+  for line in String.lines(text) do
+    -- The line Doc.unused reads as a tag: `@entry`, a space and who calls it.
+    if line:match("^@entry .") ~= nil then
+      cut = true
+    else
+      out[#out + 1] = line
+    end
+  end
+  if not cut then
+    return text
+  end
+  -- The blank lines and the end of line left about where the tag stood.
+  return (table.concat(out, "\n"):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- link_text.unlinked, of a text with no tag.
+local function shown_links(text: string): string
   if not link_text.may_link(text) then
     return text
   end
@@ -890,6 +912,15 @@ function link_text.unlinked(text: string): string
     shown = shown:gsub("%s+$", "")
   end
   return shown
+end
+
+--- `text` as a reader is shown it: each shortcut link, and each
+--- reference written as one (`` [`x`] `` with a definition), as its
+--- code span alone, the line of each definition whose label is a
+--- code span left out, as the link it serves is, and each `@entry`
+--- line left out ([`link_text.untagged`]).
+function link_text.unlinked(text: string): string
+  return shown_links(link_text.untagged(text))
 end
 
 return link_text

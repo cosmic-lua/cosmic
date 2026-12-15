@@ -1347,6 +1347,21 @@ local function test_a_reader_is_shown_a_link_as_its_code_span()
       "[z]: b.md"):sub(1, -2) })
 end
 
+--- An `@entry` line, a tag for the dead-code check, is no part of what a
+--- reader is shown, linked or not, wherever it stands; a mention of the
+--- tag inside a line stays, as does a line with no caller after it.
+local function test_a_reader_is_not_shown_an_entry_tag()
+  same({ link_text.unlinked(lines("Reads [`Fs.read`].", "", "@entry an agent's snippet calls it by name")) },
+    { "Reads `Fs.read`." })
+  same({ link_text.unlinked(lines("Reads a file.", "@entry the launcher")) }, { "Reads a file." })
+  same({ link_text.unlinked("Says `@entry who` is the tag.") }, { "Says `@entry who` is the tag." })
+  same({ link_text.untagged("Reads.\r\n\r\n@entry x\r\n") }, { "Reads." })
+  same({ link_text.untagged("@entry x\n\nReads.") }, { "Reads." })
+  same({ link_text.untagged("A\n@entry x\nB") }, { "A\nB" })
+  same({ link_text.untagged("@entry x") }, { "" })
+  same({ link_text.untagged("A\n@entry\n") }, { "A\n@entry\n" })
+end
+
 --- A name alone links only to its own file's declaration, however
 --- few symbols elsewhere spell it: another module's is written in full.
 --- A parameter of a signature -- a record's function field, a `.d.tl`

@@ -75,6 +75,7 @@ local check = require("internal.build.lsp.check")
 local source = require("internal.build.lsp.source")
 local Doc = require("cosmic.doc")
 local hover = require("internal.build.lsp.hover")
+local link_text = require("internal.cosmic.link_text")
 local lines = require("internal.build.lsp.lines")
 local protocol = require("internal.build.lsp.protocol")
 
@@ -619,7 +620,7 @@ end
 --- The markup of `entry`'s text, nil where it has none.
 local function markup(entry: Doc.Entry?): protocol.MarkupContent?
   if entry == nil or entry.text == "" then return nil end
-  return { kind = "markdown", value = entry.text }
+  return { kind = "markdown", value = link_text.untagged(entry.text) }
 end
 
 --- The kind of item a member is.
@@ -859,7 +860,9 @@ local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, v
     local documentation = markup(entry)
     if row ~= nil then
       if row.type ~= "" then detail = row.type end
-      if row.doc ~= "" then documentation = { kind = "markdown", value = row.doc } end
+      if row.doc ~= "" then
+        documentation = { kind = "markdown", value = link_text.untagged(row.doc) }
+      end
     elseif entry ~= nil and entry.signature ~= "" then
       detail = entry.signature
     elseif t ~= nil then

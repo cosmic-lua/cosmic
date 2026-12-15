@@ -18,6 +18,7 @@ local Store = require("cosmic.store")
 local build_paths = require("internal.build.paths")
 local docs = require("internal.build.docs")
 local Doc = require("cosmic.doc")
+local link_text = require("internal.cosmic.link_text")
 local lines = require("internal.build.lsp.lines")
 local protocol = require("internal.build.lsp.protocol")
 local source = require("internal.build.lsp.source")
@@ -171,7 +172,7 @@ function hover.at(d: Docs, text: string, where: protocol.Position, encoding: str
       if entry.signature ~= "" then
         parts[#parts + 1] = "```teal\n" .. entry.signature .. "\n```"
       end
-      if entry.text ~= "" then parts[#parts + 1] = entry.text end
+      if entry.text ~= "" then parts[#parts + 1] = link_text.untagged(entry.text) end
       return { contents = { kind = "markdown", value = table.concat(parts, "\n\n") } }
     end
   end
