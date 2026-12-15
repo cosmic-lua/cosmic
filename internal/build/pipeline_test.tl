@@ -1056,13 +1056,15 @@ local function test_the_edits_of_an_implied_require_are_told_at_the_texts_places
     end
     local lines: mut {string} = {}
     local edits: mut {Rewrite.Edit} = {}
+    local stages: mut {string: string} = {}
     for _, p in ipairs(places) do
       local offset, y, x = p[1]!, p[2]!, p[3]!
       lines[#lines + 1] = "f.tl:" .. tostring(y) .. ":" .. tostring(x) .. ": `bad` is refused, declared at " .. named ..
         "; rename it (declared at " .. named .. ")"
       edits[#edits + 1] = { code = "c", y = y, x = x, offset = offset, length = 3, before = "", after = "" }
+      stages[tostring(y) .. ":" .. tostring(x) .. ":c"] = "checked"
     end
-    return { code = nil, lines = lines, stages = {}, edits = edits }
+    return { code = nil, lines = lines, stages = stages, edits = edits }
   end
   local function implied(text: string): Pipeline.Alone
     local made: Pipeline.Alone = { code = nil, lines = { "f.tl:1:1: `Json` is not declared" }, stages = {},
@@ -1081,6 +1083,16 @@ local function test_the_edits_of_an_implied_require_are_told_at_the_texts_places
       assert(e.offset == w.offset and e.y == w.y and e.x == w.x, text .. ": " .. tostring(e.offset) .. " " ..
           tostring(e.y) .. ":" .. tostring(e.x) .. ", where " .. tostring(w.offset) .. " " .. tostring(w.y) .. ":" .. tostring(w.x))
     end
+    -- The stages, keyed by place and code, are the text's too.
+    local count = 0
+    for key, stage in pairs(got.stages) do
+      count = count + 1
+      assert(by_itself.stages[key] == stage, text .. ": stage " .. key)
+    end
+    for _ in pairs(by_itself.stages) do
+      count = count - 1
+    end
+    assert(count == 0, text .. ": " .. tostring(count) .. " stages more than the text's")
     assert(#got.lines == #by_itself.lines, tostring(#got.lines))
     for i, line in ipairs(got.lines) do
       assert(line == by_itself.lines[i], line .. ", where " .. tostring(by_itself.lines[i]))

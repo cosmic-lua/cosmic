@@ -1106,7 +1106,22 @@ function Pipeline.implied(made: Pipeline.Alone, file: string, text: string, agai
         length = e.length, before = e.before, after = e.after, text = e.text }
     end
   end
-  return { code = nil, lines = unshifted(second.lines, file, y, width), stages = second.stages, edits = edits }
+  -- A stage is keyed by the place of its finding (`<line>:<column>:<code>`, as [`note_stages`] writes it): on the requires'
+  -- line, by the column the text has there.
+  local stages: mut {string: string} = {}
+  local row = tostring(y) .. ":"
+  for key, stage in pairs(second.stages) do
+    local column, code = key:match("^" .. row .. "(%d+):(.*)$")
+    local at = math.tointeger(tonumber(column))
+    if at ~= nil and code ~= nil then
+      if at > width then
+        stages[row .. tostring(at - width) .. ":" .. code] = stage
+      end
+    else
+      stages[key] = stage
+    end
+  end
+  return { code = nil, lines = unshifted(second.lines, file, y, width), stages = stages, edits = edits }
 end
 
 --- What a build holding `module`, the file `file`, lowered made of it ([`Pipeline.Alone`]).
