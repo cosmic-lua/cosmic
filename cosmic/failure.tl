@@ -106,13 +106,17 @@ function Failure.at(message: string, line: integer, column?: integer, path?: str
 end
 
 --- The failure for `errno` from a system call, about `path` when one
---- is given: its message is the errno's, the same words on every OS
---- ([`sys.errno_message`]). Its kind is "timeout" for `ETIMEDOUT`, so a
---- caller tells a timeout by its kind wherever it came from, else
---- "system".
-function Failure.system(errno: integer, path?: string): Failure
+--- is given: its message is `message` where given, else the errno's,
+--- the same words on every OS ([`sys.errno_message`]). Its kind is
+--- "timeout" for `ETIMEDOUT`, so a caller tells a timeout by its kind
+--- wherever it came from, else "system". `errno` is not 0: a failure
+--- no system call gave is [`Failure.new`]'s ([`Failure.of_errno`]).
+---
+---     local fd, _, errno = sys.open(path, sys.O_RDONLY)
+---     if fd == nil then return nil, Failure.system(errno, nil, "config: open " .. path) end
+function Failure.system(errno: integer, path?: string, message?: string): Failure
   local kind: Failure.Kind = if sys.errno_name(errno) == "ETIMEDOUT" then "timeout" else "system" end
-  return { kind = kind, message = sys.errno_message(errno), path = path, errno = errno, line = nil, column = nil,
+  return { kind = kind, message = message or sys.errno_message(errno), path = path, errno = errno, line = nil, column = nil,
     code = nil, extended_code = nil }
 end
 

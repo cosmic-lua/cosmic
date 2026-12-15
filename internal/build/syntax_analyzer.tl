@@ -166,8 +166,9 @@ end
 --- A `return nil, $MSG`-shaped statement's message expression, reduced to whatever of it is a literal: a plain string
 --- leaf reads as its own text, a `..` concatenation reads as both sides joined the same way, a [`cosmic.failure`]
 --- constructor (`Failure.new($MSG)`, `Failure.at($MSG, ...)` and the like) reads as its message, `Failure.within(why,
---- $CONTEXT)` as its context, and anything else (another call, a variable) contributes nothing. A message built
---- entirely from such a case reduces to `""`, which nothing is cataloged for.
+--- $CONTEXT)` as its context, `Failure.system(errno, path, $MSG)` as its message, and anything else (another call, a
+--- variable) contributes nothing. A message built entirely from such a case reduces to `""`, which nothing is
+--- cataloged for.
 local function static_text(chunk: Ast.Chunk, node: Ast.Node?): string
   if node == nil then
     return ""
@@ -181,6 +182,9 @@ local function static_text(chunk: Ast.Chunk, node: Ast.Node?): string
     if (callee.kind == "Field") and (callee.object.kind == "Name") and callee.object.text == "Failure" then
       if callee.name == "within" then
         return static_text(chunk, node.args[2])
+      elseif callee.name == "system" then
+        -- `Failure.system(errno, path, $MSG)`: the errno's words where no message is given.
+        return static_text(chunk, node.args[3])
       end
       return static_text(chunk, node.args[1])
     end
