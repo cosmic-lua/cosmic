@@ -4,6 +4,7 @@
 --- what a compile refuses.
 local importer_fixture = require("internal.build.importer_fixture")
 local Array = require("cosmic.array")
+local CodeHash = require("internal.build.code_hash")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
@@ -1559,6 +1560,14 @@ local function test_linker_identity_keeps_core_c_no_link_runs()
     return { fingerprint.image, found.linker, finding }
   end
   local fresh = hashes()
+  -- As a tool names the code by what it carries ([`internal.build.work`]'s `links_finder`), so a boot's rows stand for it.
+  local carried = assert(CodeHash.identity({ names = { "internal.build.c_tokens", "internal.build.link_files" },
+    source = function(name: string): string?, string
+      local path = name:gsub("%.", "/")
+      local source = assert(Fs.read(root .. "/" .. path .. ".tl"))
+      return source, ""
+    end }))
+  assert(fresh[3] == carried, "a boot names the code that finds links otherwise than a tool that carries it")
   assert(Fs.write(root .. "/core/bigint.c", "int bigint; /* edited */\n"))
   local bigint = hashes()
   assert(bigint[1] ~= fresh[1], "an edit to core/bigint.c did not move the image hash")
