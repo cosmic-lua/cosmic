@@ -1460,7 +1460,8 @@ the rules the checker holds, each with its own codes, are these.
   without `tostring`, and a number does not compare with a string.
 - the error-slot discipline of the third principle
   ([`internal/build/syntax_contracts.tl`]) holds the tree's functions that
-  return `T?, string` to the checks on their callers.
+  return `T?, string`, or their value alone or a failure record
+  (`(T) | (nil, Failure)`), to the checks on their callers.
 
 an error carries a `code`, and the places and values it is about. its
 message is written from them. each code has a row in the catalog

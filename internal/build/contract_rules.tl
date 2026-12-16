@@ -27,6 +27,8 @@ local record rules
 end
 
 local exempt: {string: string} = {
+  ["internal/build/acme_fixture.tl:no_pause"] =
+    "a stand-in for the client's pause, whose slot declares the failure a real pause may answer",
 }
 
 local parsing: {string: string} = {
