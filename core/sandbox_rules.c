@@ -775,7 +775,10 @@ static bool climbs (const char *target) {
  * index and by that file (device and inode; a grant whose file cannot be
  * read is left out), so a walk meets it by whatever name the walk
  * reaches it ([`cosmic_grant_open`]), and by whether it writes: its
- * `flags` hold `mask` (it gives `w` or `c`). The root does not write
+ * `flags` hold `mask`. Under Landlock that is `c` alone: a grant that
+ * gives `w` and not `c` makes, renames and removes nothing, so it plants
+ * no link (a writable bind, which the kernel does not split so, is a
+ * writer whatever its letters). The root does not write
  * where its flags hold `root_mask`: a grant that writes / and creates
  * there moves any file it reaches beneath a nested grant by itself, so a
  * link it plants gives it nothing. */
@@ -1162,9 +1165,9 @@ int cosmic_grant_open (const char *const *paths, const struct grant_writer *writ
  * Each path is opened once, followed through links, with O_PATH, and its
  * rule is added from that descriptor, so the rule is on the file the
  * path named at that moment and a link swapped in later changes nothing.
- * Beneath a grant that gives `w` or `c` no link is followed
+ * Beneath a grant that gives `c` no link leaving it is followed
  * ([`cosmic_grant_open`]): the start fails, since a program that grant held may
- * have planted it.
+ * have planted it. One that gives `w` alone makes no link.
  * A path that cannot be opened fails the start. A file takes only the
  * rights Landlock allows on one (a directory-only right is EINVAL
  * there); a grant whose letters leave nothing for a file -- `c` on one
@@ -1277,7 +1280,7 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
     snprintf(message, room, "no memory for the grants");
     return -1;
   }
-  int writer_count = cosmic_grant_writers(paths, letters, GRANT_WRITE | GRANT_CREATE, GRANT_CREATE, count, writers);
+  int writer_count = cosmic_grant_writers(paths, letters, GRANT_CREATE, GRANT_CREATE, count, writers);
   struct grant_walk cache = { .fd = -1 };
   for (int i = 0; i < count; i++) {
     int above;
@@ -1303,9 +1306,9 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
       close(ruleset);
       cosmic_free(writers);
       *error = number;
-      if (number == ELOOP && above >= 0 && refused[0] != '\0' && (letters[above] & (GRANT_WRITE | GRANT_CREATE)) != 0)
+      if (number == ELOOP && above >= 0 && refused[0] != '\0' && (letters[above] & GRANT_CREATE) != 0)
         snprintf(message, room,
-                 "grant %s: reached through link %s, beneath grant %s, which gives w or c, so a program "
+                 "grant %s: reached through link %s, beneath grant %s, which gives c, so a program "
                  "held to it may have put the link there; grant the real path",
                  paths[i], refused, paths[above]);
       else if (number == ELOOP && above >= 0 && refused[0] != '\0')
@@ -1419,7 +1422,7 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
     snprintf(message, room, "no memory for the grants");
     return ENOMEM;
   }
-  int writer_count = cosmic_grant_writers(paths, letters, GRANT_WRITE | GRANT_CREATE, GRANT_CREATE, count, writers);
+  int writer_count = cosmic_grant_writers(paths, letters, GRANT_CREATE, GRANT_CREATE, count, writers);
   struct grant_walk cache = { .fd = -1 };
   for (int i = 0; i < count; i++) {
     int above;

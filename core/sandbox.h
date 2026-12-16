@@ -313,7 +313,8 @@ int cosmic_whole_descriptor (int fd, int named, long abi, int inet, int unix_tmp
 bool root_shows_no_socket (char *const *resolved, const char *const *at, int count,
                            const int *source, int top);
 
-/* A grant: its index, the file it names, and whether it gives `w` or `c`. */
+/* A grant: its index, the file it names, and whether it writes: under
+ * Landlock, gives `c`; as a bind, is writable ([`cosmic_grant_writers`]). */
 struct grant_writer {
   int index;
   bool writes;
