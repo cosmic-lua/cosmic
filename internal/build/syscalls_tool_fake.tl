@@ -148,6 +148,21 @@ local cases: {string:function({string}): integer} = {
     return 0
   end,
   -- Each file of /proc that opens to write, then `done`.
+  -- Its audit login id, a try at setting it to its own uid (`set` or `refused`),
+  -- and the id again.
+  loginuid = function(_: {string}): integer
+    local step = Steps.cat("/proc/self/loginuid")
+    if step ~= nil then return step end
+    local fd, _ = sys.open("/proc/self/loginuid", sys.O_WRONLY)
+    local written: integer? = nil
+    if fd ~= nil then
+      local count, _ = sys.write(fd, tostring(sys.geteuid()))
+      written = count
+      local _, _ = sys.close(fd)
+    end
+    return Steps.print(if written ~= nil then "\nset" else "\nrefused" end) or
+      Steps.cat("/proc/self/loginuid") or 0
+  end,
   ["find-writable"] = function(_: {string}): integer
     return Steps.find_writable("/proc") or Steps.print("done") or 0
   end,

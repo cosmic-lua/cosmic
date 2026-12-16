@@ -566,15 +566,8 @@ static int drop_capabilities (void) {
  * unveil's): otherwise a refused procfs fails the start as STAGE_PROC
  * too, so no sandbox shows the host's processes and state unasked.
  * `own` says whether the procfs is the child's own. 0, or an errno.
- * TODO: keep a child from setting its own audit login id
- * (/proc/self/loginuid), which it may while that is unset (the kernel
- * asks no capability to set an unset one, unless audit's
- * loginuid_immutable is on), so the host's audit log names the uid it
- * chose for what its processes do: a per-process file cannot be bound
- * over in a procfs, so this waits on a way to refuse the write -- a
- * Landlock rule on /proc files, or a seccomp filter able to tell the
- * path -- or on setting it from here to the parent's own, which the
- * kernel only lets a process holding CAP_AUDIT_CONTROL do.
+ * Its audit login id (/proc/self/loginuid) is pinned before the program
+ * runs ([`pin_loginuid`]).
  *
  * A child given the host's /proc (opted in) cannot confine one of its
  * own (EROFS writing its uid_map there), and sees the host's processes
@@ -935,6 +928,43 @@ static int own_rules (const struct spawn_plan *plan, int ruleset, int own_proc) 
   return 0;
 }
 
+/* Pins this process's audit login id (/proc/self/loginuid) to the user
+ * it runs as, where it is unset, as a daemon's or a container's often
+ * is: the kernel lets a process set an unset one with no capability
+ * (audit's loginuid_immutable freezes only one that is set), so the program could else
+ * choose the uid the host's audit log names for what its processes do.
+ * Once set, only CAP_AUDIT_CONTROL in the host's user namespace changes
+ * it, which no sandboxed program holds. One already set (a login
+ * session's) is inherited, and stays. Called once the credentials are
+ * the program's ([`set_credentials`]) and before the ruleset, which
+ * gives /proc to read alone. Each pin starts a new audit session, and
+ * where audit is on the kernel logs it. A write the kernel refuses is no
+ * failure: what it refuses here (a read-only /proc) it refuses the
+ * program too. Raw calls only ([`run_program`]).
+ * TODO: pin it too where a child keeps the host's writable /proc -- one
+ * started with `credentials` (pinned to `plan->user` before
+ * [`set_credentials`], as root), or `offline` and unveiling nothing -- and
+ * where the parent made itself undumpable, which leaves the child's
+ * /proc/self/loginuid root's before exec, so the open fails. */
+static void pin_loginuid (void) {
+  int fd = open("/proc/self/loginuid", O_RDWR | O_CLOEXEC);
+  if (fd < 0) return;
+  char now[16];
+  ssize_t got = read(fd, now, sizeof now - 1);
+  if (got == 10 && memcmp(now, "4294967295", 10) == 0) {
+    char text[16];
+    int at = (int)sizeof text;
+    unsigned long uid = (unsigned long)syscall(SYS_getuid);
+    do {
+      text[--at] = (char)('0' + uid % 10);
+      uid /= 10;
+    } while (uid != 0 && at > 0);
+    ssize_t written = pwrite(fd, text + at, sizeof text - (size_t)at, 0);
+    (void)written;
+  }
+  close(fd);
+}
+
 /* Holds this process, for good, to the Landlock ruleset `ruleset`: no_new_privs,
  * which the kernel asks of a process without CAP_SYS_ADMIN, and the
  * restriction. 0, or an errno. Raw calls only, for a child that shares its
@@ -982,6 +1012,7 @@ static _Noreturn void run_program (const struct spawn_plan *plan, const int *pin
   }
   if (!failure && plan->credentials) failure = set_credentials(plan);
   if (!failure && plan->ends_with_parent) failure = end_with_parent(status_fd);
+  if (!failure && own_proc) pin_loginuid();
   if (!failure && plan->cwd != NULL && chdir(plan->cwd) != 0) failure = errno;
   for (int t = 0; !failure && t <= top; t++) {
     if (pinned[t] >= 0) {
