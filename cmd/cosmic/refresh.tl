@@ -655,7 +655,8 @@ local tzdata: refresh.Dataset = {
     end
     local rules = refresh.tzdata_rules
     local files, keep_trouble = Vendor.kept({ url = "", sha256 = "", sha3_256 = "", file = "", feed = "",
-      chain = "", chains = "", strip = rules.strip:format(version), keep = rules.keep, drop = rules.drop }, entries)
+      chain = "", chains = "", chain_sha256 = "", strip = rules.strip:format(version), keep = rules.keep,
+      drop = rules.drop }, entries)
     if files == nil then
       return nil, path .. ": " .. keep_trouble
     end

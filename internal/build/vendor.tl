@@ -56,7 +56,9 @@
 --- A feed PIN with a `chain <file>` line also vendors the certificate
 --- chain its state's content signature names (`metadata.signature.x5u`),
 --- as that file, fetched with the state. The URL must lie under the
---- PIN's `chains <prefix>` line. No signature is checked here (this runs
+--- PIN's `chains <prefix>` line, and the PIN names its sha256 on a
+--- `chain-sha256 <hex>` line: a tree whose chain differs is refused, as
+--- one whose file differs is. No signature is checked here (this runs
 --- standalone, on a release that may have no cosmic.x509): the tree's
 --- test checks the snapshot under the vendored chain (internal/build/onecrl_test.tl).
 local Archive = require("cosmic.archive")
@@ -90,6 +92,9 @@ local record Vendor
     chain: string
     --- The URL prefix that chain must be fetched under.
     chains: string
+    --- The sha256 the vendored chain must have; empty when the PIN names
+    --- none (a PIN with a chain line must name one).
+    chain_sha256: string
     keep: {string}
     drop: {string}
   end
@@ -124,7 +129,7 @@ local log = Log.new("vendor")
 --- of it; `keep` and `drop` accumulate, and for every other key the
 --- first line naming it wins.
 function Vendor.read_pin(text: string): Vendor.Pin
-  local url, sha256, sha3_256, strip, file, feed, chain, chains = "", "", "", "", "", "", "", ""
+  local url, sha256, sha3_256, strip, file, feed, chain, chains, chain_sha256 = "", "", "", "", "", "", "", "", ""
   local keep: mut {string} = {}
   local drop: mut {string} = {}
   local seen: mut {string:boolean} = {}
@@ -154,11 +159,13 @@ function Vendor.read_pin(text: string): Vendor.Pin
         chain = value
       elseif key == "chains" then
         chains = value
+      elseif key == "chain-sha256" then
+        chain_sha256 = value
       end
     end
   end
   return { url = url, sha256 = sha256, sha3_256 = sha3_256, strip = strip, file = file, feed = feed,
-    chain = chain, chains = chains, keep = keep, drop = drop }
+    chain = chain, chains = chains, chain_sha256 = chain_sha256, keep = keep, drop = drop }
 end
 
 --- `vendor/<name> <archive>`: argv[1] names a tree directly (it holds
@@ -637,17 +644,19 @@ function Vendor.feed_chain_url(body: string, chains: string): string?, string
   return x5u, ""
 end
 
---- `text`, a feed PIN, with a `fetched <seconds>` line saying when its
---- chain was fetched (Unix time): the tree's test checks the snapshot's
---- signer at that time, since a feed's state may be signed again, by a
---- newer signer, long after its timestamp. An old `fetched` line goes.
-function Vendor.fetched_pin(text: string, seconds: integer): string
+--- `text`, a feed PIN, with a `chain-sha256 <hex>` line naming the
+--- fetched `chain`'s digest and a `fetched <seconds>` line saying when it
+--- was fetched (Unix time): the tree's test checks the snapshot's signer
+--- at that time, since a feed's state may be signed again, by a newer
+--- signer, long after its timestamp. Old lines of either go.
+function Vendor.fetched_pin(text: string, chain: string, seconds: integer): string
   local lines: mut {string} = {}
   for line in text:gmatch("[^\n]+") do
-    if line:match("^fetched%s") == nil then
+    if line:match("^fetched%s") == nil and line:match("^chain%-sha256%s") == nil then
       lines[#lines + 1] = line
     end
   end
+  lines[#lines + 1] = "chain-sha256 " .. Hash.hex_sha256(chain)
   lines[#lines + 1] = "fetched " .. tostring(seconds)
   return table.concat(lines, "\n") .. "\n"
 end
@@ -709,8 +718,18 @@ local function feed_tree(tree: string, text: string, pin: Vendor.Pin,
   local digests = Vendor.digests(pin)
   if not newest then
     if pin.file ~= "" and Vendor.matches(tree .. "/" .. pin.file, digests) then
-      if pin.chain ~= "" and Fs.read(tree .. "/" .. pin.chain) == nil then
-        return 0, tree .. "/" .. pin.chain .. " is missing; name the tree to take the feed's newest"
+      if pin.chain ~= "" then
+        local chain_text = Fs.read(tree .. "/" .. pin.chain)
+        if chain_text == nil then
+          return 0, tree .. "/" .. pin.chain .. " is missing; name the tree to take the feed's newest"
+        end
+        if pin.chain_sha256 == "" then
+          return 0, tree .. "/PIN names no chain-sha256 for " .. pin.chain .. "; name the tree to take the feed's newest"
+        end
+        if Hash.hex_sha256(chain_text) ~= pin.chain_sha256:lower() then
+          return 0, tree .. "/" .. pin.chain .. " does not match its PIN's chain-sha256; name the tree to take the " ..
+            "feed's newest"
+        end
       end
       return 1, ""
     end
@@ -775,7 +794,7 @@ local function feed_tree(tree: string, text: string, pin: Vendor.Pin,
   local pin_text = rewritten.text
   if pin.chain ~= "" then
     count = count + 1
-    pin_text = Vendor.fetched_pin(pin_text, Clock.now_ns() // 1000000000)
+    pin_text = Vendor.fetched_pin(pin_text, chain, Clock.now_ns() // 1000000000)
   end
   local written, write_trouble = Fs.write(tree .. "/PIN", pin_text)
   if not written then

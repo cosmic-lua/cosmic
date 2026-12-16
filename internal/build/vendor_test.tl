@@ -308,13 +308,16 @@ local function test_a_feed_chain_url_is_its_x5u_under_the_chains_prefix()
   assert(plain == "names no https chains prefix ending in /", plain)
 end
 
---- A feed PIN says when its chain was fetched, on one line however often
---- it is rewritten.
-local function test_a_fetched_pin_names_one_fetch_time()
-  local once = Vendor.fetched_pin("version 1\nchain c\n", 10)
-  assert(once == "version 1\nchain c\nfetched 10\n", once)
-  local twice = Vendor.fetched_pin(once, 20)
-  assert(twice == "version 1\nchain c\nfetched 20\n", twice)
+--- A feed PIN says what its chain's sha256 is and when it was fetched,
+--- each on one line however often it is rewritten.
+local function test_a_fetched_pin_names_one_chain_digest_and_fetch_time()
+  local a_sha = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+  local b_sha = "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
+  local once = Vendor.fetched_pin("version 1\nchain c\n", "a", 10)
+  assert(once == "version 1\nchain c\nchain-sha256 " .. a_sha .. "\nfetched 10\n", once)
+  local twice = Vendor.fetched_pin(once, "b", 20)
+  assert(twice == "version 1\nchain c\nchain-sha256 " .. b_sha .. "\nfetched 20\n", twice)
+  assert(Vendor.read_pin(twice).chain_sha256 == b_sha)
 end
 
 --- A feed state's timestamp is its top-level member wherever the
@@ -367,6 +370,35 @@ local function test_an_unnamed_feed_tree_is_kept_or_refused(dir: string)
   assert(assert(Fs.read(root .. "/vendor/feedy/f.json")) == "snapshot")
   assert(Fs.write(root .. "/vendor/feedy/f.json", "changed by hand"))
   assert(Vendor.run({}, script) == 1)
+end
+
+--- Unnamed, a feed's tree with a chain is kept while the chain has the
+--- PIN's chain-sha256, and refused when it differs or the PIN names
+--- none: a chain swapped for another the same root vouches for is caught.
+local function test_an_unnamed_feed_tree_holds_its_chain_to_the_pin(dir: string)
+  local root = dir .. "/root"
+  assert(Fs.mkdirs(root .. "/vendor/feedy"))
+  assert(Fs.write(root .. "/vendor/feedy/f.json", "snapshot"))
+  assert(Fs.write(root .. "/vendor/feedy/c.pem", "chain"))
+  local pin = "version 1\nurl https://feed.test/c?_expected=1\nfeed https://feed.test/c?_expected=0\nsha256 " ..
+    Hash.hex_sha256("snapshot") .. "\nfile f.json\nkeep f.json\nchain c.pem\nchains https://feed.test/chains/\n"
+  assert(Fs.mkdirs(root .. "/internal/build"))
+  local script = root .. "/internal/build/vendor.tl"
+  assert(Fs.write(script, ""))
+  assert(Fs.write(root .. "/vendor/feedy/PIN", pin))
+  assert(Vendor.run({}, script) == 1, "a chain with no chain-sha256 is kept")
+  local pinned = Vendor.fetched_pin(pin, "chain", 1)
+  assert(Fs.write(root .. "/vendor/feedy/PIN", (pinned:gsub("chain%-sha256 (%x+)", function(hex: string): string
+    return "chain-sha256 " .. hex:upper()
+  end))))
+  assert(Vendor.run({}, script) == 0, "an upper-case chain-sha256 is refused")
+  assert(Fs.write(root .. "/vendor/feedy/PIN", (pinned:gsub("chain%-sha256 ", "chain-sha256 " ..
+      Hash.hex_sha256("another chain") .. "\nchain-sha256 "))))
+  assert(Vendor.run({}, script) == 1, "a second chain-sha256 line overrides the first")
+  assert(Fs.write(root .. "/vendor/feedy/PIN", pinned))
+  assert(Vendor.run({}, script) == 0)
+  assert(Fs.write(root .. "/vendor/feedy/c.pem", "another chain"))
+  assert(Vendor.run({}, script) == 1, "a swapped chain is kept")
 end
 
 --- The download is held to every digest the PIN gives, whoever serves it, and trusts every root: a fetch without
