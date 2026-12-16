@@ -21,6 +21,14 @@ local record text
   -- and no leading zero. Nil where `text` is empty or no such list, or a
   -- run counts `longest` or more past its first.
   line_set: function(text: string, longest: integer): (mut {integer:boolean}, integer, boolean) | (nil)
+  -- `text` with each line that holds a tab and ends with a newline
+  -- rewritten after its first tab: each integer that opens a run there
+  -- (digits, then optionally a `+` and any digits) spelled as its
+  -- distance from where the run before it ended (0 before the first), the
+  -- rest kept. A run ends at its first plus the digits after its `+`.
+  -- Digits past the largest integer read as 0, and distances wrap as Lua
+  -- integers do. Every other line is kept as it is.
+  packed: function(text: string): string
   -- A new list of the strings of `list`, sorted by their bytes as
   -- `LC_ALL=C sort` orders them.
   sort: function(list: {string}): mut {string}
