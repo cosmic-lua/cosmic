@@ -3,6 +3,7 @@
 
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Time = require("cosmic.time")
@@ -289,8 +290,9 @@ end
 --- the time the PIN says the chain was fetched (`fetched`; a state may be
 --- signed again long after its timestamp), and the signature covers its
 --- signed form. The x5u lies under the PIN's chains prefix, which is
---- where `cosmic refresh` fetches chains from. (Nothing ties the chain's
---- bytes to the x5u: the pinned root vouching for its signer is the check.)
+--- where `cosmic refresh` fetches chains from. The chain's bytes are the
+--- ones the PIN's chain-sha256 names, so a chain swapped for another the
+--- same root vouches for does not pass.
 local function test_the_snapshot_is_signed_under_its_vendored_chain()
   local text = assert(Fs.read("vendor/onecrl/onecrl.json"))
   local chain = assert(Fs.read("vendor/onecrl/onecrl.chain"))
@@ -304,4 +306,6 @@ local function test_the_snapshot_is_signed_under_its_vendored_chain()
   assert(pin:find("\nchain onecrl%.chain\n") ~= nil, pin)
   local chains = assert(pin:match("\nchains (%S+)"))
   assert(chains == onecrl.chains and url:sub(1, #chains) == chains, url)
+  local chain_sha256 = assert(pin:match("\nchain%-sha256 (%x+)\n"), pin)
+  assert(Hash.hex_sha256(chain) == chain_sha256:lower(), "vendor/onecrl/onecrl.chain does not match its PIN's chain-sha256")
 end

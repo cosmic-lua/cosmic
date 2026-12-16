@@ -8,4 +8,5 @@ kind data
 license MPL-2.0
 chain onecrl.chain
 chains https://content-signature-2.cdn.mozilla.net/
+chain-sha256 342052b4751e33e2c27828fc59f682d5abbd4743886e88df90c26c39ffd8e0d1
 fetched 1797184647
