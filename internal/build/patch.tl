@@ -59,6 +59,7 @@
 --- Like [`internal/build/zig.tl`], which runs it before every `zig build`, this runs
 --- standalone -- against the running binary's own standard library,
 --- never the tree it sits in -- so it requires `cosmic.*` modules only.
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Log = require("cosmic.log")
@@ -449,16 +450,30 @@ local function key_of(tree: Tree): string
   return Hash.hex_sha256(table.concat(lines))
 end
 
+--- Dates the use of the tree at `dir` now, as internal/build/zig.tl's
+--- [`Zig.mark_used`] does: this runs standalone, on the bootstrap binary's
+--- standard library, and requires no file of the tree.
+local function mark_used(dir: string)
+  local stamp = dir .. ".used"
+  local fd, _ = sys.open(stamp, sys.O_WRONLY | sys.O_CREAT | sys.O_NOFOLLOW, 0x1a4)
+  if fd ~= nil then local _, _ = sys.close(fd) end
+  local now = Clock.now_ns() // Clock.seconds(1)
+  local _, _ = sys.utimensat(stamp, nil, nil, now, 0)
+end
+
 --- The directory under `cache` holding `name`'s patched tree, written
 --- there first when it is not yet. Every file and directory of the tree
 --- is fsynced before it takes its name. On Darwin, a full device-cache
 --- flush is requested too; the device still decides what reaches stable
 --- storage.
--- TODO: nothing removes a tree no build names any more, and each edit
--- that changes a tree's bytes leaves the one before behind (tens of MB
--- when every tree changes at once); remove the ones older than the newest of each
--- name, or those no active build names, as zig leaves its
--- own cache to be deleted whole.
+---
+--- The tree's use is dated first, in a sibling `<dir>.used` whose
+--- modification time is now, before it is looked for: a tree no build
+--- names any more (each edit that changes a tree's bytes leaves the one
+--- before, tens of MB when every tree changes at once) is removed once no
+--- run has dated it for thirty days, by internal/build/zig.tl's
+--- [`Zig.retire_unused`], which puts back one dated between its look and
+--- its removal. A stamp that cannot be written is no failure.
 function Patch.prepare(root: string, name: string, cache: string): string?, string
   local inputs, trouble = read_inputs(root, name)
   if inputs == nil then
@@ -469,6 +484,7 @@ function Patch.prepare(root: string, name: string, cache: string): string?, stri
     return nil, patch_trouble
   end
   local dir = cache .. "/" .. name .. "-" .. key_of(tree)
+  mark_used(dir)
   local present_status, present_trouble = Fs.status(dir)
   if present_status == nil then
     return nil, tostring(present_trouble)
@@ -510,6 +526,8 @@ function Patch.prepare(root: string, name: string, cache: string): string?, stri
   -- writing it again. Best effort: the tree at its name is whole
   -- whether or not the rename lasts.
   local _, _ = sync_dir(cache)
+  -- Dated again: the cache may not have been there for the first.
+  mark_used(dir)
   return dir, ""
 end
 
