@@ -79,15 +79,15 @@ local function test_a_project_in_the_new_grammar_is_checked_by_fix(tmp: string)
   assert(text:find("not laid out", 1, true) == nil, text)
 end
 
-local function test_a_method_called_on_a_record_is_refused_with_the_class_and_function_field_fix(tmp: string)
+--- A record's function that takes its value first is a method of its values: the project's calls of `queue:push(...)` run
+--- as `Queue.push(queue, ...)`.
+local function test_a_method_called_on_a_record_calls_the_function_of_the_record(tmp: string)
   local root = copy_of(tmp, "method")
   planted(root, "queue.tl", "  push: function(self: Queue, word: string)\n", "")
   planted(root, "queue.tl", "push = push, ", "")
   planted(root, "queue.tl", "function Queue.new", "function Queue.push(self: Queue, word: string)\n  push(self, word)\nend\n\nfunction Queue.new")
   local result, text = tested(root, tmp)
-  refusal(result, text, { "queue_test.tl:5:3: `Queue` has no field `push`", "(field_unknown)",
-    "declare `Queue` as a class, or declare `push` as a function field `push: function(Queue, ...)` that every value holds",
-    "queue_example.tl:9:3:", "cmd/tally/main.tl:8:5:" })
+  assert(result.ok, text)
 end
 
 local function test_a_view_written_a_nil_not_taken_and_an_unused_name_are_refused_with_their_fixes(tmp: string)

@@ -417,6 +417,67 @@ local function test_an_is_test_of_an_enum_of_another_file_tests_its_values(tmp: 
   assert(test("red") == true and test("blue") == false)
 end
 
+local SHAPE <const> = table.concat({
+  "local record Shape",
+  "  w: integer",
+  "  h: integer",
+  "end",
+  "function Shape.area(self: Shape, k?: integer): integer",
+  "  return self.w * self.h * (k or 1)",
+  "end",
+  "function Shape.make(w: integer, h: integer): Shape",
+  "  return { w = w, h = h }",
+  "end",
+  "local s = Shape.make(2, 3)",
+  "assert(s:area() == 6 and s:area(2) == 12)",
+  "return Shape",
+}, "\n") .. "\n"
+
+--- A function of a record that takes a value of it first is a method of its values: `v:m(...)` is the call of it on the
+--- record's table, reached through the local that declares the record, a local that requires its module as a value, or a
+--- `require` of the module where the file imports it as a type alone.
+local function test_a_function_of_a_record_that_takes_its_value_first_is_a_method_of_its_values(tmp: string)
+  local shape = file(tmp, "shape.tl", SHAPE)
+  local valued = file(tmp, "valued.tl", "local Shape = require(\"shape\")\nlocal type S = require(\"shape\")\n" ..
+      "local function f(s: S): integer\n  return s:area(10)\nend\nreturn f(Shape.make(1, 2))\n")
+  local typed = file(tmp, "typed.tl", "local type S = require(\"shape\")\nlocal function f(s: S): integer\n" ..
+      "  return s:area(10)\nend\nreturn f({ w = 2, h = 5 })\n")
+  local ran = run({ "-o", tmp .. "/out", shape, valued, typed })
+  assert(ran.code == 0, ran.err)
+  local written = assert(Fs.read(tmp .. "/out/shape.lua"))
+  assert(written:find("Shape.area(s, 2)", 1, true) ~= nil, written)
+  assert(module_of_dir(tmp .. "/out", "valued") == 20)
+  assert(assert(Fs.read(tmp .. "/out/valued.lua")):find("return Shape.area(s, 10)", 1, true) ~= nil)
+  assert(assert(Fs.read(tmp .. "/out/typed.lua")):find("return require(\"shape\").area(s, 10)", 1, true) ~= nil)
+  assert(module_of_dir(tmp .. "/out", "typed") == 100)
+end
+
+--- A read of the function as a field of a value is no method call: the value holds no such field.
+local function test_a_function_of_a_record_read_as_a_field_of_its_value_is_refused(tmp: string)
+  local shape = file(tmp, "shape.tl", SHAPE)
+  local user = file(tmp, "user.tl", "local type S = require(\"shape\")\nlocal function f(s: S): function(S, integer): integer\n" ..
+      "  return s.area\nend\nreturn f\n")
+  local ran = run({ "--errors", "-o", tmp .. "/out", shape, user })
+  assert(ran.err:find("(field_unknown)", 1, true) ~= nil and ran.err:find("call it as a method", 1, true) ~= nil, ran.err)
+end
+
+--- A record declared inside a function has no functions of its own, so a method call on its value finds none.
+local function test_a_method_call_on_a_record_declared_in_a_function_is_refused(tmp: string)
+  local user = file(tmp, "user.tl", table.concat({
+    "local function make(): any",
+    "  local record P",
+    "    n: integer",
+    "  end",
+    "  function P.get(self: P): integer return self.n end",
+    "  local p: P = { n = 1 }",
+    "  return p:get()",
+    "end",
+    "return make()",
+  }, "\n") .. "\n")
+  local ran = run({ "--errors", "-o", tmp .. "/out", user })
+  assert(ran.err:find("7:10: `P` has no field `get` (field_unknown)", 1, true) ~= nil, ran.err)
+end
+
 --- A build over `text`, the module `m`.
 local function built(text: string): Driver.Build
   local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })

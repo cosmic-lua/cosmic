@@ -205,6 +205,10 @@ local record Check
     --- The generic `for` statements that loop over the values of an array (`for x in list do`), by the id of the
     --- statement: what the code generator writes as a loop over `ipairs(list)`.
     lists: {integer: boolean}
+    --- The record whose function each method call calls, by the id of the call (`v:m(...)` of `function R.m(self: R, ...)`, a
+    --- record that is no generic one): what the code generator writes as the call `R.m(v, ...)`, since a record's value holds
+    --- only its fields.
+    receivers: {integer: Decl}
     --- How the code generator tests `v is R` for a record `R` that a run-time tag tells apart, by the id of the tested
     --- type's node: the tag field and then the strings it holds in `R` (`{ "kind", "circle" }`), or `{ "" }` where `R`
     --- is the one table the value may be, which `type(v) == "table"` tells.
@@ -502,6 +506,8 @@ end
 --- A method call `object:name(args)` whose object has type `object`.
 local function apply_method(ctx: Ctx, node: Ast.MethodCall, object: Type, expected: Type?): {Alt}
   local text = text_of(ctx, node.object) .. ":" .. node.name
+  -- A walk of the call again (a loop's quiet rounds) decides afresh whether it calls a record's function.
+  ctx.receivers[node.id] = nil
   local t = readable(ctx, node.object, object, "it has no method " .. quoted(node.name) .. " to call")
   if t == nil then
     unchecked_arguments(ctx, node.args)
@@ -2865,7 +2871,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     load = LoadOrder.new(0, function(_decl: Decl, _name: string): boolean
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
-    literals = {}, spreads = {}, tags = {}, lists = {}, declared = {}, union_fields = {}, spine = {},
+    literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
     loops = {}, ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, field_maps = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
@@ -3027,7 +3033,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     return a.param < b.param
   end)
   return {
-    errors = ctx.errors, vars = ctx.vars, literals = ctx.literals, spreads = ctx.spreads, tags = ctx.tags, lists = ctx.lists, narrowed = narrowed, boundaries = boundaries,
+    errors = ctx.errors, vars = ctx.vars, literals = ctx.literals, spreads = ctx.spreads, tags = ctx.tags, lists = ctx.lists, receivers = ctx.receivers, narrowed = narrowed, boundaries = boundaries,
     types = ctx.types, callees = ctx.callees, warnings = warnings,
   }
 end

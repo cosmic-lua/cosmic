@@ -218,6 +218,54 @@ local function type_facts(program: Declarations.Program, result: Driver.Outcome,
   return kinds, refused
 end
 
+--- The Lua that reaches the table of the record `decl` at the token `at` of `result`'s text, for a method call of one of its
+--- functions there ([`Codegen.generate`]'s `receivers`), or nil and why where none does. A record of this module is reached
+--- through the local that declares it, or the one that declares the record it is nested in; a record of another module,
+--- through the module's table: a local that requires it as a value, visible there and never assigned, or else `require`
+--- called there, which finds the module loaded.
+local function receiver_table(program: Declarations.Program, result: Driver.Outcome, lowered: Declarations.Lowered,
+                              decl: Types.Decl, at: integer): string?, string
+  local function visible(v: Scopes.Var): boolean
+    return v.from <= at and at <= v.to and #v.writes == 0
+  end
+  local function under(head: string, from: integer): string
+    local path = head
+    for i = from, #decl.names do
+      path = path .. "." .. (decl.names[i] or "")
+    end
+    return path
+  end
+  if decl.module == result.module then
+    for id, entry in pairs(lowered.entries) do
+      local v = result.scoped.vars[id]
+      local held = entry.decl
+      if v ~= nil and held ~= nil and #held.names == 1 and held.module == decl.module and held.names[1] == decl.names[1] and
+          visible(v) then
+        return under(v.name, 2), ""
+      end
+    end
+    return nil, "the record `" .. decl.name .. "` is declared in a scope this call is not in, so its table cannot be reached here"
+  end
+  local m = program.modules[decl.module]
+  local export = if m ~= nil then m.export else nil end
+  local top = if export ~= nil and export.instance ~= true then export.decl else nil end
+  local within = top ~= nil and #top.names <= #decl.names
+  if top ~= nil and within then
+    for i, name in ipairs(top.names) do
+      within = within and decl.names[i] == name
+    end
+  end
+  if top == nil or not within then
+    return nil, "the record `" .. decl.name .. "` is no part of what " .. decl.module .. " returns, so this module cannot reach its table"
+  end
+  for _, v in pairs(result.scoped.vars) do
+    if v.module == decl.module and v.kind ~= "import" and visible(v) then
+      return under(v.name, #top.names + 1), ""
+    end
+  end
+  return under("require(" .. string.format("%q", decl.module) .. ")", #top.names + 1), ""
+end
+
 function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts?: boolean, counted?: boolean, served?: boolean):
     compile_grammar.Emitted
   local checked = result.checked
@@ -251,14 +299,43 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
   if #result.errors == 0 and next(checked.types) ~= nil then
     truthy = Truthy.typed(checked.types)
   end
+  -- A method call of a record's function is the call of it on the record's table.
+  local receivers: mut {integer: string} = {}
+  local unreached: mut {string} = {}
+  if next(checked.receivers) ~= nil then
+    local firsts: mut {integer: integer} = {}
+    Ast.walk(result.chunk.body, function(node: Ast.Node): boolean
+      if (node.kind == "MethodCall") and checked.receivers[node.id] ~= nil then
+        firsts[node.id] = node.first
+      end
+      return true
+    end)
+    for id, decl in pairs(checked.receivers) do
+      local at = assert(firsts[id], "a method call the checker took is a node of the module")
+      do
+        local reached, why = receiver_table(build.program, result, lowered, decl, at)
+        if reached ~= nil then
+          receivers[id] = reached
+        else
+          local tokens = result.chunk.tokens
+          unreached[#unreached + 1] = tostring(Lexer.y(tokens, at)) .. ":" .. tostring(Lexer.x(tokens, at)) ..
+            ": a method call the Lua cannot make: " .. why .. ": call the function on the record, `R.m(v, ...)`"
+        end
+      end
+    end
+    table.sort(unreached)
+  end
   local generated = Codegen.generate(result.chunk, result.scoped, truthy, classes, Check.enums(lowered), wraps, kinds,
     served == true, boundary_checks, checked.spreads, checked.tags, checked.lists, return_checks,
-    field_checks)
+    field_checks, receivers)
   local lines: mut {string} = {}
   for _, e in ipairs(generated.errors) do
     lines[#lines + 1] = tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.msg .. " (" .. e.code .. "): " .. e.fix
   end
   for _, line in ipairs(refusals) do
+    lines[#lines + 1] = line
+  end
+  for _, line in ipairs(unreached) do
     lines[#lines + 1] = line
   end
   if #lines == 0 then
