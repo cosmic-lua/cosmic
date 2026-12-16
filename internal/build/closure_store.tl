@@ -984,7 +984,7 @@ local function closed(uses_from: string, image: boolean, bare: boolean): {string
       "SELECT path, file, kind, source_hash, X'', bytecode, tests, source FROM whole.modules " ..
       "WHERE path IN temp.wanted ORDER BY path",
     -- The modules whose source it keeps ([`source_kept`]) beside the closure's, as the pure store keeps them: with
-    -- no bytecode, so that requiring one finds a chunk that does not load and not a module that runs, and a
+    -- no bytecode, so that requiring one is refused as kept for its source alone and runs nothing, and a
     -- worker works out the identity of a walk ([`internal.build.code_identity`]) over the modules the program's does.
     "INSERT INTO main.modules (path, file, kind, source_hash, key, bytecode, tests, source) " ..
       "SELECT path, file, kind, source_hash, X'', X'', tests, source FROM whole.modules " ..
@@ -1062,7 +1062,7 @@ local function closed_pure(image: boolean): {string}
     -- What the checker reads of a standard-library module ([`internal.build.standard_text`]).
     "INSERT INTO main.stubs SELECT * FROM whole.stubs WHERE path IN temp.kept ORDER BY path",
     -- The modules whose source it keeps ([`source_kept`]) beside the closure's, with no bytecode where the closure
-    -- leaves them out, so that requiring one finds a chunk that does not load and not a module that runs.
+    -- leaves them out, so that requiring one is refused as kept for its source alone and runs nothing.
     "INSERT INTO main.modules (path, file, kind, source_hash, key, bytecode, tests, source) " ..
       "SELECT path, file, kind, source_hash, X'', X'', tests, source FROM whole.modules " ..
       "WHERE path IN temp.sourced AND path NOT IN temp.wanted ORDER BY path",
