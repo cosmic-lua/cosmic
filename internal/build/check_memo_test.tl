@@ -108,6 +108,26 @@ local function test_a_row_outlives_eight_runs_that_do_not_use_it()
   assert(db:close())
 end
 
+--- A memo of rows kept in a table without rowids, whose lookups read each row whole, is dropped and made again as a
+--- table of rowids: its rows are gone, and the memo works on.
+local function test_a_memo_without_rowids_is_made_again()
+  local db = assert(Sqlite.memory())
+  assert(db:run("CREATE TABLE check_memo (kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, " ..
+      "used INTEGER NOT NULL, PRIMARY KEY (kind, key)) WITHOUT ROWID"))
+  assert(db:run("INSERT INTO check_memo VALUES ('k', 'old', 'v', 1)"))
+  assert(check_memo.prepare(db, "k"))
+  assert(check_memo.get(db, "k", "old") == nil, "a row of the old table was kept")
+  check_memo.put(db, "k", "new", "1")
+  check_memo.finish(db, "k")
+  local schema = assert(db:rows("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'check_memo'"))
+  local sql = assert(schema[1]):text(1)
+  assert(sql:find("WITHOUT ROWID", 1, true) == nil, sql)
+  assert(check_memo.prepare(db, "k"))
+  assert(check_memo.get(db, "k", "new") == "1")
+  check_memo.finish(db, "k")
+  assert(db:close())
+end
+
 --- A key a run used is kept whatever its bytes, the quotes, backslashes and control bytes the list of used keys escapes.
 local function test_a_used_key_of_any_bytes_is_kept()
   local db = assert(Sqlite.memory())
