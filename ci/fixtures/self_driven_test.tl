@@ -73,7 +73,9 @@ Test.policy{
 -- it was built from ([`built_from`]), which is that path. The zig caches are the candidate's,
 -- and every C file compiles from a copy there, the same from every path
 -- (build.zig's `Own`), so none of it compiles again: only the tree does.
-local boot_timeout_ns <const> = Clock.seconds(450)
+-- The boot took up to about 250 s on CI's legs (ci/orchestration.tl's
+-- self-driven bounds say the runs), so its bound is 360 s.
+local boot_timeout_ns <const> = Clock.seconds(360)
 
 --- `product` as a tool built from the tree at `tree`, which it runs a file of: the product is built from the checkout
 --- CI booted it in, and a file of a copy of that tree at another path is run by a tool built from that copy or it

@@ -788,11 +788,17 @@ local checked_narrowing_test_timeout_s <const> = "120"
 -- self-boot test; the merge queue stands on verdicts and never runs it.
 -- The runtime fixture took 3-18 s on every leg and in eight merge-queue
 -- runs, so its bound is 2.5x that.
--- TODO: lower the self-driven bounds once ten or more runs of main where
--- no verdict stood, a weekly every_test run on a cold cache among them,
--- show its time; two samples spread 2.6x across legs do not.
-local self_driven_test_timeout_ns <const> = Clock.seconds(600)
-local self_driven_per_test_timeout_s <const> = "480"
+-- Over 39 runs of main from 8 to 16 December 2026 (two of them the weekly
+-- scheduled run), the self-driven fixture took 115-257 s on every leg
+-- (linux-x86_64 130-257, alpine 137-228, macOS 129-228, linux-aarch64
+-- 115-218). Nearly all of it is the one test's boot, bounded at 360 s
+-- (fixtures/self_driven_test.tl's `boot_timeout_ns`), 1.4 times the
+-- slowest; the test's bound is 60 s past that, so the boot's own bound,
+-- which names the boot, ends a hung one first, and the fixture's 60 s
+-- past the test's. COSMIC_TEST_SLOWDOWN (3 on the aarch64 legs) scales
+-- the test's bound past the fixture's there; the boot's still ends first.
+local self_driven_test_timeout_ns <const> = Clock.seconds(480)
+local self_driven_per_test_timeout_s <const> = "420"
 local runtime_test_timeout_ns <const> = Clock.seconds(45)
 -- The sandbox probe starts six trivial children; its bound is the
 -- tree's own load, which a booted tree has already paid.
@@ -813,9 +819,11 @@ local performance_test_timeout_ns <const> = Clock.seconds(150)
 -- does (internal/build/importer.tl's `tree_code`), so that file builds nothing
 -- again: 0.3-0.7 s here. A reparse of every source would take 30-35 s by
 -- the checked cosmic under ci/run-local on a 4-core host, once 41 s.
--- TODO: lower this bound once CI's own runs show the step's time
--- without that reparse; it is still sized for it.
-local checked_compile_timeout_ns <const> = Clock.seconds(300)
+-- The bound is 120 s: a hang ends in two minutes, and a reparse still
+-- passes, about three times the slowest seen. The step says its time
+-- against it in the log, so a reparse (a quarter to a third of it) shows
+-- there on a run that passes.
+local checked_compile_timeout_ns <const> = Clock.seconds(120)
 
 --- The bound of a skipping leg's checked run of its platform's tests
 --- ([`platform_words`]): some 60 modules on macOS, under the sanitizer.
@@ -1404,10 +1412,12 @@ local function checked_suite(c: Context, target: string, work: string,
   -- entry must be the decoder's, under a bound of its own in case it
   -- builds the tree again, so the suite's bound below times the suite.
   local compiled = work .. "/checked-compile.txt"
+  local compile_began = Clock.monotonic_ns()
   s = capture_small(c, "checked tool entry", { cosmic,
     c.root .. "/test/portable/tool.tl", "entry", cosmic, target_id, "2" },
     compiled, checked_compile_timeout_ns)
   if s ~= 0 then return s end
+  say_bound("checked tool entry", compile_began, checked_compile_timeout_ns, "step")
   assert(read(compiled) == expected,
     "the checked cosmic reads another manifest entry: " .. read(compiled))
   local diagnostics = work .. "/checked-diagnostics"
