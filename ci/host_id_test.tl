@@ -55,9 +55,14 @@ local function facts_of(vector: Vector, docker?: string): HostId.Facts
     put("/proc/sys/kernel/osrelease", vector.osrelease)
     put("/proc/sys/kernel/version", vector.version)
   end
+  local release: string? = nil
+  if vector.sysname ~= "Darwin" and vector.osrelease ~= nil then
+    release = (vector.osrelease:gsub("\n$", ""))
+  end
   return {
     sysname = vector.sysname,
     machine = vector.machine,
+    release = release,
     read = function(path: string): string? return files[path] end,
     sysctl = function(name: string): string?
       local answer = (vector.sysctl or {})[name]
@@ -230,6 +235,31 @@ local function test_a_linux_leg_is_named_by_its_container(tmp: string)
     "ubuntu-24.04", "cafe" }, { ImageOS = "ubuntu24", ImageVersion = "1" }, "28.0.4")
   assert(other_env == "COSMIC_SYSTEM_ID=ghcr.io/c/i@sha256:cd\nCOSMIC_HOST_ID=cafe docker-28.0.4\n", other_env)
   assert(other_output ~= output, "another image named the same cache")
+end
+
+--- A Linux host whose uname names another release than its
+--- /proc/sys/kernel/osrelease is refused, since a sandboxed worker keys its
+--- kernel by uname's and this step by the file's; a host with no such file
+--- is named as before.
+local function test_a_host_whose_uname_is_not_its_proc_is_refused(tmp: string)
+  local dir = tmp .. "/uname"
+  assert(Fs.mkdirs(dir))
+  local env = { GITHUB_ENV = dir .. "/env", GITHUB_OUTPUT = dir .. "/output" }
+  local words = { "linux-x86_64", "ghcr.io/c/i@sha256:ab", "ubuntu-24.04", "cafe" }
+  local function with_release(release: string): HostId.Facts
+    local facts = facts_of(vector_named(LINUX), "28.0.4")
+    return { sysname = facts.sysname, machine = facts.machine, release = release, read = facts.read,
+      sysctl = facts.sysctl, docker_version = facts.docker_version }
+  end
+  local said: mut {string} = {}
+  local function say(text: string) said[#said + 1] = text end
+  assert(HostId.leg_host_id(words, env, with_release("6.17.0-1022-azure"), say) == 0)
+  assert(HostId.leg_host_id(words, env, with_release("6.18.0-1-azure"), say) == 1)
+  local bare = facts_of({ name = "", sysname = "Linux", machine = "x86_64", kernel = "", kept = "" }, "28.0.4")
+  assert(bare.release == nil and HostId.leg_host_id(words, env, bare, say) == 0)
+  local unread: HostId.Facts = { sysname = bare.sysname, machine = bare.machine, release = "6.18.0-1-azure",
+    read = bare.read, sysctl = bare.sysctl, docker_version = bare.docker_version }
+  assert(HostId.leg_host_id(words, env, unread, say) == 0)
 end
 
 --- The names ci.yml's three steps give: the platform job's, the checked

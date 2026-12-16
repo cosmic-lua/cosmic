@@ -797,6 +797,14 @@ local function unplanned(why: string): nil, Failure
   return nil, Failure.new("sandbox: " .. why)
 end
 
+--- The [`Failure`] of a policy that no host could start, `why` saying
+--- which of its fields does not fit the others ([`Hold.unmet`]):
+--- `sandbox: policy: why`, as a policy that does not resolve is refused,
+--- so a caller tells the policy's own fault from the host's.
+local function unfit(why: string): nil, Failure
+  return nil, Failure.new("sandbox: policy: " .. why)
+end
+
 --- The [`Failure`] a wait or a run cancelled by `signal` returns.
 local function cancelled_by(signal: integer): Failure
   return Failure.cancelled("child: cancelled by signal " .. tostring(signal))
@@ -3072,7 +3080,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local joined, why = Rules.union(policy)
   if joined == nil then return nil, why end
   local trouble = unmet(joined)
-  if trouble ~= "" then return unplanned(trouble) end
+  if trouble ~= "" then return unfit(trouble) end
   local merged, unresolved = tailnet_merged(joined, opts)
   if merged == nil then return nil, unresolved end
   local relayed = #Rules.connects(merged) > 0
@@ -3174,7 +3182,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
       if widened == nil then return nil, widen_trouble end
       merged = widened
       local over = unmet(merged)
-      if over ~= "" then return unplanned(over) end
+      if over ~= "" then return unfit(over) end
     end
   end
   local idmap: {integer: boolean} = {}
