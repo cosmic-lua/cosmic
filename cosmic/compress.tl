@@ -17,8 +17,7 @@ local Stream = require("cosmic.stream")
 
 local raw = require("internal.cosmic.compress")
 
--- A codec of the core as a Stream.Transform: the core's text failures
--- become Failures here, and the rest passes through.
+-- A codec of the core as a Stream.Transform.
 local class Coder is Stream.Transform
   --- The core's codec this one stands over.
   raw: raw_compress.Stream
@@ -26,16 +25,12 @@ local class Coder is Stream.Transform
   --- Feeds `chunk`; the output that is ready, at most `max_bytes` of
   --- it for a decoder (1 MiB when not given).
   function update(self, chunk: string, max_bytes?: integer): (string) | (nil, Failure)
-    local out, why = self.raw:update(chunk, max_bytes)
-    if out == nil then return nil, Failure.new(why) end
-    return out
+    return self.raw:update(chunk, max_bytes)
   end
 
   --- No more input: what is left. It raises while `pending` is true.
   function finish(self): (string) | (nil, Failure)
-    local out, why = self.raw:finish()
-    if out == nil then return nil, Failure.new(why) end
-    return out
+    return self.raw:finish()
   end
 
   --- Whether a decoder holds output that `update("")` gives out.
@@ -223,9 +218,9 @@ local function deflate_family(format: Compress.Format): boolean
   return format == "raw" or format == "zlib" or format == "gzip"
 end
 
--- Compress.encoder, its failure in words. `size`, when given, is the
--- whole input's length, which a zstd frame then declares.
-local function encoder_text(format: Compress.Format, opts?: Compress.EncodeOptions, size?: integer): raw_compress.Stream?, string
+-- The core's encoder for `format`. `size`, when given, is the whole
+-- input's length, which a zstd frame then declares.
+local function raw_encoder(format: Compress.Format, opts?: Compress.EncodeOptions, size?: integer): (raw_compress.Stream) | (nil, Failure)
   local level = if opts ~= nil then opts.level else nil end
   local extreme = if opts ~= nil then opts.extreme else nil end
   if deflate_family(format) then return raw.deflater(format, level) end
@@ -234,8 +229,8 @@ local function encoder_text(format: Compress.Format, opts?: Compress.EncodeOptio
   return raw.bz2_encoder(level)
 end
 
--- Compress.decoder, its failure in words.
-local function decoder_text(format: Compress.Format, opts?: Compress.DecodeOptions): raw_compress.Stream?, string
+-- The core's decoder for `format`.
+local function raw_decoder(format: Compress.Format, opts?: Compress.DecodeOptions): (raw_compress.Stream) | (nil, Failure)
   local max_memory = if opts ~= nil then opts.max_memory else nil end
   local max_window = if opts ~= nil then opts.max_window else nil end
   if deflate_family(format) then return raw.inflater(format) end
@@ -271,8 +266,8 @@ end
 ---     local gz <close> = assert(Compress.encoder("gzip", { level = 9 }))
 function Compress.encoder(format: Compress.Format, opts?: Compress.EncodeOptions): (Compress.Stream) | (nil, Failure)
   check_encode(format, opts)
-  local value, why = encoder_text(format, opts)
-  if value == nil then return nil, Failure.new(why) end
+  local value, why = raw_encoder(format, opts)
+  if value == nil then return nil, why end
   return coder(value)
 end
 
@@ -295,8 +290,8 @@ function Compress.decoder(format: Compress.Format, opts?: Compress.DecodeOptions
     error("compress: max_bytes is an option of Compress.decode, not of a decoder", 2)
   end
   check_decode(format, opts)
-  local value, why = decoder_text(format, opts)
-  if value == nil then return nil, Failure.new(why) end
+  local value, why = raw_decoder(format, opts)
+  if value == nil then return nil, why end
   return coder(value)
 end
 
@@ -309,8 +304,8 @@ end
 ---     local packed = assert(Compress.encode("gzip", page))
 function Compress.encode(format: Compress.Format, data: string, opts?: Compress.EncodeOptions): (string) | (nil, Failure)
   check_encode(format, opts)
-  local encoder, why = encoder_text(format, opts, #data)
-  if encoder == nil then return nil, Failure.new(why) end
+  local encoder, why = raw_encoder(format, opts, #data)
+  if encoder == nil then return nil, why end
   return Stream.run(coder(encoder), data)
 end
 
@@ -324,9 +319,9 @@ function Compress.decode(format: Compress.Format, data: string, opts?: Compress.
     error("compress: max_bytes must be at least 0", 2)
   end
   check_decode(format, opts)
-  local raw_decoder, why = decoder_text(format, opts)
-  if raw_decoder == nil then return nil, Failure.new(why) end
-  local decoder = coder(raw_decoder)
+  local made, why = raw_decoder(format, opts)
+  if made == nil then return nil, why end
+  local decoder = coder(made)
   local max_bytes = if opts ~= nil then opts.max_bytes else nil end
   local out, trouble = Stream.run(decoder, data, max_bytes)
   if out == nil then return nil, trouble end

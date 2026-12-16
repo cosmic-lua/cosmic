@@ -4329,7 +4329,7 @@ local class Repository is Git.Repo
       end, limit)
       if not hashed then return nil, read_trouble end
       local sum, strouble = h:digest()
-      if sum == nil then return nil, Failure.new("git: " .. tostring(strouble)) end
+      if sum == nil then return nil, Failure.within(strouble, "git") end
       if sum ~= checksum then
         return refuse("the pack's checksum is not its bytes'")
       end

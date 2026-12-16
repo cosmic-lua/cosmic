@@ -1,7 +1,9 @@
 -- Digests, HMACs and streaming digests and HMACs at the Lua boundary, as the
--- core provides them. Every fallible function returns `value, ""` on
--- success and `nil, error` on failure.
+-- core provides them. Every fallible function returns the value, or nil
+-- and a Failure (core/fail.h's cosmic_failure).
 --- @kind binding
+
+local type Failure = require("cosmic.failure")
 
 local record hash
   -- An incremental digest or HMAC: one type, since both take chunks and
@@ -13,7 +15,7 @@ local record hash
     update: function(Hasher, data: string)
     -- The raw digest, or code for an HMAC; the hasher is finished after
     -- this and every further call to it throws.
-    digest: function(Hasher): string?, string
+    digest: function(Hasher): (string) | (nil, Failure)
     -- `local h <close> = ...`: an unfinished digest is abandoned and
     -- the hasher finished.
     __close: function(Hasher, any)
@@ -30,13 +32,13 @@ local record hash
   -- The raw HMAC of data under key, as long as the algorithm's digest.
   -- Raises when no algorithm has that name.
   hmac: function(algorithm: string, key: string, data: string): string
-  -- Raises when no algorithm has that name; nil, error when the
+  -- Raises when no algorithm has that name; nil and a Failure when the
   -- digest cannot start.
-  hasher: function(algorithm: string): Hasher?, string
+  hasher: function(algorithm: string): (Hasher) | (nil, Failure)
   -- An incremental HMAC under key, of any length, whose digest is what
   -- `hmac` returns over the whole of what was fed. Raises when no
-  -- algorithm has that name; nil, error when it cannot start.
-  hmac_hasher: function(algorithm: string, key: string): Hasher?, string
+  -- algorithm has that name; nil and a Failure when it cannot start.
+  hmac_hasher: function(algorithm: string, key: string): (Hasher) | (nil, Failure)
   -- The sum of the unsigned bytes of data[first..last] (1-based,
   -- inclusive; the whole string by default). Raises when first < 1,
   -- last > #data, or first > last + 1; an empty range sums to 0.

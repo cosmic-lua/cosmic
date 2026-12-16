@@ -1026,7 +1026,7 @@ local function hex_of_descriptor(fd: integer): string?, string
     offset = offset + #piece
   end
   local digest, digest_trouble = hasher:digest()
-  if digest == nil then return nil, digest_trouble end
+  if digest == nil then return nil, tostring(digest_trouble) end
   return Codec.hex(digest), ""
 end
 

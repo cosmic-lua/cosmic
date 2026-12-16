@@ -464,11 +464,11 @@ local hits_level <const> = 1
 --- the codec fails.
 local function deflate(data: string): string?, string
   local stream <close>, trouble = compress.deflater("raw", hits_level)
-  if stream == nil then return nil, trouble end
+  if stream == nil then return nil, tostring(trouble) end
   local head, update_trouble = stream:update(data)
-  if head == nil then return nil, update_trouble end
+  if head == nil then return nil, tostring(update_trouble) end
   local tail, finish_trouble = stream:finish()
-  if tail == nil then return nil, finish_trouble end
+  if tail == nil then return nil, tostring(finish_trouble) end
   return head .. tail, ""
 end
 

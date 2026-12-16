@@ -44,7 +44,9 @@ When writing or reviewing C, check for:
   `cosmic_fail_effect` for one declared `boolean`, `nil` through
   `cosmic_fail` for one declared a value, never `boolean|nil`. (checked:
   what a binding returns, against its declaration in
-  [`core/syscalls.h`])
+  [`core/syscalls.h`]) A binding outside the syscall table typed
+  `(T) | (nil, Failure)` in its `.d.tl` returns `nil` and a Failure
+  through `cosmic_failure`, its value alone on success.
 - A header's function returning `int` that only ever returns 0, 1 or a
   truth: it is a pass or a fail, so it returns `bool`, true for success.
   One forwarding a library's status stays `int`, its contract said where

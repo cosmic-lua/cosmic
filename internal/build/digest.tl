@@ -14,6 +14,7 @@ local key_parts = require("internal.build.key_parts")
 
 --- The raw hash module, taken as this loads.
 local type raw_hash = require("internal.cosmic.hash")
+local type Failure = require("cosmic.failure")
 
 local raw = require("internal.cosmic.hash")
 
@@ -38,7 +39,7 @@ end
 
 --- An incremental SHA-256, whose digest equals `sha256` over the whole
 --- of what was fed to it; or nil and why when it cannot start.
-function digest.sha256_hasher(): digest.Hasher?, string
+function digest.sha256_hasher(): (digest.Hasher) | (nil, Failure)
   return hasher_of("sha256")
 end
 

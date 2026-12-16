@@ -11,6 +11,7 @@ local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
+local raw_compress = require("internal.cosmic.compress")
 
 Test.policy{ cpu_features = true }
 
@@ -164,6 +165,31 @@ local function test_corrupt_deflate_data_is_refused()
   local dec = assert(Compress.decoder("zlib"))
   local out, trouble = dec:update("not a zlib stream at all, just garbage")
   assert(out == nil, tostring(trouble))
+  -- The core's own Failure: no wrapper re-wraps its words.
+  assert(trouble.kind == "other" and trouble.errno == 0 and trouble.message:find("^compress: ") ~= nil, trouble)
+  assert(tostring(trouble) == trouble.message, tostring(trouble))
+end
+
+--- The core's codec makes its Failure through cosmic.failure, requiring
+--- it where it is not loaded yet, and gives its words alone where it
+--- cannot be required (core/fail.h's cosmic_failure_from_top).
+local function test_a_core_failure_requires_cosmic_failure_or_gives_words()
+  -- A chunk of Lua, because the checker would not let a test unload a module.
+  local chunk = assert(load([[
+    local raw, package = ...
+    local garbage = "not a zlib stream at all, just garbage"
+    local loaded, searchers = package.loaded["cosmic.failure"], package.searchers
+    package.loaded["cosmic.failure"] = nil
+    local _, required = assert(raw.inflater("zlib")):update(garbage)
+    package.loaded["cosmic.failure"], package.searchers = nil, {}
+    local _, words = assert(raw.inflater("zlib")):update(garbage)
+    package.loaded["cosmic.failure"], package.searchers = loaded, searchers
+    return required.kind, tostring(required):find("^compress: ") ~= nil, type(words), tostring(words):find("^compress: ") ~= nil
+  ]]))
+  local kind, said, words_type, words_said: any, any, any, any = chunk(raw_compress, package)
+  assert(kind == "other" and said == true, "the core requires cosmic.failure for its Failure")
+  -- The .d.tl names a Failure; without cosmic.failure the core gives words.
+  assert(words_type == "string" and words_said == true, "without cosmic.failure the core gives words")
 end
 
 -- A gzip member whose deflate body is a dynamic block with no codes at

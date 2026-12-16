@@ -325,7 +325,7 @@ static void release (struct stream *s) {
 }
 
 /* Drops the partial output in `out`, finishes the stream, and returns
- * nil, "compress: " and `msg` -- the shape of every decoder failure. Never inlined, so
+ * nil and a Failure of "compress: " and `msg` -- the shape of every decoder failure. Never inlined, so
  * the tests that reach a failure enter this one copy. */
 __attribute__((noinline)) static int fail (lua_State *L, struct stream *s, luaL_Buffer *out,
                  const char *msg) {
@@ -334,9 +334,8 @@ __attribute__((noinline)) static int fail (lua_State *L, struct stream *s, luaL_
   s->finished = 1;
   s->more = 0;
   release(s);
-  lua_pushnil(L);
   lua_pushfstring(L, "compress: %s", msg);
-  return 2;
+  return cosmic_failure_from_top(L);
 }
 
 /* ---- tinfl: raw deflate, zlib, and the gzip body ---- */
@@ -1019,9 +1018,7 @@ static int inflater (lua_State *L) {
   s->format = fmt;
   s->inf = take_spare(&spare_inf, sizeof *s->inf);
   if (s->inf == NULL) {
-    lua_pushnil(L);
-    lua_pushstring(L, "compress: out of memory");
-    return 2;
+    return cosmic_failure(L, "compress: out of memory");
   }
   memset(s->inf, 0, sizeof *s->inf);
   if (fmt == FMT_GZIP) {
@@ -1030,7 +1027,7 @@ static int inflater (lua_State *L) {
     s->ph = PH_MEMBER;
     inflate_start_body(s->inf);
   }
-  return cosmic_succeeded(L);
+  return 1;
 }
 
 static int deflater (lua_State *L) {
@@ -1042,9 +1039,7 @@ static int deflater (lua_State *L) {
   s->format = fmt;
   s->tdefl = take_tdefl();
   if (s->tdefl == NULL) {
-    lua_pushnil(L);
-    lua_pushstring(L, "compress: out of memory");
-    return 2;
+    return cosmic_failure(L, "compress: out of memory");
   }
   /* Raw deflate for gzip too: its header and trailer are written by
    * hand, around a plain deflate body. */
@@ -1052,7 +1047,7 @@ static int deflater (lua_State *L) {
   mz_uint flags = tdefl_create_comp_flags_from_zip_params(
       (int)level, window_bits, MZ_DEFAULT_STRATEGY);
   tdefl_init(s->tdefl, NULL, NULL, (int)flags);
-  return cosmic_succeeded(L);
+  return 1;
 }
 
 /* Gives `s` its output scratch; on failure ends it and pushes what the
@@ -1062,9 +1057,7 @@ static int slice_alloc (lua_State *L, struct stream *s) {
   if (s->slice != NULL) return 0;
   s->finished = 1;
   release(s);
-  lua_pushnil(L);
-  lua_pushstring(L, "compress: out of memory");
-  return 2;
+  return cosmic_failure(L, "compress: out of memory");
 }
 
 static int xz_decoder (lua_State *L) {
@@ -1074,14 +1067,14 @@ static int xz_decoder (lua_State *L) {
   if (slice_alloc(L, s) != 0) return 2;
   s->memlimit = (uint64_t)memlimit;
   s->ph = PH_BETWEEN;
-  return cosmic_succeeded(L);
+  return 1;
 }
 
 static int bz2_decoder (lua_State *L) {
   struct stream *s = new_stream(L, OP_BZ2);
   if (slice_alloc(L, s) != 0) return 2;
   s->ph = PH_BETWEEN;
-  return cosmic_succeeded(L);
+  return 1;
 }
 
 /* The smallest window log whose window holds `max_window` bytes (or
@@ -1107,14 +1100,12 @@ static int zstd_decoder (lua_State *L) {
   if (s->zd == NULL) {
     s->finished = 1;
     release(s);
-    lua_pushnil(L);
-    lua_pushstring(L, "compress: out of memory");
-    return 2;
+    return cosmic_failure(L, "compress: out of memory");
   }
   /* Cannot fail: window_log stays within the parameter's bounds. */
   (void)ZSTD_DCtx_setParameter(s->zd, ZSTD_d_windowLogMax,
                                window_log(max_window));
-  return cosmic_succeeded(L);
+  return 1;
 }
 
 static int bz2_encoder (lua_State *L) {
@@ -1131,12 +1122,10 @@ static int bz2_encoder (lua_State *L) {
   if (BZ2_bzCompressInit(&s->u.bz, level, 0, 0) != BZ_OK) {
     s->finished = 1;
     release(s);
-    lua_pushnil(L);
-    lua_pushstring(L, "compress: out of memory");
-    return 2;
+    return cosmic_failure(L, "compress: out of memory");
   }
   s->codec_open = 1;
-  return cosmic_succeeded(L);
+  return 1;
 }
 
 static int zstd_encoder (lua_State *L) {
@@ -1163,11 +1152,9 @@ static int zstd_encoder (lua_State *L) {
                                             COSMIC_UNZSTD_WINDOW_LOG))))) {
     s->finished = 1;
     release(s);
-    lua_pushnil(L);
-    lua_pushstring(L, "compress: out of memory");
-    return 2;
+    return cosmic_failure(L, "compress: out of memory");
   }
-  return cosmic_succeeded(L);
+  return 1;
 }
 
 static int xz_encoder (lua_State *L) {
@@ -1185,13 +1172,11 @@ static int xz_encoder (lua_State *L) {
   if (rc != LZMA_OK) {
     s->finished = 1;
     release(s);
-    lua_pushnil(L);
-    lua_pushstring(L, rc == LZMA_MEM_ERROR ? "compress: out of memory"
-                                           : "compress: cannot start the xz encoder");
-    return 2;
+    return cosmic_failure(L, rc == LZMA_MEM_ERROR ? "compress: out of memory"
+                                                  : "compress: cannot start the xz encoder");
   }
   s->codec_open = 1;
-  return cosmic_succeeded(L);
+  return 1;
 }
 
 /* ---- encoder ---- */
@@ -1338,17 +1323,15 @@ static int stream_update (lua_State *L) {
     s->enc_isize += (uint32_t)len;
     deflate_chunk(s, data, len, TDEFL_NO_FLUSH, &out);
     luaL_pushresult(&out);
-    lua_pushliteral(L, "");
     s->finished = 0;
-    return 2;
+    return 1;
   }
   if (s->op == OP_BZ2_ENCODE) {
     const char *why = bz2_chunk(s, data, len, BZ_RUN, &out);
     if (why != NULL) return fail(L, s, &out, why);
     luaL_pushresult(&out);
-    lua_pushliteral(L, "");
     s->finished = 0;
-    return 2;
+    return 1;
   }
   if (s->op == OP_ZSTD_ENCODE || s->op == OP_XZ_ENCODE) {
     const char *why =
@@ -1357,9 +1340,8 @@ static int stream_update (lua_State *L) {
             : zstd_chunk(s, data, len, ZSTD_e_continue, &out);
     if (why != NULL) return fail(L, s, &out, why);
     luaL_pushresult(&out);
-    lua_pushliteral(L, "");
     s->finished = 0;
-    return 2;
+    return 1;
   }
 
   /* With input already waiting, the new chunk joins it; otherwise the
@@ -1392,9 +1374,8 @@ static int stream_update (lua_State *L) {
     }
   }
   luaL_pushresult(&out);
-  lua_pushliteral(L, "");
   s->finished = 0;
-  return 2;
+  return 1;
 }
 
 /* Refuses to finish while a decoder holds output back, so `finish`
@@ -1420,7 +1401,7 @@ static int stream_finish (lua_State *L) {
     }
     release(s);
     luaL_pushresult(&out);
-    return cosmic_succeeded(L);
+    return 1;
   }
   if (s->op == OP_BZ2_ENCODE) {
     /* An empty string, not NULL, as for deflate_chunk above. */
@@ -1429,7 +1410,7 @@ static int stream_finish (lua_State *L) {
     if (why != NULL) return fail(L, s, &out, why);
     release(s);
     luaL_pushresult(&out);
-    return cosmic_succeeded(L);
+    return 1;
   }
   if (s->op == OP_ZSTD_ENCODE || s->op == OP_XZ_ENCODE) {
     /* An empty string, not NULL, as for deflate_chunk above. */
@@ -1440,7 +1421,7 @@ static int stream_finish (lua_State *L) {
     if (why != NULL) return fail(L, s, &out, why);
     release(s);
     luaL_pushresult(&out);
-    return cosmic_succeeded(L);
+    return 1;
   }
 
   struct sink sink = {&out, SIZE_MAX};
@@ -1457,7 +1438,7 @@ static int stream_finish (lua_State *L) {
   }
   release(s);
   luaL_pushresult(&out);
-  return cosmic_succeeded(L);
+  return 1;
 }
 
 static int stream_done (lua_State *L) {
