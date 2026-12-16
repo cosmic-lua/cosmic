@@ -474,21 +474,14 @@ do
     -- to load, as Lua says ("attempt to load a binary chunk"). Load the source text instead. `loadfile` and `dofile` are
     -- removed, so a file's bytes reach a chunk only through this `load`, as text.
     --
-    -- The environment of the chunk is a table: an empty literal takes the type `{string: any}`, and the overloads over `V` are
-    -- for a table of one value type (`{string: integer}`).
-    --
-    -- TODO: take an environment that is `mut {string: any}` alone, and drop the overloads over `V`, once every caller that
-    -- passes one declares it so: the chunk assigns the globals it defines into it, so a table of one value type is unsound
-    -- there.
-    load: function(chunk: (string | LoadFunction), chunkname?: string, mode?: LoadMode, env?: {string:any}): ((function(...: any): any...)?, string?)
-    load: function(chunk: (string | LoadFunction), chunkname?: string, mode?: string, env?: {string:any}): ((function(...: any): any...)?, string?)
-    load: function<V>(chunk: (string | LoadFunction), chunkname?: string, mode?: LoadMode, env?: {string:V}): ((function(...: any): any...)?, string?)
-    load: function<V>(chunk: (string | LoadFunction), chunkname?: string, mode?: string, env?: {string:V}): ((function(...: any): any...)?, string?)
+    -- The environment of the chunk is a `mut {string: any}`: the chunk assigns the globals it defines into it, so a table of
+    -- one value type would be unsound there. [`cosmic.env`]'s [`Env.chunk`] makes one from a table of the values the chunk
+    -- reads.
+    load: function(chunk: (string | LoadFunction), chunkname?: string, mode?: LoadMode, env?: mut {string:any}): ((function(...: any): any...)?, string?)
+    load: function(chunk: (string | LoadFunction), chunkname?: string, mode?: string, env?: mut {string:any}): ((function(...: any): any...)?, string?)
 
-    loadfile: function(filename?: string, mode?: LoadMode, env?: {string:any}): ((function(...: any): any...)?, string?)
-    loadfile: function(filename?: string, mode?: string, env?: {string:any}): ((function(...: any): any...)?, string?)
-    loadfile: function<V>(filename?: string, mode?: LoadMode, env?: {string:V}): ((function(...: any): any...)?, string?)
-    loadfile: function<V>(filename?: string, mode?: string, env?: {string:V}): ((function(...: any): any...)?, string?)
+    loadfile: function(filename?: string, mode?: LoadMode, env?: mut {string:any}): ((function(...: any): any...)?, string?)
+    loadfile: function(filename?: string, mode?: string, env?: mut {string:any}): ((function(...: any): any...)?, string?)
 
     next: function<K is Key, V>(t: {K:V}, index?: K): (K?, V?)
     next: function<A>(t: {A}, index?: integer): (integer?, A?)

@@ -9,13 +9,12 @@
 local record compiled
   --- The chunk `text` holds, named `name` (as `load`'s second argument) and with `env` as its environment, or nil and
   --- Lua's message where it does not load. Text alone: a binary chunk is refused.
-  load: function(text: string, name: string, env: {string: any}): ((function(...: any): any...)?, string?)
-  load: function<V>(text: string, name: string, env: {string: V}): ((function(...: any): any...)?, string?)
+  --- The chunk assigns the globals it defines into `env`, as `load`'s does.
+  load: function(text: string, name: string, env: mut {string: any}): ((function(...: any): any...)?, string?)
   --- The binary chunk `bytes` holds (as `string.dump` wrote it), named `name` and with `env` as its environment, or nil
   --- and Lua's message where it does not load. Bytecode alone: text is refused. Lua checks no bytecode, so only bytes
   --- the tree dumped itself are loaded here.
-  load_binary: function(bytes: string, name: string, env: {string: any}): ((function(...: any): any...)?, string?)
-  load_binary: function<V>(bytes: string, name: string, env: {string: V}): ((function(...: any): any...)?, string?)
+  load_binary: function(bytes: string, name: string, env: mut {string: any}): ((function(...: any): any...)?, string?)
 end
 
 return compiled

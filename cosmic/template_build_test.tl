@@ -90,7 +90,7 @@ local function load_module(lua: {string: string}, path: string, loaded?: mut {st
       return Html -- checked: any_use
     end
     if held[name] == nil then
-      local env: {string: any} = setmetatable({}, { __index = _G }) -- checked: setmetatable_call, unchecked_binding
+      local env: mut {string: any} = setmetatable({}, { __index = _G }) -- checked: setmetatable_call, unchecked_binding
       env.require = req -- checked: map_field
       local chunk = assert(load(assert(lua[name], "no module " .. name), "=" .. name, "t", env))
       held[name] = chunk()

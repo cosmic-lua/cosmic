@@ -15,7 +15,7 @@ end
 
 --- Runs `source` as a chunk and returns its results.
 local function run(source: string): any, any, any, any, any, any
-  local env: {string: any} = { setmetatable = setmetatable, tostring = tostring, string = string, print = print } -- checked: any_use*4
+  local env: mut {string: any} = { setmetatable = setmetatable, tostring = tostring, string = string, print = print } -- checked: any_use*4
   local chunk, why = Compiled.load(source, "=class_form", env)
   assert(chunk ~= nil, tostring(why))
   return chunk()

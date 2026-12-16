@@ -64,3 +64,20 @@ local function test_a_variable_set_for_one_call_is_put_back()
   assert(not ran and raised == "raised inside", tostring(raised))
   assert(seen[2] == "unset" and Env.get(name) == "before")
 end
+
+local function test_a_chunk_environment_takes_the_globals_the_chunk_defines_and_leaves_its_values()
+  local values: {string: integer} = { answer = 40 }
+  local env = Env.chunk(values)
+  local chunk = assert(load("result = answer + 2", "=env_test", "t", env))
+  chunk()
+  assert(tostring(env["result"]) == "42" and tostring(env["answer"]) == "40", tostring(env["result"]))
+  assert(values["result"] == nil, "the chunk wrote into the table it was given")
+end
+
+local function test_a_chunk_environment_is_a_new_table_each_call()
+  local values: {string: integer} = { answer = 40 }
+  local env = Env.chunk(values)
+  assert(not rawequal(Env.chunk(values), env), "two calls gave one table")
+  local empty: {string: integer} = {}
+  assert(next(Env.chunk(empty)) == nil)
+end

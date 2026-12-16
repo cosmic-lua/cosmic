@@ -6,7 +6,7 @@ local record globals
   --- neither, so a program that runs a chunk of Lua text hands it this table by name, and the code says so. Only the tool
   --- and its tests may require this module: a program outside the tree is refused its `require` ([`internal.build.project_refusals`]),
   --- and the tree check `requirers` keeps the tree to the few files that run a program.
-  table: function(): {string: any}
+  table: function(): mut {string: any}
 end
 
 return globals

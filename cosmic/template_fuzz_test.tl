@@ -337,7 +337,7 @@ local function fuzz_literal_text_is_rendered_byte_for_byte(): Fuzz.Target
       local lua = out:gsub("^local type t = require%b() ", "")
       lua = lua:gsub("%(_: t%.T%): [%w%.]+", "()"):gsub("local parts: mut {string}", "local parts")
       lua = lua:gsub("local record _Module .- end local _module: _Module =", "local _module =")
-      local env: {string: any} = {
+      local env: mut {string: any} = {
         require = function(name: string): any -- checked: any_use
           if name == "cosmic.html" then
             return { trust = function(s: string): string return s end } -- checked: any_use
@@ -837,7 +837,7 @@ local function fuzz_a_value_cannot_get_out_of_where_a_slot_puts_it(): Fuzz.Targe
       if kinds:find("r", 1, true) then Fuzz.label("rtext") end
       if kinds:find("f", 1, true) then Fuzz.label("ftext") end
       if kinds:find("k", 1, true) then Fuzz.label("resource url") end
-      local env: {string: any} = {
+      local env: mut {string: any} = {
         require = function(name: string): any -- checked: any_use
           if name == "cosmic.html" then
             return STAND_IN -- checked: any_use
@@ -1188,7 +1188,7 @@ local function fuzz_a_string_action_renders_the_bytes_it_quotes(): Fuzz.Target
       if newlines(source) ~= newlines(src) + 1 then
         return false, "the module does not have the template's lines"
       end
-      local env: {string: any} = { require = function(_: string): any return {} end, table = table, -- checked: literal_needs_type, any_use*2
+      local env: mut {string: any} = { require = function(_: string): any return {} end, table = table, -- checked: literal_needs_type, any_use*2
         tostring = tostring, type = type } -- checked: any_use*2
       local chunk, trouble = load(lua_of(source), "=module", "t", env)
       if chunk == nil then
@@ -1600,7 +1600,7 @@ local function fuzz_a_selector_slot_never_leaves_the_identifier_it_stands_in(): 
       if source == nil then
         return false, "refused " .. body .. ": " .. tostring(why)
       end
-      local env: {string: any} = { require = function(name: string): any -- checked: any_use
+      local env: mut {string: any} = { require = function(name: string): any -- checked: any_use
         return if name == "cosmic.html" then Html else {} end -- checked: literal_needs_type
       end, table = table, tostring = tostring, type = type } -- checked: any_use*3
       local chunk, trouble = load(lua_of(source), "=module", "t", env)
@@ -1663,7 +1663,7 @@ local function fuzz_a_json_slot_is_the_attribute_value_it_was_given(): Fuzz.Targ
       if source == nil then
         return false, "refused " .. body .. ": " .. tostring(why)
       end
-      local env: {string: any} = { require = function(name: string): any -- checked: any_use
+      local env: mut {string: any} = { require = function(name: string): any -- checked: any_use
         return if name == "cosmic.html" then Html else {} end -- checked: literal_needs_type
       end, table = table, tostring = tostring, type = type } -- checked: any_use*3
       local chunk, trouble = load(lua_of(source), "=module", "t", env)

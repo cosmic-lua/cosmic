@@ -658,7 +658,7 @@ function Programs.execute(source: string, facts: boolean, modules?: {string: str
   end
   done.lua = generated(run, wraps, kind_only) -- checked: field_fixed
   local loader: function(name: string): any
-  local env: {string: any} = {
+  local env: mut {string: any} = {
     assert = assert, ipairs = ipairs, pairs = pairs, math = math, tostring = tostring, tonumber = tonumber, type = type, error = error, pcall = pcall, xpcall = xpcall, -- checked: any_use*6, overload_value*4
     string = string, table = table, select = select, setmetatable = setmetatable, getmetatable = getmetatable, -- checked: any_use*4, overload_value
     coroutine = typed_coroutines(), -- checked: any_use

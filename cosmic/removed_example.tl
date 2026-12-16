@@ -1,5 +1,8 @@
 --- Checked, executable examples for Cosmic's Lua 5.5.1 runtime and Teal.
 --- Search for a fully qualified API name or a language concept.
+
+local Env = require("cosmic.env")
+
 local record Example end
 
 --- tonumber(value) parses decimal text; tonumber(text, base) accepts bases
@@ -86,7 +89,7 @@ end
 --- _G is the environment; _VERSION identifies Lua. dofile/loadfile are
 --- removed: paths are not modules.
 function Example.load_chunk()
-  local environment: {string: integer} = { answer = 40 }
+  local environment = Env.chunk({ answer = 40 })
   local chunk, trouble = load("return answer + 2", "example", "t", environment)
   assert(chunk ~= nil, trouble)
   assert(chunk() == 42)
