@@ -47,8 +47,16 @@ if [ "${1-}" = start ]; then
   [ $# -eq 2 ] || { echo "usage: leg-container.sh start IMAGE" >&2; exit 2; }
   image=$2
   echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-  pulled=0
-  docker pull -q "$image" || pulled=$?
+  # A pull that fails (ghcr.io's token endpoint has dropped the
+  # connection: todo ci-leg-setup-ghcr-pull-eof) is tried again after
+  # 10 s and then 30 s; the third failure fails the step.
+  for wait in 10 30 ''; do
+    pulled=0
+    docker pull -q "$image" || pulled=$?
+    [ "$pulled" -ne 0 ] && [ -n "$wait" ] || break
+    echo "leg-container.sh: docker pull exited $pulled; trying again in $wait s" >&2
+    sleep "$wait"
+  done
   docker logout ghcr.io
   [ "$pulled" -eq 0 ] || exit "$pulled"
   mkdir -p "$state/bin"
