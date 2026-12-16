@@ -24,10 +24,12 @@
 --- to a new index, and the job cannot tell which architectures' images
 --- the old one names), or where a pin names an image IMAGES leaves out.
 ---
---- TODO: untagged versions are never deleted, so the package still grows
---- by each superseded index and image; delete the ones no kept index
---- names, once the job reads each kept index's manifest from the
---- registry.
+--- Untagged versions are rare: ci-images builds with --provenance=false
+--- (ci/images.tl), so an index names only the tagged architectures'
+--- images, and only a rerun of ci-images.yml or ci-images-publish.yml
+--- on one commit, which moves a tag to a new version, leaves one behind.
+--- The 2026-12-15 run listed none in either package, so the job does not
+--- read manifests to tell which a kept index names.
 ---
 --- With DRY_RUN=true it says what it would delete and deletes nothing.
 ---
