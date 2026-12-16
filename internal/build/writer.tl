@@ -1036,12 +1036,15 @@ local function project(handle: work.Handle,
   if not carried then
     return false, tostring(meta_trouble)
   end
-  -- The identity the uses of this projection were found under, kept for the next write's [`usable_base`].
-  local based_on, base_trouble = db:run(
-    "INSERT OR REPLACE INTO main.meta (key, value) SELECT '" .. base_key .. "', " ..
-      "?1 || char(10) || value FROM main.meta WHERE key = 'receivers'", { text(signature) })
-  if not based_on then
-    return false, tostring(base_trouble)
+  -- The identity the uses of this projection were found under, kept for the next write's [`usable_base`]; a lean
+  -- write finds no uses, so it leaves the whole one's record standing.
+  if not lean then
+    local based_on, base_trouble = db:run(
+      "INSERT OR REPLACE INTO main.meta (key, value) SELECT '" .. base_key .. "', " ..
+        "?1 || char(10) || value FROM main.meta WHERE key = 'receivers'", { text(signature) })
+    if not based_on then
+      return false, tostring(base_trouble)
+    end
   end
   -- A lean write ([`writer.write_result`]) leaves out what only a reader of the tool asks for: the docs, uses and
   -- examples, the catalog, the links, and cosmic's own bill of materials, roots and places.

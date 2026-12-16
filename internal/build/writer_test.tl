@@ -146,6 +146,8 @@ end
 --- A lean write holds the code a tool runs on and none of what a reader asks for, and says so: it is signed apart, so
 --- a whole write of the same result writes the file again rather than take it for itself, and that write drops the mark.
 local function test_a_lean_write_holds_the_code_alone_and_is_never_taken_for_a_whole_one(tmp: string)
+  -- cmd/cosmic/dispatch.tl asks for this row by its literal name, so as not to load the writer on every run.
+  assert(writer.lean_key == "lean", "dispatch names the lean mark \"lean\": " .. writer.lean_key)
   assert(Fs.mkdirs(tmp .. "/a"))
   assert(Fs.write(tmp .. "/a/clock.d.tl", "--- @kind binding\nlocal record clock\n  --- Seconds since the epoch.\n" ..
       "  now: function(): integer\nend\nreturn clock\n"))
