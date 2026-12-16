@@ -192,7 +192,9 @@ local function test_a_cap_holds_its_path_read_only_beneath_a_grant_that_gives_mo
       "chflags nodump .git/config", "chown \"$(id -u)\" .git/config" }) do
     local refused = sh(script)
     local held = not refused.ok and not (refused.stdout or ""):find("ran", 1, true)
-    assert(held, script .. ": " .. describe(refused))
+    -- Described only where it is not held: a refusal held is a failed
+    -- run, and describing it reads the system's log, up to 4 s each.
+    if not held then assert(held, script .. ": " .. describe(refused)) end
   end
   assert(assert(Fs.read(work .. "/.git/config")) == "[core]\n", "a capped file was written")
   local mode = assert(sys.stat(work .. "/.git/config")).mode & 0x1ff
