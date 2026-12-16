@@ -15,6 +15,8 @@ enum cosmic_userns cosmic_userns_of_map (const char *map) {
              : COSMIC_USERNS_YES;
 }
 
+/* Linux alone reads a uid_map; Darwin has none. */
+#if defined(__linux__)
 bool cosmic_overflow_is_system (const char *map, unsigned long overflow) {
   if (map == NULL) return false;
   const char *at = map;
@@ -30,6 +32,7 @@ bool cosmic_overflow_is_system (const char *map, unsigned long overflow) {
     if (overflow >= inside && overflow - inside < count) return false;
   }
 }
+#endif
 
 bool cosmic_cache_roots_entry (uid_t owner, uid_t leaf_owner, uid_t user,
                                uid_t overflow, enum cosmic_userns state) {

@@ -40,7 +40,9 @@ enum cosmic_userns cosmic_userns_of_map (const char *map);
  * that uid, and so do root's: no file there is the system's by its owner
  * but root's. A line that does not read as three numbers fails it, as does
  * a map that could not be read. */
+#if defined(__linux__)
 bool cosmic_overflow_is_system (const char *map, unsigned long overflow);
+#endif
 
 bool cosmic_cache_roots_entry (uid_t owner, uid_t leaf_owner, uid_t user,
                                uid_t overflow, enum cosmic_userns state);
