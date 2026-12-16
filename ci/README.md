@@ -460,6 +460,12 @@ published. It reads `REPOSITORY`, `RUN_ID`, `HEAD_SHA`, `GITHUB_OUTPUT`
 and `GH_TOKEN`; [`ci/prerelease_gate_test.tl`] drives it against a fake
 client.
 
+`zig-mirrors` is zig-mirrors.yml's `check` job, which runs each Monday
+at 06:47 UTC and on a manual run. It fails where the `MIRRORS` list of
+internal/build/zig_fetch.tl (`ZIG_FETCH`) differs, as a set, from
+https://ziglang.org/download/community-mirrors.txt, naming each mirror to
+add or drop; [`ci/zig_mirrors_test.tl`] drives it against a fake fetch.
+
 `release-promote` is promote.yml's `promote` job, which runs each Monday
 at 15:17 UTC (07:17 in Los Angeles in winter, 08:17 in summer) and on a
 manual run of main. Of the first page of 100 releases, it takes those
@@ -952,6 +958,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/strict-files.txt`]: strict-files.txt
 [`ci/suite_output.tl`]: suite_output.tl
 [`ci/unentered.tl`]: unentered.tl
+[`ci/zig_mirrors_test.tl`]: zig_mirrors_test.tl
 [`ci/zig_prune.tl`]: zig_prune.tl
 [`Fixture.figure`]: fixture.tl
 [`fixtures/performance_test.tl`]: fixtures/performance_test.tl

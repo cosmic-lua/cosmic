@@ -52,15 +52,14 @@ end
 
 --- zig's community mirrors of `https://ziglang.org/download/`, copied
 --- from https://ziglang.org/download/community-mirrors.txt on
---- 2026-09-24. Refresh this list by copying that file's lines here. A
+--- 2026-12-16. zig-mirrors.yml fails each Monday where they differ
+--- (ci/zig_mirrors.tl); refresh this list by copying that file's lines here. A
 --- mirror may be down or lack a release, which costs an attempt each
 --- when drawn, ziglang.org still ending every round. A mirror serves a
 --- release's files flat, at `<mirror>/<name>`. No mirror is trusted:
 --- each download is held to [`bin/zig.pin`]'s sha256, so a stale, broken
 --- or hostile one costs an attempt and nothing more, and the minisign
 --- signature zig publishes beside each file is not needed.
--- TODO: check this list against community-mirrors.txt from ci/ (a
--- scheduled job that fails on a difference) rather than by hand.
 local MIRRORS <const>: {string} = {
   "https://pkg.hexops.org/zig",
   "https://zigmirror.hryx.net/zig",
@@ -70,7 +69,6 @@ local MIRRORS <const>: {string} = {
   "https://ziglang.freetls.fastly.net",
   "https://zig.tilok.dev",
   "https://zig-mirror.tsimnet.eu/zig",
-  "https://zig.karearl.com/zig",
   "https://pkg.earth/zig",
   "https://fs.liujiacai.net/zigbuilds",
   "https://zigmirror.com",
@@ -78,6 +76,7 @@ local MIRRORS <const>: {string} = {
   "https://zig.savalione.com",
   "https://zig.bcr.ist",
   "https://zig.vortan.dev/zig",
+  "https://pkg.alexrp.com/zig",
 }
 
 --- How many mirrors one install tries before ziglang.org.

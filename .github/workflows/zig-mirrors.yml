@@ -1,0 +1,43 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "zig-mirrors",
+
+  # Each Monday, fails where internal/build/zig_fetch.tl's community
+  # mirrors differ from the list zig publishes, naming each to add or
+  # drop (ci/zig_mirrors.tl). A stale list costs nothing unsafe, as each
+  # download is held to bin/zig.pin's sha256, but a dropped mirror costs
+  # an attempt and a new one goes unused.
+  "on": {
+    schedule: [
+      {cron: "47 6 * * 1"},
+    ],
+    workflow_dispatch: {},
+  },
+
+  permissions: {contents: "read"},
+
+  jobs: {
+    check: {
+      if: "github.repository == 'cosmic-lua/cosmic'",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 10,
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"persist-credentials": false},
+        },
+        {
+          name: "bootstrap the pinned CI driver",
+          uses: "./.github/actions/cosmic-driver",
+        },
+        {
+          name: "compare zig_fetch.tl's mirrors with zig's list",
+          "working-directory": "ci",
+          env: {ZIG_FETCH: "${{ github.workspace }}/internal/build/zig_fetch.tl"},
+          run: "cosmic-ci zig-mirrors",
+        },
+      ],
+    },
+  },
+}
