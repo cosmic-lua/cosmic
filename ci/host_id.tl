@@ -64,6 +64,10 @@ local record HostId
     --- print them ("" where unknown).
     sysname: string
     machine: string
+    --- The kernel's release as `uname -r` prints it, less its newline,
+    --- nil where unknown: on Linux, what /proc/sys/kernel/osrelease
+    --- holds less its newline.
+    release?: string
     --- A file's bytes, nil where it is missing or unreadable.
     read: function(path: string): string?
     --- What `sysctl -n NAME` prints on macOS, nil where it fails.
@@ -275,11 +279,13 @@ end
 function HostId.live(env: {string:string}): HostId.Facts
   local names, _ = sys.uname()
   local sysname, machine = "", ""
-  if names ~= nil then sysname, machine = names.sysname, names.machine end
+  local release: string? = nil
+  if names ~= nil then sysname, machine, release = names.sysname, names.machine, names.release end
   local docker, _ = Proc.find("docker", env["PATH"] or "")
   return {
     sysname = sysname,
     machine = machine,
+    release = release,
     read = function(path: string): string?
       local text, _ = Fs.read(path)
       return text
@@ -317,6 +323,17 @@ function HostId.leg_host_id(words: {string}, env: {string:string}, facts: HostId
     if runner == "" then return refuse("a leg with no image names no RUNNER", 2) end
     if system_os == "" or system_version == "" then
       return refuse("a leg with no image needs ImageOS and ImageVersion", 2)
+    end
+  end
+  -- A sandboxed worker's /proc has no /proc/sys, so internal/build/declared_key.tl's [`kernel_text`] takes a
+  -- Linux host's release from uname, where this step reads the file: refuse a host where the two differ,
+  -- which would split its verdict cache from the one this step names.
+  if facts.sysname == "Linux" and facts.release ~= nil then
+    local osrelease = facts.read("/proc/sys/kernel/osrelease")
+    if osrelease ~= nil and osrelease ~= facts.release .. "\n" then
+      return refuse(string.format("uname's release %q is not /proc/sys/kernel/osrelease's %q, which " ..
+          "internal/build/declared_key.tl and this step each read: a key would name another kernel", facts.release,
+        chomp(osrelease)), 1)
     end
   end
   local id: string

@@ -45,10 +45,13 @@ end
 
 --- Whether `why`, a start's failure, is the platform or the host giving no
 --- Landlock, seccomp, user namespace, root or idmapped mount (a container's
---- runtime may refuse one on a file system that supports it).
+--- runtime may refuse one on a file system that supports it). A refusal
+--- of the policy itself (`sandbox: policy: `, which may name Landlock or a
+--- namespace in its remedy) is never the host's, so the test fails.
 --- @param why the start's failure
 --- @return whether the host, not the policy, is what refused
 function child_policy_fixture.unsandboxable(why: string): boolean
+  if why:find("sandbox: policy: ", 1, true) then return false end
   for _, word in ipairs({ "Landlock", "seccomp", "not implemented", "namespace", "own /proc",
       "root could not be built", "an idmapped mount of " }) do
     if why:find(word, 1, true) then return true end

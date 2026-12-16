@@ -228,7 +228,7 @@ local function test_a_policy_of_too_many_grants_fails_before_it_makes_anything(t
     end
     local none, why = Child.start({ probe, "print", "hi" }, { timeout_ns = Child.FOREVER, policy = { grants = grants, setup = { tmp = true } } })
     assert(none == nil, "a start over the most was made")
-    assert(why.message:find("^child: start: sandbox: grants: "), why)
+    assert(why.message:find("^child: start: sandbox: policy: grants: "), why)
     assert(why.message:find("takes, " .. tostring(most) .. ";", 1, true), why)
     assert(#sandbox_directories() == before, tostring(count) .. " grants left a directory behind")
   end
@@ -327,7 +327,7 @@ local function test_processes_without_isolation_fails_naming_what_it_needs(tmp: 
   local probe = place(tmp)
   local why = refused({ probe, "print", "hi" }, { grants = { { path = probe, letters = "rx" } },
     limits = { processes = 8 } })
-  assert(why:find("^child: start: sandbox: limits.processes") and why:find("isolate", 1, true), why)
+  assert(why:find("^child: start: sandbox: policy: limits.processes") and why:find("isolate", 1, true), why)
 end
 
 local function test_processes_above_the_callers_hard_limit_fails_naming_it(tmp: string)

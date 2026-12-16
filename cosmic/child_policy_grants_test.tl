@@ -53,7 +53,7 @@ local function test_a_start_takes_as_many_grants_as_a_sandbox_unveils_paths_less
   local none, why = Child.start({ probe, "print", "hi" },
     { timeout_ns = Child.FOREVER, policy = { isolate = { "file" }, grants = grants(most + 1) }, cwd = work })
   assert(none == nil, "a start over the most was made")
-  assert(why.message:find("^child: start: sandbox: grants: "), why)
+  assert(why.message:find("^child: start: sandbox: policy: grants: "), why)
   assert(why.message:find("/proc is one more", 1, true), why)
   assert(why.message:find("takes, " .. tostring(most) .. ";", 1, true), why)
 end
