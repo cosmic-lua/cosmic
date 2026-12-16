@@ -118,6 +118,10 @@ function Fields.field_unknown(ctx: Ctx, node: Ast.Node, t: Type, name: string)
       -- A record read through a field holds a module stored there, which a program requires where it uses it.
       fix = "require the module where you use it (`local " .. decl.name .. " = require(\"" .. decl.module .. "\")`) " ..
         "instead of reading it through a field; " .. call
+    elseif held ~= nil and held.receiving[name] ~= nil then
+      -- A method call reaches it on the declaration; a read of it as a value of the record does not.
+      fix = "call it as a method, `v:" .. name .. "(...)`, which calls " .. quoted(decl.name .. "." .. name) ..
+        " with the value first, or " .. call
     elseif decl.kind ~= "class" and selfish then
       -- It takes the record first, but the value is a table with the record's fields and no metatable to reach the function.
       fix = call .. "; `v:" .. name .. "(...)` finds no function in a value of a record, which has no metatable: declare " ..
@@ -206,6 +210,26 @@ function Fields.static_words(ctx: Ctx, decl: Decl, name: string): string, string
 end
 local static_words = Fields.static_words
 
+--- Whether the Lua of this module can reach the table of the record `decl`: one this module declares at its top, or what
+--- another module returns or a record nested in it, which a `require` of that module gives.
+local function reaches_table(ctx: Ctx, decl: Decl): boolean
+  if decl.module == ctx.input.module then
+    return #decl.names == 1
+  end
+  local m = ctx.program.modules[decl.module]
+  local export = if m ~= nil then m.export else nil end
+  local top = if export ~= nil and export.instance ~= true then export.decl else nil end
+  if top == nil or #top.names > #decl.names then
+    return false
+  end
+  for i, n in ipairs(top.names) do
+    if decl.names[i] ~= n then
+      return false
+    end
+  end
+  return true
+end
+
 --- The type of the field or method `name` of the value of type `t`, reported where it has none. `node` is the
 --- expression that reads it; it holds the overloads of the field in `ctx.cands` when it has several.
 function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Type
@@ -220,8 +244,15 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
     if coroutines ~= nil and coroutines.decl == decl then
       ctx.coroutine_reads[node.id] = true
     end
+    -- A function of the record that takes its value first, which a method call on a value calls on the declaration's
+    -- table ([`Check.Checked`]'s `receivers`): read before the statement that defines it has run, as a static is.
+    local receiving: Member? = nil
+    if called and not t.value and member_types(ctx, t, name) == nil and reaches_table(ctx, decl) then
+      local index = members_index(ctx, decl, false)
+      receiving = if index ~= nil then index.receiving[name] else nil end
+    end
     local waiting = ctx.pending[decl]
-    local as_declared = t.value or decl.kind == "class" or decl.kind == "interface"
+    local as_declared = t.value or decl.kind == "class" or decl.kind == "interface" or receiving ~= nil
     if waiting ~= nil and waiting[name] == true and as_declared then
       if ctx.within == 0 then
         -- The module's own code that runs as it loads reads the static before the statement that defines it has run.
@@ -238,6 +269,10 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
       LoadOrder.mention(ctx.load, ctx.within, node, LoadOrder.of_static(decl, name, quoted(Types.decl_name(decl) .. "." .. name)))
     end
     local list = member_types(ctx, t, name)
+    if receiving ~= nil then
+      ctx.receivers[node.id] = decl
+      return receiving.type
+    end
     if list == nil then
       field_unknown(ctx, node, t, name)
       return ctx.invalid

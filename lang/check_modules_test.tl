@@ -305,11 +305,15 @@ local function test_a_function_that_takes_no_value_is_not_reached_through_one()
   refused("local Queue = require(\"queue\")\nlocal q = Queue.new()\nlocal z = q.make()\n", "field_unknown", nil, MODULES)
 end
 
-local function test_a_function_statement_of_a_record_is_not_a_method_of_its_values()
-  -- a value of a record is a table of its fields, with no metatable, so `q:size()` would find no function at run time
-  refused("local Queue = require(\"queue\")\nlocal q = Queue.new()\nlocal n = q:size()\n", "field_unknown",
-    "declare `Queue` as a class, or declare `size` as a function field `size: function(Queue, ...)`", MODULES)
-  refused("local Queue = require(\"queue\")\nlocal q = Queue.new()\nlocal f = q.size\n", "field_unknown", nil, MODULES)
+local function test_a_function_statement_of_a_record_is_a_method_of_its_values_and_no_field_of_them()
+  -- a value of a record is a table of its fields, with no metatable: `q:size()` is the call `Queue.size(q)`, and `q.size`
+  -- reads no field
+  accepted("local Queue = require(\"queue\")\nlocal q = Queue.new()\nlocal n: integer = q:size()\n", MODULES)
+  refused("local Queue = require(\"queue\")\nlocal q = Queue.new()\nlocal f = q.size\n", "field_unknown",
+    "call it as a method, `v:size(...)`", MODULES)
+  -- the arguments are checked as the function's
+  local extra = Programs.run("local Queue = require(\"queue\")\nlocal q = Queue.new()\nlocal n = q:size(1)\n", MODULES)
+  assert(#extra.errors > 0, "an argument `size` does not take")
 end
 
 -- what runs --------------------------------------------------------------------------------------------------
@@ -319,6 +323,26 @@ local function ran(source: string): {string}
   local x = Programs.execute(source, false, MODULES)
   assert(x.fault == nil and x.ran, tostring(x.fault) .. " in\n" .. x.lua)
   return x.printed
+end
+
+local function test_a_method_call_of_a_function_of_a_record_runs_on_its_table()
+  ran("local Queue = require(\"queue\")\nlocal q = Queue.new()\nassert(q:size() == 0)\n" ..
+      "local function first(): Queue, integer return q, 9 end\nassert(first():size() == 0)\n")
+  -- a record of the program, called before and after its function statement inside a function that runs later
+  local x = Programs.execute(table.concat({
+    "local record Point", "  x: integer", "end",
+    "local function twice(p: Point): integer return p:double() end",
+    "function Point.double(self: Point, k?: integer): integer return self.x * 2 * (k or 1) end",
+    "local p: Point = { x = 3 }",
+    "assert(p:double() == 6 and p:double(2) == 12 and twice(p) == 6)",
+  }, "\n") .. "\n", false, MODULES)
+  assert(x.fault == nil and x.ran, tostring(x.fault) .. " in\n" .. x.lua)
+end
+
+--- A record's function read before its statement has run is refused as a static is.
+local function test_a_method_call_of_a_record_function_before_its_statement_ran_is_refused()
+  refused("local record Shape\n  w: integer\nend\nlocal s: Shape = { w = 2 }\nlocal n = s:area()\n" ..
+      "function Shape.area(self: Shape): integer return self.w end\n", "static_before_definition", nil, MODULES)
 end
 
 local function test_the_methods_and_functions_of_another_modules_class_run()

@@ -303,7 +303,7 @@ local function lower(program: Declarations.Program, module: string, source: stri
   for _, e in ipairs(lowered.errors) do
     before[#before + 1] = e.code
   end
-  local result: Check.Checked = { errors = {}, vars = {}, literals = {}, spreads = {}, tags = {}, lists = {}, narrowed = {}, boundaries = {}, types = {}, callees = {}, warnings = {} }
+  local result: Check.Checked = { errors = {}, vars = {}, literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, narrowed = {}, boundaries = {}, types = {}, callees = {}, warnings = {} }
   if dialect == "tl" then
     result = Check.check(program, input, lowered)
   end
@@ -630,8 +630,14 @@ local function generated(run: Programs.Run, wraps: {integer: string}, kind_only:
   for id, decl in pairs(run.result.literals) do
     classes[id] = decl.name
   end
+  -- A method call of a record's function: a record of the program, reached by its name; one of a module, by a `require` of it.
+  local receivers: mut {integer: string} = {}
+  for id, decl in pairs(run.result.receivers) do
+    receivers[id] = if decl.module == run.lowered.module then table.concat(decl.names, ".") else
+      "require(" .. string.format("%q", decl.module) .. ")" end
+  end
   return Codegen.generate(run.chunk, run.scoped, nil, classes, if kind_only == true then {} else Check.enums(run.lowered) end, wraps, nil, nil,
-    nil, run.result.spreads, run.result.tags, run.result.lists).text
+    nil, run.result.spreads, run.result.tags, run.result.lists, nil, nil, receivers).text
 end
 
 function Programs.lua(run: Programs.Run): string

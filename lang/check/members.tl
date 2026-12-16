@@ -55,7 +55,7 @@ function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
     end
     return of_schema
   end
-  local index: Members = { by_name = {}, array = not value and body.array or nil, selfish = {}, -- checked: and_ternary
+  local index: Members = { by_name = {}, array = not value and body.array or nil, selfish = {}, receiving = {}, -- checked: and_ternary
     array_mut = not value and body.array_mut == true }
   local absent = ctx.program.absent[decl] or {}
   for _, f in ipairs(body.fields) do
@@ -92,22 +92,22 @@ function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
   else
     -- A function that takes a value of the declaration first (`function R.m(self: R, ...)`) has the shape of a method. The
     -- table of a class is the metatable of its values, so `v:m(...)` reaches it at run time, as it reaches the methods
-    -- inside the class. A record's value has no metatable and holds no such function: the name is listed in `selfish` for
-    -- [`Fields.field_unknown`] to say so. The name cannot be one of the declaration's own: a class holds its members in one
+    -- inside the class. A record's value has no metatable and holds no such function: the name is `receiving`, which a method
+    -- call alone reads ([`Fields.member_read`]), and the code generator writes the call as one of the function on the
+    -- declaration ([`Check.Checked`]'s `receivers`). Every such name is listed in `selfish` for [`Fields.field_unknown`] to
+    -- say what a read of it as a field is. The name cannot be one of the declaration's own: a class holds its members in one
     -- namespace, and a record's function statement for a field it declares is not a static.
     --
-    -- TODO: make the function of a generic class that takes a value of it first (`function Box.size<T>(self: Box<T>)`)
-    -- a method of its values, once a call can bind the function's own type parameters to the arguments of the value it is
-    -- called on: it is left out today, since `Box<T>` there is not the class's `T`.
-    --
-    -- TODO: make the function of a record that takes a value of it first a method of its values, once the code generator
-    -- reads the checker's types and writes `v:m(...)` of such a function as the call `R.m(v, ...)`: a record's value holds
-    -- only its fields, so the method call finds no function at run time, and today it is refused.
+    -- TODO: make the function of a generic class or record that takes a value of it first (`function Box.size<T>(self:
+    -- Box<T>)`) a method of its values, once a call can bind the function's own type parameters to the arguments of the
+    -- value it is called on: it is left out today, since `Box<T>` there is not the declaration's `T`.
     for name, f in pairs(ctx.program.statics[decl] or {}) do
       if takes_receiver(ctx, decl, f.type) then
         index.selfish[name] = true
         if decl.kind == "class" and (decl.arity or 0) == 0 then
           index.by_name[name] = { { type = f.type, mut = false, method = true } }
+        elseif decl.kind == "record" and (decl.arity or 0) == 0 and index.by_name[name] == nil then
+          index.receiving[name] = { type = f.type, mut = false, method = true }
         end
       end
     end

@@ -95,6 +95,10 @@ local record Members
   --- The functions of the declaration used as a value that take a value of the declaration first, by name: the shape of a
   --- method, whether or not a value of the declaration can reach it.
   selfish: mut {string: boolean}
+  --- The functions of a record that is no generic one that take a value of it first, by name: what `v:m(...)` calls on a
+  --- value of the record, which the code generator writes as `R.m(v, ...)`. Not members of the value: a read of `v.m`, an
+  --- interface the record lists and a relation of types do not see them.
+  receiving: mut {string: Member}
   by_name: mut {string: {Member}}
   array: Type?
   --- Whether the array part is `mut` (`record R is mut {T}`).
@@ -304,6 +308,8 @@ local record Ctx
   spreads: mut {integer: {string}}
   --- The generic `for` statements that loop over the values of an array, by the id of the statement.
   lists: mut {integer: boolean}
+  --- The record each method call of one of its functions takes, by the id of the call ([`Check.Checked`]'s `receivers`).
+  receivers: mut {integer: Decl}
   --- The tests of a record by its tag, by the id of the tested type's node ([`Check.Checked`]'s `tags`).
   tags: mut {integer: {string}}
   --- The classes whose declaration the walk has passed: a literal or a test of a class before that reads a name that

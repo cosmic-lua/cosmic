@@ -19,6 +19,8 @@
 --- * An `if` expression is `c and a or b` only where every value is truthy ([`generate`]). Otherwise, as the one value of
 ---   a `local`, a plain assignment to a name or a `return`, it is an `if` statement that assigns or returns in each arm;
 ---   anywhere else it is a function called on the spot. Both are right for a value that is false or nil.
+--- * A method call `v:m(...)` of a record's function, which a value of the record does not hold, is the call
+---   `R.m(v, ...)` on the record's table ([`generate`]'s `receivers`); a receiver that is a call is in parentheses.
 --- * A `return` that ends a loop a `continue` jumps to the end of is `do return ... end`, since a label may not follow
 ---   a `return`.
 --- * A field, a key or a function of a record named `goto` or `global`, which Lua 5.5 reserves, is
@@ -126,11 +128,15 @@ local record Codegen
   --- lines is written as it is.
   --- `lists` holds the id of each `for x in list do` ([`lang.check`]'s [`Checked.lists`]): a generic `for` that
   --- loops over the values of an array, which is written as `for _, x in ipairs(list) do`.
+  --- `receivers` names, by the id of a method call `v:m(...)` of a record's function ([`lang.check`]'s
+  --- [`Checked.receivers`]), the Lua that reaches the table of the record (`R`, `M.R`, `require("m")`): the call is written
+  --- as `R.m(v, ...)`, since a record's value holds only its fields.
   generate: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: function(e: Ast.Exp): boolean,
                      classes?: {integer: string}, enums?: {integer: {string}}, wraps?: {integer: string},
                      kinds?: {integer: string}, served?: boolean, checks?: {integer: string},
                      spreads?: {integer: {string}}, tags?: {integer: {string}}, lists?: {integer: boolean},
-                     returns?: {integer: BoundaryChecks.Bound}, fields?: {integer: string}): Generated
+                     returns?: {integer: BoundaryChecks.Bound}, fields?: {integer: string},
+                     receivers?: {integer: string}): Generated
 
   --- `lua`, the Lua of this generator, once the layout of a `continue` is set aside: the `::continue::` that ends a
   --- loop is deleted, and a line's trailing blanks are ignored. Two texts that are equal then are the same Lua, line for
@@ -203,6 +209,8 @@ local record State
   mut spreads: {integer: {string}}
   --- The generic `for` statements that loop over the values of an array, by the id of the statement.
   mut lists: {integer: boolean}
+  --- The Lua that reaches the table of the record a method call calls a function of, by the id of the call.
+  mut receivers: {integer: string}
 end
 
 local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
@@ -211,7 +219,7 @@ local G: State = {
   tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {} },
   indent = 0, saved = {}, errors = {}, loops = {}, declarations = nil, matches = 0, body = nil,
   truthy = function(_e: Ast.Exp): boolean return false end, guarded = nil, classes = {}, enums = {}, wraps = {}, kinds = {}, tags = {}, served = false,
-  checks = {}, returns = {}, fields = {}, spreads = {}, lists = {},
+  checks = {}, returns = {}, fields = {}, spreads = {}, lists = {}, receivers = {},
 }
 
 local base_of <const> = Ast.base
@@ -1040,6 +1048,25 @@ local function combine(e: Ast.Exp, left: Output): Output
   elseif (e.kind == "MethodCall") then
     local colon = e.object.last + 1
     local y = line_of(colon + 2)
+    local table_of = G.receivers[e.id]
+    if table_of ~= nil then
+      -- A function of a record, which its value does not hold: called on the record's table, with the value first.
+      local read = if RESERVED_FIELDS[e.name] == true then "[\"" .. e.name .. "\"]" else "." .. e.name end
+      local out = new(line_of(e.object.first))
+      put(out, table_of .. read .. "(")
+      local object = e.object
+      -- A call gives its first value alone as the receiver, as `f():m()` does: in parentheses, it gives no more.
+      local several = object.kind == "Call" or object.kind == "MethodCall" or object.kind == "Vararg"
+      if several then put(out, "(") end
+      add_child(out, left, "", G.indent)
+      if several then put(out, ")") end
+      if #e.args > 0 then
+        put(out, ",")
+        add_child(out, exps(e.args, y), " ", G.indent)
+      end
+      put(out, ")")
+      return out
+    end
     local method = new(line_of(colon))
     add_child(method, left, "", G.indent)
     put(method, ":")
@@ -2049,8 +2076,10 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: func
                           classes?: {integer: string}, enums?: {integer: {string}}, wraps?: {integer: string},
                           kinds?: {integer: string}, served?: boolean, checks?: {integer: string},
                           spreads?: {integer: {string}}, tags?: {integer: {string}}, lists?: {integer: boolean},
-                          returns?: {integer: BoundaryChecks.Bound}, fields?: {integer: string}): Codegen.Generated
+                          returns?: {integer: BoundaryChecks.Bound}, fields?: {integer: string},
+                          receivers?: {integer: string}): Codegen.Generated
   G.tokens, G.scoped = chunk.tokens, scoped
+  G.receivers = receivers or {}
   G.tags = tags or {}
   G.checks = checks or {}
   G.returns = returns or {}
@@ -2077,7 +2106,7 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: func
   G.tokens, G.saved, G.errors, G.loops, G.declarations, G.body, G.classes =
     NO_TOKENS, {}, {}, {}, nil, nil, {}
   G.enums, G.wraps, G.kinds, G.served, G.checks, G.spreads, G.tags, G.lists = {}, {}, {}, false, {}, {}, {}, {}
-  G.returns, G.fields = {}, {}
+  G.returns, G.fields, G.receivers = {}, {}, {}
   return { text = written, errors = errors }
 end
 
