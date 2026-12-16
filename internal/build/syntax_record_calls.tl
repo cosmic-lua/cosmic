@@ -86,6 +86,11 @@ local record RecordCalls
   --- `source` with each of `splices` put in. They come ordered by `at`, the greatest first, which the caller sorts: a
   --- splice then moves no offset of one still to go in.
   spliced: function(source: string, splices: {Splice}): string
+
+  --- The byte of `source` that the byte `offset` of `spliced(source, splices)` was, from 1; nil where the byte is one a
+  --- splice put there. A place the build tells in the spliced text is the source's so. `splices` come ordered as
+  --- [`RecordCalls.spliced`] takes them, the greatest `at` first.
+  unspliced: function(splices: {Splice}, offset: integer): integer?
 end
 
 local function required_name(call: Ast.Exp?): string?
@@ -328,6 +333,23 @@ function RecordCalls.visible(outcome: Driver.Outcome, at: integer): {string: boo
     visible[name] = true
   end
   return visible
+end
+
+function RecordCalls.unspliced(splices: {RecordCalls.Splice}, offset: integer): integer?
+  -- From the first splice in the source, the last in the list: each moves every byte after it by its length.
+  local moved = 0
+  for i = #splices, 1, -1 do
+    local splice = splices[i]!
+    -- The first byte the splice put in the spliced text.
+    local first = splice.at + moved + 1
+    if offset < first then
+      return offset - moved
+    elseif offset < first + #splice.text then
+      return nil
+    end
+    moved = moved + #splice.text
+  end
+  return offset - moved
 end
 
 function RecordCalls.spliced(source: string, splices: {RecordCalls.Splice}): string

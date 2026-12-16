@@ -40,6 +40,42 @@ local function test_a_map_field_and_a_mixed_condition_are_rewritten_in_a_file(tm
       text:find("row[\"name\"]", 1, true) ~= nil, text)
 end
 
+--- In a file whose [`Shape.record_of`] calls the build completes, a rewrite is made where the file has it: the build checks
+--- the text with the calls' specs spliced in, whose places are past the file's own after the first call.
+local function test_a_rewrite_after_a_spliced_call_lands_at_its_place_in_the_file(tmp: string)
+  local root = tmp .. "/spliced"
+  assert(Fs.mkdirs(root))
+  local path = root .. "/user.tl"
+  local source = "local Shape = require(\"cosmic.shape\")\n\nlocal record Item\n  name: string\n  count: integer\n" ..
+    "  note?: string\nend\nlocal ITEM <const> = Shape.record_of(\"Item\")\n\n" ..
+    "local function pick(c: boolean, a: string, b: string): string\n  return c and a or b\nend\n\n" ..
+    "-- a comment past the call, where a rewrite placed by the spliced text's places would land\n" ..
+    "print(pick(true, \"a\", \"b\"), ITEM)\n"
+  assert(Fs.write(path, source))
+  local out = fix(root, { "user.tl" })
+  assert(out:find("fix: rewrote user.tl:11:10: and_ternary: `c and a or b` -> `if c then a else b end`", 1, true), out)
+  local text = assert(Fs.read(path))
+  assert(text == source:gsub("c and a or b", "if c then a else b end"), text)
+end
+
+--- A rewrite before the call makes the text longer, and a later round checks that text with its own splices: the
+--- second round's rewrite of a chained map read and a rewrite past the call both land.
+local function test_rounds_of_rewrites_around_a_spliced_call_each_land(tmp: string)
+  local root = tmp .. "/rounds"
+  assert(Fs.mkdirs(root))
+  local path = root .. "/user.tl"
+  local head = "local Shape = require(\"cosmic.shape\")\n\n" ..
+    "local m: {string: {string: integer}} = { inner = { value = 2 } }\n"
+  local tail = "\nlocal record Item\n  name: string\n  count: integer\nend\nlocal ITEM <const> = Shape.record_of(\"Item\")\n\n" ..
+    "local function pick(c: boolean, a: string, b: string): string\n  return "
+  local source = head .. "print(m.inner.value)" .. tail .. "c and a or b\nend\n\nprint(pick(true, \"a\", \"b\"), ITEM)\n"
+  assert(Fs.write(path, source))
+  local out = fix(root, { "user.tl" })
+  local text = assert(Fs.read(path))
+  assert(text == head .. "print(m[\"inner\"]![\"value\"])" .. tail .. "if c then a else b end\nend\n\n" ..
+      "print(pick(true, \"a\", \"b\"), ITEM)\n", out .. "\n" .. text)
+end
+
 --- The run tells each rewrite and writes it; a finding a marker holds is left. `--check` writes nothing.
 local function test_a_refused_file_gets_the_checkers_rewrites(tmp: string)
   local root = tmp .. "/project"
