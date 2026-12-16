@@ -29,6 +29,7 @@
 --- handed none, [`reboot.boot_into`], needs it closed already.
 
 local build_paths = require("internal.build.paths")
+local exit_status = require("internal.build.exit_status")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -975,7 +976,7 @@ end
 --- ([`internal.build.paths`]' `tool`), running `argv` again in `run_in` with the
 --- `marker` set to `entered`. Returns only when it cannot, saying why.
 local function boot(root: string, argv: {string}, host_only: boolean, why: string,
-                    run_in: mut {string:string}, entered: string): string
+                    run_in: mut {string:string}, entered: string): string, boolean
   local command = table.concat(reboot.boot_command("bin/zig", host_only), " ")
   -- A binding header the boot would refuse is refused here, before minutes of zig.
   local headers: mut {string:string} = {}
@@ -992,7 +993,7 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
     local tree_reader, _ = Fs.read(root .. "/internal/build/gen_syscalls.tl")
     if own ~= nil and own == tree_reader then
       return refused .. "; fix it and run this again (" .. command ..
-        " was not started; run it yourself to boot all the same)"
+        " was not started; run it yourself to boot all the same)", false
     end
     log:complain(refused .. " (by this tool's internal/build/gen_syscalls.tl, which the tree's has replaced; booting all the same)")
   end
@@ -1010,15 +1011,18 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   local result, trouble = Child.run(reboot.boot_command(root .. "/bin/zig", host_only),
     { timeout_ns = Child.FOREVER, cwd = root, env = boot_environment, stdout = 2 })
   if result == nil then
-    return command .. ": " .. tostring(trouble)
+    return command .. ": " .. tostring(trouble), false
+  end
+  if result.code == exit_status.uncompiled then
+    return command .. " refused the tree with its own checker, as it said above; fix that and run this again", true
   end
   if not result.ok then
-    return command .. " failed; fix what it reports and run this again"
+    return command .. " failed; fix what it reports and run this again", false
   end
   local tool = build_paths.resolve(root).tool
   run_in[marker] = entered
   run_in[marker_tool] = tool
-  return enter(tool, argv, run_in)
+  return enter(tool, argv, run_in), false
 end
 
 --- Rebuilds the core with `root/bin/zig build boot`, as the running tool's
@@ -1029,15 +1033,22 @@ end
 --- It is handed no handle: the caller closes its working database
 --- first, since the boot writes it ([`reboot.guard`] does).
 --- `environment` is what both run in, this process's by default.
---- Returns only when it cannot, saying why.
-function reboot.boot_into(root: string, argv: {string},
-                          environment?: mut {string:string}): string
+--- Returns only when it cannot, saying why, and whether the boot's own
+--- checker refused the tree, which it has said itself.
+local function boot_stale(root: string, argv: {string}, environment?: mut {string:string}): string, boolean
   local run_in = environment or running_in()
   local running, _ = Proc.executable()
   if stage_of(run_in, running) ~= nil then
-    return "the tool is still stale after a reboot"
+    return "the tool is still stale after a reboot", false
   end
   return boot(root, argv, host_only_tool(), "the core is stale", run_in, "1")
+end
+
+--- [`boot_stale`]: why the boot did not re-enter `argv`, where it returns.
+function reboot.boot_into(root: string, argv: {string},
+                          environment?: mut {string:string}): string
+  local trouble, _ = boot_stale(root, argv, environment)
+  return trouble
 end
 
 --- What a Teal rebuild does once it has failed with `trouble`; `moved`
@@ -1079,10 +1090,11 @@ function reboot.rebuild_failed(root: string, argv: {string},
   end
   log:complain("the tool cannot compile the tree and its compiler or checker has moved; " ..
       "booting it instead of rebuilding")
-  local booted = reboot.boot_into(root, argv, environment) -- checked: not_assignable
+  local booted, refused = boot_stale(root, argv, environment) -- checked: not_assignable
   -- Only a boot that failed returns: the compile failure it was to mend
-  -- is then the first thing the person needs.
-  log:complain(trouble)
+  -- is then the first thing the person needs, unless the boot's checker,
+  -- the tree's own, refused the tree and said why itself.
+  if not refused then log:complain(trouble) end
   log:complain(booted)
   return 3
 end
@@ -1358,8 +1370,8 @@ function reboot.every_core_into(argv: {string}, seen?: reboot.Seen,
   if directory == nil then return nil end
   local elsewhere, _ = rebuild_lock.held_elsewhere(directory)
   if elsewhere ~= false then return nil end
-  return boot(home, argv, false, "this tool carries the host's core alone, and a portable program " ..
-      "needs every core (--host builds for this host with none of them)", environment or running_in(), every_core)
+  return (boot(home, argv, false, "this tool carries the host's core alone, and a portable program " ..
+      "needs every core (--host builds for this host with none of them)", environment or running_in(), every_core))
 end
 
 --- The staleness guard for a verb that runs `internal.build.*` Teal this binary

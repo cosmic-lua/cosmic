@@ -337,6 +337,19 @@ local function test_rebuild_failed_says_the_compile_failure_of_a_failed_boot(tmp
   assert(all:find("bin/zig " .. boot_words() .. " failed", 1, true), all)
 end
 
+--- A boot whose own checker refused the tree (bin/zig exits 4, [`exit_status.uncompiled`]) has said why: the stale
+--- tool's compile failure is not said again after it.
+local function test_rebuild_failed_says_a_refused_boot_s_findings_once(tmp: string)
+  local root = tree_with_zig(tmp, 4)
+  local code, all = complaints(function(): string
+    return tostring(reboot.rebuild_failed(root, { "test" },
+      "checker: T (unresolved generic)", true, {}))
+  end)
+  assert(code == "3", code)
+  assert(not all:find("checker: T (unresolved generic)", 1, true), all)
+  assert(all:find("bin/zig " .. boot_words() .. " refused the tree with its own checker", 1, true), all)
+end
+
 --- A failure while the compiler has not moved is the tree's own error:
 --- nothing boots.
 local function test_rebuild_failed_does_not_boot_while_the_compiler_stands(tmp: string)
