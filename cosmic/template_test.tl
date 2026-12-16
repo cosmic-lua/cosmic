@@ -1158,7 +1158,7 @@ end
 local function rendered(src: string): string
   local lua = compiled(src):gsub("%(_: t%.T%): [%w%.]+", "()"):gsub("local parts: mut {string}", "local parts")
   lua = lua:gsub("local record _Module .- end local _module: _Module =", "local _module =")
-  local env: {string: any} = {
+  local env: mut {string: any} = {
     require = function(name: string): any -- checked: any_use
       if name == "cosmic.html" then
         return { trust = function(s: string): string return s end } -- checked: any_use

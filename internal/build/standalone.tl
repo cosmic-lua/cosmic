@@ -163,7 +163,7 @@ local OWN_REQUIRE <const> = "local modules, load_module, nearby, allowed, env = 
   "return loaded[name] end"
 
 --- `code`, Lua the checker wrote of `file`, loaded as `file`'s chunk, its globals `env`.
-local function loaded_in(file: string, code: string, env: {string: any}): standalone.Main?, string
+local function loaded_in(file: string, code: string, env: mut {string: any}): standalone.Main?, string
   local chunk, chunk_trouble = Compiled.load(code, "@" .. file, env)
   if chunk == nil then
     return nil, file .. ": " .. tostring(chunk_trouble)

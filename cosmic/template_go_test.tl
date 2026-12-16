@@ -696,7 +696,7 @@ local function render(body: string, page: Page): string
   local compiled = assert(CompileGrammar.compile({ { path = "t.tl", relative = "t.tl", text = out, declaration = false } })[1])
   local code = compiled.code
   assert(code ~= nil and #compiled.syntax_errors == 0, "no Lua for " .. body)
-  local env: {string: any} = setmetatable({}, { __index = _G }) -- checked: setmetatable_call, unchecked_binding
+  local env: mut {string: any} = setmetatable({}, { __index = _G }) -- checked: setmetatable_call, unchecked_binding
   env.require = function(name: string): any -- checked: map_field
     return if name == "cosmic.html" then Html else {} end -- checked: literal_needs_type
   end

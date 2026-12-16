@@ -239,7 +239,7 @@ local function load_module(lua: {string: string}, path: string): any
     end
     if loaded[name] == nil then
       local source = assert(lua[name], "no module " .. name)
-      local env: {string: any} = setmetatable({}, { __index = _G }) -- checked: setmetatable_call, unchecked_binding
+      local env: mut {string: any} = setmetatable({}, { __index = _G }) -- checked: setmetatable_call, unchecked_binding
       env.require = req -- checked: map_field
       local chunk = assert(load(source, "=" .. name, "t", env))
       loaded[name] = chunk()

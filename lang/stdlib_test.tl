@@ -1,6 +1,7 @@
 --- The standard library's declarations as the new checker reads them ([`lang/stdlib.d.tl`] and [`lang/prelude.d.tl`]): a
 --- function that returns nil where Lua does is declared so, a use of its result is held to that, and a callback of
 --- `string.gsub` is typed by its arity. The fork's own reading is pinned by internal/build/stdlib_declarations_test.tl.
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Globals = require("internal.cosmic.globals")
 local Programs = require("lang.check_programs")
@@ -186,10 +187,9 @@ local function test_a_function_that_answers_nil_where_lua_does_is_declared_so()
   same("debug", "upvalueid", "function((function(...: any): any...), integer): debug.Userdata?")
   same("debug", "getmetatable", "function<T>(T): metatable<T>?")
   same("StandardLibrary", "getmetatable", "function<T>(T): metatable<T>?")
-  same("StandardLibrary", "loadfile", "function(p1?: string, p2?: StandardLibrary.LoadMode, p3?: {string: any}): ((function(...: any): any...)?, string?)",
-    "function(p1?: string, p2?: string, p3?: {string: any}): ((function(...: any): any...)?, string?)",
-    "function<T>(p1?: string, p2?: StandardLibrary.LoadMode, p3?: {string: T}): ((function(...: any): any...)?, string?)",
-    "function<T>(p1?: string, p2?: string, p3?: {string: T}): ((function(...: any): any...)?, string?)")
+  same("StandardLibrary", "loadfile",
+    "function(p1?: string, p2?: StandardLibrary.LoadMode, p3?: mut {string: any}): ((function(...: any): any...)?, string?)",
+    "function(p1?: string, p2?: string, p3?: mut {string: any}): ((function(...: any): any...)?, string?)")
   same("StandardLibrary", "collectgarbage", "function(p1?: StandardLibrary.CollectGarbageCommand): number",
     "function(StandardLibrary.CollectGarbageStep, p2?: integer): boolean",
     "function(StandardLibrary.CollectGarbageMode): string",
@@ -202,12 +202,10 @@ local function test_a_function_that_answers_nil_where_lua_does_is_declared_so()
   same("os", "remove", "function(string): boolean?, string?, integer?")
   same("FILE", "seek", "function(FILE, p2?: FILE.SeekWhence, p3?: integer): integer?, string?, integer?")
   same("StandardLibrary", "tonumber", "function(any): number?", "function(any, integer): integer?")
+  -- the environment is one the chunk may write the globals it defines into
   same("StandardLibrary", "load", "function(string | (function(): string?), p2?: string, p3?: StandardLibrary.LoadMode, " ..
-      "p4?: {string: any}): ((function(...: any): any...)?, string?)", "function(string | (function(): string?), p2?: string, " ..
-      "p3?: string, p4?: {string: any}): ((function(...: any): any...)?, string?)",
-    "function<T>(string | (function(): string?), p2?: string, p3?: StandardLibrary.LoadMode, " ..
-      "p4?: {string: T}): ((function(...: any): any...)?, string?)", "function<T>(string | (function(): string?), p2?: string, " ..
-      "p3?: string, p4?: {string: T}): ((function(...: any): any...)?, string?)")
+      "p4?: mut {string: any}): ((function(...: any): any...)?, string?)", "function(string | (function(): string?), " ..
+      "p2?: string, p3?: string, p4?: mut {string: any}): ((function(...: any): any...)?, string?)")
   same("StandardLibrary", "rawget", "function<T is Key, U>({T: U}, T): U?", "function(any, any): any")
   -- the array of the values `table.pack` packs, and `table.unpack` of an array
   same("table", "pack", "function<T>(...: T): table.PackTable<T>", "function(...: any): table.PackTable<any>")
@@ -403,17 +401,19 @@ local function test_a_file_is_a_userdata_record_and_a_debug_function_takes_a_typ
   })
 end
 
-local function test_load_takes_a_table_as_the_environment_of_the_chunk_and_an_empty_literal_is_typed_by_it()
+local function test_load_takes_a_table_the_chunk_may_write_as_the_environment_and_an_empty_literal_is_typed_by_it()
   local _ = lines_have({
     { source = "local made, why = load(\"return 1\", \"=chunk\", \"t\", {})", codes = "" },
-    { source = "local env: {string: any} = {}", codes = "" },
+    { source = "local env: mut {string: any} = {}", codes = "" },
     { source = "local again = load(\"return 1\", \"=chunk\", \"t\", env)", codes = "" },
     { source = "local bare = load(\"return 1\")", codes = "" },
-    -- a table of a value type that is none is the environment of a chunk too
+    -- the chunk assigns the globals it defines into the table, so one of a value type is refused, and one read-only
     { source = "local counts: {string: integer} = { answer = 40 }", codes = "" },
-    { source = "local counted = load(\"return answer\", \"=chunk\", \"t\", counts)", codes = "" },
+    { source = "local counted = load(\"return answer\", \"=chunk\", \"t\", counts)", codes = "overload_none" },
+    { source = "local seen: {string: any} = {}", codes = "" },
+    { source = "local viewed = load(\"return 1\", \"=chunk\", \"t\", seen)", codes = "overload_none" },
     { source = "local words: {string: string} = { name = \"x\" }", codes = "" },
-    { source = "local named = loadfile(\"chunk.lua\", \"t\", words)", codes = "" },
+    { source = "local named = loadfile(\"chunk.lua\", \"t\", words)", codes = "overload_none" },
     -- a value that is no table faults at run time, and no overload takes it
     { source = "local five = load(\"return 1\", \"=chunk\", \"t\", 5)", codes = "overload_none" },
     { source = "local oops = load(\"return 1\", \"=chunk\", \"t\", \"oops\")", codes = "overload_none" },
@@ -421,14 +421,15 @@ local function test_load_takes_a_table_as_the_environment_of_the_chunk_and_an_em
   })
 end
 
---- The Lua of an accepted `load` with an environment runs and reads the environment it was given.
+--- The Lua of an accepted `load` with an environment runs in it: what the chunk defines lands in the table it was given.
 local function test_a_chunk_loaded_with_a_table_environment_runs_in_it()
-  local r = run("local env: {string: integer} = { answer = 40 }\n" ..
-      "local chunk = load(\"return answer + 2\", \"=chunk\", \"t\", env)\n" ..
+  local r = run("local env: mut {string: any} = {}\n" ..
+      "local chunk = load(\"answer = 40 return answer + 2\", \"=chunk\", \"t\", env)\n" ..
       "assert(chunk ~= nil)\n" ..
-      "assert(tostring(chunk()) == \"42\")\n")
+      "assert(tostring(chunk()) == \"42\")\n" ..
+      "assert(tostring(env[\"answer\"]) == \"40\")\n")
   assert(#r.errors == 0, Programs.codes(r))
-  -- the program raises where the chunk did not read the environment it was given
+  -- the program raises where the chunk did not run in the environment it was given
   local program = assert(load(Programs.lua(r), "=t"))
   program()
 end
@@ -472,7 +473,7 @@ local function test_each_declared_library_member_is_in_the_runtime()
   -- A chunk loaded with no environment of its own reads copies of the libraries, short of math.random, so each library
   -- is handed in as `lib`.
   local function has<V>(env: {string: V}, field: string): boolean
-    local probe = assert(load("return lib." .. field .. " ~= nil", "=probe", "t", env))
+    local probe = assert(load("return lib." .. field .. " ~= nil", "=probe", "t", Env.chunk(env)))
     return tostring(probe()) == "true"
   end
   local libraries: {string: function(field: string): boolean} = {

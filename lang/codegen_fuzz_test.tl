@@ -417,7 +417,7 @@ end
 
 --- Runs `lua`, the text of a program, and returns what the program returns; nil and why where it does not load.
 local function execute(lua: string): {any}?, string
-  local env: {string: any} = { select = select, table = table, math = math, type = type } -- checked: any_use*3, overload_value
+  local env: mut {string: any} = { select = select, table = table, math = math, type = type } -- checked: any_use*3, overload_value
   local chunk, why = load(lua, "=r", "t", env)
   if chunk == nil then
     return nil, "does not load: " .. tostring(why) .. "\n" .. lua

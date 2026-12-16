@@ -1,4 +1,5 @@
---- The process's environment.
+--- The process's environment: the variables a process is started with and hands its children. And [`Env.chunk`],
+--- the environment of a chunk of Lua text that `load` runs: the table of its globals.
 
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
@@ -192,6 +193,26 @@ function Env.all(): mut {string:string}
     copy[name] = value
   end
   return copy
+end
+
+--- Puts `value` into `env`. [`Env.chunk`] stores each value through this parameter declared `any`, the one way the
+--- checker lets a value of a type be stored as `any`.
+local function put(env: mut {string: any}, name: string, value: any)
+  env[name] = value
+end
+
+--- The environment of a chunk of Lua text that `load` runs: a new table holding `values`, which the chunk reads as its
+--- globals and assigns the globals it defines into. `load` takes this type alone, since a table of one value type
+--- (`{string: integer}`) would hold whatever the chunk assigns. The new table is a shallow copy of `values`, without
+--- its metatable, and `values` is not changed. A table of values of several types is given as a `{string: any}`.
+---
+---   local chunk = load("x = answer + 2", "=example", "t", Env.chunk({ answer = 40 }))
+function Env.chunk<V>(values: {string: V}): mut {string: any}
+  local env: mut {string: any} = {}
+  for name, value in pairs(values) do
+    put(env, name, value)
+  end
+  return env
 end
 
 return Env

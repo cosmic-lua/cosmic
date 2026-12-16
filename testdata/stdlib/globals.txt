@@ -225,14 +225,10 @@ value dofile: function(p1?: string): any...
 value error: function(p1?: any, p2?: integer): never
 value getmetatable: function<T>(T): metatable<T>?
 value ipairs: function<T>({T}): ((function({T}, integer): integer, T), {T}, integer)
-value load: function(string | (function(): string?), p2?: string, p3?: StandardLibrary.LoadMode, p4?: {string: any}): ((function(...: any): any...)?, string?)
-value load: function(string | (function(): string?), p2?: string, p3?: string, p4?: {string: any}): ((function(...: any): any...)?, string?)
-value load: function<T>(string | (function(): string?), p2?: string, p3?: StandardLibrary.LoadMode, p4?: {string: T}): ((function(...: any): any...)?, string?)
-value load: function<T>(string | (function(): string?), p2?: string, p3?: string, p4?: {string: T}): ((function(...: any): any...)?, string?)
-value loadfile: function(p1?: string, p2?: StandardLibrary.LoadMode, p3?: {string: any}): ((function(...: any): any...)?, string?)
-value loadfile: function(p1?: string, p2?: string, p3?: {string: any}): ((function(...: any): any...)?, string?)
-value loadfile: function<T>(p1?: string, p2?: StandardLibrary.LoadMode, p3?: {string: T}): ((function(...: any): any...)?, string?)
-value loadfile: function<T>(p1?: string, p2?: string, p3?: {string: T}): ((function(...: any): any...)?, string?)
+value load: function(string | (function(): string?), p2?: string, p3?: StandardLibrary.LoadMode, p4?: mut {string: any}): ((function(...: any): any...)?, string?)
+value load: function(string | (function(): string?), p2?: string, p3?: string, p4?: mut {string: any}): ((function(...: any): any...)?, string?)
+value loadfile: function(p1?: string, p2?: StandardLibrary.LoadMode, p3?: mut {string: any}): ((function(...: any): any...)?, string?)
+value loadfile: function(p1?: string, p2?: string, p3?: mut {string: any}): ((function(...: any): any...)?, string?)
 value must: function<T>(T?): T
 value must: function<T, U>(T?, U, ...: any): T, U, any...
 value next: function<T is Key, U>({T: U}, p2?: T): T?, U?
