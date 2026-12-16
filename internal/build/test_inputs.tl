@@ -139,13 +139,14 @@ end
 --- `sealed_for`), which carries no other module of the program. A module
 --- added to that way is not found by such a process until it is added
 --- here; internal/build/lua_children_test.tl holds a `-e` child to loading no more.
--- TODO: hold cosmic.errors and its closure here too: the core
--- requires it for an uncaught error's guidance (core/main.c's
--- `ask_guidance`), which a child of a `lua` module cannot load and so
--- prints none, silently, where another prints the catalog's.
+--- cosmic.errors and what it requires beyond these and `standalone_loads` are
+--- held too: the core requires it for an uncaught error's guidance (core/main.c's
+--- `ask_guidance`), which a child that could not load it would leave out, silently.
 test_inputs.lua_loads = {
   "cmd.cosmic.dispatch", "cmd.cosmic.eval", "cmd.cosmic.stale", "cmd.cosmic.version", "internal.build.exit_status", "internal.build.help_source", "internal.build.paths",
   "internal.build.logger", "internal.build.nearby", "cmd.cosmic.main", "cosmic.codec", "cosmic.env", "cosmic.failure", "cosmic.fs", "cosmic.hash", "cosmic.log",
+  "cosmic.errors", "cosmic.array", "internal.cosmic.artifact_layout", "internal.cosmic.library_names",
+  "internal.cosmic.source_run", "internal.cosmic.waits",
 }
 
 --- What `cosmic -e` and `cosmic --standalone` load beyond `lua_loads` before the chunk or file they check and
