@@ -198,8 +198,19 @@ local function test_a_statements_semicolon_is_deleted()
   lays("do\n  x = 1\n  -- c\n  ;y = 2\nend\n", "do\n  x = 1\n  -- c\n  y = 2\nend\n")
   lays("x = 1\n\n;y = 2\n", "x = 1\n\ny = 2\n")
   lays("-- c\n;\nreturn\n", "-- c\nreturn\n")
-  -- A comment after a deleted `;` keeps its column, on the line the `;` began.
-  lays("x = 1\n; -- c\ny = 2\n", "x = 1\n  -- c\ny = 2\n")
+  -- A blank line before any `;` of a run is kept, whether the run ends its line or not.
+  lays("x = 1\n;\n\n;y = 2\n", "x = 1\n\ny = 2\n")
+  lays("x = 1\n\n;\n;y = 2\n", "x = 1\n\ny = 2\n")
+  lays("x = 1\n\n;\ny = 2\n", "x = 1\n\ny = 2\n")
+  lays("x = 1\n;\n\n;\ny = 2\n", "x = 1\n\ny = 2\n")
+  -- A comment after a deleted `;` takes the line the `;` began, at the `;`'s column: it lines up with the statement
+  -- after it where the `;` did.
+  lays("x = 1\n; -- c\ny = 2\n", "x = 1\n-- c\ny = 2\n")
+  lays("do\n  x = 1\n  ; -- c\n  y = 2\nend\n", "do\n  x = 1\n  -- c\n  y = 2\nend\n")
+  -- or where the comment did; a run's comments each take a line; before `end` the comment keeps the block's column
+  lays("do\n  x = 1\n; -- c\n  y = 2\nend\n", "do\n  x = 1\n  -- c\n  y = 2\nend\n")
+  lays("x = 1\n; -- a\n; -- b\ny = 2\n", "x = 1\n-- a\n-- b\ny = 2\n")
+  lays("do\n  x = 1\n  ; -- c\nend\n", "do\n  x = 1\n  -- c\nend\n")
 end
 
 --- The previous formatter wrote a record, interface or enum body as the author did, and authors align the columns of

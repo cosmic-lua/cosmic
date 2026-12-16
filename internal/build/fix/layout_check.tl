@@ -182,19 +182,24 @@ local function flags_of(source: string): {Flag}, {Flag}
   local semicolon_owes, owed_blank = false, false
   for i, item in ipairs(items) do
     local carried = false
+    -- Whether a run of deleted `;` ends just before the item, which keeps the run's blank line, on its line or not.
+    local ran = false
     if item.kind == "token" and item.text == ";" then
       if item.newlines > 0 and not semicolon_owes then
         semicolon_owes, owed_blank = true, item.blank
+      elseif semicolon_owes and item.blank then
+        owed_blank = true
       end
     elseif item.kind ~= "eof" then
       carried = semicolon_owes and item.newlines == 0
+      ran = semicolon_owes
       semicolon_owes = false
     end
     -- The end of the file is left out: whether a final break precedes it is the file's last newline. So are the
     -- breaks before the first item kept, which are dropped unless a `#!` line comes first.
     if item.kind ~= "eof" and (i > lead or stream.shebang ~= nil) then
       local breaks = (item.newlines > 0 and moved[i] ~= true) or (owed and item.kind == "token") or carried
-      local flag = (if breaks then "n" else "-" end) .. (if item.blank or (carried and owed_blank) then "b" else "-" end)
+      local flag = (if breaks then "n" else "-" end) .. (if item.blank or (ran and owed_blank) then "b" else "-" end)
       if item.kind == "comment" then
         comments[#comments + 1] = { token = 0, flag = flag }
       elseif not table_comma(items, i) and item.text ~= ";" then
