@@ -82,6 +82,13 @@ local record CeilingsBase
   --- asked but said to be. All else `check` reads is the files on disk and those of the base, which the base's commit
   --- names, so two trees with the same files and the same text are held alike ([`internal.build.fix.verdict`]).
   inputs: function(root: string, env: {string:string}, source: Source): string
+
+  --- A line for each finding of `refusal` (a build's refusal of files of the tree at `root`, a line each, `file:y:x: ...`
+  --- with the file's path under the root) on a line that held a marker at HEAD and holds less of it now
+  --- ([`Markers.lost`]): an edit that took a marker off (a `sed` over the file) leaves the finding it held refused, which
+  --- reads as a new finding to fix, and the line names the marker to put back. None where the tree is no checkout or HEAD
+  --- lacks the file.
+  lost_markers: function(root: string, refusal: {string}): {string}
 end
 
 --- How long each of the two requests of the fetch of one commit may take.
@@ -675,6 +682,44 @@ function CeilingsBase.inputs(root: string, env: {string:string}, source: Ceiling
   local verdict = CeilingsBase.check(root, env, recorded, nil)
   recorded:say("verdict\0" .. verdict.note .. "\0" .. table.concat(verdict.lines, "\0"))
   return table.concat(recorded.heard, "\n")
+end
+
+function CeilingsBase.lost_markers(root: string, refusal: {string}): {string}
+  local out: mut {string} = {}
+  -- The lines each file has a finding on, the files in the order the refusal names them.
+  local found: mut {string: mut {integer: boolean}} = {}
+  local files: mut {string} = {}
+  for _, told in ipairs(refusal) do
+    -- An entry may hold several lines.
+    for line in (told .. "\n"):gmatch("([^\n]*)\n") do
+      local file, y = line:match("^([^:]+):(%d+):%d+: ")
+      local at = math.tointeger(tonumber(y))
+      if file ~= nil and at ~= nil and counted(file) then
+        if found[file] == nil then files[#files + 1] = file end
+        local on = found[file] or {}
+        found[file] = on
+        on[at] = true
+      end
+    end
+  end
+  local source: CeilingsBase.Source? = nil
+  for _, name in ipairs(files) do
+    local now, _ = Fs.read(root .. "/" .. name)
+    local live = source or CeilingsBase.live(root)
+    source = live
+    local was = if now ~= nil then live:blobs("HEAD", { name }) else nil end
+    local before = if was ~= nil then was[name] else nil end
+    if now ~= nil and before ~= nil and before ~= now then
+      for _, lost in ipairs(Markers.lost(before, now, name)) do
+        if (found[name] or {})[lost.line] == true then
+          local where = if lost.alone then "a line of its own above it" else "its end" end
+          out[#out + 1] = name .. ":" .. tostring(lost.line) .. ": this line's finding was held at HEAD by `" .. lost.marker ..
+            "` at " .. where .. ", which an edit took off: put it back, or follow the fix"
+        end
+      end
+    end
+  end
+  return out
 end
 
 return CeilingsBase

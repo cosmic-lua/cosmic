@@ -1895,6 +1895,20 @@ local function make_rewrites(ctx: Fix)
   find_unbuilt(ctx)
 end
 
+--- Where the build refused a run over some paths of cosmic's own tree, tells each finding it refused on a line that lost a
+--- marker HEAD holds ([`CeilingsBase.lost_markers`]), with the marker to put back.
+local function tell_lost_markers(ctx: Fix)
+  local unbuilt = ctx.unbuilt
+  if unbuilt == nil or assert(ctx.picked).whole or not assert(ctx.standing).own then return end
+  local refusal: mut {string} = {}
+  for line in (unbuilt .. "\n"):gmatch("([^\n]*)\n") do
+    refusal[#refusal + 1] = line
+  end
+  for _, line in ipairs(CeilingsBase.lost_markers(assert(ctx.root), refusal)) do
+    log:say("fix: " .. line)
+  end
+end
+
 --- The text of `file`, the tree at `root`'s, written with `edit` made to it; the file is listed in `changed` where its
 --- text changed. A file that cannot be read or written is a failure.
 local function edit_marked(root: string, file: string, edit: function(text: string): string, changed: mut {string},
@@ -2515,6 +2529,7 @@ local function fix_verb(argv: {string}): integer
   check_alone(ctx)
   find_unbuilt(ctx)
   make_rewrites(ctx)
+  tell_lost_markers(ctx)
   run_tree_checks(ctx)
   phase:next("fix: links")
   stage("resolving the links")

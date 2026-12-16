@@ -613,8 +613,12 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   elseif #breaches > 0 then
     local moved = not settle and
       (reboot.compiler_moved(Store.meta("compiler"), learned.compiler) or reads_moved(handle))
-    return not_built(handle, refusals.text(breaches, result.refusal_roots or {}),
-      "the tree did not build, so no tool is written from it"), moved
+    -- A finding refused on a line that lost a marker of HEAD's names the marker. Required here, so that a build that
+    -- refuses nothing never loads cosmic.git.
+    local told = refusals.text(breaches, result.refusal_roots or {})
+    local lost = require("internal.build.ceilings_base").lost_markers(handle.root, breaches)
+    if #lost > 0 then told = told .. "\n" .. table.concat(lost, "\n") end
+    return not_built(handle, told, "the tree did not build, so no tool is written from it"), moved
   end
   local layout = build_paths.resolve(handle.root)
   local database_path = layout.projection

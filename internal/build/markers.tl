@@ -82,6 +82,21 @@ local record Markers
   --- Whether `text` has the words of any stage's marker, so that it is worth lexing.
   mentions: function(text: string): boolean
 
+  --- A line that held a marker in an earlier text of a file and holds less of it now.
+  record Lost
+    --- The line of the text now.
+    line: integer
+    --- The markers that held it then, from the first (`-- checked: map_field`).
+    marker: string
+    --- Whether they were a comment of their own on the line above it, which a line that ends inside a long string takes.
+    alone: boolean
+  end
+
+  --- The lines of `after`, a text of the file `name`, that hold less than the same line held in `before`: a line is the
+  --- same where its code (the line without its markers, its indent and its trailing space) is, the k-th line of that code
+  --- in `before` paired with the k-th in `after` where both have as many. A line whose code changed is no loss: its finding
+  --- may be gone with the code. What `cosmic fix` tells of a file the build refused, so that a marker an edit took off is put back by name.
+  lost: function(before: string, after: string, name: string): {Lost}
 end
 
 --- The stages that have markers, in the order a comment writes them.
@@ -253,6 +268,83 @@ function Markers.read(text: string, name: string): Markers.Read
   end
   lately[text] = out
   lately_count = lately_count + 1
+  return out
+end
+
+--- The lines of `text`, in order.
+local function lines_of(text: string): {string}
+  local out: mut {string} = {}
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    out[#out + 1] = line
+  end
+  return out
+end
+
+--- The code of `line`: the line without its markers, its indent and its trailing space.
+local function code_of(line: string): string
+  return Markers.bare(line):match("^%s*(.-)%s*$") or ""
+end
+
+function Markers.lost(before: string, after: string, name: string): {Markers.Lost}
+  local out: mut {Markers.Lost} = {}
+  if before == after then return out end
+  local was = Markers.read(before, name).marks
+  if #was == 0 then return out end
+  local old, new = lines_of(before), lines_of(after)
+  -- Each line of code in `after`, by its code, in order; each line of `before`, its place among the lines of its code.
+  local where: mut {string: mut {integer}} = {}
+  for i, line in ipairs(new) do
+    local code = code_of(line)
+    local list = where[code] or {}
+    where[code] = list
+    list[#list + 1] = i
+  end
+  local nth: mut {integer: integer} = {}
+  local seen: mut {string: integer} = {}
+  for i, line in ipairs(old) do
+    local code = code_of(line)
+    seen[code] = (seen[code] or 0) + 1
+    nth[i] = seen[code]!
+  end
+  -- What the markers of a text hold, by line and by `<stage> <code>`.
+  local function held_of(marks: {Markers.Mark}): {integer: {string: integer}}
+    local held: mut {integer: mut {string: integer}} = {}
+    for _, mark in ipairs(marks) do
+      local on = held[mark.line] or {}
+      held[mark.line] = on
+      for _, segment in ipairs(mark.segments) do
+        for code, n in pairs(segment.counts) do
+          local key = segment.stage .. " " .. code
+          on[key] = (on[key] or 0) + n
+        end
+      end
+    end
+    return held
+  end
+  local then_held, now_held = held_of(was), held_of(Markers.read(after, name).marks)
+  local told: mut {integer: boolean} = {}
+  for _, mark in ipairs(was) do
+    local code = code_of(old[mark.line] or "")
+    local list = where[code]
+    -- A code `after` has as many lines of as `before` pairs them in order; one added or taken away leaves no pairing to
+    -- trust.
+    local target = if code ~= "" and list ~= nil and #list == seen[code] then list[nth[mark.line] or 0] else nil end
+    if target ~= nil and told[target] ~= true then
+      local on = now_held[target] or {}
+      local less = false
+      for key, n in pairs(then_held[mark.line] or {}) do
+        if (on[key] or 0) < n then less = true end
+      end
+      if less then
+        told[target] = true
+        -- The comment as it was, from its first marker: words of the author's before it are still on the line.
+        local comment = before:sub(mark.first, mark.last)
+        local line = old[mark.line] or ""
+        local marker = if mark.alone then comment else line:sub(#Markers.bare(line) + 1) end
+        out[#out + 1] = { line = target, marker = marker:match("^%s*(.-)%s*$") or "", alone = mark.alone }
+      end
+    end
+  end
   return out
 end
 
