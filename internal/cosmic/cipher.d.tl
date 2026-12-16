@@ -1,9 +1,11 @@
 -- Authenticated encryption and X25519 key agreement at the Lua boundary,
--- as the core provides them. Every fallible function returns `value, ""`
--- on success and `nil, error` on the failures its comment names. Any
--- other failure of the library (out of memory, no entropy to blind an
+-- as the core provides them. Every fallible function returns its value,
+-- or nil and a Failure (core/fail.h's cosmic_failure) on the failures its
+-- comment names. Any other failure of the library (out of memory, no entropy to blind an
 -- X25519 computation with) raises, from every function here.
 --- @kind binding
+
+local type Failure = require("cosmic.failure")
 
 local record cipher
   -- `plaintext` encrypted and authenticated, with `aad`, under `key` and
@@ -13,16 +15,16 @@ local record cipher
   -- nonce is not the algorithm's length.
   seal: function(algorithm: string, key: string, nonce: string, plaintext: string, aad?: string): string
   -- The plaintext of what `seal` gave for the same algorithm, key,
-  -- nonce and aad; nil, error when `sealed` is shorter than a tag or does
+  -- nonce and aad; nil and a Failure when `sealed` is shorter than a tag or does
   -- not authenticate. Raises as `seal` does.
-  open: function(algorithm: string, key: string, nonce: string, sealed: string, aad?: string): string?, string
+  open: function(algorithm: string, key: string, nonce: string, sealed: string, aad?: string): (string) | (nil, Failure)
   -- The 32-byte public key of a 32-byte private key, which is clamped as
   -- RFC 7748 says. Raises on a private key of another length.
   x25519_public: function(private: string): string
-  -- The 32-byte secret a private key and a peer's public key share; nil,
-  -- error when the peer's key is a point of low order, whose secret is
-  -- all zero bytes. Raises when either is not 32 bytes.
-  x25519: function(private: string, peer_public: string): string?, string
+  -- The 32-byte secret a private key and a peer's public key share; nil
+  -- and a Failure when the peer's key is a point of low order, whose
+  -- secret is all zero bytes. Raises when either is not 32 bytes.
+  x25519: function(private: string, peer_public: string): (string) | (nil, Failure)
   -- The 1184-byte ML-KEM-768 encapsulation key (FIPS 203) a 64-byte seed
   -- d || z expands to. Raises on a seed of another length.
   mlkem_public: function(seed: string): string
@@ -32,19 +34,19 @@ local record cipher
   mlkem_expanded: function(seed: string): string
   -- A 1088-byte ciphertext and the 32-byte secret it carries to the
   -- holder of `public`; with `randomness`, FIPS 203's 32 bytes m, made
-  -- from it (for NIST's vectors alone). nil, error for a key not 1184
+  -- from it (for NIST's vectors alone). nil and a Failure for a key not 1184
   -- bytes or that fails FIPS 203's modulus check. Raises on randomness of
   -- another length.
-  mlkem_encapsulate: function(public: string, randomness?: string): string?, string
+  mlkem_encapsulate: function(public: string, randomness?: string): (string, string) | (nil, Failure)
   -- The 32-byte secret `ciphertext` carries under `seed`, a 64-byte
   -- seed. A ciphertext made for another key gives another secret (FIPS
-  -- 203's implicit rejection), not a failure. nil, error for a ciphertext
+  -- 203's implicit rejection), not a failure. nil and a Failure for a ciphertext
   -- not 1088 bytes. Raises on a seed of another size.
-  mlkem_decapsulate: function(seed: string, ciphertext: string): string?, string
+  mlkem_decapsulate: function(seed: string, ciphertext: string): (string) | (nil, Failure)
   -- The same under a 2400-byte expanded decapsulation key, for NIST's
   -- vectors. Raises on a key of another size, or one whose hash does not
   -- check.
-  mlkem_decapsulate_expanded: function(expanded: string, ciphertext: string): string?, string
+  mlkem_decapsulate_expanded: function(expanded: string, ciphertext: string): (string) | (nil, Failure)
 end
 
 return cipher

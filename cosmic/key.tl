@@ -211,7 +211,9 @@ local class Public
       error(("key: only an ML-KEM-768 key encapsulates, not %s"):format(self.alg), 2)
     end
     local ciphertext, shared = raw_cipher.mlkem_encapsulate(self.bytes)
-    if ciphertext == nil then return nil, Failure.new("key: " .. (shared:gsub("^cipher: ", ""))) end
+    if ciphertext == nil then
+      return nil, Failure.new("key: " .. (shared.message:gsub("^cipher: ", "")))
+    end
     return ciphertext, shared
   end
 
@@ -337,7 +339,9 @@ local class Secret
       error(("key: only an ML-KEM-768 key decapsulates, not %s"):format(self.alg), 2)
     end
     local shared, why = raw_cipher.mlkem_decapsulate(self.secret, ciphertext)
-    if shared == nil then return nil, Failure.new("key: " .. (why:gsub("^cipher: ", ""))) end
+    if shared == nil then
+      return nil, Failure.new("key: " .. (why.message:gsub("^cipher: ", "")))
+    end
     return shared
   end
 
@@ -378,7 +382,9 @@ local class Secret
       error(("key: agree takes two X25519 keys, not %s and %s"):format(self.alg, peer.alg), 2)
     end
     local shared, why = raw_cipher.x25519(self.secret, peer.bytes)
-    if shared == nil then return nil, Failure.new("key: " .. (why:gsub("^cipher: ", ""))) end
+    if shared == nil then
+      return nil, Failure.new("key: " .. (why.message:gsub("^cipher: ", "")))
+    end
     return shared
   end
 
@@ -556,7 +562,9 @@ function Key.public(alg: Key.Alg, bytes: string): (Key.Public) | (nil, Failure)
     -- encapsulates (mlk_kem_check_pk): a trial of fixed randomness,
     -- which draws nothing, whose secret is dropped.
     local checked, why = raw_cipher.mlkem_encapsulate(bytes, string.rep("\0", 32))
-    if checked == nil then return nil, Failure.new("key: " .. (why:gsub("^cipher: ", ""))) end
+    if checked == nil then
+      return nil, Failure.new("key: " .. (why.message:gsub("^cipher: ", "")))
+    end
   end
   if alg == "rsa" and rsa_numbers(bytes) == nil then
     return nil, Failure.new("key: an RSA public key is a DER RSAPublicKey: a SEQUENCE of n and e")

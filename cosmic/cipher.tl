@@ -30,6 +30,7 @@
 -- the public surface.
 local raw = require("internal.cosmic.cipher")
 local Hash = require("cosmic.hash")
+local Failure = require("cosmic.failure")
 
 local record Cipher
   --- The algorithms, by exactly these lower-case names. `chacha20-poly1305`
@@ -89,14 +90,14 @@ local record Cipher
     --- been sent, rather than use a nonce twice.
     seal: function(self: Channel, plaintext: string, aad?: string): string
 
-    --- The plaintext of `sealed`, the peer's next message, and "". nil
-    --- and why when it does not authenticate, as [`Cipher.open`]
+    --- The plaintext of `sealed`, the peer's next message; nil and a
+    --- [`Failure`] when it does not authenticate, as [`Cipher.open`]
     --- returns: a message that was changed, sealed with another `aad`,
     --- replayed, or that arrives before one sealed earlier. A message
     --- that fails does not count, so the genuine next one still opens.
-    --- nil and why also once `math.maxinteger` messages have been
+    --- nil and a Failure also once `math.maxinteger` messages have been
     --- opened.
-    open: function(self: Channel, sealed: string, aad?: string): string?, string
+    open: function(self: Channel, sealed: string, aad?: string): (string) | (nil, Failure)
   end
 end
 
@@ -126,13 +127,13 @@ function Cipher.seal(algorithm: Cipher.Algorithm, key: string, nonce: string, pl
 end
 
 --- The plaintext of `sealed`, which [`Cipher.seal`] returned for the
---- same algorithm, key, nonce and `aad`, and "". nil and why when
+--- same algorithm, key, nonce and `aad`; nil and a [`Failure`] when
 --- `sealed` is shorter than a tag or its tag does not authenticate it:
 --- a bit of the ciphertext, the tag, the `aad`, the nonce or the key
 --- differs. Nothing of the message is released then. Raises as `seal`
 --- does, and on any other failure.
 function Cipher.open(algorithm: Cipher.Algorithm, key: string, nonce: string, sealed: string,
-                     aad?: string): string?, string
+                     aad?: string): (string) | (nil, Failure)
   return raw.open(algorithm, key, nonce, sealed, aad)
 end
 
@@ -195,14 +196,14 @@ function Cipher.channel(output_key: string, input_key: string, options?: Cipher.
       sent = sent + 1
       return sealed
     end,
-    open = function(_self: Cipher.Channel, sealed: string, aad?: string): string?, string
+    open = function(_self: Cipher.Channel, sealed: string, aad?: string): (string) | (nil, Failure)
       if received == math.maxinteger then
-        return nil, "cipher: the channel has opened its last message"
+        return nil, Failure.new("cipher: the channel has opened its last message")
       end
       local plaintext, why = raw.open("chacha20-poly1305", input_key, nonce(received), sealed, aad)
       if plaintext == nil then return nil, why end
       received = received + 1
-      return plaintext, ""
+      return plaintext
     end,
   }
 end

@@ -1442,7 +1442,7 @@ local function test_the_acvp_ml_kem_768_decapsulation_gives_nists_secret()
   local other = assert(raw_cipher.mlkem_decapsulate_expanded(expanded, flipped_one))
   assert(#other == 32 and other ~= shared, "a modified ciphertext gives another secret")
   local short, why = raw_cipher.mlkem_decapsulate_expanded(expanded, valid:sub(2))
-  assert(short == nil and why:find("1088 bytes", 1, true) ~= nil, why)
+  assert(short == nil and tostring(why):find("1088 bytes", 1, true) ~= nil, tostring(why))
 end
 
 --- NIST's case 87: a modified ciphertext under its own key gives the exact
@@ -1461,7 +1461,7 @@ local function test_an_ml_kem_768_public_key_nist_refuses_is_refused()
   local key, why = Key.public("ml-kem-768", bad)
   assert(key == nil and tostring(why):find("FIPS 203", 1, true) ~= nil, tostring(why))
   local ciphertext, trouble = raw_cipher.mlkem_encapsulate(bad)
-  assert(ciphertext == nil and trouble ~= "", trouble)
+  assert(ciphertext == nil and trouble.message ~= "", tostring(trouble))
   local short, short_why = Key.public("ml-kem-768", bad:sub(2))
   assert(short == nil and tostring(short_why):find("1184", 1, true) ~= nil, tostring(short_why))
 end

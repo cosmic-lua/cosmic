@@ -135,11 +135,7 @@ static int cipher_open (lua_State *L) {
   size_t aad_length = 0;
   const unsigned char *aad =
       (const unsigned char *)luaL_optlstring(L, 5, "", &aad_length);
-  if (length < TAG_LENGTH) {
-    lua_pushnil(L);
-    lua_pushstring(L, "cipher: the sealed message is shorter than its tag");
-    return 2;
-  }
+  if (length < TAG_LENGTH) return cosmic_failure(L, "cipher: the sealed message is shorter than its tag");
   size_t size = length - TAG_LENGTH;
   unsigned char *plaintext = lua_newuserdatauv(L, size, 0);
   size_t plaintext_length = 0;
@@ -157,13 +153,11 @@ static int cipher_open (lua_State *L) {
      * does not rest on that. Every refusal of arguments already checked
      * is an authentication failure. */
     OPENSSL_cleanse(plaintext, size);
-    lua_pushnil(L);
-    lua_pushstring(L, "cipher: the sealed message does not authenticate");
-    return 2;
+    return cosmic_failure(L, "cipher: the sealed message does not authenticate");
   }
   lua_pushlstring(L, (const char *)plaintext, plaintext_length);
   OPENSSL_cleanse(plaintext, size);
-  return cosmic_succeeded(L);
+  return 1;
 }
 
 /* The X25519 private key at argument 1, raising on one that is not 32
@@ -199,13 +193,11 @@ static int cipher_x25519 (lua_State *L) {
    * zero: it is never returned. */
   if (!X25519(secret, private, peer)) {
     OPENSSL_cleanse(secret, X25519_LENGTH);
-    lua_pushnil(L);
-    lua_pushstring(L, "cipher: the peer's public key is a point of low order");
-    return 2;
+    return cosmic_failure(L, "cipher: the peer's public key is a point of low order");
   }
   lua_pushlstring(L, (const char *)secret, X25519_LENGTH);
   OPENSSL_cleanse(secret, X25519_LENGTH);
-  return cosmic_succeeded(L);
+  return 1;
 }
 
 /* ML-KEM-768 (FIPS 203): a secret key is its 64-byte seed d || z, from
@@ -282,7 +274,7 @@ static const char mlkem_bad_public[] = "cipher: an ML-KEM-768 public key is 1184
 
 /* A ciphertext and the 32-byte secret it carries to the holder of the
  * encapsulation key at argument 1; with argument 2, FIPS 203's 32 bytes
- * m, deterministically. Nil and why for a key that is not 1184 bytes or
+ * m, deterministically. Nil and a Failure for a key that is not 1184 bytes or
  * fails FIPS 203's modulus check, which encapsulation makes
  * (mlk_kem_check_pk). */
 static int cipher_mlkem_encapsulate (lua_State *L) {
@@ -292,11 +284,7 @@ static int cipher_mlkem_encapsulate (lua_State *L) {
   const uint8_t *randomness = (const uint8_t *)luaL_optlstring(L, 2, NULL, &randomness_length);
   luaL_argcheck(L, randomness == NULL || randomness_length == mlkem_randomness_size, 2,
                 "ML-KEM-768's randomness is 32 bytes");
-  if (public_length != mlkem_public_size) {
-    lua_pushnil(L);
-    lua_pushstring(L, mlkem_bad_public);
-    return 2;
-  }
+  if (public_length != mlkem_public_size) return cosmic_failure(L, mlkem_bad_public);
   unsigned char *shared = lua_newuserdatauv(L, mlkem_shared_size, 0);
   EVP_PKEY *key = EVP_PKEY_kem_new_raw_public_key(NID_MLKEM768, public, public_length);
   EVP_PKEY_CTX *ctx = key == NULL ? NULL : EVP_PKEY_CTX_new(key, NULL);
@@ -318,9 +306,7 @@ static int cipher_mlkem_encapsulate (lua_State *L) {
      * modulus check. */
     OPENSSL_cleanse(shared, mlkem_shared_size);
     ERR_clear_error();
-    lua_pushnil(L);
-    lua_pushstring(L, mlkem_bad_public);
-    return 2;
+    return cosmic_failure(L, mlkem_bad_public);
   }
   lua_pushlstring(L, (const char *)ciphertext, ciphertext_length);
   lua_pushlstring(L, (const char *)shared, shared_length);
@@ -329,8 +315,7 @@ static int cipher_mlkem_encapsulate (lua_State *L) {
 }
 
 /* The 32-byte secret the ciphertext at argument 2 carries under `key`,
- * which this frees: as `secret, ""`, or nil and why for a ciphertext
- * not 1088 bytes. */
+ * which this frees. */
 static int mlkem_decapsulated (lua_State *L, EVP_PKEY *key, unsigned char *shared) {
   size_t ciphertext_length;
   const uint8_t *ciphertext = (const uint8_t *)lua_tolstring(L, 2, &ciphertext_length);
@@ -345,26 +330,25 @@ static int mlkem_decapsulated (lua_State *L, EVP_PKEY *key, unsigned char *share
   }
   lua_pushlstring(L, (const char *)shared, shared_length);
   OPENSSL_cleanse(shared, mlkem_shared_size);
-  return cosmic_succeeded(L);
+  return 1;
 }
 
-/* Whether the ciphertext at argument 2 is 1088 bytes; pushes nil and why
- * where not. Raises on a non-string. */
+/* Whether the ciphertext at argument 2 is 1088 bytes. Raises on a
+ * non-string. */
 static bool mlkem_ciphertext_sized (lua_State *L) {
   size_t length;
   luaL_checklstring(L, 2, &length);
-  if (length == mlkem_ciphertext_size) return true;
-  lua_pushnil(L);
-  lua_pushstring(L, "cipher: an ML-KEM-768 ciphertext is 1088 bytes");
-  return false;
+  return length == mlkem_ciphertext_size;
 }
+
+static const char mlkem_bad_ciphertext[] = "cipher: an ML-KEM-768 ciphertext is 1088 bytes";
 
 /* The secret a ciphertext carries under a 64-byte seed. A ciphertext of
  * the right size not made for this key gives another secret (FIPS 203's
  * implicit rejection), never a failure. */
 static int cipher_mlkem_decapsulate (lua_State *L) {
   const uint8_t *seed = mlkem_seed(L, 1);
-  if (!mlkem_ciphertext_sized(L)) return 2;
+  if (!mlkem_ciphertext_sized(L)) return cosmic_failure(L, mlkem_bad_ciphertext);
   unsigned char *shared = lua_newuserdatauv(L, mlkem_shared_size, 0);
   EVP_PKEY *key = mlkem_expand(seed);
   if (key == NULL) return mlkem_raise(L, "expanding a seed");
@@ -378,7 +362,7 @@ static int cipher_mlkem_decapsulate_expanded (lua_State *L) {
   size_t secret_length;
   const uint8_t *secret = (const uint8_t *)luaL_checklstring(L, 1, &secret_length);
   luaL_argcheck(L, secret_length == mlkem_expanded_size, 1, "an ML-KEM-768 decapsulation key is 2400 bytes");
-  if (!mlkem_ciphertext_sized(L)) return 2;
+  if (!mlkem_ciphertext_sized(L)) return cosmic_failure(L, mlkem_bad_ciphertext);
   unsigned char *shared = lua_newuserdatauv(L, mlkem_shared_size, 0);
   EVP_PKEY *key = EVP_PKEY_kem_new_raw_secret_key(NID_MLKEM768, secret, secret_length);
   if (key == NULL) return mlkem_raise(L, "reading a decapsulation key");
