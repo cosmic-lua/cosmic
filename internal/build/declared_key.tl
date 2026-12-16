@@ -219,6 +219,9 @@ local record declared_key
     --- ([`seed_launcher`]): what `lstat` said of it .. "\0" .. its launcher
     --- identity, at whatever path this run finds it; nil for none.
     mut seeded?: string
+    --- And its program identity ([`program`]), the same way: nil where
+    --- the seed held none.
+    mut seeded_program?: string
     --- While set, each result by what asked for it: the whole
     --- selection of a run keys its tests before any of them starts, so
     --- one result serves them all. Nil after, when each asks again.
@@ -643,7 +646,15 @@ end
 -- a change to one takes a new name, so what the old one remembered
 -- is not read.
 local function program(digests: declared_key.Digests, path: string, st: sys.Stat): string
-  return remembered(digests, "program-v3\0" .. path, st, function(data: string): string
+  local name = "program-v3\0" .. path
+  local seeded = digests.seeded_program
+  local said = signature(st)
+  if seeded ~= nil and seeded:sub(1, #said + 1) == said .. "\0" then
+    digests.this_run[name] = seeded
+    digests.used[name] = true
+    return seeded:sub(#said + 2)
+  end
+  return remembered(digests, name, st, function(data: string): string
     local split, _ = artifact.split(data)
     if split == nil then
       -- A core that carries debug information, as the checked core
@@ -651,14 +662,14 @@ local function program(digests: declared_key.Digests, path: string, st: sys.Stat
       local image = core_image.digest(data)
       return hex_sha256(if image ~= nil then ("image\n" .. image) else ("file\n" .. data) end)
     end
+    -- A `cosmic test` a worker starts in a tree of its own takes this
+    -- from the run that started it ([`launcher_seed`]) rather than digest
+    -- the whole carried database again (~0.25 s on a 4-core host).
     -- TODO: remember this beyond one tree's build.db, keyed by the
     -- program's bytes, as shared_verdicts' `stores_v1` remembers a
-    -- store's digest by its address: every fresh tree digests the whole
-    -- carried database again (~0.25 s on a 4-core host, several times
-    -- that on a loaded runner), the largest fixed cost of a `cosmic
-    -- test` a tool test starts in a checkout of its own whose tests run
-    -- the program (internal.build.test_key's `program_of` spares one whose tests
-    -- none do).
+    -- store's digest by its address, for a run no seed reaches: the
+    -- first run of a fresh checkout, or a nested run whose parent keyed
+    -- no program.
     local carried, _ = carried_digest(split.database, not_tree_wide .. " AND " .. not_placed)
     -- Unreadable, it is keyed by its bytes alone, as any other file --
     -- not by why, which may name a scratch path no other run shares.
@@ -736,29 +747,57 @@ function declared_key.launcher_identity(digests: declared_key.Digests, path: str
 end
 
 --- What a `cosmic test` a worker starts is to take as the launcher
---- identity of the program at `path` ([`launcher_identity`]), as
+--- identity of the program at `path` ([`launcher_identity`]), and its
+--- program identity keyed at `program_path` (the program a key holds,
+--- [`program_identity`]'s first path; `path` where nil), as
 --- [`seed_launcher`] reads it: what `lstat` said of the file when this run
---- keyed it and the identity, one line; nil where this run has not keyed
---- it. Such a run keys the same program, whose 30 MB it would read and
---- hash again in a tree of its own (~9 s of a whole run's CPU, 2026-12).
+--- keyed it and the identity, then its program identity ([`program`])
+--- where this run keyed that too under what `lstat` said then, one line;
+--- nil where this run has not keyed the launcher. Such a run keys the
+--- same program, whose 30 MB it would read and hash again in a tree of
+--- its own (~9 s of a whole run's CPU, 2026-12), and whose carried
+--- database it would digest again (~0.25 s a run whose tests run it).
 --- No path: a sandboxed worker reaches the program at a path of its own.
-function declared_key.launcher_seed(digests: declared_key.Digests, path: string): string?
-  local name = "launcher-v2\0" .. path
-  local was = digests.this_run[name] or digests.hashed[name]
-  if was == nil then return nil end
-  local said, identity = was:match("^([^\0]*)\0(%x+)$")
-  if said == nil or identity == nil then return nil end
-  return said .. " " .. identity
+function declared_key.launcher_seed(digests: declared_key.Digests, path: string,
+                                    program_path?: string): string?
+  -- What this run keyed `name` as: what `lstat` said and the digest,
+  -- one line, or nil.
+  local function known(name: string): string?
+    local was = digests.this_run[name] or digests.hashed[name]
+    if was == nil then return nil end
+    local said, identity = was:match("^([^\0]*)\0(%x+)$")
+    if said == nil or identity == nil then return nil end
+    return said .. " " .. identity
+  end
+  local launcher = known("launcher-v2\0" .. path)
+  if launcher == nil then return nil end
+  local program_known = known("program-v3\0" .. (program_path or path))
+  local said = launcher:match("^(.*) %x+$")
+  if program_known ~= nil and said ~= nil and program_known:sub(1, #said + 1) == said .. " " then
+    return launcher .. program_known:sub(#said + 1)
+  end
+  return launcher
 end
 
 --- Takes `seed`, what a run that started this one keyed its program as
 --- ([`launcher_seed`]), into `digests` for this run alone: the launcher
 --- of any path `lstat` says the same of -- size, times, inode and device,
 --- the same file -- is taken to have that identity, as one remembered
---- from an earlier run is. A seed of any other shape is ignored.
+--- from an earlier run is, and its program identity where the seed holds
+--- one. A seed of any other shape is ignored whole.
 function declared_key.seed_launcher(digests: declared_key.Digests, seed: string)
-  local said, identity = seed:match("^(%d+ %d+ %d+ %d+ %d+) (" .. ("%x"):rep(64) .. ")$")
-  if said ~= nil and identity ~= nil then digests.seeded = said .. "\0" .. identity end
+  local said_shape <const> = "(%d+ %d+ %d+ %d+ %d+)"
+  local digest_shape <const> = "(" .. ("%x"):rep(64) .. ")"
+  local said, identity = seed:match("^" .. said_shape .. " " .. digest_shape .. "$")
+  local program_identity: string? = nil
+  if said == nil then
+    said, identity, program_identity = seed:match("^" .. said_shape .. " " .. digest_shape .. " " ..
+        digest_shape .. "$")
+  end
+  if said == nil or identity == nil then return end
+  digests.seeded = said .. "\0" .. identity
+  digests.seeded_program = nil
+  if program_identity ~= nil then digests.seeded_program = said .. "\0" .. program_identity end
 end
 
 --- The digest of the bytes of the closure store at `path`

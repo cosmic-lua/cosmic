@@ -1200,6 +1200,68 @@ local function test_a_seeded_run_keys_the_launcher_reading_none_of_it(tmp: strin
   assert(two ~= one and rewritten.read == 1, "a seed outlived a rewrite of its launcher")
 end
 
+--- A seed taken after the run keyed the program whole holds its program
+--- identity too, so a run it starts keys the program reading none of it
+--- (the carried database is not digested again); a seed taken before
+--- holds the launcher alone, and one whose program identity was keyed
+--- under another `lstat` is not handed on.
+local function test_a_seeded_run_keys_the_program_reading_none_of_it(tmp: string)
+  tree(tmp)
+  local root = assert(Fs.absolute(tmp))
+  local path = root .. "/cosmic-portable"
+  local meta: {string:string} = { writer = "w", compiler = "c" }
+  program_at(path, "launcher and core one", meta, "bytecode one")
+  local parent = declared_key.digests(root)
+  local _ = declared_key.launcher_identity(parent, path)
+  local launcher_only = assert(declared_key.launcher_seed(parent, path))
+  local whole = declared_key.program_identity(parent, { path })
+  local seed = assert(declared_key.launcher_seed(parent, path))
+  assert(seed ~= launcher_only and seed:sub(1, #launcher_only + 1) == launcher_only .. " ",
+    "a seed after the program was keyed holds no program identity")
+  local child = declared_key.digests(root)
+  declared_key.seed_launcher(child, seed)
+  assert(declared_key.program_identity(child, { path }) == whole, "the seed gave another program identity")
+  assert(child.read == 0, "a seeded run read the program")
+  assert(child.used["program-v3\0" .. path] == true, "a seeded run kept no row of the program")
+  for _, bad in ipairs({ seed .. "0", seed:sub(1, -2), seed .. " " .. ("a"):rep(64), launcher_only .. " junk" }) do
+    local other = declared_key.digests(root)
+    declared_key.seed_launcher(other, bad)
+    assert(declared_key.program_identity(other, { path }) == whole and other.read == 1,
+      "a malformed seed stood for the program: " .. bad)
+  end
+  local copy = root .. "/copied-portable"
+  program_at(copy, "launcher and core one", meta, "bytecode one")
+  local elsewhere = declared_key.digests(root)
+  declared_key.seed_launcher(elsewhere, seed)
+  assert(declared_key.program_identity(elsewhere, { copy }) == whole and elsewhere.read == 1,
+    "a seed was taken for another file of the same bytes")
+  local linked = root .. "/linked-portable"
+  assert(Fs.symlink(path, linked))
+  local real_parent = declared_key.digests(root)
+  local _ = declared_key.launcher_identity(real_parent, linked)
+  local _ = declared_key.program_identity(real_parent, { path })
+  assert(declared_key.launcher_seed(real_parent, linked, path) ~= nil and
+      #assert(declared_key.launcher_seed(real_parent, linked, path)) > #assert(declared_key.launcher_seed(real_parent, linked)),
+    "a program keyed at its real path was not handed on with a launcher keyed at a link")
+  local partial = declared_key.digests(root)
+  declared_key.seed_launcher(partial, launcher_only)
+  assert(declared_key.program_identity(partial, { path }) == whole and partial.read == 1,
+    "a seed of the launcher alone stood for the program")
+  program_at(path, "launcher and a core of another size", meta, "bytecode two")
+  local rewritten = declared_key.digests(root)
+  declared_key.seed_launcher(rewritten, seed)
+  local two = declared_key.program_identity(rewritten, { path })
+  assert(two ~= whole and rewritten.read == 1, "a seed outlived a rewrite of its program")
+  -- The launcher keyed under one `lstat`, the program under another: no
+  -- program identity is handed on.
+  local mixed = declared_key.digests(root)
+  local _ = declared_key.program_identity(mixed, { path })
+  local said, launcher = seed:match("^(%d+ %d+ %d+ %d+ %d+) (%x+)")
+  mixed.this_run["launcher-v2\0" .. path] = assert(said) .. "\0" .. assert(launcher)
+  local handed = assert(declared_key.launcher_seed(mixed, path))
+  assert(handed == said .. " " .. launcher, "a program identity keyed under another lstat was handed on")
+end
+
 --- A core that carries DWARF, as the checked core does, is keyed by its
 --- image wherever a key holds it -- the launcher an artifact runs, the
 --- program a test runs, the core that program extracts -- so a rebuild
