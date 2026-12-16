@@ -25,7 +25,7 @@ end
 local function refused(key: string, nonce: string, sealed: string, aad: string?, what: string)
   local plaintext, why = Cipher.open("chacha20-poly1305", key, nonce, sealed, aad)
   assert(plaintext == nil, what .. " opened")
-  assert(why ~= "", what .. " was refused without a reason")
+  assert(why.message ~= "", what .. " was refused without a reason")
 end
 
 local record Sealed
@@ -60,8 +60,8 @@ end
 local function test_open_matches_rfc_8439_section_2_8_2()
   local v = sunscreen
   local plaintext, why = Cipher.open("chacha20-poly1305", v.key, v.nonce, v.sealed, v.aad)
-  assert(plaintext == v.plaintext, why)
-  assert(why == "")
+  assert(plaintext == v.plaintext, tostring(why))
+  assert(why == nil)
 end
 
 local function test_open_matches_rfc_8439_appendix_a_5()
@@ -148,7 +148,7 @@ local function test_messages_around_a_block_round_trip()
     assert(#sealed == length + Cipher.tag_length, tostring(length))
     assert(length == 0 or sealed:sub(1, length) ~= message, tostring(length) .. " bytes were not encrypted")
     local opened, why = Cipher.open("chacha20-poly1305", v.key, v.nonce, sealed, v.aad)
-    assert(opened == message, tostring(length) .. ": " .. why)
+    assert(opened == message, tostring(length) .. ": " .. tostring(why))
   end
 end
 
@@ -157,11 +157,11 @@ local function test_seal_and_open_raise_on_a_key_or_nonce_of_another_length()
   local sealed = Cipher.seal("chacha20-poly1305", v.key, v.nonce, "message")
   for _, key in ipairs({ "", v.key:sub(1, 31), v.key .. "\0", v.key:sub(1, 16) }) do
     Test.raises(function() Cipher.seal("chacha20-poly1305", key, v.nonce, "message") end, "key")
-    Test.raises(function() Cipher.open("chacha20-poly1305", key, v.nonce, sealed) end, "key")
+    Test.raises(function() local _, _ = Cipher.open("chacha20-poly1305", key, v.nonce, sealed) end, "key")
   end
   for _, nonce in ipairs({ "", v.nonce:sub(1, 11), v.nonce .. "\0", v.nonce:sub(1, 8) }) do
     Test.raises(function() Cipher.seal("chacha20-poly1305", v.key, nonce, "message") end, "nonce")
-    Test.raises(function() Cipher.open("chacha20-poly1305", v.key, nonce, sealed) end, "nonce")
+    Test.raises(function() local _, _ = Cipher.open("chacha20-poly1305", v.key, nonce, sealed) end, "nonce")
   end
 end
 
@@ -192,7 +192,7 @@ local function test_a_channels_ends_exchange_messages_in_order()
     local sealed = alice:seal(request, "to bob")
     assert(#sealed == #request + Cipher.tag_length)
     local opened, why = bob:open(sealed, "to bob")
-    assert(opened == request and why == "", why)
+    assert(opened == request and why == nil, tostring(why))
     assert(alice:open(bob:seal("reply " .. tostring(round))) == "reply " .. tostring(round))
   end
 end
@@ -208,14 +208,14 @@ local function test_a_channel_refuses_a_replayed_message()
   local first = alice:seal("pay bob 10")
   assert(bob:open(first) == "pay bob 10")
   local again, why = bob:open(first)
-  assert(again == nil and why ~= "")
+  assert(again == nil and why.message ~= "")
 end
 
 local function test_a_channel_refuses_a_message_out_of_order_then_opens_both_in_order()
   local alice, bob = ends()
   local first, second = alice:seal("first"), alice:seal("second")
   local early, why = bob:open(second)
-  assert(early == nil and why ~= "")
+  assert(early == nil and why.message ~= "")
   assert(bob:open(first) == "first")
   assert(bob:open(second) == "second")
 end
@@ -317,7 +317,7 @@ local function test_a_channel_refuses_to_count_past_its_last_message()
   assert(bob:open(sealed) == "last")
   for _ = 1, 2 do
     local opened, why = bob:open(sealed)
-    assert(opened == nil and why:find("last message", 1, true) ~= nil, why)
+    assert(opened == nil and tostring(why):find("last message", 1, true) ~= nil, tostring(why))
   end
 end
 
