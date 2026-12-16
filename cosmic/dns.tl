@@ -218,37 +218,35 @@ local function escaped(label: string): string
   return (label:gsub("[%c.\\]", escapes))
 end
 
--- Dns.name, its failure in words.
-local function name_text(labels: {string}): string?, string
+--- The text of the name whose labels are `labels`, each of any bytes, or nil and why: a label is empty or over
+--- 63 bytes, or the name is over 255 bytes on the wire. No labels are the root, `.`.
+function Dns.name(labels: {string}): (string) | (nil, Failure)
   local parts: mut {string} = {}
   local size = 1
   for i, label in ipairs(labels) do
-    if label == "" then return nil, ("dns: label %d of the name is empty"):format(i) end
+    if label == "" then
+      return nil, Failure.new(("dns: label %d of the name is empty"):format(i))
+    end
     if #label > MAX_LABEL then
-      return nil, ("dns: label %d of the name is %s, and a label holds 63"):format(i, String.counted(#label, "byte"))
+      return nil, Failure.new(("dns: label %d of the name is %s, and a label holds 63"):format(i, String.counted(#label, "byte")))
     end
     size = size + 1 + #label
     parts[i] = escaped(label)
   end
   if size > MAX_NAME then
-    return nil, ("dns: the name is %s on the wire, and a name holds 255"):format(String.counted(size, "byte"))
+    return nil, Failure.new(("dns: the name is %s on the wire, and a name holds 255"):format(String.counted(size, "byte")))
   end
-  if #parts == 0 then return ".", "" end
-  return table.concat(parts, "."), ""
+  if #parts == 0 then return "." end
+  return table.concat(parts, ".")
 end
 
---- The text of the name whose labels are `labels`, each of any bytes, or nil and why: a label is empty or over
---- 63 bytes, or the name is over 255 bytes on the wire. No labels are the root, `.`.
-function Dns.name(labels: {string}): (string) | (nil, Failure)
-  local value, why = name_text(labels)
-  if value == nil then return nil, Failure.new(why) end
-  return value
-end
-
--- Dns.labels, its failure in words.
-local function labels_text(name: string): {string}?, string
+--- The labels of the name `name`, each as its bytes with no escape, or nil and why: a label is empty or over 63
+--- bytes, the name is over 255 bytes on the wire, or a backslash ends the text or has digits after it that are
+--- not the three of a byte's value, `\000` to `\255`. A backslash before a character that is no digit gives that
+--- character, and a dot at the end changes nothing. The root, `.` or the empty text, has no labels.
+function Dns.labels(name: string): ({string}) | (nil, Failure)
   local labels: mut {string} = {}
-  if name == "" or name == "." then return labels, "" end
+  if name == "" or name == "." then return labels end
   local pieces: mut {string} = {}
   local size = 1
   local pos = 1
@@ -263,13 +261,13 @@ local function labels_text(name: string): {string}?, string
       local byte = if digits ~= nil then math.tointeger(tonumber(digits)) else nil end
       if byte ~= nil then
         if byte > 255 then
-          return nil, ("dns: the escape \\%s in '%s' is no byte"):format(digits, name)
+          return nil, Failure.new(("dns: the escape \\%s in '%s' is no byte"):format(digits, name))
         end
         local char = string.char(byte)
         pieces[#pieces + 1] = char
         pos = at + 4
       elseif at == #name or name:find("^%d", at + 1) ~= nil then
-        return nil, ("dns: a backslash in '%s' is followed by neither a character nor three digits"):format(name)
+        return nil, Failure.new(("dns: a backslash in '%s' is followed by neither a character nor three digits"):format(name))
       else
         local char = name:sub(at + 1, at + 1)
         pieces[#pieces + 1] = char
@@ -277,10 +275,12 @@ local function labels_text(name: string): {string}?, string
       end
     else
       local label = table.concat(pieces)
-      if label == "" then return nil, ("dns: a label of '%s' is empty"):format(name) end
+      if label == "" then
+        return nil, Failure.new(("dns: a label of '%s' is empty"):format(name))
+      end
       if #label > MAX_LABEL then
-        return nil, ("dns: label %d of '%s' is %s, and a label holds 63"):format(#labels + 1, name,
-          String.counted(#label, "byte"))
+        return nil, Failure.new(("dns: label %d of '%s' is %s, and a label holds 63"):format(#labels + 1, name,
+          String.counted(#label, "byte")))
       end
       size = size + 1 + #label
       labels[#labels + 1] = label
@@ -291,19 +291,9 @@ local function labels_text(name: string): {string}?, string
     end
   end
   if size > MAX_NAME then
-    return nil, ("dns: '%s' is %s on the wire, and a name holds 255"):format(name, String.counted(size, "byte"))
+    return nil, Failure.new(("dns: '%s' is %s on the wire, and a name holds 255"):format(name, String.counted(size, "byte")))
   end
-  return labels, ""
-end
-
---- The labels of the name `name`, each as its bytes with no escape, or nil and why: a label is empty or over 63
---- bytes, the name is over 255 bytes on the wire, or a backslash ends the text or has digits after it that are
---- not the three of a byte's value, `\000` to `\255`. A backslash before a character that is no digit gives that
---- character, and a dot at the end changes nothing. The root, `.` or the empty text, has no labels.
-function Dns.labels(name: string): ({string}) | (nil, Failure)
-  local value, why = labels_text(name)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  return labels
 end
 
 --- The strings of a TXT record read as the keys and values of DNS-SD (RFC 6763 section 6): each string is a key,
@@ -324,15 +314,15 @@ function Dns.attributes(txt: {string}): {string: string}
 end
 
 --- `name` as it is on the wire, each label after its length and the root's zero last, or nil and why.
-local function wire_name(name: string): string?, string
-  local labels, why = labels_text(name)
+local function wire_name(name: string): (string) | (nil, Failure)
+  local labels, why = Dns.labels(name)
   if labels == nil then return nil, why end
   local parts: mut {string} = {}
   for i, label in ipairs(labels) do
     parts[i] = string.char(#label) .. label
   end
   parts[#parts + 1] = "\0"
-  return table.concat(parts), ""
+  return table.concat(parts)
 end
 
 --- The 16 bits at index `pos` of `data`, which holds them: the high byte first, as every number of a message is.
@@ -417,7 +407,7 @@ local ROOT <const>: Suffix = { text = "", size = 1, jumps = 0 }
 
 --- The name at the cursor as text, compression pointers followed, or nil and why. The cursor moves past the
 --- name where it stands, not past what a pointer led to.
-local function read_name(cursor: Cursor): string?, string
+local function read_name(cursor: Cursor): (string) | (nil, Failure)
   local data = cursor.data
   local pos = cursor.pos
   local parts: mut {string} = {}
@@ -431,17 +421,21 @@ local function read_name(cursor: Cursor): string?, string
   local rest = ROOT
   while true do
     local length = data:byte(pos)
-    if length == nil then return nil, "dns: the message ends inside a name" end
+    if length == nil then return nil, Failure.new("dns: the message ends inside a name") end
     if length == 0 then
       pos = pos + 1
       break
     end
     if length >= 0xc0 then
       local low = data:byte(pos + 1)
-      if low == nil then return nil, "dns: the message ends inside a name" end
+      if low == nil then return nil, Failure.new("dns: the message ends inside a name") end
       local target = ((length & 0x3f) << 8 | low) + 1
-      if target >= began then return nil, "dns: a compression pointer does not lead back" end
-      if target <= HEADER then return nil, "dns: a compression pointer leads into the header" end
+      if target >= began then
+        return nil, Failure.new("dns: a compression pointer does not lead back")
+      end
+      if target <= HEADER then
+        return nil, Failure.new("dns: a compression pointer leads into the header")
+      end
       jumps = jumps + 1
       if after == nil then after = pos + 2 end
       local known = cursor.names[target]
@@ -452,21 +446,23 @@ local function read_name(cursor: Cursor): string?, string
         rest = known
       end
       if jumps > MAX_JUMPS then
-        return nil, "dns: a name follows more than 127 compression pointers"
+        return nil, Failure.new("dns: a name follows more than 127 compression pointers")
       end
-      if size > MAX_NAME then return nil, "dns: a name is longer than 255 bytes" end
+      if size > MAX_NAME then return nil, Failure.new("dns: a name is longer than 255 bytes") end
       if known ~= nil then break end
       local run: Run = { start = began, first = first, last = #parts, bytes = bytes }
       runs[#runs + 1] = run
       pos, began = target, target
       first, bytes = #parts + 1, 0
     elseif length > MAX_LABEL then
-      return nil, "dns: a label starts with reserved bits"
+      return nil, Failure.new("dns: a label starts with reserved bits")
     else
-      if pos + length > #data then return nil, "dns: the message ends inside a name" end
+      if pos + length > #data then
+        return nil, Failure.new("dns: the message ends inside a name")
+      end
       size = size + 1 + length
       bytes = bytes + 1 + length
-      if size > MAX_NAME then return nil, "dns: a name is longer than 255 bytes" end
+      if size > MAX_NAME then return nil, Failure.new("dns: a name is longer than 255 bytes") end
       local label = escaped(data:sub(pos + 1, pos + length))
       parts[#parts + 1] = label
       pos = pos + 1 + length
@@ -489,8 +485,8 @@ local function read_name(cursor: Cursor): string?, string
     cursor.names[run.start] = { text = text, size = wire, jumps = followed }
     followed = followed + 1
   end
-  if text == "" then return ".", "" end
-  return text, ""
+  if text == "" then return "." end
+  return text
 end
 
 --- The fields of a [`Dns.Record`] that hold the data of its type.
@@ -504,27 +500,27 @@ local record Typed
 end
 
 --- `typed` where the cursor stands at `stop`, the end of the record's data, or nil and why.
-local function ended(cursor: Cursor, stop: integer, typed: Typed): Typed?, string
+local function ended(cursor: Cursor, stop: integer, typed: Typed): (Typed) | (nil, Failure)
   if cursor.pos ~= stop then
-    return nil, "dns: the data of a record is not the length the record gives"
+    return nil, Failure.new("dns: the data of a record is not the length the record gives")
   end
-  return typed, ""
+  return typed
 end
 
 --- The `length` bytes of data at the cursor, which the message holds, read as the type `type` of the internet
 --- class, or nil and why. Another type reads as no field. The cursor moves past the data.
-local function read_typed(cursor: Cursor, rtype: integer, length: integer): Typed?, string
+local function read_typed(cursor: Cursor, rtype: integer, length: integer): (Typed) | (nil, Failure)
   local data, start = cursor.data, cursor.pos
   local stop = start + length
   if rtype == Dns.A or rtype == Dns.AAAA then
     local want = if rtype == Dns.A then 4 else 16 end
     if length ~= want then
-      return nil, ("dns: an address record has %s of data where its type has %d"):format(
-        String.counted(length, "byte"), want)
+      return nil, Failure.new(("dns: an address record has %s of data where its type has %d"):format(
+        String.counted(length, "byte"), want))
     end
     local bytes = data:sub(start, stop - 1)
     cursor.pos = stop
-    return { address = if rtype == Dns.A then ipv4_text(bytes) else ipv6_text(bytes) end }, ""
+    return { address = if rtype == Dns.A then ipv4_text(bytes) else ipv6_text(bytes) end }
   end
   if rtype == Dns.NS or rtype == Dns.CNAME or rtype == Dns.PTR then
     local target, why = read_name(cursor)
@@ -532,7 +528,9 @@ local function read_typed(cursor: Cursor, rtype: integer, length: integer): Type
     return ended(cursor, stop, { target = target })
   end
   if rtype == Dns.MX then
-    if length < 3 then return nil, "dns: an MX record is shorter than its preference and a name" end
+    if length < 3 then
+      return nil, Failure.new("dns: an MX record is shorter than its preference and a name")
+    end
     cursor.pos = start + 2
     local exchange, why = read_name(cursor)
     if exchange == nil then return nil, why end
@@ -543,17 +541,21 @@ local function read_typed(cursor: Cursor, rtype: integer, length: integer): Type
     local pos = start
     while pos < stop do
       local size = String.byte_at(data, pos)
-      if pos + size >= stop then return nil, "dns: a string runs past the end of its TXT record" end
+      if pos + size >= stop then
+        return nil, Failure.new("dns: a string runs past the end of its TXT record")
+      end
       local text = data:sub(pos + 1, pos + size)
       txt[#txt + 1] = text
       pos = pos + 1 + size
     end
     if #txt == 0 then txt[1] = "" end
     cursor.pos = stop
-    return { txt = txt }, ""
+    return { txt = txt }
   end
   if rtype == Dns.SRV then
-    if length < 7 then return nil, "dns: an SRV record is shorter than its numbers and a name" end
+    if length < 7 then
+      return nil, Failure.new("dns: an SRV record is shorter than its numbers and a name")
+    end
     cursor.pos = start + 6
     local target, why = read_name(cursor)
     if target == nil then return nil, why end
@@ -568,7 +570,7 @@ local function read_typed(cursor: Cursor, rtype: integer, length: integer): Type
     if rname == nil then return nil, rname_why end
     local pos = cursor.pos
     if pos + 20 ~= stop then
-      return nil, "dns: an SOA record is not its two names and five numbers"
+      return nil, Failure.new("dns: an SOA record is not its two names and five numbers")
     end
     cursor.pos = stop
     return {
@@ -581,10 +583,10 @@ local function read_typed(cursor: Cursor, rtype: integer, length: integer): Type
         expire = u32(data, pos + 12),
         minimum = u32(data, pos + 16),
       },
-    }, ""
+    }
   end
   cursor.pos = stop
-  return {}, ""
+  return {}
 end
 
 --- The fewest bytes a question takes: the root's name, a type and a class.
@@ -593,18 +595,18 @@ local QUESTION_MIN <const> = 5
 --- The fewest bytes a record takes: the root's name, a type, a class, a time and the length of no data.
 local RECORD_MIN <const> = 11
 
-local function read_records(cursor: Cursor, count: integer): {Dns.Record}?, string
+local function read_records(cursor: Cursor, count: integer): ({Dns.Record}) | (nil, Failure)
   local data = cursor.data
   local out: mut {Dns.Record} = {}
   for _ = 1, count do
     local name, why = read_name(cursor)
     if name == nil then return nil, why end
     local fixed = cursor.pos
-    if fixed + 9 > #data then return nil, "dns: the message ends inside a record" end
+    if fixed + 9 > #data then return nil, Failure.new("dns: the message ends inside a record") end
     local rtype, class, length = u16(data, fixed), u16(data, fixed + 2), u16(data, fixed + 8)
     local start = fixed + 10
     if start + length - 1 > #data then
-      return nil, "dns: the message ends inside the data of a record"
+      return nil, Failure.new("dns: the message ends inside the data of a record")
     end
     cursor.pos = start
     local typed: Typed = {}
@@ -631,19 +633,22 @@ local function read_records(cursor: Cursor, count: integer): {Dns.Record}?, stri
     }
     out[#out + 1] = record
   end
-  return out, ""
+  return out
 end
 
--- Dns.decode, its failure in words.
-local function decode_text(data: string): Dns.Message?, string
-  if #data < HEADER then return nil, "dns: the message is shorter than a header" end
+--- The message in the bytes `data`, which may come from anywhere, or nil and why: the bytes end early, the header
+--- counts more than they hold, a name is malformed, the data of a record of the internet class is not the shape
+--- of its type, or bytes follow the last record. It never raises. Every record has its `rdata`, and the field of
+--- its type where the module doc lists one.
+function Dns.decode(data: string): (Dns.Message) | (nil, Failure)
+  if #data < HEADER then return nil, Failure.new("dns: the message is shorter than a header") end
   local flags = u16(data, 3)
   local questions_count, answers_count, authorities_count, additionals_count =
     u16(data, 5), u16(data, 7), u16(data, 9), u16(data, 11)
   -- The counts are another's word: held to what the bytes could hold before anything is read for them.
   if questions_count * QUESTION_MIN + (answers_count + authorities_count + additionals_count) * RECORD_MIN >
       #data - HEADER then
-    return nil, "dns: the header counts more questions and records than the message holds"
+    return nil, Failure.new("dns: the header counts more questions and records than the message holds")
   end
   local cursor: Cursor = { data = data, pos = HEADER + 1, names = {} }
   local questions: mut {Dns.Question} = {}
@@ -651,7 +656,7 @@ local function decode_text(data: string): Dns.Message?, string
     local name, why = read_name(cursor)
     if name == nil then return nil, why end
     local fixed = cursor.pos
-    if fixed + 3 > #data then return nil, "dns: the message ends inside a question" end
+    if fixed + 3 > #data then return nil, Failure.new("dns: the message ends inside a question") end
     local class = u16(data, fixed + 2)
     local question: Dns.Question = {
       name = name,
@@ -669,7 +674,7 @@ local function decode_text(data: string): Dns.Message?, string
   local additionals, additionals_why = read_records(cursor, additionals_count)
   if additionals == nil then return nil, additionals_why end
   if cursor.pos ~= #data + 1 then
-    return nil, ("dns: the last record is followed by %s"):format(String.counted(#data + 1 - cursor.pos, "byte"))
+    return nil, Failure.new(("dns: the last record is followed by %s"):format(String.counted(#data + 1 - cursor.pos, "byte")))
   end
   return {
     id = u16(data, 1),
@@ -686,17 +691,7 @@ local function decode_text(data: string): Dns.Message?, string
     answers = answers,
     authorities = authorities,
     additionals = additionals,
-  }, ""
-end
-
---- The message in the bytes `data`, which may come from anywhere, or nil and why: the bytes end early, the header
---- counts more than they hold, a name is malformed, the data of a record of the internet class is not the shape
---- of its type, or bytes follow the last record. It never raises. Every record has its `rdata`, and the field of
---- its type where the module doc lists one.
-function Dns.decode(data: string): (Dns.Message) | (nil, Failure)
-  local value, why = decode_text(data)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  }
 end
 
 --- Whether `value` is a number of `bits` bits.
@@ -720,18 +715,18 @@ local function b32(value: integer): string
 end
 
 --- The `rdata` of `record`, or nil and why.
-local function raw_rdata(record: Dns.Record): string?, string
+local function raw_rdata(record: Dns.Record): (string) | (nil, Failure)
   local rdata = record.rdata
   if rdata == nil then
-    return nil, ("dns: a record of type %d and class %d has neither the field of its type nor rdata"):format(
-      record.type, record.class)
+    return nil, Failure.new(("dns: a record of type %d and class %d has neither the field of its type nor rdata"):format(
+      record.type, record.class))
   end
-  return rdata, ""
+  return rdata
 end
 
 --- The data of `record` on the wire: that of the field of its type where it is of the internet class and has
 --- the field, else its `rdata`; or nil and why.
-local function rdata_of(record: Dns.Record): string?, string
+local function rdata_of(record: Dns.Record): (string) | (nil, Failure)
   local rtype = record.type
   local address, target, mx, txt, srv, soa = record.address, record.target, record.mx, record.txt, record.srv,
     record.soa
@@ -740,120 +735,73 @@ local function rdata_of(record: Dns.Record): string?, string
   if (rtype == Dns.A or rtype == Dns.AAAA) and address ~= nil then
     local bytes = address_bytes(address, if rtype == Dns.A then 4 else 16 end)
     if bytes == nil then
-      return nil, ("dns: '%s' is no %s address"):format(address, if rtype == Dns.A then "IPv4" else "IPv6" end)
+      return nil, Failure.new(("dns: '%s' is no %s address"):format(address, if rtype == Dns.A then "IPv4" else "IPv6" end))
     end
-    return bytes, ""
+    return bytes
   elseif (rtype == Dns.NS or rtype == Dns.CNAME or rtype == Dns.PTR) and target ~= nil then
     return wire_name(target)
   elseif rtype == Dns.MX and mx ~= nil then
     if not fits(mx.preference, 16) then
-      return nil, "dns: the preference of an MX record is not 0 to 65535"
+      return nil, Failure.new("dns: the preference of an MX record is not 0 to 65535")
     end
     local exchange, why = wire_name(mx.exchange)
     if exchange == nil then return nil, why end
-    return b16(mx.preference) .. exchange, ""
+    return b16(mx.preference) .. exchange
   elseif rtype == Dns.TXT and txt ~= nil then
     local parts: mut {string} = {}
     for i, text in ipairs(txt) do
       if #text > 255 then
-        return nil, ("dns: string %d of a TXT record is %s, and a string holds 255"):format(i,
-          String.counted(#text, "byte"))
+        return nil, Failure.new(("dns: string %d of a TXT record is %s, and a string holds 255"):format(i,
+          String.counted(#text, "byte")))
       end
       parts[i] = string.char(#text) .. text
     end
-    if #parts == 0 then return "\0", "" end
-    return table.concat(parts), ""
+    if #parts == 0 then return "\0" end
+    return table.concat(parts)
   elseif rtype == Dns.SRV and srv ~= nil then
     if not (fits(srv.priority, 16) and fits(srv.weight, 16) and fits(srv.port, 16)) then
-      return nil, "dns: a number of an SRV record is not 0 to 65535"
+      return nil, Failure.new("dns: a number of an SRV record is not 0 to 65535")
     end
     local host, why = wire_name(srv.target)
     if host == nil then return nil, why end
-    return b16(srv.priority) .. b16(srv.weight) .. b16(srv.port) .. host, ""
+    return b16(srv.priority) .. b16(srv.weight) .. b16(srv.port) .. host
   elseif rtype == Dns.SOA and soa ~= nil then
     if not (fits(soa.serial, 32) and fits(soa.refresh, 32) and fits(soa.retry, 32) and fits(soa.expire, 32) and
         fits(soa.minimum, 32)) then
-      return nil, "dns: a number of an SOA record is not 0 to 4294967295"
+      return nil, Failure.new("dns: a number of an SOA record is not 0 to 4294967295")
     end
     local mname, mname_why = wire_name(soa.mname)
     if mname == nil then return nil, mname_why end
     local rname, rname_why = wire_name(soa.rname)
     if rname == nil then return nil, rname_why end
     return mname .. rname .. b32(soa.serial) .. b32(soa.refresh) .. b32(soa.retry) .. b32(soa.expire) ..
-      b32(soa.minimum), ""
+      b32(soa.minimum)
   end
   return raw_rdata(record)
 end
 
 --- `record` on the wire, or nil and why.
-local function wire_record(record: Dns.Record): string?, string
+local function wire_record(record: Dns.Record): (string) | (nil, Failure)
   local name, why = wire_name(record.name)
   if name == nil then return nil, why end
-  if not fits(record.type, 16) then return nil, "dns: the type is not 0 to 65535" end
-  if not fits(record.class, 15) then return nil, "dns: the class is not 0 to 32767" end
-  if not fits(record.ttl, 32) then return nil, "dns: the ttl is not 0 to 4294967295" end
+  if not fits(record.type, 16) then return nil, Failure.new("dns: the type is not 0 to 65535") end
+  if not fits(record.class, 15) then return nil, Failure.new("dns: the class is not 0 to 32767") end
+  if not fits(record.ttl, 32) then
+    return nil, Failure.new("dns: the ttl is not 0 to 4294967295")
+  end
   local rdata, rdata_why = rdata_of(record)
   if rdata == nil then return nil, rdata_why end
   if #rdata > 65535 then
-    return nil, ("dns: the data is %s, and a record holds 65535"):format(String.counted(#rdata, "byte"))
+    return nil, Failure.new(("dns: the data is %s, and a record holds 65535"):format(String.counted(#rdata, "byte")))
   end
   return name .. b16(record.type) .. b16(record.class | bit(record.cache_flush, 0x8000)) ..
-    b32(record.ttl) .. b16(#rdata) .. rdata, ""
+    b32(record.ttl) .. b16(#rdata) .. rdata
 end
 
 --- A section of a message under the name a refusal gives it.
 local record Section
   what: string
   records: {Dns.Record}
-end
-
--- Dns.encode, its failure in words.
-local function encode_text(message: Dns.Message): string?, string
-  if not fits(message.id, 16) then return nil, "dns: the id is not 0 to 65535" end
-  if not fits(message.opcode, 4) then return nil, "dns: the opcode is not 0 to 15" end
-  if not fits(message.rcode, 4) then return nil, "dns: the rcode is not 0 to 15" end
-  local sections: {Section} = {
-    { what = "answer", records = message.answers },
-    { what = "authority", records = message.authorities },
-    { what = "additional", records = message.additionals },
-  }
-  local flags = bit(message.response, 0x8000) | message.opcode << 11 | bit(message.authoritative, 0x0400) |
-    bit(message.truncated, 0x0200) | bit(message.recursion_desired, 0x0100) |
-    bit(message.recursion_available, 0x0080) | bit(message.authentic_data, 0x0020) |
-    bit(message.checking_disabled, 0x0010) | message.rcode
-  if #message.questions > 65535 then return nil, "dns: a message holds 65535 questions at most" end
-  local parts: mut {string} = { b16(message.id) .. b16(flags) .. b16(#message.questions) }
-  for _, section in ipairs(sections) do
-    if #section.records > 65535 then
-      return nil, ("dns: a message holds 65535 %s records at most"):format(section.what)
-    end
-    local count = b16(#section.records)
-    parts[#parts + 1] = count
-  end
-  for i, question in ipairs(message.questions) do
-    local name, why = wire_name(question.name)
-    if name == nil then return nil, ("dns: question %d: %s"):format(i, why) end
-    if not fits(question.type, 16) then
-      return nil, ("dns: question %d: the type is not 0 to 65535"):format(i)
-    end
-    if not fits(question.class, 15) then
-      return nil, ("dns: question %d: the class is not 0 to 32767"):format(i)
-    end
-    local bytes = name .. b16(question.type) .. b16(question.class | bit(question.unicast_response, 0x8000))
-    parts[#parts + 1] = bytes
-  end
-  for _, section in ipairs(sections) do
-    for i, record in ipairs(section.records) do
-      local bytes, why = wire_record(record)
-      if bytes == nil then return nil, ("dns: %s %d: %s"):format(section.what, i, why) end
-      parts[#parts + 1] = bytes
-    end
-  end
-  local out = table.concat(parts)
-  if #out > MAX_MESSAGE then
-    return nil, ("dns: the message is %s, and a message holds 65535"):format(String.counted(#out, "byte"))
-  end
-  return out, ""
 end
 
 --- `message` as bytes, or nil and why: a number does not fit its field, a name is no name, an address is no
@@ -863,9 +811,55 @@ end
 --- written as changed; any other record is written from `rdata` as it is. Names are written in full, with no
 --- compression.
 function Dns.encode(message: Dns.Message): (string) | (nil, Failure)
-  local value, why = encode_text(message)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  if not fits(message.id, 16) then return nil, Failure.new("dns: the id is not 0 to 65535") end
+  if not fits(message.opcode, 4) then return nil, Failure.new("dns: the opcode is not 0 to 15") end
+  if not fits(message.rcode, 4) then return nil, Failure.new("dns: the rcode is not 0 to 15") end
+  local sections: {Section} = {
+    { what = "answer", records = message.answers },
+    { what = "authority", records = message.authorities },
+    { what = "additional", records = message.additionals },
+  }
+  local flags = bit(message.response, 0x8000) | message.opcode << 11 | bit(message.authoritative, 0x0400) |
+    bit(message.truncated, 0x0200) | bit(message.recursion_desired, 0x0100) |
+    bit(message.recursion_available, 0x0080) | bit(message.authentic_data, 0x0020) |
+    bit(message.checking_disabled, 0x0010) | message.rcode
+  if #message.questions > 65535 then
+    return nil, Failure.new("dns: a message holds 65535 questions at most")
+  end
+  local parts: mut {string} = { b16(message.id) .. b16(flags) .. b16(#message.questions) }
+  for _, section in ipairs(sections) do
+    if #section.records > 65535 then
+      return nil, Failure.new(("dns: a message holds 65535 %s records at most"):format(section.what))
+    end
+    local count = b16(#section.records)
+    parts[#parts + 1] = count
+  end
+  for i, question in ipairs(message.questions) do
+    local name, why = wire_name(question.name)
+    if name == nil then return nil, Failure.within(why, ("dns: question %d"):format(i)) end
+    if not fits(question.type, 16) then
+      return nil, Failure.new(("dns: question %d: the type is not 0 to 65535"):format(i))
+    end
+    if not fits(question.class, 15) then
+      return nil, Failure.new(("dns: question %d: the class is not 0 to 32767"):format(i))
+    end
+    local bytes = name .. b16(question.type) .. b16(question.class | bit(question.unicast_response, 0x8000))
+    parts[#parts + 1] = bytes
+  end
+  for _, section in ipairs(sections) do
+    for i, record in ipairs(section.records) do
+      local bytes, why = wire_record(record)
+      if bytes == nil then
+        return nil, Failure.within(why, ("dns: %s %d"):format(section.what, i))
+      end
+      parts[#parts + 1] = bytes
+    end
+  end
+  local out = table.concat(parts)
+  if #out > MAX_MESSAGE then
+    return nil, Failure.new(("dns: the message is %s, and a message holds 65535"):format(String.counted(#out, "byte")))
+  end
+  return out
 end
 
 --- The query that asks for the records of type `rtype` and the internet class at `name`, with the identifier
