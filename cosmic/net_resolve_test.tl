@@ -1,8 +1,11 @@
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Address = require("cosmic.relay.address")
 local Resolv = require("internal.cosmic.relay_resolv")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 --- The addresses `found` holds, one "family address" each, sorted.
 local function listed(found: {Net.Resolved}): {string}
@@ -44,6 +47,42 @@ local function test_nameservers_lists_numeric_servers_at_port_53()
   for _, server in ipairs(servers) do
     assert(Address.parse(server.host) ~= nil, server.host)
     assert(server.port == 53, server.host .. ":" .. tostring(server.port))
+  end
+end
+
+--- A lookup that names no servers and no hosts file reads the system's
+--- own resolver configuration as its channel starts (resolv.conf on Linux;
+--- on macOS configd's, through dnsinfo, in vendor/cares's
+--- ares_sysconfig_mac.c), and it neither breaks nor stalls the lookup.
+--- localhost is answered by the system's hosts file, or by c-ares itself
+--- where the file has none, with a loopback address, and asks no server.
+--- ci/darwin-tests.txt runs it on the macOS legs.
+local function test_a_lookup_through_the_systems_configuration_finds_localhost()
+  local found, why = Net.resolve("localhost", { timeout_ns = Clock.seconds(5) })
+  assert(found ~= nil and why == nil, tostring(why))
+  assert(#found >= 1, "localhost has an address")
+  for _, resolved in ipairs(found) do
+    local loopback = resolved.address:match("^127%.") ~= nil or resolved.address == "::1" or
+      resolved.address:match("^fe80::1%%") ~= nil
+    assert(loopback, resolved.family .. " " .. resolved.address)
+  end
+end
+
+--- On macOS the servers the system's configuration lists are the ones
+--- configd gives through dnsinfo, as `scutil --dns` prints them: a dnsinfo
+--- that failed would leave c-ares's default, 127.0.0.1, in their place.
+local function test_the_listed_servers_are_configds_on_macos()
+  if assert(sys.uname()).sysname ~= "Darwin" then Test.skip("dnsinfo is macOS's") end
+  local result = assert(Child.run({ "/usr/sbin/scutil", "--dns" }, { stdout = "capture", stderr = "capture",
+    timeout_ns = Clock.seconds(30) }))
+  assert(result.ok, tostring(result.stderr))
+  local configd: mut {string:boolean} = {}
+  for address in (result.stdout or ""):gmatch("nameserver%[%d+%]%s*:%s*([^%s%%]+)") do
+    configd[address] = true
+  end
+  if next(configd) == nil then Test.skip("configd lists no name server on this host") end
+  for _, server in ipairs(assert(Net.nameservers())) do
+    assert(configd[server.host] == true, server.host .. " is not one scutil --dns lists: " .. tostring(result.stdout))
   end
 end
 

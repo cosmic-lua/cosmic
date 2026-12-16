@@ -2332,10 +2332,11 @@ static int lookup_begin (const char *name, int timeout, const char *servers, con
   return 0;
 }
 
-/* TODO: exercise the system's own configuration on macOS (resolv.conf
- * through dnsinfo): no CI leg runs a lookup that reads it, as the tests
- * name their servers and hosts file, so ares_sysconfig_mac.c's path is
- * untested there until a leg can resolve a name through the system. */
+/* A lookup that names no servers reads the system's own configuration:
+ * on macOS, configd's through dnsinfo (ares_sysconfig_mac.c). The macOS
+ * legs run cosmic/net_resolve_test.tl (ci/darwin-tests.txt), which looks
+ * up a name that way and checks the servers listed are those configd
+ * gives. */
 COSMIC_SYSCALL(lookup, 5) {
   size_t size = 0;
   const char *name = luaL_checklstring(L, 1, &size);
