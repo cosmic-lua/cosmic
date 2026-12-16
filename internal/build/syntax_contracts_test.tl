@@ -603,3 +603,82 @@ local function test_a_callee_whose_last_parameter_is_no_string_does_not_take_the
   local found = problems_of("put() use(get())")
   assert(#found == 2 and found[1]:find("get: ", 1, true) ~= nil and found[2]:find("put: ", 1, true) ~= nil, table.concat(found, "\n"))
 end
+
+--- The modules a program that answers a [`cosmic.failure`] record reads.
+local FAILURE_MODULES <const>: {string: string} = {
+  ["cosmic.log"] = Fixture.LOG,
+  ["cosmic.failure"] = "local class Failure\n  message: string\nend\nreturn Failure\n",
+}
+
+--- A function that answers its value alone or a failure, as the new grammar's convention writes it.
+local UNION <const> = table.concat({
+  "local Failure = require('cosmic.failure')",
+  "local function f(n: integer): (integer) | (nil, Failure)",
+  "  if n > 0 then return n end",
+  "  local e: Failure = { message = 'no' }",
+  "  return nil, e",
+  "end",
+  "",
+}, "\n")
+
+local function test_a_call_of_a_function_that_answers_a_failure_record_is_held_to_rule_1()
+  local ignored = problems_of(UNION .. "f(1)\n", nil, FAILURE_MODULES)
+  assert(#ignored == 1 and ignored[1]:find("f: its failure is ignored", 1, true) ~= nil, table.concat(ignored, "\n"))
+  -- a value read alone is `integer?`, which the checker holds the caller to test
+  local tested = problems_of(UNION .. "local v = f(1)\nif v ~= nil then use(v) end\n", nil, FAILURE_MODULES)
+  assert(#tested == 0, table.concat(tested, "\n"))
+  local kept = problems_of(UNION .. "local v, e = f(1)\nuse(v)\nuse(e)\nuse(assert(f(2)))\nuse(f(3)!)\n", nil,
+    FAILURE_MODULES)
+  assert(#kept == 0, table.concat(kept, "\n"))
+end
+
+local function test_a_function_that_declares_a_failure_record_and_never_fails_is_refused()
+  local never = "local Failure = require('cosmic.failure')\n" ..
+    "local function g(n: integer): (integer) | (nil, Failure)\n  return n + 1\nend\nlocal v, e = g(1)\nuse(v)\nuse(e)\n"
+  local found = problems_of(never, nil, FAILURE_MODULES)
+  assert(#found == 1 and found[1]:find("g: every return answers a value, so the declared failure never happens", 1, true) ~=
+      nil, table.concat(found, "\n"))
+  assert(#problems_of(never, exempting("exempt", { "x.tl:g" }), FAILURE_MODULES) == 0)
+end
+
+local function test_a_union_of_other_lists_is_read_by_no_rule()
+  local other = "local function h(n: integer): (true, integer) | (false, string)\n" ..
+    "  if n > 0 then return true, n end\n  return false, 'no'\nend\nh(1)\n"
+  local found = problems_of(other, nil, FAILURE_MODULES)
+  assert(#found == 0, table.concat(found, "\n"))
+end
+
+local function test_an_effect_that_answers_a_failure_record_is_held_to_its_slot()
+  local effect = "local Failure = require('cosmic.failure')\n" ..
+    "local function put(n: integer): (true) | (false, Failure)\n  if n > 0 then return true end\n" ..
+    "  local e: Failure = { message = 'no' }\n  return false, e\nend\n"
+  local dropped = problems_of(effect .. "local done = put(1)\nuse(done)\n", nil, FAILURE_MODULES)
+  assert(#dropped == 1 and dropped[1]:find("put: its error slot is dropped", 1, true) ~= nil, table.concat(dropped, "\n"))
+  local ignored = problems_of(effect .. "put(1)\n", nil, FAILURE_MODULES)
+  assert(#ignored == 1 and ignored[1]:find("put: its failure is ignored", 1, true) ~= nil, table.concat(ignored, "\n"))
+  local always = "local Failure = require('cosmic.failure')\n" ..
+    "local function put(n: integer): (true) | (false, Failure)\n  use(n)\n  return true\nend\nlocal _, _ = put(1)\n"
+  local never = problems_of(always, nil, FAILURE_MODULES)
+  assert(#never == 1 and never[1]:find("put: every return answers a value", 1, true) ~= nil, table.concat(never, "\n"))
+end
+
+local function test_a_failure_record_is_read_with_its_lists_in_either_order()
+  local reversed = "local Failure = require('cosmic.failure')\n" ..
+    "local function f(n: integer): (nil, Failure) | (integer)\n  if n > 0 then return n end\n" ..
+    "  local e: Failure = { message = 'no' }\n  return nil, e\nend\nf(1)\n"
+  local found = problems_of(reversed, nil, FAILURE_MODULES)
+  assert(#found == 1 and found[1]:find("f: its failure is ignored", 1, true) ~= nil, table.concat(found, "\n"))
+end
+
+local function test_a_method_call_that_answers_a_failure_record_is_held_and_a_method_is_not_held_to_rule_5()
+  -- R:get never fails, but a method is not held to rule 5; its standing call is held to rule 1
+  local source = UNION .. "local record R\n  n: integer\nend\n" ..
+    "function R:get(): (integer) | (nil, Failure)\n  return self.n\nend\n" ..
+    "local r: R = { n = 1 }\nR.get(r)\nuse(f(1))\n"
+  local said = problems_of(source, nil, FAILURE_MODULES)
+  assert(#said == 1 and said[1]:find("R.get: its failure is ignored", 1, true) ~= nil, table.concat(said, "\n"))
+  local field = UNION .. "local record O\n  get: function(O): (integer) | (nil, Failure)\nend\n" ..
+    "local o: O = { get = function(_: O): (integer) | (nil, Failure) return 1 end }\no:get()\n"
+  local through = problems_of(field, nil, FAILURE_MODULES)
+  assert(#through == 1 and through[1]:find("o:get: its failure is ignored", 1, true) ~= nil, table.concat(through, "\n"))
+end

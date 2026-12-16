@@ -12,6 +12,15 @@
 --- id of each type node), and a function that returns one of several lists of values ([`Ast.Rets`]) is none of the fork's
 --- fallible functions. A trailing `T...` is the last result with the list marked variadic.
 ---
+--- **A failure as a value.** A function that answers its value alone or a [`cosmic.failure`] record (`(T) | (nil,
+--- Failure)`, or `(true) | (false, Failure)` for an effect) is the failure convention of the new grammar. A call of one
+--- that stands alone ignores the failure, and rule 1 refuses it. A value read alone from `(T) | (nil, Failure)` is `T?`,
+--- whose nil is the failure, so its record may be left unread (a `T?` handed to an `any` parameter is never tested, which
+--- no rule reads); the lone `boolean` of an effect is a dropped slot, as a `boolean, string` function's is. A named function that is no method is held to rule 5: one whose
+--- every return answers a value never fails. A method or a function literal keeps the signature of the slot it fills, and
+--- is not; a named function stored into such a slot is let off by an exemption. Rules 2 to 4 need no reading of it, since the checker holds each return to one of the two lists. Any
+--- other function that returns one of several lists (`(true, R) | (false, E)`) no rule reads.
+---
 --- **A name** is the binding the scope builder resolved it to ([`Scopes.Scoped.resolved`]), where the fork followed its
 --- text by position: a reason a statement stores is followed by the binding it stores into (rule 6 below says what it
 --- does not follow), and the raw module a chunk is handed by the binding that holds it (rule 7).
@@ -37,11 +46,6 @@
 -- removes the `untyped` marker on its line with it. The build's
 -- compile declares the bindings of C from the declarations it derives of the headers, as the tree checks do, so their calls are
 -- judged.
---
--- TODO: say what the discipline is for a function that returns one of several lists of values (`(true, R) | (false, E)`), which
--- no rule reads here, once the new grammar's convention for a failure is settled
--- (doc/design.md, third principle): until then the usual `T?, string` pair is the only function the rules hold, and a value
--- alone or a failure (`(T) | (nil, string, integer)`, as the bindings of C answer) is read as that pair with its errno.
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ast = require("lang.ast")
 local type Driver = require("internal.build.driver")
@@ -203,6 +207,31 @@ local function failure_list(f: Types.Type): Types.Alt?
     end
   end
   return nil
+end
+
+--- Whether `t` is [`cosmic.failure`]'s `Failure`.
+local function is_failure_record(t: Types.Type?): boolean
+  local decl = Report.decl_of(t)
+  return decl ~= nil and decl.module == "cosmic.failure" and #decl.names == 1 and decl.names[1] == "Failure"
+end
+
+--- How a function type that answers its value alone or a failure that is a [`cosmic.failure`] record begins its failure:
+--- "nil" for `(T) | (nil, Failure)`, "false" for `(true) | (false, Failure)`, an effect, the lists in either order; ""
+--- for any other function. The failure must be the named `Failure` itself, not an optional or an alias of a union.
+local function failure_union(f: Types.Type?): string
+  if f == nil or not ((f.tag == "fn")) or #f.rets ~= 2 then
+    return ""
+  end
+  for i, alt in ipairs(f.rets) do
+    local other = f.rets[3 - i]
+    local first = alt.items[1]
+    local head = tag_of(first)
+    if other ~= nil and #other.items == 1 and other.tail == nil and first ~= nil and #alt.items == 2 and
+        alt.tail == nil and (head == "nil" or head == "false") and is_failure_record(alt.items[2]) then
+      return head
+    end
+  end
+  return ""
 end
 
 --- The results a function type declares, the repeated one last, and whether the list ends in a repeated one: for one that
@@ -664,11 +693,65 @@ local function rules_2_to_5(run: Run, fn: Ast.Node, parts: Parts, stand_in: bool
   end
 end
 
+--- Whether a return list declares a value alone or a [`cosmic.failure`] record ([`failure_union`]), the lists in either order.
+local function declares_failure_union(run: Run, rets: Ast.Rets?): boolean
+  if rets == nil or #rets.lists ~= 2 then
+    return false
+  end
+  for i, list in ipairs(rets.lists) do
+    local other = rets.lists[3 - i]
+    local first, second = list[1], list[2]
+    if other ~= nil and #other == 1 and #list == 2 and rets.variadic[i] ~= true and rets.variadic[3 - i] ~= true and
+        first ~= nil and second ~= nil then
+      local head = run.subject.types[first.id]
+      if (tag_of(head) == "nil" or tag_of(head) == "false") and is_failure_record(run.subject.types[second.id]) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+--- Rule 5 over a function that declares a value alone or a failure ([`declares_failure_union`]): where every return
+--- answers a value that is never nil, the declared failure never happens.
+local function check_union_function(run: Run, fn: Ast.Node, parts: Parts)
+  judged(run, "functions")
+  -- A method or a function literal most often fills a slot an interface or a caller declares (a stream's `close`), whose
+  -- signature it keeps though it never fails: only a named function is its own declaration.
+  local first = parts.params[1]
+  local named = if first ~= nil then first.name else nil end
+  if (fn.kind == "FunctionLit") or (fn.kind == "Method") or (named ~= nil and named.name == "self") then
+    return
+  end
+  local returns = returns_of(run, parts.body)
+  if #returns == 0 then
+    return
+  end
+  for _, r in ipairs(returns) do
+    local only = r.values[1]
+    if #r.values ~= 1 or only == nil or not never_nil(run.subject, only) then
+      return
+    end
+  end
+  local name = function_name(run.index, fn)
+  local key = run.subject.file .. ":" .. known(run.scopes, Node.base(fn).id)
+  if run.exemptions.exempt[key] ~= nil then
+    run.used.exempt[key] = true
+    return
+  end
+  report(run, line_of(run.subject, fn), string.format("%s: every return answers a value, so the declared failure never " ..
+      "happens; return the value alone", name))
+end
+
 --- Rules 2 to 5, over one function's declared results and returns. A stand-in for a [`cosmic.sys`] binding keeps the
 --- binding's third slot, so rule 5 does not read it, nor does rule 2 read a return that hands the binding's whole result on,
 --- errno and all.
 local function check_function(run: Run, fn: Ast.Node, parts: Parts, stand_in: boolean)
   local rets = parts.rets
+  if declares_failure_union(run, rets) then
+    check_union_function(run, fn, parts)
+    return
+  end
   local declared = declared_results(run, rets)
   if rets == nil or declared == nil or #declared < 2 then
     return
@@ -1893,7 +1976,8 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
       untyped = untyped + 1
       untyped_lines[#untyped_lines + 1] = line_of(subject, n)
     end
-    local fallible = is_call(n) and not is_assert(n) and fallible_type(callee_fn(run, n))
+    local head = if is_call(n) and not is_assert(n) then failure_union(callee_fn(run, n)) else "" end
+    local fallible = head ~= "" or (is_call(n) and not is_assert(n) and fallible_type(callee_fn(run, n)))
     if fallible then
       judged(run, "calls")
     end
@@ -1903,6 +1987,9 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
           report(run, line_of(subject, n), string.format("%s: its failure is ignored; handle it, or discard both " ..
               "results on purpose: local _, _ = ...", callee_text(n)))
         end
+      elseif head == "nil" then
+        -- A value read alone from `(T) | (nil, Failure)` is `T?`: bound or tested, its nil is the failure, the record left
+        -- unread. An effect's lone `boolean` is no such value, and is held as a dropped slot.
       else
         report(run, line_of(subject, n), string.format("%s: its error slot is dropped; bind both results, wrap it in " ..
             "assert(...), or return it whole", callee_text(n)))
