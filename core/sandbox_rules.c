@@ -65,6 +65,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include <unistd.h>
 #include <sys/utsname.h>
 
+#include "cache_owner.h"
 #include "check.h"
 #include "coverage.h"
 #include "fail.h"
@@ -733,28 +734,35 @@ static int grant_file_order (const void *a, const void *b) {
  * that maps no root (/proc/self/uid_map), the overflow uid an unmapped
  * owner reads as (/proc/sys/kernel/overflowuid, 65534 by default). Such
  * a namespace shows another unmapped user's files so too; it maps none
- * of them, so no program it holds made them. Where /proc cannot tell,
- * root alone. */
+ * of them, so no program it holds made them. Not where the namespace
+ * maps the overflow uid itself (core/cache_owner.h's `cosmic_overflow_is_system`): a process
+ * run as nobody maps its own 65534, so its own files read as that uid,
+ * and root's do too, and no link there is the system's by its owner but
+ * root's (a sandbox's own read-only root still is, by its mount). Where
+ * /proc cannot tell, root alone. */
 static bool system_owner (uid_t uid) {
   if (uid == 0) return true;
   static int known = 0;
   static uid_t overflow = (uid_t)-1;
   if (!known) {
     known = 1;
-    FILE *map = fopen("/proc/self/uid_map", "re");
-    bool root_unmapped = map != NULL;
-    unsigned long inside, outside, count;
-    while (map != NULL && fscanf(map, "%lu %lu %lu", &inside, &outside, &count) == 3) {
-      if (inside == 0 && count > 0) root_unmapped = false;
+    char map[4096];
+    bool read_map = false;
+    FILE *file = fopen("/proc/self/uid_map", "re");
+    if (file != NULL) {
+      size_t got = fread(map, 1, sizeof map - 1, file);
+      read_map = ferror(file) == 0 && feof(file) != 0;
+      map[got] = '\0';
+      fclose(file);
     }
-    if (map != NULL) fclose(map);
-    FILE *file = root_unmapped ? fopen("/proc/sys/kernel/overflowuid", "re") : NULL;
     unsigned long value = 65534;
+    file = read_map ? fopen("/proc/sys/kernel/overflowuid", "re") : NULL;
     if (file != NULL) {
       if (fscanf(file, "%lu", &value) != 1) value = 65534;
       fclose(file);
     }
-    if (root_unmapped && value < (unsigned long)(uid_t)-1) overflow = (uid_t)value;
+    if (read_map && value < (unsigned long)(uid_t)-1 && cosmic_overflow_is_system(map, value))
+      overflow = (uid_t)value;
   }
   return overflow != (uid_t)-1 && uid == overflow;
 }

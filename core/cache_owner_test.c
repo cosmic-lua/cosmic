@@ -24,6 +24,19 @@ int main (void) {
   expect(cosmic_userns_of_map("0 0 4294967295\n") == COSMIC_USERNS_NO, true, "the first namespace, its newline read");
   expect(cosmic_userns_of_map(NULL) == COSMIC_USERNS_UNKNOWN, true, "an unreadable map");
 
+  /* Whose the overflow uid is: the system's only in a namespace that maps
+   * neither root nor it. */
+  expect(cosmic_overflow_is_system("      1000       1000          1\n", NOBODY), true, "a namespace of one user");
+  expect(cosmic_overflow_is_system("     65534      65534          1\n", NOBODY), false, "a namespace of nobody's own");
+  expect(cosmic_overflow_is_system("     65534          0          1\n", NOBODY), false, "nobody mapped to root");
+  expect(cosmic_overflow_is_system("      1000       1000          1\n     65000      65000       1000\n", NOBODY), false,
+         "a range that holds nobody");
+  expect(cosmic_overflow_is_system("         0          0 4294967295\n", NOBODY), false, "the first namespace");
+  expect(cosmic_overflow_is_system("         0       1000          1\n", NOBODY), false, "a mapped root");
+  expect(cosmic_overflow_is_system("", NOBODY), true, "a map not yet written");
+  expect(cosmic_overflow_is_system("1000 1000 1\nnot a line\n", NOBODY), false, "a line not of three numbers");
+  expect(cosmic_overflow_is_system(NULL, NOBODY), false, "an unreadable map");
+
   /* Root's copy in root's leaf: the shared cores of a root caller. */
   expect(cosmic_cache_roots_entry(ROOT, ROOT, USER, NOBODY, COSMIC_USERNS_NO), true, "root's in root's leaf");
   expect(cosmic_cache_roots_entry(ROOT, USER, USER, NOBODY, COSMIC_USERNS_NO), false, "root's in a user's leaf, in no namespace");

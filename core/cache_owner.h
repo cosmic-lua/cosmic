@@ -33,6 +33,15 @@ enum cosmic_userns cosmic_userns_of_map (const char *map);
  * on every start, as no stamp is left beside it. So a namespace this
  * process cannot see (COSMIC_USERNS_UNKNOWN) does not refuse it, and a
  * process that can see it is in none does. */
+/* Whether a namespace whose uid_map is `map` (NULL where it could not be
+ * read) shows the system's files as `overflow`, the overflow uid an unmapped
+ * owner reads as: where it maps no root, and not `overflow` itself. A process
+ * run as nobody (65534) maps its own uid to 65534, so its own files read as
+ * that uid, and so do root's: no file there is the system's by its owner
+ * but root's. A line that does not read as three numbers fails it, as does
+ * a map that could not be read. */
+bool cosmic_overflow_is_system (const char *map, unsigned long overflow);
+
 bool cosmic_cache_roots_entry (uid_t owner, uid_t leaf_owner, uid_t user,
                                uid_t overflow, enum cosmic_userns state);
 

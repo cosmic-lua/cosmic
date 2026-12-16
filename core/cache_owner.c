@@ -15,6 +15,22 @@ enum cosmic_userns cosmic_userns_of_map (const char *map) {
              : COSMIC_USERNS_YES;
 }
 
+bool cosmic_overflow_is_system (const char *map, unsigned long overflow) {
+  if (map == NULL) return false;
+  const char *at = map;
+  while (true) {
+    while (*at == ' ' || *at == '\t' || *at == '\n') at++;
+    if (*at == '\0') return true;
+    unsigned long inside, outside, count;
+    int used = 0;
+    if (sscanf(at, "%lu %lu %lu%n", &inside, &outside, &count, &used) != 3 || used == 0) return false;
+    at += used;
+    if (*at != '\0' && *at != '\n' && *at != ' ' && *at != '\t') return false;
+    if (count > 0 && inside == 0) return false;
+    if (overflow >= inside && overflow - inside < count) return false;
+  }
+}
+
 bool cosmic_cache_roots_entry (uid_t owner, uid_t leaf_owner, uid_t user,
                                uid_t overflow, enum cosmic_userns state) {
   if (owner == 0) return leaf_owner == 0;
