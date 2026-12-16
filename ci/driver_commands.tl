@@ -32,6 +32,7 @@ local Unentered = require("ci.unentered")
 local SuiteOutput = require("ci.suite_output")
 local QueueVerdicts = require("ci.queue_verdicts")
 local Verdicts = require("ci.verdicts")
+local ZigMirrors = require("ci.zig_mirrors")
 local ZigPrune = require("ci.zig_prune")
 local ZigRestat = require("ci.zig_restat")
 
@@ -201,6 +202,8 @@ local commands: {string:Command} = {
     usage = "", handler = Images.publish_command },
   ["image-prune"] = { about = "delete old versions of the CI images from GHCR, keeping the newest 20 builds and the pinned ones",
     usage = "", handler = ImagesPrune.command },
+  ["zig-mirrors"] = { about = "fail where internal/build/zig_fetch.tl's mirrors differ from those zig publishes",
+    usage = "", handler = ZigMirrors.command },
   review = { about = "run the weekly review's agent, for review.yml",
     usage = "", handler = Review.command },
   ["review-open"] = { about = "push and open as draft pull requests the fixes the weekly review packed, each held to what it may open",
