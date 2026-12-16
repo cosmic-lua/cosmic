@@ -153,15 +153,18 @@ local record Grow
   arrays: {integer: boolean}
 end
 
---- What stopped a numeric loop over `#t` from counting the keys of `t` ([`Writes.length_breaker`]).
+--- What stopped a numeric loop over `#t`, or a range test `i >= 1 and i <= #t`, from proving the keys of `t`
+--- ([`Writes.length_breaker`]).
 local record Lost
-  --- The id of the binding of the loop's index.
+  --- The id of the binding of the loop's index, or of the local the range test bounds.
   var: integer
   --- The local `t`.
   object: Ast.Exp
-  --- The first code of the body found that may change `t` or the index: a call, a comparison, a generic `for`, a
-  --- `<close>` local or an assignment.
+  --- The earliest code of the loop's body, or of the `if`'s condition and block, that may change `t` or the index: a
+  --- call, a comparison, a generic `for`, a `<close>` local or an assignment.
   node: Ast.Node
+  --- Whether a range test was stopped, not a loop.
+  ranged?: boolean
 end
 
 --- A loop being walked: where its `break`s and `continue`s leave from.
@@ -369,6 +372,9 @@ local record Ctx
   --- The range tests of the arms of `if` being walked ([`Writes.ranges_of`]), innermost last: what a write
   --- ([`Writes.leaves_no_hole`]) and a read ([`Writes.counted_read`]) at the index tested stand on.
   mut ranges: mut {Fill}
+  --- The range tests of the arms of `if` being walked that their condition or block stopped from proving the keys of
+  --- the array they test ([`Writes.range_tests`]), innermost last: what the hint of a read at the index tested names.
+  mut lost_ranges: mut {Lost}
   --- The key of each local's place, by id.
   keys: mut {integer: string}
   --- The edges of the `and`s and `or`s evaluated, by the id of the node.

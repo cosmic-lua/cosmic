@@ -12,18 +12,15 @@
 --- What the fork also hints at is an error here, or waits for a piece the checker lacks. `pairs` of an array, `#` of a map
 --- with numeric keys, `a or b` of two types, the values a call does not give a `local`, and an `is` no value can pass
 --- (the fork's `branch` warning, whose positive form is its error) are errors of the new checker (`not_assignable`,
---- `float_key`, `operand_type`, `value_count`, `is_disjoint`). The hints about the format string of `string.format`,
---- `string.pack` and `string.unpack` and about the patterns of `string.find`, `string.match`, `string.gmatch` and
---- `string.gsub` need the checker to read those strings, which it does not yet.
+--- `float_key`, `operand_type`, `value_count`, `is_disjoint`), and so are its hints about a literal format string of
+--- `string.format`, `string.pack` and `string.unpack` and a literal pattern of `string.find`, `string.match`,
+--- `string.gmatch` and `string.gsub` (`format_malformed`, `pack_malformed`, `pattern_malformed`, [`lang.literals`]).
 ---
 -- TODO: report a test that cannot fail (the `branch` kind: an `is` whose value is already of the type tested), once the
 -- checker can tell a value its types vouch for from one they only claim: a value narrowed through a test it refuses
 -- (`is_on_record` on an `any`), a parameter of a function called from untyped code and the keys of a decoded table are
 -- typed, and the tests that guard them are live. Until then "remove the test" would delete the guard.
---
--- TODO: report the malformed or odd format strings and patterns of the standard library's string functions (`%y`, a
--- pattern missing its `]`), once the checker types `string.format` and the pattern functions from their literal arguments:
--- the fork warns of these as a `hint`.
+
 local Lexer = require("lang.lexer")
 local Scopes = require("lang.scopes")
 local Types = require("lang.types")

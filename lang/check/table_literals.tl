@@ -39,6 +39,11 @@ local put_in = Lookup.put_in
 local string_value = Names.string_value
 local values_of = ValueLists.values_of
 
+--- How to write the type of a table, which a fix that asks for a declared type names: a literal's kind of item says
+--- which it can be.
+local SHAPE_SYNTAX <const> = "`{name: string, count: integer}` is a record (items `name = v`), `{string: integer}` " ..
+  "a map (items `[k] = v` or `name = v`), `{T}` an array (items by position) and `mut {T}` one you may add to"
+
 local record TableLiterals
 end
 
@@ -318,7 +323,7 @@ function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table, to_any: boolean)
     return ctx.invalid
   elseif shape == "mixed" then
     report(ctx, "literal_shape", e, "this literal mixes positional, named and keyed items, which no array or map holds",
-      "write one kind of item, or declare a record and write its fields by name")
+      "write one kind of item, or declare a record and write its fields by name: " .. SHAPE_SYNTAX)
     TableLiterals.items_unshaped(ctx, items)
     return ctx.invalid
   end
