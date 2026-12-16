@@ -741,6 +741,11 @@ must both have passed, and its ref must hold no cache now. Only a run's
 first attempt counts (an attempt again keeps the earlier one's artifacts
 and jobs), and the download takes the one artifact the lookup checked,
 by its id.
+A leg's `product` and `portable` jobs read their leg's
+`queue-verdicts-<leg>` too, from the entry's base and from a failed try:
+the portable suite keys a sealed test as the native suite does, so some
+11k of its 12.7k tests stand on the native suite's rows, and it runs the
+1.6k or so that run the portable artifact itself.
 The queue's format job, where its check passed, seals the memo of the
 tree checks (the shared rows of `internal/build/check_memo.tl`, in the cache
 directory: `driver.tl checks-seal` keeps the rows the run used, in one

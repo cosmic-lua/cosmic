@@ -2165,7 +2165,8 @@ local function test_a_queue_try_stands_on_its_pull_requests_last_failed_try()
   -- of its rows waits on, and the artifact it reads where a try passed in a run that
   -- failed. A release leg's suite that passed left them for main's push
   -- ("upload the merge queue's verdicts"); the others upload theirs passing or failing.
-  local release = "${{ matrix.part == 'suite' && format('queue-verdicts-{0}', matrix.leg) || '' }}"
+  local release = "${{ (matrix.part == 'suite' || matrix.part == 'product' || matrix.part == 'portable') && " ..
+    "format('queue-verdicts-{0}', matrix.leg) || '' }}"
   for _, leg in ipairs({
       { "platform", "release-suite", "queue-tried-verdicts-${{ matrix.name }}", "job.status == 'failure' && ", release },
       { "checked", "checked-suite", "queue-tried-verdicts-${{ matrix.name }}", "", "" },
