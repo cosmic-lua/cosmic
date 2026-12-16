@@ -169,19 +169,44 @@ local function test_timeout_kills_the_process_group_and_reaps_child(tmp: string)
   check("group")
 end
 
+--- The grace is long, so a slow runner's child still exits in it: the
+--- wait ends as soon as the child does.
 local function test_non_group_timeout_returns_graceful_term_status(tmp: string)
   local ready = tmp .. "/ready"
   local h = assert(Child.start(lua('local g = assert(require("cosmic.signal").guard()) ' ..
       FS .. 'local ready = ... if ready == nil then return 2 end assert(Fs.write(ready, "ready")) ' ..
       'while g:cancelled() == 0 do ' .. sleep(10) ..
-      'end return 19', { ready }, { timeout_ns = Child.FOREVER, process_group = false })))
+      'end return 19', { ready }, { timeout_ns = Child.FOREVER, process_group = false,
+        grace_ns = Clock.seconds(20) })))
   local deadline = Clock.monotonic_ns() + Clock.seconds(10)
   while not path_exists(ready) and Clock.monotonic_ns() < deadline do
     local _, _ = Clock.sleep(Clock.ms(10))
   end
   assert(path_exists(ready), "child did not report readiness")
   local r = assert(h:wait(0))
-  assert(r.code == 19 and r.signal == nil and r.timed_out)
+  assert(r.code == 19 and r.signal == nil and r.timed_out,
+    "code " .. tostring(r.code) .. ", signal " .. tostring(r.signal) .. ", timed out " .. tostring(r.timed_out))
+end
+
+--- A child that ignores SIGTERM is killed once its grace has passed, and
+--- not before: the grace is the caller's.
+local function test_a_child_that_ignores_term_is_killed_after_its_grace(tmp: string)
+  local ready = tmp .. "/ready"
+  -- A guard that is never asked holds SIGTERM off: the child sleeps on.
+  local h = assert(Child.start(lua('local _g = assert(require("cosmic.signal").guard()) ' ..
+      FS .. 'assert(Fs.write((...)!, "ready")) while true do ' .. sleep(100) .. 'end', { ready },
+    { timeout_ns = Child.FOREVER, process_group = false, grace_ns = Clock.seconds(2) })))
+  local deadline = Clock.monotonic_ns() + Clock.seconds(10)
+  while not path_exists(ready) and Clock.monotonic_ns() < deadline do
+    local _, _ = Clock.sleep(Clock.ms(10))
+  end
+  assert(path_exists(ready), "child did not report readiness")
+  local started = Clock.monotonic_ns()
+  local r = assert(h:wait(0))
+  local took = Clock.monotonic_ns() - started
+  assert(r.signal == sys.SIGKILL and r.timed_out, "signal " .. tostring(r.signal))
+  -- Well past the default 250 ms, so a grace not honoured fails it.
+  assert(took >= Clock.seconds(2), "killed after " .. tostring(took // 1000000) .. " ms, before its grace")
 end
 
 --- Darwin refuses a signal to a process from the start of its exit until
@@ -635,6 +660,15 @@ local function test_a_wait_refuses_a_timeout_out_of_range()
   local plain <close> = assert(Child.start(lua("return 4")))
   r = assert(plain:wait())
   assert(r.code == 4)
+end
+
+local function test_a_start_refuses_a_grace_out_of_range()
+  for _, bad in ipairs({ -1, math.mininteger, Poll.MOST_NS + 1 }) do
+    local message = raised(function()
+      local _, _ = Child.start({ "/bin/true" }, { timeout_ns = Child.FOREVER, grace_ns = bad })
+    end)
+    assert(message:find("grace_ns must be nil or an integer from 0 to", 1, true), message)
+  end
 end
 
 local function test_wait_any_refuses_a_timeout_out_of_range()

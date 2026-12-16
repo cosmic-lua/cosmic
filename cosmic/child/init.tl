@@ -64,8 +64,9 @@
 --- stream end, the words [`Poll.CANCELLED`]), and leaves the child running, for its handle to end. Ending a
 --- child in a cancelled task -- [`Child.run`]'s, a close, a timeout --
 --- waits through the run all the same ([`Poll.shielded`]) until it is
---- done: a second or so for each child that ignores SIGTERM, most of it
---- waiting for its group to empty.
+--- done: its grace ([`Options.grace_ns`], 250 ms by default) and a second or
+--- so for each child that ignores SIGTERM, most of it waiting for its group
+--- to empty; a close in a finalizer holds the thread as long.
 ---
 --- A stream redirected to "stream" is the caller's to read or write
 --- while the child runs, through the handle's `stdout_stream`,
@@ -353,6 +354,13 @@ local record Options
   --- ends no process, does not end it either: a loop over it asks
   --- [`try_wait`] to have the deadline kept.
   timeout_ns: integer
+  --- How long a child that is ended -- its timeout passed, an expired
+  --- [`Handle.wait`], a close -- is given after SIGTERM before SIGKILL, in
+  --- nanoseconds: 250 ms by default. Its group's members left once it
+  --- exits get as long again. A program that saves its state when it is
+  --- asked to end (a server, a database) wants more; the wait ends as soon
+  --- as the child exits, but a close in a finalizer holds the thread for it.
+  grace_ns?: integer
   --- What the child is held to (see [`Sandbox`]); nil for nothing.
   sandbox?: Sandbox
   --- A [`cosmic.sandbox`] policy the child is held to, met or the start
@@ -767,6 +775,7 @@ local POLL_NS <const> = Clock.ms(10)
 --- the orphans it adopted, which no descriptor announces: often enough
 --- that a long wait leaves none a zombie for long.
 local REAP_NS <const> = Clock.seconds(1)
+--- The default of [`Options.grace_ns`].
 local TERM_GRACE_NS <const> = Clock.ms(250)
 local KILL_REAP_NS <const> = Clock.seconds(1)
 --- How long a network relay is given to end once its standard input has
@@ -1325,9 +1334,9 @@ end
 
 --- Ends what is left of the child, settles it and returns its Result.
 --- A child still running is sent SIGTERM -- its group's too -- and
---- SIGKILL once TERM_GRACE_NS has passed, and its Result says
---- `timed_out`; what its group has left after the leader is gone is
---- ended the same way. What its pipes still hold is then drained, and
+--- SIGKILL once its grace ([`Options.grace_ns`]) has passed, and its
+--- Result says `timed_out`; what its group has left after the leader is
+--- gone is ended the same way. What its pipes still hold is then drained, and
 --- every descriptor of its own is closed. Nil and why when the child
 --- cannot be signalled or does not exit after SIGKILL. Group members
 --- still alive after SIGKILL, or a policy `tmp` that could not be
@@ -1354,7 +1363,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
       local gone, _ = exited(self)
       if gone == nil then return nil, Failure.of_errno(errno, kill_why) end
     end
-    local deadline = now() + TERM_GRACE_NS
+    local deadline = now() + self._grace
     while true do
       local gone, gone_trouble = exited(self)
       if gone ~= nil then break end
@@ -1378,7 +1387,7 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
     cleared = not alive and errno == sys.ESRCH
     if not cleared and not killed then
       local _, _ = sys.kill(-self.pid, sys.SIGTERM)
-      cleared = group_gone(self, now() + TERM_GRACE_NS)
+      cleared = group_gone(self, now() + self._grace)
     end
     if not cleared then
       local _, _ = sys.kill(-self.pid, sys.SIGKILL)
@@ -1862,6 +1871,8 @@ local class Handle
   --- When the child's own `timeout_ns` passes, on the monotonic clock;
   --- nil for none ([`Options.timeout_ns`]).
   _deadline: integer?
+  --- How long SIGTERM is given before SIGKILL ([`Options.grace_ns`]).
+  _grace: integer
   --- The temporary directory a policy's `tmp` made for the child, removed
   --- once the child is settled; nil for none.
   mut _tmp: string?
@@ -2026,10 +2037,10 @@ end
 
 --- A handle for `pid`, owning it until it settles.
 local function make_handle(pid: integer, process_group: boolean, limit: integer,
-                           deadline: integer?, resolved?: {string:string}): Handle
+                           deadline: integer?, grace: integer, resolved?: {string:string}): Handle
   local h: Handle = {
     pid = pid, process_group = process_group, _closed = false, _exit_fd = -1, _limit = limit,
-    _explicit_close = false, _drain_next = 1, _deadline = deadline, _relay_gone = false,
+    _explicit_close = false, _drain_next = 1, _deadline = deadline, _grace = grace, _relay_gone = false,
     stdout_stream = nil, stderr_stream = nil, stdin_stream = nil, _feed_fd = nil, _result = nil, _status = nil,
     _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _relay = nil, _handover = nil,
     _seatbelt = nil, resolved = resolved,
@@ -2199,6 +2210,7 @@ local function validate(argv: {string}, opts: Options)
   if opts.timeout_ns ~= Child.FOREVER then
     Poll.checked_ns(opts.timeout_ns, "child", "timeout_ns", 3)
   end
+  Poll.checked_ns(opts.grace_ns, "child", "grace_ns", 3)
   local logged = opts.relay_log
   if logged is integer and (logged < 0 or logged > INT_MAX) then
     error("child: relay_log must be \"null\", \"inherit\" or a descriptor", 3)
@@ -4039,7 +4051,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   local timeout = opts.timeout_ns
   if timeout ~= Child.FOREVER then deadline = now() + timeout end
   local h = make_handle(pid, grouped, opts.capture_limit or DEFAULT_CAPTURE_LIMIT, deadline,
-    if sandbox ~= nil then sandbox.resolved else nil end)
+    opts.grace_ns or TERM_GRACE_NS, if sandbox ~= nil then sandbox.resolved else nil end)
   if held ~= nil and held.tmp ~= "" then h._tmp = held.tmp end
   if held ~= nil and held.seatbelt == true then h._seatbelt = held.sandbox.seatbelt end -- checked: field_fixed
   if #wiring.streams > 0 then h._streams = wiring.streams end -- checked: field_fixed
