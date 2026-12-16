@@ -1045,16 +1045,16 @@ local function test_a_refusal_of_a_tree_module_the_binary_carries_says_why()
   local w = set_of_worker()
   local dir = Fs.mkdtemp("agent-worker-")!
   assert(Fs.mkdirs(dir .. "/internal/build"))
-  assert(Fs.write(dir .. "/internal/build/nearby.tl", "local record N\nend\nfunction N.mine(): integer return 7 end\nreturn N\n"))
-  local refused = run(w, "local N = require(\"internal.build.nearby\")\nreturn { n = N.mine() }\n", nil, dir)
+  assert(Fs.write(dir .. "/internal/build/chunk_requires.tl", "local record N\nend\nfunction N.mine(): integer return 7 end\nreturn N\n"))
+  local refused = run(w, "local N = require(\"internal.build.chunk_requires\")\nreturn { n = N.mine() }\n", nil, dir)
   local said = tostring(Json.to_array(refused["refused"])![1])
-  assert(said:find("internal/build/nearby.tl is in the tree, but this binary carries a module of that name", 1, true) ~= nil,
+  assert(said:find("internal/build/chunk_requires.tl is in the tree, but this binary carries a module of that name", 1, true) ~= nil,
     shown(refused))
-  assert(said:find("Host.check(\"internal/build/nearby.tl\")", 1, true) ~= nil, shown(refused))
+  assert(said:find("Host.check(\"internal/build/chunk_requires.tl\")", 1, true) ~= nil, shown(refused))
   -- Host.check reads the tree's file, and a file that requires it.
-  local checked = run(w, "Host.check(\"internal/build/nearby.tl\")\nreturn { passed = true }\n", nil, dir)
+  local checked = run(w, "Host.check(\"internal/build/chunk_requires.tl\")\nreturn { passed = true }\n", nil, dir)
   assert(checked["ok"] == true, shown(checked))
-  assert(Fs.write(dir .. "/top.tl", "local N = require(\"internal.build.nearby\")\nlocal s: string = N.mine()\nreturn s\n"))
+  assert(Fs.write(dir .. "/top.tl", "local N = require(\"internal.build.chunk_requires\")\nlocal s: string = N.mine()\nreturn s\n"))
   local caller = run(w, "Host.check(\"top.tl\")\n", nil, dir)
   assert(caller["ok"] ~= true and tostring(caller["error"]):find("top.tl:2:", 1, true) ~= nil, shown(caller))
   worker_close(w)
