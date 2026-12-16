@@ -14,6 +14,7 @@ local Errors = require("cosmic.errors")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local artifact = require("internal.build.artifact")
@@ -808,6 +809,7 @@ local function test_from_makes_the_native_form_of_a_built_program(tmp: string)
   assert(Fs.mkdirs(tmp .. "/cmd/digest"))
   assert(Fs.write(tmp .. "/cmd/digest/main.tl", [[
 local Hash = require("cosmic.hash")
+local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 return function(): integer
   print(Hash.hex_sha256(assert(Store.own_database())))
@@ -840,6 +842,30 @@ end
   local aliased = invoke.run({ "pack", tmp .. "/native/digest", "-o", tmp .. "/alias/digest", "--rebase",
     "--without", "launcher" }, { cwd = tmp, env = build_env() })
   assert(aliased.code == 1, "nor through a link to its directory")
+end
+
+--- A host program of this tool (its core and database, no portable prefix) refuses `build` of a portable program,
+--- naming the two ways out, and builds with `--host`.
+local function test_a_host_program_tool_names_the_ways_out_of_a_portable_build(tmp: string)
+  write_project(tmp)
+  local parts = assert(artifact.split((assert(Fs.read((assert(Proc.executable())))))))
+  local tool = tmp .. "/cosmic-host"
+  assert(Fs.write(tool, assert(artifact.host_program(assert(artifact.trusted_core()), parts.database)), 0x1ed))
+  local function run(words: {string}): Child.Result
+    local argv: mut {string} = { tool }
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
+    return (assert(Child.run(argv, { cwd = tmp, env = build_env(), stdout = "capture", stderr = "capture",
+      timeout_ns = Clock.seconds(120) })))
+  end
+  local portable = run({ "build" })
+  local said = (portable.stdout or "") .. (portable.stderr or "")
+  assert(not portable.ok, said)
+  assert(said:find("build with --host for a program of this host", 1, true) ~= nil, said)
+  assert(said:find("or with a portable cosmic", 1, true) ~= nil, said)
+  local host = run({ "build", "--host" })
+  assert(host.ok, (host.stdout or "") .. (host.stderr or ""))
 end
 
 --- `pack` refuses what is no program and never writes the file it reads; `build --from` has moved to it.
