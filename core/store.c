@@ -314,6 +314,19 @@ static int load_from (lua_State *L, sqlite3 *db, const char *name,
     lua_pushliteral(L, "not enough memory");
     return -1;
   }
+  /* No bytecode at all is a module kept for its source alone, as a test's
+   * store keeps one the checker's walk reads that the test's closure does
+   * not hold (internal/build/closure_store.tl): no chunk to inflate, so
+   * say that, not that a deflate stream is truncated. */
+  if (len == 0) {
+    sqlite3_finalize(stmt);
+    lua_pushfstring(L, "module '%s' has no bytecode in this database: it is "
+                       "kept for its source alone (a test's store keeps a "
+                       "module the checker's walk reads that the test's "
+                       "closure does not hold), so it cannot be loaded; "
+                       "require it from the test module to hold it", name);
+    return -1;
+  }
   const char *kind = (const char *)sqlite3_column_text(stmt, 1);
   *trusted = is_binary && names_trusted_kind(name, kind);
   char chunk[256];
