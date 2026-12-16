@@ -121,6 +121,9 @@ test_child.register("stored", function(argv: {string}): integer
   local kept, kept_trouble = pcall(search, "project.source_only")
   assert(not kept and tostring(kept_trouble):find("module 'project.source_only' has no bytecode in this database: " ..
       "it is kept for its source alone", 1, true) ~= nil, tostring(kept_trouble))
+  local no_bytecode, no_bytecode_why = Store.bytecode("project.source_only")
+  assert(no_bytecode == nil and tostring(no_bytecode_why):find("kept for its source alone", 1, true) ~= nil,
+    tostring(no_bytecode_why))
   -- One that opens as a chunk and is none is stored as it is, and Lua's own loader refuses it.
   local loads, load_trouble = pcall(search, "project.damaged")
   assert(not loads and load_trouble ~= nil, "a damaged chunk was loaded")

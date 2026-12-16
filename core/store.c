@@ -264,6 +264,19 @@ static size_t inflate_limit (sqlite3 *db) {
   return (size_t)sqlite3_limit(db, SQLITE_LIMIT_LENGTH, -1);
 }
 
+/* Why the module `name`, whose row holds no bytecode at all, cannot be
+ * loaded: a row with none is kept for its source alone, as a test's store
+ * keeps a module the checker's walk reads that the test's closure does
+ * not hold (internal/build/closure_store.tl). */
+static void push_source_only (lua_State *L, const char *name) {
+  lua_pushfstring(L, "module '%s' has no bytecode in this database: it is "
+                     "kept for its source alone (most likely a module a "
+                     "test's store keeps for the checker's walk, which the "
+                     "test's closure does not hold), so it cannot be "
+                     "loaded; require it from the test module to hold it",
+                  name);
+}
+
 /* Reads one module's bytecode out of one database, inflating what a build
  * stored deflated. Returns 1
  * with the chunk on the stack, 0 when that database does not hold it, and
@@ -320,11 +333,7 @@ static int load_from (lua_State *L, sqlite3 *db, const char *name,
    * say that, not that a deflate stream is truncated. */
   if (len == 0) {
     sqlite3_finalize(stmt);
-    lua_pushfstring(L, "module '%s' has no bytecode in this database: it is "
-                       "kept for its source alone (a test's store keeps a "
-                       "module the checker's walk reads that the test's "
-                       "closure does not hold), so it cannot be loaded; "
-                       "require it from the test module to hold it", name);
+    push_source_only(L, name);
     return -1;
   }
   const char *kind = (const char *)sqlite3_column_text(stmt, 1);
@@ -629,6 +638,11 @@ static int store_bytecode (lua_State *L) {
     if (db != NULL && lookup(L, db, query, name)) {
       size_t stored_len;
       const char *stored = lua_tolstring(L, -1, &stored_len);
+      if (stored_len == 0) {
+        lua_pushnil(L);
+        push_source_only(L, name);
+        return 2;
+      }
       if (cosmic_stored_chunk(stored, stored_len)) return cosmic_succeeded(L);
       const char *why = inflate_top(L, db);
       if (why != NULL) {
