@@ -138,12 +138,14 @@ local last_held = ""
 local last_apart = ""
 
 --- The files the last build this process made with [`rebuild.here`] refused, for what they hold or for requiring one
---- that was, by their paths from the project's root: none where it built, or before it ran.
+--- that was, by their paths from the project's root: none where it built (but files apart from the tool,
+--- [`rebuild.apart`]), or before it ran.
 function rebuild.refused(): {string}
   return last_refused
 end
 
---- The refusals of the last build this process made with [`rebuild.here`] where it refused only files apart from the
+--- The refusals of the last build this process made with [`rebuild.here`] and `start` (a build on purpose, `cosmic fix`)
+--- in cosmic's own tree, where it refused only files apart from the
 --- tool ([`refusals.apart_only`]: a scratch script at the root, another app under `cmd/`), as [`refusals.text`] words
 --- them: that build wrote the projection all the same and returned true, its refused files in [`rebuild.refused`]. A
 --- caller that named none of them goes on, saying so; "" where the build refused nothing, or other files too.
@@ -254,8 +256,10 @@ local function project(root: string, verb: string, start: boolean, carried?: str
   end
   -- In cosmic's own tree, files apart from the tool refuse nothing the rest of the tree is made of: the projection is written without them, and
   -- the caller says why they were left out.
-  -- Only cosmic's own tree has files apart from its program: a fixture's flat modules at its root are its program.
-  local apart = found.standing.own and refusals.apart_only(unexpected, result.refusal_roots)
+  -- Only cosmic's own tree has files apart from its program: a fixture's flat modules at its root are its program. Only a
+  -- build on purpose (`cosmic fix`) goes on: a lookup that answered from a projection without them would leave out their
+  -- uses unsaid.
+  local apart = start and found.standing.own and refusals.apart_only(unexpected, result.refusal_roots)
   if apart then last_apart = refusals.text(unexpected, result.refusal_roots or {}) end
   if #unexpected > 0 and not apart then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, result.compiled, result.cached, "FAIL")
