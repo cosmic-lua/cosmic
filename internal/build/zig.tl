@@ -79,6 +79,7 @@ local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
 local record Zig
+  refused_status: integer
   record Pin
     version: string
     shas: mut {string:string}
@@ -1241,13 +1242,19 @@ function Zig.with_lock(output: string, environment: {string:string},
   return hold(lock)
 end
 
+--- The exit status of a boot that ended where a seeded boot's stage
+--- refused the tree, having said why: one no other way out of bin/zig
+--- gives (a zig build exits 1, and the pinned release's refusal of this
+--- file exits 4), so internal/build/reboot.tl can tell it says the findings.
+Zig.refused_status = 5
+
 --- What the exit status `status` of internal/build/seeded_boot.tl means
---- for the boot: 0 (booted) and 4 where its stage's checker refused the
---- tree (seeded_boot's `refused`, 3: zig would refuse it too) end it, with
---- that status; any other leaves it to zig, nil.
+--- for the boot: 0 (booted) and [`Zig.refused_status`] where its stage
+--- refused the tree (seeded_boot's `refused`, 3: zig would refuse it too)
+--- end it; any other leaves it to zig, nil.
 function Zig.seeded_status(status: integer): integer?
   if status == 0 then return 0 end
-  if status == 3 then return 4 end
+  if status == 3 then return Zig.refused_status end
   return nil
 end
 
@@ -1257,7 +1264,7 @@ end
 --- makes fetches none, and holds the build directory's lock as a build
 --- does. Anything else leaves the boot to zig: a boot that is not plain,
 --- no such release, a step that failed. Returns the boot's exit status
---- where it ends here: 0 where it booted, and 4 ([`exit_status.uncompiled`])
+--- where it ends here: 0 where it booted, and [`Zig.refused_status`]
 --- where the tree's checker refused the tree, which a boot with zig, of
 --- the same C, would refuse too, saying the same findings again; nil
 --- where zig is to boot.

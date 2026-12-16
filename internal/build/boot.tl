@@ -108,7 +108,8 @@ end
 --- and compiles it, and writes the projection and the carried database
 --- beside the tool. Everything the Teal half of a boot does before the
 --- raw cores matter. Says why on failure, returning nil, and whether the
---- checker refused the tree: a boot of any core would refuse it alike.
+--- tree was refused (a checker's finding, a source that does not parse), with
+--- no file moved under the stage: a boot of any core would refuse it alike.
 local function stage(root: string, working: build_paths.Layout, output: build_paths.Layout,
                      started: integer): Staged?, boolean
   local made, mkdir_trouble = Fs.mkdirs(output.bin)
@@ -171,15 +172,19 @@ local function stage(root: string, working: build_paths.Layout, output: build_pa
   -- tree's build code. Parsed first, so the compiler closure is whole on a
   -- fresh working database and keys exactly as a warm build does. The new
   -- checker compiles the tree, in this process ([`importer.compile_tree`]).
+  -- A source the compile refuses before it checks (one that does not parse, a reserved directory) is told through
+  -- `outcome`, which says so: as much the tree's refusal as a checker's finding.
+  local outcome = importer.telling()
   local result, compile_trouble = importer.compile_tree(handle,
     function(recorded: identity.Identities): string, string
       return GrammarMode.tool(recorded.compiler), ""
-    end, false, shared_compiles.for_build(), importer.telling())
+    end, false, shared_compiles.for_build(), outcome)
   if result == nil then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
+    local moved_paths, _ = work.moved_since_stage(handle)
     local _, _ = work.close(handle)
     log:complain("boot: " .. compile_trouble)
-    return nil, false
+    return nil, outcome.refused and (moved_paths == nil or #moved_paths == 0)
   end
   -- The new checker goes on past a module it refuses, to tell every refusal; a tool is not written from a tree it refused,
   -- unless it refused only files the tool carries none of ([`refusals.uncarried_only`]): tests, a root script, another app.
@@ -192,11 +197,12 @@ local function stage(root: string, working: build_paths.Layout, output: build_pa
     local moved_paths, _ = work.moved_since_stage(handle)
     local _, _ = work.close(handle)
     log:complain(refusals.text(refused, result.refusal_roots or {}))
+    -- Files that moved under the stage may be what it refused: a boot after it may not refuse them.
     if moved_paths ~= nil and #moved_paths > 0 then
       log:complain("boot: " .. work.moved_line(moved_paths))
-    else
-      log:complain("boot: the tree did not build, so no tool is written from it")
+      return nil, false
     end
+    log:complain("boot: the tree did not build, so no tool is written from it")
     return nil, true
   end
   local database_path = output.projection

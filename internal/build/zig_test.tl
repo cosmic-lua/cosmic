@@ -197,11 +197,11 @@ local function test_resolve_tells_a_missing_name_from_an_unrunnable_one(tmp: str
 end
 
 --- A seeded boot that booted, or whose stage the tree's checker refused (internal/build/seeded_boot.tl's `refused`),
---- ends the boot, the second with the status of a tree that did not compile; any other status leaves it to zig, which
+--- ends the boot, the second with a status of its own; any other status leaves it to zig, which
 --- would only say a refusal's findings again.
 local function test_a_seeded_refusal_ends_the_boot()
   assert(Zig.seeded_status(0) == 0)
-  assert(Zig.seeded_status(3) == 4)
+  assert(Zig.seeded_status(3) == Zig.refused_status and Zig.refused_status == 5)
   for _, status in ipairs({ 1, 2, 4 }) do
     assert(Zig.seeded_status(status) == nil, tostring(status))
   end
