@@ -106,8 +106,12 @@ local function module_of(root: string, file: string): string?, string
   if resolved == nil then
     return nil, tostring(trouble)
   end
-  -- TODO: refuse a tree of `/` (a file run from `/`, or of a file there) with a message that says to run the file
-  -- from its project's root, before staging it: `root .. "/"` is `//` there, so a file under it is said not to be.
+  -- A tree of `/` would stage the whole file system, and every path under it starts `//` by `root .. "/"`.
+  if root == "/" then
+    return nil, file .. ": this run would build the tree of `/` (" .. (if resolved:match("^/[^/]+$") ~= nil then
+      "the file's own directory" else "the working directory, which holds the file" end) ..
+      "), which cosmic does not build; run the file from its project's root, or move it into a directory of its own"
+  end
   if not String.starts_with(resolved, root .. "/") then
     return nil, file .. " is not inside " .. root
   end
