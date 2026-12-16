@@ -914,11 +914,35 @@ local own_writable: {string:string} = {
   -- init each start one (core/sandbox_root.c's `run_program`).
   autogroup = "its own session's autogroup",
   -- Its audit login id: its own process's, but one the host's audit log
-  -- names it by, which the kernel lets it set while it is unset (and
-  -- only with CAP_AUDIT_CONTROL once set) -- a gap core/sandbox_root.c's
-  -- `place_proc` leaves a TODO for.
-  loginuid = "its own, though the host's audit log reads it",
+  -- names it by. It opens, but a write is refused: the start pins it
+  -- (core/sandbox_root.c's `pin_loginuid`), and once set only
+  -- CAP_AUDIT_CONTROL changes it ([`test_a_confined_child_cannot_choose_its_audit_login_id`]).
+  loginuid = "its own, pinned at its start, though the host's audit log reads it",
 }
+
+--- A confined child cannot choose the uid the host's audit log names it
+--- by: where its parent's audit login id is unset, as a daemon's or a
+--- container's often is, which the kernel lets a process set with no
+--- capability, its start pins it to the user it runs as
+--- (core/sandbox_root.c's `pin_loginuid`); one already set it inherits.
+--- Either way it is set, and its write of another is refused.
+local function test_a_confined_child_cannot_choose_its_audit_login_id(tmp: string)
+  if sys.stat("/proc/self/loginuid") == nil then Test.skip("this kernel keeps no audit login id") end
+  if not confine.own_proc_given() then Test.skip("a child given the host's /proc, read-only, sets nothing in it") end
+  -- One this process holds the child inherits, which it reads as unset
+  -- where its namespace does not map that uid.
+  local fd = assert(sys.open("/proc/self/loginuid", sys.O_RDONLY))
+  local own = sys.read(fd, 32) or ""
+  local _, _ = sys.close(fd)
+  local status, said = run_confined(tmp, probe_in(tmp), { "loginuid" })
+  local before, verdict, after = said:match("^(%d+)\n(%a+)\n(%d+)$")
+  assert(status.code == 0 and before ~= nil, said)
+  if own ~= "4294967295" and before == "4294967295" then
+    Test.skip("this process's audit login id is a uid the child's namespace does not map")
+  end
+  assert(before ~= "4294967295", "the child's audit login id is unset, so it may choose one: " .. said)
+  assert(verdict == "refused" and after == before, said)
+end
 
 --- A confined child can change no state of the host's through its /proc:
 --- walking the whole of it, every file that opens to write -- appending,
