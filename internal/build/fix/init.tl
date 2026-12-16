@@ -1311,6 +1311,8 @@ local record Fix
 
   -- The build's refusal ([`find_unbuilt`]).
   mut unbuilt?: string
+  -- The files that build refused ([`rebuild.refused`]), as it left them.
+  mut unbuilt_files?: {string}
   -- Whether that build left the projection as the tree stands (it built, or its run stamp held), not refused, unchecked
   -- or of another schema: what reads it after need not build it again.
   mut fresh?: boolean
@@ -1866,6 +1868,7 @@ local function find_unbuilt(ctx: Fix)
     end
   end
   ctx.unbuilt = unbuilt
+  ctx.unbuilt_files = if unbuilt ~= nil then rebuild.refused() else nil end
   ctx.fresh = fresh
 end
 
@@ -2276,14 +2279,12 @@ local function files_said(ctx: Fix): string
   return kinds .. (if ctx.counted == 1 then " file" else " files" end)
 end
 
---- Says each failure, finding and change, then the summary.
---- @return integer The exit code: 0 when nothing is left to fix
 --- What the summary of a run the build refused names as its cause: the files the build refused, the first few by name,
 --- else the first line of why it failed.
-local function unbuilt_cause(why: string): string
+local function unbuilt_cause(why: string, refused: {string}): string
   local files: mut {string} = {}
   local seen: mut {string: boolean} = {}
-  for _, file in ipairs(rebuild.refused()) do
+  for _, file in ipairs(refused) do
     if seen[file] ~= true then
       seen[file] = true
       files[#files + 1] = file
@@ -2298,6 +2299,8 @@ local function unbuilt_cause(why: string): string
   return table.concat(shown, ", ") .. more .. " refused; why above"
 end
 
+--- Says each failure, finding and change, then the summary.
+--- @return integer The exit code: 0 when nothing is left to fix
 local function report(ctx: Fix): integer
   local link_only = assert(ctx.link_only)
   local linked_out = assert(ctx.linked_out)
@@ -2407,7 +2410,7 @@ local function report(ctx: Fix): integer
         " whose definitions to rewrite (`cosmic fix` rewrites them)"
     end
     if unbuilt ~= nil then
-      said[#said + 1] = "the tree not building (" .. unbuilt_cause(unbuilt) .. ")"
+      said[#said + 1] = "the tree not building (" .. unbuilt_cause(unbuilt, ctx.unbuilt_files or {}) .. ")"
     end
     if laid_refused > 0 then
       said[#said + 1] = plural.count(laid_refused, "file") .. (if checking == true then " to lay out" else " laid out" end) ..
