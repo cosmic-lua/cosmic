@@ -351,9 +351,18 @@ local function settle(open: Shared, kind: string, now_ns: integer): boolean
 end
 
 function check_memo.prepare(db: Sqlite.Handle, kind: string, within?: boolean): boolean, string
+  -- A table of rowids, so that a lookup walks an index of keys alone. One without (a memo older than this) kept each
+  -- row's value in its key: a lookup's search compared whole rows, and one `read` row is some 28 kB, so each of the
+  -- thousands of lookups of a run read hundreds of pages. The memo is a cache, so that table goes.
+  local schema, _ = db:rows("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'check_memo'")
+  local first = if schema ~= nil then schema[1] else nil end
+  if first ~= nil and first:text(1):find("WITHOUT ROWID", 1, true) ~= nil then
+    local dropped, drop_trouble = db:run("DROP TABLE check_memo")
+    if not dropped then return false, tostring(drop_trouble) end
+  end
   local made, made_trouble = db:run(
     "CREATE TABLE IF NOT EXISTS check_memo (kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, " ..
-      "used INTEGER NOT NULL, PRIMARY KEY (kind, key)) WITHOUT ROWID")
+      "used INTEGER NOT NULL, UNIQUE (kind, key))")
   if not made then
     return false, tostring(made_trouble)
   end
