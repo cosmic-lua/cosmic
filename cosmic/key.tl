@@ -640,18 +640,38 @@ local function seed_of_private_key(alg: Alg, bytes: string): string?, string
   return nil, "key: an " .. name .. " private key is " .. rfc
 end
 
---- The key of the DER PrivateKeyInfo `der_bytes` (RFC 5208), Ed25519,
---- X25519, P-256, RSA, ML-DSA or ML-KEM-768, or nil and why.
-local function pkcs8_key(der_bytes: string): Key.Secret?, string
-  local parts = Der.sequence_of(der_bytes)
-  local version = if parts == nil then nil else parts[1] end
-  local algorithm = if parts == nil then nil else parts[2] end
-  local inner = if parts == nil then nil else parts[3] end
-  if version == nil or version.tag ~= 0x02 or (version.content ~= "\0" and version.content ~= "\1") or
-      algorithm == nil or algorithm.tag ~= 0x30 or
-      inner == nil or inner.tag ~= 0x04 then
-    return nil, "key: not a private key: no PKCS #8 PrivateKeyInfo"
+--- The publicKey of the PrivateKeyInfo `parts` (RFC 5958's
+--- OneAsymmetricKey: after its private key, optional attributes [0], then
+--- an optional [1] IMPLICIT BIT STRING publicKey, which only version 2
+--- holds), "" when it holds none, or nil and why it is refused.
+local function pkcs8_public(parts: {Der.Element}): string?, string
+  local public = ""
+  local at = 4
+  local attributes = parts[at]
+  if attributes ~= nil and attributes.tag == 0xa0 then at = at + 1 end
+  local field = parts[at]
+  if field ~= nil and field.tag == 0x81 then
+    if assert(parts[1]).content ~= "\1" then
+      return nil, "key: a PKCS #8 private key holding its publicKey is version 2 (1), not version 1 (0)"
+    end
+    if field.content:sub(1, 1) ~= "\0" then
+      return nil, "key: a PKCS #8 publicKey is a BIT STRING of whole bytes"
+    end
+    if #field.content < 2 then return nil, "key: a PKCS #8 private key holds an empty publicKey" end
+    public = field.content:sub(2)
+    at = at + 1
   end
+  if parts[at] ~= nil then
+    return nil, "key: a PKCS #8 private key holds only attributes [0] and a publicKey [1] after its key"
+  end
+  return public, ""
+end
+
+--- The key of the PrivateKeyInfo `parts`, whose version, algorithm and
+--- private key [`pkcs8_key`] has checked the shape of, or nil and why.
+local function pkcs8_secret(parts: {Der.Element}): Key.Secret?, string
+  local algorithm = assert(parts[2])
+  local inner = assert(parts[3])
   local identifiers = Der.elements(algorithm.content)
   local oid = if identifiers == nil then nil else identifiers[1] end
   local parameters = if identifiers == nil then nil else identifiers[2] end
@@ -683,6 +703,31 @@ local function pkcs8_key(der_bytes: string): Key.Secret?, string
     return secret_of(mldsa, seed)
   end
   return nil, "key: a private key is Ed25519, X25519, P-256, RSA, ML-DSA or ML-KEM-768, not another algorithm"
+end
+
+--- The key of the DER PrivateKeyInfo `der_bytes` (RFC 5208, RFC 5958),
+--- Ed25519, X25519, P-256, RSA, ML-DSA or ML-KEM-768, or nil and why.
+--- A publicKey it holds must be the one its private key derives (RFC
+--- 9935 section 6, RFC 9881 section 6): a mismatched pair is refused.
+local function pkcs8_key(der_bytes: string): Key.Secret?, string
+  local parts = Der.sequence_of(der_bytes)
+  local version = if parts == nil then nil else parts[1] end
+  local algorithm = if parts == nil then nil else parts[2] end
+  local inner = if parts == nil then nil else parts[3] end
+  if parts == nil or version == nil or version.tag ~= 0x02 or
+      (version.content ~= "\0" and version.content ~= "\1") or
+      algorithm == nil or algorithm.tag ~= 0x30 or
+      inner == nil or inner.tag ~= 0x04 then
+    return nil, "key: not a private key: no PKCS #8 PrivateKeyInfo"
+  end
+  local public, public_why = pkcs8_public(parts)
+  if public == nil then return nil, public_why end
+  local key, why = pkcs8_secret(parts)
+  if key == nil then return nil, why end
+  if public ~= "" and public ~= key.public.bytes then
+    return nil, "key: a PKCS #8 private key's publicKey is not the one its private key derives"
+  end
+  return key, ""
 end
 
 --- The labels of the PEM blocks [`Key.read`] reads.
@@ -721,7 +766,10 @@ end
 --- included; the first key block decides. A Failure for text with no
 --- such block, a block whose base64 or DER is broken, a key on another
 --- curve or of another algorithm, a P-256 secret out of range, or an
---- RSA key of fewer than 2048 bits or more than 4096. An encrypted key
+--- RSA key of fewer than 2048 bits or more than 4096, and for a PKCS #8
+--- key whose publicKey (RFC 5958) is not the one its private key
+--- derives, that holds one in version 1, or that holds any field but
+--- attributes and a publicKey after its private key. An encrypted key
 --- ("ENCRYPTED PRIVATE KEY", or a block with a `Proc-Type` header) is
 --- not read: decrypt it first (`openssl pkey -in key.pem -out
 --- plain.pem`).

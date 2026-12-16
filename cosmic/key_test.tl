@@ -155,7 +155,7 @@ local function test_an_rsa_key_signs_and_checks_pss()
   assert(rsa.public:verify_pss("message", signature))
   assert(not rsa.public:verify("message", signature), "PSS is no PKCS #1 v1.5 signature")
   assert(not rsa.public:verify_pss("message", rsa:sign("message")), "nor the other way")
-  local others: {Key.Alg} = { "ed25519", "p256", "x25519" }
+  local others: {Key.Alg} = { "ed25519", "p256", "x25519", "ml-dsa-44", "ml-kem-768" }
   for _, alg in ipairs(others) do
     local other = Key.generate(alg)
     assert(not other.public:verify_pss("message", signature), alg)
@@ -539,4 +539,94 @@ local function test_an_ml_kem_key_reads_back_from_pem_and_names_its_oid()
   assert(short!.message:find("64 bytes", 1, true), short!.message)
   local spki = key.public:spki()
   assert(spki:find(oid, 1, true) ~= nil and spki:sub(-1184) == key.public.bytes)
+end
+
+--- RFC 5958's OneAsymmetricKey (PKCS #8 version 2) may carry the public
+--- key beside the private one; it must be the one the private key
+--- derives (RFC 9935 section 6), else the key is refused. Only version 2
+--- holds one, and nothing but attributes and it follows the private key.
+local function test_a_pkcs8_public_key_must_be_the_private_keys_own()
+  local key = Key.generate("ml-kem-768")
+  local other = Key.generate("ml-kem-768")
+  local oid = Der.oid("2.16.840.1.101.3.4.4.2")
+  local function v2(version: string, ...: string): string
+    return Der.pem("PRIVATE KEY", Der.sequence(Der.unsigned(version), Der.sequence(oid),
+      Der.element(0x04, Der.element(0x80, key.secret)), ...))
+  end
+  local own = Der.element(0x81, "\0" .. key.public.bytes)
+  local read = assert(Key.read(v2("\1", own)))
+  assert(read.secret == key.secret and read.public.bytes == key.public.bytes)
+  local attributes = Der.element(0xa0, Der.sequence(Der.oid("1.2.840.113549.1.9.9.20"), Der.element(0x31, "")))
+  assert(assert(Key.read(v2("\1", attributes, own))).secret == key.secret)
+  assert(assert(Key.read(v2("\0", attributes))).secret == key.secret)
+  assert(assert(Key.read(v2("\1", attributes))).secret == key.secret)
+  local cases: {{string}} = {
+    { v2("\1", Der.element(0x81, "\0" .. other.public.bytes)), "publicKey is not the one its private key derives" },
+    { v2("\1", Der.element(0x81, "\0" .. key.public.bytes:sub(2))), "publicKey is not the one its private key derives" },
+    { v2("\0", own), "is version 2 (1), not version 1 (0)" },
+    { v2("\1", Der.element(0x81, "\1" .. key.public.bytes)), "a BIT STRING of whole bytes" },
+    { v2("\1", Der.element(0x81, "\0")), "an empty publicKey" },
+    { v2("\1", own, attributes), "holds only attributes [0] and a publicKey [1]" },
+    { v2("\1", own, own), "holds only attributes [0] and a publicKey [1]" },
+    { v2("\0", Der.NULL), "holds only attributes [0] and a publicKey [1]" },
+  }
+  for i, case in ipairs(cases) do
+    local refused, why = Key.read(assert(case[1]))
+    assert(refused == nil and why!.message:find(assert(case[2]), 1, true) ~= nil, tostring(i) .. ": " .. tostring(why))
+  end
+end
+
+--- The DER PrivateKeyInfo body (algorithm identifier and private key) of
+--- `key`, as RFC 5208 and its algorithm's RFC spell it.
+local function pkcs8_parts(key: Key.Secret): (string, string)
+  if key.alg == "p256" then
+    return Der.sequence(Der.oid("1.2.840.10045.2.1"), Der.oid("1.2.840.10045.3.1.7")),
+      Der.element(0x04, Der.sequence(Der.unsigned("\1"), Der.element(0x04, key.secret)))
+  end
+  if key.alg == "rsa" then
+    return Der.sequence(Der.oid("1.2.840.113549.1.1.1"), Der.NULL), Der.element(0x04, key.secret)
+  end
+  if key.alg == "ed25519" or key.alg == "x25519" then
+    local oid = if key.alg == "ed25519" then "1.3.101.112" else "1.3.101.110" end
+    return Der.sequence(Der.oid(oid)), Der.element(0x04, Der.element(0x04, key.secret))
+  end
+  local oid = if key.alg == "ml-kem-768" then "2.16.840.1.101.3.4.4.2" else "2.16.840.1.101.3.4.3.17" end
+  return Der.sequence(Der.oid(oid)), Der.element(0x04, Der.element(0x80, key.secret))
+end
+
+--- Each algorithm's publicKey is compared in the form Key.Public.bytes
+--- holds it: a key's own reads, another key's of the same algorithm is
+--- refused.
+local function test_each_algorithms_pkcs8_public_key_is_compared_in_its_own_form()
+  local algs: {Key.Alg} = { "ed25519", "x25519", "p256", "rsa", "ml-dsa-44", "ml-kem-768" }
+  for _, alg in ipairs(algs) do
+    local key, other = Key.generate(alg), Key.generate(alg)
+    local algorithm, private = pkcs8_parts(key)
+    local function v2(public: string): string
+      return Der.pem("PRIVATE KEY", Der.sequence(Der.unsigned("\1"), algorithm, private,
+        Der.element(0x81, "\0" .. public)))
+    end
+    local read = assert(Key.read(v2(key.public.bytes)))
+    assert(read.alg == alg and read.public.bytes == key.public.bytes, alg)
+    local refused, why = Key.read(v2(other.public.bytes))
+    assert(refused == nil and why!.message:find("publicKey is not the one its private key derives", 1, true) ~= nil,
+      alg .. ": " .. tostring(why))
+  end
+end
+
+--- RFC 8410 section 10.3's Ed25519 key: version 2, with attributes and the
+--- public key, which is the one its seed derives.
+local RFC_8410_ED25519 <const> = [[
+-----BEGIN PRIVATE KEY-----
+MHICAQEwBQYDK2VwBCIEINTuctv5E1hK1bbY8fdp+K06/nwoy/HU++CXqI9EdVhC
+oB8wHQYKKoZIhvcNAQkJFDEPDA1DdXJkbGUgQ2hhaXJzgSEAGb9ECWmEzf6FQbrB
+Z9w7lshQhqowtrbLDFw4rXAxZuE=
+-----END PRIVATE KEY-----
+]]
+
+local function test_rfc_8410s_ed25519_key_with_its_public_key_reads()
+  local key = assert(Key.read(RFC_8410_ED25519))
+  assert(key.alg == "ed25519")
+  assert(Codec.hex(key.public.bytes) == "19bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1",
+    Codec.hex(key.public.bytes))
 end
