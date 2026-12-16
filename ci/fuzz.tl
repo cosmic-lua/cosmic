@@ -51,7 +51,7 @@ local failing_lines <const> = 30
 local report_lines <const> = 60
 local tail_lines <const> = 40
 local chunk <const> = 65536
---- Seconds a property may spend drawing inputs (internal/build/fuzz/init.tl's
+--- Seconds a property may spend drawing inputs (cosmic/fuzz.tl's
 --- `FUZZ_SECONDS`), unless the job's environment says another number. A
 --- property whose inputs cost 0.1 s to 0.5 s on the checked core (the
 --- checker's, the relation's, the R*Tree's) would otherwise spend hours

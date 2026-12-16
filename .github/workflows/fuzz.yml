@@ -9,9 +9,9 @@
   # fuzzes on the checked core, so the properties keep meeting inputs no
   # run has checked. A failure's report names the `FUZZ_CASE` that checks
   # its input again anywhere, the failing inputs are kept as an artifact
-  # to add to testdata/fuzz/ once fixed (internal/build/fuzz/init.tl), and the
+  # to add to testdata/fuzz/ once fixed (cosmic/fuzz.tl), and the
   # run's summary lists what failed. A property whose inputs cost a tenth
-  # of a second or more stops drawing after FUZZ_SECONDS (internal/build/fuzz/init.tl)
+  # of a second or more stops drawing after FUZZ_SECONDS (cosmic/fuzz.tl)
   # and the test log lists those that did (`test: fuzz: ... stopped by
   # FUZZ_SECONDS`). A failed run is seen as a red run,
   # and in the mail GitHub sends whoever last edited the schedule below.
