@@ -99,6 +99,7 @@ local record SeededBoot
   cached: function(cache: string, digest: string): string?, string
   mut vendored: {string}
   mut refused: integer
+  failed_status: function(mode: string, code?: integer): integer
   mut records: string
 end
 
@@ -436,6 +437,13 @@ end
 --- refuse the tree alike, having said why once already. internal/build/zig.tl takes it as the boot's end.
 SeededBoot.refused = 3
 
+--- The status of a seeded boot whose bridge step `mode` (`--stage` or `--assemble`) exited `code`, not 0:
+--- [`SeededBoot.refused`] for a stage that exited 4, which is the tree's refusal; 1, a failure zig may mend, for any other.
+function SeededBoot.failed_status(mode: string, code?: integer): integer
+  if mode == "--stage" and code == 4 then return SeededBoot.refused end
+  return 1
+end
+
 --- Boots the tree at `root` into `output` on `core`: the exit status of
 --- [`SeededBoot.main`] for it, 0 where it booted, [`SeededBoot.refused`] where
 --- the tree's checker refused the stage (which said why), else 1 and why.
@@ -460,8 +468,9 @@ local function boot(root: string, output: string, manifest: string, core: string
       { cwd = root, timeout_ns = Child.FOREVER })
     if result == nil then return 1, tostring(trouble) end
     if not result.ok then
-      if mode == "--stage" and result.code == 4 then return SeededBoot.refused, "" end
-      return 1, "the bridge's " .. mode .. " ended with " .. tostring(result.code)
+      local status = SeededBoot.failed_status(mode, result.code)
+      if status == SeededBoot.refused then return status, "" end
+      return status, "the bridge's " .. mode .. " ended with " .. tostring(result.code)
     end
   end
   return 0, ""

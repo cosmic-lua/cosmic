@@ -29,7 +29,6 @@
 --- handed none, [`reboot.boot_into`], needs it closed already.
 
 local build_paths = require("internal.build.paths")
-local exit_status = require("internal.build.exit_status")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -1013,7 +1012,9 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   if result == nil then
     return command .. ": " .. tostring(trouble), false
   end
-  if result.code == exit_status.uncompiled then
+  -- internal/build/zig.tl's `refused_status`: a seeded boot's stage refused the tree and said why. This file
+  -- cannot require that one, which runs on the pinned release.
+  if result.code == 5 then
     return command .. " refused the tree with its own checker, as it said above; fix that and run this again", true
   end
   if not result.ok then

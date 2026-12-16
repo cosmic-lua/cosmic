@@ -29,6 +29,10 @@ end
 local function test_a_refused_stage_has_the_status_zig_reads()
   assert(SeededBoot.refused == 3, tostring(SeededBoot.refused))
   assert(exit_status.uncompiled == 4)
+  assert(SeededBoot.failed_status("--stage", 4) == SeededBoot.refused)
+  assert(SeededBoot.failed_status("--stage", 1) == 1)
+  assert(SeededBoot.failed_status("--assemble", 4) == 1, "only a stage refuses the tree")
+  assert(SeededBoot.failed_status("--stage", nil) == 1, "a step a signal ended")
 end
 
 --- The patched trees installed are those build.zig's `vendored` step
