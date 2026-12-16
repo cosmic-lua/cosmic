@@ -1253,8 +1253,7 @@ end
 
 --- Boots the tree at `root` on the core of a release whose C is the
 --- tree's, where `given` is a plain boot and there is such a release, with
---- no zig (internal/build/seeded_boot.tl, which says what it did): true where the
---- tree is booted. It runs before a zig is looked for, so a boot it
+--- no zig (internal/build/seeded_boot.tl, which says what it did). It runs before a zig is looked for, so a boot it
 --- makes fetches none, and holds the build directory's lock as a build
 --- does. Anything else leaves the boot to zig: a boot that is not plain,
 --- no such release, a step that failed. Returns the boot's exit status
