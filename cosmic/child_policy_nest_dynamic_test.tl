@@ -20,11 +20,21 @@ Test.policy{
 
 local function test_nest_refuses_a_dynamic_program_whose_libraries_it_cannot_map(_: string)
   local program = "/bin/sh"
+  local fd = assert(sys.open(program, sys.O_RDONLY))
+  local read, _ = sys.read(fd, 4)
+  local head = read or ""
+  local _, _ = sys.close(fd)
   local found = Sandbox.interpreter(program)
-  if found == nil or found.rest ~= "" then
+  if head ~= "\x7fELF" or found == nil then
     Test.skip(program .. " is not a dynamic program here")
+    return
   end
-  local loader = assert(sys.realpath(found!.path))
+  local loader = assert(sys.realpath(found.path))
+  -- A musl loader is its libc, which the start grants `rx`: nothing is refused.
+  if loader:match("/ld%-musl[^/]*$") then
+    Test.skip("a musl loader is its libc, which the start grants")
+    return
+  end
   local libraries = loader:match("^(.*)/[^/]+$") or "/"
   local function start(grants: {Sandbox.Grant}): string
     local handle, why = Child.start({ program, "-c", "true" },
