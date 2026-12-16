@@ -6,6 +6,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Test = require("cosmic.test")
 local SeededBoot = require("internal.build.seeded_boot")
+local exit_status = require("internal.build.exit_status")
 
 Test.policy{ grants = { { path = "build.zig", letters = "r" } } }
 
@@ -21,6 +22,13 @@ local function test_the_records_are_build_zigs_targets()
   assert(#lines >= 3, "build.zig's targets were not read: " .. tostring(#lines))
   assert(source:find("release_configuration", 1, true) ~= nil)
   assert(table.concat(lines) == SeededBoot.records, table.concat(lines))
+end
+
+--- A refused stage's status is the one internal/build/zig.tl's `seeded_status` ends a boot on (zig_test.tl), and
+--- the boot's own status for a refused tree is internal.build.exit_status's `uncompiled`, which seeded_boot reads as 4.
+local function test_a_refused_stage_has_the_status_zig_reads()
+  assert(SeededBoot.refused == 3, tostring(SeededBoot.refused))
+  assert(exit_status.uncompiled == 4)
 end
 
 --- The patched trees installed are those build.zig's `vendored` step

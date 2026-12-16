@@ -1241,36 +1241,52 @@ function Zig.with_lock(output: string, environment: {string:string},
   return hold(lock)
 end
 
+--- What the exit status `status` of internal/build/seeded_boot.tl means
+--- for the boot: 0 (booted) and 4 where its stage's checker refused the
+--- tree (seeded_boot's `refused`, 3: zig would refuse it too) end it, with
+--- that status; any other leaves it to zig, nil.
+function Zig.seeded_status(status: integer): integer?
+  if status == 0 then return 0 end
+  if status == 3 then return 4 end
+  return nil
+end
+
 --- Boots the tree at `root` on the core of a release whose C is the
 --- tree's, where `given` is a plain boot and there is such a release, with
 --- no zig (internal/build/seeded_boot.tl, which says what it did): true where the
 --- tree is booted. It runs before a zig is looked for, so a boot it
 --- makes fetches none, and holds the build directory's lock as a build
 --- does. Anything else leaves the boot to zig: a boot that is not plain,
---- no such release, a step that failed.
-local function seeded(root: string, given: {string}): boolean
-  if not Zig.plain_boot(given) or Env.get("COSMIC_BOOT_SEED") == "0" then return false end
+--- no such release, a step that failed. Returns the boot's exit status
+--- where it ends here: 0 where it booted, and 4 ([`exit_status.uncompiled`])
+--- where the tree's checker refused the tree, which a boot with zig, of
+--- the same C, would refuse too, saying the same findings again; nil
+--- where zig is to boot.
+local function seeded(root: string, given: {string}): integer?
+  if not Zig.plain_boot(given) or Env.get("COSMIC_BOOT_SEED") == "0" then return nil end
   -- A zig or a bootstrap cosmic the caller names is the one to boot with
   -- (internal/build/seeded_boot.tl says why, and refuses them too).
   for _, name in ipairs({ "COSMIC_BOOTSTRAP", "COSMIC_ZIG", "ZIG_LIB_DIR" }) do
-    if (Env.get(name) or "") ~= "" then return false end
+    if (Env.get(name) or "") ~= "" then return nil end
   end
   local selected, _ = standalone(root, "internal/build/paths.tl", { "--prepare", root })
-  if selected == nil or not selected.ok then return false end
+  if selected == nil or not selected.ok then return nil end
   local output = (selected.stdout or ""):gsub("\n$", "")
-  if output == "" then return false end
+  if output == "" then return nil end
   local environment: mut {string:string} = {}
   for name, value in pairs(Env.all()) do
     environment[name] = value
   end
   local project = Zig.project_cache(output, environment)
-  return Zig.with_lock(output, environment, function(env: {string:string}): integer
+  local status = Zig.with_lock(output, environment, function(env: {string:string}): integer
     -- A patch that fails is the zig build's to say, which patches again.
     local manifest, _ = patch(root, project)
     if manifest == nil then return 1 end
     local result, _ = standalone(root, "internal/build/seeded_boot.tl", { root, output, manifest }, env)
-    return if result ~= nil and result.ok then 0 else 1 end
-  end) == 0
+    if result == nil then return 1 end
+    return result.code or 1
+  end)
+  return Zig.seeded_status(status)
 end
 
 --- The whole entry point over `argv`, the words after this script's own
@@ -1282,7 +1298,8 @@ function Zig.enter(argv: {string}, script: string): integer
     return 2
   end
   local root: string = found_root
-  if seeded(root, argv) then return 0 end
+  local ended = seeded(root, argv)
+  if ended ~= nil then return ended end
   local found, ztrouble = locate(root)
   if found == nil then
     log:complain(ztrouble)

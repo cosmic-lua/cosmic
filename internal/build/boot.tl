@@ -22,6 +22,7 @@ local writer = require("internal.build.writer")
 local clock = require("internal.build.clock")
 local artifact = require("internal.build.artifact")
 local build_paths = require("internal.build.paths")
+local exit_status = require("internal.build.exit_status")
 local plural = require("internal.build.plural")
 local tree = require("internal.build.tree")
 local Hash = require("cosmic.hash")
@@ -106,36 +107,37 @@ end
 --- Stages the tree into the build directory's working database, parses
 --- and compiles it, and writes the projection and the carried database
 --- beside the tool. Everything the Teal half of a boot does before the
---- raw cores matter. Says why on failure, returning nil.
+--- raw cores matter. Says why on failure, returning nil, and whether the
+--- checker refused the tree: a boot of any core would refuse it alike.
 local function stage(root: string, working: build_paths.Layout, output: build_paths.Layout,
-                     started: integer): Staged?
+                     started: integer): Staged?, boolean
   local made, mkdir_trouble = Fs.mkdirs(output.bin)
   if not made then
     log:complain("boot: " .. tostring(mkdir_trouble))
-    return nil
+    return nil, false
   end
   local handle, open_trouble = work.open(root, working.directory, "boot")
   if handle == nil then
     log:complain("boot: " .. open_trouble)
-    return nil
+    return nil, false
   end
   local standing, standing_trouble = tree.booted(root)
   if standing == nil then
     local _, _ = work.close(handle)
     log:complain("boot: " .. standing_trouble)
-    return nil
+    return nil, false
   end
   local staged, stage_trouble = work.stage(handle, standing)
   if staged == nil then
     local _, _ = work.close(handle)
     log:complain("boot: " .. stage_trouble)
-    return nil
+    return nil, false
   end
   local fingerprint, print_trouble = identity.record_fingerprint(handle.db, handle.root)
   if fingerprint == nil then
     local _, _ = work.close(handle)
     log:complain("boot: " .. print_trouble)
-    return nil
+    return nil, false
   end
   -- Read from the tree itself, as zig reads vendor/cacert: the zones
   -- are data, which no patch record edits.
@@ -143,26 +145,26 @@ local function stage(root: string, working: build_paths.Layout, output: build_pa
   if zones == nil then
     local _, _ = work.close(handle)
     log:complain("boot: " .. zones_trouble)
-    return nil
+    return nil, false
   end
   local zoned, zoned_trouble = work.put_zoneinfo(handle, zones)
   if not zoned then
     local _, _ = work.close(handle)
     log:complain("boot: " .. zoned_trouble)
-    return nil
+    return nil, false
   end
   -- Likewise the files cosmic.web serves under /_web/, hashed here.
   local web, web_trouble = work.read_web_assets(root .. "/vendor")
   if web == nil then
     local _, _ = work.close(handle)
     log:complain("boot: " .. web_trouble)
-    return nil
+    return nil, false
   end
   local web_put, web_put_trouble = work.put_web_assets(handle, web)
   if not web_put then
     local _, _ = work.close(handle)
     log:complain("boot: " .. web_put_trouble)
-    return nil
+    return nil, false
   end
 
   -- The tree's own identities, which are this boot's: the bridge runs the
@@ -177,7 +179,7 @@ local function stage(root: string, working: build_paths.Layout, output: build_pa
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local _, _ = work.close(handle)
     log:complain("boot: " .. compile_trouble)
-    return nil
+    return nil, false
   end
   -- The new checker goes on past a module it refuses, to tell every refusal; a tool is not written from a tree it refused,
   -- unless it refused only files the tool carries none of ([`refusals.uncarried_only`]): tests, a root script, another app.
@@ -195,7 +197,7 @@ local function stage(root: string, working: build_paths.Layout, output: build_pa
     else
       log:complain("boot: the tree did not build, so no tool is written from it")
     end
-    return nil
+    return nil, true
   end
   local database_path = output.projection
   local written, write_trouble =
@@ -205,7 +207,7 @@ local function stage(root: string, working: build_paths.Layout, output: build_pa
   if not written then
     local _, _ = work.close(handle)
     log:complain("boot: " .. write_trouble)
-    return nil
+    return nil, false
   end
 
   -- The tool carries the projection without the tree's own tests and
@@ -214,12 +216,12 @@ local function stage(root: string, working: build_paths.Layout, output: build_pa
   if not carried then
     local _, _ = work.close(handle)
     log:complain("boot: " .. carry_trouble)
-    return nil
+    return nil, false
   end
   local closed, close_trouble = work.close(handle)
   if not closed then
     log:complain("boot: " .. close_trouble)
-    return nil
+    return nil, false
   end
   return {
     files = staged.files,
@@ -228,7 +230,7 @@ local function stage(root: string, working: build_paths.Layout, output: build_pa
     compiled = result.compiled,
     modules_shared = result.shared,
     elapsed_ms = clock.elapsed_ms(started),
-  }
+  }, false
 end
 
 local function describe(staged: Staged): string
@@ -470,8 +472,8 @@ local function boot(root: string, argv: {string}): integer
     -- No stamp survives into a stage that has not finished: an
     -- interrupted one leaves the assembly nothing to trust.
     local _, _ = Fs.remove(stamp_path(output))
-    local made = stage(root, working, output, started)
-    if made == nil then return 1 end
+    local made, refused = stage(root, working, output, started)
+    if made == nil then return if refused then exit_status.uncompiled else 1 end end
     local database, read_trouble = Fs.read(output.carried)
     if database == nil then
       log:complain("boot: " .. tostring(read_trouble))
@@ -489,8 +491,8 @@ local function boot(root: string, argv: {string}): integer
   local staged: Staged
   local expected: string? = nil
   if mode == "boot" then
-    local made = stage(root, working, output, started)
-    if made == nil then return 1 end
+    local made, refused = stage(root, working, output, started)
+    if made == nil then return if refused then exit_status.uncompiled else 1 end end
     staged = made
   else
     local text, text_trouble = Fs.read(stamp_path(output))

@@ -98,6 +98,7 @@ local record SeededBoot
   --- fetched again; one that cannot be read is left as it is.
   cached: function(cache: string, digest: string): string?, string
   mut vendored: {string}
+  mut refused: integer
   mut records: string
 end
 
@@ -430,33 +431,40 @@ local function compile_seed(root: string, into: string): boolean, string
   return true, ""
 end
 
---- Boots the tree at `root` into `output` on `core`: false and why where a
---- step fails.
+--- The exit status of a seeded boot whose stage the tree's checker refused (internal/build/boot.tl exits
+--- [`exit_status.uncompiled`], 4, for it): a boot with zig runs the same checker on the same C, so it would
+--- refuse the tree alike, having said why once already. internal/build/zig.tl takes it as the boot's end.
+SeededBoot.refused = 3
+
+--- Boots the tree at `root` into `output` on `core`: the exit status of
+--- [`SeededBoot.main`] for it, 0 where it booted, [`SeededBoot.refused`] where
+--- the tree's checker refused the stage (which said why), else 1 and why.
 local function boot(root: string, output: string, manifest: string, core: string, target: string,
-                    work: string): boolean, string
+                    work: string): integer, string
   local seed = work .. "/seed"
   local compiled, compile_trouble = compile_seed(root, seed)
-  if not compiled then return false, compile_trouble end
+  if not compiled then return 1, compile_trouble end
   local records = work .. "/targets.tsv"
   local wrote, write_trouble = Fs.write(records, SeededBoot.records)
-  if not wrote then return false, tostring(write_trouble) end
+  if not wrote then return 1, tostring(write_trouble) end
   local installed, install_trouble = install_vendor(manifest, output)
-  if not installed then return false, install_trouble end
+  if not installed then return 1, install_trouble end
   local directory = output .. "/core/" .. target
   local made, make_trouble = Fs.mkdirs(directory)
-  if not made then return false, tostring(make_trouble) end
+  if not made then return 1, tostring(make_trouble) end
   local own = directory .. "/cosmic-core"
   local placed, place_trouble = place(core, own)
-  if not placed then return false, place_trouble end
+  if not placed then return 1, place_trouble end
   for _, mode in ipairs({ "--stage", "--assemble" }) do
     local result, trouble = Child.run({ own, "--boot", root, seed, "--host-only", mode, target, records, output },
       { cwd = root, timeout_ns = Child.FOREVER })
-    if result == nil then return false, tostring(trouble) end
+    if result == nil then return 1, tostring(trouble) end
     if not result.ok then
-      return false, "the bridge's " .. mode .. " ended with " .. tostring(result.code)
+      if mode == "--stage" and result.code == 4 then return SeededBoot.refused, "" end
+      return 1, "the bridge's " .. mode .. " ended with " .. tostring(result.code)
     end
   end
-  return true, ""
+  return 0, ""
 end
 
 function SeededBoot.main(argv: {string}): integer
@@ -495,9 +503,13 @@ function SeededBoot.main(argv: {string}): integer
     say("no release's core is this tree's (" .. why .. "); building it with zig")
   else
     say("the tree's C is that of " .. found.named .. ": taking its core, with no zig")
-    local booted, trouble = boot(root, output, manifest, found.core, target, work)
-    status = if booted then 0 else 1 end
-    if not booted then say(trouble .. "; building with zig") end
+    local trouble: string
+    status, trouble = boot(root, output, manifest, found.core, target, work)
+    if status == SeededBoot.refused then
+      say("the tree's checker refused it, as said above; a boot with zig would refuse it too, so none is run")
+    elseif status ~= 0 then
+      say(trouble .. "; building with zig")
+    end
   end
   local _, _ = Fs.remove_tree(work)
   return status
