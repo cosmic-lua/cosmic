@@ -244,11 +244,16 @@ end
 --- the jobs it did not run again, so what GitHub says of its jobs need
 --- not be of the attempt that uploaded the rows.
 ---
+--- A product or portable job's next try takes its leg's suite rows,
+--- so its portable suite reruns only the tests that run the portable
+--- artifact itself (some 1.6k), and where a newer failed try holds only
+--- those suite rows, it takes them over an older try's own.
+---
 --- TODO: upload the rows a release leg's product, portable and
---- regressions parts used where they pass too, so the next try reruns
---- none of their suites whole, once a day of the checked and narrowing
---- jobs' uploads shows what one costs (a leg's `queue-verdicts` is some
---- 44 MB).
+--- regressions parts used where they pass too, so the next try and the
+--- next entry rerun none of the tests that run the portable artifact,
+--- once a day of the checked and narrowing jobs' uploads shows what one
+--- costs (a leg's `queue-verdicts` is some 44 MB).
 
 --- How many of the newest failed merge-queue runs are read for the pull
 --- request's: some 14 hours of the queue's failures on 2026-11-24.
@@ -525,7 +530,8 @@ function QueueVerdicts.find_base(env: {string:string}, host: Github.Host): integ
   local deadline = host.now() + BASE_SECONDS
   for hop = 1, BASE_HOPS do
     if host.now() > deadline then
-      why = "the lookups took over " .. tostring(BASE_SECONDS) .. " seconds, " .. tostring(hop - 1) .. " commits back"
+      why = "the lookups took over " .. String.counted(BASE_SECONDS, "second") .. ", " ..
+        String.counted(hop - 1, "commit") .. " back"
       break
     end
     local runs, trouble = queue_runs(host, repository, at)
@@ -575,7 +581,7 @@ function QueueVerdicts.find_base(env: {string:string}, host: Github.Host): integ
     if entry == nil then break end
     at = entry.on
   end
-  Github.say(host, "no verdicts from the entry's base (" .. tostring(BASE_HOPS) .. " commits back at most): " .. why ..
+  Github.say(host, "no verdicts from the entry's base (" .. String.counted(BASE_HOPS, "commit") .. " back at most): " .. why ..
       "; the suites run what they would have answered")
   return 0
 end
@@ -640,7 +646,7 @@ end
 --- commit of main with the change SHA makes over BASE_SHA (this run's),
 --- and refused its ref's caches before and after its jobs; and the one
 --- ARTIFACT it uploaded, or else the one PASSED_ARTIFACT, where it names
---- one: what this job uploads where its suite passes. Where it finds
+--- one: what its leg's suite job uploads where its suite passes. Where it finds
 --- none it says why and writes nothing: the run's suites run their
 --- tests. 2 where the step names no queue ref, artifact, repository, base
 --- or commit, or a PASSED_ARTIFACT that is no artifact's name, else 0.

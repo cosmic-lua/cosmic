@@ -252,12 +252,20 @@
           run: "cosmic-ci rebaseable",
         },
         # The host's name and the verdicts its suites stand on
-        # (.github/actions/leg-verdicts).
+        # (.github/actions/leg-verdicts). In the queue a leg's `product`
+        # or `portable` job reads its leg's suite's rows too (`passed`,
+        # the base's and a failed try's): the portable suite keys a sealed
+        # test as the native suite does (orchestration.tl's
+        # `suite_verdicts`), so some 11k of its 12.7k tests stand on them
+        # (main's push, where the portable suite runs after the native one
+        # in one job, ran 1,621). Without them, a run whose suite jobs ran
+        # some 130 tests ran 12,646 in linux-x86_64-product, the run's
+        # last job at 21 min (#5383's, 49681853666).
         {
           name: "restore the leg's verdicts",
           id: "verdicts",
           uses: "./.github/actions/leg-verdicts",
-          with: {host: "${{ matrix.leg }}", image: "${{ matrix.image }}", runner: "${{ matrix.runner }}", tried: "queue-tried-verdicts-${{ matrix.name }}", passed: "${{ matrix.part == 'suite' && format('queue-verdicts-{0}', matrix.leg) || '' }}", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"},
+          with: {host: "${{ matrix.leg }}", image: "${{ matrix.image }}", runner: "${{ matrix.runner }}", tried: "queue-tried-verdicts-${{ matrix.name }}", passed: "${{ (matrix.part == 'suite' || matrix.part == 'product' || matrix.part == 'portable') && format('queue-verdicts-{0}', matrix.leg) || '' }}", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"},
         },
         # Main's push of the commit the merge queue just passed takes the
         # verdicts that run reached, so its suites run only the tests
