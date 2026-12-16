@@ -313,8 +313,8 @@ local function test_a_file_run_from_the_root_directory_is_refused(tmp: string)
   local result = run_in("/", root .. "/x.tl")
   local said = tostring(result.stderr)
   assert(result.code == 1 and result.stdout == "", said)
-  assert(said:find("x.tl: this run would build the tree of `/` (the working directory, which holds the file), " ..
-      "which cosmic does not build; run the file from its project's root", 1, true) ~= nil, said)
+  assert(said:find("x.tl: this run would build the tree of `/`, the working directory, which holds the file, and " ..
+      "cosmic does not build `/`; run the file from its project's root\n", 1, true) ~= nil, said)
 end
 
 --- A refusal of another code gets no tree hint: the tree held every module the file names.

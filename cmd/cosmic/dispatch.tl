@@ -96,6 +96,15 @@ local function root_of(file: string): Root?, string
   }, ""
 end
 
+--- Why a file run of the tree `tree_root` is refused before anything is staged: a tree of `/` would stage the whole
+--- file system. Nil for any other tree. Names the rule that chose `/`, and the way out it leaves.
+local function refused_root(file: string, tree_root: Root): string?
+  if tree_root.dir ~= "/" then return nil end
+  local own = tree_root.chosen:find("^the file's own directory") ~= nil
+  return file .. ": this run would build the tree of `/`, " .. tree_root.chosen .. ", and cosmic does not build `/`; " ..
+    "run the file from its project's root" .. (if own then ", or move it into a directory of its own" else "" end)
+end
+
 --- The module a file is, as its path relative to the root says: a
 --- directory's `init.tl` is the directory's, as the build's `inputs`
 --- view (internal/build/work.tl) names it.
@@ -106,11 +115,10 @@ local function module_of(root: string, file: string): string?, string
   if resolved == nil then
     return nil, tostring(trouble)
   end
-  -- A tree of `/` would stage the whole file system, and every path under it starts `//` by `root .. "/"`.
+  -- A tree of `/` would stage the whole file system, and every path under it starts `//` by `root .. "/"`: a file run
+  -- refuses it first, by the rule that chose it ([`refused_root`]).
   if root == "/" then
-    return nil, file .. ": this run would build the tree of `/` (" .. (if resolved:match("^/[^/]+$") ~= nil then
-      "the file's own directory" else "the working directory, which holds the file" end) ..
-      "), which cosmic does not build; run the file from its project's root, or move it into a directory of its own"
+    return nil, file .. ": cosmic does not build the tree of `/`"
   end
   if not String.starts_with(resolved, root .. "/") then
     return nil, file .. " is not inside " .. root
@@ -279,6 +287,11 @@ local function run(file: string, argv: {string}): integer
   local tree_root, trouble = root_of(file)
   if tree_root == nil then
     log:complain(trouble)
+    return 1
+  end
+  local refused = refused_root(file, tree_root)
+  if refused ~= nil then
+    log:complain(refused)
     return 1
   end
   local root = tree_root.dir
