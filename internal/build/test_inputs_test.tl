@@ -83,6 +83,28 @@ local function test_a_type_only_edge_is_no_part_of_the_closure()
       "lib.lone_test")
 end
 
+--- A closure that holds a declaration holds the modules it requires (`declared_modules`), and what those require: the
+--- checker types the declaration by them. One that does not hold it holds neither.
+local function test_a_declaration_brings_the_modules_it_requires()
+  local m, by_path = tree()
+  local failure = module("lib.failure", "lib/failure.tl", { "lib.other" })
+  by_path[failure.path] = failure
+  local declared_modules = { ["lib.declared"] = { "lib.failure" } }
+  assert(table.concat(test_inputs.modules(m, by_path, staged, nil, declared_modules), " ") ==
+      "lib.declared lib.deep lib.failure lib.helper lib.other lib.thing_test",
+    table.concat(test_inputs.modules(m, by_path, staged, nil, declared_modules), " "))
+  local files: mut {string} = {}
+  for file in pairs(test_inputs.effective(m, by_path, staged, nil, false, declared_modules).files) do
+    files[#files + 1] = file
+  end
+  table.sort(files)
+  assert(table.concat(files, " ") ==
+      "lib/declared.d.tl lib/deep/init.tl lib/failure.tl lib/helper.tl lib/other.tl lib/thing_test.tl", table.concat(files, " "))
+  local type_only = { ["lib.helper"] = { ["lib.declared"] = true } }
+  assert(table.concat(test_inputs.modules(m, by_path, staged, type_only, declared_modules), " ") ==
+      "lib.deep lib.helper lib.thing_test")
+end
+
 --- A test's default inputs are its module's import closure, as files --
 --- a declaration file for a module only it covers included, and a
 --- module the binary carries left out -- the pinned environment, and

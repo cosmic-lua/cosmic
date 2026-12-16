@@ -214,13 +214,20 @@ local corpora <const> = "testdata/fuzz/"
 --- tree outside this closure ([`internal.build.test_worker`]), so the miss fails
 --- the test rather than leaving its key short.
 ---
+--- `declared_modules` names, for a declaration, the modules of the tree it requires, directly or through the
+--- declarations it requires ([`internal.build.test_key`]'s `declaration_modules`): internal/cosmic/hash.d.tl's
+--- `local type Failure = require("cosmic.failure")`. A closure that holds the declaration holds each, and what each
+--- requires, so the store carries what the checker types the declaration by: more than the checker reads, as a
+--- module's whole closure comes with it, which the key over-approximates.
+---
 --- The declarations of the globals and of the standard library -- `lang.prelude` and `lang.stdlib` -- are no module
 --- of it, though [`internal.build.checker_declarations`] reads them by name rather than by `require`: a key over the closure holds
 --- them in the bytes of the closure store that carries them beside it ([`internal.build.closure_store`]'s `declared_beside`).
 local function closure(m: Module, by_path: {string:Module},
                        declarations: {string:string},
                        type_only?: {string:{string:boolean}},
-                       own_file_only?: boolean): {string}, boolean, {string}
+                       own_file_only?: boolean,
+                       declared_modules?: {string:{string}}): {string}, boolean, {string}
   local seen: mut {string:boolean} = {}
   local files: mut {string} = {}
   local names: mut {string} = {}
@@ -249,6 +256,11 @@ local function closure(m: Module, by_path: {string:Module},
           seen[name] = true
           files[#files + 1] = declared
           names[#names + 1] = name
+          local typed_by: {string} = if declared_modules ~= nil then declared_modules[name] or {} else {} end
+          for _, required in ipairs(typed_by) do
+            local module = by_path[required]
+            if module ~= nil and seen[required] ~= true then stack[#stack + 1] = module end
+          end
         end
       end
     end
@@ -297,8 +309,9 @@ end
 --- what a worker lets its tests `require` of the tree.
 function test_inputs.modules(m: Module, by_path: {string:Module},
                              declarations: {string:string},
-                             type_only?: {string:{string:boolean}}): {string}
-  local _, _, names = closure(m, by_path, declarations, type_only)
+                             type_only?: {string:{string:boolean}},
+                             declared_modules?: {string:{string}}): {string}
+  local _, _, names = closure(m, by_path, declarations, type_only, false, declared_modules)
   return names
 end
 
@@ -329,7 +342,8 @@ end
 function test_inputs.effective(m: Module, by_path: {string:Module},
                                declarations: {string:string},
                                type_only?: {string:{string:boolean}},
-                               sandboxed?: boolean): test_inputs.Effective
+                               sandboxed?: boolean,
+                               declared_modules?: {string:{string}}): test_inputs.Effective
   local parent: mut {string} = {}
   local caches: mut {string} = {}
   local out: test_inputs.Effective = {
@@ -345,7 +359,7 @@ function test_inputs.effective(m: Module, by_path: {string:Module},
   -- store with its text.
   local reads_all = false
   if sandboxed == true and not (declares ~= nil and (declares.store or declares.store_text == true)) then
-    for _, name in ipairs(test_inputs.modules(m, by_path, declarations, type_only)) do
+    for _, name in ipairs(test_inputs.modules(m, by_path, declarations, type_only, declared_modules)) do
       if CodeWalk.markers[name] == "all" then reads_all = true end
     end
   end
@@ -354,7 +368,7 @@ function test_inputs.effective(m: Module, by_path: {string:Module},
   -- A test that starts the program is given the store of its closure, but not its text unless it declares it.
   out.bare = sandboxed == true and not pure and not reads_all and
     not (declares ~= nil and (declares.store or declares.store_text == true))
-  local files, fuzzes = closure(m, by_path, declarations, type_only, pure)
+  local files, fuzzes = closure(m, by_path, declarations, type_only, pure, declared_modules)
   for _, file in ipairs(files) do
     out.files[file] = true
   end

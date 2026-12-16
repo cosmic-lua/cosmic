@@ -505,6 +505,29 @@ local function test_value_imports_follows_every_spelling_of_a_require()
   assert((by_value["internal.build.y"] or {})[1] == "cosmic.time")
 end
 
+--- `declaration_modules` names, for each declaration, the modules it requires, directly or through the declarations
+--- it requires, sorted: a cycle of declarations ends, a require spelled in a comment is none, and a declaration that
+--- requires no module has no entry.
+local function test_declaration_modules_follows_declarations_to_their_modules()
+  local db = assert(Sqlite.memory())
+  assert(db:exec("CREATE TABLE decls (path TEXT, source BLOB)"))
+  for _, row in ipairs({
+      { "internal.cosmic.a", 'local type b = require("internal.cosmic.b")\nlocal type f = require("cosmic.failure")' },
+      { "internal.cosmic.b", '-- not require("cosmic.gone")\nlocal type a = require("internal.cosmic.a")\n' ..
+            'local type z = require("cosmic.zeta")' },
+      { "internal.cosmic.c", "local record c end return c" },
+  }) do
+    assert(db:run("INSERT INTO decls VALUES (?1, deflate(?2))", { { text = row[1] }, { blob = row[2] } }))
+  end
+  local found = assert(test_key.declaration_modules(db))
+  local _, _ = db:close()
+  assert(table.concat(found["internal.cosmic.a"] or {}, " ") == "cosmic.failure cosmic.zeta",
+    table.concat(found["internal.cosmic.a"] or {}, " "))
+  assert(table.concat(found["internal.cosmic.b"] or {}, " ") == "cosmic.failure cosmic.zeta",
+    table.concat(found["internal.cosmic.b"] or {}, " "))
+  assert(found["internal.cosmic.c"] == nil, "a declaration that requires no module has an entry")
+end
+
 --- The edges `type_only_imports` names are the ones `value_imports`
 --- leaves out, of the importers whose bytecode the table holds.
 local function test_type_only_imports_is_what_value_imports_drops()

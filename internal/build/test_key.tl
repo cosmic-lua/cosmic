@@ -572,15 +572,64 @@ function test_key.type_only_imports(db: Sqlite.Handle): {string:{string:boolean}
   return out, ""
 end
 
---- [`test_key.type_only_imports`] of the projection at `path`.
-local function projection_type_only(path: string): {string:{string:boolean}}?, string
+--- The modules each declaration of `db` requires -- a `local type` require of a module of the tree, as
+--- internal/cosmic/hash.d.tl's of cosmic.failure -- directly or through the declarations it requires, sorted, by
+--- declaration: what the checker types the declaration by, which a test closure that holds it holds
+--- ([`test_inputs.modules`]'s `declared_modules`). A declaration that requires none has no entry.
+function test_key.declaration_modules(db: Sqlite.Handle): {string:{string}}?, string
+  local rows, trouble = db:rows("SELECT path, CAST(inflate(source) AS TEXT) FROM decls")
+  if rows == nil then return nil, tostring(trouble) end
+  local requires: mut {string:{string}} = {}
+  for _, row in ipairs(rows) do
+    -- A comment that spells a require names no module the declaration needs.
+    requires[row:text(1)] = closure_store.required_by((row:text(2):gsub("%-%-[^\n]*", "")))
+  end
+  local out: mut {string:{string}} = {}
+  for name in pairs(requires) do
+    local seen: mut {string:boolean} = {}
+    local modules: mut {string} = {}
+    local stack: mut {string} = { name }
+    while #stack > 0 do
+      local here = assert(table.remove(stack))
+      if seen[here] ~= true then
+        seen[here] = true
+        for _, required in ipairs(requires[here] or {}) do
+          if requires[required] ~= nil then
+            stack[#stack + 1] = required
+          elseif seen[required] ~= true then
+            seen[required] = true
+            modules[#modules + 1] = required
+          end
+        end
+      end
+    end
+    if #modules > 0 then
+      table.sort(modules)
+      out[name] = modules
+    end
+  end
+  return out, ""
+end
+
+--- What a closure follows of the projection beyond its modules' requires.
+local record Edges
+  --- [`test_key.type_only_imports`]
+  type_only: {string:{string:boolean}}
+  --- [`test_key.declaration_modules`]
+  declared_modules: {string:{string}}
+end
+
+--- The [`Edges`] of the projection at `path`.
+local function projection_edges(path: string): Edges?, string
   local opened, trouble = Sqlite.open(path)
   if opened == nil then return nil, path .. ": " .. tostring(trouble) end
   local db: Sqlite.Handle = opened
   local found, found_trouble = test_key.type_only_imports(db)
+  local declared, declared_trouble = test_key.declaration_modules(db)
   local _, _ = db:close()
   if found == nil then return nil, found_trouble end
-  return found, ""
+  if declared == nil then return nil, declared_trouble end
+  return { type_only = found, declared_modules = declared }, ""
 end
 
 --- The names `key_roots` and `key_own` hold ([`closure_of`]), over the
@@ -1385,7 +1434,7 @@ local function address_stores(rec: Recording, modules: {Module},
     if (m.kind == "test" or m.kind == "example") and
         not (declared ~= nil and declared.store) then
       local names = rec.closures[m.path] or
-        test_inputs.modules(m, by_path, declarations, rec.type_only)
+        test_inputs.modules(m, by_path, declarations, rec.type_only, rec.declared_modules)
       rec.closures[m.path] = names
       local effective = rec.effective[m.path]
       if effective ~= nil and effective.pure == true then
@@ -2730,17 +2779,19 @@ function test_key.gather(rec: Recording, from: Gather): string?
   for name in pairs(rec.carried) do
     if by_path[name] == nil then rec.carried[name] = nil end
   end
-  local type_only, type_only_trouble = projection_type_only(from.database)
-  if type_only == nil then return type_only_trouble end
+  local edges, edges_trouble = projection_edges(from.database)
+  if edges == nil then return edges_trouble end
+  local type_only, declared_modules = edges.type_only, edges.declared_modules
   rec.type_only = type_only
+  rec.declared_modules = declared_modules
   -- Only a sandboxed worker is held to the store and the files it is given: unsandboxed, it reads the real tree,
   -- which a key without the imports' sources would not follow.
   for _, m in ipairs(selected_modules) do
-    rec.closures[m.path] = test_inputs.modules(m, by_path, declarations, type_only)
+    rec.closures[m.path] = test_inputs.modules(m, by_path, declarations, type_only, declared_modules)
   end
   local noexec_probes: mut {string:string} = {}
   for _, m in ipairs(selected_modules) do
-    local effective = test_inputs.effective(m, by_path, declarations, type_only, rec.sandbox)
+    local effective = test_inputs.effective(m, by_path, declarations, type_only, rec.sandbox, declared_modules)
     effective.cache_paths = caches_of(rec, m)
     test_inputs.resolve(effective, tree_roots(rec))
     -- A host program the module grants comes with what it needs to start,

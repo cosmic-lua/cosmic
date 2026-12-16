@@ -404,8 +404,11 @@ local record test_state
     --- ([`test_inputs.modules`], [`internal.build.test_worker`]).
     closures: mut {string:{string}}
     --- The requires a closure does not follow, which make no module a
-    --- worker loads (`test.type_only_imports`).
+    --- worker loads ([`internal.build.test_key`]'s `type_only_imports`).
     mut type_only: {string:{string:boolean}}
+    --- The modules of the tree each declaration requires, which a
+    --- closure that holds it holds ([`internal.build.test_key`]'s `declaration_modules`).
+    mut declared_modules: {string:{string}}
     --- The same, each a set of names, made as a verdict needs one
     --- (`closure_set`).
     closure_sets: mut {string:mut {string:boolean}}

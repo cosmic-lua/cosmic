@@ -192,8 +192,7 @@ end
 --- importer's parse, which the projection does not keep of a
 --- declaration: a require of [`internal.build.syntax_analyzer`] would salt every store's
 --- address with it ([`internal.build.test_key`]'s `store_writer`). [`internal.build.tree_checks`]
---- holds the tree to declarations that require only declarations
---- (`declared`).
+--- holds the tree to declarations that require only declarations and modules of the tree (`declarations`).
 function closure_store.required_by(source: string): {string}
   local out: mut {string} = {}
   for _, pattern in ipairs({ "require%s*%(?%s*[\"']([%w_%.]+)[\"']",
@@ -751,10 +750,11 @@ end
 --- address no test's verdict need turn on, since what a test reads of a
 --- store is what its key holds of it, so this walk keeps a store whole
 --- for the checker.
---- It follows declarations alone: a module of the tree one required
---- would be neither carried nor in the address, so [`internal.build.tree_checks`]
---- (`declarations`) refuses a declaration that requires anything but
---- a declaration.
+--- It follows declarations alone: a module of the tree one requires is
+--- in `names` already, as a test closure that holds the declaration holds
+--- it ([`internal.build.test_inputs`]'s `declared_modules`), and
+--- [`internal.build.tree_checks`] (`declarations`) refuses a declaration
+--- that requires a name the tree has neither of.
 local function declared(basis: closure_store.Basis, names: {string}): {string}
   local seen: mut {string:boolean} = {}
   local out: mut {string} = {}
@@ -782,7 +782,7 @@ end
 
 --- The modules of `basis` whose stub the pure store for `names` keeps because its test names them: each of
 --- `roots` ([`type_requires`]) that the store holds and has a stub of, and each of those that a kept stub
---- requires, sorted. What the checker reads to type a snippet that requires them
+--- requires, or a declaration it requires does (as internal/cosmic/hash.d.tl requires cosmic.failure), sorted. What the checker reads to type a snippet that requires them
 --- ([`internal.build.standard_text`]), and no more: a module the test imports only otherwise keeps its
 --- bytecode, stripped, and no text.
 local function text_kept(basis: closure_store.Basis, names: {string}, roots: {string}): {string}
@@ -798,7 +798,13 @@ local function text_kept(basis: closure_store.Basis, names: {string}, roots: {st
   end
   while #stack > 0 do
     local name = table.remove(stack)
-    if name ~= nil and seen[name] ~= true and held[name] == true and basis.texts[name] ~= nil then
+    if name ~= nil and seen[name] ~= true and basis.decls[name] ~= nil then
+      -- A declaration has no stub of its own: the checker reads it, and the stubs of what it requires.
+      seen[name] = true
+      for _, required in ipairs(basis.decl_requires[name] or {}) do
+        stack[#stack + 1] = required
+      end
+    elseif name ~= nil and seen[name] ~= true and held[name] == true and basis.texts[name] ~= nil then
       seen[name] = true
       out[#out + 1] = name
       for _, required in ipairs(basis.text_edges[name] or {}) do

@@ -275,6 +275,23 @@ local function test_a_pure_store_keeps_the_stubs_of_the_modules_its_test_names(t
   assert(unnamed:close())
 end
 
+--- A declaration a kept stub requires has no stub of its own, and the stubs of the modules it requires are kept, as
+--- internal/cosmic/hash.d.tl requires cosmic.failure: the checker types the declaration by them.
+local function test_a_pure_store_keeps_the_stubs_a_kept_declaration_requires(tmp: string)
+  texted(tmp .. "/d", tmp .. "/decl.whole.db", none)
+  local basis = assert(closure_store.basis(tmp .. "/decl.whole.db", true))
+  basis.type_requires["greet_test"] = { "greet" }
+  basis.decls["raw"] = "decl raw"
+  basis.decl_requires["raw"] = { "other" }
+  basis.text_edges["greet"] = { "leaf", "raw" }
+  assert(closure_store.write(tmp .. "/decl.whole.db", tmp .. "/decl.db", texted_names, basis, nil, "greet_test"))
+  local db = assert(Sqlite.open(tmp .. "/decl.db"))
+  local rows = assert(db:rows("SELECT group_concat(path, ' ') FROM (SELECT path FROM stubs ORDER BY path)"))
+  local kept = support.nth(rows, 1):as_text(1)
+  assert(db:close())
+  assert(kept == "greet leaf other", tostring(kept))
+end
+
 --- The key follows the kept stubs, which keep every token where the source has it: a change to a kept module's
 --- declared types, a line added above it, or one added to a module its stub requires moves the address and the
 --- bytes; a comment at the end of a line it already has, or any change to a stub no kept stub requires, does not.
