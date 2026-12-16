@@ -7,6 +7,8 @@
 -- `operand_max` for any other.
 --- @kind binding
 
+local type Failure = require("cosmic.failure")
+
 local record bigint
   -- The most bytes of an operand that is neither a modulus nor an
   -- exponent.
@@ -19,8 +21,9 @@ local record bigint
   powmod: function(base: string, exponent: string, modulus: string): string
   mul: function(a: string, b: string): string
   add: function(a: string, b: string): string
-  -- a - b and "", or nil and a message when b is the larger.
-  sub: function(a: string, b: string): string?, string
+  -- a - b, or nil and a Failure (core/fail.h's cosmic_failure) when b
+  -- is the larger.
+  sub: function(a: string, b: string): (string) | (nil, Failure)
   -- a mod modulus. Raises on a zero modulus.
   mod: function(a: string, modulus: string): string
   -- -1, 0 or 1 as a is less than, equal to or greater than b.
