@@ -307,6 +307,16 @@ local function test_a_require_the_tree_does_not_hold_names_the_tree_and_its_rule
       "since the working directory does not hold the file;") ~= nil, said)
 end
 
+--- A file run whose tree would be `/` (run from `/`) is refused before anything is staged, saying what to do.
+local function test_a_file_run_from_the_root_directory_is_refused(tmp: string)
+  local root = tree_of(tmp, "lone", { ["x.tl"] = 'print("ran")\n' })
+  local result = run_in("/", root .. "/x.tl")
+  local said = tostring(result.stderr)
+  assert(result.code == 1 and result.stdout == "", said)
+  assert(said:find("x.tl: this run would build the tree of `/` (the working directory, which holds the file), " ..
+      "which cosmic does not build; run the file from its project's root", 1, true) ~= nil, said)
+end
+
 --- A refusal of another code gets no tree hint: the tree held every module the file names.
 local function test_the_tree_hint_is_left_off_a_refusal_of_another_code(tmp: string)
   local result = run_in(tree_of(tmp, "typed", { ["x.tl"] = TYPE_ERROR }), "x.tl")
