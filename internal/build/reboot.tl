@@ -1300,9 +1300,13 @@ function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
   end
   local code = reboot.guard(handle, home, argv, false, seen)
   if code == nil then
-    log:complain(closing(handle, "a lean tool was taken for a settled one"))
+    log:complain(closing(handle, "the checkout at " .. home .. " does not build this lean tool again; " ..
+        "run `bin/zig build boot` there"))
     return 3
   end
+  -- A settle that went through replaced this process; one that failed leaves a tool that runs nothing.
+  log:complain("this lean tool runs nothing until it is built again: fix what failed above, or run " ..
+      "`bin/zig build boot` in " .. home)
   return code
 end
 
