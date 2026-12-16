@@ -7,7 +7,9 @@ local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local raw = require("internal.cosmic.socket")
 
 --- The next chunk of `reader`: raises where it ended or failed.
 local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
@@ -142,6 +144,32 @@ local function test_a_refused_connection_fails_as_outside_a_run()
     local inside_text = tostring(inside_why):gsub("after %d+ ms", "after N ms")
     local outside_text = tostring(outside_why):gsub("after %d+ ms", "after N ms")
     assert(inside_text == outside_text, inside_text .. " / " .. outside_text)
+  end)
+end
+
+--- A connection the server resets (SO_LINGER 0) after reading the request
+--- fails with curl's "Recv failure" and the errno's words from cosmic's
+--- own table (patch/curl/), musl's, which are the same on Linux and macOS.
+--- The server is a raw socket, whose descriptor the test owns to reset.
+local function test_a_reset_connection_fails_with_the_same_words_on_every_os()
+  local listener <close> = assert(raw.listen({ kind = "tcp", host = "127.0.0.1", port = 0 }, 4))
+  local port = assert(raw.bound(listener:fd())).port
+  Poll.run(function()
+    local serving = Poll.spawn(function()
+      assert(Poll.wait(listener:fd(), sys.POLLIN, WAIT))
+      local accepted <close> = assert(raw.accept(listener:fd()))
+      local seen = ""
+      while not seen:find("\r\n\r\n", 1, true) do
+        assert(Poll.wait(accepted:fd(), sys.POLLIN, WAIT))
+        local chunk = assert(sys.read(accepted:fd(), 4096))
+        assert(chunk ~= "", "the client left before its request's end")
+        seen = seen .. chunk
+      end
+      assert(raw.reset_on_close(accepted:fd()))
+    end)
+    local response, why = Http.open("http://127.0.0.1:" .. tostring(port) .. "/", { timeout_ns = WAIT })
+    assert(response == nil and tostring(why) == "Recv failure: Connection reset by peer", tostring(why))
+    assert(serving:join())
   end)
 end
 
