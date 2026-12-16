@@ -443,6 +443,8 @@ end
 local record Learned
   mut code: boolean
   mut compiler: string?
+  --- The tree's writer identity ([`identity.Identities`]'s `writer`), once the compile recorded it.
+  mut writer: string?
 end
 
 --- Runs the tool written at `candidate` on a snippet that prints `cosmic ok`
@@ -569,7 +571,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   -- by its own code, and also when a stale tool rebuilt it across a
   -- change to the fingerprint's definition: it is stale by its own code,
   -- and settles on the "teal" path.
-  local learned: Learned = { code = false, compiler = nil }
+  local learned: Learned = { code = false, compiler = nil, writer = nil }
   -- Unjudged: this tool's internal.build.syntax_contracts, rules and exemptions alike,
   -- may be older than the tree's, so a module it refuses is built
   -- anyway, and the tool built here judges it again, by the tree's own,
@@ -579,6 +581,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   local result, compile_trouble = importer.compile_tree(handle,
     function(recorded: identity.Identities): string, string
       learned.compiler = recorded.compiler
+      learned.writer = recorded.writer
       local tool = Store.meta("compiler") or ""
       if settle then
         local boot_hash, _ = identity.recorded_boot_hash(handle.db)
@@ -618,8 +621,12 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   end
   local layout = build_paths.resolve(handle.root)
   local database_path = layout.projection
+  -- A stale tool whose writer is not the tree's writes a tool that builds itself again at once with the tree's
+  -- writer (`unsettled`), so it writes only what that tool runs on (`lean`), and no stamps: the settle writes both
+  -- whole.
+  local lean = not settle and not learned.code and learned.writer ~= nil and Store.meta("writer") ~= learned.writer
   local written, write_trouble =
-    writer.write_result(handle, database_path, result, learned.code)
+    writer.write_result(handle, database_path, result, learned.code, nil, nil, lean)
   if not written then
     return closing(handle, write_trouble), false
   end
@@ -630,7 +637,8 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   local carried_path = layout.carried
   -- Required here: working the stamps out takes the harness's and the
   -- importer's code, which a start that rebuilds nothing never loads.
-  local carried, carry_trouble = writer.carried(database_path, carried_path, require("internal.build.stamps").fill)
+  local stamping = if lean then nil else require("internal.build.stamps").fill end
+  local carried, carry_trouble = writer.carried(database_path, carried_path, stamping)
   if not carried then
     return closing(handle, carry_trouble), false
   end
@@ -1141,7 +1149,9 @@ function reboot.guard(handle: work.Handle, root: string,
       log:complain(closing(handle, refused))
       return 3
     end
-    local waited = serialize(handle, root, argv, reads == true)
+    -- A lean tool ([`writer.lean_key`]) holds none of what a reader asks for: a reader waits for the run that
+    -- builds it again rather than read on with it.
+    local waited = serialize(handle, root, argv, reads == true and meta_of(writer.lean_key, seen) == nil)
     if waited == read_on then
       return read_on_fresh
     end

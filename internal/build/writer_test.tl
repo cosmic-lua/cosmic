@@ -143,6 +143,40 @@ local function test_a_file_another_binary_wrote_is_rewritten(tmp: string)
   assert(#rows == 0, "a file another binary wrote must be rewritten")
 end
 
+--- A lean write holds the code a tool runs on and none of what a reader asks for, and says so: it is signed apart, so
+--- a whole write of the same result writes the file again rather than take it for itself, and that write drops the mark.
+local function test_a_lean_write_holds_the_code_alone_and_is_never_taken_for_a_whole_one(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/a"))
+  assert(Fs.write(tmp .. "/a/clock.d.tl", "--- @kind binding\nlocal record clock\n  --- Seconds since the epoch.\n" ..
+      "  now: function(): integer\nend\nreturn clock\n"))
+  local handle, result = build_and_write(tmp .. "/a", "world", tmp .. "/whole.db")
+  local whole = projected(tmp .. "/whole.db")
+  assert(writer.write_result(handle, tmp .. "/out.db", result, nil, nil, nil, true))
+  local function counts(path: string): {string:integer}
+    local db = assert(Sqlite.open(path))
+    local found: mut {string:integer} = {}
+    for _, name in ipairs({ "modules", "docs" }) do
+      local rows = assert(db:rows("SELECT count(*) FROM " .. name))
+      found[name] = support.nth(rows, 1):integer(1)
+    end
+    local marked = assert(db:rows("SELECT count(*) FROM meta WHERE key = ?1", { { text = writer.lean_key } }))
+    found["lean"] = support.nth(marked, 1):integer(1)
+    assert(db:close())
+    return found
+  end
+  local lean = counts(tmp .. "/out.db")
+  assert(lean["modules"]! > 0 and lean["docs"] == 0 and lean["lean"] == 1,
+    "lean: " .. tostring(lean["modules"]!) .. " modules, " .. tostring(lean["docs"]!) .. " docs, mark " .. tostring(lean["lean"]!))
+  assert(projected(tmp .. "/out.db") ~= whole, "a lean write is signed as the whole one")
+  assert(counts(tmp .. "/whole.db")["docs"]! > 0, "the whole write holds no docs to leave out")
+  assert(writer.write_result(handle, tmp .. "/out.db", result))
+  assert(work.close(handle))
+  local rewritten = counts(tmp .. "/out.db")
+  assert(projected(tmp .. "/out.db") == whole and rewritten["docs"]! > 0 and rewritten["lean"] == 0,
+    "a whole write took the lean file for itself: " .. tostring(projected(tmp .. "/out.db") == whole) .. " " ..
+      tostring(rewritten["docs"]) .. " " .. tostring(rewritten["lean"]))
+end
+
 --- A project's own declaration ships its documentation alongside its
 --- modules', so `cosmic docs` covers a module the project only
 --- declares.

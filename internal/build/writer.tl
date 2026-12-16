@@ -46,7 +46,14 @@ local record writer
     --- The digest of the links it signed ([`link_index.pending`]).
     links: string
   end
+
+  --- The row of `meta` a lean write ([`writer.write_result`]'s `lean`) adds to its projection, and the tool carries:
+  --- a tool that holds it holds none of what a reader asks for, and builds itself again before it answers one
+  --- ([`internal.build.reboot`]).
+  lean_key: string
 end
+
+writer.lean_key = "lean"
 
 local text = bind.text
 local blob = bind.blob
@@ -702,6 +709,11 @@ local base_key <const> = "projection_base"
 --- were parsed from ([`vendored_digest`]).
 local vendored_key <const> = "projection_vendored"
 
+--- The signature of a lean write ([`writer.write_result`]'s `lean`) of what `signature` signs whole.
+local function lean_signature(signature: string): string
+  return Hash.hex_sha256("lean\n" .. signature)
+end
+
 --- The keys of `meta` a projection names its core by, which [`reuse`] rewrites: those `project` carries from the working
 --- database, and those it records of this write.
 local carried_meta <const> =
@@ -802,6 +814,8 @@ local function usable_base(db: Sqlite.Handle, by: string, tool: string): boolean
       meta_rows("prev", "main") .. " + " .. meta_rows("main", "prev") .. " = 0 AND " ..
       "(SELECT count(*) FROM main.meta WHERE key IN ('compiler', 'runtime_basis', 'writer')) = 3 AND " ..
       named("written_by", "?1") .. " AND " .. named("compiled_by", "?2") .. " AND " ..
+      -- A lean write's rows ([`writer.write_result`]'s `lean`) leave out what a whole write would take from them.
+      "NOT EXISTS (SELECT 1 FROM prev.meta WHERE key = '" .. writer.lean_key .. "') AND " ..
       "(SELECT count(*) FROM main.meta WHERE key = '" .. base_key .. "' AND value = " ..
       "(SELECT p.value || char(10) || r.value FROM prev.meta p, main.meta r " ..
       "WHERE p.key = 'projected' AND r.key = 'receivers')) = 1 AND " ..
@@ -945,7 +959,8 @@ end
 --- in.
 local function project(handle: work.Handle,
                        result: importer.Result, pending: link_index.Pending,
-                       signature: string, by: string, based: boolean, code_signature: string): boolean, string
+                       signature: string, by: string, based: boolean, code_signature: string,
+                       lean: boolean): boolean, string
   local db = handle.db
   for _, statement in ipairs(schema.settings("out.")) do
     local ok, failure = db:exec(statement)
@@ -1028,7 +1043,10 @@ local function project(handle: work.Handle,
   if not based_on then
     return false, tostring(base_trouble)
   end
-  for _, statement in ipairs(extraction(reusing)) do
+  -- A lean write ([`writer.write_result`]) leaves out what only a reader of the tool asks for: the docs, uses and
+  -- examples, the catalog, the links, and cosmic's own bill of materials, roots and places.
+  local none: {string} = {}
+  for _, statement in ipairs(if lean then none else extraction(reusing) end) do
     local ok, failure = db:exec(statement)
     if not ok then
       return false, tostring(failure)
@@ -1036,15 +1054,17 @@ local function project(handle: work.Handle,
   end
   -- The rule behind each code of the checker that compiled, after the rows extracted from the sources: the new checker's.
   local catalog = result.catalog
-  if catalog ~= nil then
+  if catalog ~= nil and not lean then
     local written, catalog_trouble = catalog(db, "out.")
     if written == nil then
       return false, catalog_trouble
     end
   end
-  local linked, link_trouble = link_index.fill(db, pending, "out.")
-  if not linked then
-    return false, link_trouble
+  if not lean then
+    local linked, link_trouble = link_index.fill(db, pending, "out.")
+    if not linked then
+      return false, link_trouble
+    end
   end
   for _, statement in ipairs(schema.rebuild("out.")) do
     local ok, failure = db:exec(statement)
@@ -1064,7 +1084,7 @@ local function project(handle: work.Handle,
   -- sources (`insert_places`, `insert_members`) are a function of the source and of
   -- internal.build.syntax_places and internal.build.syntax_members, the code of the tool, which `boot_hash` holds.
   -- A project's tables stay empty.
-  if work.standing(handle).own then
+  if work.standing(handle).own and not lean then
     local filled, fill_trouble = bom.fill(db, handle.root, "out.")
     if not filled then
       return false, fill_trouble
@@ -1137,6 +1157,10 @@ local function project(handle: work.Handle,
       "('written_by', ?2), ('compiled_by', ?3), ('projected_code', ?4)",
     { text(signature), text(by), text(result.tool), text(code_signature) })
   if not answered then return false, tostring(answer_why) end
+  if lean then
+    answered, answer_why = db:run("INSERT INTO out.meta (key, value) VALUES ('" .. writer.lean_key .. "', '1')", {})
+    if not answered then return false, tostring(answer_why) end
+  end
   return answered, ""
 end
 
@@ -1350,9 +1374,14 @@ end
 --- waits for no run holding the rebuild lock: where one does, it leaves
 --- the projection there as it is, says so once
 --- ([`rebuild_lock.try_hold`]), and returns true
+--- @param lean for a stale tool's rebuild whose writer is not the tree's ([`internal.build.reboot`]): the tool it
+--- writes builds itself again at once with the tree's writer, so this write holds only what that tool runs on, its
+--- code, declarations and meta, and leaves out what a reader asks for (the docs, uses, links, examples, catalog,
+--- bill of materials, roots and places). It is signed apart ([`lean_signature`]) and marked ([`writer.lean_key`]),
+--- so no write takes it for a whole one.
 function writer.write_result(handle: work.Handle, out: string,
                              result: importer.Result, tree_code?: boolean,
-                             library?: link_index.Library, reader?: string): boolean, string
+                             library?: link_index.Library, reader?: string, lean?: boolean): boolean, string
   reader_held = false
   last_signed = ""
   last_links = ""
@@ -1377,6 +1406,9 @@ function writer.write_result(handle: work.Handle, out: string,
   if signature == nil then
     return false, sign_trouble
   end
+  if lean == true then
+    signature = lean_signature(signature)
+  end
   if projected_signature(out) == signature then
     local committed, commit_trouble = work.commit(handle)
     if not committed then return false, commit_trouble end
@@ -1387,7 +1419,8 @@ function writer.write_result(handle: work.Handle, out: string,
   -- What the projection holds less the rows that name the core, for a write by the tree's own writer: a C-only edit
   -- reuses the projection there rather than writing it again ([`reusable`]).
   local code_signature = ""
-  if by == identities.writer then
+  -- A lean write's file is no projection to reuse: it records no code signature.
+  if by == identities.writer and lean ~= true then
     local code, code_trouble = identity.writer_code(db)
     if code == nil then return false, code_trouble end
     local code_signed_as, code_sign_trouble = code_signed(handle, result, pending, code)
@@ -1410,7 +1443,8 @@ function writer.write_result(handle: work.Handle, out: string,
       local joined, _ = db:run("ATTACH DATABASE ?1 AS prev", { text(out) })
       based = joined == true
     end
-    local projected, project_trouble = project(handle, result, pending, signature, by, based, code_signature)
+    local projected, project_trouble = project(handle, result, pending, signature, by, based, code_signature,
+      lean == true)
     if not projected then
       local _, _ = work.rollback(handle)
       local _, _ = db:exec("DETACH out")
