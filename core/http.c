@@ -832,12 +832,9 @@ static CURLMcode pump_step (const char **which) {
 }
 
 
-/* curl's own message, without the newline it sometimes ends with.
- * TODO: a transport failure's message still carries libc's words for
- * its errno -- curl's "Recv failure: %s" and the like format it with
- * strerror_r (vendor/curl/lib/curlx/strerr.c) -- so it differs between
- * Linux and macOS; route curlx_strerror through core/errnos.h with a
- * patch record under patch/curl/ to make it the same on both. */
+/* curl's own message, without the newline it sometimes ends with. A
+ * transport failure's errno words in it ("Recv failure: %s") are
+ * core/errnos.c's, the same on every OS (patch/curl/). */
 static const char *transfer_error (struct transfer *t) {
   if (t->refusal != NULL) return t->refusal;
   if (t->errbuf[0] == '\0') return curl_easy_strerror(t->result);
