@@ -15,6 +15,7 @@ local Driver = require("internal.build.driver")
 local Fs = require("cosmic.fs")
 local ParseDerive = require("internal.build.parse_derive")
 local Scopes = require("lang.scopes")
+local RecordCalls = require("internal.build.syntax_record_calls")
 local RecordSplices = require("internal.build.syntax_record_splices")
 local SyntaxNode = require("internal.build.syntax_node")
 local Template = require("cosmic.template")
@@ -136,14 +137,18 @@ function TreeProgram.reserved(entries: {{string}}, names: {string: boolean}): st
   return Driver.reserved(entries, skipped, names)
 end
 
+--- Resolves the calls the build completes in `module` of `build` (the text of `file`) and replaces the module's text
+--- with the text resolved. Answers the splices made, the last in the source first, none where the text has no such
+--- call: a place in the text the build now holds is the source's moved by those before it ([`RecordCalls.unspliced`]).
+--- Nil and why where a call cannot be resolved.
 function TreeProgram.splice(build: Driver.Build, module: string, file: string,
-                            wanted?: function(module: string): boolean): boolean?, string
+                            wanted?: function(module: string): boolean): {RecordCalls.Splice}?, string
   local read = build:parsed(module)
   if read == nil then
     return nil, file .. ": the new checker's build has no module " .. module
   end
   if not RecordSplices.mentions(read.text) then
-    return false, ""
+    return {}, ""
   end
   -- The calls are read in a build of its own, where the module is lowered as it stands and then retired: this build has not
   -- met the module when its text is replaced, so the replacement keeps its program, and what the reading lowered of the
@@ -190,17 +195,18 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string,
   if RecordSplices.lowers(read) then
     visit(module)
   end
-  local resolved, trouble = RecordSplices.resolve(scratch, module, file, read.text)
+  local found = RecordSplices.splices(scratch, module, file, read.text)
   scratch:retire_all(function(other: Driver.Outcome): boolean
     return kept(other.module, other.text)
   end)
-  if resolved == nil then
-    return nil, trouble
+  if found.refusal ~= "" then
+    return nil, found.refusal
   end
+  local resolved = RecordCalls.spliced(read.text, found.splices)
   if resolved ~= read.text and build:replace(module, resolved) == nil then
     return nil, file .. ": the new checker's build lost the module " .. module
   end
-  return true, ""
+  return found.splices, ""
 end
 
 --- The modules each file requires, with the text they were read from. [`TreeProgram.ordered`] is asked for the same

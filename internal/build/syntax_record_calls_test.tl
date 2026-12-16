@@ -138,3 +138,16 @@ local function test_splices_ordered_from_the_last_go_in_at_their_offsets()
   assert(RecordCalls.spliced("abcdefg", splices) == "ab<early>cde<late>fg")
   assert(RecordCalls.spliced("abc", {}) == "abc")
 end
+
+local function test_a_place_in_the_spliced_text_is_moved_back_to_the_source_and_one_in_a_splice_has_none()
+  local splices: {RecordCalls.Splice} = { { at = 5, text = "<late>" }, { at = 2, text = "<early>" } }
+  -- ab<early>cde<late>fg: bytes 1 and 2 stay, 3 to 9 are the first splice, 10 to 12 are c, d and e, 13 to 18 the second
+  local moved: {{integer}} = { { 1, 1 }, { 2, 2 }, { 10, 3 }, { 12, 5 }, { 19, 6 }, { 20, 7 }, { 21, 8 } }
+  for _, pair in ipairs(moved) do
+    assert(RecordCalls.unspliced(splices, pair[1]!) == pair[2], tostring(pair[1]))
+  end
+  for _, inside in ipairs({ 3, 9, 13, 18 }) do
+    assert(RecordCalls.unspliced(splices, inside) == nil, tostring(inside))
+  end
+  assert(RecordCalls.unspliced({}, 7) == 7)
+end

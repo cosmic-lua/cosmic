@@ -169,7 +169,7 @@ local function test_a_module_without_a_call_to_resolve_is_left_as_it_is_and_one_
     { "a.tl", "local record R\n  n: integer\nend\nreturn R\n" },
     { "b.tl", "return 2\n" },
   }, {})))
-  assert(TreeProgram.splice(build, "a", "a.tl") == false and TreeProgram.splice(build, "b", "b.tl") == false)
+  assert(#assert(TreeProgram.splice(build, "a", "a.tl")) == 0 and #assert(TreeProgram.splice(build, "b", "b.tl")) == 0)
   local lacking, why = TreeProgram.splice(build, "nowhere", "nowhere.tl")
   assert(lacking == nil and why:find("nowhere.tl", 1, true) ~= nil, tostring(why))
   assert(build:parsed("a") ~= nil and not assert(build:parsed("a")).broken)
@@ -189,7 +189,7 @@ local function test_a_splice_keeps_of_what_it_lowered_in_passing_only_the_module
   local done, why = TreeProgram.splice(build, "main", "main.tl", function(name: string): boolean
     return name == "lib.b"
   end)
-  assert(done == true, why)
+  assert(done ~= nil, why)
   local scratch = build:scratch()
   -- lib.b is still to come and has calls of its own, so it is held; lib.c's turn is in another copy, so it is not
   assert(not scratch:retired("lib.b"))
@@ -199,7 +199,7 @@ local function test_a_splice_keeps_of_what_it_lowered_in_passing_only_the_module
   -- a module that names record_of and requires no resolver's module has nothing to splice, and lowers nothing
   local other = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
   other:provide(Driver.files(index))
-  assert(TreeProgram.splice(other, "lib.c", "lib/c.tl") == true)
+  assert(#assert(TreeProgram.splice(other, "lib.c", "lib/c.tl")) == 0)
   assert(not other:scratch():retired("lib.a"))
 end
 

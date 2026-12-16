@@ -20,9 +20,6 @@ local record RecordSplices
   --- splice, and the resolvers return before lowering it and all it requires. A caller that lowers what it requires
   --- first reads this, so a module with nothing to splice costs no lowering.
   lowers: function(read: Driver.Outcome): boolean
-
-  --- `source` with every call resolved, or nil and the refusal, as the compiler words one.
-  resolve: function(build: Driver.Build, module: string, file: string, source: string): string?, string
 end
 
 function RecordSplices.mentions(source: string): boolean
@@ -54,12 +51,6 @@ function RecordSplices.splices(build: Driver.Build, module: string, file: string
     return a.at > b.at
   end)
   return { splices = all, refusal = "", line = 0 }
-end
-
-function RecordSplices.resolve(build: Driver.Build, module: string, file: string, source: string): string?, string
-  local found = RecordSplices.splices(build, module, file, source)
-  if found.refusal ~= "" then return nil, found.refusal end
-  return RecordCalls.spliced(source, found.splices), ""
 end
 
 return RecordSplices
