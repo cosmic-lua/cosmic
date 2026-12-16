@@ -31,7 +31,7 @@ function eval.run(argv: {string}, name?: string): integer
   -- A chunk that requires a module of the working directory's tree is checked as a file at its root is.
   local loaded: standalone_type.Main?
   local trouble = ""
-  if require("internal.build.nearby").required({ "." }, chunk) then
+  if require("internal.build.chunk_requires").required({ "." }, chunk) then
     loaded, trouble = require("internal.build.standalone").compile_nearby(name or "-e", chunk, outcome)
   else
     loaded, trouble = require("internal.build.standalone").compile(name or "-e", chunk, nil, true, outcome)

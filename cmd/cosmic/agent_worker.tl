@@ -45,7 +45,7 @@ local Fs = require("cosmic.fs")
 local Host = require("cosmic.agent.host")
 local Json = require("cosmic.json")
 local McpModule = require("cosmic.agent.mcp_module")
-local Nearby = require("internal.build.nearby")
+local Nearby = require("internal.build.chunk_requires")
 local Pipeline = require("internal.build.pipeline")
 local Rewrite = require("lang.rewrite")
 local Sandbox = require("cosmic.sandbox")
@@ -315,7 +315,7 @@ end
 local record Loading
   --- Whether it may require the standard library's modules (`cosmic.*`).
   cosmic: boolean
-  --- The trees whose modules it may require ([`internal.build.nearby`]).
+  --- The trees whose modules it may require ([`internal.build.chunk_requires`]).
   roots: {string}
   --- The modules of those trees the checker read, by module ([`Pipeline.Options.nearby`]).
   found: mut {string: Pipeline.Nearby}

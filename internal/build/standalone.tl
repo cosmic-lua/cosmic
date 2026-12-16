@@ -355,13 +355,13 @@ function standalone.runs_alone(file: string, source: string): boolean
 end
 
 --- `source`, a chunk of `cosmic -e` named `file`, checked as a file at the root of the working directory's tree is, and compiled to a
---- loaded chunk: it requires that tree's modules ([`internal.build.nearby`]) as well as `cosmic.*` and the tool's own, and each it
+--- loaded chunk: it requires that tree's modules ([`internal.build.chunk_requires`]) as well as `cosmic.*` and the tool's own, and each it
 --- reaches is checked with it and runs at its first `require`. Not cached: the modules it reaches may change under it.
 --- `outcome` as [`standalone.code`] says.
 function standalone.compile_nearby(file: string, source: string, outcome?: importer.Outcome):
     standalone.Main?, string
   local Pipeline = require("internal.build.pipeline")
-  local Nearby = require("internal.build.nearby")
+  local Nearby = require("internal.build.chunk_requires")
   local options, trouble = Pipeline.alone()
   if options == nil then
     return nil, file .. ": " .. trouble

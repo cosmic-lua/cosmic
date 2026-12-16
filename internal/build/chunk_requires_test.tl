@@ -1,7 +1,7 @@
---- The files of a tree's modules ([`internal.build.nearby`]): [`Nearby.find`] leaves the binary's to it, and [`Nearby.file`]
+--- The files of a tree's modules ([`internal.build.chunk_requires`]): [`Nearby.find`] leaves the binary's to it, and [`Nearby.file`]
 --- reads any module's file, as Host.check does in cosmic's own tree ([`Nearby.own`]).
 local Fs = require("cosmic.fs")
-local Nearby = require("internal.build.nearby")
+local Nearby = require("internal.build.chunk_requires")
 local sys = require("cosmic.sys")
 
 --- A `cosmic.*` module with a file in the tree is the binary's to `find`, and the tree's to `file`.

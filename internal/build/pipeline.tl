@@ -96,7 +96,7 @@ local record Pipeline
     --- are told.
     mut lax?: boolean
     --- The modules of the working directory's tree that the checked text requires, by module, each its file and its
-    --- text: what `standard` read of the tree ([`internal.build.nearby`]), and so what the text is checked with and what runs
+    --- text: what `standard` read of the tree ([`internal.build.chunk_requires`]), and so what the text is checked with and what runs
     --- with it. Their bodies are checked as the text's are, and their Lua written beside its own
     --- ([`Pipeline.Alone.nearby`]). nil where `standard` reads only `cosmic.*` modules.
     mut nearby?: {string: Nearby}
