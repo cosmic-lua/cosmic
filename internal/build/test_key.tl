@@ -1140,6 +1140,13 @@ function test_key.program_of(rec: Recording): string
   if program == nil then
     program = declared_key.program_identity(digests_of(rec), tool_of(rec))
     rec.program = program
+    -- Now the seed a worker hands on can hold the program's identity too.
+    -- The launcher is keyed at Proc.executable(), the program at the
+    -- path confine.itself() grants, which may be its real path.
+    local executable, _ = Proc.executable()
+    if rec.launcher_seed ~= nil and executable ~= nil then
+      rec.launcher_seed = declared_key.launcher_seed(digests_of(rec), executable, tool_of(rec)[1])
+    end
   end
   return program
 end
@@ -3463,7 +3470,7 @@ end
 --- the worker may run this program whole ([`tool_use`]), so a `cosmic
 --- test` it starts takes it rather than read and hash the program again.
 --- No key holds it ([`test_key.worker_environment`]): it says only what
---- the key's own `launcher` already says, by what `lstat` said of the file,
+--- the key's own `launcher` and `program` already say, by what `lstat` said of the file,
 --- which a run that finds the file otherwise reads.
 local function launcher_env(s: Starting): {string:string}
   local seed = s.rec.launcher_seed
