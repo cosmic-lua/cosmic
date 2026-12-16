@@ -3,8 +3,6 @@
 --- beyond their closure are in cosmic/store_handles_test.tl.
 
 local Child = require("cosmic.child")
-local Fs = require("cosmic.fs")
-local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local test_child = require("internal.build.test_child")
@@ -130,29 +128,4 @@ local function test_the_searcher_loads_bytecode_stored_as_it_is_or_deflated_and_
   local result = assert(Child.run(started.argv, started.options))
   assert(result.code == 0, tostring(result.stderr))
   assert(assert(result.stdout):find("stored\n", 1, true))
-end
-
---- A seal with no path, in a process whose cache is the test's own: the
---- file is `<cache>/cosmic/sandbox/<digest>.db` and its bytes are the
---- digest's.
-local sealing <const> = [[
-local Store = require("cosmic.store")
-
-return function(): integer
-  print(assert(Store.seal({ "cosmic.codec" })))
-  return 0
-end
-]]
-
-local function test_a_seal_without_a_path_lands_in_the_cache(tmp: string)
-  local script = tmp .. "/sealing.tl"
-  assert(Fs.write(script, sealing))
-  local started = Test.cosmic({ "--standalone", script },
-    { env = { XDG_CACHE_HOME = tmp .. "/cache", TMPDIR = tmp },
-      stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
-  local result = assert(Child.run(started.argv, started.options))
-  assert(result.code == 0, tostring(result.stderr))
-  local digest = (assert(result.stdout):gsub("%s+$", ""))
-  local bytes = assert(Fs.read(tmp .. "/cache/cosmic/sandbox/" .. digest .. ".db"))
-  assert(Hash.hex_sha256(bytes) == digest)
 end

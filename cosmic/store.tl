@@ -699,8 +699,8 @@ end
 --- the same file. A module's `source` is among the rows -- an error's
 --- line is read from it -- so an edit to a comment moves the digest; the
 --- tests that name a module, and its compile key, do not. It is written whole or not at all.
---- With no `path` it goes to `<cache>/sandbox/<digest>.db` under
---- [`Fs.cache_dir`], where a file of that digest is its own content.
+--- It is written at `path`: the caller owns it, and removes it once no
+--- run needs it.
 ---
 --- `opts.data = false` leaves out the time zones, CA roots and web files
 --- that `names` would otherwise carry.
@@ -726,7 +726,7 @@ end
 ---
 ---     local names = Store.closure({ "cosmic.json" })
 ---     local digest = assert(Store.seal(names, "json.db"))
-function Store.seal(names: {string}, path?: string,
+function Store.seal(names: {string}, path: string,
                     opts?: Store.SealOptions): (string) | (nil, Failure)
   local script = if opts ~= nil then opts.extra else nil end
   if #names == 0 and script == nil then
@@ -816,21 +816,7 @@ function Store.seal(names: {string}, path?: string,
       return nil, tostring(read_trouble)
     end
     local digest = Hash.hex_sha256(bytes)
-    local target = path
-    if target == nil then
-      -- TODO: prune this directory: nothing removes a sealed database
-      -- once its run is over, so it grows with every distinct program
-      -- sealed with no path (`cosmic sandbox` seals into a directory of
-      -- its own, removed after the run). The test runner (internal.build.test)
-      -- should own it, deleting what no recorded run names, once it seals
-      -- through this.
-      local dir, dir_trouble = Fs.cache_dir("sandbox")
-      if dir == nil then
-        return nil, tostring(dir_trouble)
-      end
-      target = dir .. "/" .. digest .. ".db"
-    end
-    local saved, save_trouble = Fs.write(target, bytes)
+    local saved, save_trouble = Fs.write(path, bytes)
     if not saved then
       return nil, tostring(save_trouble)
     end
