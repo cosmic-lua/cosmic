@@ -2908,6 +2908,52 @@ local function program_of(argv: {string}, relaunch: Proc.Relaunch?, file: boolea
   return { path = path, link_name = link_name, link_real = link_real }
 end
 
+--- Why a start under `nest` cannot map the libraries of a program it
+--- starts, or "": `files` ([`Rules.loaders`]) hold a dynamic ELF, whose
+--- loader maps the libraries beside it (libc.so.6 beside
+--- ld-linux-x86-64.so.2) to run them, and the grant of `paths` nearest
+--- above that directory (each named beneath `base` and by its real path)
+--- gives no `x`. Under `nest` the root's binds hold what Landlock would,
+--- and each bind without `x` is mounted noexec, which refuses that
+--- mapping: the program would fail to load its first library. A musl
+--- loader is its libc, which the start grants `rx`, so it is left be.
+--- Best-effort: libraries elsewhere (RUNPATH, another multiarch
+--- directory, a cap's bind beneath the grant) are not looked at.
+local function nest_unmapped(files: {string}, paths: {Rules.Path}, base: string): string
+  for _, file in ipairs(files) do
+    local head = ""
+    local fd, _ = sys.open(file, sys.O_RDONLY | sys.O_NONBLOCK)
+    if fd ~= nil then
+      local read, _ = sys.read(fd, 4)
+      head = read or ""
+      local _, _ = sys.close(fd)
+    end
+    local found = if head == "\x7fELF" then Rules.interpreter(file) else nil end
+    local loader: string? = nil
+    if found ~= nil then
+      local real, _ = sys.realpath(found.path)
+      loader = real
+    end
+    if loader ~= nil and not Fs.basename(loader):find("^ld%-musl") then
+      local libraries = Fs.dirname(loader)
+      local nearest, run = "", false
+      for _, grant in ipairs(paths) do
+        local real, _ = sys.realpath(named(grant.path, base))
+        if grant.from == nil and real ~= nil and beneath(libraries, real) and #real >= #nearest then
+          nearest, run = real, lettered(grant.letters, "x") or (#real == #nearest and run)
+        end
+      end
+      if not run then
+        return file .. " is a dynamic program, whose loader " .. loader .. " maps the libraries in " ..
+          libraries .. " to run them, which a root cannot hold once \"nest\" gives up Landlock: a grant " ..
+          "without x is mounted noexec; add the \"programs\" profile, or grant " .. libraries ..
+          " rx, or start a static program"
+      end
+    end
+  end
+  return ""
+end
+
 --- The root [`held_to`] builds under `isolate` file, binding the database
 --- from `database_bound` where it is given: false with no `isolate`
 --- file, nil and why where the root cannot hold what `merged` grants.
@@ -3119,6 +3165,10 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local path, link_name, link_real = program.path, program.link_name, program.link_real
   local files, loader_trouble = Rules.loaders(path, base, given_env(merged))
   if files == nil then return nil, loader_trouble end
+  if nest then
+    local unmapped = nest_unmapped(files, Rules.paths(merged), (assert(base, "nest starts in a directory")))
+    if unmapped ~= "" then return unplanned(unmapped) end
+  end
   -- What the program needs to start is the starter's need, not a right
   -- of the program's: the start grants a host program and each
   -- interpreter its start reads (a `#!` line's, the ELF loader, the
