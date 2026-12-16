@@ -1034,7 +1034,10 @@ static int store_trusted_prefix (lua_State *L) {
     lua_pushnil(L);
     lua_pushliteral(L, "a host program or a core run against a database "
                        "carries only its own core, not the portable prefix "
-                       "a portable program is made from");
+                       "a portable program is made from: build with --host "
+                       "for a program of this host, or with a portable cosmic "
+                       "(a release, or bin/cosmic in cosmic's checkout) for "
+                       "one that runs on every system");
     return 2;
   }
   uint64_t length = artifact->portable.prefix_length;
