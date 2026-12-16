@@ -16,6 +16,7 @@ local Json = require("cosmic.json")
 local _ = require("internal.build.tool_fake")
 local logger = require("internal.build.logger")
 local work = require("internal.build.work")
+local writer = require("internal.build.writer")
 local sys = require("cosmic.sys")
 local identity = require("internal.build.identity")
 local code_identity = require("internal.build.code_identity")
@@ -752,6 +753,25 @@ local function test_a_project_run_holds_the_tool_to_the_checkout_it_was_built_fr
   -- In the checkout itself the verb's own guard checks, not this.
   local inside = reboot.checkout_exit(argv, checkout, own)
   assert(inside == nil, tostring(inside))
+end
+
+--- Only a lean tool is held back before its command runs, and one whose checkout is gone refuses rather than run
+--- with what it lacks.
+local function test_a_lean_tool_runs_nothing_before_it_builds_itself_again(tmp: string)
+  local checkout = tmp .. "/checkout"
+  assert(Fs.mkdirs(checkout .. "/core"))
+  local built_from = assert(tree.built_from(checkout))
+  local argv: {string} = { "help" }
+  local whole: reboot.Seen = { tool = tmp .. "/cosmic", environment = {}, meta = { built_from = built_from } }
+  assert(reboot.lean_exit(argv, whole) == nil, "a tool that is not lean was held back")
+  assert(Fs.remove_tree(checkout))
+  local lean: reboot.Seen = { tool = tmp .. "/cosmic", environment = {},
+    meta = { built_from = built_from, [writer.lean_key] = "1" } }
+  local code, said = complaints(function(): string
+    return tostring(reboot.lean_exit(argv, lean))
+  end)
+  assert(code == "3", code)
+  assert(said:find("lean", 1, true) ~= nil, said)
 end
 
 --- While another run holds the checkout's rebuild lock -- a `cosmic test`

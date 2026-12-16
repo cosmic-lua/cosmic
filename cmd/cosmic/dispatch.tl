@@ -568,6 +568,11 @@ function Dispatch.main(argv: {string}): integer
   if word == "--profile" then
     return profiled(argv, Dispatch.main)
   end
+  -- A lean tool (internal.build.writer's `lean_key`) builds itself again before anything else runs on it.
+  if require("cosmic.store").meta("lean") ~= nil then
+    local lean = require("internal.build.reboot").lean_exit(argv)
+    if lean ~= nil then return lean end
+  end
   -- `run`, `eval` and `version` name the pages `cosmic help run`, `help eval` and `help version`, so each word is
   -- taken as its page's short form: `eval` as `-e`, `version` as `--version` and `run <file>` as `<file>`.
   local second_word = argv[2]

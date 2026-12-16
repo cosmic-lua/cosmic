@@ -93,6 +93,10 @@ local marker = "COSMIC_REBOOTED"
 --- tool may rebuild. A `marker` without it, which a tool from before it
 --- set, holds for any tool.
 local marker_tool = "COSMIC_REBOOTED_TOOL"
+
+--- What [`reboot.start_check`] names its candidate by, the path it runs: a lean candidate ([`reboot.lean_exit`]) runs
+--- the check's snippet as it is, since building itself again there would wait on the lock the rebuild holds.
+local start_checking = "COSMIC_START_CHECK"
 local every_core <const> = "cores"
 
 --- Whether this process let go of the `marker` it was entered with
@@ -133,7 +137,7 @@ local function unsettled(seen?: reboot.Seen): boolean
   local written_by = meta_of("written_by", seen)
   local compiled_by = meta_of("compiled_by", seen)
   local carried = meta_of("compiler", seen)
-  return written_by == nil or written_by ~= meta_of("writer", seen) or
+  return written_by == nil or written_by ~= meta_of("writer", seen) or meta_of(writer.lean_key, seen) ~= nil or
     compiled_by == nil or carried == nil or not stamped(seen) or
     compiled_by ~= require("internal.build.code_identity").coded(GrammarMode.tool(carried))
 end
@@ -145,7 +149,7 @@ local function only_unstamped(seen?: reboot.Seen): boolean
   local written_by = meta_of("written_by", seen)
   local compiled_by = meta_of("compiled_by", seen)
   local carried = meta_of("compiler", seen)
-  return written_by ~= nil and written_by == meta_of("writer", seen) and
+  return written_by ~= nil and written_by == meta_of("writer", seen) and meta_of(writer.lean_key, seen) == nil and
     compiled_by ~= nil and carried ~= nil and not stamped(seen) and
     compiled_by == require("internal.build.code_identity").coded(GrammarMode.tool(carried))
 end
@@ -462,6 +466,7 @@ function reboot.start_check(candidate: string): string?
   -- Nor the marks of this reboot, which name this tool, not the candidate.
   environment[marker] = nil
   environment[marker_tool] = nil
+  environment[start_checking] = candidate
   local result, failure = Child.run({ candidate, "-e", "print(\"cosmic ok\")" },
     { env = environment, timeout_ns = Clock.seconds(60), stdout = "capture", stderr = "capture" })
   if result == nil then
@@ -620,11 +625,12 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
       "the tree did not build, so no tool is written from it"), moved
   end
   local layout = build_paths.resolve(handle.root)
-  local database_path = layout.projection
   -- A stale tool whose writer is not the tree's writes a tool that builds itself again at once with the tree's
   -- writer (`unsettled`), so it writes only what that tool runs on (`lean`), and no stamps: the settle writes both
-  -- whole.
+  -- whole. The lean projection is written beside the projection, which a reader of it still finds whole, and goes
+  -- once the tool is carried from it.
   local lean = not settle and not learned.code and learned.writer ~= nil and Store.meta("writer") ~= learned.writer
+  local database_path = if lean then layout.projection .. ".lean" else layout.projection end
   local written, write_trouble =
     writer.write_result(handle, database_path, result, learned.code, nil, nil, lean)
   if not written then
@@ -639,6 +645,9 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   -- importer's code, which a start that rebuilds nothing never loads.
   local stamping = if lean then nil else require("internal.build.stamps").fill end
   local carried, carry_trouble = writer.carried(database_path, carried_path, stamping)
+  if lean then
+    local _, _ = Fs.remove(database_path)
+  end
   if not carried then
     return closing(handle, carry_trouble), false
   end
@@ -1257,6 +1266,44 @@ local function checkout_of(seen?: reboot.Seen): string?, tree.Standing?
   local standing = tree.checkout(built, tool)
   if standing == nil then return nil, nil end
   return built, standing
+end
+
+--- Builds a lean tool ([`writer.lean_key`]) again before it runs `argv`, whatever the verb and wherever it is run:
+--- it holds none of what a reader or a program asks for (docs, links, CA roots, notices), so no path that goes on
+--- unchecked, a run in a project or one that finds the working database busy among them, may run with it. Waits
+--- for the rebuild lock and settles in the checkout the tool was built from ([`reboot.guard`]), re-entering `argv`.
+--- Nil for a tool that is not lean; else the exit code, having said why.
+function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
+  if meta_of(writer.lean_key, seen) == nil then
+    return nil
+  end
+  local checked = if seen ~= nil then seen.environment[start_checking] else sys.getenv(start_checking) end
+  local running = if seen ~= nil then seen.tool else Proc.executable() end
+  if checked ~= nil and checked == running then
+    return nil
+  end
+  local home, standing = checkout_of(seen)
+  if home == nil or standing == nil then
+    log:complain("this tool is a lean one, written to build itself again, and the checkout it was built from " ..
+        "is gone; run `bin/zig build boot` there")
+    return 3
+  end
+  local handle, open_trouble = work.open(home, nil, "building a lean tool again before " .. (argv[1] or "the command"))
+  if handle == nil then
+    log:complain(open_trouble)
+    return 1
+  end
+  local staged, stage_trouble = work.stage(handle, standing)
+  if staged == nil then
+    log:complain(closing(handle, stage_trouble))
+    return 1
+  end
+  local code = reboot.guard(handle, home, argv, false, seen)
+  if code == nil then
+    log:complain(closing(handle, "a lean tool was taken for a settled one"))
+    return 3
+  end
+  return code
 end
 
 --- Boots every core for a command that needs one the running tool lacks,
