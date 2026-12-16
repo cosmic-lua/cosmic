@@ -1,5 +1,5 @@
---- A grant beneath one that gives `w` or `c`, reached through a link
---- there, is refused (core/sandbox_rules.c's `cosmic_grant_open`): a program
+--- A grant beneath one that gives `c` (or, bound, is writable), reached
+--- through a link there, is refused (core/sandbox_rules.c's `cosmic_grant_open`): a program
 --- held to the writable grant may have planted the link, which would
 --- redirect the nested grant to a file no grant gives (D052). Beneath
 --- any other grant, a grant is reached through no link that leads out
@@ -145,4 +145,34 @@ local function test_a_link_out_of_a_grant_is_not_followed_unless_the_systems(tmp
     local why = ChildPolicy.refused(at.probe, { grants = grants("tools") }, at.work)
     assert(why:find("which leads out of grant " .. at.work, 1, true) ~= nil, why)
   end
+end
+
+--- A grant that gives `w` and not `c` makes, renames and removes no file
+--- under Landlock, so it plants no link (core/sandbox_rules.c's
+--- `cosmic_grant_writers`): the system's links beneath it, which may
+--- climb (/etc/os-release's `../usr/lib/os-release`), are followed, as
+--- beneath a grant that writes nothing. Beneath one that gives `c` they
+--- are refused, since a program held to it may have put them there.
+local function test_a_grant_that_writes_but_creates_nothing_plants_no_link(tmp: string)
+  -- The system's link: root's, in a directory only root writes.
+  if sys.geteuid() ~= 0 then Test.skip("only root makes a link the system's") end
+  local at = ChildPolicy.nest_placed(tmp)
+  local work = at.work .. "/written"
+  assert(Fs.mkdirs(work .. "/etc"))
+  assert(Fs.mkdirs(work .. "/usr"))
+  assert(Fs.write(work .. "/usr/f", "real\n"))
+  assert(sys.symlink("../usr", work .. "/etc/lib"))
+  -- Writable by the user a root caller's program runs as, which the
+  -- grant's `w` asks; `etc`, which holds the link, by root alone.
+  assert(sys.chmod(work, 0x1ff))
+  assert(sys.chmod(work .. "/etc", 0x1ed))
+  local function grants(letters: string): {Sandbox.Grant}
+    return { { path = at.probe, letters = "rx" }, { path = at.work, letters = "r" },
+      { path = work, letters = letters }, { path = work .. "/etc/lib/f", letters = "r" } }
+  end
+  local read = ChildPolicy.under(at.probe, { grants = grants("rw") }, at.work, { "cat", work .. "/usr/f" })
+  assert(read.code == 0 and read.said == "real\n", tostring(read.code) .. ": " .. read.said)
+  local why = ChildPolicy.refused(at.probe, { grants = grants("rwc") }, at.work)
+  assert(why:find("reached through link " .. work .. "/etc/lib, beneath grant " .. work .. ", which gives c", 1, true) ~=
+      nil, why)
 end
