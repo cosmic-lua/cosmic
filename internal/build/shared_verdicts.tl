@@ -34,6 +34,7 @@ local compress = require("internal.cosmic.compress")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
+local raw_text = require("internal.cosmic.text")
 local bind = require("internal.build.bind")
 local plural = require("internal.build.plural")
 local shared_sqlite = require("internal.build.shared_sqlite")
@@ -158,6 +159,7 @@ local declared <const> = cache_formats.declared
 local stores <const> = cache_formats.stores
 
 local text = bind.text
+local packed_text = raw_text.packed
 
 --- Where the cache is: `COSMIC_VERDICT_CACHE` when it names a path,
 --- else `verdicts.db` in `Fs.cache_dir("verdicts")`, made if missing, or
@@ -202,19 +204,10 @@ local schema <const> = cache_formats.verdicts
 --- distances are small and few. What comes before the tab is carried as it is. Only a binary of this module's code
 --- reads a row it packs: every verdict's key holds that code ([`internal.build.test_key`]'s `key_code`), so one that spelled
 --- every line apart reaches none of these rows. This packs one line, a module's: the runner packs each as it spells
---- it ([`internal.build.test`]'s `take_hits`), once a run.
+--- it ([`internal.build.test`]'s `take_hits`), once a run, so it is the core's ([`internal.cosmic.text`]'s `packed`): the
+--- runner is serial, and a pattern rewrite of every row was 4.9 s of a full run's runner (0.7 s in C).
 function shared_verdicts.packed_line(whole: string): string
-  return (whole:gsub("([^\t\n]*)\t([^\n]*)\n", function(head: string, lines: string): string
-    local last = 0
-    local spelled = lines:gsub("(%d+)(%+?)(%d*)", function(first_digits: string, plus: string,
-                                                           more_digits: string): string
-      local first = math.tointeger(tonumber(first_digits)) or 0
-      local distance = first - last
-      last = if more_digits == "" then first else first + (math.tointeger(tonumber(more_digits)) or 0) end
-      return tostring(distance) .. plus .. more_digits
-    end)
-    return head .. "\t" .. spelled .. "\n"
-  end))
+  return packed_text(whole)
 end
 
 --- `hits` packed a line at a time. `known` holds each line already packed, by the whole of its text, path and

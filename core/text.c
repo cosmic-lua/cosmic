@@ -653,12 +653,81 @@ static int text_line_set (lua_State *L) {
   return 1;
 }
 
+/* Reads the decimal digits at `*at` as `packed` does: the integer they
+ * spell, or 0 where they name more than the largest one. Moves `*at` past
+ * every digit. */
+static lua_Integer packed_digits (const char *s, size_t end, size_t *at) {
+  size_t i = *at;
+  lua_Unsigned v = 0;
+  int over = 0;
+  while (i < end && s[i] >= '0' && s[i] <= '9') {
+    unsigned d = (unsigned)(s[i] - '0');
+    if (v > ((lua_Unsigned)LUA_MAXINTEGER - d) / 10) over = 1;
+    else v = v * 10 + d;
+    i++;
+  }
+  *at = i;
+  return over ? 0 : (lua_Integer)v;
+}
+
+/* `packed(text)`: `text` with each line that holds a tab and ends with a
+ * newline rewritten after its first tab: each integer that opens a run
+ * there (digits, then optionally `+` and any digits) spelled as its
+ * distance, wrapping as Lua integers do, from the last integer the run
+ * before it ended on (0 before the first), the rest of the line as it is. Every other line is kept as it is. A run's
+ * end is its first plus the digits after its `+`, or its first alone. */
+static int text_packed (lua_State *L) {
+  size_t len = 0;
+  const char *s = luaL_checklstring(L, 1, &len);
+  luaL_Buffer b;
+  luaL_buffinit(L, &b);
+  size_t at = 0;
+  while (at < len) {
+    const char *newline = memchr(s + at, '\n', len - at);
+    size_t end = newline != NULL ? (size_t)(newline - s) : len;
+    const char *tab = memchr(s + at, '\t', end - at);
+    if (newline == NULL || tab == NULL) {
+      luaL_addlstring(&b, s + at, (newline != NULL ? end + 1 : len) - at);
+      at = newline != NULL ? end + 1 : len;
+      continue;
+    }
+    size_t i = (size_t)(tab - s) + 1;
+    luaL_addlstring(&b, s + at, i - at);
+    lua_Unsigned last = 0;
+    while (i < end) {
+      if (s[i] < '0' || s[i] > '9') {
+        luaL_addchar(&b, s[i]);
+        i++;
+        continue;
+      }
+      lua_Integer first = packed_digits(s, end, &i);
+      char spelled[32];
+      int n = snprintf(spelled, sizeof spelled, LUA_INTEGER_FMT, (lua_Integer)((lua_Unsigned)first - last));
+      luaL_addlstring(&b, spelled, (size_t)n);
+      last = (lua_Unsigned)first;
+      if (i < end && s[i] == '+') {
+        luaL_addchar(&b, '+');
+        i++;
+        size_t more_at = i;
+        lua_Integer more = packed_digits(s, end, &i);
+        luaL_addlstring(&b, s + more_at, i - more_at);
+        if (i > more_at) last = (lua_Unsigned)first + (lua_Unsigned)more;
+      }
+    }
+    luaL_addchar(&b, '\n');
+    at = end + 1;
+  }
+  luaL_pushresult(&b);
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"base64", text_base64},
   {"hex", text_hex},
   {"line_set", text_line_set},
   {"lines", text_lines},
   {"newlines", text_newlines},
+  {"packed", text_packed},
   {"runs", text_runs},
   {"sort", text_sort},
   {"unbase64", text_unbase64},

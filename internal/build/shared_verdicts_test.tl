@@ -295,6 +295,47 @@ local function test_a_row_is_kept_as_its_text_is(tmp: string)
   shared_verdicts.close(cache)
 end
 
+--- What packed_line wrote while it was a pattern rewrite in Lua, which the core's packing is to match byte for byte.
+local function packed_in_lua(whole: string): string
+  return (whole:gsub("([^\t\n]*)\t([^\n]*)\n", function(head: string, lines: string): string
+    local last = 0
+    local spelled = lines:gsub("(%d+)(%+?)(%d*)", function(first_digits: string, plus: string,
+                                                           more_digits: string): string
+      local first = math.tointeger(tonumber(first_digits)) or 0
+      local distance = first - last
+      last = if more_digits == "" then first else first + (math.tointeger(tonumber(more_digits)) or 0) end
+      return tostring(distance) .. plus .. more_digits
+    end)
+    return head .. "\t" .. spelled .. "\n"
+  end))
+end
+
+local function test_packing_matches_the_lua_rewrite_it_replaced()
+  local cases = {
+    "", "\n", "a.tl -\t\n", "a.tl -\t3+2,16,20+1\n", "no tab\n", "a.tl -\t5\nb.tl -\t2,9+\n",
+    "a.tl -\t9,3,4+1\n", "tab\tno newline 4,5", "a\tb\t7,8+2\n", "x\t99999999999999999999,3\n",
+    "x\t9223372036854775807,1+9223372036854775807,5\n",
+    "x\t9223372036854775808,1\n", "x\t18446744073709551616,1\n", "x\t5,9223372036854775807+1,3\n", "x\t007+03,x9\n", "\t1\n\t1\n",
+  }
+  for _, case in ipairs(cases) do
+    local got, want = shared_verdicts.packed_line(case), packed_in_lua(case)
+    assert(got == want, string.format("%q: %q, not %q", case, got, want))
+  end
+  local alphabet = "0123456789+,\t\nab-"
+  local seed = 7
+  for _ = 1, 2000 do
+    local parts: mut {string} = {}
+    for _ = 1, 40 do
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      local at = seed % #alphabet + 1
+      parts[#parts + 1] = alphabet:sub(at, at)
+    end
+    local case = table.concat(parts)
+    local got, want = shared_verdicts.packed_line(case), packed_in_lua(case)
+    assert(got == want, string.format("%q: %q, not %q", case, got, want))
+  end
+end
+
 local function test_a_row_the_runner_packed_is_kept_as_it_packed_it(tmp: string)
   local cache = assert(shared_verdicts.open(tmp .. "/cache/verdicts.db"))
   local spelled = "a.tl 0123456789abcdef\t3+2,16,20+1\n"
