@@ -104,7 +104,10 @@ require("internal.build.zig_fetch").install(cache, cache .. "/install", "v", "ho
     assert(line_of(lines) == "started")
     local result, _ = Child.wait_any({ child }, Clock.ms(100))
     assert(result == nil, "creation bypassed the held gate")
-    assert(table.concat(assert(Fs.list(cache)), " ") == ".scratch-gate")
+    -- Patch.prepare dates its tree's use before it looks for it: the stamp is no scratch.
+    local held = table.concat(assert(Fs.list(cache)), " ")
+    local expected = if patch then "^%.scratch%-gate lib%-%x+%.used$" else "^%.scratch%-gate$" end
+    assert(held:match(expected) ~= nil, held)
     release(gate)
     assert(line_of(lines) == "finished")
     assert(assert(child:wait(finish_ns)).ok)

@@ -687,6 +687,25 @@ local function test_retire_unused_removes_a_stamp_whose_directory_is_gone(tmp: s
   assert(left == ".retired lib-1111111111111111 lib-1111111111111111.used lib-2222222222222222.used other.used", left)
 end
 
+--- In the patched vendor trees' directory, [`Zig.PATCHED_TREE`] names the trees alone -- a hyphenated name's too --
+--- and not the manifests, the scratch, or the gate: only a stale tree and its stamp go.
+local function test_retire_unused_takes_only_stale_patched_trees(tmp: string)
+  local now = Clock.now_ns() // Clock.seconds(1)
+  local key = string.rep("ab", 32)
+  for _, name in ipairs({ "sqlite-ext-" .. key, "lua-" .. key, ".scratch.abc", "short-abc" }) do
+    assert(Fs.mkdirs(tmp .. "/" .. name))
+    assert(Fs.write(tmp .. "/" .. name .. ".used", ""))
+    assert(sys.utimensat(tmp .. "/" .. name .. ".used", nil, nil, now - 40 * 24 * 3600, 0))
+  end
+  assert(Fs.write(tmp .. "/manifest-" .. key .. ".tsv", ""))
+  assert(Fs.write(tmp .. "/.scratch-gate", ""))
+  local removed = Zig.retire_unused(tmp, "", Zig.PATCHED_TREE, now)
+  assert(table.concat(removed, " ") == "lua-" .. key .. " sqlite-ext-" .. key, table.concat(removed, " "))
+  local left = table.concat(assert(Fs.list(tmp)), " ")
+  assert(left == ".retired .scratch-gate .scratch.abc .scratch.abc.used manifest-" .. key .. ".tsv short-abc " ..
+      "short-abc.used", left)
+end
+
 --- Beside an install, the pattern for patched libraries names `lib-<key>` alone: not zig's own `lib`, a stamp, or
 --- anything else the install holds.
 local function test_retire_unused_takes_only_stale_patched_libraries(tmp: string)

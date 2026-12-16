@@ -91,6 +91,8 @@ local record Zig
     pin: Pin
     host: string
   end
+
+  PATCHED_TREE: string
 end
 
 local log = Log.new("bin/zig")
@@ -325,6 +327,10 @@ end
 --- another checkout still names is used by that checkout's runs, which date it again.
 local UNUSED_S <const> = 30 * 24 * 3600
 
+--- The pattern of a tree internal/build/patch.tl writes, `<name>-<key>`, the key a sha256 in hex, for
+--- [`Zig.retire_unused`]: not its manifests, its scratch or a stamp.
+Zig.PATCHED_TREE = "^[%w_.%-]+%-" .. string.rep("%x", 64) .. "$"
+
 --- How long a pass over a directory spares it after the one before.
 local SPARED_S <const> = 24 * 3600
 
@@ -353,12 +359,13 @@ end
 
 --- Removes from `dir` each directory whose name `pattern` matches, but `keep`, that no run has used for thirty days
 --- ([`Zig.mark_used`]), with its stamp: the installs no pin names any more under the zig cache, the patched libraries
---- no record set names beside an install, or the patched vendor trees no build names. A directory with no stamp is dated now, so one from before stamps lives
---- thirty days from the first pass that sees it. One is renamed aside before it is removed and put back if a run dated
---- it in the meantime, so a run that dates its use before it reads the directory is never left without it; one a pass
---- that died left aside is removed once that pass's pid is gone, and a stamp whose directory is gone once it is thirty
---- days old. A pass runs at most once a day per `dir`, dated by `dir/.retired`, and only once `now` (seconds) is past
---- that. Nothing here fails a run: what cannot be removed stays.
+--- no record set names beside an install, or the patched vendor trees no build names. A directory with no stamp is
+--- dated now, so one from before stamps lives thirty days from the first pass that sees it. One is renamed aside before
+--- it is removed and put back at once if a run dated it in the meantime, so a run that dates its use before it reads
+--- the directory finds it, unless its read falls in the moment between that rename and the putting back, which only a
+--- directory unused for thirty days can see. One a pass that died left aside is removed once that pass's pid is gone,
+--- and a stamp whose directory is gone once it is thirty days old. A pass runs at most once a day per `dir`, dated by
+--- `dir/.retired`, and only once `now` (seconds) is past that. Nothing here fails a run: what cannot be removed stays.
 --- Returns the names it removed.
 function Zig.retire_unused(dir: string, keep: string, pattern: string, now: integer): {string}
   local removed: mut {string} = {}
@@ -389,8 +396,9 @@ function Zig.retire_unused(dir: string, keep: string, pattern: string, now: inte
       local of = name:sub(1, -6)
       local age = stamp_age(path, now)
       if of ~= keep and of:match(pattern) ~= nil and age ~= nil and age > UNUSED_S then
-        local there, _ = sys.lstat(dir .. "/" .. of)
-        if there == nil then
+        -- A run may date and write it meanwhile; its tree, then with no stamp, is dated by the next pass.
+        local there, _, errno = sys.lstat(dir .. "/" .. of)
+        if there == nil and errno == sys.ENOENT then
           local _, _ = Fs.remove(path)
         end
       end
@@ -988,9 +996,6 @@ function Zig.watched_build(root: string, command: function(): {string}?,
   end
 end
 
---- A tree internal/build/patch.tl writes is `<name>-<key>`, the key a sha256 in hex.
-local PATCHED_TREE <const> = "^[%w_.%-]+%-" .. string.rep("%x", 64) .. "$"
-
 --- Writes every vendored tree with its patch records applied, as
 --- [`internal/build/patch.tl`] does, into `project`'s `cosmic-vendor` directory, by
 --- running that script on this same binary standalone; and the manifest
@@ -1015,7 +1020,7 @@ local function patch(root: string, project: string): string?, string
     return nil, "internal/build/patch.tl failed"
   end
   local text = result.stdout or ""
-  local _ = Zig.retire_unused(directory .. "/cosmic-vendor", "", PATCHED_TREE, Clock.now_ns() // Clock.seconds(1))
+  local _ = Zig.retire_unused(directory .. "/cosmic-vendor", "", Zig.PATCHED_TREE, Clock.now_ns() // Clock.seconds(1))
   local manifest = directory .. "/cosmic-vendor/manifest-" .. Hash.hex_sha256(text) .. ".tsv"
   local stored, _ = Fs.read(manifest)
   if stored == text then return manifest, "" end
