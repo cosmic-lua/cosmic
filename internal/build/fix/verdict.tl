@@ -125,7 +125,7 @@ function verdict.key(inputs: verdict.Inputs): string?, string
     add(part)
   end
   local digest, why = hasher:digest()
-  if digest == nil then return nil, why end
+  if digest == nil then return nil, tostring(why) end
   return Codec.hex(digest), ""
 end
 

@@ -1352,8 +1352,8 @@ local class HashingWriter is Stream.Hashing
       self.closed = true
       local digest, digest_trouble = self.hasher:digest()
       if digest == nil then
-        self.failure = digest_trouble
-        return nil, digest_trouble
+        self.failure = tostring(digest_trouble)
+        return nil, self.failure
       end
       self.result = digest
     end

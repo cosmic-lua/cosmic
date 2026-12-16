@@ -357,18 +357,23 @@ local function test_the_c_heap_counts_its_blocks_and_refusals()
     assert(held_blocks == blocks + 1 and held_bytes > bytes, "a decoder holds its window")
   end
   assert_c_heap(bytes, blocks, "a collected decoder")
-  -- Some run grants the userdata and refuses the window: the decoder
-  -- returns nil and a message for that refused C allocation.
+  -- Some run grants the userdata and refuses the window alone: the
+  -- decoder returns nil and a Failure for that refused C allocation,
+  -- which is a Lua table, so every allocation after the one refused is
+  -- granted.
   local answered = false
+  -- Made before any refusal, so a refused allocation is the decoder's.
+  local function decoder_said(): string
+    local made, trouble = raw_compress.inflater("raw")
+    if made == nil then return trouble.message end
+    return ""
+  end
   for after = 0, 100 do
-    testing.fail_allocations(after)
-    -- The core's own inflater, which reports the refusal in words:
-    -- Compress.decoder's Failure is a Lua table, and no Lua allocation
-    -- is granted until allow_allocations.
-    local ok, made, trouble = pcall(raw_compress.inflater, "raw")
+    testing.fail_allocations(after, true)
+    local ok, said = pcall(decoder_said)
     local refused = testing.allow_allocations()
-    if ok and made == nil then
-      assert(trouble == "compress: out of memory", tostring(trouble))
+    if ok and said ~= "" then
+      assert(said == "compress: out of memory", said)
       assert(refused >= 1, "the refused window is counted")
       answered = true
       break

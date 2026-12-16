@@ -197,7 +197,7 @@ local function test_incremental_hmac_is_finished_by_digest()
   mac:update("abc")
   assert(mac:digest() == Hash.hmac("sha256", "key", "abc"))
   Test.raises(function() mac:update("more") end)
-  Test.raises(function() mac:digest() end)
+  Test.raises(function() local _, _ = mac:digest() end)
   Test.raises(function() local _, _ = Hash.hmac_hasher("nonesuch" as Hash.Algorithm, "key") end) -- checked: cast_refused
   do local _abandoned <close> = assert(Hash.hmac_hasher("sha256", "key")) end
 end
@@ -205,8 +205,8 @@ end
 local function test_incremental_hmac_throws_naming_the_finished_hasher()
   local mac = assert(Hash.hmac_hasher("sha256", "key"))
   assert(mac:digest())
-  local ok, trouble = pcall(function(): string?, string
-    return mac:digest()
+  local ok, trouble = pcall(function()
+    local _, _ = mac:digest()
   end)
   assert(not ok and tostring(trouble):find("hash: the hasher is finished", 1, true) ~= nil, tostring(trouble))
   local updated = pcall(mac.update, mac, "more") -- checked: alternatives_as_value
@@ -228,12 +228,12 @@ local function test_incremental_hmac_raises_on_an_unknown_algorithm()
   assert(tostring(trouble):find("hash: no such digest algorithm", 1, true), tostring(trouble))
 end
 
-local function test_incremental_hmac_answers_an_empty_error()
+local function test_incremental_hmac_answers_no_failure()
   local mac, trouble = Hash.hmac_hasher("sha256", "key")
   assert(mac ~= nil and trouble == nil, trouble)
   mac:update(fox)
   local code, dtrouble = mac:digest()
-  assert(code == Hash.hmac("sha256", "key", fox) and dtrouble == "", dtrouble)
+  assert(code == Hash.hmac("sha256", "key", fox) and dtrouble == nil, dtrouble)
 end
 
 local function test_a_closed_incremental_hmac_is_finished()
@@ -244,7 +244,7 @@ local function test_a_closed_incremental_hmac_is_finished()
     kept = mac
   end
   Test.raises(function() kept:update("more") end)
-  Test.raises(function() kept:digest() end)
+  Test.raises(function() local _, _ = kept:digest() end)
   -- Closing a finished one is harmless too.
   do
     local mac <close> = assert(Hash.hmac_hasher("sha3-256", "key"))
@@ -262,7 +262,7 @@ local function test_an_incremental_hmac_revived_by_a_finalizer_is_finished()
   local kept = assert(revived_hasher[1], "the finalizer ran")
   revived_hasher[1] = nil
   Test.raises(function() kept:update("abc") end)
-  Test.raises(function() kept:digest() end)
+  Test.raises(function() local _, _ = kept:digest() end)
 end
 
 --- Two incremental HMACs under different keys, fed alternately, do not
@@ -421,10 +421,7 @@ local function test_hasher_throws_after_digest()
     hasher:update("more")
   end)
   assert(not ok and tostring(trouble):find("finished", 1, true) ~= nil)
-  local ok2 = pcall(function(): string?, string -- checked: alternatives_as_value
-    return hasher:digest()
-  end)
-  assert(not ok2)
+  Test.raises(function() local _, _ = hasher:digest() end)
 end
 
 local function test_hasher_raises_on_an_unknown_algorithm()
@@ -434,12 +431,12 @@ local function test_hasher_raises_on_an_unknown_algorithm()
     tostring(trouble))
 end
 
-local function test_hasher_and_digest_carry_an_empty_error()
+local function test_hasher_and_digest_carry_no_failure()
   local hasher, trouble = Hash.hasher("sha256")
   assert(hasher ~= nil and trouble == nil, trouble)
   hasher:update("abc")
   local digest, dtrouble = hasher:digest()
-  assert(digest == Hash.digest("sha256", "abc") and dtrouble == "", dtrouble)
+  assert(digest == Hash.digest("sha256", "abc") and dtrouble == nil, dtrouble)
 end
 
 local function test_a_hasher_revived_by_a_finalizer_is_finished()
@@ -456,7 +453,7 @@ local function test_a_hasher_revived_by_a_finalizer_is_finished()
     return nil -- checked: any_use
   end)
   assert(not ok and tostring(why):find("finished", 1, true) ~= nil, tostring(why))
-  Test.raises(function() kept:digest() end)
+  Test.raises(function() local _, _ = kept:digest() end)
 end
 
 local function test_a_closed_hasher_is_finished()
@@ -467,7 +464,7 @@ local function test_a_closed_hasher_is_finished()
     kept = hasher
   end
   Test.raises(function() kept:update("more") end)
-  Test.raises(function() kept:digest() end)
+  Test.raises(function() local _, _ = kept:digest() end)
   -- Closing a digested hasher is harmless too.
   do
     local hasher <close> = assert(Hash.hasher("unsafe-md5"))

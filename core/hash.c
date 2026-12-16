@@ -64,15 +64,13 @@ static void abort_hasher (struct hasher *h) {
 }
 
 /* Returns, for the hasher on top of the stack set up with `status`, the
- * hasher and "" on success, otherwise nil and a message. */
+ * hasher on success, otherwise nil and a Failure. */
 static int started (lua_State *L, struct hasher *h, bool ok) {
   if (!ok) {
     abort_hasher(h);
-    lua_pushnil(L);
-    lua_pushstring(L, "hash: the hasher failed to start");
-    return 2;
+    return cosmic_failure(L, "hash: the hasher failed to start");
   }
-  return cosmic_succeeded(L);
+  return 1;
 }
 
 /* Raises for `name`, which names no digest algorithm: for "md5" and
@@ -133,12 +131,10 @@ static int hasher_digest (lua_State *L) {
   out_len = finished;
   abort_hasher(h); /* releases the context; the hasher is finished */
   if (ok != 1) {
-    lua_pushnil(L);
-    lua_pushstring(L, "hash: the hasher failed to finish");
-    return 2;
+    return cosmic_failure(L, "hash: the hasher failed to finish");
   }
   lua_pushlstring(L, (const char *)out, out_len);
-  return cosmic_succeeded(L);
+  return 1;
 }
 
 /* `__close` and `__gc` alike: abandons an unfinished digest. A

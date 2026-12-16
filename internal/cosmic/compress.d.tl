@@ -1,8 +1,10 @@
 -- Streaming compression codecs at the Lua boundary, as the core
 -- provides them. cosmic/compress.tl documents the contract. Every
--- fallible function returns `value, ""` on success and `nil, error` on
--- failure.
+-- fallible function returns the value, or nil and a Failure
+-- (core/fail.h's cosmic_failure).
 --- @kind binding
+
+local type Failure = require("cosmic.failure")
 
 local record compress
   -- A codec, which cosmic.compress wraps as a Stream.Transform.
@@ -10,16 +12,16 @@ local record compress
     userdata
 
     -- Feeds a chunk, returning at most `max_bytes` bytes of output (a
-    -- decoder's default 1 MiB; an encoder returns everything). nil,
-    -- error on corrupt data; the stream is finished after an error, and
+    -- decoder's default 1 MiB; an encoder returns everything). nil and a
+    -- Failure on corrupt data; the stream is finished after an error, and
     -- after a raise inside the call (out of memory). Raises when
     -- `max_bytes` is not positive, and on a finished stream.
-    update: function(Stream, chunk: string, max_bytes?: integer): string?, string
+    update: function(Stream, chunk: string, max_bytes?: integer): (string) | (nil, Failure)
     -- No more input: returns the remaining output, which for a decoder
     -- is only what follows its drained output (in practice ""). Raises
     -- while [`pending()`] is true, and on a finished stream. For a
-    -- decoder, nil, error if the compressed stream ended early.
-    finish: function(Stream): string?, string
+    -- decoder, nil and a Failure if the compressed stream ended early.
+    finish: function(Stream): (string) | (nil, Failure)
     -- Decoder only: whether the end of the compressed data was seen.
     done: function(Stream): boolean
     -- Decoder only: whether the last call stopped at its output limit,
@@ -35,21 +37,21 @@ local record compress
 
   -- Both raise on a format other than "raw", "zlib" or "gzip"; the
   -- deflater also on a level outside 0 to 10.
-  inflater: function(format: string): Stream?, string
-  deflater: function(format: string, level?: integer): Stream?, string
+  inflater: function(format: string): (Stream) | (nil, Failure)
+  deflater: function(format: string, level?: integer): (Stream) | (nil, Failure)
   -- Raises when `max_memory` is not positive.
-  xz_decoder: function(max_memory?: integer): Stream?, string
-  bz2_decoder: function(): Stream?, string
+  xz_decoder: function(max_memory?: integer): (Stream) | (nil, Failure)
+  bz2_decoder: function(): (Stream) | (nil, Failure)
   -- Raises when `max_window` is under 1024.
-  zstd_decoder: function(max_window?: integer): Stream?, string
+  zstd_decoder: function(max_window?: integer): (Stream) | (nil, Failure)
   -- Raises on a level outside 1 to 19 or a negative `size`. With a `size`,
   -- the frame declares it as its content size, its window is held to
   -- core/unzstd.h's limit, and input of another size fails.
-  zstd_encoder: function(level?: integer, size?: integer): Stream?, string
+  zstd_encoder: function(level?: integer, size?: integer): (Stream) | (nil, Failure)
   -- Raises on a preset outside 0 to 9.
-  xz_encoder: function(preset?: integer, extreme?: boolean): Stream?, string
+  xz_encoder: function(preset?: integer, extreme?: boolean): (Stream) | (nil, Failure)
   -- Raises on a level outside 1 to 9.
-  bz2_encoder: function(level?: integer): Stream?, string
+  bz2_encoder: function(level?: integer): (Stream) | (nil, Failure)
   -- The running CRC-32 (IEEE) of `data`; pass the previous value as `crc`
   -- to continue it. Raises when `crc` is outside 0 to 0xffffffff.
   crc32: function(data: string, crc?: integer): integer
