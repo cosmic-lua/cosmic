@@ -109,7 +109,8 @@ local record Placed
   mut newlines: integer
   mut blank: boolean
   --- The column of the source its line is measured from: its own, or for the operand that takes the line of an
-  --- operator that moved, that operator's, where the operand takes its place.
+  --- operator that moved, that operator's, where the operand takes its place; for the token or comment that takes the
+  --- line of a deleted `;` ([`without_semicolons`]), that `;`'s.
   mut from: integer
   --- Whether it is the comma this layer adds to a table, which is no token of the source.
   comma: boolean
@@ -259,10 +260,19 @@ local function without_semicolons(placed: {Placed}): {Placed}
   local owed: Placed? = nil
   for _, one in ipairs(placed) do
     if one.item.kind == "token" and one.item.text == ";" then
-      if one.newlines > 0 and owed == nil then owed = one end
+      local first = owed
+      if one.newlines > 0 and first == nil then
+        owed = one
+      elseif first ~= nil and one.blank then
+        -- A blank line before a later `;` of the run is the author's too: the run keeps one if any of it has one.
+        first.blank = true
+      end
     else
       if owed ~= nil and one.newlines == 0 then
         one.newlines, one.blank, one.from = owed.newlines, owed.blank, owed.from
+      elseif owed ~= nil and owed.blank then
+        -- The run ends its line: the item after it has a break of its own, and keeps the run's blank line.
+        one.blank = true
       end
       owed = nil
       out[#out + 1] = one
@@ -299,12 +309,13 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
     return Continuation.column(cursor, t)
   end
 
-  --- The column a comment on a line of its own begins at.
-  local function comment_column(item: Trivia.Item, prev_token: integer): integer
+  --- The column a comment on a line of its own begins at, measured from the column `from` of the source: its own, or
+  --- for a comment that took the line of a deleted `;` ([`without_semicolons`]), that `;`'s.
+  local function comment_column(item: Trivia.Item, from: integer, prev_token: integer): integer
     local at = item.token
     local x = Lexer.x(tokens, at)
     -- The end of the file has no code to line up with: its column is where the last line ended.
-    if item.x == x and Lexer.kind(tokens, at) ~= "$EOF$" then
+    if (from == x or item.x == x) and Lexer.kind(tokens, at) ~= "$EOF$" then
       -- A `;` is deleted ([`without_semicolons`]), so the comment lines up with the token after it.
       local lined = at
       while Lexer.text(tokens, lined) == ";" do
@@ -322,7 +333,7 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
     elseif levels.starts[at] == true then
       shift = token_column(at, prev_token) - (x - 1)
     end
-    return math.max(0, item.x - 1 + shift)
+    return math.max(0, from - 1 + shift)
   end
 
   -- The tokens a break is due before whether or not the source has one: the statements that share a line, and the
@@ -409,7 +420,7 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
       put(gap(source, before, one, roled, cursor.plan))
     end
     if starts_line then
-      local column = if item.kind == "comment" then comment_column(item, prev_token) else
+      local column = if item.kind == "comment" then comment_column(item, one.from, prev_token) else
         token_column(item.token, prev_token) end
       put((" "):rep(column))
     end
