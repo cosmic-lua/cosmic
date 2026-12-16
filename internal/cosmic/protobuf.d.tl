@@ -4,8 +4,8 @@
 --- @kind binding
 
 local record protobuf
-  -- The types cosmic/protobuf/init.tl names Field, Varint, Message, Kind and Writer and documents, declared here because a
-  -- declaration may require only declarations, and the userdata below must say what they are where they are declared.
+  -- The types cosmic/protobuf/init.tl names Field, Varint, Message, Kind and Writer and documents, declared here
+  -- because the userdata below must say what they are where they are declared.
 
   -- One field as it is on the wire.
   record Field

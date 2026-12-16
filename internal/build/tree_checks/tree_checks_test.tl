@@ -724,8 +724,9 @@ local function test_a_helper_holding_a_string_of_source_or_on_one_line_is_found(
   assert(found[2]:find("^internal/build/a_test.tl:9: one is copied token for token in internal/build/b_test.tl:9 %(one%)"), found[2])
 end
 
---- A declaration that requires only declarations passes; one that requires a module is refused.
-local function test_a_declaration_that_requires_a_module_is_refused(dir: string)
+--- A declaration that requires only declarations or modules of the tree passes; one that requires a name the tree
+--- does not hold is refused.
+local function test_a_declaration_that_requires_what_the_tree_lacks_is_refused(dir: string)
   local db = fixture.database(dir, {
     ["internal/build/base.d.tl"] = source("--- @kind binding", "local record base", "  x: integer", "end", "return base"),
   })
@@ -742,8 +743,19 @@ local function test_a_declaration_that_requires_a_module_is_refused(dir: string)
       "return raw"),
   })
   found = tree_declares.declarations(db)
-  assert(#found == 1 and found[1]:find("^internal%.build%.raw requires internal%.build%.thing, which is no " ..
-      "declaration") ~= nil, table.concat(found, "\n"))
+  assert(#found == 0, table.concat(found, "\n"))
+  db = fixture.database(dir, {
+    ["internal/build/raw.d.tl"] = source(
+      "--- @kind binding",
+      "local type thing = require(\"internal.build.gone\")",
+      "local record raw",
+      "  t: thing",
+      "end",
+      "return raw"),
+  })
+  found = tree_declares.declarations(db)
+  assert(#found == 1 and found[1]:find("^internal%.build%.raw requires internal%.build%.gone, which is no " ..
+      "declaration or module") ~= nil, table.concat(found, "\n"))
 end
 
 --- The files held to earn no note are the public standard library's:

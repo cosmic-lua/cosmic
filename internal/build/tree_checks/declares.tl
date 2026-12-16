@@ -154,29 +154,36 @@ function tree_declares.requirers(db: Build, rules?: {string: Restriction}): {str
   return out
 end
 
---- Each declaration of `db` that requires a name no declaration of `db`
+--- Each declaration of `db` that requires a name no declaration or module of `db`
 --- covers, as `<declaration> requires <name>`: a closure store
---- follows a declaration's requires among declarations alone
---- ([`internal.build.closure_store`]'s `declared`), so a module one required would
---- be neither carried nor in the store's address.
+--- follows a declaration's requires among declarations ([`internal.build.closure_store`]'s `declared`),
+--- and a test closure that holds a declaration holds the modules it requires
+--- ([`internal.build.test_inputs`]'s `declared_modules`); a name neither covers would be neither carried nor in
+--- the store's address.
 function tree_declares.declarations(db: Build): {string}
   local rows, trouble = db:rows(
     "SELECT path, CAST(inflate(source) AS TEXT) FROM decls ORDER BY path")
   if rows == nil then
     return { "reading the declarations: " .. tostring(trouble) }
   end
-  local declared: mut {string:boolean} = {}
+  local covered: mut {string:boolean} = {}
   for _, row in ipairs(rows) do
-    declared[row:text(1)] = true
+    covered[row:text(1)] = true
+  end
+  local modules, modules_trouble = db:rows("SELECT path FROM modules WHERE kind NOT IN ('test', 'example')")
+  if modules == nil then
+    return { "reading the modules: " .. tostring(modules_trouble) }
+  end
+  for _, row in ipairs(modules) do
+    covered[row:text(1)] = true
   end
   local out: mut {string} = {}
   for _, row in ipairs(rows) do
     for _, name in ipairs(closure_store.required_by(row:text(2))) do
-      if declared[name] ~= true then
-        out[#out + 1] = row:text(1) .. " requires " .. name .. ", which is no declaration: " ..
-          "a closure store follows a declaration's requires among declarations alone " ..
-          "(internal/build/closure_store.tl's `declared`), so declare what it needs of " .. name ..
-          " in a declaration, or teach the store to follow a module"
+      if covered[name] ~= true then
+        out[#out + 1] = row:text(1) .. " requires " .. name .. ", which is no declaration or module of the tree: " ..
+          "a test closure carries a declaration's requires only where the tree has them " ..
+          "(internal/build/test_inputs.tl's `declared_modules`), so require a declaration or module of the tree"
       end
     end
   end
