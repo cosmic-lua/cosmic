@@ -301,7 +301,8 @@ function HeldRun.run(argv: {string}, start: Child.Options, opts?: HeldRun.Option
   -- changed: a field Child.Options gains is left out of this copy, and so not given to the start.
   local options: Child.Options = { env = start.env, cwd = start.cwd,
     fds = start.fds, capture_limit = start.capture_limit, process_group = start.process_group,
-    ends_with_parent = start.ends_with_parent, timeout_ns = start.timeout_ns, sandbox = start.sandbox,
+    ends_with_parent = start.ends_with_parent, timeout_ns = start.timeout_ns, grace_ns = start.grace_ns,
+    sandbox = start.sandbox,
     policy = start.policy, layers = start.layers, credentials = start.credentials,
     relay_log = if notes ~= nil then notes[2] else start.relay_log end, tailscale = start.tailscale,
     stdin = plumbing.streams[0], stdout = plumbing.streams[1], stderr = plumbing.streams[2] }
