@@ -809,7 +809,6 @@ local function test_from_makes_the_native_form_of_a_built_program(tmp: string)
   assert(Fs.mkdirs(tmp .. "/cmd/digest"))
   assert(Fs.write(tmp .. "/cmd/digest/main.tl", [[
 local Hash = require("cosmic.hash")
-local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 return function(): integer
   print(Hash.hex_sha256(assert(Store.own_database())))
