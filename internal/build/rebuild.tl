@@ -135,11 +135,20 @@ end
 
 local last_refused: mut {string} = {}
 local last_held = ""
+local last_apart = ""
 
 --- The files the last build this process made with [`rebuild.here`] refused, for what they hold or for requiring one
 --- that was, by their paths from the project's root: none where it built, or before it ran.
 function rebuild.refused(): {string}
   return last_refused
+end
+
+--- The refusals of the last build this process made with [`rebuild.here`] where it refused only files apart from the
+--- tool ([`refusals.apart_only`]: a scratch script at the root, another app under `cmd/`), as [`refusals.text`] words
+--- them: that build wrote the projection all the same and returned true, its refused files in [`rebuild.refused`]. A
+--- caller that named none of them goes on, saying so; "" where the build refused nothing, or other files too.
+function rebuild.apart(): string
+  return last_apart
 end
 
 --- Why the last build this process made with [`rebuild.here`] left the
@@ -173,6 +182,7 @@ end
 local function project(root: string, verb: string, start: boolean, carried?: string): boolean, string
   last_refused = {}
   last_held = ""
+  last_apart = ""
   local found, found_trouble = where(root, carried)
   if found == nil then return false, found_trouble end
   if unchecked(root) then
@@ -242,7 +252,12 @@ local function project(root: string, verb: string, start: boolean, carried?: str
     local file = line:match("^([^:\n]+)") or line
     last_refused[#last_refused + 1] = file
   end
-  if #unexpected > 0 then
+  -- In cosmic's own tree, files apart from the tool refuse nothing the rest of the tree is made of: the projection is written without them, and
+  -- the caller says why they were left out.
+  -- Only cosmic's own tree has files apart from its program: a fixture's flat modules at its root are its program.
+  local apart = found.standing.own and refusals.apart_only(unexpected, result.refusal_roots)
+  if apart then last_apart = refusals.text(unexpected, result.refusal_roots or {}) end
+  if #unexpected > 0 and not apart then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, result.compiled, result.cached, "FAIL")
     local _, _ = work.close(handle)
     if start then return false, refusals.text(unexpected, result.refusal_roots or {}) end
@@ -265,7 +280,8 @@ local function project(root: string, verb: string, start: boolean, carried?: str
   local written, write_trouble = writer.write_recorded(handle, projection, result, started, staged, reader)
   -- Keyed again over the plan this build made, the one the next stage finds, and the links the write signed.
   local signed = writer.signed()
-  local made_key = if written and not writer.held() and signed.signature ~= "" and #result.left_out == 0 then
+  local made_key = if written and not writer.held() and signed.signature ~= "" and #result.left_out == 0 and
+      #unexpected == 0 then
     run_stamp.key(handle.db, root, found.standing.own, tool, run_stamp.whole, signed.links) else nil end
   local _, _ = work.close(handle)
   if not written then return false, write_trouble end

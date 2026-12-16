@@ -135,3 +135,21 @@ local function test_only_uncarried_files_refused_leave_the_tool_whole()
   local own = { "cmd/cosmic/x.tl: the compiler refused it\ncmd/cosmic/x.tl:1:1: wrong (code): fix" }
   assert(not refusals.uncarried_only(own, { ["cmd/cosmic/x.tl"] = { 1 } }), "the tool's own app")
 end
+
+--- A tree whose refusals are all of files apart from the tool (a root script, another app) is whole but for them; a test,
+--- the tool's own app, or no refusal is not.
+local function test_only_apart_files_refused()
+  local apart = {
+    "scratch.tl: the compiler refused it\nscratch.tl:1:1: wrong (code): fix",
+    "cmd/foo/main.tl: not compiled: it requires scratch, which did not build",
+  }
+  assert(refusals.apart_only(apart, { ["scratch.tl"] = { 1 }, ["cmd/foo/main.tl"] = { 1 } }))
+  assert(not refusals.apart_only(apart, nil), "a result with no roots")
+  assert(not refusals.apart_only({}, {}), "no refusal")
+  local test = { "internal/build/one_test.tl: the compiler refused it" }
+  assert(not refusals.apart_only(test, { ["internal/build/one_test.tl"] = { 1 } }), "a test")
+  local own = { "cmd/cosmic/x.tl: the compiler refused it" }
+  assert(not refusals.apart_only(own, { ["cmd/cosmic/x.tl"] = { 1 } }), "the tool's own app")
+  assert(not refusals.apart_only(apart, { ["scratch.tl"] = { 1 }, ["internal/build/mid.tl"] = { 1 } }),
+    "a module the tool carries held out")
+end
