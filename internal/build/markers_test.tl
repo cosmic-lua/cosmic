@@ -124,3 +124,27 @@ local function test_a_marker_a_line_holds_twice_loses_only_what_is_stale()
   assert(once == text("f() -- checked: any_use") or once == text("-- checked: any_use", "f()"), once)
   assert(Markers.counts(once, "a.tl")["checked any_use"] == 1)
 end
+
+local function test_a_line_that_lost_its_marker_is_named_with_the_marker()
+  local before = "local a = m.x -- checked: map_field\nlocal b = 1\nprint(m.y) -- checked: map_field\n"
+  -- the `print(m.y)` lost its marker; a line moved down by one is the same line
+  local after = "local a = m.x -- checked: map_field\n\nlocal b = 1\nprint(m.y)\n"
+  local lost = Markers.lost(before, after, "a.tl")
+  assert(#lost == 1 and lost[1]!.line == 4 and lost[1]!.marker == "-- checked: map_field" and not lost[1]!.alone,
+    tostring(#lost))
+  -- the author's words before the marker stay on the line, and are not told
+  local prose = Markers.lost("f(a.b) -- why -- checked: map_field\n", "f(a.b) -- why\n", "a.tl")
+  assert(#prose == 1 and prose[1]!.marker == "-- checked: map_field", tostring(#prose))
+  -- a count lowered is a loss; a line whose code changed, or a text with no markers before, is none
+  local lowered = Markers.lost("f(a.b, c.d) -- checked: map_field*2\n", "f(a.b, c.d) -- checked: map_field\n", "a.tl")
+  assert(#lowered == 1 and lowered[1]!.marker == "-- checked: map_field*2", tostring(#lowered))
+  assert(#Markers.lost("f(a.b) -- checked: map_field\n", "f(a[\"b\"])\n", "a.tl") == 0)
+  assert(#Markers.lost("f(a.b)\n", "f(a.b)\n", "a.tl") == 0)
+  -- a code line added or taken away leaves its lines unpaired: no line is named for it
+  assert(#Markers.lost("x = t.f -- checked: map_field\n", "x = t.f\nx = t.f -- checked: map_field\n", "a.tl") == 0)
+  -- a marker on a line of its own holds the line below, and is told so; one that moved to the line's end is no loss
+  local alone = Markers.lost("-- checked: map_field\nf(a.b)\n", "f(a.b)\n", "a.tl")
+  assert(#alone == 1 and alone[1]!.line == 1 and alone[1]!.alone and alone[1]!.marker == "-- checked: map_field",
+    tostring(#alone))
+  assert(#Markers.lost("-- checked: map_field\nf(a.b)\n", "f(a.b) -- checked: map_field\n", "a.tl") == 0)
+end
