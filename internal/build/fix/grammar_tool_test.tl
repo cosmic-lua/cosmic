@@ -29,8 +29,15 @@ local function test_a_tree_the_new_checker_refuses_fails_in_its_words(tmp: strin
     assert(not failed.ok, out)
     assert(out:find("a.tl:1:", 1, true) ~= nil and out:find("): ", 1, true) ~= nil, out)
     assert(out:find('  1 | local x: integer = "no"\n    |                    ^', 1, true) ~= nil, out)
-    assert(out:find("fix: the tree not building, ", 1, true) ~= nil, out)
+    assert(out:find("fix: the tree not building (a.tl refused; why above), ", 1, true) ~= nil, out)
   end
+  -- A file at the root of a project that is not cosmic's own is of its program, not apart from it: a run that names
+  -- another file still fails for it.
+  assert(Fs.write(root .. "/b.tl", "local y: integer = 1\n\nreturn y\n"))
+  local named = Test.cosmic({ "fix", "--check", "b.tl" }, { cwd = root, env = Test.environment(),
+    stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(120) })
+  local other = assert(Child.run(named.argv, named.options))
+  assert(not other.ok and (other.stdout or ""):find("the tree not building (a.tl refused", 1, true) ~= nil, other.stdout)
   assert(Fs.write(root .. "/a.tl", "local x: integer = 1\n\nreturn x\n"))
   local passed, out = fix_new(root, false)
   assert(passed.ok, out)
@@ -215,7 +222,7 @@ local function test_the_layout_failure_is_on_a_failing_summary(tmp: string)
   assert(Fs.write(root .. "/typed.tl", 'local y: integer = "no"\n\nreturn y\n'))
   local failed, said = fix_new(root, true)
   assert(not failed.ok, said)
-  assert(said:find("lays them out), the tree not building, ", 1, true) ~= nil, said)
+  assert(said:find("lays them out), the tree not building (typed.tl refused; why above), ", 1, true) ~= nil, said)
   assert(said:find("fix: 1 Teal file is not laid out (`cosmic fix <paths>` lays them out)", 1, true) ~= nil, said)
   assert(said:find("fix: FAIL  not laid out  new.tl", 1, true) ~= nil, said)
   local fixed, wrote = fix_new(root, false)

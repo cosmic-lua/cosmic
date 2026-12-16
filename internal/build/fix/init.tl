@@ -1843,6 +1843,27 @@ local function find_unbuilt(ctx: Fix)
     local built, why = rebuild.here("fix", true)
     if not built then unbuilt = why end
     fresh = built and rebuild.held() == ""
+    -- A build that refused only files apart from the tool (a scratch script at the root, another app) wrote the
+    -- projection without them: the run fails for them only where it names one, and says why they were left out.
+    local apart = rebuild.apart()
+    if built and apart ~= "" then
+      local root = assert(ctx.root)
+      local refused: mut {string: boolean} = {}
+      for _, file in ipairs(rebuild.refused()) do
+        refused[file] = true
+      end
+      local named = false
+      for _, file in ipairs(picked.files) do
+        local under_root = under(root, file)
+        if under_root ~= nil and refused[under_root] == true then named = true end
+      end
+      if named then
+        unbuilt = apart
+      else
+        log:say("fix: note: the build left out files apart from the tool that it refused; this run names none of " ..
+            "them, so it goes on without them:\n" .. apart)
+      end
+    end
   end
   ctx.unbuilt = unbuilt
   ctx.fresh = fresh
@@ -2271,6 +2292,26 @@ end
 
 --- Says each failure, finding and change, then the summary.
 --- @return integer The exit code: 0 when nothing is left to fix
+--- What the summary of a run the build refused names as its cause: the files the build refused, the first few by name,
+--- else the first line of why it failed.
+local function unbuilt_cause(why: string): string
+  local files: mut {string} = {}
+  local seen: mut {string: boolean} = {}
+  for _, file in ipairs(rebuild.refused()) do
+    if seen[file] ~= true then
+      seen[file] = true
+      files[#files + 1] = file
+    end
+  end
+  if #files == 0 then return why:match("^[^\n]*") or why end
+  local shown: mut {string} = {}
+  for i = 1, math.min(#files, 3) do
+    shown[#shown + 1] = files[i]
+  end
+  local more = if #files > 3 then " and " .. tostring(#files - 3) .. " more" else "" end
+  return table.concat(shown, ", ") .. more .. " refused; why above"
+end
+
 local function report(ctx: Fix): integer
   local link_only = assert(ctx.link_only)
   local linked_out = assert(ctx.linked_out)
@@ -2380,7 +2421,7 @@ local function report(ctx: Fix): integer
         " whose definitions to rewrite (`cosmic fix` rewrites them)"
     end
     if unbuilt ~= nil then
-      said[#said + 1] = "the tree not building"
+      said[#said + 1] = "the tree not building (" .. unbuilt_cause(unbuilt) .. ")"
     end
     if laid_refused > 0 then
       said[#said + 1] = plural.count(laid_refused, "file") .. (if checking == true then " to lay out" else " laid out" end) ..

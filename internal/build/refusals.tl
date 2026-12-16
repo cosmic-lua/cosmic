@@ -176,6 +176,22 @@ function refusals.uncarried_only(lines: {string}, roots?: {string:{integer}}): b
   return true
 end
 
+--- Whether every refusal of `lines`, and every file `roots` holds out, is of a file apart from the tool
+--- ([`identity.apart_from_tool`]: a scratch script at the root, another app under `cmd/`), which no module of the tree
+--- but another such file may require: the rest of the tree built, and a projection written from it is whole but for
+--- them. Narrower than [`refusals.uncarried_only`], for a test the tree runs is no file apart from it. False where there
+--- is no refusal, or `roots` is nil.
+function refusals.apart_only(lines: {string}, roots?: {string:{integer}}): boolean
+  if #lines == 0 or roots == nil then return false end
+  for _, line in ipairs(lines) do
+    if not identity.apart_from_tool(file_of(line)) then return false end
+  end
+  for file in pairs(roots) do
+    if not identity.apart_from_tool(file) then return false end
+  end
+  return true
+end
+
 --- What a boot says after [`refusals.text`] where it writes the tool all the same ([`refusals.uncarried_only`]).
 function refusals.written_without_uncarried(): string
   return "only files the tool carries none of (tests, test support, files at the root, apps under cmd/ but " ..
