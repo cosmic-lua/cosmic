@@ -669,6 +669,24 @@ local function test_retire_unused_removes_what_a_dead_pass_left_aside(tmp: strin
   assert(left == ".retired 0.16.0-x86_64-linux-bbbbbbbbbbbbbbbb.retiring-1", left)
 end
 
+--- A stamp whose directory is gone -- removed by hand, or never written -- is removed once it is thirty days old; a
+--- younger one, or one beside its directory, stays.
+local function test_retire_unused_removes_a_stamp_whose_directory_is_gone(tmp: string)
+  local now = Clock.now_ns() // Clock.seconds(1)
+  local function stamp(name: string, days_ago: integer)
+    assert(Fs.write(tmp .. "/" .. name .. ".used", ""))
+    assert(sys.utimensat(tmp .. "/" .. name .. ".used", nil, nil, now - days_ago * 24 * 3600, 0))
+  end
+  stamp("lib-0123456789abcdef", 40)
+  stamp("lib-1111111111111111", 2)
+  stamp("lib-2222222222222222", 40)
+  stamp("other", 40)
+  assert(Fs.mkdirs(tmp .. "/lib-1111111111111111"))
+  local _ = Zig.retire_unused(tmp, "lib-2222222222222222", "^lib%-%x+$", now)
+  local left = table.concat(assert(Fs.list(tmp)), " ")
+  assert(left == ".retired lib-1111111111111111 lib-1111111111111111.used lib-2222222222222222.used other.used", left)
+end
+
 --- Beside an install, the pattern for patched libraries names `lib-<key>` alone: not zig's own `lib`, a stamp, or
 --- anything else the install holds.
 local function test_retire_unused_takes_only_stale_patched_libraries(tmp: string)

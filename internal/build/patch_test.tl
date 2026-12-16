@@ -187,7 +187,25 @@ local function test_records_writing_the_same_bytes_name_the_same_tree(dir: strin
   assert(Fs.write(root .. "/patch/lib/01.txt", record("a.h", "one", "two")))
   assert(Fs.write(root .. "/patch/lib/02.txt", record("a.h", "two", "three")))
   assert(Patch.prepare(root, "lib", cache) == first, "records split in two named another tree")
-  assert(#assert(Fs.list(cache)) == 2, "a tree of the same bytes was written again")
+  local names = table.concat(assert(Fs.list(cache)), " ")
+  assert(names == ".scratch-gate " .. Fs.basename(first) .. " " .. Fs.basename(first) .. ".used",
+    "a tree of the same bytes was written again: " .. names)
+end
+
+--- A prepared tree's use is dated in a sibling `<tree>.used`, before the tree is looked for, each time it is named --
+--- found as well as written -- so internal/build/zig.tl's [`Zig.retire_unused`] keeps the trees builds still name.
+local function test_a_prepared_tree_is_dated_each_time_it_is_named(dir: string)
+  local root = dir .. "/root"
+  checkout(root, { ["a.h"] = "one\n" })
+  local cache = dir .. "/cache"
+  local tree = assert(Patch.prepare(root, "lib", cache))
+  local stamp = tree .. ".used"
+  assert(assert(sys.lstat(stamp)).kind == "file", "a written tree was not dated")
+  local long_ago = assert(sys.lstat(stamp)).mtime - 60 * 24 * 3600
+  assert(sys.utimensat(stamp, nil, nil, long_ago, 0))
+  assert(Patch.prepare(root, "lib", cache) == tree)
+  local dated = assert(sys.lstat(stamp)).mtime
+  assert(dated > long_ago + 59 * 24 * 3600, "a found tree was not dated again: " .. tostring(dated))
 end
 
 --- A tree whose record fails leaves nothing at its name.
@@ -417,7 +435,9 @@ local function test_prepare_cleans_its_scratch_when_a_step_raises(dir: string)
   local ok, trouble = pcall(Patch.prepare, dir .. "/root", "lib", cache)
   Fs.rename = real_rename -- checked: field_fixed
   assert(not ok and tostring(trouble):find("the rename raised", 1, true) ~= nil, tostring(trouble))
-  assert(table.concat(assert(Fs.list(cache)), ",") == ".scratch-gate", "a scratch directory was left behind")
+  -- The tree's stamp was dated before the tree was looked for; it is no scratch.
+  local left = table.concat(assert(Fs.list(cache)), ",")
+  assert(left:match("^%.scratch%-gate,lib%-%x+%.used$") ~= nil, "a scratch directory was left behind: " .. left)
   assert(support.descriptors() == before, "a descriptor of the scratch stayed open")
 end
 
