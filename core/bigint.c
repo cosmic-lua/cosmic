@@ -239,22 +239,17 @@ static int bigint_add (lua_State *L) {
   return push_number(L, result);
 }
 
-/* sub(a, b): a - b and "", or nil and a message when b is the larger:
- * no byte string here is a negative number. */
+/* sub(a, b): a - b, or nil and a Failure when b is the larger: no byte
+ * string here is a negative number. */
 static int bigint_sub (lua_State *L) {
   lua_settop(L, 2);
   struct numbers *numbers = push_numbers(L);
   BIGNUM *a = read_number(L, numbers, 1, OPERAND_MAX);
   BIGNUM *b = read_number(L, numbers, 2, OPERAND_MAX);
   BIGNUM *result = numbers->value[numbers_held - 1];
-  if (BN_cmp(a, b) < 0) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "bigint: the difference is negative");
-    return 2;
-  }
+  if (BN_cmp(a, b) < 0) return cosmic_failure(L, "bigint: the difference is negative");
   succeed(L, BN_sub(result, a, b));
-  push_number(L, result);
-  return cosmic_succeeded(L);
+  return push_number(L, result);
 }
 
 static int bigint_mod (lua_State *L) {

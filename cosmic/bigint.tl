@@ -176,9 +176,7 @@ end
 ---
 ---     local difference = assert(Bigint.sub(Bigint.add(a, m), Bigint.mod(b, m)))
 function Bigint.sub(a: string, b: string): (string) | (nil, Failure)
-  local difference, why = raw.sub(a, b)
-  if difference == nil then return nil, Failure.new(why) end
-  return difference
+  return raw.sub(a, b)
 end
 
 --- `a` modulo `modulus`: the remainder, from zero to `modulus` less one.
