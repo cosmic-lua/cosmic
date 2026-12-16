@@ -509,6 +509,23 @@ end
 --- the bounds; the range is given to the block alone, so a read in such an operand is still optional. A function made in the block may run when `t` is shorter: its body starts with no range
 --- ([`Functions.function_body`]).
 function Writes.ranges_of(cond: Ast.Exp, body: Ast.Block, pending?: mut {Ast.Node}): {Fill}
+  local out: mut {Fill} = {}
+  for _, range in ipairs(Writes.range_tests(cond)) do
+    local object = peel(range.object)
+    local held = if object.kind == "Name" then object.binding else nil end
+    if held ~= nil and Writes.keeps_length(cond, held, range.var, pending) and
+        Writes.keeps_length(body, held, range.var, pending) then
+      out[#out + 1] = range
+    end
+  end
+  return out
+end
+
+--- The range tests the condition `cond` is written as, whatever its block does: each local `i` it bounds below by a
+--- literal and above by the length of a local `t` in operands of one chain of `and` ([`Writes.bound`]). Those of them
+--- that [`Writes.ranges_of`] gives are the ones whose condition and block keep the length; the hint of a read under any other names
+--- what stopped it.
+function Writes.range_tests(cond: Ast.Exp): {Fill}
   local operands: mut {Ast.Node} = {}
   local waiting: mut {Ast.Exp} = { cond }
   while #waiting > 0 do
@@ -535,12 +552,7 @@ function Writes.ranges_of(cond: Ast.Exp, body: Ast.Block, pending?: mut {Ast.Nod
   for _, high in ipairs(highs) do
     local array = high.array
     local object = if array ~= nil then peel(array) else nil end
-    local held: integer? = nil
-    if object ~= nil and object.kind == "Name" then
-      held = object.binding
-    end
-    if array ~= nil and held ~= nil and low[high.var] == true and Writes.keeps_length(cond, held, high.var, pending) and
-        Writes.keeps_length(body, held, high.var, pending) then
+    if array ~= nil and object ~= nil and object.kind == "Name" and object.binding ~= nil and low[high.var] == true then
       out[#out + 1] = { var = high.var, object = array, unit = true }
     end
   end

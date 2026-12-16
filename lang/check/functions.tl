@@ -313,8 +313,8 @@ function Functions.function_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block,
   ctx.lenient = 0
   local outer_within = ctx.within
   ctx.within = fn_id
-  local outer, outer_loops, outer_ranges = ctx.flow, ctx.loops, ctx.ranges
-  ctx.flow, ctx.loops, ctx.ranges = Flow.enter(outer, ctx.unfixed[fn_id]), {}, {}
+  local outer, outer_loops, outer_ranges, outer_lost = ctx.flow, ctx.loops, ctx.ranges, ctx.lost_ranges
+  ctx.flow, ctx.loops, ctx.ranges, ctx.lost_ranges = Flow.enter(outer, ctx.unfixed[fn_id]), {}, {}, {}
   local outer_unfixed = ctx.unfixed_now
   local unfixed_now: mut {integer: boolean} = {}
   for id in pairs(outer_unfixed) do
@@ -349,7 +349,7 @@ function Functions.function_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block,
       narrows_proved(ctx, at, nil)
     end
   end
-  ctx.flow, ctx.loops, ctx.ranges = outer, outer_loops, outer_ranges
+  ctx.flow, ctx.loops, ctx.ranges, ctx.lost_ranges = outer, outer_loops, outer_ranges, outer_lost
   ctx.lenient = saved
   ctx.within = outer_within
   ctx.frames[#ctx.frames] = nil

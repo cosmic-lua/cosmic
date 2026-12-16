@@ -631,7 +631,9 @@ Codes.catalog = {
     code = "literal_shape", rule = "records are not maps",
     why = "a literal is a record, an array or a map by its items and the type it is checked against; an interface or " ..
       "an enum is made by a class that lists it, and positional items make no record",
-    fix = "write items of the shape of <type>",
+    fix = "write items of the shape of <type>, or, for a literal with no declared type, declare one: " ..
+      "`{name: string, count: integer}` is a record, `{string: integer}` a map, `{T}` an array and `mut {T}` one you " ..
+      "may add to",
   },
   {
     code = "literal_spread", rule = "a copy has the fields its record declares",

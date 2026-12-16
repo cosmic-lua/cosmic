@@ -453,6 +453,12 @@ local CASES <const>: {Case} = {
     msg = "a table literal cannot make `I`, an interface", fix = "make the value with a class that lists `I`",
   },
   {
+    code = "literal_shape", source = "local x = { 1, a = 2 }\nprint(x)\n",
+    msg = "this literal mixes positional, named and keyed items",
+    fix = "declare a record and write its fields by name: `{name: string, count: integer}` is a record (items `name = v`), " ..
+      "`{string: integer}` a map",
+  },
+  {
     code = "arms_differ", source = "local t = { 1, \"a\" }\n",
     msg = "the elements of this literal have no common type: `integer` or `string`",
     fix = "type the literal with their union: `local name: {integer | string} = ...`; for values that differ by " ..
@@ -2389,6 +2395,36 @@ local function test_the_hint_of_an_index_read_names_the_loop_and_the_checked_rea
       "local n = 0\nfor i = 1, #xs do\n  for j = 1, #ys do\n    n = n + other()\n    n = n + ys[j]\n  end\nend\n",
     "nil_not_allowed")
   assert(has(nested, "the loop over `#ys`") and has(nested, "`other()` (line 9) may"), nested)
+  -- in a range test that its block stopped from proving the keys, the hint names what stopped it, and where
+  local ranged = fix_of("local function other(): integer\n  return 1\nend\nlocal xs: {integer} = {}\nlocal i = 2\nlocal n = 0\n" ..
+      "if i >= 1 and i <= #xs then\n  n = n + other()\n  n = n + xs[i]\nend\n", "nil_not_allowed")
+  for _, part in ipairs({ "ipairs(xs)", "xs[i]!", "the range test of `i` against `#xs`", "its condition or its block",
+      "`other()` (line 8) may", "out of the `if`" }) do
+    assert(has(ranged, part), part .. " is not in " .. ranged)
+  end
+  assert(not has(ranged, "count the keys"), ranged)
+  -- a write in the block, and a call in the condition after the bounds
+  local written = fix_of("local xs: mut {integer} = {}\nlocal i = 2\nlocal n = 0\nif i >= 1 and i <= #xs then\n" ..
+      "  xs[#xs] = nil\n  n = xs[i]\nend\n", "index_may_be_nil")
+  assert(has(written, "the range test of `i`") and has(written, "(line 5) may") and has(written, "writes a nil"), written)
+  local in_condition = fix_of("local function other(): boolean\n  return true\nend\nlocal xs: {integer} = {}\nlocal i = 2\n" ..
+      "local n = 0\nif 1 <= i and i <= #xs and other() then\n  n = n + xs[i]\nend\n", "nil_not_allowed")
+  assert(has(in_condition, "`other()` (line 7) may"), in_condition)
+  -- an `elseif` arm, and a range test nested in another, name their own culprit
+  local in_elseif = fix_of("local function other(): integer\n  return 1\nend\nlocal xs: {integer} = {}\nlocal i = 2\n" ..
+      "local n = 0\nif i > 5 then\n  n = 1\nelseif i >= 1 and i <= #xs then\n  n = other() + xs[i]\nend\n", "nil_not_allowed")
+  assert(has(in_elseif, "the range test of `i`") and has(in_elseif, "`other()` (line 10) may"), in_elseif)
+  local nest = Programs.run("local function other(): integer\n  return 1\nend\nlocal xs: {integer} = {}\n" ..
+      "local ys: {integer} = {}\nlocal i, j = 2, 3\nlocal n = 0\nif i >= 1 and i <= #xs then\n  n = xs[i]\n" ..
+      "  if j >= 1 and j <= #ys then\n    n = other() + ys[j]\n  end\nend\n")
+  local outer, inner = assert(nest.errors[1]), assert(nest.errors[2])
+  assert(has(outer.fix, "against `#xs`") and has(outer.fix, "`other()` (line 11) may"), outer.fix)
+  assert(has(inner.fix, "against `#ys`") and has(inner.fix, "`other()` (line 11) may"), inner.fix)
+  -- a read in a function made in the block, or after the `if`, is under no range test
+  local closure = fix_of("local function other(): integer\n  return 1\nend\nlocal xs: {integer} = {}\nlocal i = 2\n" ..
+      "if i >= 1 and i <= #xs then\n  local _ = other()\n  local f = function(): integer return xs[i] end\n  print(f())\nend\n",
+    "index_may_be_nil")
+  assert(not has(closure, "the range test") and has(closure, "count the keys"), closure)
   -- the loop is offered only for a local array read at a name
   local literal = fix_of("local xs: {integer} = {}\nlocal n: integer = xs[2]\n", "index_may_be_nil")
   assert(has(literal, "Array.at(xs, 2)") and has(literal, "xs[2]!") and not has(literal, "for 2 = 1"), literal)

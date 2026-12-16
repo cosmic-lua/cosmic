@@ -2017,18 +2017,19 @@ local function all_inert(ctx: Ctx, pending: {Ast.Node}): boolean
   return true
 end
 
---- What stopped the numeric loop `s`, of the form of one that counts the keys of a local `t`, from counting them: the
---- earliest code in its body that [`Writes.length_breaker`] finds, or a call or comparison waiting on types that may run
---- code of the program: by its callee ([`may_be_inert`]), or, where the quiet walk ran (`walked`), by its verdict. Nil
---- for a loop of another form.
-local function lost_of(ctx: Ctx, s: Ast.ForNum, walked: boolean): Lost?
-  local object = Writes.counted_array(s)
-  local held = if object ~= nil and (object.kind == "Name") then object.binding else nil end
-  if object == nil or held == nil then
-    return nil
-  end
+--- The earliest code of `parts` (the body of a loop, or the condition and block of an `if`) that may change the array
+--- held by the local `held` or assign the local `var`: what [`Writes.length_breaker`] finds, or a call or comparison
+--- waiting on types that may run code of the program: by its callee ([`may_be_inert`]), or, where the quiet walk ran
+--- (`walked`), by its verdict. Nil where none is found.
+local function breaker_of(ctx: Ctx, parts: {Ast.Node}, held: integer, var: integer, walked: boolean): Ast.Node?
+  local node: Ast.Node? = nil
   local waiting: mut {Ast.Node} = {}
-  local node = Writes.length_breaker(s.body, held, s.var.id, waiting, true)
+  for _, part in ipairs(parts) do
+    local found = Writes.length_breaker(part, held, var, waiting, true)
+    if found ~= nil and (node == nil or found.first < node.first) then
+      node = found
+    end
+  end
   for _, at in ipairs(waiting) do
     local runs = false
     if (at.kind == "Call") and not (Tests.quiet_callee(at.callee) or Tests.inert_callee(at.callee)) then
@@ -2042,10 +2043,44 @@ local function lost_of(ctx: Ctx, s: Ast.ForNum, walked: boolean): Lost?
       node = at
     end
   end
+  return node
+end
+
+--- What stopped the numeric loop `s`, of the form of one that counts the keys of a local `t`, from counting them: the
+--- earliest code in its body that may change `t` or assign the index ([`breaker_of`]). Nil for a loop of another form.
+local function lost_of(ctx: Ctx, s: Ast.ForNum, walked: boolean): Lost?
+  local object = Writes.counted_array(s)
+  local held = if object ~= nil and (object.kind == "Name") then object.binding else nil end
+  if object == nil or held == nil then
+    return nil
+  end
+  local node = breaker_of(ctx, { s.body }, held, s.var.id, walked)
   if node == nil then
     return nil
   end
   return { var = s.var.id, object = object, node = node }
+end
+
+--- What stopped each range test the condition of `arm` is written as ([`Writes.range_tests`]) and `ranges` does not
+--- hold from proving the keys of its array: the earliest code of the condition or the block that may change it
+--- ([`breaker_of`]).
+local function lost_ranges_of(ctx: Ctx, arm: Ast.Arm, ranges: {Fill}, walked: boolean): {Lost}
+  local out: mut {Lost} = {}
+  for _, test in ipairs(Writes.range_tests(arm.cond)) do
+    local object = peel(test.object)
+    local held = if object.kind == "Name" then object.binding else nil end
+    local proved = false
+    for _, range in ipairs(ranges) do
+      if range.var == test.var and Writes.same_place(range.object, test.object) then
+        proved = true
+      end
+    end
+    local node = if held ~= nil and not proved then breaker_of(ctx, { arm.cond, arm.body }, held, test.var, walked) else nil end
+    if node ~= nil then
+      out[#out + 1] = { var = test.var, object = test.object, node = node, ranged = true }
+    end
+  end
+  return out
 end
 
 local function numeric_bound(ctx: Ctx, e: Ast.Exp, what: string): integer
@@ -2401,13 +2436,21 @@ local function if_statement(ctx: Ctx, s: Ast.If)
     ctx.flow = yes
     local pending: mut {Ast.Node} = {}
     local ranges = Writes.ranges_of(arm.cond, arm.body, pending)
+    local lost: {Lost} = {}
+    local walked = false
     local function walk()
       for _, range in ipairs(ranges) do
         ctx.ranges[#ctx.ranges + 1] = range
       end
+      for _, stopped in ipairs(lost) do
+        ctx.lost_ranges[#ctx.lost_ranges + 1] = stopped
+      end
       ctx.walk.block(ctx, arm.body)
       for _ = 1, #ranges do
         ctx.ranges[#ctx.ranges] = nil
+      end
+      for _ = 1, #lost do
+        ctx.lost_ranges[#ctx.lost_ranges] = nil
       end
     end
     if #ranges > 0 and #pending > 0 then
@@ -2421,12 +2464,14 @@ local function if_statement(ctx: Ctx, s: Ast.If)
         ctx.proving = ctx.proving - 1
         ctx.quiet = ctx.quiet - 1
         ctx.flow = yes
+        walked = true
         inert = all_inert(ctx, pending)
       end
       if not inert then
         ranges = {}
       end
     end
+    lost = lost_ranges_of(ctx, arm, ranges, walked)
     walk()
     ends[#ends + 1] = ctx.flow
     ctx.flow = no
@@ -2873,7 +2918,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
-    loops = {}, ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, field_maps = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, field_maps = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,

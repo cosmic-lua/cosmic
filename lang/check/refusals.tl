@@ -69,25 +69,40 @@ function Refusals.holds_boolean(ctx: Ctx, t: Type): boolean
 end
 local holds_boolean = Refusals.holds_boolean
 
+--- Whether `lost` stopped the proof of the read `xs[i]`.
+local function lost_for(lost: Context.Lost?, xs: Ast.Name, i: Ast.Name): boolean
+  local object = if lost ~= nil then peel(lost.object) else nil end
+  return lost ~= nil and object ~= nil and (object.kind == "Name") and object.binding ~= nil and
+    object.binding == xs.binding and lost.var == i.binding
+end
+
 --- The loop around the read `xs[i]` whose index is `i`, of the form of one that counts the keys of `xs`, that its body
---- stopped from counting them ([`Context.Lost`]), innermost first; nil for none.
-local function lost_loop(ctx: Ctx, xs: Ast.Name, i: Ast.Name): Context.Lost?
+--- stopped from counting them, or the range test of `i` against `#xs` around it that its condition or block stopped
+--- ([`Context.Lost`]), innermost first; nil for none. The range tests are looked through before the loops: a loop's
+--- index is a binding of its own, which no range test around the loop bounds, so a read matches one kind at most.
+local function lost_proof(ctx: Ctx, xs: Ast.Name, i: Ast.Name): Context.Lost?
+  for k = #ctx.lost_ranges, 1, -1 do
+    local lost = ctx.lost_ranges[k]
+    if lost_for(lost, xs, i) then
+      return lost
+    end
+  end
   for k = #ctx.loops, 1, -1 do
     local lost = assert(ctx.loops[k]).lost
-    local object = if lost ~= nil then peel(lost.object) else nil end
-    if lost ~= nil and object ~= nil and (object.kind == "Name") and object.binding ~= nil and
-        object.binding == xs.binding and lost.var == i.binding then
+    if lost_for(lost, xs, i) then
       return lost
     end
   end
   return nil
 end
 
---- Why the code `node` in the body of a loop over `#xs` with the index `i` may shorten `xs` ([`Writes.length_breaker`]).
-local function lost_reason(node: Ast.Node, xs: string, i: string): string
+--- Why the code `node`, in the body of a loop over `#xs` with the index `i` or in the condition or block of a range test
+--- of `i` against `#xs` (`ranged`), may shorten `xs` ([`Writes.length_breaker`]).
+local function lost_reason(node: Ast.Node, xs: string, i: string, ranged: boolean): string
   if (node.kind == "Call") or (node.kind == "MethodCall") then
     return "it calls a function that may run code of the program (one the program declares or the library's that may, " ..
-      "or one given a function or a class value), so move the call out of the loop or read the element once with `!`"
+      "or one given a function or a class value), so move the call out of the " .. (if ranged then "`if`" else "loop" end) ..
+      " or read the element once with `!`"
   elseif (node.kind == "Binary") then
     return "it compares values whose `__lt` or `__le` may run code of the program"
   elseif (node.kind == "ForIn") then
@@ -118,7 +133,7 @@ local function index_fix(ctx: Ctx, e: Ast.Index, t: Type): string
   end
   local object, at = peel(e.object), peel(e.key)
   local parts = "iterate with `for _, v in ipairs(" .. xs .. ")`, "
-  local lost = if object.kind == "Name" and at.kind == "Name" then lost_loop(ctx, object, at) else nil end
+  local lost = if object.kind == "Name" and at.kind == "Name" then lost_proof(ctx, object, at) else nil end
   if lost ~= nil then
     -- The first line of the code, cut at a character to at most 60.
     local loop = text_of(ctx, lost.node):match("^[^\n]*") or ""
@@ -127,9 +142,12 @@ local function index_fix(ctx: Ctx, e: Ast.Index, t: Type): string
     elseif #loop > 60 then
       loop = loop:sub(1, 57) .. "..."
     end
-    return parts .. "or read it with `" .. read .. "!` (raises where it is missing): the loop over `#" .. xs .. "` reads " ..
-      quoted(read) .. " as a value only while nothing in its body may shorten " .. quoted(xs) .. ", and " ..
-      quoted(loop) .. " (line " .. tostring(Lexer.y(ctx.tokens, lost.node.first)) .. ") may: " .. lost_reason(lost.node, xs, key)
+    local proof = if lost.ranged == true then "the range test of " .. quoted(key) .. " against `#" .. xs .. "`" else
+      "the loop over `#" .. xs .. "`" end
+    local where = if lost.ranged == true then "its condition or its block" else "its body" end
+    return parts .. "or read it with `" .. read .. "!` (raises where it is missing): " .. proof .. " reads " ..
+      quoted(read) .. " as a value only while nothing in " .. where .. " may shorten " .. quoted(xs) .. ", and " ..
+      quoted(loop) .. " (line " .. tostring(Lexer.y(ctx.tokens, lost.node.first)) .. ") may: " .. lost_reason(lost.node, xs, key, lost.ranged == true)
   end
   if object.kind == "Name" and at.kind == "Name" then
     parts = parts .. "count the keys with `for " .. key .. " = 1, #" .. xs .. " do` or test the index with `if " .. key ..
