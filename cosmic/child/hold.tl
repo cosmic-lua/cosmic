@@ -2,6 +2,7 @@
 --- `Sandbox` option): what a start may run and reach, the user it runs as, the cores it shares, the relay it holds,
 --- and the scratch directory it is given. Use [`cosmic.child`]. Apart from it only to keep that module smaller.
 
+local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -765,6 +766,58 @@ end
 --- own cache (in its home) is not searched and /tmp is written by all.
 local SHARED_CORES <const> = "/run/cosmic-sandbox-cores"
 
+--- How long a copy of a core in [`SHARED_CORES`] lives after the last
+--- start that ran it: a host's root leaves one for each core it runs
+--- this program under, about 25 MB each, which would otherwise last
+--- until a reboot clears /run. The age is by the wall clock, so a clock
+--- set forward by more than this makes every copy no process runs stale.
+local UNUSED_S <const> = 30 * 24 * 3600
+
+--- Whether a process `procs` can see runs the file `st` names (its
+--- /proc/<pid>/exe is that file): a child of a root caller's start runs
+--- its copy again by path, and Landlock holds its grant to that inode,
+--- so a copy a live process runs is kept however old its date. A process
+--- in a pid namespace `procs` does not show is not seen.
+local function run_by_any(st: sys.Stat, procs: string): boolean
+  local pids, _ = Fs.list(procs)
+  for _, pid in ipairs(pids or {}) do
+    if pid:find("^%d+$") ~= nil then
+      local exe, _ = sys.stat(procs .. "/" .. pid .. "/exe")
+      if exe ~= nil and exe.ino == st.ino and exe.dev == st.dev then return true end
+    end
+  end
+  return false
+end
+
+--- Removes from `dir` each copy of a core (a regular file named
+--- `core-...`) but `keep` that no start dated for thirty days before
+--- `now`, in seconds, and that no process `procs` (/proc) shows runs;
+--- and the staged copies of starts that died, by their staged name or
+--- the name [`Fs.write`] writes it under first. It is what [`shared_core`]
+--- calls under its lock, where every start dates the copy it runs and
+--- stages its copy. Nothing else in `dir` is touched -- no link, no
+--- directory -- and nothing here fails a start: what cannot be removed
+--- stays. Returns the names it removed.
+function Hold.retire_copies(dir: string, keep: string, now: integer, procs: string): {string}
+  local removed: mut {string} = {}
+  local names, _ = Fs.list(dir)
+  for _, name in ipairs(names or {}) do
+    -- A start stages under the lock this runs under, so a staged name left is a dead start's.
+    local staged = name:find("^%.staged%-%d+$") ~= nil or name:find("^%.staged%-%d+%.writing%.%d+%.%d+$") ~= nil
+    local copy = name ~= keep and name:find("^core%-") ~= nil
+    if copy or staged then
+      local path = dir .. "/" .. name
+      local st, _ = sys.lstat(path)
+      if st ~= nil and st.kind == "file" and
+          (staged or now - st.mtime > UNUSED_S and not run_by_any(st, procs)) then
+        local gone, _ = sys.unlink(path)
+        if gone then removed[#removed + 1] = name end
+      end
+    end
+  end
+  return removed
+end
+
 --- Whether `st` is a directory of root's that no one else may write.
 local function roots_alone(st: sys.Stat?): boolean
   return st ~= nil and st.kind == "dir" and st.uid == 0 and st.mode & 0x12 == 0
@@ -774,10 +827,13 @@ end
 --- may run it: a copy in [`SHARED_CORES`], made once per core under a lock
 --- there, so concurrent starts take one copy and none replaces another's.
 --- Startup hashes it against the artifact's digest every start, as no
---- stamp is left beside it. The copy's path, or nil and why.
--- TODO: remove a copy no start has used for a while, as nothing prunes
--- the launcher's own cores directory either, once that has a rule to
--- share: each core a host's root runs this program under leaves one.
+--- stamp is left beside it. Each start dates its copy's modification time,
+--- failing where it cannot, and retires the others no start dated for
+--- thirty days and no process runs ([`Hold.retire_copies`]), both under
+--- the lock, so a copy a start of this version has just dated is not
+--- removed before that start runs it. A start of a version before these
+--- dates leaves its copy undated, and the moment between its lock's
+--- release and its run is open to a pass. The copy's path, or nil and why.
 local function shared_core(core: string): string?, string
   local name = core:match("([^/]+)$")
   if name == nil or not name:find("^core%-") then
@@ -831,6 +887,16 @@ local function shared_core(core: string): string?, string
         local _, _ = sys.unlink(staged)
         failure = copy .. ": " .. trouble
       end
+    end
+  end
+  if failure == "" then
+    local now = Clock.now_ns() // Clock.seconds(1)
+    local dated, date_trouble = sys.utimensat(copy, nil, nil, now, 0)
+    if dated then
+      local _ = Hold.retire_copies(SHARED_CORES, name, now, "/proc")
+    else
+      -- Undated, another start's pass could remove it before this one runs it.
+      failure = copy .. ": dating its use: " .. date_trouble
     end
   end
   local _, _ = sys.close(lock)
