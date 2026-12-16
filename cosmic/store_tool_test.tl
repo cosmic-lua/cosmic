@@ -82,8 +82,9 @@ end
 
 --- The searcher loads a module's bytecode stored as `string.dump` wrote
 --- it, and inflates one an older build stored deflated. A row that is
---- neither is refused by name, and one that only opens as a chunk by Lua's
---- loader: `require` raises for both.
+--- neither is refused by name, one with no bytecode as kept for its source
+--- alone, and one that only opens as a chunk by Lua's loader: `require`
+--- raises for each.
 test_child.register("stored", function(argv: {string}): integer
   local db = assert(Sqlite.open((argv[1] or ""), { writable = true }))
   assert(db:exec("CREATE TABLE modules (path TEXT, bytecode BLOB, kind TEXT, source TEXT, file TEXT); " ..
@@ -95,6 +96,8 @@ test_child.register("stored", function(argv: {string}): integer
     { { blob = chunk } }))
   assert(db:run("INSERT INTO modules (path, bytecode, kind) VALUES ('project.neither', ?1, 'module')",
     { { blob = "return 1" } }))
+  assert(db:exec("INSERT INTO modules (path, bytecode, kind, source) VALUES ('project.source_only', X'', 'module', " ..
+      "'return 1')"))
   assert(db:run("INSERT INTO modules (path, bytecode, kind) VALUES ('project.damaged', ?1, 'module')",
     { { blob = chunk:sub(1, 12) .. "not the rest of a chunk" } }))
   assert(db:close())
@@ -112,6 +115,10 @@ test_child.register("stored", function(argv: {string}): integer
   local ok, trouble = pcall(search, "project.neither")
   assert(not ok and tostring(trouble):find("bad bytecode of module 'project.neither'", 1, true) ~= nil,
     tostring(trouble))
+  -- One kept for its source alone says so, not that a deflate stream is truncated.
+  local kept, kept_trouble = pcall(search, "project.source_only")
+  assert(not kept and tostring(kept_trouble):find("module 'project.source_only' has no bytecode in this database: " ..
+      "it is kept for its source alone", 1, true) ~= nil, tostring(kept_trouble))
   -- One that opens as a chunk and is none is stored as it is, and Lua's own loader refuses it.
   local loads, load_trouble = pcall(search, "project.damaged")
   assert(not loads and load_trouble ~= nil, "a damaged chunk was loaded")
