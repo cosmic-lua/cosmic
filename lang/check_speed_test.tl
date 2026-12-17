@@ -187,6 +187,22 @@ local FORMS <const>: {string: function(n: integer): string} = {
     out[#out + 1] = "  end\nend\n"
     return table.concat(out)
   end,
+  ["a run of assignments where many places are narrowed"] = function(n: integer): string
+    -- Each assignment takes away the facts rooted in the local it assigns, none of the narrowed fields: finding which
+    -- facts those are must not walk every narrowed place.
+    local out: mut {string} = { "local record R\n" }
+    local tests: mut {string} = {}
+    for i = 1, n * 20 do
+      out[#out + 1] = "  f" .. tostring(i) .. "?: integer\n"
+      tests[#tests + 1] = "r.f" .. tostring(i) .. " ~= nil"
+    end
+    out[#out + 1] = "end\nlocal r: R = {}\nlocal x = 0\nif " .. table.concat(tests, " and ") .. " then\n"
+    for i = 1, n * 20 do
+      out[#out + 1] = "  x = " .. tostring(i) .. "\n  local y" .. tostring(i) .. " = x\n"
+    end
+    out[#out + 1] = "end\n"
+    return table.concat(out)
+  end,
   ["a chain of tests that narrows many places"] = function(n: integer): string
     -- Each test narrows a field of its own, and every narrowing makes a state that holds the ones before it.
     local out: mut {string} = { "local record R\n" }
@@ -329,4 +345,10 @@ local function test_four_times_the_calls_costs_about_four_times_the_time_where_t
   -- call is the product of the calls and the narrowed places, which the count of facts walked shows.
   hold_walks("four times the input",
     assert(FORMS["a run of calls where the state changes between them and many places are narrowed"]))
+end
+
+local function test_four_times_the_assignments_costs_about_four_times_the_time_where_many_places_are_narrowed()
+  -- An assignment or a declaration takes away the facts rooted in its local, which a walk of every narrowed place found:
+  -- the product of the assignments and the narrowed places, which the count of facts walked shows.
+  hold_walks("four times the input", assert(FORMS["a run of assignments where many places are narrowed"]))
 end
