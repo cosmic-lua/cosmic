@@ -528,6 +528,55 @@ local function test_a_literal_every_match_holds_is_looked_for_first()
   assert(re("^\\d+-foo-", "m"):find(pad .. "\n3-foo-")!.start == 102)
 end
 
+local function test_a_line_without_the_literal_is_passed_over()
+  -- A pattern that reads no newline matches within one line: the search
+  -- goes on from the start of the next line that holds the literal. The
+  -- match starts at that line's start, before the literal, and not on a
+  -- line before it.
+  local text = "a ERROR x\nbb INFO\ncc ERROR y\n"
+  assert(re(".*ERROR.*"):find(text)!.text == "a ERROR x")
+  assert(re(".*ERROR.*"):find(text, 2)!.text == " ERROR x")
+  assert(re(".*ERROR.*"):find(text, 10)!.text == "cc ERROR y")
+  local lines: mut {string} = {}
+  for m in re("\\w+ ERROR"):find_all(text) do
+    lines[#lines + 1] = m.text
+  end
+  assert(#lines == 2 and lines[1] == "a ERROR" and lines[2] == "cc ERROR")
+  -- Assertions at a line's start read the byte before it.
+  assert(re("^\\w+ ERROR", "m"):find("x\nzz ERROR")!.start == 3)
+  assert(re("\\bz+ ERROR"):find("x\nzz ERROR")!.start == 3)
+  assert(re("^\\w+ ERROR"):find("x\nzz ERROR") == nil)
+  -- The literal twice on a line, and a match ending before the second.
+  assert(re("[a-z]+=1"):find("\nab=1 cd=1")!.text == "ab=1")
+  -- A pattern that reads a newline is not cut at lines: \s, [^x], \D,
+  -- (?s). and \n all hold one.
+  assert(re("a\\s+ERROR"):find("a\n\nERROR")!.start == 1)
+  assert(re("a[^x]ERROR"):find("a\nERROR")!.start == 1)
+  assert(re("a\\DERROR"):find("a\nERROR")!.start == 1)
+  assert(re("(?s)a.ERROR"):find("a\nERROR")!.start == 1)
+  assert(re("a\nERROR"):find("a\nERROR")!.start == 1)
+  assert(re("a.ERROR"):find("a\nERROR") == nil)
+  -- Under i, a letter's two cases are a folded byte of the literal; k and
+  -- s also fold past ASCII (U+212A, U+017F), so they still match there.
+  assert(re("\\d+ error", "i"):find("x\n12 ErRoR")!.text == "12 ErRoR")
+  assert(re("\\d+ error", "i"):find("12 ERR0R") == nil)
+  assert(re("\\d[eE]rror"):find("1Error")!.text == "1Error")
+  assert(re("\\dbook", "i"):find("1BOO\u{212a}")!.text == "1BOO\u{212a}")
+  assert(re("\\dpass", "i"):find("1PA\u{17f}S")!.text == "1PA\u{17f}S")
+  -- A folded byte is a letter's two cases only: "[" and "{" are 0x20
+  -- apart too, but a class of them is no literal.
+  assert(re("\\d[\\[{]x"):find("1{x")!.text == "1{x")
+  assert(re("\\d[\\[{]x"):find("1[x")!.text == "1[x")
+  assert(re("\\d[\\[{]x"):find("1;x") == nil)
+  -- A literal start is found by its two rarest bytes, at every offset.
+  local pad = string.rep("s", 70)
+  for at = 1, 70 do
+    local found = re("session zz"):find(pad:sub(1, at) .. "ession zz" .. pad)
+    assert(found ~= nil and found.start == at, at)
+    assert(not re("session zz"):test(pad:sub(1, at) .. "ession z" .. pad), at)
+  end
+end
+
 local function test_patterns_that_backtrack_badly_run_in_linear_time()
   -- Each of these takes a backtracking engine time exponential in the
   -- text's length: at 20,000 bytes it would never finish.
@@ -587,6 +636,34 @@ local function bench_test_a_class_start_and_an_absent_inner_literal(b: Bench.B)
   b.reset()
   for _ = 1, b.n do
     assert(not pattern:test(text))
+  end
+end
+
+local function bench_spans_of_lines_that_hold_a_literal(b: Bench.B)
+  local text = sample_log()
+  local pattern = re(".*worker 7 .*")
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    local count = 0
+    for _ in pattern:spans(text) do
+      count = count + 1
+    end
+    assert(count == 100)
+  end
+end
+
+local function bench_spans_of_a_literal_under_i(b: Bench.B)
+  local text = sample_log()
+  local pattern = re("\\d+ BYTES", "i")
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    local count = 0
+    for _ in pattern:spans(text) do
+      count = count + 1
+    end
+    assert(count == 1600)
   end
 end
 
