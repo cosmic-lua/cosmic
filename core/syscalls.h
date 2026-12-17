@@ -169,8 +169,10 @@ COSMIC_SYSCALL(close, 1);
  * --- Reads up to `count` bytes. An empty string means end of file.
  * --- A read may return short, and one asks for no more than it can
  * --- return: past 64 KiB, at most what is left of a regular file (never
- * --- under 64 KiB), or 1 MiB of anything else. A count far past that
- * --- costs nothing; loop until the empty string for all of it.
+ * --- under 64 KiB), or 64 KiB of anything else (a pipe, a socket). A
+ * --- count far past that costs nothing, and a read that asks for, or is
+ * --- held to, 64 KiB or less allocates only the bytes it returns; loop
+ * --- until the empty string for all of it.
  * ---@param fd integer the descriptor to read
  * ---@param count integer how many bytes to ask for
  * ---@return string|nil data the bytes read, or nil on failure

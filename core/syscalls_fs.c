@@ -592,10 +592,12 @@ COSMIC_SYSCALL(close, 1) {
   return cosmic_ok(L);
 }
 
-/* Up to this many bytes, a read's buffer is what it asked for. */
+/* A read of at most this many bytes goes through one reused buffer:
+ * a box of the asked size would be fresh memory each call, since the
+ * allocator purges a freed block at once and fences big ones with guard
+ * pages, so each such read cost ~6 more system calls and 2-3 page faults
+ * (~10 us), more than a small socket read itself. */
 #define READ_SMALL ((lua_Integer)1 << 16)
-/* The most one read of anything but a regular file asks for. */
-#define READ_STREAM ((lua_Integer)1 << 20)
 
 /* How many of `count` bytes one read of `fd` at `offset` (or, when
  * negative, at its own position) asks for, which is what its buffer
@@ -603,35 +605,61 @@ COSMIC_SYSCALL(close, 1) {
  * so a huge count is no out-of-memory and a small file no huge buffer.
  * A read of a regular file returns at most what is left of it -- but
  * never less than READ_SMALL, since a file that says it is empty or
- * small (the ones under /proc) may hold more -- and anything else at
- * most READ_STREAM. A read may always return short, so a caller that loops
- * until the empty string sees the same bytes either way. */
+ * small (the ones under /proc) may hold more -- and anything else
+ * (a pipe, a socket, a terminal) at most READ_SMALL. A read may always
+ * return short, so a caller that loops until the empty string sees the
+ * same bytes either way. */
 static size_t read_room (int fd, lua_Integer count, off_t offset) {
   if (count <= READ_SMALL) return (size_t)count;
-  lua_Integer room = READ_STREAM;
+  lua_Integer room = READ_SMALL;
   struct stat st;
   if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
     if (offset < 0) offset = lseek(fd, 0, SEEK_CUR);
     if (offset >= 0) {
       lua_Integer left =
           st.st_size > offset ? (lua_Integer)(st.st_size - offset) : 0;
-      room = left > READ_SMALL ? left : READ_SMALL;
+      if (left > READ_SMALL) room = left;
     }
   }
   return (size_t)(count < room ? count : room);
 }
 
-COSMIC_SYSCALL(read, 2) {
-  int fd = cosmic_checkfd(L, 1);
-  lua_Integer count = luaL_checkinteger(L, 2);
-  if (count < 0) {
-    return luaL_argerror(L, 2, "count is negative");
+/* Where a read of up to READ_SMALL bytes lands before its bytes become
+ * a string. Not on the stack: the release core zeroes every local, and
+ * zeroing 64 KiB on each read cost more than the box it replaced. It
+ * holds no heap resource across the allocation of the result, and
+ * lua_pushlstring copies it out before any code of the program can run
+ * (finalizers wait for a call, patch/lua/19), so no other read reuses it
+ * first. One state runs at a time (core/main.c), so one buffer serves.
+ * What a read leaves here stays until the next read, as a freed box's
+ * bytes stay in the allocator's free memory. */
+static char read_scratch[READ_SMALL];
+
+/* Reads up to `count` bytes of `fd` at `offset` (at its own position
+ * when negative) and pushes them, or fails as the system call did. Up
+ * to READ_SMALL go through read_scratch; more go straight into the
+ * result's box, sized by read_room. */
+static int push_read (lua_State *L, int fd, lua_Integer count, off_t offset) {
+  size_t room = read_room(fd, count, offset);
+  ssize_t got;
+  if (room <= sizeof read_scratch) {
+    char *data = read_scratch;
+    if (offset < 0) {
+      COSMIC_RETRY(got, read(fd, data, room));
+    } else {
+      COSMIC_RETRY(got, pread(fd, data, room, offset));
+    }
+    if (got < 0) return cosmic_fail(L, errno);
+    lua_pushlstring(L, data, (size_t)got);
+    return 1;
   }
-  size_t room = read_room(fd, count, -1);
   luaL_Buffer buffer;
   char *into = luaL_buffinitsize(L, &buffer, room);
-  ssize_t got;
-  COSMIC_RETRY(got, read(fd, into, room));
+  if (offset < 0) {
+    COSMIC_RETRY(got, read(fd, into, room));
+  } else {
+    COSMIC_RETRY(got, pread(fd, into, room, offset));
+  }
   if (got < 0) {
     int number = errno;
     luaL_pushresultsize(&buffer, 0);
@@ -640,6 +668,15 @@ COSMIC_SYSCALL(read, 2) {
   }
   luaL_pushresultsize(&buffer, (size_t)got);
   return 1;
+}
+
+COSMIC_SYSCALL(read, 2) {
+  int fd = cosmic_checkfd(L, 1);
+  lua_Integer count = luaL_checkinteger(L, 2);
+  if (count < 0) {
+    return luaL_argerror(L, 2, "count is negative");
+  }
+  return push_read(L, fd, count, -1);
 }
 
 COSMIC_SYSCALL(pread, 3) {
@@ -654,19 +691,7 @@ COSMIC_SYSCALL(pread, 3) {
   }
   /* The checked core's fault point fails a read as a failing disk would. */
   if (COSMIC_FAULT("pread")) return cosmic_fail(L, EIO);
-  size_t room = read_room(fd, count, (off_t)offset);
-  luaL_Buffer buffer;
-  char *into = luaL_buffinitsize(L, &buffer, room);
-  ssize_t got;
-  COSMIC_RETRY(got, pread(fd, into, room, (off_t)offset));
-  if (got < 0) {
-    int number = errno;
-    luaL_pushresultsize(&buffer, 0);
-    lua_pop(L, 1);
-    return cosmic_fail(L, number);
-  }
-  luaL_pushresultsize(&buffer, (size_t)got);
-  return 1;
+  return push_read(L, fd, count, (off_t)offset);
 }
 
 COSMIC_SYSCALL(write, 2) {
