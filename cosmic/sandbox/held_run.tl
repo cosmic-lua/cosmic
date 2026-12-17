@@ -33,16 +33,6 @@ local sys = require("cosmic.sys")
 local process = require("internal.cosmic.process")
 
 local record HeldRun
-  --- The options of [`HeldRun.run`] beside the start's own.
-  record Options
-    --- Called at each turn of the run's loop: where a standard stream is a terminal, what it returns is written to the
-    --- terminal beside the program's output ([`TermRelay.Terminal`] `tick`); where none is, it is called at least every 20 ms
-    --- while the program runs, and whenever a copied stream moves, and what it returns is dropped, there being no terminal to speak to. Nil for none.
-    tick?: function(): string
-    --- False to start the program's pty with canonical input and echo off, keys reaching it at once
-    --- ([`TermRelay.Terminal`] `cooked`); a terminal's run only.
-    cooked?: boolean
-  end
 end
 
 --- How often a run with no terminal looks for its program's end and a signal to pass on.
@@ -272,7 +262,7 @@ end
 --- Where a stream is a terminal and the network relay's decision lines go to this process's standard error
 --- (`relay_log = "inherit"`), which then is one too, they go through a pipe that [`TermRelay.run`] shows beside the
 --- pty's output, not through the pty.
-function HeldRun.run(argv: {string}, start: Child.Options, opts?: HeldRun.Options): (Child.Result) | (nil, Failure)
+function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (nil, Failure)
   if start.stdin ~= nil or start.stdout ~= nil or start.stderr ~= nil or start.input ~= nil then
     return nil, Failure.new("held run: start: the program's standard streams are this process's, so its options name none")
   end
@@ -306,15 +296,13 @@ function HeldRun.run(argv: {string}, start: Child.Options, opts?: HeldRun.Option
     policy = start.policy, layers = start.layers, credentials = start.credentials,
     relay_log = if notes ~= nil then notes[2] else start.relay_log end, tailscale = start.tailscale,
     stdin = plumbing.streams[0], stdout = plumbing.streams[1], stderr = plumbing.streams[2] }
-  local tick = if opts ~= nil then opts.tick else nil end
   if terminal then
     local watches: mut {TermRelay.Watch} = {}
     for _, copy in ipairs(plumbing.copies) do
       watches[#watches + 1] = { wants = function(): integer, integer return wants(copy) end,
         ready = function(_: integer) step(copy) end }
     end
-    local result, trouble = TermRelay.run(argv, options, { input = 0, output = 1, error = 2, tick = tick,
-      cooked = if opts ~= nil then opts.cooked else nil end, watches = watches,
+    local result, trouble = TermRelay.run(argv, options, { input = 0, output = 1, error = 2, watches = watches,
       notes = if notes ~= nil then notes[1] else nil end })
     if notes ~= nil then
       for _, fd in ipairs(notes) do
@@ -346,7 +334,6 @@ function HeldRun.run(argv: {string}, start: Child.Options, opts?: HeldRun.Option
       result = state.result
       break
     end
-    if tick ~= nil then local _ = tick() end
     local taken = if guard ~= nil then guard:take() else 0 end
     if taken ~= 0 then
       -- The first is passed on, as a signal sent to the program itself; a second ends it, as TermRelay's does.
