@@ -121,12 +121,23 @@ local record test_state
     rest_key?: string
   end
 
-  --- What a run says of its tests that run the program ([`Recording.observed`]): how many ran, and how many
-  --- would have stood on the modules they read the last time they passed, had a key held those alone.
+  --- What a test that runs the program read when it last passed ([`Observed`]): the modules, one a line, their
+  --- digest then, and when it passed and how long it took.
+  record ObservedPass
+    names: string
+    digest: string
+    run_at_ns: integer
+    elapsed_ns: integer
+  end
+
+  --- What a run says of its tests that run the program ([`Recording.observed`]): how many were to run, and how
+  --- many stood, or would have, on the modules they read the last time they passed.
   record Observed
-    --- What each test passing earlier read, by its key with the program's modules left out: the names, one a
-    --- line, and their digest then.
-    known: {string:{string}}
+    --- What each test passing earlier read, by its key with the program's modules left out.
+    known: {string:ObservedPass}
+    --- Whether a test stands on what it read: not on CI, nor under COSMIC_TEST_OBSERVED=0.
+    stands: boolean
+    --- How many tests that run the program were to run, and of those how many read modules that are as they were.
     mut ran: integer
     mut would: integer
     --- Of those that ran and passed: how many told what they read, how many read every module, by the first
@@ -134,8 +145,8 @@ local record test_state
     mut told: integer
     mut all: mut {string:integer}
     mut names: integer
-    --- Why a record of what one read was not kept, the first time one was not, or "": a measure only, so no
-    --- failure of the run.
+    --- Why a record of what one read was not kept, the first time one was not, or "": it only spares a later run
+    --- the test, so no failure of the run.
     mut unkept: string
   end
 

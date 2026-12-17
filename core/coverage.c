@@ -376,8 +376,8 @@ static void report_observed (void) {
 }
 
 void cosmic_coverage_report (void) {
-  /* What it read of the program, whatever the core's coverage. */
-  if (reports) report_observed();
+  /* What it read of the program, whatever the core. */
+  if (observed_directory) report_observed();
 #ifdef COSMIC_NATIVE_COVERAGE
   static unsigned reported; /* a process can report more than once: before a failed execve */
   if (!reports || !native_flags || cosmic_native_coverage_blocks != native_count) return;
@@ -718,21 +718,25 @@ static int coverage_entries (lua_State *L) {
 
 void cosmic_coverage_prepare (void) {
   const char *children = getenv(CHILDREN_NAME);
-  if (children && children[0] && !reports && set_children_value(children)) {
+  if (children && children[0] && !observed_directory && set_children_value(children)) {
     unsetenv(CHILDREN_NAME);
-    /* Passed on whatever core named it, but reported to only by one of
-     * the same build. */
     const char *value = children_entry + sizeof CHILDREN_NAME;
-    if (strncmp(value, signature(), SIGNATURE_SIZE) != 0 || value[SIGNATURE_SIZE] != ':') return;
-    reports = 1;
+    if (value[SIGNATURE_SIZE] != ':') return;
+    /* What it reads of its program is told whatever its core: the names of
+     * modules are no build's own, and a process that told nothing would
+     * look like none started. */
     observed_directory = strdup(value + SIGNATURE_SIZE + 1);
     start_observed();
     /* A fork that does not exec makes its own, so that one killed is told. */
     (void)pthread_atfork(NULL, NULL, start_observed);
+    atexit(cosmic_coverage_report);
+    /* The C it ran is passed on by any core, but told only by one of the
+     * same build, whose lines are the test's. */
+    if (strncmp(value, signature(), SIGNATURE_SIZE) != 0) return;
+    reports = 1;
 #ifdef COSMIC_NATIVE_COVERAGE
     if (native_count) native_ever = calloc(native_count, 1);
 #endif
-    atexit(cosmic_coverage_report);
   }
 }
 
