@@ -2,10 +2,10 @@
 --- test printed, in the `| ` form a failure shows it in. A test that stands
 --- runs nothing, so the flag must not move a key to make it run.
 
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local nested_test_fixture = require("internal.build.nested_test_fixture")
 
 --- The program itself, which its tests start. A test that runs `cosmic test`
 --- takes minutes where the host is loaded.
@@ -42,24 +42,8 @@ end
 --- Runs `cosmic test` with `words` in `root`, unsandboxed whatever this
 --- run's switch, and returns what it said.
 local function invoke(root: string, output: string, words: {string}): string
-  local fd = assert(Fs.open_write(output)):release()
-  local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  env["COSMIC_VERDICT_CACHE"] = "0"
-  env["COSMIC_TEST_ALL"] = nil
-  env["TMPDIR"] = Fs.dirname(output)
-  local argv: mut {string} = { "test" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local started = Test.cosmic(argv, {
-    cwd = root, env = env, stdout = fd, stderr = fd,
-    process_group = true, timeout_ns = Clock.seconds(100),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  assert(result ~= nil, trouble)
-  return (assert(Fs.read(output)))
+  return nested_test_fixture.run(words, { cwd = root, output = output, unset = { "COSMIC_TEST_ALL" },
+    set = { COSMIC_VERDICT_CACHE = "0", TMPDIR = Fs.dirname(output) }, timeout_ns = Clock.seconds(100) }).text
 end
 
 --- Lines of `text` from the first that holds `head` to the one before the

@@ -1,13 +1,13 @@
 --- What internal/build/test_sandbox_tool_test.tl and internal/build/test_sandbox_run_tool_test.tl
 --- share: a `cosmic test` run on a suite of their own, and a suite of one
---- module that grants a `host` path, and a run of this program in a project (internal/build/boundary_hook_tool_test.tl and
---- internal/build/fact_hook_tool_test.tl). Test support.
+--- module that grants a `host` path. Test support.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Fake = require("cosmic.fake")
 local Test = require("cosmic.test")
+local nested_test_fixture = require("internal.build.nested_test_fixture")
 -- Required, so the fake's main is of each test's closure.
 local _ = require("internal.build.test_sandbox_fake")
 
@@ -25,16 +25,9 @@ local record test_sandbox_fixture
     stderr: string
   end
 
-  --- A finished run of [`test_sandbox_fixture.invoke`] and what it said.
-  record Invoked
-    result: Child.Result
-    --- Its stdout and stderr, in the order they were written.
-    text: string
-  end
-
   --- What a run with the sandbox off printed and how it ended.
   record Unsandboxed
-    --- Its stdout and then its stderr.
+    --- Its stdout and stderr, in the order they were written.
     text: string
     code: integer?
   end
@@ -46,15 +39,8 @@ end
 --- @param output the file the run's output is written to
 --- @param env the run's environment
 function test_sandbox_fixture.run(root: string, output: string, env: {string:string}): test_sandbox_fixture.Run
-  local fd = assert(Fs.open_write(output)):release()
-  local started = Test.cosmic({ "test", "--all" }, {
-    cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  local text = assert(Fs.read(output))
-  assert(result ~= nil, tostring(trouble) .. text)
-  return { text = text, ok = result.ok }
+  local ran = nested_test_fixture.run({ "--all" }, { cwd = root, env = env, output = output, timeout_ns = Clock.seconds(60) })
+  return { text = ran.text, ok = ran.result.ok }
 end
 
 --- Runs `cosmic test` on `root` with the sandbox off (`COSMIC_TEST_SANDBOX=0`) and the environment this program has
@@ -63,22 +49,9 @@ end
 --- @param extra variables to set on top of the environment
 --- @param args the arguments after `test`, none by default
 function test_sandbox_fixture.unsandboxed(root: string, extra: {string:string}, args?: {string}): test_sandbox_fixture.Unsandboxed
-  local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  env["COSMIC_SANDBOX"] = nil
-  env["COSMIC_CI_REQUIRE_SANDBOX"] = nil
-  for name, value in pairs(extra) do
-    env[name] = value
-  end
-  local argv: mut {string} = { "test" }
-  for _, a in ipairs(args or {}) do
-    argv[#argv + 1] = a
-  end
-  local started = Test.cosmic(argv, {
-    cwd = root, env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60),
-  })
-  local result = assert(Child.run(started.argv, started.options))
-  return { text = (result.stdout or "") .. (result.stderr or ""), code = result.code }
+  local ran = nested_test_fixture.run(args or {}, { cwd = root, unset = { "COSMIC_SANDBOX", "COSMIC_CI_REQUIRE_SANDBOX" },
+    set = extra, timeout_ns = Clock.seconds(60) })
+  return { text = ran.text, code = ran.result.code }
 end
 
 --- Writes `root`/suite/host_test.tl, whose one test grants the host path
@@ -153,26 +126,6 @@ local function test_view(tmp: string)
     tostring(sys.getenv("UNDECLARED_VAR")), (tostring(child.stdout):gsub("\n", "")), "end" }, "|"))
 end
 ]], hidden)))
-end
-
---- Runs the program with `words` in `root`, unsandboxed (a sandbox nested in a test's own may be refused where the host
---- nests only two deep), compiling with the new checker, and returns what it said.
---- @param root the project the run starts in
---- @param tmp a directory for its output and its TMPDIR
---- @param words the program's arguments
-function test_sandbox_fixture.invoke(root: string, tmp: string, words: {string}): test_sandbox_fixture.Invoked
-  local output = tmp .. "/out." .. tostring(Clock.monotonic_ns())
-  local fd = assert(Fs.open_write(output)):release()
-  local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  env["TMPDIR"] = tmp
-  local started = Test.cosmic(words, {
-    cwd = root, env = env, stdout = fd, stderr = fd,
-    process_group = true, timeout_ns = Clock.seconds(120),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  return { result = assert(result, trouble), text = (assert(Fs.read(output))) }
 end
 
 --- The descriptors [`Test.cosmic`] hands its child, as

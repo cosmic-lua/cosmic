@@ -1,10 +1,11 @@
 --- A nested `cosmic test` a test of the tree runs on a project or tree of its own: this very program
---- ([`Test.cosmic`]) with `test` and the words given, its stdout and stderr captured together. Its workers run
+--- ([`Test.cosmic`]) with `test` and the words given, its stdout and stderr captured together or written to one file. Its workers run
 --- unsandboxed by default: a sandbox nested in the test's own is one a host may refuse (root nests one only two deep,
 --- where its runner cannot run its workers as a user of their own), so the run means the same everywhere.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 
 local record nested_test_fixture
@@ -21,6 +22,9 @@ local record nested_test_fixture
     set?: {string:string}
     --- How long it may run, in nanoseconds ([`Child.FOREVER`] for no limit but the test's own); 120 s by default.
     timeout_ns?: integer
+    --- A file its stdout and stderr are written to in place of a capture, kept for the test to read again after;
+    --- `text` is what it holds once the run has ended.
+    output?: string
   end
 
   --- How a nested run ended and what it said.
@@ -56,13 +60,25 @@ function nested_test_fixture.run(words: {string}, opts: nested_test_fixture.Opti
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
   end
+  local timeout_ns = opts.timeout_ns or Clock.seconds(120)
+  local output = opts.output
+  if output == nil then
+    local started = Test.cosmic(argv, {
+      cwd = opts.cwd, env = env, stdout = "capture", stderr = "stdout", process_group = true, timeout_ns = timeout_ns,
+    })
+    local result, trouble = Child.run(started.argv, started.options)
+    if result == nil then error("nested cosmic test: " .. tostring(trouble), 2) end
+    return { result = result, text = result.stdout or "" }
+  end
+  local fd = assert(Fs.open_write(output)):release()
   local started = Test.cosmic(argv, {
-    cwd = opts.cwd, env = env, stdout = "capture", stderr = "stdout",
-    process_group = true, timeout_ns = opts.timeout_ns or Clock.seconds(120),
+    cwd = opts.cwd, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = timeout_ns,
   })
   local result, trouble = Child.run(started.argv, started.options)
-  if result == nil then error("nested cosmic test: " .. tostring(trouble), 2) end
-  return { result = result, text = result.stdout or "" }
+  assert(Fs.close(fd))
+  local text = assert(Fs.read(output))
+  if result == nil then error("nested cosmic test: " .. tostring(trouble) .. "\n" .. text, 2) end
+  return { result = result, text = text }
 end
 
 return nested_test_fixture
