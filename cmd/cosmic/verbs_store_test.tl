@@ -607,3 +607,24 @@ local function test_a_tool_of_no_checkout_loads_no_reboot(tmp: string)
   assert(loaded["internal.build.embed"] == true, "the profile names no load of internal.build.embed")
   assert(loaded["internal.build.reboot"] ~= true, "build loaded internal.build.reboot")
 end
+
+--- `-e` holds the tool to no tree and only says whether it is older than its checkout, which reads the checkout's
+--- working database without internal.build.reboot ([`internal.build.fresh_tool`]), on any tool. A run of a file that
+--- runs alone asks the checkout check of a checkout's own tool alone, so on any other it loads no reboot either.
+local function test_a_run_held_to_no_checkout_loads_no_reboot(tmp: string)
+  assert(Fs.write(tmp .. "/p.tl", "print(\"ran\")\n"))
+  local own = checkouts_own_tool(tmp)
+  for slot, words in ipairs({ { "-e", "print(\"ran\")" }, { "run", "p.tl" } }) do
+    if slot == 1 or not own then
+      local env = Test.environment()
+      local dir = tmp .. "/prof-" .. tostring(slot)
+      env["COSMIC_PROFILE"] = dir
+      local started = Test.cosmic(words, { env = env, cwd = tmp, stdout = "capture", stderr = "capture",
+        timeout_ns = Clock.seconds(30) })
+      local r = assert(Child.run(started.argv, started.options))
+      assert(r.ok and r.stdout == "ran\n", tostring(r.stdout) .. tostring(r.stderr))
+      local loaded = tool_fixture.loaded(dir)
+      assert(loaded["internal.build.reboot"] ~= true, table.concat(words, " ") .. " loaded internal.build.reboot")
+    end
+  end
+end

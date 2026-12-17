@@ -164,6 +164,56 @@ local function test_as_utf8_keeps_utf8_and_replaces_what_is_not()
   assert(utf8.len(String.as_utf8("\244\144\128\128")) ~= nil)
 end
 
+--- The answer `as_utf8` gives, one byte at a time: a byte that begins a whole character keeps it, any other is U+FFFD.
+local function as_utf8_by_bytes(text: string): string
+  local out: mut {string} = {}
+  local at = 1
+  while at <= #text do
+    local b = text:byte(at) or 0
+    local n = 0
+    if b < 0x80 then
+      n = 1
+    elseif b >= 0xC2 and b <= 0xDF then
+      n = 2
+    elseif b >= 0xE0 and b <= 0xEF then
+      n = 3
+    elseif b >= 0xF0 and b <= 0xF4 then
+      n = 4
+    end
+    local piece = text:sub(at, at + n - 1)
+    if n > 0 and #piece == n and utf8.len(piece) == 1 then
+      out[#out + 1] = piece
+      at = at + n
+    else
+      out[#out + 1] = "\u{FFFD}"
+      at = at + 1
+    end
+  end
+  return table.concat(out)
+end
+
+-- `as_utf8` copies each valid run whole: texts joined from valid and broken pieces (overlong forms, surrogates, leads
+-- past U+10FFFF and of 5- and 6-byte forms, cut sequences, NUL) and long valid runs give what the byte-at-a-time answer
+-- gives.
+local function test_as_utf8_matches_a_byte_at_a_time_answer()
+  local pieces = { "a", "\195\169", "\226\130\172", "\240\159\152\128", "\255", "\192\128", "\237\160\128",
+    "\244\144\128\128", "\128", "\226\130", "\240\159", "\240\159\152", "\0", "\193\191", "\245\128\128\128",
+    "\248\136\128\128\128", "\252\132\128\128\128\128", "\224\128\128", "\240\128\128\128",
+    string.rep("z", 70), string.rep("\195\169", 40) }
+  local seed = 7
+  for _ = 1, 3000 do
+    local parts: mut {string} = {}
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    for _ = 1, seed % 9 do
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      parts[#parts + 1] = pieces[seed % #pieces + 1]!
+    end
+    local text = table.concat(parts)
+    local got, want = String.as_utf8(text), as_utf8_by_bytes(text)
+    assert(got == want, string.format("%q gave %q, not %q", text, got, want))
+  end
+end
+
 -- string.find's plain search scans for its first byte 64 and 32 bytes at
 -- a step (core/bytes.h): a byte found at every offset of texts around
 -- those widths is found where it is, and one not there is not.

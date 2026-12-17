@@ -238,6 +238,31 @@ b",
   assert(encoded(decoded("{a: [1,],}", five)) == '{"a":[1]}', "output is RFC 8259")
 end
 
+--- JSON5's whitespace past ASCII right after an object's `{` or `,` is
+--- passed, as anywhere else (patch/yyjson/05-json5-key-space-minify.txt
+--- and 06-json5-key-space-pretty.txt): the object reads as it would
+--- without it. Whitespace with no key after it is no key.
+local function test_json5_whitespace_where_an_object_key_starts_is_passed()
+  local five: Json.DecodeOptions = { json5 = true }
+  for _, space in ipairs({ "\u{a0}", "\u{2028}", "\u{2029}", "\u{feff}", "\u{3000}", "\u{1680}", "\u{2000}",
+      "\u{200a}", "\u{202f}", "\u{205f}", " \u{a0}", "\n\u{a0}" }) do
+    for _, shape in ipairs({ "{%sa:1}", "{%s'a':1}", '{%s"a":1}', "{a:1,%sb:2}", "{%s}", "{a:1,%s}",
+        "{a:1,%s'b':2}", '{%s/**/"a":1}', "[{%sa:1}]",
+        -- Two spaces after the root's `{` send yyjson to its pretty reader.
+        "{\n  %sa:1}", "{\n  a:1,\n  %sb:2}", "{\n  a:1,\n  %s}" }) do
+      local text = shape:format(space)
+      local want, why = Json.decode(text, five)
+      assert(want ~= nil, ("decode reads %q: %s"):format(text, tostring(why)))
+      assert(Json.encode(want) == Json.encode(decoded(shape:format(""), five)!), text)
+    end
+  end
+  local value, why = Json.decode("{\u{a0}#c\na:1}", { json5 = true, hash_comments = true })
+  assert(value ~= nil, why)
+  for _, text in ipairs({ "{\u{a0}:1}", "{a:1,\u{a0}:2}" }) do
+    assert(Json.decode(text, five) == nil, text)
+  end
+end
+
 local function test_strings_are_utf8()
   assert(decoded('"\\u0041\\u00e9"') == "A\xc3\xa9", "escapes decode to UTF-8")
   assert(decoded('"\\ud83d\\ude00"') == "\xf0\x9f\x98\x80", "a surrogate pair is one character")

@@ -515,6 +515,10 @@ local record Types
   --- Whether a store whose owner is `owner` holds what `held`, the owner of a type or declaration, names: its own, or
   --- that of the store it is layered on.
   holds: function(owner: integer, held: integer): boolean
+  --- How many times any store took types or declarations back: a refused decode, or a forget. A memo of what a type
+  --- reads as holds the count it was made at and is dropped once the count moves, since an id, a type or a body it
+  --- read may then be gone.
+  taken_back: function(): integer
 
   --- How deeply a type may nest in a store and in text being decoded: the innermost type counts
   --- as one. A constructor raises for a type that would nest deeper.
@@ -709,12 +713,16 @@ local PRIMITIVE_NAMES <const>: {string: boolean} = {
 --- The hex digits of a digest that are kept.
 local DIGEST_LENGTH <const> = 32
 
-local counter = { stores = 0 }
+local counter = { stores = 0, taken_back = 0 }
 --- The owner of the store each layered store is layered on, by the layered store's owner ([`Types.layer`]).
 local bases: mut {integer: integer} = {}
 
 function Types.holds(owner: integer, held: integer): boolean
   return held == owner or (held ~= 0 and bases[owner] == held)
+end
+
+function Types.taken_back(): integer
+  return counter.taken_back
 end
 
 -- Text -----------------------------------------------------------------------
@@ -1867,6 +1875,7 @@ function Types.forget(self: Store, decls: {Decl})
       end
     end
   end
+  counter.taken_back = counter.taken_back + 1
   for _, t in ipairs(forgotten) do
     self.interned[render(t, id_text)] = nil
     t.owner = 0
@@ -2779,6 +2788,7 @@ local function roll_back(store: Store, mark: Mark)
     store.building_order[#store.building_order] = nil
   end
   store.depth = mark.depth
+  counter.taken_back = counter.taken_back + 1
 end
 
 --- Runs `work`, which raises to refuse, and returns "" or the refusal, which begins `types:`; a

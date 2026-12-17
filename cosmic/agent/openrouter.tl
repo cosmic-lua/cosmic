@@ -95,8 +95,7 @@ end
 --- The text of a message's content, which is a string or blocks.
 local function blocks_of(content?: Json.Value): {Json.Value}
   if content is string then return { { type = "text", text = content } } end
-  local list, _ = Json.to_array(content)
-  return list or {}
+  return Json.array_of(content) or {}
 end
 
 --- The text a tool result holds: a string, or the text of its blocks.
@@ -104,7 +103,7 @@ local function result_text(content?: Json.Value): string
   if content is string then return content end
   local parts: mut {string} = {}
   for _, item in ipairs(blocks_of(content)) do
-    local block, _ = Json.to_object(item)
+    local block = Json.object_of(item)
     local text = block and block["text"]
     if text is string then parts[#parts + 1] = text end
   end
@@ -153,13 +152,13 @@ local function chat_messages(input: Provider.Input): {Json.Value}
     end
   end
   for i = from, #input.messages do
-    local message, _ = Json.to_object(input.messages[i])
+    local message = Json.object_of(input.messages[i])
     local role = message and message["role"]
     if message ~= nil and role == "user" then
       local words: mut {string} = {}
       local extras: mut {Json.Value} = {}
       for _, b in ipairs(blocks_of(message["content"])) do
-        local block, _ = Json.to_object(b)
+        local block = Json.object_of(b)
         local kind = block and block["type"]
         if block ~= nil and kind == "image" then
           local url = image_url(block["source"])
@@ -199,7 +198,7 @@ local function chat_messages(input: Provider.Input): {Json.Value}
       local words: mut {string} = {}
       local calls: mut {Json.Value} = {}
       for _, b in ipairs(blocks_of(message["content"])) do
-        local block, _ = Json.to_object(b)
+        local block = Json.object_of(b)
         local kind = block and block["type"]
         if block ~= nil and kind == "text" then
           local said = block["text"]
