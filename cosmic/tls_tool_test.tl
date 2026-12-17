@@ -99,16 +99,13 @@ local function test_the_name_a_client_asks_for_chooses_the_pair_and_an_rsa_key_s
   local cases: {Case} = { { served = { B, A }, host = "localhost" }, { served = { B }, host = "127.0.0.1" } }
   local said: mut {string} = {}
   for _, case in ipairs(cases) do
-    assert(Server.serve{
-      listeners = { Net.tcp("127.0.0.1", 0) },
+    assert(Server.serving({
       tls = Tls.certs(Tls.static(case.served)),
       handle = settled,
-      on_ready = function(addresses: {Net.Address}, server: Net.Server)
-        local got = fetched(tmp, assert(Array.at(addresses, 1).port), { case.host })
-        said[#said + 1] = got
-        server:stop()
-      end,
-    })
+    }, function(address: Net.Address)
+      local got = fetched(tmp, assert(address.port), { case.host })
+      said[#said + 1] = got
+    end))
   end
   local got = table.concat(said, "\n")
   -- cosmic.http names no IP address as the host, as RFC 6066 has it.
@@ -122,20 +119,17 @@ end
 local function test_the_first_pair_is_served_without_a_name_and_a_clear_client_is_refused(tmp: string)
   local said = ""
   local clear = ""
-  assert(Server.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  assert(Server.serving({
     tls = Tls.certs(Tls.static({ A })),
     handle = settled,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local port = assert(Array.at(addresses, 1).port)
-      local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(20) }))
-      assert(conn:write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))
-      local got, why = conn:read()
-      clear = tostring(got) .. " " .. tostring(why)
-      said = fetched(tmp, port, { "127.0.0.1", "localhost" })
-      server:stop()
-    end,
-  })
+  }, function(address: Net.Address)
+    local port = assert(address.port)
+    local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(20) }))
+    assert(conn:write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+    local got, why = conn:read()
+    clear = tostring(got) .. " " .. tostring(why)
+    said = fetched(tmp, port, { "127.0.0.1", "localhost" })
+  end))
   -- The server's alert, or nothing: never an HTTP reply.
   assert(clear:find("HTTP/", 1, true) == nil, clear)
   assert(said:find("^failed: [^\n]*no alternative certificate subject name matches target IPv4 address[^\n]*\n200 TLSv1.3 X25519MLKEM768 localhost$") ~= nil, said)
@@ -190,8 +184,7 @@ local function test_tailnet_serving_listens_at_the_nodes_addresses_with_its_cert
   local state = "Running"
   local asked: mut {string} = {}
   local said: mut {string} = {}
-  assert(Server.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  assert(Server.serving({
     on_stop = function(_: Net.Server) end,
     handle = function(req: Server.Request): Server.Reply
       asked[#asked + 1] = req.target
@@ -203,27 +196,25 @@ local function test_tailnet_serving_listens_at_the_nodes_addresses_with_its_cert
       end
       return { status = 404, body = "no\n" }
     end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local ts = assert(Tailscale.connect({ port = assert(Array.at(addresses, 1).port), token = "t",
-        timeout_ns = Clock.seconds(5) }))
-      local reached = assert(Tailnet.serving({ client = ts, port = 0 }))
-      local listener = Array.at(reached.listeners, 1)
-      local where = tostring(#reached.listeners) .. " " .. tostring(listener.host) .. ":" .. tostring(listener.port)
-      said[#said + 1] = where
-      local certs = assert(reached.certs)
-      assert(certs:load())
-      local name = Array.at(certs:leaves(), 1).names[1] or ""
-      said[#said + 1] = name
-      -- The client's own source, with no name: it asks the status first.
-      local own = ts:certs()
-      assert(own:load(Clock.hours(24)))
-      state = "Stopped"
-      local _, refused = Tailnet.serving({ client = ts })
-      local why = tostring(refused)
-      said[#said + 1] = why
-      server:stop()
-    end,
-  })
+  }, function(address: Net.Address)
+    local ts = assert(Tailscale.connect({ port = assert(address.port), token = "t",
+      timeout_ns = Clock.seconds(5) }))
+    local reached = assert(Tailnet.serving({ client = ts, port = 0 }))
+    local listener = Array.at(reached.listeners, 1)
+    local where = tostring(#reached.listeners) .. " " .. tostring(listener.host) .. ":" .. tostring(listener.port)
+    said[#said + 1] = where
+    local certs = assert(reached.certs)
+    assert(certs:load())
+    local name = Array.at(certs:leaves(), 1).names[1] or ""
+    said[#said + 1] = name
+    -- The client's own source, with no name: it asks the status first.
+    local own = ts:certs()
+    assert(own:load(Clock.hours(24)))
+    state = "Stopped"
+    local _, refused = Tailnet.serving({ client = ts })
+    local why = tostring(refused)
+    said[#said + 1] = why
+  end))
   local got = table.concat(said, "|")
   assert(got == "1 127.0.0.1:0|localhost|web: tailnet: the node is not running (Stopped)", got)
   local targets = table.concat(asked, " ")
@@ -236,28 +227,25 @@ end
 --- wait for a record bounds the whole read, not each byte.
 local function test_a_handshake_sent_a_byte_at_a_time_is_cut_off()
   local lasted = 0
-  assert(Server.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  assert(Server.serving({
     tls = Tls.certs(Tls.static({ A })),
     idle_ns = Clock.ms(500),
     handle = settled,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local port = assert(Array.at(addresses, 1).port)
-      local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(5) }))
-      local started = Clock.monotonic_ns()
-      -- A handshake record's header, saying 512 bytes follow.
-      assert(conn:write("\x16\x03\x01\x02\x00"))
-      for _ = 1, 40 do
-        local _, _ = Clock.sleep(Clock.ms(100))
-        local _, _ = conn:write("\x01")
-        conn:set_timeout(Clock.ms(1))
-        local got, why = conn:read()
-        if got ~= nil or why.kind ~= "timeout" then break end
-      end
-      lasted = Clock.monotonic_ns() - started
-      server:stop()
-    end,
-  })
+  }, function(address: Net.Address)
+    local port = assert(address.port)
+    local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(5) }))
+    local started = Clock.monotonic_ns()
+    -- A handshake record's header, saying 512 bytes follow.
+    assert(conn:write("\x16\x03\x01\x02\x00"))
+    for _ = 1, 40 do
+      local _, _ = Clock.sleep(Clock.ms(100))
+      local _, _ = conn:write("\x01")
+      conn:set_timeout(Clock.ms(1))
+      local got, why = conn:read()
+      if got ~= nil or why.kind ~= "timeout" then break end
+    end
+    lasted = Clock.monotonic_ns() - started
+  end))
   assert(lasted < Clock.seconds(2), "the dripping client was held " .. tostring(lasted // 1000000) .. " ms")
 end
 

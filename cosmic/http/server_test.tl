@@ -5,6 +5,7 @@
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
+local Http = require("cosmic.http")
 local Server = require("cosmic.http.server")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -149,11 +150,9 @@ end
 --- and stops it once `client` returns. Returns what went to on_error.
 local function serving(handle: function(Server.Request): Server.Reply,
                        client: function(Net.Address), tuning?: Tuning): {string}
-  local troubles: mut {string} = {}
   local chosen: Tuning = tuning or {}
-  local given: Server.ServeSpec = {
+  return assert(Server.serving({
     handle = handle,
-    listeners = { Net.tcp("127.0.0.1", 0) },
     limits = chosen.limits,
     timeout_ns = chosen.timeout_ns,
     grace_ns = chosen.grace_ns,
@@ -164,15 +163,7 @@ local function serving(handle: function(Server.Request): Server.Reply,
     on_stop = chosen.on_stop,
     body_limit = chosen.body_limit,
     on_start = chosen.on_start,
-    on_error = function(trouble: string) troubles[#troubles + 1] = trouble end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local listening = assert(addresses[1], "the server listens")
-      client(listening)
-      server:stop()
-    end,
-  }
-  assert(Server.serve(given))
-  return troubles
+  }, client))
 end
 
 --- Returns, for each request, its method, path and query.
@@ -191,6 +182,37 @@ end
 
 local function get(path: string, extra?: string): string
   return "GET " .. path .. " HTTP/1.1\r\nHost: test\r\n" .. (extra or "") .. "\r\n"
+end
+
+--- What the client raises ends the server at once, a request still in flight with it, and is raised again with the
+--- errors the server had, here the handler's own; a client that returns gets those errors back.
+local function test_serving_raises_what_its_client_raised_with_the_servers_errors()
+  local spec: Server.ServeSpec = { handle = function(req: Server.Request): Server.Reply
+    if req.path == "/slow" then
+      local _, _ = Clock.sleep(Clock.seconds(30))
+      return { status = 204 }
+    end
+    error("the handler's own cause")
+  end }
+  local started = Clock.monotonic_ns()
+  local ok, why: boolean, any = pcall(function()
+    local _, _ = Server.serving(spec, function(address: Net.Address)
+      local base = "http://127.0.0.1:" .. tostring(assert(address.port))
+      local _, _ = Http.request("GET", base .. "/slow", { timeout_ns = Clock.ms(100) })
+      local got = assert(Http.request("GET", base .. "/", { timeout_ns = Clock.seconds(5) }))
+      assert(got.status == 200, "the client failed")
+    end)
+  end)
+  local said = tostring(why)
+  assert(not ok and said:find("the client failed", 1, true) ~= nil and said:find("traceback", 1, true) ~= nil, said)
+  assert(said:find("the handler's own cause", 1, true) ~= nil, said)
+  assert(Clock.monotonic_ns() - started < Clock.seconds(20), "the server waited for the request in flight")
+  local troubles = assert(Server.serving(spec, function(address: Net.Address)
+    local got = assert(Http.request("GET", "http://127.0.0.1:" .. tostring(assert(address.port)) .. "/",
+      { timeout_ns = Clock.seconds(5) }))
+    assert(got.status == 500)
+  end))
+  assert(#troubles == 1 and troubles[1]:find("the handler's own cause", 1, true) ~= nil, table.concat(troubles, "|"))
 end
 
 --- Requests pipelined in one write get their replies in order on one
