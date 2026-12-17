@@ -74,6 +74,12 @@ struct handle {
    * finalizes them first. */
   struct cached cache[CACHED_STATEMENTS];
   int cached;
+  /* Moved each time the kept statements are dropped ([`drop_cached`]):
+   * when a hold to queries or a limit changes what a prepare checks. A
+   * statement out of the cache at that moment, a query's, was prepared
+   * under the old rules, and its `release` finalizes it rather than keep
+   * it. */
+  unsigned rules;
   /* Set once [`handle_reads_only`] has held the handle to queries, and the
    * authorizer action it last refused, 0 for none. */
   bool reads_only;
@@ -107,6 +113,8 @@ struct statement {
    * it until `release` hands it to the cache. */
   char *sql;
   size_t len;
+  /* Its handle's `rules` as it was prepared or taken from the cache. */
+  unsigned rules;
   /* Whether a step of this run has yielded a row: a BUSY after one is
    * not parked, since the step run again would start the rows over. */
   bool rowed;
@@ -909,6 +917,7 @@ static int open_database (lua_State *L, bool result) {
   h->run_deadline_ms = -1;
   h->stop = STOP_NONE;
   h->cached = 0;
+  h->rules = 0;
   h->reads_only = false;
   h->denied = 0;
   h->parks = false;
@@ -1103,6 +1112,7 @@ static bool keeps_statements (const struct handle *h) {
 
 /* Finalizes every statement `h` keeps. */
 static void drop_cached (struct handle *h) {
+  h->rules++;
   for (int i = 0; i < h->cached; i++) {
     sqlite3_finalize(h->cache[i].stmt);
     cosmic_free(h->cache[i].sql);
@@ -1141,6 +1151,15 @@ static sqlite3_stmt *take_cached (struct handle *h, const char *sql, size_t len,
     }
   }
   return NULL;
+}
+
+/* Whether `h` keeps a statement of `sql` already: a second, from two
+ * runs of the same SQL at once, would only take a slot. */
+static bool kept_already (const struct handle *h, const char *sql, size_t len) {
+  for (int i = 0; i < h->cached; i++) {
+    if (h->cache[i].len == len && memcmp(h->cache[i].sql, sql, len) == 0) return true;
+  }
+  return false;
 }
 
 /* Whether `sql` begins with the keyword PRAGMA, past spaces and
@@ -1200,6 +1219,7 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
   struct handle *h = checked_handle(L);
   s->owner = h;
   s->db = h->db;
+  s->rules = h->rules;
   /* A cached prepare keeps its SQL for `release`; the copy is made before
    * SQLite is asked, so a failure to make it leaves nothing prepared. */
   if (cached && keeps_statements(h) && keepable(sql, len)) {
@@ -1348,6 +1368,7 @@ void cosmic_sqlite_push_borrowed (lua_State *L, sqlite3 *db) {
   h->run_deadline_ms = -1;
   h->stop = STOP_NONE;
   h->cached = 0;
+  h->rules = 0;
   h->reads_only = false;
   h->denied = 0;
   h->parks = false;
@@ -2081,7 +2102,7 @@ static int statement_release (lua_State *L) {
   struct statement *s = luaL_checkudata(L, 1, STATEMENT_TYPE);
   struct handle *h = s->owner;
   if (s->stmt == NULL || s->sql == NULL || h == NULL || h->db != s->db ||
-      !keeps_statements(h)) {
+      !keeps_statements(h) || s->rules != h->rules || kept_already(h, s->sql, s->len)) {
     return statement_finalize(L);
   }
   begin_wait(h);
