@@ -856,10 +856,9 @@ static void repeat_failure (lua_State *L, const char *text, size_t len,
 }
 
 /* Pushes that the array or object at `path` in `text` nests deeper
- * than `max_depth`. The position is
- * the first bracket in the text that opens that deep, which is that
- * container: the walk that found it visits the document in the order
- * the text holds it. */
+ * than `max_depth`. The position is the first bracket in the text that
+ * opens that deep, which is that container: the walk that found it
+ * visits the document in the order the text holds it. */
 static void deep_failure (lua_State *L, const char *text, size_t len,
                           const struct layout *layout, int max_depth,
                           const struct path *path) {
@@ -991,8 +990,7 @@ static bool push_decoded (struct decoding *d, struct reading *r,
 
 /* decode(text, null?, max_depth?, json5?, big_numbers?,
  * lone_surrogates?, record?, hash_comments?, duplicate_keys?, only?):
- * the value
- * `text` holds, and "". nil and a message when it is not one JSON
+ * the value `text` holds, and "". nil and a message when it is not one JSON
  * value -- RFC 8259, or JSON5 when `json5` is true, either with `#`
  * line comments when `hash_comments` is -- holds an object with a key
  * twice unless `duplicate_keys`, or nests past
@@ -1000,8 +998,7 @@ static bool push_decoded (struct decoding *d, struct reading *r,
  * nil when not. With `big_numbers`, an integer past 64 bits, or a
  * number past a double's range, is a big number holding its text. With `record`, the
  * text is that line of a JSON Lines text, and a failure names it. With
- * `only`, a selection (Selection in
- * internal/cosmic/json.d.tl), the text is checked whole first, then only
+ * `only`, a selection (Selection in internal/cosmic/json.d.tl), the text is checked whole first, then only
  * what it selects is built ([`push_only`]). */
 static int json_decode (lua_State *L) {
   struct reading r;
