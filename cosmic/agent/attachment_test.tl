@@ -197,7 +197,7 @@ local function test_an_image_in_a_tool_result_counts_toward_the_total()
 end
 
 -- Each request on a provider with no audio input asks this of the whole conversation, so it reads it and copies none
--- of it: a copy of each message made the agent loop quadratic (17 ms a request at 1000 messages).
+-- of it: a copy of each message made the agent loop quadratic (22 ms a request at 1000 messages).
 local function bench_holds_audio_of_1000_messages(b: Bench.B)
   local history = agent_fixture.history(500, 100)
   b.reset()

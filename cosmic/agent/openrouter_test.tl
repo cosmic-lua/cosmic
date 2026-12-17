@@ -343,7 +343,7 @@ local function test_a_body_takes_the_conversation_as_it_is_and_copies_none_of_it
   assert(#assert(Json.array_of(long["messages"])) == 1002)
 end
 
--- Each request writes the whole conversation: at 1000 messages it took 31 ms when it copied each message and block.
+-- Each request writes the whole conversation: at 1000 messages it took 41 ms when it copied each message and block.
 local function bench_body_of_1000_messages(b: Bench.B)
   local input = long_input()
   b.reset()
