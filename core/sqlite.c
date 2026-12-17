@@ -1200,11 +1200,6 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
   struct handle *h = checked_handle(L);
   s->owner = h;
   s->db = h->db;
-  if (result) {
-    begin_parkable_wait(L, h, 3);
-  } else {
-    begin_wait(h);
-  }
   /* A cached prepare keeps its SQL for `release`; the copy is made before
    * SQLite is asked, so a failure to make it leaves nothing prepared. */
   if (cached && keeps_statements(h) && keepable(sql, len)) {
@@ -1220,8 +1215,15 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
     memcpy(s->sql, sql, len);
   }
   /* Only a failure has a message to hold; a guard pushed above the
-   * statement leaves the statement where a success returns it from. */
-  if (result) out.message = cosmic_guard_push(L, release_message);
+   * statement leaves the statement where a success returns it from. The
+   * wait starts after it: the push can run a finalizer, whose own wait
+   * on this handle would undo this one's. */
+  if (result) {
+    out.message = cosmic_guard_push(L, release_message);
+    begin_parkable_wait(L, h, 3);
+  } else {
+    begin_wait(h);
+  }
 
   const char *tail = NULL;
   /* A statement the cache may keep is prepared PERSISTENT, so it does not
@@ -2011,11 +2013,25 @@ static int statement_reset (lua_State *L) {
   return rewound(L, 1);
 }
 
-/* reset_result(): as reset, but returns an ExecResult with SQLite's
- * codes, as step_result does: a statement stopped before its end, in
- * autocommit, commits at this reset, and a failure there (a deferred
- * foreign key, BUSY) is the statement's. */
+/* reset_result(): as reset, but true, or an ExecResult with SQLite's
+ * codes as step_result captures one: a statement stopped before its end,
+ * in autocommit, commits at this reset, and a failure there (a deferred
+ * foreign key, BUSY) is the statement's. It holds the empty guard
+ * step_result caches, so a reset that succeeds allocates nothing, and
+ * detaches it before allocating a failure record, as step_result does. */
 static int statement_reset_result (lua_State *L) {
+  checked_statement(L);
+  lua_settop(L, 1);
+  lua_getiuservalue(L, 1, 2);
+  bool marked = false;
+  if (lua_isnil(L, -1)) {
+    lua_pop(L, 1);
+    cosmic_guard_push(L, release_message);
+    marked = true;
+    lua_pushvalue(L, -1);
+    lua_setiuservalue(L, 1, 2);
+  }
+  int guard_index = lua_gettop(L);
   struct statement *s = checked_statement(L);
   begin_wait(s->owner);
   sqlite3_clear_bindings(s->stmt);
@@ -2027,8 +2043,11 @@ static int statement_reset_result (lua_State *L) {
     return 1;
   }
   struct outcome out = {0};
-  out.message = cosmic_guard_push(L, release_message);
+  out.message = lua_touserdata(L, guard_index);
   capture(L, &out, s->db, rc, NULL);
+  lua_pushnil(L);
+  lua_setiuservalue(L, 1, 2);
+  if (!marked) lua_toclose(L, guard_index);
   push_outcome(L, &out, false);
   return 1;
 }
