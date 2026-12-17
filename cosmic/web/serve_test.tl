@@ -304,6 +304,64 @@ local function test_the_loopback_client_refuses_a_chunk_size_that_is_garbage()
   end)
 end
 
+--- A reply the head earns is read before any of the body goes out: a
+--- server that refuses on the head and closes with the body unread resets
+--- the connection, which on BSD drops the reply from the client's buffer.
+--- Here the reply waits before the request is sent, and the server's end
+--- finds the head alone.
+local function test_the_loopback_client_writes_no_body_past_a_reply_to_its_head()
+  local app = Web.app{ routes = {} }
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local conn = assert(Net.connect(listener.address, { timeout_ns = Clock.seconds(5) }))
+    local peer <close> = assert(listener:accept())
+    client.conn = conn
+    client.buf = ""
+    local refusal = "HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    assert(peer:write(refusal))
+    local reply = assert(client:post("/up", { body = ("x"):rep(256 * 1024), content_type = "text/plain" }))
+    assert(reply.status == 413, tostring(reply.status))
+    peer:set_timeout(0)
+    local got = ""
+    while true do
+      local piece, _ = peer:read()
+      if not piece is string or piece == "" then break end
+      got = got .. piece
+    end
+    local _, head_end = got:find("\r\n\r\n", 1, true)
+    assert(head_end ~= nil and head_end == #got, "the client wrote " .. tostring(#got - (head_end or 0)) ..
+        " bytes of body past a reply to its head")
+  end)
+end
+
+--- A final reply that keeps the connection open waits for the rest of
+--- the body, so the client sends it all: stopped short, its next request
+--- would be read as that body.
+local function test_the_loopback_client_sends_the_whole_body_past_a_reply_that_keeps_the_connection()
+  local app = Web.app{ routes = {} }
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local conn = assert(Net.connect(listener.address, { timeout_ns = Clock.seconds(5) }))
+    local peer <close> = assert(listener:accept())
+    client.conn = conn
+    client.buf = ""
+    assert(peer:write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))
+    local size = 256 * 1024
+    local reply = assert(client:post("/up", { body = ("x"):rep(size), content_type = "text/plain" }))
+    assert(reply.status == 200, tostring(reply.status))
+    peer:set_timeout(0)
+    local got = ""
+    while true do
+      local piece, _ = peer:read()
+      if not piece is string or piece == "" then break end
+      got = got .. piece
+    end
+    local _, head_end = got:find("\r\n\r\n", 1, true)
+    assert(head_end ~= nil and #got - head_end == size, "the client wrote " .. tostring(#got - (head_end or 0)) ..
+        " bytes of a body of " .. tostring(size))
+  end)
+end
+
 local function test_the_loopback_client_fails_when_the_server_goes_silent()
   local app = Web.app{ routes = {} }
   Web.with_server(app, function(client: Web.LoopbackClient)
