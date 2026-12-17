@@ -78,7 +78,7 @@ end
 --- newest one after it; `pin` keeps it to the pinned release, whose digest
 --- the checkout names, and asks the network nothing. `0` is no seeded
 --- boot, and any other value is refused.
-local function test_pin_keeps_a_boot_to_the_pinned_release()
+local function test_each_mode_plans_its_releases()
   -- Unset tries no release but the pinned one: nothing but the newest
   -- release's own SHA256SUMS vouches for it (security estimate D025).
   local unset = assert(SeededBoot.plan(""))
