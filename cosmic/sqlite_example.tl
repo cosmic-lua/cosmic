@@ -120,8 +120,8 @@ function Example.query()
   assert(db:close())
 end
 
---- Two inserts that stand or fall together. When the work returns `false`
---- nothing is kept and `transact` returns false and why; when it raises,
+--- Two inserts that stand or fall together. When the work returns nil
+--- and why, nothing is kept and `transact` returns nil and why; when it raises,
 --- the rollback happens first and the same error is raised again.
 function Example.transact()
   local db = assert(Sqlite.memory())

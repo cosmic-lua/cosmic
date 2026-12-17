@@ -60,7 +60,7 @@
 --- pidfd on Linux, a kqueue on Darwin) -- a moment after the child's
 --- last act, which its teardown and a busy host's scheduling lengthen
 --- -- and is looked for every 10 ms elsewhere. A wait whose task is cancelled
---- returns nil (or false) and a Failure of kind "cancelled" (from a
+--- returns nil and a Failure of kind "cancelled" (from a
 --- stream end, the words [`Poll.CANCELLED`]), and leaves the child running, for its handle to end. Ending a
 --- child in a cancelled task -- [`Child.run`]'s, a close, a timeout --
 --- waits through the run all the same ([`Poll.shielded`]) until it is
