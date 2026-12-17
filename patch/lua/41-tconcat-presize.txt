@@ -1,0 +1,70 @@
+file: src/ltablib.c
+note: table.concat grew its buffer by half again each time it filled, so joining many big pieces copied the result over and over: 200 MB of 64 KiB pieces took 148 ms against 37 ms for one copy, and Child.run's capture spent 43% of its time there. When the table has no metatable, so reading a field runs no code, a first pass adds up the lengths of its strings and the separators, and the buffer starts at that size. A number counts nothing there, as its text is not known until it is made: the buffer then grows past the sum as before, from a start that is never more than the result. A piece that is neither, or a sum past what a buffer can hold, leaves the sizing to the loop below, which raises the same error as before.
+--- find
+static int tconcat (lua_State *L) {
+  luaL_Buffer b;
+  lua_Integer last = aux_getn(L, 1, TAB_R);
+  size_t lsep;
+  const char *sep = luaL_optlstring(L, 2, "", &lsep);
+  lua_Integer i = luaL_optinteger(L, 3, 1);
+  last = luaL_optinteger(L, 4, last);
+  luaL_buffinit(L, &b);
+--- replace
+/*
+** The length of the strings of t[first..last] (first <= last) and of the
+** 'lsep' bytes between them, a number counted as none: no more than
+** their join. 0 where it cannot be told by raw reads: a piece that is
+** no string or number, or a sum past what a buffer can hold. Only for
+** a table with no metatable, so no read runs code.
+*/
+static size_t concatsize (lua_State *L, lua_Integer first, lua_Integer last,
+                          size_t lsep) {
+  size_t total = 0;
+  lua_Integer i = first;
+  if (lsep >= MAX_SIZE / 2)
+    return 0;
+  for (;;) {
+    size_t l;
+    int t = lua_rawgeti(L, 1, i);
+    if (t == LUA_TSTRING)
+      l = lua_rawlen(L, -1);
+    else if (t == LUA_TNUMBER)
+      l = 0;
+    else {
+      lua_pop(L, 1);
+      return 0;
+    }
+    lua_pop(L, 1);
+    if (l >= MAX_SIZE / 2)
+      return 0;
+    if (i < last)
+      l += lsep;
+    if (l >= MAX_SIZE - total)
+      return 0;
+    total += l;
+    if (i == last)  /* not i++ past it: 'last' may be the largest integer */
+      return total;
+    i++;
+  }
+}
+
+
+static int tconcat (lua_State *L) {
+  luaL_Buffer b;
+  size_t lsep;
+  size_t total = 0;
+  lua_Integer last = aux_getn(L, 1, TAB_R);
+  const char *sep = luaL_optlstring(L, 2, "", &lsep);
+  lua_Integer i = luaL_optinteger(L, 3, 1);
+  last = luaL_optinteger(L, 4, last);
+  if (i <= last && lua_type(L, 1) == LUA_TTABLE) {
+    if (lua_getmetatable(L, 1))
+      lua_pop(L, 1);
+    else
+      total = concatsize(L, i, last, lsep);
+  }
+  if (total > 0)
+    luaL_buffinitsize(L, &b, total);
+  else
+    luaL_buffinit(L, &b);
+--- end
