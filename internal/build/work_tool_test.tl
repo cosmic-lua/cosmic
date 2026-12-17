@@ -19,27 +19,6 @@ Test.policy{
   grants = { { path = "o/bin", letters = "rx" } },
 }
 
---- A second process building the same tree waits for the first's
---- transaction instead of failing with "database is locked": two builds
---- of one tree at once, from two terminals or two parallel tests, both
---- finish.
-local function test_a_second_build_of_a_tree_waits_for_the_first(tmp: string)
-  assert(Fs.write(tmp .. "/main.tl", "return function(): integer return 0 end\n"))
-  local held = assert(work.open(tmp))
-  local output = tmp .. "/second.out"
-  local fd = assert(Fs.open_write(output)):release()
-  local build = Test.cosmic({ "main.tl" },
-    { timeout_ns = Child.FOREVER, cwd = tmp, stdout = fd, stderr = fd })
-  local second, trouble = Child.start(build.argv, build.options)
-  assert(Fs.close(fd))
-  assert(second, trouble)
-  assert(Clock.sleep(300000000))
-  assert(work.abort(held))
-  local result = assert(second:wait(Clock.seconds(60)))
-  local got, _ = Fs.read(output)
-  assert(result.ok, "the second build failed: " .. (got or ""))
-end
-
 --- The working database of `tmp`, made and then stamped with another
 --- schema, as another tool's would be: its path.
 local function of_another_schema(tmp: string): string
@@ -50,12 +29,14 @@ local function of_another_schema(tmp: string): string
   return path
 end
 
---- A build of `tmp` started beside this process running `script`, once
---- it has said that it waits for another run's lock, which it says once
---- it has waited a second; and what it said on stderr until then, or till
---- it ended. `env`, where given, is its whole environment.
-local function waiting(tmp: string, script: string, env?: {string:string}): Child.Handle, string
-  local started = Test.cosmic({ "-e", script }, { cwd = tmp, env = env,
+--- A build of `tmp` started beside this process running `script` (or,
+--- given words, `cosmic` with them), once it has said that it waits for
+--- another run's lock, which it says once it has waited a second; and
+--- what it said on stderr until then, or till it ended. `env`, where
+--- given, is its whole environment.
+local function waiting(tmp: string, script: string | {string}, env?: {string:string}): Child.Handle, string
+  local words: {string} = if script is string then { "-e", script } else script end
+  local started = Test.cosmic(words, { cwd = tmp, env = env,
     stdout = "capture", stderr = "stream", timeout_ns = Clock.seconds(60) })
   local child = assert(Child.start(started.argv, started.options))
   local said = ""
@@ -66,6 +47,33 @@ local function waiting(tmp: string, script: string, env?: {string:string}): Chil
     said = said .. chunk
   end
   return child, said
+end
+
+--- A second process building the same tree waits for the first's
+--- transaction instead of failing with "database is locked": two builds
+--- of one tree at once, from two terminals or two parallel tests, both
+--- finish. The first lets go once the second says it waits, not after a
+--- guess at how long the second takes to reach the lock. The file requires
+--- another of its tree, so its run builds the tree rather than running the
+--- file alone, which takes no lock.
+local function test_a_second_build_of_a_tree_waits_for_the_first(tmp: string)
+  assert(Fs.write(tmp .. "/zero.tl", "local record Zero\n  value: integer\nend\nlocal zero: Zero = { value = 0 }\n" ..
+      "return zero\n"))
+  assert(Fs.write(tmp .. "/main.tl", 'local zero = require("zero")\nreturn function(): integer return zero.value end\n'))
+  local held = assert(work.open(tmp))
+  local second, said = waiting(tmp, { "main.tl" })
+  assert(work.abort(held))
+  local waited = said:find("waiting for it", 1, true) ~= nil
+  -- Read to its end, so the build never blocks on a full pipe and a failure says all it said.
+  local stderr = assert(second.stderr_stream)
+  while true do
+    local chunk, _ = stderr:read()
+    if chunk == nil or chunk == false or chunk == "" then break end
+    said = said .. chunk
+  end
+  local result = assert(second:wait(Clock.seconds(60)))
+  assert(waited, "the second build did not wait for the first: " .. said)
+  assert(result.ok, "the second build failed: " .. said)
 end
 
 --- A build that waits for another run's write lock names that run by
