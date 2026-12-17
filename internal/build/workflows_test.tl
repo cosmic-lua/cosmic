@@ -3004,19 +3004,3 @@ local function test_the_review_agent_holds_no_write_token()
     end
   end
 end
-
---- check-memo.yml publishes main's check memo with a token that writes, after main's push alone, and runs no byte of the
---- tree but the one script: the job holds the write, the workflow reads, and its checkout takes the script alone.
-local function test_the_check_memo_is_published_after_mains_push_alone()
-  local workflow = assert(decoded_workflows()[DIR .. "/check-memo.yml"])
-  assert(map_of(workflow.permissions)["contents"] == "read", "check-memo.yml writes at its top")
-  local publish = job_of(workflow.jobs, "publish")
-  assert(publish["if"] == "github.repository == 'cosmic-lua/cosmic' && github.event.workflow_run.event == 'push' && " ..
-      "github.event.workflow_run.head_branch == 'main'", "check-memo.yml publishes after another run: " ..
-      tostring(publish["if"]))
-  local permissions = map_of(publish.permissions)
-  assert(permissions["contents"] == "write" and permissions["actions"] == "read", "check-memo.yml's job's permissions")
-  local text = assert(Fs.read(DIR .. "/check-memo.yml"))
-  assert(text:find('"sparse-checkout": "/.github/scripts/check-memo-publish.sh\\n"', 1, true) ~= nil and
-      text:find('"persist-credentials": false', 1, true) ~= nil, "check-memo.yml checks out more than its script")
-end

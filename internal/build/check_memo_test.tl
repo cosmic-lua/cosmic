@@ -62,8 +62,6 @@ local function test_the_core_is_named_by_its_bytes_on_ci_and_by_its_declarations
   assert(check_memo.core_name(digest, { GITHUB_ACTIONS = "true" }) == "abc")
   assert(check_memo.core_name(other, { GITHUB_ACTIONS = "true" }) == "def")
   assert(check_memo.core_name(digest, { COSMIC_CORE_SALT = "bytes" }) == "abc")
-  -- Asked for, CI names it as a local run does.
-  assert(check_memo.core_name(digest, { GITHUB_ACTIONS = "true", COSMIC_CORE_SALT = "declarations" }) == here)
   local function none(): string? return nil end
   assert(check_memo.core_name(none, { GITHUB_ACTIONS = "true" }) == nil)
   assert(check_memo.core_name(none, {}) == nil)

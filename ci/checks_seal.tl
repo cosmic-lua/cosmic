@@ -14,10 +14,6 @@
 --- piece (`journal_mode = DELETE`), small enough to keep per commit. A file
 --- with no row, or no such table, is refused: a save of it would be the
 --- newest, and the next runs would check from cold.
----
---- The memo main's push makes for a fresh clone (ci.yml, "make the check memo
---- a fresh clone restores") also drops kinds whose keys name the checkout's
---- path (`links`), which no clone elsewhere finds.
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
 local Sqlite = require("cosmic.sqlite")
@@ -34,9 +30,9 @@ end
 --- The shared rows' table, as internal/build/check_memo.tl names it.
 local TABLE <const> = "check_memo_v1"
 
---- Seals the memo at `path`, keeping the rows used at or after `since_s` (all of them where nil) and of no kind of
---- `kinds`. 1 where the file is no usable memo, 2 where `path` is not absolute, else 0.
-function ChecksSeal.seal(path: string, since_s?: integer, kinds?: {string}): ChecksSeal.Said
+--- Seals the memo at `path`, keeping the rows used at or after `since_s` (all of them where nil). 1 where the file
+--- is no usable memo, 2 where `path` is not absolute, else 0.
+function ChecksSeal.seal(path: string, since_s?: integer): ChecksSeal.Said
   if path:sub(1, 1) ~= "/" or path:find("\0", 1, true) ~= nil then
     return { code = 2, out = "", err = "checks-seal: PATH must be an absolute path\n" }
   end
@@ -61,10 +57,6 @@ function ChecksSeal.seal(path: string, since_s?: integer, kinds?: {string}): Che
       { { integer = since_s * 1000000000 } })
     if not dropped then return refused(tostring(dropped_trouble)) end
   end
-  for _, kind in ipairs(kinds or {}) do
-    local gone, gone_trouble = db:run("DELETE FROM " .. TABLE .. " WHERE kind = ?1", { { text = kind } })
-    if not gone then return refused(tostring(gone_trouble)) end
-  end
   local counted, counted_trouble = db:rows("SELECT count(*) FROM " .. TABLE)
   if counted == nil then return refused(tostring(counted_trouble)) end
   local first = counted[1]
@@ -84,15 +76,10 @@ function ChecksSeal.seal(path: string, since_s?: integer, kinds?: {string}): Che
       String.counted(bytes, "byte") .. "\n", err = "" }
 end
 
---- `driver.tl checks-seal PATH [SINCE [KIND...]]`: each KIND a kind of rows to drop. A SINCE of 0 keeps rows of
---- any age.
+--- `driver.tl checks-seal PATH [SINCE]`.
 function ChecksSeal.command(argv: {string}): integer
   local since: integer? = nil
   local given = argv[2]
-  local kinds: mut {string} = {}
-  for i = 3, #argv do
-    kinds[#kinds + 1] = argv[i]!
-  end
   if given ~= nil then
     since = math.tointeger(tonumber(given))
     if since == nil or since < 0 then
@@ -100,7 +87,7 @@ function ChecksSeal.command(argv: {string}): integer
       return 2
     end
   end
-  local said = ChecksSeal.seal(argv[1] or "", since, kinds)
+  local said = ChecksSeal.seal(argv[1] or "", since)
   if said.out ~= "" then local _, _ = Fs.put(Fs.stdout, said.out) end
   if said.err ~= "" then local _, _ = Fs.put(Fs.stderr, said.err) end
   return said.code

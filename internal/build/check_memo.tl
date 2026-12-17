@@ -125,8 +125,7 @@ local record check_memo
   buffer_writes: function(on: boolean)
   --- How a salt names the running core, `digest` being its exact bytes' digest; nil where that is nil (the tool
   --- cannot be read). On CI (`GITHUB_ACTIONS` is `true`), or with `COSMIC_CORE_SALT` set to `bytes`, by those bytes:
-  --- what lands is checked against the exact core. Elsewhere, or with `COSMIC_CORE_SALT` set to `declarations` (on CI
-  --- too, to make rows a local run can use), by its declarations: the text of the globals' (lang/prelude.d.tl
+  --- what lands is checked against the exact core. Elsewhere by its declarations: the text of the globals' (lang/prelude.d.tl
   --- and lang/stdlib.d.tl, as the tool carries them) here, and a binding module's as each salt's closure holds it
   --- (`declared`), or by its bytes where the tool carries no such text. So a rebuild of the core that changes no
   --- declaration keeps every row: a change to what a binding
@@ -553,9 +552,7 @@ function check_memo.core_name(digest: function(): string?, environment?: {string
   -- Read where it is not used too, so a tool that cannot be read names no core here either.
   local bytes = digest()
   if bytes == nil then return nil end
-  local asked = get("COSMIC_CORE_SALT")
-  -- `declarations` names it as a local run does, on CI too: for the memo main's CI keeps for a fresh clone.
-  if asked ~= "declarations" and (get("GITHUB_ACTIONS") == "true" or asked == "bytes") then
+  if get("GITHUB_ACTIONS") == "true" or get("COSMIC_CORE_SALT") == "bytes" then
     return bytes
   end
   -- A tool that carries no declarations of the globals (a test's closure store) names its core by its bytes.
