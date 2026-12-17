@@ -89,3 +89,20 @@ local function test_what_is_no_memo_is_refused_and_leaves_no_file(tmp: string)
   assert(failed ~= nil and failed:find("did not download: HTTP 404", 1, true) ~= nil, tostring(failed))
   assert(not (assert(Fs.status(path))).exists)
 end
+
+--- A run that shared or seeded while this one downloaded keeps its file: the seed is dropped, and leaves nothing beside.
+local function test_a_memo_put_in_place_meanwhile_is_kept(tmp: string)
+  local asset = packed(tmp, "main.db", { CREATE, "INSERT INTO check_memo_v1 VALUES ('c', 'checked', 'k', 'v', 5)" })
+  local path = tmp .. "/checks.db"
+  local said = Seed.seed(path, {}, function(_: string, to: string, _: Http.DownloadOptions): (true) | (nil, Failure)
+    assert(Fs.write(path, "another run's"))
+    assert(Fs.write(to, asset))
+    return true
+  end)
+  assert(said == nil, tostring(said))
+  assert(Fs.read(path) == "another run's", "the file in place was replaced")
+  local left = assert(Fs.list(tmp))
+  for _, name in ipairs(left) do
+    assert(name:find(".seed-", 1, true) == nil, "left beside: " .. name)
+  end
+end
