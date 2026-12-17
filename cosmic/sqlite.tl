@@ -439,7 +439,7 @@ end
 
 --- Ends `query`'s statement, once: a statement a [`Statement`] holds
 --- is rewound for its next run, unless that was closed, and any other
---- is finalized.
+--- goes back to the handle's kept statements ([`raw_sqlite.Statement.release`]).
 local function finish(query: Query)
   if not query.open then return end
   query.open = false
@@ -456,7 +456,7 @@ local function finish(query: Query)
   elseif kept ~= nil then
     local _, _ = statement:reset()
   end
-  if kept == nil then statement:finalize() end
+  if kept == nil then statement:release() end
 end
 
 --- A query's rows read one at a time: see [`Handle.query`]. It is a class,
@@ -942,7 +942,7 @@ local class Handle
   ---     for row in q:each() do print(row:integer(1), row:text(2)) end
   ---     assert(q:failure() == nil, q:failure())
   function query(self, sql: string, values?: {raw_sqlite.Param}): (Query) | (nil, Failure)
-    local opened, trouble = prepared(self.connection, sql, values)
+    local opened, trouble = prepared(self.connection, sql, values, nil, true)
     if opened == nil then return nil, trouble end
     local q: Query = { statement = opened, open = true, ended = false, failed = nil, kept = nil }
     return q
