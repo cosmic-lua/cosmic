@@ -1,0 +1,8 @@
+file: src/lua.h
+note: lua_chargegc (patch/lua/46-charge-gc-api.txt), for lauxlib.c.
+--- find
+LUA_API int (lua_gc) (lua_State *L, int what, ...);
+--- replace
+LUA_API int (lua_gc) (lua_State *L, int what, ...);
+LUA_API void (lua_chargegc) (lua_State *L, size_t n);
+--- end
