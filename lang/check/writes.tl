@@ -684,6 +684,20 @@ function Writes.privacy(ctx: Ctx): Privacy
   end
   local made: Privacy = { literal = {}, empty = {}, escapes = {}, loops = {} }
   local waiting: mut {Ast.Node} = { ctx.input.chunk }
+  -- One visit for the whole walk, with the node whose children it is given in `parent`: a closure for each node was
+  -- most of the walk's own time.
+  local parent: Ast.Node = ctx.input.chunk
+  local function visit(child: Ast.Node)
+    if child.kind == "Name" then
+      local id = child.binding
+      if id ~= nil and not Writes.stays_private(ctx, parent, child) then
+        local list: mut {integer} = made.escapes[id] or {}
+        made.escapes[id] = list
+        list[#list + 1] = child.first
+      end
+    end
+    waiting[#waiting + 1] = child
+  end
   while #waiting > 0 do
     local node = assert(waiting[#waiting])
     waiting[#waiting] = nil
@@ -703,17 +717,8 @@ function Writes.privacy(ctx: Ctx): Privacy
     elseif node.kind == "While" or node.kind == "Repeat" or node.kind == "ForNum" or node.kind == "ForIn" then
       made.loops[#made.loops + 1] = { first = node.first, last = node.last }
     end
-    Ast.children(node, function(child: Ast.Node)
-      if child.kind == "Name" then
-        local id = child.binding
-        if id ~= nil and not Writes.stays_private(ctx, node, child) then
-          local list: mut {integer} = made.escapes[id] or {}
-          made.escapes[id] = list
-          list[#list + 1] = child.first
-        end
-      end
-      waiting[#waiting + 1] = child
-    end)
+    parent = node
+    Ast.children(node, visit)
   end
   ctx.privacy = made
   return made

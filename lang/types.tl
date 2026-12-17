@@ -1637,7 +1637,20 @@ local function union_of(store: Store, members: {Type}): Type
   if #kept == 1 and not g.nilable then
     return kept[1]
   end
-  table.sort(kept, by_digest)
+  -- The members often come from a union, so already in order: a pass that finds them so spares the sort its compares.
+  local ordered = true
+  local last = ""
+  for _, m in ipairs(kept) do
+    local d = digest_text(m)
+    if d < last then
+      ordered = false
+      break
+    end
+    last = d
+  end
+  if not ordered then
+    table.sort(kept, by_digest)
+  end
   local union: Union = {
     tag = "union", atom = false, id = 0, owner = store.owner, digest = "", open = 0, has_mut = false,
     weight = 1, height = 1,
