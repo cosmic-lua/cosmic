@@ -1,0 +1,44 @@
+--- An empty result of a C function that built it in a boxed buffer runs no collection step
+--- (patch/lua/40-pushresult-empty-no-gc-step.txt). [`Fs.read`] ends with a 64 KiB read at end of file, so it builds an
+--- empty boxed result every call; the stock luaL_pushresult then forced one basic step on each, which runs even while
+--- the collector is stopped. A boxed result that is not empty still charges its length and may step.
+local Fs = require("cosmic.fs")
+local Test = require("cosmic.test")
+
+Test.policy{}
+
+local function empty_read(): boolean
+  local text = Fs.read("/dev/null")
+  return text == ""
+end
+
+local function collector(stop: boolean)
+  if stop then collectgarbage("stop") else collectgarbage("restart") end
+end
+
+--- Stops the collector, drops the only strong reference to a table a weak table holds, runs `calls` calls of `call`, and
+--- says whether the table is still held: a collection step in between would have freed it.
+local survives = assert(load([[
+  local call, calls, collector = ...
+  local weak = setmetatable({}, { __mode = "v" })
+  collector(true)
+  weak[1] = {}
+  for _ = 1, calls do assert(call()) end
+  local held = weak[1] ~= nil
+  collector(false)
+  return held
+]], "=empty_result_gc", "t"))
+
+local function test_empty_reads_run_no_collection_step()
+  local held = survives(empty_read, 200, collector)
+  assert(held is boolean, "the chunk returned no answer")
+  assert(held, "200 empty reads with the collector stopped collected a dropped table")
+end
+
+local function test_the_probe_sees_a_collection()
+  -- The check above means something only if 200 forced steps, as many as the stock luaL_pushresult ran there, free the
+  -- table.
+  local held = survives(function(): boolean collectgarbage("step") return true end, 200, collector)
+  assert(held is boolean, "the chunk returned no answer")
+  assert(not held, "200 forced collection steps left the dropped table held")
+end
