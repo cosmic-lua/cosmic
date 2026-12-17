@@ -9,6 +9,8 @@ local invoke = require("cmd.cosmic.invoke")
 local sys = require("cosmic.sys")
 -- The `-e` chunks below require it, which the checker types from its text: named here, the pure store keeps it.
 local type _proc = require("cosmic.proc")
+-- The catalog of withheld globals the entry loads: named by type only, so the store keeps it and nothing here loads it.
+local type _removed = require("cosmic.removed")
 
 --- What a verb writes -- `print`'s C included -- and what it exits with
 --- come back as a started binary's would.
@@ -90,4 +92,17 @@ local function test_an_uncaught_error_exits_1(tmp: string)
   local number_error = invoke.run({ "-e", "error(42)" }, { cwd = tmp })
   assert(number_error.code == 1 and number_error.stderr == "cosmic: 42\n",
     number_error.stderr)
+end
+
+--- A chunk of `-e` is refused a withheld global as a file is, with what to use instead: the entry loads the catalog
+--- before it runs `-e`, as before a file.
+local function test_eval_names_what_replaces_a_withheld_global(tmp: string)
+  -- Run in this process, so a verb an earlier test sent through the entry would have loaded the catalog already.
+  assert(package.loaded["cosmic.removed"] == nil, "the catalog is loaded before -e runs, so this tests nothing")
+  local result = invoke.run({ "-e", "print(os.getenv('X'))" }, { cwd = tmp })
+  assert(result.code ~= 0 and result.stderr:find("os.getenv is not available: use Env.get(name)", 1, true) ~= nil,
+    result.stderr)
+  local required = invoke.run({ "-e", "local io = require('io') print(io)" }, { cwd = tmp })
+  assert(required.code ~= 0 and required.stderr:find("use it directly", 1, true) == nil and
+      required.stderr:find("files are cosmic.fs", 1, true) ~= nil, required.stderr)
 end
