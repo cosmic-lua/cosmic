@@ -306,7 +306,8 @@ function TableLiterals.widened(ctx: Ctx, t: Type, from?: Type): Type
   return if changed then ctx.store:union(out) else t end
 end
 
-function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
+--- The type of `e` as [`TableLiterals.literal_inferred`] says, its items not marked.
+local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
   local store = ctx.store
   -- Where the literal is given to `any`, each item is checked as given to `any` too, and items with no common type
   -- make an array or map of `any`, not `arms_differ`: no reader of `any` can rely on a join of them.
@@ -415,6 +416,27 @@ function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table, to_any: boolean)
     return ctx.invalid
   end
   return store:map(key, value, true)
+end
+
+--- The type of `e`, a literal no type is expected of, or given to `any` (`to_any`). Where it is a literal united as given
+--- to a type parameter (`ctx.united_literals`), so is a literal that is an item's value of it, written alone or in
+--- parentheses: its items with no common type make their union too (`Json.array({ { 1, Json.null } })`).
+function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
+  local nested: mut {integer} = {}
+  if ctx.united_literals[e.id] == true and not to_any then
+    for _, item in ipairs(e.items) do
+      local value = peel(item.value)
+      if (value.kind == "Table") and ctx.united_literals[value.id] == nil then
+        ctx.united_literals[value.id] = true
+        nested[#nested + 1] = value.id
+      end
+    end
+  end
+  local t = inferred_items(ctx, e, to_any)
+  for _, id in ipairs(nested) do
+    ctx.united_literals[id] = nil
+  end
+  return t
 end
 
 --- The fix for a field `name` that the record `t` inferred for a literal lacks: give it in the literal, or declare a type.

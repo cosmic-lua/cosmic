@@ -429,7 +429,8 @@ local record Ctx
   --- The literals of the locals in `unfilled`, by id: they take no type of their own.
   unfilled_literals: mut {integer: boolean}
   --- The literals, by id, given as an argument where a type parameter only they fix is wanted (`Json.array({ 1,
-  --- Json.null })`): items with no common type make the union of their types, which the parameter is solved as.
+  --- Json.null })`), and the literals that are items of one, written alone or in parentheses: items with no common type
+  --- make the union of their types, which the parameter is solved as.
   united_literals: mut {integer: boolean}
   mut unfilled_n: integer
   --- The locals, by id, that a first store by field name (`c.x = v`) made a map of string: a field of one is written and

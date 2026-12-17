@@ -1109,6 +1109,25 @@ function Calls.generic(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {A
       wants[i] = w
     end
   end
+  -- Where the function returns one list, whose first value is a type parameter, and one parameter is that type
+  -- parameter and none other names any, the argument there is expected to be what the call is: the type expected flows
+  -- on into a call there (`show(identity(empty()))`). Where another argument could fix it too, it is left to them.
+  local alt = c.rets[1]
+  local returned = if expected ~= nil and #c.rets == 1 and alt ~= nil then alt.items[1] or alt.tail else nil end
+  if expected ~= nil and returned ~= nil and (returned.tag == "var") then
+    local at: integer? = nil
+    local others = c.rest ~= nil and c.rest.open > 0
+    for k, p in ipairs(c.params) do
+      if p.type == returned and at == nil then
+        at = k - off
+      elseif p.type.open > 0 then
+        others = true
+      end
+    end
+    if at ~= nil and not others and at >= 1 and wants[at] == nil and args[at] ~= nil then
+      wants[at] = expected
+    end
+  end
   local prep = Calls.prepare(ctx, args, wants)
   local before = #ctx.errors
   local solved = Calls.solve(ctx, node, callee, c, args, prep, off, recv, expected, true)
@@ -2017,6 +2036,7 @@ function Calls.dispatch(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, callee:
       refined = Calls.refine(ctx, library, first)
     else
       list = Calls.refine_overloads(ctx, library, list)
+      first = list[1] or first
     end
   end
   if #list == 1 then

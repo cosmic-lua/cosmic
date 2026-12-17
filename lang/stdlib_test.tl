@@ -313,6 +313,26 @@ local function test_a_gsub_callback_is_typed_by_the_number_of_captures_it_takes(
   })
 end
 
+local function test_a_gsub_call_refined_to_one_overload_is_checked_against_that_overload()
+  -- With only callbacks declared, a pattern of one position capture leaves one overload, its callback taking the
+  -- integer: the call is checked against it, not against the first one declared.
+  local gsubs = "    gsub: function(s: string, pattern: string, repl: function(string, string): string): string, integer\n" ..
+    "    gsub: function(s: string, pattern: string, repl: function(string): string): string, integer\n"
+  local lines: mut {string} = {}
+  for line in (stdlib() .. "\n"):gmatch("([^\n]*)\n") do
+    if line:find("^    gsub: ") == nil then
+      lines[#lines + 1] = line
+    elseif line:find("repl: string,") ~= nil then
+      lines[#lines + 1] = gsubs
+    end
+  end
+  local source = "local s = (\"abc\"):gsub(\"()\", function(at: integer): string return tostring(at) end)\nprint(s)\n"
+  local r = Programs.standard(prelude(), table.concat(lines, "\n"), source)
+  assert(#r.before == 0, table.concat(r.before, " "))
+  local got = Programs.codes(r)
+  assert(got == "", "got " .. got)
+end
+
 local function test_collectgarbage_step_answers_whether_the_cycle_ended_and_a_setting_or_a_mode_the_previous_one()
   local r = lines_have({
     { source = "local ended = collectgarbage(\"step\", 0)", codes = "" },
