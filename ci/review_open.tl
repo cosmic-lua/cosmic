@@ -11,9 +11,9 @@
 --- - at most 3 fixes, each named `weekly-review/<date>-<words>`;
 --- - each a branch of that commit (HEAD here): it in its history, 1 to 20
 ---   commits above it;
---- - none changing `.github/` or `ci/agents/`, which the review must not
----   edit, nor what a push of a branch builds with a token that writes
----   (ci/images/, ci/images.tl, ci/cosmic-driver.pin);
+--- - none changing `.github/`, `ci/` or bin/cosmic-bootstrap: the
+---   workflows, the review's own instructions and the driver CI runs,
+---   some of it with a token that writes before a person merges;
 --- - a title of one line, a body of bounded size.
 ---
 --- A fix that fails one is skipped, with a warning, and the rest are
@@ -72,11 +72,14 @@ local MOST_COMMITS <const> = 20
 local MOST_TITLE <const> = 200
 local MOST_BODY <const> = 60000
 
---- Paths a fix must not change: the workflows, the review's own
---- instructions, and what a push of a branch builds with a token that
---- writes (ci-images.yml, which skips these branches too).
-local FORBIDDEN <const> = { "^%.github/", "^ci/agents/", "^ci/images/", "^ci/images%.tl$",
-  "^ci/cosmic%-driver%.pin$" }
+--- Paths a fix must not change: the workflows, and everything CI runs
+--- as its driver rather than as the tree under test. ci/ and
+--- bin/cosmic-bootstrap run with a token that writes before a person
+--- merges (rebaseable.yml, on a pull request's auto-merge or enqueue)
+--- or once it merges (prerelease.yml, review.yml's `open`, ci-images.yml,
+--- requeue.yml); ci/agents/ is the review's own instructions. A fix there
+--- is a person's to make.
+local FORBIDDEN <const> = { "^%.github/", "^ci/", "^bin/cosmic%-bootstrap$" }
 
 --- Why `fix` may not be opened, or nil where it may, before git reads it.
 function ReviewOpen.fix_name(name: string): boolean

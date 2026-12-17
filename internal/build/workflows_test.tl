@@ -356,6 +356,38 @@ local function with_of(step: Step): {string: any}
 end
 
 --- The string input `key` of `step`'s `with`; a step that has none fails.
+--- A job that runs on a pull request with a token that writes checks
+--- out main's code, the event's base, never the branch's: the token is
+--- the workflow's, and a branch's author need not hold it (the weekly
+--- review's fixes, ci/review_open.tl). Unnamed, checkout takes the
+--- pull request's merge, which holds the branch's code (D026).
+local function test_a_pull_request_job_that_writes_runs_mains_code()
+  local seen = 0
+  for path, workflow in pairs(decoded_workflows()) do
+    if workflow["on"]["pull_request"] ~= nil then
+      for name, job in pairs(workflow.jobs) do
+        local writes = false
+        local none: {string: string} = {}
+        for _, level in pairs(job.permissions or workflow.permissions or none) do
+          if level == "write" then writes = true end
+        end
+        if writes then
+          for _, step in ipairs(job.steps) do
+            if (step.uses or ""):find("^actions/checkout@") ~= nil then
+              seen = seen + 1
+              local ref = with_of(step)["ref"]
+              assert(ref == "${{ github.event.pull_request.base.sha }}", path .. ": job " .. name ..
+                  " holds a token that writes on pull_request and checks out " .. tostring(ref) ..
+                  ", not the base's commit (github.event.pull_request.base.sha)")
+            end
+          end
+        end
+      end
+    end
+  end
+  assert(seen > 0, "no pull_request job that writes checks out code; rebaseable.yml's does")
+end
+
 local function param(step: Step, key: string): string
   local value = with_of(step)[key]
   assert(value is string, "step " .. tostring(step.name or step.uses) .. " has no input " .. key)
