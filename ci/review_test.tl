@@ -55,7 +55,7 @@ local function fake(seen: Seen): Review.Host
       if seen.failing ~= "" and line:find(seen.failing, 1, true) ~= nil then
         return result(1), ""
       end
-      if argv[1] == "pgrep" then return result(if seen.lingering then 0 else 1 end), "" end
+      if argv[1] == "/usr/bin/pgrep" then return result(if seen.lingering then 0 else 1 end), "" end
       for i, word in ipairs(argv) do
         if word == "create" and argv[i - 1] == "bundle" then
           assert(Fs.write(assert(argv[i + 1]), "a bundle"))
@@ -137,8 +137,9 @@ local function env(temp: string): mut {string:string}
 end
 
 --- The runs that end the agent's user's processes, once none is left.
-local KILL <const> = "sudo -n pkill -KILL -u cosmic-review"
-local LEFT <const> = "pgrep -u cosmic-review"
+local KILL_ALL <const> = "/usr/bin/sudo -n -u cosmic-review -- /bin/kill -KILL -1"
+local KILL <const> = "/usr/bin/sudo -n /usr/bin/pkill -KILL -U cosmic-review"
+local LEFT <const> = "/usr/bin/pgrep -U cosmic-review"
 
 --- Waits of a second for 9 minutes: a refresh at 4 and at 8.
 local NINE_MINUTES <const> = 9 * 60
@@ -154,11 +155,12 @@ local function test_review_refreshes_the_token_every_four_minutes(tmp: string)
   -- The agent's group reads it (D027).
   assert(assert(Fs.stat(file)).mode & 0x1ff == 0x1a0)
   assert(seen.said[1] == "::add-mask::one" and seen.said[3] == "::add-mask::three")
-  assert(seen.runs[1] == "sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0" and seen.runs[2] == KILL and
-      seen.runs[3] == LEFT and #seen.runs == 3, table.concat(seen.runs, "|"))
+  assert(seen.runs[1] == "/usr/bin/sudo /usr/sbin/sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0" and
+      seen.runs[2] == KILL_ALL and seen.runs[3] == KILL and seen.runs[4] == LEFT and #seen.runs == 4,
+    table.concat(seen.runs, "|"))
   -- The pinned driver, as the agent's own user, in that user's copy of the tree (D027).
   local argv = table.concat(assert(seen.started[1]), " ")
-  assert(argv:find("sudo -n --preserve-env -u cosmic-review /bin/sh -c umask 022 && exec \"$@\" sh " ..
+  assert(argv:find("/usr/bin/sudo -n --preserve-env -u cosmic-review /bin/sh -c umask 022 && exec \"$@\" sh " ..
       "/usr/local/bin/cosmic-review-driver agent ask ", 1, true) == 1,
     argv)
   assert(seen.cwd == tmp .. "/home/cosmic")
@@ -174,7 +176,7 @@ end
 local function test_review_skips_the_sysctl_where_the_kernel_has_none(tmp: string)
   local seen = new_seen({ "one" }, 0)
   assert(Review.review(env(tmp), fake(seen)) == 3)
-  assert(#seen.runs == 2 and seen.runs[1] == KILL, table.concat(seen.runs, "|"))
+  assert(#seen.runs == 3 and seen.runs[1] == KILL_ALL and seen.runs[2] == KILL, table.concat(seen.runs, "|"))
 end
 
 --- A process of the agent's user that outlives the kills fails the
@@ -184,7 +186,7 @@ local function test_a_process_left_fails_before_the_fixes_are_read(tmp: string)
   seen.status = 0
   seen.lingering = true
   assert(Review.review(env(tmp), fake(seen)) == 1)
-  assert(#seen.runs == 20 and #seen.reads == 0, table.concat(seen.runs, "|"))
+  assert(#seen.runs == 30 and #seen.reads == 0, table.concat(seen.runs, "|"))
   assert(seen.warned[1] == "review: processes of cosmic-review outlived every kill (10)", seen.warned[1])
 end
 
@@ -239,7 +241,7 @@ local function test_a_failed_setup_starts_no_agent(tmp: string)
   seen.failing = "sudo"
   assert(Review.review(env(tmp), fake(seen)) == 1)
   assert(#seen.started == 0)
-  assert(seen.warned[1] == "review: sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 failed: status 1")
+  assert(seen.warned[1] == "review: /usr/bin/sudo /usr/sbin/sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 failed: status 1")
 end
 
 local function test_a_missing_variable_is_named(tmp: string)
@@ -265,10 +267,11 @@ local function test_the_agents_fixes_are_packed(tmp: string)
   local seen = new_seen({ "one" }, 0)
   seen.status = 0
   assert(Review.review(env(tmp), fake(seen)) == 0)
-  local prefix = "sudo -n -H -u cosmic-review -- "
+  local prefix = "/usr/bin/sudo -n -H -u cosmic-review -- /usr/bin/env GIT_CONFIG_GLOBAL=/dev/null " ..
+    "GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor= -c core.hooksPath=/dev/null"
   local tree = tmp .. "/home/cosmic"
-  assert(#seen.runs == 4 and seen.runs[3] == prefix .. "git -C " .. tree .. " rev-parse --quiet --verify " ..
-      "refs/heads/weekly-review/2026-12-13-fix-a-guard" and seen.runs[4] == prefix .. "git -C " .. tree ..
+  assert(#seen.runs == 5 and seen.runs[4] == prefix .. " -C " .. tree .. " rev-parse --quiet --verify " ..
+      "refs/heads/weekly-review/2026-12-13-fix-a-guard" and seen.runs[5] == prefix .. " -C " .. tree ..
       " bundle create " .. tmp .. "/home/fixes.bundle ^refs/remotes/origin/main " ..
       "refs/heads/weekly-review/2026-12-13-fix-a-guard",
     table.concat(seen.runs, "|"))
@@ -286,14 +289,14 @@ local function test_the_agents_fixes_are_packed(tmp: string)
   -- A branch git cannot find leaves its fix out, and packs nothing more.
   local missing = new_seen({ "one" }, 0)
   missing.status = 0
-  missing.failing = "git"
+  missing.failing = " rev-parse "
   assert(Review.review(env(tmp), fake(missing)) == 0)
-  assert(#missing.runs == 3, table.concat(missing.runs, "|"))
+  assert(#missing.runs == 4, table.concat(missing.runs, "|"))
   -- No fix packs nothing, and writes no list.
   local empty = tmp .. "/empty"
   assert(Fs.mkdirs(empty))
   local quiet = new_seen({ "one" }, 0)
   quiet.status = 0
   assert(Review.review(env(empty), fake(quiet)) == 0)
-  assert(#quiet.runs == 2 and not assert(Fs.status(empty .. "/review-out/fixes.json")).exists)
+  assert(#quiet.runs == 3 and not assert(Fs.status(empty .. "/review-out/fixes.json")).exists)
 end

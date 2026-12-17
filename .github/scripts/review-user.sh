@@ -17,6 +17,10 @@
 # ends every process of the user: none is left to touch what a later step
 # runs. Run from the checkout's root, after the cosmic-driver action.
 set -eu
+# The system's own programs: none from a directory on the runner's PATH
+# the agent's user might write.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
 
 user="$REVIEW_USER"
 home="$REVIEW_HOME"
@@ -27,7 +31,26 @@ start)
   # the runner image's /etc/skel holds a .cache writable by others, which
   # bin/cosmic refuses to build in.
   sudo useradd --no-create-home --home-dir "$home" --shell /bin/bash "$user"
+  # No job of its own that cron or at would start after its processes end.
+  for deny in /etc/cron.deny /etc/at.deny; do
+    printf '%s\n' "$user" | sudo tee -a "$deny" >/dev/null
+  done
   sudo install -d -o "$user" -g "$user" -m 0700 "$home"
+  # The runner image leaves system directories writable by others
+  # (/usr/local/bin, /opt/pipx_bin, /usr/share, measured 2026-12-17): a
+  # program planted there would run as the runner's user in a later step.
+  # Each is closed, but for the shared scratch directories (sticky, or
+  # pruned below); then nothing outside them and the user's own may be
+  # writable as the user, or the review does not start.
+  sudo find / \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp -o -path /var/tmp \) -prune \
+    -o -perm -0002 ! -type l ! -perm -1000 -exec chmod o-w {} + 2>/dev/null || true
+  open=$(sudo -n -u "$user" -- find / \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp \
+    -o -path /var/tmp -o -path "$home" \) -prune -o -writable ! -type l ! -user "$user" \
+    ! \( -type d -perm -1000 \) -print 2>/dev/null | head -20)
+  if [ -n "$open" ]; then
+    printf 'review-user.sh: %s can still write:\n%s\n' "$user" "$open" >&2
+    exit 1
+  fi
   sudo cp -a "$GITHUB_WORKSPACE" "$home/cosmic"
   sudo chown -R "$user:$user" "$home/cosmic"
   sudo install -d -o "$user" -g "$user" -m 0700 "$home/fixes"
@@ -46,9 +69,14 @@ start)
   ;;
 end)
   # A process may fork while the kill runs: again until none is left.
+  # Locked and expired: nothing that asks PAM (cron) starts it again.
+  sudo usermod -L -e 1 "$user" || true
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    sudo pkill -KILL -u "$user" || true
-    if ! pgrep -u "$user" >/dev/null; then exit 0; fi
+    # kill(-1) as the user reaches each of its processes under one lock,
+    # so none forks past it; pkill -U, one whose real user it is.
+    sudo -n -u "$user" -- /bin/kill -KILL -1 2>/dev/null || true
+    sudo pkill -KILL -U "$user" || true
+    if ! pgrep -U "$user" >/dev/null; then exit 0; fi
     sleep 1
   done
   echo "review-user.sh: processes of $user outlived ten kills" >&2
