@@ -35,6 +35,8 @@ local record store
     ctime_ns: integer
     --- Its bytes, where they were asked for.
     bytes: string
+    --- Its SHA-256 as lowercase hex, hashed from the descriptor in pieces, where it was asked for.
+    sha256: string
   end
 
   --- The paths of the files the runtime holds open for the store: each
@@ -120,9 +122,9 @@ local record store
   trusted_database: function(): string?, string
 
   --- Private: the file the running artifact was started from, from its
-  --- retained descriptor: its identity and times, and its bytes where
-  --- `bytes` is true. Nil and why where none is retained (a split or native start).
-  trusted_file: function(bytes: boolean): ArtifactFile?, string
+  --- retained descriptor: its identity and times, its bytes where
+  --- `bytes` is true, and its SHA-256 where `sha256` is. Nil and why where none is retained (a split or native start).
+  trusted_file: function(bytes: boolean, sha256?: boolean): ArtifactFile?, string
 end
 
 return store

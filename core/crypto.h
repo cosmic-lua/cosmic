@@ -54,6 +54,11 @@ int cosmic_hmac (const char *name, const void *key, size_t key_len,
 int cosmic_hmac_setup (HMAC_CTX *ctx, const EVP_MD *md, const void *key,
                        size_t key_len);
 
+/* The sha256 of the `length` bytes at `offset` in `fd`, read in 64 KiB
+ * pieces, into `out`: false on any read or digest failure. */
+bool cosmic_sha256_range (int fd, uint64_t offset, uint64_t length,
+                          unsigned char out[COSMIC_SHA256_LENGTH]);
+
 /* Whether the `length` bytes at `offset` in `fd` hash, under sha256, to
  * the bytes `want` holds. False on any read or digest failure too. */
 bool cosmic_sha256_range_matches (int fd, uint64_t offset, uint64_t length,
