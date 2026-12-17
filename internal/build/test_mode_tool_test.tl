@@ -1,10 +1,10 @@
 --- [`Test.mode`] says whether the run checks types as the code runs
 --- (`cosmic test --check-types`), in the worker that runs the test.
 
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local nested_test_fixture = require("internal.build.nested_test_fixture")
 
 --- The program itself, which its test starts. A test that runs `cosmic test`
 --- takes minutes where the host is loaded.
@@ -26,26 +26,9 @@ local function test_the_mode_is_plain()
   assert(not Test.mode().types_checked, "the run checks types")
 end
 ]]))
-  local output = tmp .. "/" .. name .. ".out"
-  local fd = assert(Fs.open_write(output)):release()
-  local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  env["COSMIC_VERDICT_CACHE"] = "0"
-  env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_TEST_CHECK_TYPES"] = nil
-  env["TMPDIR"] = tmp
-  local argv: mut {string} = { "test" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local started = Test.cosmic(argv, {
-    cwd = root, env = env, stdout = fd, stderr = fd,
-    process_group = true, timeout_ns = Clock.seconds(150),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  assert(result ~= nil, trouble)
-  return (assert(Fs.read(output)))
+  return nested_test_fixture.run(words, { cwd = root, output = tmp .. "/" .. name .. ".out",
+    unset = { "COSMIC_TEST_ALL", "COSMIC_TEST_CHECK_TYPES" }, set = { COSMIC_VERDICT_CACHE = "0", TMPDIR = tmp },
+    timeout_ns = Clock.seconds(150) }).text
 end
 
 local function test_a_test_knows_whether_the_run_checks_types(tmp: string)

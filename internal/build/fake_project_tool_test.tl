@@ -6,9 +6,9 @@
 --- with "module 'cosmic.clock' not found".
 
 local Child = require("cosmic.child")
-local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local nested_test_fixture = require("internal.build.nested_test_fixture")
 
 --- The program itself, which this test starts.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -45,22 +45,12 @@ local suite = table.concat({
   "",
 }, "\n")
 
---- Runs the program with `words` in `root`, unsandboxed (a sandbox nested
+--- Runs `cosmic test` with `words` in `root`, unsandboxed (a sandbox nested
 --- in this test's own may be refused where the host nests only two deep),
 --- and returns what it said.
 local function invoke(root: string, tmp: string, words: {string}): Child.Result, string
-  local output = tmp .. "/out"
-  local fd = assert(Fs.open_write(output)):release()
-  local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  env["TMPDIR"] = tmp
-  local started = Test.cosmic(words, {
-    cwd = root, env = env, stdout = fd, stderr = fd,
-    process_group = true, timeout_ns = Clock.seconds(120),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  return assert(result, trouble), (assert(Fs.read(output)))
+  local ran = nested_test_fixture.run(words, { cwd = root, set = { TMPDIR = tmp } })
+  return ran.result, ran.text
 end
 
 --- The project's test passes: its fake carries [`cosmic.clock`].
@@ -69,7 +59,7 @@ local function test_a_project_fake_carries_the_library_modules_its_main_requires
   assert(Fs.mkdirs(root))
   assert(Fs.write(root .. "/clock_fake.tl", main))
   assert(Fs.write(root .. "/clock_fake_test.tl", suite))
-  local ran, text = invoke(root, tmp, { "test" })
+  local ran, text = invoke(root, tmp, {})
   assert(ran.code == 0, text)
   assert(text:find("1 test passed", 1, true) ~= nil, text)
 end

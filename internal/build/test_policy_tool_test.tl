@@ -13,11 +13,11 @@
 --- `test_policy_plan_test.tl` and, for a portable artifact,
 --- `test_policy_plan_portable_tool_test.tl`.
 
-local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
 local confine = require("internal.build.confine")
+local nested_test_fixture = require("internal.build.nested_test_fixture")
 
 --- The program it runs, roots of
 --- their own for the workers it starts (`nests`), and the variables the
@@ -55,20 +55,8 @@ end
 --- printed and whether it passed.
 local function run(root: string, output: string, env: {string:string},
                    words: {string}): string, boolean
-  local fd = assert(Fs.open_write(output)):release()
-  local argv: mut {string} = { "test" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local started = Test.cosmic(argv, {
-    cwd = root, env = env, stdout = fd, stderr = fd, process_group = true,
-    timeout_ns = Clock.seconds(90),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  local text = assert(Fs.read(output))
-  assert(result ~= nil, tostring(trouble) .. text)
-  return text, result.ok
+  local ran = nested_test_fixture.run(words, { cwd = root, env = env, output = output, timeout_ns = Clock.seconds(90) })
+  return ran.text, ran.result.ok
 end
 
 --- The environment of a run on a tree of its own: this program's, with no

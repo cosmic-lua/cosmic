@@ -3,10 +3,10 @@
 --- runs of `cosmic test` on it that key each verdict by what its test
 --- declares. Test support.
 
-local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
+local nested_test_fixture = require("internal.build.nested_test_fixture")
 
 local record declared_unenforced_fixture
   --- How a run ended and what it printed.
@@ -73,15 +73,8 @@ end
 --- Runs `cosmic test` on `root`, returning its exit status and what it
 --- printed, which must say it started.
 function declared_unenforced_fixture.run(root: string, output: string, env: {string:string}): declared_unenforced_fixture.Run
-  local fd = assert(Fs.open_write(output)):release()
-  local started = Test.cosmic({ "test" }, {
-    cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  local text = assert(Fs.read(output))
-  assert(result ~= nil, tostring(trouble) .. text)
-  return { code = result.code or -1, text = text }
+  local ran = nested_test_fixture.run({}, { cwd = root, env = env, output = output, timeout_ns = Clock.seconds(60) })
+  return { code = ran.result.code or -1, text = ran.text }
 end
 
 --- A run that must pass and say `wanted`.

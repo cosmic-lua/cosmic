@@ -9,6 +9,7 @@ local Fake = require("cosmic.fake")
 -- Required, so the fake's main is of each test's closure.
 local _ = require("internal.build.test_isolation_fake")
 local confine = require("internal.build.confine")
+local nested_test_fixture = require("internal.build.nested_test_fixture")
 
 local record fixture
   --- The fake's main, internal/build/test_isolation_fake.tl, which a test builds
@@ -30,18 +31,7 @@ end
 
 function fixture.invoke(root: string, output: string, args: {string},
                         env?: {string:string}): Child.Result
-  local words: mut {string} = { "test" }
-  for _, value in ipairs(args) do
-    words[#words + 1] = value
-  end
-  local fd = assert(Fs.open_write(output)):release()
-  local environment = env or fixture.environment()
-  local started = Test.cosmic(words, {
-    cwd = root, env = environment, stdout = fd, stderr = fd, timeout_ns = Clock.seconds(60),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
-  return (assert(result, trouble))
+  return nested_test_fixture.run(args, { cwd = root, env = env, output = output, timeout_ns = Clock.seconds(60) }).result
 end
 
 --- A hung test that also started a process group of its own, which the
