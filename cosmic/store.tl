@@ -220,7 +220,7 @@ end
 --- The digest reads every module's source hash, but a test that runs this program is told it read no module for it
 --- ([`Store.stub`] reads one by name). That rests on the build's invariant: it writes the stamps with the rows they
 --- digest, so for a binary it wrote the answer is the same whatever the modules hold. A stamp read after it stands for
---- the modules it is of: one of every module is told so ([`Store.reads_every_module`]).
+--- the modules it is of: one of every module is told so ([`Store.reads`]).
 function Store.stamped(): boolean
   local databases = borrowed()
   local binary = databases[#databases]
@@ -237,18 +237,12 @@ function Store.stamped(): boolean
   end)
 end
 
---- Tells a test that started this process that it read the modules `names` of the program: for a read through a value
---- that stands for them, as a stamp of their rows does, which the store cannot see. It only adds to what the test is
---- told, so the test is run again for an edit to any of them.
-function Store.reads_modules(names: {string})
+--- Tells a test that started this process what it read of the program through a value that stands for modules, as a
+--- stamp of their rows does, which the store cannot see: the modules `names`, and with `every`, why it read all of
+--- them. It only adds to what the test is told, so the test runs again for an edit to any module it names.
+function Store.reads(names: {string}, every?: string)
   store.observe(names)
-end
-
---- Tells a test that started this process that it read every module of the program, for `why`: for a read through a
---- value that stands for all of them, as a stamp of their rows does, which the store cannot see. It only adds to what
---- the test is told, so the test is run again for an edit to any module.
-function Store.reads_every_module(why: string)
-  store.observe_all(why)
+  if every ~= nil then store.observe_all(every) end
 end
 
 --- The stub the binary carries for the standard-library module `name`, which the checker reads in place of its

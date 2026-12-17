@@ -76,10 +76,6 @@ bool cosmic_store_holds_descriptor (lua_State *L, int fd);
  * core/coverage.c's report, which knows where the test gathers them. */
 void cosmic_store_write_observed (int fd);
 
-/* Tells, from now on, that this process read every module of its own
- * program, for `why`, unless it already does for another reason. */
-void cosmic_store_observe_all (const char *why);
-
 /* Set while this process gathers the reports of what the processes it
  * starts read and has not taken them into its own (the store's
  * `fold_observed`): what it tells then is a read of every module. */

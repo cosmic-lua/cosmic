@@ -82,7 +82,7 @@ static struct {
 
 bool cosmic_store_unfolded;
 
-void cosmic_store_observe_all (const char *why) {
+static void observe_all (const char *why) {
   if (observed.all[0] != '\0') return;
   snprintf(observed.all, sizeof observed.all, "%s", why[0] == '\0' ? "?" : why);
 }
@@ -92,7 +92,7 @@ static void observe (const char *name) {
   /* No module is named "": a read by that name reads none. */
   if (length == 0) return;
   if (length >= OBSERVED_NAME || strchr(name, '\n') != NULL) {
-    cosmic_store_observe_all("a module name too long to tell");
+    observe_all("a module name too long to tell");
     return;
   }
   for (size_t i = 0; i < observed.count; i++) {
@@ -102,7 +102,7 @@ static void observe (const char *name) {
     size_t capacity = observed.capacity == 0 ? 64 : observed.capacity * 2;
     void *grown = realloc(observed.names, capacity * sizeof *observed.names);
     if (grown == NULL) {
-      cosmic_store_observe_all("no memory to keep the modules read");
+      observe_all("no memory to keep the modules read");
       return;
     }
     observed.names = grown;
@@ -126,7 +126,7 @@ static void watch_binary (const char *table, const char *column) {
        strncmp(column, "table_", 6) != 0 && strncmp(column, "index_", 6) != 0)) {
     char why[128];
     snprintf(why, sizeof why, "a query read %s %s", table, column);
-    cosmic_store_observe_all(why);
+    observe_all(why);
     return;
   }
   bool contents = strcmp(table, "modules") == 0 || strcmp(table, "stubs") == 0 ||
@@ -137,7 +137,7 @@ static void watch_binary (const char *table, const char *column) {
   }
   char why[128];
   snprintf(why, sizeof why, "a query read %s.%s", table, column);
-  cosmic_store_observe_all(why);
+  observe_all(why);
 }
 
 void cosmic_store_observe (const char *name, bool begin) {
@@ -151,7 +151,7 @@ void cosmic_store_observe (const char *name, bool begin) {
 
 void cosmic_store_write_observed (int fd) {
   if (cosmic_store_unfolded)
-    cosmic_store_observe_all("a process gathered its own processes' reads and took none into its own");
+    observe_all("a process gathered its own processes' reads and took none into its own");
   /* After the header, which the file has from the process's start.
    * Written a line at a time with no allocation, since a child about to
    * exec may share its parent's memory. */
@@ -910,7 +910,7 @@ static int store_meta (lua_State *L) {
   /* Two stamps stand for every module's rows, and a key of the rest of
    * the program leaves them out (internal/build/stamp.tl). */
   if (strcmp(key, "stamp_of") == 0 || strcmp(key, "stamp_extras") == 0)
-    cosmic_store_observe_all("it read the program's stamp");
+    observe_all("it read the program's stamp");
 
   lua_getfield(L, LUA_REGISTRYINDEX, STORE_ARTIFACT);
   struct cosmic_artifact *artifact = lua_touserdata(L, -1);
@@ -1322,7 +1322,7 @@ static int store_trusted_database (lua_State *L) {
     lua_pushliteral(L, "no retained artifact to take a database from");
     return 2;
   }
-  cosmic_store_observe_all("the program's database read whole");
+  observe_all("the program's database read whole");
   uint64_t length = artifact->portable.database_length;
   if (length == 0 || length > (uint64_t)SIZE_MAX) {
     lua_pushnil(L);
@@ -1370,7 +1370,7 @@ static int store_trusted_file (lua_State *L) {
    * described. */
   cosmic_push_stat(L, &st);
   if (want_bytes) {
-    cosmic_store_observe_all("the program's file read whole");
+    observe_all("the program's file read whole");
     luaL_Buffer buffer;
     char *bytes = luaL_buffinitsize(L, &buffer, (size_t)st.st_size);
     if (!cosmic_read_at(artifact->fd, bytes, (size_t)st.st_size, 0)) {
@@ -1445,7 +1445,7 @@ static int store_observe (lua_State *L) {
  * (argument 1): for a read through a value that stands for all of them,
  * as a stamp of their rows does. It only adds to what is told. */
 static int store_observe_all (lua_State *L) {
-  cosmic_store_observe_all(luaL_checkstring(L, 1));
+  observe_all(luaL_checkstring(L, 1));
   return 0;
 }
 
@@ -1464,7 +1464,7 @@ static int store_fold_observed (lua_State *L) {
     observe(name);
     lua_pop(L, 1);
   }
-  if (all[0] != '\0') cosmic_store_observe_all(all);
+  if (all[0] != '\0') observe_all(all);
   cosmic_store_unfolded = false;
   return 0;
 }
