@@ -475,7 +475,7 @@ pack.spec = {
   guide = "none: changes the form of a built binary, which `cosmic help pack` describes",
   tests = { "cmd.cosmic.pack_test" },
   run = function(argv: {string}): integer return run(argv) end,
-  parsed = function(line: Flags.Parsed): integer return run_parsed(line) end,
+  parsed = function(read: verb_spec.Read): integer return run_parsed(read.line) end,
   bare = false,
   takes = "a file",
 }

@@ -15,7 +15,6 @@ local exit_status = require("internal.build.exit_status")
 local help_source = require("internal.build.help_source")
 local logger = require("internal.build.logger")
 local type verb_spec = require("cmd.cosmic.verb_spec")
-local type flags = require("cosmic.flags")
 local type tree_type = require("internal.build.tree")
 
 local log = logger.log
@@ -26,43 +25,6 @@ local log = logger.log
 -- none of what the verbs and their help read (internal/build/dispatch_tool_test.tl
 -- holds `-e` to that). Only `cosmic help` of a verb loads its spec, and
 -- `cosmic help exit` loads them all.
-
---- What [`line_refusal`] read of a line Flags.dispatch took.
-local record Read
-  --- The line's options and words, as the command it chose read them.
-  line: flags.Parsed
-  --- Whether that command is the verb itself, not one of its subcommands.
-  top: boolean
-end
-
---- `command` as [`line_refusal`] hands it over: its options, usage and subcommands, each with a `run` that only
---- keeps the line it is given in `read`; `top` is true for the verb itself.
-local function described_only(command: flags.Command, read: mut {Read}, top: boolean): flags.Command
-  local given = command.subcommands
-  local subcommands: mut {string:flags.Command} = {}
-  if given ~= nil then
-    for word, sub in pairs(given) do
-      subcommands[word] = described_only(sub, read, false)
-    end
-  end
-  -- `typed` stays: a subcommand typed by no word (`fetch`'s `get`) is what a line naming none runs.
-  return { spec = command.spec, usage = command.usage, typed = command.typed,
-    subcommands = if given ~= nil then subcommands else nil end, run = function(line: flags.Parsed): integer
-      read[1] = { line = line, top = top }
-      return 0
-    end }
-end
-
---- Why Flags.dispatch refuses the line `own` of the verb `verb`, whose options `command` names, or "" and what it
---- read where it takes it: "test: no such option: --jbs; did you mean --jobs?; usage: cosmic test [options]
---- [path...]". Nothing is run: the verb runs the line read after, or reads its own.
-local function line_refusal(verb: string, command: flags.Command, own: {string}): string, Read?
-  local read: mut {Read} = {}
-  local ran, why = require("cosmic.flags").dispatch(own, 1, { [verb] = described_only(command, read, true) },
-    "cosmic")
-  if ran == nil then return why, nil end
-  return "", read[1]
-end
 
 --- The tree a file run builds, and why it is that one.
 local record Root
@@ -682,15 +644,13 @@ function Dispatch.main(argv: {string}): integer
   local sys = require("cosmic.sys")
   local verb = if word == nil or word == "-h" or word == "--help" then "help" else word end
   local chosen = spec_of(verb)
-  -- TODO: give every verb the line Flags.dispatch read, as codec, compile, pack and profile take it
-  -- (their spec's `parsed`), and delete each verb's own parse of it. Flags.dispatch reads the line of a verb typed
-  -- by its name already ([`line_refusal`]), so their refusals are one rule's; until the verbs take what it read, a
-  -- line is parsed twice, to the same result. A verb with subcommands needs `parsed` to say which subcommand
-  -- the line chose; json reads its raw line for where `--` fell; a tree verb's line is rewritten by its move
-  -- after it is read. The verbs keep `run(argv, io?)` for their tests, a parse and their `parsed`. `sql`, which
-  -- says more of its usage than one line (a line a subcommand), needs its subcommands in cmd/cosmic/help/sql.tl
-  -- first, as `time` has them. A `fresh` verb and `todos` keep reading their own lines whatever is done: they
-  -- rebuild a stale tool first.
+  -- TODO: give the rest of the verbs the line Flags.dispatch read (their spec's `parsed`, as time, rand, qr, hash,
+  -- fetch, acme, cache, codec, compile, pack and profile take it) and delete each one's own parse of it: until
+  -- then a line is parsed twice, to the same result. archive, agent, tailscale and release read their
+  -- subcommands themselves still; json reads its raw line for where `--` fell; a tree verb's line is rewritten by
+  -- its move after it is read. `sql`, which says more of its usage than one line (a line a subcommand), needs its
+  -- subcommands in cmd/cosmic/help/sql.tl first, as `time` has them. A `fresh` verb (`bom`) and `todos` keep
+  -- reading their own lines whatever is done: they rebuild a stale tool first.
   -- `-e`, `--standalone` and `--version` stay outside Flags.dispatch on purpose: they load neither cosmic.flags
   -- nor cmd.cosmic.cli (internal/build/dispatch_tool_test.tl holds `-e` to it), being what runs when the tree cannot build.
 
@@ -805,15 +765,17 @@ function Dispatch.main(argv: {string}): integer
     local code = 2
     local vetted = command ~= nil and typed_by_name and chosen.fresh ~= true and chosen.own_line ~= true
     local refusal = ""
-    local read: Read? = nil
-    if command ~= nil and vetted then refusal, read = line_refusal(verb, command, own) end
+    local read: verb_spec.Read? = nil
+    if command ~= nil and vetted then
+      refusal, read = require("cmd.cosmic.verb_spec").read(verb, command, own)
+    end
     local parsed = chosen.parsed
     if refusal ~= "" then
       log:complain(refusal)
-    elseif parsed ~= nil and read ~= nil and read.top and own == argv then
+    elseif parsed ~= nil and read ~= nil and own == argv then
       -- The verb runs the line Flags.dispatch read, not a parse of its own. A line a tree verb's move rewrote,
       -- or one a program's words were cut from, is a new table, and the verb reads that itself.
-      code = parsed(read.line)
+      code = parsed(read)
     else
       code = chosen.run(argv)
     end

@@ -123,8 +123,8 @@ local function test_key_refuses_a_file_that_is_there_and_options_it_does_not_tak
     { "key --rsa --bits 1024 a.pem", "key: --bits takes 2048, 3072 or 4096, not 1024" },
     { "key --rsa --bits 2048.0 a.pem", "key: --bits takes 2048, 3072 or 4096, not 2048.0" },
     { "key --webroot /var/www a.pem", "key: no such option: --webroot" },
-    { "renew a.pem", "no subcommand renew" },
-    { "", "name key or issue" },
+    { "renew a.pem", "no such command: renew" },
+    { "", "needs a command: issue, key" },
   }
   for _, case in ipairs(cases) do
     local line, expected = assert(case[1]), assert(case[2])

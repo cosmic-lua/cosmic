@@ -235,11 +235,8 @@ local function done(response: Http.Response)
   local _, _ = response:close()
 end
 
---- `cosmic fetch <url> [options]`: returns the exit code.
---- @param argv the command line, `fetch` at slot 1
---- @param io where the body and complaints go; the process's own when nil
-function verb.run(argv: {string}, io?: verb.Io): integer
-  local to = io or standard
+--- Runs the command Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
   -- `shown` is the URL as it may be printed; a complaint that carries
   -- the URL as given in a transport diagnostic is rewritten to it.
   local shown = ""
@@ -252,13 +249,10 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     say(line)
   end
   -- `cosmic fetch head <url>` asks for the status and headers; any other line is a GET.
-  local head = argv[2] == "head"
+  local head = read.path[1] == "head"
   local command = if head then head_command else get_command end
   local refuse = Flags.refuser(command, if head then "cosmic fetch head" else "cosmic fetch" end, complain)
-  local taken = assert(command.spec, "each command has options")
-  local flags, trouble = Flags.parse(argv, if head then 3 else 2 end, taken)
-  if flags == nil then return refuse(trouble) end
-  local parsed: Flags.Parsed = flags
+  local parsed = read.line
   if #parsed.words ~= 1 then
     return refuse("give one URL, not " .. plural.count(#parsed.words, "word"))
   end
@@ -504,6 +498,17 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
 end
 
+--- `cosmic fetch <url> [options]`: returns the exit code.
+--- @param argv the command line, `fetch` at slot 1
+--- @param io where the body and complaints go; the process's own when nil
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("fetch", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `fetch` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads a URL it is
 --- given, never the tree: never stale-checked (`bare` in
 --- cmd/cosmic/verb_spec.tl).
@@ -512,6 +517,7 @@ verb.spec = {
   guide = "questions about a data file",
   tests = { "cmd.cosmic.fetch_test", "cmd.cosmic.fetch_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "a URL",
   exits = "`fetch` prints the body and nothing after, and exits 0 when it was delivered, 1 when the server answered outside 2xx or a digest did not match, 2 for a command line or URL it refused, 5 when the fetch could not be done (no connection, a body cut off, a write that failed).",
