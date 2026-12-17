@@ -1280,6 +1280,21 @@ local function test_a_local_bound_to_a_function_literal_is_inserted_with_the_nam
   assert(inserted(5, "inner") == "inner(${1:deep})", inserted(5, "inner"))
 end
 
+--- A function literal in parentheses is the literal: its local is named by the parameters it writes.
+local function test_a_local_bound_to_a_parenthesized_function_literal_is_inserted_with_its_names()
+  local root = session_fixture.project()
+  local text = 'local wrapped = (function(c: integer): integer return c end)\nlocal twice = ((function(d: string) end))\n' ..
+    'local _ = 1\n'
+  local ran = served(root, { initialize(root, SNIPPETS), open(root, "main.tl", text),
+    change(root, "main.tl", (text:gsub("local _ = 1\n$", "local _ = wra\n"))), ask(2, root, "main.tl", 2, 13),
+    change(root, "main.tl", (text:gsub("local _ = 1\n$", "local _ = twi\n"))), ask(3, root, "main.tl", 2, 13),
+  })
+  local wrapped = assert(items(ran, 2)["wrapped"], answer(ran, 2) .. ran.err).textEdit.newText
+  assert(wrapped == "wrapped(${1:c})", wrapped)
+  local twice = assert(items(ran, 3)["twice"], answer(ran, 3) .. ran.err).textEdit.newText
+  assert(twice == "twice(${1:d})", twice)
+end
+
 local function test_a_local_function_is_inserted_with_the_names_it_writes_not_those_of_a_function_of_its_type()
   local root = session_fixture.project()
   -- Both have the one function type, which the checker shares: each call is named by its own function.

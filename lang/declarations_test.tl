@@ -1100,6 +1100,26 @@ global missing <const> = Lib.missing
   assert(values.missing == nil) -- checked: map_field
 end
 
+--- A global's parameter names come from what declares it: a written function type (`global f: function(x: integer)`)
+--- or the field its value names. A parameter the type leaves unnamed is "", and a type that names none gives none.
+local function test_a_declaration_file_gives_the_parameter_names_of_its_global_functions()
+  local program = fresh()
+  local source = [[
+local record Lib
+  shown: function(v: any): string
+end
+global shown <const> = Lib.shown
+global scaled: function(x: integer, string, by: number): number
+global bare: function(integer): integer
+]]
+  local result = Programs.lower(program, "t", source, "decl")
+  assert(Programs.codes(result.lowered) == "", Programs.codes(result.lowered))
+  local names = program.value_params
+  assert(table.concat(assert(names["shown"]), ",") == "v", table.concat(names["shown"] or {}, ","))
+  assert(table.concat(assert(names["scaled"]), ",") == "x,,by", table.concat(names["scaled"] or {}, ","))
+  assert(names["bare"] == nil)
+end
+
 local function test_a_global_record_named_for_a_primitive_is_a_value_and_the_type_stays_the_primitive()
   local program = fresh()
   local library = Programs.lower(program, "std", "global record string\n  upper: function(string): string\nend\n", "decl")

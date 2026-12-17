@@ -764,9 +764,9 @@ local function call_snippet(name: string, params: {string}): string
   return escaped(name) .. "(" .. table.concat(parts, ", ") .. ")"
 end
 --- The names, in order, of the parameters written by the function `var` names: a `local function f(a: A, b: B)`, or a
---- function literal a `local` binds (`local f = function(a: A, b: B)`); nil where `var` names neither. A function type
---- does not carry them: types are shared by their digest, so the names of the first function of a signature would stand
---- for every other of it.
+--- function literal a `local` binds (`local f = function(a: A, b: B)`), in parentheses or not; nil where `var` names
+--- neither. A function type does not carry them: types are shared by their digest, so the names of the first function
+--- of a signature would stand for every other of it.
 local function written_names(chunk: Ast.Chunk, var: Scopes.Var): {string}?
   local node: Ast.Node = chunk
   local found: Ast.Fn? = nil
@@ -777,6 +777,9 @@ local function written_names(chunk: Ast.Chunk, var: Scopes.Var): {string}?
     elseif node.kind == "Local" then
       for i, binding in ipairs(node.bindings) do
         local value = node.values[i]
+        while value ~= nil and value.kind == "Paren" do
+          value = value.inner
+        end
         if binding.id == var.id and value ~= nil and value.kind == "FunctionLit" then
           found = value.fn
         end
