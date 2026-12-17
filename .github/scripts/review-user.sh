@@ -23,8 +23,11 @@ home="$REVIEW_HOME"
 
 case "${1-}" in
 start)
-  # No group beyond its own: not sudo, not docker, not adm.
-  sudo useradd --create-home --home-dir "$home" --shell /bin/bash "$user"
+  # No group beyond its own: not sudo, not docker, not adm. No skeleton:
+  # the runner image's /etc/skel holds a .cache writable by others, which
+  # bin/cosmic refuses to build in.
+  sudo useradd --no-create-home --home-dir "$home" --shell /bin/bash "$user"
+  sudo install -d -o "$user" -g "$user" -m 0700 "$home"
   sudo cp -a "$GITHUB_WORKSPACE" "$home/cosmic"
   sudo chown -R "$user:$user" "$home/cosmic"
   sudo install -d -o "$user" -g "$user" -m 0700 "$home/fixes"
