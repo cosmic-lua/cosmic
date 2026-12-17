@@ -2954,7 +2954,7 @@ end
 
 --- A run of a file stops at the first module the file needs that does not build, so once a copy says that module
 --- is refused, and every module before it is said to be compiled, refused or left, the copies are told to compile no
---- more: here each of the forty modules after it takes a tenth of a second, and the copies make few of them, where
+--- more: here each of the forty modules after it waits for that word, and the copies make none of them, where
 --- without the word they make them all. A module before it that a copy leaves, since it requires another that does
 --- not build, does not hold the word back. The run fails with what the refused module's compile said.
 local function test_a_file_run_tells_its_copies_to_stop_at_the_refusal_it_stops_at()
@@ -2975,6 +2975,16 @@ local function test_a_file_run_tells_its_copies_to_stop_at_the_refusal_it_stops_
   local fanned = false
   local made_path = root .. "/made-by-copies"
   local tried_path = root .. "/tried-by-copies"
+  -- Made once the copies have been told to stop.
+  local gate_path = root .. "/stopped-gate"
+  local gate_open = false
+  --- Waits, twenty milliseconds a look and twenty seconds at most, until `ready` says yes.
+  local function wait_for(ready: function(): boolean)
+    for _ = 1, 1000 do
+      if ready() then return end
+      local _, _ = sys.nanosleep(20 * 1000000)
+    end
+  end
   local function settled(tried: string): boolean
     return tried:find("a_a_broken\n", 1, true) ~= nil and tried:find("a_b_user\n", 1, true) ~= nil and
       tried:find("a_needed\n", 1, true) ~= nil
@@ -2984,23 +2994,31 @@ local function test_a_file_run_tells_its_copies_to_stop_at_the_refusal_it_stops_
                    make: function(m: importer.Module, rest: {string:boolean}): importer.Shared.Compile?,
                    watch?: function()): importer.Shared.Fanned?
       local made = fan(due, own_tree, function(m: importer.Module, rest: {string:boolean}): importer.Shared.Compile?
-        -- Every module after the refused one is slow, so the word to stop reaches a copy with most of its share to
-        -- make, and the module that requires a broken one slower than the refusal it then knows of.
-        -- And starts once the three the stop rests on are made, however long a compile takes on this host: otherwise a
-        -- slow host makes more of them before the stop than the bound allows.
+        -- Every module after the refused one waits for the word to stop, so a copy hears it with its whole share
+        -- still to make, and the module that requires a broken one waits for that refusal to be said, so it knows
+        -- of it. Each waits on what the run has done, not on a time, however long a compile takes on this host.
         if m.path:find("^other") ~= nil then
-          for _ = 1, 1000 do
-            if settled(Fs.read(tried_path) or "") then break end
-            local _, _ = sys.nanosleep(20 * 1000000)
-          end
-          local _, _ = sys.nanosleep(200 * 1000000)
+          wait_for(function(): boolean return Fs.stat(gate_path) ~= nil end)
         end
-        if m.path == "a_b_user" then local _, _ = sys.nanosleep(300 * 1000000) end
+        if m.path == "a_b_user" then
+          wait_for(function(): boolean
+            return (Fs.read(tried_path) or ""):find("a_a_broken\n", 1, true) ~= nil
+          end)
+        end
         local one = make(m, rest)
         assert(Fs.append(tried_path, m.path .. "\n"))
         if one ~= nil then assert(Fs.append(made_path, m.path .. "\n")) end
         return one
-      end, watch)
+      end, function()
+        -- The three the stop rests on were said before they were tried, so a look that follows their tries hears
+        -- them all, and sends the stop: only then are the other modules let go.
+        local was_settled = settled(Fs.read(tried_path) or "")
+        if watch ~= nil then watch() end
+        if was_settled and not gate_open then
+          gate_open = true
+          assert(Fs.write(gate_path, ""))
+        end
+      end)
       fanned = made ~= nil
       return made
     end }
@@ -3023,7 +3041,7 @@ local function test_a_file_run_tells_its_copies_to_stop_at_the_refusal_it_stops_
   assert(result == nil and trouble:find("a_needed.tl", 1, true) ~= nil, trouble)
   local got, _ = Fs.read(made_path)
   local _, made_count = (got or ""):gsub("\n", "")
-  assert(made_count <= 20, "the copies compiled " .. tostring(made_count) .. " modules of a run that had stopped")
+  assert(made_count == 0, "the copies compiled " .. tostring(made_count) .. " modules of a run that had stopped")
 end
 
 --- A working database of an older tool has `compiled` without the counts: the new tool opens it, adds them, reads
