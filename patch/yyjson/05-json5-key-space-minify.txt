@@ -1,5 +1,5 @@
 file: src/yyjson.c
-note: In JSON5, whitespace past ASCII (U+00A0, U+2028, U+FEFF and the rest of JSON5's WhiteSpace) before an object's key is skipped, as it is before a value: read_root_minify's key start read it as the first byte of an unquoted key (char_is_id_start holds for every byte from 0x80) and read_str_id stopped there, an empty key with no `:` after. cosmic/json.tl's token reader passes it there too.
+note: In JSON5, whitespace past ASCII (U+00A0, U+2028, U+FEFF and the rest of JSON5's WhiteSpace) before an object's key is skipped, as it is before a value: read_root_minify's key start read it as the first byte of an unquoted key (char_is_id_start holds for every byte from 0x80) and read_str_id stopped there, an empty key with no `:` after.
 --- find
     ctn = val;
     ctn_len = 0;

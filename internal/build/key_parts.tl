@@ -139,7 +139,7 @@ end
 --- holds one of its readers is keyed by the tool's (internal.build.declared_key's
 --- [`Spec.compiler`]).
 local compiler_readers <const>: {string} = {
-  "internal.build.embed", "internal.build.reboot",
+  "internal.build.embed", "internal.build.fresh_tool", "internal.build.reboot",
   "internal.build.rebuild", "internal.build.run_stamp", "internal.build.test_key", "internal.build.tree_checks.build", "core.allocation_test",
   "cosmic.store_handles_test", "doc.guides.internal.portable-runtime",
 }
@@ -177,7 +177,7 @@ local meta_readers <const>: {string:key_parts.MetaReaders} = {
     },
   },
   image_hash = {
-    keys = { "image_hash" }, readers = { "internal.build.identity", "internal.build.reboot", "internal.build.run_stamp" },
+    keys = { "image_hash" }, readers = { "internal.build.fresh_tool", "internal.build.identity", "internal.build.reboot", "internal.build.run_stamp" },
     carriers = { "internal.build.importer_boot_test", "internal.build.shared_parses_test", "internal.build.test_key",
       "cosmic.store", "cosmic.web.assets_test" },
   },

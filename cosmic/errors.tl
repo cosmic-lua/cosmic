@@ -71,25 +71,37 @@ local function catalog_query(message: string): string?
   return "message: (" .. table.concat(terms, " OR ") .. ")"
 end
 
---- How many distinct significant words of `message` are whole words of
---- `candidate`, case aside: the check on the one row the query ranked
---- first, since bm25 alone does not tell a real match from one shared
---- ordinary word such as "files". Distinct and whole, because a word
---- said three times is one word, and "os" is not in "cosmic".
-local function shared_words(message: string, candidate: string): integer
+--- Whether the catalog row message `candidate` fits the error's
+--- `message`: the check on each row the query ranks, since bm25 alone
+--- does not tell a real match from one sharing an ordinary word such as
+--- "files" or "column". A row's message is the literal text of a real
+--- one, its dynamic parts left out, so nearly every one of its
+--- significant words is a word of the message it came from: at least two
+--- of them, and all but one or at least three in four ("the JSON column's
+--- name holds a NUL byte" shares only "json" and "column" with an
+--- invalid JSON message, and is no match). Not all, since a literal glued
+--- to a dynamic part (`n .. "s found"`) makes a word the message does not
+--- hold. A number or a single letter is no evidence ("listeners is not
+--- 1 or 2" is no match for a message at "line 1, column 2"), so neither
+--- is counted. Distinct and whole, because a word said three times is one word, and
+--- "os" is not in "cosmic".
+local function fits(message: string, candidate: string): boolean
   local present: mut {string:boolean} = {}
-  for word in candidate:gmatch("[%w]+") do
+  for word in message:gmatch("[%w]+") do
     present[word:lower()] = true
   end
   local counted: mut {string:boolean} = {}
-  local shared = 0
-  for _, word in ipairs(significant(message)) do
-    if present[word] == true and counted[word] ~= true then
+  local words, shared = 0, 0
+  for _, word in ipairs(significant(candidate)) do
+    if #word > 1 and word:find("^%d+$") == nil and counted[word] ~= true then
       counted[word] = true
-      shared = shared + 1
+      words = words + 1
+      if present[word] == true then
+        shared = shared + 1
+      end
     end
   end
-  return shared
+  return shared >= 2 and (words - shared <= 1 or shared * 4 >= words * 3)
 end
 
 --- The lines printed for a catalog row's guidance `text`: the first
@@ -142,8 +154,8 @@ end
 --- What the catalog of the one database `handle` says beneath an
 --- uncaught error's `message`, in the lines [`Errors.guidance`] prints: the
 --- best row's guidance, or nil when it has none -- no catalog, no row
---- sharing two or more significant words with the message, or an empty
---- guidance on the row it shares them with. A row with no guidance of
+--- among the eight best ranked whose words fit the message (see `fits`),
+--- or an empty guidance on the row that fits. A row with no guidance of
 --- its own gets one line, naming its function and `cosmic docs`: the
 --- function's whole doc comment describes its use, not this failure, and
 --- would bury the message. A message Lua itself wrote
@@ -186,7 +198,7 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
       "catalog.line, catalog.text IS NULL " ..
       "FROM main.catalog_fts JOIN main.catalog " ..
       "ON catalog.id = catalog_fts.rowid " ..
-      "WHERE catalog_fts MATCH ?1" .. carried .. " ORDER BY bm25(catalog_fts) LIMIT 1",
+      "WHERE catalog_fts MATCH ?1" .. carried .. " ORDER BY bm25(catalog_fts) LIMIT 8",
     values)
   if rows == nil then
     -- A test's pure store leaves the catalog out ([`internal.build.closure_store`]): that is no database without guidance, which
@@ -198,13 +210,19 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
     end
     return nil
   end
-  if #rows == 0 then
+  local row: Sqlite.Row? = nil
+  for _, ranked in ipairs(rows) do
+    if fits(message, ranked:text(2)) then
+      row = ranked
+      break
+    end
+  end
+  if row == nil then
     return nil
   end
-  local row = rows[1]
-  local text, candidate, symbol, file = row:text(1), row:text(2), row:text(3), row:text(4)
+  local text, symbol, file = row:text(1), row:text(3), row:text(4)
   local has_text = row:integer(6) == 0
-  if (has_text and text == "") or shared_words(message, candidate) < 2 then
+  if has_text and text == "" then
     return nil
   end
   local line = row:integer(5)

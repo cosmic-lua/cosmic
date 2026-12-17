@@ -669,12 +669,25 @@ COSMIC_SYSCALL(pread, 3) {
   return 1;
 }
 
-COSMIC_SYSCALL(write, 2) {
+COSMIC_SYSCALL(write, 4) {
   int fd = cosmic_checkfd(L, 1);
   size_t len;
   const char *data = luaL_checklstring(L, 2, &len);
+  /* Where to start and how many at most, so a caller writing a big
+   * string in parts hands each part as it stands, with no copy. */
+  lua_Integer from = luaL_optinteger(L, 3, 1);
+  luaL_argcheck(L, from >= 1, 3, "from is below 1");
+  luaL_argcheck(L, (lua_Unsigned)from - 1 <= len, 3,
+                "from is past one after the data's end");
+  size_t start = (size_t)(from - 1);
+  size_t left = len - start;
+  if (!lua_isnoneornil(L, 4)) {
+    lua_Integer most = luaL_checkinteger(L, 4);
+    luaL_argcheck(L, most >= 0, 4, "count is negative");
+    if ((lua_Unsigned)most < left) left = (size_t)most;
+  }
   ssize_t put;
-  COSMIC_RETRY(put, write(fd, data, len));
+  COSMIC_RETRY(put, write(fd, data + start, left));
   if (put < 0) {
     return cosmic_fail(L, errno);
   }

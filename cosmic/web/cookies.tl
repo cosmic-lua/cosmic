@@ -242,12 +242,12 @@ end
 
 --- Appends the line [`Cookies.format`] makes to `res` as a `Set-Cookie`
 --- header, after any already there (a second cookie keeps the first).
---- False and a Failure as `format` fails, with `res` unchanged.
+--- Nil and a Failure as `format` fails, with `res` unchanged.
 --- @param res Types.Response The response
 --- @param name string The cookie's name
 --- @param value string The value
 --- @param attrs Cookies.Attributes | nil The attributes
---- @return boolean Whether the cookie was added
+--- @return true | nil Whether the cookie was added
 --- @return Failure Why not
 function Cookies.set(res: Types.Response, name: string, value: string,
                      attrs?: Cookies.Attributes): (true) | (nil, Failure)

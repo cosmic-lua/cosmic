@@ -161,42 +161,39 @@ local function test_an_app_through_funnel_is_served_from_a_private_socket(tmp: s
   local d: Daemon = { config = {}, open = 0, socket = "", lines = {}, early = "", refuse = false }
   local said: mut {string} = {}
   local function note(line: string) said[#said + 1] = line end
-  assert(Server.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  assert(Server.serving({
     on_stop = function(_: Net.Server) end,
     handle = function(req: Server.Request): Server.Reply return answer(d, req) end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local port = tostring(assert(addresses[1]).port)
-      local started = Test.cosmic({ "--standalone", script, port },
-        { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
-      local child <close> = assert(Child.start(started.argv, started.options))
-      local deadline = Clock.monotonic_ns() + Clock.seconds(20)
-      while d.socket == "" and Clock.monotonic_ns() < deadline do
-        local now = assert(child:try_wait())
-        local result = now.result
-        if result ~= nil then
-          error("the app ended before it filed its site: " .. tostring(result.code) .. " " ..
-              tostring(result.stdout) .. " " .. tostring(result.stderr))
-        end
-        local _, _ = Clock.sleep(Clock.ms(20))
+  }, function(address: Net.Address)
+    local port = tostring(address.port)
+    local started = Test.cosmic({ "--standalone", script, port },
+      { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    local child <close> = assert(Child.start(started.argv, started.options))
+    local deadline = Clock.monotonic_ns() + Clock.seconds(20)
+    while d.socket == "" and Clock.monotonic_ns() < deadline do
+      local now = assert(child:try_wait())
+      local result = now.result
+      if result ~= nil then
+        error("the app ended before it filed its site: " .. tostring(result.code) .. " " ..
+            tostring(result.stdout) .. " " .. tostring(result.stderr))
       end
-      assert(d.socket ~= "", "the app never filed its site: " .. table.concat(d.lines, "; "))
-      local info = assert(Fs.stat(Fs.dirname(d.socket)))
-      note(string.format("%o", info.mode & 511))
-      note(d.early)
-      note(asked(d.socket, "Tailscale-User-Login: rene@example.com\r\n" ..
-          'Tailscale-App-Capabilities: {"example.com/cap/admin":[{}]}\r\n'))
-      note(asked(d.socket, "Tailscale-Funnel-Request: ?1\r\n"))
-      assert(child:stop())
-      local result = assert(child:wait(Clock.seconds(30)))
-      note((tostring(result.stdout):gsub("%s+$", "")))
-      while d.open > 0 and Clock.monotonic_ns() < deadline do
-        local _, _ = Clock.sleep(Clock.ms(20))
-      end
-      note(tostring(not assert(Fs.status(Fs.dirname(d.socket))).exists))
-      server:stop()
-    end,
-  })
+      local _, _ = Clock.sleep(Clock.ms(20))
+    end
+    assert(d.socket ~= "", "the app never filed its site: " .. table.concat(d.lines, "; "))
+    local info = assert(Fs.stat(Fs.dirname(d.socket)))
+    note(string.format("%o", info.mode & 511))
+    note(d.early)
+    note(asked(d.socket, "Tailscale-User-Login: rene@example.com\r\n" ..
+        'Tailscale-App-Capabilities: {"example.com/cap/admin":[{}]}\r\n'))
+    note(asked(d.socket, "Tailscale-Funnel-Request: ?1\r\n"))
+    assert(child:stop())
+    local result = assert(child:wait(Clock.seconds(30)))
+    note((tostring(result.stdout):gsub("%s+$", "")))
+    while d.open > 0 and Clock.monotonic_ns() < deadline do
+      local _, _ = Clock.sleep(Clock.ms(20))
+    end
+    note(tostring(not assert(Fs.status(Fs.dirname(d.socket))).exists))
+  end))
   assert(table.concat(said, "\n") == table.concat({
     "700",
     "rene@example.com admin=true funnel=false",
@@ -218,24 +215,21 @@ local function test_a_refused_configuration_fails_the_serve_and_leaves_nothing(t
   assert(Fs.write(script, APP))
   local d: Daemon = { config = {}, open = 0, socket = "", lines = {}, early = "", refuse = true }
   local said: mut {string} = {}
-  assert(Server.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  assert(Server.serving({
     on_stop = function(_: Net.Server) end,
     handle = function(req: Server.Request): Server.Reply return answer(d, req) end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local port = tostring(assert(addresses[1]).port)
-      local started = Test.cosmic({ "--standalone", script, port },
-        { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
-      local child <close> = assert(Child.start(started.argv, started.options))
-      local result = assert(child:wait(Clock.seconds(30)))
-      local out = tostring(result.stdout):gsub("%s+$", "")
-      said[#said + 1] = out
-      local gone = d.socket ~= "" and not assert(Fs.status(Fs.dirname(d.socket))).exists
-      local shown = tostring(gone)
-      said[#said + 1] = shown
-      server:stop()
-    end,
-  })
+  }, function(address: Net.Address)
+    local port = tostring(address.port)
+    local started = Test.cosmic({ "--standalone", script, port },
+      { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    local child <close> = assert(Child.start(started.argv, started.options))
+    local result = assert(child:wait(Clock.seconds(30)))
+    local out = tostring(result.stdout):gsub("%s+$", "")
+    said[#said + 1] = out
+    local gone = d.socket ~= "" and not assert(Fs.status(Fs.dirname(d.socket))).exists
+    local shown = tostring(gone)
+    said[#said + 1] = shown
+  end))
   assert(table.concat(said, "\n") ==
       "served nil web: tailnet: tailscale: serve-config: Funnel not available (status 403)\ntrue",
     table.concat(said, "\n"))

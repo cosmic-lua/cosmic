@@ -87,7 +87,7 @@ end
 local function put(fd: integer, data: string): boolean
   local at = 1
   while at <= #data do
-    local count, _, errno = sys.write(fd, data:sub(at))
+    local count, _, errno = sys.write(fd, data, at)
     if count == nil then
       if errno ~= sys.EINTR then return false end
     else

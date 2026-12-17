@@ -72,53 +72,50 @@ end
 
 local function test_a_resource_server_points_at_its_metadata_and_takes_only_its_tokens()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
-  assert(HttpServer.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  assert(HttpServer.serving({
     handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
-    on_ready = function(addresses: {Net.Address}, running: Net.Server)
-      local base = "http://127.0.0.1:" .. tostring(assert(addresses[1]).port)
-      local resource = base .. "/mcp"
-      handle = instance():handler{ oauth = { resource = resource, authorization_servers = { ISSUER },
-        scopes = { "files:read" }, verify = Server.jwt{ issuer = ISSUER, keys = { published } } } }
-      -- The metadata, at the well-known path with the endpoint's path after it.
-      local meta = assert(Http.request("GET", base .. "/.well-known/oauth-protected-resource/mcp", { timeout_ns = WAIT }))
-      local decoded, dwhy = Json.decode(meta.body)
-      assert(decoded ~= nil, tostring(dwhy))
-      local doc = assert(Json.object_of(decoded))
-      assert(meta.status == 200 and doc["resource"] == resource, meta.body)
-      assert(assert(Json.array_of(doc["authorization_servers"]))[1] == ISSUER)
-      -- No token: 401, and where to look.
-      local none = call(resource, "read")
-      local challenge = none.headers["www-authenticate"] or ""
-      assert(none.status == 401 and challenge:find('resource_metadata="' .. base .. '/.well-known/oauth-protected-resource/mcp"', 1,
-        true) ~= nil and challenge:find('scope="files:read"', 1, true) ~= nil, challenge)
-      -- A token for another audience, or from another issuer: 401 invalid_token.
-      for _, bad in ipairs({ token("https://other.example.com/mcp", "files:read"), token(resource, "files:read", "https://evil.example.com"),
-          token(resource, "files:read", nil, "JWT"), "not-a-token" }) do
-        local refused = call(resource, "read", bad)
-        assert(refused.status == 401 and (refused.headers["www-authenticate"] or ""):find('error="invalid_token"', 1, true) ~= nil)
-      end
-      -- A good token: the call runs, and the handler sees whose it is.
-      local good = call(resource, "read", token(resource, "files:read"))
-      assert(good.status == 200 and good.body:find("read for ada", 1, true) ~= nil, good.body)
-      -- Too few scopes: 403, naming every scope the tool needs.
-      local short = call(resource, "write", token(resource, "files:read"))
-      local said = short.headers["www-authenticate"] or ""
-      assert(short.status == 403 and said:find('error="insufficient_scope"', 1, true) ~= nil and
-          said:find('scope="files:read files:write"', 1, true) ~= nil, said)
-      -- Asked for with what the token already grants, so the new token keeps it.
-      local other = call(resource, "write", token(resource, "mail:send"))
-      assert((other.headers["www-authenticate"] or ""):find('scope="mail:send files:read files:write"', 1, true) ~= nil)
-      local enough = call(resource, "write", token(resource, "files:read files:write"))
-      assert(enough.status == 200 and enough.body:find("written", 1, true) ~= nil, enough.body)
-      -- A stream ends when the token it was opened with is past its time, before its response.
-      local started = Clock.monotonic_ns()
-      local streamed = call(resource, "wait", token(resource, "files:read", nil, nil, 1), true)
-      assert(streamed.status == 200 and streamed.body:find("waited", 1, true) == nil, streamed.body)
-      assert(Clock.monotonic_ns() - started < Clock.seconds(10))
-      running:stop()
-    end,
-  })
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    local resource = base .. "/mcp"
+    handle = instance():handler{ oauth = { resource = resource, authorization_servers = { ISSUER },
+      scopes = { "files:read" }, verify = Server.jwt{ issuer = ISSUER, keys = { published } } } }
+    -- The metadata, at the well-known path with the endpoint's path after it.
+    local meta = assert(Http.request("GET", base .. "/.well-known/oauth-protected-resource/mcp", { timeout_ns = WAIT }))
+    local decoded, dwhy = Json.decode(meta.body)
+    assert(decoded ~= nil, tostring(dwhy))
+    local doc = assert(Json.object_of(decoded))
+    assert(meta.status == 200 and doc["resource"] == resource, meta.body)
+    assert(assert(Json.array_of(doc["authorization_servers"]))[1] == ISSUER)
+    -- No token: 401, and where to look.
+    local none = call(resource, "read")
+    local challenge = none.headers["www-authenticate"] or ""
+    assert(none.status == 401 and challenge:find('resource_metadata="' .. base .. '/.well-known/oauth-protected-resource/mcp"', 1,
+      true) ~= nil and challenge:find('scope="files:read"', 1, true) ~= nil, challenge)
+    -- A token for another audience, or from another issuer: 401 invalid_token.
+    for _, bad in ipairs({ token("https://other.example.com/mcp", "files:read"), token(resource, "files:read", "https://evil.example.com"),
+        token(resource, "files:read", nil, "JWT"), "not-a-token" }) do
+      local refused = call(resource, "read", bad)
+      assert(refused.status == 401 and (refused.headers["www-authenticate"] or ""):find('error="invalid_token"', 1, true) ~= nil)
+    end
+    -- A good token: the call runs, and the handler sees whose it is.
+    local good = call(resource, "read", token(resource, "files:read"))
+    assert(good.status == 200 and good.body:find("read for ada", 1, true) ~= nil, good.body)
+    -- Too few scopes: 403, naming every scope the tool needs.
+    local short = call(resource, "write", token(resource, "files:read"))
+    local said = short.headers["www-authenticate"] or ""
+    assert(short.status == 403 and said:find('error="insufficient_scope"', 1, true) ~= nil and
+        said:find('scope="files:read files:write"', 1, true) ~= nil, said)
+    -- Asked for with what the token already grants, so the new token keeps it.
+    local other = call(resource, "write", token(resource, "mail:send"))
+    assert((other.headers["www-authenticate"] or ""):find('scope="mail:send files:read files:write"', 1, true) ~= nil)
+    local enough = call(resource, "write", token(resource, "files:read files:write"))
+    assert(enough.status == 200 and enough.body:find("written", 1, true) ~= nil, enough.body)
+    -- A stream ends when the token it was opened with is past its time, before its response.
+    local started = Clock.monotonic_ns()
+    local streamed = call(resource, "wait", token(resource, "files:read", nil, nil, 1), true)
+    assert(streamed.status == 200 and streamed.body:find("waited", 1, true) == nil, streamed.body)
+    assert(Clock.monotonic_ns() - started < Clock.seconds(10))
+  end))
 end
 
 local function test_a_resource_server_that_does_not_hold_raises()

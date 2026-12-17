@@ -920,9 +920,8 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, su
   -- The body less what is kept elsewhere: the messages, the system
   -- prompt, the diagnostics, which name the reply before (its row's), and the session's routing key, so the sessions
   -- of one shape share its row.
-  local whole, _ = Json.to_object(body)
   local rest: mut {string: Json.Value} = {}
-  for k, v in pairs(whole or {}) do
+  for k, v in pairs(body) do
     if k ~= "messages" and k ~= "system" and k ~= "diagnostics" and k ~= "session_id" then
       rest[k] = v
     end

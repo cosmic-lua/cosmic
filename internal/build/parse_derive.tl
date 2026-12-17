@@ -76,16 +76,29 @@ local function declared(entries: {{string}}, own: boolean): string
   return SourceParse.declared(entries, skipped, own)
 end
 
+--- A row of the `inputs` view, under the file it is sorted by.
+local record Input
+  file: string
+  row: Sqlite.Row
+end
+
 function ParseDerive.entries(db: Sqlite.Handle, own: boolean, refusal?: ParseDerive.Refusal): ParseDerive.Staged?, string
-  local rows, trouble = db:rows(
-    "SELECT file, path, kind, origin, source FROM inputs WHERE kind <> 'vendor' ORDER BY file")
+  -- Sorted here and not by an ORDER BY, which carries every source (31 MB in cosmic's tree) through SQLite's sorter
+  -- and spills it to a temp file: 56 ms against 29 ms.
+  local rows, trouble = db:rows("SELECT file, path, kind, origin, source FROM inputs WHERE kind <> 'vendor'")
   if rows == nil then
     return nil, tostring(trouble)
   end
+  local inputs: mut {Input} = {}
+  for _, row in ipairs(rows) do
+    inputs[#inputs + 1] = { file = row:text(1), row = row }
+  end
+  table.sort(inputs, function(a: Input, b: Input): boolean return a.file < b.file end)
   local entries: mut {{string}} = {}
   local kinds: mut {string: string} = {}
-  for _, row in ipairs(rows) do
-    local file, path, kind, origin, source = row:text(1), row:text(2), row:text(3), row:text(4), row:text(5)
+  for _, input in ipairs(inputs) do
+    local row = input.row
+    local file, path, kind, origin, source = input.file, row:text(2), row:text(3), row:text(4), row:text(5)
     if origin == "syscalls" then
       -- The declaration is the file of the module, named for the header it is written from.
       local named = (path:gsub("%.", "/")) .. ".d.tl"

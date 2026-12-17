@@ -72,17 +72,17 @@ local record Tar
     --- states a size before its body, and is read to that many bytes,
     --- which it then requires; a string body must match `opts.size`
     --- when that is given. A `size` that is no integer, or is negative,
-    --- raises. The reader is not closed. Returns `true`, or `false`
+    --- raises. The reader is not closed. Returns `true`, or nil
     --- and a Failure.
     add_file: function(self: Writer, path: string, data: string | Stream.Reader, opts?: Stream.EntryOptions): (true) | (nil, Failure)
     --- Adds a directory entry at `path`, to which a trailing `/` is
-    --- added if missing. Returns `true`, or `false` and a Failure.
+    --- added if missing. Returns `true`, or nil and a Failure.
     add_dir: function(self: Writer, path: string, opts?: Stream.EntryOptions): (true) | (nil, Failure)
     --- Adds a symbolic link at `path` pointing at `target`. Returns
-    --- `true`, or `false` and a Failure.
+    --- `true`, or nil and a Failure.
     add_symlink: function(self: Writer, path: string, target: string, opts?: Stream.EntryOptions): (true) | (nil, Failure)
     --- Writes the archive's end blocks and closes the underlying
-    --- Stream.Writer, committing it. Returns `true`, or `false` and a Failure.
+    --- Stream.Writer, committing it. Returns `true`, or nil and a Failure.
     close: function(self: Writer): (true) | (nil, Failure)
     --- Abandons the archive: aborts the underlying Stream.Writer.
     abort: function(self: Writer): (true) | (nil, Failure)

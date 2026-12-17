@@ -744,6 +744,12 @@ function plans.policy_refusal(file: string, kind: string,
     "requires this one"
 end
 
+--- A row of a query, under the text it is sorted by.
+local record Keyed
+  key: string
+  row: Sqlite.Row
+end
+
 --- Every module the derived tree holds ([`internal.build.importer.derive`]), with what
 --- its parse found.
 function plans.collect(db: Database): {Module}?, string
@@ -754,10 +760,17 @@ function plans.collect(db: Database): {Module}?, string
       "CASE WHEN " .. LibraryNames.where("i.path") .. " THEN s.text ELSE '' END, coalesce(s.pruned, 0) " ..
       "FROM inputs i JOIN parsed p ON p.source_hash = i.source_hash " ..
       "LEFT JOIN stubs s ON s.source_hash = i.source_hash " ..
-      "WHERE " .. AnalysisSchema.not_declaration("i.kind") .. " AND i.kind <> 'vendor' ORDER BY i.path")
+      "WHERE " .. AnalysisSchema.not_declaration("i.kind") .. " AND i.kind <> 'vendor'")
   if rows == nil then
     return nil, tostring(trouble)
   end
+  -- Sorted here and not by an ORDER BY, which carries every source (31 MB in cosmic's tree) through SQLite's sorter
+  -- and spills it to a temp file: 70 ms against 40 ms.
+  local by_path: mut {Keyed} = {}
+  for _, row in ipairs(rows) do
+    by_path[#by_path + 1] = { key = row:text(1), row = row }
+  end
+  table.sort(by_path, function(a: Keyed, b: Keyed): boolean return a.key < b.key end)
   local requires, requires_trouble = names_by_hash(db, "requires")
   if requires == nil then
     return nil, requires_trouble
@@ -775,8 +788,9 @@ function plans.collect(db: Database): {Module}?, string
     return nil, inputs_trouble
   end
   local out: mut {Module} = {}
-  for _, row in ipairs(rows) do
-    local path, file, kind, origin = row:text(1), row:text(2), row:text(3), row:text(4)
+  for _, keyed in ipairs(by_path) do
+    local row = keyed.row
+    local path, file, kind, origin = keyed.key, row:text(2), row:text(3), row:text(4)
     local source, source_hash, has_return = row:text(5), row:text(6), row:integer(7) == 1
     local inputs = declared[source_hash]
     local misplaced = plans.policy_refusal(file, kind, inputs)

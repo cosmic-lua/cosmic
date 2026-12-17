@@ -1259,6 +1259,49 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
   return true
 end
 
+--- Serves `spec` on the loopback, at a port the kernel chooses, while `fn` runs with the address it listens on, and
+--- stops when `fn` returns: for a test, or a program that answers requests of its own making. `spec`'s `listeners`,
+--- [`on_ready`] and `on_error` are this call's own: ones `spec` gives are left out. What `fn` raises ends the
+--- server at once, as a raise in [`on_ready`] does, and is raised again; a string raised has what had gone to
+--- `on_error` added, which is often its cause.
+---
+---     local said = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
+---       return { status = 200, body = "hi" }
+---     end }, function(address: Net.Address)
+---       local got = assert(Http.get("http://127.0.0.1:" .. tostring(address.port) .. "/"))
+---       assert(got.body == "hi")
+---     end))
+---     assert(#said == 0)
+--- @param spec the server, as [`Server.serve`] takes it
+--- @param fn what runs, in a task of the server's run, once it listens
+--- @return what the server passed to `on_error`, in order; nil and a failure where it could not serve
+function Server.serving(spec: Server.ServeSpec, fn: function(address: Net.Address)): ({string}) | (nil, Failure)
+  local troubles: mut {string} = {}
+  -- TODO: copy `spec` whole, changing these three fields alone, once a record can be copied with a field changed: a
+  -- field ServeSpec gains is left out of this copy until it is added here.
+  local served, trouble = Server.serve({
+    handle = spec.handle, limits = spec.limits, body_limit = spec.body_limit, tls = spec.tls, clear = spec.clear,
+    timeout_ns = spec.timeout_ns, grace_ns = spec.grace_ns, idle_ns = spec.idle_ns, head_ns = spec.head_ns,
+    body_ns = spec.body_ns, compress = spec.compress, on_listen = spec.on_listen, on_start = spec.on_start,
+    on_stop = spec.on_stop,
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    on_error = function(trouble: string) troubles[#troubles + 1] = trouble end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local address = assert(addresses[1], "the server listens")
+      local ok, why: boolean, any = pcall(fn, address)
+      if ok then
+        server:stop()
+      elseif why is string and #troubles > 0 then
+        error(why .. "\nthe server's errors:\n" .. table.concat(troubles, "\n"), 0)
+      else
+        error(why, 0)
+      end
+    end,
+  })
+  if served == nil then return nil, trouble end
+  return troubles
+end
+
 -- What a handler reads of a request's Range and If-None-Match, as RFC
 -- 9110 sections 13 and 14 say.
 

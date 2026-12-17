@@ -167,7 +167,7 @@ function SessionSqlite.destroy_subject(store: Session.Store, subject: string): (
 end
 
 --- Runs `work` in a transaction that begins IMMEDIATE and commits when it
---- returns true ([`Sqlite.Handle.transact`]). When `work` returns false or
+--- returns true ([`Sqlite.Handle.transact`]). When `work` returns nil or
 --- raises, it rolls back. Called inside a transaction the caller opened on
 --- the same handle, it is a savepoint of that one, and holds only the
 --- locks the caller's own `BEGIN` took.

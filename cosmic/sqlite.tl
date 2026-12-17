@@ -452,7 +452,7 @@ local function finish(query: Query)
   -- foreign key, a full disk) is the query's.
   if not query.ended and query.failed == nil then
     local reset = statement:reset_result()
-    if reset.code ~= OK then query.failed = failed(reset) end
+    if reset is raw_sqlite.ExecResult then query.failed = failed(reset) end
   elseif kept ~= nil then
     local _, _ = statement:reset()
   end
@@ -526,7 +526,7 @@ local class Query
 
   --- Finalizes the statement, so the handle can close; the last
   --- row, a failure and a `<close>` variable each do it too. A read
-  --- afterward fails. Returns `true`, or `false` and why the rows
+  --- afterward fails. Returns `true`, or nil and why the rows
   --- failed ([`Query.failure`]): a write that returns rows
   --- (`INSERT ... RETURNING`) closed before its last row commits here
   --- in autocommit, and can fail. Closing again returns the same. A
@@ -581,10 +581,10 @@ local function prepared(handle: raw_sqlite.Handle, sql: string,
   end
   -- Reading the schema can meet a lock too: wait as `stepped` does. SQL
   -- the first call took raises again only for a handle closed since.
-  local outcome: raw_sqlite.PrepareResult = opened
-  if outcome.parked == true then
+  local outcome: raw_sqlite.Statement | raw_sqlite.PrepareResult = opened
+  if outcome is raw_sqlite.PrepareResult and outcome.parked == true then
     local pause = pause_for(handle:wait_ns())
-    while outcome.parked == true do
+    while outcome is raw_sqlite.PrepareResult and outcome.parked == true do
       local turn = paused(pause)
       if turn == "spent" then break end
       if turn == "cancelled" then
@@ -593,8 +593,8 @@ local function prepared(handle: raw_sqlite.Handle, sql: string,
       outcome = prepare(handle, sql, turn == "blocks")
     end
   end
-  if outcome.code ~= OK then return nil, failed(outcome) end
-  local statement = outcome.statement
+  if outcome is raw_sqlite.PrepareResult then return nil, failed(outcome) end
+  local statement = outcome
   if unbound == true then return statement end
   local at, why, code = statement:bind_all(given or NO_VALUES)
   if at == nil then return statement end
@@ -664,7 +664,7 @@ local function rewound(statement: raw_sqlite.Statement, row: boolean): Failure?
     return nil
   end
   local reset = statement:reset_result()
-  if reset.code ~= OK then return failed(reset) end
+  if reset is raw_sqlite.ExecResult then return failed(reset) end
   return nil
 end
 
@@ -685,7 +685,7 @@ local class Statement
   --- caller reads or writes it.
   kept: Kept
 
-  --- Runs the statement, as [`Handle.run`] does: `true`, or `false` and why.
+  --- Runs the statement, as [`Handle.run`] does: `true`, or nil and why.
   function run(self, values?: {raw_sqlite.Param}): (true) | (nil, Failure)
     local held = held_by_query(self.kept)
     if held ~= nil then return nil, held end
@@ -783,7 +783,7 @@ local class Statement
 end
 
 --- An open database, as [`Sqlite.open`] and [`Sqlite.memory`] return it.
---- Every method that can fail returns `nil` or `false` and a [`Failure`]
+--- Every method that can fail returns nil and a [`Failure`]
 --- with SQLite's codes (`code` and `extended_code`, and the kind
 --- "cancelled" for a wait or call the handle's guard stopped, and
 --- "timeout" for one past [`Handle.time_limit`]). A call on a
@@ -811,13 +811,13 @@ local class Handle
   end
 
   --- Runs a statement that yields no rows: it returns `true`, or
-  --- `false` and why.
+  --- nil and why.
   ---
   --- `values` is a dense list of [`Sqlite.Param`] indexed by SQLite's
   --- parameter index, through its highest index: `{ 1, "a" }` for `?1`
   --- and `?2`. Repeated named parameters share an index, and a gap in
   --- `?NNN` numbers still needs an entry (use [`Sqlite.NULL`]). A missing
-  --- entry or a position past the last parameter makes it return `false`
+  --- entry or a position past the last parameter makes it return nil
   --- and why ([`Sqlite.RANGE`]). A value of no type a parameter takes (a
   --- function, a malformed [`Sqlite.Value`]) raises, as does a key that
   --- is no position from 1; the statement is released first.
@@ -830,7 +830,7 @@ local class Handle
       -- reset in autocommit, which returns a failure of the commit.
       local reset = statement:reset_result()
       statement:release()
-      if reset.code ~= OK then return nil, failed(reset) end
+      if reset is raw_sqlite.ExecResult then return nil, failed(reset) end
       return true
     end
     statement:release()
@@ -859,7 +859,7 @@ local class Handle
       -- this reset, which returns a failure of the commit.
       local reset = statement:reset_result()
       statement:release()
-      if reset.code ~= OK then return nil, failed(reset) end
+      if reset is raw_sqlite.ExecResult then return nil, failed(reset) end
       return row
     end
     statement:release()
@@ -1049,8 +1049,8 @@ local class Handle
   end
 
   --- Runs `work` inside a transaction and commits when it returns
-  --- `true`. When `work` returns `false` and a [`Failure`], or the
-  --- commit fails, the transaction rolls back and this returns `false`
+  --- `true`. When `work` returns nil and a [`Failure`], or the
+  --- commit fails, the transaction rolls back and this returns nil
   --- and that failure (one that says the work gave no why, where it gave
   --- none). When `work` raises, the transaction rolls back and the same
   --- error is raised again.
@@ -1076,7 +1076,7 @@ local class Handle
   --- holds the locks its own mode took.
   ---
   --- Work must not end its transaction itself, with a `COMMIT` or
-  --- `ROLLBACK`: this returns `false` and says so. Some failures end
+  --- `ROLLBACK`: this returns nil and says so. Some failures end
   --- it too (`INSERT OR ROLLBACK`, a trigger's `RAISE(ROLLBACK)`, a
   --- full disk). Where either ends the transaction around a nested call,
   --- the nested call raises, so the caller's work stops before what it
@@ -1172,7 +1172,7 @@ local class Handle
   --- signal the innermost guard caught stops it (a failure of kind
   --- "cancelled"). A memory or temporary database ([`Sqlite.memory()`], a
   --- path of `""`) has no file to keep a log beside, keeps the journal it
-  --- has, and returns true too. Returns `false` and why when the switch
+  --- has, and returns true too. Returns nil and why when the switch
   --- failed: a read-only handle's file that is not in WAL mode returns
   --- SQLite's `SQLITE_READONLY` (8), and an immutable one says the mode stayed as it
   --- was. A borrowed handle raises.
