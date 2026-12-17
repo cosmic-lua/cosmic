@@ -46,6 +46,9 @@ local record Flow
     levels: {{string: Fact}}
     --- How many facts each level holds, by its index.
     sizes: {integer}
+    --- The locals each level holds a fact rooted in, by its index: a removal of the facts of a local
+    --- ([`Flow.assign`], [`Flow.declare`]) that no level names walks none of them.
+    roots: {{integer: boolean}}
     --- How many places have a fact.
     count: integer
     --- The facts in one table, once something has walked them: nil until then.
@@ -147,7 +150,7 @@ local record Flow
 end
 
 local EMPTY: {string: Flow.Fact} = {}
-local NONE: Flow.Facts = { levels = {}, sizes = {}, count = 0 }
+local NONE: Flow.Facts = { levels = {}, sizes = {}, roots = {}, count = 0 }
 local NO_LENS: {string: Flow.Fact} = {}
 local NO_UNSET: {integer: boolean} = {}
 local NO_GONE: {string: Scopes.Place} = {}
@@ -239,6 +242,18 @@ local function merged(older: {string: Flow.Fact}, newer: {string: Flow.Fact}): {
   return out, n
 end
 
+--- The locals the places of `level` are rooted in.
+local function roots_of(level: {string: Flow.Fact}): {integer: boolean}
+  local out: mut {integer: boolean} = {}
+  local n = 0
+  for k in pairs(level) do
+    out[Flow.root(k)] = true
+    n = n + 1
+  end
+  visited = visited + n
+  return out
+end
+
 --- Every fact of `facts` in one table, which is never to be written.
 local function flat(facts: Flow.Facts): {string: Flow.Fact}
   local levels = facts.levels
@@ -267,29 +282,42 @@ local function one_level(t: {string: Flow.Fact}, count: integer): Flow.Facts
   if count == 0 then
     return NONE
   end
-  return { levels = { t }, sizes = { count }, count = count }
+  return { levels = { t }, sizes = { count }, roots = { roots_of(t) }, count = count }
 end
 
 --- `facts` with `key` narrowed to `fact`, where `held` says whether it held a fact of `key`.
 local function put(facts: Flow.Facts, key: string, fact: Flow.Fact, held: boolean): Flow.Facts
   local levels: mut {{string: Flow.Fact}} = {}
   local sizes: mut {integer} = {}
+  local roots: mut {{integer: boolean}} = {}
   for _, level in ipairs(facts.levels) do
     levels[#levels + 1] = level
   end
   for _, n in ipairs(facts.sizes) do
     sizes[#sizes + 1] = n
   end
+  for _, r in ipairs(facts.roots) do
+    roots[#roots + 1] = r
+  end
   local top: {string: Flow.Fact} = { [key] = fact }
   local size = 1
+  local top_roots: mut {integer: boolean} = { [Flow.root(key)] = true }
   while #levels > 0 and sizes[#levels]! <= size do
     top, size = merged(levels[#levels]!, top)
+    local n = 0
+    for r in pairs(roots[#roots]!) do
+      top_roots[r] = true
+      n = n + 1
+    end
+    visited = visited + n
     levels[#levels] = nil
     sizes[#sizes] = nil
+    roots[#roots] = nil
   end
   levels[#levels + 1] = top
   sizes[#sizes + 1] = size
-  return { levels = levels, sizes = sizes, count = facts.count + (if held then 0 else 1 end) }
+  roots[#roots + 1] = top_roots
+  return { levels = levels, sizes = sizes, roots = roots, count = facts.count + (if held then 0 else 1 end) }
 end
 
 --- `facts` without the places of `doomed`, which it holds, as one level.
@@ -418,12 +446,23 @@ local function without(f: Flow.State, id: integer, why: Scopes.Place?): Flow.Sta
     return f
   end
   local doomed: mut {string} = {}
-  for k in pairs(flat(f.facts)) do
-    if is_rooted(k, id) then
-      doomed[#doomed + 1] = k
+  -- A level that names no fact of `id` holds none to remove, so most removals read only the levels' roots.
+  local named = false
+  for _, r in ipairs(f.facts.roots) do
+    if r[id] == true then
+      named = true
+      break
     end
   end
-  local walked = f.facts.count
+  local walked = #f.facts.roots
+  if named then
+    for k in pairs(flat(f.facts)) do
+      if is_rooted(k, id) then
+        doomed[#doomed + 1] = k
+      end
+    end
+    walked = walked + f.facts.count
+  end
   local doomed_lens: mut {string} = {}
   for k in pairs(f.lens) do
     walked = walked + 1
