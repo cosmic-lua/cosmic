@@ -19,9 +19,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("cache", to.err)
   local refuser = Flags.refuser(Verb, "cosmic cache", complain)
   local function refuse(why: string): integer return refuser(why, table.unpack(read.path)) end
-  if read.path[1] ~= "trim" then return refuse("give the trim operation") end
   local family = read.path[2]
-  if not (family is maintenance.Family) then return refuse("give compiles or verdicts") end
+  -- Flags.dispatch runs only `trim compiles` and `trim verdicts`.
+  assert(read.path[1] == "trim" and family is maintenance.Family, "cache runs trim compiles or trim verdicts")
   local parsed = read.line
   local paths: mut {string} = {}
   for _, path in ipairs(parsed.words) do
