@@ -571,10 +571,12 @@ ran costs no fix), its `ci/`, and the pinned driver. It downloads what
 held. Each listed fix is opened only where it is one of the first 3,
 named `weekly-review/<date>-<words>`, held in the bundle (`git bundle
 verify`, then a fetch of that branch alone), 1 to 20 commits above that
-commit with it in its history, changes nothing under `.github/`,
-`ci/agents/`, `ci/images/`, [`ci/images.tl`] or [`ci/cosmic-driver.pin`]
-(what ci-images.yml builds on a push, with a token that writes
-packages; it also skips `weekly-review/**`), and has a one-line title
+commit with it in its history, changes nothing under `.github/` or
+`ci/`, nor `bin/cosmic-bootstrap` (the driver CI runs, some of it with
+a token that writes before a person merges: rebaseable.yml runs a pull
+request's `ci/` and bootstrap on its auto-merge or enqueue, and
+ci-images.yml builds `ci/images/` on a push, though it skips
+`weekly-review/**`), and has a one-line title
 and a bounded body. It is pushed with a lease on no value, so it makes
 the branch and refuses one that exists, the token in git's environment
 alone (`GIT_CONFIG_*`, an `http.extraheader`), and opened as a draft
@@ -928,14 +930,12 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/build_paths.tl`]: build_paths.tl
 [`ci/cache_trim.tl`]: cache_trim.tl
 [`ci/checks_seal.tl`]: checks_seal.tl
-[`ci/cosmic-driver.pin`]: cosmic-driver.pin
 [`ci/driver.tl`]: driver.tl
 [`ci/driver_fixture.tl`]: driver_fixture.tl
 [`ci/failures.tl`]: failures.tl
 [`ci/github_api.tl`]: github_api.tl
 [`ci/github_api_test.tl`]: github_api_test.tl
 [`ci/host_id.tl`]: host_id.tl
-[`ci/images.tl`]: images.tl
 [`ci/launch.tl`]: launch.tl
 [`ci/orchestration.tl`]: orchestration.tl
 [`ci/prerelease_follow_test.tl`]: prerelease_follow_test.tl

@@ -131,8 +131,11 @@ local function test_a_fix_is_held_to_main(tmp: string)
   far.counts["refs/review/1"] = "21"
   ReviewOpen.open(context(far, write_fixes(tmp .. "/far", { fix("2026-12-13-a") })))
   assert((far.warned[1] or ""):find("past the most a fix may hold (20)", 1, true) ~= nil and #far.api == 0)
+  -- ci/ and bin/cosmic-bootstrap whole: rebaseable.yml ran a branch's
+  -- ci/rebaseable.tl and bootstrap with a token that writes (D026).
   for _, path in ipairs({ ".github/workflows/ci.yml", "ci/agents/weekly-review.md", "ci/images/ubuntu/Dockerfile",
-      "ci/images.tl", "ci/cosmic-driver.pin" }) do
+      "ci/images.tl", "ci/cosmic-driver.pin", "ci/rebaseable.tl", "ci/driver.tl", "ci/github_api.tl",
+      "ci/bootstrap-files.txt", "bin/cosmic-bootstrap" }) do
     local edits = new_seen()
     edits.diffs["refs/review/1"] = "cosmic/x.tl\0" .. path .. "\0"
     ReviewOpen.open(context(edits, write_fixes(tmp .. "/edit", { fix("2026-12-13-a") })))

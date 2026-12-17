@@ -71,9 +71,9 @@ the checkout is the working directory, on main. use cosmic for the work:
     shows it, and how the fix works).
   - write at most 3 such directories. the first 3 by name are opened,
     so name them in order of severity if you must.
-  - a fix that changes `.github/`, `ci/agents/`, `ci/images/`,
-    [`ci/images.tl`] or [`ci/cosmic-driver.pin`] is not opened, nor one whose
-    branch exists already.
+  - a fix whose branch exists already is not opened. nor is a fix that
+    changes `.github/`, `ci/` or `bin/cosmic-bootstrap`, which CI runs
+    with a token that writes, so make no such fix.
 - a finding that you did not fix is dropped. if you make no fix, that is
   the run's result.
 
@@ -90,5 +90,3 @@ the checkout is the working directory, on main. use cosmic for the work:
   image to another site into a pull request. the repository is
   public.
 
-[`ci/cosmic-driver.pin`]: ../cosmic-driver.pin
-[`ci/images.tl`]: ../images.tl
