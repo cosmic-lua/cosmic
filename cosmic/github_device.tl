@@ -193,27 +193,6 @@ function GithubDevice.refresh(client_id: string, refresh: string, opts: GithubDe
   return token_of(got, now or now_s())
 end
 
---- The login of the person `token` acts for: `octocat`.
-function GithubDevice.login(token: string, opts: GithubDevice.Options): (string) | (nil, Failure)
-  local send: Github.Request = opts.request or Http.request
-  local root = ((opts.api or "https://api.github.com"):gsub("/+$", ""))
-  local response, trouble = send("GET", root .. "/user", { timeout_ns = opts.timeout_ns, follow = false, headers = {
-    Authorization = "Bearer " .. token, Accept = "application/vnd.github+json", ["User-Agent"] = "cosmic" } })
-  if response == nil then
-    local text = tostring(trouble)
-    local at, to = text:find(token, 1, true)
-    if at ~= nil and to ~= nil then text = text:sub(1, at - 1) .. "<token>" .. text:sub(to + 1) end
-    return refuse("GET /user: " .. text)
-  end
-  if response.status ~= 200 then
-    return refuse("GET /user: status " .. tostring(response.status))
-  end
-  local object = Json.decode_object(response.body)
-  local login = if object ~= nil then Json.string_of(object["login"]) else nil end
-  if login == nil then return refuse("GET /user: the reply has no login") end
-  return login
-end
-
 --- Sends `method` to `path` of the API with `token`: the reply's JSON object, or nil and why. `want` is the status taken (200).
 local function api(method: string, path: string, token: string, opts: GithubDevice.Options, want?: integer):
     ({string: Json.Value}) | (nil, Failure)
@@ -224,8 +203,7 @@ local function api(method: string, path: string, token: string, opts: GithubDevi
     ["X-GitHub-Api-Version"] = "2022-11-28" } })
   if response == nil then
     local text = tostring(trouble)
-    local at, to = text:find(token, 1, true)
-    if at ~= nil and to ~= nil then text = text:sub(1, at - 1) .. "<token>" .. text:sub(to + 1) end
+    if token ~= "" then text = text:gsub(token:gsub("%p", "%%%0"), "<token>") end
     return refuse(method .. " " .. path .. ": " .. text)
   end
   if response.status ~= (want or 200) then
@@ -237,6 +215,15 @@ local function api(method: string, path: string, token: string, opts: GithubDevi
     return refuse(method .. " " .. path .. ": the reply is not a JSON object")
   end
   return object
+end
+
+--- The login of the person `token` acts for: `octocat`.
+function GithubDevice.login(token: string, opts: GithubDevice.Options): (string) | (nil, Failure)
+  local object, why = api("GET", "/user", token, opts)
+  if object == nil then return nil, why end
+  local login = Json.string_of(object["login"])
+  if login == nil then return refuse("GET /user: the reply has no login") end
+  return login
 end
 
 --- Each object of the array `field` of every page of `path` (100 a page), or a failure past 10 pages: a list cut

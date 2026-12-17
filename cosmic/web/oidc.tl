@@ -56,8 +56,8 @@
 --- discovery finds is kept while the process runs; the keys are kept an
 --- hour, and fetched again, at most once a minute, when a token does
 --- not check against them, as one signed by a key the provider has just
---- rolled to does not. A fetch follows no redirect and waits at most 5
---- seconds, through the server's run, so other requests are served
+--- rolled to does not. A fetch follows no redirect, reads at most 64 KiB
+--- and waits at most 5 seconds, through the server's run, so other requests are served
 --- meanwhile. The token endpoint's reply must grant a Bearer
 --- `access_token` with the `id_token`, as OpenID Connect Core (3.1.3.3)
 --- says, in at most 64 KiB ([`Oauth.tokens`]): one that does not refuses
@@ -214,6 +214,8 @@ local MAX_PENDING <const> = 4
 local PENDING_SECONDS <const> = 600
 --- How long a request to the provider may take.
 local REQUEST_TIMEOUT <const> = 5 * 1000000000
+--- The most bytes of the provider's discovery document or keys taken, as [`Oauth.post`] takes of its token reply.
+local MOST_BYTES <const> = 64 * 1024
 --- How long a failed discovery or fetch of the keys is kept and given
 --- again without asking the provider, in seconds: while the provider is
 --- down or slow, a stream of requests costs one fetch a period.
@@ -454,7 +456,8 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   --- The provider, asked of its discovery document.
   local function discover(): (Oidc.Provider) | (nil, Failure)
     local url = opts.issuer:gsub("/$", "") .. "/.well-known/openid-configuration"
-    local body, why = fetch("GET", url, { timeout_ns = REQUEST_TIMEOUT, headers = { Accept = "application/json" }, follow = false })
+    local body, why = fetch("GET", url, { timeout_ns = REQUEST_TIMEOUT, headers = { Accept = "application/json" }, follow = false,
+      max_bytes = MOST_BYTES })
     if body == nil then return nil, Failure.within(why, "discovery") end
     if body.status ~= 200 then
       return nil, Failure.new(("discovery: %s answered %d"):format(url, body.status))
@@ -493,7 +496,8 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
 
   --- The provider's keys, fetched.
   local function fetch_keys(p: Oidc.Provider): ({Jose.Jwk}) | (nil, Failure)
-    local body, why = fetch("GET", p.jwks_uri, { timeout_ns = REQUEST_TIMEOUT, headers = { Accept = "application/json" }, follow = false })
+    local body, why = fetch("GET", p.jwks_uri, { timeout_ns = REQUEST_TIMEOUT, headers = { Accept = "application/json" }, follow = false,
+      max_bytes = MOST_BYTES })
     if body == nil then return nil, Failure.within(why, "keys") end
     if body.status ~= 200 then
       return nil, Failure.new(("keys: %s answered %d"):format(p.jwks_uri, body.status))

@@ -104,6 +104,10 @@ local function fetch_of(p: Provider): Web.OidcFetch
     p.fetched[url] = (p.fetched[url] or 0) + 1
     -- A redirect would take the fetch to a URL no check has seen.
     if opts.follow ~= false then error("a fetch of " .. url .. " follows redirects") end
+    -- A provider's reply is small: a fetch that takes Http.request's default would hold up to 16 MiB of it.
+    if opts.max_bytes == nil or opts.max_bytes > 64 * 1024 then
+      error("a fetch of " .. url .. " takes past 64 KiB")
+    end
     if url == ISSUER .. "/.well-known/openid-configuration" then
       local held = p.discovery_hold
       if held ~= nil then

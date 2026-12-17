@@ -1,7 +1,9 @@
 --- cosmic.github_device against a fake transport that answers as GitHub does. No network.
 
+local Failure = require("cosmic.failure")
 local GithubDevice = require("cosmic.github_device")
 local GithubFixture = require("internal.build.github_fixture")
+local type Http = require("cosmic.http")
 
 local type Sent = GithubFixture.Sent
 
@@ -94,6 +96,21 @@ local function test_login_names_the_user()
   assert(sent[1]!.url == "https://api.github.com/user" and sent[1]!.headers["Authorization"] == "Bearer ghu_abc")
   local got, why = GithubDevice.login("ghu_abc", opts)
   assert(got == nil and tostring(why):find("401", 1, true) ~= nil and tostring(why):find("ghu_abc", 1, true) == nil)
+end
+
+--- A request that fails naming the token more than once says why with no copy of it, and the login goes with the
+--- API version every call names.
+local function test_login_names_no_copy_of_the_token_when_its_request_fails()
+  local headers: {string:string} = {}
+  local opts: GithubDevice.Options = { timeout_ns = 1, request = function(_: string, _: string, how: Http.RequestOptions):
+      (Http.Body) | (nil, Failure)
+    headers = how.headers or {}
+    return nil, Failure.new("refused ghu_a.b%(c[, then ghu_a.b%(c[ again")
+  end }
+  local got, why = GithubDevice.login("ghu_a.b%(c[", opts)
+  assert(got == nil and tostring(why):find("ghu_a", 1, true) == nil, tostring(why))
+  assert(tostring(why):find("<token>, then <token> again", 1, true) ~= nil, tostring(why))
+  assert(headers["X-GitHub-Api-Version"] == "2022-11-28")
 end
 
 local INSTALL <const> = "https://github.com/apps/a-cosmic-agent/installations/new"
