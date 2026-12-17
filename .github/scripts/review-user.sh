@@ -36,11 +36,13 @@ start)
   sudo install -d -o "$user" -g "$user" -m 0700 "$home/.cache" "$home/.cache/cosmic"
   # setgid: each token file written there takes the review's group.
   sudo install -d -o "$(id -u)" -g "$user" -m 2750 "$REVIEW_IDENTITY"
-  driver=$(COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME="$RUNNER_TEMP/cache" sh bin/cosmic-bootstrap)
+  # The release itself, digest-checked: an entry point would run this
+  # checkout's bin/cosmic-bootstrap, which the review's user cannot read.
+  driver=$(COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME="$RUNNER_TEMP/cache" sh bin/cosmic-bootstrap --raw-path)
   sudo install -o root -g root -m 0755 "$driver" /usr/local/bin/cosmic-review-driver
   # The runner's steps run with umask 0, which bin/cosmic refuses for its
   # build directory: the agent's user makes its files 022.
-  sudo ls -la "$home" "$home/.cache" "$home/.cache/cosmic" || true
+  sudo ls -la "$home/.cache" || true
   sudo -u "$user" -H sh -c 'umask 022 && cd "$HOME/cosmic" && bin/cosmic --version'
   ;;
 end)
