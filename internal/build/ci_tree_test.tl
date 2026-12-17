@@ -88,6 +88,9 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   -- names it as a local run does. Its test hands the variables in as a table; cosmic/env.tl only names it.
   ["internal/build/check_memo.tl"] = { GITHUB_ACTIONS = true },
   ["internal/build/check_memo_test.tl"] = { GITHUB_ACTIONS = true },
+  -- A fresh clone's download of main's check memo is off on CI, in the tool's `fix`; its test hands the variables in.
+  ["internal/build/check_memo_seed.tl"] = { GITHUB_ACTIONS = true },
+  ["internal/build/check_memo_seed_test.tl"] = { GITHUB_ACTIONS = true },
   ["cosmic/env.tl"] = { GITHUB_ACTIONS = true },
   -- `cosmic agent` reads its GitHub credential from its own env at start, never in a suite's worker; the tests hand
   -- cosmic.agent.github an env of their own, and the rest name the variables in docs and refusals.
