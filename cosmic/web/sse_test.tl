@@ -255,8 +255,11 @@ local function test_a_last_event_id_the_ring_lost_starts_with_a_reset()
     hub:publish("t", { data = "e" .. tostring(i) })
   end
   Web.with_server(hub_app(hub), function(client: Web.LoopbackClient)
+    -- Each feed is kept: a dropped one's connection closes when it is collected, which ends its subscription.
+    local feeds: mut {Feed} = {}
     for _, lost in ipairs({ "1", "99", "not a number" }) do
       local feed = open(client.host, "/events/t", { ["Last-Event-ID"] = lost })
+      feeds[#feeds + 1] = feed
       assert(chunk(feed) == "retry: 100\n\n")
       assert(chunk(feed) == "event: reset\nid: 5\ndata: \n\n", lost)
     end
@@ -550,13 +553,17 @@ local function test_one_client_holds_at_most_its_share_of_the_streams()
     -- Another address of the same /64 is the same client.
     local over = from("2001:db8::2")
     assert(over.status == 503 and over.headers["retry-after"] == "5")
-    assert(from("2001:db8:0:1::1").status == 200, "another /64 is another client")
-    assert(from("192.0.2.1").status == 200)
+    -- The streams that are let in are kept: a dropped feed's connection closes when it is collected.
+    local other = from("2001:db8:0:1::1")
+    assert(other.status == 200, "another /64 is another client")
+    local v4 = from("192.0.2.1")
+    assert(v4.status == 200)
     local mapped = from("::ffff:192.0.2.1")
     assert(mapped.status == 503, "an IPv4-mapped address is its IPv4 address")
     assert(hub:subscribers() == 3, "a refused request holds no subscription")
     local _, _ = one.conn:close()
     assert(until_true(function(): boolean return app.stream_count == 2 end))
+    assert(other.status == 200 and v4.status == 200)
     assert(from("2001:db8::2").status == 200, "a closed stream frees its client's slot")
   end)
 end
