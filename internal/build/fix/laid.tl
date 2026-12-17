@@ -35,6 +35,9 @@ local record laid
   --- holds that it is laid out already: then the result is `source`. A result of the formatter itself that is `source` is kept, in
   --- the dialect of the name. `layout` is [`internal.build.fix.format`]'s seam, for a test: what a faulty layout gives is never kept.
   format: function(kept: laid.Kept?, source: string, name: string, layout?: Format.Layouter): Format.Result
+  --- Whether `kept` holds that `source`, the contents of the file `name`, is laid out as it stands: a look-up, which
+  --- formats nothing.
+  known: function(kept: laid.Kept, source: string, name: string): boolean
   --- Ends the run: with `whole`, a run over every file, the results it did not use are dropped.
   finish: function(kept: laid.Kept, whole: boolean)
   --- Formats, in copies of this process ([`internal.build.compile_fanout`]), each of `files` whose result `kept` does not
@@ -96,6 +99,10 @@ function laid.begin(db: Sqlite.Handle, given?: string): laid.Kept?
     return nil
   end
   return { memo = db, salt = keyed }
+end
+
+function laid.known(kept: laid.Kept, source: string, name: string): boolean
+  return check_memo.get(kept.memo, KIND, check_memo.key(kept.salt, Format.dialect_of(name), source)) == "U"
 end
 
 function laid.format(kept: laid.Kept?, source: string, name: string, layout?: Format.Layouter): Format.Result
