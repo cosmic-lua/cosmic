@@ -162,7 +162,7 @@ local log = Log.new("visits")
 local function store(): (Session.Store?, string)
   local path = Env.get("VISITS_DB")
   if path ~= nil then
-    local db, why = Sqlite.open(path)
+    local db, why = Sqlite.open(path, { writable = true })
     if db == nil then return nil, why.message end
     local made, made_why = SessionSqlite.store(db)
     if made == nil then return nil, tostring(made_why) end
