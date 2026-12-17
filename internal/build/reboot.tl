@@ -50,6 +50,7 @@ local shared_compiles = require("internal.build.shared_compiles")
 local Stamp = require("internal.build.stamp")
 local tree = require("internal.build.tree")
 local work = require("internal.build.work")
+local fresh_tool = require("internal.build.fresh_tool")
 local writer = require("internal.build.writer")
 local log = require("internal.build.logger").log
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): all.
@@ -63,18 +64,8 @@ local record reboot
     "core"
   end
 
-  --- How a test has [`reboot.stale_exit`] see the running tool, where it
-  --- cannot run the tree's own: the path it runs as ([`tree.own_tool`]'s
-  --- `executable`), the environment that says whether it boots
-  --- ([`reboot.auto_boot`]) and whether a reboot entered it (`marker`),
-  --- and what its database's `meta` says, by key, in place of the running
-  --- binary's (`boot_hash`, `image_hash`, and `written_by`, `writer`,
-  --- `compiled_by` and `compiler`, which say whether it is `unsettled`).
-  record Seen
-    tool: string
-    environment: {string:string}
-    meta: {string:string}
-  end
+  --- How a test has [`reboot.stale_exit`] see the running tool ([`fresh_tool.Seen`]).
+  type Seen = fresh_tool.Seen
 end
 
 --- Set in the environment of the process a reboot enters, so a tool
@@ -103,44 +94,9 @@ local every_core <const> = "cores"
 --- ([`reboot.release_entry`]).
 local released = false
 
---- The running binary's `meta` value of `key`, or what `seen` says in
---- its place ([`reboot.Seen`]).
-local function meta_of(key: string, seen?: reboot.Seen): string?
-  if seen ~= nil then
-    local given = seen.meta[key]
-    if given ~= nil then return given end
-  end
-  return Store.meta(key)
-end
-
---- Whether the running binary's database carries stamps of its own rows
---- ([`internal.build.stamp`]), or `seen` says a `stamp_of` in its place. A stale
---- tool whose stamping code the tree moved writes none ([`internal.build.stamps`]).
-local function stamped(seen?: reboot.Seen): boolean
-  if seen ~= nil then
-    local given = seen.meta[Stamp.of]
-    if given ~= nil then return given ~= "" end
-  end
-  return Stamp.carried()
-end
-
---- Whether the running binary's database was compiled or written by
---- code other than the compiler and writer it carries
---- ([`identity.Identities`]), or carries no stamps of its rows (`stamped`).
---- A rebuild uses the stale tool's compiler, writer and stamping code, so
---- the rebuilt tool compiles and writes its database once
---- more itself; then it matches what a boot writes. A database that
---- records neither identity is unsettled too. What it was compiled by
---- is the tool string the new checker keys its compiles by, over the code of the checker the binary carries
---- ([`code_identity.coded`]).
-local function unsettled(seen?: reboot.Seen): boolean
-  local written_by = meta_of("written_by", seen)
-  local compiled_by = meta_of("compiled_by", seen)
-  local carried = meta_of("compiler", seen)
-  return written_by == nil or written_by ~= meta_of("writer", seen) or meta_of(writer.lean_key, seen) ~= nil or
-    compiled_by == nil or carried == nil or not stamped(seen) or
-    compiled_by ~= require("internal.build.code_identity").coded(GrammarMode.tool(carried))
-end
+local meta_of = fresh_tool.meta_of
+local stamped = fresh_tool.stamped
+local unsettled = fresh_tool.unsettled
 
 --- Whether the running binary is `unsettled` only for carrying no stamps: its own writer wrote its database and its
 --- own compiler compiled it, but the tool that wrote it ran other stamping code ([`internal.build.stamps`]), as a rebuild
@@ -1275,7 +1231,7 @@ function reboot.standing(root: string, seen?: reboot.Seen): tree.Standing?, stri
 end
 
 --- The checkout the running tool holds itself to from a tree that is not
---- cosmic's own, as `seen` has the tool ([`tree.checkout`]).
+--- cosmic's own, as `seen` has the tool ([`tree.checkout`]), and its standing.
 local function checkout_of(seen?: reboot.Seen): string?, tree.Standing?
   local tool: string? = nil
   if seen ~= nil then tool = seen.tool end
@@ -1496,8 +1452,7 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     -- change the checkout's database, which nothing outside it asked to.
     -- Only a tool that may be stale, or unsettled, opens it for the stage
     -- and the guard below.
-    local unwritten = work.tool_read_unwritten(home, meta_of("boot_hash", seen) or "")
-    if unwritten == "fresh" and not unsettled(seen) then
+    if fresh_tool.reads_fresh(home, seen) and not unsettled(seen) then
       return nil
     end
     away, at, standing, waits_for_none = home, home, home_standing, true
@@ -1610,23 +1565,6 @@ function reboot.checkout_exit(argv: {string}, root: string, seen?: reboot.Seen):
     return nil
   end
   return reboot.stale_exit(argv, true, root, seen)
-end
-
---- What a run that does not rebuild the tool (`cosmic --version`, `-e`, `-`) says where the tool is older than the
---- checkout it was built from, or nil. Such a run uses the tool's own library and compiler, so after an edit to the
---- checkout it answers from old code ([`reboot.stale_exit`] holds a run in a project to the checkout; these runs
---- are held to none, by design). It only reads: the checkout's working database is read without writing it
---- ([`work.tool_read_unwritten`]), no lock is taken or waited for and nothing is rebuilt. Nil for a release or a
---- copy of a tool, which record no checkout ([`tree.checkout`]), and where the tool stands as the database
---- records it. Where the database cannot say (it is missing, of another schema, or the tool moved on), the tool may
---- be stale, and the note says "may".
---- @param seen how a test has the check see the running tool ([`reboot.Seen`])
-function reboot.stale_note(seen?: reboot.Seen): string?
-  local home, _ = checkout_of(seen)
-  if home == nil then return nil end
-  if work.tool_read_unwritten(home, meta_of("boot_hash", seen) or "") == "fresh" then return nil end
-  return "this tool may be older than " .. home .. ", the checkout it was built from, so it may answer from " ..
-    "old code; `bin/cosmic fix <file>` there rebuilds it"
 end
 
 return reboot
