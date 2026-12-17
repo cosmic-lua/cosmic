@@ -45,6 +45,30 @@ local function test_a_loop_of_calls_the_checker_counts_inert_runs_none()
   assert(seen == 0, tostring(seen) .. " finalizers ran at calls of inert C functions")
 end
 
+--- `string.rep`, `string.format` and `table.concat` build a result over 1 KiB in a boxed buffer, and charge the
+--- collector with its length as it becomes a string (lauxlib.c's luaL_pushresult): the charge may step the collector,
+--- but runs no finalizer inside these inert calls (patch/lua/40-pushresult-empty-no-gc-step.txt).
+local boxed_results = [[
+  local parts = { string.rep("p", 2000), string.rep("q", 2000) }
+  for i = 1, 3000 do
+    local s = string.rep("x", 100000 + i % 7)
+    s = string.format("%s%d", s, i)
+    s = table.concat(parts, "x")
+  end
+]]
+
+local function test_inert_calls_with_boxed_results_run_none()
+  local seen = finalized_during(boxed_results)
+  assert(seen == 0, tostring(seen) .. " finalizers ran at inert calls with boxed results")
+end
+
+local function test_inert_calls_with_boxed_results_run_none_in_generational_mode()
+  collectgarbage("generational")
+  local seen = finalized_during(boxed_results)
+  collectgarbage("incremental")
+  assert(seen == 0, tostring(seen) .. " finalizers ran at inert calls with boxed results in generational mode")
+end
+
 local function test_a_call_of_print_runs_none()
   -- `print` of plain values runs no code of the program (core/surface.c's surface_print), so the checker counts it inert
   -- too: no finalizer runs at its calls. It prints a string and a number every 1000 passes, after collections have left

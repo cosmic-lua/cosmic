@@ -1,0 +1,23 @@
+file: src/lapi.c
+note: lua_chargegc adds `n` bytes made outside the allocator's count (a luaL_Buffer box turned into a string, patch/lua/40-pushresult-empty-no-gc-step.txt) to the collector's debt, then checks it as luaC_checkGC does after an allocation: a step runs only where the debt is due. A collector stopped by the program takes no step (luaC_step resets the debt instead). No finalizer runs: they wait for a call (patch/lua/19-finalizers-at-calls-gc.txt).
+--- find
+LUA_API int lua_gc (lua_State *L, int what, ...) {
+--- replace
+LUA_API void lua_chargegc (lua_State *L, size_t n) {
+  global_State *g;
+  lua_lock(L);
+  g = G(L);
+  if (n > 0) {
+    l_mem d = (n >= cast_sizet(MAX_LMEM)) ? MAX_LMEM : cast(l_mem, n);
+    if (g->GCdebt >= d - MAX_LMEM)  /* no overflow? */
+      luaE_setdebt(g, g->GCdebt - d);
+    else
+      luaE_setdebt(g, -MAX_LMEM);
+    luaC_checkGC(L);
+  }
+  lua_unlock(L);
+}
+
+
+LUA_API int lua_gc (lua_State *L, int what, ...) {
+--- end

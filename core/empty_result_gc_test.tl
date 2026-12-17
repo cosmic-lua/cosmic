@@ -1,7 +1,7 @@
---- An empty result of a C function that built it in a boxed buffer runs no collection step
+--- A result a C function built in a boxed buffer steps no stopped collector, empty or not
 --- (patch/lua/40-pushresult-empty-no-gc-step.txt). [`Fs.read`] ends with a 64 KiB read at end of file, so it builds an
---- empty boxed result every call; the stock luaL_pushresult then forced one basic step on each, which runs even while
---- the collector is stopped. A boxed result that is not empty still charges its length and may step.
+--- empty boxed result every call; the stock luaL_pushresult forced one basic step on each, even while the collector was
+--- stopped. A result that is not empty charges its length, and steps only a running collector.
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 
@@ -33,6 +33,16 @@ local function test_empty_reads_run_no_collection_step()
   local held = survives(empty_read, 200, collector)
   assert(held is boolean, "the chunk returned no answer")
   assert(held, "200 empty reads with the collector stopped collected a dropped table")
+end
+
+local function boxed_rep(): boolean
+  return #string.rep("x", 100000) == 100000
+end
+
+local function test_boxed_results_step_no_stopped_collector()
+  local held = survives(boxed_rep, 200, collector)
+  assert(held is boolean, "the chunk returned no answer")
+  assert(held, "200 boxed 100 KB results with the collector stopped collected a dropped table")
 end
 
 local function test_the_probe_sees_a_collection()
