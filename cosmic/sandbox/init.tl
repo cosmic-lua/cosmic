@@ -262,13 +262,27 @@ end
 --- The caps of the merged `merged` that lie under a grant giving more
 --- letters than they leave, each with the deepest such grant: the ones a
 --- kernel layer must hold apart. A relative path is named under `base`
---- when it is given.
+--- when it is given. A cap and a grant of one path, spelled one relative
+--- and one absolute, are not met here: merge [`Sandbox.named`] first.
 ---
 ---     local merged = assert(Sandbox.union({ grants = { { path = ".", letters = "rw" }, { at_most = ".git", letters = "r" } } }))
 ---     local live = Sandbox.live_caps(merged)
 ---     print(live[1].cap.at_most, live[1].over, live[1].under.path) -- .git  w  .
 function Sandbox.live_caps(merged: Sandbox.Policy, base?: string): {Sandbox.Live}
   return rules.live_caps(merged, base)
+end
+
+--- `p` with each relative path of its grants and caps (and a grant's
+--- `from`) named beneath `base`, the absolute directory the program runs
+--- in; every other field as it is. Merge the result
+--- ([`Sandbox.union`]) to meet a cap and a grant of one path spelled one
+--- relative and one absolute, which a merge as written leaves apart.
+---
+---     local p = Sandbox.named({ grants = { { path = "/srv/data", letters = "rw" }, { at_most = "data", letters = "r" } } }, "/srv")
+---     local merged = assert(Sandbox.union(p))
+---     print(Sandbox.paths(merged)[1].letters) -- r
+function Sandbox.named(p: Sandbox.Policy, base: string): Sandbox.Policy
+  return rules.named(p, base)
 end
 
 --- Why the caps of the merged `merged` cannot be held by what its grants
@@ -1439,10 +1453,25 @@ function Sandbox.restrict(policy: Sandbox.Policy, options?: Sandbox.RestrictOpti
   if rules.on_macos() then
     local done, seatbelt_why = held_by_seatbelt(policy, kept)
     if not done then return nil, seatbelt_why end
+    -- Seatbelt holds real paths, but the record meets caps and grants by
+    -- name, as on Linux below.
+    -- Where the directory cannot be named, it keeps the policy as written.
+    local here_real, _ = sys.realpath(".")
+    if here_real ~= nil then
+      local named, _ = Sandbox.union(Sandbox.named(merged, here_real))
+      if named ~= nil then merged = named end
+    end
     record_held(merged, runtime_grants())
     return true
   end
   local here = assert(sys.realpath("."))
+  -- Merged again with every relative path named beneath this directory,
+  -- so a cap and a grant of one path, spelled one relative and one
+  -- absolute, meet: as written, the merge leaves the grant its letters
+  -- and Landlock gets them (Hold.held_caps does the same for a start).
+  local named, named_why = Sandbox.union(Sandbox.named(merged, here))
+  if named == nil then return nil, named_why end
+  merged = named
   local unreached = rules.caps_unreached(merged, here)
   if unreached ~= nil then return denied(unreached) end
   local live = rules.live_caps(merged, here)
