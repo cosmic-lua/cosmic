@@ -797,7 +797,8 @@ placeholder script where each other core goes.
 
 a plain `bin/zig build boot` first asks git a question. is the tree's
 C the C of a release this host has or can fetch? it asks of the pinned
-release, and then of the repository's newest. where it is, the boot takes that
+release alone; under `COSMIC_BOOT_SEED=newest` it asks of the repository's
+newest too, whose binary only its own SHA256SUMS vouches for. where it is, the boot takes that
 release's core, installs the patched trees and runs the bridge itself,
 with no zig ([`internal/build/seeded_boot.tl`]). a core is a function of its C
 alone, and the tool written is the same bytes either way.
