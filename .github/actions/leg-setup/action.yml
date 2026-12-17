@@ -39,6 +39,8 @@
     "zig-key": {description: "The pinned zig's cache key", value: "${{ steps.zig-restore.outputs.cache-primary-key }}"},
     "build-matched-key": {description: "The key of the zig build outputs restored, empty for none", value: "${{ steps.zig-cache-restore.outputs.cache-matched-key }}"},
     "build-key": {description: "The key a save of this run's zig build outputs takes", value: "${{ steps.zig-cache-restore.outputs.cache-primary-key }}"},
+    "core-key": {description: "The key of this core's outputs over the entry restored, where it is of another core; empty otherwise", value: "${{ steps.zig-core-restore.outputs.cache-primary-key }}"},
+    "core-hit": {description: "Whether this core's outputs over the entry restored were restored", value: "${{ steps.zig-core-restore.outputs.cache-hit }}"},
   },
 
   runs: {
@@ -127,6 +129,27 @@
           key: "${{ steps.zig-cache-restore.outputs.cache-primary-key }}",
           "restore-keys": "zig-build-${{ inputs.leg }}-\n",
         },
+      },
+      # What main's push wrote over that very entry for this core, where
+      # the entry is of another core: a core change saves no whole entry
+      # (ci.yml's "save zig build outputs"), so without it every run
+      # compiles and links the core again (.github/scripts/zig-core-delta.sh).
+      {
+        name: "restore zig build outputs of this core",
+        id: "zig-core-restore",
+        if: "github.event.schedule != '41 3 * * 0' && startsWith(steps.zig-cache-restore.outputs.cache-matched-key, format('{0}full-', steps.names.outputs.vendor)) && !startsWith(steps.zig-cache-restore.outputs.cache-matched-key, format('{0}full-{1}-', steps.names.outputs.vendor, steps.names.outputs.core))",
+        uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+        with: {
+          path: "${{ runner.temp }}/zig-core",
+          key: "zig-core-${{ inputs.leg }}-${{ steps.names.outputs.core }}-${{ steps.zig-cache-restore.outputs.cache-matched-key }}",
+        },
+      },
+      {
+        name: "lay the outputs of this core over the entry",
+        if: "steps.zig-core-restore.outputs.cache-hit == 'true'",
+        "working-directory": ".",
+        shell: "sh",
+        run: "sh .github/scripts/zig-core-delta.sh apply \"$RUNNER_TEMP/zig-build\" \"$RUNNER_TEMP/zig-core\"",
       },
       {
         name: "bootstrap the pinned CI driver",

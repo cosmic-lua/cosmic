@@ -767,7 +767,8 @@
         },
         # Once per vendor part and leg, not per core change, which the
         # cache cannot hold, where assemble passed and main found no entry
-        # of this vendor part; and on the weekly run, which built cold.
+        # of this vendor part; and on the weekly run, which built cold. A
+        # core change saves only what it wrote over that entry (below).
         # Where assemble failed after the boot (a fixture test, a limit),
         # what zig built is still whole by its manifests, so it is saved
         # as `<vendor>part-`: a run restores it, matches no `<vendor>full-`,
@@ -788,6 +789,34 @@
           with: {
             path: "${{ runner.temp }}/zig-build",
             key: "${{ matrix.part == 'suite' && format('{0}boot-{1}-{2}-{3}', steps.setup.outputs.vendor, steps.setup.outputs.core, github.run_id, github.run_attempt) || steps.assemble.outcome == 'failure' && format('{0}part-{1}-{2}-{3}', steps.setup.outputs.vendor, steps.setup.outputs.core, github.run_id, github.run_attempt) || steps.setup.outputs.build-key }}",
+          },
+        },
+        # Where the entry restored is of this vendor part and another
+        # core (`<vendor>full-`, saved again above only by the weekly
+        # run), what this run wrote over it, its key naming that entry:
+        # this core's compiles and links and the manifests vouching for
+        # them (.github/scripts/zig-core-delta.sh): after a one-comment
+        # edit of core/text.c, 68 files, 62 MB (28 compressed) where the
+        # whole entry is 275 compressed. A later run of this core lays them
+        # over the same entry (leg-setup's "restore zig build outputs of
+        # this core"), and its boot's zig part took 13 s, not 139 s.
+        {
+          name: "collect the zig build outputs of this core",
+          id: "zig-core-collect",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && github.event.schedule != '41 3 * * 0' && steps.assemble.outcome == 'success' && steps.setup.outputs.core-key != '' && steps.setup.outputs.core-hit != 'true'",
+          # A cache it could not make costs the next run time, never a result.
+          "continue-on-error": true,
+          "working-directory": ".",
+          shell: "sh",
+          run: "sh .github/scripts/zig-core-delta.sh collect \"$RUNNER_TEMP/zig-build\" \"$RUNNER_TEMP/zig-core\"",
+        },
+        {
+          name: "save the zig build outputs of this core",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && steps.zig-core-collect.outcome == 'success'",
+          uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          with: {
+            path: "${{ runner.temp }}/zig-core",
+            key: "${{ steps.setup.outputs.core-key }}",
           },
         },
         {
