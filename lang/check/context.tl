@@ -694,12 +694,50 @@ function Context.view(store: Store, t: Type): Type
   return t
 end
 
+local record MembersMemo
+  --- [`Types.taken_back`] when the lists were made: once it moves, a list may name a type or read a body taken back.
+  taken_back: integer
+  --- The list of each type asked for, by its id: a store gives an id once, until it takes types back.
+  lists: mut {integer: {Type}}
+  --- The type each list is of, by its id: a type of another store, with an id of its own, is not given its list.
+  of: mut {integer: Type}
+end
+--- The memo of each store, weak by the store. A tag test on a union of 60 records asks for the same list again and again.
+--- A memo holds its types, which the store holds only weakly, so a check drops the one the last check of the store made
+--- ([`drop_members`]).
+local members_memo: mut {Store: MembersMemo} = setmetatable({}, { __mode = "k" })
+
+--- Drops the lists [`members_of`] keeps for `store`, and the types they hold.
+function Context.drop_members(store: Store)
+  members_memo[store] = nil
+end
+
+--- Whether `t` is an alias whose body is not known yet: [`Types.unfold`] gives it back as it is.
+local function unread_alias(t: Type): boolean
+  return (t.tag == "named") and t.decl.kind == "alias"
+end
+
 --- The members of a union (the nil flag as `nil`), or the type alone. A recursive alias is read as the type it
 --- names, one level: its members stand for it, a member of a union that is one as well, so a test or a literal sees
 --- the forms a value of it is. What a member of that holds (`{Json.Value}`) is left as it is.
 function Context.members_of(store: Store, t: Type): {Type}
+  local taken_back = Types.taken_back()
+  local memo = members_memo[store]
+  if memo == nil or memo.taken_back ~= taken_back then
+    memo = { taken_back = taken_back, lists = {}, of = {} }
+    members_memo[store] = memo
+  end
+  local held = memo.lists[t.id]
+  if held ~= nil and memo.of[t.id] == t then
+    return held
+  end
+  -- A list read through an alias with no body yet would change once the body comes, so it is not kept.
+  local keep = true
   local out: mut {Type} = {}
   local function add(m: Type)
+    if unread_alias(m) then
+      keep = false
+    end
     if (m.tag == "union") then
       for _, inner in ipairs(m.members) do
         out[#out + 1] = inner
@@ -721,6 +759,10 @@ function Context.members_of(store: Store, t: Type): {Type}
     end
   else
     add(whole)
+  end
+  if keep then
+    memo.lists[t.id] = out
+    memo.of[t.id] = t
   end
   return out
 end

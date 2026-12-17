@@ -273,7 +273,7 @@ local function run(file: string, argv: {string}): integer
   -- rebuilds from that checkout and re-enters this command line first
   -- ([`reboot.checkout_exit`]); cosmic's own tree is checked below. A release is built from none.
   if not standing.own and Store.meta("built_from") ~= nil then
-    local code = require("internal.build.reboot").checkout_exit(argv, root)
+    local code = require("cmd.cosmic.stale").checkout_exit(argv, root)
     if code ~= nil then
       return code
     end
@@ -406,7 +406,7 @@ local function run_alone(file: string, argv: {string}): integer?
     return nil
   end
   if require("cosmic.store").meta("built_from") ~= nil then
-    local code = require("internal.build.reboot").checkout_exit(argv, tree_root.dir)
+    local code = require("cmd.cosmic.stale").checkout_exit(argv, tree_root.dir)
     if code ~= nil then
       return code
     end

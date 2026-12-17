@@ -7,9 +7,11 @@ local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
-local RelayConfig = require("internal.cosmic.relay_config")
-local Rules = require("cosmic.sandbox")
-local Seatbelt = require("cosmic.sandbox.seatbelt")
+local type Rules = require("cosmic.sandbox")
+local type Seatbelt = require("cosmic.sandbox.seatbelt")
+
+-- The sandbox and relay modules are required where a start holds a child to a policy or serves it a relay (or asks
+-- for a terminal on macOS), not here, so a program that starts children with no policy loads none of them.
 local sys = require("cosmic.sys")
 local type raw_process = require("internal.cosmic.process")
 local raw = require("internal.cosmic.process")
@@ -151,7 +153,7 @@ local isolates = Hold.isolates
 
 --- Whether `merged` promises `nest`.
 function Hold.nests(merged: Rules.Policy): boolean
-  for _, promise in ipairs(Rules.calls(merged)) do
+  for _, promise in ipairs(require("cosmic.sandbox").calls(merged)) do
     if promise == "nest" then return true end
   end
   return false
@@ -160,9 +162,10 @@ local nests = Hold.nests
 
 --- A policy's fields not yet met, by what each would need.
 function Hold.unmet(merged: Rules.Policy): string
+  local Sandbox = require("cosmic.sandbox")
   local setup = merged.setup or {}
   local file = isolates(merged, "file")
-  local held = #(Rules.paths(merged)) + (if setup.tmp == true and not file then 1 else 0 end)
+  local held = #(Sandbox.paths(merged)) + (if setup.tmp == true and not file then 1 else 0 end)
   local most = if file then MAX_ISOLATED_GRANTS else MAX_GRANTS end
   if held > most then
     return "grants: the policy holds " .. tostring(held) ..
@@ -174,7 +177,7 @@ function Hold.unmet(merged: Rules.Policy): string
       "holds its files once Landlock's hold is given up, since the kernel refuses a mount to " ..
       "a process Landlock holds"
   end
-  for _, grant in ipairs(Rules.paths(merged)) do
+  for _, grant in ipairs(Sandbox.paths(merged)) do
     if grant.from ~= nil and not file then
       return "grant \"" .. grant.path .. "\" has from, which needs isolate \"file\": the host's " ..
         "path is bound at that name in a root of the program's own"
@@ -252,11 +255,12 @@ end
 --- be moved. One in a grant of `w` alone is bound too: Landlock refuses
 --- it a rename, but `nest` gives Landlock up, leaving the root alone.
 function Hold.pins(merged: Rules.Policy, base: string): {Pin}
-  local live = Rules.live_caps(merged, base)
+  local Sandbox = require("cosmic.sandbox")
+  local live = Sandbox.live_caps(merged, base)
   if #live == 0 then return {} end
-  local paths = Rules.paths(merged)
+  local paths = Sandbox.paths(merged)
   local caps: mut {string} = {}
-  for _, cap in ipairs(Rules.caps(merged)) do
+  for _, cap in ipairs(Sandbox.caps(merged)) do
     caps[#caps + 1] = named(cap.at_most, base)
   end
   local granted: mut {string:boolean} = {}
@@ -308,32 +312,21 @@ end
 function Hold.held_caps(merged: Rules.Policy, cwd: string?, file: boolean): Rules.Policy?, string
   local base, base_trouble = sys.realpath(cwd or ".")
   if base == nil then return nil, "cwd " .. (cwd or ".") .. ": " .. base_trouble end
-  local grants: mut {Rules.Grant} = {}
-  for _, grant in ipairs(merged.grants or {}) do
-    if grant is Rules.Path then
-      grants[#grants + 1] = { path = named(grant.path, base),
-        from = if grant.from ~= nil then named(grant.from, base) else nil end, letters = grant.letters }
-    elseif grant is Rules.Cap then
-      grants[#grants + 1] = { at_most = named(grant.at_most, base), letters = grant.letters }
-    else
-      grants[#grants + 1] = grant
-    end
-  end
-  local joined, why = Rules.union(Hold.grants_replaced(merged, grants))
+  local joined, why = require("cosmic.sandbox").union(require("cosmic.sandbox").named(merged, base))
   if joined == nil then return nil, tostring(why) end
   -- A cap must be there by its real path, and a grant that reaches past
   -- one by a link would give what it takes back (cosmic.sandbox's
   -- `caps_unreached`, which Sandbox.restrict runs too).
-  local unreached = Rules.caps_unreached(joined)
+  local unreached = require("cosmic.sandbox").caps_unreached(joined)
   if unreached ~= nil then return nil, unreached end
-  local live = Rules.live_caps(joined)
+  local live = require("cosmic.sandbox").live_caps(joined)
   for _, held in ipairs(live) do
     local cap = held.cap.at_most
     if held.over:find("u", 1, true) ~= nil then
       return nil, "cap \"" .. cap .. "\" is beneath grant \"" .. held.under.path .. "\", which gives u: " ..
         "a read-only bind does not stop a connect to a socket there; grant the paths beside it instead"
     end
-    if not file and not Rules.on_macos() then
+    if not file and not require("cosmic.sandbox").on_macos() then
       return nil, "cap \"" .. cap .. "\" is beneath grant \"" .. held.under.path .. "\", which gives " ..
         held.over .. ": Landlock cannot take a grant's letters back beneath it, and a read-only " ..
         "bind holds it in a root of the program's own; add isolate \"file\""
@@ -341,7 +334,7 @@ function Hold.held_caps(merged: Rules.Policy, cwd: string?, file: boolean): Rule
   end
   local most = if file then MAX_ISOLATED_GRANTS else MAX_GRANTS end
   -- Only a root binds the directories on a cap's way.
-  local held = #Rules.paths(joined) + #live + (if file then #Hold.pins(joined, base) else 0 end)
+  local held = #require("cosmic.sandbox").paths(joined) + #live + (if file then #Hold.pins(joined, base) else 0 end)
   if held > most then
     return nil, "grants: the policy holds " .. tostring(held) .. ", its caps' binds and those of the " ..
       "directories on their way included, past " ..
@@ -362,13 +355,14 @@ end
 --- itself too, so a program cannot move the cap's bind away from its name.
 local function with_caps(merged: Rules.Policy, base: string, binds: {raw_process.Bind}, placed: {string},
                          idmap: {integer: boolean}): {raw_process.Bind}
-  local live = Rules.live_caps(merged, base)
+  local Sandbox = require("cosmic.sandbox")
+  local live = Sandbox.live_caps(merged, base)
   if #live == 0 then return binds end
-  local paths = Rules.paths(merged)
+  local paths = Sandbox.paths(merged)
   local pins = Hold.pins(merged, base)
   -- A cap that leaves no `x` holds every cap beneath it to none too.
   local unrun: mut {string} = {}
-  for _, cap in ipairs(Rules.caps(merged)) do
+  for _, cap in ipairs(Sandbox.caps(merged)) do
     if not lettered(cap.letters, "x") then
       local at = named(cap.at_most, base)
       unrun[#unrun + 1] = at
@@ -466,7 +460,7 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
   local placed: mut {string} = {}
   local reads: mut {string} = {}
   local proc = true
-  for index, grant in ipairs(Rules.paths(merged)) do
+  for index, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
     local name = named(grant.path, base)
     if name == "/proc" and grant.from ~= nil then
       return nil, "grant \"/proc\" has from, but /proc is the sandbox's own: grant its " ..
@@ -508,7 +502,7 @@ end
 function Hold.unix_unheld(merged: Rules.Policy, base: string, nest: boolean): string
   local abi, _ = raw.landlock_abi()
   if not nest and (abi == nil or abi >= 9) then return "" end
-  for _, grant in ipairs(Rules.paths(merged)) do
+  for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
     local st, _ = sys.stat(named(grant.from or grant.path, base))
     local kind = if st ~= nil then st.kind else "" end
     if kind == "dir" or (kind == "socket" and not lettered(grant.letters, "u")) then
@@ -539,7 +533,7 @@ end
 --- the other, a file granted `c` without `w`, and a grant of `x` without
 --- `r` are refused, naming the letters to add.
 function Hold.nest_unheld(merged: Rules.Policy, base: string): string
-  for _, grant in ipairs(Rules.paths(merged)) do
+  for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
     local letters = grant.letters
     local what = "grant " .. string.format("%q", grant.path) .. " (" .. letters .. ")"
     local st, _ = sys.stat(named(grant.from or grant.path, base))
@@ -561,7 +555,7 @@ end
 
 --- Whether a grant of `merged` has `u`.
 function Hold.isolated_unix(merged: Rules.Policy): boolean
-  for _, grant in ipairs(Rules.paths(merged)) do
+  for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
     if lettered(grant.letters, "u") then return true end
   end
   return false
@@ -602,6 +596,7 @@ local effective_group = Hold.effective_group
 --- into from outside), CAP_SETFCAP too; and a user namespace that maps the
 --- user.
 function Hold.mapped_user(merged: Rules.Policy, namespaced: boolean): MappedUser?, string
+  local Sandbox = require("cosmic.sandbox")
   local setup = merged.setup or {}
   local platform, _, _ = raw.sandbox_platform()
   local own = effective_user()
@@ -647,11 +642,11 @@ function Hold.mapped_user(merged: Rules.Policy, namespaced: boolean): MappedUser
   local user = setup.user
   if user ~= nil then
     local group = setup.group or user
-    if not Rules.maps_id(uid_map, user) or not Rules.maps_id(gid_map, group) then
+    if not Sandbox.maps_id(uid_map, user) or not Sandbox.maps_id(gid_map, group) then
       return nil, "user " .. tostring(user) .. " and group " .. tostring(group) .. ": this " ..
         "process's user namespace does not map both, so its program cannot run as them"
     end
-    if Rules.in_pool(uid_map, gid_map, user) or Rules.in_pool(uid_map, gid_map, group) then
+    if Sandbox.in_pool(uid_map, gid_map, user) or Sandbox.in_pool(uid_map, gid_map, group) then
       return nil, "user " .. tostring(user) .. " and group " .. tostring(group) .. ": one is of the pool a " ..
         "root caller's sandboxes are each given a user from, which a concurrent one may be " ..
         "given: name one outside it"
@@ -659,7 +654,7 @@ function Hold.mapped_user(merged: Rules.Policy, namespaced: boolean): MappedUser
     return { uid = user, gid = group }, ""
   end
   sandbox_serial = sandbox_serial + 1
-  local id, why = Rules.user_id(uid_map, gid_map, sys.getpid() * PID_SPREAD + sandbox_serial)
+  local id, why = Sandbox.user_id(uid_map, gid_map, sys.getpid() * PID_SPREAD + sandbox_serial)
   if id == nil then return nil, tostring(why) end
   return { uid = id, gid = id }, ""
 end
@@ -677,7 +672,7 @@ local function unsearchable_above(path: string, user: MappedUser): string
   local at = Fs.dirname(path)
   while true do
     local st, _ = sys.stat(at)
-    local by = if st ~= nil then Rules.reach("x", st, user.uid, user.gid).by else "other" end
+    local by = if st ~= nil then require("cosmic.sandbox").reach("x", st, user.uid, user.gid).by else "other" end
     if by ~= "other" and by ~= "user" then return at end
     if at == "/" or at == "." then return "" end
     at = Fs.dirname(at)
@@ -695,6 +690,7 @@ end
 --- grant. A grant that does not exist is left for the start's own report.
 function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
                          user: MappedUser): {integer: boolean}?, string
+  local Sandbox = require("cosmic.sandbox")
   local setup = merged.setup or {}
   if setup.tmp == true and not file then
     local tmpdir = Fs.temp_dir()
@@ -708,13 +704,13 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
     end
   end
   local idmap: mut {integer: boolean} = {}
-  for index, grant in ipairs(Rules.paths(merged)) do
+  for index, grant in ipairs(Sandbox.paths(merged)) do
     local named_at = named(grant.from or grant.path, base)
     -- stat follows links as realpath does; the real path is read only
     -- where it is said or walked, not for each of thousands of grants.
     local st, _ = sys.stat(named_at)
     if st ~= nil then
-      local reach = Rules.reach(grant.letters, st, user.uid, user.gid)
+      local reach = Sandbox.reach(grant.letters, st, user.uid, user.gid)
       local function what(): string
         local real, _ = sys.realpath(named_at)
         return "grant " .. string.format("%q", grant.path) .. " (" .. (real or named_at) .. ")"
@@ -1189,7 +1185,7 @@ function Hold.process_limit(merged: Rules.Policy, isolated: boolean): integer?, 
   local named_limit = (merged.limits or {}).processes
   if not isolated then return nil, "" end
   local release = kernel_release()
-  if release ~= "" and not Rules.counts_per_namespace(release) then
+  if release ~= "" and not require("cosmic.sandbox").counts_per_namespace(release) then
     if named_limit == nil then return nil, "" end
     return nil, "limits.processes needs a kernel that counts the processes of a user " ..
       "namespace apart from its creator's user, Linux 5.17 or a stable kernel with the fix: " ..
@@ -1210,24 +1206,25 @@ end
 --- Why a policy with `connect` may not have the environment it names, or
 --- "": the proxy variables the relay sets are not the policy's to set.
 function Hold.reserved_by_relay(merged: Rules.Policy): string
+  local Sandbox = require("cosmic.sandbox")
   local setup = merged.setup or {}
-  if #Rules.connects(merged) == 0 then return "" end
+  if #Sandbox.connects(merged) == 0 then return "" end
   local variables: mut {string} = {}
-  for _, name in ipairs(Rules.env(merged)) do
+  for _, name in ipairs(Sandbox.env(merged)) do
     variables[#variables + 1] = name
   end
   for name, _ in pairs(setup.set_env or {}) do
     variables[#variables + 1] = name
   end
   table.sort(variables)
-  local reserved = RelayConfig.reserved(variables)
+  local reserved = require("internal.cosmic.relay_config").reserved(variables)
   if reserved == "" then return "" end
   return "sandbox: " .. reserved .. " is set by the relay that serves connect \"" ..
-    Rules.connects(merged)[1] .. "\" (the proxy variables point the program at it), so the policy " .. -- checked: nil_not_allowed
+    Sandbox.connects(merged)[1] .. "\" (the proxy variables point the program at it), so the policy " .. -- checked: nil_not_allowed
     "may not name it in env or set_env"
 end
 
-local holds_by_seatbelt <const> = Rules.on_macos
+local function holds_by_seatbelt(): boolean return require("cosmic.sandbox").on_macos() end
 Hold.holds_by_seatbelt = holds_by_seatbelt
 
 --- Whether a program of `merged` may be started on macOS as the policy
@@ -1238,7 +1235,7 @@ Hold.holds_by_seatbelt = holds_by_seatbelt
 --- TODO: run the program as the policy's `user` and `group`, and drop root,
 --- once core/sandbox_root.c carries credentials outside Linux (#2852).
 function Hold.seatbelt_credentials(merged: Rules.Policy): string
-  return Seatbelt.credentials_unmet(merged, effective_user(), effective_group())
+  return require("cosmic.sandbox.seatbelt").credentials_unmet(merged, effective_user(), effective_group())
 end
 
 --- `p` with `grants` in place of its own. Field by field: a record has
@@ -1269,10 +1266,10 @@ end
 function Hold.relay_held(held: Held, port: integer, token: string): string
   local options = assert(held.seatbelt_options)
   options.relay_port = port
-  local profile, trouble = Seatbelt.compile(assert(held.seatbelt_policy), options)
+  local profile, trouble = require("cosmic.sandbox.seatbelt").compile(assert(held.seatbelt_policy), options)
   if profile == nil then return tostring(trouble) end
   assert(held.sandbox.seatbelt).profile = profile.text -- checked: field_fixed
-  for name, value in pairs(RelayConfig.proxy_env({}, port, token, held.relay)) do
+  for name, value in pairs(require("internal.cosmic.relay_config").proxy_env({}, port, token, held.relay)) do
     held.env[name] = value
   end
   return ""

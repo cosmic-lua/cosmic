@@ -11,7 +11,7 @@ local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
-local TestSandboxFixture = require("internal.build.test_sandbox_fixture")
+local nested_test_fixture = require("internal.build.nested_test_fixture")
 local build_paths = require("internal.build.paths")
 
 --- The program itself, which this test starts; it carries the declarations of the standard library.
@@ -98,10 +98,10 @@ local function project(tmp: string): string
   return root
 end
 
---- Runs the program with `words` in `root`, unsandboxed (a sandbox nested in this test's own may be refused where the
+--- Runs `cosmic test` with `words` in `root`, unsandboxed (a sandbox nested in this test's own may be refused where the
 --- host nests only two deep), compiling with the new checker, and returns what it said.
 local function invoke(root: string, tmp: string, words: {string}): Child.Result, string
-  local ran = TestSandboxFixture.invoke(root, tmp, words)
+  local ran = nested_test_fixture.run(words, { cwd = root, set = { TMPDIR = tmp } })
   return ran.result, ran.text
 end
 
@@ -116,7 +116,7 @@ end
 
 local function test_a_checked_run_reports_the_parameter_that_is_false_at_the_caller(tmp: string)
   local root = project(tmp)
-  local checked, text = invoke(root, tmp, { "test", "--check-types" })
+  local checked, text = invoke(root, tmp, { "--check-types" })
   assert(checked.ok, text)
   assert(text:find("test: 2 tests passed in ", 1, true) ~= nil, text)
   assert(text:find("run-time types: 6 violations, 6 distinct, at 6 places", 1, true) ~= nil, text)
@@ -143,7 +143,7 @@ end
 --- An unchecked run writes no check: the same calls report nothing, because the Lua carries no call of the hook.
 local function test_an_unchecked_run_carries_no_check(tmp: string)
   local root = project(tmp)
-  local plain, text = invoke(root, tmp, { "test" })
+  local plain, text = invoke(root, tmp, {})
   assert(plain.ok, text)
   assert(text:find("run-time types", 1, true) == nil, text)
 end

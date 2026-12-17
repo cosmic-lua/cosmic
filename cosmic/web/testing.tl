@@ -627,7 +627,7 @@ end
 local SEND_SLICE <const> = 64 * 1024
 
 --- Writes `bytes`, stopping where the server has answered already with a
---- reply that closes the connection, and answers false and why where a
+--- reply that closes the connection, and answers nil and why where a
 --- write failed. A server refusing a body (413) responds at once, reads a
 --- bounded amount more and closes, and a close with bytes unread resets
 --- the connection, which on BSD discards the reply from the client's

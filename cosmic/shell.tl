@@ -188,12 +188,28 @@ function Shell.grep(pattern: string, paths: {string}, options?: Shell.GrepOption
     compiled = made
   end
   local exact = syntax == "plain"
+  -- Where the pattern reads no line's ends (no ^, $, \A, \z or \Z; for Lua, no ^, $ or %f), a match in a line
+  -- is one in the whole text at the same place: a file whose text has none has no hit, and one test says so. A Lua
+  -- search backtracks, so a pattern whose items can match a newline (`.`, `%s`, `%c`, a complement such as `%S` or
+  -- `[^x]`) would scan to the end of the text from each start, where the lines stop it: those test line by line.
+  local local_lines = if compiled ~= nil
+    then pattern:find("[%^%$]") == nil and pattern:find("\\[AzZ]") == nil
+    else exact or (pattern:find("[%^%$%.\n]") == nil and pattern:find("%%[fsc%u]") == nil)
+    end
+  local function holds(text: string): boolean
+    if compiled ~= nil then return compiled:test(text) end
+    -- A malformed Lua pattern raises: the lines' guard below reports it.
+    local ok, found = pcall(function(): boolean return text:find(pattern, 1, exact) ~= nil end)
+    return not ok or found == true
+  end
   local out: mut {Shell.Hit} = {}
   for _, path in ipairs(paths) do
     local text, why = Fs.read(path)
     if text == nil then return nil, why end
     if exact and context == 0 and pattern ~= "" and pattern:find("[\r\n]") == nil then
       plain_hits(path, text, pattern, out)
+    elseif local_lines and not holds(text) then
+      -- No line of a file holds what the whole of it lacks: nothing to cut into lines.
     else
       local lines = raw.lines(text, true)
       -- A malformed Lua pattern raises in find, once a line reaches the part that is malformed: one guard a file.

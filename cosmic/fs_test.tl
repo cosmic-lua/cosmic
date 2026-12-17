@@ -109,12 +109,12 @@ local function test_interleaved_writers_have_distinct_temporary_files(tmp: strin
     temporaries[#temporaries + 1] = file.path
     return file
   end
-  sys.write = function(fd: integer, data: string): (integer) | (nil, string, integer) -- checked: field_fixed
+  sys.write = function(fd: integer, data: string, from?: integer, count?: integer): (integer) | (nil, string, integer) -- checked: field_fixed
     if not nested then
       nested = true
       assert(Fs.write(path, "inner"))
     end
-    return real_write(fd, data)
+    return real_write(fd, data, from, count)
   end
   local ok, trouble = Fs.write(path, "outer")
   sys.write = real_write -- checked: field_fixed
@@ -737,8 +737,8 @@ end
 local function test_write_resumes_a_short_write(tmp: string)
   local path = tmp .. "/short"
   local real_write = sys.write
-  sys.write = function(fd: integer, bytes: string): (integer) | (nil, string, integer) -- checked: field_fixed
-    return real_write(fd, bytes:sub(1, 3))
+  sys.write = function(fd: integer, bytes: string, from?: integer, count?: integer): (integer) | (nil, string, integer) -- checked: field_fixed
+    return real_write(fd, bytes, from, math.min(count or 3, 3))
   end
   local ok, trouble = Fs.write(path, "abcdefghij")
   sys.write = real_write -- checked: field_fixed
@@ -877,6 +877,24 @@ local function test_copy_tree_into_itself_copies_once(tmp: string)
   assert(copied, tostring(trouble))
   assert(assert(Fs.read(from .. "/b/x/f")) == "f")
   assert(not assert(Fs.status(from .. "/b/b")).exists, "the copy was copied again")
+end
+
+--- A `to` deeper inside `from` is met by the walk after it is made; the
+--- copy passes over it rather than copying itself until a path is too
+--- long.
+local function test_copy_tree_into_a_deeper_directory_of_itself_copies_once(tmp: string)
+  local from = tmp .. "/a"
+  assert(Fs.mkdirs(from .. "/x/y"))
+  assert(Fs.write(from .. "/x/f", "f"))
+  local copied, trouble = Fs.copy_tree(from, from .. "/x/y/copy")
+  assert(copied, tostring(trouble))
+  assert(assert(Fs.read(from .. "/x/y/copy/x/f")) == "f")
+  assert(assert(Fs.status(from .. "/x/y/copy/x/y")).exists)
+  assert(not assert(Fs.status(from .. "/x/y/copy/x/y/copy")).exists, "the copy was copied again")
+  local sibling, why = Fs.copy_tree(from, from .. "/z")
+  assert(sibling, tostring(why))
+  assert(not assert(Fs.status(from .. "/z/z")).exists)
+  assert(assert(Fs.status(from .. "/z/x/y/copy/x/f")).exists, "an earlier copy is an ordinary directory")
 end
 
 --- A named pipe in the tree stops the copy with its path, rather than

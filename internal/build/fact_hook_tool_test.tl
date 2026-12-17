@@ -11,7 +11,7 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Pipeline = require("internal.build.pipeline")
-local TestSandboxFixture = require("internal.build.test_sandbox_fixture")
+local nested_test_fixture = require("internal.build.nested_test_fixture")
 local build_paths = require("internal.build.paths")
 
 --- Whether a module of the database file at `path` holds `needle` in its bytecode, which the database stores
@@ -96,10 +96,10 @@ local function project(tmp: string): string
   return root
 end
 
---- Runs the program with `words` in `root`, unsandboxed (a sandbox nested in this test's own may be refused where the
+--- Runs `cosmic test` with `words` in `root`, unsandboxed (a sandbox nested in this test's own may be refused where the
 --- host nests only two deep), compiling with the new checker, and returns what it said.
 local function invoke(root: string, tmp: string, words: {string}): Child.Result, string
-  local ran = TestSandboxFixture.invoke(root, tmp, words)
+  local ran = nested_test_fixture.run(words, { cwd = root, set = { TMPDIR = tmp } })
   return ran.result, ran.text
 end
 
@@ -125,7 +125,7 @@ end
 
 local function test_a_checked_run_reports_the_fact_that_is_false(tmp: string)
   local root = project(tmp)
-  local checked, text = invoke(root, tmp, { "test", "--check-types" })
+  local checked, text = invoke(root, tmp, { "--check-types" })
   assert(checked.ok, text)
   assert(text:find("test: 2 tests passed in ", 1, true) ~= nil, text)
   assert(text:find("run-time types: 1 violation, 1 distinct, at 1 place", 1, true) ~= nil, text)
@@ -145,9 +145,9 @@ end
 --- a standing verdict must not hide a violation a `pcall` swallowed.
 local function test_a_swallowed_violation_is_reported_by_every_run(tmp: string)
   local root = project(tmp)
-  local first, first_text = invoke(root, tmp, { "test", "--check-types" })
+  local first, first_text = invoke(root, tmp, { "--check-types" })
   assert(first.ok and first_text:find("2 ran, 0 stood", 1, true) ~= nil, first_text)
-  local second, second_text = invoke(root, tmp, { "test", "--check-types" })
+  local second, second_text = invoke(root, tmp, { "--check-types" })
   assert(second.ok, second_text)
   assert(second_text:find("1 ran, 1 stood", 1, true) ~= nil, second_text)
   assert(second_text:find("run-time types: 1 violation, 1 distinct, at 1 place", 1, true) ~= nil,
@@ -217,7 +217,7 @@ local function test_the_programs_the_flows_property_draws_break_no_fact_when_the
     calls .. "end",
     "",
   }, "\n")))
-  local checked, text = invoke(root, tmp, { "test", "--check-types" })
+  local checked, text = invoke(root, tmp, { "--check-types" })
   assert(checked.ok, text)
   assert(text:find("test: 1 test passed in ", 1, true) ~= nil, text)
   for _, row in ipairs(violations(root)) do

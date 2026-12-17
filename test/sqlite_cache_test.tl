@@ -12,26 +12,32 @@ local function fresh(): Sqlite.Handle
   return db
 end
 
+--- The statement a prepare returned, which the test knows succeeded.
+local function statement_of(prepared: raw_sqlite.Statement | raw_sqlite.PrepareResult): raw_sqlite.Statement
+  if prepared is raw_sqlite.PrepareResult then
+    error(prepared.reason)
+  else
+    return prepared
+  end
+end
+
 --- A statement a cached prepare made is the one the next cached prepare of the same SQL takes, after its release:
 --- the same SQLite statement, its bindings cleared, so a parameter left unbound reads NULL.
 local function test_a_released_statement_is_the_next_one_of_its_sql()
   local db = fresh()
   local connection: raw_sqlite.Handle = db.connection
-  local first = connection:prepare_cached_result("SELECT ?1")
-  assert(first.code == Sqlite.OK)
-  local statement = first.statement
+  local statement = statement_of(connection:prepare_cached_result("SELECT ?1"))
   assert(statement:bind_integer(1, 7))
   assert(statement:step() == "row" and statement:integer(0) == 7)
   statement:release()
-  local again = connection:prepare_cached_result("SELECT ?1")
-  assert(again.code == Sqlite.OK)
-  assert(again.statement:step() == "row" and again.statement:kind(0) == "null", "the binding was cleared")
-  again.statement:release()
+  local again = statement_of(connection:prepare_cached_result("SELECT ?1"))
+  assert(again:step() == "row" and again:kind(0) == "null", "the binding was cleared")
+  again:release()
   -- A statement prepared another way is finalized by release, and a second release does nothing.
-  local plain = connection:prepare_result("SELECT 1")
-  plain.statement:release()
-  plain.statement:release()
-  local called, _ = pcall(plain.statement.step, plain.statement)
+  local plain = statement_of(connection:prepare_result("SELECT 1"))
+  plain:release()
+  plain:release()
+  local called, _ = pcall(plain.step, plain)
   assert(not called, "a released plain statement is finalized")
   assert(db:close())
 end
@@ -41,8 +47,8 @@ end
 local function test_a_cached_prepare_refuses_what_a_plain_one_refuses()
   local db = fresh()
   local connection: raw_sqlite.Handle = db.connection
-  local one = connection:prepare_cached_result("SELECT 1")
-  one.statement:release()
+  local one = statement_of(connection:prepare_cached_result("SELECT 1"))
+  one:release()
   local called, why = pcall(connection.prepare_cached_result, connection, "SELECT 1; SELECT 2")
   assert(not called and tostring(why):find("more than one statement", 1, true) ~= nil, tostring(why))
   assert(db:close())
@@ -120,11 +126,10 @@ end
 local function test_a_held_kept_statement_holds_the_close_back()
   local db = fresh()
   local connection: raw_sqlite.Handle = db.connection
-  local held = connection:prepare_cached_result("SELECT 1")
-  assert(held.code == Sqlite.OK)
+  local held = statement_of(connection:prepare_cached_result("SELECT 1"))
   local closed, _ = db:close()
   assert(not closed, "a statement still open holds the connection")
-  held.statement:release()
+  held:release()
   local now, why = db:close()
   assert(now, tostring(why))
 end

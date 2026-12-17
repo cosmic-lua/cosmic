@@ -2480,10 +2480,8 @@ local function fork_tests(names: {string}, tested: function(string): (worker.Rep
     while true do
       local data = outbox[1]
       if data == nil then return true end
-      -- The stream takes a part of a large record at a time: what is left of it is cut once, not at every write.
-      local piece = if sent_of_first > 0 then data:sub(sent_of_first + 1, sent_of_first + 65536) else
-        data:sub(1, 65536) end
-      local sent, _, number = sys.write(relay, piece)
+      -- The stream takes a part of a large record at a time, written from the record as it stands.
+      local sent, _, number = sys.write(relay, data, sent_of_first + 1, 65536)
       if sent == nil then return number == sys.EAGAIN or number == sys.EINTR end
       sent_of_first = sent_of_first + sent
       if sent_of_first >= #data then

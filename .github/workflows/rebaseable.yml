@@ -15,12 +15,15 @@
   # It runs on pull_request, not pull_request_target: GitHub's default
   # policy for a public repository starts no pull_request_target run
   # (all 397 from 2026-12-08 ended in startup_failure, with no job). So it
-  # runs the pull request's own copy of this file and of ci/, as ci.yml
-  # does, on its head, and only for a branch of this repository, whose
-  # author could already take the write token below with a push; a fork's
-  # run would get a read-only one. GitHub starts no pull_request run for
-  # a pull request in conflict with main, which the queue does not take.
-  # The token asks for contents too, which a dequeue may need.
+  # runs the pull request's own copy of this file, and only for a branch
+  # of this repository into main; a fork's run would get a read-only
+  # token. The ci/ and bootstrap it runs with the write token below are
+  # main's (the event's base commit), not the branch's: a branch's author
+  # is not always one who holds that token (the weekly review's fixes are
+  # whilpbot's, ci/review_open.tl), and the check needs only the API.
+  # GitHub starts no pull_request run for a pull request in conflict with
+  # main, which the queue does not take. The token asks for contents too,
+  # which a dequeue may need.
   "on": {
     pull_request: {types: ["auto_merge_enabled", "enqueued"]},
   },
@@ -29,7 +32,7 @@
 
   jobs: {
     rebaseable: {
-      if: "github.repository == 'cosmic-lua/cosmic' && github.event.pull_request.head.repo.full_name == github.repository",
+      if: "github.repository == 'cosmic-lua/cosmic' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main'",
       permissions: {contents: "write", "pull-requests": "write"},
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 5,
@@ -42,7 +45,7 @@
           with: {
             "sparse-checkout": "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n",
             "sparse-checkout-cone-mode": false,
-            ref: "${{ github.event.pull_request.head.sha }}",
+            ref: "${{ github.event.pull_request.base.sha }}",
             "persist-credentials": false,
           },
         },

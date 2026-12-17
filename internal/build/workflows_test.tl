@@ -355,6 +355,40 @@ local function with_of(step: Step): {string: any}
   return step.with or {}
 end
 
+--- A job that runs on a pull request with a token that writes checks
+--- out main's code, the event's base, never the branch's: the token is
+--- the workflow's, and a branch's author need not hold it (the weekly
+--- review's fixes, ci/review_open.tl). Unnamed, checkout takes the
+--- pull request's merge, which holds the branch's code (D026).
+local function test_a_pull_request_job_that_writes_runs_mains_code()
+  local seen = 0
+  for path, workflow in pairs(decoded_workflows()) do
+    if workflow["on"]["pull_request"] ~= nil then
+      for name, job in pairs(workflow.jobs) do
+        local writes = false
+        -- No permissions at either level is the repository's default token, which may write.
+        local named = job.permissions or workflow.permissions
+        if named == nil then writes = true end
+        for _, level in pairs(named or {}) do
+          if level == "write" then writes = true end
+        end
+        if writes then
+          for _, step in ipairs(job.steps) do
+            if (step.uses or ""):find("^actions/checkout@") ~= nil then
+              seen = seen + 1
+              local ref = with_of(step)["ref"]
+              assert(ref == "${{ github.event.pull_request.base.sha }}", path .. ": job " .. name ..
+                  " holds a token that writes on pull_request and checks out " .. tostring(ref) ..
+                  ", not the base's commit (github.event.pull_request.base.sha)")
+            end
+          end
+        end
+      end
+    end
+  end
+  assert(seen > 0, "no pull_request job that writes checks out code; rebaseable.yml's does")
+end
+
 --- The string input `key` of `step`'s `with`; a step that has none fails.
 local function param(step: Step, key: string): string
   local value = with_of(step)[key]
@@ -1936,7 +1970,7 @@ end
 --- What a pull request runs where a path it changed reaches the launcher
 --- and startup fixtures (driver.tl changed-paths).
 local function pr_fixtures(part: string): string
-  return "(" .. PR_SKIPS .. " && " .. part .. ") || (github.event_name == 'pull_request' && " ..
+  return "(" .. PR_SKIPS .. " && " .. part .. ") || (github.event_name == 'pull_request' && matrix.part == 'all' && " ..
     "steps.changed.outputs.fixtures != 'skip')"
 end
 local PR_ASSEMBLE <const> = pr_fixtures(ASSEMBLE_PART)
@@ -2788,6 +2822,31 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
     end
   end
   assert(table.concat(gated, " ") == "assemble fixtures", "a pull request gates " .. table.concat(gated, " "))
+  -- Each leg's phases as GitHub would choose them where the paths changed are not known: the step that names them
+  -- runs on linux-x86_64 alone, so macOS's suite job never knows them, and runs its suites and nothing else.
+  local want <const>: {string: string} = {
+    ["linux-x86_64"] = "boot local-suite local-boundary format darwin-suite sandbox assemble fixtures",
+    ["macos-aarch64"] = "boot local-suite local-boundary darwin-suite",
+  }
+  assert(names_of(platform_legs("pr")) == "linux-x86_64 macos-aarch64", "a pull request's legs")
+  for name, leg in pairs(platform_legs("pr")) do
+    local named <const>: {string: Value} = {
+      ["runner.os"] = if leg["image"] == "" then "macOS" else "Linux" end, ["github.event.schedule"] = "",
+      ["steps.changed.outputs.fixtures"] = "", ["steps.ceilings-base.outputs.sha"] = "base",
+    }
+    local ran: mut {string} = {}
+    for _, step in ipairs(steps) do
+      local phase = (step.run or ""):match("cosmic%-ci platform ([%w-]+)")
+      if phase ~= nil and phase ~= "portable-boundary" then
+        local runs: Value = true
+        if step["if"] ~= nil then
+          runs = evaluate("${{ " .. step["if"]! .. " }}", leg, "pull_request", "refs/pull/1/merge", nil, named)
+        end
+        if runs ~= false and runs ~= "" then ran[#ran + 1] = phase end
+      end
+    end
+    assert(table.concat(ran, " ") == want[name], name .. " runs " .. table.concat(ran, " ") .. " on a pull request")
+  end
   local _, at_changed = step_running(steps, "cosmic-ci changed-paths")
   local _, at_assemble = step_running(steps, "cosmic-ci platform assemble")
   assert(at_changed < at_assemble, "the fixtures' gate is read before the step that names the paths changed")

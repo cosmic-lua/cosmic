@@ -1,6 +1,8 @@
 --- The OpenRouter provider: the request it writes, the stream it reads, and what it says of a failure.
 
 local Agent = require("cosmic.agent")
+local agent_fixture = require("internal.build.agent_fixture")
+local Bench = require("cosmic.bench")
 local Failure = require("cosmic.failure")
 local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -318,4 +320,34 @@ local function test_a_summary_names_the_tools_and_calls_none()
   local summary = assert(OpenRouter.provider.summary)
   local text = assert(Json.encode(summary(input)))
   assert(has(text, '"tool_choice":"none"') and has(text, '"name":"run"') and has(text, "replaced by your summary"), text)
+end
+
+local function long_input(): Provider.Input
+  return { model = "m/n", effort = "low", system = "sys", where = "", tools = Json.array({}),
+    messages = agent_fixture.history(500, 100), max_tokens = 5, stream = true }
+end
+
+local function test_a_body_takes_the_conversation_as_it_is_and_copies_none_of_it()
+  local thought: Json.Value = Json.array({ { type = "reasoning.text", text = "hm", index = 0 } })
+  local messages: {Json.Value} = { { role = "user", content = "hi" },
+    { role = "assistant", content = Json.array({ { type = "text", text = "so" } }), reasoning_details = thought,
+      reasoning_model = "m/n" } }
+  local body = OpenRouter.provider.body({ model = "m/n", effort = "low", system = "", where = "",
+    tools = Json.array({}), messages = messages, max_tokens = 5, stream = false })
+  local sent = assert(Json.array_of(body["messages"]))
+  local said = assert(Json.object_of(sent[#sent]))
+  -- The very table the conversation holds, not a copy of it: each request reads the whole conversation.
+  assert(rawequal(said["reasoning_details"], thought))
+  -- 1001 messages: the prompt, then a reply with a call and its result 500 times.
+  local long = OpenRouter.provider.body(long_input())
+  assert(#assert(Json.array_of(long["messages"])) == 1002)
+end
+
+-- Each request writes the whole conversation: at 1000 messages it took 41 ms when it copied each message and block.
+local function bench_body_of_1000_messages(b: Bench.B)
+  local input = long_input()
+  b.reset()
+  for _ = 1, b.n do
+    OpenRouter.provider.body(input)
+  end
 end

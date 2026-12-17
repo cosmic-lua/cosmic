@@ -60,7 +60,7 @@
 --- pidfd on Linux, a kqueue on Darwin) -- a moment after the child's
 --- last act, which its teardown and a busy host's scheduling lengthen
 --- -- and is looked for every 10 ms elsewhere. A wait whose task is cancelled
---- returns nil (or false) and a Failure of kind "cancelled" (from a
+--- returns nil and a Failure of kind "cancelled" (from a
 --- stream end, the words [`Poll.CANCELLED`]), and leaves the child running, for its handle to end. Ending a
 --- child in a cancelled task -- [`Child.run`]'s, a close, a timeout --
 --- waits through the run all the same ([`Poll.shielded`]) until it is
@@ -82,15 +82,15 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
-local RelayConfig = require("internal.cosmic.relay_config")
-local RelayStart = require("internal.cosmic.relay_start")
+local type RelayConfig = require("internal.cosmic.relay_config")
 local Innermost = require("internal.cosmic.innermost_guard")
 local Waits = require("internal.cosmic.waits")
 local Signal = require("cosmic.signal")
-local Rules = require("cosmic.sandbox")
-local Tailnet = require("cosmic.sandbox.tailnet")
+local type Rules = require("cosmic.sandbox")
 local type TsStatus = require("cosmic.tailscale.node")
-local Seatbelt = require("cosmic.sandbox.seatbelt")
+
+-- The sandbox and relay modules are required where a start holds a child to a policy or serves it a relay (or asks
+-- for a terminal on macOS), not here, so a program that starts children with no policy loads none of them.
 local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
 local Stream = require("cosmic.stream")
@@ -1108,7 +1108,7 @@ local services: {Kind:Service} = {
     ready = function(e: Entry)
       local h = assert(e.owner)
       local offset, input = assert(h._input_at), assert(h._input)
-      local written, _, errno = sys.write(assert(h._input_fd), input:sub(offset + 1, offset + CHUNK))
+      local written, _, errno = sys.write(assert(h._input_fd), input, offset + 1, CHUNK)
       if written ~= nil then
         local at = offset + written
         h._input_at = at -- checked: field_fixed
@@ -2003,7 +2003,7 @@ local class Handle
   end
 
   --- Sends `signal` (SIGTERM by default) to the child, or to its whole
-  --- group when `process_group` is true. It does not wait. False and a
+  --- group when `process_group` is true. It does not wait. Nil and a
   --- [`Failure`] when the child has been reaped already or the signal
   --- cannot be sent.
   function stop(self, signal?: integer): (true) | (nil, Failure)
@@ -2016,7 +2016,7 @@ local class Handle
   --- Ends the child if it is still running, as an expired `wait` does,
   --- reaps it and closes its stdin stream, and ends its streamed outputs so
   --- their readers read what is queued and stop. Closing a settled
-  --- handle only ends the streamed outputs. False and a [`Failure`] when
+  --- handle only ends the streamed outputs. Nil and a [`Failure`] when
   --- the child cannot be ended; what its settle could not clear is on
   --- the Result's `remains`.
   function close(self): (true) | (nil, Failure)
@@ -2703,7 +2703,7 @@ end
 local function tailnet_merged(joined: Rules.Policy, opts: Options): (Rules.Policy) | (nil, Failure)
   local reserved = reserved_by_relay(joined)
   if reserved ~= "" then return nil, Failure.new(reserved) end
-  local merged, unresolved = Tailnet.policy(joined, opts.tailscale)
+  local merged, unresolved = require("cosmic.sandbox.tailnet").policy(joined, opts.tailscale)
   if merged == nil then return nil, unresolved end
   return merged
 end
@@ -2741,7 +2741,7 @@ end
 --- grants names that this process has, then `set_env`'s values.
 local function given_env(merged: Rules.Policy): mut {string:string}
   local env: mut {string:string} = {}
-  for _, name in ipairs(Rules.env(merged)) do
+  for _, name in ipairs(require("cosmic.sandbox").env(merged)) do
     local value = sys.getenv(name)
     if value ~= nil then env[name] = value end
   end
@@ -2808,7 +2808,7 @@ local function reruns_core(merged: Rules.Policy, core_grant: Rules.Path, base?: 
     own = real
   end
   local runs_in: mut {Rules.Path} = {}
-  for _, grant in ipairs(Rules.paths(merged)) do
+  for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
     if grant ~= core_grant and lettered(grant.letters, "x") then runs_in[#runs_in + 1] = grant end
   end
   if own ~= nil and reaching(own, runs_in, base) ~= "" then return true end
@@ -2885,7 +2885,7 @@ local function nest_relaunch(given?: Proc.Relaunch, nest: boolean, policy: Rules
       words[#words + 1] = if i == 3 then artifact else word end
     end
     found = { argv = words, env = found.env, fds = found.fds, cwd = found.cwd }
-    local widened, widen_trouble = Rules.union(merged, { grants = { { path = artifact, letters = "r" } } })
+    local widened, widen_trouble = require("cosmic.sandbox").union(merged, { grants = { { path = artifact, letters = "r" } } })
     if widened == nil then return nil, Failure.within(widen_trouble, "sandbox") end
     merged = widened
   end
@@ -2948,7 +2948,7 @@ local function nest_unmapped(files: {string}, paths: {Rules.Path}, base: string)
       head = read or ""
       local _, _ = sys.close(fd)
     end
-    local found = if head == "\x7fELF" then Rules.interpreter(file) else nil end
+    local found = if head == "\x7fELF" then require("cosmic.sandbox").interpreter(file) else nil end
     local loader: string? = nil
     if found ~= nil then
       local real, _ = sys.realpath(found.path)
@@ -3030,11 +3030,12 @@ end
 local function grants_of(merged: Rules.Policy, base?: string, file: boolean, core_grant: Rules.Path?,
                          reruns: boolean, relaunch: Proc.Relaunch?,
                          root: raw_process.Unveil?): mut {raw_process.Grant}, mut {raw_process.Grant}, boolean
+  local SandboxRules = require("cosmic.sandbox")
   local grants: mut {raw_process.Grant} = {}
   local layer: mut {raw_process.Grant} = {}
   local unix = false
   local within = if file then assert(base, "isolate file starts in a directory") else "" end
-  for _, grant in ipairs(Rules.paths(merged)) do
+  for _, grant in ipairs(SandboxRules.paths(merged)) do
     local at = grant.from or grant.path
     if base ~= nil and at:sub(1, 1) ~= "/" then at = base .. "/" .. at end
     grants[#grants + 1] = { path = at, access = grant.letters }
@@ -3061,7 +3062,7 @@ local function grants_of(merged: Rules.Policy, base?: string, file: boolean, cor
   -- this process's own core is a grant of the copy the child runs.
   if relaunch ~= nil then
     local copy = assert(relaunch.argv[1], "a relaunch leads with its core")
-    local copies, _ = copies_granted_core(copy, Rules.paths(merged), core_grant, base)
+    local copies, _ = copies_granted_core(copy, SandboxRules.paths(merged), core_grant, base)
     if copies then
       layer[#layer + 1] = { path = copy, access = "rx" }
     end
@@ -3123,13 +3124,13 @@ end
 --- the shared directory it is run from, where none is there yet
 --- ([`Hold.relaunch_of`]).
 local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, online: boolean): (Held) | (nil, Failure)
-  local joined, why = Rules.union(policy)
+  local joined, why = require("cosmic.sandbox").union(policy)
   if joined == nil then return nil, why end
   local trouble = unmet(joined)
   if trouble ~= "" then return unfit(trouble) end
   local merged, unresolved = tailnet_merged(joined, opts)
   if merged == nil then return nil, unresolved end
-  local relayed = #Rules.connects(merged) > 0
+  local relayed = #require("cosmic.sandbox").connects(merged) > 0
   local file = isolates(merged, "file")
   local proc = isolates(merged, "proc")
   local nest = nests(merged)
@@ -3148,7 +3149,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     if here == nil then return nil, here_why end
     base = here
   end
-  if #Rules.caps(merged) > 0 then
+  if #require("cosmic.sandbox").caps(merged) > 0 then
     local capped, cap_trouble = held_caps(merged, opts.cwd, file)
     if capped == nil then return unplanned(cap_trouble) end
     merged = capped
@@ -3159,7 +3160,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- as an unprivileged caller's child runs as it, so it needs no procfs
   -- of its own, which a container masking /proc refuses. One that makes a
   -- namespace maps the user into it from outside.
-  local namespaced = file or proc or #Rules.loopback(merged) > 0 or relayed or isolated_unix(merged)
+  local namespaced = file or proc or #require("cosmic.sandbox").loopback(merged) > 0 or relayed or isolated_unix(merged)
   local user, user_trouble = mapped_user(merged, namespaced)
   -- This program, granted, runs by a relaunch of its core, which is granted
   -- with it: what runs is the file the grant names, through its core. On a
@@ -3168,7 +3169,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local relaunch: Proc.Relaunch?
   local named_database = setup_of(merged).database
   local database: string = named_database and named_database.path -- checked: nil_not_allowed
-  local core, relaunch_trouble = core_of(argv, opts, merged, user, base, Rules.paths(merged))
+  local core, relaunch_trouble = core_of(argv, opts, merged, user, base, require("cosmic.sandbox").paths(merged))
   if core == nil then return nil, relaunch_trouble end
   local found: Proc.Relaunch? = if core ~= false then core else nil end
   local nested, nest_trouble = nest_relaunch(found, nest, merged)
@@ -3183,10 +3184,10 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local program, program_trouble = program_of(argv, relaunch, file, base)
   if program == nil then return nil, program_trouble end
   local path, link_name, link_real = program.path, program.link_name, program.link_real
-  local files, loader_trouble = Rules.loaders(path, base, given_env(merged))
+  local files, loader_trouble = require("cosmic.sandbox").loaders(path, base, given_env(merged))
   if files == nil then return nil, loader_trouble end
   if nest then
-    local unmapped = nest_unmapped(files, Rules.paths(merged), (assert(base, "nest starts in a directory")))
+    local unmapped = nest_unmapped(files, require("cosmic.sandbox").paths(merged), (assert(base, "nest starts in a directory")))
     if unmapped ~= "" then return unplanned(unmapped) end
   end
   -- What the program needs to start is the starter's need, not a right
@@ -3223,12 +3224,12 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     -- Under `isolate` file a grant with `from` shows another file at the
     -- name, so only one without gives the program.
     local giving: mut {Rules.Path} = {}
-    for _, grant in ipairs(Rules.paths(merged)) do
+    for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
       if not file or grant.from == nil then giving[#giving + 1] = grant end
     end
-    local start_grants = start_grants_of(files, giving, Rules.paths(merged), base)
+    local start_grants = start_grants_of(files, giving, require("cosmic.sandbox").paths(merged), base)
     if #start_grants > 0 then
-      local widened, widen_trouble = Rules.union(merged, { grants = start_grants })
+      local widened, widen_trouble = require("cosmic.sandbox").union(merged, { grants = start_grants })
       if widened == nil then return nil, widen_trouble end
       merged = widened
       local over = unmet(merged)
@@ -3261,10 +3262,10 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local root: raw_process.Unveil? = if made_root ~= false then made_root else nil end
   -- Under `isolate` file the program runs from where the host has it, so
   -- only a grant at its own name gives it: one with `from` shows another.
-  local checked = Rules.paths(merged)
+  local checked = require("cosmic.sandbox").paths(merged)
   if file then
     checked = {}
-    for _, grant in ipairs(Rules.paths(merged)) do
+    for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
       if grant.from == nil then checked[#checked + 1] = grant end -- checked: view_written
     end
   end
@@ -3273,7 +3274,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if root ~= nil and link_name ~= nil and root_shows(root, link_name, link_real) then
     path = link_name
   end
-  if file and not holds_place(Rules.paths(merged), base) then
+  if file and not holds_place(require("cosmic.sandbox").paths(merged), base) then
     return unplanned("under isolate file the root holds only what is granted, so the " ..
         "directory the program starts in, " .. string.format("%q", base) .. ", must be at, " ..
         "beneath or above a grant: grant it, or start in a directory that is")
@@ -3283,12 +3284,12 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local grants, layer, unix = grants_of(merged, base, file, core_grant, reruns, relaunch, root)
   local env = given_env(merged)
   if relayed then
-    for name, value in pairs(RelayConfig.proxy_env(Rules.loopback(merged), nil, nil, Rules.connects(merged))) do
+    for name, value in pairs(require("internal.cosmic.relay_config").proxy_env(require("cosmic.sandbox").loopback(merged), nil, nil, require("cosmic.sandbox").connects(merged))) do
       env[name] = value
     end
   end
   local run_argv = if relaunch ~= nil then relaunched_argv(relaunch, argv, env) else nil end
-  local rlimits: mut {string:integer} = Rules.rlimits(merged.limits)
+  local rlimits: mut {string:integer} = require("cosmic.sandbox").rlimits(merged.limits)
   local counted, count_trouble = process_limit(merged, file or isolates(merged, "proc"))
   if counted == nil and count_trouble ~= "" then return unplanned(count_trouble) end
   -- A malformed policy is refused for its own rule even where this root
@@ -3296,7 +3297,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if user == nil and user_trouble ~= "" then return unplanned(user_trouble) end
   rlimits.nproc = counted -- checked: map_field
   local promises: mut {string} = {}
-  for _, promise in ipairs(Rules.calls(merged)) do
+  for _, promise in ipairs(require("cosmic.sandbox").calls(merged)) do
     promises[#promises + 1] = promise
   end
   -- A network namespace of its own with a loopback holds the network of a
@@ -3304,7 +3305,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- unix socket to reach: the filter then lets it make inet sockets (the
   -- namespace is their hold) when it declared a loopback or `connect`, and
   -- unix ones when it was granted `u`.
-  local inet = #Rules.loopback(merged) > 0 or relayed
+  local inet = #require("cosmic.sandbox").loopback(merged) > 0 or relayed
   -- The relay's own start (`online`) makes inet sockets in this process's
   -- network instead: it connects and resolves itself, and holds no
   -- loopback, `connect` or `u` grant of its own.
@@ -3316,7 +3317,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if inet or online then sockets[#sockets + 1] = "inet" end
   -- A network namespace of its own with loopback is told by the one it is not, this process's, and the addresses
   -- it gives: the child's own [`Sandbox.restrict`] compares them with its own before it leaves sockets to this hold.
-  local looped = Rules.loopback(merged)
+  local looped = require("cosmic.sandbox").loopback(merged)
   if #looped > 0 then
     local outside, _ = sys.readlink("/proc/self/ns/net")
     if outside ~= nil then
@@ -3356,7 +3357,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     layer = if boots then layer else nil end,
     sandbox = sandbox, cwd = if file then base else nil end, user = user, drop = drop, nests = nest,
     argv = run_argv, fds = if relaunch ~= nil then relaunch.fds else nil end,
-    relay = if relayed then Rules.connects(merged) else nil end }
+    relay = if relayed then require("cosmic.sandbox").connects(merged) else nil end }
 end
 
 --- A policy's start on macOS: the profile [`Seatbelt.compile`] makes of
@@ -3371,15 +3372,16 @@ end
 --- It acquires nothing.
 local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Policy, pty?: Pty,
                                 serves_relay?: integer): (Held) | (nil, Failure)
-  local joined, why = Rules.union(policy)
+  local SeatbeltMod = require("cosmic.sandbox.seatbelt")
+  local joined, why = require("cosmic.sandbox").union(policy)
   if joined == nil then return nil, why end
   local credentials = seatbelt_credentials(joined)
   if credentials ~= "" then return unplanned(credentials) end
   local merged, unresolved = tailnet_merged(joined, opts)
   if merged == nil then return nil, unresolved end
   -- The profile holds the addresses the tailnet targets resolved to.
-  policy = Tailnet.applied(policy, merged)
-  local relayed = #Rules.connects(merged) > 0
+  policy = require("cosmic.sandbox.tailnet").applied(policy, merged)
+  local relayed = #require("cosmic.sandbox").connects(merged) > 0
   -- The child leads a session of its own, so that it has no controlling
   -- terminal (the caller's would let it push input into the caller's
   -- session): a session is a group of its own too, so a start that wants
@@ -3396,7 +3398,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   -- and unpack a core into a cache the profile does not grant. The profile
   -- grants that core `rx` and, where it runs on a database, the database
   -- `r` alone: the core opens it read-only and immutable.
-  local core_found, core_trouble = core_of(argv, opts, merged, nil, opts.cwd, Seatbelt.grants(policy))
+  local core_found, core_trouble = core_of(argv, opts, merged, nil, opts.cwd, SeatbeltMod.grants(policy))
   if core_found == nil then return nil, core_trouble end
   local relaunch: Proc.Relaunch? = if core_found ~= false then core_found else nil end
   local core: string?
@@ -3424,13 +3426,13 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   local sdkroot: string? = nil
   local shim_of: string? = nil
   if core == nil then
-    local shim = Rules.xcrun_start(path!, opts.cwd, given_env(merged))
+    local shim = require("cosmic.sandbox").xcrun_start(path!, opts.cwd, given_env(merged))
     if shim ~= nil then path, sdkroot, shim_of = shim.tool, shim.sdkroot, path end
   end
   -- The program, and an interpreter its `#!` line names, are the first to
   -- fail a profile that does not grant them, as an EPERM of the exec,
   -- which this says in words.
-  local files, loader_trouble = Rules.loaders(path, opts.cwd, given_env(merged)) -- checked: nil_not_allowed
+  local files, loader_trouble = require("cosmic.sandbox").loaders(path, opts.cwd, given_env(merged)) -- checked: nil_not_allowed
   if files == nil and shim_of ~= nil then
     return nil, Failure.within(loader_trouble!, "sandbox: " .. shim_of .. " runs " .. tostring(path))
   end
@@ -3439,24 +3441,24 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   -- interpreters its start reads `rx`: the starter's need, not the
   -- program's right. A relaunched core is granted above.
   if relaunch == nil then
-    local start_grants = start_grants_of(files, Rules.paths(merged), Rules.paths(merged), opts.cwd)
+    local start_grants = start_grants_of(files, require("cosmic.sandbox").paths(merged), require("cosmic.sandbox").paths(merged), opts.cwd)
     policy = with_grants(policy, start_grants)
-    local widened, widen_trouble = Rules.union(merged, { grants = start_grants })
+    local widened, widen_trouble = require("cosmic.sandbox").union(merged, { grants = start_grants })
     if widened == nil then return nil, widen_trouble end
     merged = widened
   end
-  local options, resolve_trouble = Seatbelt.resolve(policy, opts.cwd, core, sealed, terminal)
+  local options, resolve_trouble = SeatbeltMod.resolve(policy, opts.cwd, core, sealed, terminal)
   if options == nil then return nil, Failure.within(resolve_trouble!, "sandbox") end
   options.serves_relay = serves_relay
   -- A cosmic child holds itself to the profile at boot, which grants its
   -- core and this program `r` alone: it runs neither again. The relay is
   -- held by the trampoline, as its profile is the start's.
   local booted = relaunch ~= nil and serves_relay == nil and core ~= nil and
-    startable(core, Rules.paths(merged), opts.cwd)
+    startable(core, require("cosmic.sandbox").paths(merged), opts.cwd)
   for name in pairs(setup_of(merged).set_env or {}) do
     if name:sub(1, 5) == "DYLD_" then booted = false end
   end
-  for _, name in ipairs(Rules.env(merged)) do
+  for _, name in ipairs(require("cosmic.sandbox").env(merged)) do
     if name:sub(1, 5) == "DYLD_" and sys.getenv(name) ~= nil then booted = false end
   end
   options.booted = booted
@@ -3464,9 +3466,9 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   -- right form lets this compile refuse what the profile cannot hold, with
   -- nothing started, and [`relay_held`] compiles it again with the real one.
   if relayed then options.relay_port = 65535 end
-  local profile, compile_trouble = Seatbelt.compile(policy, options)
+  local profile, compile_trouble = SeatbeltMod.compile(policy, options)
   if profile == nil then return nil, Failure.within(compile_trouble, "sandbox") end
-  local missing = ungranted(files, Rules.paths(merged), opts.cwd)
+  local missing = ungranted(files, require("cosmic.sandbox").paths(merged), opts.cwd)
   if missing ~= "" then return unplanned(missing) end
   local env = given_env(merged)
   if sdkroot ~= nil then env["SDKROOT"] = sdkroot end
@@ -3476,7 +3478,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   -- (by `env` or `set_env`): PWD alone, no grant to list the directory. getcwd(3) in another program still fails
   -- there. The program learns its directory's real path, which it could stat its way to anyway.
   local names_pwd = (setup_of(merged).set_env or {})["PWD"] ~= nil
-  for _, name in ipairs(Rules.env(merged)) do
+  for _, name in ipairs(require("cosmic.sandbox").env(merged)) do
     if name == "PWD" then names_pwd = true end
   end
   if not names_pwd then
@@ -3495,7 +3497,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   }
   return { path = path, env = env, tmp = "", wants_tmp = setup_of(merged).tmp, tmp_parameter = profile.tmp, -- checked: nil_not_allowed*2
     sandbox = sandbox, nests = false, seatbelt = true, argv = run_argv,
-    fds = if relaunch ~= nil then relaunch.fds else nil end, relay = if relayed then Rules.connects(merged) else nil end,
+    fds = if relaunch ~= nil then relaunch.fds else nil end, relay = if relayed then require("cosmic.sandbox").connects(merged) else nil end,
     seatbelt_policy = policy, seatbelt_options = options }
 end
 
@@ -3586,6 +3588,8 @@ end
 --- token too. Nil and why, with nothing left running, where it
 --- cannot have them.
 local function prepare_relay(connect: {string}, opts: Options, seatbelt: boolean): RelayPrep?, string
+  local Relay = require("internal.cosmic.relay_config")
+  local RelayStarter = require("internal.cosmic.relay_start")
   -- A descriptor given as the relay's log is the relay's standard error, on
   -- which a terminal is refused as for any sandboxed process; say so naming
   -- the option, not the relay's own start. The descriptors this program
@@ -3602,7 +3606,7 @@ local function prepare_relay(connect: {string}, opts: Options, seatbelt: boolean
   end
   -- The host's own addresses are read once, here: an address the host gains
   -- while the program runs is not refused by this relay.
-  local addresses, address_trouble = RelayConfig.host_addresses()
+  local addresses, address_trouble = Relay.host_addresses()
   if addresses == nil then return nil, address_trouble end
   local token: string?
   if seatbelt then
@@ -3612,14 +3616,14 @@ local function prepare_relay(connect: {string}, opts: Options, seatbelt: boolean
   end
   local program, seal_trouble = seal_relay()
   if program == nil then return nil, seal_trouble end
-  local handover, handover_trouble = RelayStart.handover(connect, addresses)
+  local handover, handover_trouble = RelayStarter.handover(connect, addresses)
   if handover == nil then
     local _, _ = Fs.remove_tree(program.dir)
     return nil, handover_trouble
   end
   local port: integer?
   if seatbelt then
-    local held_port, loopback_trouble = RelayStart.hold_loopback(handover)
+    local held_port, loopback_trouble = RelayStarter.hold_loopback(handover)
     if held_port == nil then
       local _, _ = Fs.remove_tree(program.dir)
       return nil, loopback_trouble
@@ -3632,8 +3636,8 @@ local function prepare_relay(connect: {string}, opts: Options, seatbelt: boolean
   config.token = token
   -- `program.digest` is the hex SHA-256 [`Store.seal`] hashed the file to,
   -- which is what `$.database.sha256` holds; [`Rules.union`] checks it anyway.
-  local policy = RelayStart.policy(program.path, program.digest, seatbelt)
-  return { dir = program.dir, policy = policy, config = RelayConfig.encode(config), log = log,
+  local policy = RelayStarter.policy(program.path, program.digest, seatbelt)
+  return { dir = program.dir, policy = policy, config = Relay.encode(config), log = log,
     handover = handover, seatbelt = seatbelt, token = token, port = port }, ""
 end
 
@@ -3701,12 +3705,13 @@ end
 --- in one layer meets the file it names in another, never more than both
 --- give, and a relative grant meets an absolute one.
 local function resolved(layer: Rules.Policy, base: string): (Rules.Policy) | (nil, Failure)
-  local merged, why = Rules.union(layer)
+  local SandboxRules = require("cosmic.sandbox")
+  local merged, why = SandboxRules.union(layer)
   if merged == nil then return nil, why end
   local grants: mut {Rules.Grant} = {}
   for _, grant in ipairs(merged.grants or {}) do
     if grant is Rules.Path and grant.from == nil then
-      local real, real_why = Rules.real(named(grant.path, base))
+      local real, real_why = SandboxRules.real(named(grant.path, base))
       if real == nil then return nil, real_why end
       grants[#grants + 1] = { path = real, letters = grant.letters }
     else
@@ -3743,7 +3748,7 @@ local function policy_of(opts: Options): (Rules.Policy | false) | (nil, Failure)
     end
     all[#all + 1] = held
   end
-  local met, why = Rules.intersect(table.unpack(all))
+  local met, why = require("cosmic.sandbox").intersect(table.unpack(all))
   if met == nil then return nil, Failure.within(why, "sandbox: layers") end
   return met
 end
@@ -3998,7 +4003,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     -- starts in.
     -- A value passed through or set by the policy is not left in its place: the start names it or nothing.
     local base, _ = sys.realpath(opts.cwd or ".")
-    local text = if base ~= nil then Rules.held_text(policy, base, Rules.held()) else "" end
+    local text = if base ~= nil then require("cosmic.sandbox").held_text(policy, base, require("cosmic.sandbox").held()) else "" end
     if text ~= "" then
       made.env["COSMIC_SANDBOX_HELD"] = text
     else
@@ -4055,7 +4060,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     end
     prep, channel, early = relay.prep, relay.channel, relay.early
     if channel ~= nil then
-      sandbox.relay = { fd = channel[1], ports = { RelayConfig.http_port, RelayConfig.socks_port } } -- checked: field_fixed, index_may_be_nil
+      sandbox.relay = { fd = channel[1], ports = { require("internal.cosmic.relay_config").http_port, require("internal.cosmic.relay_config").socks_port } } -- checked: field_fixed, index_may_be_nil
     end
     if held.wants_tmp then
       local why = make_tmp(held)
@@ -4259,6 +4264,7 @@ end
 --- and a [`Failure`] for a start refused by the plan, for no policy, and on macOS,
 --- where a Seatbelt profile holds the child instead.
 function Child.layers(argv: {string}, opts: Options): (Rules.Layers) | (nil, Failure)
+  local SandboxRules = require("cosmic.sandbox")
   validate(argv, opts)
   local policy, layered_why = policy_of(opts)
   if policy == nil then return nil, Failure.within(layered_why, "child: layers") end
@@ -4268,7 +4274,7 @@ function Child.layers(argv: {string}, opts: Options): (Rules.Layers) | (nil, Fai
   end
   local held, why = held_to(argv, opts, policy, false)
   if held == nil then return nil, Failure.within(why, "child: layers") end
-  local merged, merge_why = Rules.union(policy)
+  local merged, merge_why = SandboxRules.union(policy)
   if merged == nil then return nil, Failure.within(merge_why, "child: layers") end
   local sandbox = held.sandbox
   local landlock = paths_of(sandbox.grants)
@@ -4327,7 +4333,7 @@ function Child.layers(argv: {string}, opts: Options): (Rules.Layers) | (nil, Fai
   return {
     landlock = landlock, boot = boot, calls = calls, exec_refused = not runs,
     sockets = sockets, namespaces = namespaces, root = sandbox.unveil ~= nil, relay = held.relay or {},
-    loopback = Rules.loopback(merged), rlimits = rlimits,
+    loopback = SandboxRules.loopback(merged), rlimits = rlimits,
   }
 end
 

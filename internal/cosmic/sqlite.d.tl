@@ -41,8 +41,9 @@ local record sqlite
     cancelled: boolean
     timed_out?: boolean
   end
+  --- Why a [`Handle.prepare_result`] failed: a prepare that succeeds
+  --- returns its [`Statement`] alone, with no table made.
   record PrepareResult is Outcome
-    statement: Statement
     code: integer
     extended_code: integer
     reason: string
@@ -133,10 +134,11 @@ local record sqlite
     --- the previous step's failure, in which case the statement is
     --- rewound all the same. See [`Statement.rewind`] to keep the bindings.
     reset: function(Statement): boolean, string
-    --- As [`Statement.reset`], but returns SQLite's codes as
-    --- [`Statement.step_result`] does. A statement stopped before its end
-    --- in autocommit commits at its reset, so a failure there is its own.
-    reset_result: function(Statement): ExecResult
+    --- As [`Statement.reset`], but true with no table made, or the
+    --- failure as [`Statement.step_result`] captures one. A statement
+    --- stopped before its end in autocommit commits at its reset, so a
+    --- failure there is its own.
+    reset_result: function(Statement): boolean | ExecResult
     --- Its handle's [`Handle.wait_ns`].
     wait_ns: function(Statement): integer
     --- Rewinds the statement to run again and keeps every binding, as
@@ -220,16 +222,16 @@ local record sqlite
     wal_result: function(Handle): WalResult
     --- Compiles `sql`, which must hold exactly one statement.
     prepare: function(Handle, sql: string): Statement?, string
-    --- Captures a preparation's outcome before cleanup or another operation.
-    --- Empty, multiple, overlong or NUL-containing SQL raises.
+    --- The statement, or a failure captured before cleanup or another
+    --- operation. Empty, multiple, overlong or NUL-containing SQL raises.
     --- Where the caller can yield and `blocks` is not true, it does not
     --- wait at a lock, as [`Statement.step_result`] does not.
-    prepare_result: function(Handle, sql: string, blocks?: boolean): PrepareResult
+    prepare_result: function(Handle, sql: string, blocks?: boolean): Statement | PrepareResult
     --- As [`prepare_result`], but the statement a [`Statement.release`] of
     --- one prepared from the same SQL kept, where the handle keeps one: a
     --- handle that owns its connection keeps up to 16, and closing it
     --- finalizes them first. A borrowed handle keeps none.
-    prepare_cached_result: function(Handle, sql: string, blocks?: boolean): PrepareResult
+    prepare_cached_result: function(Handle, sql: string, blocks?: boolean): Statement | PrepareResult
     --- How long a call on the handle waits at another connection's lock,
     --- in nanoseconds: 0 for none, and for a borrowed handle.
     wait_ns: function(Handle): integer

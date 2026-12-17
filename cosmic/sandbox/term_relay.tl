@@ -199,7 +199,7 @@ local function write_within(fd: integer, data: string, limit_ms: integer): integ
   local at = 1
   local waited = 0
   while at <= #data do
-    local count, _, errno = sys.write(fd, data:sub(at))
+    local count, _, errno = sys.write(fd, data, at)
     if count ~= nil then
       at = at + count
     elseif errno == sys.EAGAIN then

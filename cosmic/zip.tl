@@ -118,7 +118,7 @@ local record Zip
   --- `close` fails too.
   interface Writer is Stream.ArchiveWriter
     --- Adds a file at `path` with `data` as its body; returns `true`,
-    --- or `false` and a Failure. Refuses a path ending in `/`, which zip reads as a directory.
+    --- or nil and a Failure. Refuses a path ending in `/`, which zip reads as a directory.
     --- A [`Stream.Reader`] body is read in chunks through the deflater
     --- and a running CRC32, so memory stays bounded however long it
     --- is: its sizes and CRC32 follow the data in a data descriptor
@@ -129,12 +129,12 @@ local record Zip
     --- reader is read to its end but not closed.
     add_file: function(self: Writer, path: string, data: string | Stream.Reader, opts?: EntryOptions): (true) | (nil, Failure)
     --- Adds a directory entry at `path`, to which a trailing `/` is
-    --- added if missing. Returns `true`, or `false` and a Failure.
+    --- added if missing. Returns `true`, or nil and a Failure.
     add_dir: function(self: Writer, path: string, opts?: EntryOptions): (true) | (nil, Failure)
     --- Adds a symbolic link at `path` pointing at `target`, as Info-ZIP
     --- does: an entry whose external attributes say S_IFLNK and whose
     --- stored body is the target, which [`Reader`] returns as a
-    --- "symlink" with `linkpath`. Returns `true`, or `false` and a
+    --- "symlink" with `linkpath`. Returns `true`, or nil and a
     --- Failure. Refuses what a reader would refuse to open the archive for:
     --- a target longer than 4096 bytes or holding a NUL byte, and a
     --- path ending in `/`.
@@ -156,7 +156,7 @@ local record Zip
     --- body is still open.
     file_writer: function(self: Writer, path: string, opts?: EntryOptions): (Stream.Writer) | (nil, Failure)
     --- Writes the central directory and closes the underlying
-    --- Stream.Writer, committing it. Returns `true`, or `false` and a Failure.
+    --- Stream.Writer, committing it. Returns `true`, or nil and a Failure.
     close: function(self: Writer): (true) | (nil, Failure)
     --- Abandons the archive: aborts the underlying Stream.Writer.
     abort: function(self: Writer): (true) | (nil, Failure)

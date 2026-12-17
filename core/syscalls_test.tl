@@ -157,6 +157,30 @@ local function test_write_read_and_seek(tmp: string)
   local _, _ = sys.close(fd)
 end
 
+--- A write from an index of its string, and of at most a count, writes
+--- that part as it stands; one past the end writes nothing.
+local function test_write_from_an_index_and_of_a_count(tmp: string)
+  local fd = create(tmp .. "/a")
+  assert(sys.write(fd, "hello, world", 8) == 5)
+  assert(sys.write(fd, "hello, world", 1, 5) == 5)
+  assert(sys.write(fd, "hello, world", 6, 100) == 7)
+  assert(sys.write(fd, "hello, world", 13) == 0)
+  assert(sys.write(fd, "hello, world", 3, 0) == 0)
+  assert(sys.write(fd, "abc", nil, 2) == 2)
+  assert(sys.pread(fd, 100, 0) == "worldhello, worldab")
+  raises(sys.write, fd, "abc", 0)
+  raises(sys.write, fd, "abc", 5)
+  raises(sys.write, fd, "abc", -1)
+  raises(sys.write, fd, "abc", 1, -1)
+  raises(sys.write, fd, "abc", math.maxinteger)
+  raises(sys.write, fd, "abc", math.mininteger)
+  raises(sys.write, fd, "abc", 1.5)
+  assert(sys.write(fd, "xyz", nil, nil) == 3)
+  assert(sys.write(fd, "xyz", 2, math.maxinteger) == 2)
+  assert(sys.pread(fd, 100, 19) == "xyzyz")
+  local _, _ = sys.close(fd)
+end
+
 local function test_read_zero_bytes_is_an_empty_string(tmp: string)
   local fd = create(tmp .. "/a")
   assert(sys.read(fd, 0) == "")
