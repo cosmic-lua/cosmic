@@ -1936,7 +1936,7 @@ end
 --- What a pull request runs where a path it changed reaches the launcher
 --- and startup fixtures (driver.tl changed-paths).
 local function pr_fixtures(part: string): string
-  return "(" .. PR_SKIPS .. " && " .. part .. ") || (github.event_name == 'pull_request' && " ..
+  return "(" .. PR_SKIPS .. " && " .. part .. ") || (github.event_name == 'pull_request' && matrix.part == 'all' && " ..
     "steps.changed.outputs.fixtures != 'skip')"
 end
 local PR_ASSEMBLE <const> = pr_fixtures(ASSEMBLE_PART)
@@ -2788,6 +2788,31 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
     end
   end
   assert(table.concat(gated, " ") == "assemble fixtures", "a pull request gates " .. table.concat(gated, " "))
+  -- Each leg's phases as GitHub would choose them where the paths changed are not known: the step that names them
+  -- runs on linux-x86_64 alone, so macOS's suite job never knows them, and runs its suites and nothing else.
+  local want <const>: {string: string} = {
+    ["linux-x86_64"] = "boot local-suite local-boundary format darwin-suite sandbox assemble fixtures",
+    ["macos-aarch64"] = "boot local-suite local-boundary darwin-suite",
+  }
+  assert(names_of(platform_legs("pr")) == "linux-x86_64 macos-aarch64", "a pull request's legs")
+  for name, leg in pairs(platform_legs("pr")) do
+    local named <const>: {string: Value} = {
+      ["runner.os"] = if leg["image"] == "" then "macOS" else "Linux" end, ["github.event.schedule"] = "",
+      ["steps.changed.outputs.fixtures"] = "", ["steps.ceilings-base.outputs.sha"] = "base",
+    }
+    local ran: mut {string} = {}
+    for _, step in ipairs(steps) do
+      local phase = (step.run or ""):match("cosmic%-ci platform ([%w-]+)")
+      if phase ~= nil and phase ~= "portable-boundary" then
+        local runs: Value = true
+        if step["if"] ~= nil then
+          runs = evaluate("${{ " .. step["if"]! .. " }}", leg, "pull_request", "refs/pull/1/merge", nil, named)
+        end
+        if runs ~= false and runs ~= "" then ran[#ran + 1] = phase end
+      end
+    end
+    assert(table.concat(ran, " ") == want[name], name .. " runs " .. table.concat(ran, " ") .. " on a pull request")
+  end
   local _, at_changed = step_running(steps, "cosmic-ci changed-paths")
   local _, at_assemble = step_running(steps, "cosmic-ci platform assemble")
   assert(at_changed < at_assemble, "the fixtures' gate is read before the step that names the paths changed")

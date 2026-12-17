@@ -534,13 +534,17 @@
           if: "runner.os == 'Linux' && (matrix.part == 'all' || matrix.part == 'suite')",
           run: "cosmic-ci platform sandbox",
         },
-        # A pull request builds them and runs the regressions only where a
-        # path it changed reaches what they check, or where the paths
-        # changed are not known (driver.tl changed-paths).
+        # A pull request builds them and runs the regressions only on its
+        # whole leg (linux-x86_64's, part `all`), where a path it changed
+        # reaches what they check, or where the paths changed are not
+        # known (driver.tl changed-paths). Not on its macOS suite job: the
+        # step that names the paths runs on Linux alone, so there the
+        # paths are never known, and the gate ran them on every pull
+        # request (11 of the job's 26 min).
         {
           name: "build local portable and checked artifacts",
           id: "assemble",
-          if: "(github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'product' || matrix.part == 'portable' || matrix.part == 'regressions' || matrix.part == 'rebuild')) || (github.event_name == 'pull_request' && steps.changed.outputs.fixtures != 'skip')",
+          if: "(github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'product' || matrix.part == 'portable' || matrix.part == 'regressions' || matrix.part == 'rebuild')) || (github.event_name == 'pull_request' && matrix.part == 'all' && steps.changed.outputs.fixtures != 'skip')",
           run: "cosmic-ci platform assemble",
         },
         # What a save of zig's caches would carry that no build of this tree
@@ -552,7 +556,7 @@
         },
         {
           name: "run runtime, launcher, rebuild, and identity regressions",
-          if: "(github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'product' || matrix.part == 'regressions' || matrix.part == 'rebuild')) || (github.event_name == 'pull_request' && steps.changed.outputs.fixtures != 'skip')",
+          if: "(github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'product' || matrix.part == 'regressions' || matrix.part == 'rebuild')) || (github.event_name == 'pull_request' && matrix.part == 'all' && steps.changed.outputs.fixtures != 'skip')",
           run: "cosmic-ci platform fixtures",
         },
         {
