@@ -33,9 +33,8 @@
   # the organization's and the service account's are repository
   # variables. The agent can read the current token file and the job's
   # read-only token, and not the variables that mint GitHub OIDC tokens
-  # (review.tl says why), and the
-  # agent has no budget flag: the cosmic workspace's spend limit is the cap,
-  # with this job's timeout.
+  # (review.tl says why). The agent has no budget flag: the cosmic
+  # workspace's spend limit is the cap, with this job's timeout.
   "on": {
     # Sunday 04:00 UTC: Saturday evening in Los Angeles.
     schedule: [
@@ -89,15 +88,17 @@
         # process of the agent's user is left to reach them.
         {
           name: "end the review's user's processes",
+          id: "end",
           if: "always()",
           run: "sh .github/scripts/review-user.sh end",
         },
 
         # What the review packed (ci/review.tl), whatever the agent's
-        # status: the fixes' branches as a bundle, and their list.
+        # status: the fixes' branches as a bundle, and their list. Only
+        # where no process of the agent's user is left.
         {
           name: "hand the fixes to open",
-          if: "!cancelled()",
+          if: "!cancelled() && steps.end.outcome == 'success'",
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "review-fixes",

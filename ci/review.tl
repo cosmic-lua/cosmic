@@ -193,19 +193,29 @@ end
 --- The pinned driver, as review-user.sh installs it: root's, so the
 --- agent's user cannot change what the next run starts.
 local DRIVER <const> = "/usr/local/bin/cosmic-review-driver"
+--- The system's own, by path: a directory on the runner's PATH that the
+--- agent's user could write would otherwise choose what runs as the
+--- runner's user.
+local SUDO <const> = "/usr/bin/sudo"
+local PKILL <const> = "/usr/bin/pkill"
+local PGREP <const> = "/usr/bin/pgrep"
+--- git run as the agent's user on its tree reads none of the config it
+--- may have left (a core.fsmonitor, hooks), so starts nothing of its own
+--- after its processes ended.
+local GIT_ENV <const> = "/usr/bin/env"
 
 --- What the agent is run as: the pinned driver's own `cosmic agent`, as
 --- `user`, with the environment it is started with (`--preserve-env`;
 --- sudo sets PATH itself), and umask 022: a runner's steps run with 0,
 --- which bin/cosmic refuses for its build directory.
 local function agent(user: string): {string}
-  return { "sudo", "-n", "--preserve-env", "-u", user, "/bin/sh", "-c", 'umask 022 && exec "$@"', "sh", DRIVER,
+  return { SUDO, "-n", "--preserve-env", "-u", user, "/bin/sh", "-c", 'umask 022 && exec "$@"', "sh", DRIVER,
     "agent", "ask", "--model", "opus", "--effort", "high", "--sandbox=off", PROMPT }
 end
 
 --- `argv` run as `user`, with that user's home.
 local function as_user(user: string, argv: {string}): {string}
-  local out: mut {string} = { "sudo", "-n", "-H", "-u", user, "--" }
+  local out: mut {string} = { SUDO, "-n", "-H", "-u", user, "--" }
   for _, word in ipairs(argv) do
     out[#out + 1] = word
   end
@@ -223,12 +233,16 @@ local function ran(host: Review.Host, argv: {string}): boolean
 end
 
 --- Ends every process of `user`, again while one is left: whether none is.
+--- kill(-1) as the user reaches each of its processes under one lock, so
+--- none forks past it; pkill -U also ends one whose real user it is (a
+--- setuid helper it started).
 local function ended(host: Review.Host, user: string): boolean
   for try = 1, KILLS do
     if try > 1 then host.sleep(Clock.seconds(1)) end
-    local _, _ = host.run({ "sudo", "-n", "pkill", "-KILL", "-u", user })
+    local _, _ = host.run({ SUDO, "-n", "-u", user, "--", "/bin/kill", "-KILL", "-1" })
+    local _, _ = host.run({ SUDO, "-n", PKILL, "-KILL", "-U", user })
     -- pgrep exits 1 where it finds no process.
-    local left, _ = host.run({ "pgrep", "-u", user })
+    local left, _ = host.run({ PGREP, "-U", user })
     if left ~= nil and left.code == 1 then return true end
   end
   host.warn("review: processes of " .. user .. " outlived every kill (" .. tostring(KILLS) .. ")")
@@ -285,7 +299,8 @@ function Review.pack(env: {string:string}, host: Review.Host, fixes: string, out
   local list: mut {Review.Fix} = {}
   -- Written by git as the agent's user, in its home, and read back as that user.
   local bundle = home .. "/fixes.bundle"
-  local argv: mut {string} = { "git", "-C", tree, "bundle", "create", bundle, "^refs/remotes/origin/main" }
+  local argv: mut {string} = { GIT_ENV, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "git", "-c", "core.fsmonitor=",
+    "-c", "core.hooksPath=/dev/null", "-C", tree, "bundle", "create", bundle, "^refs/remotes/origin/main" }
   for _, name in ipairs(names) do
     -- Each name is held to fix_name before it is read: no `/`, no `..`.
     local named = ReviewOpen.fix_name(name)
@@ -297,7 +312,8 @@ function Review.pack(env: {string:string}, host: Review.Host, fixes: string, out
     end
     -- A branch the bundle cannot name would fail it, and every fix with it.
     local held = title ~= nil and body ~= nil and named and #list < MOST_FIXES and
-      ran(host, as_user(user, { "git", "-C", tree, "rev-parse", "--quiet", "--verify",
+      ran(host, as_user(user, { GIT_ENV, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "git", "-c",
+        "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-C", tree, "rev-parse", "--quiet", "--verify",
         "refs/heads/weekly-review/" .. name }))
     if title == nil or body == nil or not held then
       host.warn("review: " .. name:sub(1, 80) .. " is not packed: a fix is one of the first " ..
@@ -354,8 +370,12 @@ function Review.review(env: {string:string}, host: Review.Host): integer
     host.warn("review: could not mint the identity token: " .. trouble)
     return 1
   end
+  -- The agent's own sandboxed tests need user namespaces. That opens the
+  -- kernel's namespace code to the agent's user, which may not sudo: a
+  -- local root exploit there would reach the runner's token, a risk the
+  -- review takes for a runner that ends with the job.
   if host.exists(USERNS) and
-      not ran(host, { "sudo", "sysctl", "-qw", "kernel.apparmor_restrict_unprivileged_userns=0" }) then
+      not ran(host, { SUDO, "/usr/sbin/sysctl", "-qw", "kernel.apparmor_restrict_unprivileged_userns=0" }) then
     return 1
   end
   -- Made by review-user.sh, the agent's user's own.
