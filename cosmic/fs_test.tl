@@ -879,6 +879,24 @@ local function test_copy_tree_into_itself_copies_once(tmp: string)
   assert(not assert(Fs.status(from .. "/b/b")).exists, "the copy was copied again")
 end
 
+--- A `to` deeper inside `from` is met by the walk after it is made; the
+--- copy passes over it rather than copying itself until a path is too
+--- long.
+local function test_copy_tree_into_a_deeper_directory_of_itself_copies_once(tmp: string)
+  local from = tmp .. "/a"
+  assert(Fs.mkdirs(from .. "/x/y"))
+  assert(Fs.write(from .. "/x/f", "f"))
+  local copied, trouble = Fs.copy_tree(from, from .. "/x/y/copy")
+  assert(copied, tostring(trouble))
+  assert(assert(Fs.read(from .. "/x/y/copy/x/f")) == "f")
+  assert(assert(Fs.status(from .. "/x/y/copy/x/y")).exists)
+  assert(not assert(Fs.status(from .. "/x/y/copy/x/y/copy")).exists, "the copy was copied again")
+  local sibling, why = Fs.copy_tree(from, from .. "/z")
+  assert(sibling, tostring(why))
+  assert(not assert(Fs.status(from .. "/z/z")).exists)
+  assert(assert(Fs.status(from .. "/z/x/y/copy/x/f")).exists, "an earlier copy is an ordinary directory")
+end
+
 --- A named pipe in the tree stops the copy with its path, rather than
 --- being read, which would wait for a writer.
 local function test_copy_tree_stops_at_a_named_pipe(tmp: string)

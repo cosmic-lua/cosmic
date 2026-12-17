@@ -1526,11 +1526,12 @@ end
 --- and group the source has, where the system lets it: root of a user
 --- namespace, or without CAP_CHOWN, keeps the copy as its own. Each access and modification time is
 --- kept to the nanosecond, as the source's own `lstat` read it before
---- the copy. `to` must not exist yet; each listing is read before its copy
---- is made, so a tree copied into itself is not copied again. Anything
---- else in the tree (a device, a socket, a named pipe) stops the copy
---- with its path, and a copy that stops leaves what it made so far in
---- place.
+--- the copy. `to` must not exist yet. It may lie inside `from`, at any
+--- depth: each directory the copy makes is passed over where the walk
+--- meets it in `from`, so the copy holds `from` as it was, without
+--- itself. An entry that is no file, directory or symbolic link (a
+--- device, a socket, a named pipe) stops the copy with its path, and a
+--- copy that stops leaves what it made so far in place.
 function Fs.copy_tree(from: string, to: string): (true) | (nil, Failure)
   local present, _, number = sys.lstat(to)
   if present ~= nil then
@@ -1541,6 +1542,9 @@ function Fs.copy_tree(from: string, to: string): (true) | (nil, Failure)
   -- The first copy of each file with more than one name, by its source's
   -- device and inode, which a later name of it links to.
   local copied_as: mut {string: string} = {}
+  -- Each directory the copy made, by device and inode: a `to` inside
+  -- `from` is met again by the walk, and copying it would never end.
+  local made_dirs: mut {string: boolean} = {}
   local as_root = sys.geteuid() == 0
   -- Gives `target` the owner of `st`, as root may; one refused EPERM or
   -- EINVAL (an id the namespace does not map) gives no later entry one.
@@ -1559,6 +1563,7 @@ function Fs.copy_tree(from: string, to: string): (true) | (nil, Failure)
     if st == nil then return nil, Failure.system(stat_errno, source) end
     local permissions = st.mode & 0x3ff
     local identity = tostring(st.dev) .. ":" .. tostring(st.ino)
+    if st.kind == "dir" and made_dirs[identity] == true then return true end
     local first = if st.kind == "file" and st.nlink > 1 then copied_as[identity] else nil end
     if first ~= nil then
       -- Its owner, mode and times are the first copy's already.
@@ -1587,6 +1592,9 @@ function Fs.copy_tree(from: string, to: string): (true) | (nil, Failure)
       if entries == nil then return nil, Failure.system(list_errno, source) end
       local made, _, mkdir_errno = sys.mkdir(target, 0x1c0)
       if not made then return nil, Failure.system(mkdir_errno, target) end
+      local made_st, _, made_errno = sys.lstat(target)
+      if made_st == nil then return nil, Failure.system(made_errno, target) end
+      made_dirs[tostring(made_st.dev) .. ":" .. tostring(made_st.ino)] = true
       for _, name in ipairs(sorted_names(entries)) do
         local copied, why = copy(source .. "/" .. name, target .. "/" .. name)
         if not copied then return nil, why end
