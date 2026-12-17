@@ -80,6 +80,8 @@ static struct {
   int by_name;
 } observed;
 
+bool cosmic_store_unfolded;
+
 void cosmic_store_observe_all (const char *why) {
   if (observed.all[0] != '\0') return;
   snprintf(observed.all, sizeof observed.all, "%s", why[0] == '\0' ? "?" : why);
@@ -87,7 +89,9 @@ void cosmic_store_observe_all (const char *why) {
 
 static void observe (const char *name) {
   size_t length = strlen(name);
-  if (length == 0 || length >= OBSERVED_NAME || strchr(name, '\n') != NULL) {
+  /* No module is named "": a read by that name reads none. */
+  if (length == 0) return;
+  if (length >= OBSERVED_NAME || strchr(name, '\n') != NULL) {
     cosmic_store_observe_all("a module name too long to tell");
     return;
   }
@@ -146,6 +150,8 @@ void cosmic_store_observe (const char *name, bool begin) {
 }
 
 void cosmic_store_write_observed (int fd) {
+  if (cosmic_store_unfolded)
+    cosmic_store_observe_all("a process gathered its own processes' reads and took none into its own");
   /* After the header, which the file has from the process's start.
    * Written a line at a time with no allocation, since a child about to
    * exec may share its parent's memory. */
@@ -901,8 +907,8 @@ static int store_meta (lua_State *L) {
   const char *key = luaL_checkstring(L, 1);
   int list = lua_upvalueindex(1);
   lua_Integer count = (lua_Integer)lua_rawlen(L, list);
-  /* The stamps sum every module (internal/build/stamp.tl), and a key of
-   * the rest of the program leaves them out. */
+  /* Two stamps stand for every module's rows, and a key of the rest of
+   * the program leaves them out (internal/build/stamp.tl). */
   if (strcmp(key, "stamp_of") == 0 || strcmp(key, "stamp_extras") == 0)
     cosmic_store_observe_all("it read the program's stamp");
 
@@ -1393,6 +1399,76 @@ static int store_observed (lua_State *L) {
   return 2;
 }
 
+/* Calls `fn` (argument 2) as a read of the binary's modules `names` (a
+ * list, argument 1) alone, and returns what it returns: the queries it
+ * makes of their contents are told as reads of those modules by name,
+ * not of every module ([`observed`]). For the binary's own code that
+ * reads a module's rows through a handle by its name, or a digest of
+ * rows whose outcome no module's contents change (the stamps' check,
+ * cosmic/store.tl's [`Store.stamped`]), with `names` empty. An error in `fn` is
+ * raised again. */
+static int store_observed_as (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  luaL_checktype(L, 2, LUA_TFUNCTION);
+  lua_Integer count = (lua_Integer)lua_rawlen(L, 1);
+  for (lua_Integer i = 1; i <= count; i++) {
+    lua_rawgeti(L, 1, i);
+    if (lua_type(L, -1) != LUA_TSTRING) return luaL_error(L, "observed_as: name %d is no string", (int)i);
+    const char *name = lua_tostring(L, -1);
+    observe(name);
+    lua_pop(L, 1);
+  }
+  lua_settop(L, 2);
+  observed.by_name++;
+  int status = lua_pcall(L, 0, LUA_MULTRET, 0);
+  observed.by_name--;
+  if (status != LUA_OK) return lua_error(L);
+  return lua_gettop(L) - 1;
+}
+
+/* Tells that this process read the modules `names` (a list, argument 1)
+ * by name: for a read through a value that stands for them, as a stamp of
+ * their rows does. It only adds to what is told. */
+static int store_observe (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  lua_Integer count = (lua_Integer)lua_rawlen(L, 1);
+  for (lua_Integer i = 1; i <= count; i++) {
+    lua_rawgeti(L, 1, i);
+    if (lua_type(L, -1) != LUA_TSTRING) return luaL_error(L, "observe: name %d is no string", (int)i);
+    observe(lua_tostring(L, -1));
+    lua_pop(L, 1);
+  }
+  return 0;
+}
+
+/* Tells that this process read every module of its program, for `why`
+ * (argument 1): for a read through a value that stands for all of them,
+ * as a stamp of their rows does. It only adds to what is told. */
+static int store_observe_all (lua_State *L) {
+  cosmic_store_observe_all(luaL_checkstring(L, 1));
+  return 0;
+}
+
+/* Takes into this process's own account what the processes it started
+ * read, as it gathered their reports (internal/build/test_worker.tl):
+ * each of `names` (a list, argument 1) read by name, and `all` (argument
+ * 2), why one read every module, or "". */
+static int store_fold_observed (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  const char *all = luaL_checkstring(L, 2);
+  lua_Integer count = (lua_Integer)lua_rawlen(L, 1);
+  for (lua_Integer i = 1; i <= count; i++) {
+    lua_rawgeti(L, 1, i);
+    if (lua_type(L, -1) != LUA_TSTRING) return luaL_error(L, "fold_observed: name %d is no string", (int)i);
+    const char *name = lua_tostring(L, -1);
+    observe(name);
+    lua_pop(L, 1);
+  }
+  if (all[0] != '\0') cosmic_store_observe_all(all);
+  cosmic_store_unfolded = false;
+  return 0;
+}
+
 /* The paths of the files the runtime holds open for the store, as a list:
  * each database the store searches, then its write-ahead log and its
  * shared-memory file, which SQLite opens beside it. These are the files
@@ -1450,6 +1526,14 @@ static int open_store_module (lua_State *L,
   lua_setfield(L, -2, "paths");
   lua_pushcfunction(L, store_observed);
   lua_setfield(L, -2, "observed");
+  lua_pushcfunction(L, store_observed_as);
+  lua_setfield(L, -2, "observed_as");
+  lua_pushcfunction(L, store_fold_observed);
+  lua_setfield(L, -2, "fold_observed");
+  lua_pushcfunction(L, store_observe_all);
+  lua_setfield(L, -2, "observe_all");
+  lua_pushcfunction(L, store_observe);
+  lua_setfield(L, -2, "observe");
   lua_pushlightuserdata(L, (void *)artifact);
   lua_pushcclosure(L, store_trusted_prefix, 1);
   lua_setfield(L, -2, "trusted_prefix");

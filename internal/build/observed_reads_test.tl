@@ -6,6 +6,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local build_paths = require("internal.build.paths")
 local test_inputs = require("internal.build.test_inputs")
@@ -39,8 +40,8 @@ local function report_of(tmp: string, test: string): worker.Report
   return report
 end
 
---- Starts this program on a script that requires one module of it, which it reads by name. Checking the
---- script also reads every stub's source, so the process tells a read of every module as well.
+--- Starts this program on a script that requires one module of it, which it reads by name, as checking the script
+--- reads the stubs it names.
 local function test_starts_one_that_reads_cbor()
   local started = Test.cosmic({ "-e", "local Cbor = require('cosmic.cbor') assert(Cbor.encode(Cbor.integer(1)) == '\\1')" },
     { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
@@ -79,10 +80,26 @@ local function test_a_process_killed_is_a_read_of_every_module(tmp: string)
   assert(loads.all == "a process's report of its reads was cut short", loads.all)
 end
 
+--- Starts this program on a script that reads the stamp of every module's rows.
+local function test_starts_one_that_reads_a_stamp_of_every_module()
+  local started = Test.cosmic({ "-e", "assert(require('internal.build.stamp').read('stamp_of'))" },
+    { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, tostring(result.stdout))
+end
+
+--- A stamp that stands for every module is a read of every module, though the stamps' check reads none.
+local function test_a_stamp_of_every_module_is_a_read_of_every_one(tmp: string)
+  local report = report_of(tmp, "test_starts_one_that_reads_a_stamp_of_every_module")
+  local loads = assert(report.child_loads, "the report says nothing of what was read")
+  assert(loads.all == "it read the program's stamp_of", loads.all)
+end
+
 local function test_a_process_tells_the_modules_it_read(tmp: string)
   local report = report_of(tmp, "test_starts_one_that_reads_cbor")
   local loads = assert(report.child_loads, "the report says nothing of what was read")
   assert(loads.processes >= 1, "no process told what it read")
+  assert(loads.all == "", "a process read every module: " .. loads.all)
   local read: mut {string:boolean} = {}
   for _, name in ipairs(loads.modules) do
     read[name] = true
@@ -109,6 +126,28 @@ local function test_this_process_tells_what_it_read()
   end
   assert(all ~= "" or seen["internal.build.test_worker"] == true,
     "no module is told, nor a read of every one: " .. table.concat(names, ", "))
+end
+
+--- What the processes it started read is this process's too, once it takes it in.
+local function test_a_process_takes_in_what_its_processes_read()
+  worker.fold({ processes = 1, modules = { "cosmic.cbor" }, all = "" })
+  local read: mut {string:boolean} = {}
+  for _, name in ipairs(worker.observed().modules) do
+    read[name] = true
+  end
+  assert(read["cosmic.cbor"] == true, "what a process read was not taken in")
+end
+
+--- A read through a value that stands for modules, as a stamp of their rows does, is told as theirs.
+local function test_a_read_through_a_stamp_is_told()
+  Store.reads_modules({ "cosmic.json" })
+  local read: mut {string:boolean} = {}
+  for _, name in ipairs(worker.observed().modules) do
+    read[name] = true
+  end
+  assert(read["cosmic.json"] == true, "a module read through a stamp was not told")
+  Store.reads_every_module("a test told it")
+  assert(worker.observed().all ~= "", "a read of every module through a stamp was not told")
 end
 
 --- What a report says of the reads goes through its text and back, and a process's account cut short is a read

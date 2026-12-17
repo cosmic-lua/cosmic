@@ -87,6 +87,25 @@ local record store
   --- in place of every module (internal/build/test_worker.tl).
   observed: function(): {string}, string
 
+  --- Calls `fn` as a read of the binary's modules `names` alone, and returns what it returns: its queries of their
+  --- contents are told as reads of those by name ([`observed`]), not of every module. For the binary's own code that
+  --- reads one module's rows through a handle by its name, or, with `names` empty, a digest of rows whose outcome no
+  --- module's contents change ([`Store.stamped`]). Raises what `fn` raises.
+  observed_as: function<T>(names: {string}, fn: function(): T): T
+
+  --- Takes into this process's own account ([`observed`]) what the processes it started read, as it gathered their
+  --- reports: each of `names` read by name, and `all`, why one read every module, or "". Until it does, a process
+  --- that gathers them tells a read of every module.
+  fold_observed: function(names: {string}, all: string)
+
+  --- Tells that this process read every module of its program, for `why`: for a read through a value that stands
+  --- for all of them, as a stamp of their rows does. It only adds to what is told ([`observed`]).
+  observe_all: function(why: string)
+
+  --- Tells that this process read the modules `names` by name: for a read through a value that stands for them, as a
+  --- stamp of their rows does. It only adds to what is told ([`observed`]).
+  observe: function(names: {string})
+
   --- Private retained-artifact capability. Only trusted internal.build.artifact receives
   --- this raw table; cosmic.store deliberately exposes no wrapper for it.
   trusted_prefix: function(): string?, string

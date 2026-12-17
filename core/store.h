@@ -80,6 +80,11 @@ void cosmic_store_write_observed (int fd);
  * program, for `why`, unless it already does for another reason. */
 void cosmic_store_observe_all (const char *why);
 
+/* Set while this process gathers the reports of what the processes it
+ * starts read and has not taken them into its own (the store's
+ * `fold_observed`): what it tells then is a read of every module. */
+extern bool cosmic_store_unfolded;
+
 /* With `begin`, tells that this process reads module `name` by name, and
  * that the queries of its database's contents until the call without
  * `begin` are that read, not a read of every module. */

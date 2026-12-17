@@ -28,6 +28,7 @@
 local Env = require("cosmic.env")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
+local StampRows = require("internal.cosmic.stamp_rows")
 local Warm = require("internal.build.warm")
 
 local record stamp
@@ -42,12 +43,7 @@ local record stamp
   --- `db` cannot be read.
   content: function(db: Sqlite.Handle): string?, string
 
-  --- SQL for the rows of `tbl` (those `where` keeps, where given), each as `expr` reads it, in the order `order`
-  --- names, joined by newlines: "" for none. What a digest of a database's rows hashes. The rows are ordered by a
-  --- subquery the join reads in turn, not by an `ORDER BY` of the `group_concat` itself, which SQLite sorts in a
-  --- temporary B-tree whatever order its scan gives: a table read by its primary key costs no sort, and the digest of
-  --- the binary's own rows (`content`), which every process takes, in less than half the time (7.5 ms to 3.3 ms
-  --- on the tool's own, 2026-12). The text is the same either way (internal/build/stamp_test.tl).
+  --- SQL for the rows of `tbl` each as `expr` reads it, joined ([`internal.cosmic.stamp_rows`]'s `joined`).
   joined: function(expr: string, tbl: string, order: string, where?: string): string
 
   --- The stamp `key` of `db`, by default the running binary's own
@@ -69,21 +65,11 @@ local record stamp
   carried: function(): boolean
 end
 
-stamp.of = "stamp_of"
+stamp.of = StampRows.of
 
-function stamp.joined(expr: string, tbl: string, order: string, where?: string): string
-  return "coalesce((SELECT group_concat(x, char(10)) FROM (SELECT " .. expr .. " AS x FROM " .. tbl ..
-    (if where ~= nil then " WHERE " .. where else "" end) .. " ORDER BY " .. order .. ")), '')"
-end
+stamp.joined = StampRows.joined
 
-local joined = stamp.joined
-
-local content_sql <const> = "SELECT lower(hex(sha256(" ..
-  joined("key || '=' || value", "meta", "key", "key IN ('compiled_by', 'runtime_basis')") .. " || char(10, 10) || " ..
-  joined("path || ' ' || kind || ' ' || hex(source_hash)", "modules", "path") .. " || char(10, 10) || " ..
-  joined("path || ' ' || requires", "imports", "path, requires") .. " || char(10, 10) || " ..
-  joined("path || ' ' || requires", "decl_imports", "path, requires") .. " || char(10, 10) || " ..
-  joined("path || ' ' || hex(sha256(inflate(source)))", "decls", "path") .. ")))"
+local content_sql <const> = StampRows.content
 
 function stamp.content(db: Sqlite.Handle): string?, string
   local rows, trouble = db:rows(content_sql)
@@ -125,7 +111,8 @@ function stamp.carried(): boolean
   if is_bound == nil then
     local databases = Store.databases()
     local binary = databases[#databases]
-    is_bound = binary ~= nil and bound(binary)
+    -- Checked as a read of no module ([`Store.stamped`]), so a test's key can hold only the modules it read.
+    is_bound = binary ~= nil and Store.stamped()
     own.bound = is_bound
   end
   return is_bound
@@ -157,6 +144,13 @@ function stamp.read(key: string, db?: Sqlite.Handle): string?
     local databases = Store.databases()
     local binary = databases[#databases]
     if binary ~= nil then value = meta_of(binary, key) end
+    -- `stamp_of` stands for every module's rows, and a key of the rest of the program leaves it out
+    -- (internal/build/declared_key.tl's `not_stamps`); `stamp_extras`, left out too, holds a row of each module, and
+    -- its reader tells those it keeps ([`internal.build.test_key`]'s `extras_digest`); the others are held in that
+    -- rest.
+    if value ~= nil and key == stamp.of then
+      Store.reads_every_module("it read the program's " .. key)
+    end
   end
   if value == "" then value = nil end
   own.read[key] = value or ""
