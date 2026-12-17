@@ -189,7 +189,8 @@ local FORMS <const>: {string: function(n: integer): string} = {
   end,
   ["a run of assignments where many places are narrowed"] = function(n: integer): string
     -- Each assignment takes away the facts rooted in the local it assigns, none of the narrowed fields: finding which
-    -- facts those are must not walk every narrowed place.
+    -- facts those are must not walk every narrowed place. `x` and the `y`s are never narrowed themselves, or each
+    -- assignment would walk the facts to take theirs away.
     local out: mut {string} = { "local record R\n" }
     local tests: mut {string} = {}
     for i = 1, n * 20 do

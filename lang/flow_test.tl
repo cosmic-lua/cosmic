@@ -79,6 +79,27 @@ local function test_a_state_of_many_narrowed_places_keeps_each_fact_and_shares_t
   assert(not Flow.has_facts(Flow.assign(last, 1, nil)))
 end
 
+local function test_an_assignment_takes_away_the_facts_of_its_local_from_a_merged_level_and_none_of_another()
+  -- A field of local 1 first, then many of local 2: the first fact ends up merged into the oldest level, whose roots
+  -- must still name local 1.
+  local f = narrowed(Flow.start(), "1.a")
+  for i = 1, 40 do
+    f = narrowed(f, "2.f" .. tostring(i))
+  end
+  assert(Flow.get(f, "1.a") ~= nil)
+  local assigned = Flow.assign(f, 1, nil)
+  assert(Flow.get(assigned, "1.a") == nil, "the fact of the assigned local is gone")
+  assert(Flow.get(assigned, "2.f1") ~= nil and Flow.get(assigned, "2.f40") ~= nil, "the other local's facts stay")
+  -- A local no level names is answered with the state as it is, and walks none of the facts.
+  local before = Flow.visits()
+  assert(Flow.assign(f, 3, nil) == f)
+  assert(Flow.visits() - before < 40, "a local with no facts walks the levels, not the facts")
+  -- A local whose id is a prefix of another's (1 and 12) is told apart from it.
+  local g = narrowed(narrowed(Flow.start(), "12.b"), "2.c")
+  assert(Flow.assign(g, 1, nil) == g)
+  assert(Flow.get(Flow.assign(g, 12, nil), "12.b") == nil)
+end
+
 local function test_a_join_keeps_the_places_both_edges_hold_whichever_holds_fewer()
   local base = narrowed(narrowed(Flow.start(), "1.a"), "1.b")
   local many = base
