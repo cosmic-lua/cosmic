@@ -1,5 +1,5 @@
---- The statements a handle keeps for its SQL to run again: [`Sqlite.Handle.run`], [`Sqlite.Handle.rows`] and
---- [`Sqlite.Handle.map`] take one a release of the same SQL kept ([`raw_sqlite.Handle.prepare_cached_result`]) and give it
+--- The statements a handle keeps for its SQL to run again: [`Sqlite.Handle.run`], [`Sqlite.Handle.rows`],
+--- [`Sqlite.Handle.map`] and [`Sqlite.Handle.query`] take one a release of the same SQL kept ([`raw_sqlite.Handle.prepare_cached_result`]) and give it
 --- back when done ([`raw_sqlite.Statement.release`]), rewound and with its bindings cleared.
 local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
@@ -95,6 +95,32 @@ local function test_a_map_that_runs_its_own_sql_again_reads_every_row()
     return r:integer(1) * 10 + #inner
   end))
   assert(#counts == 3 and counts[1] == 13 and counts[3] == 33, table.concat(counts, ","))
+  assert(db:close())
+end
+
+--- A query's statement goes back to the handle when the query ends, read out or closed early, and the next query of
+--- the same SQL takes it: SQLite's prepare is skipped, so a table dropped since fails at the first read, not at
+--- `query`.
+local function test_a_query_gives_its_statement_back()
+  local db = fresh()
+  assert(db:run("INSERT INTO t (id, name) VALUES (1, 'a'), (2, 'b')"))
+  local sql = "SELECT name FROM t ORDER BY id"
+  do
+    local q <close> = assert(db:query(sql))
+    assert(assert(q:read()):text(1) == "a")
+  end
+  local again <close> = assert(db:query(sql))
+  local names: mut {string} = {}
+  for row in again:each() do
+    names[#names + 1] = row:text(1)
+  end
+  assert(table.concat(names, ",") == "a,b", "the statement was rewound: " .. table.concat(names, ","))
+  assert(db:exec("DROP TABLE t"))
+  local gone, why = db:query(sql)
+  assert(gone ~= nil, "the kept statement is taken without a prepare: " .. tostring(why))
+  local row, failure = gone:read()
+  assert(row == nil and tostring(failure):find("no such table", 1, true) ~= nil, tostring(failure))
+  local _, _ = gone:close()
   assert(db:close())
 end
 
