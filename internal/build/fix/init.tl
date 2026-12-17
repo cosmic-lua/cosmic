@@ -66,6 +66,7 @@ local flow = require("internal.build.flow")
 local laid = require("internal.build.fix.laid")
 local FixRead = require("internal.build.fix.read")
 local ReadMemo = require("internal.build.fix.read_memo")
+local ReadFan = require("internal.build.fix.read_fan")
 local FixRewrites = require("internal.build.fix.rewrites")
 local Format = require("internal.build.fix.format")
 local link_files = require("internal.build.link_files")
@@ -1704,6 +1705,18 @@ local function lay_out_teal(ctx: Fix)
     local prepared, _ = check_memo.prepare(memo, READS, true)
     reads_kept = prepared
     read_salt = ReadMemo.salt(assert(ctx.root))
+  end
+  -- A run over the whole tree reads, in copies, the files laid out as they stand that the memo holds no read of.
+  if reads_kept and plurals ~= nil and kept ~= nil then
+    local due: mut {{string}} = {}
+    for _, pair in ipairs(pairs_of) do
+      local file, source = pair[1] or "", pair[2] or ""
+      local key = check_memo.key(read_salt, "tl", file .. "\0" .. source)
+      if check_memo.get(assert(memo), READS, key) == nil and laid.known(kept, source, file) then
+        due[#due + 1] = { file, source, key }
+      end
+    end
+    local _ = ReadFan.fan(assert(memo), READS, due)
   end
   local unlaid: mut {string} = {}
   local unlaid_diff: mut {string:string} = {}

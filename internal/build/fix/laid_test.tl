@@ -122,6 +122,7 @@ local function test_a_fan_keeps_the_files_its_copies_found_laid_out()
   local answered = laid.fan(kept, files)
   fanout.least, fanout.meminfo = least, meminfo
   assert(answered == #files, "the copies answered " .. tostring(answered))
+  assert(laid.known(kept, "local x1 = 1\n", "a1.tl") and not laid.known(kept, "local   y=1\n", "unlaid.tl"))
   for index = 1, 8 do
     assert(held(kept, "tl", "local x" .. tostring(index) .. " = 1\n"), "a file laid out was not kept")
   end
