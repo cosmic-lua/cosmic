@@ -601,27 +601,56 @@ local function final_begun(buf: string): boolean
   return at <= #buf
 end
 
+--- Whether `buf` holds the whole head of a final reply that closes the
+--- connection (`Connection: close`, or HTTP/1.0 without keep-alive): one
+--- that leaves it open waits for the rest of the body, which a client
+--- that stopped there would never send, so its next request would be read
+--- as that body.
+local function final_closes(buf: string): boolean
+  if not final_begun(buf) then return false end
+  local at = 1
+  while buf:find("^HTTP/%d%.%d 1%d%d ", at) ~= nil do
+    local _, stop = buf:find("\r\n\r\n", at, true)
+    at = assert(stop, "final_begun found every interim reply whole") + 1
+  end
+  local _, stop = buf:find("\r\n\r\n", at, true)
+  if stop == nil then return false end
+  local head = buf:sub(at, stop):lower()
+  local closes = head:find("\r\nconnection:[ \t]*[^\r]*close") ~= nil
+  if head:find("^http/1%.0 ") ~= nil then
+    return closes or head:find("\r\nconnection:[ \t]*[^\r]*keep%-alive") == nil
+  end
+  return closes
+end
+
 --- How much of a request goes out between looks for the server's reply.
 local SEND_SLICE <const> = 64 * 1024
 
---- Writes `bytes`, stopping where the server has responded already, and
---- answers false and why where a write failed. A server refusing a body
---- (413) responds at once, reads a bounded amount more and closes, and a
---- close with bytes unread resets the connection, which on BSD discards
---- the reply from the client's buffer. So the reply is looked for between
---- slices: a refusal sent while the server still drains is read before
---- its reset. An interim reply (`100 Continue`) is kept and the body goes
---- on.
--- TODO: a refusal the server sends only after more than it drains
--- (cosmic/http/server.tl's `linger`), or one whose reset meets the first
--- slice's write, can still be lost on BSD; reading the reply before the
--- first write, or half-closing instead of resetting, would close that.
+--- Writes `bytes`, stopping where the server has answered already with a
+--- reply that closes the connection, and answers false and why where a
+--- write failed. A server refusing a body (413) responds at once, reads a
+--- bounded amount more and closes, and a close with bytes unread resets
+--- the connection, which on BSD discards the reply from the client's
+--- buffer. So the head (where it fits in one slice) goes out alone, and the
+--- reply is looked for after it and between slices of the body: a refusal
+--- already there when the head is written is read before any of the body
+--- is, and one sent while the server still drains is read before its
+--- reset. An interim reply (`100 Continue`), or a final one that keeps the
+--- connection open and so waits for the body, is kept and the body goes on.
+-- TODO: the look between slices waits for none, so a refusal the server
+-- sends a moment later is read only at a later look or after the whole
+-- request; it can still be lost on BSD where the server's `linger`
+-- (cosmic/http/server.tl) ends on its time, not its bytes, before that
+-- look. A look that waits a little for the reply would close that.
 local function send_until_answered(lb: Testing.Loopback, bytes: string): (true) | (nil, Failure)
+  local _, head_end = bytes:find("\r\n\r\n", 1, true)
   local from = 1
   while from <= #bytes do
-    local sent, why = lb.conn:write(bytes:sub(from, from + SEND_SLICE - 1))
+    local to = from + SEND_SLICE - 1
+    if from == 1 and head_end ~= nil and head_end < to then to = head_end end
+    local sent, why = lb.conn:write(bytes:sub(from, to))
     if not sent then return nil, why end
-    from = from + SEND_SLICE
+    from = to + 1
     if from <= #bytes then
       -- A wait of none still yields the run, so the server's task reads.
       lb.conn:set_timeout(0)
@@ -629,7 +658,7 @@ local function send_until_answered(lb: Testing.Loopback, bytes: string): (true) 
       lb.conn:set_timeout(lb.timeout_ns)
       if piece is string then
         lb.buf = lb.buf .. piece
-        if final_begun(lb.buf) then return true end
+        if final_closes(lb.buf) then return true end
       elseif piece == false or read_why == nil or read_why.kind ~= "timeout" then
         return true
       end
