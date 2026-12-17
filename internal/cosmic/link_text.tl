@@ -863,6 +863,20 @@ function link_text.untagged(text: string): string
   return (table.concat(out, "\n"):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
+--- The SQL of the text `column` holds with each `@entry <who calls it>`
+--- line left out, as [`link_text.untagged`] leaves it out, less its
+--- trimming: for an index of the words a reader is shown. A text with no
+--- such line is the column's own.
+function link_text.untagged_sql(column: string): string
+  -- `instr` first: the GLOBs cost five times a plain scan over every row, and few rows have a tag.
+  return "(CASE WHEN instr(" .. column .. ", '@entry ') = 0 OR (" .. column .. " NOT GLOB '@entry ?*' AND " ..
+    column .. " NOT GLOB ('*' || char(10) || '@entry ?*')) THEN " .. column .. " ELSE (WITH RECURSIVE line(n, said, rest) AS (SELECT 0, '', " .. column ..
+    " || char(10) UNION ALL SELECT n + 1, substr(rest, 1, instr(rest, char(10)) - 1), " ..
+    "substr(rest, instr(rest, char(10)) + 1) FROM line WHERE rest <> '') " ..
+    "SELECT coalesce(group_concat(said, char(10) ORDER BY n), '') FROM line WHERE n > 0 AND " ..
+    "said NOT GLOB '@entry ?*') END)"
+end
+
 -- link_text.unlinked, of a text with no tag.
 local function shown_links(text: string): string
   if not link_text.may_link(text) then

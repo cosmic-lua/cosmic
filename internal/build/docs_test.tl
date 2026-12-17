@@ -1094,6 +1094,47 @@ local function test_searches_the_documentation_for_words(dir: string)
   assert(#none == 0)
 end
 
+--- A doc's `@entry` line, a tag for the dead-code check that no reader is shown, is no part of what a search matches:
+--- words only the tag says find nothing, and the doc's own words still find it.
+local function test_a_search_does_not_match_the_entry_tag(dir: string)
+  local db = built(dir, {
+    ["lib/hosted.tl"] = source(
+      "--- Hosted calls.",
+      "local record Hosted",
+      "end",
+      "",
+      "--- Reads a ledger.",
+      "---",
+      "--- @entry an agent's snippet calls it by name",
+      "function Hosted.ledger(): string",
+      "  return \"\"",
+      "end",
+      "",
+      "--- @entry emitted code calls it",
+      "--- Counts the tallies.",
+      "function Hosted.tally(): integer",
+      "  return 0",
+      "end",
+      "",
+      "return Hosted"),
+  })
+  for _, words in ipairs({ "snippet", "agent snippet", "emitted" }) do
+    local found = assert(Doc.lookup(view({ db }), words))
+    assert(#found == 0, words .. ": " .. tostring(#found) .. " " .. tostring(found[1] and support.nth(found, 1).symbol))
+  end
+  local ledger = assert(Doc.lookup(view({ db }), "ledger reads"))
+  assert(#ledger == 1 and support.nth(ledger, 1).symbol == "ledger", tostring(#ledger))
+  local tally = assert(Doc.lookup(view({ db }), "counts tallies"))
+  assert(#tally == 1 and support.nth(tally, 1).symbol == "tally", tostring(#tally))
+  -- Nor is a word only the tag says one a misspelling may have meant.
+  local rows = assert(db:rows("SELECT word FROM docs_words WHERE word IN ('snippet', 'emitted', 'ledger')"))
+  local listed: mut {string} = {}
+  for _, row in ipairs(rows) do
+    listed[#listed + 1] = row:text(1)
+  end
+  assert(table.concat(listed, ",") == "ledger", table.concat(listed, ","))
+end
+
 --- A search stems its words, so "writing" finds a comment that says
 --- "Writes". When no member carries every word, the closest ones follow:
 --- those with at least half of them, and never on one word alone.
