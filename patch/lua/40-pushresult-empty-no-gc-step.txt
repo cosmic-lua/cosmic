@@ -1,0 +1,10 @@
+file: src/lauxlib.c
+note: luaL_pushresult charges the collector with the result's length, and lua_gc reads a charge of 0 as "run one basic step", which clears a stopped collector's stop for the step and, with patch 25, runs pending finalizers. A boxed buffer that ends empty, such as sys.read's 64 KiB room at end of file, so ran a step on every empty read: 30-40 us each, against 0.2 us for a read that asked 1 KiB. An empty result made nothing to collect, so it charges nothing. Finalizers still run at the next call that is not inert (patch 26).
+--- find
+    lua_closeslot(L, -2);  /* close the box */
+    lua_gc(L, LUA_GCSTEP, len);
+--- replace
+    lua_closeslot(L, -2);  /* close the box */
+    if (len > 0)
+      lua_gc(L, LUA_GCSTEP, len);
+--- end
