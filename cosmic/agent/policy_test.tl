@@ -369,22 +369,22 @@ local function test_a_held_dot_git_goes_with_the_last_run()
   local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
   assert(allows(p, dir .. "/.git", "r") and not allows(p, dir .. "/.git/config", "c"))
   local second = assert(Policy.hold_git(dir, locks))
-  Policy.release_git(first)
+  assert(#Policy.release_git(first) == 0)
   assert(Fs.status(dir .. "/.git")!.is_dir, "another run still holds it")
-  Policy.release_git(second)
+  assert(#Policy.release_git(second) == 0)
   assert(not Fs.status(dir .. "/.git")!.exists, "the last run removes it")
   -- One of the person's own, empty or not, stays.
   assert(Fs.mkdirs(dir .. "/.git"))
-  Policy.release_git((assert(Policy.hold_git(dir, locks))))
+  assert(#Policy.release_git((assert(Policy.hold_git(dir, locks)))) == 0)
   assert(Fs.status(dir .. "/.git")!.is_dir, "an empty .git that was there stays")
   local filled = scratch()
   local held = assert(Policy.hold_git(filled, locks))
   assert(Fs.write(filled .. "/.git/HEAD", "ref: refs/heads/main\n"))
-  Policy.release_git(held)
+  assert(#Policy.release_git(held) == 0)
   assert(Fs.status(filled .. "/.git/HEAD")!.exists, "a .git that holds anything stays")
   -- Its marker went with it: emptied later, it is the person's, and a later run leaves it.
   assert(Fs.remove(filled .. "/.git/HEAD"))
-  Policy.release_git((assert(Policy.hold_git(filled, locks))))
+  assert(#Policy.release_git((assert(Policy.hold_git(filled, locks)))) == 0)
   assert(Fs.status(filled .. "/.git")!.is_dir)
 end
 
@@ -416,6 +416,42 @@ local function test_a_repository_below_the_working_directory_is_held()
     table.concat(said, "\n"))
   -- What was there before stays as it was.
   assert(Fs.status(dir .. "/old/.git")!.is_dir and Fs.status(dir .. "/bare/HEAD")!.exists)
+end
+
+--- git takes a directory for a bare repository by less than a HEAD beside the directories objects and refs: a
+--- `commondir` that names where they are, or objects and refs that are files it may search; and a `.git` link that
+--- was there may be swapped for a directory of a command's own. Each is taken aside at the run's end (review of
+--- the D101 fix), and a `.git` link that leads nowhere, which no cap can hold, refuses the run.
+local function test_a_repository_git_finds_otherwise_is_held()
+  local dir, locks, away = scratch(), scratch(), scratch()
+  assert(Fs.mkdirs(dir .. "/linked"))
+  assert(Fs.mkdirs(away .. "/repo/hooks"))
+  assert(sys.symlink(away .. "/repo", dir .. "/linked/.git"))
+  -- The working directory is itself bare.
+  assert(Fs.mkdirs(dir .. "/objects"))
+  assert(Fs.mkdirs(dir .. "/refs"))
+  assert(Fs.write(dir .. "/HEAD", "ref: refs/heads/main\n"))
+  local held = assert(Policy.hold_git(dir, locks))
+  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+  assert(not allows(p, away .. "/repo/hooks/pre-commit", "c"), "a .git link is capped where it leads")
+  local planted = bash("mkdir -p by_common/store/objects by_common/store/refs && " ..
+      "printf 'ref: refs/heads/x\\n' > by_common/HEAD && echo store > by_common/commondir && " ..
+      "mkdir by_files && touch by_files/objects by_files/refs && chmod +x by_files/objects by_files/refs && " ..
+      "printf 'ref: refs/heads/x\\n' > by_files/HEAD && " ..
+      "rm linked/.git && mkdir -p linked/.git/hooks && printf x > linked/.git/hooks/pre-commit && " ..
+      "echo store > commondir", dir, p)
+  assert(not planted.is_error, planted.text)
+  local said = Policy.release_git(held)
+  assert(#said == 4, table.concat(said, "\n"))
+  for _, path in ipairs({ "HEAD", "by_common/HEAD", "by_files/HEAD", "linked/.git" }) do
+    assert(Fs.status(dir .. "/" .. path .. ".refused")!.exists and not Fs.status(dir .. "/" .. path)!.exists, path)
+  end
+  -- A .git link that leads nowhere cannot be capped.
+  local dangling = scratch()
+  assert(Fs.mkdirs(dangling .. "/sub"))
+  assert(sys.symlink(dangling .. "/nowhere", dangling .. "/sub/.git"))
+  local refused, why = Policy.of(dangling, { mode = "write", network = false, grants = {} })
+  assert(refused == nil and why:find("leads nowhere", 1, true) ~= nil, why)
 end
 
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.
