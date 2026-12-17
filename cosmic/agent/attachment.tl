@@ -157,7 +157,7 @@ end
 local function blocks(messages: {Json.Value}, each: function(block: {string: Json.Value}): boolean): boolean
   local function walk(content?: Json.Value): boolean
     for _, b in ipairs(Json.array_of(content) or {}) do
-      local block, _ = Json.to_object(b)
+      local block = Json.object_of(b)
       if block ~= nil then
         if each(block) then return true end
         if block["type"] == "tool_result" and walk(block["content"]) then return true end
@@ -166,7 +166,7 @@ local function blocks(messages: {Json.Value}, each: function(block: {string: Jso
     return false
   end
   for _, entry in ipairs(messages) do
-    local message, _ = Json.to_object(entry)
+    local message = Json.object_of(entry)
     if walk(message and message["content"]) then return true end
   end
   return false

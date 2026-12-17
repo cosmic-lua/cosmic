@@ -1455,13 +1455,13 @@ local function test_sqlite_captured_operations_release_every_refused_allocation(
   for _, sql in ipairs({ "SELECT ?1", "SELECT 1; SELECT * FROM missing" }) do
     local ended = AllocationFixture.under_every_failure(function()
       local prepared = db.connection:prepare_result(sql)
-      if prepared.statement ~= nil then -- checked: compare_disjoint
-        local statement = prepared.statement
+      if prepared is raw_sqlite.PrepareResult then
+        assert(prepared.code ~= Sqlite.OK)
+      else
+        local statement = prepared
         assert(statement:bind_values_result({ { text = "hello" } }).code == Sqlite.OK)
         assert(statement:step_result() == "row")
         statement:finalize()
-      else
-        assert(prepared.code ~= Sqlite.OK)
       end
     end)
     assert(ended > 0)
@@ -1474,7 +1474,8 @@ local function test_sqlite_captured_operations_release_every_refused_allocation(
     { texts = { "a", "bb" } }, { blobs = { "\0", "" } } }
   for _, list in ipairs(lists) do
     local ended = AllocationFixture.under_every_failure(function()
-      local statement = assert(db.connection:prepare_result("SELECT count(*) FROM carray(?1)").statement)
+      local statement = db.connection:prepare_result("SELECT count(*) FROM carray(?1)")
+      if statement is raw_sqlite.PrepareResult then error(statement.reason) end
       assert(statement:bind_values_result({ list }).code == Sqlite.OK)
       assert(statement:step_result() == "row")
       statement:finalize()

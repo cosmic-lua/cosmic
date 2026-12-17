@@ -31,11 +31,13 @@ local function test_open_and_prepare_outcomes_outlive_cleanup(tmp: string)
   assert(missing.message ~= "" and missing.kind ~= "cancelled" and not assert(Fs.status(tmp .. "/absent")).exists)
   local db = assert(open(":memory:", { writable = true }))
   local failed = db:prepare_result("SELECT 1; SELECT * FROM missing")
-  assert(failed.statement == nil and failed.code == 1 and failed.reason ~= "") -- checked: compare_disjoint
+  assert(failed is sqlite.PrepareResult and failed.code == 1 and failed.reason ~= "")
   local reason = failed.reason
   local prepared = db:prepare_result("SELECT 2")
-  assert(prepared.code == Sqlite.OK and prepared.reason == "")
-  prepared.statement:finalize()
+  if prepared is sqlite.PrepareResult then
+    error("a prepare that succeeds returns its statement alone")
+  end
+  prepared:finalize()
   assert(db:close(), "tail failure retained the first statement")
   assert(failed.code == 1 and failed.reason == reason and missing.code == 14)
 end
