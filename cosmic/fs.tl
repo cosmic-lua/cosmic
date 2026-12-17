@@ -218,7 +218,7 @@ local class Dir
     end
     local at = 1
     while wrote and at <= #data do
-      local put, put_why, put_errno = sys.write(fd, if at == 1 then data else data:sub(at) end)
+      local put, put_why, put_errno = sys.write(fd, data, at)
       if put == nil then
         wrote, write_why, write_errno = false, put_why, put_errno
       elseif put == 0 then
@@ -487,9 +487,7 @@ end
 local function write_all(fd: integer, data: string, blame: string): (true) | (false, string, integer)
   local at = 1
   while at <= #data do
-    -- The whole string the first time, rather than a copy of it.
-    local rest = if at == 1 then data else data:sub(at) end
-    local put, trouble, errno = sys.write(fd, rest)
+    local put, trouble, errno = sys.write(fd, data, at)
     if put == nil then
       return false, trouble, errno
     end

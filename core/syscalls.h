@@ -192,14 +192,19 @@ COSMIC_SYSCALL(read, 2);
 COSMIC_SYSCALL(pread, 3);
 
 /*
- * --- Writes bytes and returns how many went out.
+ * --- Writes bytes and returns how many went out. With `from`, the
+ * --- bytes start at that index of `data` (1 is its first, one past its
+ * --- end writes none); with `count`, at most that many go: a big string
+ * --- is written in parts as it stands, with no copy of each part.
  * ---@param fd integer the descriptor to write
  * ---@param data string the bytes to write
+ * ---@param from? integer the index of the first byte to write (1)
+ * ---@param count? integer the most bytes to write (all from `from`)
  * ---@return integer|nil written how many bytes went out, or nil on failure
  * ---@return string error what went wrong, when written is nil
  * ---@return integer errno the error number, when written is nil
  */
-COSMIC_SYSCALL(write, 2);
+COSMIC_SYSCALL(write, 4);
 
 /*
  * --- Moves a descriptor's offset and returns the new one.
