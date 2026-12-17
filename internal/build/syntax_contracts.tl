@@ -277,12 +277,12 @@ end
 
 --- Element `position` of `list`, a position taken from its bounds or from a walk that visited it.
 local function nth<T>(list: {T}, position: integer): T
-  return (assert(list[position], "a position is within the list"))
+  return (must(list[position], "a position is within the list"))
 end
 
 --- The value kept under `key` in `map`, a key set before it is read.
 local function known<K is Key, V>(map: {K: V}, key: K): V
-  return (assert(map[key], "the key was set before it is read"))
+  return (must(map[key], "the key was set before it is read"))
 end
 
 --- The count of parameters a call must give: those up to the last that is not omittable.

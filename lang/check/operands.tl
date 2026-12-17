@@ -270,10 +270,20 @@ function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: As
   if nilable(t) then
     local inner = ctx.store:non_nil(t)
     -- Only a member that may be false makes nil and false two answers: a `true?` (an effect's `(true) | (nil, Failure)`)
-    -- is an optional like any other.
-    local boolean = false
+    -- is an optional like any other. An optional of a type parameter is held as one that may be `false`, whatever the
+    -- parameter's bounds: nothing here tells which types it stands for.
+    local boolean, parameter = false, false
     for _, m in ipairs(members_of(ctx.store, inner)) do
       boolean = boolean or (is_bool(m) and m.tag ~= "true")
+      parameter = parameter or (m.tag == "var")
+    end
+    if parameter then
+      local text = text_of(ctx, node)
+      local test = if default ~= nil then "if " .. text .. " ~= nil then " .. text .. " else " ..
+          text_of(ctx, default.right) .. " end" elseif within == "not" then text .. " == nil" else text .. " ~= nil" end
+      report(ctx, "condition_type", node, s .. " is " .. tq(ctx, t) .. ", an optional of a type parameter, which may " ..
+          "stand for `boolean`: nil and false would not be told apart", "write the test: `" .. test .. "`", { show(ctx, t) })
+      return "bad"
     end
     if not boolean then
       return "opt"

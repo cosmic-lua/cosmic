@@ -513,18 +513,19 @@ Codes.catalog = {
   shared("param_untyped"),
   {
     code = "condition_type", rule = "conditions, and what `assert` takes, are booleans or optionals",
-    why = "a condition is a boolean or a `T?` where `T` is not a boolean: any other type is always true or mixes nil " ..
-      "with false, and the test it stands for is not written. The first argument of `assert` is held to the same for an " ..
-      "optional that may hold a boolean (`boolean?`, an optional union with `boolean` in it): `assert` raises for " ..
+    why = "a condition is a boolean or a `T?` where `T` is not a boolean nor a type parameter, which may stand for one: " ..
+      "any other type is always true or mixes nil with false, and the test it stands for is not written. The first " ..
+      "argument of `assert` is held to the same for an optional that may hold a boolean (`boolean?`, an optional union " ..
+      "with `boolean` in it, an optional of a type parameter): `assert` raises for " ..
       "false as for nil, so one meant to say the value is there raises where it is there and false",
     fix = "write the test: `s ~= \"\"` for a string, `n ~= 0` for a number, `x ~= nil` or `x == true` for the rest; " ..
       "in an `assert`, `assert(x ~= nil)` says the value is there and `assert(x == true)` that it is true, and either " ..
-      "leaves `x` not nil after it",
+      "leaves `x` not nil after it; `must(x)` takes the value of an optional of a type parameter, raising at nil alone",
   },
   {
     code = "or_mix", rule = "honest `or` and `and`",
     why = "`or` replaces false as well as nil, and `and` answers its left operand when that is false or nil, so " ..
-      "the operands are both booleans or the left is a `T?` for a `T` that is not a boolean",
+      "the operands are both booleans or the left is a `T?` for a `T` that is not a boolean nor a type parameter",
     fix = "write the test: `if <a> == nil then <b> else <a> end`, or make both operands booleans",
   },
   {

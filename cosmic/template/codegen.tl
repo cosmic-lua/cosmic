@@ -648,7 +648,7 @@ function Codegen.generate(template: types.Template): string
     head[#head + 1] = "local function _one<T>(v: T): T return v end"
   end
   if g.tested then
-    head[#head + 1] = "local function _sure<T>(v: T?): T return (assert(v)) end"
+    head[#head + 1] = "local function _sure<T>(v: T?): T return (must(v)) end"
   end
   for _, ctx in ipairs(HELPER_ORDER) do
     if g.helpers[ctx] == true then
@@ -715,7 +715,7 @@ function Codegen.inline(template: types.Template): string
     head[#head + 1] = "local function _one<T>(v: T): T return v end"
   end
   if g.tested then
-    head[#head + 1] = "local function _sure<T>(v: T?): T return (assert(v)) end"
+    head[#head + 1] = "local function _sure<T>(v: T?): T return (must(v)) end"
   end
   for _, ctx in ipairs(HELPER_ORDER) do
     if g.helpers[ctx] == true then

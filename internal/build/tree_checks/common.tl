@@ -19,12 +19,12 @@ end
 
 --- Element `position` of `list`, a position taken from its bounds or from the rows a producer in this file made.
 function tree_common.nth<T>(list: {T}, position: integer): T
-  return (assert(list[position], "a position is within the list"))
+  return (must(list[position], "a position is within the list"))
 end
 
 --- The value kept under `key` in `map`, a key taken from `map` or set before it is read.
 function tree_common.lookup_in<K is Key, V>(map: {K: V}, key: K): V
-  return (assert(map[key], "the key is one of the map's"))
+  return (must(map[key], "the key is one of the map's"))
 end
 
 --- The sink of `marking`, if it has one.

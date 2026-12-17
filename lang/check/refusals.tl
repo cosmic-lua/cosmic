@@ -55,13 +55,14 @@ Refusals.advice = {
 }
 
 --- Whether a value of the optional type `t` may be `false` where it is not nil (a `boolean` or `false`): `false` is then
---- a value of it, which a test for truth takes for nil. A `true?` holds none.
+--- a value of it, which a test for truth takes for nil. A `true?` holds none; a `T?` of a type parameter is held as one that
+--- may (`T` may stand for `boolean`).
 function Refusals.holds_boolean(ctx: Ctx, t: Type): boolean
   if not nilable(t) then
     return false
   end
   for _, m in ipairs(members_of(ctx.store, ctx.store:non_nil(t))) do
-    if is_bool(m) and m.tag ~= "true" then
+    if (is_bool(m) and m.tag ~= "true") or m.tag == "var" then
       return true
     end
   end

@@ -729,7 +729,7 @@ local STAND_IN <const>: Fake = {
 --- value uses, is the identity it is once the test has passed.
 local function lua_of(source: string): string
   local lua = source:gsub("local type [%w_]+ = require%b() ", "")
-  lua = lua:gsub("local function _sure<T>%(v: T%?%): T return %(assert%(v%)%) end", "local function _sure(v) return v end")
+  lua = lua:gsub("local function _sure<T>%(v: T%?%): T return %(must%(v%)%) end", "local function _sure(v) return v end")
   lua = lua:gsub("%(([%a_][%w_]*): [^()]-%)", "(%1)")
   lua = lua:gsub("%): [%w%.]+ ", ") ")
   lua = lua:gsub("local v: [^=]+= ", "local v = ")

@@ -566,7 +566,8 @@ An optional that may hold a boolean (`boolean?`, an element of a `{boolean}`, a 
 and no argument of `assert`: nil and false would not be told apart, and `assert(flags[1])` raises where the element is
 there and false (`condition_type`). Write which is meant: `x ~= nil` says the value is there, `x == true` that it is
 true. Either leaves a name, a field or an element of an array not nil where it holds; a read of a map stays optional, so
-name it first (`local v = m[k]`).
+name it first (`local v = m[k]`). An optional of a type parameter (`T?`) is held the same way, whatever the parameter's
+bounds, since `T` may stand for `boolean`: test it with `x ~= nil`, or take it with `must(x)`, which raises at nil alone.
 
 ```teal
 local function first_word(text: string): string?

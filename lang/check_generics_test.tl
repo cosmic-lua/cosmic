@@ -1062,13 +1062,13 @@ local function test_a_conflict_with_the_expected_type_names_it_as_the_source()
   end
   local args = "local i: integer = 1\nlocal s: string = \"s\"\n"
   -- An exact bound from a `mut` collection, which the expected type is not below: argument 2 disagrees.
-  local exact = only("local function f<T>(a: T, _b: T, c: mut {T}): T\n  return c[1] or a\nend\n" ..
+  local exact = only("local function f<T>(a: T, _b: T, c: mut {T}): T\n  local v = c[1]\n  if v ~= nil then\n    return v\n  end\n  return a\nend\n" ..
       "local xs: mut {integer} = { 1 }\n" .. args .. "local x: integer | string = f(i, s, xs)\nprint(x)\n")
   assert(exact.msg:find("`T` of `f` is `integer` from argument 1 and `string` from argument 2", 1, true) ~= nil,
     exact.msg)
   assert(not exact.msg:find("expected to have", 1, true), exact.msg)
   -- An exact bound the expected type is below still lets it settle the arguments.
-  local below = Programs.run("local function f<T>(a: T, _b: T, c: mut {T}): T\n  return c[1] or a\nend\n" ..
+  local below = Programs.run("local function f<T>(a: T, _b: T, c: mut {T}): T\n  local v = c[1]\n  if v ~= nil then\n    return v\n  end\n  return a\nend\n" ..
       "local xs: mut {integer | string} = { 1 }\n" .. args .. "local x: integer | string = f(i, s, xs)\nprint(x)\n")
   assert(Programs.codes(below) == "", Programs.codes(below))
   -- An upper bound from a function that takes it.
