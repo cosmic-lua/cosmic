@@ -355,7 +355,6 @@ local function with_of(step: Step): {string: any}
   return step.with or {}
 end
 
---- The string input `key` of `step`'s `with`; a step that has none fails.
 --- A job that runs on a pull request with a token that writes checks
 --- out main's code, the event's base, never the branch's: the token is
 --- the workflow's, and a branch's author need not hold it (the weekly
@@ -367,8 +366,10 @@ local function test_a_pull_request_job_that_writes_runs_mains_code()
     if workflow["on"]["pull_request"] ~= nil then
       for name, job in pairs(workflow.jobs) do
         local writes = false
-        local none: {string: string} = {}
-        for _, level in pairs(job.permissions or workflow.permissions or none) do
+        -- No permissions at either level is the repository's default token, which may write.
+        local named = job.permissions or workflow.permissions
+        if named == nil then writes = true end
+        for _, level in pairs(named or {}) do
           if level == "write" then writes = true end
         end
         if writes then
@@ -388,6 +389,7 @@ local function test_a_pull_request_job_that_writes_runs_mains_code()
   assert(seen > 0, "no pull_request job that writes checks out code; rebaseable.yml's does")
 end
 
+--- The string input `key` of `step`'s `with`; a step that has none fails.
 local function param(step: Step, key: string): string
   local value = with_of(step)[key]
   assert(value is string, "step " .. tostring(step.name or step.uses) .. " has no input " .. key)

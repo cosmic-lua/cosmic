@@ -506,9 +506,10 @@ queue and turn its auto-merge off, and fails, saying which ask took. Without
 the one GitHub API call a pull request's run makes through the pinned driver, so a
 pin that cannot reach api.github.com (its TLS refused) fails there, not in the
 queue. rebaseable.yml runs
-on pull_request, the pull request's own copy, for a branch of this
-repository alone: GitHub's policy for a public repository starts no
-pull_request_target run. [`ci/rebaseable_test.tl`] drives it against a fake client.
+on pull_request, the pull request's own copy of the workflow, for a branch of this
+repository into main alone: GitHub's policy for a public repository starts no
+pull_request_target run. The `ci/` and bootstrap it runs with its write
+token are main's (the event's base commit), not the branch's. [`ci/rebaseable_test.tl`] drives it against a fake client.
 
 `fuzz` and `fuzz-cancelled` are fuzz.yml's, and record no operation.
 `fuzz` runs the sanitized tool (`sanitized/bin/cosmic` in the build
@@ -573,10 +574,10 @@ named `weekly-review/<date>-<words>`, held in the bundle (`git bundle
 verify`, then a fetch of that branch alone), 1 to 20 commits above that
 commit with it in its history, changes nothing under `.github/` or
 `ci/`, nor `bin/cosmic-bootstrap` (the driver CI runs, some of it with
-a token that writes before a person merges: rebaseable.yml runs a pull
-request's `ci/` and bootstrap on its auto-merge or enqueue, and
-ci-images.yml builds `ci/images/` on a push, though it skips
-`weekly-review/**`), and has a one-line title
+a token that writes: rebaseable.yml ran a pull request's own `ci/` and
+bootstrap with one on its auto-merge or enqueue until it took main's,
+and ci-images.yml builds `ci/images/` on a push, though it skips
+`weekly-review/**`; a fix there is a person's to make), and has a one-line title
 and a bounded body. It is pushed with a lease on no value, so it makes
 the branch and refuses one that exists, the token in git's environment
 alone (`GIT_CONFIG_*`, an `http.extraheader`), and opened as a draft
