@@ -124,6 +124,24 @@ local function test_a_query_gives_its_statement_back()
   assert(db:close())
 end
 
+--- A query's statement prepared before a limit was lowered is not kept when the query ends: the same SQL is prepared
+--- again under the new limit and refused, not taken from the cache past it.
+local function test_a_query_open_across_a_lower_limit_is_not_kept()
+  local db = fresh()
+  local sql = "SELECT 1 AS a_column_name_long_enough_to_pass_the_limit"
+  local before = assert(db:query(sql))
+  local _ = db:limit("sql_length", 40)
+  local _, _ = before:close()
+  local again, why = db:query(sql)
+  if again ~= nil then
+    local _, failure = again:read()
+    why = failure
+    local _, _ = again:close()
+  end
+  assert(why ~= nil and tostring(why):find("too long", 1, true) ~= nil, "the SQL is refused under the new limit: " .. tostring(why))
+  assert(db:close())
+end
+
 --- A failed step leaves the kept statement usable: a constraint refused once, the same insert with another key runs.
 local function test_a_statement_kept_after_a_failure_runs_again()
   local db = fresh()

@@ -465,11 +465,11 @@ local class Query
   --- Internal: the prepared statement the rows are read from. No caller
   --- reads or writes it.
   statement: raw_sqlite.Statement
-  --- Internal: whether the statement is still unfinalized. No caller reads
-  --- or writes it.
+  --- Internal: whether the query still holds the statement. No caller
+  --- reads or writes it.
   mut open: boolean
   --- Internal: the [`Statement`] that holds the statement, where one
-  --- does, so the end of the rows rewinds it rather than finalizing it.
+  --- does, so the end of the rows rewinds it rather than releasing it.
   --- No caller reads or writes it.
   kept?: Kept
   --- Internal: whether the last row has been read. No caller reads or
@@ -524,7 +524,7 @@ local class Query
     return self.failed
   end
 
-  --- Finalizes the statement, so the handle can close; the last
+  --- Gives the statement back to the handle, so the handle can close; the last
   --- row, a failure and a `<close>` variable each do it too. A read
   --- afterward fails. Returns `true`, or nil and why the rows
   --- failed ([`Query.failure`]): a write that returns rows
@@ -925,6 +925,9 @@ local class Handle
   --- A query whose rows are read one at a time, as `rows` gives them
   --- but never all held at once: nil and why when the statement does
   --- not prepare or bind (`values` follows [`Handle.run`]'s contract).
+  --- Its statement is one the handle kept from an earlier run of the same
+  --- SQL where it kept one, so a table dropped since fails at the first
+  --- read, not here.
   --- The statement stays open, and the handle cannot close, until the
   --- last row is read, a step fails, or the query is closed; hold it in
   --- a `<close>` variable to close it on a `break` or an error too.
