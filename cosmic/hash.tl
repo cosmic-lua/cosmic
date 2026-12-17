@@ -113,7 +113,8 @@ function Hash.hex_sha256(data: string): string
   return Codec.hex(raw.digest("sha256", data))
 end
 
---- How many bytes [`Hash.file`] reads at once.
+--- How many bytes [`Hash.file`] feeds in one call to the core, which reads
+--- them through a buffer of its own.
 local chunk_size = 1 << 20
 
 --- The raw digest of the file at `path` under an algorithm: the
@@ -137,10 +138,9 @@ function Hash.file(algorithm: Hash.Algorithm, path: string): (string) | (nil, Fa
   -- Nothing is written through it, so a close that fails loses nothing.
   local file <close> = opened
   while true do
-    local piece, read_trouble = Fs.take(file.fd, chunk_size)
-    if piece == nil then return nil, Failure.within(read_trouble, path) end
-    if piece == "" then break end
-    hasher:update(piece)
+    local fed, why, errno = raw.feed_fd(hasher, file.fd, chunk_size)
+    if fed == nil then return nil, Failure.within(Failure.of_errno(errno, why), path) end
+    if fed == 0 then break end
   end
   local digest, digest_trouble = hasher:digest()
   if digest == nil then return nil, Failure.within(digest_trouble, path) end

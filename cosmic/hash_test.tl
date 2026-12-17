@@ -9,6 +9,7 @@ local Hash = require("cosmic.hash")
 local raw = require("internal.cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 local Bench = require("cosmic.bench")
 local Rand = require("cosmic.rand")
 
@@ -559,6 +560,48 @@ local function test_file_names_the_path_it_cannot_read(tmp: string)
   -- A directory opens but cannot be read.
   local dir_digest, dir_why = Hash.file("sha256", tmp)
   assert(dir_digest == nil and tostring(dir_why):find(tmp, 1, true) ~= nil, dir_why)
+end
+
+--- feed_fd feeds from the descriptor's own position, at most `most`
+--- bytes a call, and 0 at its end; an HMAC hasher takes it as a digest's
+--- does. A descriptor that cannot be read fails with its errno, and a
+--- count under 1 raises.
+local function test_feed_fd_feeds_at_most_most_bytes_from_the_position(tmp: string)
+  local whole = string.rep(fox, 3000)
+  local path = tmp .. "/f"
+  assert(Fs.write(path, whole))
+  local file <close> = assert(Fs.open_read(path))
+  local h <close> = assert(raw.hasher("sha256"))
+  assert(raw.feed_fd(h, file.fd, 10) == 10)
+  assert(raw.feed_fd(h, file.fd, 100000) == 100000)
+  assert(raw.feed_fd(h, file.fd, 1 << 30) == #whole - 100010)
+  assert(raw.feed_fd(h, file.fd, 1 << 30) == 0)
+  assert(h:digest() == Hash.sha256(whole))
+  local again <close> = assert(Fs.open_read(path))
+  local mac <close> = assert(raw.hmac_hasher("sha256", "key"))
+  assert(raw.feed_fd(mac, again.fd, 1 << 30) == #whole)
+  assert(mac:digest() == Hash.hmac("sha256", "key", whole))
+  local dir <close> = assert(Fs.open_read(tmp))
+  local d <close> = assert(raw.hasher("sha256"))
+  local fed, why, errno = raw.feed_fd(d, dir.fd, 1 << 20)
+  assert(fed == nil and type(why) == "string" and errno == sys.EISDIR, tostring(why))
+  Test.raises(function() local _ = raw.feed_fd(d, dir.fd, 0) end, "must be at least 1")
+end
+
+--- feed_fd takes one read of a pipe and returns, with its writer still
+--- open: a stream reaches Lua again after each read. A finished hasher
+--- raises.
+local function test_feed_fd_takes_one_read_of_a_pipe()
+  local ends = assert(sys.pipe())
+  assert(sys.write(ends.writer, "abc") == 3)
+  local h <close> = assert(raw.hasher("sha256"))
+  assert(raw.feed_fd(h, ends.reader, 1 << 20) == 3)
+  assert(sys.write(ends.writer, "de") == 2)
+  assert(raw.feed_fd(h, ends.reader, 1 << 20) == 2)
+  assert(h:digest() == Hash.sha256("abcde"))
+  Test.raises(function() local _ = raw.feed_fd(h, ends.reader, 1) end, "the hasher is finished")
+  local _, _ = sys.close(ends.reader)
+  local _, _ = sys.close(ends.writer)
 end
 
 --- The first 320 bytes of SHAttered's two PDFs (shattered.io, 2017):
