@@ -1542,7 +1542,11 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     end
     return assert(SUBCOMMANDS[sub])(r, parsed)
   end)
-  if git ~= nil then Policy.release_git(git) end
+  if git ~= nil then
+    for _, line in ipairs(Policy.release_git(git)) do
+      complain(line)
+    end
+  end
   if ran and code is integer then return code end
   error(code, 0)
 end

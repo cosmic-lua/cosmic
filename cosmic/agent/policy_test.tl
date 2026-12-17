@@ -388,6 +388,36 @@ local function test_a_held_dot_git_goes_with_the_last_run()
   assert(Fs.status(filled .. "/.git")!.is_dir)
 end
 
+--- A repository below the working directory is read alone as its .git is, and one a command makes there (a nested
+--- .git with a hook, a bare layout with a config) is taken aside at the run's end, so git run there outside the
+--- sandbox obeys neither (security estimate D101: a command planted both, and git ran them unsandboxed).
+local function test_a_repository_below_the_working_directory_is_held()
+  local dir, locks = scratch(), scratch()
+  assert(Fs.mkdirs(dir .. "/old/.git/hooks"))
+  assert(Fs.mkdirs(dir .. "/bare/objects"))
+  assert(Fs.mkdirs(dir .. "/bare/refs"))
+  assert(Fs.write(dir .. "/bare/HEAD", "ref: refs/heads/main\n"))
+  local listed = Policy.git_dirs(dir).found
+  assert(table.concat(listed, " ") == "bare/HEAD old/.git", table.concat(listed, " "))
+  local held = assert(Policy.hold_git(dir, locks))
+  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+  assert(allows(p, dir .. "/old/.git", "r") and not allows(p, dir .. "/old/.git/hooks/pre-commit", "c"))
+  assert(not allows(p, dir .. "/bare/config", "c") and allows(p, dir .. "/other.txt", "rwc"))
+  local planted = bash("mkdir -p new/.git/hooks && printf x > new/.git/hooks/pre-commit && " ..
+      "mkdir objects refs && printf 'ref: refs/heads/x\\n' > HEAD && printf '[core]\\n' > config && " ..
+      "(printf x > old/.git/hooks/pre-commit || echo old-refused)", dir, p)
+  assert(planted.text:find("old-refused", 1, true) ~= nil, planted.text)
+  assert(not Fs.status(dir .. "/old/.git/hooks/pre-commit")!.exists)
+  local said = Policy.release_git(held)
+  assert(#said == 2, table.concat(said, "\n"))
+  assert(Fs.status(dir .. "/new/.git.refused/hooks/pre-commit")!.exists and not Fs.status(dir .. "/new/.git")!.exists)
+  assert(Fs.status(dir .. "/HEAD.refused")!.exists and not Fs.status(dir .. "/HEAD")!.exists)
+  assert(said[1]!:find("HEAD.refused", 1, true) ~= nil and said[2]!:find("new/.git.refused", 1, true) ~= nil,
+    table.concat(said, "\n"))
+  -- What was there before stays as it was.
+  assert(Fs.status(dir .. "/old/.git")!.is_dir and Fs.status(dir .. "/bare/HEAD")!.exists)
+end
+
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.
 local function test_a_grant_over_what_is_kept_out_is_refused()
   local dir, kept = scratch(), scratch()
