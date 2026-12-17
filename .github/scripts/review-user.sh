@@ -31,12 +31,16 @@ start)
   sudo cp -a "$GITHUB_WORKSPACE" "$home/cosmic"
   sudo chown -R "$user:$user" "$home/cosmic"
   sudo install -d -o "$user" -g "$user" -m 0700 "$home/fixes"
+  # bin/cosmic refuses a build directory its group or others may write;
+  # made here, its mode is the one asked for, whatever umask runs later.
+  sudo install -d -o "$user" -g "$user" -m 0700 "$home/.cache" "$home/.cache/cosmic"
   # setgid: each token file written there takes the review's group.
   sudo install -d -o "$(id -u)" -g "$user" -m 2750 "$REVIEW_IDENTITY"
   driver=$(COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME="$RUNNER_TEMP/cache" sh bin/cosmic-bootstrap)
   sudo install -o root -g root -m 0755 "$driver" /usr/local/bin/cosmic-review-driver
   # The runner's steps run with umask 0, which bin/cosmic refuses for its
   # build directory: the agent's user makes its files 022.
+  sudo ls -la "$home" "$home/.cache" "$home/.cache/cosmic" || true
   sudo -u "$user" -H sh -c 'umask 022 && cd "$HOME/cosmic" && bin/cosmic --version'
   ;;
 end)
