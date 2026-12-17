@@ -128,7 +128,7 @@ end
 --- given beside the path it resolves itself to -- and writes `text`, when
 --- one is given, to `path .. ".do"`, for its main to read by
 --- [`Fake.given`]. With no `text` it removes a `.do` an earlier place
---- left there. False and a
+--- left there. Nil and a
 --- Failure where either cannot be read or written.
 -- TODO: make a hard link to `program` where one can be made (the same
 -- file system), falling back to this copy, once cosmic.sys carries
@@ -153,7 +153,7 @@ end
 --- all, and "*" for any key `replies` lacks. One with no reply for its
 --- argument says so on stderr and ends with status 127, as one whose
 --- code is outside 0 to 255 does. The replies travel as JSON, so their
---- text must be UTF-8. False and a Failure where a reply's text is not
+--- text must be UTF-8. Nil and a Failure where a reply's text is not
 --- UTF-8 or the copy cannot be written.
 ---
 ---     local program = assert(Fake.build(tmp .. "/fake", Fake.REPLY))

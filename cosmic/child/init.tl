@@ -2003,7 +2003,7 @@ local class Handle
   end
 
   --- Sends `signal` (SIGTERM by default) to the child, or to its whole
-  --- group when `process_group` is true. It does not wait. False and a
+  --- group when `process_group` is true. It does not wait. Nil and a
   --- [`Failure`] when the child has been reaped already or the signal
   --- cannot be sent.
   function stop(self, signal?: integer): (true) | (nil, Failure)
@@ -2016,7 +2016,7 @@ local class Handle
   --- Ends the child if it is still running, as an expired `wait` does,
   --- reaps it and closes its stdin stream, and ends its streamed outputs so
   --- their readers read what is queued and stop. Closing a settled
-  --- handle only ends the streamed outputs. False and a [`Failure`] when
+  --- handle only ends the streamed outputs. Nil and a [`Failure`] when
   --- the child cannot be ended; what its settle could not clear is on
   --- the Result's `remains`.
   function close(self): (true) | (nil, Failure)
