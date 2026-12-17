@@ -32,9 +32,9 @@ conflict with the parent's squash.
    the PR's branch name so `git push -u origin <branch>` pushes this
    worktree's commits.
 4. `bin/zig build boot` there: the host's core, taken from a release
-   where the tree's C is the pinned release's or the newest one's
+   where the tree's C is the pinned release's
    ([`internal/build/seeded_boot.tl`]; `COSMIC_BOOT_SEED=0` builds the core, `pin`
-   takes the pinned release alone and asks the network nothing), and the
+   asks the network nothing, and `newest` also tries the newest release), and the
    tree, which is all the loop below runs. Copying an existing cosmic
    executable is not a substitute. That tool carries the host's core
    alone; `cosmic build` of a portable program (`--host` needs none) runs
