@@ -1,0 +1,19 @@
+{
+  name: "probe review user",
+  "on": {push: {branches: ["claude/probe-review-user-*"]}},
+  permissions: {contents: "read"},
+  jobs: {
+    probe: {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 30,
+      env: {REVIEW_USER: "cosmic-review", REVIEW_HOME: "/home/cosmic-review", REVIEW_IDENTITY: "/run/cosmic-review"},
+      steps: [
+        {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", with: {"fetch-depth": 0, "persist-credentials": false}},
+        {uses: "./.github/actions/cosmic-driver"},
+        {name: "start", run: "sh .github/scripts/review-user.sh start"},
+        {name: "probe", run: "sh .github/scripts/probe-review-user.sh"},
+        {name: "end", if: "always()", run: "sh .github/scripts/review-user.sh end"},
+      ],
+    },
+  },
+}
