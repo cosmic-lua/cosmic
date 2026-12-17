@@ -363,7 +363,8 @@
         # host: linux-x86_64's, on a pull request, in the merge queue, on
         # the weekly and on a manual run. Never on main's push or the
         # daily run: main moves only through the queue, whose check of the
-        # very commit passed. It holds the markers of the tree to the
+        # very commit passed (main's push runs it once more, below, only to
+        # make the memo a fresh clone restores). It holds the markers of the tree to the
         # merge base of the commit with main (internal/build/ceilings_base.tl): a
         # marker only falls. Never to the queue's own base
         # (merge_group.base_sha), the entry ahead, whose markers the

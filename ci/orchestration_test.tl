@@ -1338,7 +1338,14 @@ local function test_the_checked_suite_runs_in_jobs_of_its_own_and_the_format_che
   local formats = 0
   for _, step in ipairs(assert(platform.steps)) do
     local run = step.run or ""
-    if run:find("cosmic-ci platform format", 1, true) ~= nil then
+    if run:find("cosmic-ci platform format", 1, true) ~= nil and step.id == "check-memo" then
+      -- main's push makes the memo a fresh clone restores (check_memo_seed.tl): its rows salted as a local run salts
+      -- them, and none of CI's own.
+      assert(step["if"] == "github.event_name != 'pull_request' && matrix.leg == 'linux-x86_64' && matrix.part == 'all' && " ..
+          "github.event_name == 'push' && github.ref == 'refs/heads/main'" and
+          assert(step.env)["COSMIC_CORE_SALT"] == "declarations" and assert(step.env)["COSMIC_CI_FORMAT"] == "run",
+        "the check memo is made on another run, or salted as CI salts: " .. tostring(step["if"]))
+    elseif run:find("cosmic-ci platform format", 1, true) ~= nil then
       formats = formats + 1
       -- linux-x86_64's, on every run but main's push and the daily one,
       -- whose commit the merge queue checked.
