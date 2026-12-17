@@ -1953,7 +1953,7 @@ end
 local function write_all(fd: integer, data: string): (true) | (nil, Failure)
   local from = 1
   while from <= #data do
-    local put, _, errno = sys.write(fd, if from == 1 then data else data:sub(from) end)
+    local put, _, errno = sys.write(fd, data, from)
     if put == nil then return nil, Failure.system(errno, "a fetch's reply") end
     if put <= 0 then return nil, Failure.new("git: a write of a fetch's reply wrote nothing") end
     from = from + put

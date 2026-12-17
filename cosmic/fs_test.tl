@@ -109,12 +109,12 @@ local function test_interleaved_writers_have_distinct_temporary_files(tmp: strin
     temporaries[#temporaries + 1] = file.path
     return file
   end
-  sys.write = function(fd: integer, data: string): (integer) | (nil, string, integer) -- checked: field_fixed
+  sys.write = function(fd: integer, data: string, from?: integer, count?: integer): (integer) | (nil, string, integer) -- checked: field_fixed
     if not nested then
       nested = true
       assert(Fs.write(path, "inner"))
     end
-    return real_write(fd, data)
+    return real_write(fd, data, from, count)
   end
   local ok, trouble = Fs.write(path, "outer")
   sys.write = real_write -- checked: field_fixed
@@ -737,8 +737,8 @@ end
 local function test_write_resumes_a_short_write(tmp: string)
   local path = tmp .. "/short"
   local real_write = sys.write
-  sys.write = function(fd: integer, bytes: string): (integer) | (nil, string, integer) -- checked: field_fixed
-    return real_write(fd, bytes:sub(1, 3))
+  sys.write = function(fd: integer, bytes: string, from?: integer, count?: integer): (integer) | (nil, string, integer) -- checked: field_fixed
+    return real_write(fd, bytes, from, math.min(count or 3, 3))
   end
   local ok, trouble = Fs.write(path, "abcdefghij")
   sys.write = real_write -- checked: field_fixed
