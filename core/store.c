@@ -1404,7 +1404,7 @@ static int store_trusted_file (lua_State *L) {
   if (lua_toboolean(L, 2)) {
     /* Hashed from the descriptor in pieces, so the digest of a large
      * program costs no copy of it in memory. */
-    observe_all("the program's file hashed whole");
+    cosmic_store_observe_all("the program's file hashed whole");
     unsigned char digest[COSMIC_SHA256_LENGTH];
     char hex[2 * COSMIC_SHA256_LENGTH + 1];
     if (!cosmic_sha256_range(artifact->fd, 0, (uint64_t)st.st_size, digest)) {
