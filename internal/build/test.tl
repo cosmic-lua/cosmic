@@ -2688,6 +2688,8 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
     end
     local _, _ = logger.summary("test", said)
   end
+  local observed = test_key.observed_summary(rec)
+  if observed ~= nil then local _, _ = logger.summary("test", observed) end
   end_left(run)
   if guard == nil then return 0 end
   return guard:cancelled()

@@ -49,6 +49,13 @@ int cosmic_sqlite_functions (sqlite3 *db);
  * SQLite's status. */
 int cosmic_sqlite_hold_to_queries (sqlite3 *db, int *denied);
 
+/* As [`cosmic_sqlite_hold_to_queries`], and `watch` is told of every
+ * column a statement prepared on `db` reads (SQLite's authorizer asks
+ * for each, as the statement is prepared): the table and the column. The
+ * store's watch over the binary's own database (core/store.c). */
+int cosmic_sqlite_hold_to_queries_watched (sqlite3 *db,
+                                           void (*watch)(const char *table, const char *column));
+
 /* Whether any of an SQL function's arguments is NULL, for which the
  * functions of this module and of vector.h return NULL. */
 static inline bool cosmic_any_null (int argc, sqlite3_value **argv) {

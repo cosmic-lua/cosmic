@@ -68,6 +68,23 @@ const struct cosmic_artifact *cosmic_store_artifact (lua_State *L);
  * descriptors a program opened from the runtime's own. */
 bool cosmic_store_holds_descriptor (lua_State *L, int fd);
 
+/* Writes to `fd`, after a `loads` line already there, the modules of the
+ * binary's own database this process read, one `module <name>` line
+ * each, and an `all <why>` line where it read every module's contents
+ * another way, then an `end` line: what a key of a test that started it could hold in place
+ * of every module (internal/build/test_worker.tl). Called by
+ * core/coverage.c's report, which knows where the test gathers them. */
+void cosmic_store_write_observed (int fd);
+
+/* Tells, from now on, that this process read every module of its own
+ * program, for `why`, unless it already does for another reason. */
+void cosmic_store_observe_all (const char *why);
+
+/* With `begin`, tells that this process reads module `name` by name, and
+ * that the queries of its database's contents until the call without
+ * `begin` are that read, not a read of every module. */
+void cosmic_store_observe (const char *name, bool begin);
+
 /* Pushes the table `stat` answers for `st`: size, mode, the times and
  * their nanoseconds, ino, dev, nlink, uid, gid and kind (core/syscalls_fs.c). */
 void cosmic_push_stat (lua_State *L, const struct stat *st);

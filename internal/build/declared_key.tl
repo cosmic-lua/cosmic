@@ -231,6 +231,15 @@ local record declared_key
     mut spent_ns: integer
   end
 
+  --- What [`program_parts`] answers.
+  record ProgramParts
+    --- The program's identity as [`program`] makes it, but for the rows of
+    --- `by_name_tables` and the stamp rows of meta that follow from them.
+    rest: string
+    --- Each name's digest of its rows of `by_name_tables`, by name.
+    rows: {string:string}
+  end
+
   --- What one test's key is made of.
   record Spec
     id: string
@@ -287,6 +296,9 @@ local record declared_key
     --- not declare `tool` ([`internal.build.test_key`]'s `can_forbid`): o/bin is keyed
     --- as if it did.
     runs_tool?: boolean
+    --- Whether `program`, and each program of o/bin, is keyed by all it carries but its modules' own rows
+    --- ([`program_parts`]): a key that holds only what a test's runs read of those.
+    program_rest?: boolean
     --- The digest of the bytes of the store of its module's import
     --- closure its worker is given at o/cosmic.db where its module does
     --- not declare `store` ([`store_digest`]), or nil where it is given
@@ -496,7 +508,12 @@ local not_placed <const> = "NOT (key = 'built_from' AND value <> '/tree')"
 --- their quoted values, so the digest turns on what the rows are, not on
 --- the pages they were written to. A virtual table is left to the shadow
 --- tables that hold its rows. Nil and why where it cannot be read.
-local function carried_digest(database: string, kept: string): string?, string
+---
+--- Where `by_name` is given, the rows of each table it names are left out
+--- of the digest (its schema line stays) and each row's digest is put in
+--- `by_name[table][path]` instead, by the row's `path`.
+local function carried_digest(database: string, kept: string,
+                              by_name?: mut {string:mut {string:string}}): string?, string
   -- TODO: read the database in place, through a VFS over a range of a
   -- file other than the running artifact's, once cosmic.sqlite opens
   -- one (core/vfs.c opens the running artifact's alone): today it is
@@ -541,17 +558,49 @@ local function carried_digest(database: string, kept: string): string?, string
               named .. ") = 'text' THEN CAST(" .. named .. " AS BLOB) ELSE " .. named .. " END)"
           end
           local where = if row:text(2) == "meta" then (" WHERE " .. kept) else "" end
-          local digest, digest_trouble = db:rows(
-            "SELECT lower(hex(sha256(coalesce(group_concat(r, char(10) ORDER BY r), '')))) " ..
-              "FROM (SELECT " .. table.concat(parts, " || ',' || ") .. ' AS r FROM "' ..
-              quoted .. '"' .. where .. ")")
-          if digest == nil then
-            trouble = tostring(digest_trouble)
-            break
+          local each_row: mut {string:string}? = nil
+          if by_name ~= nil then each_row = by_name[row:text(2)] end
+          if each_row ~= nil then
+            local each, each_trouble = db:rows("SELECT path, lower(hex(sha256(" ..
+                table.concat(parts, " || ',' || ") .. '))) FROM "' .. quoted .. '"')
+            if each == nil then
+              trouble = tostring(each_trouble)
+              break
+            end
+            for _, one in ipairs(each) do
+              each_row[one:text(1)] = one:text(2)
+            end
+            -- The list of them stays in the rest: their names, kinds and files, which a read of no one module's
+            -- contents tells (core/store.c's `watch_binary`).
+            local listed: mut {string} = {}
+            for _, column in ipairs(columns) do
+              local name = column:text(1)
+              if name == "path" or name == "kind" or name == "file" then
+                listed[#listed + 1] = "quote(\"" .. name .. "\")"
+              end
+            end
+            local list, list_trouble = db:rows(
+              "SELECT lower(hex(sha256(coalesce(group_concat(r, char(10) ORDER BY r), '')))) FROM (SELECT " ..
+                table.concat(listed, " || ',' || ") .. ' AS r FROM "' .. quoted .. '")')
+            if list == nil then
+              trouble = tostring(list_trouble)
+              break
+            end
+            local listed_rows = assert(list[1], "an aggregate query answers one row")
+            lines[#lines + 1] = "list " .. row:text(2) .. " " .. listed_rows:text(1)
+          else
+            local digest, digest_trouble = db:rows(
+              "SELECT lower(hex(sha256(coalesce(group_concat(r, char(10) ORDER BY r), '')))) " ..
+                "FROM (SELECT " .. table.concat(parts, " || ',' || ") .. ' AS r FROM "' ..
+                quoted .. '"' .. where .. ")")
+            if digest == nil then
+              trouble = tostring(digest_trouble)
+              break
+            end
+            -- A query of aggregates alone gives one row.
+            local hashed_rows = assert(digest[1], "an aggregate query answers one row")
+            lines[#lines + 1] = "rows " .. row:text(2) .. " " .. hashed_rows:text(1)
           end
-          -- A query of aggregates alone gives one row.
-          local hashed_rows = assert(digest[1], "an aggregate query answers one row")
-          lines[#lines + 1] = "rows " .. row:text(2) .. " " .. hashed_rows:text(1)
         end
       end
       local _, _ = db:close()
@@ -675,6 +724,51 @@ local function program(digests: declared_key.Digests, path: string, st: sys.Stat
     -- not by why, which may name a scratch path no other run shares.
     return hex_sha256(if carried ~= nil then ("artifact\n" .. tostring(split.host) .. "\n" ..
       hex_sha256(artifact.keyed_head(split.head)) .. "\n" .. carried) else ("unread\n" .. data) end)
+  end)
+end
+
+--- The tables of a program's carried database whose rows are each one
+--- module's, stub's or declaration's, by its `path` ([`program_parts`]).
+local by_name_tables <const>: {string} = { "modules", "stubs", "decls" }
+
+--- The rows of meta [`program_parts`] leaves to the names: the stamps,
+--- each a digest of the modules' code.
+local not_stamps <const> = "key NOT IN ('stamp_of', 'stamp_extras')"
+
+--- The program at `path` in two parts: all it carries but its modules'
+--- own rows, and each module's rows by its name, so a key of a test could
+--- hold the rest and the rows of only the modules its run read. Nil and
+--- why where it is no artifact, or its database cannot be read.
+local function parts_of_data(data: string): declared_key.ProgramParts?, string
+  local split, _ = artifact.split(data)
+  if split == nil then return nil, "no artifact" end
+  local tables: mut {string:mut {string:string}} = {}
+  for _, name in ipairs(by_name_tables) do
+    tables[name] = {}
+  end
+  local carried, trouble = carried_digest(split.database,
+    not_tree_wide .. " AND " .. not_placed .. " AND " .. not_stamps, tables)
+  if carried == nil then return nil, trouble end
+  local rows: mut {string:string} = {}
+  for _, name in ipairs(by_name_tables) do
+    for module, digest in pairs(tables[name] or {}) do
+      rows[module] = (rows[module] or "") .. name .. " " .. digest .. "\n"
+    end
+  end
+  return { rest = hex_sha256("parts\n" .. tostring(split.host) .. "\n" ..
+      hex_sha256(artifact.keyed_head(split.head)) .. "\n" .. carried), rows = rows }, ""
+end
+
+--- What the program at `path`, which `st` describes, runs as, as
+--- [`program`] keys it, but for its modules' own rows ([`program_parts`]):
+--- what a key that holds only the modules a test's runs read holds of it.
+--- A file that is no artifact, or whose database cannot be read, is keyed
+--- as [`program`] keys it. Remembered as `program` is.
+local function program_rest(digests: declared_key.Digests, path: string, st: sys.Stat): string
+  local whole = program(digests, path, st)
+  return remembered(digests, "program-rest-v1\0" .. path, st, function(data: string): string
+    local parts, _ = parts_of_data(data)
+    return if parts ~= nil then parts.rest else whole end
   end)
 end
 
@@ -820,13 +914,14 @@ end
 --- at `path` itself leads to, as a bind of it does. A file is keyed as
 --- a `program` where `programs` says to.
 local function entry(digests: declared_key.Digests, path: string, follow: boolean,
-                     programs?: boolean): string, string
+                     programs?: boolean, rest?: boolean): string, string
   local st, _ = (if follow then sys.stat else sys.lstat end)(path)
   if st == nil then return "missing", "missing" end
   if st.kind == "file" then
     local runnable = st.mode & 73 ~= 0 -- 0o111
     return "file", (if runnable then "file+x " else "file " end) ..
-      (if programs == true then ("program " .. program(digests, path, st)) else contents(digests, path, st) end)
+      (if programs == true and rest == true then ("program rest " .. program_rest(digests, path, st))
+        elseif programs == true then ("program " .. program(digests, path, st)) else contents(digests, path, st) end)
   elseif st.kind == "link" then
     local target, _ = sys.readlink(path)
     return "link", "link " .. (target or "unreadable")
@@ -888,10 +983,11 @@ end
 --- a `program` where `programs` says to. A link is judged against
 --- `bounds` ([`leads_out`]), the tree where nil.
 local function tree(digests: declared_key.Digests, path: string, programs?: boolean,
-                    bounds?: {string}): string
-  local tag = (if programs == true then "p\0" elseif bounds ~= nil then "v\0" else "t\0" end) .. path
+                    bounds?: {string}, rest?: boolean): string
+  local tag = (if programs == true and rest == true then "q\0" elseif programs == true then "p\0"
+    elseif bounds ~= nil then "v\0" else "t\0" end) .. path
   return once(digests, tag, function(): string
-    local kind, answer = entry(digests, path, true, programs)
+    local kind, answer = entry(digests, path, true, programs, rest)
     if kind ~= "dir" then return answer end
     local lines: mut {string} = {}
     -- What the first link that leads out of the bounds says, if one does.
@@ -910,7 +1006,7 @@ local function tree(digests: declared_key.Digests, path: string, programs?: bool
       for _, name in ipairs(names) do
         local here = directory .. "/" .. name
         local named = if prefix == "" then name else prefix .. "/" .. name end
-        local what, said = entry(digests, here, false, programs)
+        local what, said = entry(digests, here, false, programs, rest)
         lines[#lines + 1] = named .. "\0" .. said
         if what == "link" and refused[1] == nil then
           local leads = leads_out(digests, here, directory, bounds)
@@ -1002,9 +1098,11 @@ function declared_key.compute(digests: declared_key.Digests, -- checked: not_ass
   -- its tests: digested once, while a snapshot holds.
   -- Per host too: a lookup under another host's key (internal/build/test_key.tl's
   -- `lookup`) asks for the same module's inputs under it.
-  local inputs = once(digests, "m\0" .. spec.group .. "\0" .. spec.host .. "\0" .. tostring(spec.cpu), function(): string
-    return inputs_of(digests, spec)
-  end)
+  -- And per program: a key with the program's modules left out ([`program_parts`]) holds another.
+  local inputs = once(digests, "m\0" .. spec.group .. "\0" .. spec.host .. "\0" .. tostring(spec.cpu) .. "\0" ..
+      tostring(spec.program), function(): string
+        return inputs_of(digests, spec)
+      end)
   digests.spent_ns = digests.spent_ns + (monotonic_ns() - started)
   if inputs:sub(1, 8) == "refused " then return nil, inputs:sub(9) end
   return hex_sha256(version .. "\n" .. key_part("i", spec.id, "") .. "\n" ..
@@ -1105,7 +1203,7 @@ function declared_key.preimage(digests: declared_key.Digests,
     -- runs as rather than its bytes (`program`): a rebuild that moved
     -- only what the whole tree's edits move leaves it.
     local _, bin = of_tree(digests, "o/bin")
-    local answer = tree(digests, bin, true)
+    local answer = tree(digests, bin, true, nil, spec.program_rest)
     if answer:sub(1, 8) == "refused " then return nil, answer:sub(9) end
     lines[#lines + 1] = part("tool", "o/bin", answer)
     -- And what actually runs, which need not be the tree's tool.
@@ -1629,10 +1727,32 @@ end
 --- The stamp that says a core was verified (`.verified-<core>`) is left
 --- out: it is there or not by whether a run has verified the core yet,
 --- not by what runs.
-function declared_key.program_identity(digests: declared_key.Digests, paths: {string}): string
+function declared_key.program_parts(path: string): declared_key.ProgramParts?, string
+  local data, read_trouble = Fs.read(path)
+  if data == nil then return nil, path .. ": " .. tostring(read_trouble) end
+  local parts, trouble = parts_of_data(data)
+  if parts == nil then return nil, path .. ": " .. trouble end
+  return parts, ""
+end
+
+--- The digest of what `parts` holds of the modules `names`: each one's
+--- rows, or that it has none, in the order given.
+function declared_key.names_digest(parts: declared_key.ProgramParts, names: {string}): string
   local lines: mut {string} = {}
-  for _, path in ipairs(paths) do
-    if path:match("/%.verified%-[^/]*$") == nil then
+  for _, name in ipairs(names) do
+    lines[#lines + 1] = name .. "\0" .. (parts.rows[name] or "none")
+  end
+  return hex_sha256(table.concat(lines, "\n"))
+end
+
+--- With `first`, the first path is held by it in place of its program: the rest of it, apart from its modules
+--- ([`program_parts`]), for a key that holds only the modules a test read.
+function declared_key.program_identity(digests: declared_key.Digests, paths: {string}, first?: string): string
+  local lines: mut {string} = {}
+  for index, path in ipairs(paths) do
+    if index == 1 and first ~= nil then
+      lines[#lines + 1] = "rest " .. first
+    elseif path:match("/%.verified%-[^/]*$") == nil then
       local st, _ = sys.stat(path)
       lines[#lines + 1] = if st ~= nil and st.kind == "file" then program(digests, path, st) else
         "missing" end

@@ -228,6 +228,8 @@ static void print_guidance (lua_State *L) {
   lua_settop(L, top);
 }
 
+static bool source_line (lua_State *L, const char *name, long line);
+
 /* Where an uncaught error's message says it was raised, as the source
  * it names: a Lua error message opens `chunk:line: `, and a module's
  * chunk name is its import path, so the line is one of that module's
@@ -261,6 +263,17 @@ static bool source_position (lua_State *L, const char *message) {
   }
   memcpy(name, message, name_len);
   name[name_len] = '\0';
+  /* A read of one module by name, as a test that started this process is
+   * told (`cosmic_store_observe`, core/store.c). */
+  cosmic_store_observe(name, true);
+  bool shown = source_line(L, name, line);
+  cosmic_store_observe(NULL, false);
+  return shown;
+}
+
+/* Prints line `line` of module `name`'s source from the first database
+ * that holds it, and answers whether it printed one. */
+static bool source_line (lua_State *L, const char *name, long line) {
   int count = cosmic_store_count(L);
   for (int index = 1; index <= count; index++) {
     sqlite3 *db = cosmic_store_database(L, index);

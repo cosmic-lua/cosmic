@@ -6,8 +6,11 @@
 #endif
 
 #include "coverage.h"
+#include "store.h"
 
 #include <fcntl.h>
+#include <pthread.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -217,6 +220,10 @@ static void native_collect (lua_State *L, int hits, enum native_want want) {
 #define SIGNATURE_SIZE 16
 static char *children_entry; /* CHILDREN_NAME "=" signature ":" directory, or NULL */
 static int reports;          /* this process is one a test started */
+/* Where it tells the test what it read of its program
+ * ([`report_observed`]): the directory it was started with, which a
+ * process that gathers its own children's reports does not change. */
+static char *observed_directory;
 
 /* This core's block map, hashed (FNV-1a, 64 bits) to SIGNATURE_SIZE hex
  * digits: its block count, and each block's path and line. The same
@@ -254,6 +261,9 @@ static int set_children_value (const char *value) {
 /* Names `directory` for the processes this one starts, behind this
  * core's signature. */
 static int set_children (const char *directory) {
+  /* A process a test started that gathers its own processes' reports
+   * keeps what they read from that test: told as a read of every module. */
+  if (reports) cosmic_store_observe_all("a process gathered its own processes' reads");
   size_t size = SIGNATURE_SIZE + 1 + strlen(directory) + 1;
   char *value = malloc(size);
   if (!value) return 0;
@@ -314,7 +324,60 @@ char **cosmic_coverage_environment (char **envp) {
   return given;
 }
 
+/* The file this process tells the test that started it what it read of
+ * its program in (`cosmic_store_write_observed`, core/store.c), made as it starts
+ * with the header alone, and the process that made it. A process killed
+ * or still running when the test gathers the files leaves it with no
+ * `end` line, which the test reads as a read of every module. */
+static char observed_path[4096];
+static pid_t observed_pid;
+
+/* Makes a file for this process in `path`, with its header, and answers
+ * whether it did. */
+static bool make_observed (char path[static sizeof observed_path]) {
+  static unsigned made; /* a process can report more than once: before a failed execve */
+  if (!observed_directory) return false;
+  int length = snprintf(path, sizeof observed_path, "%s/%ld.%u.loads.XXXXXX", observed_directory,
+                        (long)getpid(), made++);
+  if (length < 0 || (size_t)length >= sizeof observed_path) return false;
+  int fd = mkostemp(path, O_CLOEXEC);
+  if (fd < 0) return false;
+  bool ok = write(fd, "loads\n", 6) == 6;
+  close(fd);
+  return ok;
+}
+
+/* Makes this process's file as it starts, or as a fork's child does. */
+static void start_observed (void) {
+  if (make_observed(observed_path)) {
+    observed_pid = getpid();
+  } else {
+    observed_path[0] = '\0';
+  }
+}
+
+/* Tells the test that started this process what it read of its program,
+ * in the file it made as it started, or in a new one where it is another
+ * process -- a child that shares this one's memory and is about to exec,
+ * which changes none of it -- or has told already. */
+static void report_observed (void) {
+  char made[sizeof observed_path];
+  const char *path = made;
+  if (observed_path[0] != '\0' && observed_pid == getpid()) {
+    path = observed_path;
+  } else if (!make_observed(made)) {
+    return;
+  }
+  int fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
+  if (path == observed_path) observed_path[0] = '\0';
+  if (fd < 0) return;
+  cosmic_store_write_observed(fd);
+  close(fd);
+}
+
 void cosmic_coverage_report (void) {
+  /* What it read of the program, whatever the core's coverage. */
+  if (reports) report_observed();
 #ifdef COSMIC_NATIVE_COVERAGE
   static unsigned reported; /* a process can report more than once: before a failed execve */
   if (!reports || !native_flags || cosmic_native_coverage_blocks != native_count) return;
@@ -662,6 +725,10 @@ void cosmic_coverage_prepare (void) {
     const char *value = children_entry + sizeof CHILDREN_NAME;
     if (strncmp(value, signature(), SIGNATURE_SIZE) != 0 || value[SIGNATURE_SIZE] != ':') return;
     reports = 1;
+    observed_directory = strdup(value + SIGNATURE_SIZE + 1);
+    start_observed();
+    /* A fork that does not exec makes its own, so that one killed is told. */
+    (void)pthread_atfork(NULL, NULL, start_observed);
 #ifdef COSMIC_NATIVE_COVERAGE
     if (native_count) native_ever = calloc(native_count, 1);
 #endif

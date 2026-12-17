@@ -80,6 +80,13 @@ local record store
   --- or nil and why when the query failed.
   zone_names: function(): {string:boolean}?, string
 
+  --- What this process has read of the binary's own modules so far: each
+  --- module, stub or declaration read by name, in the order first read,
+  --- and why it read every module's contents another way (a scan, the
+  --- program's bytes), "" where it has not. What a test's key could hold
+  --- in place of every module (internal/build/test_worker.tl).
+  observed: function(): {string}, string
+
   --- Private retained-artifact capability. Only trusted internal.build.artifact receives
   --- this raw table; cosmic.store deliberately exposes no wrapper for it.
   trusted_prefix: function(): string?, string

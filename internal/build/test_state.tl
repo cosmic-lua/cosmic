@@ -116,6 +116,27 @@ local record test_state
     mut deadline_ns?: integer
     --- Where its worker's processes waited when it ran past its deadline ([`internal.build.test_worker`]'s `waited`).
     mut waited?: string
+    --- For a test that runs the program, its key with the program's modules left out
+    --- ([`internal.build.test_key`]'s `observed_lookup`), nil for any other.
+    rest_key?: string
+  end
+
+  --- What a run says of its tests that run the program ([`Recording.observed`]): how many ran, and how many
+  --- would have stood on the modules they read the last time they passed, had a key held those alone.
+  record Observed
+    --- What each test passing earlier read, by its key with the program's modules left out: the names, one a
+    --- line, and their digest then.
+    known: {string:{string}}
+    mut ran: integer
+    mut would: integer
+    --- Of those that ran and passed: how many told what they read, how many read every module, by the first
+    --- reason, and how many named modules in all.
+    mut told: integer
+    mut all: mut {string:integer}
+    mut names: integer
+    --- Why a record of what one read was not kept, the first time one was not, or "": a measure only, so no
+    --- failure of the run.
+    mut unkept: string
   end
 
   --- Why a module's tests are not run on this host: a requirement of its
@@ -392,6 +413,12 @@ local record test_state
     --- How this run keyed `launcher`, and `program` once a key held it ([`declared_key.launcher_seed`]), which a worker that may run this program
     --- is given as COSMIC_TEST_LAUNCHER, so a `cosmic test` it starts reads none of the program to key it again.
     mut launcher_seed?: string
+    --- The program in two parts ([`declared_key.program_parts`]), worked out the first time a test that runs it
+    --- is to run; false where it cannot be (no artifact). And what this run says of the tests that run it
+    --- ([`internal.build.test_key`]'s `observed_lookup`).
+    mut program_parts?: declared_key.ProgramParts
+    mut program_parts_tried?: boolean
+    mut observed?: Observed
     unkeyed: mut {string:string}
     --- Whether each module's workers can be kept from running this
     --- program (`can_forbid`), by module path.

@@ -407,7 +407,7 @@ local function full_spec(hostdir: string): declared_key.Spec
     requires = { proc = "mounted", ["program:jq"] = "sha256:jq" },
     environment = { DECLARED = "d", TMPDIR = "/tmp" },
     runs_tool = true, closure_store = "address", tree = "/checkout",
-    checks = "checks format\0harness digest", projection_file = "cosmic.checked.db",
+    checks = "checks format\0harness digest", projection_file = "cosmic.checked.db", program_rest = true,
   }
 end
 
@@ -473,6 +473,8 @@ local function test_every_field_of_a_spec_moves_it(tmp: string)
     function(s: declared_key.Spec): any return s end, key, spec_changes, { -- checked: any_use
       group = "names the tests whose specs are the same but for `id`, which `compute` " ..
         "digests the rest of once for: no input",
+      program_rest = "says how `program` and o/bin's programs are keyed, which a key holds by what each " ..
+        "digests to (`program_parts`'s `rest`): no input of its own",
     })
   local effective_changes: {string:Change<declared_key.Spec>} = {
     noexec = { change = function(s: declared_key.Spec) s.effective.noexec = false end },
@@ -1000,7 +1002,7 @@ end
 --- A program as an artifact lays it out ([`artifact.host_program`]),
 --- written to `path`: `core` ahead of a database carrying `meta` and
 --- one module, `cosmic.thing`, whose bytecode is `bytecode`.
-local function program_at(path: string, core: string, meta: {string:string}, bytecode: string)
+local function program_at(path: string, core: string, meta: {string:string}, bytecode: string, also?: string)
   local db_path = path .. ".db"
   local _, _ = Fs.remove(db_path)
   local db = assert(Sqlite.open(db_path, { writable = true }))
@@ -1017,6 +1019,9 @@ local function program_at(path: string, core: string, meta: {string:string}, byt
   end
   assert(db:run("INSERT INTO modules (path, bytecode) VALUES ('cosmic.thing', ?1)",
     { { blob = bytecode } }))
+  if also ~= nil then
+    assert(db:run("INSERT INTO modules (path, bytecode) VALUES (?1, 'b')", { { text = also } }))
+  end
   assert(db:close())
   local database = assert(Fs.read(db_path))
   assert(Fs.remove(db_path))
@@ -1025,6 +1030,41 @@ local function program_at(path: string, core: string, meta: {string:string}, byt
   local _, _ = Fs.remove(path)
   assert(Fs.write(path, bytes))
   assert(sys.chmod(path, 493)) -- 0o755
+end
+
+--- A program in two parts (`program_parts`): all it carries but its modules' own rows, and each module's rows by
+--- name. An edit to a module moves that module's rows and none of the rest, so a key that holds only the modules
+--- a test's runs read stands; a module added moves the list of them, which is in the rest; a stamp row, which
+--- follows from the modules, moves neither; any other row moves the rest. A file that is no artifact has no parts.
+local function test_a_program_splits_into_its_modules_and_the_rest(tmp: string)
+  tree(tmp)
+  local root = assert(Fs.absolute(tmp))
+  local path = root .. "/cosmic-portable"
+  local meta: {string:string} = { writer = "w", compiler = "c", stamp_of = "one" }
+  program_at(path, "launcher and core", meta, "bytecode one")
+  local one = assert(declared_key.program_parts(path))
+  assert(one.rows["cosmic.thing"] ~= nil, "a module has no rows")
+  program_at(path, "launcher and core", { writer = "w", compiler = "c", stamp_of = "two" }, "bytecode two")
+  local two = assert(declared_key.program_parts(path))
+  assert(two.rest == one.rest, "an edit to a module moved the rest")
+  assert(two.rows["cosmic.thing"] ~= one.rows["cosmic.thing"], "an edit to a module left its rows")
+  assert(declared_key.names_digest(two, { "cosmic.other" }) == declared_key.names_digest(one, { "cosmic.other" }),
+    "an edit to one module moved another's")
+  assert(declared_key.names_digest(two, { "cosmic.thing" }) ~= declared_key.names_digest(one, { "cosmic.thing" }),
+    "an edit to a module left the digest of the names that hold it")
+  program_at(path, "launcher and core", { writer = "x", compiler = "c", stamp_of = "two" }, "bytecode two")
+  assert(assert(declared_key.program_parts(path)).rest ~= two.rest, "a meta row left the rest")
+  program_at(path, "another core", { writer = "x", compiler = "c", stamp_of = "two" }, "bytecode two")
+  local three = assert(declared_key.program_parts(path))
+  program_at(path, "launcher and core", { writer = "x", compiler = "c", stamp_of = "two" }, "bytecode two")
+  local four = assert(declared_key.program_parts(path))
+  assert(three.rest ~= four.rest, "the core left the rest")
+  program_at(path, "launcher and core", { writer = "x", compiler = "c", stamp_of = "two" }, "bytecode two",
+    "cosmic.more")
+  assert(assert(declared_key.program_parts(path)).rest ~= four.rest, "a module added left the rest")
+  assert(Fs.write(root .. "/plain", "no artifact"))
+  local none, why = declared_key.program_parts(root .. "/plain")
+  assert(none == nil and why:find("no artifact", 1, true) ~= nil, why)
 end
 
 --- A program is keyed by what it runs as: its image and the rows it
