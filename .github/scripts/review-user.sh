@@ -17,6 +17,10 @@
 # ends every process of the user: none is left to touch what a later step
 # runs. Run from the checkout's root, after the cosmic-driver action.
 set -eu
+# The system's own programs: none from a directory on the runner's PATH
+# the agent's user might write.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
 
 user="$REVIEW_USER"
 home="$REVIEW_HOME"
@@ -27,6 +31,10 @@ start)
   # the runner image's /etc/skel holds a .cache writable by others, which
   # bin/cosmic refuses to build in.
   sudo useradd --no-create-home --home-dir "$home" --shell /bin/bash "$user"
+  # No job of its own that cron or at would start after its processes end.
+  for deny in /etc/cron.deny /etc/at.deny; do
+    printf '%s\n' "$user" | sudo tee -a "$deny" >/dev/null
+  done
   sudo install -d -o "$user" -g "$user" -m 0700 "$home"
   sudo cp -a "$GITHUB_WORKSPACE" "$home/cosmic"
   sudo chown -R "$user:$user" "$home/cosmic"
@@ -42,14 +50,18 @@ start)
   sudo install -o root -g root -m 0755 "$driver" /usr/local/bin/cosmic-review-driver
   # The runner's steps run with umask 0, which bin/cosmic refuses for its
   # build directory: the agent's user makes its files 022.
-  sudo ls -la "$home/.cache" || true
   sudo -u "$user" -H sh -c 'umask 022 && cd "$HOME/cosmic" && bin/cosmic --version'
   ;;
 end)
   # A process may fork while the kill runs: again until none is left.
+  # Locked and expired: nothing that asks PAM (cron) starts it again.
+  sudo usermod -L -e 1 "$user" || true
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    sudo pkill -KILL -u "$user" || true
-    if ! pgrep -u "$user" >/dev/null; then exit 0; fi
+    # kill(-1) as the user reaches each of its processes under one lock,
+    # so none forks past it; pkill -U, one whose real user it is.
+    sudo -n -u "$user" -- /bin/kill -KILL -1 2>/dev/null || true
+    sudo pkill -KILL -U "$user" || true
+    if ! pgrep -U "$user" >/dev/null; then exit 0; fi
     sleep 1
   done
   echo "review-user.sh: processes of $user outlived ten kills" >&2

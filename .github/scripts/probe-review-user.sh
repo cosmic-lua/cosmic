@@ -19,4 +19,11 @@ echo "== tree"; as sh -c 'cd ~/cosmic && git status --short | head -3 && git log
 echo "== userns as review"; as unshare -Ur true && echo "userns ok"
 echo "== background survivor"; as sh -c 'setsid sleep 1000 >/dev/null 2>&1 &' ; sleep 1; pgrep -u "$u" -l
 echo "== skel"; ls -la /etc/skel; echo "== groups"; id "$u"; sudo -l -U "$u" 2>&1 | tail -2
-echo "== agent-style start"; FOO=bar sudo -n --preserve-env -u "$u" /bin/sh -c 'umask 022 && exec "$@"' sh /usr/local/bin/cosmic-review-driver -e 'print("umask-start ok", os.getenv("FOO"))'
+echo "== agent-style start"; FOO=bar HOME=/home/cosmic-review XDG_CONFIG_HOME=/home/cosmic-review/.config sudo -n --preserve-env -u "$u" /bin/sh -c 'umask 022 && exec "$@"' sh /usr/local/bin/cosmic-review-driver -e 'print("umask-start ok", os.getenv("FOO"))' || true
+echo "== writable PATH dirs as review (runner PATH: $PATH)"
+as sh -c 'for d in $(echo "$1" | tr : " "); do test -w "$d" && echo "WRITABLE $d"; done; true' sh "$PATH"
+echo "== writable outside home/tmp as review"
+as sh -c 'find / -xdev \( -path /proc -o -path /sys -o -path /tmp -o -path /var/tmp -o -path /dev/shm -o -path /home/cosmic-review -o -path /run/user \) -prune -o -writable -print 2>/dev/null | head -40'
+echo "== userns after sysctl"
+sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0; as unshare -Ur true && echo "userns ok after sysctl"
+echo "== crontab as review"; as crontab -l 2>&1 | head -2
