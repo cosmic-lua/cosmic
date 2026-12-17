@@ -312,18 +312,7 @@ end
 function Hold.held_caps(merged: Rules.Policy, cwd: string?, file: boolean): Rules.Policy?, string
   local base, base_trouble = sys.realpath(cwd or ".")
   if base == nil then return nil, "cwd " .. (cwd or ".") .. ": " .. base_trouble end
-  local grants: mut {Rules.Grant} = {}
-  for _, grant in ipairs(merged.grants or {}) do
-    if grant is Rules.Path then
-      grants[#grants + 1] = { path = named(grant.path, base),
-        from = if grant.from ~= nil then named(grant.from, base) else nil end, letters = grant.letters }
-    elseif grant is Rules.Cap then
-      grants[#grants + 1] = { at_most = named(grant.at_most, base), letters = grant.letters }
-    else
-      grants[#grants + 1] = grant
-    end
-  end
-  local joined, why = require("cosmic.sandbox").union(Hold.grants_replaced(merged, grants))
+  local joined, why = require("cosmic.sandbox").union(require("cosmic.sandbox").named(merged, base))
   if joined == nil then return nil, tostring(why) end
   -- A cap must be there by its real path, and a grant that reaches past
   -- one by a link would give what it takes back (cosmic.sandbox's
