@@ -193,6 +193,8 @@ local record test_key
     --- What the run does with the test: "run" it, "stand" on this
     --- checkout's own passing verdict, or "share" another checkout's.
     outcome: Outcome
+    --- For a test that runs and runs the program, its key with the program's modules left out ([`observed_lookup`]).
+    rest_key?: string
   end
 
   --- How a finished job's worker was judged ([`test_key.judge`]), with what
@@ -1220,7 +1222,8 @@ local program_of = test_key.program_of
 --- it does not hold, nor `statfs`, nor what a process the test starts
 --- reads. The hold is by place: the tree it holds is read-only to the
 --- worker, so no file written there takes an older one's times.
-local function declared_of(rec: Recording, m: Module, id: string, host?: string): string? -- checked: not_assigned
+local function declared_of(rec: Recording, m: Module, id: string, host?: string, -- checked: not_assigned
+                           program?: string): string?
   local effective = assert(rec.effective[m.path])
   local runs_tool = tool_use(rec, m) == "allowed"
   local store, store_trouble = store_digest(rec, m)
@@ -1240,11 +1243,11 @@ local function declared_of(rec: Recording, m: Module, id: string, host?: string)
     system = rec.system,
     epoch = rec.epoch, timeout_ns = timeout_ns_of(rec, m),
     -- Held only where the key holds the program ([`declared_key.compute`]).
-    program = if effective.tool or runs_tool then program_of(rec) else nil end,
+    program = if effective.tool or runs_tool then (program or program_of(rec)) else nil end,
     launcher = if seals(rec, m) then (assert(rec.core) .. "\0" .. extras_digest(rec)) else rec.launcher end,
     declaration = test_inputs.canonical(m.inputs), effective = effective,
     requires = rec.answered[m.path],
-    environment = view_of(rec, m), runs_tool = runs_tool,
+    environment = view_of(rec, m), runs_tool = runs_tool, program_rest = program ~= nil,
     closure_store = store,
     checks = rec.checks_part,
     projection_file = (if rec.checks_part ~= nil then assert(rec.projection):match("[^/]*$") else nil end),
@@ -1253,6 +1256,129 @@ local function declared_of(rec: Recording, m: Module, id: string, host?: string)
   })
   if key == nil then rec.unkeyed[m.path] = why end
   return key
+end
+
+-- What a run says of its tests that run the program ([`Recording.observed`]). A test that runs the program is keyed
+-- by all it carries, so an edit to any module runs every such test again; most read a few of its modules. Each
+-- process of the program tells what it read of them (core/store.c's `cosmic_store_write_observed`), each test's
+-- worker gathers it ([`worker.Report`]'s `child_loads`), and here a passing test's reads are kept under its key with
+-- the program's modules left out ([`declared_key.program_parts`]). A later run that runs the test says whether the
+-- modules it read are as they were: that it would have stood, had its key held only those. Nothing stands on it
+-- yet: it is a measure of what such keys would save, and of what reads every module.
+-- TODO: key a test that runs the program by the modules its runs read, once this report shows what it saves
+-- and what reads every module (a scan of the modules, the program's bytes) is routed through a read by name.
+-- Before a key stands on it: a read of the program's file other than through the store ([`Fs.read`] of o/bin, a
+-- non-cosmic child) is not told; every program in o/bin is keyed by its rest, though only the first one's
+-- modules are held by name; and the parts are digested once a run, not carried in the launcher's seed.
+
+--- How long a row of `observed_reads` is kept: two weeks.
+local observed_kept_ns <const> = 14 * 24 * 3600 * 1000000000
+
+--- The program's parts ([`declared_key.program_parts`]), worked out once a run; nil where it cannot be.
+local function parts_of(rec: Recording): declared_key.ProgramParts?
+  if rec.program_parts_tried ~= true then
+    rec.program_parts_tried = true
+    local path = tool_of(rec)[1]
+    if path ~= nil then
+      local parts, _ = declared_key.program_parts(path)
+      rec.program_parts = parts
+    end
+  end
+  return rec.program_parts
+end
+
+--- This run's [`State.Observed`], with what earlier runs kept, read once.
+local function observed_of(rec: Recording): State.Observed
+  local held = rec.observed
+  if held ~= nil then return held end
+  local _, _ = rec.records:run("DELETE FROM observed_reads WHERE run_at_ns < ?1",
+    { { integer = rec.run_at_ns - observed_kept_ns } })
+  local known: mut {string:{string}} = {}
+  local rows, _ = rec.records:rows("SELECT rest_key, names, digest FROM observed_reads")
+  for _, row in ipairs(rows or {}) do
+    known[row:text(1)] = { row:text(2), row:text(3) }
+  end
+  local made: State.Observed = { known = known, ran = 0, would = 0, told = 0, all = {}, names = 0, unkept = "" }
+  rec.observed = made
+  return made
+end
+
+--- For a test `m`'s `id` that is to run: where it runs the program, its key with the program's modules left
+--- out, counted, and whether the modules it read when it last passed are as they were, counted too. Nil for a
+--- test that does not run the program, or where the program has no parts.
+local function observed_lookup(rec: Recording, m: Module, id: string): string?
+  local effective = assert(rec.effective[m.path])
+  if not effective.tool and tool_use(rec, m) ~= "allowed" then return nil end
+  local parts = parts_of(rec)
+  if parts == nil then return nil end
+  -- The program's other paths (a core it relaunches) whole, as its key holds them.
+  local rest_key = declared_of(rec, m, id, nil,
+    declared_key.program_identity(digests_of(rec), tool_of(rec), parts.rest))
+  if rest_key == nil then return nil end
+  local observed = observed_of(rec)
+  observed.ran = observed.ran + 1
+  local was = observed.known[rest_key]
+  if was ~= nil then
+    local names: mut {string} = {}
+    for name in (was[1] or ""):gmatch("[^\n]+") do
+      names[#names + 1] = name
+    end
+    if declared_key.names_digest(parts, names) == was[2] then
+      observed.would = observed.would + 1
+    end
+  end
+  return rest_key
+end
+
+--- Keeps what a test that ran the program read, under its `rest_key`, where it `passed` as a verdict is kept;
+--- and forgets what it read before where it read every module, failed, or told nothing.
+local function observed_keep(rec: Recording, rest_key: string, passed: boolean, report: worker.Report?)
+  local observed = observed_of(rec)
+  local loads = if report ~= nil then report.child_loads else nil end
+  local parts = rec.program_parts
+  if not passed or loads == nil or parts == nil or loads.all ~= "" then
+    if passed and loads ~= nil then
+      observed.told = observed.told + 1
+      observed.all[loads.all] = (observed.all[loads.all] or 0) + 1
+    end
+    local _, _ = rec.records:run("DELETE FROM observed_reads WHERE rest_key = ?1", { text(rest_key) })
+    return
+  end
+  observed.told = observed.told + 1
+  observed.names = observed.names + #loads.modules
+  local kept, trouble = rec.records:run(
+    "INSERT OR REPLACE INTO observed_reads (rest_key, names, digest, run_at_ns) VALUES (?1, ?2, ?3, ?4)",
+    { text(rest_key), text(table.concat(loads.modules, "\n")),
+      text(declared_key.names_digest(parts, loads.modules)), { integer = rec.run_at_ns } })
+  if not kept and observed.unkept == "" then observed.unkept = tostring(trouble) end
+end
+
+--- What this run says of its tests that run the program ([`observed_lookup`]), one line, or nil where none ran.
+function test_key.observed_summary(rec: Recording): string?
+  local observed = rec.observed
+  if observed == nil or observed.ran == 0 then return nil end
+  local said = "observed reads: " .. tostring(observed.would) .. " of " ..
+    plural.count(observed.ran, "test") .. " that run the program would have stood on the modules they read " ..
+    "when they last passed"
+  local every = 0
+  local reasons: mut {string} = {}
+  for why, count in pairs(observed.all) do
+    every = every + count
+    reasons[#reasons + 1] = why .. " (" .. tostring(count) .. ")"
+  end
+  table.sort(reasons)
+  local named = observed.told - every
+  if named > 0 then
+    said = said .. "; " .. tostring(named) .. " that passed read " ..
+      plural.count(observed.names // named, "module") .. " each on average"
+  end
+  if every > 0 then
+    said = said .. "; " .. tostring(every) .. " read every module: " .. table.concat(reasons, ", ")
+  end
+  if observed.unkept ~= "" then
+    said = said .. "; a record of what one read was not kept: " .. observed.unkept
+  end
+  return said
 end
 
 --- The set of the names of `m`'s import closure (`closures`), made
@@ -3094,7 +3220,9 @@ function test_key.lookup(rec: Recording, m: Module, id: string,
   elseif own ~= nil then
     outcome = "stand"
   end
-  return { key = key, own = own, elsewhere = elsewhere, asked = asked, outcome = outcome }
+  local rest_key: string? = nil
+  if outcome == "run" and key ~= nil and not force then rest_key = observed_lookup(rec, m, id) end
+  return { key = key, own = own, elsewhere = elsewhere, asked = asked, outcome = outcome, rest_key = rest_key }
 end
 
 --- The job of a test whose `found` lookup says to run it. It is keyed by
@@ -3102,7 +3230,7 @@ end
 --- under that ([`test_key.keep`]).
 function test_key.job_of(found: Lookup, m: Module, name: string, id: string): Job
   assert(found.outcome == "run", "a job is made of a lookup that says to run it")
-  return { m = m, name = name, id = id, declared = found.key }
+  return { m = m, name = name, id = id, declared = found.key, rest_key = found.rest_key }
 end
 
 --- Keeps, as this run's own, the passing verdict this checkout held under
@@ -3253,6 +3381,10 @@ local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integ
   elseif passed and checked and held and judged.report ~= nil then
     rec.owed.kept[#rec.owed.kept + 1] = { key = key, test = id, hits = rec.by_test[id], -- checked: index_may_be_nil, nil_not_allowed
       packed = rec.packed_by_test[id], elapsed_ns = elapsed }
+  end
+  local rest_key = job.rest_key
+  if rest_key ~= nil then
+    observed_keep(rec, rest_key, passed and checked and held, judged.report)
   end
 end
 

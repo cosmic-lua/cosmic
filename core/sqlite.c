@@ -299,6 +299,36 @@ int cosmic_sqlite_hold_to_queries (sqlite3 *db, int *denied) {
   return sqlite3_set_authorizer(db, reads_only, denied);
 }
 
+/* What [`watched_reads_only`] tells of each column read: a function
+ * pointer, held in a struct so the authorizer's user data is an object
+ * pointer. */
+struct read_watch {
+  void (*watch)(const char *table, const char *column);
+};
+
+/* [`reads_only`], telling the watch its user data holds of each column
+ * read first, and of each pragma as a read of table "pragma", the
+ * pragma's name its column. */
+static int watched_reads_only (void *user, int action, const char *first,
+                               const char *second, const char *database,
+                               const char *trigger) {
+  const struct read_watch *watched = user;
+  if (action == SQLITE_READ && watched != NULL && first != NULL) {
+    watched->watch(first, second == NULL ? "" : second);
+  } else if (action == SQLITE_PRAGMA && watched != NULL && first != NULL) {
+    watched->watch("pragma", first);
+  }
+  return reads_only(NULL, action, first, second, database, trigger);
+}
+
+int cosmic_sqlite_hold_to_queries_watched (sqlite3 *db,
+                                           void (*watch)(const char *table, const char *column)) {
+  /* One watch a process: the binary's database is opened once. */
+  static struct read_watch watched;
+  watched.watch = watch;
+  return sqlite3_set_authorizer(db, watched_reads_only, &watched);
+}
+
 /* What a handle held to queries refused, said after SQLite's "not
  * authorized". */
 static const char *refused_what (int action) {

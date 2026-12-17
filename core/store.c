@@ -61,6 +61,102 @@ static _Noreturn void die_unreadable (sqlite3 *db) {
               return, honest or otherwise */
 }
 
+/* What this process has read of the binary's own modules, for a test
+ * that started it (internal/build/test_worker.tl): each module, stub or
+ * declaration it read by name, and whether it read any of them another
+ * way -- a scan, a join, the program's bytes -- with what first did, so
+ * that a key of the test could hold only what it read. Told to the test
+ * as the process ends ([`cosmic_store_write_observed`]). Names are
+ * kept once each, in the order first read; a name that does not fit
+ * [`OBSERVED_NAME`] is told as a read of every module. */
+#define OBSERVED_NAME 256
+static struct {
+  char (*names)[OBSERVED_NAME];
+  size_t count, capacity;
+  /* Why the process read every module, or "" while it has not. */
+  char all[128];
+  /* Set while the store reads a module by name itself, so its own
+   * lookups are not told as reads of every module. */
+  int by_name;
+} observed;
+
+void cosmic_store_observe_all (const char *why) {
+  if (observed.all[0] != '\0') return;
+  snprintf(observed.all, sizeof observed.all, "%s", why[0] == '\0' ? "?" : why);
+}
+
+static void observe (const char *name) {
+  size_t length = strlen(name);
+  if (length == 0 || length >= OBSERVED_NAME || strchr(name, '\n') != NULL) {
+    cosmic_store_observe_all("a module name too long to tell");
+    return;
+  }
+  for (size_t i = 0; i < observed.count; i++) {
+    if (strcmp(observed.names[i], name) == 0) return;
+  }
+  if (observed.count == observed.capacity) {
+    size_t capacity = observed.capacity == 0 ? 64 : observed.capacity * 2;
+    void *grown = realloc(observed.names, capacity * sizeof *observed.names);
+    if (grown == NULL) {
+      cosmic_store_observe_all("no memory to keep the modules read");
+      return;
+    }
+    observed.names = grown;
+    observed.capacity = capacity;
+  }
+  memcpy(observed.names[observed.count++], name, length + 1);
+}
+
+/* The binary's database's watch (`cosmic_sqlite_hold_to_queries_watched`, [`core/sqlite.c`]):
+ * a column of a module's, stub's or declaration's contents read other than
+ * by the store's own lookup of one name is a read of every module. The
+ * names (`path`), what kind each is and its file are the list of modules,
+ * which a key of the rest of the program holds whole. A pragma other than
+ * one that reads the schema or says whether the database changed
+ * (`data_version`), or `dbstat`, reads every module's pages. */
+static void watch_binary (const char *table, const char *column) {
+  if (observed.by_name) return;
+  /* What sums or checks the database's pages reads every module. */
+  if (strcmp(table, "dbstat") == 0 ||
+      (strcmp(table, "pragma") == 0 && strcmp(column, "query_only") != 0 && strcmp(column, "data_version") != 0 &&
+       strncmp(column, "table_", 6) != 0 && strncmp(column, "index_", 6) != 0)) {
+    char why[128];
+    snprintf(why, sizeof why, "a query read %s %s", table, column);
+    cosmic_store_observe_all(why);
+    return;
+  }
+  bool contents = strcmp(table, "modules") == 0 || strcmp(table, "stubs") == 0 ||
+                  strcmp(table, "decls") == 0;
+  if (!contents || strcmp(column, "path") == 0 || strcmp(column, "kind") == 0 ||
+      strcmp(column, "file") == 0) {
+    return;
+  }
+  char why[128];
+  snprintf(why, sizeof why, "a query read %s.%s", table, column);
+  cosmic_store_observe_all(why);
+}
+
+void cosmic_store_observe (const char *name, bool begin) {
+  if (!begin) {
+    observed.by_name--;
+    return;
+  }
+  observe(name);
+  observed.by_name++;
+}
+
+void cosmic_store_write_observed (int fd) {
+  /* After the header, which the file has from the process's start.
+   * Written a line at a time with no allocation, since a child about to
+   * exec may share its parent's memory. */
+  bool ok = true;
+  if (observed.all[0] != '\0') ok = dprintf(fd, "all %s\n", observed.all) >= 0;
+  for (size_t i = 0; ok && i < observed.count; i++) {
+    ok = dprintf(fd, "module %s\n", observed.names[i]) >= 0;
+  }
+  if (ok) (void)dprintf(fd, "end\n");
+}
+
 /* How many times an attached database's busy handler sleeps before it
  * gives up ([`store_wait`]): about a minute of them. */
 #define STORE_WAIT_TRIES 1200
@@ -292,8 +388,10 @@ static int load_from (lua_State *L, sqlite3 *db, const char *name,
   static const char *query =
     "SELECT bytecode, kind FROM main.modules WHERE path = ?1";
   sqlite3_stmt *stmt = NULL;
+  observed.by_name++;
   int rc = sqlite3_prepare_v2(db, query, -1, &stmt, NULL);
   if (rc != SQLITE_OK) {
+    observed.by_name--;
     sqlite3_finalize(stmt);
     if (out_of_memory(rc)) {
       lua_pushliteral(L, "not enough memory");
@@ -304,6 +402,8 @@ static int load_from (lua_State *L, sqlite3 *db, const char *name,
   sqlite3_bind_text(stmt, 1, name, -1, SQLITE_STATIC);
 
   rc = sqlite3_step(stmt);
+  observed.by_name--;
+  if (is_binary) observe(name);
   if (rc == SQLITE_DONE) {
     sqlite3_finalize(stmt);
     return 0;
@@ -567,14 +667,18 @@ static int lookup (lua_State *L, sqlite3 *db, const char *sql,
   struct cosmic_guard *guard = cosmic_guard_push(L, release_statement);
   int slot = lua_gettop(L);
   sqlite3_stmt *stmt = NULL;
+  /* Every lookup is of one row by its key: none is a read of every module. */
+  observed.by_name++;
   int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
   guard->resource = stmt;
   if (rc != SQLITE_OK) {
+    observed.by_name--;
     if (out_of_memory(rc)) return luaL_error(L, "not enough memory");
     die_unreadable(db);
   }
   sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
   rc = sqlite3_step(stmt);
+  observed.by_name--;
   if (rc != SQLITE_ROW && rc != SQLITE_DONE) {
     if (out_of_memory(rc)) return luaL_error(L, "not enough memory");
     die_unreadable(db);
@@ -635,6 +739,7 @@ static int store_bytecode (lua_State *L) {
     "SELECT bytecode FROM main.modules WHERE path = ?1";
   for (lua_Integer i = 1; i <= count; i++) {
     sqlite3 *db = database_at(L, list, i);
+    if (db != NULL && i == count) observe(name);
     if (db != NULL && lookup(L, db, query, name)) {
       size_t stored_len;
       const char *stored = lua_tolstring(L, -1, &stored_len);
@@ -667,6 +772,7 @@ static int store_bytecode (lua_State *L) {
 static int store_source (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
   sqlite3 *db = binary_database(L, lua_upvalueindex(1));
+  if (db != NULL) observe(name);
   static const char *queries[] = {
     "SELECT source FROM main.decls WHERE path = ?1",
     "SELECT source FROM main.modules WHERE path = ?1",
@@ -795,6 +901,10 @@ static int store_meta (lua_State *L) {
   const char *key = luaL_checkstring(L, 1);
   int list = lua_upvalueindex(1);
   lua_Integer count = (lua_Integer)lua_rawlen(L, list);
+  /* The stamps sum every module (internal/build/stamp.tl), and a key of
+   * the rest of the program leaves them out. */
+  if (strcmp(key, "stamp_of") == 0 || strcmp(key, "stamp_extras") == 0)
+    cosmic_store_observe_all("it read the program's stamp");
 
   lua_getfield(L, LUA_REGISTRYINDEX, STORE_ARTIFACT);
   struct cosmic_artifact *artifact = lua_touserdata(L, -1);
@@ -940,6 +1050,8 @@ static int store_requires (lua_State *L) {
     lua_pushliteral(L, "the running binary has no database");
     return 2;
   }
+  /* What a module requires follows from its source: a read of it. */
+  observe(name);
   struct cosmic_guard *guard = cosmic_guard_push(L, release_statement);
   sqlite3_stmt *stmt = NULL;
   int rc = sqlite3_prepare_v2(
@@ -1204,6 +1316,7 @@ static int store_trusted_database (lua_State *L) {
     lua_pushliteral(L, "no retained artifact to take a database from");
     return 2;
   }
+  cosmic_store_observe_all("the program's database read whole");
   uint64_t length = artifact->portable.database_length;
   if (length == 0 || length > (uint64_t)SIZE_MAX) {
     lua_pushnil(L);
@@ -1251,6 +1364,7 @@ static int store_trusted_file (lua_State *L) {
    * described. */
   cosmic_push_stat(L, &st);
   if (want_bytes) {
+    cosmic_store_observe_all("the program's file read whole");
     luaL_Buffer buffer;
     char *bytes = luaL_buffinitsize(L, &buffer, (size_t)st.st_size);
     if (!cosmic_read_at(artifact->fd, bytes, (size_t)st.st_size, 0)) {
@@ -1264,6 +1378,19 @@ static int store_trusted_file (lua_State *L) {
     lua_setfield(L, -2, "bytes");
   }
   return cosmic_succeeded(L);
+}
+
+/* What this process has read of the binary's own modules so far
+ * ([`observed`]): the names it read by name, in the order first read,
+ * and why it read every module, "" where it has not. */
+static int store_observed (lua_State *L) {
+  lua_createtable(L, (int)observed.count, 0);
+  for (size_t i = 0; i < observed.count; i++) {
+    lua_pushstring(L, observed.names[i]);
+    lua_rawseti(L, -2, (lua_Integer)i + 1);
+  }
+  lua_pushstring(L, observed.all);
+  return 2;
 }
 
 /* The paths of the files the runtime holds open for the store, as a list:
@@ -1321,6 +1448,8 @@ static int open_store_module (lua_State *L,
   lua_setfield(L, -2, "zone_names");
   lua_pushcfunction(L, store_paths);
   lua_setfield(L, -2, "paths");
+  lua_pushcfunction(L, store_observed);
+  lua_setfield(L, -2, "observed");
   lua_pushlightuserdata(L, (void *)artifact);
   lua_pushcclosure(L, store_trusted_prefix, 1);
   lua_setfield(L, -2, "trusted_prefix");
@@ -1411,7 +1540,7 @@ void cosmic_store_install (lua_State *L, sqlite3 *binary,
                            const struct cosmic_artifact *artifact) {
   lua_newtable(L);
   if (binary != NULL) {
-    cosmic_sqlite_hold_to_queries(binary, NULL);
+    cosmic_sqlite_hold_to_queries_watched(binary, watch_binary);
     /* Without them a query of the binary's rows fails with "no such
      * function", which is all a failure here costs. */
     (void)cosmic_sqlite_functions(binary);

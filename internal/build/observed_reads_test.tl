@@ -1,0 +1,127 @@
+--- A test that runs this program is told what the processes it starts read of the program's own modules
+--- (core/coverage.c's `report_observed`), with what its worker read itself, in its report
+--- ([`worker.Report`]'s `child_loads`): each module read by name, or why one read every module. A worker started by
+--- hand, as `cosmic test` starts one, on a test of this file says so.
+
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local Test = require("cosmic.test")
+local build_paths = require("internal.build.paths")
+local test_inputs = require("internal.build.test_inputs")
+local worker = require("internal.build.test_worker")
+
+--- The program itself, which it starts as a worker, and which that worker's test starts.
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
+
+--- What a worker of this file is to have read of its policy, as the runner hands it over: the policy above.
+local function needs(): string
+  local stands = assert(Test.needs_of({ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }))
+  return test_inputs.canonical(test_inputs.as_declared(stands))
+end
+
+--- What a worker started by hand on this file's `test` reports, with `children` its directory for what the
+--- processes its test starts tell.
+local function report_of(tmp: string, test: string): worker.Report
+  local root = assert(Fs.absolute("."))
+  assert(Fs.mkdirs(tmp .. "/tmp"))
+  local started = Test.cosmic({ "test", "--worker", root, "internal.build.observed_reads_test",
+    test, tmp .. "/tmp", tmp .. "/children", needs(), "--store", build_paths.resolve(root).projection }, {
+      cwd = root, stdin = "null", stdout = "capture", stderr = "stdout",
+      fds = { [worker.report_fd] = "capture" }, timeout_ns = Clock.seconds(60),
+    })
+  local result = assert(Child.run(started.argv, started.options))
+  local sent = result.captured[worker.report_fd]
+  assert(sent ~= nil, tostring(result.stdout))
+  local report = worker.decode(sent)
+  assert(report ~= nil, tostring(result.stdout))
+  assert(report.passed, report.message .. "\n" .. tostring(result.stdout))
+  return report
+end
+
+--- Starts this program on a script that requires one module of it, which it reads by name. Checking the
+--- script also reads every stub's source, so the process tells a read of every module as well.
+local function test_starts_one_that_reads_cbor()
+  local started = Test.cosmic({ "-e", "local Cbor = require('cosmic.cbor') assert(Cbor.encode(Cbor.integer(1)) == '\\1')" },
+    { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, tostring(result.stdout))
+end
+
+--- Starts this program on a script that reads every module's source, as a scan of the modules does.
+local function test_starts_one_that_reads_every_module()
+  local started = Test.cosmic({ "-e", [[
+local Store = require("cosmic.store")
+local databases = Store.databases()
+local binary = assert(databases[#databases])
+assert(binary:rows("SELECT path, length(source) FROM modules"))
+]] }, { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, tostring(result.stdout))
+end
+
+--- Starts this program on a script that reads a module and is then killed, as a process a test stops is: it
+--- tells nothing at its end.
+local function test_starts_one_that_is_killed()
+  local started = Test.cosmic({ "-e",
+    "local Cbor = require('cosmic.cbor') local sys = require('cosmic.sys') " ..
+      "assert(Cbor.encode(Cbor.integer(1)) == '\\1') local _, _, _ = sys.kill(sys.getpid(), sys.SIGKILL)" },
+    { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code ~= 0, tostring(result.stdout))
+end
+
+--- A process killed before its end told nothing of what it read since it started, so its test is told it read
+--- every module.
+local function test_a_process_killed_is_a_read_of_every_module(tmp: string)
+  local report = report_of(tmp, "test_starts_one_that_is_killed")
+  local loads = assert(report.child_loads, "the report says nothing of what was read")
+  assert(loads.all == "a process's report of its reads was cut short", loads.all)
+end
+
+local function test_a_process_tells_the_modules_it_read(tmp: string)
+  local report = report_of(tmp, "test_starts_one_that_reads_cbor")
+  local loads = assert(report.child_loads, "the report says nothing of what was read")
+  assert(loads.processes >= 1, "no process told what it read")
+  local read: mut {string:boolean} = {}
+  for _, name in ipairs(loads.modules) do
+    read[name] = true
+  end
+  assert(read["cosmic.cbor"] == true, "cosmic.cbor is not among what was read: " .. table.concat(loads.modules, ", "))
+  assert(read["cosmic.web"] ~= true, "cosmic.web, which nothing read, is among what was read")
+end
+
+local function test_a_scan_of_the_modules_is_a_read_of_every_one(tmp: string)
+  local report = report_of(tmp, "test_starts_one_that_reads_every_module")
+  local loads = assert(report.child_loads, "the report says nothing of what was read")
+  assert(loads.all:find("a query read ", 1, true) ~= nil, "a scan was not told as a read of every module: " ..
+      loads.all)
+end
+
+--- This process's own account of what it read names each module once, and has loaded this test's module by name.
+local function test_this_process_tells_what_it_read()
+  local own = worker.observed()
+  local names, all = own.modules, own.all
+  local seen: mut {string:boolean} = {}
+  for _, name in ipairs(names) do
+    assert(seen[name] ~= true, name .. " is told twice")
+    seen[name] = true
+  end
+  assert(all ~= "" or seen["internal.build.test_worker"] == true,
+    "no module is told, nor a read of every one: " .. table.concat(names, ", "))
+end
+
+--- What a report says of the reads goes through its text and back, and a process's account cut short is a read
+--- of every module.
+local function test_a_report_carries_what_was_read()
+  local report: worker.Report = { loaded = true, passed = true, message = "", elapsed_ns = 1, load_hits = {},
+    test_hits = {}, modules = {}, child_loads = { processes = 2, modules = { "cosmic.a", "cosmic.b" }, all = "" } }
+  local back = assert(worker.decode(worker.encode(report)))
+  local loads = assert(back.child_loads)
+  assert(loads.processes == 2 and loads.all == "" and table.concat(loads.modules, ",") == "cosmic.a,cosmic.b")
+  report.child_loads = { processes = 1, modules = {}, all = "a query read modules.source" }
+  back = assert(worker.decode(worker.encode(report)))
+  assert(assert(back.child_loads).all == "a query read modules.source")
+  report.child_loads = nil
+  assert(assert(worker.decode(worker.encode(report))).child_loads == nil)
+end

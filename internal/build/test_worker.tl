@@ -96,6 +96,20 @@ local record worker
     --- What a bench run timed of a `bench_*` function (`COSMIC_TEST_BENCH`), nil for a test, and for
     --- a bench a plain run called once.
     mut timing?: Timing
+    --- What the worker and the processes its test started read of their program's own modules, the worker's
+    --- as it ends and each process's as it told it at its end (core/coverage.c's `report_observed`).
+    mut child_loads?: ChildLoads
+  end
+
+  --- What the processes a test started read of their program's modules ([`Report.child_loads`]).
+  record ChildLoads
+    --- How many processes told.
+    mut processes: integer
+    --- Each module, stub or declaration one read by name, sorted.
+    mut modules: mut {string}
+    --- Why one read every module's contents, "" where none did: a scan of the modules, the program's bytes, or
+    --- a report cut short.
+    mut all: string
   end
 
   --- A bench's timed batches ([`worker.time_bench`]): each batch ran its body with the same `n`.
@@ -331,6 +345,7 @@ local record worker
                  tags?: {string} | string, at?: string): any
   violations: function(): {Violation}
   dropped_violations: function(): integer
+  observed: function(): ChildLoads
 
   mut loads: {string}
 end
@@ -960,6 +975,18 @@ function worker.dropped_violations(): integer
   return tally
 end
 
+--- What this process has read of its program's own modules so far, as one process's account: each module read by
+--- name, once, in the order first read, and why it read every module, or "" while it has not (core/store.c's
+--- `store_observed`).
+function worker.observed(): worker.ChildLoads
+  local names, all = store.observed()
+  local modules: mut {string} = {}
+  for i, name in ipairs(names) do
+    modules[i] = name
+  end
+  return { processes = 1, modules = modules, all = all }
+end
+
 --- The monotonic clock, in nanoseconds, straight from the binding.
 --- internal.build.declared_key spells the same five lines, as cosmic.clock's
 --- monotonic_ns does: a harness module reaches the clock through the raw
@@ -1054,19 +1081,50 @@ local function encode_hits(lines: mut {string}, tag: string, hits: Coverage.Hits
   end
 end
 
+--- Reads `text`, what one process told of the modules it read
+--- (core/coverage.c's `report_observed`), into `loads`. One cut
+--- short -- a process killed, or still running -- is a read of every
+--- module: what it read after is not known.
+local function child_loads(text: string, loads: worker.ChildLoads, seen: mut {string:boolean})
+  loads.processes = loads.processes + 1
+  local finished = false
+  for line in text:gmatch("[^\n]+") do
+    local name = line:match("^module (.+)$")
+    if name ~= nil then
+      if seen[name] ~= true then
+        seen[name] = true
+        loads.modules[#loads.modules + 1] = name
+      end
+    else
+      local why = line:match("^all (.+)$")
+      if why ~= nil and loads.all == "" then loads.all = why end
+      if line == "end" then finished = true end
+    end
+  end
+  -- Told before any other reason: what it read after is not known at all.
+  if not finished then loads.all = "a process's report of its reads was cut short" end
+end
+
 --- Folds into `into` every line the processes the test started wrote
 --- into `directory` (see [`Coverage.children`]), removing each file and
 --- then the directory. A file cut short by a process killed mid-write
---- yields the whole lines it holds.
-local function child_hits(directory: string, into: Coverage.Hits)
+--- yields the whole lines it holds. What each told of the modules it read
+--- (a `*.loads.*` file) is returned, nil where none told.
+local function child_hits(directory: string, into: Coverage.Hits): worker.ChildLoads?
   local spelled = load_lines
   if spelled ~= nil and spelled.hits == into then load_lines = nil end
+  local loads: worker.ChildLoads? = nil
+  local seen: mut {string:boolean} = {}
   local names, _ = Fs.list(directory)
   if names ~= nil then
     for _, name in ipairs(names) do
       local file = directory .. "/" .. name
       local text, _ = Fs.read(file)
-      if text ~= nil then
+      if text ~= nil and name:find(".loads.", 1, true) ~= nil then
+        local told = loads or { processes = 0, modules = {}, all = "" }
+        loads = told
+        child_loads(text, told, seen)
+      elseif text ~= nil then
         for path, line in text:gmatch("([^\t\n]+)\t(%d+)\n") do
           local here = into[path]
           if here == nil then
@@ -1081,6 +1139,8 @@ local function child_hits(directory: string, into: Coverage.Hits)
     end
   end
   local _, _ = sys.rmdir(directory)
+  if loads ~= nil then table.sort(loads.modules) end
+  return loads
 end
 
 --- The report as text: a header, one line per fact, and a closing line
@@ -1119,6 +1179,14 @@ function worker.encode(report: worker.Report): string
     table.insert(lines, "dropped " .. tostring(dropped))
   end
   if report.checked == true then table.insert(lines, "checked 1") end
+  local told = report.child_loads
+  if told ~= nil then
+    table.insert(lines, "child-loads " .. tostring(told.processes))
+    if told.all ~= "" then table.insert(lines, "child-all " .. hex(told.all)) end
+    for _, name in ipairs(told.modules) do
+      table.insert(lines, "child-module " .. hex(name))
+    end
+  end
   local timing = report.timing
   if timing ~= nil then
     local batches: mut {string} = {}
@@ -1318,6 +1386,21 @@ function worker.decode(text: string): worker.Report?, string
         local entry: worker.Violation = { kind = kind, at = at, target = target, declared = declared,
           actual = actual, count = math.tointeger(tonumber(count)) or 1 }
         met[#met + 1] = entry -- checked: view_written
+      elseif tag == "child-loads" then
+        local processes = math.tointeger(tonumber(rest))
+        if processes == nil then return nil, "a malformed child-loads: " .. line end
+        report.child_loads = { processes = processes, modules = {}, all = "" }
+      elseif tag == "child-all" or tag == "child-module" then
+        local told = report.child_loads
+        local decoded = unhex(rest)
+        if told == nil or decoded == nil or decoded == "" then
+          return nil, "a malformed " .. tag .. ": " .. line
+        end
+        if tag == "child-all" then
+          told.all = decoded
+        else
+          told.modules[#told.modules + 1] = decoded
+        end
       elseif tag == "timing" then
         local n, bytes, list = rest:match("^(%d+) (%d+) ([%d,]+)$")
         local batches: mut {integer} = {}
@@ -2904,9 +2987,29 @@ function worker.run(argv: {string}): integer
         end
       end
     end
+    local told: worker.ChildLoads? = nil
     if children ~= nil then
-      child_hits(children, child_into or {})
+      told = child_hits(children, child_into or {})
     end
+    -- And what this process read of its own program, with theirs.
+    -- With no directory for its processes' reports, what they read is unknown.
+    local loads: worker.ChildLoads = told or { processes = 0, modules = {},
+      all = if children == nil then "no directory for its processes' reports" else "" end }
+    local mine = worker.observed()
+    local own_names, own_all = mine.modules, mine.all
+    local listed: mut {string:boolean} = {}
+    for _, told_name in ipairs(loads.modules) do
+      listed[told_name] = true
+    end
+    for _, own_name in ipairs(own_names) do
+      if listed[own_name] ~= true then
+        listed[own_name] = true
+        loads.modules[#loads.modules + 1] = own_name
+      end
+    end
+    table.sort(loads.modules)
+    if loads.all == "" and own_all ~= "" then loads.all = "the worker: " .. own_all end
+    report.child_loads = loads
     -- What it ran, as `judge` holds it: taken last, so it holds what the
     -- test loaded as well as what this did.
     local modules: mut {string} = {}
