@@ -1343,11 +1343,29 @@ static int store_trusted_database (lua_State *L) {
   return cosmic_succeeded(L);
 }
 
+/* Whether the stat tables at `before` and `after` (as cosmic_push_stat
+ * pushes them, which names each system's timespec fields alike) show the
+ * same size, modification and change times, to the nanosecond. */
+static bool unchanged_since (lua_State *L, int before, int after) {
+  static const char *const fields[] = {"size", "mtime", "mtime_ns", "ctime", "ctime_ns"};
+  before = lua_absindex(L, before);
+  after = lua_absindex(L, after);
+  bool same = true;
+  for (size_t i = 0; same && i < sizeof fields / sizeof fields[0]; i++) {
+    lua_getfield(L, before, fields[i]);
+    lua_getfield(L, after, fields[i]);
+    same = lua_rawequal(L, -1, -2) && !lua_isnil(L, -1);
+    lua_pop(L, 2);
+  }
+  return same;
+}
+
 /* Private capability handed only to the trusted internal.build.artifact and
  * cosmic.store chunks: the whole file the running program was started
  * from, read from the retained descriptor -- `size`, `mode`, `dev`, `ino`, `mtime`,
- * `mtime_ns`, `ctime` and `ctime_ns` from an fstat of it, and its `bytes`
- * where `bytes` is true. Nil and why where no portable descriptor is
+ * `mtime_ns`, `ctime` and `ctime_ns` from an fstat of it, its `bytes`
+ * where `bytes` (argument 1) is true, and its SHA-256 as lowercase hex,
+ * `sha256`, where argument 2 is true. Nil and why where no portable descriptor is
  * retained (a split start or a native start), which a caller meets by
  * reading the path it has. */
 static int store_trusted_file (lua_State *L) {
@@ -1382,6 +1400,37 @@ static int store_trusted_file (lua_State *L) {
     }
     luaL_pushresultsize(&buffer, (size_t)st.st_size);
     lua_setfield(L, -2, "bytes");
+  }
+  if (lua_toboolean(L, 2)) {
+    /* Hashed from the descriptor in pieces, so the digest of a large
+     * program costs no copy of it in memory. */
+    observe_all("the program's file hashed whole");
+    unsigned char digest[COSMIC_SHA256_LENGTH];
+    char hex[2 * COSMIC_SHA256_LENGTH + 1];
+    if (!cosmic_sha256_range(artifact->fd, 0, (uint64_t)st.st_size, digest)) {
+      lua_pop(L, 1);
+      lua_pushnil(L);
+      lua_pushliteral(L, "the retained artifact cannot be hashed");
+      return 2;
+    }
+    /* A file written while it was hashed may hash to a mix of old and
+     * new bytes: it is no digest of the file this describes. */
+    struct stat after;
+    bool unchanged = false;
+    if (fstat(artifact->fd, &after) == 0) {
+      cosmic_push_stat(L, &after);
+      unchanged = unchanged_since(L, -2, -1);
+      lua_pop(L, 1);
+    }
+    if (!unchanged) {
+      lua_pop(L, 1);
+      lua_pushnil(L);
+      lua_pushliteral(L, "the retained artifact changed while it was hashed");
+      return 2;
+    }
+    cosmic_hex(hex, digest, COSMIC_SHA256_LENGTH);
+    lua_pushstring(L, hex);
+    lua_setfield(L, -2, "sha256");
   }
   return cosmic_succeeded(L);
 }
