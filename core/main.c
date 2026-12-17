@@ -576,7 +576,7 @@ int cosmic_runtime_entry (const struct cosmic_startup *startup, int argc,
   cosmic_startup_test_phase(startup, COSMIC_STARTUP_TEST_MAIN_ENTERING);
   int status = run_main(L, argc, argv);
   cosmic_startup_test_phase(startup, COSMIC_STARTUP_TEST_MAIN_RETURNED);
-  cosmic_surface_close(L);
+  cosmic_surface_finish(L);
   cosmic_startup_test_phase(startup, COSMIC_STARTUP_TEST_LUA_CLOSED);
   sqlite3_close_v2(db);
   if (database_fd >= 0) close(database_fd);

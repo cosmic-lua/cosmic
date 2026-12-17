@@ -35,6 +35,11 @@ size_t cosmic_surface_allocated (void);
 /* Closes a state cosmic_surface_open made, and frees the big blocks its
  * allocator kept for reuse. */
 void cosmic_surface_close (lua_State *L);
+/* For a process that exits next: closes the state's pending to-be-closed
+ * values and runs every finalizer, as cosmic_surface_close does, but frees
+ * none of its memory, which the exit gives back whole. The checked core
+ * closes it all, so Lua's own asserts that every byte came back run. */
+void cosmic_surface_finish (lua_State *L);
 
 /* If `name` is a library the surface removed (io, os, debug), pushes
  * what to write instead and returns true; otherwise pushes nothing and
