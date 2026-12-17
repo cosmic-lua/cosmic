@@ -7,6 +7,7 @@ local fanout = require("internal.build.compile_fanout")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local check_memo = require("internal.build.check_memo")
+local Seed = require("internal.build.check_memo_seed")
 local Ast = require("lang.ast")
 local Check = require("lang.check")
 local Ceilings = require("internal.build.ceilings")
@@ -148,6 +149,11 @@ end
 function tree_checked.share_checks(): boolean, string
   local path = check_memo.shared_path()
   if path == nil then return check_memo.share(nil) end
+  -- A host with no shared rows yet (a fresh container or clone) starts from main's.
+  local seeded = Seed.seed(path)
+  if seeded ~= nil then
+    local _, _ = Fs.put(Fs.stderr, seeded .. "\n")
+  end
   local core, core_trouble = tree_checked.core_digest()
   if core == nil then
     local _, _ = check_memo.share(nil)

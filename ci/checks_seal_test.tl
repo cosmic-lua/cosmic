@@ -51,6 +51,18 @@ local function test_a_sealed_memo_is_whole_in_its_file(tmp: string)
   assert(keys(tmp .. "/all.db") == "k1 k2")
 end
 
+--- The kinds named are dropped, whatever their age: a memo of any age (SINCE 0) for a fresh clone keeps no `links`
+--- row, whose key names the checkout's path.
+local function test_a_seal_drops_the_kinds_it_is_told(tmp: string)
+  local path = tmp .. "/checks.db"
+  memo_in_wal(path, { 100, 200 })
+  local db = assert(Sqlite.open(path, { writable = true }))
+  assert(db:run("INSERT INTO check_memo_v1 VALUES ('c', 'links', 'kl', 'v', 300)"))
+  assert(db:close())
+  assert(ChecksSeal.command({ path, "0", "links" }) == 0)
+  assert(keys(path) == "k1 k2", keys(path))
+end
+
 --- A file that is no memo, one with no row the run used, and one that is not there are refused; a path that is not
 --- absolute is a mistake of the step.
 local function test_what_is_no_memo_is_refused(tmp: string)
