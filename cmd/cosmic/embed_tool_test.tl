@@ -1882,7 +1882,9 @@ local function test_a_built_program_answers_help_and_docs_from_the_documentation
 end
 
 --- A type a public module aliases from a module the project keeps to
---- itself is carried with its members, and the rest of that module is not:
+--- itself is carried with its own members, and so is a nested type an
+--- alias names (`items.Crate.Lid`). The rest of that module is not,
+--- including a type nested in an aliased one, which no page lists:
 --- the alias's page lists them, built or run from its source, though no
 --- query finds them on their own.
 local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names(tmp: string)
@@ -1896,6 +1898,21 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "  record Item",
     "    --- Its label, as the shelf shows it.",
     "    label: string",
+    "    --- A tag on an item.",
+    "    record Tag",
+    "      --- The tag's name, as a till prints it.",
+    "      name: string",
+    "    end",
+    "  end",
+    "  --- A crate, which no alias names, though one names its lid.",
+    "  record Crate",
+    "    --- Its depth.",
+    "    depth: integer",
+    "    --- A crate's lid.",
+    "    record Lid",
+    "      --- How far the lid stands off the crate.",
+    "      height: integer",
+    "    end",
     "  end",
     "  --- A shelf, which no alias names.",
     "  record Shelf",
@@ -1918,6 +1935,8 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "local record shop",
     "  --- An item the shop sells.",
     "  type Item = items.Item",
+    "  --- A lid the shop sells.",
+    "  type Lid = items.Crate.Lid",
     "end",
     "",
     "--- The first item.",
@@ -1938,7 +1957,8 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     out[#out + 1] = row:text(1)
   end
   local rows = table.concat(out, ", ")
-  assert(rows == "shop.items Item, shop.items Item.label", "the aliased type and its member alone: " .. rows)
+  assert(rows == "shop.items Item, shop.items Item.label, shop.items Crate.Lid, shop.items Crate.Lid.height",
+    "the aliased types and their own members alone: " .. rows)
   -- Built or run from its source, the alias's page lists the member, and nothing finds those rows on their own.
   local function answer(words: {string}, sourced: boolean): integer, string, string
     if not sourced then
@@ -1955,7 +1975,9 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
   for _, sourced in ipairs({ false, true }) do
     local code, stdout, stderr = answer({ "docs", "shop.Item" }, sourced)
     assert(code == 0 and stdout:find("as the shelf shows it", 1, true) ~= nil, stdout .. stderr)
-    for _, query in ipairs({ "Item.label", "sequestered", "shelf" }) do
+    local lid_code, lid, lid_err = answer({ "docs", "shop.Lid" }, sourced)
+    assert(lid_code == 0 and lid:find("stands off the crate", 1, true) ~= nil, lid .. lid_err)
+    for _, query in ipairs({ "Item.label", "sequestered", "shelf", "depth" }) do
       local missed, said, _ = answer({ "docs", query }, sourced)
       assert(missed == 2, query .. ": " .. said)
     end
