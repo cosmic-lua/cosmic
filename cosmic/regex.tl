@@ -325,18 +325,46 @@ local class Pattern
   --- group the pattern lacks, or has a `$` of none of these forms.
   function replace(self, text: string, template: string, limit?: integer): string, integer
     local pieces = pieces_of(template, self.names, self.group_count)
-    return self:substitute(text, limit, function(start: integer, stop: integer, groups: {integer}?): string
-      local out: mut {string} = {}
+    if limit ~= nil and limit < 0 then error("regex: the limit must not be negative", 2) end
+    -- A template that names no group is one string. The pieces go straight into `out`: a call and a list
+    -- for each match cost more than the scan finding it.
+    local plain: string? = nil
+    local all_text = true
+    for _, piece in ipairs(pieces) do
+      if not piece is string then all_text = false end
+    end
+    if all_text then
+      local parts: mut {string} = {}
       for _, piece in ipairs(pieces) do
-        if piece is string then
-          out[#out + 1] = piece
-        else
-          local piece_text = if piece == 0 then text:sub(start, stop) else group_text(text, groups!, piece) or "" end
-          out[#out + 1] = piece_text
+        if piece is string then parts[#parts + 1] = piece end
+      end
+      plain = table.concat(parts)
+    end
+    local sub = string.sub
+    local out: mut {string} = {}
+    local last = 1
+    local count = 0
+    for start, stop, groups in self:spans(text) do
+      if limit ~= nil and count >= limit then break end
+      out[#out + 1] = sub(text, last, start - 1)
+      if plain ~= nil then
+        out[#out + 1] = plain
+      else
+        for _, piece in ipairs(pieces) do
+          if piece is string then
+            out[#out + 1] = piece
+          elseif piece == 0 then
+            out[#out + 1] = sub(text, start, stop)
+          else
+            out[#out + 1] = group_text(text, groups!, piece) or ""
+          end
         end
       end
-      return table.concat(out)
-    end)
+      last = stop + 1
+      count = count + 1
+    end
+    out[#out + 1] = sub(text, last)
+    return table.concat(out), count
   end
 
   --- `text` with each match (or the first `limit`) replaced by what

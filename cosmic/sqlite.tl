@@ -452,7 +452,7 @@ local function finish(query: Query)
   -- foreign key, a full disk) is the query's.
   if not query.ended and query.failed == nil then
     local reset = statement:reset_result()
-    if reset.code ~= OK then query.failed = failed(reset) end
+    if reset is raw_sqlite.ExecResult then query.failed = failed(reset) end
   elseif kept ~= nil then
     local _, _ = statement:reset()
   end
@@ -581,10 +581,10 @@ local function prepared(handle: raw_sqlite.Handle, sql: string,
   end
   -- Reading the schema can meet a lock too: wait as `stepped` does. SQL
   -- the first call took raises again only for a handle closed since.
-  local outcome: raw_sqlite.PrepareResult = opened
-  if outcome.parked == true then
+  local outcome: raw_sqlite.Statement | raw_sqlite.PrepareResult = opened
+  if outcome is raw_sqlite.PrepareResult and outcome.parked == true then
     local pause = pause_for(handle:wait_ns())
-    while outcome.parked == true do
+    while outcome is raw_sqlite.PrepareResult and outcome.parked == true do
       local turn = paused(pause)
       if turn == "spent" then break end
       if turn == "cancelled" then
@@ -593,8 +593,8 @@ local function prepared(handle: raw_sqlite.Handle, sql: string,
       outcome = prepare(handle, sql, turn == "blocks")
     end
   end
-  if outcome.code ~= OK then return nil, failed(outcome) end
-  local statement = outcome.statement
+  if outcome is raw_sqlite.PrepareResult then return nil, failed(outcome) end
+  local statement = outcome
   if unbound == true then return statement end
   local at, why, code = statement:bind_all(given or NO_VALUES)
   if at == nil then return statement end
@@ -664,7 +664,7 @@ local function rewound(statement: raw_sqlite.Statement, row: boolean): Failure?
     return nil
   end
   local reset = statement:reset_result()
-  if reset.code ~= OK then return failed(reset) end
+  if reset is raw_sqlite.ExecResult then return failed(reset) end
   return nil
 end
 
@@ -830,7 +830,7 @@ local class Handle
       -- reset in autocommit, which returns a failure of the commit.
       local reset = statement:reset_result()
       statement:release()
-      if reset.code ~= OK then return nil, failed(reset) end
+      if reset is raw_sqlite.ExecResult then return nil, failed(reset) end
       return true
     end
     statement:release()
@@ -859,7 +859,7 @@ local class Handle
       -- this reset, which returns a failure of the commit.
       local reset = statement:reset_result()
       statement:release()
-      if reset.code ~= OK then return nil, failed(reset) end
+      if reset is raw_sqlite.ExecResult then return nil, failed(reset) end
       return row
     end
     statement:release()

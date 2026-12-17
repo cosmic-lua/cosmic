@@ -90,51 +90,47 @@ local function server(): McpServer.Instance
 end
 
 local function test_it_prints_what_a_server_over_http_answers()
-  assert(HttpServer.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  assert(HttpServer.serving({
     handle = server():handler{ authorize = McpServer.bearer(TOKEN) },
-    on_ready = function(addresses: {Net.Address}, running: Net.Server)
-      local at = assert(addresses[1])
-      local url = "http://127.0.0.1:" .. tostring(at.port) .. "/mcp"
-      local function asked(words: {string}, token?: string): Ran
-        local all: mut {string} = {}
-        for _, w in ipairs(words) do
-          all[#all + 1] = w
-        end
-        for _, w in ipairs({ "--url", url, "--token-env", "MCP_TOKEN", "--timeout", "20" }) do
-          all[#all + 1] = w
-        end
-        return run(all, token or TOKEN)
+  }, function(address: Net.Address)
+    local url = "http://127.0.0.1:" .. tostring(address.port) .. "/mcp"
+    local function asked(words: {string}, token?: string): Ran
+      local all: mut {string} = {}
+      for _, w in ipairs(words) do
+        all[#all + 1] = w
       end
-      local d = asked({ "discover" })
-      assert(d.code == 0, d.err)
-      local found = assert(Json.decode_object(d.out))
-      assert(found["instructions"] == "Add." and d.out:sub(-1) == "\n", d.out)
-      local tools = asked({ "tools" })
-      assert(tools.code == 0 and tools.out:find('"name":"add"', 1, true) ~= nil, tools.out)
-      local sum = asked({ "call", "add", '{"a":2,"b":5}' })
-      assert(sum.code == 0 and sum.out == '{"content":[{"text":"7","type":"text"}]}\n', sum.out)
-      local wrong = asked({ "call", "add", '{"a":2}' })
-      assert(wrong.code == 1 and wrong.out:find('"isError":true', 1, true) ~= nil, "a tool's error exits 1")
-      local not_object = asked({ "call", "add", "[1]" })
-      assert(not_object.code == 1 and not_object.err:find("must be a JSON object", 1, true) ~= nil, not_object.err)
-      local read = asked({ "read", "note://one" })
-      assert(read.code == 0 and read.out:find('"text":"the first"', 1, true) ~= nil, read.out)
-      local prompt = asked({ "prompt", "greet", '{"who":"you"}' })
-      assert(prompt.code == 0 and prompt.out:find("hello you", 1, true) ~= nil, prompt.out)
-      local bad_prompt = asked({ "prompt", "greet", '{"who":1}' })
-      assert(bad_prompt.code == 1 and bad_prompt.err:find("must be a string", 1, true) ~= nil, bad_prompt.err)
-      local lists = asked({ "resources" })
-      assert(lists.code == 0 and lists.out:find("note://one", 1, true) ~= nil, lists.out)
-      local unset = run({ "tools", "--url", url, "--token-env", "MCP_TOKEN" })
-      assert(unset.code == 1 and unset.err:find("is not set", 1, true) ~= nil, unset.err)
-      local wrong_token = run({ "tools", "--url", url, "--token-env", "MCP_TOKEN", "--timeout", "20" }, TOKEN .. "x")
-      assert(wrong_token.code == 1 and not wrong_token.err:find(TOKEN, 1, true), "a refused token is not printed")
-      local stranger = run({ "tools", "--url", url, "--timeout", "20" })
-      assert(stranger.code == 1 and stranger.err:find("401", 1, true) ~= nil, stranger.err)
-      running:stop()
-    end,
-  })
+      for _, w in ipairs({ "--url", url, "--token-env", "MCP_TOKEN", "--timeout", "20" }) do
+        all[#all + 1] = w
+      end
+      return run(all, token or TOKEN)
+    end
+    local d = asked({ "discover" })
+    assert(d.code == 0, d.err)
+    local found = assert(Json.decode_object(d.out))
+    assert(found["instructions"] == "Add." and d.out:sub(-1) == "\n", d.out)
+    local tools = asked({ "tools" })
+    assert(tools.code == 0 and tools.out:find('"name":"add"', 1, true) ~= nil, tools.out)
+    local sum = asked({ "call", "add", '{"a":2,"b":5}' })
+    assert(sum.code == 0 and sum.out == '{"content":[{"text":"7","type":"text"}]}\n', sum.out)
+    local wrong = asked({ "call", "add", '{"a":2}' })
+    assert(wrong.code == 1 and wrong.out:find('"isError":true', 1, true) ~= nil, "a tool's error exits 1")
+    local not_object = asked({ "call", "add", "[1]" })
+    assert(not_object.code == 1 and not_object.err:find("must be a JSON object", 1, true) ~= nil, not_object.err)
+    local read = asked({ "read", "note://one" })
+    assert(read.code == 0 and read.out:find('"text":"the first"', 1, true) ~= nil, read.out)
+    local prompt = asked({ "prompt", "greet", '{"who":"you"}' })
+    assert(prompt.code == 0 and prompt.out:find("hello you", 1, true) ~= nil, prompt.out)
+    local bad_prompt = asked({ "prompt", "greet", '{"who":1}' })
+    assert(bad_prompt.code == 1 and bad_prompt.err:find("must be a string", 1, true) ~= nil, bad_prompt.err)
+    local lists = asked({ "resources" })
+    assert(lists.code == 0 and lists.out:find("note://one", 1, true) ~= nil, lists.out)
+    local unset = run({ "tools", "--url", url, "--token-env", "MCP_TOKEN" })
+    assert(unset.code == 1 and unset.err:find("is not set", 1, true) ~= nil, unset.err)
+    local wrong_token = run({ "tools", "--url", url, "--token-env", "MCP_TOKEN", "--timeout", "20" }, TOKEN .. "x")
+    assert(wrong_token.code == 1 and not wrong_token.err:find(TOKEN, 1, true), "a refused token is not printed")
+    local stranger = run({ "tools", "--url", url, "--timeout", "20" })
+    assert(stranger.code == 1 and stranger.err:find("401", 1, true) ~= nil, stranger.err)
+  end))
   local _ = Clock
 end
 

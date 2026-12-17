@@ -130,21 +130,24 @@ end
 --- @param text string Any bytes
 --- @return string The bytes as UTF-8
 function String.as_utf8(text: string): string
-  if utf8.len(text) ~= nil then return text end
+  -- `utf8.len` names the first byte that begins no whole character, so each valid run is one `sub`.
+  local whole, first = utf8.len(text)
+  if whole ~= nil then return text end
   local out: mut {string} = {}
   local at = 1
+  local bad: integer? = first
   while at <= #text do
-    local b = text:byte(at) or 0
-    local n = if b < 0x80 then 1 elseif b >= 0xC2 and b <= 0xDF then 2 elseif b >= 0xE0 and b <= 0xEF then 3
-      elseif b >= 0xF0 and b <= 0xF4 then 4 else 0 end
-    local piece = if n > 0 then text:sub(at, at + n - 1) else "" end
-    if n > 0 and #piece == n and utf8.len(piece) == 1 then
-      out[#out + 1] = piece
-      at = at + n
-    else
-      out[#out + 1] = "\u{FFFD}"
-      at = at + 1
+    if at > 1 then
+      local _, next_bad = utf8.len(text, at)
+      bad = next_bad
     end
+    if bad == nil then
+      out[#out + 1] = text:sub(at)
+      break
+    end
+    if bad > at then out[#out + 1] = text:sub(at, bad - 1) end
+    out[#out + 1] = "\u{FFFD}"
+    at = bad + 1
   end
   return table.concat(out)
 end

@@ -1,7 +1,8 @@
 --- Whether the tool is older than the tree it is run in, for the verbs [`cmd.cosmic.dispatch`] runs: each check
 --- loads internal.build.reboot, and the modules it requires, only where the tool may be held to a tree, so a release's verbs
---- load none of it. `--version`, `-e` and `-`, which hold the tool to no tree, load it only to say that a checkout's
---- own tool is older than the checkout ([`stale.say_if_stale`]).
+--- load none of it, and a checkout's own tool that its checkout records as it stands loads none of it either
+--- ([`internal.build.fresh_tool`]). `--version`, `-e` and `-`, which hold the tool to no tree, never load it: they only
+--- say that a checkout's own tool is older than the checkout ([`stale.say_if_stale`]).
 
 local logger = require("internal.build.logger")
 local log = logger.log
@@ -32,25 +33,32 @@ function stale.exit(argv: {string}, reads: boolean): integer?
   return require("internal.build.reboot").stale_exit(argv, reads)
 end
 
---- [`reboot.checkout_exit`] for a verb run in the project at `root`. It
+--- [`reboot.checkout_exit`] for a verb or a run of a file in the project at `root`. It
 --- loads internal.build.reboot only where the tool is the own tool of a checkout
---- that is still cosmic's own tree ([`tree.checkout`]): any other tool,
---- a release among them, holds itself to no checkout, and that check
---- returns nil for it.
+--- that is still cosmic's own tree ([`tree.checkout`]) and that checkout's working
+--- database does not record the tool as it stands, or the tool is unsettled
+--- ([`fresh_tool.unsettled`]): any other tool, a release among them, holds itself to no
+--- checkout, and a fresh one has nothing to rebuild, and that check returns nil for both.
 function stale.checkout_exit(argv: {string}, root: string): integer?
-  if require("internal.build.tree").checkout(require("cosmic.store").meta("built_from")) == nil then
+  local fresh_tool = require("internal.build.fresh_tool")
+  local home = fresh_tool.checkout()
+  if home == nil then
+    return nil
+  end
+  -- reboot's own check returns nil here too, after the lock and re-entry checks, which only ever return nil; it is
+  -- not marked held, so a later reboot.stale_exit in this process reads the database again.
+  if fresh_tool.reads_fresh(home) and not fresh_tool.unsettled() then
     return nil
   end
   return require("internal.build.reboot").checkout_exit(argv, root)
 end
 
 --- Says on standard error where a run that holds the tool to no tree (`--version`, `-e`, `-`) uses a tool older than the
---- checkout it was built from ([`reboot.stale_note`]). It reads and rebuilds nothing; a release, which records no
---- checkout, loads nothing here.
+--- checkout it was built from ([`fresh_tool.stale_note`]). It reads and rebuilds nothing, and loads no
+--- internal.build.reboot; a release, which records no checkout, reads nothing here.
 function stale.say_if_stale()
-  local built = require("cosmic.store").meta("built_from")
-  if built == nil or require("internal.build.tree").checkout(built) == nil then return end
-  local note = require("internal.build.reboot").stale_note()
+  if require("cosmic.store").meta("built_from") == nil then return end
+  local note = require("internal.build.fresh_tool").stale_note()
   if note ~= nil then log:complain(note) end
 end
 
