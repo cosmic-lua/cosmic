@@ -160,6 +160,17 @@ local function test_a_union_or_any_expected_fixes_a_parameter_no_argument_does()
   refused("local function mark<T>(xs: {T}): {T} return xs end\nlocal s: string? = nil\nlocal v = mark({ 1, s })\n",
     "array_of_optional")
   stands("local function mark<T>(xs: {T}): {T} return xs end\nprint(#mark({ 1, \"x\" }))\n", "2")
+  -- So is a literal that is an item of it, in parentheses too, and only there: the same literal alone still needs a join.
+  assert(type_of("local function mark<T>(xs: {T}): {T} return xs end\nlocal v = mark({ { 1, \"x\" } })\n", "v") ==
+      "{mut {integer | string}}")
+  assert(type_of("local function mark<T>(xs: {T}): {T} return xs end\nlocal v = mark({ { { 1, true } } })\n", "v") ==
+      "{mut {mut {integer | boolean}}}")
+  assert(type_of("local function mark<T>(xs: {T}): {T} return xs end\nlocal v = mark({ { a = { 1, \"x\" } } })\n",
+    "v") == "{{ a: mut {integer | string} }}")
+  assert(type_of("local function mark<T>(xs: {T}): {T} return xs end\nlocal v = mark({ ({ 1, \"x\" }) })\n", "v") ==
+      "{mut {integer | string}}")
+  refused("local function mark<T>(xs: {T}): {T} return xs end\nlocal v = mark({ { 1, \"x\" } })\nlocal w = { 1, \"x\" }\n",
+    "arms_differ")
   assert(type_of("local function mp<V>(m: {string: V}): {string: V} return m end\n" ..
       "local v = mp({ [\"a\"] = 1, [\"b\"] = \"x\" })\n", "v") == "{string: integer | string}")
   -- Nothing is settled as `any` past a bound, or where a function is passed and would take `any`.
@@ -168,6 +179,14 @@ local function test_a_union_or_any_expected_fixes_a_parameter_no_argument_does()
   refused("local function show(x: any): string return type(x) end\n" ..
       "local function every<T>(f: function(T)): {T} return {} end\nprint(show(every(function(x) print(x) end)))\n",
     "cannot_infer")
+  -- The type expected flows on through a call that returns its argument's type parameter.
+  stands("local function show(x: any): string return type(x) end\nprint(show(identity(empty())))\n", "table")
+  assert(type_of("local xs: mut {string} = identity(empty())\n", "xs") == "mut {string}")
+  assert(type_of("local xs: mut {string} = identity(identity(empty()))\n", "xs") == "mut {string}")
+  refused("local function show(x: any): string return type(x) end\nprint(show(first(empty())))\n", "cannot_infer")
+  -- Not where another argument may fix the parameter too: that one does, or the call is left to say it cannot.
+  refused("local function show(x: any): string return type(x) end\nlocal xs: mut {integer} = { 1 }\n" ..
+      "print(show(pick(empty(), xs)))\n", "cannot_infer")
   -- Two members of the array kind leave it open.
   refused("local v: mut {integer} | mut {string} = empty()\n", "cannot_infer")
   refused("local function show(x: any): string return type(x) end\nlocal s = show(empty())\nlocal t = empty()\n",
