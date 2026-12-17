@@ -1,0 +1,20 @@
+file: src/lstate.c
+note: lua_finish does what lua_close does to a complete state before it frees: it closes the main thread's pending to-be-closed values and runs every finalizer (patch/lua/42-exit-finalize-all-gc.txt). It frees nothing, and the state may not be used after it; luai_userstateclose, which nothing defines, is not called. A partial state is left as it is. For a process that exits next: the release core calls it at a normal exit (core/surface.c's cosmic_surface_finish).
+--- find
+LUA_API void lua_close (lua_State *L) {
+--- replace
+LUA_API void lua_finish (lua_State *L) {
+  lua_lock(L);
+  L = mainthread(G(L));  /* only the main thread can be finished */
+  if (completestate(G(L))) {
+    resetCI(L);
+    luaD_closeprotected(L, 1, LUA_OK);  /* close all upvalues */
+    L->top.p = L->stack.p + 1;  /* empty the stack to run finalizers */
+    luaC_finalizeall(L);
+  }
+  lua_unlock(L);
+}
+
+
+LUA_API void lua_close (lua_State *L) {
+--- end

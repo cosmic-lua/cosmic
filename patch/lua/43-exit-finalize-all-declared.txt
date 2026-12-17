@@ -1,0 +1,8 @@
+file: src/lgc.h
+note: luaC_finalizeall (patch/lua/42-exit-finalize-all-gc.txt), for lstate.c.
+--- find
+LUAI_FUNC void luaC_freeallobjects (lua_State *L);
+--- replace
+LUAI_FUNC void luaC_freeallobjects (lua_State *L);
+LUAI_FUNC void luaC_finalizeall (lua_State *L);
+--- end

@@ -448,6 +448,22 @@ void cosmic_surface_close (lua_State *L) {
   }
 }
 
+/* lua_finish, of patch/lua/44-exit-finalize-all-api.txt: declared here,
+ * as the core's C is read against the unpatched tree. */
+LUA_API void lua_finish (lua_State *L);
+
+void cosmic_surface_finish (lua_State *L) {
+#ifdef COSMIC_CHECKED
+  /* The checked core frees all, so Lua's own asserts there (every byte
+   * and every interned string given back, lstate.c and lgc.c) still
+   * run at each exit. */
+  cosmic_surface_close(L);
+#else
+  cosmic_profile_release(L);
+  lua_finish(L);
+#endif
+}
+
 /* The registry key of the template of the environment `load` gives a
  * chunk it is given none for. */
 #define COSMIC_LOAD_ENV "cosmic.load_env"

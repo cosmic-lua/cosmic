@@ -1,0 +1,31 @@
+file: src/lgc.c
+note: luaC_finalizeall runs every finalizer a close runs and frees nothing, for lua_finish (patch/lua/44-exit-finalize-all-api.txt): a process about to exit has the system take back its memory at once, where freeing each object one by one was 8% of a hello's instructions and 20% of a web app's start. luaC_freeallobjects runs it first, so a close and a finish run the same finalizers in the same order.
+--- find
+void luaC_freeallobjects (lua_State *L) {
+  global_State *g = G(L);
+  g->gcstp = GCSTPCLS;  /* no extra finalizers after here */
+  luaC_changemode(L, KGC_INC);
+  separatetobefnz(g, 1);  /* separate all objects with finalizers */
+  lua_assert(g->finobj == NULL);
+  callallpendingfinalizers(L);
+  deletelist(L, g->allgc, obj2gco(mainthread(g)));
+--- replace
+/*
+** Call the finalizer of every object that has one, live or not, as a
+** close does before it frees; after it no object gets a finalizer.
+*/
+void luaC_finalizeall (lua_State *L) {
+  global_State *g = G(L);
+  g->gcstp = GCSTPCLS;  /* no extra finalizers after here */
+  luaC_changemode(L, KGC_INC);
+  separatetobefnz(g, 1);  /* separate all objects with finalizers */
+  lua_assert(g->finobj == NULL);
+  callallpendingfinalizers(L);
+}
+
+
+void luaC_freeallobjects (lua_State *L) {
+  global_State *g = G(L);
+  luaC_finalizeall(L);
+  deletelist(L, g->allgc, obj2gco(mainthread(g)));
+--- end
