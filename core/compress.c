@@ -1195,7 +1195,11 @@ static void deflate_chunk (struct stream *s, const unsigned char *data,
     in_pos += in_size;
     luaL_addlstring(out, (const char *)buffer, out_size);
     if (status != TDEFL_STATUS_OKAY) break; /* done, or a bad parameter */
-    if (in_pos >= len && out_size < sizeof buffer) break;
+    /* Under TDEFL_FINISH, OKAY means more to come even with room left:
+     * a block of buffered codes can be flushed as the lookahead drains,
+     * and the call that gives out its last bytes comes before the final
+     * block, so only DONE ends the stream. */
+    if (flush != TDEFL_FINISH && in_pos >= len && out_size < sizeof buffer) break;
   }
 }
 

@@ -77,6 +77,23 @@ local function test_raw_zlib_gzip_roundtrip_one_big_chunk()
   end
 end
 
+local function test_raw_zlib_gzip_roundtrip_a_block_flushed_at_the_finish()
+  -- 31,745 bytes (31 KiB + 1) that do not compress: past 31 KiB of
+  -- buffered codes miniz flushes a block as the finish drains its
+  -- lookahead, and gives out that block's last bytes before the final
+  -- block, which must still follow.
+  local bytes: mut {string} = {}
+  local x = 1
+  for i = 1, 31745 do
+    x = (x * 1103515245 + 12345) & 0xffffffff
+    bytes[i] = string.char((x >> 16) & 0xff)
+  end
+  local plain = table.concat(bytes)
+  for _, format in ipairs(formats) do
+    roundtrip(format, plain)
+  end
+end
+
 local function test_gzip_known_vector_decodes()
   -- `printf 'hello, cosmic!' | gzip -9 -n`
   local vector = "\31\139\8\0\0\0\0\0\2\3\203\72\205\201\201\215\81\72\206\47\206\205\76\86\4\0\92\110\87\198\14\0\0\0"
