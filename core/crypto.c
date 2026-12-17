@@ -152,6 +152,17 @@ int cosmic_hmac_setup (HMAC_CTX *ctx, const EVP_MD *md, const void *key,
              : 1;
 }
 
+bool cosmic_sha256_range (int fd, uint64_t offset, uint64_t length,
+                          unsigned char out[COSMIC_SHA256_LENGTH]) {
+  unsigned char digest[COSMIC_DIGEST_MAX];
+  size_t digest_length = 0;
+  if (digest_fd("sha256", fd, offset, length, digest, &digest_length) != 0 ||
+      digest_length != COSMIC_SHA256_LENGTH)
+    return false;
+  memcpy(out, digest, COSMIC_SHA256_LENGTH);
+  return true;
+}
+
 bool cosmic_sha256_range_matches (int fd, uint64_t offset, uint64_t length,
                                   const unsigned char want[COSMIC_SHA256_LENGTH]) {
   unsigned char digest[COSMIC_DIGEST_MAX];
