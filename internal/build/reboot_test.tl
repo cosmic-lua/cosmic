@@ -5,6 +5,7 @@ local Store = require("cosmic.store")
 local type Log = require("cosmic.log")
 local paths = require("internal.build.paths")
 local reboot = require("internal.build.reboot")
+local FreshTool = require("internal.build.fresh_tool")
 local Proc = require("cosmic.proc")
 local tree = require("internal.build.tree")
 local stale_reason = require("internal.build.stale_reason")
@@ -892,14 +893,18 @@ end
 local function test_a_run_held_to_no_tree_says_where_the_tool_is_older_than_its_checkout(tmp: string)
   local own, _, layout = fresh_tool(tmp, "these rows")
   local before = assert(Fs.read(layout.working))
-  assert(reboot.stale_note(own) == nil, "a fresh tool was called stale")
+  assert(FreshTool.stale_note(own) == nil, "a fresh tool was called stale")
+  -- What cmd/cosmic/stale.tl's checkout check goes on without internal.build.reboot for: the same answer
+  -- reboot.recheck gives a fresh, settled tool.
+  assert(FreshTool.checkout(own) ~= nil and FreshTool.reads_fresh(assert(FreshTool.checkout(own)), own) and
+      not FreshTool.unsettled(own), "a fresh, settled tool would load internal.build.reboot to run in a project")
   assert(assert(Fs.read(layout.working)) == before, "the note's check wrote the checkout's database")
   assert(Fs.write(tmp .. "/checkout/internal/build/importer.tl", "return { moved = true }\n"))
-  local note = reboot.stale_note(own)
+  local note = FreshTool.stale_note(own)
   assert(note ~= nil and note:find("may be older than ", 1, true) ~= nil, tostring(note))
   assert(assert(Fs.read(layout.working)) == before, "the note's check wrote the checkout's database")
   local copy: reboot.Seen = { tool = tmp .. "/elsewhere/cosmic", environment = {}, meta = own.meta }
-  assert(reboot.stale_note(copy) == nil, "a copy of the tool was called stale")
+  assert(FreshTool.stale_note(copy) == nil, "a copy of the tool was called stale")
 end
 
 --- A tool a stale tool wrote without stamps, the tree having moved the
