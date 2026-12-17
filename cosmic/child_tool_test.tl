@@ -15,6 +15,7 @@ local Test = require("cosmic.test")
 local confine = require("internal.build.confine")
 local child_lua_fixture = require("internal.build.child_lua_fixture")
 local child_tool_fixture = require("internal.build.child_tool_fixture")
+local tool_fixture = require("internal.build.tool_fixture")
 
 --- What the tests read: /proc, where a test finds a child's processes;
 --- the program itself (`tool`), which every child is, started past its
@@ -436,4 +437,24 @@ end
   local got, _ = Fs.read(report)
   assert(got == table.concat({ "true child: cancelled by signal " .. term, "cancelled", term, "4", term }, "|"),
     tostring(got))
+end
+
+--- A program that starts a child under no policy loads none of the sandbox and relay modules: cosmic.child requires
+--- them where a start holds its child to a policy or serves it a relay, not at its top.
+local function test_a_start_under_no_policy_loads_no_sandbox_module(tmp: string)
+  local env = Test.environment()
+  env["COSMIC_PROFILE"] = tmp .. "/prof"
+  -- No program is in sight of the worker but this one, which needs its start's environment: the child is a path that
+  -- is not there, so the start goes the whole way to the spawn, which refuses it.
+  local started = Test.cosmic({ "-e", 'local Child = require("cosmic.child") ' ..
+      'local r, _ = Child.run({ "/nonexistent/program" }, { timeout_ns = 30000000000 }) print(r == nil)' },
+    { env = env, cwd = tmp, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
+  local r = assert(Child.run(started.argv, started.options))
+  assert(r.ok and r.stdout == "true\n", tostring(r.stdout) .. tostring(r.stderr))
+  local loaded = tool_fixture.loaded(tmp .. "/prof")
+  assert(loaded["cosmic.child"] == true, "the profile names no load of cosmic.child")
+  for _, name in ipairs({ "cosmic.sandbox", "cosmic.sandbox.policy", "cosmic.sandbox.seatbelt", "cosmic.sandbox.tailnet",
+      "internal.cosmic.relay_config", "internal.cosmic.relay_start" }) do
+    assert(loaded[name] ~= true, "a start under no policy loaded " .. name)
+  end
 end
