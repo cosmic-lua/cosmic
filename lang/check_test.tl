@@ -1525,6 +1525,33 @@ local function test_the_programs_library_has_the_common_string_functions()
       "print(string.lower(s), string.reverse(s), n, string.byte(s, 1), string.char(65))\n", "")
 end
 
+--- A type parameter may be `boolean`, so an optional of one (`T?`) is held to the rule of a condition as `boolean?` is:
+--- `if x`, `not x`, `x and y`, `x or d` and `assert(x)` are refused, whatever its bounds, and `x ~= nil` and `must(x)`,
+--- which raises at nil alone, stand.
+local function test_an_optional_of_a_type_parameter_is_no_condition()
+  local head = "local function f<T>(x: T?, d: T): T\n"
+  expect_codes(head .. "  if x then return d end\n  return d\nend\n", "condition_type")
+  expect_codes(head .. "  if not x then return d end\n  return d\nend\n", "condition_type")
+  expect_codes(head .. "  return x or d\nend\n", "condition_type")
+  expect_codes(head .. "  return (assert(x))\nend\n", "condition_type")
+  expect_codes(head .. "  return (assert(x, \"gone\"))\nend\n", "condition_type")
+  expect_codes("local function f<T is Ordered>(x: T?): T\n  return (assert(x))\nend\n", "condition_type")
+  expect_codes("local function f<T>(xs: {T}): T\n  return (assert(xs[1]))\nend\n", "condition_type")
+  expect_codes(head .. "  if x ~= nil then return x end\n  return d\nend\n", "")
+  expect_codes(head .. "  return (must(x, \"gone\"))\nend\n", "")
+  expect_codes(head .. "  assert(x ~= nil)\n  return x\nend\n", "")
+  local held = first_error(head .. "  if x then return d end\n  return d\nend\n", "condition_type")
+  assert(has(held.msg, "`x` is `T?`, an optional of a type parameter, which may stand for `boolean`"), held.msg)
+  assert(has(held.fix, "write the test: `x ~= nil`"), held.fix)
+  local negated = first_error(head .. "  if not x then return d end\n  return d\nend\n", "condition_type")
+  assert(has(negated.fix, "write the test: `x == nil`"), negated.fix)
+  local defaulted = first_error(head .. "  return x or d\nend\n", "condition_type")
+  assert(has(defaulted.fix, "write the test: `if x ~= nil then x else d end`"), defaulted.fix)
+  local asserted = first_error(head .. "  return (assert(x, \"gone\"))\nend\n", "condition_type")
+  assert(has(asserted.fix, "`must(x, ...)`, which raises at nil alone") and has(asserted.fix, "`assert(x ~= nil)`"),
+    asserted.fix)
+end
+
 --- `assert` raises for false as for nil, so its first argument is held to the rule of a condition where it is an optional
 --- that may hold a boolean: a name, a field, an index read, the first value of a call, and a union with `boolean` in it.
 local function test_assert_of_an_optional_that_may_hold_a_boolean_is_refused()

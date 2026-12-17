@@ -1176,11 +1176,6 @@ end
 --- ([`Operands.condition_kind`]) where it is an optional whose value may be a boolean: `assert` raises for false as for nil, so
 --- one written to say that the value is there raises where it is there and false. `results` is how many values the
 --- argument gives where it is a call that is the only argument, and 0 otherwise.
---
--- TODO: refuse an optional of a type parameter too (`T?`, as in `function unwrap<T>(x: T?): T return assert(x) end`,
--- which raises for `false` where `T` is `boolean`). [`Operands.condition_kind`] takes `T?` as an optional that holds no boolean,
--- so `if x then` has the same gap; it waits on the rule for both: a bound that keeps a boolean out of `T`, or a refusal
--- of every `T?` as a condition, with the tree's generic code rewritten to `~= nil`.
 local function asserted_boolean(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, t: Type?, results: integer)
   local first = args[1]
   if first == nil or t == nil or node.kind ~= "Call" then
@@ -1218,8 +1213,18 @@ local function asserted_boolean(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, t: Ty
     fix = "name what it gives (`local " .. names .. " = " .. text .. "`) and say which is asserted: `assert(value ~= nil" ..
       rest .. ")` that it is there, or `assert(value == true" .. rest .. ")` that it is true"
   end
-  report(ctx, "condition_type", first, subject(ctx, first) .. " is " .. tq(ctx, t) .. ": nil and false would not be told apart", fix,
-    { show(ctx, t) }, nil, rewrite)
+  -- `must` raises at nil alone and answers the value: the call an optional of a type parameter is taken with.
+  local why = ": nil and false would not be told apart"
+  for _, m in ipairs(members_of(ctx.store, ctx.store:non_nil(t))) do
+    if (m.tag == "var") then
+      why = ", an optional of a type parameter, which may stand for `boolean`: nil and false would not be told apart"
+      fix = "take it with `must(" .. text .. (if #args > 1 then ", ..." else "" end) .. ")`, which raises at nil alone, or " ..
+        "say that it is there: `assert(" .. text .. " ~= nil)`"
+      rewrite = nil
+      break
+    end
+  end
+  report(ctx, "condition_type", first, subject(ctx, first) .. " is " .. tq(ctx, t) .. why, fix, { show(ctx, t) }, nil, rewrite)
 end
 
 local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: {Type}, args: {Ast.Exp}, recv: Type?,

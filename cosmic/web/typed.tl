@@ -29,7 +29,7 @@ Typed.no_body = NO_BODY
 --- What a handler is given for a slot the route does not read: the empty
 --- [`Web.None`] its spec builds from no fields.
 local function absent<T>(spec: Shape.Typed<T>): T
-  return (assert(spec:into({}))) -- checked: literal_needs_type
+  return (must(spec:into({}))) -- checked: literal_needs_type
 end
 
 --- The methods whose request may carry a body.
@@ -202,7 +202,7 @@ function Typed.typed<P,Q,B>(input: Types.Input<P,Q,B>,
         local read: Types.Parsed<P> = Input.path_into(req, input.path, options)
         local invalid = read.invalid
         if invalid ~= nil then return refuse(req, invalid) end
-        p = assert(read.value, "web: an input read with no invalid answers its value")
+        p = must(read.value, "web: an input read with no invalid answers its value")
       else
         p = absent(input.path)
       end
@@ -210,7 +210,7 @@ function Typed.typed<P,Q,B>(input: Types.Input<P,Q,B>,
         local read: Types.Parsed<Q> = Input.query_into(req, input.query, options)
         local invalid = read.invalid
         if invalid ~= nil then return refuse(req, invalid) end
-        q = assert(read.value, "web: an input read with no invalid answers its value")
+        q = must(read.value, "web: an input read with no invalid answers its value")
       else
         q = absent(input.query)
       end
@@ -218,17 +218,17 @@ function Typed.typed<P,Q,B>(input: Types.Input<P,Q,B>,
         local read: Types.Parsed<B> = Input.form_into(req, input.body.typed, options)
         local invalid = read.invalid
         if invalid ~= nil then return refuse(req, invalid) end
-        b = assert(read.value, "web: an input read with no invalid answers its value")
+        b = must(read.value, "web: an input read with no invalid answers its value")
       elseif kind == "multipart" then
         local read: Types.Parsed<B> = Input.multipart_into(req, input.body.typed, options)
         local invalid = read.invalid
         if invalid ~= nil then return refuse(req, invalid) end
-        b = assert(read.value, "web: an input read with no invalid answers its value")
+        b = must(read.value, "web: an input read with no invalid answers its value")
       elseif kind == "json" then
         local read: Types.Parsed<B> = Input.json_into(req, input.body.typed, options)
         local invalid = read.invalid
         if invalid ~= nil then return refuse(req, invalid) end
-        b = assert(read.value, "web: an input read with no invalid answers its value")
+        b = must(read.value, "web: an input read with no invalid answers its value")
       else
         b = absent(input.body.typed)
       end

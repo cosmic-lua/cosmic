@@ -103,7 +103,7 @@ local STEP <const> = Shape.record_of("Step"):strict()
 --- with a key no record names (each shape above is strict), fails, naming `path`.
 local function read_as<T>(typed: Shape.Typed<T>, path: string, text: string): T
   local record, err = typed:decode_into(text, READ)
-  assert(record, path .. ": " .. tostring(err))
+  assert(record ~= nil, path .. ": " .. tostring(err))
   return record
 end
 

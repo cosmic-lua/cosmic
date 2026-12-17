@@ -849,7 +849,8 @@ message. Compare a typed record field by field.
 - A doc test's output is compared with `assert`.
 - `assert` of an optional that may hold a boolean is refused
   (`condition_type`). `assert(seen[key] == true)` says a flag is set.
-  `assert(decoded ~= nil)` says a value which may be false is there.
+  `assert(decoded ~= nil)` says a value which may be false is there,
+  and `must(x)` takes an optional of a type parameter.
 
 [`Test.passed_unchecked`] is for the fuzz runner alone. `bin/cosmic fix
 --check .` fails any other use.
