@@ -1262,28 +1262,43 @@ local function declared_of(rec: Recording, m: Module, id: string, host?: string,
   return key
 end
 
--- What a run says of its tests that run the program ([`Recording.observed`]). A test that runs the program is keyed
--- by all it carries, so an edit to any module runs every such test again; most read a few of its modules. Each
--- process of the program tells what it read of them (core/store.c's `cosmic_store_write_observed`), each test's
--- worker gathers it ([`worker.Report`]'s `child_loads`), and here a passing test's reads are kept under its key with
--- the program's modules left out ([`declared_key.program_parts`]). A later run that runs the test says whether the
--- modules it read are as they were: that it would have stood, had its key held only those. Nothing stands on it
--- yet: it is a measure of what such keys would save, and of what reads every module.
--- TODO: key a test that runs the program by the modules its runs read, once this report shows what it saves
--- and what reads every module (a scan of the modules, the program's bytes) is routed through a read by name.
--- Before a key stands on it: a read of the program's file other than through the store ([`Fs.read`] of o/bin, a
--- non-cosmic child) is not told; every program in o/bin is keyed by its rest, though only the first one's
--- modules are held by name; and the parts are digested once a run, not carried in the launcher's seed.
+-- What a run does with its tests that run the program ([`Recording.observed`]). A test that runs the program is
+-- keyed by all it carries, so an edit to any module would run every such test again; most read a few of its
+-- modules. Each process of the program tells what it read of them (core/store.c's `cosmic_store_write_observed`),
+-- each test's worker gathers it ([`worker.Report`]'s `child_loads`), and here a passing test's reads are kept under
+-- its key with the program's modules left out ([`declared_key.program_parts`]). A later run that would run the test
+-- stands it on that pass where the modules it read are as they were, and keeps the verdict under its whole key.
+-- Not on CI (`GITHUB_ACTIONS` is `true`), whose keys hold the whole program, nor under COSMIC_TEST_OBSERVED=0,
+-- which says only what would have stood.
+-- None stands where o/bin holds any other program, which its key would hold by its rest alone.
+-- TODO: a read of the program's file by a process that is not this program (`unzip`, `sh`), or by one started
+-- with its environment stripped (`env -i`), is not told; and the parts are digested once a run, not carried in the
+-- launcher's seed.
 
---- How long a row of `observed_reads` is kept: two weeks.
+--- How long a row of `observed_verdicts` is kept: two weeks.
 local observed_kept_ns <const> = 14 * 24 * 3600 * 1000000000
 
 --- The program's parts ([`declared_key.program_parts`]), worked out once a run; nil where it cannot be.
+--- Whether o/bin holds nothing but the program at `path`, or is not there: a key that holds only what a test read
+--- of the program's modules holds each of o/bin's programs so, though only `path`'s modules are told by name.
+local function bin_holds_alone(rec: Recording, path: string): boolean
+  local bin = digests_of(rec).output .. "/bin"
+  local there, _ = sys.lstat(bin)
+  if there == nil then return true end
+  local names, _ = Fs.list(bin)
+  if names == nil or #names > 1 then return false end
+  if #names == 0 then return true end
+  local held, _ = sys.stat(bin .. "/" .. names[1])
+  local running, _ = sys.stat(path)
+  return held ~= nil and running ~= nil and held.kind == "file" and held.dev == running.dev and
+    held.ino == running.ino
+end
+
 local function parts_of(rec: Recording): declared_key.ProgramParts?
   if rec.program_parts_tried ~= true then
     rec.program_parts_tried = true
     local path = tool_of(rec)[1]
-    if path ~= nil then
+    if path ~= nil and bin_holds_alone(rec, path) then
       local parts, _ = declared_key.program_parts(path)
       rec.program_parts = parts
     end
@@ -1295,48 +1310,51 @@ end
 local function observed_of(rec: Recording): State.Observed
   local held = rec.observed
   if held ~= nil then return held end
-  local _, _ = rec.records:run("DELETE FROM observed_reads WHERE run_at_ns < ?1",
+  local _, _ = rec.records:run("DELETE FROM observed_verdicts WHERE run_at_ns < ?1",
     { { integer = rec.run_at_ns - observed_kept_ns } })
-  local known: mut {string:{string}} = {}
-  local rows, _ = rec.records:rows("SELECT rest_key, names, digest FROM observed_reads")
+  local known: mut {string:State.ObservedPass} = {}
+  local rows, _ = rec.records:rows("SELECT rest_key, names, digest, run_at_ns, elapsed_ns FROM observed_verdicts")
   for _, row in ipairs(rows or {}) do
-    known[row:text(1)] = { row:text(2), row:text(3) }
+    known[row:text(1)] = { names = row:text(2), digest = row:text(3), run_at_ns = row:integer(4),
+      elapsed_ns = row:integer(5) }
   end
-  local made: State.Observed = { known = known, ran = 0, would = 0, told = 0, all = {}, names = 0, unkept = "" }
+  local stands = Env.read("COSMIC_TEST_OBSERVED") ~= "0" and Env.read("GITHUB_ACTIONS") ~= "true"
+  local made: State.Observed = { known = known, stands = stands, ran = 0, would = 0, told = 0, all = {}, names = 0,
+    unkept = "" }
   rec.observed = made
   return made
 end
 
---- For a test `m`'s `id` that is to run: where it runs the program, its key with the program's modules left
---- out, counted, and whether the modules it read when it last passed are as they were, counted too. Nil for a
---- test that does not run the program, or where the program has no parts.
-local function observed_lookup(rec: Recording, m: Module, id: string): string?
+--- For a test `m`'s `id` that is to run: where it runs the program, its key with the program's modules left out,
+--- counted, and the pass it stands on where the modules it read when it last passed are as they were, counted too.
+--- Nil for a test that does not run the program, or where the program has no parts.
+local function observed_lookup(rec: Recording, m: Module, id: string, may_stand: boolean): string?, Verdict?
   local effective = assert(rec.effective[m.path])
-  if not effective.tool and tool_use(rec, m) ~= "allowed" then return nil end
+  if not effective.tool and tool_use(rec, m) ~= "allowed" then return nil, nil end
   local parts = parts_of(rec)
-  if parts == nil then return nil end
+  if parts == nil then return nil, nil end
   -- The program's other paths (a core it relaunches) whole, as its key holds them.
   local rest_key = declared_of(rec, m, id, nil,
     declared_key.program_identity(digests_of(rec), tool_of(rec), parts.rest))
-  if rest_key == nil then return nil end
+  if rest_key == nil or not may_stand then return rest_key, nil end
   local observed = observed_of(rec)
   observed.ran = observed.ran + 1
   local was = observed.known[rest_key]
-  if was ~= nil then
-    local names: mut {string} = {}
-    for name in (was[1] or ""):gmatch("[^\n]+") do
-      names[#names + 1] = name
-    end
-    if declared_key.names_digest(parts, names) == was[2] then
-      observed.would = observed.would + 1
-    end
+  if was == nil then return rest_key, nil end
+  local names: mut {string} = {}
+  for name in was.names:gmatch("[^\n]+") do
+    names[#names + 1] = name
   end
-  return rest_key
+  if declared_key.names_digest(parts, names) ~= was.digest then return rest_key, nil end
+  observed.would = observed.would + 1
+  if not observed.stands then return rest_key, nil end
+  return rest_key, { passed = true, run_at_ns = was.run_at_ns, elapsed_ns = was.elapsed_ns }
 end
 
 --- Keeps what a test that ran the program read, under its `rest_key`, where it `passed` as a verdict is kept;
 --- and forgets what it read before where it read every module, failed, or told nothing.
-local function observed_keep(rec: Recording, rest_key: string, passed: boolean, report: worker.Report?)
+local function observed_keep(rec: Recording, rest_key: string, passed: boolean, report: worker.Report?,
+                             elapsed_ns: integer)
   local observed = observed_of(rec)
   local loads = if report ~= nil then report.child_loads else nil end
   local parts = rec.program_parts
@@ -1345,15 +1363,17 @@ local function observed_keep(rec: Recording, rest_key: string, passed: boolean, 
       observed.told = observed.told + 1
       observed.all[loads.all] = (observed.all[loads.all] or 0) + 1
     end
-    local _, _ = rec.records:run("DELETE FROM observed_reads WHERE rest_key = ?1", { text(rest_key) })
+    local _, _ = rec.records:run("DELETE FROM observed_verdicts WHERE rest_key = ?1", { text(rest_key) })
     return
   end
   observed.told = observed.told + 1
   observed.names = observed.names + #loads.modules
   local kept, trouble = rec.records:run(
-    "INSERT OR REPLACE INTO observed_reads (rest_key, names, digest, run_at_ns) VALUES (?1, ?2, ?3, ?4)",
+    "INSERT OR REPLACE INTO observed_verdicts (rest_key, names, digest, run_at_ns, elapsed_ns) " ..
+      "VALUES (?1, ?2, ?3, ?4, ?5)",
     { text(rest_key), text(table.concat(loads.modules, "\n")),
-      text(declared_key.names_digest(parts, loads.modules)), { integer = rec.run_at_ns } })
+      text(declared_key.names_digest(parts, loads.modules)), { integer = rec.run_at_ns },
+      { integer = elapsed_ns } })
   if not kept and observed.unkept == "" then observed.unkept = tostring(trouble) end
 end
 
@@ -1362,8 +1382,9 @@ function test_key.observed_summary(rec: Recording): string?
   local observed = rec.observed
   if observed == nil or observed.ran == 0 then return nil end
   local said = "observed reads: " .. tostring(observed.would) .. " of " ..
-    plural.count(observed.ran, "test") .. " that run the program would have stood on the modules they read " ..
-    "when they last passed"
+    plural.count(observed.ran, "test") .. " of the program " ..
+    (if observed.stands then "stood" else "would have stood (COSMIC_TEST_OBSERVED=0, or on CI)" end) ..
+    " on the modules they read when they last passed"
   local every = 0
   local reasons: mut {string} = {}
   for why, count in pairs(observed.all) do
@@ -3225,7 +3246,14 @@ function test_key.lookup(rec: Recording, m: Module, id: string,
     outcome = "stand"
   end
   local rest_key: string? = nil
-  if outcome == "run" and key ~= nil and not force then rest_key = observed_lookup(rec, m, id) end
+  if outcome == "run" and key ~= nil then
+    local stood: Verdict? = nil
+    -- Only where no verdict is held under its key: a failure kept there, or one forced (`--all`) whose record of
+    -- what it read is still to be forgotten, is never stood over. A forced run keeps or forgets that record too.
+    rest_key, stood = observed_lookup(rec, m, id, not force and own == nil and elsewhere == nil)
+    -- A pass that stands on the modules it read: kept under its whole key as this checkout's own.
+    if stood ~= nil then own, outcome = stood, "stand" end
+  end
   return { key = key, own = own, elsewhere = elsewhere, asked = asked, outcome = outcome, rest_key = rest_key }
 end
 
@@ -3388,7 +3416,7 @@ local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integ
   end
   local rest_key = job.rest_key
   if rest_key ~= nil then
-    observed_keep(rec, rest_key, passed and checked and held, judged.report)
+    observed_keep(rec, rest_key, passed and checked and held, judged.report, elapsed)
   end
 end
 

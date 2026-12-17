@@ -147,12 +147,13 @@ end
   assert(reported == 2, tostring(reported) .. " reports of 2")
 end
 
---- A process reports only to a directory named by a core of its own
+--- A process reports its C only to a directory named by a core of its own
 --- build: the variable carries the naming core's signature. A directory
---- named by another build's core, or by one that carries no signature
---- (an older release), is passed on but never reported to, since that
---- core's lines are another build's C (bin/zig's pinned release, started
---- by a test, is such a core).
+--- named by another build's core is passed on, and told only what the
+--- process read of its program (a `loads` file), since that core's lines
+--- are another build's C (bin/zig's pinned release, started by a test, is
+--- such a core); one named by a core that carries no signature (an older
+--- release) is told nothing.
 local function test_a_process_of_another_build_does_not_report(tmp: string)
   if next(Coverage.native_lines()) == nil then
     Test.skip("this core reports no native coverage")
@@ -169,7 +170,12 @@ local function test_a_process_of_another_build_does_not_report(tmp: string)
     local r = assert(Child.run(started.argv, started.options))
     assert(r.ok, tostring(r.stderr))
     local names = assert(Fs.list(dir))
-    assert(#names == 0, tostring(index) .. ": a report of another build's core: " ..
-        table.concat(names, ", "))
+    local lines: mut {string} = {}
+    for _, name in ipairs(names) do
+      if index == 2 or not name:find("%.loads%.") then lines[#lines + 1] = name end
+    end
+    assert(#lines == 0, tostring(index) .. ": a report of another build's core: " ..
+        table.concat(lines, ", "))
+    if index == 1 then assert(#names == 1, "a process of another build tells what it read") end
   end
 end

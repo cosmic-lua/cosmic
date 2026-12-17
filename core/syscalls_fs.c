@@ -482,6 +482,10 @@ static int open_resolved_once (lua_State *L, const char *path, int flags, int mo
     return 1;
   }
   close(fd);
+  /* Its bytes are every module's: a test that started this process is
+   * told so (core/store.c's `observed`), before the walk, so an open
+   * then refused is told too, which only reruns a test more. */
+  cosmic_store_observe_all("it opened the program's file");
   int held;
   int refused = walk_judged(path, follow, artifact, &held);
   if (refused != 0) return cosmic_fail(L, refused == ENOENT || refused == ENOTDIR ? EACCES : refused);
@@ -538,6 +542,8 @@ COSMIC_SYSCALL(open, 3) {
   if (artifact != NULL) {
     struct stat st;
     refused = fstat(fd, &st) != 0 ? errno : artifact_through_descriptor(path, follow, artifact, &st);
+    if (refused == 0 && (uint64_t)st.st_dev == artifact->device && (uint64_t)st.st_ino == artifact->inode)
+      cosmic_store_observe_all("it opened the program's file");
 #if defined(__linux__)
     if (refused == 0 && truncating) refused = truncate_opened(fd, flags);
 #endif

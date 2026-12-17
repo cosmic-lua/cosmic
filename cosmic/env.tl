@@ -54,6 +54,8 @@ local record Env
     "COSMIC_STAMPS"
     --- "1" runs every test.
     "COSMIC_TEST_ALL"
+    --- "0" stands no test that runs the program on the modules it read, only says how many would have stood.
+    "COSMIC_TEST_OBSERVED"
     --- "1" starts no test after the first failure.
     "COSMIC_TEST_BAIL"
     --- "0" has a bench run keep no round in the results store: `--against` sets it for the children it times.

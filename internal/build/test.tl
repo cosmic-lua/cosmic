@@ -2610,6 +2610,12 @@ local function end_left(run: JobRun)
   sweep(rec, running, true)
 end
 
+--- Says how many tests of the program stood, or would have, on the modules they read ([`test_key.observed_summary`]).
+local function say_observed(rec: Recording)
+  local observed = test_key.observed_summary(rec)
+  if observed ~= nil then local _, _ = logger.summary("test", observed) end
+end
+
 --- Runs every job, `limits.jobs` at a time, each to its verdict or its
 --- deadline. A SIGHUP, SIGINT or SIGTERM `guard` catches ends every worker
 --- still running; the signal comes back as the return, for the caller
@@ -2688,8 +2694,7 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
     end
     local _, _ = logger.summary("test", said)
   end
-  local observed = test_key.observed_summary(rec)
-  if observed ~= nil then local _, _ = logger.summary("test", observed) end
+  say_observed(rec)
   end_left(run)
   if guard == nil then return 0 end
   return guard:cancelled()
@@ -3783,6 +3788,8 @@ local function execute(ctx: Run): integer?
         return 130
       end
     end
+  else
+    say_observed(rec)
   end
   return nil
 end
