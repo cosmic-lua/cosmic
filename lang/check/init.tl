@@ -2929,8 +2929,28 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
   ctx.covers = function(declared: Type, united: Type): boolean
     return below(ctx, declared, united)
   end
+  -- The join of flow facts unites the same pairs again and again. A pair of closed types is kept, by the ids of the
+  -- store, which gives an id once until it takes types back ([`Types.taken_back`]): then the pairs go. A pair with a
+  -- type variable is judged under the binders entered, as the judge's own memo is, and is not kept.
+  local united: mut {integer: Type} = {}
+  local united_at = Types.taken_back()
   ctx.unite = function(a: Type, b: Type): Type
-    return subsume(ctx, store:union({ a, b }))
+    if a.open ~= 0 or b.open ~= 0 then
+      return subsume(ctx, store:union({ a, b }))
+    end
+    local now = Types.taken_back()
+    if now ~= united_at then
+      united = {}
+      united_at = now
+    end
+    local key = (a.id << 32) | b.id
+    local held = united[key]
+    if held ~= nil then
+      return held
+    end
+    local made = subsume(ctx, store:union({ a, b }))
+    united[key] = made
+    return made
   end
   ctx.load = LoadOrder.new(0, function(decl: Decl, name: string): boolean
     local waiting = ctx.pending[decl]
