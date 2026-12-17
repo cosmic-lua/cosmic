@@ -1261,9 +1261,9 @@ end
 
 --- Serves `spec` on the loopback, at a port the kernel chooses, while `fn` runs with the address it listens on, and
 --- stops when `fn` returns: for a test, or a program that answers requests of its own making. `spec`'s `listeners`,
---- [`on_ready`] and `on_error` are this call's own: ones `spec` gives are not called. What `fn` raises ends the
---- server at once, as a raise in [`on_ready`] does, and is raised again with its traceback and what had gone to
---- `on_error`, which is often its cause.
+--- [`on_ready`] and `on_error` are this call's own: ones `spec` gives are left out. What `fn` raises ends the
+--- server at once, as a raise in [`on_ready`] does, and is raised again; a string raised has what had gone to
+--- `on_error` added, which is often its cause.
 ---
 ---     local said = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
 ---       return { status = 200, body = "hi" }
@@ -1288,15 +1288,14 @@ function Server.serving(spec: Server.ServeSpec, fn: function(address: Net.Addres
     on_error = function(trouble: string) troubles[#troubles + 1] = trouble end,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local address = assert(addresses[1], "the server listens")
-      local ok, why = xpcall(fn, traced, address)
-      if not ok then
-        local said = tostring(why)
-        if #troubles > 0 then
-          said = said .. "\nthe server's errors:\n" .. table.concat(troubles, "\n")
-        end
-        error(said, 0)
+      local ok, why: boolean, any = pcall(fn, address)
+      if ok then
+        server:stop()
+      elseif why is string and #troubles > 0 then
+        error(why .. "\nthe server's errors:\n" .. table.concat(troubles, "\n"), 0)
+      else
+        error(why, 0)
       end
-      server:stop()
     end,
   })
   if served == nil then return nil, trouble end

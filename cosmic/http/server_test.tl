@@ -207,6 +207,11 @@ local function test_serving_raises_what_its_client_raised_with_the_servers_error
   assert(not ok and said:find("the client failed", 1, true) ~= nil and said:find("traceback", 1, true) ~= nil, said)
   assert(said:find("the handler's own cause", 1, true) ~= nil, said)
   assert(Clock.monotonic_ns() - started < Clock.seconds(20), "the server waited for the request in flight")
+  local raised = { "a table" }
+  local _, same = pcall(function()
+    local _, _ = Server.serving(spec, function(_: Net.Address) error(raised) end)
+  end)
+  assert(rawequal(same, raised), "a value raised that is not a string is raised again as it is")
   local troubles = assert(Server.serving(spec, function(address: Net.Address)
     local got = assert(Http.request("GET", "http://127.0.0.1:" .. tostring(assert(address.port)) .. "/",
       { timeout_ns = Clock.seconds(5) }))
