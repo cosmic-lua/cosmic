@@ -25,11 +25,20 @@ local function packed(tmp: string, name: string, statements: {string}): string
   return assert(Compress.encode("gzip", (assert(Fs.read(path)))))
 end
 
---- A download that writes `bytes`, and counts its calls in `calls`.
+--- The commit the ref names in these tests.
+local COMMIT <const> = ("ab"):rep(20)
+
+--- A download that answers the ref's URL as GitHub's API does, naming [`COMMIT`], writes `bytes` for any other URL, and
+--- counts its calls in `calls`.
 local function serving(bytes: string, calls: mut {string}): Seed.Download
   return function(url: string, path: string, _: Http.DownloadOptions): (true) | (nil, Failure)
     calls[#calls + 1] = url
-    assert(Fs.write(path, bytes))
+    if url == Seed.REF then
+      assert(Fs.write(path, '{"ref":"refs/check-memo/main","node_id":"x","object":{"sha":"' .. COMMIT ..
+          '","type":"commit"}}'))
+    else
+      assert(Fs.write(path, bytes))
+    end
     return true
   end
 end
@@ -40,7 +49,7 @@ local function test_a_memo_of_the_one_table_is_put_in_place_with_its_rows_used_n
   local calls: mut {string} = {}
   local said = Seed.seed(path, {}, serving(asset, calls))
   assert(said ~= nil and said:find("start from main's memo", 1, true) ~= nil, tostring(said))
-  assert(#calls == 1 and calls[1] == Seed.URL, table.concat(calls, " "))
+  assert(#calls == 2 and calls[1] == Seed.REF and calls[2] == Seed.RAW .. COMMIT .. "/checks.db.gz", table.concat(calls, " "))
   local db = assert(Sqlite.open(path))
   local rows = assert(db:rows("SELECT used_ns FROM check_memo_v1"))
   assert(#rows == 1 and rows[1]!:integer(1) > 5, "the row was not stamped used now")
@@ -49,7 +58,7 @@ local function test_a_memo_of_the_one_table_is_put_in_place_with_its_rows_used_n
   assert(stat.mode & 63 == 0, "the memo is readable by others")
   assert(not (assert(Fs.status(path .. ".seed"))).exists and not (assert(Fs.status(path .. ".seed.gz"))).exists)
   -- A host that has a memo downloads none.
-  assert(Seed.seed(path, {}, serving(asset, calls)) == nil and #calls == 1)
+  assert(Seed.seed(path, {}, serving(asset, calls)) == nil and #calls == 2)
 end
 
 local function test_ci_an_empty_url_and_another_url_are_heeded(tmp: string)
@@ -86,7 +95,19 @@ local function test_what_is_no_memo_is_refused_and_leaves_no_file(tmp: string)
   local failed = Seed.seed(path, {}, function(_: string, _: string, _: Http.DownloadOptions): (true) | (nil, Failure)
     return nil, Failure.new("HTTP 404")
   end)
-  assert(failed ~= nil and failed:find("did not download: HTTP 404", 1, true) ~= nil, tostring(failed))
+  assert(failed ~= nil and failed:find("has no commit: HTTP 404", 1, true) ~= nil, tostring(failed))
+  local nameless = Seed.seed(path, {}, function(url: string, to: string, _: Http.DownloadOptions): (true) | (nil, Failure)
+    assert(url == Seed.REF, url)
+    assert(Fs.write(to, '{"message":"Not Found"}'))
+    return true
+  end)
+  assert(nameless ~= nil and nameless:find("names none", 1, true) ~= nil, tostring(nameless))
+  local missing = Seed.seed(path, {}, function(url: string, to: string, _: Http.DownloadOptions): (true) | (nil, Failure)
+    if url ~= Seed.REF then return nil, Failure.new("HTTP 404") end
+    assert(Fs.write(to, '{"object":{"sha":"' .. COMMIT .. '"}}'))
+    return true
+  end)
+  assert(missing ~= nil and missing:find("did not download: HTTP 404", 1, true) ~= nil, tostring(missing))
   assert(not (assert(Fs.status(path))).exists)
 end
 
@@ -94,11 +115,12 @@ end
 local function test_a_memo_put_in_place_meanwhile_is_kept(tmp: string)
   local asset = packed(tmp, "main.db", { CREATE, "INSERT INTO check_memo_v1 VALUES ('c', 'checked', 'k', 'v', 5)" })
   local path = tmp .. "/checks.db"
-  local said = Seed.seed(path, {}, function(_: string, to: string, _: Http.DownloadOptions): (true) | (nil, Failure)
-    assert(Fs.write(path, "another run's"))
-    assert(Fs.write(to, asset))
-    return true
-  end)
+  local said = Seed.seed(path, { COSMIC_CHECK_MEMO_URL = "https://example.com/m.gz" },
+    function(_: string, to: string, _: Http.DownloadOptions): (true) | (nil, Failure)
+      assert(Fs.write(path, "another run's"))
+      assert(Fs.write(to, asset))
+      return true
+    end)
   assert(said == nil, tostring(said))
   assert(Fs.read(path) == "another run's", "the file in place was replaced")
   local left = assert(Fs.list(tmp))

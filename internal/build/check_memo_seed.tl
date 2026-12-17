@@ -1,6 +1,9 @@
 --- The shared check memo ([`internal.build.check_memo`]'s `checks.db`) a fresh clone starts from: the rows main's last
---- push checked, which CI publishes as the asset `checks.db.gz` of the release tagged `check-memo` (ci.yml, "make the
---- check memo a fresh clone restores"). A run of `cosmic fix` over the whole of cosmic's tree that finds no shared file
+--- push checked, which CI publishes as the file `checks.db.gz` of the one commit at the ref `refs/check-memo/main`
+--- (ci.yml, "make the check memo a fresh clone restores"; .github/scripts/check-memo-publish.sh). Not a release asset:
+--- the repository's releases are immutable. A clone reads the ref's commit from GitHub's API and downloads the file from
+--- raw.githubusercontent.com; no clone or fetch of branches and tags brings the ref. The API answers some 60 asks an
+--- hour from one address without a token: hosts behind one address past that start with no memo, and say so. A run of `cosmic fix` over the whole of cosmic's tree that finds no shared file
 --- downloads it there before it shares ([`internal.build.tree_checks`]'s `share_checks`), so the tree checks of a new
 --- container or clone look most files up rather than check them: some 2 of a cold run's 3.5 minutes on four cores.
 ---
@@ -30,8 +33,11 @@ local record Seed
   --- How the memo is downloaded: [`Http.download`], or a test's.
   type Download = function(url: string, path: string, options: Http.DownloadOptions): (true) | (nil, Failure)
 
-  --- Where main's memo is published.
-  URL: string
+  --- The API URL of the ref whose commit holds main's memo, and the host and file name the memo is downloaded from:
+  --- `RAW .. <commit> .. "/" .. FILE`.
+  REF: string
+  RAW: string
+  FILE: string
 
   --- Downloads main's memo into `path`, the shared file, where there is none: one line that says what it did, or
   --- nil where it did nothing. Nothing on CI (`GITHUB_ACTIONS` is `true`), whose runs check from the rows CI keeps,
@@ -40,7 +46,12 @@ local record Seed
   seed: function(path: string, environment?: {string: string}, download?: Seed.Download): string?
 end
 
-Seed.URL = "https://github.com/cosmic-lua/cosmic/releases/download/check-memo/checks.db.gz"
+Seed.REF = "https://api.github.com/repos/cosmic-lua/cosmic/git/ref/check-memo/main"
+Seed.RAW = "https://raw.githubusercontent.com/cosmic-lua/cosmic/"
+Seed.FILE = "checks.db.gz"
+
+--- The most bytes the ref's answer may be: some 400.
+local MOST_REF <const> = 64 * 1024
 
 --- The shared rows' table and the columns a run reads, as internal/build/check_memo.tl makes them.
 local TABLE <const> = "check_memo_v1"
@@ -108,7 +119,6 @@ function Seed.seed(path: string, environment?: {string: string}, download?: Seed
   end
   local url = get("COSMIC_CHECK_MEMO_URL")
   if url == "" or (url == nil and get("GITHUB_ACTIONS") == "true") then return nil end
-  url = url or Seed.URL
   local present, _ = Fs.stat(path)
   if present ~= nil then return nil end
   local started = Clock.now_ns()
@@ -117,19 +127,33 @@ function Seed.seed(path: string, environment?: {string: string}, download?: Seed
   local packed = own .. ".gz"
   local unpacked = own .. ".download"
   local made = own .. ".db"
+  local ref = own .. ".ref"
   local function cleaned()
-    for _, file in ipairs({ packed, unpacked, made, made .. "-journal" }) do
+    for _, file in ipairs({ ref, packed, unpacked, made, made .. "-journal" }) do
       local _, _ = Fs.remove(file)
     end
   end
   local function failed(why: string): string
     cleaned()
-    return "fix: the tree checks start from no memo: main's (" .. url .. ") " .. why ..
+    return "fix: the tree checks start from no memo: main's (" .. (url or Seed.REF) .. ") " .. why ..
       " (COSMIC_CHECK_MEMO_URL= turns the download off)"
   end
-  -- `classical`: GitHub's release hosts may offer no hybrid ML-KEM key exchange, and the memo is public, and decides
+  -- `classical`: GitHub's hosts may offer no hybrid ML-KEM key exchange, and the memo is public, and decides
   -- nothing that lands (see above).
-  local got, got_trouble = (download or Http.download)(url, packed, { timeout_ns = TIMEOUT_NS, classical = true })
+  local options: Http.DownloadOptions = { timeout_ns = TIMEOUT_NS, classical = true }
+  if url == nil then
+    local found, found_trouble = (download or Http.download)(Seed.REF, ref, options)
+    if not found then return failed("has no commit: " .. tostring(found_trouble)) end
+    local answer, _ = Fs.read(ref)
+    -- The ref's one object: {"ref": ..., "object": {"sha": <hex>, "type": "commit", ...}}.
+    local commit = if answer ~= nil and #answer <= MOST_REF then answer:match('"sha"%s*:%s*"(%x+)"') else nil end
+    if commit == nil or (#commit ~= 40 and #commit ~= 64) then
+      return failed("has no commit: the ref's answer names none")
+    end
+    url = Seed.RAW .. commit .. "/" .. Seed.FILE
+  end
+  local from = assert(url)
+  local got, got_trouble = (download or Http.download)(from, packed, options)
   if not got then return failed("did not download: " .. tostring(got_trouble)) end
   local size, _ = Fs.stat(packed)
   if size == nil or size.size > MOST_PACKED then

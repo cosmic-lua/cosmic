@@ -5,8 +5,9 @@
 
   # After each run of ci for main's push, publishes the memo of the tree
   # checks that run made for a fresh clone (ci.yml, "make the check memo a
-  # fresh clone restores") as the asset checks.db.gz of the release tagged
-  # check-memo (.github/scripts/check-memo-publish.sh), which a clone's
+  # fresh clone restores") as the file checks.db.gz of the one commit at
+  # the ref refs/check-memo/main (.github/scripts/check-memo-publish.sh;
+  # not a release asset: releases here are immutable), which a clone's
   # first `cosmic fix` downloads (internal/build/check_memo_seed.tl). Apart
   # from ci.yml so that no job running the tree's code holds a token that
   # writes. Whatever the run's conclusion: the memo's own step decides
@@ -29,7 +30,7 @@
       if: "github.repository == 'cosmic-lua/cosmic' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 10,
-      # contents: to edit the release; actions: to download the run's artifact.
+      # contents: to write the memo's commit and move its ref; actions: to download the run's artifact.
       permissions: {contents: "write", actions: "read"},
       concurrency: {group: "check-memo", "cancel-in-progress": false},
       steps: [

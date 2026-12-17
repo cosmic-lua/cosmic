@@ -450,7 +450,7 @@
         # are a local run's to find and none of CI's own. Its markers are
         # held to the commit itself. Sealed without the rows whose keys name
         # this checkout's path (`links`), packed, and published by
-        # check-memo.yml as the release asset `check-memo/checks.db.gz`. It
+        # check-memo.yml at the ref `refs/check-memo/main`. It
         # decides nothing that lands, so a failure does not fail the leg.
         {
           name: "make the check memo a fresh clone restores",
