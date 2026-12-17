@@ -14,7 +14,7 @@ local Fuzz = require("cosmic.fuzz")
 local Json = require("cosmic.json")
 local type Failure = require("cosmic.failure")
 local String = require("cosmic.string")
--- TODO: once a generator can build a value that is not a Json.Value (a function, a cycle, a table of mixed keys) with a type, the `any` plumbing of this file, json_path_fuzz_test.tl and json_reader_fuzz_test.tl goes.
+-- TODO: once a generator can build a value that is not a Json.Value (a function, a cycle, a table of mixed keys) with a type, the `any` plumbing of this file and json_path_fuzz_test.tl goes.
 
 --- Well-formed and nearly well-formed texts to mutate: every shape the
 --- walk builds, the number and string corners, and JSON5's forms.
