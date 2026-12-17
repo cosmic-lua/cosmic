@@ -835,8 +835,8 @@ end
 
 A `<close>` local is closed when its block ends, however it ends: by its
 last line, a `return` or an error. Closing calls its type's `__close`.
-The compiler refuses `<close>` on a type that may be nil, so an opener's
-result goes through `assert` first:
+A `<close>` local may hold nil, which closes nothing, so an opener's
+failure is lost unless its result goes through `assert` first:
 `local child <close> = assert(Child.start(argv, opts))`. The same line holds a
 [`Signal.guard`], a [`cosmic.net`] socket, an [`Http.open`] response or
 a file [`Fs.open_read`] opened, whose descriptor is its `fd`:
@@ -846,7 +846,7 @@ file without one.
 A type of your own is closable too: declare it a class whose body has
 `function __close(self)`, and make each value as a table literal.
 [`Fs.Scratch`] is one. Without the method the compiler refuses `<close>`
-with `to-be-closed variable h has a non-closable type Handle`. Code that
+(`close_not_closable`). Code that
 only needs to run at the end of a block, and reads locals of the
 function around it, is a [`cosmic.defer`]:
 `local _ <close> = Defer.new(function() ... end)`.
