@@ -249,6 +249,21 @@ function agent_fixture.say_call(id: string, text: string, wait?: boolean): Json.
   return { type = "tool_use", id = id, name = "say", input = { text = text, wait = wait == true } }
 end
 
+--- A long conversation: a prompt, then `rounds` replies that each say a text and call [`agent_fixture.SAY`], each
+--- answered by its tool result, so `2 * rounds + 1` messages; each call and result holds `bytes` bytes.
+function agent_fixture.history(rounds: integer, bytes: integer): {Json.Value}
+  local said = string.rep("x", bytes)
+  local out: mut {Json.Value} = { { role = "user", content = "go" } }
+  for i = 1, rounds do
+    local id = "t" .. tostring(i)
+    out[#out + 1] = { role = "assistant", content = Json.array({ { type = "text", text = "Let me look." },
+      agent_fixture.say_call(id, said) }) }
+    out[#out + 1] = { role = "user", content = Json.array({
+      { type = "tool_result", tool_use_id = id, content = said, is_error = false } }) }
+  end
+  return out
+end
+
 --- A session kept in a database of its own, sending `replies`.
 function agent_fixture.kept(replies: {Json.Value}, messages?: {Json.Value}, model?: string): agent_fixture.Kept
   local db = assert(Sessions.open(agent_fixture.scratch() .. "/sessions.db"))
