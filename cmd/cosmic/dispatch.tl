@@ -617,6 +617,9 @@ function Dispatch.main(argv: {string}): integer
     end
     argv, word = shifted, file
   end
+  -- Before `-e` and `-` too, which check their chunk as a file is checked: a withheld global's refusal there says what
+  -- to use instead, as a file's does.
+  load_removed_catalog()
   if word == "-e" then
     -- The one-liner: a checked chunk of Teal, like --standalone with no tree and no staleness.
     return require("cmd.cosmic.eval").run(argv)
@@ -647,7 +650,6 @@ function Dispatch.main(argv: {string}): integer
     -- the release that published it records.
     return require("cmd.cosmic.version").run(argv)
   end
-  load_removed_catalog()
   if word == "--standalone" then
     -- One file against this binary's own standard library: no tree is
     -- staged or built and no staleness is checked -- see
