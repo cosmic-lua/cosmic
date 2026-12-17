@@ -85,9 +85,6 @@ local record verb
   end
 end
 
---- The subcommands, each with the options it takes, as [`cmd.cosmic.help.acme`] describes them.
-local subcommands = Verb.subcommands or {}
-
 --- Mode 0600: a key file only its owner reads.
 local OWNER_ONLY <const> = 0x180
 --- Mode 0644: a certificate chain anyone reads.
@@ -329,6 +326,15 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
   return bare.ok
 end
 
+--- Runs the command Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
+  local complain = bare.complainer("acme", to.err)
+  local sub = assert(read.path[1], "acme runs a subcommand")
+  local parsed = read.line
+  if sub == "key" then return make_key(to, complain, parsed) end
+  return issue(to, complain, parsed)
+end
+
 --- `cosmic acme <key|issue> ...`: makes a key, or a certificate, and
 --- returns the exit code: 0 ok, 1 an issue that failed, 2 a command
 --- line or a file it refuses, 5 a write that failed.
@@ -336,21 +342,10 @@ end
 --- @param io where files are read and written and requests sent; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
-  local complain = bare.complainer("acme", to.err)
-  local refuse = Flags.refuser(Verb, "cosmic acme", complain)
-  local sub = argv[2]
-  local described = if sub ~= nil then subcommands[sub] else nil end
-  if sub == nil or described == nil then
-    return refuse((if sub == nil then "name key or issue" else "no subcommand " .. sub end), sub or "")
-  end
-  local none: {string:boolean | Flags.Option} = {}
-  local got, trouble = Flags.parse(argv, 3, described.spec or none)
-  if got == nil then
-    return refuse(sub .. ": " .. trouble, sub)
-  end
-  local parsed: Flags.Parsed = got
-  if sub == "key" then return make_key(to, complain, parsed) end
-  return issue(to, complain, parsed)
+  return verb_spec.run("acme", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
 end
 
 --- The `acme` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no tree,
@@ -360,6 +355,7 @@ verb.spec = {
   guide = "more quick tools",
   tests = { "cmd.cosmic.acme_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "key or issue, its options and the names",
   exits = "`acme` prints a key or a chain when no file is named, and nothing after; it exits 1 when the server or a challenge refused an issue or a request failed, 2 when it refuses its command line or a key file, 5 when a write failed.",

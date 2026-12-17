@@ -15,9 +15,9 @@ local record verb_spec
     name: string
     --- Runs the command line, `name` at slot 1, and returns the exit code.
     run: function(argv: {string}): integer
-    --- Runs the line [`Flags.dispatch`] already read for [`cmd/cosmic/dispatch.tl`], so the line is parsed
-    --- once; nil for a verb that reads its own line in `run`. Only a verb with no subcommands has one.
-    parsed?: function(line: Flags.Parsed): integer
+    --- Runs the line [`Flags.dispatch`] already read for [`cmd/cosmic/dispatch.tl`] ([`verb_spec.read`]), so the
+    --- line is parsed once; nil for a verb that reads its own line in `run`.
+    parsed?: function(read: verb_spec.Read): integer
     --- True when the verb prints no summary, its output being data for a
     --- pipe and its exit status saying how it went, and the tool's
     --- staleness is not checked after it.
@@ -81,6 +81,76 @@ local record verb_spec
     --- test of the tree, so a verb is never listed with nothing to hold it.
     tests: {string}
   end
+
+  --- What [`verb_spec.read`] read of a verb's line.
+  record Read
+    --- The line's options and words, as the command it chose read them.
+    line: Flags.Parsed
+    --- The words that name the subcommand that read it, outermost first (`{ "trim", "compiles" }`); none for the
+    --- verb itself.
+    path: {string}
+  end
+end
+
+--- `command` as [`verb_spec.read`] hands it to Flags.dispatch: its options, usage and subcommands, each with a `run`
+--- that only keeps the line it is given in `read`, and the words that name it.
+local function described_only(command: Flags.Command, read: mut {verb_spec.Read}, path: {string}): Flags.Command
+  local given = command.subcommands
+  local subcommands: mut {string:Flags.Command} = {}
+  if given ~= nil then
+    for word, sub in pairs(given) do
+      local deeper: mut {string} = { table.unpack(path) }
+      deeper[#deeper + 1] = word
+      subcommands[word] = described_only(sub, read, deeper)
+    end
+  end
+  -- `typed` stays: a subcommand typed by no word (`fetch`'s `get`) is what a line naming none runs.
+  return { spec = command.spec, usage = command.usage, typed = command.typed,
+    subcommands = if given ~= nil then subcommands else nil end, run = function(line: Flags.Parsed): integer
+      read[1] = { line = line, path = path }
+      return 0
+    end }
+end
+
+--- The line `argv` of the verb `verb` (its name at slot 1), whose options and subcommands `command` names, as
+--- Flags.dispatch reads it. Why it refuses the line is the one wording every verb refuses an option or a
+--- subcommand with ("time: no such command: tme; usage: cosmic time <add|between|convert|now> ..."). Nothing is
+--- run.
+--- @param verb the verb's name
+--- @param command the verb's options and subcommands
+--- @param argv the line, the verb's name at slot 1
+--- @return why the line is refused, or ""
+--- @return what was read; nil where the line is refused or asks for help
+--- @return the help the line asks for, or ""
+function verb_spec.read(verb: string, command: Flags.Command, argv: {string}): string, verb_spec.Read?, string
+  local read: mut {verb_spec.Read} = {}
+  local ran, why = Flags.dispatch(argv, 1, { [verb] = described_only(command, read, {}) }, "cosmic")
+  if ran == nil then return why, nil, "" end
+  return "", read[1], ran.help
+end
+
+--- Runs the line `argv` of the verb `verb` as cmd/cosmic/dispatch.tl does: read by [`verb_spec.read`], then run
+--- by `parsed`; for a verb's `run`, which its tests call with a line of their own. A refused line goes to `err`
+--- after "cosmic: " and returns 2; help asked for goes to `out` and returns 0.
+--- @param verb the verb's name
+--- @param command the verb's options and subcommands
+--- @param argv the line, the verb's name at slot 1
+--- @param parsed runs what was read
+--- @param out where help goes
+--- @param err where a refusal goes
+--- @return the exit status
+function verb_spec.run(verb: string, command: Flags.Command, argv: {string}, parsed: function(read: verb_spec.Read): integer,
+                       out: function(text: string), err: function(line: string)): integer
+  local refusal, read, help = verb_spec.read(verb, command, argv)
+  if refusal ~= "" then
+    err("cosmic: " .. refusal)
+    return Flags.REFUSED
+  end
+  if read == nil then
+    out(help)
+    return 0
+  end
+  return parsed(read)
 end
 
 return verb_spec

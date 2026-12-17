@@ -41,16 +41,14 @@ local function test_every_listed_module_has_its_spec()
   end
 end
 
---- A verb that runs the line Flags.dispatch read (its spec's `parsed`) has no subcommands, which dispatch would
---- hand a subcommand's line for, and is typed by its name, the only verbs whose line dispatch reads.
-local function test_a_verb_that_takes_the_read_line_has_no_subcommands()
+--- A verb that runs the line Flags.dispatch read (its spec's `parsed`) is typed by its name, the only verbs whose
+--- line dispatch reads.
+local function test_a_verb_that_takes_the_read_line_reads_no_line_of_its_own()
   local taking = 0
   for name, entry in pairs(verb_list.verbs) do
     local loader = entry.spec
     if loader ~= nil and loader().parsed ~= nil then
       taking = taking + 1
-      local command = entry.command()
-      assert(command.subcommands == nil, name .. ": takes the read line, but has subcommands")
       assert(loader().fresh ~= true and loader().own_line ~= true, name .. ": reads its own line")
     end
   end

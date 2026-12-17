@@ -76,9 +76,6 @@ end
 
 local NS <const> = 1000000000
 
---- The subcommands, each with the options it takes, as [`cmd.cosmic.help.time`] describes them.
-local subcommands = Verb.subcommands or {}
-
 --- How many words each subcommand takes after its name.
 local arity: {string:integer} = { now = 0, convert = 1, between = 2, add = 2 }
 
@@ -262,31 +259,23 @@ local function shown(seen: Seen, format: string, digits?: integer): string
   return Time.format_rfc3339(seen.ns, seen.zone, { digits = digits })
 end
 
---- `cosmic time [subcommand] ...`: prints what it is asked and returns the
---- exit code: 0 done, 1 an `add` with no result, 2 a command line or an input it
---- cannot read.
---- @param argv the command line, `time` at slot 1
---- @param io where the text is written and the clock read; the process's own when nil
-function verb.run(argv: {string}, io?: verb.Io): integer
-  local to: verb.Io = io or {
-    out = bare.out,
-    err = bare.err,
-    now = Clock.now_ns,
-    local_zone = function(): (Time.Zone) | (nil, Failure)
-      return Time.local_zone()
-    end,
-  }
+--- The process's own streams, clock and zone.
+local standard: verb.Io = {
+  out = bare.out,
+  err = bare.err,
+  now = Clock.now_ns,
+  local_zone = function(): (Time.Zone) | (nil, Failure)
+    return Time.local_zone()
+  end,
+}
+
+--- Runs the subcommand Flags.dispatch read (`read`), writing to `to`, as [`verb.run`] says.
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("time", to.err)
   local refuser = Flags.refuser(Verb, "cosmic time", complain)
-  local function refuse(line: string): integer return refuser(line, argv[2] or "") end
-  local sub = argv[2]
-  if sub == nil then return refuse("name now, convert, between or add") end
-  local described = subcommands[sub]
-  if described == nil then return refuse("no subcommand " .. sub) end
-  local none: {string:boolean | Flags.Option} = {}
-  local got, trouble = Flags.parse(argv, 3, described.spec or none)
-  if got == nil then return refuse(sub .. ": " .. trouble) end
-  local parsed: Flags.Parsed = got
+  local sub = assert(read.path[1], "time runs a subcommand")
+  local function refuse(line: string): integer return refuser(line, sub) end
+  local parsed = read.line
   local words_taken = assert(arity[sub], "arity names every subcommand of cmd.cosmic.help.time")
   if #parsed.words ~= words_taken then
     return refuse(("%s takes %d word%s, not %d"):format(sub, words_taken,
@@ -442,6 +431,19 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return written(tostring(value) .. "\n")
 end
 
+--- `cosmic time [subcommand] ...`: prints what it is asked and returns the
+--- exit code: 0 done, 1 an `add` with no result, 2 a command line or an input it
+--- cannot read.
+--- @param argv the command line, `time` at slot 1
+--- @param io where the text is written and the clock read; the process's own when nil
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("time", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `time` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads the clock and
 --- the zones the binary carries, never the tree: never stale-checked.
 verb.spec = {
@@ -449,6 +451,7 @@ verb.spec = {
   guide = "more quick tools",
   tests = { "cmd.cosmic.time_test", "cmd.cosmic.time_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "a subcommand and its times",
   exits = "`time` prints its answer and nothing after, exiting 1 when an `add` has none.",

@@ -14,19 +14,15 @@ end
 
 local standard: verb.Io = { out = bare.out, err = bare.err }
 
---- Runs the explicit operation; neither a cache path nor a cutoff is inferred.
-function verb.run(argv: {string}, io?: verb.Io): integer
-  local to = io or standard
+--- Runs the command Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("cache", to.err)
   local refuser = Flags.refuser(Verb, "cosmic cache", complain)
-  local function refuse(why: string): integer return refuser(why, argv[2] or "", argv[3] or "") end
-  if argv[2] ~= "trim" then return refuse("give the trim operation") end
-  local family = argv[3]
+  local function refuse(why: string): integer return refuser(why, table.unpack(read.path)) end
+  if read.path[1] ~= "trim" then return refuse("give the trim operation") end
+  local family = read.path[2]
   if not (family is maintenance.Family) then return refuse("give compiles or verdicts") end
-  local trim = assert((Verb.subcommands or {})["trim"])
-  local described = assert((trim.subcommands or {})[family])
-  local parsed, why = Flags.parse(argv, 4, described.spec or {})
-  if parsed == nil then return refuse("trim " .. family .. ": " .. why) end
+  local parsed = read.line
   local paths: mut {string} = {}
   for _, path in ipairs(parsed.words) do
     if path:sub(1, 1) ~= "/" or path:find("\0", 1, true) ~= nil then
@@ -93,8 +89,20 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return if complete then bare.ok else bare.failed end
 end
 
+--- Runs the explicit operation; neither a cache path nor a cutoff is inferred.
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("cache", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
+--- The `cache` verb as [`cmd/cosmic/verb_list.tl`] lists it.
 verb.spec = {
-  name = "cache", run = verb.run, bare = true,
+  name = "cache", bare = true,
+  run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   takes = "trim, compiles or verdicts, and explicit absolute cache paths",
   exits = "`cache` prints maintenance results, or one JSON report, and exits 0 when complete, 1 when incomplete, 2 for an invalid command line, and 5 when its output could not be written.",
   passthrough = "its report is data for CI; exit status says whether maintenance completed (cmd/cosmic/cache_test.tl)",
