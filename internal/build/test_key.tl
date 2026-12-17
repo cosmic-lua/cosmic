@@ -1167,11 +1167,15 @@ local function extras_digest(rec: Recording): string
       in_tree[name] = true
     end
     local lines: mut {string} = {}
+    local kept: mut {string} = {}
     for _, row in ipairs(rows) do
       if in_tree[row[1] or ""] ~= true then
         lines[#lines + 1] = table.concat(row, "\0")
+        kept[#kept + 1] = row[1] or ""
       end
     end
+    -- Read through the stamp, which the store cannot see: a test that started this run is told the modules kept.
+    if stamped ~= nil then Store.reads_modules(kept) end
     digest = hex_sha256(table.concat(lines, "\n"))
   end
   rec.extras = digest

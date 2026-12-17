@@ -22,6 +22,7 @@ local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local layout = require("internal.cosmic.artifact_layout")
 local LibraryNames = require("internal.cosmic.library_names")
+local StampRows = require("internal.cosmic.stamp_rows")
 
 local extra: any = select(2, ...) -- checked: any_use
 local store: raw_store
@@ -29,6 +30,12 @@ if type(extra) == "table" then
   store = extra as raw_store -- checked: cast_refused
 else
   store = require("internal.cosmic.store")
+end
+
+--- What a query of the binary's database answered, read as a read of one module ([`raw_store`]'s `observed_as`).
+local record Read
+  rows: {Sqlite.Row}?
+  trouble: string
 end
 
 local record Store
@@ -177,11 +184,15 @@ function Store.withheld(name: string): (string | false) | (nil, Failure)
   local databases = borrowed()
   local binary = databases[#databases]
   if binary == nil then return false end -- a boot carries none, so holds nothing withheld
-  local rows, trouble = binary:rows(
-    "SELECT 1 FROM decls WHERE path = ?1 AND length(source) = 0 UNION ALL " ..
-      "SELECT 1 FROM modules WHERE path = ?1 AND length(source) = 0",
-    { { text = name } })
-  if rows == nil then return nil, Failure.new("withheld: " .. tostring(trouble)) end
+  local read = store.observed_as({ name }, function(): Read
+    local rows, trouble = binary:rows(
+      "SELECT 1 FROM decls WHERE path = ?1 AND length(source) = 0 UNION ALL " ..
+        "SELECT 1 FROM modules WHERE path = ?1 AND length(source) = 0",
+      { { text = name } })
+    return { rows = rows, trouble = tostring(trouble) }
+  end)
+  local rows = read.rows
+  if rows == nil then return nil, Failure.new("withheld: " .. read.trouble) end
   if #rows == 0 then return false end
   local source, why = store.source(name)
   if source ~= nil then return false end
@@ -201,6 +212,62 @@ function Store.holds(name: string): (boolean) | (nil, Failure)
     "SELECT 1 FROM decls WHERE path = ?1 UNION ALL SELECT 1 FROM modules WHERE path = ?1", { { text = name } })
   if rows == nil then return nil, Failure.new("holds: " .. tostring(trouble)) end
   return #rows > 0
+end
+
+--- Whether the binary's database carries stamps of its own rows: its `stamp_of` row is the digest of the rows its
+--- stamps are functions of. False where it carries none, or no database (a boot).
+---
+--- The digest reads every module's source hash, but a test that runs this program is told it read no module for it
+--- ([`Store.stub`] reads one by name). That rests on the build's invariant: it writes the stamps with the rows they
+--- digest, so for a binary it wrote the answer is the same whatever the modules hold. A stamp read after it stands for
+--- the modules it is of: one of every module is told so ([`Store.reads_every_module`]).
+function Store.stamped(): boolean
+  local databases = borrowed()
+  local binary = databases[#databases]
+  if binary == nil then return false end
+  return store.observed_as({}, function(): boolean
+    local of, _ = binary:rows("SELECT value FROM meta WHERE key = ?1", { { text = StampRows.of } })
+    local of_row = if of ~= nil then of[1] else nil end
+    if of_row == nil then return false end
+    local bound_to = of_row:as_text(1)
+    if bound_to == "" then return false end
+    local content, _ = binary:rows(StampRows.content)
+    local content_row = if content ~= nil then content[1] else nil end
+    return content_row ~= nil and content_row:text(1) == bound_to
+  end)
+end
+
+--- Tells a test that started this process that it read the modules `names` of the program: for a read through a value
+--- that stands for them, as a stamp of their rows does, which the store cannot see. It only adds to what the test is
+--- told, so the test is run again for an edit to any of them.
+function Store.reads_modules(names: {string})
+  store.observe(names)
+end
+
+--- Tells a test that started this process that it read every module of the program, for `why`: for a read through a
+--- value that stands for all of them, as a stamp of their rows does, which the store cannot see. It only adds to what
+--- the test is told, so the test is run again for an edit to any module.
+function Store.reads_every_module(why: string)
+  store.observe_all(why)
+end
+
+--- The stub the binary carries for the standard-library module `name`, which the checker reads in place of its
+--- source, where no declaration names it: false for a name it holds no such stub of, and where the binary carries no
+--- database (a boot). Read as a read of `name` alone. Nil and a Failure where the query failed.
+function Store.stub(name: string): (string | false) | (nil, Failure)
+  local databases = borrowed()
+  local binary = databases[#databases]
+  if binary == nil then return false end
+  local read = store.observed_as({ name }, function(): Read
+    local rows, trouble = binary:rows(
+      "SELECT inflate(source) FROM stubs WHERE path = ?1 AND path NOT IN (SELECT path FROM decls)", { { text = name } })
+    return { rows = rows, trouble = tostring(trouble) }
+  end)
+  local rows = read.rows
+  if rows == nil then return nil, Failure.new("stub: " .. read.trouble) end
+  local row = rows[1]
+  if row == nil then return false end
+  return row:bytes(1)
 end
 
 --- The names the binary's own `imports` table records the module

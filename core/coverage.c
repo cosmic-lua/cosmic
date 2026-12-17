@@ -261,9 +261,9 @@ static int set_children_value (const char *value) {
 /* Names `directory` for the processes this one starts, behind this
  * core's signature. */
 static int set_children (const char *directory) {
-  /* A process a test started that gathers its own processes' reports
-   * keeps what they read from that test: told as a read of every module. */
-  if (reports) cosmic_store_observe_all("a process gathered its own processes' reads");
+  /* A process that gathers its own processes' reports keeps what they
+   * read from a test that started it, until it takes them into its own. */
+  cosmic_store_unfolded = true;
   size_t size = SIGNATURE_SIZE + 1 + strlen(directory) + 1;
   char *value = malloc(size);
   if (!value) return 0;

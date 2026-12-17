@@ -1,7 +1,6 @@
 --- What the checker reads for a standard-library module (`cosmic.*`) a program requires: the module's source or its stub from
 --- the databases the running binary carries ([`cosmic.store`]).
 
-local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local LibraryNames = require("internal.cosmic.library_names")
 
@@ -32,17 +31,9 @@ local record standard_text
 end
 
 local function read(name: string): standard_text.Standard?
-  local databases = Store.databases()
-  local binary = databases[#databases]
-  if binary ~= nil then
-    local rows, _ = binary:rows(
-      "SELECT inflate(source) FROM stubs WHERE path = ?1 " ..
-        "AND path NOT IN (SELECT path FROM decls)", { { text = name } })
-    local row: Sqlite.Row? = nil
-    if rows ~= nil then row = rows[1] end
-    if row ~= nil then
-      return { text = row:bytes(1), stubbed = true }
-    end
+  local stub, _ = Store.stub(name)
+  if stub is string then
+    return { text = stub, stubbed = true }
   end
   local source, _ = Store.source(name)
   if source == nil then

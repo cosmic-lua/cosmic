@@ -136,3 +136,22 @@ local function test_holds_tells_a_held_module_from_an_absent_one()
   local held, trouble = Store.holds("cosmic.no_such_module")
   assert(held == false and trouble == nil, tostring(trouble))
 end
+
+--- [`Store.stub`] reads the stub the binary carries for a module no declaration names, as a query of its own
+--- database does, and tells a name it carries no such stub of.
+local function test_stub_reads_a_modules_stub()
+  local databases = Store.databases()
+  local binary = Array.at(databases, #databases)
+  local rows = assert(binary:rows("SELECT path, inflate(source) FROM stubs " ..
+      "WHERE path NOT IN (SELECT path FROM decls) ORDER BY path LIMIT 1"))
+  local row = assert(rows[1], "the binary carries no stub")
+  local stub, why = Store.stub(row:text(1))
+  assert(stub == row:bytes(2), tostring(why))
+  local none, trouble = Store.stub("cosmic.no_such_module")
+  assert(none == false and trouble == nil, tostring(trouble))
+end
+
+--- The tool's own database carries stamps of its own rows ([`Store.stamped`]).
+local function test_the_tool_is_stamped()
+  assert(Store.stamped() == true, "the tool's stamps are not of its rows")
+end

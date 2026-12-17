@@ -346,6 +346,7 @@ local record worker
   violations: function(): {Violation}
   dropped_violations: function(): integer
   observed: function(): ChildLoads
+  fold: function(loads: ChildLoads)
 
   mut loads: {string}
 end
@@ -975,6 +976,12 @@ function worker.dropped_violations(): integer
   return tally
 end
 
+--- Takes what the processes this one started read, as it gathered their reports, into its own account
+--- ([`observed`]), which a test that started this one is told at its end.
+function worker.fold(loads: worker.ChildLoads)
+  store.fold_observed(loads.modules, loads.all)
+end
+
 --- What this process has read of its program's own modules so far, as one process's account: each module read by
 --- name, once, in the order first read, and why it read every module, or "" while it has not (core/store.c's
 --- `store_observed`).
@@ -1116,6 +1123,10 @@ local function child_hits(directory: string, into: Coverage.Hits): worker.ChildL
   local loads: worker.ChildLoads? = nil
   local seen: mut {string:boolean} = {}
   local names, _ = Fs.list(directory)
+  -- What they read is not known where their reports cannot be listed.
+  if names == nil then
+    loads = { processes = 0, modules = {}, all = "its processes' reports could not be listed" }
+  end
   if names ~= nil then
     for _, name in ipairs(names) do
       local file = directory .. "/" .. name
@@ -2990,6 +3001,9 @@ function worker.run(argv: {string}): integer
     local told: worker.ChildLoads? = nil
     if children ~= nil then
       told = child_hits(children, child_into or {})
+      -- Theirs are this process's too, where a test started it: one that runs `cosmic test`.
+      -- No process it starts after this tells it what it read: the directory is gone.
+      worker.fold(told or { processes = 0, modules = {}, all = "" })
     end
     -- And what this process read of its own program, with theirs.
     -- With no directory for its processes' reports, what they read is unknown.
