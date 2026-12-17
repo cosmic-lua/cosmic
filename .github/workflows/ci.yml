@@ -363,8 +363,7 @@
         # host: linux-x86_64's, on a pull request, in the merge queue, on
         # the weekly and on a manual run. Never on main's push or the
         # daily run: main moves only through the queue, whose check of the
-        # very commit passed (main's push runs it once more, below, only to
-        # make the memo a fresh clone restores). It holds the markers of the tree to the
+        # very commit passed. It holds the markers of the tree to the
         # merge base of the commit with main (internal/build/ceilings_base.tl): a
         # marker only falls. Never to the queue's own base
         # (merge_group.base_sha), the entry ahead, whose markers the
@@ -442,42 +441,6 @@
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'format') && github.event_name != 'push' && github.event.schedule != '41 3 * * 1-6'",
           env: {COSMIC_CI_FORMAT: "run", COSMIC_CI_FORMAT_CHANGED: "${{ steps.changed.outputs.paths }}"},
           run: "cosmic-ci platform format",
-        },
-        # The memo of the tree checks a fresh clone starts from
-        # (internal/build/check_memo_seed.tl): main's push checks the whole
-        # tree with the core named by its declarations, as a local run names
-        # it, never by its bytes as every other run here does, so its rows
-        # are a local run's to find and none of CI's own. Its markers are
-        # held to the commit itself. Sealed without the rows whose keys name
-        # this checkout's path (`links`), packed, and published by
-        # check-memo.yml as the release asset `check-memo/checks.db.gz`. It
-        # decides nothing that lands, so a failure does not fail the leg.
-        {
-          name: "make the check memo a fresh clone restores",
-          id: "check-memo",
-          if: "github.event_name != 'pull_request' && matrix.leg == 'linux-x86_64' && matrix.part == 'all' && github.event_name == 'push' && github.ref == 'refs/heads/main'",
-          "continue-on-error": true,
-          env: {COSMIC_CI_FORMAT: "run", COSMIC_CORE_SALT: "declarations", COSMIC_CEILINGS_BASE: "${{ github.sha }}"},
-          run: "cosmic-ci platform format",
-        },
-        {
-          name: "seal and pack the check memo a fresh clone restores",
-          id: "check-memo-seal",
-          if: "steps.check-memo.outcome == 'success'",
-          "continue-on-error": true,
-          run: "cosmic-ci checks-seal \"$RUNNER_TEMP/cache/cosmic/build/checks.db\" 0 links && gzip -9 -c \"$RUNNER_TEMP/cache/cosmic/build/checks.db\" > \"$RUNNER_TEMP/checks.db.gz\"",
-        },
-        {
-          name: "upload the check memo a fresh clone restores",
-          if: "steps.check-memo-seal.outcome == 'success'",
-          "continue-on-error": true,
-          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
-          with: {
-            name: "check-memo",
-            path: "${{ runner.temp }}/checks.db.gz",
-            "if-no-files-found": "ignore",
-            "retention-days": 1,
-          },
         },
         # Project dispatch writes the working database: after the native
         # suite's delayed boundary.
