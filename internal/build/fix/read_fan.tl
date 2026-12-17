@@ -1,7 +1,7 @@
 --- Reads Teal files in copies of the process ([`internal.build.compile_fanout`]) for `cosmic fix`: what
 --- [`internal.build.fix.read`] reads off each, kept in the check memo ([`internal.build.check_memo`]) under the key the run
 --- looks it up by. A cold run over the tree otherwise parses and reads its 1800 files one after another in one process,
---- some 23 s on four cores, which the copies cut to some 7 s.
+--- some 22 s on four cores, which the copies cut to some 7 s.
 local FixRead = require("internal.build.fix.read")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
