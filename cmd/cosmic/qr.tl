@@ -139,7 +139,7 @@ end
 local function run_read(given: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("qr", to.err)
   local refuse = Flags.refuser(Verb, "cosmic qr", complain)
-  local command = given.path[1] or "draw"
+  local command = assert(given.path[1], "qr runs draw or read")
   local found, trouble = arguments(command, given.line)
   if found == nil then
     if command == "read" then return refuse("read: " .. trouble, "read") end
