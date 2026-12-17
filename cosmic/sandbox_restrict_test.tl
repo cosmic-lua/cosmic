@@ -348,6 +348,36 @@ say("c2", reads(%q))
   assert(said.lines["c2"] == "denied: " .. DENIED, said.raw)
 end
 
+--- A cap holds a grant of its path, or of one beneath it, however the two
+--- are spelled: relative beneath the working directory or absolute. As
+--- written, a relative cap never met an absolute grant (D112), and the
+--- grant's `w` reached Landlock.
+local function test_a_cap_holds_a_grant_spelled_otherwise(tmp: string)
+  local real = assert(sys.realpath(tmp))
+  assert(Fs.mkdirs(tmp .. "/data/sub"))
+  local cases: {string:string} = {
+    relative_cap = string.format("{ grants = { { path = %q, letters = \"rw\" }, { at_most = \"data\", letters = \"r\" } } }",
+      real .. "/data"),
+    relative_grant = string.format("{ grants = { { path = \"data\", letters = \"rw\" }, { at_most = %q, letters = \"r\" } } }",
+      real .. "/data"),
+    grant_beneath = string.format("{ grants = { { path = %q, letters = \"rw\" }, { at_most = \"./data\", letters = \"r\" } } }",
+      real .. "/data/sub"),
+  }
+  for name, policy in pairs(cases) do
+    local file = real .. "/data/sub/" .. name
+    assert(Fs.write(file, "kept"))
+    local said = Restrict.in_child(string.format("assert(sys.chdir(%q))\n", real) .. restricted(policy,
+      string.format([[
+say("overwrite", writes(%q))
+say("read", reads(%q))
+]], file, file)))
+    assert(said.lines["restrict"] == "true ", name .. ": " .. said.raw)
+    assert(said.lines["overwrite"] == "denied: " .. DENIED, name .. ": " .. said.raw)
+    assert(said.lines["read"] == "kept", name .. ": " .. said.raw)
+    assert(Fs.read(file) == "kept", name)
+  end
+end
+
 --- A limit a later restriction lowers asks for setrlimit, which the first
 --- filter allows where the process cannot raise a hard limit.
 local function test_a_later_limit_is_lowered_under_the_filter()

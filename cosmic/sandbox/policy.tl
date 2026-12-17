@@ -1392,6 +1392,28 @@ local function named_beneath(path: string, base?: string): string
   return clean_path(base .. "/" .. at)
 end
 
+--- `p` with each relative path of its grants, the `from` of a grant and
+--- the `at_most` of a cap, named beneath `base`, the absolute directory
+--- the program runs in; every other field as it is. The merge meets
+--- paths by name ([`rules.merge`]), so a cap and a grant of one
+--- directory, one named relative and one absolute, meet only once both
+--- are named so: merged as written, the grant keeps letters the cap
+--- takes away.
+function rules.named(p: rules.Policy, base: string): rules.Policy
+  local grants: mut {rules.Grant} = {}
+  for _, grant in ipairs(p.grants or {}) do
+    if grant is rules.Path then
+      grants[#grants + 1] = { path = named_beneath(grant.path, base),
+        from = if grant.from ~= nil then named_beneath(grant.from, base) else nil end, letters = grant.letters }
+    elseif grant is rules.Cap then
+      grants[#grants + 1] = { at_most = named_beneath(grant.at_most, base), letters = grant.letters }
+    else
+      grants[#grants + 1] = grant
+    end
+  end
+  return { grants = grants, isolate = p.isolate, setup = p.setup, limits = p.limits }
+end
+
 --- The caps of the merged policy `merged` that a grant above gives more than, each with
 --- the letters it cuts and the deepest such grant ([`rules.Live`]), in its order. A
 --- cap with none above it is held by the grants alone, which [`rules.merge`] has cut.
