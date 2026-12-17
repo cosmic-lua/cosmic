@@ -10,6 +10,7 @@
 
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
+local link_text = require("internal.cosmic.link_text")
 
 -- Each table, as the statement that creates it, in creation order.
 
@@ -283,7 +284,11 @@ local DOCS_WORDS <const> = "CREATE TABLE docs_words (word TEXT PRIMARY KEY, rows
 -- The documentation and example indexes stem their words (`porter`), so
 -- a search for "reading files" finds a comment that says "reads a
 -- file". `catalog_fts` keeps the plain tokenizer: an error message is
--- matched as it is spelled, not as a query in words.
+-- matched as it is spelled, not as a query in words. `docs_fts` indexes
+-- each text as a reader sees it, without its `@entry` lines
+-- ([`schema.rebuild`]), so its index is not its content's: a 'rebuild',
+-- an 'integrity-check' or a 'delete' fed from `docs` would put the tag's
+-- words back or find the two apart.
 
 local DOCS_FTS <const> = "CREATE VIRTUAL TABLE docs_fts USING fts5(symbol, signature, text, content=docs, " ..
   "content_rowid=id, tokenize='porter unicode61')"
@@ -368,11 +373,20 @@ end
 --- once the tables are filled: it is the documented way to bulk-load an
 --- external-content FTS5 table, and needs none of the triggers that
 --- would keep the two in sync, which a write-once database has no use
---- for.
+--- for. `docs_fts` and `docs_words` take each text of `docs` without its
+--- `@entry` lines ([`link_text.untagged_sql`]), inserted rather than
+--- rebuilt.
 function schema.rebuild(qualifier: string): {string}
   local out: mut {string} = {}
   for name in Build.ddl:gmatch("CREATE VIRTUAL TABLE (%S+)") do
-    out[#out + 1] = "INSERT INTO " .. qualifier .. name .. "(" .. name .. ") VALUES ('rebuild')"
+    if name == "docs_fts" then
+      -- A doc's `@entry` line is a tag for the dead-code check, which no reader is shown, so a search does not
+      -- match it either: the index holds each text as a reader sees it, not its content row's.
+      out[#out + 1] = "INSERT INTO " .. qualifier .. "docs_fts (rowid, symbol, signature, text) SELECT id, symbol, " ..
+        "signature, " .. link_text.untagged_sql("text") .. " FROM " .. qualifier .. "docs ORDER BY id"
+    else
+      out[#out + 1] = "INSERT INTO " .. qualifier .. name .. "(" .. name .. ") VALUES ('rebuild')"
+    end
   end
   -- The words of `docs`, whole: `docs_fts` lists only their stems, which are not words to show a reader or to
   -- search for again. An index of the same text unstemmed, made and dropped here, counts them. [`cosmic.doc`]'s
@@ -380,8 +394,8 @@ function schema.rebuild(qualifier: string): {string}
   for _, statement in ipairs({
       "DELETE FROM " .. qualifier .. "docs_words",
       "CREATE VIRTUAL TABLE temp.docs_whole USING fts5(symbol, signature, text, content='', tokenize='unicode61')",
-      "INSERT INTO temp.docs_whole (rowid, symbol, signature, text) SELECT id, symbol, signature, text FROM " ..
-        qualifier .. "docs ORDER BY id",
+      "INSERT INTO temp.docs_whole (rowid, symbol, signature, text) SELECT id, symbol, signature, " ..
+        link_text.untagged_sql("text") .. " FROM " .. qualifier .. "docs ORDER BY id",
       "CREATE VIRTUAL TABLE temp.docs_whole_words USING fts5vocab('temp', 'docs_whole', 'row')",
       "INSERT INTO " .. qualifier .. "docs_words (word, rows) SELECT term, doc FROM temp.docs_whole_words " ..
         "WHERE length(term) >= 3 AND term NOT GLOB '*[^a-z]*' ORDER BY term",

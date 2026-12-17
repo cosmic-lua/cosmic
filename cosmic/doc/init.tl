@@ -250,7 +250,13 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
     local sql = row:text(2)
     if index_name ~= "docs_words" then
       statements[#statements + 1] = (sql:gsub("^CREATE VIRTUAL TABLE ", "CREATE VIRTUAL TABLE temp.", 1))
-      statements[#statements + 1] = "INSERT INTO temp." .. index_name .. " (" .. index_name .. ") VALUES ('rebuild')"
+      if index_name == "docs_fts" then
+        -- Each text as a reader sees it, as [`internal.build.schema`]'s `rebuild` indexes it.
+        statements[#statements + 1] = "INSERT INTO temp.docs_fts (rowid, symbol, signature, text) SELECT id, " ..
+          "symbol, signature, " .. link_text.untagged_sql("text") .. " FROM temp.docs ORDER BY id"
+      else
+        statements[#statements + 1] = "INSERT INTO temp." .. index_name .. " (" .. index_name .. ") VALUES ('rebuild')"
+      end
     else
       statements[#statements + 1] = (sql:gsub("^CREATE TABLE", "CREATE TEMP TABLE", 1))
       for _, counting in ipairs({
@@ -258,8 +264,8 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
           "DROP TABLE IF EXISTS temp.scoped_whole",
           "CREATE VIRTUAL TABLE temp.scoped_whole USING fts5(symbol, signature, text, content='', " ..
             "tokenize='unicode61')",
-          "INSERT INTO temp.scoped_whole (rowid, symbol, signature, text) SELECT id, symbol, signature, text " ..
-            "FROM temp.docs ORDER BY id",
+          "INSERT INTO temp.scoped_whole (rowid, symbol, signature, text) SELECT id, symbol, signature, " ..
+            link_text.untagged_sql("text") .. " FROM temp.docs ORDER BY id",
           "CREATE VIRTUAL TABLE temp.scoped_whole_words USING fts5vocab('temp', 'scoped_whole', 'row')",
           "INSERT INTO temp.docs_words (word, rows) SELECT term, doc FROM temp.scoped_whole_words " ..
             "WHERE length(term) >= 3 AND term NOT GLOB '*[^a-z]*' ORDER BY term",
