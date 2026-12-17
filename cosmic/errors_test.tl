@@ -84,6 +84,30 @@ local function test_words_count_once_and_whole()
   assert(Errors.guidance_in(db, "QUUXOS Zorblax") ~= nil)
 end
 
+--- A row sharing two words with the message but holding many it lacks
+--- is no match, as Csv.load's "the JSON column's name holds a NUL byte"
+--- is none for an invalid JSON message; a lower ranked row that fits is
+--- taken instead, and with none, nothing is printed.
+local function test_a_row_with_words_the_message_lacks_is_passed_over()
+  local stray: Row = { message = "the zorblax quuxifier name holds a gleeble byte", text = "Stray.",
+    module = "zorb", symbol = "Zorb.stray", file = "zorb.tl", line = 3 }
+  local db = catalog({ stray })
+  assert(Errors.guidance_in(db, "zorb: invalid zorblax at quuxifier 4") == nil)
+  local fitting: Row = { message = "invalid zorblax at quuxifier", text = "Fitting.",
+    module = "zorb", symbol = "Zorb.parse", file = "zorb.tl", line = 9 }
+  local both = catalog({ stray, fitting })
+  local text = Errors.guidance_in(both, "zorb: invalid zorblax at quuxifier 4: name holds")
+  assert(text ~= nil and text:find("Fitting.", 1, true) ~= nil, tostring(text))
+  local short = catalog({ row("bad zorblax gleeble s found", "Short.") })
+  local glued = Errors.guidance_in(short, "bad zorblax gleeble 3s found")
+  assert(glued ~= nil and glued:find("Short.", 1, true) ~= nil, "all but one word fit: " .. tostring(glued))
+  assert(Errors.guidance_in(short, "bad zorblax") == nil, "two of four words are too few")
+  local numbered = catalog({ row("zorblax is not 1 or 2", "Numbered.") })
+  assert(Errors.guidance_in(numbered, "zorb: bad at line 1, column 2") == nil, "numbers are no evidence")
+  local most = Errors.guidance_in(both, "the zorblax quuxifier name holds a byte")
+  assert(most ~= nil and most:find("Stray.", 1, true) ~= nil, "five of six words fit: " .. tostring(most))
+end
+
 --- A row with no guidance of its own prints one line naming its
 --- function and `cosmic docs`, not the function's whole doc comment, and
 --- a row with no line names its file. A row with text of its own, as

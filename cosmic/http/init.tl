@@ -1550,7 +1550,7 @@ end
 --- read of the body asks the guard, the last one, which finds the body's
 --- end, among them.
 ---
---- It returns `true`, or `false` and a [`Failure`]. An HTTP rejection,
+--- It returns `true`, or nil and a [`Failure`]. An HTTP rejection,
 --- a status `curl -f` fails on too, is of kind "library", its `code` the status and its message
 --- `url: HTTP 404`. A checksum mismatch is of kind "mismatch", its path
 --- `path` and its message naming the algorithm and both digests. Other failures keep their words, of kind

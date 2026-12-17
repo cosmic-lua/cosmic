@@ -124,7 +124,7 @@ local function write_all(fd: integer, data: string): boolean, string
     -- there is room for at once, a socket's as a pipe's.
     local ready, ready_why = Poll.writable(fd)
     if not ready then return false, ready_why.message end
-    local count, why, errno = sys.write(fd, data:sub(at, at + CHUNK - 1))
+    local count, why, errno = sys.write(fd, data, at, CHUNK)
     if count ~= nil then
       at = at + count
     elseif errno ~= sys.EAGAIN and errno ~= sys.EINTR then

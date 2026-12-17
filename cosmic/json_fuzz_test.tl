@@ -14,7 +14,7 @@ local Fuzz = require("cosmic.fuzz")
 local Json = require("cosmic.json")
 local type Failure = require("cosmic.failure")
 local String = require("cosmic.string")
--- TODO: once a generator can build a value that is not a Json.Value (a function, a cycle, a table of mixed keys) with a type, the `any` plumbing of this file, json_path_fuzz_test.tl and json_reader_fuzz_test.tl goes.
+-- TODO: once a generator can build a value that is not a Json.Value (a function, a cycle, a table of mixed keys) with a type, the `any` plumbing of this file and json_path_fuzz_test.tl goes.
 
 --- Well-formed and nearly well-formed texts to mutate: every shape the
 --- walk builds, the number and string corners, and JSON5's forms.
@@ -559,12 +559,11 @@ local function emit(b: Built, text: string)
   b.length = b.length + #text
 end
 
---- A gap, which before a key is never one of the Unicode spaces: the
---- JSON5 reader refuses a bare key after one.
-local function gap(src: Fuzz.Source, b: Built, before_key: boolean)
+--- A gap: one of JSON5's own where the text is JSON5, before a key too
+--- (patch/yyjson/05-json5-key-space-minify.txt).
+local function gap(src: Fuzz.Source, b: Built)
   if b.json5 and src:int(0, 3) == 0 then
-    local choice = Fuzz.pick(src, JSON5_GAPS)
-    emit(b, if before_key and String.byte_at(choice, 1) > 127 then " " else choice end)
+    emit(b, Fuzz.pick(src, JSON5_GAPS))
   else
     emit(b, Fuzz.pick(src, OFFICIAL_GAPS))
   end
@@ -666,7 +665,7 @@ local function gen_object(src: Fuzz.Source, b: Built, depth: integer, path: stri
   local count = 0
   while count < size or (not exact and Fuzz.more(src, count, most)) do
     if count > 0 then emit(b, ",") end
-    gap(src, b, true)
+    gap(src, b)
     local key: string
     if count > 0 and src:int(0, if large then 30 else 6 end) < rate then
       -- A member after the first: `names` holds the first member's key.
@@ -690,11 +689,11 @@ local function gen_object(src: Fuzz.Source, b: Built, depth: integer, path: stri
     end
     spelling[key] = spelling[key] or written
     emit(b, written)
-    if not large then gap(src, b, false) end
+    if not large then gap(src, b) end
     emit(b, ":")
-    if not large then gap(src, b, false) end
+    if not large then gap(src, b) end
     gen_member_value(src, b, depth, path .. segment(key), if large then 8 else 3 end)
-    if not large then gap(src, b, false) end
+    if not large then gap(src, b) end
     count = count + 1
   end
   shape.count = count
@@ -712,9 +711,9 @@ gen_member_value = function(src: Fuzz.Source, b: Built, depth: integer, path: st
     local n = 0
     while Fuzz.more(src, n, 3) do
       if n > 0 then emit(b, ",") end
-      gap(src, b, false)
+      gap(src, b)
       gen_member_value(src, b, depth + 1, path .. "/" .. tostring(n), 1)
-      gap(src, b, false)
+      gap(src, b)
       n = n + 1
     end
     emit(b, "]")
@@ -780,9 +779,9 @@ local function gen_repeating(src: Fuzz.Source): string
   local as_json5 = b.json5 or src:int(0, 1) == 0
   local null_value = src:int(0, 1) == 0
   b.lone = src:int(0, 1) == 0
-  gap(src, b, false)
+  gap(src, b)
   gen_object(src, b, depth, path, size, most, exact, size > 8)
-  gap(src, b, false)
+  gap(src, b)
   emit(b, if wrap == 1 then "]" elseif wrap == 2 then "}" else "" end)
   local text = table.concat(b.parts)
   local expected = ""

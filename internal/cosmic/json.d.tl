@@ -45,14 +45,8 @@ local record json
   -- of a JSON Lines text: a failure names that line, its column
   -- counted from the text's start, whatever line ends the text holds;
   -- one out of memory or holding no value names that line alone.
-  -- Raises when `record` is negative. With `line` and `column` (each
-  -- from 1), the text starts there in a larger text, and a failure counts
-  -- from there; with `prefix`, the JSON Pointer of the value the text is,
-  -- the pointer a failure names is put under it; with `opened`, that many
-  -- arrays and objects are open
-  -- around it there, and count toward `max_depth`, which they must be
-  -- fewer than. With `only`, the text is checked whole as `check`
-  -- checks it, then only the values it selects are built (see
+  -- Raises when `record` is negative. With `only`, the text is checked
+  -- whole as `check` checks it, then only the values it selects are built (see
   -- [`Selection`]); what a step does not reach is left out, and an array
   -- keeps its elements' positions, marked as one with holes. A text that
   -- is no array or object is the value whole.
@@ -60,8 +54,7 @@ local record json
                    json5?: boolean, big_numbers?: boolean,
                    lone_surrogates?: boolean, record?: integer,
                    hash_comments?: boolean,
-                   duplicate_keys?: boolean, line?: integer, column?: integer,
-                   prefix?: string, opened?: integer, only?: Selection): any?, string
+                   duplicate_keys?: boolean, only?: Selection): any?, string
   -- The values of the JSON Lines text `text` from byte `at` (1 when
   -- absent), which begins line `line` (1 when absent): one to each line
   -- that holds more than the bytes `%s` matches, `most` of them at most
@@ -114,13 +107,6 @@ local record json
   -- Marks `t`, a table with no metatable, as an array that may have
   -- holes when `holey` is true, else as an array, and gives it back.
   with_holes: function<T>(t: {integer: T}, holey: boolean): {integer: T}
-  -- The one key of a JSON5 object that `text` is, read as `decode` reads
-  -- an object's key, and "": `text` starts at `line` and `column` of a
-  -- larger text, and a failure is placed there. With `cut`, the text
-  -- ends after the key and is refused as a text cut short. nil and a
-  -- message, naming the line and column, when it is no key.
-  decode_key: function(text: string, lone_surrogates: boolean, line: integer, column: integer,
-                       cut: boolean): string?, string
   -- Whether `v` is a table carrying either array mark.
   is_array: function(v: any): boolean
   -- Whether `v` is a table [`with_holes`] marked as an array that may

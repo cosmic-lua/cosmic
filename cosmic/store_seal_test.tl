@@ -71,7 +71,7 @@ local function test_closure_follows_requires_transitively(tmp: string)
   assert(table.concat(Store.closure({ "fixture.loop_a" }), " ") ==
       "fixture.loop_a fixture.loop_b")
   local expected: mut {string:boolean} = {}
-  local stack: mut {string} = { "cosmic.json" }
+  local stack: mut {string} = { "cosmic.acme" }
   while #stack > 0 do
     local name = assert(table.remove(stack), "the stack is not empty inside the loop")
     if expected[name] ~= true then
@@ -81,22 +81,22 @@ local function test_closure_follows_requires_transitively(tmp: string)
       end
     end
   end
-  local all = Store.closure({ "cosmic.json" }, { types = true })
+  local all = Store.closure({ "cosmic.acme" }, { types = true })
   local count = 0
   for _, name in ipairs(all) do
-    assert(expected[name] == true, name .. " is not required, transitively, by cosmic.json")
+    assert(expected[name] == true, name .. " is not required, transitively, by cosmic.acme")
     count = count + 1
   end
   local wanted = 0
   for _ in pairs(expected) do
     wanted = wanted + 1
   end
-  assert(count == wanted, "a module cosmic.json requires is missing")
+  assert(count == wanted, "a module cosmic.acme requires is missing")
   local sorted = { table.unpack(all) }
   table.sort(sorted)
   assert(table.concat(sorted, " ") == table.concat(all, " "), "not sorted")
-  local loaded = Store.closure({ "cosmic.json" })
-  assert(#loaded < #all, "cosmic.json requires cosmic.stream only for its types")
+  local loaded = Store.closure({ "cosmic.acme" })
+  assert(#loaded < #all, "cosmic.acme requires cosmic.http.server only for its types")
   for _, name in ipairs(loaded) do
     assert(expected[name] == true)
   end
@@ -326,7 +326,7 @@ local function test_attach_and_extra_name_the_unchecked_bytecode_option(tmp: str
     local _, _ = Store.attach(tmp .. "/fixture.db", { unchecked_bytecode = false })
   end, "unchecked_bytecode")
   assert(#Store.databases() == before, "a refused attach opens nothing")
-  local extra: Store.Extra = { name = "main", bytecode = assert(Store.bytecode("cosmic.json")),
+  local extra: Store.Extra = { name = "main", bytecode = assert(Store.bytecode("cosmic.acme")),
     source = "return 1\n", requires = {} }
   local path = tmp .. "/unflagged.db"
   Test.raises(function() local _, _ = Store.seal({ "fixture.leaf" }, path, { extra = extra }) end,

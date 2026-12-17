@@ -54,9 +54,9 @@ local function test_append_completes_short_writes(tmp: string)
   assert(Fs.write(path, "before"))
   local real_write = sys.write
   local writes: integer = 0
-  sys.write = function(fd: integer, data: string): (integer) | (nil, string, integer) -- checked: field_fixed
+  sys.write = function(fd: integer, data: string, from?: integer, count?: integer): (integer) | (nil, string, integer) -- checked: field_fixed
     writes = writes + 1
-    return real_write(fd, data:sub(1, 2))
+    return real_write(fd, data, from, math.min(count or 2, 2))
   end
   local ok, why = Fs.append(path, "abcdefg")
   sys.write = real_write -- checked: field_fixed
@@ -87,9 +87,9 @@ local function test_append_partial_failure_keeps_prefix_and_first_error(tmp: str
   local real_write, real_close = sys.write, sys.close
   local writes: integer = 0
   local closes: integer = 0
-  sys.write = function(fd: integer, data: string): (integer) | (nil, string, integer) -- checked: field_fixed
+  sys.write = function(fd: integer, data: string, from?: integer, count?: integer): (integer) | (nil, string, integer) -- checked: field_fixed
     writes = writes + 1
-    if writes == 1 then return real_write(fd, data:sub(1, 2)) end
+    if writes == 1 then return real_write(fd, data, from, math.min(count or 2, 2)) end
     return nil, "write refused", 0
   end
   sys.close = function(fd: integer): (true) | (false, string, integer) -- checked: field_fixed

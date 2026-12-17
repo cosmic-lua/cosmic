@@ -60,7 +60,7 @@
 --- pidfd on Linux, a kqueue on Darwin) -- a moment after the child's
 --- last act, which its teardown and a busy host's scheduling lengthen
 --- -- and is looked for every 10 ms elsewhere. A wait whose task is cancelled
---- returns nil (or false) and a Failure of kind "cancelled" (from a
+--- returns nil and a Failure of kind "cancelled" (from a
 --- stream end, the words [`Poll.CANCELLED`]), and leaves the child running, for its handle to end. Ending a
 --- child in a cancelled task -- [`Child.run`]'s, a close, a timeout --
 --- waits through the run all the same ([`Poll.shielded`]) until it is
@@ -1108,7 +1108,7 @@ local services: {Kind:Service} = {
     ready = function(e: Entry)
       local h = assert(e.owner)
       local offset, input = assert(h._input_at), assert(h._input)
-      local written, _, errno = sys.write(assert(h._input_fd), input:sub(offset + 1, offset + CHUNK))
+      local written, _, errno = sys.write(assert(h._input_fd), input, offset + 1, CHUNK)
       if written ~= nil then
         local at = offset + written
         h._input_at = at -- checked: field_fixed
@@ -2003,7 +2003,7 @@ local class Handle
   end
 
   --- Sends `signal` (SIGTERM by default) to the child, or to its whole
-  --- group when `process_group` is true. It does not wait. False and a
+  --- group when `process_group` is true. It does not wait. Nil and a
   --- [`Failure`] when the child has been reaped already or the signal
   --- cannot be sent.
   function stop(self, signal?: integer): (true) | (nil, Failure)
@@ -2016,7 +2016,7 @@ local class Handle
   --- Ends the child if it is still running, as an expired `wait` does,
   --- reaps it and closes its stdin stream, and ends its streamed outputs so
   --- their readers read what is queued and stop. Closing a settled
-  --- handle only ends the streamed outputs. False and a [`Failure`] when
+  --- handle only ends the streamed outputs. Nil and a [`Failure`] when
   --- the child cannot be ended; what its settle could not clear is on
   --- the Result's `remains`.
   function close(self): (true) | (nil, Failure)

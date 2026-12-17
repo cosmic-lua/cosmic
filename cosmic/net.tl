@@ -237,7 +237,7 @@ local class UdpSocket
 
   --- Sends `data`, possibly empty, as one datagram to `to`, a
   --- [`Net.udp`] address: true once the system has taken it whole, which
-  --- says nothing of its arrival. False and a [`Failure`] sends none of
+  --- says nothing of its arrival. Nil and a [`Failure`] sends none of
   --- it: of kind "timeout" when the wait ends, "cancelled" in a task of
   --- [`Poll.run`] that is cancelled or for a caught signal, else "other". Raises on `data` over 65535 bytes and on an
   --- address of another kind or with a port past 65535.
@@ -294,7 +294,7 @@ local class UdpSocket
   --- the group at its port. To receive them the socket is bound to the
   --- wildcard host ("0.0.0.0" or "::") or to the group itself, not to an
   --- address of the machine. A socket may join many groups, and one group
-  --- on several interfaces; closing it leaves them all. False and a
+  --- on several interfaces; closing it leaves them all. Nil and a
   --- [`Failure`] where it cannot: a group that is no multicast address, one already
   --- joined there ("Address in use"), or no such interface. Raises on a
   --- `via` of the wrong form for the group's family.
@@ -307,7 +307,7 @@ local class UdpSocket
   end
 
   --- Leaves `group` on the interface `via` names, as it was given to
-  --- `join`. False and a [`Failure`] where the socket is no member of it
+  --- `join`. Nil and a [`Failure`] where the socket is no member of it
   --- there.
   --- Raises as `join` does.
   function leave(self, group: string, via?: string | integer): (true) | (nil, Failure)
@@ -320,7 +320,7 @@ local class UdpSocket
 
   --- Sets how the datagrams this socket sends to a multicast group
   --- leave: each field of `opts` that is not nil, in the order `via`,
-  --- `hops`, `loop`. False and a [`Failure`] at the first the system refuses, such
+  --- `hops`, `loop`. Nil and a [`Failure`] at the first the system refuses, such
   --- as a `via` that is no interface of the machine; the ones before it
   --- stay set. Raises on a `via` of the wrong form for the family of the
   --- socket's address, and on `hops` outside 0 to 255.

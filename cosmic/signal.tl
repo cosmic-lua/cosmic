@@ -115,7 +115,7 @@ local class Guard is Innermost.Held
 
   --- Closes the guard. The last guard open to close restores the
   --- dispositions the process had and delivers the last signal caught
-  --- again; another leaves it to the guards still open. False and a
+  --- again; another leaves it to the guards still open. Nil and a
   --- Failure when they cannot be restored, and again on every later close.
   function close(self): (true) | (nil, Failure)
     if self.state.closed then

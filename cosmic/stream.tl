@@ -12,7 +12,7 @@
 --- was written, `abort` discards it where that means anything (a
 --- [`Stream.create`] file is never renamed into place), and a `write`
 --- after either fails. `write`, `close`, `abort`, `skip` and `sync`
---- return `true`, or `false` and a [`Failure`]. Every constructor here
+--- return `true`, or nil and a [`Failure`]. Every constructor here
 --- gives `close` (and each Writer `abort`), even where it does nothing,
 --- and each is safe to call more than once, so a caller never has to
 --- ask which kind it holds. [`Stream.lines`] reads a Reader a line at
@@ -45,7 +45,7 @@ local record Stream
   end
 
   interface Writer
-    --- Takes one chunk; `false` and a [`Failure`] when it cannot.
+    --- Takes one chunk; nil and a [`Failure`] when it cannot.
     write: function(Writer, string): (true) | (nil, Failure)
     --- Commits what was written. Safe to call more than once.
     close: function(Writer): (true) | (nil, Failure)
@@ -328,16 +328,16 @@ local record Stream
     --- Adds a regular file at `path` with `data` as its body. A
     --- [`Stream.Reader`] body is read to `opts.size` bytes (to its end, when
     --- the format allows no size), and is not closed. Returns `true`,
-    --- or `false` and a Failure.
+    --- or nil and a Failure.
     add_file: function(ArchiveWriter, path: string, data: string | Reader, opts?: EntryOptions): (true) | (nil, Failure)
     --- Adds a directory entry at `path`, to which a trailing `/` is
-    --- added if missing. Returns `true`, or `false` and a Failure.
+    --- added if missing. Returns `true`, or nil and a Failure.
     add_dir: function(ArchiveWriter, path: string, opts?: EntryOptions): (true) | (nil, Failure)
     --- Adds a symbolic link at `path` pointing at `target`. Returns
-    --- `true`, or `false` and a Failure.
+    --- `true`, or nil and a Failure.
     add_symlink: function(ArchiveWriter, path: string, target: string, opts?: EntryOptions): (true) | (nil, Failure)
     --- Writes the archive's end and closes the underlying [`Stream.Writer`],
-    --- committing it. Returns `true`, or `false` and a Failure.
+    --- committing it. Returns `true`, or nil and a Failure.
     close: function(ArchiveWriter): (true) | (nil, Failure)
     --- Abandons the archive: aborts the underlying [`Stream.Writer`].
     abort: function(ArchiveWriter): (true) | (nil, Failure)
@@ -826,7 +826,7 @@ function Stream.read_exact(reader: Stream.Reader, n: integer): (string) | (nil, 
 end
 
 --- Moves `reader` forward `n` bytes: with its `skip` when it has one,
---- by reading and discarding otherwise. Returns `true`, or `false` and
+--- by reading and discarding otherwise. Returns `true`, or nil and
 --- a Failure when the stream ends first or fails.
 function Stream.skip(reader: Stream.Reader, n: integer): (true) | (nil, Failure)
   if n <= 0 then return true end
@@ -1133,7 +1133,7 @@ end
 
 --- Copies exactly `n` bytes of `reader` to `writer`, and no more of
 --- `reader` than that: for a body whose size a header states and a
---- reader that holds more after it. Returns `true`, or `false` and a
+--- reader that holds more after it. Returns `true`, or nil and a
 --- Failure: a `reader` that ends before `n` bytes (its size was not the
 --- stated one), or fails, or a `writer` that does. Closes neither side.
 ---
@@ -1174,15 +1174,9 @@ local class ToFdWriter is Stream.FdWriter
     if timeout ~= nil then deadline = Clock.monotonic_ns() + timeout end
     local at = 0
     while at < #data do
-      -- Handed in pieces, so a body of any size is not copied whole
-      -- each time a descriptor that takes it in parts takes one.
-      local piece = data
-      if #data > chunk_size then
-        piece = data:sub(at + 1, at + chunk_size)
-      elseif at > 0 then
-        piece = data:sub(at + 1)
-      end
-      local put, trouble, errno = sys.write(fd, piece)
+      -- Handed in pieces of the string as it stands, never copied, so a
+      -- non-blocking descriptor's deadline is checked between pieces.
+      local put, trouble, errno = sys.write(fd, data, at + 1, chunk_size)
       if put ~= nil then
         if put == 0 then
           local why = "stream: write made no progress"

@@ -89,6 +89,32 @@ local function test_failures_are_values(tmp: string)
   assert(rows == nil and tostring(sql_why):find("value 1 is a table", 1, true) ~= nil, tostring(sql_why))
 end
 
+local function test_grep_finds_a_line_end_the_whole_text_lacks(tmp: string)
+  -- A file whose whole text holds no match is passed over, but only where
+  -- the pattern reads no line's ends: `$` without m holds at the text's
+  -- end only, and at each line's end in a line.
+  local path = tmp .. "/ends.txt"
+  assert(Fs.write(path, "xa\r\nb\n"))
+  local regex = assert(Shell.grep("a$", { path }, { syntax = "regex" }))
+  assert(#regex == 1 and regex[1].line == 1)
+  assert(#assert(Shell.grep("\\Ab\\z", { path }, { syntax = "regex" })) == 1)
+  assert(#assert(Shell.grep("^b", { path }, { syntax = "regex" })) == 1)
+  assert(#assert(Shell.grep("a$", { path })) == 1)
+  assert(#assert(Shell.grep("%f[%a]b", { path })) == 1)
+  assert(#assert(Shell.grep("zz", { path }, { syntax = "regex" })) == 0)
+  assert(#assert(Shell.grep("a%s", { path })) == 0)
+  -- A malformed Lua pattern is still a failure in a file with no match.
+  local bad, why = Shell.grep("[zz", { path })
+  assert(bad == nil and tostring(why) ~= "")
+  -- A Lua pattern that can match a newline tests line by line: over the whole text it would backtrack from
+  -- each start to the end of the text.
+  local long = tmp .. "/long.txt"
+  assert(Fs.write(long, string.rep("line foo here\n", 20000)))
+  for _, pattern in ipairs({ "foo.*bar", "foo%s*bar", "foo[^x]*bar", "foo%S*bar" }) do
+    assert(#assert(Shell.grep(pattern, { long })) == 0, pattern)
+  end
+end
+
 --- grep reads its pattern as Lua, plain text or a regex, gives context lines around each hit, and lines takes a range.
 local function test_grep_syntax_and_context_and_a_range_of_lines(tmp: string)
   local path = tmp .. "/g.txt"

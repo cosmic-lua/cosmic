@@ -130,36 +130,58 @@ struct cls {
   u32 count;
 };
 
+/* Bytes that every match of a node holds, in order and together. Where
+ * `fold[i]` is 0x20, `bytes[i]` is a lower-case ASCII letter that stands
+ * for both its cases, as under `i`: a byte of text is it where the byte
+ * with 0x20 set is. Elsewhere `fold[i]` is 0. */
+struct literal {
+  u32 length;
+  unsigned char bytes[NEED_MAX];
+  unsigned char fold[NEED_MAX];
+};
+
+/* A literal a search looks for, and two places in it, `a` and `b`, of
+ * its rarest bytes, which needle_at looks for together 32 offsets a step;
+ * the same place where it is one byte long. `folded` where any byte of it
+ * is. `first` where its first byte is as rare as any: a scan for that
+ * byte alone reads a vector of text a step, where the scan for two reads
+ * two. */
+struct needle {
+  struct literal literal;
+  u32 a;
+  u32 b;
+  bool folded;
+  bool first;
+};
+
 /* Where a match can start, which a search reads to pass over the bytes
  * that cannot begin one without running the machine on them. */
 struct start {
   /* SCAN_NONE: every offset may start a match (one may be empty, or the
    * first characters are too many to list); SCAN_BYTE: only an offset at
-   * `byte`; SCAN_PREFIX: only an offset where the text goes on with the
-   * `length` bytes of `prefix`, which every match begins with;
+   * `byte`; SCAN_PREFIX: only an offset where the text goes on with
+   * `prefix` (2 to PREFIX_MAX bytes, none folded), which every match begins with;
    * SCAN_EMPTY: no offset; SCAN_TABLE: only an offset at a byte `stop` marks, and where the
    * marked bytes are `nranges` runs, the run r from `low[r]` for
    * `span[r]` + 1 bytes, a scan tests 32 bytes a step against them. */
   u32 scan;
   u32 byte;
-  u32 length;
-  unsigned char prefix[PREFIX_MAX];
+  struct needle prefix;
   u32 nranges;
   unsigned char low[RANGES_MAX];
   unsigned char span[RANGES_MAX];
   /* The pattern starts with \A: only offset 0 starts a match. */
   bool anchored;
-  /* The `need_length` bytes of `need` are in every match, anywhere in it:
-   * a text from the search's offset that lacks them has no match, and a
-   * search says so with one scan. 0 where no literal is in every match,
-   * or where the start scan already looks for it. */
-  u32 need_length;
-  unsigned char need[NEED_MAX];
-  /* Two places in `need` of its rarest bytes, which a scan looks for
-   * together, 32 offsets a step (see holds_need); the same where it is one
-   * byte long. */
-  u32 need_a;
-  u32 need_b;
+  /* `need` is in every match, anywhere in it: a text from the search's
+   * offset that lacks it has no match, and a search says so with one
+   * scan. Its length is 0 where no literal is in every match, or where
+   * the start scan already looks for it. */
+  struct needle need;
+  /* No instruction reads a newline, so a match lies within one line, and
+   * holds `need`: a search passes over every line before the next line
+   * that holds `need`, without running the machine on them. Set only
+   * where `need` is. */
+  bool line_local;
   /* A byte at or above 0x80 is marked whenever any character at or above
    * U+0080, or U+FFFD, can start a match. */
   bool stop[256];
@@ -1439,55 +1461,84 @@ static void add_thread (const struct program *p, struct scratch *sc,
   }
 }
 
-/* The first offset at or after `pos` where `s` goes on with the `length`
- * (1 or more) bytes of `bytes`, or `n`. */
-static size_t literal_at (const unsigned char *bytes, size_t length,
-                          const unsigned char *s, size_t n, size_t pos) {
-  while (n - pos >= length) {
-    const unsigned char *at = (const unsigned char *)cosmic_find_byte(
-        (const char *)s + pos, bytes[0], n - pos - length + 1);
-    if (at == NULL) return n;
-    pos = (size_t)(at - s);
-    if (memcmp(at + 1, bytes + 1, length - 1) == 0) return pos;
-    pos++;
+/* Whether the text at `at` goes on with the literal of `nd`; the bytes
+ * up to its length must be readable. */
+static inline bool needle_here (const struct needle *nd, const unsigned char *at) {
+  const struct literal *l = &nd->literal;
+  if (!nd->folded) return memcmp(at, l->bytes, l->length) == 0;
+  for (u32 i = 0; i < l->length; i++) {
+    if ((at[i] | l->fold[i]) != l->bytes[i]) return false;
   }
-  return n;
+  return true;
 }
 
-/* Whether `s` holds the literal `st->need` at or after `pos`. A step tests
- * 32 offsets at once for the literal's two rarest bytes at their places in
- * it, and compares the whole literal only where both are there. */
-static bool holds_need (const struct start *st, const unsigned char *s, size_t n,
-                        size_t pos) {
-  size_t length = st->need_length;
-  if (pos > n || n - pos < length) return false;
-  if (length == 1) {
-    return cosmic_find_byte((const char *)s + pos, st->need[0], n - pos) != NULL;
+/* The first offset at or after `pos` where `s` goes on with the literal of
+ * `nd` (1 or more bytes), or `n`. A step tests 32 offsets at once for the
+ * literal's two rarest bytes at their places in it, and compares the whole
+ * literal only where both are there. */
+static size_t needle_at (const struct needle *nd, const unsigned char *s, size_t n,
+                         size_t pos) {
+  const struct literal *l = &nd->literal;
+  size_t length = l->length;
+  if (pos > n || n - pos < length) return n;
+  if (nd->first) {
+    while (n - pos >= length) {
+      const unsigned char *at = (const unsigned char *)cosmic_find_byte(
+          (const char *)s + pos, l->bytes[0], n - pos - length + 1);
+      if (at == NULL) return n;
+      pos = (size_t)(at - s);
+      if (memcmp(at + 1, l->bytes + 1, length - 1) == 0) return pos;
+      pos++;
+    }
+    return n;
   }
   /* The last offset the literal can start at; every offset of a step is
    * at most it, so each byte read is before `n`. */
   size_t last = n - length;
-  u32 a = st->need_a, b = st->need_b;
-  unsigned char byte_a = st->need[a], byte_b = st->need[b];
+  u32 a = nd->a, b = nd->b;
+  unsigned char byte_a = l->bytes[a], byte_b = l->bytes[b];
+  unsigned char fold_a = l->fold[a], fold_b = l->fold[b];
+  /* Two steps at once while neither holds both bytes: where the literal is
+   * absent, as fast as a scan for one byte. */
+  while (last + 1 - pos >= 64) {
+    cosmic_bytes32 x0, y0, x1, y1;
+    memcpy(&x0, s + pos + a, sizeof x0);
+    memcpy(&y0, s + pos + b, sizeof y0);
+    memcpy(&x1, s + pos + 32 + a, sizeof x1);
+    memcpy(&y1, s + pos + 32 + b, sizeof y1);
+    cosmic_bytes32 hit = ((cosmic_bytes32)((x0 | fold_a) == byte_a) &
+                          (cosmic_bytes32)((y0 | fold_b) == byte_b)) |
+                         ((cosmic_bytes32)((x1 | fold_a) == byte_a) &
+                          (cosmic_bytes32)((y1 | fold_b) == byte_b));
+    if (__builtin_reduce_or(hit) != 0) break;
+    pos += 64;
+  }
   while (last + 1 - pos >= 32) {
     cosmic_bytes32 x, y;
     memcpy(&x, s + pos + a, sizeof x);
     memcpy(&y, s + pos + b, sizeof y);
-    cosmic_bytes32 hit = (cosmic_bytes32)(x == byte_a) & (cosmic_bytes32)(y == byte_b);
+    cosmic_bytes32 hit = (cosmic_bytes32)((x | fold_a) == byte_a) &
+                         (cosmic_bytes32)((y | fold_b) == byte_b);
     if (__builtin_reduce_or(hit) != 0) {
       for (u32 k = 0; k < 32; k++) {
-        if (hit[k] != 0 && memcmp(s + pos + k, st->need, length) == 0) return true;
+        if (hit[k] != 0 && needle_here(nd, s + pos + k)) return pos + k;
       }
     }
     pos += 32;
   }
   for (; pos <= last; pos++) {
-    if (s[pos + a] == byte_a && s[pos + b] == byte_b &&
-        memcmp(s + pos, st->need, length) == 0) {
-      return true;
+    if ((s[pos + a] | fold_a) == byte_a && (s[pos + b] | fold_b) == byte_b &&
+        needle_here(nd, s + pos)) {
+      return pos;
     }
   }
-  return false;
+  return n;
+}
+
+/* The start of the line that holds offset `at`, but not before `floor`. */
+static size_t line_start (const unsigned char *s, size_t floor, size_t at) {
+  while (at > floor && s[at - 1] != '\n') at--;
+  return at;
 }
 
 /* The first offset at or after `pos` whose byte `st->stop` marks, or `n`. */
@@ -1516,12 +1567,18 @@ static bool run (const struct program *p, struct scratch *sc,
                  const unsigned char *s, size_t n, size_t from, u32 nslots) {
   memset(sc->mark, 0, p->ninst * sizeof *sc->mark);
   const struct start *st = &p->start;
-  if (st->need_length > 0 && !holds_need(st, s, n, from)) return false;
+  size_t pos = from;
+  /* Where `need` is next, at or after `pos` while it is at most this. */
+  size_t need_pos = 0;
+  if (st->need.literal.length > 0) {
+    need_pos = needle_at(&st->need, s, n, from);
+    if (need_pos >= n) return false;
+    if (st->line_local) pos = line_start(s, from, need_pos);
+  }
   u32 stamp = 0;
   struct thread_list *now = &sc->list[0], *next = &sc->list[1];
   now->count = 0;
   bool matched = false;
-  size_t pos = from;
   for (;;) {
     if (now->count == 0) {
       /* No thread is alive: the next match starts at the next offset
@@ -1529,13 +1586,22 @@ static bool run (const struct program *p, struct scratch *sc,
       if (matched) break;
       if (st->anchored && pos > 0) break;
       if (st->scan == SCAN_EMPTY) break;
+      /* Past the line `need` was last found on, a match starts on the
+       * next line that holds it, at the earliest. Each byte is read once
+       * by the scan and at most once going back to the line's start, which
+       * the machine then reads from: the work stays linear. */
+      if (st->line_local && pos > need_pos) {
+        need_pos = needle_at(&st->need, s, n, pos);
+        if (need_pos >= n) break;
+        pos = line_start(s, pos, need_pos);
+      }
       if (st->scan == SCAN_BYTE) {
         const unsigned char *at = pos < n ? (const unsigned char *)cosmic_find_byte(
             (const char *)s + pos, (int)st->byte, n - pos) : NULL;
         if (at == NULL) break;
         pos = (size_t)(at - s);
       } else if (st->scan == SCAN_PREFIX) {
-        pos = literal_at(st->prefix, st->length, s, n, pos);
+        pos = needle_at(&st->prefix, s, n, pos);
         if (pos >= n) break;
       } else if (st->scan == SCAN_TABLE) {
         pos = table_at(st, s, n, pos);
@@ -1690,30 +1756,27 @@ static bool find_start (struct compiler *c) {
   /* The characters from instruction 1 on, up to the first that is not an
    * ASCII CHAR, are where every match starts: the start enters them in
    * order, whatever jumps back into them later. */
+  struct literal *prefix = &st->prefix.literal;
   u32 length = 0;
   while (length < PREFIX_MAX && 1 + length < c->ncode &&
          c->code[1 + length].op == OP_CHAR && c->code[1 + length].x < 128) {
-    st->prefix[length] = (unsigned char)c->code[1 + length].x;
+    prefix->bytes[length] = (unsigned char)c->code[1 + length].x;
+    prefix->fold[length] = 0;
     length++;
   }
   if (length >= 2) {
     st->scan = SCAN_PREFIX;
-    st->length = length;
+    prefix->length = length;
   }
   return true;
 }
-
-/* Bytes that every match of a node holds, in order and together. */
-struct literal {
-  u32 length;
-  unsigned char bytes[NEED_MAX];
-};
 
 /* Appends `more` to `run`; false, with `run` unchanged, where the two do
  * not fit in one literal. */
 static bool literal_join (struct literal *run, const struct literal *more) {
   if (run->length + more->length > NEED_MAX) return false;
   memcpy(run->bytes + run->length, more->bytes, more->length);
+  memcpy(run->fold + run->length, more->fold, more->length);
   run->length += more->length;
   return true;
 }
@@ -1726,8 +1789,9 @@ static void keep_longer (struct literal *best, const struct literal *run) {
  * `exact` (a character, or characters and assertions one after another),
  * and in `best` the longest literal every one of its matches holds. A
  * character matches its UTF-8 bytes and no others, but for U+FFFD, which
- * also matches a byte that begins no character, so it is no literal; under
- * `i` a letter is a class, so it is none either. */
+ * also matches a byte that begins no character, so it is no literal. Under
+ * `i` a letter is a class: one of an ASCII letter's two cases alone is a
+ * folded byte, but k and s fold with U+212A and U+017F too, so are none. */
 static bool literal_of (const struct compiler *c, u32 index, struct literal *exact,
                         struct literal *best) {
   const struct node *n = &c->nodes[index];
@@ -1760,6 +1824,25 @@ static bool literal_of (const struct compiler *c, u32 index, struct literal *exa
         b[3] = (unsigned char)(0x80 | (cp & 0x3F));
         exact->length = 4;
       }
+      memset(exact->fold, 0, exact->length);
+      *best = *exact;
+      return true;
+    }
+    case NODE_CLASS: {
+      const struct cls *k = &c->cls[n->value];
+      if (k->count != 0) return false;
+      u32 bits = 0;
+      for (u32 w = 0; w < 4; w++) bits += (u32)__builtin_popcount(k->ascii[w]);
+      if (bits != 2) return false;
+      /* The two letters are A-Z in ascii[2] and a-z in ascii[3], each at
+       * bit (letter & 31). */
+      u32 upper = k->ascii[2] & 0x07FFFFFEu;
+      if (upper == 0 || (upper & (upper - 1)) != 0 || (k->ascii[3] & upper) != upper) {
+        return false;
+      }
+      exact->bytes[0] = (unsigned char)(0x60 + __builtin_ctz(upper));
+      exact->fold[0] = 0x20;
+      exact->length = 1;
       *best = *exact;
       return true;
     }
@@ -1814,37 +1897,74 @@ static int byte_rank (unsigned char ch) {
   return 2;
 }
 
+/* Picks the two places of the rarest bytes of the literal of `nd`, which
+ * its scan looks for, and whether any byte of it is folded. */
+static void needle_place (struct needle *nd) {
+  const struct literal *l = &nd->literal;
+  u32 a = 0;
+  for (u32 i = 1; i < l->length; i++) {
+    if (byte_rank(l->bytes[i]) < byte_rank(l->bytes[a])) a = i;
+  }
+  u32 b = a == 0 && l->length > 1 ? 1 : 0;
+  for (u32 i = 0; i < l->length; i++) {
+    if (i != a && byte_rank(l->bytes[i]) < byte_rank(l->bytes[b])) b = i;
+  }
+  nd->a = a;
+  nd->b = b;
+  nd->folded = false;
+  for (u32 i = 0; i < l->length; i++) {
+    if (l->fold[i] != 0) nd->folded = true;
+  }
+  nd->first = !nd->folded && byte_rank(l->bytes[0]) <= byte_rank(l->bytes[a]);
+}
+
+/* Whether an instruction of the program `c` emitted reads a newline. */
+static bool reads_newline (const struct compiler *c) {
+  for (size_t i = 0; i < c->ncode; i++) {
+    const struct inst *in = &c->code[i];
+    if (in->op == OP_ANY_NEWLINE) return true;
+    if (in->op == OP_CHAR && in->x == '\n') return true;
+    if (in->op == OP_CLASS && ((c->cls[in->x].ascii[0] >> '\n') & 1u) != 0) return true;
+  }
+  return false;
+}
+
 /* Fills `c->start.need` from the tree at `root`: the longest literal every
  * match holds, where the search is not anchored and its start scan does not
  * already look for the same bytes. */
 static void find_need (struct compiler *c, u32 root) {
   struct start *st = &c->start;
-  struct literal exact, best;
-  (void)literal_of(c, root, &exact, &best);
-  st->need_length = 0;
-  if (best.length == 0) return;
+  struct literal exact;
+  struct needle need;
+  memset(&need, 0, sizeof need);
+  (void)literal_of(c, root, &exact, &need.literal);
+  st->need.literal.length = 0;
+  st->line_local = false;
+  const struct literal *best = &need.literal;
+  if (best->length == 0) return;
   /* An anchored search runs the machine at one offset, where a thread
    * dies within the bytes it reads: a scan of the whole text for the
    * literal would cost more than it saves. */
   if (st->anchored || st->scan == SCAN_EMPTY) return;
+  needle_place(&need);
   /* Where the start scan looks for these bytes, the literal adds nothing. */
-  if (st->scan == SCAN_PREFIX && best.length <= st->length &&
-      memcmp(best.bytes, st->prefix, best.length) == 0) {
+  const struct literal *prefix = &st->prefix.literal;
+  if (st->scan == SCAN_PREFIX && !need.folded && best->length <= prefix->length &&
+      memcmp(best->bytes, prefix->bytes, best->length) == 0) {
     return;
   }
-  if (st->scan == SCAN_BYTE && best.length == 1 && best.bytes[0] == st->byte) return;
-  st->need_length = best.length;
-  memcpy(st->need, best.bytes, best.length);
-  u32 a = 0;
-  for (u32 i = 1; i < best.length; i++) {
-    if (byte_rank(best.bytes[i]) < byte_rank(best.bytes[a])) a = i;
+  if (st->scan == SCAN_BYTE && !need.folded && best->length == 1 &&
+      best->bytes[0] == st->byte) {
+    return;
   }
-  u32 b = a == 0 && best.length > 1 ? 1 : 0;
-  for (u32 i = 0; i < best.length; i++) {
-    if (i != a && byte_rank(best.bytes[i]) < byte_rank(best.bytes[b])) b = i;
+  /* One folded letter that is the whole start set: the table scan finds it. */
+  if (st->scan == SCAN_TABLE && need.folded && best->length == 1) {
+    u32 marked = 0;
+    for (u32 b = 0; b < 256; b++) marked += st->stop[b] ? 1u : 0u;
+    if (marked == 2 && st->stop[best->bytes[0]] && st->stop[best->bytes[0] ^ 0x20]) return;
   }
-  st->need_a = a;
-  st->need_b = b;
+  st->need = need;
+  st->line_local = !reads_newline(c);
 }
 
 /* Parses `pattern` and emits its program into `c->code`: false with
@@ -1875,6 +1995,7 @@ static bool compile_pattern (struct compiler *c, const char *pattern, size_t len
   put(c, OP_SAVE, 1, 0);
   put(c, OP_MATCH, 0, 0);
   if (!find_start(c)) return false;
+  if (c->start.scan == SCAN_PREFIX) needle_place(&c->start.prefix);
   find_need(c, root);
   return true;
 }

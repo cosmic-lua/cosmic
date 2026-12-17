@@ -339,3 +339,96 @@ local function fuzz_escape_matches_its_text(): Fuzz.Target
     end,
   })
 end
+
+--- Atoms of patterns for the scans: letters in both cases, characters
+--- and classes that read a newline and that do not, and assertions.
+local SCAN_ATOMS <const> = {
+  "a", "b", "e", "E", "k", "s", "ab", "ERR", "err", ".", "\\w", "\\s", "\\d", "[^a]", "[ab]",
+  "[eE]", "\\n", "\\b", "^", "$", " ", "\\A", "\\z", "\\B", "[^\\n]", "(?s:.)", "(?i:err)",
+  "\\x{212a}", "\\x{fffd}", "\\pL", "[kK]", "eRrOrErRoRxxyyzz",
+}
+
+--- A pattern of SCAN_ATOMS, `depth` levels of groups deep at most.
+local function draw_scan_pattern(src: Fuzz.Source, depth: integer): string
+  local branches: mut {string} = {}
+  local count = 0
+  while count == 0 or (count < 3 and src:int(0, 4) == 0) do
+    count = count + 1
+    local items: mut {string} = {}
+    while Fuzz.more(src, #items, 6) do
+      local atom: string
+      if src:int(0, 9) == 0 and depth > 0 then
+        atom = "(" .. draw_scan_pattern(src, depth - 1) .. ")"
+      else
+        atom = Fuzz.pick(src, SCAN_ATOMS)
+      end
+      if src:int(0, 3) == 0 then atom = atom .. Fuzz.pick(src, REPEATS) end
+      items[#items + 1] = atom
+    end
+    branches[#branches + 1] = table.concat(items)
+  end
+  return table.concat(branches, "|")
+end
+
+--- A text of lines of a few letters in both cases.
+local function draw_scan_text(src: Fuzz.Source): string
+  local chars: mut {string} = {}
+  while Fuzz.more(src, #chars, 120) do
+    chars[#chars + 1] = Fuzz.pick(src, {
+      "a", "A", "b", "B", "e", "E", "R", "r", "o", "O", "k", "K", "s", "S", " ", "\n", "\n", "1",
+      "\u{212a}", "\u{17f}", "\xff", "\xe2\x84", "err", "ERROR", "eRrOrErRoRxxyyzz",
+    })
+  end
+  return table.concat(chars)
+end
+
+--- Every match of `pattern` in `text` from byte `init`: starts, stops
+--- and groups, as one string.
+local function matches_of(pattern: Regex.Pattern, text: string, init: integer): string
+  local out: mut {string} = {}
+  for m in pattern:find_all(text, init) do
+    local groups: mut {string} = {}
+    for _, at in ipairs(m.groups or {}) do
+      groups[#groups + 1] = tostring(at)
+    end
+    out[#out + 1] = ("%d-%d[%s]"):format(m.start, m.stop, table.concat(groups, ","))
+  end
+  return table.concat(out, " ")
+end
+
+--- The scans a search makes before it runs the machine (the start set,
+--- a literal start found by its rarest bytes, the literal every match
+--- holds, folded under i, and the lines without it passed over) skip
+--- only what cannot match: a pattern finds what it finds with an
+--- alternative after it that never matches but reads a newline, which
+--- leaves it no literal, no literal start and no line to pass over.
+local function fuzz_scans_skip_only_what_cannot_match(): Fuzz.Target
+  return Fuzz.target({
+    name = "scans skip only what cannot match",
+    requires = { "matched", "missed" },
+    gen = function(src: Fuzz.Source): string
+      local flags = Fuzz.pick(src, { "", "i", "m", "im", "s", "ims", "x" })
+      return Fuzz.pack({ flags, draw_scan_pattern(src, 2), draw_scan_text(src), tostring(src:int(1, 400)) })
+    end,
+    check = function(input: string): boolean, string
+      local parts = Fuzz.unpack(input)
+      if #parts ~= 4 then return true, "" end
+      local flags, source, text = parts[1]!, parts[2]!, parts[3]!
+      local init = math.tointeger(parts[4]!) or 1
+      local pattern = Regex.compile(source, flags)
+      local plain = Regex.compile("(?:" .. source .. ")|\\z\\n", flags)
+      if pattern == nil or plain == nil then return true, "" end
+      for _, from in ipairs({ 1, init }) do
+        local got, want = matches_of(pattern, text, from), matches_of(plain, text, from)
+        if got ~= want then
+          return false, ("from %d: found %s, without the scans %s"):format(from, got, want)
+        end
+        if from <= #text + 1 and pattern:test(text, from) ~= plain:test(text, from) then
+          return false, ("from %d: test says %s, without the scans the other"):format(from, tostring(pattern:test(text, from)))
+        end
+        Fuzz.label(if got == "" then "missed" else "matched" end)
+      end
+      return true, ""
+    end,
+  })
+end

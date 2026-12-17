@@ -3,7 +3,6 @@
 --- test's own run: the CA blob a request names is the request's to keep
 --- alive, and the pooled connection holds a copy of its own.
 
-local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
@@ -23,21 +22,15 @@ end
 --- port of the connection it came on, and runs `body` with the server's
 --- https URL in a task of its run.
 local function serving(body: function(base: string))
-  assert(Server.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  assert(Server.serving({
     tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } })),
-    on_error = function(_: string) end,
     handle = function(req: Server.Request): Server.Reply
       local from = req.peer
       return { status = 200, body = tostring(from and from.port) }
     end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local port = assert(Array.at(addresses, 1).port)
-      local ok, trouble: boolean, any = pcall(body, "https://127.0.0.1:" .. tostring(port) .. "/")
-      server:stop()
-      assert(ok, tostring(trouble))
-    end,
-  })
+  }, function(address: Net.Address)
+    body("https://127.0.0.1:" .. tostring(assert(address.port)) .. "/")
+  end))
 end
 
 --- A second request with the same `ca` takes the first one's connection,

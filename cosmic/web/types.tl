@@ -627,7 +627,7 @@ local record Types
     --- loopback.
     max_streams_per_client?: integer
     --- Set by [`Dev.app`] for an app in development mode: [`Web.serve`]
-    --- refuses (false and why) a listener beyond the loopback, a socket
+    --- refuses (nil and why) a listener beyond the loopback, a socket
     --- file (so Tailscale Serve too) and a `trusted_proxy`, since such an app shows a fault's stack and reloads
     --- pages, and logs one line saying so. The guard is in [`Web.serve`]:
     --- an app served through [`Server.serve`] directly skips it. Only
