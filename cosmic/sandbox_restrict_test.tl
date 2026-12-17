@@ -348,22 +348,23 @@ say("c2", reads(%q))
   assert(said.lines["c2"] == "denied: " .. DENIED, said.raw)
 end
 
---- A cap holds a grant of its path, or of one beneath it, however the two
---- are spelled: relative beneath the working directory or absolute. As
---- written, a relative cap never met an absolute grant (D112), and the
---- grant's `w` reached Landlock.
+--- A cap holds a grant of its path, or of one beneath it, the two
+--- spelled one relative to the working directory and one absolute. As
+--- written, a relative cap never met an absolute grant (security
+--- estimate D112), and the grant's `w` reached Landlock.
 local function test_a_cap_holds_a_grant_spelled_otherwise(tmp: string)
   local real = assert(sys.realpath(tmp))
   assert(Fs.mkdirs(tmp .. "/data/sub"))
-  local cases: {string:string} = {
-    relative_cap = string.format("{ grants = { { path = %q, letters = \"rw\" }, { at_most = \"data\", letters = \"r\" } } }",
-      real .. "/data"),
-    relative_grant = string.format("{ grants = { { path = \"data\", letters = \"rw\" }, { at_most = %q, letters = \"r\" } } }",
-      real .. "/data"),
-    grant_beneath = string.format("{ grants = { { path = %q, letters = \"rw\" }, { at_most = \"./data\", letters = \"r\" } } }",
-      real .. "/data/sub"),
+  local cases: {{string}} = {
+    { "relative_cap", string.format("{ grants = { { path = %q, letters = \"rw\" }, { at_most = \"data\", letters = \"r\" } } }",
+      real .. "/data") },
+    { "relative_grant", string.format("{ grants = { { path = \"data\", letters = \"rw\" }, { at_most = %q, letters = \"r\" } } }",
+      real .. "/data") },
+    { "grant_beneath", string.format("{ grants = { { path = %q, letters = \"rw\" }, { at_most = \"./data\", letters = \"r\" } } }",
+      real .. "/data/sub") },
   }
-  for name, policy in pairs(cases) do
+  for _, case in ipairs(cases) do
+    local name, policy = assert(case[1]), assert(case[2])
     local file = real .. "/data/sub/" .. name
     assert(Fs.write(file, "kept"))
     local said = Restrict.in_child(string.format("assert(sys.chdir(%q))\n", real) .. restricted(policy,

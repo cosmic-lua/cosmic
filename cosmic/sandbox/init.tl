@@ -262,7 +262,8 @@ end
 --- The caps of the merged `merged` that lie under a grant giving more
 --- letters than they leave, each with the deepest such grant: the ones a
 --- kernel layer must hold apart. A relative path is named under `base`
---- when it is given.
+--- when it is given. A cap and a grant of one path, spelled one relative
+--- and one absolute, are not met here: merge [`Sandbox.named`] first.
 ---
 ---     local merged = assert(Sandbox.union({ grants = { { path = ".", letters = "rw" }, { at_most = ".git", letters = "r" } } }))
 ---     local live = Sandbox.live_caps(merged)
@@ -1452,6 +1453,14 @@ function Sandbox.restrict(policy: Sandbox.Policy, options?: Sandbox.RestrictOpti
   if rules.on_macos() then
     local done, seatbelt_why = held_by_seatbelt(policy, kept)
     if not done then return nil, seatbelt_why end
+    -- Seatbelt holds real paths, but the record meets caps and grants by
+    -- name, as on Linux below.
+    -- Where the directory cannot be named, it keeps the policy as written.
+    local here_real, _ = sys.realpath(".")
+    if here_real ~= nil then
+      local named, _ = Sandbox.union(Sandbox.named(merged, here_real))
+      if named ~= nil then merged = named end
+    end
     record_held(merged, runtime_grants())
     return true
   end
