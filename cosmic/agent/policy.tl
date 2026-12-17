@@ -204,6 +204,9 @@ local record Policy
     identity: {string: string}
     --- The directories below it this process could not list, sorted.
     unlisted: {string}
+    --- Each link below it to a directory outside it, sorted: git run
+    --- through one finds whatever repository is there.
+    out: {string}
   end
 
   --- The empty `.git` a run holds in a working directory that had none
@@ -266,40 +269,61 @@ end
 --- The names git reads of a bare repository, beside its `HEAD`.
 local BARE <const>: {string} = { "HEAD", "commondir", "config", "hooks", "info", "objects", "refs" }
 
+--- `path`'s kind, device and inode, as lstat reads it; "gone" where it cannot.
+local function identity_of(path: string): string
+  local st, _ = sys.lstat(path)
+  if st == nil then return "gone" end
+  return st.kind .. " " .. tostring(st.dev) .. ":" .. tostring(st.ino)
+end
+
 --- What git takes for a repository's own below `root`, root included,
 --- as paths relative to it, sorted: each `.git` there (a directory, a
 --- file or a link) but root's own, and the `HEAD` of each directory git
 --- would take for a bare repository, which it does where it finds no
 --- `.git` first: a file or link HEAD beside `commondir` (which names
 --- where objects, refs and config are), or beside `objects` and `refs`
---- of any kind (git asks only that it may search them). git run there
+--- of any kind (git asks only that it may search them). Names are
+--- matched whatever their case, as macOS opens them. git run there
 --- obeys its config and runs its hooks. A `.git` is not walked into, nor
---- is a link, nor a directory this process cannot list, which is named
---- apart ("." for root).
-function Policy.git_dirs(root: string): Policy.Repositories
+--- is a link: one that leads to a directory outside `root`, where git
+--- run through it finds whatever is there, is named apart, as is a
+--- directory this process cannot list ("." for root). Given `kept`, a
+--- directory of this user's own that it cannot list, and that `kept`
+--- does not name, is opened to it (u+rx) and walked.
+function Policy.git_dirs(root: string, kept?: {string: boolean}): Policy.Repositories
   local found: mut {string} = {}
   local identity: mut {string: string} = {}
   local closed: mut {string} = {}
+  local out: mut {string} = {}
   -- Depth first, by an explicit stack: relative paths, "." for root.
   local stack: mut {string} = { "." }
   while #stack > 0 do
     local rel = assert(table.remove(stack))
     local at = if rel == "." then root else root .. "/" .. rel end
     local entries, _ = sys.readdir(at)
+    if entries == nil and kept ~= nil and kept[rel] == nil then
+      local st, _ = sys.lstat(at)
+      if st ~= nil and st.kind == "dir" and st.uid == sys.geteuid() then
+        local _, _ = sys.chmod(at, (st.mode & 0xfff) | 0x140)
+        entries, _ = sys.readdir(at)
+      end
+    end
     if entries == nil then
       closed[#closed + 1] = rel
     else
       local function below(name: string): string
         return if rel == "." then name else rel .. "/" .. name end
       end
+      -- Each name by its lower case, as a case-blind file system opens it.
+      local folded: mut {string: string} = {}
       for name, kind in pairs(entries) do
-        if name == ".git" then
+        local low = name:lower()
+        folded[low] = name
+        if low == ".git" then
           if rel ~= "." then
             local path = below(name)
             found[#found + 1] = path
-            local st, _ = sys.lstat(at .. "/" .. name)
-            local id = if st == nil then "gone" else
-              st.kind .. " " .. tostring(st.dev) .. ":" .. tostring(st.ino) end
+            local id = identity_of(at .. "/" .. name)
             if kind == "link" then
               local target, _ = sys.readlink(at .. "/" .. name)
               id = id .. " -> " .. tostring(target)
@@ -308,16 +332,29 @@ function Policy.git_dirs(root: string): Policy.Repositories
           end
         elseif kind == "dir" then
           stack[#stack + 1] = below(name)
+        elseif kind == "link" then
+          local real, _ = sys.realpath(at .. "/" .. name)
+          if real ~= nil and is_dir(real) and not Fs.within(real, root) then
+            local path = below(name)
+            out[#out + 1] = path
+            identity[path] = identity_of(at .. "/" .. name) .. " -> " .. real
+          end
         end
       end
-      local head = entries["HEAD"]
+      local function there(low: string): string?
+        local name = folded[low]
+        return if name == nil then nil else entries[name] end
+      end
+      local head = there("head")
       if (head == "file" or head == "link") and
-          (entries["commondir"] ~= nil or (entries["objects"] ~= nil and entries["refs"] ~= nil)) then
-        local path = below("HEAD")
+          (there("commondir") ~= nil or (there("objects") ~= nil and there("refs") ~= nil)) then
+        local path = below(folded["head"]!)
         found[#found + 1] = path
-        local present: mut {string} = {}
+        -- The directory itself, so one put in its place is not the same;
+        -- and the names beside HEAD, so one added (a commondir) is not.
+        local present: mut {string} = { identity_of(at) }
         for _, name in ipairs(BARE) do
-          if entries[name] ~= nil then present[#present + 1] = name end
+          if there(name:lower()) ~= nil then present[#present + 1] = name end
         end
         identity[path] = table.concat(present, " ")
       end
@@ -325,7 +362,8 @@ function Policy.git_dirs(root: string): Policy.Repositories
   end
   table.sort(found)
   table.sort(closed)
-  return { found = found, identity = identity, unlisted = closed }
+  table.sort(out)
+  return { found = found, identity = identity, unlisted = closed, out = out }
 end
 
 --- The most repositories below the working directory a policy caps:
@@ -612,7 +650,7 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
         "a sandbox caps, " .. tostring(MOST_NESTED) .. "; run in a directory that holds fewer, or with --sandbox off"
     end
     for _, path in ipairs(nested) do
-      if Fs.basename(path) == ".git" then
+      if Fs.basename(path):lower() == ".git" then
         -- A cap names a real path: a .git that is a link is capped where it
         -- leads. One that leads nowhere cannot be capped, and a command
         -- could make what it names.
@@ -912,8 +950,10 @@ function Policy.hold_git(cwd: string, locks: string): Policy.Held?, string
   end
   local before = Policy.git_dirs(root)
   local dirs: mut {string: string} = {}
-  for _, dir in ipairs(before.found) do
-    dirs[dir] = before.identity[dir]!
+  for _, list in ipairs({ before.found, before.out }) do
+    for _, dir in ipairs(list) do
+      dirs[dir] = before.identity[dir]!
+    end
   end
   local unlisted: mut {string: boolean} = {}
   for _, dir in ipairs(before.unlisted) do
@@ -956,7 +996,9 @@ end
 --- Host.git runs no git program.
 function Policy.release_git(held: Policy.Held): {string}
   local said: mut {string} = {}
-  local seen = Policy.git_dirs(held.root)
+  -- A directory a command closed to listing is opened, so what it holds
+  -- is checked too: git needs only to search it.
+  local seen = Policy.git_dirs(held.root, held.closed)
   -- A command may hide a repository in a directory it then closes to its
   -- own user; git, which needs only to search it, would still find one.
   for _, dir in ipairs(seen.unlisted) do
@@ -965,17 +1007,35 @@ function Policy.release_git(held: Policy.Held): {string}
         "checked for; look before you run git there"
     end
   end
+  local taken: mut {string} = {}
   for _, path in ipairs(seen.found) do
+    taken[#taken + 1] = path
+  end
+  local outward: mut {string: boolean} = {}
+  for _, path in ipairs(seen.out) do
+    taken[#taken + 1] = path
+    outward[path] = true
+  end
+  for _, path in ipairs(taken) do
     if held.git_dirs[path] ~= seen.identity[path] then
       local from = held.root .. "/" .. path
       local to = aside(from)
       local moved, move_why = Fs.rename(from, to)
+      local what = if outward[path] == true then
+        "a link out of the working directory, through which git finds whatever repository is there"
+        else
+        "which git there would obey outside the sandbox"
+        end
+      if moved and is_dir(to) then
+        -- Taken aside, a .git directory is still laid out as a bare
+        -- repository; without its HEAD git takes it for none.
+        local _, _ = Fs.rename(to .. "/HEAD", to .. "/HEAD.refused")
+      end
       if moved then
-        said[#said + 1] = "a command made or changed " .. from .. ", which git there would obey outside the " ..
-          "sandbox; it is renamed " .. to
+        said[#said + 1] = "a command made or changed " .. from .. ", " .. what .. "; it is renamed " .. to
       else
-        said[#said + 1] = "a command made or changed " .. from .. ", which git there would obey outside the " ..
-          "sandbox, and it could not be renamed: " .. tostring(move_why) .. "; remove it before you run git there"
+        said[#said + 1] = "a command made or changed " .. from .. ", " .. what .. ", and it could not be " ..
+          "renamed: " .. tostring(move_why) .. "; remove it before you run git there"
       end
     end
   end
