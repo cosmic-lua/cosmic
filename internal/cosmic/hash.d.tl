@@ -35,6 +35,14 @@ local record hash
   -- Raises when no algorithm has that name; nil and a Failure when the
   -- digest cannot start.
   hasher: function(algorithm: string): (Hasher) | (nil, Failure)
+  -- Feeds `hasher` what `fd` reads from its own position, through one
+  -- reused buffer, making no string: until its end or `most` bytes (at
+  -- least 1), or one read of a descriptor that is no regular file. The
+  -- count fed, 0 at the end; a read that fails after some were fed
+  -- returns their count, and the next call fails. A first read that
+  -- fails gives nil, the error and the errno, as [`sys.read`] does, so a
+  -- caller keeps the errno. Raises on a finished hasher.
+  feed_fd: function(hasher: Hasher, fd: integer, most: integer): (integer) | (nil, string, integer)
   -- An incremental HMAC under key, of any length, whose digest is what
   -- `hmac` returns over the whole of what was fed. Raises when no
   -- algorithm has that name; nil and a Failure when it cannot start.

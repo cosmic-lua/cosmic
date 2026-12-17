@@ -1,8 +1,12 @@
 #include "hash.h"
 
+#include <errno.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <openssl/err.h>
 
@@ -12,6 +16,7 @@
 #include "lauxlib.h"
 #include "lib/sha1.h"
 #include "meta.h"
+#include "retry.h"
 
 #define HASHER_TYPE "cosmic.hash.hasher"
 
@@ -119,6 +124,66 @@ static int hasher_update (lua_State *L) {
                                                    correct caller meets */
   }
   return 0;
+}
+
+/* How much of a descriptor feed_fd reads at once, into feed_buffer. */
+#define FEED_CHUNK ((size_t)1 << 16)
+
+/* Where feed_fd reads to: one buffer for every call, so hashing a file
+ * makes no Lua string per chunk, each fresh memory the allocator faults
+ * in and purges again. Not on the stack, where the release core zeroes
+ * every local. What a call read is cleared before it returns (the
+ * hasher's context still holds a partial block until it finishes). One
+ * state runs at a time, on one thread (core/surface.c), so one buffer
+ * serves. */
+static unsigned char feed_buffer[FEED_CHUNK];
+
+/* feed_fd(hasher, fd, most): feeds the hasher what `fd` reads from its
+ * own position, until its end or `most` bytes (at least 1), and only one
+ * read of a descriptor that is no regular file, so a pipe or socket
+ * returns to Lua as each read would. The count fed, 0 at the end; a
+ * failed read after some were fed returns that count, and the next call
+ * fails. A failed first read: nil, the error and the errno, as
+ * sys.read's. Raises on a finished hasher. */
+static int hash_feed_fd (lua_State *L) {
+  struct hasher *h = luaL_checkudata(L, 1, HASHER_TYPE);
+  if (h->finished) {
+    return luaL_error(L, "hash: the hasher is finished"); /* throws: as update */
+  }
+  int fd = cosmic_checkfd(L, 2);
+  lua_Integer most = luaL_checkinteger(L, 3);
+  luaL_argcheck(L, most >= 1, 3, "must be at least 1");
+  struct stat st;
+  bool regular = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+  lua_Integer fed = 0;
+  int failed = 0;
+  int ok = 1;
+  size_t used = 0; /* the most of feed_buffer a read filled */
+  while (fed < most) {
+    lua_Integer left = most - fed;
+    size_t want = left < (lua_Integer)FEED_CHUNK ? (size_t)left : FEED_CHUNK;
+    ssize_t got;
+    COSMIC_RETRY(got, read(fd, feed_buffer, want));
+    if (got < 0) {
+      failed = errno;
+      break;
+    }
+    if (got == 0) break;
+    if ((size_t)got > used) used = (size_t)got;
+    ok = h->keyed ? HMAC_Update(&h->operation.mac, feed_buffer, (size_t)got)
+                  : EVP_DigestUpdate(&h->operation.hash, feed_buffer, (size_t)got);
+    if (ok != 1) break;
+    fed += got;
+    if (!regular) break;
+  }
+  memset(feed_buffer, 0, used);
+  if (ok != 1) {
+    abort_hasher(h);
+    return luaL_error(L, "hash: the hasher failed"); /* throws: as update */
+  }
+  if (failed != 0 && fed == 0) return cosmic_fail(L, failed);
+  lua_pushinteger(L, fed);
+  return 1;
 }
 
 static int hasher_digest (lua_State *L) {
@@ -336,6 +401,7 @@ static const luaL_Reg module[] = {
   {"hmac", hash_hmac},
   {"hasher", hash_hasher},
   {"hmac_hasher", hash_hmac_hasher},
+  {"feed_fd", hash_feed_fd},
   {"byte_sum", hash_byte_sum},
   {"equal", hash_equal},
   {"siphash", hash_siphash},
