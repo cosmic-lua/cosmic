@@ -105,9 +105,9 @@ residual below:
   `internal/build/seeded_boot.tl` that way: its `standalone(` calls are counted, and
   each file must be in the list.
 - `internal/build/seeded_boot.tl`, which starts the release again to compile the
-  seed (`Proc.relaunch`), and starts the repository's newest release, a
-  binary it fetched, with `--standalone` on itself to ask where that
-  release's core is (`COSMIC_BOOT_SEED=pin` keeps it to the pinned one).
+  seed (`Proc.relaunch`), and, only under `COSMIC_BOOT_SEED=newest`, starts the
+  repository's newest release, a binary it fetched, with `--standalone` on itself
+  to ask where that release's core is.
   That binary is not the pinned one, and nothing but the release's own
   SHA256SUMS vouches for it; it is hashed again each time it is taken from
   the cache, against a stale or poisoned cache, not a racing writer.
