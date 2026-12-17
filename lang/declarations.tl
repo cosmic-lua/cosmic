@@ -2212,7 +2212,7 @@ local function lower_method(ctx: Ctx, build: Build, m: Ast.Method)
 end
 
 --- The names of the parameters `t` writes, where it is a function type, or one made optional, that names one ("" for
---- one it does not name), for [`Types.Field.params`]; nil otherwise.
+--- one it does not name), for [`Types.Field.params`] and a global's `value_params`; nil otherwise.
 local function type_param_names(t: Ast.Type): {string}?
   if t.kind == "TypeOptional" then return type_param_names(t.inner) end
   if not (t.kind == "TypeFunction") then return nil end
@@ -3511,7 +3511,8 @@ local function bound_params(ctx: Ctx, value: Ast.Field): {string}?
 end
 
 --- The types of the globals a `global` statement of a declaration file declares: the annotation of a binding, or
---- the fields of a record that its value names (`global print <const> = Lib.print`), one for each overload.
+--- the fields of a record that its value names (`global print <const> = Lib.print`), one for each overload; and the
+--- names of the parameters the annotation or the field writes.
 local function declare_values(ctx: Ctx, node: Ast.Local)
   for i, b in ipairs(node.bindings) do
     local annotation = node.types[i]
@@ -3520,6 +3521,7 @@ local function declare_values(ctx: Ctx, node: Ast.Local)
     local named: {string}? = nil
     if annotation ~= nil then
       found[1] = ctx.types[annotation.id] or ctx.store.invalid
+      named = type_param_names(annotation)
     elseif value ~= nil and (value.kind == "Field") then
       named = bound_params(ctx, value)
       local head = value.object
