@@ -2903,6 +2903,8 @@ end
 function Check.check(program: Declarations.Program, input: Declarations.Input, lowered: Declarations.Lowered,
                      typed?: boolean): Check.Checked
   local store = program.store
+  -- What the check before kept would hold its types for as long as the store lives.
+  Context.drop_members(store)
   local tops: mut {integer: boolean} = {}
   for _, t in ipairs(input.chunk.body.stats) do
     tops[t.id] = true
@@ -2931,7 +2933,8 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
   end
   -- The join of flow facts unites the same pairs again and again. A pair of closed types is kept, by the ids of the
   -- store, which gives an id once until it takes types back ([`Types.taken_back`]): then the pairs go. A pair with a
-  -- type variable is judged under the binders entered, as the judge's own memo is, and is not kept.
+  -- type variable is judged under the binders entered, as the judge's own memo is, and is not kept. A pair read
+  -- through an alias whose body comes later is as fresh as the judge's memo of closed pairs, which keeps its answers too.
   local united: mut {integer: Type} = {}
   local united_at = Types.taken_back()
   ctx.unite = function(a: Type, b: Type): Type

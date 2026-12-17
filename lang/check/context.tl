@@ -694,9 +694,6 @@ function Context.view(store: Store, t: Type): Type
   return t
 end
 
---- The members of a union (the nil flag as `nil`), or the type alone. A recursive alias is read as the type it
---- names, one level: its members stand for it, a member of a union that is one as well, so a test or a literal sees
---- the forms a value of it is. What a member of that holds (`{Json.Value}`) is left as it is.
 local record MembersMemo
   --- [`Types.taken_back`] when the lists were made: once it moves, a list may name a type or read a body taken back.
   taken_back: integer
@@ -706,13 +703,23 @@ local record MembersMemo
   of: mut {integer: Type}
 end
 --- The memo of each store, weak by the store. A tag test on a union of 60 records asks for the same list again and again.
+--- A memo holds its types, which the store holds only weakly, so a check drops the one the last check of the store made
+--- ([`drop_members`]).
 local members_memo: mut {Store: MembersMemo} = setmetatable({}, { __mode = "k" })
+
+--- Drops the lists [`members_of`] keeps for `store`, and the types they hold.
+function Context.drop_members(store: Store)
+  members_memo[store] = nil
+end
 
 --- Whether `t` is an alias whose body is not known yet: [`Types.unfold`] gives it back as it is.
 local function unread_alias(t: Type): boolean
   return (t.tag == "named") and t.decl.kind == "alias"
 end
 
+--- The members of a union (the nil flag as `nil`), or the type alone. A recursive alias is read as the type it
+--- names, one level: its members stand for it, a member of a union that is one as well, so a test or a literal sees
+--- the forms a value of it is. What a member of that holds (`{Json.Value}`) is left as it is.
 function Context.members_of(store: Store, t: Type): {Type}
   local taken_back = Types.taken_back()
   local memo = members_memo[store]
