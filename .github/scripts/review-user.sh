@@ -36,6 +36,21 @@ start)
     printf '%s\n' "$user" | sudo tee -a "$deny" >/dev/null
   done
   sudo install -d -o "$user" -g "$user" -m 0700 "$home"
+  # The runner image leaves system directories writable by others
+  # (/usr/local/bin, /opt/pipx_bin, /usr/share, measured 2026-12-17): a
+  # program planted there would run as the runner's user in a later step.
+  # Each is closed, but for the shared scratch directories (sticky, or
+  # pruned below); then nothing outside them and the user's own may be
+  # writable as the user, or the review does not start.
+  sudo find / \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp -o -path /var/tmp \) -prune \
+    -o -perm -0002 ! -type l ! -perm -1000 -exec chmod o-w {} + 2>/dev/null || true
+  open=$(sudo -n -u "$user" -- find / \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp \
+    -o -path /var/tmp -o -path "$home" \) -prune -o -writable ! -type l ! -user "$user" \
+    ! \( -type d -perm -1000 \) -print 2>/dev/null | head -20)
+  if [ -n "$open" ]; then
+    printf 'review-user.sh: %s can still write:\n%s\n' "$user" "$open" >&2
+    exit 1
+  fi
   sudo cp -a "$GITHUB_WORKSPACE" "$home/cosmic"
   sudo chown -R "$user:$user" "$home/cosmic"
   sudo install -d -o "$user" -g "$user" -m 0700 "$home/fixes"

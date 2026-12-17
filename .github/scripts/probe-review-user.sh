@@ -22,6 +22,7 @@ echo "== skel"; ls -la /etc/skel; echo "== groups"; id "$u"; sudo -l -U "$u" 2>&
 echo "== agent-style start"; FOO=bar HOME=/home/cosmic-review XDG_CONFIG_HOME=/home/cosmic-review/.config sudo -n --preserve-env -u "$u" /bin/sh -c 'umask 022 && exec "$@"' sh /usr/local/bin/cosmic-review-driver -e 'print("umask-start ok", os.getenv("FOO"))' || true
 echo "== writable PATH dirs as review (runner PATH: $PATH)"
 as sh -c 'for d in $(echo "$1" | tr : " "); do test -w "$d" && echo "WRITABLE $d"; done; true' sh "$PATH"
+echo "== start took"; date
 echo "== writable outside home/tmp as review"
 as sh -c 'find / -xdev \( -path /proc -o -path /sys -o -path /tmp -o -path /var/tmp -o -path /dev/shm -o -path /home/cosmic-review -o -path /run/user \) -prune -o -writable -print 2>/dev/null | head -40'
 echo "== userns after sysctl"
