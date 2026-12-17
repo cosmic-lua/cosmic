@@ -192,54 +192,51 @@ local function test_a_client_signs_in_refreshes_and_steps_up()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
     no_s256 = false, refuse_refreshed = false }
-  assert(HttpServer.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  assert(HttpServer.serving({
     handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
-    on_ready = function(addresses: {Net.Address}, running: Net.Server)
-      local base = "http://127.0.0.1:" .. tostring(assert(addresses[1]).port)
-      handle = serving(base, seen)
-      local resource = base .. "/mcp"
-      local opened: mut {integer} = { 0 }
-      local session = client(resource, opened)
-      -- The first call is refused 401; the client signs in for the scope the challenge names, and calls again.
-      local said = assert(session:call("read", {}))
-      assert(assert(said.content[1]).text == "read for ada")
-      assert(opened[1] == 1 and seen.signins == 1)
-      -- A tool that needs more: 403, and a sign-in for what the token held and what the tool needs.
-      local wrote = assert(session:call("write", {}))
-      assert(assert(wrote.content[1]).text == "written")
-      assert(opened[1] == 2 and seen.last_scope == "files:read files:write", seen.last_scope)
-      -- Every token refused: the client refreshes, with no sign-in shown.
-      for _, token in ipairs(seen.issued) do
-        seen.revoked[token] = true
-      end
-      local again = assert(session:call("read", {}))
-      assert(assert(again.content[1]).text == "read for ada")
-      assert(seen.refreshes == 1 and opened[1] == 2, tostring(seen.refreshes))
-      -- Every token refused, and the one the refresh gives too: the client signs in after the refresh.
-      seen.refuse_refreshed = true
-      for _, token in ipairs(seen.issued) do
-        seen.revoked[token] = true
-      end
-      local signed = assert(session:call("read", {}))
-      assert(assert(signed.content[1]).text == "read for ada")
-      assert(seen.refreshes == 2 and opened[1] == 3, tostring(seen.refreshes) .. " " .. tostring(opened[1]))
-      seen.refuse_refreshed = false
-      -- A redirect from another issuer than the one asked is refused, and no token is asked for.
-      local mixed: mut {integer} = { 0 }
-      local other = client(resource, mixed, function(location: string): string
-        return (location:gsub("iss=[^&]*", "iss=https%%3A%%2F%%2Fevil.example.com"))
-      end)
-      local none, why = other:call("read", {})
-      assert(none == nil and why.message:find("iss", 1, true) ~= nil, tostring(why))
-      -- An authorization server that does not say it takes S256 is refused before the person is shown anything.
-      seen.no_s256 = true
-      local plain: mut {integer} = { 0 }
-      local _, pwhy = client(resource, plain):call("read", {})
-      assert(pwhy ~= nil and pwhy.message:find("S256", 1, true) ~= nil and plain[1] == 0, tostring(pwhy))
-      running:stop()
-    end,
-  })
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    handle = serving(base, seen)
+    local resource = base .. "/mcp"
+    local opened: mut {integer} = { 0 }
+    local session = client(resource, opened)
+    -- The first call is refused 401; the client signs in for the scope the challenge names, and calls again.
+    local said = assert(session:call("read", {}))
+    assert(assert(said.content[1]).text == "read for ada")
+    assert(opened[1] == 1 and seen.signins == 1)
+    -- A tool that needs more: 403, and a sign-in for what the token held and what the tool needs.
+    local wrote = assert(session:call("write", {}))
+    assert(assert(wrote.content[1]).text == "written")
+    assert(opened[1] == 2 and seen.last_scope == "files:read files:write", seen.last_scope)
+    -- Every token refused: the client refreshes, with no sign-in shown.
+    for _, token in ipairs(seen.issued) do
+      seen.revoked[token] = true
+    end
+    local again = assert(session:call("read", {}))
+    assert(assert(again.content[1]).text == "read for ada")
+    assert(seen.refreshes == 1 and opened[1] == 2, tostring(seen.refreshes))
+    -- Every token refused, and the one the refresh gives too: the client signs in after the refresh.
+    seen.refuse_refreshed = true
+    for _, token in ipairs(seen.issued) do
+      seen.revoked[token] = true
+    end
+    local signed = assert(session:call("read", {}))
+    assert(assert(signed.content[1]).text == "read for ada")
+    assert(seen.refreshes == 2 and opened[1] == 3, tostring(seen.refreshes) .. " " .. tostring(opened[1]))
+    seen.refuse_refreshed = false
+    -- A redirect from another issuer than the one asked is refused, and no token is asked for.
+    local mixed: mut {integer} = { 0 }
+    local other = client(resource, mixed, function(location: string): string
+      return (location:gsub("iss=[^&]*", "iss=https%%3A%%2F%%2Fevil.example.com"))
+    end)
+    local none, why = other:call("read", {})
+    assert(none == nil and why.message:find("iss", 1, true) ~= nil, tostring(why))
+    -- An authorization server that does not say it takes S256 is refused before the person is shown anything.
+    seen.no_s256 = true
+    local plain: mut {integer} = { 0 }
+    local _, pwhy = client(resource, plain):call("read", {})
+    assert(pwhy ~= nil and pwhy.message:find("S256", 1, true) ~= nil and plain[1] == 0, tostring(pwhy))
+  end))
 end
 
 --- An empty client_id is refused where the auth is made: no sign-in could name the client.
@@ -254,21 +251,18 @@ local function test_a_sign_in_that_never_comes_back_times_out()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
     no_s256 = false, refuse_refreshed = false }
-  assert(HttpServer.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  assert(HttpServer.serving({
     handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
-    on_ready = function(addresses: {Net.Address}, running: Net.Server)
-      local base = "http://127.0.0.1:" .. tostring(assert(addresses[1]).port)
-      handle = serving(base, seen)
-      local session = Client.http(base .. "/mcp", { timeout_ns = WAIT, oauth = { client_id = "test-client",
-        timeout_ns = WAIT, wait_ns = Clock.ms(200),
-        open = function(_: string): (true) | (nil, Failure) return true end } })
-      local none, why = session:call("read", {})
-      assert(none == nil and why.message:find("no sign-in came back in time", 1, true) ~= nil, tostring(why))
-      assert(why.message:find("waiting for the sign-in", 1, true) == nil, tostring(why))
-      running:stop()
-    end,
-  })
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    handle = serving(base, seen)
+    local session = Client.http(base .. "/mcp", { timeout_ns = WAIT, oauth = { client_id = "test-client",
+      timeout_ns = WAIT, wait_ns = Clock.ms(200),
+      open = function(_: string): (true) | (nil, Failure) return true end } })
+    local none, why = session:call("read", {})
+    assert(none == nil and why.message:find("no sign-in came back in time", 1, true) ~= nil, tostring(why))
+    assert(why.message:find("waiting for the sign-in", 1, true) == nil, tostring(why))
+  end))
 end
 
 --- An endpoint that is not https off this machine, or that names a user or a fragment, is refused where the client is
@@ -290,38 +284,35 @@ local function test_a_client_refuses_unsafe_endpoints_and_a_plain_403()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
     no_s256 = false, refuse_refreshed = false }
-  assert(HttpServer.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  assert(HttpServer.serving({
     handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
-    on_ready = function(addresses: {Net.Address}, running: Net.Server)
-      local base = "http://127.0.0.1:" .. tostring(assert(addresses[1]).port)
-      handle = serving(base, seen)
-      local resource = base .. "/mcp"
-      local record Case
-        metadata: {string: Json.Value}
-        said: string
-      end
-      local cases: {Case} = {
-        { metadata = { token_endpoint = "http://auth.example.com/token" }, said = "is not https" },
-        { metadata = { authorization_endpoint = "http://u@127.0.0.1/authorize" }, said = "has a user or a fragment" },
-        { metadata = { token_endpoint = base .. "/token#f" }, said = "has a user or a fragment" },
-      }
-      for _, case in ipairs(cases) do
-        seen.metadata = case.metadata
-        local opened: mut {integer} = { 0 }
-        local none, why = client(resource, opened):call("read", {})
-        assert(none == nil and why.message:find(case.said, 1, true) ~= nil, tostring(why))
-        assert(opened[1] == 0 and seen.signins == 0, case.said)
-      end
-      seen.metadata = nil
-      seen.forbid = true
-      local forbidden: mut {integer} = { 0 }
-      local refused, why = client(resource, forbidden):call("read", {})
-      assert(refused == nil and why.message:find("refused the token (HTTP 403)", 1, true) ~= nil, tostring(why))
-      assert(forbidden[1] == 0 and seen.signins == 0, tostring(forbidden[1]))
-      running:stop()
-    end,
-  })
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    handle = serving(base, seen)
+    local resource = base .. "/mcp"
+    local record Case
+      metadata: {string: Json.Value}
+      said: string
+    end
+    local cases: {Case} = {
+      { metadata = { token_endpoint = "http://auth.example.com/token" }, said = "is not https" },
+      { metadata = { authorization_endpoint = "http://u@127.0.0.1/authorize" }, said = "has a user or a fragment" },
+      { metadata = { token_endpoint = base .. "/token#f" }, said = "has a user or a fragment" },
+    }
+    for _, case in ipairs(cases) do
+      seen.metadata = case.metadata
+      local opened: mut {integer} = { 0 }
+      local none, why = client(resource, opened):call("read", {})
+      assert(none == nil and why.message:find(case.said, 1, true) ~= nil, tostring(why))
+      assert(opened[1] == 0 and seen.signins == 0, case.said)
+    end
+    seen.metadata = nil
+    seen.forbid = true
+    local forbidden: mut {integer} = { 0 }
+    local refused, why = client(resource, forbidden):call("read", {})
+    assert(refused == nil and why.message:find("refused the token (HTTP 403)", 1, true) ~= nil, tostring(why))
+    assert(forbidden[1] == 0 and seen.signins == 0, tostring(forbidden[1]))
+  end))
 end
 
 --- A challenge from an endpoint off this machine that names resource metadata on it, or at http off it, is refused
@@ -336,22 +327,19 @@ local function test_a_remote_endpoint_cannot_aim_the_client_at_this_machine()
     assert(remedy == nil and why.message:find(said, 1, true) ~= nil, named .. ": " .. tostring(why))
   end
   local asked = 0
-  assert(HttpServer.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  assert(HttpServer.serving({
     handle = function(_: HttpServer.Request): HttpServer.Reply
       asked = asked + 1
       return json_reply(400, { error = "invalid_grant" })
     end,
-    on_ready = function(addresses: {Net.Address}, running: Net.Server)
-      local token_endpoint = "http://127.0.0.1:" .. tostring(assert(addresses[1]).port) .. "/token"
-      local kept: McpOAuth.Tokens = { access_token = "a", refresh_token = "r", expires = 0, scopes = {},
-        issuer = "https://auth.example.com", token_endpoint = token_endpoint }
-      local held = McpOAuth.new("https://mcp.example.com/mcp", { client_id = "test-client", open = never, store = {
-        load = function(_: string): McpOAuth.Tokens? return kept end,
-        save = function(_: string, _: McpOAuth.Tokens) end,
-      } })
-      assert(held.authorization() == nil and asked == 0, tostring(asked))
-      running:stop()
-    end,
-  })
+  }, function(address: Net.Address)
+    local token_endpoint = "http://127.0.0.1:" .. tostring(address.port) .. "/token"
+    local kept: McpOAuth.Tokens = { access_token = "a", refresh_token = "r", expires = 0, scopes = {},
+      issuer = "https://auth.example.com", token_endpoint = token_endpoint }
+    local held = McpOAuth.new("https://mcp.example.com/mcp", { client_id = "test-client", open = never, store = {
+      load = function(_: string): McpOAuth.Tokens? return kept end,
+      save = function(_: string, _: McpOAuth.Tokens) end,
+    } })
+    assert(held.authorization() == nil and asked == 0, tostring(asked))
+  end))
 end

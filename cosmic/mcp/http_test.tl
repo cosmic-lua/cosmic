@@ -69,15 +69,11 @@ end
 --- Serves `handle` on loopback and runs `client` with the endpoint's
 --- URL, then stops.
 local function serving(handle: function(HttpServer.Request): HttpServer.Reply, client: function(url: string))
-  assert(HttpServer.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  assert(HttpServer.serving({
     handle = handle,
-    on_ready = function(addresses: {Net.Address}, running: Net.Server)
-      local at = assert(addresses[1])
-      client("http://127.0.0.1:" .. tostring(at.port) .. "/mcp")
-      running:stop()
-    end,
-  })
+  }, function(address: Net.Address)
+    client("http://127.0.0.1:" .. tostring(address.port) .. "/mcp")
+  end))
 end
 
 local function test_the_client_calls_tools_over_http_with_its_token()
