@@ -1175,7 +1175,7 @@ local function extras_digest(rec: Recording): string
       end
     end
     -- Read through the stamp, which the store cannot see: a test that started this run is told the modules kept.
-    if stamped ~= nil then Store.reads_modules(kept) end
+    if stamped ~= nil then Store.reads(kept) end
     digest = hex_sha256(table.concat(lines, "\n"))
   end
   rec.extras = digest

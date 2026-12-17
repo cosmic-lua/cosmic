@@ -140,13 +140,13 @@ end
 
 --- A read through a value that stands for modules, as a stamp of their rows does, is told as theirs.
 local function test_a_read_through_a_stamp_is_told()
-  Store.reads_modules({ "cosmic.json" })
+  Store.reads({ "cosmic.json" })
   local read: mut {string:boolean} = {}
   for _, name in ipairs(worker.observed().modules) do
     read[name] = true
   end
   assert(read["cosmic.json"] == true, "a module read through a stamp was not told")
-  Store.reads_every_module("a test told it")
+  Store.reads({}, "a test told it")
   assert(worker.observed().all ~= "", "a read of every module through a stamp was not told")
 end
 

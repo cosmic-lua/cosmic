@@ -149,7 +149,7 @@ function stamp.read(key: string, db?: Sqlite.Handle): string?
     -- its reader tells those it keeps ([`internal.build.test_key`]'s `extras_digest`); the others are held in that
     -- rest.
     if value ~= nil and key == stamp.of then
-      Store.reads_every_module("it read the program's " .. key)
+      Store.reads({}, "it read the program's " .. key)
     end
   end
   if value == "" then value = nil end
