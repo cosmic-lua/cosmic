@@ -1693,6 +1693,19 @@ local function boot(p: PlatformContext): integer
     local restat = ZigRestat.run(root, project, named("COSMIC_ZIG_GLOBAL_CACHE"))
     local _, _ = Fs.put(Fs.stderr, restat.out .. restat.err)
   end
+  -- What changes in CI's restored caches after this is what the build
+  -- wrote, not the restat (.github/scripts/zig-core-delta.sh collect):
+  -- a restat rewrites every manifest, which the next restore's restat
+  -- would rewrite again.
+  if seed then
+    local marked, why = Fs.write(seed .. ".restored", "")
+    if not marked then
+      local _, _ = Fs.put(Fs.stderr, "build: could not mark " .. seed .. ".restored: " .. tostring(why) .. "\n")
+    end
+    -- The kernel stamps a ctime at its timer's tick (1 to 4 ms), and a
+    -- file zig wrote in the marker's tick would read as no newer.
+    local _, _ = Clock.sleep(Clock.ms(20))
+  end
   -- Every core: what CI verifies is the tool that carries them all, the one
   -- a release is made of; a bare `boot` writes a tool of the host's core alone.
   return checked(c, "core build and boot", { root .. "/bin/zig", "build", "cores", "boot", "-Dboot-cores=all" }, 0)
