@@ -3,10 +3,17 @@
 --- told to follow ci/agents/weekly-review.md. Its text reply is the log;
 --- the transcript is not, as the repository and its logs are public: the
 --- agent's standard error, which names each tool call, goes to a file
---- beside the token, and only its complaints (`cosmic: ...`) reach the
+--- of the runner's user, and only its complaints (`cosmic: ...`) reach the
 --- log, where it fails. Its tools run with no sandbox (`--sandbox=off`):
 --- it runs the tests, which make sandboxes of their own. So it holds no
---- GitHub write token: its job's token reads alone. It commits each fix
+--- GitHub write token: its job's token reads alone. And it runs as a
+--- user of its own, REVIEW_USER, which may not sudo, in a copy of the
+--- tree that user owns (REVIEW_HOME/cosmic; .github/scripts/review-user.sh
+--- makes both): as the runner's user, which may sudo, it could take the
+--- Actions runtime token from the runner, or from an action a later step
+--- runs, and save caches main's runs restore. Once it ends, every process
+--- of that user is ended, and what it left is read as that user, so a
+--- link it planted reaches nothing of the runner's. It commits each fix
 --- on a branch `weekly-review/<name>` and writes its title and body under
 --- REVIEW_FIXES; once it ends, [`Review.pack`] bundles those branches,
 --- and review.yml's `open` job, on a runner of its own, holds each to
@@ -18,12 +25,11 @@
 --- (cosmic.agent.auth): it trades the GitHub OIDC token in
 --- ANTHROPIC_IDENTITY_TOKEN_FILE for a Claude token, and trades again
 --- before that expires. A GitHub token lives 5 minutes, so this writes a
---- fresh one every 4 while the agent runs, trying each mint 3 times. The
---- agent runs without the variables that
---- mint tokens, but this process keeps them, under the same user, so the
---- agent could read them from /proc. The Console rule takes only this
---- workflow's tokens from main, which the agent can already read in the
---- token file.
+--- fresh one every 4 while the agent runs, trying each mint 3 times, to
+--- a file in REVIEW_IDENTITY that the review's group reads. The agent
+--- runs without the variables that mint tokens; this process keeps them,
+--- under the runner's user, whose /proc the agent's cannot read. The
+--- Console rule takes only this workflow's tokens from main.
 ---
 --- Before the agent starts, it lets unprivileged user namespaces be made, which
 --- Ubuntu 24.04 refuses and spawn's sandbox needs: without them the
@@ -69,6 +75,11 @@ local record Review
     start: function(argv: {string}, env: {string:string}, cwd: string, log: string): Started?, string
     --- Whether `path` names something.
     exists: function(path: string): boolean
+    --- The bytes of the file at `path` as `user` reads it (a link is
+    --- followed with that user's rights alone), or nil and why.
+    read_as: function(user: string, path: string): string?, string
+    --- The names in the directory `dir` as `user` lists it, or nil and why.
+    list_as: function(user: string, dir: string): {string}?, string
     --- The monotonic clock, in nanoseconds.
     now: function(): integer
     --- Waits `ns`.
@@ -134,10 +145,20 @@ local MINTING <const> = { ACTIONS_ID_TOKEN_REQUEST_TOKEN = true, ACTIONS_ID_TOKE
 
 --- The variables the review needs, and what is missing where one is not set.
 local NEEDED <const> = { "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
-  "RUNNER_TEMP", "GITHUB_WORKSPACE" }
+  "RUNNER_TEMP", "REVIEW_USER", "REVIEW_HOME", "REVIEW_IDENTITY" }
 local MISSING <const> = { ACTIONS_ID_TOKEN_REQUEST_URL = "the job needs id-token: write",
   ACTIONS_ID_TOKEN_REQUEST_TOKEN = "the job needs id-token: write",
-  RUNNER_TEMP = "the job runs on no GitHub runner", GITHUB_WORKSPACE = "the job runs on no GitHub runner" }
+  RUNNER_TEMP = "the job runs on no GitHub runner",
+  REVIEW_USER = "review.yml names the agent's user", REVIEW_HOME = "review.yml names the agent's user's home",
+  REVIEW_IDENTITY = "review.yml names the directory of the identity token" }
+
+--- The most bytes a file the agent left is read as: past a bundle of 3
+--- fixes of 20 commits each.
+local MOST_READ <const> = 64 * 1024 * 1024
+
+--- How many times the agent's user's processes are killed, a second
+--- apart, before one left is a failure.
+local KILLS <const> = 10
 
 --- One try of a mint.
 local function mint_once(env: {string:string}, host: Review.Host, file: string): boolean, string
@@ -152,7 +173,8 @@ local function mint_once(env: {string:string}, host: Review.Host, file: string):
   if not token is string or token == "" then return false, "the answer names no token" end
   host.say("::add-mask::" .. token)
   -- Through a temporary file and a rename: the agent never reads half a token.
-  local wrote, why = Fs.write(file, token, 0x180)
+  -- The review's group reads it: REVIEW_IDENTITY is setgid to that group.
+  local wrote, why = Fs.write(file, token, 0x1a0)
   if not wrote then return false, tostring(why) end
   return true, ""
 end
@@ -168,9 +190,36 @@ function Review.mint(env: {string:string}, host: Review.Host, file: string): boo
   return false, trouble
 end
 
---- What the agent is run as: the pinned driver's own `cosmic agent`.
-local function agent(): {string}
-  return { "cosmic-driver", "agent", "ask", "--model", "opus", "--effort", "high", "--sandbox=off", PROMPT }
+--- The pinned driver, as review-user.sh installs it: root's, so the
+--- agent's user cannot change what the next run starts.
+local DRIVER <const> = "/usr/local/bin/cosmic-review-driver"
+--- The system's own, by path: a directory on the runner's PATH that the
+--- agent's user could write would otherwise choose what runs as the
+--- runner's user.
+local SUDO <const> = "/usr/bin/sudo"
+local PKILL <const> = "/usr/bin/pkill"
+local PGREP <const> = "/usr/bin/pgrep"
+--- git run as the agent's user on its tree reads none of the config it
+--- may have left (a core.fsmonitor, hooks), so starts nothing of its own
+--- after its processes ended.
+local GIT_ENV <const> = "/usr/bin/env"
+
+--- What the agent is run as: the pinned driver's own `cosmic agent`, as
+--- `user`, with the environment it is started with (`--preserve-env`;
+--- sudo sets PATH itself), and umask 022: a runner's steps run with 0,
+--- which bin/cosmic refuses for its build directory.
+local function agent(user: string): {string}
+  return { SUDO, "-n", "--preserve-env", "-u", user, "/bin/sh", "-c", 'umask 022 && exec "$@"', "sh", DRIVER,
+    "agent", "ask", "--model", "opus", "--effort", "high", "--sandbox=off", PROMPT }
+end
+
+--- `argv` run as `user`, with that user's home.
+local function as_user(user: string, argv: {string}): {string}
+  local out: mut {string} = { SUDO, "-n", "-H", "-u", user, "--" }
+  for _, word in ipairs(argv) do
+    out[#out + 1] = word
+  end
+  return out
 end
 
 --- Runs `argv`, saying why where it fails: whether it succeeded.
@@ -180,6 +229,23 @@ local function ran(host: Review.Host, argv: {string}): boolean
   local why = trouble
   if result ~= nil then why = "status " .. tostring(Child.shell_status(result)) end
   host.warn("review: " .. table.concat(argv, " ") .. " failed: " .. why)
+  return false
+end
+
+--- Ends every process of `user`, again while one is left: whether none is.
+--- kill(-1) as the user reaches each of its processes under one lock, so
+--- none forks past it; pkill -U also ends one whose real user it is (a
+--- setuid helper it started).
+local function ended(host: Review.Host, user: string): boolean
+  for try = 1, KILLS do
+    if try > 1 then host.sleep(Clock.seconds(1)) end
+    local _, _ = host.run({ SUDO, "-n", "-u", user, "--", "/bin/kill", "-KILL", "-1" })
+    local _, _ = host.run({ SUDO, "-n", PKILL, "-KILL", "-U", user })
+    -- pgrep exits 1 where it finds no process.
+    local left, _ = host.run({ PGREP, "-U", user })
+    if left ~= nil and left.code == 1 then return true end
+  end
+  host.warn("review: processes of " .. user .. " outlived every kill (" .. tostring(KILLS) .. ")")
   return false
 end
 
@@ -217,9 +283,12 @@ end
 local MOST_FIXES <const> = 3
 
 function Review.pack(env: {string:string}, host: Review.Host, fixes: string, out: string): boolean
-  local listed, unlisted = Fs.list(fixes)
+  local user = assert(env["REVIEW_USER"])
+  local home = assert(env["REVIEW_HOME"])
+  local tree = home .. "/cosmic"
+  local listed, unlisted = host.list_as(user, fixes)
   if listed == nil then
-    host.warn("review: " .. tostring(unlisted))
+    host.warn("review: " .. unlisted)
     return false
   end
   local names: mut {string} = {}
@@ -228,15 +297,24 @@ function Review.pack(env: {string:string}, host: Review.Host, fixes: string, out
   end
   table.sort(names)
   local list: mut {Review.Fix} = {}
-  local argv: mut {string} = { "git", "-C", assert(env["GITHUB_WORKSPACE"]), "bundle", "create",
-    out .. "/fixes.bundle", "^refs/remotes/origin/main" }
-  local workspace = assert(env["GITHUB_WORKSPACE"])
+  -- Written by git as the agent's user, in its home, and read back as that user.
+  local bundle = home .. "/fixes.bundle"
+  local argv: mut {string} = { GIT_ENV, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "git", "-c", "core.fsmonitor=",
+    "-c", "core.hooksPath=/dev/null", "-C", tree, "bundle", "create", bundle, "^refs/remotes/origin/main" }
   for _, name in ipairs(names) do
-    local title, _ = Fs.read(fixes .. "/" .. name .. "/title")
-    local body, _ = Fs.read(fixes .. "/" .. name .. "/body.md")
+    -- Each name is held to fix_name before it is read: no `/`, no `..`.
+    local named = ReviewOpen.fix_name(name)
+    local title, body: string?, string? = nil, nil
+    if named and #list < MOST_FIXES then
+      local title_read, _ = host.read_as(user, fixes .. "/" .. name .. "/title")
+      local body_read, _ = host.read_as(user, fixes .. "/" .. name .. "/body.md")
+      title, body = title_read, body_read
+    end
     -- A branch the bundle cannot name would fail it, and every fix with it.
-    local held = title ~= nil and body ~= nil and ReviewOpen.fix_name(name) and #list < MOST_FIXES and
-      ran(host, { "git", "-C", workspace, "rev-parse", "--quiet", "--verify", "refs/heads/weekly-review/" .. name })
+    local held = title ~= nil and body ~= nil and named and #list < MOST_FIXES and
+      ran(host, as_user(user, { GIT_ENV, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "git", "-c",
+        "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-C", tree, "rev-parse", "--quiet", "--verify",
+        "refs/heads/weekly-review/" .. name }))
     if title == nil or body == nil or not held then
       host.warn("review: " .. name:sub(1, 80) .. " is not packed: a fix is one of the first " ..
           "three directories named <date>-<words>, holding title and body.md, of a branch weekly-review/<date>-<words>")
@@ -255,7 +333,17 @@ function Review.pack(env: {string:string}, host: Review.Host, fixes: string, out
     host.warn("review: " .. tostring(why))
     return false
   end
-  if not ran(host, argv) then return false end
+  if not ran(host, as_user(user, argv)) then return false end
+  local bytes, unread = host.read_as(user, bundle)
+  if bytes == nil then
+    host.warn("review: the bundle: " .. unread)
+    return false
+  end
+  local placed, unplaced = Fs.write(out .. "/fixes.bundle", bytes)
+  if not placed then
+    host.warn("review: " .. tostring(unplaced))
+    return false
+  end
   local text = assert(Json.encode_any({ fixes = list }))
   local wrote, unwritten = Fs.write(out .. "/fixes.json", text)
   if not wrote then
@@ -274,43 +362,48 @@ function Review.review(env: {string:string}, host: Review.Host): integer
       return 1
     end
   end
-  local dir = assert(env["RUNNER_TEMP"]) .. "/review-identity"
-  local made, why = Fs.mkdirs(dir)
-  if made then made, why = Fs.chmod(dir, 0x1c0) end
-  if not made then
-    host.warn("review: " .. tostring(why))
-    return 1
-  end
-  local file = dir .. "/token"
+  local user = assert(env["REVIEW_USER"])
+  local home = assert(env["REVIEW_HOME"])
+  local file = assert(env["REVIEW_IDENTITY"]) .. "/token"
   local minted, trouble = Review.mint(env, host, file)
   if not minted then
     host.warn("review: could not mint the identity token: " .. trouble)
     return 1
   end
+  -- The agent's own sandboxed tests need user namespaces. That opens the
+  -- kernel's namespace code to the agent's user, which may not sudo: a
+  -- local root exploit there would reach the runner's token, a risk the
+  -- review takes for a runner that ends with the job.
   if host.exists(USERNS) and
-      not ran(host, { "sudo", "sysctl", "-qw", "kernel.apparmor_restrict_unprivileged_userns=0" }) then
+      not ran(host, { SUDO, "/usr/sbin/sysctl", "-qw", "kernel.apparmor_restrict_unprivileged_userns=0" }) then
     return 1
   end
-  local fixes = assert(env["RUNNER_TEMP"]) .. "/review-fixes"
-  local fixes_made, fixes_why = Fs.mkdirs(fixes)
-  if not fixes_made then
-    host.warn("review: " .. tostring(fixes_why))
-    return 1
-  end
+  -- Made by review-user.sh, the agent's user's own.
+  local fixes = home .. "/fixes"
   local agent_env: mut {string:string} = {}
   for name, value in pairs(env) do
     if MINTING[name] == nil then agent_env[name] = value end
   end
   agent_env["ANTHROPIC_IDENTITY_TOKEN_FILE"] = file
   agent_env["REVIEW_FIXES"] = fixes
-  local log = dir .. "/agent.log"
-  local started, failed = host.start(agent(), agent_env, assert(env["GITHUB_WORKSPACE"]), log)
+  agent_env["HOME"] = home
+  -- The runner's own (XDG_CONFIG_HOME and the rest name /home/runner),
+  -- which the agent's user cannot read.
+  agent_env["XDG_CACHE_HOME"] = home .. "/.cache"
+  agent_env["XDG_CONFIG_HOME"] = home .. "/.config"
+  agent_env["XDG_DATA_HOME"] = home .. "/.local/share"
+  agent_env["XDG_STATE_HOME"] = home .. "/.local/state"
+  -- The runner's, which the agent's user cannot read.
+  local log = assert(env["RUNNER_TEMP"]) .. "/review-agent.log"
+  local started, failed = host.start(agent(user), agent_env, home .. "/cosmic", log)
   if started == nil then
     host.warn("review: could not start the agent: " .. failed)
     return 1
   end
   local status = supervise(env, host, file, started)
   started.close()
+  -- Before its files are read: none of its processes may change them then.
+  if not ended(host, user) then return 1 end
   -- What the agent fixed is packed whatever its status: one that ran out
   -- of time may have finished a fix or two first.
   if not Review.pack(env, host, fixes, assert(env["RUNNER_TEMP"]) .. "/review-out") and status == 0 then
@@ -378,6 +471,29 @@ local function live(guard: Signal.Guard): Review.Host
     exists = function(path: string): boolean
       local status, _ = Fs.status(path)
       return status ~= nil and status.exists
+    end,
+    read_as = function(user: string, path: string): string?, string
+      local whole, missing = found(as_user(user, { "cat", "--", path }))
+      if whole == nil then return nil, missing end
+      local result, why = Child.run(whole, { stdin = "null", stdout = "capture", timeout_ns = Clock.minutes(1),
+        capture_limit = MOST_READ })
+      if result == nil then return nil, tostring(why) end
+      if not result.ok or result.truncated then
+        return nil, path .. ": not read, or past the most read (" .. tostring(MOST_READ) .. ")"
+      end
+      return result.stdout or "", ""
+    end,
+    list_as = function(user: string, dir: string): {string}?, string
+      local whole, missing = found(as_user(user, { "ls", "-1A", "--", dir }))
+      if whole == nil then return nil, missing end
+      local result, why = Child.run(whole, { stdin = "null", stdout = "capture", timeout_ns = Clock.minutes(1) })
+      if result == nil then return nil, tostring(why) end
+      if not result.ok then return nil, dir .. ": not listed" end
+      local names: mut {string} = {}
+      for name in (result.stdout or ""):gmatch("[^\n]+") do
+        names[#names + 1] = name
+      end
+      return names, ""
     end,
     now = Clock.monotonic_ns,
     sleep = function(ns: integer)

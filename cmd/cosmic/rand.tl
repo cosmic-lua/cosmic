@@ -88,9 +88,6 @@ end
 verb.MAX_BYTES = 1048576
 verb.MAX_COUNT = 10000000
 
---- The subcommands, each with the options it takes, as [`cmd.cosmic.help.rand`] describes them.
-local subcommands = Verb.subcommands or {}
-
 --- What a run wants of one draw of numbers: `int(lo, hi)` uniform over
 --- the inclusive range, `normal(mean, stddev)` and `gamma(shape, scale)`
 --- as [`Rand.normal`] and [`Rand.gamma`] give them.
@@ -135,19 +132,8 @@ local record Request
   words: mut {string}
 end
 
---- What `argv` asks for, or nil and why it is refused.
-local function arguments(argv: {string}): Request?, string
-  local command = argv[2]
-  if command == nil then
-    return nil, "give a subcommand"
-  end
-  local described = subcommands[command]
-  if described == nil then
-    return nil, "no such subcommand: " .. command
-  end
-  local none: {string:boolean | Flags.Option} = {}
-  local parsed, trouble = Flags.parse(argv, 3, described.spec or none)
-  if parsed == nil then return nil, trouble end
+--- What the subcommand `command` asks for in the line Flags.dispatch read (`parsed`), or nil and why it is refused.
+local function arguments(command: string, parsed: Flags.Parsed): Request?, string
   if parsed.values["--seed"] ~= nil and (command == "uuid" or command == "token") then
     return nil, "--seed is refused: its output is secret, and a seed would make it replayable"
   end
@@ -228,22 +214,13 @@ local function lines_of(text: string): {string}
   return lines
 end
 
---- `cosmic rand <subcommand> ...`: prints what it draws, and returns the
---- exit code: 0 ok, 2 a command line it refuses, 5 a file it cannot read, a
---- request it cannot meet, a standard output that took no write, or an entropy
---- source that failed.
---- @param argv the command line, `rand` at slot 1
---- @param io where text is read and written and bytes drawn; the process's own when nil
-function verb.run(argv: {string}, io?: verb.Io): integer
-  local to = io or standard
+--- Runs the subcommand Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("rand", to.err)
   local refuse = Flags.refuser(Verb, "cosmic rand", complain)
-  local found, trouble = arguments(argv)
-  if found == nil then
-    local command = argv[2]
-    local named = if command ~= nil and subcommands[command] ~= nil then command .. ": " else "" end
-    return refuse(named .. trouble, command or "")
-  end
+  local sub = assert(read.path[1], "rand runs a subcommand")
+  local found, trouble = arguments(sub, read.line)
+  if found == nil then return refuse(sub .. ": " .. trouble, sub) end
   local request: Request = found
   local draw_entropy = to.entropy or Rand.entropy -- checked: condition_type
   local now_ns = to.now_ns or Clock.now_ns -- checked: condition_type
@@ -448,6 +425,20 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return result
 end
 
+--- `cosmic rand <subcommand> ...`: prints what it draws, and returns the
+--- exit code: 0 ok, 2 a command line it refuses, 5 a file it cannot read, a
+--- request it cannot meet, a standard output that took no write, or an entropy
+--- source that failed.
+--- @param argv the command line, `rand` at slot 1
+--- @param io where text is read and written and bytes drawn; the process's own when nil
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("rand", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `rand` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no tree,
 --- so it is never stale-checked.
 verb.spec = {
@@ -455,6 +446,7 @@ verb.spec = {
   guide = "more quick tools",
   tests = { "cmd.cosmic.rand_test", "cmd.cosmic.rand_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "a subcommand and its words",
   exits = "`rand` prints what it draws and nothing after; it exits 2 when it refuses its command line, 5 when it cannot read a file, a write fails or the entropy source failed.",

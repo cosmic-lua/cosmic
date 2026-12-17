@@ -14,6 +14,12 @@
   # whilpbot cannot bypass main's ruleset, so it can push branches and open
   # pull requests but not land them.
   #
+  # The agent runs as a user of its own, which may not sudo, in a copy
+  # of the checkout it owns (.github/scripts/review-user.sh): as the
+  # runner's user, which may, it could take the Actions runtime token from
+  # the runner or from a later step's action and save caches main's runs
+  # restore. Every process of that user ends before the steps after it.
+  #
   # The agent is `cosmic agent`, from the pinned CI driver
   # (ci/review.tl), not the Claude Code action: subscriber API
   # credits pay for the Claude API and the Agent SDK but not for Claude
@@ -26,9 +32,9 @@
   # puts in the subject, and this workflow (`job_workflow_ref`); its id,
   # the organization's and the service account's are repository
   # variables. The agent can read the current token file and the job's
-  # read-only token, and could mint GitHub OIDC tokens (review.tl says why), and the
-  # agent has no budget flag: the cosmic workspace's spend limit is the cap,
-  # with this job's timeout.
+  # read-only token, and not the variables that mint GitHub OIDC tokens
+  # (review.tl says why). The agent has no budget flag: the cosmic
+  # workspace's spend limit is the cap, with this job's timeout.
   "on": {
     # Sunday 04:00 UTC: Saturday evening in Los Angeles.
     schedule: [
@@ -50,18 +56,21 @@
       # the review's pull requests with it.
       permissions: {contents: "read", "pull-requests": "read", "id-token": "write"},
       "timeout-minutes": 150,
+      env: {REVIEW_USER: "cosmic-review", REVIEW_HOME: "/home/cosmic-review", REVIEW_IDENTITY: "/run/cosmic-review"},
       steps: [
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
           with: {"fetch-depth": 0, "persist-credentials": false},
         },
 
-        {
-          name: "boot the tree's cosmic",
-          run: "bin/cosmic --version",
-        },
-
         {uses: "./.github/actions/cosmic-driver"},
+
+        # The agent's own user, which may not sudo, and its copy of the
+        # tree, booted (.github/scripts/review-user.sh says why).
+        {
+          name: "make the review's user",
+          run: "sh .github/scripts/review-user.sh start",
+        },
 
         {
           name: "run the weekly review",
@@ -75,11 +84,21 @@
           },
         },
 
+        # Before any later step, whose actions get the runtime token: no
+        # process of the agent's user is left to reach them.
+        {
+          name: "end the review's user's processes",
+          id: "end",
+          if: "always()",
+          run: "sh .github/scripts/review-user.sh end",
+        },
+
         # What the review packed (ci/review.tl), whatever the agent's
-        # status: the fixes' branches as a bundle, and their list.
+        # status: the fixes' branches as a bundle, and their list. Only
+        # where no process of the agent's user is left.
         {
           name: "hand the fixes to open",
-          if: "!cancelled()",
+          if: "!cancelled() && steps.end.outcome == 'success'",
           uses: "actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f", # v7
           with: {
             name: "review-fixes",

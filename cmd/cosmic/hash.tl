@@ -86,11 +86,6 @@ local SIZE <const>: {string:integer} = {
   ["sha3-224"] = 28, ["sha3-256"] = 32, ["sha3-384"] = 48, ["sha3-512"] = 64,
 }
 
---- `hash`'s two commands: `digest`, typed by no word, and `check`.
-local commands = assert(Verb.subcommands, "hash names its commands")
-local digest_command = assert(commands["digest"], "hash has a digest")
-local check_command = assert(commands["check"], "hash has a check")
-
 --- `name` as a sums line writes it, and whether it needed escaping: a
 --- backslash, newline or carriage return becomes `\\`, `\n` or `\r`, as GNU
 --- coreutils writes them, and the line then begins with `\`.
@@ -232,15 +227,9 @@ local record Request
   mut warning: string
 end
 
---- What `argv` asks for, or nil and why it is refused, with the usage line its refusal ends with.
-local function arguments(argv: {string}): Request?, string
-  local checking = argv[2] == "check"
-  local command = if checking then check_command else digest_command end
-  local spec = assert(command.spec, "each command has options")
-  local parsed, trouble = Flags.parse(argv, if checking then 3 else 2 end, spec)
-  if parsed == nil then
-    return nil, trouble
-  end
+--- What `hash`'s command (`check` when `checking`, else `digest`, typed by no word) asks for in the line
+--- Flags.dispatch read (`parsed`), or nil and why it is refused.
+local function arguments(checking: boolean, parsed: Flags.Parsed): Request?, string
   local named = parsed.values["--algorithm"]
   local algorithm: Algorithm = "sha512"
   for _, name in ipairs(ALGORITHMS) do
@@ -309,19 +298,13 @@ local function digest_named(to: verb.Io, request: Request, name: string): string
   return digest, ""
 end
 
---- `cosmic hash [options] [<file>|-]...` and `cosmic hash check [options] <sums>`:
---- returns the exit code: 0 all well, 1 a check failed or a listed file
---- could not be read, 2 a command line it refused, 5 a file to hash, a sums
---- file, or a write it cannot use.
---- @param argv the command line, `hash` at slot 1
---- @param io where the text is read and written; the process's own when nil
-function verb.run(argv: {string}, io?: verb.Io): integer
-  local to = io or standard
+--- Runs the command Flags.dispatch read (`given`), reading and writing through `to`, as [`verb.run`] says.
+local function run_read(given: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("hash", to.err)
   local refuse = Flags.refuser(Verb, "cosmic hash", complain)
-  local request, trouble = arguments(argv)
+  local checking = given.path[1] == "check"
+  local request, trouble = arguments(checking, given.line)
   if request == nil then
-    local checking = argv[2] == "check"
     if checking then return refuse("check: " .. trouble, "check") end
     return refuse(trouble)
   end
@@ -445,6 +428,20 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return if failed > 0 or unread > 0 then bare.failed else bare.ok end
 end
 
+--- `cosmic hash [options] [<file>|-]...` and `cosmic hash check [options] <sums>`:
+--- returns the exit code: 0 all well, 1 a check failed or a listed file
+--- could not be read, 2 a command line it refused, 5 a file to hash, a sums
+--- file, or a write it cannot use.
+--- @param argv the command line, `hash` at slot 1
+--- @param io where the text is read and written; the process's own when nil
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("hash", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `hash` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads the files it
 --- is given, never the tree: never stale-checked.
 verb.spec = {
@@ -452,6 +449,7 @@ verb.spec = {
   guide = "hashing bytes",
   tests = { "cmd.cosmic.hash_test", "cmd.cosmic.hash_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "the files to digest",
   exits = "`hash` prints digests, and exits 1 when a `check` fails, 2 for a command line it refused, 5 for a file or sums file it could not read, or a write that failed.",

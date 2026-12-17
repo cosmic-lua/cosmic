@@ -1742,7 +1742,8 @@ function Flags.dispatch(argv: {string}, from: integer,
     local unnamed: string? = nil
     for _, held in ipairs(sorted(keys(commands))) do
       local other = commands[held]
-      if other ~= nil and other.typed == name then
+      -- An empty word names no command: it is the first word of the one typed by none (a file named "").
+      if other ~= nil and other.typed == name and name ~= "" then
         command, name = other, held
       elseif other ~= nil and other.typed == "" then
         unnamed = held

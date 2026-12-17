@@ -45,10 +45,6 @@ local record verb
   end
 end
 
---- `qr`'s two commands: `draw`, typed by no word, and `read`.
-local commands = assert(Verb.subcommands, "qr names its commands")
-local spec = assert((assert(commands["draw"], "qr has a draw")).spec, "draw has options")
-
 local LEVELS <const>: {string: Qr.Level} = { L = "L", M = "M", Q = "Q", H = "H" }
 
 --- What the command line asks for.
@@ -67,11 +63,10 @@ local record Request
   mut reading?: string
 end
 
---- What `argv` asks for, or nil and why it is refused.
-local function arguments(argv: {string}): Request?, string
-  if argv[2] == "read" then
-    local parsed, trouble = Flags.parse(argv, 3, {})
-    if parsed == nil then return nil, trouble end
+--- What `qr`'s command `command` (`draw`, typed by no word, or `read`) asks for in the line Flags.dispatch read
+--- (`parsed`), or nil and why it is refused.
+local function arguments(command: string, parsed: Flags.Parsed): Request?, string
+  if command == "read" then
     if #parsed.words > 1 then
       return nil, ("takes one file at most, not %d"):format(#parsed.words)
     end
@@ -80,8 +75,6 @@ local function arguments(argv: {string}): Request?, string
     return { level = "M", max_version = 40, quiet = 4, invert = false, ascii = false, color = false, scale = 8,
       reading = file }, ""
   end
-  local parsed, trouble = Flags.parse(argv, 2, spec)
-  if parsed == nil then return nil, trouble end
   -- The spec's choices, bounds and defaults hold these: Flags.parse refused any other value.
   local request: Request = { level = assert(LEVELS[assert(parsed.values["--level"])]),
     max_version = assert(parsed.integers["--max-version"]), quiet = assert(parsed.integers["--border"]),
@@ -142,20 +135,15 @@ local function read_back(to: verb.Io, complain: function(line: string), file: st
   return bare.written(complain, to.out(read.text .. "\n"))
 end
 
---- `cosmic qr [options] [text...]`: prints the code of the text, or
---- writes its SVG, or with `read` prints the text of a code drawn,
---- and returns the exit code: 0 ok, 1 a text too large or a drawing it
---- cannot read, 2 a command line it refuses, 5 an input or a write it could not use.
---- @param argv the command line, `qr` at slot 1
---- @param io where text is read and written; the process's own when nil
-function verb.run(argv: {string}, io?: verb.Io): integer
-  local to = io or standard
+--- Runs the command Flags.dispatch read (`given`), reading and writing through `to`, as [`verb.run`] says.
+local function run_read(given: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("qr", to.err)
   local refuse = Flags.refuser(Verb, "cosmic qr", complain)
-  local found, trouble = arguments(argv)
+  local command = assert(given.path[1], "qr runs draw or read")
+  local found, trouble = arguments(command, given.line)
   if found == nil then
-    local reading = argv[2] == "read"
-    return refuse((if reading then "read: " else "" end) .. trouble, if reading then "read" else "" end)
+    if command == "read" then return refuse("read: " .. trouble, "read") end
+    return refuse(trouble)
   end
   local request: Request = found
   local reading = request.reading
@@ -197,6 +185,20 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return bare.ok
 end
 
+--- `cosmic qr [options] [text...]`: prints the code of the text, or
+--- writes its SVG, or with `read` prints the text of a code drawn,
+--- and returns the exit code: 0 ok, 1 a text too large or a drawing it
+--- cannot read, 2 a command line it refuses, 5 an input or a write it could not use.
+--- @param argv the command line, `qr` at slot 1
+--- @param io where text is read and written; the process's own when nil
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("qr", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `qr` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no tree,
 --- so it is never stale-checked.
 verb.spec = {
@@ -204,6 +206,7 @@ verb.spec = {
   guide = "more quick tools",
   tests = { "cmd.cosmic.qr_test", "cmd.cosmic.qr_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "options and the text, or read and a file",
   exits = "`qr` prints the code, its SVG or the text it read, and nothing after; it exits 1 when the text is too large for a code or a drawing holds no code it can read, 2 when it refuses its command line, 5 when it cannot read its input or a write fails.",

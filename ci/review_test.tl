@@ -30,6 +30,10 @@ local record Seen
   --- What the agent writes to its standard error, "" for nothing.
   mut stderr: string
   mut log: string
+  --- Each read_as and list_as, as "<user> <path>".
+  reads: mut {string}
+  --- Whether pgrep finds a process of the agent's user each time.
+  mut lingering: boolean
 end
 
 local function result(code: integer): Child.Result
@@ -48,7 +52,15 @@ local function fake(seen: Seen): Review.Host
     run = function(argv: {string}): Child.Result?, string
       local line = table.concat(argv, " ")
       seen.runs[#seen.runs + 1] = line
-      if argv[1] == seen.failing then return result(1), "" end
+      if seen.failing ~= "" and line:find(seen.failing, 1, true) ~= nil then
+        return result(1), ""
+      end
+      if argv[1] == "/usr/bin/pgrep" then return result(if seen.lingering then 0 else 1 end), "" end
+      for i, word in ipairs(argv) do
+        if word == "create" and argv[i - 1] == "bundle" then
+          assert(Fs.write(assert(argv[i + 1]), "a bundle"))
+        end
+      end
       return result(0), ""
     end,
     start = function(argv: {string}, env: {string:string}, cwd: string, log: string): Review.Started?, string
@@ -71,6 +83,18 @@ local function fake(seen: Seen): Review.Host
     end,
     exists = function(_path: string): boolean
       return seen.userns
+    end,
+    read_as = function(user: string, path: string): string?, string
+      seen.reads[#seen.reads + 1] = user .. " " .. path
+      local text, why = Fs.read(path)
+      if text == nil then return nil, tostring(why) end
+      return text, ""
+    end,
+    list_as = function(user: string, dir: string): {string}?, string
+      seen.reads[#seen.reads + 1] = user .. " " .. dir
+      local names, why = Fs.list(dir)
+      if names == nil then return nil, tostring(why) end
+      return names, ""
     end,
     now = function(): integer
       return seen.clock
@@ -98,14 +122,24 @@ local function new_seen(tokens: {string}, timeouts: integer): Seen
   end
   return { gets = {}, runs = {}, started = {}, cwd = "", env = {}, closed = 0, waited = 0,
     said = {}, warned = {}, tokens = copy, timeouts = timeouts, status = 3, signal_after = 0,
-    userns = false, failing = "", clock = 0, stderr = "", log = "" }
+    userns = false, failing = "", clock = 0, stderr = "", log = "", reads = {}, lingering = false }
 end
 
+--- The job's environment, with what review-user.sh made: the agent's
+--- home with its fixes directory, and the identity token's directory.
 local function env(temp: string): mut {string:string}
+  assert(Fs.mkdirs(temp .. "/home/fixes"))
+  assert(Fs.mkdirs(temp .. "/identity"))
   return { RUNNER_TEMP = temp, ACTIONS_ID_TOKEN_REQUEST_URL = "https://mint/?x=1",
     ACTIONS_ID_TOKEN_REQUEST_TOKEN = "secret", GITHUB_WORKSPACE = "/work/cosmic",
-    GH_TOKEN = "bot", HOME = "/home/runner" }
+    GH_TOKEN = "bot", HOME = "/home/runner", REVIEW_USER = "cosmic-review", REVIEW_HOME = temp .. "/home",
+    REVIEW_IDENTITY = temp .. "/identity" }
 end
+
+--- The runs that end the agent's user's processes, once none is left.
+local KILL_ALL <const> = "/usr/bin/sudo -n -u cosmic-review -- /bin/kill -KILL -1"
+local KILL <const> = "/usr/bin/sudo -n /usr/bin/pkill -KILL -U cosmic-review"
+local LEFT <const> = "/usr/bin/pgrep -U cosmic-review"
 
 --- Waits of a second for 9 minutes: a refresh at 4 and at 8.
 local NINE_MINUTES <const> = 9 * 60
@@ -116,25 +150,44 @@ local function test_review_refreshes_the_token_every_four_minutes(tmp: string)
   assert(Review.review(env(tmp), fake(seen)) == 3)
   assert(#seen.gets == 3, tostring(#seen.gets))
   assert(seen.gets[1] == "https://mint/?x=1&audience=https://api.anthropic.com bearer secret")
-  local file = tmp .. "/review-identity/token"
+  local file = tmp .. "/identity/token"
   assert(assert(Fs.read(file)) == "three")
+  -- The agent's group reads it (D027).
+  assert(assert(Fs.stat(file)).mode & 0x1ff == 0x1a0)
   assert(seen.said[1] == "::add-mask::one" and seen.said[3] == "::add-mask::three")
-  assert(seen.runs[1] == "sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0" and #seen.runs == 1)
-  local argv = assert(seen.started[1])
-  assert(argv[1] == "cosmic-driver" and argv[2] == "agent" and argv[3] == "ask" and seen.cwd == "/work/cosmic")
-  assert(seen.log == tmp .. "/review-identity/agent.log")
+  assert(seen.runs[1] == "/usr/bin/sudo /usr/sbin/sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0" and
+      seen.runs[2] == KILL_ALL and seen.runs[3] == KILL and seen.runs[4] == LEFT and #seen.runs == 4,
+    table.concat(seen.runs, "|"))
+  -- The pinned driver, as the agent's own user, in that user's copy of the tree (D027).
+  local argv = table.concat(assert(seen.started[1]), " ")
+  assert(argv:find("/usr/bin/sudo -n --preserve-env -u cosmic-review /bin/sh -c umask 022 && exec \"$@\" sh " ..
+      "/usr/local/bin/cosmic-review-driver agent ask ", 1, true) == 1,
+    argv)
+  assert(seen.cwd == tmp .. "/home/cosmic")
+  assert(seen.log == tmp .. "/review-agent.log")
   assert(seen.env["ANTHROPIC_IDENTITY_TOKEN_FILE"] == file)
-  assert(seen.env["REVIEW_FIXES"] == tmp .. "/review-fixes")
+  assert(seen.env["REVIEW_FIXES"] == tmp .. "/home/fixes")
   assert(seen.env["ACTIONS_ID_TOKEN_REQUEST_URL"] == nil)
   assert(seen.env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] == nil)
-  assert(seen.env["GH_TOKEN"] == "bot" and seen.env["HOME"] == "/home/runner")
+  assert(seen.env["GH_TOKEN"] == "bot" and seen.env["HOME"] == tmp .. "/home")
   assert(#seen.warned == 0 and seen.closed == 1)
 end
 
 local function test_review_skips_the_sysctl_where_the_kernel_has_none(tmp: string)
   local seen = new_seen({ "one" }, 0)
   assert(Review.review(env(tmp), fake(seen)) == 3)
-  assert(#seen.runs == 0)
+  assert(#seen.runs == 3 and seen.runs[1] == KILL_ALL and seen.runs[2] == KILL, table.concat(seen.runs, "|"))
+end
+
+--- A process of the agent's user that outlives the kills fails the
+--- review before anything it left is read: it could change it then.
+local function test_a_process_left_fails_before_the_fixes_are_read(tmp: string)
+  local seen = new_seen({ "one" }, 0)
+  seen.status = 0
+  seen.lingering = true
+  assert(Review.review(env(tmp), fake(seen)) == 1)
+  assert(#seen.runs == 30 and #seen.reads == 0, table.concat(seen.runs, "|"))
+  assert(seen.warned[1] == "review: processes of cosmic-review outlived every kill (10)", seen.warned[1])
 end
 
 local function test_review_fails_before_the_agent_without_a_token(tmp: string)
@@ -154,7 +207,7 @@ end
 local function test_a_failed_refresh_keeps_the_last_token(tmp: string)
   local seen = new_seen({ "one", "", "", "", "", "", "", "two" }, 5 * 60)
   assert(Review.review(env(tmp), fake(seen)) == 3)
-  assert(assert(Fs.read(tmp .. "/review-identity/token")) == "two")
+  assert(assert(Fs.read(tmp .. "/identity/token")) == "two")
   assert(#seen.gets == 8, "a failed refresh is made again 20 seconds on, not every second")
   assert(#seen.warned == 2 and seen.warned[1] == "review: could not refresh the identity token: refused")
 end
@@ -188,7 +241,7 @@ local function test_a_failed_setup_starts_no_agent(tmp: string)
   seen.failing = "sudo"
   assert(Review.review(env(tmp), fake(seen)) == 1)
   assert(#seen.started == 0)
-  assert(seen.warned[1] == "review: sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 failed: status 1")
+  assert(seen.warned[1] == "review: /usr/bin/sudo /usr/sbin/sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 failed: status 1")
 end
 
 local function test_a_missing_variable_is_named(tmp: string)
@@ -204,7 +257,7 @@ end
 --- branches above main, and their list; a directory that is no fix is
 --- left out with a warning, and none packs nothing.
 local function test_the_agents_fixes_are_packed(tmp: string)
-  local fixes = tmp .. "/review-fixes"
+  local fixes = tmp .. "/home/fixes"
   assert(Fs.mkdirs(fixes .. "/2026-12-13-fix-a-guard"))
   assert(Fs.write(fixes .. "/2026-12-13-fix-a-guard/title", "Fix a guard\n"))
   assert(Fs.write(fixes .. "/2026-12-13-fix-a-guard/body.md", "What is wrong."))
@@ -214,10 +267,20 @@ local function test_the_agents_fixes_are_packed(tmp: string)
   local seen = new_seen({ "one" }, 0)
   seen.status = 0
   assert(Review.review(env(tmp), fake(seen)) == 0)
-  assert(#seen.runs == 2 and seen.runs[1] == "git -C /work/cosmic rev-parse --quiet --verify " ..
-      "refs/heads/weekly-review/2026-12-13-fix-a-guard" and seen.runs[2] == "git -C /work/cosmic bundle create " .. tmp ..
-      "/review-out/fixes.bundle ^refs/remotes/origin/main refs/heads/weekly-review/2026-12-13-fix-a-guard",
+  local prefix = "/usr/bin/sudo -n -H -u cosmic-review -- /usr/bin/env GIT_CONFIG_GLOBAL=/dev/null " ..
+    "GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor= -c core.hooksPath=/dev/null"
+  local tree = tmp .. "/home/cosmic"
+  assert(#seen.runs == 5 and seen.runs[4] == prefix .. " -C " .. tree .. " rev-parse --quiet --verify " ..
+      "refs/heads/weekly-review/2026-12-13-fix-a-guard" and seen.runs[5] == prefix .. " -C " .. tree ..
+      " bundle create " .. tmp .. "/home/fixes.bundle ^refs/remotes/origin/main " ..
+      "refs/heads/weekly-review/2026-12-13-fix-a-guard",
     table.concat(seen.runs, "|"))
+  -- Each file the agent left is read as its user (D027): a link to the
+  -- runner's files reaches nothing.
+  for _, read in ipairs(seen.reads) do
+    assert(read:find("cosmic-review ", 1, true) == 1, read)
+  end
+  assert(assert(Fs.read(tmp .. "/review-out/fixes.bundle")) == "a bundle")
   local listed = assert(Fs.read(tmp .. "/review-out/fixes.json"))
   assert(listed:find('"branch":"weekly-review/2026-12-13-fix-a-guard"', 1, true) ~= nil and
       listed:find('"title":"Fix a guard"', 1, true) ~= nil and listed:find('"body":"What is wrong."', 1, true) ~= nil,
@@ -226,14 +289,14 @@ local function test_the_agents_fixes_are_packed(tmp: string)
   -- A branch git cannot find leaves its fix out, and packs nothing more.
   local missing = new_seen({ "one" }, 0)
   missing.status = 0
-  missing.failing = "git"
+  missing.failing = " rev-parse "
   assert(Review.review(env(tmp), fake(missing)) == 0)
-  assert(#missing.runs == 1, table.concat(missing.runs, "|"))
+  assert(#missing.runs == 4, table.concat(missing.runs, "|"))
   -- No fix packs nothing, and writes no list.
   local empty = tmp .. "/empty"
   assert(Fs.mkdirs(empty))
   local quiet = new_seen({ "one" }, 0)
   quiet.status = 0
   assert(Review.review(env(empty), fake(quiet)) == 0)
-  assert(#quiet.runs == 0 and not assert(Fs.status(empty .. "/review-out/fixes.json")).exists)
+  assert(#quiet.runs == 3 and not assert(Fs.status(empty .. "/review-out/fixes.json")).exists)
 end

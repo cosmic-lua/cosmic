@@ -1010,6 +1010,19 @@ local function test_an_empty_line_runs_the_command_typed_by_no_word()
   assert(ran ~= nil and ran.code == 0 and ran_as == "get", why)
 end
 
+--- An empty word names no command: it is the first word of the command typed by no word, as a file named "" is.
+local function test_an_empty_word_is_a_word_of_the_command_typed_by_no_word()
+  local words: {string} = {}
+  local commands: {string:Flags.Command} = {
+    get = { typed = "", run = function(line: Flags.Parsed): integer
+      words = line.words
+      return 0
+    end },
+  }
+  local ran, why = Flags.dispatch({ "" }, 1, commands, "prog")
+  assert(ran ~= nil and ran.code == 0 and #words == 1 and words[1] == "", why)
+end
+
 --- Without a command typed by no word, a first word that names none is refused, and a mistyped spelling is
 --- named.
 local function test_a_spelling_is_among_the_names_a_mistyped_command_meant()

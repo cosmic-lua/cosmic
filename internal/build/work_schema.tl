@@ -187,12 +187,14 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                          seen INTEGER NOT NULL,
                                          elapsed_ns INTEGER NOT NULL) WITHOUT ROWID]] .. ";\n" ..
   -- What each passing test that runs the program read of its modules, under its key with the program's
-  -- modules left out ([`internal.build.test_key`]'s `observed_lookup`): what a later run says of it, that it
-  -- would have stood on what it read, and nothing yet stands on.
-  [[CREATE TABLE IF NOT EXISTS observed_reads (rest_key TEXT PRIMARY KEY,
-                                               names TEXT NOT NULL,
-                                               digest TEXT NOT NULL,
-                                               run_at_ns INTEGER NOT NULL) WITHOUT ROWID]] .. ";\n" ..
+  -- modules left out ([`internal.build.test_key`]'s `observed_lookup`), when it passed and how long it took: a
+  -- later run stands it where those modules are as they were. `observed_reads` was the same without the time.
+  "DROP TABLE IF EXISTS observed_reads;\n" ..
+  [[CREATE TABLE IF NOT EXISTS observed_verdicts (rest_key TEXT PRIMARY KEY,
+                                                  names TEXT NOT NULL,
+                                                  digest TEXT NOT NULL,
+                                                  run_at_ns INTEGER NOT NULL,
+                                                  elapsed_ns INTEGER NOT NULL) WITHOUT ROWID]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS digests (path TEXT PRIMARY KEY,
                                         signature TEXT NOT NULL,
                                         sha256 TEXT NOT NULL) WITHOUT ROWID]] .. ";\n" ..
