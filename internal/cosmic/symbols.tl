@@ -54,15 +54,27 @@ end
 --- nested type of its module ([`sqlite.Handle`]), or a member of one
 --- ([`Handle.exec`]), that the signature `a.signature` names after
 --- `a.name`, the name the declaring module binds `d`'s module to: the
---- rows a page of the alias lists. `d.symbol` is not ''.
+--- type itself, or a member directly under it, as a page of the alias
+--- lists them. `d.symbol` is not ''. A method has no row here: a class,
+--- which alone has methods, is never nested in another type.
 function symbols.reached_by_alias(d: string, a: string): string
-  local nested = "(CASE WHEN " .. d .. ".kind IN ('record', 'interface', 'enum') " ..
-    "THEN substr(" .. d .. ".source_symbol, instr(" .. d .. ".source_symbol, '.') + 1) " ..
-    "ELSE substr(" .. d .. ".symbol, 1, instr(" .. d .. ".symbol, '.') - 1) END)"
-  return "((" .. d .. ".kind IN ('record', 'interface', 'enum') AND instr(" .. d .. ".source_symbol, '.') > 0) OR " ..
-    "(" .. d .. ".kind IN ('field', 'value', 'metamethod') AND instr(" .. d .. ".symbol, '.') > 0)) AND " ..
-    "(" .. a .. ".signature GLOB '*[ ,]' || " .. a .. ".name || '.' || " .. nested .. " OR " ..
-    a .. ".signature GLOB '*[ ,]' || " .. a .. ".name || '.' || " .. nested .. " || ',*')"
+  local function names(path: string): string
+    return "(" .. a .. ".signature GLOB '*[ ,]' || " .. a .. ".name || '.' || " .. path .. " OR " ..
+      a .. ".signature GLOB '*[ ,]' || " .. a .. ".name || '.' || " .. path .. " || ',*')"
+  end
+  local typed = d .. ".kind IN ('record', 'interface', 'enum')"
+  -- A member's parent path (`Crate.Lid` of `Crate.Lid.height`) is its symbol less the last name: SQLite has no
+  -- search from the end, so each prefix at a dot is made, and the one with a single name left after it taken.
+  local parent = "EXISTS (WITH RECURSIVE prefix(head, rest) AS (" ..
+    "SELECT substr(" .. d .. ".symbol, 1, instr(" .. d .. ".symbol, '.') - 1), " ..
+    "substr(" .. d .. ".symbol, instr(" .. d .. ".symbol, '.') + 1) " ..
+    "UNION ALL SELECT head || '.' || substr(rest, 1, instr(rest, '.') - 1), " ..
+    "substr(rest, instr(rest, '.') + 1) FROM prefix WHERE instr(rest, '.') > 0) " ..
+    "SELECT 1 FROM prefix WHERE instr(rest, '.') = 0 AND " .. names("head") .. ")"
+  return "((" .. typed .. " AND instr(" .. d .. ".source_symbol, '.') > 0 AND " ..
+    names("substr(" .. d .. ".source_symbol, instr(" .. d .. ".source_symbol, '.') + 1)") .. ") OR " ..
+    "(" .. d .. ".kind IN ('field', 'value', 'metamethod') AND instr(" .. d .. ".symbol, '.') > 0 AND " ..
+    parent .. "))"
 end
 
 --- Whether a module is a page of one of the `cosmic` tool's verbs
