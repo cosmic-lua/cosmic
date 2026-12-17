@@ -16,7 +16,18 @@ set -eu
 tag=check-memo
 asset=checks.db.gz
 
-id="$(gh api "repos/$REPO/releases/tags/$tag" --jq .id 2>/dev/null || true)"
+# A failed gh call prints the reply's body (not --jq's answer) and its
+# cause on stderr, so a 404's body tells "no release yet" apart from any
+# other failure, which stops the run.
+if ! id="$(gh api "repos/$REPO/releases/tags/$tag" --jq .id)"; then
+  case "$id" in
+  *'"status":"404"'*) id= ;;
+  *)
+    echo "check memo: cannot read the release $tag: $id" >&2
+    exit 1
+    ;;
+  esac
+fi
 if [ -n "$id" ]; then
   published="$(gh api "repos/$REPO/releases/$id/assets?per_page=100" --jq ".[] | select(.name == \"$asset\") | .label // \"\"")"
   case "$published" in
