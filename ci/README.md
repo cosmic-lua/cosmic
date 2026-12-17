@@ -544,11 +544,17 @@ of the ci-images run that built them, prints the
 index's `name@digest`, and appends it to `GITHUB_STEP_SUMMARY`.
 
 `review` is review.yml's, the weekly agent review, apart from ci.yml's
-weekly run. It records no operation. It starts `cosmic-driver agent ask`
-on Opus at high effort, with `--sandbox=off`, told to follow
-[`agents/weekly-review.md`]. It needs `ACTIONS_ID_TOKEN_REQUEST_URL`,
-`ACTIONS_ID_TOKEN_REQUEST_TOKEN`, `RUNNER_TEMP` and `GITHUB_WORKSPACE`.
+weekly run. It records no operation. It starts the pinned driver's
+`agent ask` on Opus at high effort, with `--sandbox=off`, told to follow
+[`agents/weekly-review.md`], as `REVIEW_USER`, a user that may not sudo,
+in that user's copy of the tree (`REVIEW_HOME/cosmic`), both made by
+`.github/scripts/review-user.sh start`. It needs
+`ACTIONS_ID_TOKEN_REQUEST_URL`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`,
+`RUNNER_TEMP`, `REVIEW_USER`, `REVIEW_HOME` and `REVIEW_IDENTITY` (the
+directory the token is written to, which that user's group reads).
 Before the agent starts, it lets unprivileged user namespaces be made.
+Once the agent ends, it kills every process of that user, and reads what
+the agent left as that user.
 While the agent runs, it writes a fresh
 GitHub OIDC token every 4 minutes, for the agent to trade for a Claude
 token. It ends the agent at 130 minutes or on a signal. The agent holds
