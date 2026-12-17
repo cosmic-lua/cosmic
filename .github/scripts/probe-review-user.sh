@@ -2,6 +2,7 @@
 set -u
 u=cosmic-review
 as() { sudo -n -H -u "$u" -- "$@"; }
+umask 022
 echo "== id"; as id
 echo "== sudo as review (want refused)"; as sudo -n true && echo "SUDO WORKS (bad)" || echo "sudo refused (good)"
 w=$(pgrep -f Runner.Worker | head -1); echo "worker pid $w"
@@ -18,3 +19,4 @@ echo "== tree"; as sh -c 'cd ~/cosmic && git status --short | head -3 && git log
 echo "== userns as review"; as unshare -Ur true && echo "userns ok"
 echo "== background survivor"; as sh -c 'setsid sleep 1000 >/dev/null 2>&1 &' ; sleep 1; pgrep -u "$u" -l
 echo "== groups"; id "$u"; sudo -l -U "$u" 2>&1 | tail -2
+echo "== agent-style start"; FOO=bar sudo -n --preserve-env -u "$u" /bin/sh -c 'umask 022 && exec "$@"' sh /usr/local/bin/cosmic-review-driver -e 'print("umask-start ok", os.getenv("FOO"))'

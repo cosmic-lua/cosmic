@@ -32,7 +32,9 @@ start)
   sudo install -d -o "$(id -u)" -g "$user" -m 2750 "$REVIEW_IDENTITY"
   driver=$(COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME="$RUNNER_TEMP/cache" sh bin/cosmic-bootstrap)
   sudo install -o root -g root -m 0755 "$driver" /usr/local/bin/cosmic-review-driver
-  sudo -u "$user" -H sh -c 'cd "$HOME/cosmic" && bin/cosmic --version'
+  # The runner's steps run with umask 0, which bin/cosmic refuses for its
+  # build directory: the agent's user makes its files 022.
+  sudo -u "$user" -H sh -c 'umask 022 && cd "$HOME/cosmic" && bin/cosmic --version'
   ;;
 end)
   # A process may fork while the kill runs: again until none is left.
