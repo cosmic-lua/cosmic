@@ -5,6 +5,7 @@
 --- length.
 local Fs = require("cosmic.fs")
 local Format = require("internal.build.fix.format")
+local Layout = require("internal.build.fix.layout")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local Speed = require("lang.speed")
@@ -71,6 +72,19 @@ end
 local function test_formatting_a_program_costs_a_small_multiple_of_parsing_it()
   local ok, why = formatting_within(SAMPLE:rep(20), budget())
   assert(ok, "formatting " .. why)
+end
+
+--- A source that is its own layout, as nearly every file of the tree is, is not read again or laid out twice: formatting
+--- it costs about one layout, where the full check costs about three.
+local function test_formatting_a_laid_out_source_costs_about_one_layout()
+  local source = assert(Fs.read("internal/build/fix/continuation.tl"))
+  assert(Format.format(source, "c.tl").text == source, "the module is laid out")
+  local ok, why = Speed.within(function()
+    local _ = Layout.of(source, "c.tl", "tl")
+  end, function()
+    local _ = Format.format(source, "c.tl")
+  end, 2)
+  assert(ok, "formatting a laid-out source " .. why)
 end
 
 --- Forms that a formatter could make slower than their length, each as a function of how many to write.

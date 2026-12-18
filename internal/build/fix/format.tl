@@ -10,6 +10,9 @@
 --- A layout that fails 3 or 4 is a fault in the layout, not in the file; the file is refused and the refusal names
 --- what differs.
 ---
+--- A layout of [`internal.build.fix.layout`]'s that is the source itself skips 3 and 4: the source read again is the
+--- source, and its layout is the layout already made. Nearly every file of a laid-out tree takes this path.
+---
 --- A name that ends in `.d.tl` is a declaration file and is read as one (`decl`): its bodies are laid out as
 --- any are.
 ---
@@ -58,6 +61,9 @@ function Format.format(source: string, name: string, layout?: Format.Layouter): 
   local laid, why = (layout or Layout.of)(source, name, dialect)
   if laid == nil then
     return { kind = "syntax", why = why }
+  end
+  if layout == nil and laid == source then
+    return { text = laid, why = "" }
   end
   local difference = Equiv.difference(Equiv.read(source, name, dialect), Equiv.read(laid, name, dialect))
   if difference ~= nil then
