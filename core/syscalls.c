@@ -1101,18 +1101,22 @@ static lua_Integer poll_mask_of (uint32_t events) {
 }
 #endif
 
-/* The numbers an epoll instance was made on or added under
- * (`epoll_create`, `epoll_ctl` "add"), up to WATCHED_BITS, which
+/* The numbers an epoll instance is on or a set holds (`epoll_create`,
+ * `epoll_ctl` "add", until "del"), below WATCHED_BITS, which
  * [`cosmic_fd_closed`] notes when they close: what other numbers do is no
- * set's concern, so a turn that closes many files the run never waited on
- * notes none of them. A number past WATCHED_BITS is always noted. */
-#define WATCHED_BITS 65536
+ * set's concern, so a turn that closes many files nothing waits on notes
+ * none of them. WATCHED_BITS is Linux's default limit on any process's
+ * descriptors (fs.nr_open); the map is zero pages until a number marks
+ * it. A number past it is always noted. */
+#define WATCHED_BITS (1 << 20)
 static uint64_t watched_bits[WATCHED_BITS / 64];
 
 #if defined(__linux__)
-static void watch_bit (int fd) {
+static void watch_bit (int fd, bool on) {
   if (fd < 0 || fd >= WATCHED_BITS) return;
-  watched_bits[fd / 64] |= (uint64_t)1 << (fd % 64);
+  uint64_t bit = (uint64_t)1 << (fd % 64);
+  if (on) watched_bits[fd / 64] |= bit;
+  else watched_bits[fd / 64] &= ~bit;
 }
 #endif
 
@@ -1164,7 +1168,7 @@ COSMIC_SYSCALL(epoll_create, 0) {
     close(fd);
     fd = high;
   }
-  watch_bit(fd);
+  watch_bit(fd, true);
   lua_pushinteger(L, fd);
   return 1;
 #else
@@ -1187,8 +1191,11 @@ COSMIC_SYSCALL(epoll_ctl, 5) {
   event.events = epoll_events_of(mask);
   event.data.u64 = (uint64_t)fd | (uint64_t)tag << 32;
   int how = op == 0 ? EPOLL_CTL_ADD : op == 1 ? EPOLL_CTL_MOD : EPOLL_CTL_DEL;
+  /* A "del" unmarks the number whether or not the set held it: a close
+   * after a wait ended is nothing to the set. */
+  if (how == EPOLL_CTL_DEL) watch_bit(fd, false);
   if (epoll_ctl(epfd, how, fd, &event) != 0) return cosmic_fail_effect(L, errno);
-  if (how == EPOLL_CTL_ADD) watch_bit(fd);
+  if (how == EPOLL_CTL_ADD) watch_bit(fd, true);
   return cosmic_ok(L);
 #else
   (void)epfd;

@@ -1120,10 +1120,9 @@ end
 --- [`sys.epoll_closed`] read: a program that closes descriptors it did not open, or puts a file on that number with
 --- `dup2`, takes it from the run, which then neither waits in it nor closes it.
 local function epoll_kept(epoll: integer, closed: {integer} | boolean): boolean
-  if closed is boolean then
-    local events, _, _ = sys.epoll_wait(epoll, 0)
-    return events ~= nil
-  end
+  -- Past the kept numbers, an epoll instance on the number may be the program's own: the run gives up its own rather
+  -- than close what it cannot tell apart.
+  if closed is boolean then return false end
   for _, fd in ipairs(closed) do
     if fd == epoll then return false end
   end
@@ -1133,7 +1132,7 @@ end
 --- The run's epoll set, brought up to the run's waits; nil where there is none ([`Loop`]'s `epoll`). A descriptor
 --- number closed or made another file's since the last poll ([`sys.epoll_closed`]) is taken out and added again, so
 --- a file that took the number is watched, and a number left closed is refused and polled with poll(2), which
---- answers it. The set is made anew the first time, where it may hold what the run does not watch, where more numbers
+--- returns POLLNVAL for it. The set is made anew the first time, where it may hold what the run does not watch, where more numbers
 --- were closed than are kept, and where another process made it: a child forked during the run shares the parent's
 --- instance, so it changes nothing in it and makes its own.
 local function epoll_of(loop: Loop): integer?
@@ -1162,8 +1161,8 @@ local function epoll_of(loop: Loop): integer?
     local _, _ = sys.close(epoll)
   end
   local made, _, _ = sys.epoll_create()
-  -- A number closed under a wait is the run's to answer as closed, as poll(2) does: the instance is made again while
-  -- it took one, each held until the next is made so none takes the same number.
+  -- A number closed under a wait must poll as closed, as poll(2) returns it: the instance is made again while it took
+  -- one, each held until the next is made so none takes the same number.
   local held: mut {integer} = {}
   while made ~= nil and loop.watched[made] ~= nil do
     held[#held + 1] = made

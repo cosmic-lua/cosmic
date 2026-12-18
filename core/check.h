@@ -46,7 +46,8 @@ int cosmic_checkfd (lua_State *L, int arg);
 void cosmic_argfd (lua_State *L, int arg, lua_Integer fd);
 
 /* Notes that the descriptor numbered `fd` is about to be closed, or was
- * made another file's (dup2), for core/syscalls.c's `epoll_closed`: an
+ * made another file's (dup2), where an epoll set holds the number, for
+ * core/syscalls.c's `epoll_closed`: an
  * epoll set keeps a closed descriptor's file while it is open elsewhere,
  * and a number taken by another file is not watched anew, so the set's
  * keeper reads which numbers changed under it. The bindings through which
