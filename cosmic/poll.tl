@@ -329,6 +329,21 @@ local function compact_timers()
   end
 end
 
+--- Takes `fd`, whose last wait left, out of the run's epoll set at once, while the number still names the file
+--- added: a module that closes it next and opens another under its number, as curl and c-ares close their sockets,
+--- tells no one, and the set would watch the old file in the new one's place. A failure (the number closed already)
+--- leaves at most the old file, whose events come under a tag the run no longer knows ([`epoll_ready`]). A child
+--- forked during the run leaves its parent's set alone ([`epoll_of`]).
+local function epoll_drop(loop: Loop, fd: integer)
+  loop.unadded[fd] = nil
+  if loop.registered[fd] == nil then return end
+  loop.registered[fd], loop.tagged[fd] = nil, nil
+  local epoll = loop.epoll
+  if epoll ~= nil and loop.epoll_pid == sys.getpid() then
+    local _, _, _ = sys.epoll_ctl(epoll, "del", fd, 0, 0)
+  end
+end
+
 --- Enters `w`'s wait on `fd` for `mask` among the waits on `fd`, whose
 --- polled events take in `mask`.
 local function enter(w: Wait, fd: integer, mask: integer, place: integer)
@@ -366,7 +381,7 @@ local function leave(watch: Watch)
   watches[count] = nil
   entry.count = count - 1
   if count == 1 then
-    if loop.epoll_none ~= true then loop.dirty[fd] = true end
+    epoll_drop(loop, fd)
     local slot, top = entry.slot, loop.slots
     local moved = assert(loop.fds[top])
     local moved_events = assert(loop.events[top])
@@ -1069,22 +1084,15 @@ local function next_timeout(): integer
   return math.min(Clock.ceil(left, MS), Clock.ceil(Poll.MOST_NS, MS))
 end
 
---- Brings the run's epoll set `epoll` up to the waits on each descriptor of `dirty`: adds one newly watched, changes
---- one whose events changed, takes out one no longer watched. A change that fails marks the set stale.
+--- Brings the run's epoll set `epoll` up to the waits on each descriptor of `dirty`: adds one newly watched, and
+--- changes one whose events changed. A change that fails marks the set stale.
 local function epoll_sync(loop: Loop, epoll: integer)
   local registered, tagged, unadded = loop.registered, loop.tagged, loop.unadded
   for fd in pairs(loop.dirty) do
     loop.dirty[fd] = nil
     local entry = loop.watched[fd]
     local have = registered[fd]
-    if entry == nil then
-      unadded[fd] = nil
-      if have ~= nil then
-        registered[fd], tagged[fd] = nil, nil
-        local ok, _, _ = sys.epoll_ctl(epoll, "del", fd, 0, 0)
-        if not ok then loop.epoll_stale = true end
-      end
-    else
+    if entry ~= nil then
       local want = assert(loop.events[entry.slot])
       if have == nil then
         local tag = loop.tags % 0xFFFFFFFF + 1
@@ -1107,6 +1115,20 @@ local function epoll_sync(loop: Loop, epoll: integer)
   end
 end
 
+--- Whether the run's epoll descriptor `epoll` is still the instance it made, given `closed`, what
+--- [`sys.epoll_closed`] read: a program that closes descriptors it did not open, or puts a file on that number with
+--- `dup2`, takes it from the run, which then neither waits in it nor closes it.
+local function epoll_kept(epoll: integer, closed: {integer} | boolean): boolean
+  if closed is boolean then
+    local events, _, _ = sys.epoll_wait(epoll, 0)
+    return events ~= nil
+  end
+  for _, fd in ipairs(closed) do
+    if fd == epoll then return false end
+  end
+  return true
+end
+
 --- The run's epoll set, brought up to the run's waits; nil where there is none ([`Loop`]'s `epoll`). A descriptor
 --- number closed or made another file's since the last poll ([`sys.epoll_closed`]) is taken out and added again, so
 --- a file that took the number is watched, and a number left closed is refused and polled with poll(2), which
@@ -1118,6 +1140,9 @@ local function epoll_of(loop: Loop): integer?
   local closed = sys.epoll_closed()
   local pid = sys.getpid()
   local epoll = loop.epoll
+  if epoll ~= nil and not epoll_kept(epoll, closed) then
+    loop.epoll, epoll = nil, nil
+  end
   if epoll ~= nil and not (closed is boolean) and loop.epoll_stale ~= true and loop.epoll_pid == pid then
     for _, fd in ipairs(closed) do
       if loop.registered[fd] ~= nil then
@@ -1360,7 +1385,7 @@ function Poll.run(main: function())
   local epoll = loop.epoll
   if epoll ~= nil then
     loop.epoll = nil
-    local _, _ = sys.close(epoll)
+    if epoll_kept(epoll, sys.epoll_closed()) then local _, _ = sys.close(epoll) end
   end
   if not ok then error(err, 0) end
 end

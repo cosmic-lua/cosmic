@@ -140,3 +140,34 @@ local function test_a_datagram_too_large_raises_and_one_refused_fails_at_once()
   local none, why = sender:send("x", Net.udp("255.255.255.255", 9))
   assert(none == nil and why.kind == "other", tostring(why))
 end
+
+--- Lookups one after another in a run, each against a server that answers at once: c-ares closes each lookup's socket
+--- itself, and the next opens one under the same number, which the run's wait finds ready (each lookup takes well
+--- under its 4 s limit, where a wait on the closed socket's file would sit out a retry).
+local function test_lookups_one_after_another_in_a_run_each_answer_at_once()
+  local took: mut {integer} = {}
+  Poll.run(function()
+    local server = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local port = assert(server.address.port)
+    local answers = Poll.spawn(function()
+      while true do
+        local asked = server:receive()
+        if asked == nil then return end
+        local d = asked.data
+        local _, _ = server:send(d:sub(1, 2) .. "\x81\x83" .. d:sub(5, 6) .. "\0\0\0\0\0\0" .. d:sub(13), asked.address)
+      end
+    end)
+    for i = 1, 5 do
+      local started = Clock.monotonic_ns()
+      local _, _ = Net.resolve("nothing" .. tostring(i) .. ".test",
+        { servers = { { host = "127.0.0.1", port = port } }, timeout_ns = Clock.seconds(4) })
+      local ended = Clock.monotonic_ns()
+      took[#took + 1] = ended - started
+    end
+    answers:cancel()
+    local _, _ = server:close()
+  end)
+  for i, ns in ipairs(took) do
+    assert(ns < Clock.seconds(1), "lookup " .. tostring(i) .. " took " .. tostring(ns // 1000000) .. " ms")
+  end
+end
