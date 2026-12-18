@@ -217,6 +217,59 @@ local function test_status_writes_back_stale_stat_data_and_keeps_a_racy_change_s
   assert(unstaged() == "modified a.txt", unstaged())
 end
 
+--- Gives `path`'s entry in the index at `root` the stat data its file has now, and the index the file's mtime: the
+--- file changed in the tick the index was written, which its stat data cannot show.
+local function make_racy(root: string, path: string)
+  local st = assert(Fs.stat(root .. "/" .. path))
+  local u32 = 0xFFFFFFFF
+  set_entry_stat(root, path, with_fields(entry_stat(root, path), {
+    [1] = st.ctime & u32, [2] = st.ctime_ns & u32, [3] = st.mtime & u32, [4] = st.mtime_ns & u32, [6] = st.ino & u32,
+    [10] = st.size & u32,
+  }))
+  assert(Fs.set_mtime(root .. "/.git/index", st.mtime, st.mtime_ns))
+end
+
+--- The unstaged changes status sees, as "kind path" joined by commas.
+local function unstaged_of(repo: Git.Repo): string
+  local got: mut {string} = {}
+  for _, c in ipairs(assert(repo:status()).unstaged) do
+    got[#got + 1] = c.kind .. " " .. c.path
+  end
+  return table.concat(got, ",")
+end
+
+--- An add of another file writes a newer index: a racily clean entry it carries is smudged, so its change still shows.
+local function test_an_add_keeps_a_racy_change_of_another_file_seen(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, "a.txt", "aaaa\n")
+  put(root, "b.txt", "b\n")
+  local repo = assert(Git.open(root))
+  assert(repo:add({ "a.txt" }))
+  put(root, "a.txt", "bbbb\n")
+  make_racy(root, "a.txt")
+  assert(repo:add({ "b.txt" }))
+  assert(entry_stat(root, "a.txt")[10] == 0, "a.txt is smudged")
+  assert(unstaged_of(repo) == "modified a.txt", unstaged_of(repo))
+end
+
+--- A smudged entry's size of 0 says nothing: its file truncated to nothing, in the tick the index was written, still
+--- shows as changed once status has written a newer index.
+local function test_a_racy_truncation_stays_seen(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, "a.txt", "aaaa\n")
+  put(root, "b.txt", "same\n")
+  local repo = assert(Git.open(root))
+  assert(repo:add({ "a.txt", "b.txt" }))
+  set_entry_stat(root, "b.txt", with_fields(entry_stat(root, "b.txt"), { [10] = 0 }))
+  put(root, "a.txt", "")
+  make_racy(root, "a.txt")
+  assert(unstaged_of(repo) == "modified a.txt", unstaged_of(repo))
+  assert(entry_stat(root, "b.txt")[10] == 5, "status wrote a newer index")
+  assert(unstaged_of(repo) == "modified a.txt", unstaged_of(repo))
+end
+
 --- Status writes nothing where another holds the index's lock.
 local function test_status_leaves_a_locked_index_alone(tmp: string)
   local root = tmp .. "/repo"
