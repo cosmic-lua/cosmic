@@ -83,6 +83,10 @@ local record testing
   --- yet released by a close, a failure or the collector.
   live_transfers: function(): integer
 
+  --- How many stores of a request's own roots (`opts.roots`, `opts.ca`) core/trust.c has read, each the first time
+  --- those exact roots were asked for, or again once dropped for newer ones.
+  chosen_reads: function(): integer
+
   --- The running executable's path, as the core finds it for itself
   --- when given a buffer of `room` bytes (1 to 4096), or nil when it
   --- says the path does not fit.

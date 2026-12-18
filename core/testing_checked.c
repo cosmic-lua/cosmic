@@ -52,6 +52,7 @@
 #include "sqlite3.h"
 #include "store.h"
 #include "syscalls.h"
+#include "trust.h"
 
 /* One state per process, and a test worker is its own process. */
 static struct {
@@ -454,6 +455,12 @@ static int testing_live_transfers (lua_State *L) {
   return 1;
 }
 
+/* chosen_reads(): how many stores of chosen roots were read. */
+static int testing_chosen_reads (lua_State *L) {
+  lua_pushinteger(L, cosmic_trust_chosen_reads);
+  return 1;
+}
+
 /* executable_path(room): the running executable's path, as
  * cosmic_executable_path writes it into a buffer of `room` bytes, or
  * nil when it reports that the path does not fit. */
@@ -497,6 +504,7 @@ static const luaL_Reg instruments[] = {
   {"fail_at", testing_fail_at},
   {"heap_peak", testing_heap_peak},
   {"live_transfers", testing_live_transfers},
+  {"chosen_reads", testing_chosen_reads},
   {"executable_path", testing_executable_path},
   {"mountinfo_local_flock", testing_mountinfo_local_flock},
   {NULL, NULL},

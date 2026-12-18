@@ -223,6 +223,10 @@ struct transfer {
    * each "" when it refused none so. */
   struct cosmic_distrust_note note;
   int chosen; /* trusts the roots `open`'s ca_blob gave, not the store's */
+  /* That ca_blob: the handle's second uservalue, alive for as long as
+   * curl may call [`use_chosen_roots`]. */
+  const char *ca_blob;
+  size_t ca_blob_len;
   /* Takes a classical key exchange and TLS 1.2 ([`cosmic_tls_policy`]). */
   int classical;
   CURLcode result;
@@ -320,23 +324,21 @@ bool cosmic_tls_refused_classical (const char *words) {
 
 static struct transfer *transfer_of (CURL *easy);
 
-/* The CURLOPT_SSL_CTX_FUNCTION of a transfer that chose its roots
- * (`ca_blob`, which curl has put in the context's store already): curl's
- * OpenSSL backend calls it with the SSL_CTX of each TLS connection it
- * sets up, the origin's or a proxy's, after its own set up and before
- * the handshake. It sets cosmic's TLS policy ([`cosmic_tls_policy`]),
- * and has the
- * chain the peer sends checked against Mozilla's distrust dates, OneCRL
- * and the name the client asked for too ([`verify_peer`]), which find
- * the transfer through the context's app data.
+/* What every TLS connection of a transfer gets on its SSL_CTX, from the
+ * CURLOPT_SSL_CTX_FUNCTION ([`use_chosen_roots`] or [`use_roots`]) that
+ * curl's OpenSSL backend calls with the context of each TLS connection it
+ * sets up, the origin's or a proxy's, before the handshake. It sets
+ * cosmic's TLS policy ([`cosmic_tls_policy`]), and has the chain the peer
+ * sends checked against Mozilla's distrust dates, OneCRL and the name the
+ * client asked for too ([`verify_peer`]), which find the transfer through
+ * the context's app data.
  *
  * curl itself leaves the mode at SSL_VERIFY_NONE and judges the chain
  * once the handshake is over. SSL_VERIFY_PEER ends the handshake the
  * moment the peer's chain is refused instead, before any key exchange:
  * cosmic never turns verification off, and curl reads the same verify
  * result either way ([`push_transfer_error`]). */
-static CURLcode use_chosen_roots (CURL *easy, void *ssl_ctx, void *data) {
-  (void)data;
+static CURLcode use_policy (CURL *easy, SSL_CTX *ssl_ctx) {
   struct transfer *t = transfer_of(easy);
   if (!cosmic_tls_policy(ssl_ctx, t != NULL && t->classical)) {
     return CURLE_SSL_CIPHER;
@@ -346,15 +348,32 @@ static CURLcode use_chosen_roots (CURL *easy, void *ssl_ctx, void *data) {
   return CURLE_OK;
 }
 
-/* The CURLOPT_SSL_CTX_FUNCTION of every other transfer: as
- * [`use_chosen_roots`], and the store the peer is verified against is
- * the trust store, in place of the empty one curl made. No CRL: curl's
- * own is empty, as cosmic sets no CURLOPT_CRLFILE. */
+/* The CURLOPT_SSL_CTX_FUNCTION of a transfer that chose its roots
+ * (`ca_blob`): the peer is verified against a store of those roots alone,
+ * read once for every transfer that names the same bytes
+ * (core/trust.c's `cosmic_trust_chosen_store`). curl puts no store of its own on the
+ * context of a transfer with this callback (patch/curl/03): it keeps the
+ * blob only to key connection reuse and TLS session resumption. A
+ * transfer whose roots cannot be read makes no connection. */
+static CURLcode use_chosen_roots (CURL *easy, void *ssl_ctx, void *data) {
+  (void)data;
+  struct transfer *t = transfer_of(easy);
+  X509_STORE *chosen = t != NULL && t->ca_blob != NULL ?
+    cosmic_trust_chosen_store(t->ca_blob, t->ca_blob_len) : NULL;
+  if (chosen == NULL) return CURLE_SSL_CACERT_BADFILE;
+  SSL_CTX_set_cert_store(ssl_ctx, chosen);
+  return use_policy(easy, ssl_ctx);
+}
+
+/* The CURLOPT_SSL_CTX_FUNCTION of every other transfer: the peer is
+ * verified against the trust store. No CRL, as cosmic sets no
+ * CURLOPT_CRLFILE. */
 static CURLcode use_roots (CURL *easy, void *ssl_ctx, void *data) {
+  (void)data;
   X509_STORE *roots = cosmic_trust_store();
   X509_STORE_up_ref(roots);
   SSL_CTX_set_cert_store(ssl_ctx, roots);
-  return use_chosen_roots(easy, ssl_ctx, data);
+  return use_policy(easy, ssl_ctx);
 }
 
 /* Initializes curl, the trust store and the shared multi handle, the
@@ -1316,14 +1335,14 @@ static CURLcode configure (struct transfer *t, const struct request *r,
   SET(CURLOPT_USERAGENT, "cosmic");
   if (skips_proxy(r->url)) SET(CURLOPT_PROXY, "");
   if (r->ca_blob != NULL) {
-    /* curl parses the blob into each connection's own chain, and keys
-     * connection reuse and TLS session resumption on it, so a request
-     * trusting other roots never takes over a connection or a session
-     * verified against the store. A proxy's connection is verified
-     * against the same roots. The blob is the handle's second uservalue,
-     * alive for as long as curl may read it, so curl takes it without a
-     * copy of the 40 KB the "minimal" roots make per request. A new
-     * connection keeps a copy of its own. */
+    /* curl keys connection reuse and TLS session resumption on the
+     * blob, so a request trusting other roots never takes over a
+     * connection or a session verified against the store; the store a
+     * connection verifies against is [`use_chosen_roots`]'s. A proxy's
+     * connection is verified against the same roots. The blob is the
+     * handle's second uservalue, alive for as long as curl may read it,
+     * so curl takes it without a copy of the 40 KB the "minimal" roots
+     * make per request. A new connection keeps a copy of its own. */
     struct curl_blob blob = {(void *)r->ca_blob, r->ca_blob_len,
       CURL_BLOB_NOCOPY};
     SET(CURLOPT_CAINFO_BLOB, &blob);
@@ -1542,6 +1561,8 @@ static int http_open (lua_State *L) {
   t->follow = r.follow;
   t->blocking = wait;
   t->chosen = r.ca_blob != NULL;
+  t->ca_blob = r.ca_blob;
+  t->ca_blob_len = r.ca_blob_len;
   t->classical = r.classical;
   const char *which = NULL;
   CURLcode rc = configure(t, &r, &which);

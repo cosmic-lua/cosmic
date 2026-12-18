@@ -498,6 +498,96 @@ X509_STORE *cosmic_trust_store (void) {
   return roots;
 }
 
+/* A store of the roots core/http.c's transfers choose (`ca_blob`), kept
+ * with the exact bytes it was read from. curl would read every root of a
+ * blob again for each new connection, about 23 us a root; a transfer
+ * naming the same roots takes the store already made. A lookup compares
+ * every byte, so a changed `ca` or list of roots is read into a store of
+ * its own and never served an older one. Past CHOSEN_MOST the one used
+ * longest ago is dropped: a program that trusts a new `ca` per request
+ * holds no more than that. */
+#define CHOSEN_MOST 8
+struct chosen_store {
+  char *pem;
+  size_t len;
+  X509_STORE *store;
+  unsigned long used;
+};
+static struct chosen_store chosen[CHOSEN_MOST];
+static unsigned long chosen_clock;
+
+#ifdef COSMIC_CHECKED
+lua_Integer cosmic_trust_chosen_reads;
+#endif
+
+/* A store of every certificate of `pem`, with the flags the trust store
+ * and curl's own store of a blob have, or NULL when one cannot be read
+ * or added, or there is none: curl refused such a blob too. */
+static X509_STORE *store_of_pem (const char *pem, size_t len) {
+  if (len == 0 || len > INT_MAX) return NULL;
+  X509_STORE *store = X509_STORE_new();
+  BIO *in = BIO_new_mem_buf(pem, (int)len);
+  bool ok = store != NULL && in != NULL &&
+    X509_STORE_set_flags(store, X509_V_FLAG_TRUSTED_FIRST | X509_V_FLAG_PARTIAL_CHAIN);
+  int added = 0;
+  while (ok) {
+    bool found;
+    X509 *crt = cosmic_x509_next_pem(in, &found);
+    if (crt == NULL) {
+      /* The end of the PEM, or a block that is not a certificate this
+       * stack reads: the transfer's roots are refused, not cut short. */
+      ok = !found;
+      break;
+    }
+    if (X509_STORE_add_cert(store, crt) == 1) {
+      added++;
+    } else {
+      ok = false;
+    }
+    X509_free(crt);
+  }
+  BIO_free(in);
+  ERR_clear_error();
+  if (!ok || added == 0) {
+    X509_STORE_free(store);
+    return NULL;
+  }
+  return store;
+}
+
+X509_STORE *cosmic_trust_chosen_store (const char *pem, size_t len) {
+  struct chosen_store *slot = NULL;
+  for (size_t i = 0; i < CHOSEN_MOST; i++) {
+    struct chosen_store *c = &chosen[i];
+    if (c->store != NULL && c->len == len && memcmp(c->pem, pem, len) == 0) {
+      c->used = ++chosen_clock;
+      return X509_STORE_up_ref(c->store) ? c->store : NULL;
+    }
+    /* An empty slot, or else the one used longest ago. */
+    if (slot == NULL) {
+      slot = c;
+    } else if (slot->store != NULL && (c->store == NULL || c->used < slot->used)) {
+      slot = c;
+    }
+  }
+#ifdef COSMIC_CHECKED
+  cosmic_trust_chosen_reads++;
+#endif
+  X509_STORE *store = store_of_pem(pem, len);
+  if (store == NULL) return NULL;
+  char *copy = cosmic_malloc(len);
+  /* Without memory for the copy the store serves this connection alone. */
+  if (copy == NULL || !X509_STORE_up_ref(store)) {
+    cosmic_free(copy);
+    return store;
+  }
+  memcpy(copy, pem, len);
+  X509_STORE_free(slot->store);
+  cosmic_free(slot->pem);
+  *slot = (struct chosen_store){copy, len, store, ++chosen_clock};
+  return store;
+}
+
 static int failed (lua_State *L, const char *why) {
   lua_pushnil(L);
   lua_pushstring(L, why);
