@@ -1,7 +1,7 @@
 --- The speed of a [`Poll.run`] turn, held to a ratio and never to a clock ([`lang.speed`]): a wait on one descriptor
 --- costs about as much with hundreds of others waited on, idle, as with none. On Linux the run watches its
---- descriptors in an epoll set and a poll costs what is ready; a poll(2) over every descriptor each turn, as on macOS,
---- cost about ten times as much with 400 idle ones, so each connection a server held open slowed every request.
+--- descriptors in an epoll set, and a poll costs what is ready, not every descriptor watched: an idle connection a
+--- server holds open adds nothing to the next request's poll.
 local Clock = require("cosmic.clock")
 local Poll = require("cosmic.poll")
 local Speed = require("lang.speed")

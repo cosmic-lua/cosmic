@@ -411,6 +411,35 @@ local function test_a_number_another_file_is_put_on_under_a_wait_is_that_file()
   assert(woke, "the wait ended once the file put on its number was written to")
 end
 
+--- A program that puts a file on the number the run's epoll instance took (the lowest free from 256) takes it from
+--- the run, which then waits as before and does not close that file at the end.
+local function test_a_file_put_on_the_runs_own_number_leaves_the_run_waiting()
+  local high = 256
+  local _, _, unopened = sys.fd_flags(high)
+  if unopened == nil then Test.skip("descriptor 256 is open already") end
+  local a, b = assert(sys.pipe()), assert(sys.pipe())
+  local woke: boolean = false
+  Poll.run(function()
+    local waiter = Poll.spawn(function()
+      local ok, _ = Poll.readable(a.reader, Clock.seconds(30))
+      woke = ok == true
+    end)
+    assert(Clock.sleep(0))
+    assert(Clock.sleep(0))
+    assert(sys.dup2(b.reader, high))
+    assert(Clock.sleep(Clock.ms(10)))
+    assert(sys.write(a.writer, "y") == 1)
+    local _, _ = waiter:join(Clock.seconds(5))
+    waiter:cancel()
+  end)
+  local still, _, _ = sys.fd_flags(high)
+  for _, fd in ipairs({ high, a.reader, a.writer, b.reader, b.writer }) do
+    local _, _ = sys.close(fd)
+  end
+  assert(woke, "the wait ended once its pipe was written to")
+  assert(still ~= nil, "the run left the file on its old number open")
+end
+
 --- Two tasks waiting on one descriptor are both woken by it.
 local function test_waits_sharing_a_descriptor_are_each_answered(tmp: string)
   local reader, writer = fifo(tmp, "p")
