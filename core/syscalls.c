@@ -44,6 +44,7 @@
 #include <sys/mount.h>
 #include <stddef.h>
 #include <sys/auxv.h>
+#include <sys/epoll.h>
 #include <sys/sysinfo.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
@@ -1063,6 +1064,109 @@ COSMIC_SYSCALL(poll, 3) {
     lua_rawseti(L, -2, i + 1);
   }
   return 1;
+}
+
+#if defined(__linux__)
+/* The epoll events of a POLL* mask, and back: the values agree on Linux,
+ * and are mapped all the same, so nothing rests on that. */
+static uint32_t epoll_events_of (lua_Integer mask) {
+  uint32_t events = 0;
+  if (mask & POLLIN) events |= EPOLLIN;
+  if (mask & POLLPRI) events |= EPOLLPRI;
+  if (mask & POLLOUT) events |= EPOLLOUT;
+  if (mask & POLLRDHUP) events |= EPOLLRDHUP;
+  return events;
+}
+
+static lua_Integer poll_mask_of (uint32_t events) {
+  lua_Integer mask = 0;
+  if (events & EPOLLIN) mask |= POLLIN;
+  if (events & EPOLLPRI) mask |= POLLPRI;
+  if (events & EPOLLOUT) mask |= POLLOUT;
+  if (events & EPOLLRDHUP) mask |= POLLRDHUP;
+  if (events & EPOLLERR) mask |= POLLERR;
+  if (events & EPOLLHUP) mask |= POLLHUP;
+  return mask;
+}
+#endif
+
+/* The least number `epoll_create` gives an instance where it can. */
+#define EPOLL_FLOOR 256
+
+COSMIC_SYSCALL(epoll_create, 0) {
+#if defined(__linux__)
+  int fd = epoll_create1(EPOLL_CLOEXEC);
+  if (fd < 0) return cosmic_fail(L, errno);
+  /* Moved above the low numbers a program's own descriptors take, so a
+   * number it closed is not reused by the instance: a wait on that
+   * number still finds it closed. Kept where it is when it cannot be. */
+  int high = fcntl(fd, F_DUPFD_CLOEXEC, EPOLL_FLOOR);
+  if (high >= 0) {
+    close(fd);
+    fd = high;
+  }
+  lua_pushinteger(L, fd);
+  return 1;
+#else
+  return cosmic_fail(L, ENOSYS);
+#endif
+}
+
+COSMIC_SYSCALL(epoll_ctl, 5) {
+  static const char *const ops[] = {"add", "mod", "del", NULL};
+  int epfd = cosmic_checkfd(L, 1);
+  int op = luaL_checkoption(L, 2, NULL, ops);
+  int fd = cosmic_checkfd(L, 3);
+  lua_Integer mask = luaL_checkinteger(L, 4);
+  lua_Integer tag = luaL_checkinteger(L, 5);
+  if (mask < 0 || mask > SHRT_MAX) return luaL_argerror(L, 4, "mask is out of range");
+  if (tag < 0 || tag > UINT32_MAX) return luaL_argerror(L, 5, "tag is out of range");
+#if defined(__linux__)
+  struct epoll_event event;
+  memset(&event, 0, sizeof event);
+  event.events = epoll_events_of(mask);
+  event.data.u64 = (uint64_t)fd | (uint64_t)tag << 32;
+  int how = op == 0 ? EPOLL_CTL_ADD : op == 1 ? EPOLL_CTL_MOD : EPOLL_CTL_DEL;
+  if (epoll_ctl(epfd, how, fd, &event) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+#else
+  (void)epfd;
+  (void)op;
+  (void)fd;
+  return cosmic_fail_effect(L, ENOSYS);
+#endif
+}
+
+/* At most this many descriptors come back from one wait; the rest stay
+ * ready for the next, as epoll's own list keeps them. */
+#define EPOLL_WAIT_MOST 256
+
+COSMIC_SYSCALL(epoll_wait, 2) {
+  int epfd = cosmic_checkfd(L, 1);
+  lua_Integer timeout = luaL_checkinteger(L, 2);
+  if (timeout < -1 || timeout > INT_MAX) return luaL_argerror(L, 2, "timeout is out of range");
+#if defined(__linux__)
+  struct epoll_event events[EPOLL_WAIT_MOST];
+  int ready = epoll_wait(epfd, events, EPOLL_WAIT_MOST, (int)timeout);
+  /* An interrupted wait is a wait that found nothing, as for `poll`. */
+  if (ready < 0) {
+    if (errno != EINTR) return cosmic_fail(L, errno);
+    ready = 0;
+  }
+  lua_createtable(L, ready * 3, 0);
+  for (int i = 0; i < ready; i++) {
+    lua_pushinteger(L, (lua_Integer)(events[i].data.u64 & 0xFFFFFFFFu));
+    lua_rawseti(L, -2, 3 * i + 1);
+    lua_pushinteger(L, (lua_Integer)(events[i].data.u64 >> 32));
+    lua_rawseti(L, -2, 3 * i + 2);
+    lua_pushinteger(L, poll_mask_of(events[i].events));
+    lua_rawseti(L, -2, 3 * i + 3);
+  }
+  return 1;
+#else
+  (void)epfd;
+  return cosmic_fail(L, ENOSYS);
+#endif
 }
 
 COSMIC_SYSCALL(ignore_sigpipe, 0) {
