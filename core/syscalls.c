@@ -1076,6 +1076,11 @@ static uint32_t epoll_events_of (lua_Integer mask) {
   if (mask & POLLPRI) events |= EPOLLPRI;
   if (mask & POLLOUT) events |= EPOLLOUT;
   if (mask & POLLRDHUP) events |= EPOLLRDHUP;
+  if (mask & POLLRDNORM) events |= EPOLLRDNORM;
+  if (mask & POLLRDBAND) events |= EPOLLRDBAND;
+  if (mask & POLLWRNORM) events |= EPOLLWRNORM;
+  if (mask & POLLWRBAND) events |= EPOLLWRBAND;
+  if (mask & POLLMSG) events |= EPOLLMSG;
   return events;
 }
 
@@ -1085,6 +1090,11 @@ static lua_Integer poll_mask_of (uint32_t events) {
   if (events & EPOLLPRI) mask |= POLLPRI;
   if (events & EPOLLOUT) mask |= POLLOUT;
   if (events & EPOLLRDHUP) mask |= POLLRDHUP;
+  if (events & EPOLLRDNORM) mask |= POLLRDNORM;
+  if (events & EPOLLRDBAND) mask |= POLLRDBAND;
+  if (events & EPOLLWRNORM) mask |= POLLWRNORM;
+  if (events & EPOLLWRBAND) mask |= POLLWRBAND;
+  if (events & EPOLLMSG) mask |= POLLMSG;
   if (events & EPOLLERR) mask |= POLLERR;
   if (events & EPOLLHUP) mask |= POLLHUP;
   return mask;
@@ -1098,9 +1108,9 @@ COSMIC_SYSCALL(epoll_create, 0) {
 #if defined(__linux__)
   int fd = epoll_create1(EPOLL_CLOEXEC);
   if (fd < 0) return cosmic_fail(L, errno);
-  /* Moved above the low numbers a program's own descriptors take, so a
-   * number it closed is not reused by the instance: a wait on that
-   * number still finds it closed. Kept where it is when it cannot be. */
+  /* Moved above the low numbers a program's own descriptors take, which
+   * it most often closes under a wait. Kept where it is when it cannot
+   * be. */
   int high = fcntl(fd, F_DUPFD_CLOEXEC, EPOLL_FLOOR);
   if (high >= 0) {
     close(fd);

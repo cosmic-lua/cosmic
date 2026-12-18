@@ -672,9 +672,10 @@ local record Loop
   mut seq: integer
   --- Set while the run closes its tasks, when nothing may start or wait.
   mut closing?: boolean
-  --- On Linux, the epoll instance its descriptors are watched in, made at the run's first poll and closed with it: a
-  --- poll then costs what is ready, not every descriptor watched, which an idle connection held open would add to.
-  --- Nil before that, and where there is none, as on macOS, where `fds` and `events` go to [`sys.poll`].
+  --- On Linux, the epoll instance its descriptors are watched in, made at the run's first poll and closed with it (one
+  --- whose number a program took is not the run's to close): a poll then costs what is ready, not every descriptor
+  --- watched, which an idle connection held open would add to. Nil before that, and where there is none, as on macOS,
+  --- where `fds` and `events` go to [`sys.poll`].
   mut epoll?: integer
   --- The process that made `epoll`: a child forked during the run would share the instance, and makes its own.
   mut epoll_pid?: integer
@@ -1161,6 +1162,19 @@ local function epoll_of(loop: Loop): integer?
     local _, _ = sys.close(epoll)
   end
   local made, _, _ = sys.epoll_create()
+  -- A number closed under a wait is the run's to answer as closed, as poll(2) does: the instance is made again while
+  -- it took one, each held until the next is made so none takes the same number.
+  local held: mut {integer} = {}
+  while made ~= nil and loop.watched[made] ~= nil do
+    held[#held + 1] = made
+    local again, _, _ = sys.epoll_create()
+    made = again
+  end
+  for _, fd in ipairs(held) do
+    local _, _ = sys.close(fd)
+  end
+  -- The run's own closes, which the next poll would read as a program's close of the new instance's number.
+  local _ = sys.epoll_closed()
   if made == nil then
     loop.epoll_none, loop.dirty = true, {}
     return nil

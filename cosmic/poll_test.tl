@@ -440,6 +440,87 @@ local function test_a_file_put_on_the_runs_own_number_leaves_the_run_waiting()
   assert(still ~= nil, "the run left the file on its old number open")
 end
 
+--- How many of the descriptors from 256 to 1023 are open: where the run's epoll instances go.
+local function high_open(): integer
+  local count = 0
+  for fd = 256, 1023 do
+    local flags, _, _ = sys.fd_flags(fd)
+    if flags ~= nil then count = count + 1 end
+  end
+  return count
+end
+
+--- More numbers closed between two polls than are noted make the run's epoll set again, and the old one is closed:
+--- rounds of it leave no instance open past the run.
+local function test_a_set_made_again_closes_the_old_one()
+  local a = assert(sys.pipe())
+  local before = high_open()
+  Poll.run(function()
+    local waiter = Poll.spawn(function() local _, _ = Poll.readable(a.reader, Clock.seconds(30)) end)
+    assert(Clock.sleep(0))
+    assert(Clock.sleep(0))
+    for _ = 1, 5 do
+      for _ = 1, 300 do
+        local ends = assert(sys.pipe())
+        local _, _ = sys.close(ends.reader)
+        local _, _ = sys.close(ends.writer)
+      end
+      assert(Clock.sleep(0))
+      assert(Clock.sleep(0))
+    end
+    waiter:cancel()
+  end)
+  local after = high_open()
+  local _, _ = sys.close(a.reader)
+  local _, _ = sys.close(a.writer)
+  assert(after == before, "open from 256: " .. tostring(before) .. " before the run, " .. tostring(after) .. " after")
+end
+
+--- A waited number closed under its wait, where the run then makes its epoll set again on the lowest free number from
+--- 256, still ends the wait as closed: the set takes another number.
+local function test_a_set_made_again_takes_no_number_closed_under_a_wait()
+  local high = 256
+  local _, _, unopened = sys.fd_flags(high)
+  if unopened == nil then Test.skip("descriptor 256 is open already") end
+  local a = assert(sys.pipe())
+  local _, _, refused = sys.dup2(a.reader, high)
+  if refused ~= nil then Test.skip("descriptor 256 is past the limit") end
+  local woke: boolean = false
+  Poll.run(function()
+    local waiter = Poll.spawn(function()
+      local ok, _ = Poll.readable(high, Clock.seconds(30))
+      woke = ok == true
+    end)
+    assert(Clock.sleep(0))
+    assert(Clock.sleep(0))
+    local _, _ = sys.close(high)
+    for _ = 1, 300 do
+      local ends = assert(sys.pipe())
+      local _, _ = sys.close(ends.reader)
+      local _, _ = sys.close(ends.writer)
+    end
+    local _, _ = waiter:join(Clock.seconds(5))
+    waiter:cancel()
+  end)
+  local _, _ = sys.close(a.reader)
+  local _, _ = sys.close(a.writer)
+  assert(woke, "the wait on the closed number ended")
+end
+
+--- A wait for a POLL* event past POLLIN and POLLOUT (POLLRDNORM, 0x40 on Linux) is answered as poll(2) answers it.
+local function test_a_wait_for_rdnorm_is_answered()
+  local a = assert(sys.pipe())
+  assert(sys.write(a.writer, "x") == 1)
+  local ok: boolean? = nil
+  Poll.run(function()
+    local done, _ = Poll.wait(a.reader, 0x40, Clock.seconds(5))
+    ok = done
+  end)
+  local _, _ = sys.close(a.reader)
+  local _, _ = sys.close(a.writer)
+  assert(ok == true, "the wait for POLLRDNORM ended with the pipe readable")
+end
+
 --- Two tasks waiting on one descriptor are both woken by it.
 local function test_waits_sharing_a_descriptor_are_each_answered(tmp: string)
   local reader, writer = fifo(tmp, "p")
