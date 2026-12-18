@@ -948,10 +948,10 @@ pub fn build(b: *std.Build) void {
             );
             vendor_libs.dependOn(&lib_out.step);
         }
-        const vendor = if (prebuilt_dir != null and std.mem.eql(u8, t.name, host_name))
+        const vendor = vendorLinked(b, resolved, release_configuration, if (prebuilt_dir != null and std.mem.eql(u8, t.name, host_name))
             prebuiltVendor(b, prebuilt_dir.?)
         else
-            emitted(b, compiled);
+            emitted(b, compiled));
         const exe = observedCore(b, mapper, cores, t, release_configuration, resolved, sources, vendor);
         const out = b.addInstallFile(
             exe.getEmittedBin(),
@@ -1898,7 +1898,8 @@ fn vendorLibraries(
     // VM can inline across them: the table, string and call paths
     // lvm.c takes into ltable.c, lstring.c and ldo.c. On an x86_64 Linux core with LTO off, a Lua benchmark ran
     // 8% slower than with LTO, and 1.8% slower with Lua as one file.
-    // Where LTO runs, it already does this and one file gains nothing;
+    // (Both against a whole-core LTO, before [`vendorLinked`].) Where LTO
+    // runs, it already inlines across them and one file gains nothing;
     // the checked core compiles each file as written.
     if (!configuration.sanitize and !linkTimeOptimized(target.result, configuration)) {
         var text: std.ArrayList(u8) = .empty;
@@ -2277,6 +2278,47 @@ fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const std
     return out;
 }
 
+/// The vendored libraries `archives` as a core links them. Where they are
+/// optimized at link time ([`linkTimeOptimized`]), that is one object:
+/// every archive's bitcode linked whole into one relocatable (`ld.lld -r`),
+/// with LTO at the level zig gives a core's own link. It is built once per
+/// target and set of archives, and every core of that target links it as
+/// native code: both links of an observed core and the test fixture's
+/// hooked core. LTO of the group was the time of each core link (about a
+/// minute on one CPU), and a core's own C, compiled `-fno-lto`, could not
+/// be optimized with it anyway, so an edit to it no longer runs LTO
+/// again. The object keeps every global symbol, as a relocatable link must,
+/// so LTO inlines across the libraries but cannot internalize them: no
+/// whole-program dead-code or constant propagation. Measured on x86_64
+/// against a whole-core LTO (2026-12-18): the core is 2.4% larger (.text
+/// +206 KB), and 71 benchmarks of json, sqlite, bigint, compress, hash,
+/// string, csv, diff, cbor, xml and regex had a geometric mean of 0.992x
+/// the time. The core's link still drops what nothing reaches, one
+/// section at a time. Elsewhere the archives are linked as they are.
+fn vendorLinked(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    configuration: Configuration,
+    archives: []const std.Build.LazyPath,
+) []const std.Build.LazyPath {
+    if (!linkTimeOptimized(target.result, configuration)) return archives;
+    const emulation = switch (target.result.cpu.arch) {
+        .x86_64 => "elf_x86_64",
+        .aarch64 => "aarch64linux",
+        else => @panic("build.zig: vendorLinked names no LLD emulation for this architecture"),
+    };
+    // zig's own flags for an LTO link of a ReleaseFast core (`zig build-exe
+    // -flto --verbose-link`): the same optimization level and float ABI.
+    const link = b.addSystemCommand(&.{ b.graph.zig_exe, "ld.lld", "-r", "--error-limit=0", "-mllvm", "-float-abi=hard", "--lto-O3", "-O3", "-m", emulation, "-o" });
+    const object = link.addOutputFileArg("cosmic-vendor.o");
+    link.addArg("--whole-archive");
+    for (archives) |archive| link.addFileArg(archive);
+    link.addArg("--no-whole-archive");
+    const out = b.allocator.alloc(std.Build.LazyPath, 1) catch @panic("OOM");
+    out[0] = object;
+    return out;
+}
+
 /// The archives of [`vendor_library_names`] in `dir`, a directory of a
 /// bundle internal/build/vendor_libs.tl unpacked and checked: what the host's release
 /// core links in place of the libraries it would compile. `dir` is named by
@@ -2383,10 +2425,10 @@ fn harden(b: *std.Build, mod: *std.Build.Module, configuration: Configuration, c
     };
 }
 
-/// The release core's vendored libraries are linked with LTO on Linux, where
-/// zig links with LLD. Zig's Mach-O linker cannot do LTO ("LTO requires using
-/// LLD"), so the macOS cores are not. The checked core is not either: its
-/// sanitizers want each file as written.
+/// The release core's vendored libraries are optimized together at link time
+/// on Linux, where zig links with LLD ([`vendorLinked`]). Zig's Mach-O linker
+/// cannot do LTO ("LTO requires using LLD"), so the macOS cores are not. The
+/// checked core is not either: its sanitizers want each file as written.
 fn linkTimeOptimized(target: std.Target, configuration: Configuration) bool {
     return !configuration.sanitize and target.os.tag == .linux;
 }
@@ -2489,14 +2531,16 @@ fn core(
         mod.addCSourceFile(.{ .file = execMdwe(b, target, sources.own), .flags = &.{ "-std=c11", debug_dir, "-fno-lto" } });
         mod.addCMacro("COSMIC_EXEC_MDWE", "1");
     }
-    // As archives, not `linkLibrary`, which would add each library's (empty)
+    // As archives (or, where LTO runs, the one object [`vendorLinked`] makes
+    // of them), not `linkLibrary`, which would add each library's (empty)
     // tree of installed headers to the include path of every file here.
     for (vendor) |library| mod.addObjectFile(library);
 
     // `-fno-lto`: a native object LTO cannot see into. The coverage check
     // compares a core's two links block by block, and LTO inlines the core's
     // own C differently when the map beside it changes; the vendored
-    // libraries, which hold the time, are still optimized together.
+    // libraries, which hold the time, are optimized together, once, before
+    // any core links them ([`vendorLinked`]).
     const core_flags = own_c ++ [_][]const u8{
         "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
         "-fno-lto",
@@ -2547,7 +2591,10 @@ fn core(
         .name = "cosmic-core",
         .root_module = mod,
     });
-    if (linkTimeOptimized(target.result, configuration)) exe.lto = .full;
+    // No LTO in the core's link: the vendored group had it already
+    // ([`vendorLinked`]), the core's own C is `-fno-lto`, and with it on
+    // zig would build libc as bitcode and optimize it at every link.
+    exe.lto = .none;
     // A release core on Linux is a static PIE, so ASLR moves its code and
     // data as it moves the stack's; on macOS every executable is one.
     if (!configuration.sanitize and target.result.os.tag == .linux) exe.pie = true;
