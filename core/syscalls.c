@@ -1101,6 +1101,54 @@ static lua_Integer poll_mask_of (uint32_t events) {
 }
 #endif
 
+/* The numbers an epoll instance was made on or added under
+ * (`epoll_create`, `epoll_ctl` "add"), up to WATCHED_BITS, which
+ * [`cosmic_fd_closed`] notes when they close: what other numbers do is no
+ * set's concern, so a turn that closes many files the run never waited on
+ * notes none of them. A number past WATCHED_BITS is always noted. */
+#define WATCHED_BITS 65536
+static uint64_t watched_bits[WATCHED_BITS / 64];
+
+#if defined(__linux__)
+static void watch_bit (int fd) {
+  if (fd < 0 || fd >= WATCHED_BITS) return;
+  watched_bits[fd / 64] |= (uint64_t)1 << (fd % 64);
+}
+#endif
+
+/* The watched numbers closed since `epoll_closed` last read them, each
+ * once until it is watched again, at most CLOSED_MOST: `closed_count`
+ * past that says more were closed than are kept. */
+#define CLOSED_MOST 4096
+static int closed_numbers[CLOSED_MOST];
+static int closed_count;
+
+void cosmic_fd_closed (int fd) {
+  if (fd < 0) return;
+  if (fd < WATCHED_BITS) {
+    uint64_t bit = (uint64_t)1 << (fd % 64);
+    if ((watched_bits[fd / 64] & bit) == 0) return;
+    watched_bits[fd / 64] &= ~bit;
+  }
+  if (closed_count < CLOSED_MOST) closed_numbers[closed_count] = fd;
+  if (closed_count <= CLOSED_MOST) closed_count++;
+}
+
+COSMIC_SYSCALL(epoll_closed, 0) {
+  if (closed_count > CLOSED_MOST) {
+    closed_count = 0;
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+  lua_createtable(L, closed_count, 0);
+  for (int i = 0; i < closed_count; i++) {
+    lua_pushinteger(L, closed_numbers[i]);
+    lua_rawseti(L, -2, i + 1);
+  }
+  closed_count = 0;
+  return 1;
+}
+
 /* The least number `epoll_create` gives an instance where it can. */
 #define EPOLL_FLOOR 256
 
@@ -1116,6 +1164,7 @@ COSMIC_SYSCALL(epoll_create, 0) {
     close(fd);
     fd = high;
   }
+  watch_bit(fd);
   lua_pushinteger(L, fd);
   return 1;
 #else
@@ -1139,6 +1188,7 @@ COSMIC_SYSCALL(epoll_ctl, 5) {
   event.data.u64 = (uint64_t)fd | (uint64_t)tag << 32;
   int how = op == 0 ? EPOLL_CTL_ADD : op == 1 ? EPOLL_CTL_MOD : EPOLL_CTL_DEL;
   if (epoll_ctl(epfd, how, fd, &event) != 0) return cosmic_fail_effect(L, errno);
+  if (how == EPOLL_CTL_ADD) watch_bit(fd);
   return cosmic_ok(L);
 #else
   (void)epfd;
@@ -1146,33 +1196,6 @@ COSMIC_SYSCALL(epoll_ctl, 5) {
   (void)fd;
   return cosmic_fail_effect(L, ENOSYS);
 #endif
-}
-
-/* The numbers [`cosmic_fd_closed`] was told of since `epoll_closed` last
- * read them, at most CLOSED_MOST: `closed_count` past that says more
- * were closed than are kept. */
-#define CLOSED_MOST 256
-static int closed_numbers[CLOSED_MOST];
-static int closed_count;
-
-void cosmic_fd_closed (int fd) {
-  if (closed_count < CLOSED_MOST) closed_numbers[closed_count] = fd;
-  if (closed_count <= CLOSED_MOST) closed_count++;
-}
-
-COSMIC_SYSCALL(epoll_closed, 0) {
-  if (closed_count > CLOSED_MOST) {
-    closed_count = 0;
-    lua_pushboolean(L, 0);
-    return 1;
-  }
-  lua_createtable(L, closed_count, 0);
-  for (int i = 0; i < closed_count; i++) {
-    lua_pushinteger(L, closed_numbers[i]);
-    lua_rawseti(L, -2, i + 1);
-  }
-  closed_count = 0;
-  return 1;
 }
 
 /* At most this many descriptors come back from one wait; the rest stay

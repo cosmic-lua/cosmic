@@ -1226,7 +1226,7 @@ COSMIC_SYSCALL(poll, 3);
 COSMIC_SYSCALL(epoll_create, 0);
 
 /*
- * --- Adds `fd` to the set of the epoll instance `epfd` ("add"), changes what it is watched for ("mod"), or takes it out ("del"): watched for the POLL* events of `events` (POLLIN, POLLOUT, POLLPRI, POLLRDHUP; POLLERR and POLLHUP always), level-triggered, as `poll` watches. `tag` (0 to 2^32-1) comes back with each of its events, so a caller tells the descriptor it added from one of the same number added before and closed without a "del", whose events the instance may still report: it keeps a descriptor until the file it named is closed everywhere, a copy in a child included. A regular file or a directory is refused, EPERM, which `poll` reports ready instead; a descriptor not open, EBADF; one added twice, EEXIST; "mod" or "del" of one not in the set, ENOENT. ENOSYS but on Linux.
+ * --- Adds `fd` to the set of the epoll instance `epfd` ("add"), changes what it is watched for ("mod"), or takes it out ("del"): watched for the POLL* events of `events` (POLLIN, POLLOUT, POLLPRI, POLLRDHUP, POLLRDNORM, POLLRDBAND, POLLWRNORM, POLLWRBAND, POLLMSG; POLLERR and POLLHUP always), level-triggered, as `poll` watches. `tag` (0 to 2^32-1) comes back with each of its events, so a caller tells the descriptor it added from one of the same number added before and closed without a "del", whose events the instance may still report: it keeps a descriptor until the file it named is closed everywhere, a copy in a child included. A regular file or a directory is refused, EPERM, which `poll` reports ready instead; a descriptor not open, EBADF; one added twice, EEXIST; "mod" or "del" of one not in the set, ENOENT. ENOSYS but on Linux.
  * ---@param epfd integer the instance, from `epoll_create`
  * ---@param op string "add", "mod" or "del"
  * ---@param fd integer the descriptor
@@ -1249,7 +1249,7 @@ COSMIC_SYSCALL(epoll_ctl, 5);
 COSMIC_SYSCALL(epoll_wait, 2);
 
 /*
- * --- The descriptor numbers closed (`close`, a socket's close) or made another file's (`dup2`) since the last call, in the order they were, for a caller that keeps an epoll set: the set keeps a closed descriptor's file while it is open elsewhere, and does not watch a file that took a number it watched, where `poll` answers by the number. Past 256 numbers it is false instead, and the caller makes its set again. A process's own count, which a forked child starts with.
+ * --- The numbers an epoll instance was made on or added under (`epoll_create`, `epoll_ctl` "add") that were closed (`close`, a socket's close) or made another file's (`dup2`) since the last call, each once, in the order they were: the set keeps a closed descriptor's file while it is open elsewhere, and does not watch a file that took a number it watched, where `poll` goes by the number. Past 4096 numbers it is false instead, and the caller makes its set again. The read empties the list for the whole process, so one caller keeps it: cosmic/poll.tl's run. A forked child starts with its parent's.
  * ---@return {integer}|boolean closed the numbers, oldest first, or false where more were closed than are kept
  */
 COSMIC_SYSCALL(epoll_closed, 0);
