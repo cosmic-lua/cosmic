@@ -1218,7 +1218,7 @@ COSMIC_SYSCALL(fd_status, 1);
 COSMIC_SYSCALL(poll, 3);
 
 /*
- * --- A new epoll instance, closed on exec, numbered 256 or above where the descriptor limit allows (so a number the caller closed is not taken by it), for a caller that watches many descriptors and would not hand them all to `poll` on every wait: Linux only, ENOSYS elsewhere. An instance is shared with a child that forks, which then changes the parent's set: a caller that may fork makes one of its own in the child.
+ * --- A new epoll instance, closed on exec, numbered 256 or above where the descriptor limit allows (above the low numbers a program's own descriptors take), for a caller that watches many descriptors and would not hand them all to `poll` on every wait: Linux only, ENOSYS elsewhere. An instance is shared with a child that forks, which then changes the parent's set: a caller that may fork makes one of its own in the child.
  * ---@return integer|nil fd the instance's descriptor, or nil on failure
  * ---@return string error what went wrong, when fd is nil
  * ---@return integer errno the error number, when fd is nil
