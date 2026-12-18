@@ -87,6 +87,10 @@ local record testing
   --- those exact roots were asked for, or again once dropped for newer ones.
   chosen_reads: function(): integer
 
+  --- How many certificates the store core/trust.c keeps for `pem`, a request's own roots as PEM, holds, or nil where it
+  --- makes none: no certificate, a block that is not one, or PEM it cannot read to the end.
+  chosen_store: function(pem: string): integer?
+
   --- The running executable's path, as the core finds it for itself
   --- when given a buffer of `room` bytes (1 to 4096), or nil when it
   --- says the path does not fit.

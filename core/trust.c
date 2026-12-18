@@ -521,29 +521,36 @@ lua_Integer cosmic_trust_chosen_reads;
 #endif
 
 /* A store of every certificate of `pem`, with the flags the trust store
- * and curl's own store of a blob have, or NULL when one cannot be read
- * or added, or there is none: curl refused such a blob too. */
+ * and curl's own store of a blob have, or NULL. Stricter than curl's
+ * read of a blob: every block must be a CERTIFICATE that reads as
+ * strictly as the trust store's own roots ([`read_der`]), and anything
+ * but the clean end of the PEM -- a block that is not closed or not
+ * base64, an allocation that failed -- refuses the whole of it, never
+ * keeps the certificates read before. */
 static X509_STORE *store_of_pem (const char *pem, size_t len) {
   if (len == 0 || len > INT_MAX) return NULL;
+  ERR_clear_error();
   X509_STORE *store = X509_STORE_new();
   BIO *in = BIO_new_mem_buf(pem, (int)len);
   bool ok = store != NULL && in != NULL &&
     X509_STORE_set_flags(store, X509_V_FLAG_TRUSTED_FIRST | X509_V_FLAG_PARTIAL_CHAIN);
   int added = 0;
   while (ok) {
-    bool found;
-    X509 *crt = cosmic_x509_next_pem(in, &found);
-    if (crt == NULL) {
-      /* The end of the PEM, or a block that is not a certificate this
-       * stack reads: the transfer's roots are refused, not cut short. */
-      ok = !found;
+    char *name = NULL;
+    char *header = NULL;
+    unsigned char *der = NULL;
+    long der_len = 0;
+    if (!PEM_read_bio(in, &name, &header, &der, &der_len)) {
+      uint32_t code = ERR_peek_last_error();
+      ok = ERR_GET_LIB(code) == ERR_LIB_PEM && ERR_GET_REASON(code) == PEM_R_NO_START_LINE;
       break;
     }
-    if (X509_STORE_add_cert(store, crt) == 1) {
-      added++;
-    } else {
-      ok = false;
-    }
+    X509 *crt = strcmp(name, "CERTIFICATE") == 0 && der_len > 0 ? read_der(der, (size_t)der_len) : NULL;
+    OPENSSL_free(name);
+    OPENSSL_free(header);
+    OPENSSL_free(der);
+    ok = crt != NULL && X509_STORE_add_cert(store, crt) == 1;
+    if (ok) added++;
     X509_free(crt);
   }
   BIO_free(in);
