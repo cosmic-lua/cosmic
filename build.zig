@@ -948,10 +948,14 @@ pub fn build(b: *std.Build) void {
             );
             vendor_libs.dependOn(&lib_out.step);
         }
-        const vendor = if (prebuilt_dir != null and std.mem.eql(u8, t.name, host_name))
+        const archives = if (prebuilt_dir != null and std.mem.eql(u8, t.name, host_name))
             prebuiltVendor(b, prebuilt_dir.?)
         else
             emitted(b, compiled);
+        const vendor: []const std.Build.LazyPath = if (linkTimeOptimized(resolved.result, release_configuration))
+            b.allocator.dupe(std.Build.LazyPath, &.{vendorGroup(b, resolved, archives)}) catch @panic("OOM")
+        else
+            archives;
         const exe = observedCore(b, mapper, cores, t, release_configuration, resolved, sources, vendor);
         const out = b.addInstallFile(
             exe.getEmittedBin(),
@@ -2391,6 +2395,37 @@ fn linkTimeOptimized(target: std.Target, configuration: Configuration) bool {
     return !configuration.sanitize and target.os.tag == .linux;
 }
 
+/// The vendored libraries `vendor` of an LTO core, optimized together once
+/// into one native relocatable object (`ld.lld -r`, as the Linux kernel
+/// links vmlinux.o), which every link of the core takes in their place.
+/// Each link of a core (both links of an observed core, and the hooked
+/// core) would otherwise run the same full LTO over the same bitcode:
+/// about a minute each, after any edit to the core's own C, which is
+/// `-fno-lto` and so never part of it. The step is keyed by the archives'
+/// bytes, so it runs again only when a vendored library does.
+///
+/// Every archive member is taken (`--whole-archive`): a relocatable link
+/// has nothing undefined to pull members for. LTO keeps each global, as a
+/// later link may call it, so a function no caller in the group needs is
+/// still compiled, and the core's link drops it by section; a function only
+/// the group calls is no longer inlined as the last call of a local one.
+/// lld runs LTO code generation with the relocation model of the modules
+/// (`-r` sets none of its own), so the bitcode must be position-independent,
+/// as zig compiles it, or the core's static PIE link refuses its
+/// relocations.
+fn vendorGroup(b: *std.Build, target: std.Build.ResolvedTarget, vendor: []const std.Build.LazyPath) std.Build.LazyPath {
+    const emulation = switch (target.result.cpu.arch) {
+        .x86_64 => "elf_x86_64",
+        .aarch64 => "aarch64linux",
+        else => @panic("no ELF emulation for this target's vendored group"),
+    };
+    // The LTO options zig gives the core's own link (`--verbose-link`).
+    const link = b.addSystemCommand(&.{ b.graph.zig_exe, "ld.lld", "-r", "-m", emulation, "-mllvm", "-float-abi=hard", "--lto-O3", "-O3", "--whole-archive" });
+    for (vendor) |library| link.addFileArg(library);
+    link.addArgs(&.{ "--no-whole-archive", "-o" });
+    return link.addOutputFileArg("cosmic-vendor.o");
+}
+
 /// A C file defining `cosmic_exec_mdwe_program`, the bytes of
 /// core/exec_mdwe.c built for `target`'s architecture, and
 /// `cosmic_exec_mdwe_size`: a freestanding static executable of about a
@@ -2496,7 +2531,8 @@ fn core(
     // `-fno-lto`: a native object LTO cannot see into. The coverage check
     // compares a core's two links block by block, and LTO inlines the core's
     // own C differently when the map beside it changes; the vendored
-    // libraries, which hold the time, are still optimized together.
+    // libraries, which hold the time, are still optimized together, once
+    // ([`vendorGroup`]).
     const core_flags = own_c ++ [_][]const u8{
         "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
         "-fno-lto",
@@ -2547,6 +2583,9 @@ fn core(
         .name = "cosmic-core",
         .root_module = mod,
     });
+    // Still LTO where the vendored group is one native object: zig builds
+    // musl's libc as bitcode for an LTO link, and the few members a core
+    // takes are optimized here, in a few seconds.
     if (linkTimeOptimized(target.result, configuration)) exe.lto = .full;
     // A release core on Linux is a static PIE, so ASLR moves its code and
     // data as it moves the stack's; on macOS every executable is one.
