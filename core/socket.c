@@ -388,6 +388,7 @@ static int released (struct owned *owned) {
     owned->directory = -1;
   }
   if (owned->fd >= 0) {
+    cosmic_fd_closed(owned->fd);
     if (close(owned->fd) != 0 && failure == 0) failure = errno;
     owned->fd = -1;
   }

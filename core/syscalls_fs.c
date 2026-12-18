@@ -592,6 +592,8 @@ COSMIC_SYSCALL(open_temporary, 2) {
 
 COSMIC_SYSCALL(close, 1) {
   int fd = cosmic_checkfd(L, 1);
+  /* Closed even where close fails, as Linux closes it on EINTR. */
+  cosmic_fd_closed(fd);
   if (close(fd) != 0) {
     return cosmic_fail_effect(L, errno);
   }

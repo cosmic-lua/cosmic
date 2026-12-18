@@ -327,40 +327,88 @@ local function test_a_hang_up_or_a_closed_descriptor_ends_a_wait(tmp: string)
   local _, _ = sys.close(closed_writer)
 end
 
---- A descriptor closed under a wait without [`Poll.closing`], its file still open as another descriptor: the run
---- outlives the closing module's slip. Its number, taken by a new pipe, is waited on anew, and the old file, readable,
---- wakes no wait on the new one.
-local function test_a_number_closed_under_a_wait_and_opened_again_is_waited_on_anew()
+--- A descriptor closed under a wait without [`Poll.closing`] still ends the wait, as poll(2) answers a closed number,
+--- whether its file is closed with it or still open as another descriptor.
+local function test_a_descriptor_closed_under_a_wait_ends_it()
+  for _, keep in ipairs({ false, true }) do
+    local ends = assert(sys.pipe())
+    local kept = if keep then assert(sys.dup(ends.reader)) else nil end
+    local woke: boolean = false
+    Poll.run(function()
+      local waiter = Poll.spawn(function()
+        local ok, _ = Poll.readable(ends.reader, Clock.seconds(30))
+        woke = ok == true
+      end)
+      assert(Clock.sleep(0))
+      assert(Clock.sleep(0))
+      local _, _ = sys.close(ends.reader)
+      local _, _ = waiter:join(Clock.seconds(5))
+      waiter:cancel()
+    end)
+    local _, _ = sys.close(ends.writer)
+    if kept ~= nil then local _, _ = sys.close(kept) end
+    assert(woke, "a wait on a closed descriptor ended (its file kept: " .. tostring(keep) .. ")")
+  end
+end
+
+--- A number closed under a wait whose file is still open elsewhere, taken by a new pipe in the same turn and waited
+--- on again for the same events, is watched as the new pipe: what is written to it wakes the new wait.
+local function test_a_number_closed_and_opened_again_under_a_wait_is_the_new_file()
   local first = assert(sys.pipe())
   local kept = assert(sys.dup(first.reader))
   local number = first.reader
   local second: sys.Pipe? = nil
+  local woke: boolean = false
   Poll.run(function()
-    local waiter = Poll.spawn(function() local _, _ = Poll.readable(number, Clock.seconds(30)) end)
+    local old = Poll.spawn(function() local _, _ = Poll.readable(number, Clock.seconds(30)) end)
     assert(Clock.sleep(0))
     assert(Clock.sleep(0))
     local _, _ = sys.close(number)
-    waiter:cancel()
-    assert(waiter:join(Clock.seconds(5)))
-    assert(sys.write(first.writer, "x") == 1)
     local ends = assert(sys.pipe())
     second = ends
-    assert(sys.set_nonblocking(ends.reader, true))
-    if ends.reader ~= number then return end
-    local woke = Poll.spawn(function()
-      assert(Poll.readable(ends.reader, Clock.seconds(5)))
-      assert(sys.read(ends.reader, 16) == "y", "woken by what was written to the new pipe")
+    if ends.reader ~= number then
+      old:cancel()
+      return
+    end
+    local new = Poll.spawn(function()
+      local ok, _ = Poll.readable(ends.reader, Clock.seconds(30))
+      woke = ok == true
     end)
     assert(Clock.sleep(0))
-    assert(Clock.sleep(0))
     assert(sys.write(ends.writer, "y") == 1)
-    assert(woke:join(Clock.seconds(5)))
+    local _, _ = new:join(Clock.seconds(5))
+    new:cancel()
+    old:cancel()
   end)
   local made = assert(second)
   for _, fd in ipairs({ kept, first.writer, made.reader, made.writer }) do
     local _, _ = sys.close(fd)
   end
   if made.reader ~= number then Test.skip("the new pipe did not take the closed number") end
+  assert(woke, "the wait on the new pipe ended once it was written to")
+end
+
+--- A waited number made another file's by dup2 is watched as that file: what is written to it wakes the wait.
+local function test_a_number_another_file_is_put_on_under_a_wait_is_that_file()
+  local a, b = assert(sys.pipe()), assert(sys.pipe())
+  local woke: boolean = false
+  Poll.run(function()
+    local waiter = Poll.spawn(function()
+      local ok, _ = Poll.readable(a.reader, Clock.seconds(30))
+      woke = ok == true
+    end)
+    assert(Clock.sleep(0))
+    assert(Clock.sleep(0))
+    assert(sys.dup2(b.reader, a.reader))
+    assert(Clock.sleep(0))
+    assert(sys.write(b.writer, "y") == 1)
+    local _, _ = waiter:join(Clock.seconds(5))
+    waiter:cancel()
+  end)
+  for _, fd in ipairs({ a.reader, a.writer, b.reader, b.writer }) do
+    local _, _ = sys.close(fd)
+  end
+  assert(woke, "the wait ended once the file put on its number was written to")
 end
 
 --- Two tasks waiting on one descriptor are both woken by it.
