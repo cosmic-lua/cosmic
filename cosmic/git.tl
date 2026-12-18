@@ -1432,13 +1432,22 @@ local record Index
   --- The index file's mtime, for telling racily clean entries.
   mtime: integer
   mtime_ns: integer
+  --- Its checksum (its last 20 bytes), "" where there was no file: a writer that read it before taking the lock checks
+  --- that it is still the index it read.
+  sum: string
+end
+
+--- Whether `e`'s stat data says nothing of its content: its file changed at or after `index` was written, so a change
+--- within the same tick of the clock leaves the stat data as it was ("racily clean").
+local function racy_in(e: Entry, index: Index): boolean
+  return e.mtime > index.mtime or (e.mtime == index.mtime and e.mtime_ns >= index.mtime_ns)
 end
 
 local function read_index(path: string): (Index) | (nil, Failure)
   local data, trouble = Fs.read(path)
   if data == nil then
     if trouble.errno == sys.ENOENT then
-      return { entries = {}, version = 2, mtime = 0, mtime_ns = 0 }
+      return { entries = {}, version = 2, mtime = 0, mtime_ns = 0, sum = "" }
     end
     return nil, trouble
   end
@@ -1505,7 +1514,7 @@ local function read_index(path: string): (Index) | (nil, Failure)
     if sig == "sdir" then return refuse("a sparse index is not supported", path) end
     at = at + 8 + len
   end
-  return { entries = entries, version = version, mtime = st.mtime, mtime_ns = st.mtime_ns }
+  return { entries = entries, version = version, mtime = st.mtime, mtime_ns = st.mtime_ns, sum = sum }
 end
 
 --- The offset varint of `n`: what [`offset_varint`] reads.
@@ -1526,10 +1535,9 @@ end
 --- (TREE), the untracked cache (UNTR), the resolve-undo list (REUC), the
 --- file system monitor token (FSMN) and the entry offset tables (EOIE,
 --- IEOT) are optional, and each is a cache git rebuilds or a note that
---- no longer holds once the entries change. An entry whose mtime is not
---- before `now` (seconds) is written with size 0, so its content is
---- checked next time ("racily clean").
-local function index_bytes(entries: {Entry}, now: integer, version: integer): string
+--- no longer holds once the entries change. An entry whose path is in
+--- `smudged` is written with size 0, so its content is checked next time.
+local function index_bytes(entries: {Entry}, smudged: {string:boolean}, version: integer): string
   local compressed = version == 4
   version = 2
   if compressed then version = 4 end
@@ -1539,7 +1547,7 @@ local function index_bytes(entries: {Entry}, now: integer, version: integer): st
   local parts: mut {string} = { string.pack(">c4I4I4", "DIRC", version, #entries) }
   local previous = ""
   for _, e in ipairs(entries) do
-    local size = if e.mtime >= now then 0 else e.size end
+    local size = if smudged[e.path] == true then 0 else e.size end
     local flags = (e.flags & 0x3000) | (if #e.path < 0xFFF then #e.path else 0xFFF end)
     if e.xflags ~= 0 then flags = flags | FLAG_EXTENDED end
     local fixed = 62
@@ -1565,6 +1573,18 @@ local function index_bytes(entries: {Entry}, now: integer, version: integer): st
   end
   local body = table.concat(parts)
   return body .. Hash.digest("unsafe-sha1", body)
+end
+
+--- The paths of `entries`, carried from `index` into a new one, whose stat data `index` could not vouch for (see
+--- [`racy_in`]). The new index is written later, so its mtime would make them look clean: they are written with
+--- size 0, as git smudges them, and their content is read next time. An entry whose file was just read has stat data
+--- taken before the read, and the new index's own mtime covers it.
+local function carried_racy(entries: {Entry}, index: Index): {string:boolean}
+  local smudged: mut {string:boolean} = {}
+  for _, e in ipairs(entries) do
+    if racy_in(e, index) then smudged[e.path] = true end
+  end
+  return smudged
 end
 
 --- The offset from UTC of the local zone at `time` (Unix seconds), as
@@ -3179,8 +3199,10 @@ local class Repository is Git.Repo
 
   --- How the worktree's `path` differs from its index entry, or nil
   --- when it does not.
+  --- An entry whose file holds what it records but whose stat data did not show it is added to `fresh` with the
+  --- file's stat data.
   function worktree_change(self, e: Entry, index: Index, attrs: AttrCache,
-                           filtered: mut {string}): (Git.ChangeKind | false) | (nil, Failure)
+                           filtered: mut {string}, fresh: mut {Entry}): (Git.ChangeKind | false) | (nil, Failure)
     if e.xflags & (XFLAG_SKIP_WORKTREE | XFLAG_INTENT_TO_ADD) ~= 0 then return false end
     if e.mode == 0xE000 then return self:submodule_change(e) end
     local full = self.worktree .. "/" .. e.path
@@ -3196,7 +3218,7 @@ local class Repository is Git.Repo
         (st.mode & 0x40 ~= 0) ~= (e.mode == 0x81ED) then
       return "modified"
     end
-    local racy = e.mtime > index.mtime or (e.mtime == index.mtime and e.mtime_ns >= index.mtime_ns)
+    local racy = racy_in(e, index)
     local same_stat = e.mtime == st.mtime & U32 and e.mtime_ns == st.mtime_ns & U32 and
       e.size == st.size & U32 and e.ino == st.ino & U32 and e.ctime == st.ctime & U32
     if same_stat and not racy then return false end
@@ -3204,8 +3226,16 @@ local class Repository is Git.Repo
     if seen == nil then return nil, trouble end
     local now = seen.recorded
     if now == nil then return "deleted" end
-    -- Where the index holds what the file holds, git converts nothing on the way in: it is clean.
-    if now.oid == e.oid then return false end
+    -- Where the index holds what the file holds, git converts nothing on the way in: it is clean. The stat data is
+    -- taken before the read, so a change during the read leaves it stale and the next status reads the file again.
+    if now.oid == e.oid then
+      fresh[#fresh + 1] = {
+        ctime = st.ctime, ctime_ns = st.ctime_ns, mtime = st.mtime, mtime_ns = st.mtime_ns,
+        dev = st.dev, ino = st.ino, mode = e.mode, uid = st.uid, gid = st.gid, size = st.size,
+        oid = e.oid, flags = e.flags, xflags = e.xflags, path = e.path,
+      }
+      return false
+    end
     if seen.blob ~= nil and not is_link and self:filter_trouble(attrs, e.path, seen.blob) ~= nil then
       filtered[#filtered + 1] = e.path
       return false
@@ -3234,6 +3264,7 @@ local class Repository is Git.Repo
     local unmerged: mut {string} = {}
     local filtered: mut {string} = {}
     local attrs: AttrCache = { dirs = {}, macros = {} }
+    local fresh: mut {Entry} = {}
     local in_index: mut {string:boolean} = {}
     for _, e in ipairs(index.entries) do
       if stage_of(e) ~= 0 then
@@ -3251,7 +3282,7 @@ local class Repository is Git.Repo
         elseif was.oid ~= e.oid or was.mode ~= e.mode then
           staged[#staged + 1] = { path = e.path, kind = "modified" }
         end
-        local change, wtrouble = self:worktree_change(e, index, attrs, filtered)
+        local change, wtrouble = self:worktree_change(e, index, attrs, filtered, fresh)
         if change == nil then return nil, wtrouble end
         if change ~= false then unstaged[#unstaged + 1] = { path = e.path, kind = change } end
       end
@@ -3260,6 +3291,7 @@ local class Repository is Git.Repo
       if in_index[path] == nil then staged[#staged + 1] = { path = path, kind = "deleted" } end
     end
     table.sort(staged, function(a: Git.Change, b: Git.Change): boolean return a.path < b.path end)
+    if #fresh > 0 then self:refresh_index(index, fresh) end
     local untracked, utrouble = self:untracked(index)
     if untracked == nil then return nil, utrouble end
     return {
@@ -3268,6 +3300,44 @@ local class Repository is Git.Repo
       head = if head ~= false then head else nil end,
       staged = staged, unstaged = unstaged, unmerged = unmerged, filtered = filtered,
     }
+  end
+
+  --- Writes `fresh`, entries of `index` with their files' stat data, into the index, so that the next status takes
+  --- their stat data as it is and reads none of those files again, as `git status` does. It is a cache: where another
+  --- holds the lock, the index is no longer `index`, or a write fails, nothing is written and status goes on.
+  function refresh_index(self, index: Index, fresh: {Entry})
+    local path = self:index_path()
+    local lock, _ = take_lock(path, "")
+    if lock == nil then return end
+    local current, _ = read_index(path)
+    if current == nil or current.sum ~= index.sum then
+      drop_lock(lock)
+      return
+    end
+    local by_path: mut {string:Entry} = {}
+    for _, e in ipairs(fresh) do
+      by_path[e.path] = e
+    end
+    local carried: mut {Entry} = {}
+    local entries: mut {Entry} = {}
+    for _, e in ipairs(index.entries) do
+      local now = if stage_of(e) == 0 then by_path[e.path] else nil end
+      if now == nil then carried[#carried + 1] = e end
+      entries[#entries + 1] = now or e
+    end
+    local smudged = carried_racy(carried, index)
+    local fd, _, _ = sys.open(lock, sys.O_WRONLY | sys.O_TRUNC)
+    if fd == nil then
+      drop_lock(lock)
+      return
+    end
+    local ok, _ = Fs.put(fd, index_bytes(entries, smudged, index.version))
+    local closed, _ = Fs.close(fd)
+    if ok and closed then
+      local _, _ = commit_lock(lock)
+    else
+      drop_lock(lock)
+    end
   end
 
   --- The worktree's untracked files, as `git status -uall` lists them.
@@ -3684,14 +3754,14 @@ local class Repository is Git.Repo
       end
       if not gone then entries[#entries + 1] = e end
     end
+    local smudged = carried_racy(entries, index)
     for _, e in pairs(put) do
       entries[#entries + 1] = e
     end
     table.sort(entries, entry_before)
-    local now = Clock.now_ns() // NS
     local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_TRUNC)
     if fd == nil then return nil, Failure.system(errno, lock) end
-    local ok, wtrouble = Fs.put(fd, index_bytes(entries, now - 1, index.version))
+    local ok, wtrouble = Fs.put(fd, index_bytes(entries, smudged, index.version))
     local closed, ctrouble = Fs.close(fd)
     if not ok then return nil, wtrouble end
     if not closed then return nil, ctrouble end

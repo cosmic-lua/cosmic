@@ -133,6 +133,104 @@ local function test_status_agrees_with_git(tmp: string)
   assert(table.concat(unstaged, ",") == "deleted dir-x/c.txt,modified dir/b.txt", table.concat(unstaged, ","))
 end
 
+--- The stat data the index at `root` records for `path`, in the order the entry holds it (ctime, ctime_ns, mtime,
+--- mtime_ns, dev, ino, mode, uid, gid, size), and the offset of the first. The index is version 2, as `add` writes
+--- one in an empty repository.
+local function entry_stat(root: string, path: string): ({integer}, integer)
+  local data = assert(Fs.read(root .. "/.git/index"))
+  assert(data:sub(1, 4) == "DIRC" and string.unpack(">I4", data, 5) == 2, "a version 2 index")
+  local offset = 13
+  for _ = 1, string.unpack(">I4", data, 9) do
+    local nul = assert(data:find("\0", offset + 62, true))
+    if data:sub(offset + 62, nul - 1) == path then
+      return { string.unpack(">I4I4I4I4I4I4I4I4I4I4", data, offset) }, offset
+    end
+    local len = nul - offset
+    offset = offset + (len + 8) // 8 * 8
+  end
+  error("no entry for " .. path)
+end
+
+--- `fields` with those of `changes` (by place) in place of theirs.
+local function with_fields(fields: {integer}, changes: {integer:integer}): {integer}
+  local out: mut {integer} = {}
+  for i = 1, 10 do
+    out[#out + 1] = changes[i] or assert(fields[i])
+  end
+  return out
+end
+
+--- Writes `fields` (as [`entry_stat`] gives them) into the index at `root` for `path`, with a checksum to match.
+local function set_entry_stat(root: string, path: string, fields: {integer})
+  local data = assert(Fs.read(root .. "/.git/index"))
+  local _, offset = entry_stat(root, path)
+  local packed: mut {string} = {}
+  for i = 1, 10 do
+    packed[#packed + 1] = string.pack(">I4", assert(fields[i]))
+  end
+  local body = data:sub(1, offset - 1) .. table.concat(packed) .. data:sub(offset + 40, -21)
+  assert(Fs.write(root .. "/.git/index", body .. Hash.digest("unsafe-sha1", body)))
+end
+
+--- A file just added keeps its size in the index: its stat data holds, and status trusts it rather than read the file.
+local function test_an_added_file_keeps_its_stat_data(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, "a.txt", "hello\n")
+  local repo = assert(Git.open(root))
+  assert(repo:add({ "a.txt" }))
+  local fields = entry_stat(root, "a.txt")
+  assert(fields[10] == 6, "size " .. tostring(fields[10]))
+end
+
+--- Status writes back the stat data of a file it found holds what the index records, as git status does, so the next
+--- status does not read it again; a file it found changed stays one whose content is read.
+local function test_status_writes_back_stale_stat_data_and_keeps_a_racy_change_seen(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, "a.txt", "aaaa\n")
+  put(root, "b.txt", "same\n")
+  local repo = assert(Git.open(root))
+  assert(repo:add({ "a.txt", "b.txt" }))
+  -- b.txt's entry says nothing of its file (size 0), and a.txt changes with stat data the index still matches: it
+  -- changed in the same tick the index was written, the racy case.
+  set_entry_stat(root, "b.txt", with_fields(entry_stat(root, "b.txt"), { [10] = 0 }))
+  put(root, "a.txt", "bbbb\n")
+  local st = assert(Fs.stat(root .. "/a.txt"))
+  local u32 = 0xFFFFFFFF
+  set_entry_stat(root, "a.txt", with_fields(entry_stat(root, "a.txt"), {
+    [1] = st.ctime & u32, [2] = st.ctime_ns & u32, [3] = st.mtime & u32, [4] = st.mtime_ns & u32, [6] = st.ino & u32,
+    [10] = st.size & u32,
+  }))
+  assert(Fs.set_mtime(root .. "/.git/index", st.mtime, st.mtime_ns))
+  local function unstaged(): string
+    local got: mut {string} = {}
+    for _, c in ipairs(assert(repo:status()).unstaged) do
+      got[#got + 1] = c.kind .. " " .. c.path
+    end
+    return table.concat(got, ",")
+  end
+  assert(unstaged() == "modified a.txt", unstaged())
+  assert(entry_stat(root, "b.txt")[10] == 5, "b.txt's stat data is written back")
+  -- The index is newer than a.txt now: only a.txt's smudged size keeps its change from looking clean.
+  assert(entry_stat(root, "a.txt")[10] == 0, "a.txt is smudged")
+  assert(unstaged() == "modified a.txt", unstaged())
+end
+
+--- Status writes nothing where another holds the index's lock.
+local function test_status_leaves_a_locked_index_alone(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, "b.txt", "same\n")
+  local repo = assert(Git.open(root))
+  assert(repo:add({ "b.txt" }))
+  set_entry_stat(root, "b.txt", with_fields(entry_stat(root, "b.txt"), { [10] = 0 }))
+  put(root, ".git/index.lock", "")
+  assert(#assert(repo:status()).unstaged == 0)
+  assert(entry_stat(root, "b.txt")[10] == 0, "the index is as it was")
+  assert(Fs.read(root .. "/.git/index.lock") == "", "the lock is another's")
+end
+
 --- `ignored` lists what the tree's own `.gitignore` files ignore: files by path, a whole directory once as `dir/`, a
 --- tracked file never, and a rule a deeper file negates not at all. No `info/exclude` is read.
 local function test_ignored_lists_what_the_trees_gitignore_files_ignore(tmp: string)
