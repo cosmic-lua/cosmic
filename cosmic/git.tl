@@ -1432,9 +1432,9 @@ local record Index
   --- The index file's mtime, for telling racily clean entries.
   mtime: integer
   mtime_ns: integer
-  --- Its checksum (its last 20 bytes), "" where there was no file: a writer that read it before taking the lock checks
-  --- that it is still the index it read.
-  sum: string
+  --- Its bytes, "" where there was no file: a writer that read it before taking the lock checks that it is still the
+  --- index it read. Not the checksum alone, which git writes as zeros under index.skipHash.
+  bytes: string
 end
 
 --- Whether `e`'s stat data says nothing of its content: its file changed at or after `index` was written, so a change
@@ -1447,7 +1447,7 @@ local function read_index(path: string): (Index) | (nil, Failure)
   local data, trouble = Fs.read(path)
   if data == nil then
     if trouble.errno == sys.ENOENT then
-      return { entries = {}, version = 2, mtime = 0, mtime_ns = 0, sum = "" }
+      return { entries = {}, version = 2, mtime = 0, mtime_ns = 0, bytes = "" }
     end
     return nil, trouble
   end
@@ -1514,7 +1514,7 @@ local function read_index(path: string): (Index) | (nil, Failure)
     if sig == "sdir" then return refuse("a sparse index is not supported", path) end
     at = at + 8 + len
   end
-  return { entries = entries, version = version, mtime = st.mtime, mtime_ns = st.mtime_ns, sum = sum }
+  return { entries = entries, version = version, mtime = st.mtime, mtime_ns = st.mtime_ns, bytes = data }
 end
 
 --- The offset varint of `n`: what [`offset_varint`] reads.
@@ -1578,7 +1578,8 @@ end
 --- The paths of `entries`, carried from `index` into a new one, whose stat data `index` could not vouch for (see
 --- [`racy_in`]). The new index is written later, so its mtime would make them look clean: they are written with
 --- size 0, as git smudges them, and their content is read next time. An entry whose file was just read has stat data
---- taken before the read, and the new index's own mtime covers it.
+--- taken before the read, and the new index's own mtime covers a change in the tick it is written in; a change in the
+--- tick of the lstat with the index written in a later one is missed, as git misses it.
 local function carried_racy(entries: {Entry}, index: Index): {string:boolean}
   local smudged: mut {string:boolean} = {}
   for _, e in ipairs(entries) do
@@ -3219,7 +3220,10 @@ local class Repository is Git.Repo
       return "modified"
     end
     local racy = racy_in(e, index)
-    local same_stat = e.mtime == st.mtime & U32 and e.mtime_ns == st.mtime_ns & U32 and
+    -- A size of 0 for a blob that is not empty is a smudge ([`carried_racy`]): it says nothing, as git reads it, and a
+    -- file truncated to nothing would otherwise match it.
+    local smudged = e.size == 0 and Codec.hex(e.oid) ~= EMPTY_BLOB
+    local same_stat = not smudged and e.mtime == st.mtime & U32 and e.mtime_ns == st.mtime_ns & U32 and
       e.size == st.size & U32 and e.ino == st.ino & U32 and e.ctime == st.ctime & U32
     if same_stat and not racy then return false end
     local seen, trouble = self:hash_worktree(e.path, e.mode)
@@ -3227,7 +3231,9 @@ local class Repository is Git.Repo
     local now = seen.recorded
     if now == nil then return "deleted" end
     -- Where the index holds what the file holds, git converts nothing on the way in: it is clean. The stat data is
-    -- taken before the read, so a change during the read leaves it stale and the next status reads the file again.
+    -- taken before the read. A change during the read in a later tick of the clock moves the mtime, and one in the same
+    -- tick is caught where the new index is written in that tick too; one in the same tick as the lstat with the index
+    -- written in a later tick is missed, as git misses it.
     if now.oid == e.oid then
       fresh[#fresh + 1] = {
         ctime = st.ctime, ctime_ns = st.ctime_ns, mtime = st.mtime, mtime_ns = st.mtime_ns,
@@ -3310,7 +3316,7 @@ local class Repository is Git.Repo
     local lock, _ = take_lock(path, "")
     if lock == nil then return end
     local current, _ = read_index(path)
-    if current == nil or current.sum ~= index.sum then
+    if current == nil or current.bytes ~= index.bytes then
       drop_lock(lock)
       return
     end
