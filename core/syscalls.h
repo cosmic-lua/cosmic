@@ -1218,6 +1218,37 @@ COSMIC_SYSCALL(fd_status, 1);
 COSMIC_SYSCALL(poll, 3);
 
 /*
+ * --- A new epoll instance, closed on exec, numbered 256 or above where the descriptor limit allows (so a number the caller closed is not taken by it), for a caller that watches many descriptors and would not hand them all to `poll` on every wait: Linux only, ENOSYS elsewhere. An instance is shared with a child that forks, which then changes the parent's set: a caller that may fork makes one of its own in the child.
+ * ---@return integer|nil fd the instance's descriptor, or nil on failure
+ * ---@return string error what went wrong, when fd is nil
+ * ---@return integer errno the error number, when fd is nil
+ */
+COSMIC_SYSCALL(epoll_create, 0);
+
+/*
+ * --- Adds `fd` to the set of the epoll instance `epfd` ("add"), changes what it is watched for ("mod"), or takes it out ("del"): watched for the POLL* events of `events` (POLLIN, POLLOUT, POLLPRI, POLLRDHUP; POLLERR and POLLHUP always), level-triggered, as `poll` watches. `tag` (0 to 2^32-1) comes back with each of its events, so a caller tells the descriptor it added from one of the same number added before and closed without a "del", whose events the instance may still report: it keeps a descriptor until the file it named is closed everywhere, a copy in a child included. A regular file or a directory is refused, EPERM, which `poll` reports ready instead; a descriptor not open, EBADF; one added twice, EEXIST; "mod" or "del" of one not in the set, ENOENT. ENOSYS but on Linux.
+ * ---@param epfd integer the instance, from `epoll_create`
+ * ---@param op string "add", "mod" or "del"
+ * ---@param fd integer the descriptor
+ * ---@param events integer the POLL* mask to watch for ("del" reads none)
+ * ---@param tag integer a number that comes back with the descriptor's events
+ * ---@return boolean ok true on success, false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(epoll_ctl, 5);
+
+/*
+ * --- Waits until a descriptor of the epoll instance `epfd`'s set is ready, at most `timeout_ms` (-1 for no limit), and returns three numbers for each ready one, in a flat list: the descriptor, the tag it was added with, and the POLL* mask of what happened (POLLERR and POLLHUP among them, unasked). At most 256 descriptors at once; the rest stay ready for the next wait. A signal ends the wait early, with an empty list, as `poll`'s does. ENOSYS but on Linux.
+ * ---@param epfd integer the instance, from `epoll_create`
+ * ---@param timeout_ms integer how long to wait, -1 for no limit
+ * ---@return {integer}|nil ready descriptor, tag and mask of each ready descriptor, or nil on failure
+ * ---@return string error what went wrong, when ready is nil
+ * ---@return integer errno the error number, when ready is nil
+ */
+COSMIC_SYSCALL(epoll_wait, 2);
+
+/*
  * --- The numbers the calls above take and give back. They come from
  * --- this libc, so nothing above the table carries a platform's own.
  * ---@class Constants

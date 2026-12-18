@@ -327,6 +327,42 @@ local function test_a_hang_up_or_a_closed_descriptor_ends_a_wait(tmp: string)
   local _, _ = sys.close(closed_writer)
 end
 
+--- A descriptor closed under a wait without [`Poll.closing`], its file still open as another descriptor: the run
+--- outlives the closing module's slip. Its number, taken by a new pipe, is waited on anew, and the old file, readable,
+--- wakes no wait on the new one.
+local function test_a_number_closed_under_a_wait_and_opened_again_is_waited_on_anew()
+  local first = assert(sys.pipe())
+  local kept = assert(sys.dup(first.reader))
+  local number = first.reader
+  local second: sys.Pipe? = nil
+  Poll.run(function()
+    local waiter = Poll.spawn(function() local _, _ = Poll.readable(number, Clock.seconds(30)) end)
+    assert(Clock.sleep(0))
+    assert(Clock.sleep(0))
+    local _, _ = sys.close(number)
+    waiter:cancel()
+    assert(waiter:join(Clock.seconds(5)))
+    assert(sys.write(first.writer, "x") == 1)
+    local ends = assert(sys.pipe())
+    second = ends
+    assert(sys.set_nonblocking(ends.reader, true))
+    if ends.reader ~= number then return end
+    local woke = Poll.spawn(function()
+      assert(Poll.readable(ends.reader, Clock.seconds(5)))
+      assert(sys.read(ends.reader, 16) == "y", "woken by what was written to the new pipe")
+    end)
+    assert(Clock.sleep(0))
+    assert(Clock.sleep(0))
+    assert(sys.write(ends.writer, "y") == 1)
+    assert(woke:join(Clock.seconds(5)))
+  end)
+  local made = assert(second)
+  for _, fd in ipairs({ kept, first.writer, made.reader, made.writer }) do
+    local _, _ = sys.close(fd)
+  end
+  if made.reader ~= number then Test.skip("the new pipe did not take the closed number") end
+end
+
 --- Two tasks waiting on one descriptor are both woken by it.
 local function test_waits_sharing_a_descriptor_are_each_answered(tmp: string)
   local reader, writer = fifo(tmp, "p")
