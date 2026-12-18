@@ -695,7 +695,7 @@ local record Loop
   --- left between two polls costs the set nothing.
   mut dirty: mut {integer:boolean}
   --- Descriptors the epoll set refused (a regular file, EPERM; one not open, EBADF): the run polls with poll(2) while
-  --- any is watched, which answers those at once, as a wait on one always was answered.
+  --- any is watched, which returns those at once.
   mut unadded: mut {integer:boolean}
 end
 

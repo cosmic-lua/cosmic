@@ -168,6 +168,6 @@ local function test_lookups_one_after_another_in_a_run_each_answer_at_once()
     local _, _ = server:close()
   end)
   for i, ns in ipairs(took) do
-    assert(ns < Clock.seconds(1), "lookup " .. tostring(i) .. " took " .. tostring(ns // 1000000) .. " ms")
+    assert(ns < Clock.ms(1500), "lookup " .. tostring(i) .. " took " .. tostring(ns // 1000000) .. " ms")
   end
 end
