@@ -27,7 +27,7 @@ local function serving(body: function(base: string))
     tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } })),
     handle = function(req: Server.Request): Server.Reply
       local from = req.peer
-      return { status = 200, headers = { Connection = "close" }, body = tostring(from and from.port) }
+      return { status = 200, close = true, body = tostring(from and from.port) }
     end,
   }, function(address: Net.Address)
     body("https://127.0.0.1:" .. tostring(assert(address.port)) .. "/")
@@ -95,5 +95,63 @@ local function test_more_roots_than_kept_are_each_verified_against_their_own()
           tostring(rwhy))
       end
     end
+  end)
+end
+
+--- A blob of roots is read whole or not at all: a block that is not a certificate, or one not closed or not base64,
+--- after good ones refuses the lot, as does no certificate at all; a certificate given twice is one.
+local function test_roots_are_read_whole_or_refused()
+  local ca = fixture("ca.pem")
+  assert(testing.chosen_store(ca) == 1)
+  assert(testing.chosen_store(ca .. ca) == 1)
+  assert(testing.chosen_store(ca .. fixture("client-ca.pem")) == 2)
+  local tails: {string} = {
+    "-----BEGIN CERTIFICATE-----\nnot base64!\n-----END CERTIFICATE-----\n",
+    "-----BEGIN CERTIFICATE-----\nMIIB\n",
+    (ca:gsub("CERTIFICATE", "TRUSTED CERTIFICATE")),
+    (ca:gsub("CERTIFICATE", "X509 CRL")),
+  }
+  for i, tail in ipairs(tails) do
+    assert(testing.chosen_store(ca .. tail) == nil, ("tail %d is refused"):format(i))
+  end
+  assert(testing.chosen_store("no PEM here\n") == nil)
+end
+
+--- An allocation refused while roots are read leaves no store, or the whole one, and none kept that holds less: the
+--- same roots asked again, every allocation granted, are all there.
+local function test_a_refused_allocation_keeps_no_part_of_the_roots()
+  local roots = fixture("ca.pem") .. fixture("client-ca.pem") .. fixture("a.pem")
+  local after = 0
+  while true do
+    local pem = ("walk %d\n"):format(after) .. roots
+    testing.fail_allocations(after)
+    local ok, count = pcall(testing.chosen_store, pem)
+    local refused = testing.allow_allocations()
+    assert(not ok or count == nil or count == 3, ("refusing allocation %d gave %s"):format(after, tostring(count)))
+    assert(testing.chosen_store(pem) == 3, ("after refusing allocation %d"):format(after))
+    if refused == 0 then break end
+    after = after + 1
+  end
+  assert(after > 0, "reading roots allocates")
+end
+
+--- A new connection that trusts every root this binary carries gains no more memory at its peak than one that trusts
+--- a single CA: curl reads none of the roots into a store of its own (patch/curl/03), and the store of them was made
+--- once, by the request before.
+local function test_a_new_connection_reads_no_roots_again()
+  serving(function(base: string)
+    local ca = fixture("ca.pem")
+    local function peak(roots: string): integer
+      assert(Http.get(base, { timeout_ns = Clock.seconds(20), roots = roots, ca = ca }))
+      collectgarbage("collect")
+      local _, _ = testing.heap_peak(true)
+      assert(Http.get(base, { timeout_ns = Clock.seconds(20), roots = roots, ca = ca }))
+      local most, _ = testing.heap_peak()
+      return most
+    end
+    local one, every = peak("none"), peak("mozilla")
+    -- About 150 roots read again would add hundreds of KiB; a connection's own peak is about 55 KiB.
+    assert(every < one + 16384, ("a connection trusting every root peaked at %d bytes, one trusting one at %d"):format(every,
+      one))
   end)
 end

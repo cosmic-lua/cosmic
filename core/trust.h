@@ -49,10 +49,11 @@ const char *cosmic_trust_ready (lua_State *L);
 /* The trust store, once [`cosmic_trust_ready`] made it. */
 X509_STORE *cosmic_trust_store (void);
 
-/* A store of the certificates of `pem`, `len` bytes of PEM, as curl
- * would read a CURLOPT_CAINFO_BLOB into one: a reference the caller
- * frees, or NULL when one cannot be read or there is none. Stores are
- * kept by the exact bytes, so the same roots are read once. */
+/* A store of the certificates of `pem`, `len` bytes of PEM, for a
+ * transfer's CURLOPT_CAINFO_BLOB: a reference the caller frees, or NULL
+ * when there is none, or a block is not a certificate read as strictly
+ * as the trust store's roots, or the PEM cannot be read to its end.
+ * Stores are kept by the exact bytes, so the same roots are read once. */
 X509_STORE *cosmic_trust_chosen_store (const char *pem, size_t len);
 
 #ifdef COSMIC_CHECKED

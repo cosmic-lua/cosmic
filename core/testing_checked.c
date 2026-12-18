@@ -38,6 +38,7 @@
 #include <string.h>
 
 #include <openssl/rand.h>
+#include <openssl/x509.h>
 
 #include "check.h"
 #include "fault.h"
@@ -461,6 +462,23 @@ static int testing_chosen_reads (lua_State *L) {
   return 1;
 }
 
+/* chosen_store(pem): how many certificates the store
+ * cosmic_trust_chosen_store gives for `pem` holds, or nil where it
+ * gives none. */
+static int testing_chosen_store (lua_State *L) {
+  size_t len;
+  const char *pem = luaL_checklstring(L, 1, &len);
+  X509_STORE *store = cosmic_trust_chosen_store(pem, len);
+  if (store == NULL) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_Integer count = (lua_Integer)sk_X509_OBJECT_num(X509_STORE_get0_objects(store));
+  X509_STORE_free(store);
+  lua_pushinteger(L, count);
+  return 1;
+}
+
 /* executable_path(room): the running executable's path, as
  * cosmic_executable_path writes it into a buffer of `room` bytes, or
  * nil when it reports that the path does not fit. */
@@ -505,6 +523,7 @@ static const luaL_Reg instruments[] = {
   {"heap_peak", testing_heap_peak},
   {"live_transfers", testing_live_transfers},
   {"chosen_reads", testing_chosen_reads},
+  {"chosen_store", testing_chosen_store},
   {"executable_path", testing_executable_path},
   {"mountinfo_local_flock", testing_mountinfo_local_flock},
   {NULL, NULL},

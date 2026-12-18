@@ -349,12 +349,13 @@ static CURLcode use_policy (CURL *easy, SSL_CTX *ssl_ctx) {
 }
 
 /* The CURLOPT_SSL_CTX_FUNCTION of a transfer that chose its roots
- * (`ca_blob`): the peer is verified against a store of those roots alone,
- * read once for every transfer that names the same bytes
- * (core/trust.c's `cosmic_trust_chosen_store`). curl puts no store of its own on the
- * context of a transfer with this callback (patch/curl/03): it keeps the
- * blob only to key connection reuse and TLS session resumption. A
- * transfer whose roots cannot be read makes no connection. */
+ * (`ca_blob`): the peer is verified against a store of those roots
+ * alone, read once for every transfer that names the same bytes
+ * (core/trust.c's `cosmic_trust_chosen_store`). curl puts no store of
+ * its own on the context of a transfer with this callback
+ * (patch/curl/03): it keeps the blob only to key connection reuse and
+ * TLS session resumption. A transfer whose roots cannot be read makes
+ * no connection. */
 static CURLcode use_chosen_roots (CURL *easy, void *ssl_ctx, void *data) {
   (void)data;
   struct transfer *t = transfer_of(easy);
@@ -893,7 +894,7 @@ static bool names_server (SSL *ssl, X509_STORE_CTX *ctx) {
 }
 
 /* The verify callback of every TLS connection curl makes
- * ([`use_chosen_roots`]), called for each certificate of the chain from
+ * ([`use_policy`]), called for each certificate of the chain from
  * the anchor down to the server's own: what AWS-LC found wrong stands,
  * and what Mozilla's root store and OneCRL refuse is refused too
  * (core/trust.c's `cosmic_roots_distrust`), recorded on the transfer for
@@ -1351,7 +1352,7 @@ static CURLcode configure (struct transfer *t, const struct request *r,
   } else {
     SET(CURLOPT_SSL_CTX_FUNCTION, use_roots);
   }
-  /* The policy [`use_chosen_roots`] sets, given to curl too, which keys
+  /* The policy [`use_policy`] sets, given to curl too, which keys
    * connection reuse and TLS session resumption on the groups and the
    * versions: a transfer that takes no classical key exchange never
    * takes over a connection or a session one that does made. */
