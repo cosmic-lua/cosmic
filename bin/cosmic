@@ -12,7 +12,12 @@
 # when it would have to boot.
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# ${0%/*}, not dirname(1): a fork less on every call.
+case $0 in
+  */*) here=${0%/*}; [ -n "$here" ] || here=/ ;;
+  *) here=. ;;
+esac
+root=$(CDPATH= cd -- "$here/.." && pwd)
 output=$("$root/bin/cosmic-bootstrap" --standalone "$root/internal/build/paths.tl" "$root")
 tool=$output/bin/cosmic
 if [ ! -x "$tool" ]; then
