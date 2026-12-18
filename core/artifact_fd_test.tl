@@ -83,6 +83,14 @@ local cases: {string: function(at: integer, fd: integer)} = {
   dup2 = function(at: integer, fd: integer)
     if at == 1 then local _, _ = sys.dup2(fd, 0) else local _, _ = sys.dup2(0, fd) end
   end,
+  epoll_ctl = function(at: integer, fd: integer)
+    if at == 1 then
+      local _, _ = sys.epoll_ctl(fd, "add", 0, sys.POLLIN, 0)
+    else
+      local _, _ = sys.epoll_ctl(0, "add", fd, sys.POLLIN, 0)
+    end
+  end,
+  epoll_wait = function(_: integer, fd: integer) local _, _ = sys.epoll_wait(fd, 0) end,
   fd_flags = function(_: integer, fd: integer) local _, _ = sys.fd_flags(fd) end,
   isatty = function(_: integer, fd: integer) sys.isatty(fd) end,
   ttyname = function(_: integer, fd: integer) local _, _ = sys.ttyname(fd) end,
