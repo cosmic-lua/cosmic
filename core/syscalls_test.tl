@@ -2201,3 +2201,29 @@ local function test_lock_holder_names_another_process_holding_a_lock(tmp: string
   assert(sys.lock_holder(fd, 1073741825, 1) == 0, "a lock outlived the process that held it")
   assert(sys.close(fd))
 end
+
+--- `epoll_closed` notes a number closed while a set holds it, and nothing closed after its "del" or never added: a turn
+--- that closes many files no wait is on reads none of them.
+local function test_epoll_closed_notes_only_numbers_a_set_holds()
+  local made, _, errno = sys.epoll_create()
+  if made == nil then
+    assert(errno == sys.ENOSYS)
+    Test.skip("no epoll on this platform")
+    return
+  end
+  local epoll: integer = made
+  local _ = sys.epoll_closed()
+  local held, dropped, never = assert(sys.pipe()), assert(sys.pipe()), assert(sys.pipe())
+  assert(sys.epoll_ctl(epoll, "add", held.reader, sys.POLLIN, 1))
+  assert(sys.epoll_ctl(epoll, "add", dropped.reader, sys.POLLIN, 2))
+  assert(sys.epoll_ctl(epoll, "del", dropped.reader, 0, 0))
+  for _, fd in ipairs({ held.reader, dropped.reader, never.reader }) do
+    local _, _ = sys.close(fd)
+  end
+  local closed = sys.epoll_closed()
+  for _, fd in ipairs({ held.writer, dropped.writer, never.writer, epoll }) do
+    local _, _ = sys.close(fd)
+  end
+  local _ = sys.epoll_closed()
+  assert(not (closed is boolean) and #closed == 1 and closed[1] == held.reader, "only the held number is noted")
+end
