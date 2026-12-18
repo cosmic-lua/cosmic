@@ -380,10 +380,11 @@ local function test_the_entry_point_refuses_a_changed_cached_release(tmp: string
 end
 
 --- Waits until bin/cosmic-bootstrap will stamp the file at `path`: it holds a
---- stamp back until the second the file last changed in is over.
+--- stamp back until two seconds have begun since the one the file last
+--- changed in.
 local function settle(path: string)
   local entry = assert(sys.lstat(path))
-  local ready_ns = (math.max(entry.ctime, entry.mtime) + 1) * Clock.seconds(1) + Clock.ms(100)
+  local ready_ns = (math.max(entry.ctime, entry.mtime) + 2) * Clock.seconds(1) + Clock.ms(100)
   local wait_ns = ready_ns - Clock.now_ns()
   if wait_ns > 0 then assert(Clock.sleep(wait_ns)) end
 end
@@ -448,10 +449,19 @@ local function test_a_settled_cache_is_stamped_and_not_hashed_again(tmp: string)
   assert(not assert(Fs.status(tmp .. "/hashes")).exists, "a stamped release was hashed again by its entry point")
 end
 
+--- Writes `text` over the start of the file at `path` through the same
+--- inode, as `1<>` does, keeping its size where `text` is as long: only
+--- the file's times can tell it from the one a stamp was written for.
+local function overwrite_in_place(tmp: string, path: string, text: string)
+  local r = call({ "/bin/sh", "-c", 'printf %s "$2" 1<> "$1"', "sh", path, text }, tmp, tmp .. "/overwrite.out")
+  assert(r.ok, assert(Fs.read(tmp .. "/overwrite.out")))
+end
+
 --- A stamp holds only while the file is the one it was written for: a
---- stamped cache written since, in place with as many bytes or by a new
---- file under its name, is hashed again, refused by an entry point and
---- replaced by a verified download, and the stale stamp goes with it.
+--- stamped cache written since, in place (same inode, same size) or by a
+--- new file renamed over its name, is hashed again, refused by an entry
+--- point and replaced by a verified download, and the stale stamp goes
+--- with it.
 local function test_a_stamped_cache_written_since_is_hashed_and_refused(tmp: string)
   local script = "#!/bin/sh\necho ran\n"
   local digest = Hash.hex_sha256(script)
@@ -471,7 +481,9 @@ local function test_a_stamped_cache_written_since_is_hashed_and_refused(tmp: str
     assert(printed.ok and entry:find(cache .. "/entry-", 1, true) == 1, entry)
     assert(held(stamp) == stamp_line(cached, digest), how .. ": no stamp")
     if how == "in place" then
-      assert(Fs.write(cached, bad, 0x1ed))
+      local inode = assert(sys.lstat(cached)).ino
+      overwrite_in_place(tmp, cached, bad)
+      assert(assert(sys.lstat(cached)).ino == inode and held(cached) == bad, "not written in place")
     else
       assert(Fs.write(cache .. "/new", bad, 0x1ed))
       assert(Fs.rename(cache .. "/new", cached))
@@ -485,8 +497,34 @@ local function test_a_stamped_cache_written_since_is_hashed_and_refused(tmp: str
     assert(fixed.ok and out == cached .. "\n", how .. ": " .. out)
     assert(held(tmp .. "/calls") == string.rep("call\n", n), how .. ": the changed cache was not fetched again")
     assert(held(cached) == script, how .. ": the changed cache was kept")
-    assert(held(stamp) ~= stamp_line(cached, digest), how .. ": the download was stamped in its own second")
+    assert(held(stamp) == nil, how .. ": the stale stamp was kept")
   end
+end
+
+--- An entry point whose release is a link hashes it on every run and
+--- never stamps it, since a stat would describe the link and not what it
+--- names: a target changed in place is refused.
+local function test_an_entry_point_never_stamps_a_linked_release(tmp: string)
+  local script = "#!/bin/sh\necho ran\n"
+  local digest = Hash.hex_sha256(script)
+  local root, cache = bootstrap_root(tmp, string.rep("1", 40), digest)
+  local target = tmp .. "/target"
+  assert(Fs.write(target, script, 0x1ed))
+  local release = cache .. "/cosmic-" .. digest
+  assert(Fs.symlink(target, release))
+  settle(target)
+  local env = { XDG_CACHE_HOME = tmp .. "/xdg", PATH = fake_curl(tmp), DOWNLOAD_SOURCE = tmp .. "/missing",
+    COSMIC_BOOTSTRAP_ENTRY = release }
+  for n = 1, 2 do
+    local r = call({ "/bin/sh", root .. "/bin/cosmic-bootstrap", "x" }, tmp, tmp .. "/linked.out", env)
+    local out = assert(Fs.read(tmp .. "/linked.out"))
+    assert(r.ok and out == "ran\n", tostring(n) .. ": " .. out)
+  end
+  assert(held(cache .. "/.verified-cosmic-" .. digest) == nil, "a linked release was stamped")
+  overwrite_in_place(tmp, target, "#!/bin/sh\necho bad\n")
+  local r = call({ "/bin/sh", root .. "/bin/cosmic-bootstrap", "x" }, tmp, tmp .. "/changed.out", env)
+  local out = assert(Fs.read(tmp .. "/changed.out"))
+  assert(not r.ok and out:find("not the one it is named by", 1, true) ~= nil, out)
 end
 
 --- COSMIC_BOOTSTRAP_VERIFY, which CI sets, hashes the cache whatever a

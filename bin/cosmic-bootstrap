@@ -42,8 +42,8 @@
 # The check is a hash, unless a verified stamp beside the file still holds
 # (`verified`, below; the core launcher's scheme, doc/design.md): after a
 # hash that matched, the file's size, inode, and modification and change
-# seconds go in .verified-<its name>, once a second has passed since it
-# last changed, so any later write, a copy or a restore moves one of
+# seconds go in .verified-<its name>, once two seconds have passed since
+# it last changed, so any later write, a copy or a restore moves one of
 # them and the next run hashes it again. The stamp guards against
 # accidental damage and a cache filled elsewhere, not against the cache's
 # owner, who can write the file anyway. Hashing 34 MB costs about 25 ms
@@ -123,14 +123,28 @@ file_identity() {
 # identity FILE has now, it has not been written since it was hashed, and it
 # is not hashed again; COSMIC_BOOTSTRAP_VERIFY skips that and hashes. After a
 # hash that matches, the stamp is written, best effort, once the file's
-# modification and change seconds are both before the second this check
-# began in: a later write moves at least one of them past the stamp's. Sets
-# got to the sha256 it hashed (empty where the stamp held). A missing hash
-# tool ends the script, as it did before stamps.
+# modification and change seconds are both two or more before the second
+# this check began in: a later write moves at least one of them past the
+# stamp's. Two, not one, since a file system may take its times from a
+# coarse clock up to a tick behind the one date(1) reads. Sets got to the
+# sha256 it hashed (empty where the stamp held). A missing hash tool ends
+# the script, as it did before stamps.
+#
+# As in the core launcher, a stamp is read or written only where this user
+# owns the file, the stamp and the directory both are in (test -O, a
+# builtin): in a cache another may write, they could plant a file and a
+# stamp that answers for it. A FILE that is a link is always hashed and
+# never stamped: stat(1) would describe the link, and the hash its target.
 verified() {
-  stamp=${1%/*}/.verified-${1##*/}
+  vdir=${1%/*}
+  stamp=$vdir/.verified-${1##*/}
   got=
-  if [ -z "${COSMIC_BOOTSTRAP_VERIFY:-}" ] && [ -f "$stamp" ] && [ ! -L "$stamp" ]; then
+  trusted=
+  if [ ! -L "$1" ] && [ -O "$1" ] && [ -O "$vdir" ]; then
+    trusted=1
+  fi
+  if [ -n "$trusted" ] && [ -z "${COSMIC_BOOTSTRAP_VERIFY:-}" ] &&
+      [ -f "$stamp" ] && [ ! -L "$stamp" ] && [ -O "$stamp" ]; then
     file_identity "$1"
     if [ -n "$identity" ]; then
       line=
@@ -140,25 +154,33 @@ verified() {
   fi
   # The second taken before the stat, and the stat before the hash: a write
   # after the stat, while the hash reads, has a change second no earlier
-  # than now, so no stamp is written for what it may have changed.
+  # than now, so no stamp is written for what it may have changed. The stat
+  # taken again after the hash must agree, so the stamp names the file the
+  # hash read, not one renamed into its place meanwhile.
   now=$(date +%s 2>/dev/null) || now=
   file_identity "$1"
+  before=$identity
   got=$(sha256_file "$1") || exit 1
   [ "$got" = "$2" ] || return 1
+  [ -n "$trusted" ] || return 0
   case $now in '' | *[!0-9]*) return 0 ;; esac
-  [ -n "$identity" ] || return 0
+  [ -n "$before" ] || return 0
+  file_identity "$1"
+  [ "$identity" = "$before" ] || return 0
   changed=${identity##*|}
   modified=${identity%|*}
   modified=${modified##*|}
-  [ "$changed" -lt "$now" ] && [ "$modified" -lt "$now" ] || return 0
+  [ "$changed" -lt "$((now - 1))" ] && [ "$modified" -lt "$((now - 1))" ] || return 0
   # Only a regular file or nothing is replaced: mv onto a directory, or a
   # link to one, would move the stamp into it.
   if [ -L "$stamp" ] || { [ -e "$stamp" ] && [ ! -f "$stamp" ]; }; then
     return 0
   fi
-  part=${1%/*}/.verified.$$.part
-  if ! { printf '%s|%s\n' "$2" "$identity" > "$part" && mv -f "$part" "$stamp"; } 2>/dev/null; then
-    rm -f "$part" 2>/dev/null || :
+  # The part file is made new (noclobber, in a subshell), never written
+  # through a link planted at its name.
+  part=$vdir/.verified.$$.part
+  if ! { (set -C; printf '%s|%s\n' "$2" "$identity" > "$part") && mv -f "$part" "$stamp"; } 2>/dev/null; then
+    [ -L "$part" ] || rm -f "$part" 2>/dev/null || :
   fi
   return 0
 }
@@ -220,7 +242,7 @@ check_target() {
         entry=${entry%%#*}
         entry=${entry#"${entry%%[![:space:]]*}"}
         entry=${entry%"${entry##*[![:space:]]}"}
-        if [ "$entry" = "$relative" ]; then
+        if [ -n "$entry" ] && [ "$entry" = "$relative" ]; then
           found=1
           break
         fi
