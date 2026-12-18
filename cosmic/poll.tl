@@ -235,8 +235,6 @@ local record Watched
   --- How many of `watches` ask each mask: the descriptor's events are
   --- their union.
   masks: mut {integer:integer}
-  --- The tag it is in the run's epoll set under ([`Loop`]'s `epoll`), nil while it is not.
-  mut tag?: integer
 end
 
 -- How a task is made. What a run keeps of a task is one record, which is
@@ -331,34 +329,6 @@ local function compact_timers()
   end
 end
 
---- Adds `fd`, watched as `entry`, to the run's epoll set for its events. A descriptor the set refuses (a regular file,
---- EPERM; one not open, EBADF) goes in `unadded`, and the run polls with poll(2) while any is there: poll answers those
---- at once, as a wait on one always was answered.
-local function epoll_add(loop: Loop, fd: integer, entry: Watched)
-  local tag = loop.tags + 1
-  loop.tags = tag
-  local ok, _, _ = sys.epoll_ctl(assert(loop.epoll), "add", fd, assert(loop.events[entry.slot]), tag)
-  if ok then
-    entry.tag = tag
-  else
-    loop.unadded[fd] = true
-  end
-end
-
---- Changes what `fd`, watched as `entry`, is watched for in the run's epoll set (`op` "mod", to `events`), or takes it
---- out ("del"). Where that fails, the set may hold what the run no longer watches -- a descriptor closed while waited
---- on, whose file is open elsewhere, a child's copy -- and the next poll makes the set again ([`epoll_ready`]).
-local function epoll_change(loop: Loop, op: string, fd: integer, entry: Watched, events: integer)
-  local tag = entry.tag
-  if tag == nil then
-    if op == "del" then loop.unadded[fd] = nil end
-    return
-  end
-  local ok, _, _ = sys.epoll_ctl(assert(loop.epoll), op, fd, events, tag)
-  if not ok then loop.epoll_stale = true end
-  if op == "del" then entry.tag = nil end
-end
-
 --- Enters `w`'s wait on `fd` for `mask` among the waits on `fd`, whose
 --- polled events take in `mask`.
 local function enter(w: Wait, fd: integer, mask: integer, place: integer)
@@ -378,13 +348,7 @@ local function enter(w: Wait, fd: integer, mask: integer, place: integer)
   entry.masks[mask] = (entry.masks[mask] or 0) + 1
   local was = assert(loop.events[entry.slot])
   loop.events[entry.slot] = was | mask
-  if loop.epoll ~= nil then
-    if index == 1 then
-      epoll_add(loop, fd, entry)
-    elseif was | mask ~= was then
-      epoll_change(loop, "mod", fd, entry, was | mask)
-    end
-  end
+  if (index == 1 or was | mask ~= was) and loop.epoll_none ~= true then loop.dirty[fd] = true end
   local watches = assert(w.watches)
   watches[#watches + 1] = watch
 end
@@ -402,7 +366,7 @@ local function leave(watch: Watch)
   watches[count] = nil
   entry.count = count - 1
   if count == 1 then
-    if loop.epoll ~= nil then epoll_change(loop, "del", fd, entry, 0) end
+    if loop.epoll_none ~= true then loop.dirty[fd] = true end
     local slot, top = entry.slot, loop.slots
     local moved = assert(loop.fds[top])
     local moved_events = assert(loop.events[top])
@@ -424,9 +388,7 @@ local function leave(watch: Watch)
   for mask in pairs(entry.masks) do
     events = events | mask
   end
-  if loop.epoll ~= nil and events ~= loop.events[entry.slot] then
-    epoll_change(loop, "mod", fd, entry, events)
-  end
+  if events ~= loop.events[entry.slot] and loop.epoll_none ~= true then loop.dirty[fd] = true end
   loop.events[entry.slot] = events
 end
 
@@ -703,12 +665,21 @@ local record Loop
   mut epoll_pid?: integer
   --- Whether `epoll_create` failed: the run polls `fds` from then on.
   mut epoll_none?: boolean
-  --- Whether the epoll set may hold what the run does not watch ([`epoll_change`]): the next poll makes it again.
+  --- Whether the epoll set may hold what the run does not watch: a change of it failed, or it reported a descriptor
+  --- under a tag the run did not add it with. The next poll makes it again ([`epoll_of`]).
   mut epoll_stale?: boolean
-  --- The last tag a descriptor was added to `epoll` under: each add takes the next, so an event of a descriptor of the
-  --- same number added before, and closed without leaving the set, is told from one of the descriptor watched now.
+  --- The last tag a descriptor was added to `epoll` under: each add takes the next, wrapping past 2^32 - 1, so an event
+  --- of a descriptor of the same number added before, and closed without leaving the set, is told from one of the
+  --- descriptor watched now.
   mut tags: integer
-  --- Descriptors the epoll set refused ([`epoll_add`]).
+  --- The events each descriptor is in the epoll set for, and the tag it was added under.
+  mut registered: mut {integer:integer}
+  mut tagged: mut {integer:integer}
+  --- Descriptors whose waits changed since the set was last brought up to them ([`epoll_sync`]): a wait entered and
+  --- left between two polls costs the set nothing.
+  mut dirty: mut {integer:boolean}
+  --- Descriptors the epoll set refused (a regular file, EPERM; one not open, EBADF): the run polls with poll(2) while
+  --- any is watched, which answers those at once, as a wait on one always was answered.
   mut unadded: mut {integer:boolean}
 end
 
@@ -1098,27 +1069,83 @@ local function next_timeout(): integer
   return math.min(Clock.ceil(left, MS), Clock.ceil(Poll.MOST_NS, MS))
 end
 
---- The run's epoll set, made the first time, made again where it may hold what the run does not watch or another
---- process made it, with every watched descriptor added; nil where there is none ([`Loop`]'s `epoll`).
+--- Brings the run's epoll set `epoll` up to the waits on each descriptor of `dirty`: adds one newly watched, changes
+--- one whose events changed, takes out one no longer watched. A change that fails marks the set stale.
+local function epoll_sync(loop: Loop, epoll: integer)
+  local registered, tagged, unadded = loop.registered, loop.tagged, loop.unadded
+  for fd in pairs(loop.dirty) do
+    loop.dirty[fd] = nil
+    local entry = loop.watched[fd]
+    local have = registered[fd]
+    if entry == nil then
+      unadded[fd] = nil
+      if have ~= nil then
+        registered[fd], tagged[fd] = nil, nil
+        local ok, _, _ = sys.epoll_ctl(epoll, "del", fd, 0, 0)
+        if not ok then loop.epoll_stale = true end
+      end
+    else
+      local want = assert(loop.events[entry.slot])
+      if have == nil then
+        local tag = loop.tags % 0xFFFFFFFF + 1
+        loop.tags = tag
+        local ok, _, _ = sys.epoll_ctl(epoll, "add", fd, want, tag)
+        if ok then
+          registered[fd], tagged[fd], unadded[fd] = want, tag, nil
+        else
+          unadded[fd] = true
+        end
+      elseif have ~= want then
+        local ok, _, _ = sys.epoll_ctl(epoll, "mod", fd, want, assert(tagged[fd]))
+        if ok then
+          registered[fd] = want
+        else
+          loop.epoll_stale = true
+        end
+      end
+    end
+  end
+end
+
+--- The run's epoll set, brought up to the run's waits; nil where there is none ([`Loop`]'s `epoll`). A descriptor
+--- number closed or made another file's since the last poll ([`sys.epoll_closed`]) is taken out and added again, so
+--- a file that took the number is watched, and a number left closed is refused and polled with poll(2), which
+--- answers it. The set is made anew the first time, where it may hold what the run does not watch, where more numbers
+--- were closed than are kept, and where another process made it: a child forked during the run shares the parent's
+--- instance, so it changes nothing in it and makes its own.
 local function epoll_of(loop: Loop): integer?
   if loop.epoll_none == true then return nil end
+  local closed = sys.epoll_closed()
   local pid = sys.getpid()
   local epoll = loop.epoll
-  if epoll ~= nil and loop.epoll_stale ~= true and loop.epoll_pid == pid then return epoll end
+  if epoll ~= nil and not (closed is boolean) and loop.epoll_stale ~= true and loop.epoll_pid == pid then
+    for _, fd in ipairs(closed) do
+      if loop.registered[fd] ~= nil then
+        loop.registered[fd], loop.tagged[fd] = nil, nil
+        -- Fails where the number is closed, or names a file the set does not hold: the file added under it, if still
+        -- open elsewhere, stays, and its events come under a tag the run no longer knows.
+        local _, _, _ = sys.epoll_ctl(epoll, "del", fd, 0, 0)
+        loop.dirty[fd] = true
+      end
+    end
+    epoll_sync(loop, epoll)
+    if loop.epoll_stale ~= true then return epoll end
+  end
   if epoll ~= nil then
     loop.epoll = nil
     local _, _ = sys.close(epoll)
   end
   local made, _, _ = sys.epoll_create()
   if made == nil then
-    loop.epoll_none = true
+    loop.epoll_none, loop.dirty = true, {}
     return nil
   end
-  loop.epoll, loop.epoll_pid, loop.epoll_stale, loop.unadded = made, pid, nil, {}
-  for fd, entry in pairs(loop.watched) do
-    entry.tag = nil
-    epoll_add(loop, fd, entry)
+  loop.epoll, loop.epoll_pid, loop.epoll_stale = made, pid, nil
+  loop.registered, loop.tagged, loop.unadded, loop.dirty = {}, {}, {}, {}
+  for fd in pairs(loop.watched) do
+    loop.dirty[fd] = true
   end
+  epoll_sync(loop, made)
   return made
 end
 
@@ -1133,8 +1160,7 @@ local function epoll_ready(loop: Loop, timeout: integer): {integer}?, {integer}
   local fds, revents: mut {integer}, mut {integer} = {}, {}
   for i = 1, #ready, 3 do
     local fd = assert(ready[i])
-    local entry = loop.watched[fd]
-    if entry == nil or entry.tag ~= ready[i + 1] then
+    if loop.watched[fd] == nil or loop.tagged[fd] ~= ready[i + 1] then
       loop.epoll_stale = true
     else
       fds[#fds + 1], revents[#revents + 1] = fd, assert(ready[i + 2])
@@ -1323,7 +1349,7 @@ end
 function Poll.run(main: function())
   if ongoing.loop ~= nil then error("poll: Poll.run is already running", 2) end
   local loop: Loop = { tasks = {}, live = 0, ready = {}, fds = {}, events = {}, slots = 0, watched = {}, timers = {},
-    timer_count = 0, stale = 0, seq = 0, tags = 0, unadded = {} }
+    timer_count = 0, stale = 0, seq = 0, tags = 0, registered = {}, tagged = {}, dirty = {}, unadded = {} }
   ongoing.loop = loop
   -- Nothing may allocate between setting `loop` and the pcall, or a
   -- refused allocation would raise past the teardown and leave `loop`

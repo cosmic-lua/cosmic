@@ -1249,6 +1249,12 @@ COSMIC_SYSCALL(epoll_ctl, 5);
 COSMIC_SYSCALL(epoll_wait, 2);
 
 /*
+ * --- The descriptor numbers closed (`close`, a socket's close) or made another file's (`dup2`) since the last call, in the order they were, for a caller that keeps an epoll set: the set keeps a closed descriptor's file while it is open elsewhere, and does not watch a file that took a number it watched, where `poll` answers by the number. Past 256 numbers it is false instead, and the caller makes its set again. A process's own count, which a forked child starts with.
+ * ---@return {integer}|boolean closed the numbers, oldest first, or false where more were closed than are kept
+ */
+COSMIC_SYSCALL(epoll_closed, 0);
+
+/*
  * --- The numbers the calls above take and give back. They come from
  * --- this libc, so nothing above the table carries a platform's own.
  * ---@class Constants

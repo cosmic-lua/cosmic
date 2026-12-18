@@ -45,6 +45,14 @@ static inline int cosmic_optint (lua_State *L, int arg, int otherwise) {
 int cosmic_checkfd (lua_State *L, int arg);
 void cosmic_argfd (lua_State *L, int arg, lua_Integer fd);
 
+/* Notes that the descriptor numbered `fd` is about to be closed, or was
+ * made another file's (dup2), for core/syscalls.c's `epoll_closed`: an
+ * epoll set keeps a closed descriptor's file while it is open elsewhere,
+ * and a number taken by another file is not watched anew, so the set's
+ * keeper reads which numbers changed under it. Every binding that closes
+ * a descriptor a caller was given tells it. */
+void cosmic_fd_closed (int fd);
+
 /* The exit status a main function left at `index`: nothing is 0, and a
  * whole number from 0 to 255, or text naming one (lua_tointegerx's
  * reading), is itself. Anything else is -1, for the caller to

@@ -956,6 +956,7 @@ COSMIC_SYSCALL(dup2, 2) {
   int made;
   COSMIC_RETRY(made, dup2(fd, to));
   if (made < 0) return cosmic_fail_effect(L, errno);
+  cosmic_fd_closed(to);
   return cosmic_ok(L);
 }
 
@@ -1135,6 +1136,33 @@ COSMIC_SYSCALL(epoll_ctl, 5) {
   (void)fd;
   return cosmic_fail_effect(L, ENOSYS);
 #endif
+}
+
+/* The numbers [`cosmic_fd_closed`] was told of since `epoll_closed` last
+ * read them, at most CLOSED_MOST: `closed_count` past that says more
+ * were closed than are kept. */
+#define CLOSED_MOST 256
+static int closed_numbers[CLOSED_MOST];
+static int closed_count;
+
+void cosmic_fd_closed (int fd) {
+  if (closed_count < CLOSED_MOST) closed_numbers[closed_count] = fd;
+  if (closed_count <= CLOSED_MOST) closed_count++;
+}
+
+COSMIC_SYSCALL(epoll_closed, 0) {
+  if (closed_count > CLOSED_MOST) {
+    closed_count = 0;
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+  lua_createtable(L, closed_count, 0);
+  for (int i = 0; i < closed_count; i++) {
+    lua_pushinteger(L, closed_numbers[i]);
+    lua_rawseti(L, -2, i + 1);
+  }
+  closed_count = 0;
+  return 1;
 }
 
 /* At most this many descriptors come back from one wait; the rest stay
