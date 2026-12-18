@@ -30,14 +30,24 @@
 # $XDG_CACHE_HOME/cosmic/bootstrap/cosmic-<sha256> (default
 # ~/.cache/cosmic/bootstrap/...). It is downloaded to a .part file
 # beside that name, checked against the pin, made executable, and only
-# then renamed into place. A warm run hashes the cached file again before
+# then renamed into place. A warm run checks the cached file again before
 # it prints its path (asked with `--raw-path`) or runs it, against a
 # stale or poisoned cache: one this script did not fill (CI restores one
 # from actions/cache), or one changed since. A cached file whose sha256
 # is not the pin's is removed and fetched afresh. An entry point, with or without arguments, refuses
 # a cached release whose sha256 is not the one it is named by. Nothing
-# holds the file between the hash and the run: a writer racing them, who
+# holds the file between the check and the run: a writer racing them, who
 # can write the cache already, is not what this guards against.
+#
+# The check is a hash, unless a verified stamp beside the file still holds
+# (`verified`, below; the core launcher's scheme, doc/design.md): after a
+# hash that matched, the file's size, inode, and modification and change
+# seconds go in .verified-<its name>, once a second has passed since it
+# last changed, so any later write, a copy or a restore moves one of
+# them and the next run hashes it again. The stamp guards against
+# accidental damage and a cache filled elsewhere, not against the cache's
+# owner, who can write the file anyway. Hashing 34 MB costs about 25 ms
+# a call; the stamp, one stat.
 #
 # A download that fails, or whose sha256 is not the pin's, is tried
 # again from an empty .part file, with a growing pause between tries, up
@@ -45,10 +55,25 @@
 #
 # COSMIC_BOOTSTRAP_VERIFY asks for the pin's digest-checked cosmic and
 # so refuses COSMIC_BOOTSTRAP; the cached one is checked with or without
-# it.
+# it, but under it by a hash every time, never by a stamp: CI sets it, and
+# its caches are restored from elsewhere.
+#
+# A warm run starts no program but the release, `stat` and, through
+# bin/cosmic, the one subshell that names the checkout: each fork costs
+# about a millisecond, and every in-tree call pays them.
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# dir_of PATH: sets dir to PATH's directory, as dirname(1) prints it for a
+# path that does not end in a slash.
+dir_of() {
+  case $1 in
+    */*) dir=${1%/*}; [ -n "$dir" ] || dir=/ ;;
+    *) dir=. ;;
+  esac
+}
+
+dir_of "$0"
+root=$(CDPATH= cd -- "$dir/.." && pwd)
 pin=$root/ci/cosmic-driver.pin
 
 die() {
@@ -76,6 +101,66 @@ sha256_file() {
   else
     die "need sha256sum or shasum to verify $1"
   fi
+}
+
+# file_identity FILE: sets identity to FILE's size, inode, and modification
+# and change seconds, `|` between them, as the core launcher's stat prints
+# them (GNU and BusyBox stat -c, then BSD and macOS stat -f); empty where
+# neither answers with four numbers.
+file_identity() {
+  identity=$(LC_ALL=C stat -c '%s|%i|%Y|%Z' -- "$1" 2>/dev/null) ||
+    identity=$(LC_ALL=C stat -f '%z|%i|%m|%c' -- "$1" 2>/dev/null) ||
+    identity=
+  case $identity in
+    *[!0-9\|]* | *\|\|* | \|* | *\| | *\|*\|*\|*\|*) identity= ;;
+    *\|*\|*\|*) ;;
+    *) identity= ;;
+  esac
+}
+
+# verified FILE DIGEST: whether FILE, a regular file, has sha256 DIGEST.
+# Where the stamp beside it (.verified-<its name>) records DIGEST and the
+# identity FILE has now, it has not been written since it was hashed, and it
+# is not hashed again; COSMIC_BOOTSTRAP_VERIFY skips that and hashes. After a
+# hash that matches, the stamp is written, best effort, once the file's
+# modification and change seconds are both before the second this check
+# began in: a later write moves at least one of them past the stamp's. Sets
+# got to the sha256 it hashed (empty where the stamp held). A missing hash
+# tool ends the script, as it did before stamps.
+verified() {
+  stamp=${1%/*}/.verified-${1##*/}
+  got=
+  if [ -z "${COSMIC_BOOTSTRAP_VERIFY:-}" ] && [ -f "$stamp" ] && [ ! -L "$stamp" ]; then
+    file_identity "$1"
+    if [ -n "$identity" ]; then
+      line=
+      IFS= read -r line 2>/dev/null < "$stamp" || line=
+      [ "$line" = "$2|$identity" ] && return 0
+    fi
+  fi
+  # The second taken before the stat, and the stat before the hash: a write
+  # after the stat, while the hash reads, has a change second no earlier
+  # than now, so no stamp is written for what it may have changed.
+  now=$(date +%s 2>/dev/null) || now=
+  file_identity "$1"
+  got=$(sha256_file "$1") || exit 1
+  [ "$got" = "$2" ] || return 1
+  case $now in '' | *[!0-9]*) return 0 ;; esac
+  [ -n "$identity" ] || return 0
+  changed=${identity##*|}
+  modified=${identity%|*}
+  modified=${modified##*|}
+  [ "$changed" -lt "$now" ] && [ "$modified" -lt "$now" ] || return 0
+  # Only a regular file or nothing is replaced: mv onto a directory, or a
+  # link to one, would move the stamp into it.
+  if [ -L "$stamp" ] || { [ -e "$stamp" ] && [ ! -f "$stamp" ]; }; then
+    return 0
+  fi
+  part=${1%/*}/.verified.$$.part
+  if ! { printf '%s|%s\n' "$2" "$identity" > "$part" && mv -f "$part" "$stamp"; } 2>/dev/null; then
+    rm -f "$part" 2>/dev/null || :
+  fi
+  return 0
 }
 
 # A file of this checkout runs on a cosmic the tree does not control standalone
@@ -109,14 +194,15 @@ check_target() {
     link=$(readlink "$target")
     case $link in
       /*) target=$link ;;
-      *) target=$(dirname -- "$target")/$link ;;
+      *) dir_of "$target"; target=$dir/$link ;;
     esac
     hops=$((hops + 1))
   done
-  tdir=$(CDPATH= cd -P -- "$(dirname -- "$target")" 2>/dev/null && pwd -P) ||
+  dir_of "$target"
+  tdir=$(CDPATH= cd -P -- "$dir" 2>/dev/null && pwd -P) ||
     die "cannot resolve the directory of $1, so cannot tell whether it is a file of this checkout; refusing it"
   physical=$(CDPATH= cd -P -- "$root" && pwd -P)
-  full=$tdir/$(basename -- "$target")
+  full=$tdir/${target##*/}
   case $full in
     "$physical"/*)
       relative=${full#"$physical"/}
@@ -128,8 +214,18 @@ check_target() {
       fi
       [ -f "$root/ci/bootstrap-files.txt" ] ||
         die "no $root/ci/bootstrap-files.txt, which lists the files of the checkout that may run --standalone"
-      if ! sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$root/ci/bootstrap-files.txt" |
-          grep -Fxq -- "$relative"; then
+      # Read in the shell, not with sed and grep: two forks less a call.
+      found=
+      while IFS= read -r entry || [ -n "$entry" ]; do
+        entry=${entry%%#*}
+        entry=${entry#"${entry%%[![:space:]]*}"}
+        entry=${entry%"${entry##*[![:space:]]}"}
+        if [ "$entry" = "$relative" ]; then
+          found=1
+          break
+        fi
+      done < "$root/ci/bootstrap-files.txt"
+      if [ -z "$found" ]; then
         die "$relative is not in ci/bootstrap-files.txt, so it is not type-checked on the pinned release: list it there, then run \`bin/cosmic fix --check .\`, which checks it on the pinned release"
       fi
       ;;
@@ -224,8 +320,7 @@ if [ -n "${COSMIC_BOOTSTRAP_ENTRY:-}" ]; then
         *[!0-9a-f]* | '') ;;
         *)
           if [ "${#named}" -eq 64 ]; then
-            got=$(sha256_file "$release")
-            [ "$got" = "$named" ] ||
+            verified "$release" "$named" ||
               die "$release has sha256 $got, not the one it is named by; run bin/cosmic-bootstrap again to fetch it afresh"
           fi
           ;;
@@ -264,10 +359,11 @@ if [ -n "${COSMIC_BOOTSTRAP:-}" ]; then
 fi
 
 [ -f "$pin" ] || die "no pin at $pin"
-[ "$(wc -l < "$pin" | tr -d ' ')" = 3 ] || die "$pin is not three lines"
-commit=$(sed -n '1p' "$pin")
-url=$(sed -n '2p' "$pin")
-digest=$(sed -n '3p' "$pin")
+# Three lines, each ended by a newline, and nothing after them.
+extra=
+{ IFS= read -r commit && IFS= read -r url && IFS= read -r digest &&
+    ! IFS= read -r extra && [ -z "$extra" ]; } < "$pin" ||
+  die "$pin is not three lines"
 case $commit in *[!0-9a-f]* | '') die "$pin: line 1 is not a commit" ;; esac
 [ "${#commit}" -eq 40 ] || die "$pin: line 1 is not a commit"
 case $digest in *[!0-9a-f]* | '') die "$pin: line 3 is not a sha256" ;; esac
@@ -301,14 +397,9 @@ esac
 cached=$cache/cosmic-$digest
 
 if [ -e "$cached" ] || [ -L "$cached" ]; then
-  if [ -L "$cached" ] || [ ! -f "$cached" ]; then
+  if [ -L "$cached" ] || [ ! -f "$cached" ] || ! verified "$cached" "$digest"; then
     rm -f "$cached" || die "cannot remove $cached, which is not the pin's"
-  else
-    # An assignment, so a missing hash tool stops the script here.
-    got=$(sha256_file "$cached")
-    if [ "$got" != "$digest" ]; then
-      rm -f "$cached" || die "cannot remove $cached, which is not the pin's"
-    fi
+    rm -f "$cache/.verified-cosmic-$digest" 2>/dev/null || :
   fi
 fi
 

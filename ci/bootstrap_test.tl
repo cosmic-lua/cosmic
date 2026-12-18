@@ -379,6 +379,133 @@ local function test_the_entry_point_refuses_a_changed_cached_release(tmp: string
   end
 end
 
+--- Waits until bin/cosmic-bootstrap will stamp the file at `path`: it holds a
+--- stamp back until the second the file last changed in is over.
+local function settle(path: string)
+  local entry = assert(sys.lstat(path))
+  local ready_ns = (math.max(entry.ctime, entry.mtime) + 1) * Clock.seconds(1) + Clock.ms(100)
+  local wait_ns = ready_ns - Clock.now_ns()
+  if wait_ns > 0 then assert(Clock.sleep(wait_ns)) end
+end
+
+--- What the file at `path` holds, or nil where there is none.
+local function held(path: string): string?
+  local text, _ = Fs.read(path)
+  return text
+end
+
+--- The stamp line bin/cosmic-bootstrap keeps beside a cached file it
+--- hashed: the digest, then the file's size, inode, and modification and
+--- change seconds.
+local function stamp_line(path: string, digest: string): string
+  local entry = assert(sys.lstat(path))
+  return digest .. "|" .. tostring(entry.size) .. "|" .. tostring(entry.ino) .. "|" ..
+    tostring(entry.mtime) .. "|" .. tostring(entry.ctime) .. "\n"
+end
+
+--- A sha256sum and a shasum on a PATH of their own (before the fake curl's)
+--- that only append a line to `$HASHES` and fail: a run that hashes shows
+--- there, and cannot pass its check.
+local function no_hash(tmp: string): string
+  local fake = tmp .. "/hash bin"
+  assert(Fs.mkdirs(fake))
+  for _, name in ipairs({ "sha256sum", "shasum" }) do
+    assert(Fs.write(fake .. "/" .. name, "#!/bin/sh\necho hash >> \"$HASHES\"\nexit 1\n", 0x1ed))
+  end
+  return fake .. ":" .. fake_curl(tmp)
+end
+
+--- A cache settled past the second it was written in is stamped by the
+--- run that hashes it, and the next run takes the stamp for the hash:
+--- it starts no hash tool, and the release it names is the cached one.
+local function test_a_settled_cache_is_stamped_and_not_hashed_again(tmp: string)
+  local script = "#!/bin/sh\necho ran\n"
+  local digest = Hash.hex_sha256(script)
+  local root, cache = bootstrap_root(tmp, string.rep("4", 40), digest)
+  local cached = cache .. "/cosmic-" .. digest
+  local stamp = cache .. "/.verified-cosmic-" .. digest
+  assert(Fs.write(cached, script, 0x1ed))
+  settle(cached)
+  local env = { XDG_CACHE_HOME = tmp .. "/xdg", PATH = fake_curl(tmp), DOWNLOAD_SOURCE = tmp .. "/missing" }
+  local first = call({ "/bin/sh", root .. "/bin/cosmic-bootstrap", "--raw-path" }, tmp, tmp .. "/first.out", env)
+  local out = assert(Fs.read(tmp .. "/first.out"))
+  assert(first.ok and out == cached .. "\n", out)
+  assert(held(stamp) == stamp_line(cached, digest), "no stamp, or not the hashed file's: " .. tostring(held(stamp)))
+  local unhashed = { XDG_CACHE_HOME = tmp .. "/xdg", PATH = no_hash(tmp), DOWNLOAD_SOURCE = tmp .. "/missing",
+    HASHES = tmp .. "/hashes" }
+  local second = call({ "/bin/sh", root .. "/bin/cosmic-bootstrap", "--raw-path" }, tmp, tmp .. "/second.out", unhashed)
+  out = assert(Fs.read(tmp .. "/second.out"))
+  assert(second.ok and out == cached .. "\n", out)
+  assert(not assert(Fs.status(tmp .. "/hashes")).exists, "a stamped cache was hashed again")
+  -- An entry point takes the same stamp for the release it names.
+  -- Printed with the hash tools, which name it; run without them.
+  local printed = call({ "/bin/sh", root .. "/bin/cosmic-bootstrap" }, tmp, tmp .. "/entry.out", env)
+  local entry = (assert(Fs.read(tmp .. "/entry.out"))):gsub("\n$", "")
+  assert(printed.ok and entry:find(cache .. "/entry-", 1, true) == 1, entry)
+  local ran = call({ entry, "x" }, tmp, tmp .. "/ran.out", unhashed)
+  out = assert(Fs.read(tmp .. "/ran.out"))
+  assert(ran.ok and out == "ran\n", out)
+  assert(not assert(Fs.status(tmp .. "/hashes")).exists, "a stamped release was hashed again by its entry point")
+end
+
+--- A stamp holds only while the file is the one it was written for: a
+--- stamped cache written since, in place with as many bytes or by a new
+--- file under its name, is hashed again, refused by an entry point and
+--- replaced by a verified download, and the stale stamp goes with it.
+local function test_a_stamped_cache_written_since_is_hashed_and_refused(tmp: string)
+  local script = "#!/bin/sh\necho ran\n"
+  local digest = Hash.hex_sha256(script)
+  local root, cache = bootstrap_root(tmp, string.rep("3", 40), digest)
+  local cached = cache .. "/cosmic-" .. digest
+  local stamp = cache .. "/.verified-cosmic-" .. digest
+  assert(Fs.write(tmp .. "/good", script, 0x1ed))
+  local env = { XDG_CACHE_HOME = tmp .. "/xdg", PATH = fake_curl(tmp), DOWNLOAD_SOURCE = tmp .. "/good",
+    CALLS = tmp .. "/calls" }
+  local bad = "#!/bin/sh\necho bad\n"
+  assert(#bad == #script)
+  for n, how in ipairs({ "in place", "renamed over" }) do
+    assert(Fs.write(cached, script, 0x1ed))
+    settle(cached)
+    local printed = call({ "/bin/sh", root .. "/bin/cosmic-bootstrap" }, tmp, tmp .. "/entry.out", env)
+    local entry = (assert(Fs.read(tmp .. "/entry.out"))):gsub("\n$", "")
+    assert(printed.ok and entry:find(cache .. "/entry-", 1, true) == 1, entry)
+    assert(held(stamp) == stamp_line(cached, digest), how .. ": no stamp")
+    if how == "in place" then
+      assert(Fs.write(cached, bad, 0x1ed))
+    else
+      assert(Fs.write(cache .. "/new", bad, 0x1ed))
+      assert(Fs.rename(cache .. "/new", cached))
+    end
+    local refused = call({ entry, "x" }, tmp, tmp .. "/refused.out", env)
+    local out = assert(Fs.read(tmp .. "/refused.out"))
+    assert(not refused.ok and out:find("not the one it is named by", 1, true) ~= nil, how .. ": " .. out)
+    assert(out:find("bad\n", 1, true) == nil, how .. ": " .. out)
+    local fixed = call({ "/bin/sh", root .. "/bin/cosmic-bootstrap", "--raw-path" }, tmp, tmp .. "/fixed.out", env)
+    out = assert(Fs.read(tmp .. "/fixed.out"))
+    assert(fixed.ok and out == cached .. "\n", how .. ": " .. out)
+    assert(held(tmp .. "/calls") == string.rep("call\n", n), how .. ": the changed cache was not fetched again")
+    assert(held(cached) == script, how .. ": the changed cache was kept")
+    assert(held(stamp) ~= stamp_line(cached, digest), how .. ": the download was stamped in its own second")
+  end
+end
+
+--- COSMIC_BOOTSTRAP_VERIFY, which CI sets, hashes the cache whatever a
+--- stamp says: even one that answers for the file as it is now.
+local function test_verify_hashes_a_cache_whatever_its_stamp_says(tmp: string)
+  local program = assert(Proc.executable())
+  local digest = Hash.hex_sha256((assert(Fs.read(program))))
+  local root, cache = bootstrap_root(tmp, string.rep("2", 40), digest)
+  local cached = cache .. "/cosmic-" .. digest
+  assert(Fs.write(cached, "#!/bin/sh\necho forged\n", 0x1ed))
+  assert(Fs.write(cache .. "/.verified-cosmic-" .. digest, stamp_line(cached, digest)))
+  local result = bootstrap(tmp, root, tmp .. "/verify.out",
+    { PATH = fake_curl(tmp), DOWNLOAD_SOURCE = program, CALLS = tmp .. "/calls" })
+  local out = assert(Fs.read(tmp .. "/verify.out"))
+  assert(result.ok and out == cached .. "\n", out)
+  assert(held(tmp .. "/calls") == "call\n", "a stamp let a forged cache by under COSMIC_BOOTSTRAP_VERIFY")
+  assert(Hash.hex_sha256((assert(Fs.read(cached)))) == digest, "the forged cache was kept")
+end
+
 --- A link at the cache's name is never followed: even one to the right
 --- bytes is replaced by a verified download of its own.
 local function test_bootstrap_replaces_a_linked_cache_entry(tmp: string)
