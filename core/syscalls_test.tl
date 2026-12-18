@@ -2207,8 +2207,16 @@ end
 local function test_epoll_closed_notes_only_numbers_a_set_holds()
   local made, _, errno = sys.epoll_create()
   if made == nil then
+    -- Off Linux every epoll call fails with ENOSYS, and a run polls with poll(2).
     assert(errno == sys.ENOSYS)
-    Test.skip("no epoll on this platform")
+    local ends = assert(sys.pipe())
+    local ok, _, ctl_errno = sys.epoll_ctl(ends.reader, "add", ends.writer, sys.POLLIN, 0)
+    local ready, _, wait_errno = sys.epoll_wait(ends.reader, 0)
+    local closed = sys.epoll_closed()
+    local _, _ = sys.close(ends.reader)
+    local _, _ = sys.close(ends.writer)
+    assert(not ok and ctl_errno == sys.ENOSYS and ready == nil and wait_errno == sys.ENOSYS)
+    assert(not (closed is boolean) and #closed == 0, "no number is noted where no set holds one")
     return
   end
   local epoll: integer = made
