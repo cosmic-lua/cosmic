@@ -748,6 +748,9 @@ local record Types
     --- Where to listen, as [`Server.ServeSpec.listeners`]; nil, or more
     --- besides, with `tailnet`.
     listeners?: {Net.Address}
+    --- Listeners already open, as [`Server.ServeSpec.listening`]: a
+    --- [`cosmic.netstack`] stack's, to serve the app over a tunnel.
+    listening?: {Net.Acceptor}
     --- Serves HTTPS, as [`Server.ServeSpec.tls`].
     tls?: Tls.Certs
     --- Serves the app to the tailnet over HTTPS: at each of the node's

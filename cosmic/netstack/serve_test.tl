@@ -1,0 +1,215 @@
+--- cosmic's HTTP server over a stack's listener, and an HTTP client
+--- ([`cosmic.http.message`]) over a stack's dialed connection: two stacks
+--- joined back to back, each packet one hands out given straight to the
+--- other's `input`, in a run of [`Poll.run`] whose tasks wait on them.
+
+local Clock = require("cosmic.clock")
+local Message = require("cosmic.http.message")
+local Net = require("cosmic.net")
+local Netstack = require("cosmic.netstack")
+local Poll = require("cosmic.poll")
+local Server = require("cosmic.http.server")
+local Web = require("cosmic.web")
+
+--- Two stacks, each sending to the other.
+local function pair(): Netstack.Stack, Netstack.Stack
+  local a, b: Netstack.Stack?, Netstack.Stack? = nil, nil
+  local made_a = assert(Netstack.new({
+    addresses = { "100.64.0.1", "fd7a:115c:a1e0::1" },
+    output = function(packet: string) assert(b):input(packet) end,
+  }))
+  local made_b = assert(Netstack.new({
+    addresses = { "100.64.0.2", "fd7a:115c:a1e0::2" },
+    output = function(packet: string) assert(a):input(packet) end,
+  }))
+  a, b = made_a, made_b
+  return made_a, made_b
+end
+
+--- The response to `request` sent over `conn`, read whole.
+local function exchange(conn: Net.Conn, request: Message.RequestParts): Message.Response
+  assert(conn:write(assert(Message.format_request(request))))
+  local reader = Message.response_reader()
+  while true do
+    local chunk, why = conn:read()
+    assert(chunk ~= nil, tostring(why))
+    local read = if chunk == false then reader:finish() else reader:feed(chunk) end
+    if read.status == "done" then return assert(read.response) end
+    assert(read.status == "more", read.reason)
+  end
+end
+
+local function test_the_http_server_serves_over_a_stack_listener()
+  local a, b = pair()
+  local listener = assert(b:listen(80))
+  local seen: mut {string} = {}
+  local said: mut {string} = {}
+  local big = string.rep("0123456789abcdef", 64 * 1024)
+  assert(Server.serve({
+    listening = { listener },
+    handle = function(req: Server.Request): Server.Reply
+      local peer = assert(req.peer)
+      local line = peer.host! .. " " .. req.path
+      seen[#seen + 1] = line
+      if req.path == "/big" then return { status = 200, body = big } end
+      return { status = 200, headers = { ["Content-Type"] = "text/plain" }, body = "hello " .. req.path }
+    end,
+    on_error = function(trouble: string) said[#said + 1] = trouble end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local address = assert(addresses[1])
+      assert(address.host == "100.64.0.2" and address.port == 80, address.host)
+      Poll.spawn(function() a:run() end)
+      Poll.spawn(function() b:run() end)
+      Poll.spawn(function()
+        local conn <close> = assert(a:dial("100.64.0.2", 80, { timeout_ns = Clock.seconds(10) }))
+        local first = exchange(conn, { method = "GET", target = "/one", headers = { Host = "b" } })
+        assert(first.status == 200 and first.body == "hello /one", first.body)
+        -- The same connection, kept alive, serves the next.
+        local second = exchange(conn, { method = "GET", target = "/big", headers = { Host = "b" } })
+        assert(second.status == 200 and second.body == big, tostring(#second.body))
+        local v6 <close> = assert(a:dial("fd7a:115c:a1e0::2", 80, { timeout_ns = Clock.seconds(10) }))
+        local third = exchange(v6, {
+          method = "GET", target = "/six", headers = { Host = "b", Connection = "close" } })
+        assert(third.body == "hello /six", third.body)
+        server:stop()
+        a:close()
+        b:close()
+      end)
+    end,
+  }))
+  assert(#said == 0, table.concat(said, "\n"))
+  assert(table.concat(seen, ",") == "100.64.0.1 /one,100.64.0.1 /big,fd7a:115c:a1e0::1 /six", table.concat(seen, ","))
+end
+
+local function test_a_read_waits_in_its_task_while_others_run()
+  local a, b = pair()
+  local order: mut {string} = {}
+  Poll.run(function()
+    Poll.spawn(function() a:run() end)
+    Poll.spawn(function() b:run() end)
+    local listener <close> = assert(b:listen(7))
+    local server = Poll.spawn(function()
+      local conn <close> = assert(listener:accept(Clock.seconds(5)))
+      conn:set_timeout(Clock.seconds(5))
+      order[#order + 1] = "accepted"
+      local got, _ = conn:read()
+      local line = "read " .. tostring(got)
+      order[#order + 1] = line
+      assert(conn:write("echo " .. tostring(got)))
+    end)
+    local conn <close> = assert(a:dial("100.64.0.2", 7, { timeout_ns = Clock.seconds(5) }))
+    local _, _ = Clock.sleep(Clock.ms(20))
+    order[#order + 1] = "writing"
+    assert(conn:write("x"))
+    assert(conn:read() == "echo x")
+    assert(server:join(Clock.seconds(5)))
+    a:close()
+    b:close()
+  end)
+  assert(table.concat(order, ",") == "accepted,writing,read x", table.concat(order, ","))
+end
+
+local function test_a_dial_with_no_listener_is_refused()
+  local a, b = pair()
+  Poll.run(function()
+    local conn, why = a:dial("100.64.0.2", 9, { timeout_ns = Clock.seconds(5) })
+    assert(conn == nil and why.message == "connection refused", tostring(why))
+    a:close()
+    b:close()
+  end)
+end
+
+local function test_outside_a_task_a_wait_fails_at_once()
+  local a, b = pair()
+  local listener = assert(b:listen(7))
+  local _, timed = listener:accept(0)
+  assert(timed ~= nil and timed.kind == "timeout")
+  local _, outside = listener:accept()
+  assert(outside ~= nil and outside.message:find("only in a task", 1, true) ~= nil, tostring(outside))
+  a:close()
+  b:close()
+end
+
+local function test_datagrams_go_both_ways()
+  local a, b = pair()
+  local sa = assert(a:datagram(0))
+  local sb = assert(b:datagram(5353))
+  assert(sa:send("question", Net.udp("100.64.0.2", 5353)))
+  local got = assert(sb:receive(0))
+  assert(got.data == "question" and got.address.host == "100.64.0.1" and got.address.port == sa.address.port)
+  assert(sb:send("answer", got.address))
+  assert(assert(sa:receive(0)).data == "answer")
+  local s6 = assert(b:datagram(53))
+  assert(sa:send("", Net.udp("fd7a:115c:a1e0::2", 53)))
+  local empty = assert(s6:receive(0))
+  assert(empty.data == "" and empty.address.host == "fd7a:115c:a1e0::1")
+  local _, big = sa:send(string.rep("x", 1281), Net.udp("100.64.0.2", 5353))
+  assert(big ~= nil and big.message:find("MTU", 1, true) ~= nil)
+  -- No socket at the port: dropped and counted.
+  local before = b.counts.dropped
+  assert(sa:send("lost", Net.udp("100.64.0.2", 1)))
+  assert(b.counts.dropped == before + 1 and b.counts.why == "no socket at UDP port 1", b.counts.why)
+  a:close()
+  b:close()
+end
+
+local function test_a_web_app_serves_over_a_stack_listener()
+  local a, b = pair()
+  local listener = assert(b:listen(8080))
+  local app = Web.app({ routes = {
+    Web.get("/who", function(req: Web.Request): Web.Response
+      local client = assert(req.client)
+      return Web.text("you are " .. tostring(client.host))
+    end),
+  } })
+  local body = ""
+  assert(Web.serve(app, {
+    listening = { listener },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function() a:run() end)
+      Poll.spawn(function() b:run() end)
+      Poll.spawn(function()
+        local conn <close> = assert(a:dial("100.64.0.2", 8080, { timeout_ns = Clock.seconds(10) }))
+        local got = exchange(conn, { method = "GET", target = "/who", headers = { Host = "b" } })
+        body = got.body
+        server:stop()
+        a:close()
+        b:close()
+      end)
+    end,
+  }))
+  assert(body == "you are 100.64.0.1", body)
+end
+
+local function test_net_serve_takes_a_stack_listener_alone()
+  local a, b = pair()
+  local listener = assert(b:listen(9))
+  local heard = ""
+  assert(Net.serve({
+    listeners = {},
+    listening = { listener },
+    serve = function(conn: Net.Conn)
+      local got, _ = conn:read()
+      if got is string then heard = got end
+      assert(conn:write("bye"))
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      assert(#addresses == 1 and addresses[1]!.port == 9)
+      Poll.spawn(function() a:run() end)
+      Poll.spawn(function() b:run() end)
+      Poll.spawn(function()
+        local conn <close> = assert(a:dial("100.64.0.2", 9, { timeout_ns = Clock.seconds(10) }))
+        conn:set_timeout(Clock.seconds(10))
+        assert(conn:write("hi"))
+        assert(conn:read() == "bye")
+        server:stop()
+        a:close()
+        b:close()
+      end)
+    end,
+  }))
+  assert(heard == "hi")
+  -- The listener is the server's to close: it was closed on stopping.
+  local _, closed = listener:accept(0)
+  assert(closed ~= nil and closed.message == "netstack: the listener is closed", tostring(closed))
+end

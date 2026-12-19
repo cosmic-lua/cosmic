@@ -1,0 +1,147 @@
+--- The Internet checksum against RFC 1071's example and an IPv4 header
+--- of known checksum; packets Linux wrote (a TCP SYN and a UDP datagram
+--- its TUN device handed out, checksums the kernel's) read back; and a
+--- stack's answers to them: a SYN-ACK, a reset, an echo reply.
+
+local Codec = require("cosmic.codec")
+local Netstack = require("cosmic.netstack")
+local Packet = require("cosmic.netstack.packet")
+local tcp = require("cosmic.netstack.tcp")
+
+--- A SYN Linux sent from 100.64.0.1:36014 to 100.64.0.5:8080: MSS 1460,
+--- SACK permitted, timestamps, window scale 10.
+local LINUX_SYN <const> = "4500003c8ab840004006e77d64400001644000058cae1f90364435ca00000000a002faf0dd120000" ..
+  "020405b40402080a1c5b72cb000000000103030a"
+--- A UDP datagram Linux sent from 100.64.0.1:52204 to 100.64.0.5:5353: "hello".
+local LINUX_UDP <const> = "45000021af0640004011c33f6440000164400005cbec14e9000d12a668656c6c6f"
+
+local function bytes(hex: string): string
+  return assert(Codec.unhex(hex))
+end
+
+local function test_the_checksum_matches_rfc_1071s_example()
+  -- RFC 1071 3: the words 0001 f203 f4f5 f6f7 sum to ddf2.
+  local data = bytes("0001f203f4f5f6f7")
+  assert(Packet.sum(data) == 0xddf2, ("%x"):format(Packet.sum(data)))
+  assert(Packet.checksum(data) == 0x220d)
+  -- An odd length counts its last byte as a word's high byte.
+  assert(Packet.sum(bytes("0001f203f4f5f6f7aa")) == Packet.sum(bytes("0001f203f4f5f6f7aa00")))
+  -- A sum taken in pieces of even length is the sum of the whole.
+  local long = string.rep("\x12\x34\xab\xcd\xff", 40)
+  assert(Packet.sum(long:sub(51), Packet.sum(long:sub(1, 50))) == Packet.sum(long))
+end
+
+local function test_an_ipv4_header_of_known_checksum()
+  -- The header of an example packet whose checksum is b861.
+  local header = bytes("450000730000400040110000c0a80001c0a800c7")
+  assert(Packet.checksum(header) == 0xb861)
+  local built = Packet.ipv4(bytes("c0a80001"), bytes("c0a800c7"), 17, string.rep("\0", 95))
+  assert(built:sub(1, 20) == bytes("450000730000400040110000c0a80001c0a800c7"):sub(1, 10) .. "\xb8\x61" ..
+      bytes("c0a80001c0a800c7"))
+  assert(Packet.checksum(built:sub(1, 20)) == 0)
+end
+
+local function test_packets_linux_wrote_read_back()
+  local syn = assert(Packet.parse(bytes(LINUX_SYN)))
+  assert(syn.version == 4 and syn.protocol == Packet.TCP and syn.hops == 64)
+  assert(Packet.text(syn.source) == "100.64.0.1" and Packet.text(syn.destination) == "100.64.0.5")
+  assert(Packet.checksum(syn.payload, Packet.pseudo(syn.source, syn.destination, Packet.TCP, #syn.payload)) == 0)
+  local segment = assert(tcp.parse(syn.payload))
+  assert(segment.source_port == 36014 and segment.destination_port == 8080)
+  assert(segment.flags == tcp.SYN and segment.mss == 1460 and segment.scale == 10 and segment.data == "")
+  local udp = assert(Packet.parse(bytes(LINUX_UDP)))
+  assert(udp.protocol == Packet.UDP and udp.payload:sub(9) == "hello")
+  assert(Packet.checksum(udp.payload, Packet.pseudo(udp.source, udp.destination, Packet.UDP, #udp.payload)) == 0)
+end
+
+local function test_a_stack_answers_linuxs_syn()
+  local stack = assert(Netstack.new({ addresses = { "100.64.0.5" }, seed = 1 }))
+  -- No listener: a reset that acks the SYN.
+  stack:input(bytes(LINUX_SYN))
+  local out = stack:packets()
+  assert(#out == 1)
+  local reply = assert(Packet.parse(out[1]!))
+  assert(Packet.text(reply.destination) == "100.64.0.1")
+  assert(Packet.checksum(reply.payload, Packet.pseudo(reply.source, reply.destination, Packet.TCP, #reply.payload)) ==
+      0)
+  local rst = assert(tcp.parse(reply.payload))
+  assert(rst.flags == tcp.RST | tcp.ACK and rst.ack == 0x364435cb and rst.destination_port == 36014)
+  -- A listener: a SYN-ACK with this end's MSS and window scale.
+  assert(stack:listen(8080))
+  stack:input(bytes(LINUX_SYN))
+  out = stack:packets()
+  assert(#out == 1)
+  local answer = assert(tcp.parse(assert(Packet.parse(out[1]!)).payload))
+  assert(answer.flags == tcp.SYN | tcp.ACK and answer.ack == 0x364435cb, tostring(answer.flags))
+  assert(answer.mss == 1240 and answer.scale ~= nil)
+  -- The same SYN again (the SYN-ACK was lost): the SYN-ACK again.
+  stack:input(bytes(LINUX_SYN))
+  local again = assert(tcp.parse(assert(Packet.parse(stack:packets()[1]!)).payload))
+  assert(again.flags == tcp.SYN | tcp.ACK and again.seq == answer.seq)
+end
+
+--- An echo request of `kind` from `source` to `destination` (bytes),
+--- its checksum filled in.
+local function echo(source: string, destination: string, kind: integer, rest: string): string
+  local protocol = if #source == 4 then Packet.ICMP else Packet.ICMPV6 end
+  local pseudo = if #source == 4 then 0 else Packet.pseudo(source, destination, protocol, 4 + #rest) end
+  local check = Packet.checksum(string.pack("BBI2", kind, 0, 0) .. rest, pseudo)
+  return Packet.ip(source, destination, protocol, string.pack(">BBI2", kind, 0, check) .. rest)
+end
+
+--- A ping: from and to, and the types of its request and reply.
+local record Ping
+  from: string
+  to: string
+  request: integer
+  reply: integer
+end
+
+local function test_a_stack_answers_a_ping_over_both_families()
+  local stack = assert(Netstack.new({ addresses = { "100.64.0.5", "fd7a:115c:a1e0::5" } }))
+  local pings: {Ping} = {
+    { from = "100.64.0.1", to = "100.64.0.5", request = 8, reply = 0 },
+    { from = "fd7a:115c:a1e0::1", to = "fd7a:115c:a1e0::5", request = 128, reply = 129 },
+  }
+  for _, case in ipairs(pings) do
+    local source = assert(Packet.address(case.from))
+    local destination = assert(Packet.address(case.to))
+    local rest = string.pack(">I2I2", 0x1234, 7) .. "ping data"
+    stack:input(echo(source, destination, case.request, rest))
+    local out = stack:packets()
+    assert(#out == 1, case.from)
+    local reply = assert(Packet.parse(out[1]!))
+    assert(reply.source == destination and reply.destination == source)
+    local pseudo = if #source == 4 then 0 else
+      Packet.pseudo(reply.source, reply.destination, reply.protocol, #reply.payload) end
+    assert(Packet.checksum(reply.payload, pseudo) == 0, "the reply's checksum holds")
+    assert(string.byte(reply.payload, 1) == case.reply and reply.payload:sub(5) == rest)
+  end
+  -- A request with a bad checksum is dropped.
+  local bad = echo(assert(Packet.address("100.64.0.1")), assert(Packet.address("100.64.0.5")), 8, "abcd")
+  bad = bad:sub(1, -2) .. "e"
+  stack:input(bad)
+  assert(#stack:packets() == 0 and stack.counts.why == "a bad ICMP checksum", stack.counts.why)
+end
+
+local function test_malformed_packets_are_dropped_and_said_why()
+  local stack = assert(Netstack.new({ addresses = { "100.64.0.5" } }))
+  local syn = bytes(LINUX_SYN)
+  local cases: {{string}} = {
+    { "", "an empty packet" },
+    { "\x45" .. string.rep("\0", 10), "shorter than an IPv4 header" },
+    { syn:sub(1, 30), "an IPv4 total length that does not fit" },
+    { syn:sub(1, 11) .. "\0" .. syn:sub(13), "a bad IPv4 header checksum" },
+    { syn:sub(1, -2) .. "\xff", "a bad TCP checksum" },
+    { "\x75" .. syn:sub(2), "IP version 7" },
+  }
+  for _, case in ipairs(cases) do
+    stack:input(case[1]!)
+    assert(stack.counts.why == case[2], case[2]! .. ": " .. stack.counts.why)
+  end
+  assert(stack.counts.dropped == #cases and #stack:packets() == 0)
+  -- To another address.
+  local other = Packet.ipv4(assert(Packet.address("100.64.0.1")), assert(Packet.address("100.64.0.9")), 6, "")
+  stack:input(other)
+  assert(stack.counts.why == "not to this stack")
+end

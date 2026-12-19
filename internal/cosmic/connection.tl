@@ -58,16 +58,41 @@ end
 local interface Duplex is Stream.Reader, Stream.Writer
 end
 
+--- What carries a connection that is no socket of the system's (a
+--- [`cosmic.netstack`] stack's TCP connection): a [`SocketConn`] made by
+--- [`Connection.over`] hands each call of its own to the carrier's
+--- method of the same name, so whatever takes a [`Net.Conn`] takes one
+--- over it. Each method is as [`SocketConn`]'s is documented.
+local interface Carrier is Duplex
+  set_timeout: function(Carrier, wait_ns: integer?)
+  handshake: function(Carrier): boolean, string
+  tls: function(Carrier): Tls.Info?
+  start_tls: function(Carrier, client: Tls.Client, server_name?: string): boolean, string
+  serve_tls: function(Carrier, certs: Tls.Certs): boolean, string
+  peer: function(Carrier): raw_socket.Address?, string
+  peer_user: function(Carrier): (integer) | (nil, Failure)
+  gone: function(Carrier): boolean
+  wait_gone: function(Carrier, timeout_ns?: integer): (true) | (nil, Failure)
+  address: function(Carrier): raw_socket.Address?, string
+  shutdown: function(Carrier, how: Shutdown): boolean, string
+end
+
 --- A connection, from `accept` and [`Net.connect`]: a
 --- [`Stream.Reader`] of what the peer sends and a [`Stream.Writer`] to
 --- it. A class, so a `<close>` local holds one. One dropped unclosed
 --- needs no __gc: its socket, which only the connection holds, is closed
 --- by the collector.
 local class SocketConn is Duplex
-  --- Internal: the socket, its descriptor and whether it is open. No caller reads or writes them.
-  socket: raw_socket.Socket
+  --- Internal: the socket, its descriptor and whether it is open. No caller
+  --- reads or writes them. A connection over a `carrier` has no socket, and
+  --- its descriptor is -1.
+  socket?: raw_socket.Socket
   --- Internal: see `socket`.
   fd: integer
+  --- Internal: what carries a connection that is no socket's, as
+  --- [`Connection.over`] made it; nil for a socket's. Every method of the
+  --- connection is the carrier's.
+  carrier?: Carrier
   --- Internal: see `socket`.
   mut open: boolean
   --- Internal: set by [`set_timeout`], and read by each wait, so a change reaches a
@@ -97,6 +122,12 @@ local class SocketConn is Duplex
   --- A value no wait can last raises, naming `timeout_ns`, at the
   --- caller.
   function set_timeout(self, wait_ns: integer?)
+    local carrier = self.carrier
+    if carrier ~= nil then
+      self.limit = wait_ns
+      carrier:set_timeout(wait_ns)
+      return
+    end
     Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
     self.limit = wait_ns
   end
@@ -115,6 +146,8 @@ local class SocketConn is Duplex
   --- read may still succeed; nil and any other Failure is every read's after. A failed read leaves
   --- writing be. A `max_bytes` below 1 raises.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:read(max_bytes) end
     if max_bytes ~= nil and max_bytes <= 0 then
       error("net: read's max_bytes must be positive", 2)
     end
@@ -166,6 +199,8 @@ local class SocketConn is Duplex
   --- "interrupted" or a task of [`Poll.run`] cancelled) may leave part of it sent,
   --- so it is every write's after; reading is left be.
   function write(self, data: string): (true) | (nil, Failure)
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:write(data) end
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
     local fd = self.fd
@@ -222,6 +257,8 @@ local class SocketConn is Duplex
   --- what [`tls`] says before it reads. False and why otherwise, which
   --- is every read's and write's after.
   function handshake(self): boolean, string
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:handshake() end
     local session = self.session
     if session == nil then return true, "" end
     if not self.open then return false, "net: the connection is closed" end
@@ -247,6 +284,8 @@ local class SocketConn is Duplex
   --- -- on a connection over TLS, once [`handshake`] or a read has
   --- completed it; nil for a connection in the clear, or one closed.
   function tls(self): Tls.Info?
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:tls() end
     local session = self.session
     if session == nil or not self.open then return nil end
     return Tls.info(session)
@@ -266,6 +305,8 @@ local class SocketConn is Duplex
   --- left of no further use but to close. Raises on one already over
   --- TLS.
   function start_tls(self, client: Tls.Client, server_name?: string): boolean, string
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:start_tls(client, server_name) end
     if self.session ~= nil then error("net: the connection is already over TLS", 2) end
     if not self.open then return false, "net: the connection is closed" end
     local session, why = client:session(self.fd, server_name)
@@ -300,6 +341,8 @@ local class SocketConn is Duplex
   --- connection that fails so is of no further use but to close. Raises
   --- on one already over TLS.
   function serve_tls(self, certs: Tls.Certs): boolean, string
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:serve_tls(certs) end
     if self.session ~= nil then error("net: the connection is already over TLS", 2) end
     if not self.open then return false, "net: the connection is closed" end
     local config = certs:config()
@@ -329,6 +372,8 @@ local class SocketConn is Duplex
   --- to give: a peer that has reset the connection (ENOTCONN on Linux,
   --- EINVAL on macOS), or a connection already closed.
   function peer(self): raw_socket.Address?, string
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:peer() end
     if not self.open then return nil, "net: the connection is closed" end
     local address, why = raw.peer(self.fd)
     if address == nil then return nil, why end
@@ -343,6 +388,8 @@ local class SocketConn is Duplex
   --- Failure where it cannot be told: a peer elsewhere, or gone (ESRCH),
   --- a connection closed, or a system with no table to read (ENOSYS).
   function peer_user(self): (integer) | (nil, Failure)
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:peer_user() end
     if not self.open then return nil, Failure.new("net: the connection is closed") end
     local uid, why, errno = raw.peer_user(self.fd)
     if uid == nil then
@@ -360,6 +407,8 @@ local class SocketConn is Duplex
   --- connection's end that is seen: a close_notify with the TCP
   --- connection still open is not.
   function gone(self): boolean
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:gone() end
     if not self.open then return true end
     return raw.peer_gone(self.fd)
   end
@@ -377,6 +426,8 @@ local class SocketConn is Duplex
   --- (macOS) it asks [`gone`] each [`GONE_SLICE_NS`], so the end is seen
   --- within that long.
   function wait_gone(self, timeout_ns?: integer): (true) | (nil, Failure)
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:wait_gone(timeout_ns) end
     Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
     local deadline = deadline_of(timeout_ns)
     while true do
@@ -416,6 +467,8 @@ local class SocketConn is Duplex
   --- bind whole is named by its own name alone. Nil and why where it has
   --- none to give: a connection already closed.
   function address(self): raw_socket.Address?, string
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:address() end
     if not self.open then return nil, "net: the connection is closed" end
     local address, why = raw.bound(self.fd)
     if address == nil then return nil, why end
@@ -427,6 +480,8 @@ local class SocketConn is Duplex
   --- A `how` that is none of "read", "write" and "both" is refused where
   --- it is written; a caller the checker does not read raises.
   function shutdown(self, how: Shutdown): boolean, string
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:shutdown(how) end
     -- The type refuses a wrong `how` in checked code; this is for a caller
     -- the checker does not read. The test reads `how` as text, which a
     -- wrong value is, so that no narrowing of it is taken as proved.
@@ -450,6 +505,8 @@ local class SocketConn is Duplex
 
   --- Closes the connection. Safe to call more than once.
   function close(self): (true) | (nil, Failure)
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:close() end
     if not self.open then return true end
     self.open = false
     Poll.closing(self.fd)
@@ -459,13 +516,16 @@ local class SocketConn is Duplex
       if self.write_failure == "" then local _, _ = session:close_notify() end
       session:free()
     end
-    local ok, why = self.socket:close()
+    local socket = assert(self.socket, "a connection with no carrier has its socket")
+    local ok, why = socket:close()
     if not ok then return nil, Failure.of_words(why) end
     return true
   end
 
   --- The same as `close`: nothing sent can be taken back.
   function abort(self): (true) | (nil, Failure)
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:abort() end
     return self:close()
   end
 
@@ -515,6 +575,15 @@ local record Connection
   --- The connection over `socket`, waiting `timeout_ns` on its reads and writes.
   new: function(socket: raw_socket.Socket, timeout_ns: integer?): Conn
 
+  --- What carries a connection that is no socket's.
+  type Carrier = Carrier
+
+  --- The connection over `carrier`, every call of it the carrier's, its
+  --- `listener` the address of the listener that accepted it (nil for
+  --- one dialed): how [`cosmic.netstack`] gives its connections as
+  --- [`Net.Conn`]s.
+  over: function(carrier: Carrier, listener?: raw_socket.Address): Conn
+
   --- The connection over the accepted `socket`, as [`new`]'s, through
   --- a TLS session of `config`, the server's side; nil and why where
   --- the session cannot be set up, the socket closed.
@@ -527,7 +596,14 @@ end
 function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?): SocketConn
   local conn: SocketConn = {
     socket = socket, fd = socket:fd(), open = true, limit = timeout_ns,
-    read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil }
+    read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil }
+  return conn
+end
+
+function Connection.over(carrier: Carrier, listener?: raw_socket.Address): SocketConn
+  local conn: SocketConn = {
+    socket = nil, fd = -1, open = true, limit = nil, read_failure = "", write_failure = "", skip = nil, session = nil,
+    listener = listener, carrier = carrier }
   return conn
 end
 

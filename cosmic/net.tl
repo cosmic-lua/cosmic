@@ -437,6 +437,20 @@ local record Net
   --- so a `<close>` local holds one.
   type Listener = SocketListener
 
+  --- What hands a server its connections: a [`Listener`], or a listener
+  --- of another carrier's ([`cosmic.netstack`]'s), which
+  --- [`Net.ServeSpec.listening`] takes.
+  interface Acceptor
+    --- Where it listens.
+    address: Address
+    --- The next connection, waiting as long as `wait_ns` (nil for the
+    --- acceptor's own limit); nil and a [`Failure`] where none comes, of
+    --- kind "cancelled" in a cancelled task.
+    accept: function(Acceptor, wait_ns?: integer): (Conn) | (nil, Failure)
+    --- Stops listening; a wait in `accept` ends. Safe to call more than once.
+    close: function(Acceptor): (true) | (nil, Failure)
+  end
+
   --- One numeric endpoint, a DNS server of [`ResolveOptions.servers`]: a
   --- canonical IPv4 or IPv6 `host` (no name, no scope, no leading zeroes),
   --- a `port`, 1 to 65535, and for a link-local IPv6 server the
@@ -487,8 +501,18 @@ local record Net
   record ServeSpec
     --- Where to listen, one address or more: each is listened at, and
     --- each listener closed, by the server, which so owns every socket
-    --- file it makes and removes it on stopping.
+    --- file it makes and removes it on stopping. Empty where `listening`
+    --- gives every listener.
     listeners: {Address}
+    --- Listeners already open, beside `listeners`, that the server
+    --- accepts at with their own `accept` and closes on stopping: a
+    --- [`cosmic.netstack`] stack's, so a protocol serves over a tunnel
+    --- as over a socket. Their connections are served in the clear,
+    --- `tls` or not, and count against `limits.connections`; at the
+    --- limit a connection waits in its listener, `on_full` not called.
+    --- Their addresses follow those of `listeners` and `clear` in what
+    --- `on_ready` is given.
+    listening?: {Acceptor}
     --- The protocol: run once for each connection accepted, in a task of
     --- its own, which closes the connection once it returns or raises.
     --- What it raises goes to [`Net.ServeSpec.on_error`], and the server goes
@@ -1143,8 +1167,8 @@ end
 --- Raises, naming the field, where `spec` holds a value the server cannot take.
 local function checked_spec(spec: Net.ServeSpec)
   local listeners = spec.listeners
-  if #listeners == 0 then
-    spec_error("listeners", "a list of one address or more")
+  if #listeners == 0 and #(spec.listening or {}) == 0 then
+    spec_error("listeners", "a list of one address or more, where `listening` gives none")
   end
   for i, address in ipairs(listeners) do
     local trouble = address_trouble(address)
@@ -1175,7 +1199,9 @@ end
 --- A listener a server accepts at, and the task accepting there while
 --- there is one: none at the server's limit, or once it stops.
 local record Accepting
-  listener: Net.Listener
+  listener: Net.Acceptor
+  --- The socket's descriptor; -1 for one of [`Net.ServeSpec.listening`],
+  --- which is accepted at with its own `accept`.
   fd: integer
   --- Whether it serves in the clear: one of [`Net.ServeSpec.clear`].
   clear: boolean
@@ -1341,9 +1367,39 @@ local function accepting(s: Serving, a: Accepting)
   end
 end
 
+--- Accepts at `a`, one of [`Net.ServeSpec.listening`], with its own
+--- `accept`, while the server is under its limit and not stopping.
+local function accepting_from(s: Serving, a: Accepting)
+  while not s.stopping and s.open < s.most do
+    local conn, why = a.listener:accept()
+    if conn ~= nil then
+      a.failing = 0
+      if s.stopping then
+        local _, _ = conn:close()
+        return
+      end
+      local timeout_ns = s.spec.timeout_ns
+      if timeout_ns ~= nil then conn:set_timeout(timeout_ns) end
+      serve_conn(s, conn)
+    else
+      if s.stopping or why.kind == "cancelled" then return end
+      if a.failing == 0 then
+        a.failing = 1
+        report(s, "accepting at " .. named(a.listener.address) .. ": " .. why.message)
+      end
+      local _, _ = Clock.sleep(ACCEPT_PAUSE_NS)
+    end
+  end
+end
+
 --- Accepts at `a` as [`accepting`] does, and where the server is full,
 --- calls [`Net.ServeSpec.on_full`] once a connection waits.
 local function accept_loop(s: Serving, a: Accepting)
+  if a.fd < 0 then
+    accepting_from(s, a)
+    a.task = nil
+    return
+  end
   while true do
     accepting(s, a)
     local on_full = s.spec.on_full
@@ -1475,6 +1531,10 @@ local function serving(spec: Net.ServeSpec): boolean, string
     if opened == nil then return false, tostring(trouble) end
     s.accepts[#s.accepts + 1] = { listener = opened.listener, fd = opened.fd, clear = in_clear, failing = 0 }
     addresses[#addresses + 1] = opened.listener.address
+  end
+  for _, acceptor in ipairs(spec.listening or {}) do
+    s.accepts[#s.accepts + 1] = { listener = acceptor, fd = -1, clear = true, failing = 0 }
+    addresses[#addresses + 1] = acceptor.address
   end
   local server: Net.Server = {
     addresses = addresses,
