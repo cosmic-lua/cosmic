@@ -173,6 +173,10 @@ local record Server
   record ServeSpec
     --- Where to listen, as [`Net.ServeSpec.listeners`].
     listeners?: {Net.Address}
+    --- Listeners already open, as [`Net.ServeSpec.listening`]: a
+    --- [`cosmic.netstack`] stack's, to serve over a tunnel. One or the
+    --- other of `listeners` and this names at least one.
+    listening?: {Net.Acceptor}
     --- Handles one request, in the connection's task: see [`Server.serve`].
     handle: function(Request): Reply
     --- What a server takes on at most; a field left nil has its default.
@@ -338,7 +342,7 @@ local LINGER_NS <const> = Clock.seconds(1)
 local LINGER_BYTES <const> = 256 * KIB
 
 local SPEC_FIELDS <const>: {string:boolean} = {
-  listeners = true, handle = true, limits = true, tls = true, clear = true, compress = true, timeout_ns = true, grace_ns = true,
+  listeners = true, listening = true, handle = true, limits = true, tls = true, clear = true, compress = true, timeout_ns = true, grace_ns = true,
   idle_ns = true, head_ns = true, body_ns = true, on_ready = true, on_listen = true, on_start = true, on_stop = true,
   on_error = true, body_limit = true,
 }
@@ -360,9 +364,14 @@ end
 --- address [`Net.serve`] checks itself.
 local function checked_spec(spec: any)
   if not spec is {any: any} then error("http: serve takes a spec table", 3) end -- declared: key_type
+  local listening = false
   for key, value in pairs(spec) do -- checked: any_use
     if not (key is string and SPEC_FIELDS[key] == true) then
       error("http: spec has no field " .. tostring(key), 3)
+    end
+    if key == "listening" then
+      if not value is {any} then spec_error("listening", "nil or a list of listeners") end
+      listening = #value > 0
     end
     -- Checked where the spec is walked: reading `spec.compress` apart
     -- would be another read of untrusted data.
@@ -379,8 +388,8 @@ local function checked_spec(spec: any)
     end
   end
   local listeners = spec.listeners -- checked: any_use
-  if not listeners is {any} or #listeners == 0 then
-    spec_error("listeners", "a list of one address or more")
+  if not (listeners == nil and listening) and (not listeners is {any} or (#listeners == 0 and not listening)) then
+    spec_error("listeners", "a list of one address or more, where `listening` gives none")
   end
   if type(spec.handle) ~= "function" then spec_error("handle", "a function of a request") end -- checked: any_use
   local limits = spec.limits -- checked: any_use
@@ -1185,8 +1194,7 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
         "from the same program, call serve outside any Poll.run and make them in a task that `spec.on_ready` spawns " ..
         "(`Poll.spawn`), ending with `server:stop()`", 2)
   end
-  local listeners = spec.listeners
-  assert(listeners, "http: checked_spec refuses a spec without listeners")
+  local listeners = spec.listeners or {}
   local limits = spec.limits or {}
   local compress = spec.compress
   local compress_from: integer? = nil
@@ -1215,6 +1223,7 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
   }
   local served, why = Net.serve{
     listeners = listeners,
+    listening = spec.listening,
     serve = function(conn: Net.Conn) serve_conn(s, conn) end,
     limits = { connections = limits.connections or 256 },
     tls = spec.tls,

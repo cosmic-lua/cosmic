@@ -1,0 +1,1149 @@
+--- TCP's state machine for [`cosmic.netstack`] (RFC 9293): one [`Tcb`]
+--- per connection, fed segments the stack has checked and parsed, and
+--- writing segments back through its [`Link`]. Nothing here waits or
+--- reads a clock of its own: the stack gives the time to each call, and
+--- a connection's waits are the stack's, so a test drives two stacks
+--- with a clock it moves itself.
+---
+--- What it does: the three-way handshake both ways and a simultaneous
+--- open, MSS and window scale options, a sliding window both ways with
+--- flow control and zero-window probes, retransmission on a timer
+--- (RFC 6298) and on three duplicate ACKs, NewReno's congestion control
+--- (RFC 6582), out-of-order segments held until the gap fills, every
+--- close order (a simultaneous one included) and a short TIME_WAIT,
+--- and resets checked as RFC 5961 says.
+
+local Packet = require("cosmic.netstack.packet")
+local Poll = require("cosmic.poll")
+
+-- TODO: keepalive probes (RFC 9293 3.8.4) after an idle time, so a
+-- connection whose peer vanished without a FIN or RST ends; until then
+-- it lives until a write's retransmissions give up.
+-- TODO: selective acknowledgments (RFC 2018, RFC 6675), which recover
+-- several losses in a window in one round trip where NewReno takes one
+-- round trip a loss, and a timeout where the window is small.
+local FIN <const> = 0x01
+local SYN <const> = 0x02
+local RST <const> = 0x04
+local PSH <const> = 0x08
+local ACK <const> = 0x10
+
+local MASK <const> = 0xffffffff
+local HALF <const> = 0x80000000
+local SPAN <const> = 0x100000000
+
+local MS <const> = 1000000
+local SECOND <const> = 1000 * MS
+
+--- The clock's granularity RFC 6298 adds to an RTO, 1 ms.
+local GRANULARITY <const> = MS
+--- The RTO before any round trip is measured (RFC 6298 2.1).
+local INITIAL_RTO <const> = SECOND
+--- The longest RTO, once backed off.
+local MAX_RTO <const> = 60 * SECOND
+--- How many retransmissions of one segment a connection makes before it
+--- gives up and fails "timed out".
+local MAX_RETRIES <const> = 12
+--- How many SYNs a connection sends in all before connecting fails.
+local MAX_SYNS <const> = 6
+--- The most a window field says before scaling.
+local MAX_WINDOW <const> = 0xffff
+--- The largest window scale (RFC 7323 2.3).
+local MAX_SCALE <const> = 14
+--- A peer's MSS where its SYN gives none (RFC 9293 3.7.1), by family.
+local DEFAULT_MSS4 <const> = 536
+local DEFAULT_MSS6 <const> = 1220
+
+--- A sequence number `n` past `a`.
+local function add(a: integer, n: integer): integer
+  return (a + n) & MASK
+end
+
+--- `a - b` as sequence numbers: the signed distance from `b` to `a`.
+local function diff(a: integer, b: integer): integer
+  local d = (a - b) & MASK
+  if d >= HALF then d = d - SPAN end
+  return d
+end
+
+--- A connection's states (RFC 9293 3.3.2). LISTEN is the stack's
+--- listener, not a Tcb's.
+local enum State
+  "SYN-SENT"
+  "SYN-RECEIVED"
+  "ESTABLISHED"
+  "FIN-WAIT-1"
+  "FIN-WAIT-2"
+  "CLOSE-WAIT"
+  "CLOSING"
+  "LAST-ACK"
+  "TIME-WAIT"
+  "CLOSED"
+end
+
+--- A TCP segment as the stack parsed it.
+local record Segment
+  source_port: integer
+  destination_port: integer
+  seq: integer
+  ack: integer
+  flags: integer
+  window: integer
+  data: string
+  --- The MSS option, on a SYN that has one.
+  mss?: integer
+  --- The window scale option, on a SYN that has one.
+  scale?: integer
+end
+
+--- What a Tcb needs of its stack.
+local record Link
+  --- Sends `segment`, a TCP header and its data, checksum filled in,
+  --- from `source` to `destination`.
+  emit: function(source: string, destination: string, segment: string)
+  --- The Tcb has a timer due at `at`, which may be earlier than any the
+  --- stack knew of.
+  armed: function(at: integer)
+  --- The Tcb has reached ESTABLISHED from SYN-RECEIVED: a listener's
+  --- accept queue takes it.
+  established: function(key: string)
+  --- The Tcb is CLOSED and holds nothing more: the stack forgets it.
+  closed: function(key: string)
+end
+
+--- What a connection is made with.
+local record Options
+  --- The bytes the receive buffer holds, and so the most this end
+  --- advertises.
+  receive_bytes: integer
+  --- The bytes the send buffer holds: what a write may queue unacked.
+  send_bytes: integer
+  --- The MSS this end takes over IPv4, from the stack's MTU: 20 less over IPv6.
+  mss: integer
+  --- How long TIME-WAIT lasts, and FIN-WAIT-2 after a close.
+  time_wait_ns: integer
+  --- The shortest RTO.
+  min_rto_ns: integer
+  --- How long an ACK of one segment may wait for a second.
+  delayed_ack_ns: integer
+end
+
+--- The segment's header and options, `data` beside it, from `source_port`
+--- to `destination_port` as `seq`, `ack`, `flags` and `window` say, its
+--- checksum over the pseudo-header of `source` and `destination`.
+local function segment(source: string, destination: string, source_port: integer, destination_port: integer,
+                       seq: integer, ack: integer, flags: integer, window: integer, options: string,
+                       data: string): string
+  local offset = (20 + #options) // 4
+  local head = string.pack(">I2I2I4I4BBI2I2I2", source_port, destination_port, seq, ack, offset << 4, flags,
+    window, 0, 0) .. options
+  local sum = Packet.pseudo(source, destination, Packet.TCP, #head + #data)
+  sum = Packet.sum(head, sum)
+  local check = (~Packet.sum(data, sum)) & 0xffff
+  return head:sub(1, 16) .. string.pack(">I2", check) .. head:sub(19) .. data
+end
+
+--- One connection's state.
+local class Tcb
+  link: Link
+  --- This end's address and port, and the peer's.
+  source: string
+  source_port: integer
+  destination: string
+  destination_port: integer
+  mut state: State
+  --- What the stack's table keys it by.
+  key: string
+  --- Whether a listener made it (a passive open).
+  mut passive: boolean
+  --- The listener's key, where a listener made it, for its accept queue.
+  mut listener?: integer
+
+  -- Sending.
+  iss: integer
+  mut snd_una: integer
+  mut snd_nxt: integer
+  mut snd_max: integer
+  mut snd_wnd: integer
+  mut snd_wl1: integer
+  mut snd_wl2: integer
+  --- The most the peer's window has said, for sending a segment
+  --- shorter than an MSS.
+  mut max_snd_wnd: integer
+  --- The stream offset of `snd_una`: -1 while the SYN is unacked, and
+  --- one past the data once the FIN is acked.
+  mut una_at: integer
+  --- How many bytes have been written in all: the offset the FIN takes.
+  mut written: integer
+  --- Unacked and unsent bytes, a chunk a write, from `send_first`.
+  send: mut {integer: string}
+  --- The stream offset each chunk of `send` starts at.
+  send_at: mut {integer: integer}
+  mut send_first: integer
+  mut send_last: integer
+  --- The chunk where the last segment was cut, where the next is likely cut.
+  mut send_cursor: integer
+  send_bytes: integer
+  --- Set once this end has nothing more to send: the FIN goes out
+  --- after the data.
+  mut fin_queued: boolean
+  --- The MSS this end sends with, and the one it takes.
+  mut snd_mss: integer
+  rcv_mss: integer
+  mut snd_scale: integer
+  mut rcv_scale: integer
+  --- Whether both ends sent the window scale option.
+  mut scaling: boolean
+  --- Congestion control.
+  mut cwnd: integer
+  mut ssthresh: integer
+  mut dupacks: integer
+  mut recovering: boolean
+  mut recover: integer
+  --- Round-trip time, in nanoseconds; `srtt` 0 before a sample.
+  mut srtt: integer
+  mut rttvar: integer
+  mut rto: integer
+  min_rto: integer
+  mut retries: integer
+  --- The segment being timed, and when it went, while one is.
+  mut timing: boolean
+  mut rtt_seq: integer
+  mut rtt_at: integer
+
+  -- Receiving.
+  mut irs: integer
+  mut rcv_nxt: integer
+  --- The right edge of the window last advertised.
+  mut rcv_adv: integer
+  --- The stream offset of `rcv_nxt`.
+  mut rcv_at: integer
+  --- In-order bytes not yet read, a chunk a segment, from `recv_first`.
+  mut recv: mut {integer: string}
+  mut recv_first: integer
+  mut recv_last: integer
+  --- How much of the first chunk has been read.
+  mut recv_skip: integer
+  mut recv_len: integer
+  receive_bytes: integer
+  --- Out-of-order data by stream offset, and where a FIN past a gap is.
+  ooo: mut {integer: string}
+  mut ooo_count: integer
+  mut ooo_fin?: integer
+  --- Set once the peer's FIN is in order: a read past the data ends.
+  mut fin_received: boolean
+  --- Set once the reader has shut reading: what comes is dropped.
+  mut read_shut: boolean
+  --- Set once the connection is closed by its owner: data that comes
+  --- resets it.
+  mut released: boolean
+  --- In-order segments not yet acked, and whether an ACK goes out now.
+  mut unacked: integer
+  mut ack_now: boolean
+
+  -- Timers, as stack clock readings; nil when not running.
+  mut rto_at?: integer
+  mut persist_at?: integer
+  mut delack_at?: integer
+  --- TIME-WAIT's end, or FIN-WAIT-2's limit after a close.
+  mut wait_at?: integer
+  mut persist_backoff: integer
+  time_wait: integer
+  delayed_ack: integer
+
+  --- Why the connection failed: "" until it does. Set with CLOSED.
+  mut failure: string
+  --- Tasks waiting on a change: data, room, a state.
+  waiters: mut {Poll.Notifier: boolean}
+  --- Set once a passive open is on its listener's accept queue, or
+  --- taken: the stack's to set.
+  mut queued: boolean
+
+  --- Wakes every task waiting on the connection.
+  function wake(self)
+    for notifier in pairs(self.waiters) do
+      notifier:notify_all()
+    end
+  end
+
+  --- Arms a timer at `at`, telling the stack.
+  function arm(self, at: integer)
+    self.link.armed(at)
+  end
+
+  --- The window to advertise now, and its field, scaled. It never moves
+  --- the right edge back, and does not open by less than an MSS at a
+  --- time (receiver-side silly window avoidance, RFC 9293 3.8.6.2.2).
+  function window(self): integer, integer
+    local room = self.receive_bytes - self.recv_len
+    if self.read_shut then room = self.receive_bytes end
+    if room < self.rcv_mss and room < self.receive_bytes // 2 then room = 0 end
+    local held = diff(self.rcv_adv, self.rcv_nxt)
+    if room < held then room = held end
+    local scale = if self.scaling then self.rcv_scale else 0 end
+    local field = room >> scale
+    if field > MAX_WINDOW then field = MAX_WINDOW end
+    return field << scale, field
+  end
+
+  --- Sends a segment of `flags` at `seq` with `data`, the ACK and window
+  --- filled in where ACK is among `flags`.
+  function emit(self, seq: integer, flags: integer, data: string, options?: string)
+    local ack, field = 0, 0
+    if flags & ACK ~= 0 then
+      ack = self.rcv_nxt
+      local room: integer
+      room, field = self:window()
+      if flags & SYN ~= 0 then field = math.min(room, MAX_WINDOW) end
+      self.rcv_adv = add(self.rcv_nxt, room)
+      self.ack_now = false
+      self.unacked = 0
+      self.delack_at = nil
+    elseif flags & SYN ~= 0 then
+      field = math.min(self.receive_bytes, MAX_WINDOW)
+    end
+    self.link.emit(self.source, self.destination, segment(self.source, self.destination, self.source_port,
+      self.destination_port, seq, ack, flags, field, options or "", data))
+  end
+
+  --- The SYN's options: MSS, and the window scale this end takes.
+  function syn_options(self): string
+    return string.pack(">BBI2BBBB", 2, 4, self.rcv_mss, 1, 3, 3, self.rcv_scale)
+  end
+
+  --- The stream offset `snd_nxt` is at.
+  function nxt_at(self): integer
+    return self.una_at + diff(self.snd_nxt, self.snd_una)
+  end
+
+  --- The `n` bytes of the stream from offset `at`, which `send` holds.
+  function slice(self, at: integer, n: integer): string
+    local i = self.send_cursor
+    if i < self.send_first or i > self.send_last or self.send_at[i]! > at then
+      i = self.send_first
+    end
+    while i < self.send_last and self.send_at[i + 1]! <= at do i = i + 1 end
+    self.send_cursor = i
+    local chunk = self.send[i]!
+    local start = at - self.send_at[i]!
+    if start + n <= #chunk then return chunk:sub(start + 1, start + n) end
+    local parts: mut {string} = { chunk:sub(start + 1) }
+    local got = #chunk - start
+    while got < n do
+      i = i + 1
+      local next_chunk = self.send[i]!
+      if got + #next_chunk <= n then
+        parts[#parts + 1] = next_chunk
+        got = got + #next_chunk
+      else
+        parts[#parts + 1] = next_chunk:sub(1, n - got)
+        got = n
+      end
+    end
+    return table.concat(parts)
+  end
+
+  --- Sends the segment of the `n` data bytes at stream offset `at`, with
+  --- the FIN where it follows them and is queued.
+  function transmit(self, at: integer, n: integer)
+    local seq = add(self.snd_una, at - self.una_at)
+    local flags = ACK
+    local data = ""
+    if n > 0 then data = self:slice(at, n) end
+    if at + n == self.written then
+      if n > 0 then flags = flags | PSH end
+      if self.fin_queued then flags = flags | FIN end
+    end
+    self:emit(seq, flags, data)
+  end
+
+  --- Starts the retransmission timer where it is not running.
+  function start_rto(self, now: integer)
+    if self.rto_at == nil then
+      local at = now + self.rto
+      self.rto_at = at
+      self:arm(at)
+    end
+  end
+
+  --- Sends what the windows allow, then an ACK where one is due and no
+  --- segment carried it.
+  function output(self, now: integer)
+    local state = self.state
+    if state == "SYN-SENT" or state == "SYN-RECEIVED" then
+      if self.snd_nxt == self.iss then
+        local flags = if state == "SYN-SENT" then SYN else SYN | ACK end
+        self:emit(self.iss, flags, "", self:syn_options())
+        self.snd_nxt = add(self.iss, 1)
+        if diff(self.snd_nxt, self.snd_max) > 0 then self.snd_max = self.snd_nxt end
+        self:start_rto(now)
+      end
+      return
+    end
+    if state == "CLOSED" or state == "TIME-WAIT" then
+      if self.ack_now and state == "TIME-WAIT" then self:emit(self.snd_nxt, ACK, "") end
+      return
+    end
+    while true do
+      local at = self:nxt_at()
+      local unsent = self.written - at
+      if unsent < 0 then break end
+      local flight = diff(self.snd_nxt, self.snd_una)
+      -- Limited transmit (RFC 3042): each of the first two duplicate
+      -- ACKs lets one more segment go, so a small window still draws
+      -- the three that start a fast retransmit.
+      local extra = if self.recovering then 0 else math.min(self.dupacks, 2) * self.snd_mss end
+      local wnd = math.min(self.snd_wnd, self.cwnd + extra)
+      local n = math.min(unsent, self.snd_mss, wnd - flight)
+      if unsent > 0 then
+        if n <= 0 then break end
+        -- A segment shorter than an MSS waits while one is in flight,
+        -- unless it ends what was written or the peer's window is that
+        -- small (sender-side silly window avoidance).
+        if n < self.snd_mss and n < unsent and flight > 0 and n < self.max_snd_wnd // 2 then
+          break
+        end
+      elseif not self.fin_queued then
+        break
+      end
+      local fin = self.fin_queued and at + n == self.written
+      self:transmit(at, n)
+      local before_max = self.snd_max
+      self.snd_nxt = add(self.snd_nxt, n + (if fin then 1 else 0 end))
+      if diff(self.snd_nxt, self.snd_max) > 0 then
+        self.snd_max = self.snd_nxt
+        if not self.timing and n > 0 and diff(self.snd_nxt, before_max) > 0 then
+          self.timing, self.rtt_seq, self.rtt_at = true, self.snd_nxt, now
+        end
+      end
+      self:start_rto(now)
+      if fin then break end
+    end
+    -- The peer's window is shut and nothing is in flight: probe it.
+    if self.snd_wnd == 0 and self.written > self:nxt_at() and self.snd_nxt == self.snd_una and
+        self.persist_at == nil then
+      local at = now + self.rto * (1 << math.min(self.persist_backoff, 6))
+      self.persist_at = at
+      self:arm(at)
+    end
+    if self.ack_now then
+      self:emit(self.snd_nxt, ACK, "")
+    elseif self.unacked > 0 and self.delack_at == nil then
+      local at = now + self.delayed_ack
+      self.delack_at = at
+      self:arm(at)
+    end
+  end
+
+  --- Ends the connection, `why` its failure ("" for none), and tells
+  --- the stack and every waiter.
+  function finish(self, why: string)
+    if self.state == "CLOSED" then return end
+    self.state = "CLOSED"
+    if self.failure == "" then self.failure = why end
+    self.rto_at, self.persist_at, self.delack_at, self.wait_at = nil, nil, nil, nil
+    self.link.closed(self.key)
+    self:wake()
+  end
+
+  --- Sends a reset at `snd_nxt` and ends the connection, `why` its failure.
+  function reset(self, why: string)
+    local state = self.state
+    if state ~= "CLOSED" and state ~= "SYN-SENT" and state ~= "TIME-WAIT" then
+      self:emit(self.snd_nxt, RST | ACK, "")
+    end
+    self:finish(why)
+  end
+
+  --- Enters TIME-WAIT, its timer started at `now`.
+  function enter_time_wait(self, now: integer)
+    self.state = "TIME-WAIT"
+    self.rto_at, self.persist_at = nil, nil
+    local at = now + self.time_wait
+    self.wait_at = at
+    self:arm(at)
+    self:wake()
+  end
+
+  --- Updates the round-trip estimate with a sample `r` (RFC 6298 2).
+  function sample(self, r: integer)
+    if r < 0 then r = 0 end
+    if self.srtt == 0 then
+      self.srtt, self.rttvar = math.max(r, 1), r // 2
+    else
+      local delta = self.srtt - r
+      if delta < 0 then delta = -delta end
+      self.rttvar = (3 * self.rttvar + delta) // 4
+      self.srtt = math.max((7 * self.srtt + r) // 8, 1)
+    end
+    self.rto = math.min(math.max(self.srtt + math.max(GRANULARITY, 4 * self.rttvar), self.min_rto), MAX_RTO)
+  end
+
+  --- Drops the chunks of `send` the peer has acked, up to `una_at`.
+  function drop_acked(self)
+    local upto = math.min(self.una_at, self.written)
+    while self.send_first <= self.send_last do
+      local first = self.send_first
+      local chunk = self.send[first]!
+      if self.send_at[first]! + #chunk > upto then break end
+      self.send[first] = nil
+      self.send_at[first] = nil
+      self.send_first = first + 1
+    end
+  end
+
+  --- Takes an ACK of `ack` with `window` (the field, unscaled), from a
+  --- segment at `seq` carrying `length` sequence numbers. False where
+  --- the segment is to be dropped.
+  function take_ack(self, seq: integer, ack: integer, field: integer, length: integer, now: integer): boolean
+    if diff(ack, self.snd_max) > 0 then
+      -- An ACK of what was never sent.
+      self.ack_now = true
+      return false
+    end
+    local wnd = field << (if self.scaling then self.snd_scale else 0 end)
+    local acked = diff(ack, self.snd_una)
+    local old_wnd = self.snd_wnd
+    if diff(self.snd_wl1, seq) < 0 or (self.snd_wl1 == seq and diff(self.snd_wl2, ack) <= 0) then
+      self.snd_wnd, self.snd_wl1, self.snd_wl2 = wnd, seq, ack
+      if wnd > self.max_snd_wnd then self.max_snd_wnd = wnd end
+      if wnd > 0 then
+        self.persist_at = nil
+        self.persist_backoff = 0
+      end
+    end
+    local mss = self.snd_mss
+    if acked > 0 then
+      local flight = diff(self.snd_max, self.snd_una)
+      self.una_at = self.una_at + acked
+      self.snd_una = ack
+      if diff(self.snd_nxt, ack) < 0 then self.snd_nxt = ack end
+      self:drop_acked()
+      if self.timing and diff(ack, self.rtt_seq) >= 0 then
+        self.timing = false
+        self:sample(now - self.rtt_at)
+      end
+      self.retries = 0
+      if self.recovering then
+        if diff(ack, self.recover) >= 0 then
+          -- A full ACK ends recovery (RFC 6582 3.2 step 3).
+          self.recovering = false
+          self.cwnd = math.min(self.ssthresh, math.max(flight - acked, 0) + mss)
+        else
+          -- A partial ACK: the next hole is lost too.
+          local at = self.una_at
+          local n = math.min(mss, self:nxt_at() - at, self.written - at)
+          if n >= 0 then self:transmit(at, math.max(n, 0)) end
+          self.cwnd = math.max(self.cwnd - acked + mss, mss)
+        end
+      elseif self.cwnd < self.ssthresh then
+        self.cwnd = self.cwnd + math.min(acked, mss)
+      else
+        self.cwnd = self.cwnd + math.max(mss * mss // self.cwnd, 1)
+      end
+      self.dupacks = 0
+      self.rto_at = nil
+      if self.snd_una ~= self.snd_max then self:start_rto(now) end
+      self:wake()
+    elseif acked == 0 and length == 0 and old_wnd > 0 and wnd > 0 and self.snd_una ~= self.snd_max then
+      -- A duplicate ACK, its window let differ (RFC 5681 counts only an
+      -- unchanged one): a receiver whose reader keeps up opens its
+      -- window in each ACK, which would hide every duplicate.
+      self.dupacks = self.dupacks + 1
+      if self.dupacks == 3 and not self.recovering then
+        -- Fast retransmit (RFC 5681 3.2, RFC 6582 3.2).
+        local flight = diff(self.snd_max, self.snd_una)
+        self.ssthresh = math.max(flight // 2, 2 * mss)
+        self.recover = self.snd_max
+        self.recovering = true
+        self.timing = false
+        local at = self.una_at
+        local n = math.min(mss, self:nxt_at() - at, self.written - at)
+        self:transmit(at, math.max(n, 0))
+        self.cwnd = self.ssthresh + 3 * mss
+      elseif self.dupacks > 3 and self.recovering then
+        self.cwnd = self.cwnd + mss
+      end
+    end
+    return true
+  end
+
+  --- Takes `data`, which starts at `seq`, inside the window, and a FIN
+  --- after it where `fin`.
+  function take_data(self, seq: integer, data: string, fin: boolean, now: integer)
+    local off = diff(seq, self.rcv_nxt)
+    -- Where a FIN after the data falls, before the data moves `rcv_at`.
+    local fin_at = self.rcv_at + off + #data
+    if #data > 0 then
+      if self.released then
+        self:reset("")
+        return
+      end
+      if off == 0 then
+        self:accept_in_order(data)
+        self.unacked = self.unacked + 1
+        if self.unacked >= 2 then self.ack_now = true end
+        if self.ooo_count > 0 then
+          self:pull_ooo()
+          self.ack_now = true
+        end
+      else
+        local at = self.rcv_at + off
+        local held = self.ooo[at]
+        if held == nil or #held < #data then
+          if held == nil then self.ooo_count = self.ooo_count + 1 end
+          self.ooo[at] = data
+        end
+        self.ack_now = true
+      end
+    end
+    if fin then
+      if fin_at == self.rcv_at then
+        self:take_fin(now)
+      else
+        self.ooo_fin = fin_at
+        self.ack_now = true
+      end
+    elseif self.ooo_fin ~= nil and self.ooo_fin == self.rcv_at then
+      self:take_fin(now)
+    end
+  end
+
+  --- Appends in-order `data` to what the reader has.
+  function accept_in_order(self, data: string)
+    self.rcv_nxt = add(self.rcv_nxt, #data)
+    self.rcv_at = self.rcv_at + #data
+    if self.read_shut then return end
+    local last = self.recv_last + 1
+    self.recv[last] = data
+    self.recv_last = last
+    self.recv_len = self.recv_len + #data
+    self:wake()
+  end
+
+  --- Moves the held segments the in-order data now reaches.
+  function pull_ooo(self)
+    while self.ooo_count > 0 do
+      -- The segment that starts where the data ends, most often; else
+      -- one that reaches back over it, looked for among them all.
+      local at = self.rcv_at
+      local data = self.ooo[at]
+      if data == nil then
+        for held_at, held in pairs(self.ooo) do
+          if held_at <= self.rcv_at then
+            at, data = held_at, held
+            break
+          end
+        end
+      end
+      if data == nil then return end
+      self.ooo[at] = nil
+      self.ooo_count = self.ooo_count - 1
+      if at + #data > self.rcv_at then self:accept_in_order(data:sub(self.rcv_at - at + 1)) end
+    end
+  end
+
+  --- Takes the peer's FIN, in order now.
+  function take_fin(self, now: integer)
+    self.ooo_fin = nil
+    self.rcv_nxt = add(self.rcv_nxt, 1)
+    self.fin_received = true
+    self.ack_now = true
+    local state = self.state
+    if state == "SYN-RECEIVED" or state == "ESTABLISHED" then
+      self.state = "CLOSE-WAIT"
+    elseif state == "FIN-WAIT-1" then
+      if self:fin_acked() then self:enter_time_wait(now) else self.state = "CLOSING" end
+    elseif state == "FIN-WAIT-2" then
+      self:enter_time_wait(now)
+    end
+    self:wake()
+  end
+
+  --- Whether the FIN this end sent is acked.
+  function fin_acked(self): boolean
+    return self.fin_queued and self.una_at > self.written
+  end
+
+  --- Takes a segment the stack routed here, at `now`.
+  function input(self, s: Segment, now: integer)
+    local state = self.state
+    local flags = s.flags
+    if state == "CLOSED" then return end
+    if state == "SYN-SENT" then
+      self:input_syn_sent(s, now)
+      self:output(now)
+      return
+    end
+    local data = s.data
+    local fin = flags & FIN ~= 0
+    local seq = s.seq
+    local length = #data + (if fin then 1 else 0 end) + (if flags & SYN ~= 0 then 1 else 0 end)
+    local wnd = diff(self.rcv_adv, self.rcv_nxt)
+    if wnd < 0 then wnd = 0 end
+    local off = diff(seq, self.rcv_nxt)
+    -- Acceptable (RFC 9293 3.10.7.4): a part of it falls in the window.
+    local acceptable: boolean
+    if length == 0 then
+      acceptable = (wnd == 0 and off == 0) or (off >= 0 and off < math.max(wnd, 1))
+    else
+      local last = off + length - 1
+      acceptable = wnd > 0 and ((off >= 0 and off < wnd) or (last >= 0 and last < wnd))
+    end
+    if not acceptable and wnd == 0 and off == 0 then
+      -- A shut window takes the ACK and RST of a segment at its edge,
+      -- not its data.
+      acceptable, data, fin, length = true, "", false, 0
+    end
+    if flags & RST ~= 0 then
+      if not acceptable then return end
+      if off == 0 or state == "SYN-RECEIVED" then
+        self:finish(if self.passive and state == "SYN-RECEIVED" then "" else "connection reset by peer" end)
+      else
+        -- RFC 5961 3.2: a reset in the window, not at its edge, is
+        -- answered with an ACK.
+        self:emit(self.snd_nxt, ACK, "")
+      end
+      return
+    end
+    if state == "SYN-RECEIVED" and flags & SYN ~= 0 and flags & ACK == 0 and seq == self.irs then
+      -- The peer's SYN again: our SYN-ACK was lost.
+      self.snd_nxt = self.iss
+      self.rto_at = nil
+      self:output(now)
+      return
+    end
+    if not acceptable then
+      if state == "TIME-WAIT" and fin then
+        local at = now + self.time_wait
+        self.wait_at = at
+        self:arm(at)
+      end
+      self:emit(self.snd_nxt, ACK, "")
+      return
+    end
+    if flags & SYN ~= 0 then
+      -- RFC 5961 4.2: a SYN in a synchronized state gets an ACK.
+      self:emit(self.snd_nxt, ACK, "")
+      return
+    end
+    if flags & ACK == 0 then return end
+    -- Trim what is before the window and past it.
+    if off < 0 then
+      data = data:sub(-off + 1)
+      seq = self.rcv_nxt
+      off = 0
+    end
+    if off + #data > wnd then
+      data = data:sub(1, math.max(wnd - off, 0))
+      fin = false
+    end
+    if state == "SYN-RECEIVED" then
+      if diff(s.ack, self.snd_una) <= 0 or diff(s.ack, self.snd_max) > 0 then
+        self.link.emit(self.source, self.destination, segment(self.source, self.destination, self.source_port,
+          self.destination_port, s.ack, 0, RST, 0, "", ""))
+        return
+      end
+      self.state = "ESTABLISHED"
+      self.snd_wnd = s.window << (if self.scaling then self.snd_scale else 0 end)
+      self.max_snd_wnd = self.snd_wnd
+      self.snd_wl1, self.snd_wl2 = seq, s.ack
+      self.link.established(self.key)
+      state = "ESTABLISHED"
+    end
+    if not self:take_ack(s.seq, s.ack, s.window, length, now) then
+      self:output(now)
+      return
+    end
+    if self.state == "CLOSED" then return end
+    if self:fin_acked() then
+      if state == "FIN-WAIT-1" then
+        self.state = "FIN-WAIT-2"
+        state = "FIN-WAIT-2"
+        if self.released then
+          local at = now + self.time_wait
+          self.wait_at = at
+          self:arm(at)
+        end
+      elseif state == "CLOSING" then
+        self:enter_time_wait(now)
+        return
+      elseif state == "LAST-ACK" then
+        self:finish("")
+        return
+      end
+    end
+    if state == "TIME-WAIT" then
+      if fin then
+        self.ack_now = true
+        local at = now + self.time_wait
+        self.wait_at = at
+        self:arm(at)
+      end
+      self:output(now)
+      return
+    end
+    if state == "ESTABLISHED" or state == "FIN-WAIT-1" or state == "FIN-WAIT-2" then
+      self:take_data(seq, data, fin, now)
+    elseif #data > 0 or fin then
+      -- CLOSE-WAIT, CLOSING, LAST-ACK: the peer's FIN came already, so
+      -- this is a retransmission; ACK it again.
+      self.ack_now = true
+    end
+    if self.state ~= "CLOSED" then self:output(now) end
+  end
+
+  --- Takes a segment in SYN-SENT (RFC 9293 3.10.7.3).
+  function input_syn_sent(self, s: Segment, now: integer)
+    local flags = s.flags
+    if flags & ACK ~= 0 then
+      if diff(s.ack, self.iss) <= 0 or diff(s.ack, self.snd_max) > 0 then
+        if flags & RST == 0 then
+          self.link.emit(self.source, self.destination, segment(self.source, self.destination, self.source_port,
+            self.destination_port, s.ack, 0, RST, 0, "", ""))
+        end
+        return
+      end
+    end
+    if flags & RST ~= 0 then
+      if flags & ACK ~= 0 then self:finish("connection refused") end
+      return
+    end
+    if flags & SYN == 0 then return end
+    self.irs = s.seq
+    self.rcv_nxt = add(s.seq, 1)
+    self.rcv_adv = self.rcv_nxt
+    self:take_syn_options(s)
+    if flags & ACK ~= 0 then
+      self.snd_una = s.ack
+      self.una_at = 0
+      self.snd_wnd = s.window << (if self.scaling then self.snd_scale else 0 end)
+      self.max_snd_wnd = self.snd_wnd
+      self.snd_wl1, self.snd_wl2 = s.seq, s.ack
+      self.rto_at = nil
+      if self.timing then
+        self.timing = false
+        self:sample(now - self.rtt_at)
+      end
+      self.retries = 0
+      self.state = "ESTABLISHED"
+      self.ack_now = true
+      self:wake()
+    else
+      -- A simultaneous open: answer the SYN with a SYN-ACK.
+      self.state = "SYN-RECEIVED"
+      self.snd_nxt = self.iss
+      self.rto_at = nil
+    end
+  end
+
+  --- Takes a SYN's MSS and window scale.
+  function take_syn_options(self, s: Segment)
+    local default = if #self.source == 4 then DEFAULT_MSS4 else DEFAULT_MSS6 end
+    self.snd_mss = math.max(math.min(s.mss or default, self.rcv_mss), 64)
+    local scale = s.scale
+    if scale ~= nil then
+      self.scaling = true
+      self.snd_scale = math.min(scale, MAX_SCALE)
+    else
+      self.scaling = false
+      self.snd_scale = 0
+    end
+    self.cwnd = 10 * self.snd_mss
+  end
+
+  --- The earliest timer running, or nil.
+  function deadline(self): integer?
+    local best: integer? = nil
+    for _, at in ipairs({ self.rto_at or -1, self.persist_at or -1, self.delack_at or -1, self.wait_at or -1 }) do
+      if at >= 0 and (best == nil or at < best) then best = at end
+    end
+    return best
+  end
+
+  --- Runs the timers due at `now`.
+  function tick(self, now: integer)
+    local wait_at = self.wait_at
+    if wait_at ~= nil and wait_at <= now then
+      self.wait_at = nil
+      if self.state == "TIME-WAIT" then
+        self:finish("")
+      else
+        -- FIN-WAIT-2 past its limit after a close, as Linux's
+        -- tcp_fin_timeout ends it.
+        self:reset("")
+      end
+      return
+    end
+    local rto_at = self.rto_at
+    if rto_at ~= nil and rto_at <= now then
+      self.rto_at = nil
+      self.retries = self.retries + 1
+      local state = self.state
+      local limit = if state == "SYN-SENT" or state == "SYN-RECEIVED" then MAX_SYNS - 1 else MAX_RETRIES end
+      if self.retries > limit then
+        self:reset(if state == "SYN-SENT" then Poll.TIMEOUT else "connection timed out" end)
+        return
+      end
+      if self.snd_una ~= self.snd_max then
+        -- RFC 5681 3.1 (4), RFC 6298 5.5 to 5.7: back off, shrink the
+        -- window to one segment, and send again from the oldest unacked.
+        local flight = diff(self.snd_max, self.snd_una)
+        self.ssthresh = math.max(flight // 2, 2 * self.snd_mss)
+        self.cwnd = self.snd_mss
+        self.recovering = false
+        self.recover = self.snd_max
+        self.dupacks = 0
+        self.timing = false
+        self.rto = math.min(self.rto * 2, MAX_RTO)
+        self.snd_nxt = self.snd_una
+        if self.una_at < 0 then self.snd_nxt = self.iss end
+        self:output(now)
+      end
+    end
+    local persist_at = self.persist_at
+    if persist_at ~= nil and persist_at <= now then
+      self.persist_at = nil
+      if self.snd_wnd == 0 and self.written > self:nxt_at() then
+        -- A probe one before the window (as Linux sends one): the peer
+        -- answers with an ACK that says its window.
+        self:emit(add(self.snd_una, -1), ACK, "")
+        self.persist_backoff = self.persist_backoff + 1
+        self:output(now)
+      end
+    end
+    local delack_at = self.delack_at
+    if delack_at ~= nil and delack_at <= now then
+      self.delack_at = nil
+      if self.unacked > 0 then
+        self.ack_now = true
+        self:output(now)
+      end
+    end
+  end
+
+  -- The owner's side.
+
+  --- How many bytes a write may queue now.
+  function room(self): integer
+    return self.send_bytes - (self.written - math.max(self.una_at, 0))
+  end
+
+  --- Queues `data`, at most [`room`] bytes, to send, and sends what the
+  --- windows allow.
+  function push(self, data: string, now: integer)
+    if #data == 0 then return end
+    local last = self.send_last + 1
+    self.send[last] = data
+    self.send_at[last] = self.written
+    self.send_last = last
+    self.written = self.written + #data
+    self:output(now)
+  end
+
+  --- At most `most` bytes of what has arrived in order, or nil where
+  --- nothing has.
+  function take(self, most: integer, now: integer): string?
+    if self.recv_len == 0 then return nil end
+    local before = self:window()
+    local parts: mut {string} = {}
+    local got = 0
+    while got < most and self.recv_first <= self.recv_last do
+      local first = self.recv_first
+      local chunk = self.recv[first]!
+      local skip = self.recv_skip
+      local left = #chunk - skip
+      if left <= most - got then
+        parts[#parts + 1] = if skip == 0 then chunk else chunk:sub(skip + 1) end
+        got = got + left
+        self.recv[first] = nil
+        self.recv_first = first + 1
+        self.recv_skip = 0
+      else
+        local n = most - got
+        parts[#parts + 1] = chunk:sub(skip + 1, skip + n)
+        got = most
+        self.recv_skip = skip + n
+      end
+    end
+    self.recv_len = self.recv_len - got
+    -- Tell the peer of the room once it is worth a segment, or once the
+    -- window it last heard of was shut or small (a window update).
+    local after = self:window()
+    local state = self.state
+    if after > before and (state == "ESTABLISHED" or state == "FIN-WAIT-1" or state == "FIN-WAIT-2") then
+      local advertised = diff(self.rcv_adv, self.rcv_nxt)
+      if advertised < self.rcv_mss or after - advertised >= math.min(self.receive_bytes // 2, 2 * self.rcv_mss) then
+        self.ack_now = true
+        self:output(now)
+      end
+    end
+    if #parts == 1 then return parts[1] end
+    return table.concat(parts)
+  end
+
+  --- Ends what this end sends: the FIN goes after what is queued.
+  function shutdown_write(self, now: integer)
+    if self.fin_queued then return end
+    local state = self.state
+    if state == "SYN-SENT" then
+      self:finish("")
+      return
+    end
+    if state == "CLOSED" or state == "TIME-WAIT" or state == "LAST-ACK" or state == "CLOSING" then
+      return
+    end
+    self.fin_queued = true
+    if state == "ESTABLISHED" or state == "SYN-RECEIVED" then
+      self.state = "FIN-WAIT-1"
+    elseif state == "CLOSE-WAIT" then
+      self.state = "LAST-ACK"
+    end
+    self:output(now)
+  end
+
+  --- Drops what has arrived and what comes after.
+  function shutdown_read(self, now: integer)
+    if self.read_shut then return end
+    self.read_shut = true
+    self.recv = {}
+    self.recv_first, self.recv_last, self.recv_skip, self.recv_len = 1, 0, 0, 0
+    self.ack_now = true
+    if self.state ~= "CLOSED" then self:output(now) end
+  end
+
+  --- The owner is done with the connection: with unread data it is reset
+  --- (RFC 1122 4.2.2.13), and otherwise ends as [`shutdown_write`] does,
+  --- data that comes after resetting it.
+  function release(self, now: integer)
+    if self.released then return end
+    self.released = true
+    if self.recv_len > 0 or self.state == "SYN-SENT" then
+      self:reset("")
+      return
+    end
+    self:shutdown_write(now)
+    if self.state == "FIN-WAIT-2" then
+      local at = now + self.time_wait
+      self.wait_at = at
+      self:arm(at)
+    end
+  end
+end
+
+local record tcp
+  type State = State
+  type Segment = Segment
+  type Link = Link
+  type Options = Options
+  type Tcb = Tcb
+  --- The flag bits.
+  FIN: integer
+  SYN: integer
+  RST: integer
+  ACK: integer
+end
+
+--- A connection from `source`:`source_port` to `destination`:`destination_port`,
+--- with its initial sequence number `iss`, before any segment.
+function tcp.new(link: Link, key: string, source: string, source_port: integer, destination: string,
+                 destination_port: integer, iss: integer, opts: Options): Tcb
+  local scale = 0
+  while scale < MAX_SCALE and opts.receive_bytes >> scale > MAX_WINDOW do scale = scale + 1 end
+  local default = if #source == 4 then DEFAULT_MSS4 else DEFAULT_MSS6 end
+  local tcb: Tcb = {
+    link = link, source = source, source_port = source_port, destination = destination,
+    destination_port = destination_port, state = "SYN-SENT", key = key, passive = false, listener = nil,
+    iss = iss, snd_una = iss, snd_nxt = iss, snd_max = iss, snd_wnd = 0, snd_wl1 = 0, snd_wl2 = 0,
+    max_snd_wnd = 0, una_at = -1, written = 0, send = {}, send_at = {}, send_first = 1, send_last = 0,
+    send_cursor = 1, send_bytes = opts.send_bytes, fin_queued = false, snd_mss = default,
+    rcv_mss = opts.mss - (if #source == 16 then 20 else 0 end),
+    snd_scale = 0, rcv_scale = scale, scaling = false, cwnd = 10 * default, ssthresh = math.maxinteger,
+    dupacks = 0, recovering = false, recover = iss, srtt = 0, rttvar = 0, rto = INITIAL_RTO,
+    min_rto = opts.min_rto_ns, retries = 0, timing = false, rtt_seq = 0, rtt_at = 0,
+    irs = 0, rcv_nxt = 0, rcv_adv = 0, rcv_at = 0, recv = {}, recv_first = 1, recv_last = 0, recv_skip = 0,
+    recv_len = 0, receive_bytes = opts.receive_bytes, ooo = {}, ooo_count = 0, ooo_fin = nil,
+    fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
+    rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, persist_backoff = 0,
+    time_wait = opts.time_wait_ns, delayed_ack = opts.delayed_ack_ns, failure = "", waiters = {}, queued = false,
+  }
+  return tcb
+end
+
+--- A connection a listener made for the SYN `s`, in SYN-RECEIVED, its
+--- SYN-ACK sent.
+function tcp.accepted(link: Link, key: string, source: string, destination: string, s: Segment,
+                      iss: integer, opts: Options, now: integer, listener: integer): Tcb
+  local tcb = tcp.new(link, key, source, s.destination_port, destination, s.source_port, iss, opts)
+  tcb.passive = true
+  tcb.listener = listener
+  tcb.state = "SYN-RECEIVED"
+  tcb.irs = s.seq
+  tcb.rcv_nxt = add(s.seq, 1)
+  tcb.rcv_adv = tcb.rcv_nxt
+  tcb:take_syn_options(s)
+  if not tcb.scaling then tcb.rcv_scale = 0 end
+  tcb:output(now)
+  return tcb
+end
+
+--- Starts an active open: the SYN is sent.
+function tcp.open(tcb: Tcb, now: integer)
+  tcb.timing, tcb.rtt_seq, tcb.rtt_at = true, add(tcb.iss, 1), now
+  tcb:output(now)
+end
+
+--- The segment `bytes` parsed, its checksum already checked; nil and why
+--- where its header does not fit.
+function tcp.parse(bytes: string): (Segment) | (nil, string)
+  local n = #bytes
+  if n < 20 then return nil, "shorter than a TCP header" end
+  local source_port, destination_port, seq, ack, offset, flags, window =
+    string.unpack(">I2I2I4I4BBI2", bytes)
+  local hlen = (offset >> 4) * 4
+  if hlen < 20 or hlen > n then return nil, "a TCP header length that does not fit" end
+  local mss: integer? = nil
+  local scale: integer? = nil
+  local at = 21
+  while at <= hlen do
+    local kind = string.byte(bytes, at)!
+    if kind == 0 then break end
+    if kind == 1 then
+      at = at + 1
+    else
+      if at + 1 > hlen then break end
+      local len = string.byte(bytes, at + 1)!
+      if len < 2 or at + len - 1 > hlen then break end
+      if kind == 2 and len == 4 then
+        mss = string.unpack(">I2", bytes, at + 2)
+      elseif kind == 3 and len == 3 then
+        scale = string.byte(bytes, at + 2)!
+      end
+      at = at + len
+    end
+  end
+  return {
+    source_port = source_port, destination_port = destination_port, seq = seq, ack = ack, flags = flags,
+    window = window, data = bytes:sub(hlen + 1), mss = mss, scale = scale,
+  }
+end
+
+--- A reset answering the segment `s`, which no connection takes, from
+--- `source` to `destination` (RFC 9293 3.10.7.1); nil for a reset, which
+--- is never answered.
+function tcp.refusal(source: string, destination: string, s: Segment): string?
+  if s.flags & RST ~= 0 then return nil end
+  if s.flags & ACK ~= 0 then
+    return segment(source, destination, s.destination_port, s.source_port, s.ack, 0, RST, 0, "", "")
+  end
+  local length = #s.data + (if s.flags & SYN ~= 0 then 1 else 0 end) + (if s.flags & FIN ~= 0 then 1 else 0 end)
+  return segment(source, destination, s.destination_port, s.source_port, 0, add(s.seq, length), RST | ACK, 0, "",
+    "")
+end
+
+tcp.FIN = FIN
+tcp.SYN = SYN
+tcp.RST = RST
+tcp.ACK = ACK
+
+return tcp

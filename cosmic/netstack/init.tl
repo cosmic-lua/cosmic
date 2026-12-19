@@ -1,0 +1,1048 @@
+--- A TCP/IP stack in userspace: a [`Netstack.Stack`] holds addresses of
+--- its own, IPv4 and IPv6, takes whole IP packets in and gives whole IP
+--- packets out, and between the two it answers pings, carries UDP
+--- datagrams and runs TCP connections -- what gVisor's netstack is to Go's
+--- tsnet, for a program that joins a network with no kernel interface
+--- (a WireGuard tunnel carries the packets).
+---
+---     local stack = assert(Netstack.new({ addresses = { "100.64.0.5", "fd7a:115c:a1e0::5" } }))
+---     Poll.run(function()
+---       Poll.spawn(function() stack:run() end) -- its timers
+---       Poll.spawn(function() -- what goes out
+---         while true do tunnel_send(assert(stack:next_packet())) end
+---       end)
+---       Poll.spawn(function() -- what comes in
+---         while true do stack:input(tunnel_receive()) end
+---       end)
+---       local listener <close> = assert(stack:listen(80))
+---       local conn <close> = assert(listener:accept())
+---       ...
+---     end)
+---
+--- A connection is a [`Net.Conn`], so what serves or speaks over a
+--- [`cosmic.net`] connection does over this one: [`Net.serve`] and
+--- [`Server.serve`] take a stack's listener in `listening`. Its reads,
+--- writes and accepts wait as [`cosmic.net`]'s do in a task of
+--- [`Poll.run`], the run's other tasks going on meanwhile; outside a task
+--- nothing would feed the stack while one waited, so there a call that
+--- would wait fails at once ("timeout" for a wait of 0, else "other").
+---
+--- Packets go out to `output` where [`Netstack.Options`] gives one, called
+--- once the stack's own work on a call is done (so `output` may hand a
+--- packet straight to another stack's `input`); otherwise they queue for
+--- [`next_packet`] and [`packets`]. Time is the stack's `clock`, so a test
+--- that moves its own clock and calls [`tick`] runs retransmissions as it
+--- likes.
+---
+--- No fragment is sent or reassembled: a datagram is held to the MTU,
+--- and a fragment that comes is dropped. TCP takes RFC 9293 with MSS and
+--- window scaling, NewReno, and a TIME-WAIT of [`Netstack.Options.time_wait_ns`].
+---
+--- [`cosmic.http`]'s client dials its own sockets, so a request over a
+--- stack connection is written and read with [`cosmic.http.message`].
+
+-- TODO: reassemble IPv4 and IPv6 fragments (RFC 791, RFC 8200 4.5), as
+-- gVisor does for tsnet, for a peer whose MTU is past this stack's.
+-- TODO: send a request with cosmic.http's client over a stack connection
+-- once it can take a Net.Conn it did not dial (curl dials its own).
+
+local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
+local Net = require("cosmic.net")
+local Packet = require("cosmic.netstack.packet")
+local Poll = require("cosmic.poll")
+local Rand = require("cosmic.rand")
+local String = require("cosmic.string")
+local Tls = require("cosmic.tls")
+local Connection = require("internal.cosmic.connection")
+local tcp = require("cosmic.netstack.tcp")
+
+--- The longest read a connection gives by default.
+local DEFAULT_READ <const> = 64 * 1024
+--- Datagrams a UDP socket holds unread before it drops what comes.
+local DATAGRAM_QUEUE <const> = 256
+--- The first port of the ephemeral range (RFC 6335).
+local EPHEMERAL <const> = 49152
+--- The words of a wait outside a task.
+local OUTSIDE <const> = "netstack: a wait on a stack runs only in a task of Poll.run"
+
+--- Tasks waiting on one thing (a connection, a listener, a socket), each
+--- on a notifier of its own made for the wait, so a stack outlives the
+--- run its waits were made in.
+local class Waiters
+  --- Each waiting task's notifier.
+  set: mut {Poll.Notifier: boolean}
+
+  --- Waits for a wake, at most `timeout_ns` (nil for no limit).
+  function wait(self, timeout_ns?: integer): (true) | (nil, Failure)
+    if timeout_ns == 0 then return nil, Failure.of_words(Poll.TIMEOUT) end
+    if not Poll.in_task() then return nil, Failure.new(OUTSIDE) end
+    local notifier = Poll.notifier()
+    self.set[notifier] = true
+    local ok, why = notifier:wait(timeout_ns)
+    self.set[notifier] = nil
+    if ok == nil then return nil, why end
+    return true
+  end
+
+  --- Wakes every waiter.
+  function wake(self)
+    for notifier in pairs(self.set) do
+      notifier:notify_all()
+    end
+  end
+end
+
+--- A wait on `tcb`, as [`Waiters.wait`] does.
+local function tcb_wait(tcb: tcp.Tcb, timeout_ns?: integer): (true) | (nil, Failure)
+  if timeout_ns == 0 then return nil, Failure.of_words(Poll.TIMEOUT) end
+  if not Poll.in_task() then return nil, Failure.new(OUTSIDE) end
+  local notifier = Poll.notifier()
+  tcb.waiters[notifier] = true
+  local ok, why = notifier:wait(timeout_ns)
+  tcb.waiters[notifier] = nil
+  if ok == nil then return nil, why end
+  return true
+end
+
+--- What is left of a wait ending at `deadline` (nil for none), from 0.
+local function left(deadline: integer?): integer?
+  if deadline == nil then return nil end
+  return math.max(deadline - Clock.monotonic_ns(), 0)
+end
+
+--- What [`Netstack.new`] takes.
+local record Options
+  --- The stack's own numeric addresses, at most one IPv4 and one IPv6
+  --- (`100.64.0.5`, `fd7a:115c:a1e0::5`): the packets it takes are
+  --- those sent to one of them, and what it sends comes from them.
+  addresses: {string}
+  --- The largest packet it sends, from 1280 (IPv6's least) to 65535;
+  --- 1280 by default, as a Tailscale interface's is.
+  mtu?: integer
+  --- Called with each packet the stack sends, once its work on the call
+  --- that sent it is done; nil to queue them for [`Stack.next_packet`].
+  --- It may call another stack's `input`, or this one's.
+  output?: function(packet: string)
+  --- The time, in nanoseconds of a monotonic clock:
+  --- [`Clock.monotonic_ns`] by default. A test gives its own.
+  clock?: function(): integer
+  --- Draws sequence numbers and ports from this seed, for a test that
+  --- must see the same packets each run; nil to draw from entropy.
+  seed?: integer
+  --- What each TCP connection holds of what has arrived and not been
+  --- read, and so the window it advertises: 256 KiB by default.
+  receive_bytes?: integer
+  --- What each TCP connection holds of what was written and not acked:
+  --- 256 KiB by default.
+  send_bytes?: integer
+  --- How long TIME-WAIT lasts, and FIN-WAIT-2 after a close: 1 second
+  --- by default, short as tsnet's are, since a tunnel's peers rarely
+  --- reuse a pair of ports at once.
+  time_wait_ns?: integer
+  --- The shortest retransmission timeout: 200 ms by default, as Linux
+  --- and gVisor have it.
+  min_rto_ns?: integer
+  --- How long an ACK of a lone segment waits for another to ride
+  --- with: 40 ms by default.
+  delayed_ack_ns?: integer
+end
+
+--- What [`Stack.listen`] takes.
+local record ListenOptions
+  --- How many connections may wait, handshaking or to be accepted
+  --- (128 by default); a SYN past them is dropped, and its sender tries
+  --- again.
+  backlog?: integer
+  --- How long `accept` waits, and then each read and write of the
+  --- connections it gives; nil for no limit.
+  timeout_ns?: integer
+end
+
+--- What [`Stack.dial`] takes.
+local record DialOptions
+  --- How long connecting waits, and then each read and write; nil for
+  --- no limit but TCP's own (about a minute of SYNs).
+  timeout_ns?: integer
+end
+
+--- Counts of what a stack has done, for a caller watching it.
+local record Counts
+  --- Packets taken by `input`, and dropped there: malformed, of a bad
+  --- checksum, to another address, or of a protocol not served.
+  mut received: integer
+  --- Of those, the packets dropped.
+  mut dropped: integer
+  --- Packets sent.
+  mut sent: integer
+  --- Why the last packet was dropped.
+  mut why: string
+end
+
+--- A TCP connection of a stack, which carries the [`Net.Conn`] the
+--- stack hands out ([`Connection.over`]).
+local class Conn is Connection.Carrier
+  --- Internal: the stack.
+  stack: Stack
+  --- Internal: the connection's state machine.
+  tcb: tcp.Tcb
+  --- Internal: the timeout of each wait.
+  mut limit?: integer
+  --- Never present.
+  skip?: function(Conn, n: integer): (true) | (nil, Failure)
+  --- Internal: whether `close` has run.
+  mut closed: boolean
+
+  -- TODO: reset the connection of a Net.Conn dropped unclosed, as a
+  -- socket's is closed by the collector; a finalizer here would send a
+  -- packet from wherever the collector runs, so it waits on a queue of
+  -- dropped connections the stack drains at its next call.
+
+  --- Sets how long each wait of a `read`, and a whole `write`, may take,
+  --- in nanoseconds; nil for no limit.
+  function set_timeout(self, wait_ns: integer?)
+    Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
+    self.limit = wait_ns
+  end
+
+  --- What has arrived, at most `max_bytes` (64 KiB by default), once
+  --- something has; `false` once the peer has ended what it sends. Nil
+  --- and a [`Failure`]: "timeout" or "cancelled" takes nothing, and a
+  --- later read may succeed; a reset is every read's after.
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    if max_bytes ~= nil and max_bytes <= 0 then
+      error("netstack: read's max_bytes must be positive", 2)
+    end
+    local tcb = self.tcb
+    while true do
+      if self.closed then return nil, Failure.new("netstack: the connection is closed") end
+      local stack = self.stack
+      stack.depth = stack.depth + 1
+      local chunk = tcb:take(max_bytes or DEFAULT_READ, stack.clock())
+      stack:leave()
+      if chunk ~= nil then return chunk end
+      if tcb.read_shut or tcb.fin_received then return false end
+      if tcb.failure ~= "" then return nil, Failure.of_words(tcb.failure) end
+      if tcb.state == "CLOSED" then return false end
+      local ok, why = tcb_wait(tcb, self.limit)
+      if ok == nil then return nil, why end
+    end
+  end
+
+  --- Sends all of `data`, waiting while the send buffer is full, at most
+  --- the timeout in all. Nil and a [`Failure`] may leave part of it
+  --- queued.
+  function write(self, data: string): (true) | (nil, Failure)
+    local tcb = self.tcb
+    local deadline: integer? = nil
+    local limit = self.limit
+    if limit ~= nil then deadline = Clock.monotonic_ns() + limit end
+    local at = 1
+    while true do
+      if self.closed then return nil, Failure.new("netstack: the connection is closed") end
+      if tcb.failure ~= "" then return nil, Failure.of_words(tcb.failure) end
+      if tcb.fin_queued or tcb.state == "CLOSED" then
+        return nil, Failure.new("netstack: the connection is shut for writing")
+      end
+      if at > #data then return true end
+      if tcb.state ~= "SYN-SENT" and tcb.state ~= "SYN-RECEIVED" then
+        local room = tcb:room()
+        if room > 0 then
+          local piece = if at == 1 and #data <= room then data else data:sub(at, at + room - 1) end
+          at = at + #piece
+          local stack = self.stack
+          stack.depth = stack.depth + 1
+          tcb:push(piece, stack.clock())
+          stack:leave()
+        end
+      end
+      if at <= #data then
+        local ok, why = tcb_wait(tcb, left(deadline))
+        if ok == nil then return nil, why end
+      end
+    end
+  end
+
+  --- True: a stack connection has no TLS to complete.
+  function handshake(self): boolean, string
+    return true, ""
+  end
+
+  --- Nil: a stack connection is in the clear.
+  function tls(self): Tls.Info?
+    return nil
+  end
+
+  -- TODO: run TLS over a stack connection once cosmic.tls takes a
+  -- session over a Reader and Writer rather than a descriptor.
+
+  --- False: TLS over a stack connection is not supported yet.
+  function start_tls(self, _client: Tls.Client, _server_name?: string): boolean, string
+    return false, "netstack: TLS over a stack connection is not supported"
+  end
+
+  --- False, as [`start_tls`].
+  function serve_tls(self, _certs: Tls.Certs): boolean, string
+    return false, "netstack: TLS over a stack connection is not supported"
+  end
+
+  --- The peer's address and port, as a "tcp" address.
+  function peer(self): Net.Address?, string
+    if self.closed then return nil, "netstack: the connection is closed" end
+    return Net.tcp(Packet.text(self.tcb.destination), self.tcb.destination_port), ""
+  end
+
+  --- This end's address and port.
+  function address(self): Net.Address?, string
+    if self.closed then return nil, "netstack: the connection is closed" end
+    return Net.tcp(Packet.text(self.tcb.source), self.tcb.source_port), ""
+  end
+
+  --- Nil and a Failure: a peer over a stack has no user here.
+  function peer_user(self): (integer) | (nil, Failure)
+    return nil, Failure.new("netstack: a stack connection's peer has no user here")
+  end
+
+  --- Whether the peer has ended what it sends or reset the connection,
+  --- or it was closed or its reading shut here.
+  function gone(self): boolean
+    local tcb = self.tcb
+    return self.closed or tcb.fin_received or tcb.read_shut or tcb.state == "CLOSED"
+  end
+
+  --- Waits until [`gone`], at most `timeout_ns`.
+  function wait_gone(self, timeout_ns?: integer): (true) | (nil, Failure)
+    Poll.checked_ns(timeout_ns, "netstack", "timeout_ns", 2)
+    while not self:gone() do
+      local ok, why = tcb_wait(self.tcb, timeout_ns)
+      if ok == nil then return nil, why end
+    end
+    if self.closed then return nil, Failure.new("netstack: the connection is closed") end
+    return true
+  end
+
+  --- Ends one direction or both: "write" sends a FIN after what is
+  --- queued; "read" drops what has come and what comes.
+  function shutdown(self, how: Net.Shutdown): boolean, string
+    if self.closed then return false, "netstack: the connection is closed" end
+    local stack = self.stack
+    stack.depth = stack.depth + 1
+    local now = stack.clock()
+    if how == "read" or how == "both" then self.tcb:shutdown_read(now) end
+    if how == "write" or how == "both" then self.tcb:shutdown_write(now) end
+    stack:leave()
+    self.tcb:wake()
+    return true, ""
+  end
+
+  --- Closes the connection: what was written still goes, then a FIN;
+  --- unread data, or data that comes after, resets it. Safe to call
+  --- more than once.
+  function close(self): (true) | (nil, Failure)
+    if self.closed then return true end
+    self.closed = true
+    local stack = self.stack
+    stack.depth = stack.depth + 1
+    self.tcb:release(stack.clock())
+    stack:leave()
+    self.tcb:wake()
+    return true
+  end
+
+  --- Resets the connection at once, dropping what was not sent.
+  function abort(self): (true) | (nil, Failure)
+    if not self.closed then
+      self.closed = true
+      local stack = self.stack
+      stack.depth = stack.depth + 1
+      self.tcb:reset("")
+      stack:leave()
+    end
+    return true
+  end
+
+  function __close(self)
+    local _, _ = self:close()
+  end
+end
+
+--- A TCP listener of a stack, from [`Stack.listen`]: it takes
+--- connections to its port at any of the stack's addresses.
+local class Listener
+  --- Where it listens: the stack's first address and the port.
+  address: Net.Address
+  --- Internal.
+  stack: Stack
+  --- Internal: the port, the backlog and the timeout of `accept`.
+  port: integer
+  --- Internal: see `port`.
+  backlog: integer
+  --- Internal: see `port`.
+  mut limit?: integer
+  --- Connections established and not yet accepted, in order, by key.
+  queue: mut {string}
+  --- Connections of this listener not yet accepted: handshaking or queued.
+  mut pending: integer
+  --- Internal: whether it still listens.
+  mut open: boolean
+  --- Internal: the tasks waiting in `accept`.
+  waiters: Waiters
+
+  --- Sets how long `accept` waits by default; nil for no limit.
+  function set_timeout(self, wait_ns: integer?)
+    Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
+    self.limit = wait_ns
+  end
+
+  --- The next connection, waiting as long as `wait_ns` (this call's, or
+  --- the listener's). Nil and a [`Failure`] where none comes: "timeout",
+  --- "cancelled", or "other" for a closed listener.
+  function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
+    Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
+    local wait = wait_ns or self.limit
+    while true do
+      if not self.open then return nil, Failure.new("netstack: the listener is closed") end
+      while #self.queue > 0 do
+        local key = table.remove(self.queue, 1)!
+        self.pending = self.pending - 1
+        local tcb = self.stack.tcbs[key]
+        if tcb ~= nil then
+          local conn: Conn = { stack = self.stack, tcb = tcb, limit = self.limit, skip = nil, closed = false }
+          return Connection.over(conn, self.address)
+        end
+      end
+      local ok, why = self.waiters:wait(wait)
+      if ok == nil then return nil, why end
+    end
+  end
+
+  --- Stops listening: connections not yet accepted are reset. Safe to
+  --- call more than once.
+  function close(self): (true) | (nil, Failure)
+    if not self.open then return true end
+    self.open = false
+    local stack = self.stack
+    stack.listeners[self.port] = nil
+    stack.depth = stack.depth + 1
+    for _, tcb in pairs(stack.tcbs) do
+      if tcb.listener == self.port and not tcb.queued then tcb:reset("") end
+    end
+    for _, key in ipairs(self.queue) do
+      local tcb = stack.tcbs[key]
+      if tcb ~= nil then tcb:reset("") end
+    end
+    stack:leave()
+    self.waiters:wake()
+    return true
+  end
+
+  function __close(self)
+    local _, _ = self:close()
+  end
+end
+
+--- A UDP socket of a stack, from [`Stack.datagram`].
+local class Datagram
+  --- Where it is bound: the stack's first address and the port.
+  address: Net.Address
+  --- Internal.
+  stack: Stack
+  --- Internal: the port, and the timeout of `receive`.
+  port: integer
+  --- Internal: see `port`.
+  mut limit?: integer
+  --- Internal: datagrams received and not yet taken, oldest first.
+  queue: mut {Net.Packet}
+  --- Internal: whether it is still bound.
+  mut open: boolean
+  --- Internal: the tasks waiting in `receive`.
+  waiters: Waiters
+
+  --- Sets how long `receive` waits by default; nil for no limit.
+  function set_timeout(self, wait_ns: integer?)
+    Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
+    self.limit = wait_ns
+  end
+
+  --- Sends `data` as one datagram to `to`, a [`Net.udp`] address of the
+  --- family of one of the stack's addresses. Nil and a [`Failure`] where
+  --- it cannot go: a closed socket, no address of that family, or more
+  --- than one packet of the MTU holds.
+  function send(self, data: string, to: Net.Address): (true) | (nil, Failure)
+    if not self.open then return nil, Failure.new("netstack: the socket is closed") end
+    local host, port = to.host, to.port
+    if to.kind ~= "udp" or host == nil or port == nil or port < 0 or port > 65535 then
+      error("netstack: a datagram is sent to a udp address, from Net.udp", 2)
+    end
+    local destination = Packet.address(host)
+    if destination == nil then
+      return nil, Failure.new("netstack: " .. host .. " is no numeric address")
+    end
+    local stack = self.stack
+    local source = if #destination == 4 then stack.v4 else stack.v6 end
+    if source == nil then
+      return nil, Failure.new("netstack: the stack has no address of " .. host .. "'s family")
+    end
+    local most = stack.mtu - (if #destination == 4 then 20 else 40 end) - 8
+    if #data > most then
+      return nil, Failure.new("netstack: a datagram of " .. String.counted(#data, "byte") .. " is past the " ..
+          tostring(most) .. " the MTU holds")
+    end
+    local length = 8 + #data
+    local head = string.pack(">I2I2I2I2", self.port, port, length, 0)
+    local sum = Packet.sum(head, Packet.pseudo(source, destination, Packet.UDP, length))
+    local check = (~Packet.sum(data, sum)) & 0xffff
+    if check == 0 then check = 0xffff end
+    stack.depth = stack.depth + 1
+    stack:send(Packet.ip(source, destination, Packet.UDP,
+      string.pack(">I2I2I2I2", self.port, port, length, check) .. data))
+    stack:leave()
+    return true
+  end
+
+  --- The next datagram, with the address it came from, waiting as long
+  --- as `wait_ns` (this call's or the socket's). Nil and a [`Failure`]
+  --- where none comes.
+  function receive(self, wait_ns?: integer): (Net.Packet) | (nil, Failure)
+    Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
+    local wait = wait_ns or self.limit
+    while true do
+      if not self.open then return nil, Failure.new("netstack: the socket is closed") end
+      if #self.queue > 0 then return table.remove(self.queue, 1)! end
+      local ok, why = self.waiters:wait(wait)
+      if ok == nil then return nil, why end
+    end
+  end
+
+  --- Unbinds the socket. Safe to call more than once.
+  function close(self): (true) | (nil, Failure)
+    if not self.open then return true end
+    self.open = false
+    self.stack.sockets[self.port] = nil
+    self.waiters:wake()
+    return true
+  end
+
+  function __close(self)
+    local _, _ = self:close()
+  end
+end
+
+--- A userspace TCP/IP stack, from [`Netstack.new`].
+local class Stack
+  --- What it has done: see [`Netstack.Counts`].
+  counts: Counts
+  --- Internal: the configuration.
+  mtu: integer
+  --- Internal: the IPv4 address's bytes, if it has one.
+  v4?: string
+  --- Internal: the IPv6 address's bytes, if it has one.
+  v6?: string
+  --- Internal: the clock every timer reads.
+  clock: function(): integer
+  --- Internal: where packets go, if not to the queue.
+  output?: function(packet: string)
+  --- Internal: what each TCP connection is made with.
+  options: tcp.Options
+  --- Internal: draws sequence numbers and ports.
+  draw: Rand.Source
+  --- Internal: packets waiting to go, from `out_first`.
+  out: mut {integer: string}
+  --- Internal: see `out`.
+  mut out_first: integer
+  --- Internal: see `out`.
+  mut out_last: integer
+  --- Internal: how deep the stack's own calls are; packets go to
+  --- `output` once it is back to 0, and while `flushing` they queue.
+  mut depth: integer
+  --- Internal: see `depth`.
+  mut flushing: boolean
+  --- Internal: connections by key, listeners and sockets by port.
+  tcbs: mut {string: tcp.Tcb}
+  --- Internal: see `tcbs`.
+  listeners: mut {integer: Listener}
+  --- Internal: see `tcbs`.
+  sockets: mut {integer: Datagram}
+  --- Internal: tasks waiting for a packet, and the timer task.
+  out_waiters: Waiters
+  --- Internal: what wakes [`run`] early while it waits, and the time it waits for.
+  mut timer?: Poll.Notifier
+  --- Internal: see `timer`.
+  mut planned?: integer
+  --- Internal: whether [`close`] has run.
+  mut closed: boolean
+  --- Internal: what its connections call it by.
+  mut link: tcp.Link
+
+  --- Internal: queues `packet` to go.
+  function send(self, packet: string)
+    local last = self.out_last + 1
+    self.out[last] = packet
+    self.out_last = last
+    self.counts.sent = self.counts.sent + 1
+  end
+
+  --- Internal: ends one of the stack's own calls; at the outermost,
+  --- hands the queued packets to `output`, or wakes a task waiting for
+  --- them.
+  function leave(self)
+    self.depth = self.depth - 1
+    if self.depth > 0 or self.out_first > self.out_last then return end
+    local output = self.output
+    if output == nil then
+      self.out_waiters:wake()
+      return
+    end
+    if self.flushing then return end
+    self.flushing = true
+    while self.out_first <= self.out_last do
+      local first = self.out_first
+      local packet = self.out[first]!
+      self.out[first] = nil
+      self.out_first = first + 1
+      local ok, err: boolean, any = pcall(output, packet)
+      if not ok then
+        self.flushing = false
+        error(err, 0)
+      end
+    end
+    self.flushing = false
+  end
+
+  --- Takes `packet`, one whole IP packet from the network. What is not
+  --- for the stack, or malformed, is dropped and counted in `counts`.
+  function input(self, packet: string)
+    self.counts.received = self.counts.received + 1
+    self.depth = self.depth + 1
+    local why = self:take(packet)
+    if why ~= "" then
+      self.counts.dropped = self.counts.dropped + 1
+      self.counts.why = why
+    end
+    self:leave()
+  end
+
+  --- Internal: takes `packet`; "" where it was taken, else why it was
+  --- dropped.
+  function take(self, packet: string): string
+    local header, bad = Packet.parse(packet)
+    if header == nil then return bad end
+    local destination = header.destination
+    if destination ~= self.v4 and destination ~= self.v6 then return "not to this stack" end
+    local protocol = header.protocol
+    local payload = header.payload
+    local source = header.source
+    if protocol == Packet.TCP then
+      if Packet.checksum(payload, Packet.pseudo(source, destination, Packet.TCP, #payload)) ~= 0 then
+        return "a bad TCP checksum"
+      end
+      local segment, why = tcp.parse(payload)
+      if segment == nil then return why end
+      self:take_tcp(source, destination, segment)
+      return ""
+    elseif protocol == Packet.UDP then
+      return self:take_udp(source, destination, payload)
+    elseif protocol == Packet.ICMP and header.version == 4 then
+      return self:take_icmp(source, destination, payload, 8, 0)
+    elseif protocol == Packet.ICMPV6 and header.version == 6 then
+      return self:take_icmp(source, destination, payload, 128, 129)
+    end
+    return "protocol " .. tostring(protocol)
+  end
+
+  --- Internal: answers an echo request (`request`) with an echo reply.
+  function take_icmp(self, source: string, destination: string, payload: string, request: integer,
+                     reply: integer): string
+    if #payload < 8 then return "shorter than an ICMP header" end
+    local pseudo = if #source == 16 then Packet.pseudo(source, destination, Packet.ICMPV6, #payload) else 0 end
+    if Packet.checksum(payload, pseudo) ~= 0 then return "a bad ICMP checksum" end
+    local kind, code = string.unpack("BB", payload)
+    if kind ~= request then
+      if kind == reply then return "" end
+      return "ICMP type " .. tostring(kind)
+    end
+    if code ~= 0 then return "ICMP echo code " .. tostring(code) end
+    local rest = payload:sub(5)
+    local back = if #source == 16 then Packet.pseudo(destination, source, Packet.ICMPV6, #payload) else 0 end
+    local sum = Packet.sum(string.pack("BBI2", reply, 0, 0), back)
+    local check = (~Packet.sum(rest, sum)) & 0xffff
+    local protocol = if #source == 16 then Packet.ICMPV6 else Packet.ICMP end
+    self:send(Packet.ip(destination, source, protocol, string.pack(">BBI2", reply, 0, check) .. rest))
+    return ""
+  end
+
+  --- Internal: hands a datagram to the socket bound to its port.
+  function take_udp(self, source: string, destination: string, payload: string): string
+    if #payload < 8 then return "shorter than a UDP header" end
+    local source_port, destination_port, length, check = string.unpack(">I2I2I2I2", payload)
+    if length < 8 or length > #payload then return "a UDP length that does not fit" end
+    if length < #payload then payload = payload:sub(1, length) end
+    if check == 0 then
+      if #source == 16 then return "an IPv6 UDP datagram without a checksum" end
+    elseif Packet.checksum(payload, Packet.pseudo(source, destination, Packet.UDP, length)) ~= 0 then
+      return "a bad UDP checksum"
+    end
+    local socket = self.sockets[destination_port]
+    if socket == nil then return "no socket at UDP port " .. tostring(destination_port) end
+    if #socket.queue >= DATAGRAM_QUEUE then return "a full UDP socket" end
+    local datagram: Net.Packet = { data = payload:sub(9), address = Net.udp(Packet.text(source), source_port) }
+    socket.queue[#socket.queue + 1] = datagram
+    socket.waiters:wake()
+    return ""
+  end
+
+  --- Internal: routes a TCP segment to its connection or listener, or
+  --- refuses it.
+  function take_tcp(self, source: string, destination: string, s: tcp.Segment)
+    local key = destination .. source .. string.pack(">I2I2", s.destination_port, s.source_port)
+    local now = self.clock()
+    local tcb = self.tcbs[key]
+    if tcb ~= nil and tcb.state == "TIME-WAIT" and s.flags & tcp.SYN ~= 0 and s.flags & tcp.ACK == 0 and
+        self.listeners[s.destination_port] ~= nil then
+      -- A new connection on the pair of ports TIME-WAIT holds.
+      tcb:finish("")
+      tcb = nil
+    end
+    if tcb ~= nil then
+      tcb:input(s, now)
+      return
+    end
+    local listener = self.listeners[s.destination_port]
+    if listener ~= nil and s.flags & (tcp.SYN | tcp.ACK | tcp.RST) == tcp.SYN then
+      if listener.pending >= listener.backlog then return end
+      listener.pending = listener.pending + 1
+      local made = tcp.accepted(self.link, key, destination, source, s, self.draw:int(0, 0xffffffff),
+        self.options, now, s.destination_port)
+      if made.state ~= "CLOSED" then self.tcbs[key] = made end
+      return
+    end
+    local refusal = tcp.refusal(destination, source, s)
+    if refusal ~= nil then self:send(Packet.ip(destination, source, Packet.TCP, refusal)) end
+  end
+
+  --- The next packet the stack sends, waiting for one as long as
+  --- `wait_ns` (nil for no limit) where none is queued: for a stack made
+  --- without `output`. Nil and a [`Failure`] where none comes.
+  function next_packet(self, wait_ns?: integer): (string) | (nil, Failure)
+    while true do
+      local first = self.out_first
+      if first <= self.out_last then
+        local packet = self.out[first]!
+        self.out[first] = nil
+        self.out_first = first + 1
+        return packet
+      end
+      if self.closed then return nil, Failure.new("netstack: the stack is closed") end
+      local ok, why = self.out_waiters:wait(wait_ns)
+      if ok == nil then return nil, why end
+    end
+  end
+
+  --- Every packet queued to go, oldest first, taken without waiting.
+  function packets(self): {string}
+    local all: mut {string} = {}
+    for i = self.out_first, self.out_last do
+      all[#all + 1] = self.out[i]!
+      self.out[i] = nil
+    end
+    self.out_first, self.out_last = 1, 0
+    return all
+  end
+
+  --- When the next timer is due, on the stack's clock; nil when none runs.
+  function deadline(self): integer?
+    local best: integer? = nil
+    for _, tcb in pairs(self.tcbs) do
+      local at = tcb:deadline()
+      if at ~= nil and (best == nil or at < best) then best = at end
+    end
+    return best
+  end
+
+  --- Runs the timers due now: retransmissions, delayed ACKs, window
+  --- probes, TIME-WAIT's end.
+  function tick(self)
+    self.depth = self.depth + 1
+    local now = self.clock()
+    local due: mut {tcp.Tcb} = {}
+    for _, tcb in pairs(self.tcbs) do
+      local at = tcb:deadline()
+      if at ~= nil and at <= now then due[#due + 1] = tcb end
+    end
+    for _, tcb in ipairs(due) do
+      tcb:tick(now)
+    end
+    self:leave()
+  end
+
+  --- Runs the stack's timers, in a task of [`Poll.run`], until the stack
+  --- is closed or the task cancelled: [`tick`] at each [`deadline`].
+  function run(self)
+    while not self.closed do
+      local at = self:deadline()
+      local wait: integer? = nil
+      if at ~= nil then wait = math.max(at - self.clock(), 0) end
+      local notifier = Poll.notifier()
+      self.timer, self.planned = notifier, at
+      local _, why = notifier:wait(wait)
+      self.timer, self.planned = nil, nil
+      if why ~= nil and why.kind == "cancelled" then return end
+      self:tick()
+    end
+  end
+
+  --- A new port for an active open or a socket at port 0.
+  function ephemeral(self, taken: function(port: integer): boolean): integer?
+    local start = self.draw:int(EPHEMERAL, 65535)
+    for i = 0, 65535 - EPHEMERAL do
+      local port = EPHEMERAL + (start - EPHEMERAL + i) % (65536 - EPHEMERAL)
+      if not taken(port) then return port end
+    end
+    return nil
+  end
+
+  --- Listens for TCP connections at `port` (0 for one the stack chooses)
+  --- on every address of the stack. Nil and a [`Failure`] where the port
+  --- is taken.
+  function listen(self, port: integer, opts?: ListenOptions): (Listener) | (nil, Failure)
+    opts = opts or {}
+    if port < 0 or port > 65535 then error("netstack: a port is from 0 to 65535", 2) end
+    Poll.checked_ns(opts.timeout_ns, "netstack", "timeout_ns", 2)
+    if self.closed then return nil, Failure.new("netstack: the stack is closed") end
+    if port == 0 then
+      local chosen = self:ephemeral(function(p: integer): boolean
+        return self.listeners[p] ~= nil
+      end)
+      if chosen == nil then return nil, Failure.new("netstack: no port is free") end
+      port = chosen
+    end
+    if self.listeners[port] ~= nil then
+      return nil, Failure.new("netstack: TCP port " .. tostring(port) .. " is taken")
+    end
+    local host = Packet.text(self.v4 or self.v6 or "")
+    local listener: Listener = {
+      address = Net.tcp(host, port), stack = self, port = port, backlog = opts.backlog or 128,
+      limit = opts.timeout_ns, queue = {}, pending = 0, open = true, waiters = { set = {} },
+    }
+    self.listeners[port] = listener
+    return listener
+  end
+
+  --- Binds a UDP socket at `port` (0 for one the stack chooses) on every
+  --- address of the stack. Nil and a [`Failure`] where the port is taken.
+  function datagram(self, port: integer): (Datagram) | (nil, Failure)
+    if port < 0 or port > 65535 then error("netstack: a port is from 0 to 65535", 2) end
+    if self.closed then return nil, Failure.new("netstack: the stack is closed") end
+    if port == 0 then
+      local chosen = self:ephemeral(function(p: integer): boolean return self.sockets[p] ~= nil end)
+      if chosen == nil then return nil, Failure.new("netstack: no port is free") end
+      port = chosen
+    end
+    if self.sockets[port] ~= nil then
+      return nil, Failure.new("netstack: UDP port " .. tostring(port) .. " is taken")
+    end
+    local socket: Datagram = {
+      address = Net.udp(Packet.text(self.v4 or self.v6 or ""), port), stack = self, port = port, limit = nil,
+      queue = {}, open = true, waiters = { set = {} },
+    }
+    self.sockets[port] = socket
+    return socket
+  end
+
+  --- Starts a TCP connection to `host` (numeric) at `port` and returns it
+  --- at once, its SYN sent: its first read or write waits for the
+  --- handshake. Nil and a [`Failure`] where the stack has no address of
+  --- `host`'s family. Raises for a `host` that is no numeric address.
+  function open(self, host: string, port: integer, opts?: DialOptions): (Net.Conn) | (nil, Failure)
+    if Packet.address(host) == nil then
+      error("netstack: " .. host .. " is no numeric address", 2)
+    end
+    if port < 1 or port > 65535 then error("netstack: a port to dial is from 1 to 65535", 2) end
+    local conn, why = self:opened(host, port, opts)
+    if conn == nil then return nil, why end
+    return Connection.over(conn)
+  end
+
+  --- Internal: [`open`]'s connection, its carrier.
+  function opened(self, host: string, port: integer, opts?: DialOptions): (Conn) | (nil, Failure)
+    opts = opts or {}
+    local destination = Packet.address(host)
+    if destination == nil then error("netstack: " .. host .. " is no numeric address", 2) end
+    if port < 1 or port > 65535 then error("netstack: a port to dial is from 1 to 65535", 2) end
+    Poll.checked_ns(opts.timeout_ns, "netstack", "timeout_ns", 2)
+    if self.closed then return nil, Failure.new("netstack: the stack is closed") end
+    local source = if #destination == 4 then self.v4 else self.v6 end
+    if source == nil then
+      return nil, Failure.new("netstack: the stack has no address of " .. host .. "'s family")
+    end
+    local function key_of(p: integer): string
+      return source .. destination .. string.pack(">I2I2", p, port)
+    end
+    local local_port = self:ephemeral(function(p: integer): boolean
+      return self.tcbs[key_of(p)] ~= nil
+    end)
+    if local_port == nil then return nil, Failure.new("netstack: no port is free") end
+    local key = key_of(local_port)
+    local tcb = tcp.new(self.link, key, source, local_port, destination, port, self.draw:int(0, 0xffffffff),
+      self.options)
+    self.tcbs[key] = tcb
+    self.depth = self.depth + 1
+    tcp.open(tcb, self.clock())
+    self:leave()
+    local conn: Conn = { stack = self, tcb = tcb, limit = opts.timeout_ns, skip = nil, closed = false }
+    return conn
+  end
+
+  --- Connects to `host` (numeric) at `port`, waiting for the handshake
+  --- as long as `opts.timeout_ns`. Nil and a [`Failure`] where it fails:
+  --- "connection refused" for a reset, "timeout" for no answer.
+  function dial(self, host: string, port: integer, opts?: DialOptions): (Net.Conn) | (nil, Failure)
+    local destination = Packet.address(host)
+    if destination == nil then error("netstack: " .. host .. " is no numeric address", 2) end
+    if port < 1 or port > 65535 then error("netstack: a port to dial is from 1 to 65535", 2) end
+    local conn, why = self:opened(host, port, opts)
+    if conn == nil then return nil, why end
+    local tcb = conn.tcb
+    local deadline: integer? = nil
+    local limit = conn.limit
+    if limit ~= nil then deadline = Clock.monotonic_ns() + limit end
+    while tcb.state == "SYN-SENT" or tcb.state == "SYN-RECEIVED" do
+      local ok, waiting = tcb_wait(tcb, left(deadline))
+      if ok == nil then
+        local _, _ = conn:abort()
+        return nil, waiting
+      end
+    end
+    if tcb.failure ~= "" then return nil, Failure.of_words(tcb.failure) end
+    if tcb.state == "CLOSED" then
+      return nil, Failure.new("netstack: the connection closed as it opened")
+    end
+    return Connection.over(conn)
+  end
+
+  --- Closes the stack: every connection is reset, every listener and
+  --- socket closed, and waits on it end. Safe to call more than once.
+  function close(self)
+    if self.closed then return end
+    self.closed = true
+    self.depth = self.depth + 1
+    for _, tcb in pairs(self.tcbs) do
+      tcb:reset("netstack: the stack is closed")
+    end
+    self:leave()
+    for _, listener in pairs(self.listeners) do
+      local _, _ = listener:close()
+    end
+    for _, socket in pairs(self.sockets) do
+      local _, _ = socket:close()
+    end
+    self.out_waiters:wake()
+    local timer = self.timer
+    if timer ~= nil then timer:notify_all() end
+  end
+end
+
+local record Netstack
+  type Options = Options
+  type ListenOptions = ListenOptions
+  type DialOptions = DialOptions
+  type Counts = Counts
+  type Stack = Stack
+  type Listener = Listener
+  type Datagram = Datagram
+  --- What carries a stack's [`Net.Conn`]: internal, named for the
+  --- methods that take it.
+  type Conn = Conn
+  --- The tasks waiting on a listener or a socket: internal.
+  type Waiters = Waiters
+end
+
+--- What the connections of `stack` call it by.
+local function link_of(stack: Stack): tcp.Link
+  return {
+    emit = function(source: string, destination: string, segment: string)
+      stack:send(Packet.ip(source, destination, Packet.TCP, segment))
+    end,
+    armed = function(at: integer)
+      local timer = stack.timer
+      local planned = stack.planned
+      if timer ~= nil and (planned == nil or at < planned) then timer:notify_all() end
+    end,
+    established = function(key: string)
+      local tcb = stack.tcbs[key]
+      if tcb == nil then return end
+      local listener = stack.listeners[tcb.listener or -1]
+      if listener == nil then return end
+      tcb.queued = true
+      listener.queue[#listener.queue + 1] = key
+      listener.waiters:wake()
+    end,
+    closed = function(key: string)
+      local tcb = stack.tcbs[key]
+      if tcb == nil then return end
+      stack.tcbs[key] = nil
+      if tcb.passive and not tcb.queued then
+        local listener = stack.listeners[tcb.listener or -1]
+        if listener ~= nil then listener.pending = listener.pending - 1 end
+      end
+    end,
+  }
+end
+
+--- A link that does nothing, which a stack holds until its own is made.
+local UNLINKED: tcp.Link = {
+  emit = function(_source: string, _destination: string, _segment: string) end,
+  armed = function(_at: integer) end,
+  established = function(_key: string) end,
+  closed = function(_key: string) end,
+}
+
+--- A stack as `opts` says. Nil and a [`Failure`] for an address that is no
+--- numeric IPv4 or IPv6 address, two of one family, or none; raises for
+--- an MTU or a buffer out of range.
+function Netstack.new(opts: Options): (Stack) | (nil, Failure)
+  local mtu = opts.mtu or 1280
+  if mtu < 1280 or mtu > 65535 then error("netstack: mtu is from 1280 to 65535", 2) end
+  local v4, v6: string?, string? = nil, nil
+  for _, text in ipairs(opts.addresses) do
+    local bytes = Packet.address(text)
+    if bytes == nil then
+      return nil, Failure.new("netstack: " .. text .. " is no numeric address")
+    end
+    if #bytes == 4 then
+      if v4 ~= nil then return nil, Failure.new("netstack: a stack holds one IPv4 address") end
+      v4 = bytes
+    else
+      if v6 ~= nil then return nil, Failure.new("netstack: a stack holds one IPv6 address") end
+      v6 = bytes
+    end
+  end
+  if v4 == nil and v6 == nil then return nil, Failure.new("netstack: a stack needs an address") end
+  local receive_bytes = opts.receive_bytes or 256 * 1024
+  local send_bytes = opts.send_bytes or 256 * 1024
+  if receive_bytes < 1024 or receive_bytes > 0x3fffffff then
+    error("netstack: receive_bytes is from 1024 to 2^30", 2)
+  end
+  if send_bytes < 1024 then error("netstack: send_bytes is from 1024", 2) end
+  local seed = opts.seed
+  if seed == nil then
+    local bytes = assert(Rand.entropy(8))
+    seed = string.unpack("<i8", bytes)
+  end
+  local stack: Stack = {
+    counts = { received = 0, dropped = 0, sent = 0, why = "" }, mtu = mtu, v4 = v4, v6 = v6,
+    clock = opts.clock or Clock.monotonic_ns, output = opts.output,
+    options = {
+      receive_bytes = receive_bytes, send_bytes = send_bytes, mss = mtu - 40,
+      time_wait_ns = opts.time_wait_ns or Clock.seconds(1), min_rto_ns = opts.min_rto_ns or Clock.ms(200),
+      delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40),
+    },
+    draw = Rand.new(seed), out = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
+    listeners = {}, sockets = {}, out_waiters = { set = {} }, timer = nil, planned = nil, closed = false,
+    link = UNLINKED,
+  }
+  stack.link = link_of(stack)
+  return stack
+end
+
+return Netstack
