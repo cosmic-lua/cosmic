@@ -12,6 +12,7 @@
 #include <openssl/experimental/kem_deterministic_api.h>
 #include <openssl/mem.h>
 #include <openssl/nid.h>
+#include <openssl/poly1305.h>
 
 /* The tag every algorithm here appends to its ciphertext, in bytes. */
 #define TAG_LENGTH 16
@@ -20,7 +21,8 @@
 #define X25519_LENGTH 32
 
 /* What an algorithm name names. The one table of them: an algorithm
- * joins by a row here. */
+ * joins by a row here. A row with no AWS-LC algorithm is NaCl's
+ * XSalsa20-Poly1305, which the core computes itself. */
 struct aead {
   const char *name;
   const EVP_AEAD *(*algorithm) (void);
@@ -30,7 +32,176 @@ struct aead {
 
 static const struct aead aeads[] = {
   {"chacha20-poly1305", EVP_aead_chacha20_poly1305, 32, 12},
+  {"xchacha20-poly1305", EVP_aead_xchacha20_poly1305, 32, 24},
+  {"xsalsa20-poly1305", NULL, 32, 24},
 };
+
+/* Salsa20 (Bernstein, "The Salsa20 family of stream ciphers") and its
+ * extensions HSalsa20 and XSalsa20 ("Extending the Salsa20 nonce"), for
+ * NaCl's secretbox and box, which AWS-LC does not have. */
+
+static uint32_t rotl32 (uint32_t x, int b) {
+  return (x << b) | (x >> (32 - b));
+}
+
+static uint32_t load_le32 (const uint8_t *p) {
+  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+         (uint32_t)p[3] << 24;
+}
+
+static void store_le32 (uint8_t *p, uint32_t x) {
+  for (int i = 0; i < 4; i++) p[i] = (uint8_t)(x >> (8 * i));
+}
+
+/* "expand 32-byte k", the constant of a 32-byte key. */
+static const uint32_t salsa_sigma[4] = {0x61707865, 0x3320646e, 0x79622d32,
+  0x6b206574};
+
+/* The input block of `key` and the 16 bytes `input` (a nonce and a
+ * counter, or HSalsa20's 16-byte nonce). */
+static void salsa_setup (uint32_t x[16], const uint8_t key[32],
+                         const uint8_t input[16]) {
+  x[0] = salsa_sigma[0];
+  x[5] = salsa_sigma[1];
+  x[10] = salsa_sigma[2];
+  x[15] = salsa_sigma[3];
+  for (int i = 0; i < 4; i++) {
+    x[1 + i] = load_le32(key + 4 * i);
+    x[11 + i] = load_le32(key + 16 + 4 * i);
+    x[6 + i] = load_le32(input + 4 * i);
+  }
+}
+
+/* Salsa20's twenty rounds over `x`, in place, with no feed-forward. */
+static void salsa_rounds (uint32_t x[16]) {
+  for (int i = 0; i < 10; i++) {
+    x[4] ^= rotl32(x[0] + x[12], 7);
+    x[8] ^= rotl32(x[4] + x[0], 9);
+    x[12] ^= rotl32(x[8] + x[4], 13);
+    x[0] ^= rotl32(x[12] + x[8], 18);
+    x[9] ^= rotl32(x[5] + x[1], 7);
+    x[13] ^= rotl32(x[9] + x[5], 9);
+    x[1] ^= rotl32(x[13] + x[9], 13);
+    x[5] ^= rotl32(x[1] + x[13], 18);
+    x[14] ^= rotl32(x[10] + x[6], 7);
+    x[2] ^= rotl32(x[14] + x[10], 9);
+    x[6] ^= rotl32(x[2] + x[14], 13);
+    x[10] ^= rotl32(x[6] + x[2], 18);
+    x[3] ^= rotl32(x[15] + x[11], 7);
+    x[7] ^= rotl32(x[3] + x[15], 9);
+    x[11] ^= rotl32(x[7] + x[3], 13);
+    x[15] ^= rotl32(x[11] + x[7], 18);
+    x[1] ^= rotl32(x[0] + x[3], 7);
+    x[2] ^= rotl32(x[1] + x[0], 9);
+    x[3] ^= rotl32(x[2] + x[1], 13);
+    x[0] ^= rotl32(x[3] + x[2], 18);
+    x[6] ^= rotl32(x[5] + x[4], 7);
+    x[7] ^= rotl32(x[6] + x[5], 9);
+    x[4] ^= rotl32(x[7] + x[6], 13);
+    x[5] ^= rotl32(x[4] + x[7], 18);
+    x[11] ^= rotl32(x[10] + x[9], 7);
+    x[8] ^= rotl32(x[11] + x[10], 9);
+    x[9] ^= rotl32(x[8] + x[11], 13);
+    x[10] ^= rotl32(x[9] + x[8], 18);
+    x[12] ^= rotl32(x[15] + x[14], 7);
+    x[13] ^= rotl32(x[12] + x[15], 9);
+    x[14] ^= rotl32(x[13] + x[12], 13);
+    x[15] ^= rotl32(x[14] + x[13], 18);
+  }
+}
+
+/* HSalsa20: the 32-byte key that `key` and a 16-byte `nonce` derive,
+ * words 0, 5, 10, 15 and 6 to 9 of the rounds' output. */
+static void hsalsa20 (uint8_t out[32], const uint8_t key[32],
+                      const uint8_t nonce[16]) {
+  uint32_t x[16];
+  salsa_setup(x, key, nonce);
+  salsa_rounds(x);
+  static const int words[8] = {0, 5, 10, 15, 6, 7, 8, 9};
+  for (int i = 0; i < 8; i++) store_le32(out + 4 * i, x[words[i]]);
+  OPENSSL_cleanse(x, sizeof x);
+}
+
+/* XORs `len` bytes of `in` with the XSalsa20 keystream of `key` and the
+ * 24-byte `nonce`, from byte `skip` of it on, into `out`. */
+static void xsalsa20_xor (uint8_t *out, const uint8_t *in, size_t len,
+                          const uint8_t key[32], const uint8_t nonce[24],
+                          size_t skip) {
+  uint8_t subkey[32];
+  hsalsa20(subkey, key, nonce);
+  uint8_t input[16];
+  memcpy(input, nonce + 16, 8);
+  uint64_t block = skip / 64;
+  size_t at = skip % 64;
+  uint8_t stream[64];
+  uint32_t x[16];
+  uint32_t initial[16];
+  size_t done = 0;
+  while (done < len) {
+    for (int i = 0; i < 8; i++) input[8 + i] = (uint8_t)(block >> (8 * i));
+    salsa_setup(initial, subkey, input);
+    memcpy(x, initial, sizeof x);
+    salsa_rounds(x);
+    for (int i = 0; i < 16; i++) store_le32(stream + 4 * i, x[i] + initial[i]);
+    for (; at < 64 && done < len; at++, done++) out[done] = in[done] ^ stream[at];
+    at = 0;
+    block++;
+  }
+  OPENSSL_cleanse(subkey, sizeof subkey);
+  OPENSSL_cleanse(stream, sizeof stream);
+  OPENSSL_cleanse(x, sizeof x);
+  OPENSSL_cleanse(initial, sizeof initial);
+}
+
+/* The Poly1305 key of a secretbox: the first 32 bytes of its keystream. */
+static void secretbox_mac_key (uint8_t mac_key[32], const uint8_t key[32],
+                               const uint8_t nonce[24]) {
+  memset(mac_key, 0, 32);
+  xsalsa20_xor(mac_key, mac_key, 32, key, nonce, 0);
+}
+
+/* The Poly1305 tag of `len` bytes of ciphertext under `mac_key`. */
+static void secretbox_tag (uint8_t tag[TAG_LENGTH], const uint8_t mac_key[32],
+                           const uint8_t *ciphertext, size_t len) {
+  poly1305_state poly;
+  CRYPTO_poly1305_init(&poly, mac_key);
+  CRYPTO_poly1305_update(&poly, ciphertext, len);
+  CRYPTO_poly1305_finish(&poly, tag);
+  OPENSSL_cleanse(&poly, sizeof poly);
+}
+
+/* NaCl's crypto_secretbox, laid out as Go's nacl/secretbox lays it out:
+ * the tag, then the ciphertext, into `sealed` of `len` + 16 bytes. The
+ * keystream's first 32 bytes are the tag's key; the message takes the
+ * rest. */
+static void secretbox_seal (uint8_t *sealed, const uint8_t *plaintext,
+                            size_t len, const uint8_t key[32],
+                            const uint8_t nonce[24]) {
+  uint8_t mac_key[32];
+  secretbox_mac_key(mac_key, key, nonce);
+  xsalsa20_xor(sealed + TAG_LENGTH, plaintext, len, key, nonce, 32);
+  secretbox_tag(sealed, mac_key, sealed + TAG_LENGTH, len);
+  OPENSSL_cleanse(mac_key, sizeof mac_key);
+}
+
+/* Opens what secretbox_seal made, `len` bytes of it, at least a tag, into
+ * `plaintext`: false, and nothing written, when the tag does not
+ * authenticate. */
+static bool secretbox_open (uint8_t *plaintext, const uint8_t *sealed,
+                            size_t len, const uint8_t key[32],
+                            const uint8_t nonce[24]) {
+  uint8_t mac_key[32];
+  uint8_t tag[TAG_LENGTH];
+  secretbox_mac_key(mac_key, key, nonce);
+  secretbox_tag(tag, mac_key, sealed + TAG_LENGTH, len - TAG_LENGTH);
+  OPENSSL_cleanse(mac_key, sizeof mac_key);
+  bool ok = CRYPTO_memcmp(tag, sealed, TAG_LENGTH) == 0;
+  if (ok) {
+    xsalsa20_xor(plaintext, sealed + TAG_LENGTH, len - TAG_LENGTH, key, nonce,
+                 32);
+  }
+  return ok;
+}
 
 _Noreturn static void no_such_algorithm (lua_State *L) {
   luaL_error(L, "cipher: no such algorithm");
@@ -107,6 +278,12 @@ static int cipher_seal (lua_State *L) {
       (const unsigned char *)luaL_optlstring(L, 5, "", &aad_length);
   size_t size = length + TAG_LENGTH;
   unsigned char *sealed = lua_newuserdatauv(L, size, 0);
+  if (aead->algorithm == NULL) {
+    luaL_argcheck(L, aad_length == 0, 5, "xsalsa20-poly1305 takes no aad");
+    secretbox_seal(sealed, plaintext, length, key, nonce);
+    lua_pushlstring(L, (const char *)sealed, size);
+    return 1;
+  }
   size_t sealed_length = 0;
   EVP_AEAD_CTX ctx;
   int ok = start_aead(aead, &ctx, key);
@@ -138,6 +315,15 @@ static int cipher_open (lua_State *L) {
   if (length < TAG_LENGTH) return cosmic_failure(L, "cipher: the sealed message is shorter than its tag");
   size_t size = length - TAG_LENGTH;
   unsigned char *plaintext = lua_newuserdatauv(L, size, 0);
+  if (aead->algorithm == NULL) {
+    luaL_argcheck(L, aad_length == 0, 5, "xsalsa20-poly1305 takes no aad");
+    if (!secretbox_open(plaintext, sealed, length, key, nonce)) {
+      return cosmic_failure(L, "cipher: the sealed message does not authenticate");
+    }
+    lua_pushlstring(L, (const char *)plaintext, size);
+    OPENSSL_cleanse(plaintext, size);
+    return 1;
+  }
   size_t plaintext_length = 0;
   EVP_AEAD_CTX ctx;
   if (!start_aead(aead, &ctx, key)) {
@@ -197,6 +383,22 @@ static int cipher_x25519 (lua_State *L) {
   }
   lua_pushlstring(L, (const char *)secret, X25519_LENGTH);
   OPENSSL_cleanse(secret, X25519_LENGTH);
+  return 1;
+}
+
+/* box_key(shared): NaCl's crypto_box_beforenm over an X25519 shared
+ * secret, as Go's box.Precompute derives it: HSalsa20 of the secret
+ * under a zero nonce, the key of a secretbox between the two parties. */
+static int cipher_box_key (lua_State *L) {
+  size_t length;
+  const uint8_t *shared = (const uint8_t *)luaL_checklstring(L, 1, &length);
+  luaL_argcheck(L, length == X25519_LENGTH, 1,
+                "the shared secret must be 32 bytes");
+  static const uint8_t zero[16] = {0};
+  unsigned char *key = lua_newuserdatauv(L, X25519_LENGTH, 0);
+  hsalsa20(key, shared, zero);
+  lua_pushlstring(L, (const char *)key, X25519_LENGTH);
+  OPENSSL_cleanse(key, X25519_LENGTH);
   return 1;
 }
 
@@ -374,6 +576,7 @@ static const luaL_Reg module[] = {
   {"open", cipher_open},
   {"x25519_public", cipher_x25519_public},
   {"x25519", cipher_x25519},
+  {"box_key", cipher_box_key},
   {"mlkem_public", cipher_mlkem_public},
   {"mlkem_expanded", cipher_mlkem_expanded},
   {"mlkem_encapsulate", cipher_mlkem_encapsulate},

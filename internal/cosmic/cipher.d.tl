@@ -10,9 +10,13 @@ local type Failure = require("cosmic.failure")
 local record cipher
   -- `plaintext` encrypted and authenticated, with `aad`, under `key` and
   -- `nonce`: the ciphertext, as long as the plaintext, then the 16-byte
-  -- tag. The one algorithm is chacha20-poly1305, of a 32-byte key and a
-  -- 12-byte nonce. Raises when no algorithm has that name, or the key or
-  -- nonce is not the algorithm's length.
+  -- tag. The algorithms: chacha20-poly1305, of a 32-byte key and a
+  -- 12-byte nonce; xchacha20-poly1305, of a 32-byte key and a 24-byte
+  -- nonce; and xsalsa20-poly1305 (NaCl's secretbox), of a 32-byte key and
+  -- a 24-byte nonce, which writes the tag before the ciphertext and takes
+  -- no aad. Raises when no algorithm has that name, the key or nonce is
+  -- not the algorithm's length, or xsalsa20-poly1305 is given a non-empty
+  -- aad.
   seal: function(algorithm: string, key: string, nonce: string, plaintext: string, aad?: string): string
   -- The plaintext of what `seal` gave for the same algorithm, key,
   -- nonce and aad; nil and a Failure when `sealed` is shorter than a tag or does
@@ -25,6 +29,9 @@ local record cipher
   -- and a Failure when the peer's key is a point of low order, whose
   -- secret is all zero bytes. Raises when either is not 32 bytes.
   x25519: function(private: string, peer_public: string): (string) | (nil, Failure)
+  -- NaCl's box key (crypto_box_beforenm) of a 32-byte X25519 shared
+  -- secret: its HSalsa20 under a zero nonce. Raises on another length.
+  box_key: function(shared: string): string
   -- The 1184-byte ML-KEM-768 encapsulation key (FIPS 203) a 64-byte seed
   -- d || z expands to. Raises on a seed of another length.
   mlkem_public: function(seed: string): string

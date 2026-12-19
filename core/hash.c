@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <openssl/err.h>
+#include <openssl/mem.h>
 
 #include "check.h"
 #include "crypto.h"
@@ -20,13 +21,19 @@
 
 #define HASHER_TYPE "cosmic.hash.hasher"
 
-/* One userdata type for a digest and for an HMAC (`keyed`): they have the same
- * `update` and `digest` and finish the same way. */
+/* What a hasher computes: a digest or an HMAC through AWS-LC, or either
+ * over BLAKE2s, which the core computes itself. */
+enum hasher_kind { HASHER_DIGEST, HASHER_HMAC, HASHER_BLAKE2S, HASHER_HMAC_BLAKE2S };
+
+/* One userdata type for every kind: they have the same `update` and
+ * `digest` and finish the same way. */
 struct hasher {
-  bool keyed;
+  enum hasher_kind kind;
   union {
     EVP_MD_CTX hash;
     HMAC_CTX mac;
+    struct cosmic_blake2s blake2s;
+    struct cosmic_hmac_blake2s hmac_blake2s;
   } operation;
   /* Set once `digest` has run, setup failed, or the hasher was closed
    * or collected: every method past that point is an error rather than
@@ -46,12 +53,12 @@ static struct hasher *checked_hasher (lua_State *L) {
 
 /* Pushes a hasher whose operation is initialized and not yet set up.
  * Unfinished, so the collector abandons it, from the moment it exists. */
-static struct hasher *new_hasher (lua_State *L, bool keyed) {
+static struct hasher *new_hasher (lua_State *L, enum hasher_kind kind) {
   struct hasher *h = lua_newuserdatauv(L, sizeof *h, 0);
-  h->keyed = keyed;
-  if (keyed) {
+  h->kind = kind;
+  if (kind == HASHER_HMAC) {
     HMAC_CTX_init(&h->operation.mac);
-  } else {
+  } else if (kind == HASHER_DIGEST) {
     EVP_MD_CTX_init(&h->operation.hash);
   }
   h->finished = false;
@@ -60,12 +67,32 @@ static struct hasher *new_hasher (lua_State *L, bool keyed) {
 }
 
 static void abort_hasher (struct hasher *h) {
-  if (h->keyed) {
+  if (h->kind == HASHER_HMAC) {
     HMAC_CTX_cleanup(&h->operation.mac);
-  } else {
+  } else if (h->kind == HASHER_DIGEST) {
     EVP_MD_CTX_cleanup(&h->operation.hash);
+  } else {
+    OPENSSL_cleanse(&h->operation, sizeof h->operation);
   }
   h->finished = true;
+}
+
+/* Feeds `len` bytes to the hasher: 1 on success, as the library's calls
+ * return. The core's BLAKE2s cannot fail. */
+static int feed (struct hasher *h, const unsigned char *data, size_t len) {
+  switch (h->kind) {
+    case HASHER_DIGEST:
+    return EVP_DigestUpdate(&h->operation.hash, data, len);
+    case HASHER_HMAC:
+    return HMAC_Update(&h->operation.mac, data, len);
+    case HASHER_BLAKE2S:
+    cosmic_blake2s_update(&h->operation.blake2s, data, len);
+    return 1;
+    case HASHER_HMAC_BLAKE2S:
+    cosmic_hmac_blake2s_update(&h->operation.hmac_blake2s, data, len);
+    return 1;
+  }
+  return 0;
 }
 
 /* Returns, for the hasher on top of the stack set up with `status`, the
@@ -93,9 +120,14 @@ static _Noreturn void no_algorithm (lua_State *L, const char *name) {
 
 static int hash_hasher (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
+  if (cosmic_is_blake2s(name)) {
+    struct hasher *h = new_hasher(L, HASHER_BLAKE2S);
+    cosmic_blake2s_init(&h->operation.blake2s, COSMIC_BLAKE2S_MAX, NULL, 0);
+    return 1;
+  }
   const EVP_MD *md = cosmic_hash_algorithm(name);
   if (md == NULL) no_algorithm(L, name);
-  struct hasher *h = new_hasher(L, false);
+  struct hasher *h = new_hasher(L, HASHER_DIGEST);
   return started(L, h, EVP_DigestInit_ex(&h->operation.hash, md, NULL) == 1);
 }
 
@@ -103,9 +135,14 @@ static int hash_hmac_hasher (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
   size_t key_len;
   const char *key = luaL_checklstring(L, 2, &key_len);
+  if (cosmic_is_blake2s(name)) {
+    struct hasher *h = new_hasher(L, HASHER_HMAC_BLAKE2S);
+    cosmic_hmac_blake2s_init(&h->operation.hmac_blake2s, key, key_len);
+    return 1;
+  }
   const EVP_MD *md = cosmic_hash_algorithm(name);
   if (md == NULL) no_algorithm(L, name);
-  struct hasher *h = new_hasher(L, true);
+  struct hasher *h = new_hasher(L, HASHER_HMAC);
   return started(L, h,
                  cosmic_hmac_setup(&h->operation.mac, md, key, key_len) == 0);
 }
@@ -115,9 +152,7 @@ static int hasher_update (lua_State *L) {
   size_t len;
   const unsigned char *data =
       (const unsigned char *)luaL_checklstring(L, 2, &len);
-  int ok = h->keyed ? HMAC_Update(&h->operation.mac, data, len)
-                    : EVP_DigestUpdate(&h->operation.hash, data, len);
-  if (ok != 1) {
+  if (feed(h, data, len) != 1) {
     abort_hasher(h);
     return luaL_error(L, "hash: the hasher failed"); /* throws: an update failure
                                                    here is not a shape a
@@ -170,8 +205,7 @@ static int hash_feed_fd (lua_State *L) {
     }
     if (got == 0) break;
     if ((size_t)got > used) used = (size_t)got;
-    ok = h->keyed ? HMAC_Update(&h->operation.mac, feed_buffer, (size_t)got)
-                  : EVP_DigestUpdate(&h->operation.hash, feed_buffer, (size_t)got);
+    ok = feed(h, feed_buffer, (size_t)got);
     if (ok != 1) break;
     fed += got;
     if (!regular) break;
@@ -191,8 +225,23 @@ static int hasher_digest (lua_State *L) {
   unsigned char out[COSMIC_DIGEST_MAX];
   size_t out_len = 0;
   unsigned int finished = 0;
-  int ok = h->keyed ? HMAC_Final(&h->operation.mac, out, &finished)
-                    : EVP_DigestFinal_ex(&h->operation.hash, out, &finished);
+  int ok = 1;
+  switch (h->kind) {
+    case HASHER_DIGEST:
+    ok = EVP_DigestFinal_ex(&h->operation.hash, out, &finished);
+    break;
+    case HASHER_HMAC:
+    ok = HMAC_Final(&h->operation.mac, out, &finished);
+    break;
+    case HASHER_BLAKE2S:
+    cosmic_blake2s_final(&h->operation.blake2s, out);
+    finished = COSMIC_BLAKE2S_MAX;
+    break;
+    case HASHER_HMAC_BLAKE2S:
+    cosmic_hmac_blake2s_final(&h->operation.hmac_blake2s, out);
+    finished = COSMIC_BLAKE2S_MAX;
+    break;
+  }
   out_len = finished;
   abort_hasher(h); /* releases the context; the hasher is finished */
   if (ok != 1) {
@@ -371,6 +420,28 @@ static int hash_siphash (lua_State *L) {
   return 1;
 }
 
+/* blake2s(data, key, size): BLAKE2s of `data` with a digest of `size`
+ * bytes (1 to 32, 32 by default) under `key` (0 to 32 bytes, "" by
+ * default), RFC 7693's keyed hash. Raises on a length out of range. */
+static int hash_blake2s (lua_State *L) {
+  size_t len;
+  const char *data = luaL_checklstring(L, 1, &len);
+  size_t key_len = 0;
+  const char *key = luaL_optlstring(L, 2, "", &key_len);
+  int size = cosmic_optint(L, 3, COSMIC_BLAKE2S_MAX);
+  luaL_argcheck(L, key_len <= COSMIC_BLAKE2S_MAX, 2,
+                "the key must be at most 32 bytes");
+  luaL_argcheck(L, size >= 1 && size <= COSMIC_BLAKE2S_MAX, 3,
+                "the size must be 1 to 32 bytes");
+  struct cosmic_blake2s state;
+  cosmic_blake2s_init(&state, (size_t)size, key, key_len);
+  cosmic_blake2s_update(&state, data, len);
+  uint8_t out[COSMIC_BLAKE2S_MAX];
+  cosmic_blake2s_final(&state, out);
+  lua_pushlstring(L, (const char *)out, (size_t)size);
+  return 1;
+}
+
 static const luaL_Reg hasher_methods[] = {
   {"update", hasher_update},
   {"digest", hasher_digest},
@@ -405,6 +476,7 @@ static const luaL_Reg module[] = {
   {"byte_sum", hash_byte_sum},
   {"equal", hash_equal},
   {"siphash", hash_siphash},
+  {"blake2s", hash_blake2s},
   {NULL, NULL},
 };
 

@@ -23,7 +23,7 @@ local record hash
 
   -- The raw digest of data, 16 to 64 bytes by algorithm (unsafe-md5, unsafe-sha1,
   -- sha224, sha256, sha384, sha512, sha3-224, sha3-256, sha3-384,
-  -- sha3-512). Raises when no algorithm has that name.
+  -- sha3-512, blake2s). Raises when no algorithm has that name.
   digest: function(algorithm: string, data: string): string
   -- The raw SHA-1 of data, by sha1dc, and whether data holds a block of
   -- a known SHA-1 near-collision attack. The digest is plain SHA-1 either
@@ -60,6 +60,10 @@ local record hash
   -- count or size.
   siphash: function(key: string, data: string, compression?: integer,
     finalization?: integer, size?: integer): string
+  -- The raw BLAKE2s (RFC 7693) of data: `size` bytes (32 by default, 1
+  -- to 32) under `key` (none by default, at most 32 bytes). Raises on a
+  -- key or size out of range.
+  blake2s: function(data: string, key?: string, size?: integer): string
 end
 
 return hash

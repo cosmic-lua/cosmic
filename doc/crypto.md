@@ -12,6 +12,10 @@ the libraries are three, all vendored and built into the one binary:
 - **Monocypher**: Ed25519.
 - **sha1dc**: SHA-1 with collision detection, for git objects.
 
+and the core's own C computes what none of them has: SipHash, BLAKE2s,
+and NaCl's XSalsa20 with its HSalsa20 (over AWS-LC's Poly1305), which
+WireGuard and Tailscale's disco and DERP protocols are built on.
+
 "quantum-safe" below means a large quantum computer does not break it.
 Shor's algorithm breaks every elliptic-curve, RSA and
 discrete-logarithm algorithm here. Grover's algorithm halves the
@@ -107,7 +111,7 @@ for its certificate, with a P-256 or RSA key.
 ## hashes and MACs
 
 [`cosmic.hash`] serves digests and HMAC from AWS-LC, for every
-algorithm below. [`cosmic.http`] checks a download's digest with any of
+algorithm below but BLAKE2s, which is the core's own. [`cosmic.http`] checks a download's digest with any of
 them.
 
 - `unsafe-md5` and `unsafe-sha1`: for checksums and formats that name
@@ -117,6 +121,9 @@ them.
   the unsafe one. `cosmic hash` takes them by the same names.
 - `sha224`, `sha256`, `sha384`, `sha512`: SHA-2. quantum-safe.
 - `sha3-224`, `sha3-256`, `sha3-384`, `sha3-512`: SHA-3. quantum-safe.
+- `blake2s`: BLAKE2s-256 (RFC 7693), the hash of WireGuard's Noise
+  handshake; [`Hash.blake2s`] takes a key and a shorter digest, as its
+  MACs do. quantum-safe.
 
 [`Hash.hkdf`] derives keys (RFC 5869). [`Hash.siphash`] is SipHash,
 cosmic's own C, a keyed hash for hash tables and not for
@@ -150,11 +157,20 @@ where cosmic itself uses them:
 
 ## authenticated encryption
 
-[`cosmic.cipher`] seals and opens messages with AWS-LC's AEAD.
+[`cosmic.cipher`] seals and opens messages with AWS-LC's AEAD, and
+with the core's own XSalsa20 and AWS-LC's Poly1305 for NaCl's.
 
 - `chacha20-poly1305`: ChaCha20-Poly1305 (RFC 8439), 256-bit keys.
   quantum-safe. its keys come from [`Rand.entropy`], or from X25519
   through [`Hash.hkdf`], which is not quantum-safe.
+- `xchacha20-poly1305`: the same with a 24-byte nonce
+  (draft-irtf-cfrg-xchacha), as WireGuard's cookie replies take it.
+  quantum-safe.
+- `xsalsa20-poly1305`: NaCl's secretbox, 256-bit keys and 24-byte
+  nonces, laid out as Go's `nacl/secretbox` lays it out.
+  [`Cipher.box_key`] derives its key from X25519 as NaCl's box does,
+  for Tailscale's disco and DERP messages. the cipher is quantum-safe;
+  X25519 is not.
 
 ## randomness
 
@@ -175,6 +191,7 @@ simulations and tests.
 [`bin/cosmic-bootstrap`]: ../bin/cosmic-bootstrap
 [`bin/vendor-libs.pin`]: ../bin/vendor-libs.pin
 [`Cipher.Algorithm`]: ../cosmic/cipher.tl
+[`Cipher.box_key`]: ../cosmic/cipher.tl
 [`core/http.h`]: ../core/http.h
 [`core/tls.c`]: ../core/tls.c
 [`cosmic.acme`]: ../cosmic/acme.tl
@@ -195,6 +212,7 @@ simulations and tests.
 [`cosmic/crypto_doc_test.tl`]: ../cosmic/crypto_doc_test.tl
 [`doc/design.md`]: design.md
 [`Hash.Algorithm`]: ../cosmic/hash.tl
+[`Hash.blake2s`]: ../cosmic/hash.tl
 [`Hash.hkdf`]: ../cosmic/hash.tl
 [`Hash.siphash`]: ../cosmic/hash.tl
 [`Jose.Alg`]: ../cosmic/jose.tl

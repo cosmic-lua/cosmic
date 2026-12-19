@@ -17,6 +17,52 @@
 /* The longest digest any algorithm here produces, in bytes. */
 #define COSMIC_DIGEST_MAX 64
 
+/* BLAKE2s (RFC 7693): its block and its longest digest and key, in bytes. */
+#define COSMIC_BLAKE2S_BLOCK 64
+#define COSMIC_BLAKE2S_MAX 32
+
+/* A BLAKE2s computation in progress. The core's own: AWS-LC has no
+ * BLAKE2s, and WireGuard's handshake is built on it. */
+struct cosmic_blake2s {
+  uint32_t h[8];
+  /* Bytes compressed so far, low word first. */
+  uint32_t t[2];
+  uint8_t block[COSMIC_BLAKE2S_BLOCK];
+  size_t used;
+  size_t size;
+};
+
+/* An HMAC (RFC 2104) over BLAKE2s-256, as Noise and WireGuard use it: the
+ * inner hash in progress and the key's outer pad. */
+struct cosmic_hmac_blake2s {
+  struct cosmic_blake2s inner;
+  uint8_t outer_pad[COSMIC_BLAKE2S_BLOCK];
+};
+
+/* Starts `state` as BLAKE2s with a digest of `size` bytes, 1 to 32, under
+ * `key` of 0 to 32 bytes (none for 0): RFC 7693's keyed hash, a MAC in
+ * itself and not an HMAC. The caller checks both lengths. */
+void cosmic_blake2s_init (struct cosmic_blake2s *state, size_t size,
+                          const void *key, size_t key_len);
+
+void cosmic_blake2s_update (struct cosmic_blake2s *state, const void *data,
+                            size_t len);
+
+/* Writes the digest, `size` bytes as the state started, to `out`, and
+ * wipes the state. */
+void cosmic_blake2s_final (struct cosmic_blake2s *state, uint8_t *out);
+
+/* Starts `mac` as HMAC-BLAKE2s-256 under `key` of any length. */
+void cosmic_hmac_blake2s_init (struct cosmic_hmac_blake2s *mac,
+                               const void *key, size_t key_len);
+
+void cosmic_hmac_blake2s_update (struct cosmic_hmac_blake2s *mac,
+                                 const void *data, size_t len);
+
+/* Writes the 32-byte code to `out` and wipes the state. */
+void cosmic_hmac_blake2s_final (struct cosmic_hmac_blake2s *mac,
+                                uint8_t out[COSMIC_BLAKE2S_MAX]);
+
 /* The most bytes one [`sys.entropy`] call draws. */
 #define COSMIC_ENTROPY_MAX (1 << 20)
 
@@ -34,6 +80,10 @@ int cosmic_entropy (void *out, size_t len);
  * where AWS-LC seeds its generator, "os" or "cpu jitter". */
 struct lua_State;
 void cosmic_add_entropy_source (struct lua_State *L);
+
+/* Whether `name` is "blake2s", the one algorithm here AWS-LC does not
+ * compute, which [`cosmic_hash_algorithm`] names no digest for. */
+bool cosmic_is_blake2s (const char *name);
 
 /* The raw digest of `data` under the algorithm `name` names: 0 on
  * success with `*out_len` set, -1 when no algorithm has that name, and
