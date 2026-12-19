@@ -1,0 +1,389 @@
+--- [`cosmic.tailnet.control`] against a control server written here: it
+--- answers `GET /key`, switches `POST /ts2021` to the Noise protocol
+--- ([`cosmic.tailnet.noise`]'s server side), sends an early payload and
+--- serves HTTP/2 a frame at a time, as Go's control server and headscale
+--- do, and checks each request the client sends.
+local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
+local Compress = require("cosmic.compress")
+local Control = require("cosmic.tailnet.control")
+local ControlMap = require("cosmic.tailnet.control_map")
+local H2 = require("cosmic.http.h2")
+local Hpack = require("cosmic.http.hpack")
+local Json = require("cosmic.json")
+local Key = require("cosmic.key")
+local Message = require("cosmic.http.message")
+local Net = require("cosmic.net")
+local Noise = require("cosmic.tailnet.noise")
+local Poll = require("cosmic.poll")
+local Stream = require("cosmic.stream")
+local TailKey = require("cosmic.tailnet.key")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" } }
+
+local LIMIT <const> = Clock.seconds(20)
+
+--- One request the server read off HTTP/2.
+local record Request
+  stream: integer
+  headers: {string: string}
+  body: string
+end
+
+--- The server's side of HTTP/2 over a secured stream.
+local record Peer
+  noise: Noise.Conn
+  encoder: Hpack.Encoder
+end
+
+local function send(p: Peer, kind: integer, flags: integer, stream: integer, payload: string)
+  assert(p.noise:write(H2.frame({ type = kind, flags = flags, stream = stream, payload = payload })))
+end
+
+local function respond(p: Peer, stream: integer, status: integer, body?: string, open?: boolean)
+  local block = p.encoder:encode({ { name = ":status", value = tostring(status) } })
+  local ends = body == nil and open ~= true
+  send(p, H2.HEADERS, H2.END_HEADERS | (if ends then H2.END_STREAM else 0 end), stream, block)
+  if body ~= nil then
+    send(p, H2.DATA, if open == true then 0 else H2.END_STREAM end, stream, body)
+  end
+end
+
+--- One map message as control frames it: zstd, after its length.
+local function message(json: string): string
+  local packed = assert(Compress.encode("zstd", json))
+  return string.pack("<I4", #packed) .. packed
+end
+
+--- Serves HTTP/2 on `noise` until the client goes, passing each whole
+--- request to `handle`.
+local function serve_h2(noise: Noise.Conn, handle: function(p: Peer, r: Request))
+  local preface = assert(Stream.read_exact(noise, #H2.PREFACE))
+  assert(preface == H2.PREFACE)
+  local p: Peer = { noise = noise, encoder = Hpack.encoder() }
+  local decoder = Hpack.decoder()
+  send(p, H2.SETTINGS, 0, 0, "")
+  local frames = H2.frames(noise)
+  local open: mut {integer: Request} = {}
+  local parts: mut {integer: mut {string}} = {}
+  while true do
+    local f, why = frames:next()
+    if f == nil or f == false then
+      local _ = why
+      break
+    end
+    if f.type == H2.SETTINGS and f.flags & H2.ACK == 0 then
+      send(p, H2.SETTINGS, H2.ACK, 0, "")
+    elseif f.type == H2.PING and f.flags & H2.ACK == 0 then
+      send(p, H2.PING, H2.ACK, 0, f.payload)
+    elseif f.type == H2.HEADERS then
+      assert(f.flags & H2.END_HEADERS ~= 0)
+      local headers: mut {string: string} = {}
+      -- A field sent twice is joined, as HTTP joins it.
+      for _, field in ipairs(assert(decoder:decode(f.payload))) do
+        local had = headers[field.name]
+        headers[field.name] = if had ~= nil then had .. ", " .. field.value else field.value end
+      end
+      open[f.stream] = { stream = f.stream, headers = headers, body = "" }
+      parts[f.stream] = {}
+      if f.flags & H2.END_STREAM ~= 0 then handle(p, open[f.stream]!) end
+    elseif f.type == H2.DATA then
+      local list = parts[f.stream]!
+      list[#list + 1] = f.payload
+      if f.flags & H2.END_STREAM ~= 0 then
+        local r = open[f.stream]!
+        handle(p, { stream = r.stream, headers = r.headers, body = table.concat(list) })
+      end
+    elseif f.type == H2.GOAWAY then
+      break
+    end
+  end
+end
+
+--- Serves one HTTP/1.1 connection of the control server: `/key`, or the
+--- upgrade to the control protocol, after which `on_noise` has the
+--- secured stream.
+local function serve_conn(conn: Net.Conn, control: Key.Secret, on_noise: function(noise: Noise.Conn))
+  local reader = Message.request_reader()
+  local read: Message.RequestRead
+  local chunk: string
+  repeat
+    local got, why = conn:read()
+    if got == nil then error(tostring(why)) end
+    assert(got ~= false, "the client went before its request")
+    chunk = got
+    read = reader:feed(chunk)
+  until read.status ~= "more"
+  local request = assert(read.request, read.reason)
+  if request.method == "GET" then
+    assert(request.target == "/key?v=130", request.target)
+    local body = ('{"legacyPublicKey":"mkey:%s","publicKey":"%s"}'):format(string.rep("0", 64),
+      TailKey.public_text("machine", control.public))
+    assert(conn:write(assert(Message.format_response({ status = 200, reason = "OK", body = body,
+      headers = { ["Content-Type"] = "application/json" } }))))
+    return
+  end
+  assert(request.method == "POST" and request.target == "/ts2021", request.target)
+  assert(request.headers["upgrade"] == "tailscale-control-protocol")
+  local init = assert(Codec.unbase64(request.headers["x-tailscale-handshake"]!))
+  assert(conn:write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: tailscale-control-protocol\r\n" ..
+      "Connection: upgrade\r\n\r\n"))
+  local noise = Noise.accept(Stream.prepend(chunk:sub(read.next), conn), conn, control, { initiation = init })
+  -- A client that sealed to another key is refused, and the connection closed.
+  if noise ~= nil then on_noise(noise) end
+end
+
+--- Runs a control server of `control` at a loopback port, serving
+--- `connections` connections with `handle` for each HTTP/2 request, and
+--- `client` beside it; raises what either raises.
+local function with_server(control: Key.Secret, connections: integer, handle: function(p: Peer, r: Request),
+                           early: string, client: function(url: string))
+  Poll.run(function()
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = LIMIT }))
+    local server = Poll.spawn(function()
+      for _ = 1, connections do
+        local conn <close> = assert(listener:accept())
+        serve_conn(conn, control, function(noise: Noise.Conn)
+          if early ~= "" then
+            assert(noise:write("\xff\xff\xffTS" .. string.pack(">I4", #early) .. early))
+          end
+          serve_h2(noise, handle)
+        end)
+      end
+    end)
+    client(("http://127.0.0.1:%d"):format(listener.address.port!))
+    assert(server:join(LIMIT))
+  end)
+end
+
+local function json_of(text: string): {string: Json.Value}
+  local value, why = Json.decode(text)
+  if value == nil then error(tostring(why)) end
+  return assert(Json.object_of(value))
+end
+
+local function test_register_and_poll_the_map()
+  local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
+  local peer = TailKey.generate()
+  local node_text = TailKey.public_text("node", node.public)
+  local map_stream = 0
+  local seen: mut {string} = {}
+  -- The URL's host and port, as Go sends its server URL's.
+  local authority = ""
+  local self_json = ('{"ID":1,"StableID":"s1","Name":"cosmic.example.ts.net.","User":1,"Key":"%s",' ..
+    '"Addresses":["100.64.0.1/32"],"HomeDERP":1}'):format(node_text)
+  local handle = function(p: Peer, r: Request)
+    local h = r.headers
+    assert(h[":method"] == "POST" and h[":scheme"] == "https" and h[":authority"] == authority,
+      h[":authority"])
+    assert(h["content-type"] == "application/json" and h["ts-lb"] == node_text)
+    local body = json_of(r.body)
+    assert(body["Version"] == 130 and body["NodeKey"] == node_text)
+    local hostinfo = assert(Json.object_of(body["Hostinfo"]))
+    assert(hostinfo["Hostname"] == "cosmic" and hostinfo["OS"] == "linux")
+    if h[":path"] == "/machine/register" then
+      seen[#seen + 1] = "register"
+      assert(assert(Json.object_of(body["Auth"]))["AuthKey"] == "tskey-auth-test")
+      assert(body["OldNodeKey"] == "nodekey:" .. string.rep("0", 64))
+      respond(p, r.stream, 200, '{"User":{"ID":1,"DisplayName":"Test"},"Login":{"LoginName":"test@example.com"},' ..
+          '"MachineAuthorized":true}')
+    elseif h[":path"] == "/machine/map" and body["Stream"] == true then
+      seen[#seen + 1] = "poll"
+      assert(body["Compress"] == "zstd" and body["KeepAlive"] == true)
+      assert(body["DiscoKey"] == TailKey.public_text("disco", disco.public))
+      map_stream = r.stream
+      local first = ('{"Node":%s,"Peers":[{"ID":2,"Name":"peer.example.ts.net.","User":1,"Key":"%s",' ..
+        '"Addresses":["100.64.0.2/32"],"HomeDERP":2}],"Domain":"example.ts.net",' ..
+        '"UserProfiles":[{"ID":1,"LoginName":"test@example.com","DisplayName":"Test"}],' ..
+        '"DERPMap":{"Regions":{"1":{"RegionID":1,"RegionCode":"r1","Nodes":[]}}}}'):format(self_json,
+          TailKey.public_text("node", peer.public))
+      respond(p, r.stream, 200, message(first) .. message('{"KeepAlive":true}'), true)
+    elseif h[":path"] == "/machine/map" then
+      seen[#seen + 1] = "update"
+      assert(body["OmitPeers"] == true and body["Stream"] == nil)
+      local endpoints = assert(Json.array_of(body["Endpoints"]))
+      assert(endpoints[1] == "192.0.2.7:41641" and Json.array_of(body["EndpointTypes"])![1] == 2)
+      respond(p, r.stream, 200, "")
+      -- The stream carries the change, then ends.
+      local delta = ('{"Node":%s,"PeersRemoved":[2]}'):format(
+        (self_json:gsub('"HomeDERP":1', '"HomeDERP":1,"Endpoints":["192.0.2.7:41641"]')))
+      send(p, H2.DATA, 0, map_stream, message(delta))
+      send(p, H2.DATA, H2.END_STREAM, map_stream, "")
+    else
+      error("a request of " .. tostring(h[":path"]))
+    end
+  end
+  with_server(control, 2, handle, '{"nodeKeyChallenge":"chalpub:' .. string.rep("ab", 32) .. '"}', function(url: string)
+    authority = assert(url:match("^http://(.*)$"))
+    local client = assert(Control.connect({ url = url, machine = machine, timeout_ns = LIMIT }))
+    assert(client.control_key.bytes == control.public.bytes)
+    local reg = assert(client:register({
+      node = node, auth_key = "tskey-auth-test", hostname = "cosmic", hostinfo = { OS = "linux" },
+    }))
+    assert(reg.auth_url == "" and reg.machine_authorized and reg.user_id == 1)
+    assert(reg.login_name == "test@example.com" and reg.display_name == "Test")
+    assert(client:challenge() == "chalpub:" .. string.rep("ab", 32))
+    local maps: mut {ControlMap.NetMap} = {}
+    local updater: Poll.Task? = nil
+    assert(client:poll({
+      node = node, disco = disco.public, hostname = "cosmic", hostinfo = { OS = "linux" },
+      on_netmap = function(netmap: ControlMap.NetMap)
+        maps[#maps + 1] = netmap
+        if #maps == 1 then
+          updater = Poll.spawn(function()
+            assert(client:update({
+              node = node, disco = disco.public, hostname = "cosmic", hostinfo = { OS = "linux" },
+              endpoints = { { addr = "192.0.2.7:41641", type = "stun" } },
+            }))
+          end)
+        end
+      end,
+    }))
+    assert(updater ~= nil)
+    assert(updater!:join(LIMIT))
+    assert(#maps == 2, tostring(#maps))
+    local first, second = maps[1]!, maps[2]!
+    assert(first.self.name == "cosmic.example.ts.net." and first.node_key == node.public.bytes)
+    assert(first.machine_key == machine.public.bytes)
+    assert(#first.peers == 1 and first.peers[1]!.key == peer.public.bytes and first.peers[1]!.home_derp == 2)
+    assert(first.domain == "example.ts.net" and first.user_profiles[1]!.login_name == "test@example.com")
+    assert(#second.peers == 0 and second.self.endpoints[1] == "192.0.2.7:41641")
+    assert(second.derp_map ~= nil)
+    assert(client:close())
+  end)
+  assert(table.concat(seen, ",") == "register,poll,update", table.concat(seen, ","))
+end
+
+--- With no auth key, control answers a URL to visit; register again
+--- with it as `followup` waits for the person, here answered at once.
+local function test_interactive_login_returns_the_url()
+  local control, machine, node, old = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
+  local handle = function(p: Peer, r: Request)
+    local body = json_of(r.body)
+    assert(body["Auth"] == nil)
+    -- The old node key's load-balancing header, then the new one's, as Go sends them.
+    local lb = TailKey.public_text("node", old.public) .. ", " .. TailKey.public_text("node", node.public)
+    assert(r.headers["ts-lb"] == lb, r.headers["ts-lb"])
+    assert(body["OldNodeKey"] == TailKey.public_text("node", old.public))
+    if body["Followup"] == "" then
+      respond(p, r.stream, 200, '{"AuthURL":"https://login.example/a/123"}')
+    else
+      assert(body["Followup"] == "https://login.example/a/123")
+      respond(p, r.stream, 200, '{"MachineAuthorized":true,"User":{"ID":4}}')
+    end
+  end
+  -- No early payload: the HTTP/2 bytes come at once.
+  with_server(control, 1, handle, "", function(url: string)
+    local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+    local first = assert(client:register({ node = node, old_node = old.public, hostname = "cosmic" }))
+    assert(first.auth_url == "https://login.example/a/123" and not first.machine_authorized)
+    local second = assert(client:register({ node = node, old_node = old.public, hostname = "cosmic",
+      followup = first.auth_url }))
+    assert(second.auth_url == "" and second.machine_authorized and second.user_id == 4)
+    assert(client:challenge() == "")
+    assert(client:close())
+  end)
+end
+
+local function test_refusals()
+  local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
+  local handle = function(p: Peer, r: Request)
+    if r.headers[":path"] == "/machine/register" then
+      respond(p, r.stream, 200, '{"Error":"invalid auth key"}')
+    elseif json_of(r.body)["Stream"] == true then
+      respond(p, r.stream, 404, "node not found")
+    else
+      -- An update whose stream stays open sends nothing: the watchdog
+      -- case is the poll's, below.
+      respond(p, r.stream, 500, "boom")
+    end
+  end
+  with_server(control, 1, handle, "", function(url: string)
+    local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+    local reg, why = client:register({ node = node, auth_key = "bad", hostname = "x" })
+    assert(reg == nil and why.message:find("invalid auth key", 1, true) ~= nil, why!.message)
+    local ok, why2 = client:poll({ node = node, disco = disco.public, hostname = "x",
+      on_netmap = function(_: ControlMap.NetMap) error("no map") end })
+    assert(ok == nil and why2.message:find("404") ~= nil and why2.message:find("node not found") ~= nil, why2!.message)
+    local ok2, why3 = client:update({ node = node, disco = disco.public, hostname = "x" })
+    assert(ok2 == nil and why3.message:find("500") ~= nil, why3!.message)
+    assert(client:close())
+  end)
+  -- A server holding another key than the one given refuses the handshake.
+  with_server(control, 1, function(_: Peer, _: Request) end, "", function(url: string)
+    local client, why = Control.connect({ url = url, machine = machine, control_key = TailKey.generate().public })
+    assert(client == nil and why.message:find("no attempt reached the server", 1, true) ~= nil, why!.message)
+  end)
+end
+
+--- A map stream that goes quiet past the watchdog fails, as Go's does.
+local function test_a_quiet_map_stream_trips_the_watchdog()
+  local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
+  local self_json = ('{"Node":{"ID":1,"Key":"%s","Addresses":[]}}'):format(TailKey.public_text("node", node.public))
+  local handle = function(p: Peer, r: Request)
+    respond(p, r.stream, 200, message(self_json), true)
+  end
+  with_server(control, 1, handle, "", function(url: string)
+    local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+    local maps = 0
+    local started = Clock.monotonic_ns()
+    local ok, why = client:poll({ node = node, disco = disco.public, hostname = "x", compress = true,
+      watchdog_ns = Clock.ms(300), on_netmap = function(_: ControlMap.NetMap)
+        maps = maps + 1
+      end })
+    assert(ok == nil and why!.message:find("no map message came") ~= nil, why!.message)
+    assert(maps == 1 and Clock.monotonic_ns() - started < LIMIT)
+    assert(client:close())
+  end)
+  -- Closing the client from `on_netmap` ends the poll as asked, not as a failure.
+  with_server(control, 1, handle, "", function(url: string)
+    local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+    local ok, why = client:poll({ node = node, disco = disco.public, hostname = "x", compress = true,
+      watchdog_ns = LIMIT, on_netmap = function(_: ControlMap.NetMap)
+        local _, _ = client:close()
+      end })
+    assert(ok == true, why and why.message)
+  end)
+end
+
+--- A server key of low order fails the connect, rather than raise.
+local function test_a_server_key_of_low_order_is_refused()
+  local control, machine = TailKey.generate(), TailKey.generate()
+  -- A server is there to reach, but the client goes no further than the key.
+  with_server(control, 0, function(_: Peer, _: Request) end, "", function(url: string)
+    local zero = assert(Key.public("x25519", string.rep("\0", 32)))
+    local client, why = Control.connect({ url = url, machine = machine, control_key = zero })
+    assert(client == nil and why.message:find("low order", 1, true) ~= nil, why!.message)
+  end)
+end
+
+--- The Noise key of an `https` URL is fetched over TLS alone: never in
+--- the clear at port 80, where anyone on the path could answer their own.
+local function test_the_server_key_is_never_fetched_in_the_clear()
+  Poll.run(function()
+    local key, why = Control.server_key({ url = "https://127.0.0.1", machine = TailKey.generate(),
+      timeout_ns = Clock.seconds(2) })
+    assert(key == nil, "a key from nowhere")
+    assert(why.message:find("over https at port 443", 1, true) ~= nil, why.message)
+    assert(why.message:find("port 80", 1, true) == nil and why.message:find("http:", 1, true) == nil, why.message)
+  end)
+end
+
+--- A server that answers PINGs but never the map request fails the poll
+--- in the watchdog's time, as Go's watchdog covers the request too.
+local function test_an_unanswered_map_request_trips_the_watchdog()
+  local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
+  with_server(control, 1, function(_: Peer, _: Request) end, "", function(url: string)
+    local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+    local result = ""
+    local poller = Poll.spawn(function()
+      local ok, why = client:poll({ node = node, disco = disco.public, hostname = "x", watchdog_ns = Clock.ms(300),
+        on_netmap = function(_: ControlMap.NetMap) error("no map") end })
+      result = if ok == nil then why.message else "true" end
+    end)
+    assert(poller:join(LIMIT), "the poll did not end")
+    assert(result:find("did not answer the map request", 1, true) ~= nil, result)
+    assert(client:close())
+  end)
+end
