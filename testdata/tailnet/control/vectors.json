@@ -1,0 +1,109 @@
+{
+ "keys": [
+  {
+   "raw": "a967ce15d414901753e6c02c32ca84db3594056253dd0b8e5c3f754773b62348",
+   "private": "privkey:a867ce15d414901753e6c02c32ca84db3594056253dd0b8e5c3f754773b62348",
+   "machine_public": "mkey:6d1efec0094cd0a2926388b85a541c56c0ac351b468246f4e2379593335dce11",
+   "node_public": "nodekey:6d1efec0094cd0a2926388b85a541c56c0ac351b468246f4e2379593335dce11",
+   "disco_public": "discokey:6d1efec0094cd0a2926388b85a541c56c0ac351b468246f4e2379593335dce11",
+   "public_hex": "6d1efec0094cd0a2926388b85a541c56c0ac351b468246f4e2379593335dce11"
+  },
+  {
+   "raw": "dd6bae9eeef8c508fb8833d9e506bf25305f26573bc32c31275e84f2ef367fdd",
+   "private": "privkey:d86bae9eeef8c508fb8833d9e506bf25305f26573bc32c31275e84f2ef367f5d",
+   "machine_public": "mkey:6096f09905c9fe030c54a835f5b09e60ad795f6014ffac916ef09e0115a3742a",
+   "node_public": "nodekey:6096f09905c9fe030c54a835f5b09e60ad795f6014ffac916ef09e0115a3742a",
+   "disco_public": "discokey:6096f09905c9fe030c54a835f5b09e60ad795f6014ffac916ef09e0115a3742a",
+   "public_hex": "6096f09905c9fe030c54a835f5b09e60ad795f6014ffac916ef09e0115a3742a"
+  },
+  {
+   "raw": "ca1c2a416966e07e3ec349151326c3b9f9755561695ee8c5a353b3dccc334ff6",
+   "private": "privkey:c81c2a416966e07e3ec349151326c3b9f9755561695ee8c5a353b3dccc334f76",
+   "machine_public": "mkey:3e8410424a519a57166fbbec53644f4615c6e933471b2f4947e13db113a8f67d",
+   "node_public": "nodekey:3e8410424a519a57166fbbec53644f4615c6e933471b2f4947e13db113a8f67d",
+   "disco_public": "discokey:3e8410424a519a57166fbbec53644f4615c6e933471b2f4947e13db113a8f67d",
+   "public_hex": "3e8410424a519a57166fbbec53644f4615c6e933471b2f4947e13db113a8f67d"
+  },
+  {
+   "raw": "f8efd4853924594182d9dd592dbedfda3614a1b348ef0d1d2351a0b73a77c7fc",
+   "private": "privkey:f8efd4853924594182d9dd592dbedfda3614a1b348ef0d1d2351a0b73a77c77c",
+   "machine_public": "mkey:5263dbf44f789c5804a174b6f86275d78ffa0cf6a3eec34b68918ca18707df34",
+   "node_public": "nodekey:5263dbf44f789c5804a174b6f86275d78ffa0cf6a3eec34b68918ca18707df34",
+   "disco_public": "discokey:5263dbf44f789c5804a174b6f86275d78ffa0cf6a3eec34b68918ca18707df34",
+   "public_hex": "5263dbf44f789c5804a174b6f86275d78ffa0cf6a3eec34b68918ca18707df34"
+  }
+ ],
+ "noise": [
+  {
+   "version": 130,
+   "machine_private": "privkey:18cdb77891612e3f9c2a436e1b3929cf187d1fdaf940ec2646d653d33ed85548",
+   "control_private": "privkey:90443a1b09edf83dc63d42f970906c50f50460e44e004b31edb756333bdc575b",
+   "client_ephemeral": "1bccb28e0d218f340036f4a6f4748537bcf2ac3a6c78b239bc95664f007dd85b",
+   "server_ephemeral": "613eaca16d9ba546b4859e9103fcbadf053003675b767a58e6d3f435ff761d8a",
+   "initiation": "0082010060d92a54ae180abb76a916a024feefc50cef9929bcef36691670b37926a2743d0cbb263102503c9d35d16c0d3eb58f500194e83cf9d86fec5ff8bfef16f0b47006d650119eff22906ecac2f42158fffc01d5b2bb5b05db0e7e399782a8eac2f61b",
+   "response": "020030c152b49a936380a75c7507ebd1df27457ec1b65ff7d0b168369cd33108f22471bed9d5e385c90b7205e46b7cbd8fae97",
+   "handshake_hash": "734ad57edeb6a7b380a214719b46ce59835837ec3c1431501d8cb103f434fa65",
+   "records": [
+    {
+     "dir": "c2s",
+     "plaintext": "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a",
+     "wire": "040028ddd5f8c5dcdfa4cea1e77aeeab77d5861c4619823fc55fe8a9acd798bbc907de2a8b88150568ef18"
+    },
+    {
+     "dir": "s2c",
+     "plaintext": "68656c6c6f2066726f6d20636f6e74726f6c",
+     "wire": "04002216d9087ec26aa5b0d987b31c6d8d9760166d87047a11a740b301be241a6d505bd933"
+    },
+    {
+     "dir": "c2s",
+     "rule": "i",
+     "length": 4077,
+     "wire_length": 4096,
+     "wire_sha256": "fa37d663e73bee2d3186223e614c4a3d929dfb03ebe1ebdef6ef27a1988edf63"
+    },
+    {
+     "dir": "c2s",
+     "rule": "i*7",
+     "length": 9000,
+     "wire_length": 9057,
+     "wire_sha256": "faa1b36a2749d0dfba995cb15e44207b2255210a97bf6305131599b60d07dfed"
+    },
+    {
+     "dir": "s2c",
+     "rule": "i*7",
+     "length": 9000,
+     "wire_length": 9057,
+     "wire_sha256": "62545d7c6189ed703866c794f0ecad7f4dad6b1ef3a26c508f47ec5c4f960913"
+    },
+    {
+     "dir": "s2c",
+     "plaintext": "00",
+     "wire": "040011f106aae29b66145cc33379ca0fb9a50834"
+    }
+   ]
+  },
+  {
+   "version": 1,
+   "machine_private": "privkey:a839d92e92323db573a797a44e78341c7d74480f145f8e7caa9ca36db873044b",
+   "control_private": "privkey:b813b721f7163dda311678c6c64f4da3799d5a825bfd5e28397fcf31097a1e7d",
+   "client_ephemeral": "5fbc36450ce42eb52a2ef56721481968c6f28f652711eacd052245ce33812cd3",
+   "server_ephemeral": "2ee5f71fafbfd92f0e8705cb0615e2fabcd01f8a86b1dda402005c48aeadb2d4",
+   "initiation": "000101006061b5afb8419f32ef6d005e40839415b4e5307474be303f49bcfddb2fb088b0328248ba3fdf0e6c6bc695eb6b9af4ab796820c3b97f56dc6476c206f48b28b51695f5652082fcba6693c0e7bbfbbda129ef3b4e88a2ede5154d45c2bd152e6409",
+   "response": "0200306cef378b8c30be425c787d972ac07b7fa5ca85cd79274932294cb3dd32c9803de6d3f77b986efb99f418b255d36d060a",
+   "handshake_hash": "d651b1090852ceeda5f45c5a16ce9c429d876530c56c788ea8e150266b1a5122",
+   "records": [
+    {
+     "dir": "c2s",
+     "plaintext": "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a",
+     "wire": "0400284a45871800d1081c9075a8051418145cc90ea658777dd2aad45c156a7e7b02231389b052398eee15"
+    },
+    {
+     "dir": "s2c",
+     "plaintext": "68656c6c6f2066726f6d20636f6e74726f6c",
+     "wire": "0400229ddbb964cfeb701cde3e6be30e39ebb7e8c5fd05ed2f0d4b6b4fcefd8ef5a5f1dc98"
+    }
+   ]
+  }
+ ],
+ "about": "Made by a Go program over tailscale.com/types/key and control/controlbase (tailscale commit 6f3a7a0da922), crypto/rand replaced by a fixed stream. A record of more than 64 bytes gives its plaintext by rule (byte i is i*7 or i, mod 256) and its wire bytes by length and SHA-256."
+}
