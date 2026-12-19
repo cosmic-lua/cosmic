@@ -14,6 +14,8 @@
 ---   they differ.
 --- - [`Hash.siphash`] is SipHash, a keyed hash for short inputs: a hash
 ---   table's, or a cache key a format defines by it.
+--- - [`Hash.blake2s`] is BLAKE2s with a key or a shorter digest, as
+---   WireGuard's MACs take it.
 ---
 ---     local hex = Hash.hex_sha256("cosmic")
 ---     local code = Hash.hmac("sha256", "key", "message")
@@ -38,8 +40,10 @@ local raw = require("internal.cosmic.hash")
 local record Hash
   --- The digest algorithms, by exactly these lower-case names: the
   --- SHA-2 family (`sha224`, `sha256`, `sha384`, `sha512`), the SHA-3
-  --- family with a hyphen (`sha3-224` through `sha3-512`), and the
-  --- broken `unsafe-md5` and `unsafe-sha1`, whose names say so.
+  --- family with a hyphen (`sha3-224` through `sha3-512`), `blake2s`
+  --- (BLAKE2s-256 of RFC 7693, the hash of the Noise protocols WireGuard
+  --- uses, its HMAC over a 64-byte block), and the broken `unsafe-md5`
+  --- and `unsafe-sha1`, whose names say so.
   --- Another spelling (`SHA256`, `sha-256`) is not a name: the functions
   --- taking an algorithm raise on it.
   enum Algorithm
@@ -53,6 +57,7 @@ local record Hash
     "sha3-256"
     "sha3-384"
     "sha3-512"
+    "blake2s"
   end
 
   --- An incremental digest, or HMAC from [`Hash.hmac_hasher`]: feed it
@@ -75,10 +80,22 @@ local record Hash
     --- (SipHash-128).
     size?: integer
   end
+
+  --- What [`Hash.blake2s`] computes; each field is its default when
+  --- absent.
+  record Blake2sOptions
+    --- The key, 0 to 32 bytes: "" (the default) is the plain hash.
+    key?: string
+    --- The digest's length in bytes, 1 to 32, 32 by default. It is a
+    --- parameter of the hash, not a cut: a 16-byte digest is not the
+    --- first 16 bytes of the 32-byte one.
+    size?: integer
+  end
 end
 
 --- The raw digest of some bytes under an algorithm: 16 bytes for MD5,
---- 20 for SHA-1, and 28 to 64 for the SHA-2 and SHA-3 sizes.
+--- 20 for SHA-1, 32 for BLAKE2s, and 28 to 64 for the SHA-2 and SHA-3
+--- sizes.
 function Hash.digest(algorithm: Hash.Algorithm, data: string): string
   return raw.digest(algorithm, data)
 end
@@ -191,6 +208,20 @@ function Hash.siphash(key: string, data: string, options?: Hash.SipHashOptions):
   return raw.siphash(key, data, o.compression, o.finalization, o.size)
 end
 
+--- The raw BLAKE2s (RFC 7693) of `data`, keyed and of the size `options`
+--- give ([`Hash.Blake2sOptions`]); with neither, `Hash.digest("blake2s",
+--- data)`. A key makes it a MAC of its own, which is not
+--- `Hash.hmac("blake2s", ...)`: WireGuard's mac1 and mac2 are this hash
+--- with a 32- or 16-byte key and a 16-byte digest. Raises on a key longer
+--- than 32 bytes or a size outside 1 to 32.
+---
+---     local mac_key = Hash.digest("blake2s", "mac1----" .. peer_public)
+---     local mac1 = Hash.blake2s(message, { key = mac_key, size = 16 })
+function Hash.blake2s(data: string, options?: Hash.Blake2sOptions): string
+  local o = options or {}
+  return raw.blake2s(data, o.key, o.size)
+end
+
 --- `length` bytes of key material derived from the secret `key` by HKDF,
 --- the HMAC-based key derivation function of RFC 5869, over an
 --- algorithm: the way to turn one shared secret, such as a key
@@ -206,6 +237,13 @@ end
 ---     local shared = string.rep("s", 32)
 ---     local sending = Hash.hkdf("sha256", shared, "", "client to server", 32)
 ---     local receiving = Hash.hkdf("sha256", shared, "", "server to client", 32)
+---
+--- The Noise protocol framework's HKDF (its section 4.3) is this one
+--- with the chaining key as `salt`, the input key material as `key`, no
+--- `info`, and 32 bytes an output: WireGuard's KDF2 is
+---
+---     local both = Hash.hkdf("blake2s", input, chaining_key, "", 64)
+---     local next_chaining_key, key = both:sub(1, 32), both:sub(33, 64)
 function Hash.hkdf(algorithm: Hash.Algorithm, key: string, salt: string, info: string,
                    length: integer): string
   local extracted = raw.hmac(algorithm, salt, key)

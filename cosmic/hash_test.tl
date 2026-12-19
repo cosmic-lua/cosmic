@@ -64,6 +64,7 @@ local vectors: {Vector} = {
   { algorithm = "sha3-256", message = "abc", digest = "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532" },
   { algorithm = "sha3-512", message = "abc", digest = "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e" ..
       "10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0" },
+  { algorithm = "blake2s", message = "abc", digest = "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982" },
 }
 
 local macs: {Mac} = {
@@ -152,7 +153,7 @@ end
 --- What an HMAC key is padded to, per algorithm (the rate of a SHA-3 sponge).
 local blocks: {Hash.Algorithm:integer} = {
   ["unsafe-md5"] = 64, ["unsafe-sha1"] = 64, ["sha224"] = 64, ["sha256"] = 64, ["sha384"] = 128, ["sha512"] = 128,
-  ["sha3-224"] = 144, ["sha3-256"] = 136, ["sha3-384"] = 104, ["sha3-512"] = 72,
+  ["sha3-224"] = 144, ["sha3-256"] = 136, ["sha3-384"] = 104, ["sha3-512"] = 72, ["blake2s"] = 64,
 }
 
 local function test_incremental_hmac_agrees_with_hmac_for_every_algorithm()

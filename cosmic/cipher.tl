@@ -10,6 +10,8 @@
 ---   the holder of the key sealed exactly these bytes.
 --- - [`Cipher.channel`] seals and opens the messages of a session, one
 ---   key for each direction, and counts the nonces itself.
+--- - [`Cipher.box_key`] is NaCl's box: the `xsalsa20-poly1305` key two
+---   X25519 keys share, as Tailscale's disco and DERP messages take it.
 ---
 ---     local key = assert(Rand.entropy(Cipher.key_length))
 ---     local nonce = assert(Rand.entropy(Cipher.nonce_length))
@@ -31,19 +33,34 @@
 local raw = require("internal.cosmic.cipher")
 local Hash = require("cosmic.hash")
 local Failure = require("cosmic.failure")
+local Key = require("cosmic.key")
 
 local record Cipher
-  --- The algorithms, by exactly these lower-case names. `chacha20-poly1305`
-  --- is ChaCha20-Poly1305 as RFC 8439 defines it. A name that is not one
-  --- of these raises.
+  --- The algorithms, by exactly these lower-case names, each of a
+  --- 32-byte key. A name that is not one of these raises.
+  ---
+  --- - `chacha20-poly1305` is ChaCha20-Poly1305 as RFC 8439 defines it,
+  ---   of a 12-byte nonce.
+  --- - `xchacha20-poly1305` is XChaCha20-Poly1305
+  ---   (draft-irtf-cfrg-xchacha), of a 24-byte nonce, which
+  ---   `Rand.entropy(24)` can draw for every message.
+  --- - `xsalsa20-poly1305` is NaCl's secretbox
+  ---   (crypto_secretbox_xsalsa20poly1305), of a 24-byte nonce, byte for
+  ---   byte as Go's `nacl/secretbox` seals it: the tag comes before the
+  ---   ciphertext, not after, and there is no `aad`.
   enum Algorithm
     "chacha20-poly1305"
+    "xchacha20-poly1305"
+    "xsalsa20-poly1305"
   end
 
   --- How many bytes a key is, 32: [`Cipher.seal`]'s.
   key_length: integer
-  --- How many bytes a nonce is, 12.
+  --- How many bytes a nonce of `chacha20-poly1305` is, 12.
   nonce_length: integer
+  --- How many bytes a nonce of `xchacha20-poly1305` and
+  --- `xsalsa20-poly1305` is, 24.
+  extended_nonce_length: integer
   --- How many bytes [`Cipher.seal`] adds to a message, 16: the tag.
   tag_length: integer
 
@@ -103,6 +120,7 @@ end
 
 Cipher.key_length = 32
 Cipher.nonce_length = 12
+Cipher.extended_nonce_length = 24
 Cipher.tag_length = 16
 
 --- `plaintext` encrypted under `key` and `nonce`: the ciphertext, as
@@ -119,8 +137,12 @@ Cipher.tag_length = 16
 --- does `Rand.entropy(12)` for about 2^32 messages under one key, which
 --- keeps the chance that two nonces are the same near 2^-33.
 ---
+--- `xsalsa20-poly1305` puts the tag first, as NaCl does, and raises on
+--- an `aad` that is not empty.
+---
 --- Raises when `key` is not [`Cipher.key_length`] bytes or `nonce` not
---- [`Cipher.nonce_length`].
+--- the algorithm's length: [`Cipher.nonce_length`], or
+--- [`Cipher.extended_nonce_length`] for the 24-byte ones.
 function Cipher.seal(algorithm: Cipher.Algorithm, key: string, nonce: string, plaintext: string,
                      aad?: string): string
   return raw.seal(algorithm, key, nonce, plaintext, aad)
@@ -135,6 +157,27 @@ end
 function Cipher.open(algorithm: Cipher.Algorithm, key: string, nonce: string, sealed: string,
                      aad?: string): (string) | (nil, Failure)
   return raw.open(algorithm, key, nonce, sealed, aad)
+end
+
+--- The `xsalsa20-poly1305` key that the X25519 key `secret` shares with
+--- the holder of `peer`: NaCl's crypto_box_beforenm, byte for byte Go's
+--- `box.Precompute`. Each side gets the same key from its own secret and
+--- the other's public key, so a message one seals under it the other
+--- opens, as Go's `box.Seal` and `box.Open` do:
+---
+---     local key = assert(Cipher.box_key(mine, theirs.public))
+---     local sealed = Cipher.seal("xsalsa20-poly1305", key, nonce, "hello")
+---
+--- Nil and a Failure when `peer` is a point of low order, as
+--- `secret:agree(peer)` returns, where Go's would derive a key from an
+--- all-zero secret. Raises unless both keys are X25519.
+function Cipher.box_key(secret: Key.Secret, peer: Key.Public): (string) | (nil, Failure)
+  if secret.alg ~= "x25519" or peer.alg ~= "x25519" then
+    error(("cipher: box_key takes two X25519 keys, not %s and %s"):format(secret.alg, peer.alg), 2)
+  end
+  local shared, why = secret:agree(peer)
+  if shared == nil then return nil, why end
+  return raw.box_key(shared)
 end
 
 --- Checks one of [`Cipher.channel`]'s counts, raising in its caller's
