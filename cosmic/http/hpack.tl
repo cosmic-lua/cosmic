@@ -442,9 +442,14 @@ local class HpackDecoder is Hpack.Decoder
       if n < most then return n end
       local shift = 0
       while true do
-        if at > stop then return nil end
+        -- Five bytes past the prefix hold 35 bits, past MOST_INTEGER: a
+        -- sixth is refused before its shift could carry `n` past 2^63.
+        if at > stop or shift > 28 then return nil end
         local b = block:byte(at)!
         at = at + 1
+        -- A last byte of 0 adds nothing: an encoding longer than it need
+        -- be (RFC 7541 5.1).
+        if b == 0 and shift > 0 then return nil end
         n = n + ((b & 0x7f) << shift)
         if n > MOST_INTEGER then return nil end
         if b & 0x80 == 0 then return n end

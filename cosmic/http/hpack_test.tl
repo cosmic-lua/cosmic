@@ -210,6 +210,8 @@ local function test_a_broken_block_fails_malformed()
     ["an integer cut short"] = "\xff",
     ["an integer too large"] = "\xff\xff\xff\xff\xff\xff\x7f",
     ["a string past the block"] = "\x40\x05ab",
+    ["a length that would wrap past 2^63"] = "\x00\x7f" .. ("\x80"):rep(9) .. "\x01abc",
+    ["an integer longer than it need be"] = "\x3f\x80\x00",
     ["a string cut at its length"] = "\x40",
     ["EOS in a string"] = "\x40\x84\xff\xff\xff\xff\x01a",
     ["padding of 8 bits"] = "\x40\x81\xff\x01a",
@@ -233,4 +235,19 @@ local function test_a_list_past_the_limit_fails_and_stays_in_step()
   local small = assert(decoder:decode(encoder:encode({ { name = "x-a", value = "b" }, { name = "x-a", value = "b" } })))
   assert(#small == 2 and small[2]!.value == "b")
   assert(decoder:size() == encoder:size())
+end
+
+--- A table lowered and raised again between two blocks: the next block
+--- tells the peer the smallest size first, so its table drops what the
+--- encoder's dropped, then the last (RFC 7541 4.2).
+local function test_the_least_table_size_is_sent_before_the_last()
+  local encoder = Hpack.encoder()
+  local decoder = Hpack.decoder()
+  assert(decoder:decode(encoder:encode({ { name = "x-a", value = "1" } })))
+  encoder:limit(0)
+  encoder:limit(100)
+  local block = encoder:encode({})
+  assert(block == "\x20\x3f\x45", hex(block))
+  assert(#assert(decoder:decode(block)) == 0)
+  assert(decoder:size() == 0 and encoder:size() == 0)
 end
