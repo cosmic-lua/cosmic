@@ -18,10 +18,12 @@ local Poll = require("cosmic.poll")
 
 -- TODO: keepalive probes (RFC 9293 3.8.4) after an idle time, so a
 -- connection whose peer vanished without a FIN or RST ends; until then
--- it lives until a write's retransmissions give up.
+-- it lives until a write's retransmissions give up, or a server's idle
+-- timeout closes it. Waits on a keepalive option of Net.Conn.
 -- TODO: selective acknowledgments (RFC 2018, RFC 6675), which recover
 -- several losses in a window in one round trip where NewReno takes one
--- round trip a loss, and a timeout where the window is small.
+-- round trip a loss, and a timeout where the window is small; waits on
+-- measuring a lossy tailnet path that needs it.
 local FIN <const> = 0x01
 local SYN <const> = 0x02
 local RST <const> = 0x04
@@ -48,6 +50,15 @@ local MAX_RETRIES <const> = 12
 local MAX_SYNS <const> = 6
 --- The most a window field says before scaling.
 local MAX_WINDOW <const> = 0xffff
+--- How many out-of-order segments a connection holds at most: a 256
+--- KiB window of 1240-byte segments is 212 of them. A peer sending tiny
+--- ones meets this before the window.
+local MAX_HELD <const> = 1024
+--- How many zero-window probes a connection its owner closed sends
+--- before it gives up, as Linux's tcp_orphan_retries does: a peer that
+--- keeps its window shut would otherwise hold it, and what it has left
+--- to send, for good.
+local MAX_ORPHAN_PROBES <const> = 8
 --- The largest window scale (RFC 7323 2.3).
 local MAX_SCALE <const> = 14
 --- A peer's MSS where its SYN gives none (RFC 9293 3.7.1), by family.
@@ -226,9 +237,13 @@ local class Tcb
   mut recv_skip: integer
   mut recv_len: integer
   receive_bytes: integer
-  --- Out-of-order data by stream offset, and where a FIN past a gap is.
-  ooo: mut {integer: string}
-  mut ooo_count: integer
+  --- Out-of-order data, held until the gap before it fills: segments
+  --- that never overlap, in order of their stream offsets, which
+  --- `ooo_at` holds and `ooo_data` the bytes of; what they hold in
+  --- all; and where a FIN past a gap is.
+  mut ooo_at: mut {integer}
+  mut ooo_data: mut {string}
+  mut ooo_bytes: integer
   mut ooo_fin?: integer
   --- Set once the peer's FIN is in order: a read past the data ends.
   mut fin_received: boolean
@@ -503,8 +518,16 @@ local class Tcb
     end
     local wnd = field << (if self.scaling then self.snd_scale else 0 end)
     local acked = diff(ack, self.snd_una)
+    if acked < -self.max_snd_wnd then
+      -- An ACK too old to be any this end could have drawn (RFC 5961
+      -- 5.2): answered with an ACK, the segment dropped.
+      self.ack_now = true
+      return false
+    end
     local old_wnd = self.snd_wnd
-    if diff(self.snd_wl1, seq) < 0 or (self.snd_wl1 == seq and diff(self.snd_wl2, ack) <= 0) then
+    -- Only an ACK from SND.UNA on moves the window (RFC 9293 3.10.7.4).
+    if acked >= 0 and
+        (diff(self.snd_wl1, seq) < 0 or (self.snd_wl1 == seq and diff(self.snd_wl2, ack) <= 0)) then
       self.snd_wnd, self.snd_wl1, self.snd_wl2 = wnd, seq, ack
       if wnd > self.max_snd_wnd then self.max_snd_wnd = wnd end
       if wnd > 0 then
@@ -583,17 +606,12 @@ local class Tcb
         self:accept_in_order(data)
         self.unacked = self.unacked + 1
         if self.unacked >= 2 then self.ack_now = true end
-        if self.ooo_count > 0 then
+        if #self.ooo_at > 0 then
           self:pull_ooo()
           self.ack_now = true
         end
       else
-        local at = self.rcv_at + off
-        local held = self.ooo[at]
-        if held == nil or #held < #data then
-          if held == nil then self.ooo_count = self.ooo_count + 1 end
-          self.ooo[at] = data
-        end
+        self:hold(self.rcv_at + off, data)
         self.ack_now = true
       end
     end
@@ -621,26 +639,67 @@ local class Tcb
     self:wake()
   end
 
+  --- Holds `data`, out of order at stream offset `at`, past `rcv_at`,
+  --- less what is held already. The held segments never overlap, so
+  --- in all they hold no more than the window they came in; a segment
+  --- past [`MAX_HELD`] of them is dropped, for the peer to send again.
+  function hold(self, at: integer, data: string)
+    local starts, held = self.ooo_at, self.ooo_data
+    local stop = at + #data
+    -- The first held segment that ends past `at`.
+    local lo, hi = 1, #starts + 1
+    while lo < hi do
+      local mid = (lo + hi) // 2
+      if starts[mid]! + #held[mid]! <= at then lo = mid + 1 else hi = mid end
+    end
+    local i = lo
+    if i <= #starts and starts[i]! <= at then
+      -- One held covers the front: what it holds is cut off.
+      local ends = starts[i]! + #held[i]!
+      if ends >= stop then return end
+      data = data:sub(ends - at + 1)
+      at = ends
+      i = i + 1
+    end
+    -- Those it covers whole give way to it.
+    local covered = 0
+    while i + covered <= #starts and starts[i + covered]! + #held[i + covered]! <= stop do
+      covered = covered + 1
+    end
+    if covered == 0 and #starts >= MAX_HELD then return end
+    if i + covered <= #starts and starts[i + covered]! < stop then
+      -- One held covers the back: cut it off too.
+      data = data:sub(1, starts[i + covered]! - at)
+    end
+    for _ = 1, covered do
+      self.ooo_bytes = self.ooo_bytes - #held[i]!
+      table.remove(starts, i)
+      table.remove(held, i)
+    end
+    table.insert(starts, i, at)
+    table.insert(held, i, data)
+    self.ooo_bytes = self.ooo_bytes + #data
+  end
+
   --- Moves the held segments the in-order data now reaches.
   function pull_ooo(self)
-    while self.ooo_count > 0 do
-      -- The segment that starts where the data ends, most often; else
-      -- one that reaches back over it, looked for among them all.
-      local at = self.rcv_at
-      local data = self.ooo[at]
-      if data == nil then
-        for held_at, held in pairs(self.ooo) do
-          if held_at <= self.rcv_at then
-            at, data = held_at, held
-            break
-          end
-        end
-      end
-      if data == nil then return end
-      self.ooo[at] = nil
-      self.ooo_count = self.ooo_count - 1
+    local starts, held = self.ooo_at, self.ooo_data
+    local n = #starts
+    local reached = 0
+    while reached < n and starts[reached + 1]! <= self.rcv_at do
+      reached = reached + 1
+      local at, data = starts[reached]!, held[reached]!
+      self.ooo_bytes = self.ooo_bytes - #data
       if at + #data > self.rcv_at then self:accept_in_order(data:sub(self.rcv_at - at + 1)) end
     end
+    if reached == 0 then return end
+    local rest_at: mut {integer} = {}
+    local rest_data: mut {string} = {}
+    for j = reached + 1, n do
+      rest_at[#rest_at + 1] = starts[j]!
+      rest_data[#rest_data + 1] = held[j]!
+    end
+    self.ooo_at, self.ooo_data = rest_at, rest_data
   end
 
   --- Takes the peer's FIN, in order now.
@@ -696,7 +755,8 @@ local class Tcb
       acceptable, data, fin, length = true, "", false, 0
     end
     if flags & RST ~= 0 then
-      if not acceptable then return end
+      -- TIME-WAIT keeps its time whatever resets come (RFC 1337).
+      if not acceptable or state == "TIME-WAIT" then return end
       if off == 0 or state == "SYN-RECEIVED" then
         self:finish(if self.passive and state == "SYN-RECEIVED" then "" else "connection reset by peer" end)
       else
@@ -905,6 +965,10 @@ local class Tcb
     if persist_at ~= nil and persist_at <= now then
       self.persist_at = nil
       if self.snd_wnd == 0 and self.written > self:nxt_at() then
+        if self.released and self.persist_backoff >= MAX_ORPHAN_PROBES then
+          self:reset("connection timed out")
+          return
+        end
         -- A probe one before the window (as Linux sends one): the peer
         -- answers with an ACK that says its window.
         self:emit(add(self.snd_una, -1), ACK, "")
@@ -1037,6 +1101,8 @@ local record tcp
   type Link = Link
   type Options = Options
   type Tcb = Tcb
+  --- Whether the sequence number `a` is past `b`.
+  after: function(a: integer, b: integer): boolean
   --- The flag bits.
   FIN: integer
   SYN: integer
@@ -1062,7 +1128,7 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     dupacks = 0, recovering = false, recover = iss, srtt = 0, rttvar = 0, rto = INITIAL_RTO,
     min_rto = opts.min_rto_ns, retries = 0, timing = false, rtt_seq = 0, rtt_at = 0,
     irs = 0, rcv_nxt = 0, rcv_adv = 0, rcv_at = 0, recv = {}, recv_first = 1, recv_last = 0, recv_skip = 0,
-    recv_len = 0, receive_bytes = opts.receive_bytes, ooo = {}, ooo_count = 0, ooo_fin = nil,
+    recv_len = 0, receive_bytes = opts.receive_bytes, ooo_at = {}, ooo_data = {}, ooo_bytes = 0, ooo_fin = nil,
     fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
     rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, persist_backoff = 0,
     time_wait = opts.time_wait_ns, delayed_ack = opts.delayed_ack_ns, failure = "", waiters = {}, queued = false,
@@ -1139,6 +1205,11 @@ function tcp.refusal(source: string, destination: string, s: Segment): string?
   local length = #s.data + (if s.flags & SYN ~= 0 then 1 else 0 end) + (if s.flags & FIN ~= 0 then 1 else 0 end)
   return segment(source, destination, s.destination_port, s.source_port, 0, add(s.seq, length), RST | ACK, 0, "",
     "")
+end
+
+--- Whether the sequence number `a` is past `b`.
+function tcp.after(a: integer, b: integer): boolean
+  return diff(a, b) > 0
 end
 
 tcp.FIN = FIN

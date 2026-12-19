@@ -1383,11 +1383,15 @@ local function accepting_from(s: Serving, a: Accepting)
       serve_conn(s, conn)
     else
       if s.stopping or why.kind == "cancelled" then return end
-      if a.failing == 0 then
-        a.failing = 1
-        report(s, "accepting at " .. named(a.listener.address) .. ": " .. why.message)
+      -- A timeout is the listener's own limit on an idle accept
+      -- (ListenOptions.timeout_ns): nothing failed, so accept again.
+      if why.kind ~= "timeout" then
+        if a.failing == 0 then
+          a.failing = 1
+          report(s, "accepting at " .. named(a.listener.address) .. ": " .. why.message)
+        end
+        local _, _ = Clock.sleep(ACCEPT_PAUSE_NS)
       end
-      local _, _ = Clock.sleep(ACCEPT_PAUSE_NS)
     end
   end
 end

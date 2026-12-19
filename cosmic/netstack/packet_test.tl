@@ -145,3 +145,39 @@ local function test_malformed_packets_are_dropped_and_said_why()
   stack:input(other)
   assert(stack.counts.why == "not to this stack")
 end
+
+local function test_a_source_route_or_a_misplaced_header_is_refused()
+  local a4, b4 = assert(Packet.address("100.64.0.1")), assert(Packet.address("100.64.0.5"))
+  -- An IPv4 header with a loose source route (LSRR, 131) among its options.
+  local options = string.pack("BBBI4B", 131, 7, 4, 0x0a000001, 0)
+  local head = string.pack(">BBI2I2I2BBI2", 0x47, 0, 28, 0, 0x4000, 64, 6, 0) .. a4 .. b4 .. options
+  head = head:sub(1, 10) .. string.pack(">I2", Packet.checksum(head)) .. head:sub(13)
+  local _, why = Packet.parse(head)
+  assert(why == "an IPv4 source route", tostring(why))
+  local a6, b6 = assert(Packet.address("fd7a:115c:a1e0::1")), assert(Packet.address("fd7a:115c:a1e0::5"))
+  --- An IPv6 packet whose extension headers are `ext`, the first `first`.
+  local function v6(first: integer, ext: string): string
+    return string.pack(">I4I2BB", 0x60000000, #ext, first, 64) .. a6 .. b6 .. ext
+  end
+  -- A routing header (type 4) with one segment left, then no next header.
+  local routing = string.pack("BBBB", 59, 0, 4, 1) .. string.rep("\0", 4)
+  local _, routed = Packet.parse(v6(43, routing))
+  assert(routed == "an IPv6 routing header with segments left", tostring(routed))
+  -- None left: this end is the last, and it reads on.
+  local done = assert(Packet.parse(v6(43, string.pack("BBBB", 59, 0, 4, 0) .. string.rep("\0", 4))))
+  assert(done.protocol == 59)
+  -- Hop-by-hop options after a destination options header.
+  local late = string.pack("BB", 0, 0) .. string.rep("\0", 6) .. string.pack("BB", 59, 0) .. string.rep("\0", 6)
+  local _, misplaced = Packet.parse(v6(60, late))
+  assert(misplaced == "an IPv6 hop-by-hop header not first", tostring(misplaced))
+end
+
+local function test_a_ping_whose_reply_is_past_the_mtu_is_dropped()
+  local stack = assert(Netstack.new({ addresses = { "100.64.0.5" } }))
+  local source, destination = assert(Packet.address("100.64.0.1")), assert(Packet.address("100.64.0.5"))
+  stack:input(echo(source, destination, 8, string.rep("p", 1280)))
+  assert(#stack:packets() == 0 and stack.counts.why == "an echo request whose reply is past the MTU",
+    stack.counts.why)
+  stack:input(echo(source, destination, 8, string.rep("p", 1280 - 28)))
+  assert(#stack:packets() == 1)
+end

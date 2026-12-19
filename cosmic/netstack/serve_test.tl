@@ -4,12 +4,16 @@
 --- other's `input`, in a run of [`Poll.run`] whose tasks wait on them.
 
 local Clock = require("cosmic.clock")
+local Dev = require("cosmic.web.dev")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
+local Test = require("cosmic.test")
 local Web = require("cosmic.web")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 --- Two stacks, each sending to the other.
 local function pair(): Netstack.Stack, Netstack.Stack
@@ -212,4 +216,109 @@ local function test_net_serve_takes_a_stack_listener_alone()
   -- The listener is the server's to close: it was closed on stopping.
   local _, closed = listener:accept(0)
   assert(closed ~= nil and closed.message == "netstack: the listener is closed", tostring(closed))
+end
+
+--- A sink that keeps each line.
+local function recording(): Web.Sink, {string}
+  local lines: mut {string} = {}
+  local sink: Web.Sink = { line = function(_self: Web.Sink, text: string)
+    lines[#lines + 1] = text
+  end }
+  return sink, lines
+end
+
+local function test_a_development_app_refuses_a_stack_listener()
+  local _, b = pair()
+  local listener = assert(b:listen(8080))
+  local quiet, _ = recording()
+  local app = Dev.app({ routes = {}, sink = quiet }, { enabled = true })
+  -- Its connections come over a tunnel, whatever its address says.
+  local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) }, listening = { listener } })
+  assert(ok == nil and tostring(why):find("stack's listener", 1, true) ~= nil, tostring(why))
+end
+
+local function test_a_debug_app_on_a_stack_listener_is_warned_of()
+  local a, b = pair()
+  local listener = assert(b:listen(8080))
+  local sink, lines = recording()
+  local app = Web.app{ routes = {}, debug = true, sink = sink }
+  assert(Web.serve(app, { listening = { listener },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      server:stop()
+      a:close()
+      b:close()
+    end }))
+  assert(#lines >= 1 and lines[1]!:find("debug is on", 1, true) ~= nil, table.concat(lines, "|"))
+end
+
+local function test_server_serving_keeps_listening()
+  local a, b = pair()
+  local listener = assert(b:listen(80))
+  local heard = ""
+  local said = assert(Server.serving({
+    listening = { listener },
+    handle = function(req: Server.Request): Server.Reply
+      return { status = 200, body = "over " .. req.path }
+    end,
+  }, function(_: Net.Address)
+    Poll.spawn(function() a:run() end)
+    Poll.spawn(function() b:run() end)
+    local conn <close> = assert(a:dial("100.64.0.2", 80, { timeout_ns = Clock.seconds(10) }))
+    heard = exchange(conn, { method = "GET", target = "/tunnel", headers = { Host = "b" } }).body
+    a:close()
+    b:close()
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
+  assert(heard == "over /tunnel", heard)
+end
+
+local function test_a_listening_entry_that_is_no_listener_raises()
+  -- A chunk loaded from text, since the checker refuses a table of the
+  -- wrong shape where a spec is written.
+  local chunk = assert(load("local Server = ...\n" ..
+      "return pcall(Server.serve, { listening = { {} }, handle = function() end })"))
+  local ok, err = chunk(Server)
+  assert(ok == false and tostring(err):find("spec.listening", 1, true) ~= nil, tostring(err))
+end
+
+local function test_net_serve_takes_an_idle_accept_timeout_quietly()
+  local a, b = pair()
+  local listener = assert(b:listen(9, { timeout_ns = Clock.ms(5) }))
+  local said: mut {string} = {}
+  assert(Net.serve({
+    listeners = {},
+    listening = { listener },
+    serve = function(conn: Net.Conn) assert(conn:write("hi")) end,
+    on_error = function(trouble: string) said[#said + 1] = trouble end,
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        -- Many idle accepts time out meanwhile.
+        local _, _ = Clock.sleep(Clock.ms(60))
+        Poll.spawn(function() a:run() end)
+        Poll.spawn(function() b:run() end)
+        local conn <close> = assert(a:dial("100.64.0.2", 9, { timeout_ns = Clock.seconds(10) }))
+        conn:set_timeout(Clock.seconds(10))
+        assert(conn:read() == "hi")
+        server:stop()
+        a:close()
+        b:close()
+      end)
+    end,
+  }))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_stack_conn_checks_its_arguments_at_the_caller()
+  local a, b = pair()
+  assert(b:listen(80))
+  local conn = assert(a:open("100.64.0.2", 80))
+  -- Each raise names this file: the caller's mistake, not the carrier's.
+  local raised = Test.raises(function() local _, _ = conn:read(0) end, "max_bytes")
+  assert(raised:find("serve_test", 1, true) ~= nil, raised)
+  raised = Test.raises(function() conn:set_timeout(-1) end, "timeout_ns")
+  assert(raised:find("serve_test", 1, true) ~= nil, raised)
+  raised = Test.raises(function() local _, _ = conn:wait_gone(-1) end, "timeout_ns")
+  assert(raised:find("serve_test", 1, true) ~= nil, raised)
+  a:close()
+  b:close()
 end

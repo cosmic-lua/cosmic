@@ -40,11 +40,28 @@
 ---
 --- [`cosmic.http`]'s client dials its own sockets, so a request over a
 --- stack connection is written and read with [`cosmic.http.message`].
+---
+--- A packet's source is what a connection's `peer` says, so the layer
+--- beneath must vouch for it: WireGuard is to drop a packet whose source
+--- is not among the AllowedIPs of the peer it came from, as
+--- wireguard-go does, or one peer could speak as another. The stack
+--- itself drops a packet from no address a peer could have: the
+--- unspecified address, the loopback, multicast or broadcast, an
+--- IPv4-mapped IPv6 address, or one of the stack's own.
 
 -- TODO: reassemble IPv4 and IPv6 fragments (RFC 791, RFC 8200 4.5), as
--- gVisor does for tsnet, for a peer whose MTU is past this stack's.
+-- gVisor does for tsnet, for a peer whose MTU is past this stack's;
+-- waits on a peer that sends one (Tailscale's own clients keep to 1280).
 -- TODO: send a request with cosmic.http's client over a stack connection
 -- once it can take a Net.Conn it did not dial (curl dials its own).
+-- TODO: SYN cookies (RFC 4987), or a backlog counted per source, so one
+-- peer sending SYNs it never completes cannot keep a listener's backlog
+-- full; waits on tsnet's port, where the WireGuard layer names the peer
+-- a packet came from and a limit can be per peer.
+-- TODO: bound how many connections closed by their owner a stack holds
+-- while they still send (Linux's tcp_max_orphans): a peer that opens
+-- its window a byte at a time keeps each one going; waits on a limit
+-- Net.serve and the tsnet port agree on.
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -59,6 +76,9 @@ local tcp = require("cosmic.netstack.tcp")
 
 --- The longest read a connection gives by default.
 local DEFAULT_READ <const> = 64 * 1024
+--- Packets a stack made without `output` holds unsent before it drops
+--- what it sends: TCP sends again what is lost.
+local OUT_QUEUE <const> = 4096
 --- Datagrams a UDP socket holds unread before it drops what comes.
 local DATAGRAM_QUEUE <const> = 256
 --- The first port of the ephemeral range (RFC 6335).
@@ -103,6 +123,20 @@ local function tcb_wait(tcb: tcp.Tcb, timeout_ns?: integer): (true) | (nil, Fail
   tcb.waiters[notifier] = nil
   if ok == nil then return nil, why end
   return true
+end
+
+--- Whether `source`, an address's bytes, is none a peer could send
+--- from: unspecified, "this network" (0/8), the loopback, multicast or
+--- broadcast (224/4 and past), IPv6's ::/96 (unspecified, loopback,
+--- IPv4-compatible) or IPv4-mapped ::ffff:0:0/96, or IPv6 multicast.
+local function martian(source: string): boolean
+  local first = string.byte(source, 1)!
+  if #source == 4 then return first == 0 or first == 127 or first >= 224 end
+  if first == 0xff then return true end
+  local prefix = source:sub(1, 10)
+  if prefix ~= string.rep("\0", 10) then return false end
+  local mark = source:sub(11, 12)
+  return mark == "\0\0" or mark == "\xff\xff"
 end
 
 --- What is left of a wait ending at `deadline` (nil for none), from 0.
@@ -175,6 +209,9 @@ local record Counts
   mut dropped: integer
   --- Packets sent.
   mut sent: integer
+  --- Packets dropped on their way out: a stack without `output` whose
+  --- queue for [`Stack.next_packet`] was full.
+  mut unsent: integer
   --- Why the last packet was dropped.
   mut why: string
 end
@@ -196,7 +233,8 @@ local class Conn is Connection.Carrier
   -- TODO: reset the connection of a Net.Conn dropped unclosed, as a
   -- socket's is closed by the collector; a finalizer here would send a
   -- packet from wherever the collector runs, so it waits on a queue of
-  -- dropped connections the stack drains at its next call.
+  -- dropped connections the stack drains at its next call, which waits
+  -- on a caller that drops one (Net.serve and Server.serve close theirs).
 
   --- Sets how long each wait of a `read`, and a whole `write`, may take,
   --- in nanoseconds; nil for no limit.
@@ -576,6 +614,10 @@ local class Stack
 
   --- Internal: queues `packet` to go.
   function send(self, packet: string)
+    if self.output == nil and self.out_last - self.out_first + 1 >= OUT_QUEUE then
+      self.counts.unsent = self.counts.unsent + 1
+      return
+    end
     local last = self.out_last + 1
     self.out[last] = packet
     self.out_last = last
@@ -629,9 +671,12 @@ local class Stack
     if header == nil then return bad end
     local destination = header.destination
     if destination ~= self.v4 and destination ~= self.v6 then return "not to this stack" end
+    local source = header.source
+    if source == self.v4 or source == self.v6 or martian(source) then
+      return "from no peer's address"
+    end
     local protocol = header.protocol
     local payload = header.payload
-    local source = header.source
     if protocol == Packet.TCP then
       if Packet.checksum(payload, Packet.pseudo(source, destination, Packet.TCP, #payload)) ~= 0 then
         return "a bad TCP checksum"
@@ -662,6 +707,9 @@ local class Stack
       return "ICMP type " .. tostring(kind)
     end
     if code ~= 0 then return "ICMP echo code " .. tostring(code) end
+    if #payload + (if #source == 16 then 40 else 20 end) > self.mtu then
+      return "an echo request whose reply is past the MTU"
+    end
     local rest = payload:sub(5)
     local back = if #source == 16 then Packet.pseudo(destination, source, Packet.ICMPV6, #payload) else 0 end
     local sum = Packet.sum(string.pack("BBI2", reply, 0, 0), back)
@@ -698,8 +746,10 @@ local class Stack
     local now = self.clock()
     local tcb = self.tcbs[key]
     if tcb ~= nil and tcb.state == "TIME-WAIT" and s.flags & tcp.SYN ~= 0 and s.flags & tcp.ACK == 0 and
-        self.listeners[s.destination_port] ~= nil then
-      -- A new connection on the pair of ports TIME-WAIT holds.
+        self.listeners[s.destination_port] ~= nil and tcp.after(s.seq, tcb.rcv_nxt) then
+      -- A new connection on the pair of ports TIME-WAIT holds, its
+      -- sequence numbers past the old one's (RFC 9293 3.6.1); any other
+      -- SYN is the old connection's, which TIME-WAIT answers.
       tcb:finish("")
       tcb = nil
     end
@@ -1030,7 +1080,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
     seed = string.unpack("<i8", bytes)
   end
   local stack: Stack = {
-    counts = { received = 0, dropped = 0, sent = 0, why = "" }, mtu = mtu, v4 = v4, v6 = v6,
+    counts = { received = 0, dropped = 0, sent = 0, unsent = 0, why = "" }, mtu = mtu, v4 = v4, v6 = v6,
     clock = opts.clock or Clock.monotonic_ns, output = opts.output,
     options = {
       receive_bytes = receive_bytes, send_bytes = send_bytes, mss = mtu - 40,
