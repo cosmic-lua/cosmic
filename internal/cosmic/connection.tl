@@ -122,14 +122,10 @@ local class SocketConn is Duplex
   --- A value no wait can last raises, naming `timeout_ns`, at the
   --- caller.
   function set_timeout(self, wait_ns: integer?)
-    local carrier = self.carrier
-    if carrier ~= nil then
-      self.limit = wait_ns
-      carrier:set_timeout(wait_ns)
-      return
-    end
     Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
     self.limit = wait_ns
+    local carrier = self.carrier
+    if carrier ~= nil then carrier:set_timeout(wait_ns) end
   end
 
   -- TODO: make a Conn's `read` and `write` the Reader and Writer
@@ -146,11 +142,11 @@ local class SocketConn is Duplex
   --- read may still succeed; nil and any other Failure is every read's after. A failed read leaves
   --- writing be. A `max_bytes` below 1 raises.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
-    local carrier = self.carrier
-    if carrier ~= nil then return carrier:read(max_bytes) end
     if max_bytes ~= nil and max_bytes <= 0 then
       error("net: read's max_bytes must be positive", 2)
     end
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:read(max_bytes) end
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     if self.read_failure ~= "" then return nil, Failure.of_words(self.read_failure) end
     local fd = self.fd
@@ -426,9 +422,9 @@ local class SocketConn is Duplex
   --- (macOS) it asks [`gone`] each [`GONE_SLICE_NS`], so the end is seen
   --- within that long.
   function wait_gone(self, timeout_ns?: integer): (true) | (nil, Failure)
+    Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
     local carrier = self.carrier
     if carrier ~= nil then return carrier:wait_gone(timeout_ns) end
-    Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
     local deadline = deadline_of(timeout_ns)
     while true do
       if not self.open then return nil, Failure.new("net: the connection is closed") end
