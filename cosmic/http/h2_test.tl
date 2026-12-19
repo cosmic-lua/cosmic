@@ -1,0 +1,636 @@
+--- [`cosmic.http.h2`]'s client against a peer written here: a server
+--- side of a few frames, over a loopback TCP connection, that says
+--- exactly what it sends and checks what it reads.
+local Clock = require("cosmic.clock")
+local H2 = require("cosmic.http.h2")
+local Hpack = require("cosmic.http.hpack")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Stream = require("cosmic.stream")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" } }
+
+local LIMIT <const> = Clock.seconds(10)
+
+--- The server's side of one connection.
+local record Peer
+  conn: Net.Conn
+  frames: H2.Frames
+  encoder: Hpack.Encoder
+  mut decoder: Hpack.Decoder
+  --- The client's SETTINGS, by identifier.
+  mut settings: {integer: integer}
+end
+
+local function send(p: Peer, kind: integer, flags: integer, stream: integer, payload: string)
+  assert(p.conn:write(H2.frame({ type = kind, flags = flags, stream = stream, payload = payload })))
+end
+
+--- The next frame; raises where the connection ended or failed.
+local function next_frame(p: Peer): H2.Frame
+  local f, why = p.frames:next()
+  if f == nil then error(tostring(why)) end
+  assert(f ~= false, "the client closed the connection")
+  return f
+end
+
+--- The next frame of type `kind`, passing over SETTINGS ACK and
+--- WINDOW_UPDATE frames, which the client sends as it goes, and echoing
+--- a PING: a client's `ping` is how a test knows the server's SETTINGS
+--- were read.
+local function next_of(p: Peer, kind: integer): H2.Frame
+  while true do
+    local f = next_frame(p)
+    if f.type == kind then return f end
+    local ping = f.type == H2.PING and f.flags & H2.ACK == 0
+    if ping then send(p, H2.PING, H2.ACK, 0, f.payload) end
+    local passed = ping or f.type == H2.WINDOW_UPDATE or f.type == H2.SETTINGS and f.flags & H2.ACK ~= 0
+    assert(passed, ("frame of type %d where %d was wanted"):format(f.type, kind))
+  end
+end
+
+local function settings_payload(settings: {{integer}}): string
+  local out: mut {string} = {}
+  for _, s in ipairs(settings) do
+    out[#out + 1] = string.pack(">I2I4", s[1]!, s[2]!)
+  end
+  return table.concat(out)
+end
+
+--- Reads the preface and the client's SETTINGS, and sends `settings`.
+local function handshake(conn: Net.Conn, settings?: {{integer}}): Peer
+  local preface = ""
+  while #preface < #H2.PREFACE do
+    local chunk, why = conn:read(#H2.PREFACE - #preface)
+    if chunk == nil then error(tostring(why)) end
+    assert(chunk ~= false)
+    preface = preface .. chunk
+  end
+  assert(preface == H2.PREFACE)
+  local p: Peer = {
+    conn = conn, frames = H2.frames(conn), encoder = Hpack.encoder(), decoder = Hpack.decoder(), settings = {},
+  }
+  local f = next_frame(p)
+  assert(f.type == H2.SETTINGS and f.flags == 0 and f.stream == 0)
+  local got: mut {integer: integer} = {}
+  for at = 1, #f.payload, 6 do
+    local id, value = string.unpack(">I2I4", f.payload, at)
+    got[id] = value
+  end
+  p.settings = got
+  send(p, H2.SETTINGS, 0, 0, settings_payload(settings or {}))
+  return p
+end
+
+--- The fields of the next HEADERS (and CONTINUATION) frames, as a map by
+--- name, and the HEADERS frame.
+local function read_request(p: Peer): {string: string}, H2.Frame
+  local f = next_of(p, H2.HEADERS)
+  local block = f.payload
+  local last = f
+  while last.flags & H2.END_HEADERS == 0 do
+    last = next_frame(p)
+    assert(last.type == H2.CONTINUATION and last.stream == f.stream)
+    block = block .. last.payload
+  end
+  local out: mut {string: string} = {}
+  for _, field in ipairs(assert(p.decoder:decode(block))) do
+    out[field.name] = field.value
+  end
+  return out, f
+end
+
+local function respond(p: Peer, stream: integer, fields: {{string}}, end_stream: boolean)
+  local list: mut {Hpack.Field} = {}
+  for _, f in ipairs(fields) do
+    list[#list + 1] = { name = f[1]!, value = f[2]! }
+  end
+  local flags = H2.END_HEADERS | (if end_stream then H2.END_STREAM else 0 end)
+  send(p, H2.HEADERS, flags, stream, p.encoder:encode(list))
+end
+
+--- The whole body of the request on `stream`, read to its END_STREAM;
+--- each DATA frame's size is passed to `seen`.
+local function read_body(p: Peer, stream: integer, seen?: function(n: integer)): string
+  local parts: mut {string} = {}
+  while true do
+    local f = next_of(p, H2.DATA)
+    assert(f.stream == stream)
+    parts[#parts + 1] = f.payload
+    if seen ~= nil then seen(#f.payload) end
+    if f.flags & H2.END_STREAM ~= 0 then return table.concat(parts) end
+  end
+end
+
+--- Sends `body` on `stream` in frames of at most `most` bytes, no
+--- faster than the client's window, which starts at `window`, allows;
+--- then ends the stream. Each WINDOW_UPDATE of the stream is passed to
+--- `grew`.
+local function send_body(p: Peer, stream: integer, body: string, window_in: integer, most: integer,
+                         grew?: function(window: integer))
+  local window, at = window_in, 1
+  while at <= #body do
+    while window == 0 do
+      local w = next_frame(p)
+      if w.type == H2.WINDOW_UPDATE and w.stream == stream then
+        window = window + string.unpack(">I4", w.payload)
+        if grew ~= nil then grew(window) end
+      end
+    end
+    local n = math.min(window, most, #body - at + 1)
+    send(p, H2.DATA, 0, stream, body:sub(at, at + n - 1))
+    at = at + n
+    window = window - n
+  end
+  send(p, H2.DATA, H2.END_STREAM, stream, "")
+end
+
+--- Runs `serve` on the server's side of a loopback connection and `body`
+--- with a client on the other, in one run; raises what either raises.
+--- `read_ns` is the client connection's timeout.
+local function exchange(serve: function(conn: Net.Conn), body: function(client: H2.Client), opts?: H2.ClientOptions,
+                        read_ns?: integer)
+  Poll.run(function()
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = LIMIT }))
+    local server = Poll.spawn(function()
+      local conn <close> = assert(listener:accept())
+      serve(conn)
+    end)
+    local conn = assert(Net.connect(listener.address, { timeout_ns = LIMIT }))
+    conn:set_timeout(read_ns or LIMIT)
+    local client <close> = H2.client(conn, conn, opts)
+    body(client)
+    assert(client:close())
+    assert(server:join(LIMIT))
+  end)
+end
+
+--- Reads the body of `response` whole.
+local function body_of(response: H2.Response): string
+  return assert(Stream.read_all(response))
+end
+
+--- The client sends the preface and SETTINGS with push off, ACKs the
+--- server's SETTINGS, and a GET's response comes back whole.
+local function test_a_get_and_its_response()
+  local acked = false
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn, { { 0x3, 100 } })
+    assert(p.settings[0x2] == 0, "push is not turned off")
+    assert(p.settings[0x4] == 1024 * 1024)
+    local fields, f = read_request(p)
+    assert(f.stream == 1 and f.flags & H2.END_STREAM ~= 0)
+    assert(fields[":method"] == "GET" and fields[":path"] == "/hello" and fields[":scheme"] == "https")
+    assert(fields[":authority"] == "example.com" and fields["x-id"] == "7", fields["x-id"])
+    respond(p, 1, { { ":status", "200" }, { "content-type", "text/plain" }, { "set-cookie", "a" },
+      { "set-cookie", "b" } }, false)
+    send(p, H2.DATA, 0, 1, "hel")
+    send(p, H2.DATA, H2.END_STREAM, 1, "lo")
+    local ack = next_frame(p)
+    while ack.type ~= H2.SETTINGS do ack = next_frame(p) end
+    acked = ack.flags & H2.ACK ~= 0
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local response <close> = assert(client:request({ method = "GET", path = "/hello", authority = "example.com",
+      headers = { ["X-Id"] = "7" } }))
+    assert(response.status == 200 and response.stream == 1)
+    assert(response.headers["content-type"] == "text/plain")
+    assert(response.headers["set-cookie"] == "a, b", response.headers["set-cookie"])
+    assert(body_of(response) == "hello")
+    assert(next(response:trailers()) == nil)
+  end)
+  assert(acked, "the client did not ACK the server's SETTINGS")
+end
+
+--- A PING from the server is echoed with ACK, and the client's own PING
+--- returns once the server echoes it.
+local function test_ping_both_ways()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    send(p, H2.PING, 0, 0, "12345678")
+    local echoed = false
+    while true do
+      local f = next_frame(p)
+      if f.type == H2.PING and f.flags & H2.ACK ~= 0 then
+        assert(f.payload == "12345678")
+        echoed = true
+      elseif f.type == H2.PING then
+        assert(echoed, "the client's PING came before the echo of the server's")
+        send(p, H2.PING, H2.ACK, 0, f.payload)
+        break
+      end
+    end
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    Clock.sleep(Clock.ms(50))!
+    assert(client:ping(LIMIT))
+  end)
+end
+
+--- A response that streams for as long as it likes holds up no other
+--- request: the second is answered whole while the first is open, and
+--- the first's body is read a chunk at a time as the server sends it.
+local function test_a_long_response_holds_up_no_other_request()
+  local read_first = false
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local a, fa = read_request(p)
+    assert(a[":path"] == "/poll" and fa.stream == 1)
+    assert(read_body(p, 1) == "{}")
+    respond(p, 1, { { ":status", "200" } }, false)
+    send(p, H2.DATA, 0, 1, "first")
+    local b, fb = read_request(p)
+    assert(b[":path"] == "/other" and fb.stream == 3)
+    local body = read_body(p, 3)
+    assert(body == "ping", body)
+    respond(p, 3, { { ":status", "201" } }, false)
+    send(p, H2.DATA, H2.END_STREAM, 3, "pong")
+    while not read_first do Clock.sleep(Clock.ms(1))! end
+    send(p, H2.DATA, 0, 1, "second")
+    send(p, H2.DATA, H2.END_STREAM, 1, "")
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local poll <close> = assert(client:request({ method = "POST", path = "/poll", authority = "a", body = "{}" }))
+    local other = Poll.spawn(function()
+      local response <close> = assert(client:request({ method = "POST", path = "/other", authority = "a", body = "ping" }))
+      assert(response.status == 201 and body_of(response) == "pong")
+    end)
+    assert(other:join(LIMIT))
+    assert(poll:read() == "first")
+    read_first = true
+    assert(poll:read() == "second")
+    assert(poll:read() == false)
+  end)
+end
+
+--- With a stream window of 16 bytes, the server may send 16 bytes and
+--- then waits: the client gives the window back as the body is read.
+local function test_a_tiny_window_is_given_back_as_the_body_is_read()
+  local body = ("0123456789abcdef"):rep(20)
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    assert(p.settings[0x4] == 16)
+    local _, f = read_request(p)
+    respond(p, f.stream, { { ":status", "200" } }, false)
+    send_body(p, f.stream, body, 16, 7, function(window: integer)
+      assert(window <= 16, "the client gave back more than it read")
+    end)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a" }))
+    assert(body_of(response) == body)
+  end, { window = 16 })
+end
+
+--- Data past a stream's window resets that stream with
+--- FLOW_CONTROL_ERROR; the connection goes on.
+local function test_data_past_the_window_resets_the_stream()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    respond(p, f.stream, { { ":status", "200" } }, false)
+    send(p, H2.DATA, 0, f.stream, ("x"):rep(17))
+    local reset = next_of(p, H2.RST_STREAM)
+    assert(reset.stream == f.stream and string.unpack(">I4", reset.payload) == H2.FLOW_CONTROL_ERROR)
+    local _, again = read_request(p)
+    respond(p, again.stream, { { ":status", "204" } }, true)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a" }))
+    local got, why = response:read()
+    assert(got == nil and why.code == H2.FLOW_CONTROL_ERROR, tostring(why))
+    local next_one <close> = assert(client:request({ method = "GET", path = "/", authority = "a" }))
+    assert(next_one.status == 204 and next_one:read() == false)
+  end, { window = 16 })
+end
+
+--- A body is sent no faster than the windows the server gives: with an
+--- initial window of 10 no DATA frame passes it, and the body arrives
+--- whole as the server grows the stream's and the connection's windows.
+local function test_a_body_waits_for_the_servers_window()
+  local body = ("abcdefghij"):rep(50)
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn, { { 0x4, 10 } })
+    local _, f = read_request(p)
+    assert(f.flags & H2.END_STREAM == 0)
+    local got = read_body(p, f.stream, function(n: integer)
+      assert(n <= 10, "a DATA frame of " .. tostring(n) .. " bytes passes the window")
+      if n > 0 then
+        send(p, H2.WINDOW_UPDATE, 0, f.stream, string.pack(">I4", n))
+        send(p, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", n))
+      end
+    end)
+    assert(got == body)
+    respond(p, f.stream, { { ":status", "200" } }, true)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    assert(client:ping(LIMIT))
+    local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a",
+      body = Stream.from_string(body, 33) }))
+    assert(response.status == 200)
+  end)
+end
+
+--- A megabyte each way, in frames of the largest size the server allows.
+local function test_large_bodies_each_way()
+  local up = ("u"):rep(1024 * 1024 + 7)
+  local down = ("d"):rep(1024 * 1024 + 11)
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn, { { 0x5, 65536 } })
+    p.frames:set_max(65536)
+    local fields, f = read_request(p)
+    assert(fields["content-length"] == tostring(#up))
+    local largest = 0
+    local got = read_body(p, f.stream, function(n: integer)
+      largest = math.max(largest, n)
+      if n > 0 then
+        send(p, H2.WINDOW_UPDATE, 0, f.stream, string.pack(">I4", n))
+        send(p, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", n))
+      end
+    end)
+    assert(got == up and largest > 16384 and largest <= 65536, tostring(largest))
+    respond(p, f.stream, { { ":status", "200" }, { "content-length", tostring(#down) } }, false)
+    send_body(p, f.stream, down, 1024 * 1024, 16384)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    assert(client:ping(LIMIT))
+    local response <close> = assert(client:request({ method = "POST", path = "/", authority = "a", body = up }))
+    assert(body_of(response) == down)
+  end)
+end
+
+--- RST_STREAM before the headers fails the request with its code; after
+--- them, the body's read. A response closed early resets with CANCEL.
+local function test_rst_stream_fails_the_stream_alone()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, one = read_request(p)
+    send(p, H2.RST_STREAM, 0, one.stream, string.pack(">I4", H2.REFUSED_STREAM))
+    local _, two = read_request(p)
+    respond(p, two.stream, { { ":status", "200" } }, false)
+    send(p, H2.DATA, 0, two.stream, "part")
+    send(p, H2.RST_STREAM, 0, two.stream, string.pack(">I4", H2.INTERNAL_ERROR))
+    local _, three = read_request(p)
+    respond(p, three.stream, { { ":status", "200" } }, false)
+    local cancel = next_of(p, H2.RST_STREAM)
+    assert(cancel.stream == three.stream and string.unpack(">I4", cancel.payload) == H2.CANCEL)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local refused, why = client:request({ method = "GET", path = "/1", authority = "a" })
+    assert(refused == nil and why.code == H2.REFUSED_STREAM, tostring(why))
+    local two <close> = assert(client:request({ method = "GET", path = "/2", authority = "a" }))
+    local got, broke = Stream.read_all(two)
+    assert(got == nil and broke.code == H2.INTERNAL_ERROR, tostring(broke))
+    local three = assert(client:request({ method = "GET", path = "/3", authority = "a" }))
+    assert(three:close())
+    assert(client:usable())
+  end)
+end
+
+--- GOAWAY fails the streams past its last one as refused, lets the others
+--- finish, refuses new requests, and ends the connection after the last.
+local function test_goaway_lets_the_streams_before_it_finish()
+  local ended = false
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, one = read_request(p)
+    local _, three = read_request(p)
+    assert(one.stream == 1 and three.stream == 3)
+    send(p, H2.GOAWAY, 0, 0, string.pack(">I4I4", 1, H2.NO_ERROR) .. "bye")
+    respond(p, 1, { { ":status", "200" } }, false)
+    send(p, H2.DATA, H2.END_STREAM, 1, "done")
+    local last, why = p.frames:next()
+    if last == nil then error(tostring(why)) end
+    ended = last == false
+  end, function(client: H2.Client)
+    local first = Poll.spawn(function()
+      local response <close> = assert(client:request({ method = "GET", path = "/1", authority = "a" }))
+      assert(body_of(response) == "done")
+    end)
+    Clock.sleep(Clock.ms(20))!
+    local refused, why = client:request({ method = "GET", path = "/3", authority = "a" })
+    assert(refused == nil and why.code == H2.REFUSED_STREAM and tostring(why):find("bye", 1, true) ~= nil, tostring(why))
+    assert(first:join(LIMIT))
+    assert(not client:usable())
+    local after, later = client:request({ method = "GET", path = "/4", authority = "a" })
+    assert(after == nil and later.code == H2.REFUSED_STREAM, tostring(later))
+    assert(client:failure() ~= nil)
+  end)
+  assert(ended, "the client did not close the connection after its last stream")
+end
+
+--- A header block split over HEADERS and CONTINUATION frames reads as
+--- one, both ways; trailers come after the body.
+local function test_continuation_and_trailers()
+  local long = ("v"):rep(40000)
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local fields, f = read_request(p)
+    assert(fields["x-long"] == long)
+    local block = p.encoder:encode({ { name = ":status", value = "200" }, { name = "x-a", value = "1" },
+      { name = "x-b", value = "2" } })
+    local third = #block // 3
+    send(p, H2.HEADERS, 0, f.stream, block:sub(1, third))
+    send(p, H2.CONTINUATION, 0, f.stream, block:sub(third + 1, 2 * third))
+    send(p, H2.CONTINUATION, H2.END_HEADERS, f.stream, block:sub(2 * third + 1))
+    send(p, H2.DATA, 0, f.stream, "body")
+    respond(p, f.stream, { { "grpc-status", "0" } }, true)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a",
+      headers = { ["x-long"] = long } }))
+    assert(response.headers["x-a"] == "1" and response.headers["x-b"] == "2")
+    assert(body_of(response) == "body")
+    assert(response:trailers()["grpc-status"] == "0")
+  end, { huffman = "never" })
+end
+
+--- A frame that breaks the protocol is a connection error: the client
+--- sends GOAWAY with its code and fails every stream with it.
+local function test_a_connection_error_fails_every_stream()
+  local code = -1
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    read_request(p)
+    read_request(p)
+    send(p, H2.DATA, 0, 0, "on stream 0")
+    local goaway = next_of(p, H2.GOAWAY)
+    code = string.unpack(">I4", goaway.payload, 5)
+  end, function(client: H2.Client)
+    local failed = 0
+    local tasks: mut {Poll.Task} = {}
+    for i = 1, 2 do
+      tasks[i] = Poll.spawn(function()
+        local response, why = client:request({ method = "GET", path = "/", authority = "a" })
+        assert(response == nil and why.code == H2.PROTOCOL_ERROR, tostring(why))
+        failed = failed + 1
+      end)
+    end
+    for _, t in ipairs(tasks) do
+      assert(t:join(LIMIT))
+    end
+    assert(failed == 2 and client:failure() ~= nil)
+  end)
+  assert(code == H2.PROTOCOL_ERROR)
+end
+
+--- A server that closes the connection fails the request waiting on it.
+local function test_the_server_closing_fails_the_open_request()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    read_request(p)
+    assert(conn:close())
+  end, function(client: H2.Client)
+    local response, why = client:request({ method = "GET", path = "/", authority = "a" })
+    assert(response == nil and tostring(why):find("closed", 1, true) ~= nil, tostring(why))
+  end)
+end
+
+--- A request past its timeout fails "timeout" and its stream is reset.
+local function test_a_request_past_its_timeout_is_reset()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    local reset = next_of(p, H2.RST_STREAM)
+    assert(reset.stream == f.stream and string.unpack(">I4", reset.payload) == H2.CANCEL)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local response, why = client:request({ method = "GET", path = "/", authority = "a", timeout_ns = Clock.ms(50) })
+    assert(response == nil and why.kind == "timeout", tostring(why))
+  end)
+end
+
+--- With SETTINGS_MAX_CONCURRENT_STREAMS of 1 a second request waits for
+--- the first to end before it opens its stream.
+local function test_a_request_waits_for_room_to_open_a_stream()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn, { { 0x3, 1 } })
+    next_of(p, H2.SETTINGS)
+    local _, one = read_request(p)
+    Clock.sleep(Clock.ms(30))!
+    respond(p, one.stream, { { ":status", "200" } }, true)
+    local _, two = read_request(p)
+    assert(two.stream == 3)
+    respond(p, two.stream, { { ":status", "200" } }, true)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    assert(client:ping(LIMIT))
+    local order: mut {string} = {}
+    local tasks: mut {Poll.Task} = {}
+    for i = 1, 2 do
+      tasks[i] = Poll.spawn(function()
+        local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a" }))
+        assert(response:read() == false)
+        local stream = tostring(response.stream)
+        order[#order + 1] = stream
+      end)
+    end
+    for _, t in ipairs(tasks) do
+      assert(t:join(LIMIT))
+    end
+    assert(table.concat(order, " ") == "1 3")
+  end)
+end
+
+--- A server table of 0 bytes: the client's next block says so first, and
+--- enters nothing in the table.
+local function test_the_servers_table_size_is_kept()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn, { { 0x1, 0 } })
+    p.decoder = Hpack.decoder({ max_size = 0 })
+    local ack = next_of(p, H2.SETTINGS)
+    assert(ack.flags & H2.ACK ~= 0)
+    local fields, f = read_request(p)
+    assert(fields[":path"] == "/t" and fields["x-a"] == "b")
+    assert(p.decoder:size() == 0)
+    respond(p, f.stream, { { ":status", "200" } }, true)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    assert(client:ping(LIMIT))
+    local response <close> = assert(client:request({ method = "GET", path = "/t", authority = "a",
+      headers = { ["x-a"] = "b" } }))
+    assert(response.status == 200)
+  end)
+end
+
+--- A request with a field only HTTP/1.1 has is refused before it is sent.
+local function test_hop_by_hop_fields_are_refused()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    for _, name in ipairs({ "Connection", "transfer-encoding", "Host", "upgrade" }) do
+      local response, why = client:request({ method = "GET", path = "/", authority = "a", headers = { [name] = "x" } })
+      assert(response == nil and tostring(why):find(name:lower(), 1, true) ~= nil, tostring(why))
+    end
+    local te, why = client:request({ method = "GET", path = "/", authority = "a", headers = { te = "gzip" } })
+    assert(te == nil and tostring(why):find("te", 1, true) ~= nil)
+  end)
+end
+
+--- Frames read back as they were written, however the bytes are cut, and
+--- one past the most fails FRAME_SIZE_ERROR.
+local function test_frames_read_back_as_written()
+  local frames: {H2.Frame} = {
+    { type = H2.DATA, flags = H2.END_STREAM, stream = 1, payload = "abc" },
+    { type = H2.SETTINGS, flags = H2.ACK, stream = 0, payload = "" },
+    { type = 0xfa, flags = 0xff, stream = 0x7fffffff, payload = ("z"):rep(16384) },
+  }
+  local bytes: mut {string} = {}
+  for _, f in ipairs(frames) do
+    bytes[#bytes + 1] = H2.frame(f)
+  end
+  for _, cut in ipairs({ 1, 5, 9, 1000, 100000 }) do
+    local reader = H2.frames(Stream.from_string(table.concat(bytes), cut))
+    for _, want in ipairs(frames) do
+      local got, why = reader:next()
+      if got == nil then error(tostring(why)) end
+      assert(got ~= false)
+      assert(got.type == want.type and got.flags == want.flags and got.stream == want.stream and
+          got.payload == want.payload)
+    end
+    assert(reader:next() == false)
+  end
+  local big = H2.frames(Stream.from_string(H2.frame({ type = 0, flags = 0, stream = 1, payload = ("x"):rep(16385) })))
+  local got, why = big:next()
+  assert(got == nil and why.code == H2.FRAME_SIZE_ERROR)
+  local cut_short = H2.frames(Stream.from_string(H2.frame(frames[1]!):sub(1, 10)))
+  local none, short = cut_short:next()
+  assert(none == nil and tostring(short):find("inside a frame", 1, true) ~= nil)
+end
+
+--- A connection that times out a read sends PING, and goes on while the
+--- server echoes it; a server that echoes nothing ends the connection.
+local function test_a_quiet_connection_is_kept_by_ping()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    respond(p, f.stream, { { ":status", "200" } }, false)
+    local pings = 0
+    while pings < 2 do
+      local ping = next_frame(p)
+      if ping.type == H2.PING and ping.flags & H2.ACK == 0 then
+        send(p, H2.PING, H2.ACK, 0, ping.payload)
+        pings = pings + 1
+      end
+    end
+    send(p, H2.DATA, H2.END_STREAM, f.stream, "late")
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a" }))
+    assert(body_of(response) == "late")
+    assert(client:usable())
+  end, nil, Clock.ms(100))
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    respond(p, f.stream, { { ":status", "200" } }, false)
+    Clock.sleep(Clock.ms(500))!
+  end, function(client: H2.Client)
+    local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a" }))
+    local got, why = response:read()
+    assert(got == nil and why.kind == "timeout", tostring(why))
+    assert(not client:usable())
+  end, nil, Clock.ms(100))
+end
