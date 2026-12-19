@@ -1420,6 +1420,7 @@ local DIGESTS_CALLER <const> = 4
 local DIGEST_RANKS <const>: {string:integer} = {
   ["sha256"] = 1, ["sha512"] = 2, ["sha3-256"] = 3, ["unsafe-md5"] = 4, ["unsafe-sha1"] = 5,
   ["sha224"] = 6, ["sha384"] = 7, ["sha3-224"] = 8, ["sha3-384"] = 9, ["sha3-512"] = 10,
+  ["blake2s"] = 11,
 }
 
 --- The digests a download is held to, from `opts.digests`, in

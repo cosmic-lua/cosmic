@@ -124,8 +124,9 @@ Cipher.extended_nonce_length = 24
 Cipher.tag_length = 16
 
 --- `plaintext` encrypted under `key` and `nonce`: the ciphertext, as
---- long as the plaintext, followed by the tag, [`Cipher.tag_length`]
---- bytes that authenticate the ciphertext and `aad` together. `aad` is
+--- long as the plaintext, and the tag, [`Cipher.tag_length`] bytes that
+--- authenticate the ciphertext and `aad` together, after it (before it
+--- for `xsalsa20-poly1305`). `aad` is
 --- data sent in the clear that the message is bound to (a header, a
 --- sequence number): it is not in what `seal` returns, and
 --- [`Cipher.open`] needs the same bytes. Absent, it is empty.

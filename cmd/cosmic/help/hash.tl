@@ -7,7 +7,7 @@
 ---
 --- `-a` (`--algorithm`) names one of the algorithms [`cosmic.hash`] has:
 --- `sha512` (the default), `sha384`, `sha256`, `sha224`, `sha3-224`,
---- `sha3-256`, `sha3-384` and `sha3-512`, and `unsafe-sha1` and
+--- `sha3-256`, `sha3-384`, `sha3-512` and `blake2s`, and `unsafe-sha1` and
 --- `unsafe-md5`, broken ones, for a sums file that names them: their
 --- collisions are practical, so a digest of either proves nothing about
 --- bytes an attacker could choose.
@@ -22,7 +22,7 @@
 --- that format: text and `*` binary markers, escaped names, and blank
 --- and `#` lines skipped. The digest size follows `-a`; with no `-a`,
 --- the algorithm is the SHA-2 one the first digest is as long as, so a
---- SHA256SUMS file needs none. Name a SHA-3 or unsafe one. Each file
+--- SHA256SUMS file needs none. Name a SHA-3, BLAKE2s or unsafe one. Each file
 --- prints `name: OK`, `name: FAILED`, or `name: FAILED open or read`,
 --- with its name escaped as above. `--quiet` prints only the failures.
 ---
@@ -57,7 +57,7 @@ local function shared(own: {string: boolean | Flags.Option}): {string: boolean |
   local spec: mut {string: boolean | Flags.Option} = {
     ["--algorithm"] = { value = "name", aliases = { "-a" }, default = "sha512", about = "the digest's algorithm",
       choices = { "unsafe-md5", "unsafe-sha1", "sha224", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384",
-        "sha3-512" } },
+        "sha3-512", "blake2s" } },
     ["--hmac"] = { value = "key", about = "make each digest an HMAC under key (visible in ps)" },
     ["--hmac-file"] = { value = "path", about = "make each digest an HMAC under the bytes of a file", dash = "input" },
   }

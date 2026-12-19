@@ -9,6 +9,8 @@ local Codec = require("cosmic.codec")
 local Key = require("cosmic.key")
 local Test = require("cosmic.test")
 
+Test.policy{ cpu_features = true }
+
 local function unhex(hex: string): string
   return (assert(Codec.unhex(hex)))
 end
@@ -116,6 +118,10 @@ local function test_secretbox_refuses_aad_and_a_short_nonce()
     local _, _ = Cipher.open("xsalsa20-poly1305", key, nonce, string.rep("\0", 16), "aad")
   end,
     "aad")
+  -- The aad is refused before the message's length is looked at.
+  Test.raises(function()
+    local _, _ = Cipher.open("xsalsa20-poly1305", key, nonce, "short", "aad")
+  end, "aad")
   Test.raises(function() Cipher.seal("xsalsa20-poly1305", key, seq(12, 0), "m") end, "nonce")
   -- An empty aad is no aad.
   assert(Cipher.seal("xsalsa20-poly1305", key, nonce, "m", "") == Cipher.seal("xsalsa20-poly1305", key, nonce, "m"))

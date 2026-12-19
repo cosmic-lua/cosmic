@@ -81,6 +81,7 @@ local ABC <const>: {string:string} = {
   ["sha3-256"] = "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532",
   ["sha3-384"] = "ec01498288516fc926459f58e2c6ad8df9b473cb0fc08c2596da7cf0e49be4b298d88cea927ac7f539f1edf228376d25",
   ["sha3-512"] = "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0",
+  ["blake2s"] = "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982",
 }
 
 --- The digest of "abc" under `algorithm`, which the table above holds.
@@ -92,7 +93,7 @@ end
 
 local ALGORITHMS <const>: {Hash.Algorithm} = {
   "unsafe-md5", "unsafe-sha1", "sha224", "sha256", "sha384", "sha512",
-  "sha3-224", "sha3-256", "sha3-384", "sha3-512",
+  "sha3-224", "sha3-256", "sha3-384", "sha3-512", "blake2s",
 }
 
 local function test_each_algorithm_has_its_known_digest(tmp: string)

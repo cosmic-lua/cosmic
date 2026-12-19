@@ -240,7 +240,7 @@ end
 ---
 --- The Noise protocol framework's HKDF (its section 4.3) is this one
 --- with the chaining key as `salt`, the input key material as `key`, no
---- `info`, and 32 bytes an output: WireGuard's KDF2 is
+--- `info`, and 32 bytes for each output: WireGuard's KDF2 is
 ---
 ---     local both = Hash.hkdf("blake2s", input, chaining_key, "", 64)
 ---     local next_chaining_key, key = both:sub(1, 32), both:sub(33, 64)
