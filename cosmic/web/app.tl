@@ -323,7 +323,8 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   -- Every address served, `clear`'s too, for the loopback checks below.
   -- A socket file counts as beyond the loopback here: it is how a proxy
   -- (nginx, or the daemon's Serve and Funnel) reaches an app, so its
-  -- clients may be anywhere.
+  -- clients may be anywhere. So does every listener of `listening`,
+  -- whatever its address: a stack's connections come over a tunnel.
   local everywhere: mut {Net.Address} = { table.unpack(listeners) }
   local function machine_only(address: Net.Address): boolean
     return address.kind ~= "unix" and Net.is_loopback(address)
@@ -331,26 +332,22 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   for _, address in ipairs(clear or {}) do
     everywhere[#everywhere + 1] = address
   end
+  local beyond = #(opts.listening or {}) > 0
+  for _, address in ipairs(everywhere) do
+    if not machine_only(address) then beyond = true end
+  end
   if app.spec.dev == true then
     if app.proxies ~= nil then
       return declined(Failure.new("web: an app in development mode (Dev.app) cannot also have a trusted_proxy"))
     end
     sink:line("development mode: stacks are shown and pages reload; serving on the loopback only")
-    for _, address in ipairs(everywhere) do
-      if not machine_only(address) then
-        return declined(Failure.new("web: an app in development mode (Dev.app) serves only on the loopback, " ..
-            "never a socket file"))
-      end
+    if beyond then
+      return declined(Failure.new("web: an app in development mode (Dev.app) serves only on the loopback, " ..
+          "never a socket file or a stack's listener"))
     end
   end
-  if app.spec.debug == true then
-    for _, address in ipairs(everywhere) do
-      if not machine_only(address) then
-        sink:line("debug is on and the app listens beyond the loopback: " ..
-            "a fault shows its stack to whoever asks")
-        break
-      end
-    end
+  if app.spec.debug == true and beyond then
+    sink:line("debug is on and the app listens beyond the loopback: a fault shows its stack to whoever asks")
   end
   app.stopped = false
   app.stream_limit = app.spec.max_streams or ((opts.limits or {}).connections or 256) // 2

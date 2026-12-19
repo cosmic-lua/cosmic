@@ -5,10 +5,12 @@
 --- and from a shut window, all on a clock the test controls.
 
 local Bench = require("cosmic.bench")
+local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
+local Packet = require("cosmic.netstack.packet")
 local Rand = require("cosmic.rand")
 local tcp = require("cosmic.netstack.tcp")
 
@@ -468,6 +470,211 @@ local function test_a_listener_backlog_drops_what_it_cannot_hold()
   assert(count(w.b) == 1, "one connection waits; the other's SYN was dropped")
   assert(listener:accept(0))
   local _, _ = listener:close()
+end
+
+--- A TCP segment from `from` to `to` (text) in an IP packet, its
+--- checksum filled in: what a hand-made peer sends.
+local function raw(from: string, to: string, source_port: integer, destination_port: integer, seq: integer,
+                   ack: integer, flags: integer, window: integer, data: string, options?: string): string
+  local source, destination = assert(Packet.address(from)), assert(Packet.address(to))
+  local opts = options or ""
+  local head = string.pack(">I2I2I4I4BBI2I2I2", source_port, destination_port, seq & 0xffffffff, ack & 0xffffffff,
+    ((20 + #opts) // 4) << 4, flags, window, 0, 0) .. opts
+  local sum = Packet.checksum(head .. data, Packet.pseudo(source, destination, Packet.TCP, #head + #data))
+  head = head:sub(1, 16) .. string.pack(">I2", sum) .. head:sub(19)
+  return Packet.ip(source, destination, Packet.TCP, head .. data)
+end
+
+--- The TCP segments among `packets`.
+local function segments(packets: {string}): {tcp.Segment}
+  local all: mut {tcp.Segment} = {}
+  for _, bytes in ipairs(packets) do
+    all[#all + 1] = assert(tcp.parse(assert(Packet.parse(bytes)).payload))
+  end
+  return all
+end
+
+--- A hand-made peer's connection from A, port 5000, to stack B's
+--- listener at 80, window scaling on: B, the Net.Conn B accepted, and
+--- the sequence number at the start of the peer's data.
+local function handshaken(receive_bytes?: integer): Netstack.Stack, Net.Conn, integer
+  local b = assert(Netstack.new({ addresses = { B4, B6 }, seed = 2, receive_bytes = receive_bytes }))
+  local listener = assert(b:listen(80))
+  local options = string.pack(">BBI2BBBB", 2, 4, 1460, 1, 3, 3, 7)
+  b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, "", options))
+  local synack = segments(b:packets())[1]!
+  assert(synack.flags == tcp.SYN | tcp.ACK)
+  b:input(raw(A4, B4, 5000, 80, 1001, synack.seq + 1, tcp.ACK, 65535, ""))
+  local conn = assert(listener:accept(0))
+  conn:set_timeout(0)
+  local _ = b:packets()
+  return b, conn, 1001
+end
+
+--- What `conn` has to read now, all of it.
+local function drained(conn: Net.Conn): string
+  local got: mut {string} = {}
+  while true do
+    local chunk, _ = conn:read()
+    if not chunk is string then break end
+    got[#got + 1] = chunk
+  end
+  return table.concat(got)
+end
+
+local function test_overlapping_out_of_order_segments_hold_no_more_than_the_window()
+  local b, conn, seq = handshaken()
+  local tcb = only_tcb(b)
+  local data = payload(8000 + 1200, 10)
+  -- A segment of 1200 bytes at each offset from 1 on, past a gap of
+  -- one byte: each overlaps the last but by one byte.
+  local started = Clock.monotonic_ns()
+  for at = 1, 8000 do
+    b:input(raw(A4, B4, 5000, 80, seq + at, tcb.snd_nxt, tcp.ACK, 65535, data:sub(at + 1, at + 1200)))
+  end
+  local _ = b:packets()
+  local held = 0
+  for i, piece in ipairs(tcb.ooo_data) do
+    held = held + #piece
+    if i > 1 then
+      assert(tcb.ooo_at[i - 1]! + #tcb.ooo_data[i - 1]! <= tcb.ooo_at[i]!, "held segments never overlap")
+    end
+  end
+  assert(held == tcb.ooo_bytes and held == #data - 1, "held: " .. tostring(held))
+  -- The gap fills: every byte comes out in order, at once.
+  b:input(raw(A4, B4, 5000, 80, seq, tcb.snd_nxt, tcp.ACK, 65535, data:sub(1, 1)))
+  assert(Clock.monotonic_ns() - started < Clock.seconds(10), "taking them is not quadratic")
+  assert(#tcb.ooo_at == 0 and tcb.ooo_bytes == 0)
+  assert(drained(conn) == data)
+end
+
+local function test_out_of_order_segments_in_any_order_arrive_whole()
+  local b, conn, seq = handshaken()
+  local tcb = only_tcb(b)
+  local draw = Rand.new(11)
+  local data = payload(60000, 12)
+  -- Pieces of every length, overlapping at random, shuffled, the first
+  -- byte held back to the end.
+  local pieces: mut {{integer}} = {}
+  local at = 2
+  while at <= #data do
+    local n = draw:int(1, 3000)
+    pieces[#pieces + 1] = { at, math.min(at + n - 1, #data) }
+    at = at + draw:int(1, n)
+  end
+  -- Shuffled: each drawn from those left.
+  local order: mut {{integer}} = {}
+  while #pieces > 0 do
+    order[#order + 1] = table.remove(pieces, draw:int(1, #pieces))!
+  end
+  for _, piece in ipairs(order) do
+    local from, to = piece[1]!, piece[2]!
+    b:input(raw(A4, B4, 5000, 80, seq + from - 1, tcb.snd_nxt, tcp.ACK, 65535, data:sub(from, to)))
+    assert(tcb.ooo_bytes <= #data)
+  end
+  b:input(raw(A4, B4, 5000, 80, seq, tcb.snd_nxt, tcp.ACK, 65535, data:sub(1, 1)))
+  assert(drained(conn) == data)
+end
+
+local function test_tiny_out_of_order_segments_are_held_only_so_many()
+  local b, _, seq = handshaken()
+  local tcb = only_tcb(b)
+  -- A byte at every other offset: a hole before each.
+  for at = 1, 3000 do
+    b:input(raw(A4, B4, 5000, 80, seq + 2 * at, tcb.snd_nxt, tcp.ACK, 65535, "x"))
+  end
+  assert(#tcb.ooo_at == 1024, tostring(#tcb.ooo_at))
+end
+
+local function test_a_closed_connection_stops_probing_a_window_held_shut()
+  local w = wire(nil, { receive_bytes = 4096 })
+  local client, server = connected(w, B4, 80)
+  local _ = server
+  local data = payload(100000, 13)
+  local at = 1
+  -- B reads nothing, and its window stays shut: A's close cannot end.
+  pump(w, function(): boolean
+    local room = only_tcb(w.a):room()
+    if room > 0 and at <= #data then
+      local piece = data:sub(at, at + room - 1)
+      local _, _ = client:write(piece)
+      at = at + #piece
+    end
+    return only_tcb(w.a).snd_wnd == 0 and only_tcb(w.a).persist_at ~= nil
+  end, 20000)
+  local a_tcb = only_tcb(w.a)
+  assert(a_tcb.snd_wnd == 0)
+  local began = w.clock[1]!
+  assert(client:close())
+  assert(a_tcb.state == "FIN-WAIT-1")
+  assert(pump(w, function(): boolean return count(w.a) == 0 end, 20000), "the probes give up")
+  assert(a_tcb.failure == "connection timed out", a_tcb.failure)
+  assert(w.clock[1]! - began < 3600 * 1000000000, "within the hour")
+end
+
+local function test_a_packet_from_no_peers_address_is_dropped()
+  for _, from in ipairs({ "127.0.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", B4 }) do
+    local b = assert(Netstack.new({ addresses = { B4, B6 }, seed = 2 }))
+    assert(b:listen(80))
+    b:input(raw(from, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
+    assert(#b:packets() == 0 and b.counts.why == "from no peer's address", from .. ": " .. b.counts.why)
+  end
+  for _, from in ipairs({ "::1", "::", "::ffff:127.0.0.1", "ff02::1", B6 }) do
+    local b = assert(Netstack.new({ addresses = { B4, B6 }, seed = 2 }))
+    assert(b:listen(80))
+    b:input(raw(from, B6, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
+    assert(#b:packets() == 0 and b.counts.why == "from no peer's address", from .. ": " .. b.counts.why)
+  end
+  -- A peer's address is taken.
+  local b = assert(Netstack.new({ addresses = { B4, B6 }, seed = 2 }))
+  assert(b:listen(80))
+  b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
+  assert(segments(b:packets())[1]!.flags == tcp.SYN | tcp.ACK)
+end
+
+local function test_an_ack_older_than_the_window_moves_nothing()
+  local b, conn, seq = handshaken()
+  local tcb = only_tcb(b)
+  assert(conn:write(payload(3000, 14)))
+  local una, wnd = tcb.snd_una, tcb.snd_wnd
+  local _ = b:packets()
+  -- An ACK behind SND.UNA by more than any window the peer gave (8 MiB
+  -- at its scale), shutting the window: it is answered
+  -- with an ACK and moves no window.
+  b:input(raw(A4, B4, 5000, 80, seq + 1, una - 0x10000000, tcp.ACK, 0, ""))
+  assert(tcb.snd_wnd == wnd and tcb.snd_una == una, tostring(tcb.snd_wnd))
+  local answer = segments(b:packets())
+  assert(#answer == 1 and answer[1]!.flags == tcp.ACK and answer[1]!.ack == seq,
+    tostring(#answer) .. " " .. tostring(answer[1] and answer[1]!.flags) .. " " .. tostring(answer[1] and answer[1]!.ack))
+  -- One a little behind is a duplicate: it moves no window either.
+  b:input(raw(A4, B4, 5000, 80, seq + 1, una - 10, tcp.ACK, 0, ""))
+  assert(tcb.snd_wnd == wnd, tostring(tcb.snd_wnd))
+end
+
+local function test_time_wait_takes_only_a_later_syn_and_no_reset()
+  local w = wire()
+  local client, server = connected(w, B4, 80)
+  -- B closes first, so B holds TIME-WAIT.
+  assert(server:close())
+  assert(pump(w, function(): boolean return only_tcb(w.a).fin_received end))
+  assert(client:read() == false)
+  assert(client:close())
+  assert(pump(w, function(): boolean return only_tcb(w.b).state == "TIME-WAIT" end))
+  local waiting = only_tcb(w.b)
+  local a_port = waiting.destination_port
+  -- A reset does not end it (RFC 1337).
+  w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt, 0, tcp.RST, 0, ""))
+  assert(waiting.state == "TIME-WAIT" and waiting.failure == "", waiting.failure)
+  -- A SYN behind the old connection's sequence numbers is answered by
+  -- TIME-WAIT; one past them opens a new connection.
+  local _ = w.b:packets()
+  w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt - 5000, 0, tcp.SYN, 65535, ""))
+  assert(only_tcb(w.b) == waiting)
+  local answer = segments(w.b:packets())
+  assert(#answer == 1 and answer[1]!.flags == tcp.ACK, tostring(answer[1] and answer[1]!.flags))
+  w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt + 5000, 0, tcp.SYN, 65535, ""))
+  local fresh = only_tcb(w.b)
+  assert(fresh ~= waiting and fresh.state == "SYN-RECEIVED")
 end
 
 local function bench_bulk_transfer(b: Bench.B)

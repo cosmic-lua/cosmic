@@ -371,6 +371,13 @@ local function checked_spec(spec: any)
     end
     if key == "listening" then
       if not value is {any} then spec_error("listening", "nil or a list of listeners") end
+      for _, acceptor in ipairs(value) do
+        local wanted = "a list of listeners, each with accept, close and address"
+        if type(acceptor) ~= "table" then spec_error("listening", wanted) end
+        for _, field in ipairs({ "accept", "close", "address" }) do
+          if acceptor[field] == nil then spec_error("listening", wanted) end
+        end
+      end
       listening = #value > 0
     end
     -- Checked where the spec is walked: reading `spec.compress` apart
@@ -1292,7 +1299,7 @@ function Server.serving(spec: Server.ServeSpec, fn: function(address: Net.Addres
     handle = spec.handle, limits = spec.limits, body_limit = spec.body_limit, tls = spec.tls, clear = spec.clear,
     timeout_ns = spec.timeout_ns, grace_ns = spec.grace_ns, idle_ns = spec.idle_ns, head_ns = spec.head_ns,
     body_ns = spec.body_ns, compress = spec.compress, on_listen = spec.on_listen, on_start = spec.on_start,
-    on_stop = spec.on_stop,
+    on_stop = spec.on_stop, listening = spec.listening,
     listeners = { Net.tcp("127.0.0.1", 0) },
     on_error = function(trouble: string) troubles[#troubles + 1] = trouble end,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)

@@ -54,6 +54,9 @@ Packet.ICMPV6 = 58
 --- IPv6's extension headers that [`Packet.parse`] steps over:
 --- hop-by-hop options, routing, destination options.
 local SKIPPED: {integer: boolean} = { [0] = true, [43] = true, [60] = true }
+--- IPv6's hop-by-hop options and routing headers.
+local HOP_BY_HOP <const> = 0
+local ROUTING <const> = 43
 --- IPv6's fragment header: a fragment is refused, since nothing here
 --- reassembles one.
 local FRAGMENT <const> = 44
@@ -140,8 +143,8 @@ end
 
 --- The IPv4 header of `packet`, nil and why where it is none: too short,
 --- a header length or total length that does not fit, a bad header
---- checksum, or a fragment (one with more to come or an offset), which
---- nothing here reassembles.
+--- checksum, a fragment (one with more to come or an offset), which
+--- nothing here reassembles, or a source route.
 local function parse4(packet: string): (Packet.Header) | (nil, string)
   local n = #packet
   if n < 20 then return nil, "shorter than an IPv4 header" end
@@ -151,6 +154,22 @@ local function parse4(packet: string): (Packet.Header) | (nil, string)
   if total < ihl or total > n then return nil, "an IPv4 total length that does not fit" end
   if fold(add(packet, 1, ihl, 0)) ~= 0xffff then return nil, "a bad IPv4 header checksum" end
   if flags & 0x3fff ~= 0 then return nil, "an IPv4 fragment" end
+  -- A source route (LSRR 131, SSRR 137) names hops past this end, which
+  -- routes nothing: it is dropped, as Linux drops one by default.
+  local at = 21
+  while at <= ihl do
+    local kind = string.byte(packet, at)!
+    if kind == 0 then break end
+    if kind == 1 then
+      at = at + 1
+    else
+      if kind == 131 or kind == 137 then return nil, "an IPv4 source route" end
+      if at + 1 > ihl then break end
+      local len = string.byte(packet, at + 1)!
+      if len < 2 then break end
+      at = at + len
+    end
+  end
   return {
     version = 4, source = packet:sub(13, 16), destination = packet:sub(17, 20), protocol = protocol,
     hops = ttl, payload = packet:sub(ihl + 1, total),
@@ -159,7 +178,8 @@ end
 
 --- The IPv6 header of `packet`, its extension headers stepped over, nil
 --- and why where it is none: too short, a payload length past the
---- packet, an extension header that runs past it, or a fragment.
+--- packet, an extension header that runs past it, a hop-by-hop header
+--- not first, a routing header with segments left, or a fragment.
 local function parse6(packet: string): (Packet.Header) | (nil, string)
   local n = #packet
   if n < 40 then return nil, "shorter than an IPv6 header" end
@@ -170,6 +190,18 @@ local function parse6(packet: string): (Packet.Header) | (nil, string)
   while SKIPPED[next_header] == true do
     if at + 1 > stop then return nil, "an IPv6 extension header past the packet" end
     local following, size = string.unpack("BB", packet, at)
+    -- Hop-by-hop options come first or not at all (RFC 8200 4.1).
+    if next_header == HOP_BY_HOP and at ~= 41 then
+      return nil, "an IPv6 hop-by-hop header not first"
+    end
+    if next_header == ROUTING then
+      -- Segments left: this end is not the last of the route, and
+      -- routes nothing (RFC 8200 4.4).
+      if at + 3 > stop then return nil, "an IPv6 extension header past the packet" end
+      if string.byte(packet, at + 3)! ~= 0 then
+        return nil, "an IPv6 routing header with segments left"
+      end
+    end
     next_header = following
     at = at + (size + 1) * 8
     if at > stop + 1 then return nil, "an IPv6 extension header past the packet" end
@@ -184,7 +216,7 @@ end
 --- The header of the IP packet `packet`, as [`Packet.Header`] says; nil
 --- and why where it is no packet this module reads: of another version,
 --- cut short, with lengths that disagree, an IPv4 header whose checksum
---- is wrong, or a fragment. A transport's own checksum is the
+--- is wrong, a fragment, or a source route. A transport's own checksum is the
 --- transport's to check.
 function Packet.parse(packet: string): (Packet.Header) | (nil, string)
   if #packet < 1 then return nil, "an empty packet" end
