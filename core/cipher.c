@@ -312,11 +312,13 @@ static int cipher_open (lua_State *L) {
   size_t aad_length = 0;
   const unsigned char *aad =
       (const unsigned char *)luaL_optlstring(L, 5, "", &aad_length);
+  if (aead->algorithm == NULL) {
+    luaL_argcheck(L, aad_length == 0, 5, "xsalsa20-poly1305 takes no aad");
+  }
   if (length < TAG_LENGTH) return cosmic_failure(L, "cipher: the sealed message is shorter than its tag");
   size_t size = length - TAG_LENGTH;
   unsigned char *plaintext = lua_newuserdatauv(L, size, 0);
   if (aead->algorithm == NULL) {
-    luaL_argcheck(L, aad_length == 0, 5, "xsalsa20-poly1305 takes no aad");
     if (!secretbox_open(plaintext, sealed, length, key, nonce)) {
       return cosmic_failure(L, "cipher: the sealed message does not authenticate");
     }

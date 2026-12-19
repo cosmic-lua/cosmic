@@ -995,7 +995,8 @@ local function test_a_download_checks_a_digest_of_any_algorithm(tmp: string)
   local path = tmp .. "/got"
   local s384 = Codec.hex(Hash.digest("sha384", "body"))
   assert(Http.download(url, path, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "body") },
-    digests = { ["sha384"] = s384, ["unsafe-md5"] = Codec.hex(Hash.digest("unsafe-md5", "body")) } }))
+    digests = { ["sha384"] = s384, ["unsafe-md5"] = Codec.hex(Hash.digest("unsafe-md5", "body")),
+      ["blake2s"] = Codec.hex(Hash.digest("blake2s", "body")) } }))
   assert(assert(Fs.read(path)) == "body")
   local wrong, why = Http.download(url, tmp .. "/wrong", { timeout_ns = Clock.seconds(60),
     script = { reply("200 OK", "", "body") }, digests = { ["sha3-512"] = string.rep("0", 128) } })

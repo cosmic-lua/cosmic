@@ -76,7 +76,7 @@ local type Algorithm = Hash.Algorithm
 --- The algorithms [`cosmic.hash`] has, in the order of their options.
 local ALGORITHMS <const>: {Algorithm} = {
   "unsafe-md5", "unsafe-sha1", "sha224", "sha256", "sha384", "sha512",
-  "sha3-224", "sha3-256", "sha3-384", "sha3-512",
+  "sha3-224", "sha3-256", "sha3-384", "sha3-512", "blake2s",
 }
 
 --- The digest sizes of `ALGORITHMS`, in bytes, which fix how long a hex
@@ -84,6 +84,7 @@ local ALGORITHMS <const>: {Algorithm} = {
 local SIZE <const>: {string:integer} = {
   ["unsafe-md5"] = 16, ["unsafe-sha1"] = 20, ["sha224"] = 28, ["sha256"] = 32, ["sha384"] = 48, ["sha512"] = 64,
   ["sha3-224"] = 28, ["sha3-256"] = 32, ["sha3-384"] = 48, ["sha3-512"] = 64,
+  ["blake2s"] = 32,
 }
 
 --- `name` as a sums line writes it, and whether it needed escaping: a
