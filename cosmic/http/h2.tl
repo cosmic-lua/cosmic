@@ -94,7 +94,11 @@ local record H2
     --- The body: bytes, or a Reader the client reads and then closes,
     --- sent as the server's window allows, in a task of its own, while
     --- the response is waited for. A string body gets a content-length
-    --- unless `headers` gives one.
+    --- unless `headers` gives one. A body waits on the server's window
+    --- and on the Reader as long as the stream is open: until
+    --- `timeout_ns` before the response, and after it until the
+    --- response or the client is closed, which cancel the read under
+    --- way and close the Reader.
     body?: string | Stream.Reader
     --- The longest the request waits for the response's headers, in
     --- nanoseconds, from its call: for room to open a stream too. Nil
@@ -169,6 +173,9 @@ local record H2
     mut received: integer
     --- The request's method: a HEAD's content-length says nothing of its body.
     method: string
+    --- The task sending the request's body, while it runs: cancelled
+    --- once the stream ends, so a body's Reader waits on nothing after.
+    mut sender?: Poll.Task
   end
 
   --- The 24 bytes a client sends first.
@@ -303,6 +310,12 @@ local DEFAULT_LIST_BYTES <const> = 256 * 1024
 --- How many bytes may wait to be written before a body's sender waits
 --- for them to go: the window alone could let a body queue a gigabyte.
 local QUEUED_MOST <const> = 256 * 1024
+--- How many before the reader task stops reading until they go: what it
+--- answers (PING and SETTINGS ACKs, WINDOW_UPDATE, RST_STREAM) would
+--- otherwise pile up without end from a server that sends and does not
+--- read (CVE-2019-9512, CVE-2019-9515). Above QUEUED_MOST, so a body
+--- queued to its most does not stop the reader.
+local REPLIES_MOST <const> = 2 * QUEUED_MOST
 --- How long [`Connection.close`] waits for what was queued to be written.
 local CLOSE_WAIT_NS <const> = Clock.seconds(1)
 
@@ -486,9 +499,10 @@ local class Connection
   --- waiting at most a second for that. Always true; safe to call more
   --- than once.
   function close(self): (true) | (nil, Failure)
-    if self.finishing then return true end
     if self.failed == nil then Steps.enqueue(self, goaway_bytes(0, H2.NO_ERROR, "")) end
     Steps.fail_connection(self, Failure.new("h2: the client is closed"))
+    -- Joined though the connection had failed: a writer still in a write
+    -- to a stalled transport is cancelled here, not left to the run.
     local writer = self.writer_task
     if writer ~= nil and Poll.in_task() then
       local done, _ = writer:join(CLOSE_WAIT_NS)
@@ -600,6 +614,8 @@ local function release(c: Connection, x: H2.Exchange)
   x.released = true
   c.streams[x.id] = nil
   c.active = c.active - 1
+  local sender = x.sender
+  if sender ~= nil and not x.sent_end then sender:cancel() end
   x.notifier:notify_all()
   c.room:notify_all()
   if c.goaway and c.active == 0 and c.failed == nil then
@@ -649,7 +665,9 @@ end
 function Steps.give_back(c: Connection, x: H2.Exchange, n: integer)
   if x.released or x.ended then return end
   x.unacked = x.unacked + n
-  if x.unacked >= c.window // 2 then
+  -- At least 1: a window of 1 halves to 0, and a WINDOW_UPDATE of 0 is a
+  -- PROTOCOL_ERROR to the peer.
+  if x.unacked > 0 and x.unacked >= math.max(c.window // 2, 1) then
     Steps.enqueue(c, frame_bytes(H2.WINDOW_UPDATE, 0, x.id, string.pack(">I4", x.unacked)))
     x.receive_window = x.receive_window + x.unacked
     x.unacked = 0
@@ -666,8 +684,17 @@ local function fault(code: integer, words: string): Fault
   return { code = code, words = words }
 end
 
+--- Fields only HTTP/1.1 has: refused in a request, malformed in a
+--- response (RFC 9113 8.2.2).
+local CONNECTION_FIELDS <const>: {string: boolean} = {
+  connection = true, ["keep-alive"] = true, ["proxy-connection"] = true, ["transfer-encoding"] = true,
+  upgrade = true,
+}
+
 --- The fields of a header list as a map by name, or nil and why it is
---- malformed: a pseudo-header, or a name with an uppercase letter.
+--- malformed (RFC 9113 8.2): a pseudo-header, a name that is no token or
+--- holds an uppercase letter, a value holding a control byte (CR, LF
+--- and NUL among them), or a field only HTTP/1.1 has.
 local function field_map(fields: {Hpack.Field}, from: integer): ({string: string}) | (nil, string)
   local out: mut {string: string} = {}
   for i = from, #fields do
@@ -676,7 +703,15 @@ local function field_map(fields: {Hpack.Field}, from: integer): ({string: string
     if name:sub(1, 1) == ":" then
       return nil, "a pseudo-header follows a field, or is not :status"
     end
+    if not Fields.token(name) then return nil, ("a field's name, %q, is no token"):format(name) end
     if name:find("[A-Z]") then return nil, "a field's name holds an uppercase letter" end
+    -- Go's transport refuses the same bytes (httpguts.ValidHeaderFieldValue).
+    if Fields.controls(value) then
+      return nil, "field " .. name .. "'s value holds a control byte"
+    end
+    if CONNECTION_FIELDS[name] == true then
+      return nil, "a response holds " .. name .. ", which HTTP/2 does not send"
+    end
     local was = out[name]
     if was == nil then
       out[name] = value
@@ -910,6 +945,9 @@ local function on_window_update(c: Connection, f: H2.Frame): Fault?
       return fault(H2.FLOW_CONTROL_ERROR, "the connection's window is past 2^31-1")
     end
   else
+    if not opened(c, f.stream) then
+      return fault(H2.PROTOCOL_ERROR, "WINDOW_UPDATE on an idle stream")
+    end
     local x = c.streams[f.stream]
     if x == nil then return nil end
     if increment == 0 then
@@ -972,7 +1010,7 @@ local function on_headers_frame(c: Connection, f: H2.Frame): Fault?
   end
   c.block_stream = f.stream
   c.block_parts = { payload:sub(from, #payload - pad) }
-  c.block_size = #payload
+  c.block_size = HEAD_BYTES + #payload
   c.block_ends = f.flags & H2.END_STREAM ~= 0
   if f.flags & H2.END_HEADERS ~= 0 then return end_block(c) end
   return nil
@@ -982,14 +1020,18 @@ local function on_continuation(c: Connection, f: H2.Frame): Fault?
   if c.block_stream == 0 or f.stream ~= c.block_stream then
     return fault(H2.PROTOCOL_ERROR, "CONTINUATION outside a header block")
   end
-  c.block_size = c.block_size + #f.payload
+  -- Each frame counts its head too, so a flood of empty CONTINUATIONs
+  -- meets the limit as surely as a long block (CVE-2023-45288).
+  c.block_size = c.block_size + HEAD_BYTES + #f.payload
   -- A block this large decodes to more than the list allows, or is a peer
   -- making the client hold it: either way it is not read.
   if c.block_size > 2 * c.max_list + START_FRAME_SIZE then
     return fault(H2.ENHANCE_YOUR_CALM, "a header block is past " .. String.counted(2 * c.max_list + START_FRAME_SIZE, "byte"))
   end
-  local parts = c.block_parts
-  parts[#parts + 1] = f.payload
+  if #f.payload > 0 then
+    local parts = c.block_parts
+    parts[#parts + 1] = f.payload
+  end
   if f.flags & H2.END_HEADERS ~= 0 then return end_block(c) end
   return nil
 end
@@ -1022,6 +1064,13 @@ local function run_reader(c: Connection)
   local frames = H2.frames(c.reader, START_FRAME_SIZE)
   local first, idle = true, false
   while c.failed == nil do
+    -- The writer notifies `room` as each write ends; cancelled with the
+    -- reader task when the connection ends.
+    while c.queued >= REPLIES_MOST and c.failed == nil do
+      local ok, _ = c.room:wait()
+      if not ok then return end
+    end
+    if c.failed ~= nil then break end
     local f, why = frames:next()
     if f == nil then
       if c.failed ~= nil then break end
@@ -1040,8 +1089,8 @@ local function run_reader(c: Connection)
       Steps.fail_connection(c, Failure.new("h2: the server closed the connection"))
     else
       idle = false
-      if first and f.type ~= H2.SETTINGS then
-        connection_error(c, H2.PROTOCOL_ERROR, "the server's first frame is not SETTINGS")
+      if first and (f.type ~= H2.SETTINGS or f.flags & H2.ACK ~= 0) then
+        connection_error(c, H2.PROTOCOL_ERROR, "the server's first frame is not its SETTINGS")
       else
         first = false
         local trouble = on_frame(c, f)
@@ -1075,12 +1124,6 @@ local function run_writer(c: Connection)
   local _, _ = c.reader:close()
 end
 
---- Fields only HTTP/1.1 has, refused in a request (RFC 9113 8.2.2).
-local HOP_FIELDS <const>: {string: boolean} = {
-  connection = true, ["keep-alive"] = true, ["proxy-connection"] = true, ["transfer-encoding"] = true,
-  upgrade = true, host = true,
-}
-
 --- The header list of `request`, or nil and why it cannot be sent.
 local function request_fields(request: H2.Request): ({Hpack.Field}) | (nil, Failure)
   local function refuse(why: string): (nil, Failure)
@@ -1092,6 +1135,10 @@ local function request_fields(request: H2.Request): ({Hpack.Field}) | (nil, Fail
   end
   if request.authority == "" or Fields.controls(request.authority) then
     return refuse("the authority is empty or holds a control byte")
+  end
+  local scheme = request.scheme
+  if scheme ~= nil and not scheme:find("^%a[%w+.-]*$") then
+    return refuse("the scheme is not a URI scheme")
   end
   local fields: mut {Hpack.Field} = {
     { name = ":method", value = request.method },
@@ -1111,7 +1158,7 @@ local function request_fields(request: H2.Request): ({Hpack.Field}) | (nil, Fail
     local ok, why = Fields.sendable(name, value)
     if not ok then return refuse(why!) end
     local lower = name:lower()
-    if HOP_FIELDS[lower] == true then
+    if CONNECTION_FIELDS[lower] == true or lower == "host" then
       return refuse("a request holds " .. lower .. ", which HTTP/2 does not send")
     end
     local values: {string} = if value is string then { value } else value end
@@ -1128,7 +1175,6 @@ local function request_fields(request: H2.Request): ({Hpack.Field}) | (nil, Fail
   return fields
 end
 
---- Sends `body` on `x` as the windows allow, ending the stream after it.
 --- Sends a body on `x` as the windows allow, ending the stream after
 --- it: `text` where `source` is nil, else what `source` reads.
 local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, text: string)
@@ -1142,6 +1188,7 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
     if at > #pending and source ~= nil and not drained then
       local chunk, why = source:read()
       if chunk == nil then
+        x.sender = nil
         Steps.reset(c, x, H2.CANCEL, Failure.within(why, "h2: the request's body"))
         stop()
         return
@@ -1172,6 +1219,7 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
         if room > 0 and c.queued < QUEUED_MOST then break end
         local ok, why = c.room:wait()
         if not ok then
+          x.sender = nil
           Steps.reset(c, x, H2.CANCEL, why)
           stop()
           return
@@ -1237,9 +1285,9 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
   c.streams[id] = x
   c.active = c.active + 1
   if body is string then
-    if body ~= "" then Poll.spawn(function() send_body(c, x, nil, body) end) end
+    if body ~= "" then x.sender = Poll.spawn(function() send_body(c, x, nil, body) end) end
   elseif body ~= nil then
-    Poll.spawn(function() send_body(c, x, body, "") end)
+    x.sender = Poll.spawn(function() send_body(c, x, body, "") end)
   end
   while not x.got_headers do
     local failure = x.failure
