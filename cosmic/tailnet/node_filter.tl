@@ -28,6 +28,7 @@
 
 local Json = require("cosmic.json")
 local Packet = require("cosmic.netstack.packet")
+local Ip = require("internal.cosmic.ip")
 
 --- The protocols of a rule that names none, as Go's filter has them:
 --- TCP, UDP, ICMP and ICMPv6.
@@ -37,46 +38,9 @@ local DEFAULT_PROTOCOLS <const>: {integer: boolean} = { [6] = true, [17] = true,
 --- as Go's filter keeps 512 in an LRU.
 local FLOWS_MOST <const> = 512
 
---- A prefix: an address's bytes with those past `bits` zeroed.
-local record Prefix
-  --- The address's bytes, masked.
-  bytes: string
-  --- How many leading bits count.
-  bits: integer
-end
+local type Prefix = Ip.Prefix
 
---- `bytes` with every bit past the first `bits` zeroed.
-local function mask(bytes: string, bits: integer): string
-  local whole = bits // 8
-  if whole >= #bytes then return bytes end
-  local partial = bits % 8
-  local out = bytes:sub(1, whole)
-  if partial > 0 then
-    out = out .. string.char(bytes:byte(whole + 1)! & (0xff << (8 - partial)) & 0xff)
-    whole = whole + 1
-  end
-  return out .. string.rep("\0", #bytes - whole)
-end
-
---- The prefix `text` names (an address alone is all of it), or nil:
---- one with bits set past its length is none, as Go refuses it.
-local function prefix_of(text: string): Prefix?
-  local host, length = text:match("^([^/]+)/(%d+)$")
-  if host == nil then host = text end
-  local bytes = Packet.address(host)
-  if bytes == nil then return nil end
-  local bits = #bytes * 8
-  if length ~= nil then
-    if #length > 3 then return nil end
-    bits = math.tointeger(tonumber(length))!
-    if bits > #bytes * 8 then return nil end
-  end
-  local masked = mask(bytes, bits)
-  if masked ~= bytes then return nil end
-  return { bytes = masked, bits = bits }
-end
-
---- A set of addresses: prefixes and ranges.
+--- A range of addresses, first to last.
 local record Range
   --- The first address's bytes.
   low: string
@@ -84,11 +48,42 @@ local record Range
   high: string
 end
 
+--- One family's prefixes of a set, compiled for lookup: one probe per
+--- distinct length, whatever the number of prefixes. Control expands a
+--- group into its nodes' addresses, so a rule may name thousands, and a
+--- peer no rule names would otherwise cost a scan of them all.
+local record Family
+  --- The masked bytes of each prefix, by length.
+  by_bits: mut {integer: mut {string: boolean}}
+  --- The lengths in use, longest first.
+  lengths: mut {integer}
+end
+
+--- A set of addresses: prefixes and ranges.
 local record Set
-  --- Its prefixes.
-  prefixes: mut {Prefix}
+  --- Its prefixes, by address length (4 or 16).
+  families: mut {integer: Family}
   --- Its ranges.
   ranges: mut {Range}
+end
+
+--- An empty set.
+local function new_set(): Set
+  return { families = { [4] = { by_bits = {}, lengths = {} }, [16] = { by_bits = {}, lengths = {} } }, ranges = {} }
+end
+
+--- Puts `prefix` in `set`.
+local function put(set: Set, prefix: Prefix)
+  local family = set.families[#prefix.bytes]!
+  local map = family.by_bits[prefix.bits]
+  if map ~= nil then
+    map[prefix.bytes] = true
+    return
+  end
+  family.by_bits[prefix.bits] = { [prefix.bytes] = true }
+  local lengths = family.lengths
+  lengths[#lengths + 1] = prefix.bits
+  table.sort(lengths, function(x: integer, y: integer): boolean return x > y end)
 end
 
 --- A destination of a rule: its addresses and its ports.
@@ -121,13 +116,18 @@ local record Rule
   grants: {Grant}
 end
 
+--- The prefix `text` names (an address alone is all of it), or nil:
+--- one with bits set past its length is none, as Go refuses it.
+local STRICT <const>: Ip.PrefixOptions = { strict = true }
+local function prefix_of(text: string): Prefix?
+  return Ip.prefix(text, STRICT)
+end
+
 --- Adds what `text` names to `set`: `*`, an address, a prefix, or a range.
 local function add(set: Set, text: string)
   if text == "*" then
-    local all4 = assert(prefix_of("0.0.0.0/0"))
-    local all6 = assert(prefix_of("::/0"))
-    set.prefixes[#set.prefixes + 1] = all4
-    set.prefixes[#set.prefixes + 1] = all6
+    put(set, assert(prefix_of("0.0.0.0/0")))
+    put(set, assert(prefix_of("::/0")))
     return
   end
   local a, b = text:match("^([^-]+)-([^-]+)$")
@@ -139,13 +139,16 @@ local function add(set: Set, text: string)
     return
   end
   local prefix = prefix_of(text)
-  if prefix ~= nil then set.prefixes[#set.prefixes + 1] = prefix end
+  if prefix ~= nil then put(set, prefix) end
 end
 
 --- Whether `set` holds `address`, its bytes.
 local function holds(set: Set, address: string): boolean
-  for _, prefix in ipairs(set.prefixes) do
-    if #address == #prefix.bytes and mask(address, prefix.bits) == prefix.bytes then return true end
+  local family = set.families[#address]
+  if family ~= nil then
+    for _, bits in ipairs(family.lengths) do
+      if family.by_bits[bits]![Ip.mask(address, bits)] == true then return true end
+    end
   end
   for _, r in ipairs(set.ranges) do
     if #r.low == #address and address >= r.low and address <= r.high then return true end
@@ -164,7 +167,7 @@ local function strings(v?: Json.Value): {string}
 end
 
 local function set_of(v?: Json.Value): Set
-  local set: Set = { prefixes = {}, ranges = {} }
+  local set = new_set()
   for _, text in ipairs(strings(v)) do
     add(set, text)
   end
@@ -179,7 +182,7 @@ local function rule_of(v: Json.Value): Rule
   for _, each in ipairs(list or {}) do
     local d = Json.object_of(each) or {}
     local ip = d["IP"]
-    local set: Set = { prefixes = {}, ranges = {} }
+    local set = new_set()
     if ip is string then add(set, ip) end
     local ports = Json.object_of(d["Ports"]) or {}
     local first = Json.integer_of(ports["First"]) or 0
@@ -223,6 +226,8 @@ local record NodeFilter
   type Range = Range
   --- A set of addresses: internal.
   type Set = Set
+  --- One family's prefixes of a set: internal.
+  type Family = Family
   --- A destination of a rule: internal.
   type Destination = Destination
   --- A grant of capabilities: internal.
@@ -265,12 +270,17 @@ end
 --- `port` nil, at a destination that opens every port (Go's
 --- matchProtoAndIPsOnlyIfAllPorts, for a protocol with no ports).
 local function matched(f: Filter, header: Packet.Header, port?: integer): boolean
+  -- The protocol, port and destination first, which rules name few
+  -- of; the sources, which may be thousands, only where those match.
   for _, rule in ipairs(f.rules) do
-    if rule.protocols[header.protocol] == true and holds(rule.sources, header.source) then
+    if rule.protocols[header.protocol] == true then
       for _, d in ipairs(rule.destinations) do
         local opens = if port == nil then d.first == 0 and d.last == 65535
           else port >= d.first and port <= d.last end
-        if opens and holds(d.set, header.destination) then return true end
+        if opens and holds(d.set, header.destination) then
+          if holds(rule.sources, header.source) then return true end
+          break
+        end
       end
     end
   end
@@ -281,9 +291,10 @@ end
 --- port, whatever the rule's protocols: Go's matchIPsOnly, for ICMP.
 local function matched_ips(f: Filter, header: Packet.Header): boolean
   for _, rule in ipairs(f.rules) do
-    if holds(rule.sources, header.source) then
-      for _, d in ipairs(rule.destinations) do
-        if holds(d.set, header.destination) then return true end
+    for _, d in ipairs(rule.destinations) do
+      if holds(d.set, header.destination) then
+        if holds(rule.sources, header.source) then return true end
+        break
       end
     end
   end

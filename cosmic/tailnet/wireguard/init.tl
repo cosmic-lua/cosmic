@@ -74,6 +74,7 @@ local Rand = require("cosmic.rand")
 local AllowedIps = require("cosmic.tailnet.wireguard.allowedips")
 local Noise = require("cosmic.tailnet.wireguard.noise")
 local Replay = require("cosmic.tailnet.wireguard.replay")
+local Ip = require("internal.cosmic.ip")
 
 local SECOND <const> = 1000000000
 --- The constants of the WireGuard paper, section 6.1, and wireguard-go.
@@ -896,7 +897,7 @@ local class Device
       return nil
     end
     for _, prefix in ipairs(peer.prefixes) do
-      if AllowedIps.contains(prefix, source) then return packet end
+      if Ip.contains(prefix, source) then return packet end
     end
     return nil
   end
@@ -1009,7 +1010,7 @@ local class Device
     if texts ~= nil then
       local list: mut {AllowedIps.Prefix} = {}
       for _, text in ipairs(texts) do
-        local prefix = AllowedIps.prefix(text)
+        local prefix = Ip.prefix(text)
         if prefix == nil then
           return nil, Failure.new("wireguard: " .. text .. " is no IP prefix")
         end

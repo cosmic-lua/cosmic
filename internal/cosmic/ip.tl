@@ -7,12 +7,31 @@
 --- leading zero (`010.0.0.1` is refused, as an `inet_aton` would read it
 --- as octal); an IPv6 address is RFC 4291's text, with no brackets or zone.
 --- It requires nothing, so the build's policy rules can require it.
+--- Prefixes are read here too ([`Ip.prefix`]), as byte strings that
+--- [`Ip.mask`] and [`Ip.contains`] test addresses against: WireGuard's
+--- AllowedIPs and a tailnet node's packet filter share them.
 ---
 ---     local Ip = require("internal.cosmic.ip")
 ---     assert(Ip.loopback4("127.0.0.1") and not Ip.loopback4("127.0.0.01"))
 ---     assert(#Ip.address("::ffff:192.0.2.7") == 16)
 
 local record Ip
+  --- An IP prefix: an address's bytes (4 or 16, a byte string as
+  --- [`cosmic.netstack.packet`] holds addresses), every bit past `bits`
+  --- zero, and its length in bits.
+  record Prefix
+    --- The address's bytes, masked.
+    bytes: string
+    --- How many leading bits count.
+    bits: integer
+  end
+
+  --- How [`Ip.prefix`] reads.
+  record PrefixOptions
+    --- Refuse a prefix with bits set past its length (`10.0.0.1/8`), as
+    --- Go's netip and wgengine/filter do; zero them where false or nil.
+    strict?: boolean
+  end
 end
 
 --- The longest text of an IPv6 address, "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255".
@@ -212,6 +231,53 @@ function Ip.loopback(host: string): boolean
     if bytes[i] ~= 0 then return false end
   end
   return bytes[16] == 1
+end
+
+--- `bytes`, an address's bytes, with every bit past the first `bits`
+--- zeroed.
+---
+---     assert(Ip.mask("\10\1\2\3", 8) == "\10\0\0\0")
+function Ip.mask(bytes: string, bits: integer): string
+  local whole = bits // 8
+  if whole >= #bytes then return bytes end
+  local rest = bits % 8
+  local out = bytes:sub(1, whole)
+  if rest > 0 then
+    out = out .. string.char(bytes:byte(whole + 1)! & (0xff << (8 - rest)) & 0xff)
+    whole = whole + 1
+  end
+  return out .. string.rep("\0", #bytes - whole)
+end
+
+--- The prefix `text` names: a numeric address and a length
+--- (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), or an address alone for
+--- the whole of it. Bits past the length are zeroed, or with
+--- `opts.strict` refused. Nil where it is none.
+---
+---     local p = assert(Ip.prefix("10.1.2.3/8"))
+---     assert(p.bits == 8 and Ip.contains(p, "\10\9\9\9"))
+---     assert(Ip.prefix("10.1.2.3/8", { strict = true }) == nil)
+function Ip.prefix(text: string, opts?: Ip.PrefixOptions): Ip.Prefix?
+  local host, length = text:match("^([^/]+)/(%d+)$")
+  if host == nil then host = text end
+  local parsed = Ip.address(host)
+  if parsed == nil then return nil end
+  local bytes = string.char(table.unpack(parsed))
+  local bits = #bytes * 8
+  if length ~= nil then
+    -- No leading zero (`/08`), as Go's netip reads a length.
+    if #length > 3 or (#length > 1 and length:sub(1, 1) == "0") then return nil end
+    bits = math.tointeger(tonumber(length))!
+    if bits > #bytes * 8 then return nil end
+  end
+  local masked = Ip.mask(bytes, bits)
+  if masked ~= bytes and opts ~= nil and opts.strict == true then return nil end
+  return { bytes = masked, bits = bits }
+end
+
+--- Whether `prefix` holds the address `address` (its 4 or 16 bytes).
+function Ip.contains(prefix: Ip.Prefix, address: string): boolean
+  return #address == #prefix.bytes and Ip.mask(address, prefix.bits) == prefix.bytes
 end
 
 return Ip

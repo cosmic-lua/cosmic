@@ -1,6 +1,8 @@
 --- [`cosmic.tailnet.node_filter`]: incoming packets held to control's
 --- rules as Go's wgengine/filter holds them, and the capabilities the
 --- rules' grants give a peer.
+local Bench = require("cosmic.bench")
+local Clock = require("cosmic.clock")
 local Json = require("cosmic.json")
 local NodeFilter = require("cosmic.tailnet.node_filter")
 local Packet = require("cosmic.netstack.packet")
@@ -155,4 +157,57 @@ local function test_udp_flows_are_least_recently_used()
   assert(NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 1000)))
   assert(not NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 1001)))
   assert(NodeFilter.allows_in(f, udp("100.64.0.3", 53, SELF, 2000)))
+end
+
+--- The rules of a big tailnet: four rules to SELF, each naming `n`
+--- peers by address (control expands a group so), none of them 100.127.255.254.
+local function many_sources(n: integer): {Json.Value}
+  local out: mut {Json.Value} = {}
+  for r = 1, 4 do
+    local sources: mut {Json.Value} = {}
+    for i = 1, n do
+      sources[#sources + 1] = ("100.%d.%d.%d"):format(64 + r, i // 256, i % 256)
+    end
+    sources[#sources + 1] = "10.0.0.0/8"
+    sources[#sources + 1] = "fd7a:115c:a1e0::/48"
+    out[#out + 1] = { SrcIPs = sources, DstPorts = { { IP = SELF, Ports = { First = 0, Last = 65535 } } } }
+  end
+  return out
+end
+
+--- Nanoseconds the fastest of 5 rounds of `count` denied packets took.
+local function denied_ns(f: NodeFilter.Filter, count: integer): integer
+  local stranger = udp("100.127.255.254", 5000, SELF, 80)
+  local best = math.maxinteger
+  for _ = 1, 5 do
+    local start = Clock.monotonic_ns()
+    for _ = 1, count do
+      assert(not NodeFilter.allows_in(f, stranger))
+    end
+    best = math.min(best, Clock.monotonic_ns() - start)
+  end
+  return best
+end
+
+--- A packet from a peer no rule names costs about the same whatever the
+--- number of sources the rules name: a lookup per prefix length, not a
+--- scan (a scan of 4 x 20000 took about 8 ms a packet).
+local function test_a_denied_packet_costs_no_scan_of_the_sources()
+  local small = NodeFilter.new(many_sources(10))
+  local big = NodeFilter.new(many_sources(20000))
+  assert(NodeFilter.allows_in(big, udp("100.65.78.32", 5000, SELF, 80)))
+  assert(NodeFilter.allows_in(big, udp("10.9.9.9", 5000, SELF, 80)))
+  local few, lots = denied_ns(small, 2000), denied_ns(big, 2000)
+  -- A scan would be some 2000 times slower; the bound leaves room for noise.
+  assert(lots < few * 10 + Clock.ms(5), ("10 sources: %d ns, 20000 sources: %d ns"):format(few, lots))
+end
+
+--- A denied UDP datagram against four rules of 20000 sources each.
+local function bench_denied_udp_many_sources(b: Bench.B)
+  local f = NodeFilter.new(many_sources(20000))
+  local stranger = udp("100.127.255.254", 5000, SELF, 80)
+  b.reset()
+  for _ = 1, b.n do
+    local _ = NodeFilter.allows_in(f, stranger)
+  end
 end
