@@ -1,6 +1,7 @@
 --- GitHub's REST API, as much of it as a program needs that pushes a
 --- branch, opens a pull request, reads how it stands and comments on it,
---- or reads a repository's releases and downloads their assets.
+--- or reads, makes and publishes a repository's releases and their
+--- assets.
 --- A token is one of two kinds: a fine-grained personal token the
 --- caller holds, or a GitHub App's installation token, which
 --- [`Github.installation_token`] makes and narrows to one repository.
@@ -23,6 +24,13 @@
 ---         assert(Github.download_asset(token, repo, asset, "o/tool", opts, sums["tool"]))
 ---       end
 ---     end
+---
+--- A release is published as a draft first, its assets uploaded to it,
+--- and then made public, so no one sees it half made:
+---
+---     local draft = assert(Github.create_release(token, repo, { tag = "v1.2.0", target = commit, draft = true }, opts))
+---     assert(Github.upload_asset(token, repo, draft, "tool", assert(Fs.read("o/tool")), opts))
+---     assert(Github.publish_release(token, repo, draft, opts))
 ---
 --- No error names a token: what GitHub answers is shown, and what was
 --- sent is not; a transport error that holds one has it cut out. A read
@@ -193,6 +201,24 @@ local record Github
     upload_url: string
     --- Its files, as GitHub lists them with it.
     assets: {Asset}
+  end
+
+  --- A release to make.
+  record NewRelease
+    --- The tag it is of: `v1.2.0`. GitHub makes it at `target` when it
+    --- does not exist yet.
+    tag: string
+    --- The branch or commit to make the tag at; the default branch when nil.
+    target?: string
+    --- Its title; the tag when nil.
+    name?: string
+    --- Its description, in Markdown.
+    body?: string
+    --- Whether it is made as a draft (false), seen only by those who may
+    --- push, until [`Github.publish_release`].
+    draft?: boolean
+    --- Whether it is marked a prerelease (false).
+    prerelease?: boolean
   end
 
   --- How a pull request stands.
@@ -372,27 +398,35 @@ end
 
 -- TODO: take strict post-quantum TLS with GitHub by default once api.github.com and its asset hosts offer a hybrid
 -- ML-KEM key exchange.
+--- How GitHub answered `method` on `url`, with `text` as the body of
+--- type `content_type`: any status. Never follows a redirect, so the
+--- token goes to `url`'s origin alone. `label` names it in an error.
+local function send_bytes(method: string, url: string, label: string, authorization: string?, text: string?,
+                          content_type: string, opts: Github.Options): (Http.Body) | (nil, Failure)
+  local request: Github.Request = opts.request or Http.request
+  local headers: mut {string:string} = api_headers(authorization, "application/vnd.github+json")
+  if text ~= nil then headers["Content-Type"] = content_type end
+  local how: Http.RequestOptions = { headers = headers, timeout_ns = opts.timeout_ns, body = text, follow = false,
+    classical = opts.classical ~= false }
+  local response, trouble = request(method, url, how)
+  if response == nil then
+    return refuse(method .. " " .. label .. ": " .. scrubbed(assert(trouble), authorization))
+  end
+  return response
+end
+
 --- How GitHub answered `method` on `path` under the API's root, with
 --- `body` as JSON: any status. Never follows a redirect.
 local function send(method: string, path: string, authorization: string?, body: Json.Value?,
                     opts: Github.Options): (Http.Body) | (nil, Failure)
-  local request: Github.Request = opts.request or Http.request
-  local headers: mut {string:string} = api_headers(authorization, "application/vnd.github+json")
   local text: string? = nil
   if body ~= nil then
     local encoded, etrouble = Json.encode(body)
     if encoded == nil then return nil, etrouble end
     text = encoded
-    headers["Content-Type"] = "application/json"
   end
-  local how: Http.RequestOptions = { headers = headers, timeout_ns = opts.timeout_ns, body = text, follow = false,
-    classical = opts.classical ~= false }
   local root = ((opts.api or API):gsub("/+$", ""))
-  local response, trouble = request(method, root .. path, how)
-  if response == nil then
-    return refuse(method .. " " .. path .. ": " .. scrubbed(assert(trouble), authorization))
-  end
-  return response
+  return send_bytes(method, root .. path, path, authorization, text, "application/json", opts)
 end
 
 --- What GitHub returned for `method` on `path`, any JSON value, or a
@@ -713,6 +747,107 @@ function Github.asset_bytes(token: string, repo: Github.Repository, asset: Githu
   end
   if response.status ~= 200 then return refused(label, response) end
   return response.body
+end
+
+--- Makes the release `new` on `repo`. GitHub refuses a tag that already
+--- has a release (422); the error says so.
+function Github.create_release(token: string, repo: Github.Repository, new: Github.NewRelease,
+                               given: Github.Options): (Github.Release) | (nil, Failure)
+  if new.tag == "" then return refuse("a release needs a tag") end
+  local request: mut {string: Json.Value} = { tag_name = new.tag, draft = new.draft == true,
+    prerelease = new.prerelease == true }
+  if new.target ~= nil then request["target_commitish"] = new.target end
+  if new.name ~= nil then request["name"] = new.name end
+  if new.body ~= nil then request["body"] = new.body end
+  local path = repo_path(repo) .. "/releases"
+  local made, trouble = call_value("POST", path, bearer(token), request, 201, on_host(given, repo))
+  if made == nil then return nil, trouble end
+  local release, why = release_of(made)
+  if release == nil then return refuse("POST " .. path .. ": " .. why) end
+  return release
+end
+
+--- Publishes the draft `release` of `repo`: it is a draft no longer,
+--- and GitHub makes its tag where it does not exist yet. Returns it as
+--- GitHub holds it now.
+function Github.publish_release(token: string, repo: Github.Repository, release: Github.Release,
+                                given: Github.Options): (Github.Release) | (nil, Failure)
+  local path = repo_path(repo) .. "/releases/" .. tostring(release.id)
+  local made, trouble = call_value("PATCH", path, bearer(token), { draft = false }, 200, on_host(given, repo))
+  if made == nil then return nil, trouble end
+  local published, why = release_of(made)
+  if published == nil then return refuse("PATCH " .. path .. ": " .. why) end
+  return published
+end
+
+--- Where the API at `root` takes a release's uploads: on an Enterprise
+--- host (a root ending `/api/v3`) `/api/uploads` on the same host, else
+--- the `api.` host's `uploads.` sibling (`https://uploads.github.com`,
+--- the same port and path), else the API's own root. A root with user
+--- info is refused: its host is not plain to see.
+local function uploads_root(root: string): (string) | (nil, Failure)
+  local parts, bad = Url.parse(root)
+  if parts == nil then return refuse("the API's root is no URL: " .. tostring(bad)) end
+  if parts.userinfo ~= nil or parts.query ~= nil or parts.fragment ~= nil then
+    return refuse("the API's root holds user info, a query or a fragment")
+  end
+  local enterprise = root:match("^(.*)/api/v3$")
+  if enterprise ~= nil then return enterprise .. "/api/uploads" end
+  if parts.host:sub(1, 4) ~= "api." then return root end
+  local host = "uploads." .. parts.host:sub(5)
+  local port = if parts.port ~= nil then ":" .. tostring(parts.port) else "" end
+  return parts.scheme .. "://" .. host .. port .. parts.path
+end
+
+--- Uploads `bytes` as the asset `name` of `release` on `repo`, of type
+--- `content_type` (`application/octet-stream` when nil), and returns it
+--- as GitHub stored it. The URL is made from the release's id on the
+--- upload host of the repository's API, never from the release's
+--- `upload_url`, so the token goes to GitHub's own upload host alone. A
+--- name the release holds already fails, with GitHub's 422 as its code:
+--- [`Github.delete_asset`] the old one first to replace it. GitHub
+--- renames a name it will not hold (a space, say) as it stores it. The
+--- upload takes `opts.timeout_ns` as every request does, so a large
+--- asset needs one to match.
+function Github.upload_asset(token: string, repo: Github.Repository, release: Github.Release, name: string,
+                             bytes: string, given: Github.Options, content_type?: string): (Github.Asset) | (nil, Failure)
+  if name == "" then return refuse("an asset needs a name") end
+  local opts = on_host(given, repo)
+  local root = ((opts.api or API):gsub("/+$", ""))
+  local path = repo_path(repo) .. "/releases/" .. tostring(release.id) .. "/assets"
+  local uploads, utrouble = uploads_root(root)
+  if uploads == nil then return nil, utrouble end
+  local url = uploads .. path .. "?name=" .. Url.escape(name)
+  local label = path .. " (" .. name .. ")"
+  local response, trouble = send_bytes("POST", url, label, bearer(token), bytes,
+    content_type or "application/octet-stream", opts)
+  if response == nil then return nil, trouble end
+  if response.status ~= 201 then
+    local failed, why = refused("POST " .. label, response)
+    if response.status == 422 and response.body:find("already_exists", 1, true) ~= nil then
+      return failed, Failure.within(assert(why), "the release holds an asset named " .. name)
+    end
+    return failed, why
+  end
+  local value, bad = Json.decode(response.body)
+  if value == nil then
+    return refuse("POST " .. label .. ": the reply is not JSON: " .. tostring(bad))
+  end
+  local asset, why = asset_of(value)
+  if asset == nil then return refuse("POST " .. label .. ": " .. why) end
+  return asset
+end
+
+--- Deletes `asset` from its release on `repo`.
+function Github.delete_asset(token: string, repo: Github.Repository, asset: Github.Asset,
+                             given: Github.Options): (true) | (nil, Failure)
+  local path = repo_path(repo) .. "/releases/assets/" .. tostring(asset.id)
+  local response, trouble = send("DELETE", path, bearer(token), nil, on_host(given, repo))
+  if response == nil then return nil, trouble end
+  if response.status ~= 204 then
+    return refused("DELETE " .. path .. " (" .. asset.name .. ")", response)
+  end
+  return true
 end
 
 return Github

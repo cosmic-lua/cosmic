@@ -412,3 +412,113 @@ local function test_requests_take_a_classical_key_exchange_by_default()
     classical = false })
   assert(seen[1] == true and seen[2] == false, tostring(seen[2]))
 end
+
+--- A release is made with the fields given, a draft until published.
+local function test_create_and_publish_a_release()
+  local sent: mut {Sent} = {}
+  local repo = assert(Github.repository(REPO))
+  local draft = assert(Github.create_release("ghs_x", repo, { tag = "v1", target = "abc", body = "Notes.", draft = true },
+    fake({ { status = 201, body = release_json("v1", true) } }, sent)))
+  assert(draft.id == 9 and draft.draft and draft.published_at == nil)
+  assert(sent[1]!.method == "POST" and sent[1]!.url == "https://api.github.com/repos/whilp/scratch/releases", sent[1]!.url)
+  local body = sent[1]!.body
+  assert(body["tag_name"] == "v1" and body["target_commitish"] == "abc" and body["body"] == "Notes." and
+      body["draft"] == true and body["prerelease"] == false and body["name"] == nil, (Json.encode(body)))
+  local patched: mut {Sent} = {}
+  local published = assert(Github.publish_release("ghs_x", repo, draft,
+    fake({ { status = 200, body = release_json("v1", false) } }, patched)))
+  assert(not published.draft and published.published_at ~= nil)
+  assert(patched[1]!.method == "PATCH" and patched[1]!.url == "https://api.github.com/repos/whilp/scratch/releases/9",
+    patched[1]!.url)
+  assert(patched[1]!.body["draft"] == false, (Json.encode(patched[1]!.body)))
+  local _, taken = Github.create_release("t", repo, { tag = "v1" }, fake({ { status = 422,
+    body = '{"message": "Validation Failed", "errors": [{"resource": "Release", "code": "already_exists", "field": "tag_name"}]}' } }, {}))
+  assert(taken ~= nil and taken.code == 422 and tostring(taken):find("already_exists", 1, true) ~= nil, tostring(taken))
+  local asked: mut {Sent} = {}
+  local _, untagged = Github.create_release("t", repo, { tag = "" }, fake({}, asked))
+  assert(untagged ~= nil and #asked == 0, tostring(untagged))
+end
+
+--- What an upload sent: its method, URL, headers and raw body.
+local record Upload
+  method: string
+  url: string
+  headers: {string:string}
+  body: string
+end
+
+--- Options whose `request` answers with `status` and `body`, keeping each request in `uploads`.
+local function uploading(status: integer, body: string, uploads: mut {Upload}, api?: string): Github.Options
+  return { timeout_ns = Clock.seconds(5), api = api, request = function(method: string, url: string,
+                                                                        how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+    uploads[#uploads + 1] = { method = method, url = url, headers = how.headers or {}, body = how.body or "" }
+    assert(how.follow == false, "an upload follows no redirect")
+    return { status = status, body = body, headers = {} }
+  end }
+end
+
+--- An asset is uploaded to the upload host of the repository's API, at
+--- the release's id, never at the `upload_url` the reply named; its name
+--- is escaped, and a name the release holds fails with GitHub's 422.
+local function test_upload_asset_goes_to_the_upload_host_by_id()
+  local repo = assert(Github.repository(REPO))
+  local release = assert(Github.latest_release("", repo, fake({ { status = 200,
+    body = (release_json("v1", true):gsub("https://uploads%.github%.com", "https://evil.test")) } }, {})))
+  local uploads: mut {Upload} = {}
+  local asset = assert(Github.upload_asset("ghs_x", repo, release, "a b&c.tar", "bytes",
+    uploading(201, asset_json(5, "a.b.c.tar"), uploads)))
+  assert(asset.id == 5 and asset.name == "a.b.c.tar")
+  local one = uploads[1]!
+  assert(one.method == "POST" and one.url == "https://uploads.github.com/repos/whilp/scratch/releases/9/assets?name=a%20b%26c.tar",
+    one.url)
+  assert(one.headers["Authorization"] == "Bearer ghs_x" and one.headers["Content-Type"] == "application/octet-stream")
+  assert(one.body == "bytes")
+  local _ = Github.upload_asset("t", repo, release, "x.json", "{}", uploading(201, asset_json(6, "x.json"), uploads),
+    "application/json")
+  assert(uploads[2]!.headers["Content-Type"] == "application/json")
+  local enterprise = assert(Github.repository("https://git.example.com/a/b", { "git.example.com" }))
+  local _ = Github.upload_asset("t", enterprise, release, "x", "", uploading(201, asset_json(7, "x"), uploads))
+  assert(uploads[3]!.url == "https://git.example.com/api/uploads/repos/a/b/releases/9/assets?name=x", uploads[3]!.url)
+  local _ = Github.upload_asset("t", repo, release, "x", "", uploading(201, asset_json(8, "x"), uploads, "http://api.test/"))
+  assert(uploads[4]!.url == "http://uploads.test/repos/whilp/scratch/releases/9/assets?name=x", uploads[4]!.url)
+  -- An Enterprise host named api.* keeps its uploads on itself.
+  local api_named = assert(Github.repository("https://API.corp.test/a/b", { "api.corp.test" }))
+  local _ = Github.upload_asset("t", api_named, release, "x", "", uploading(201, asset_json(9, "x"), uploads))
+  assert(uploads[5]!.url == "https://api.corp.test/api/uploads/repos/a/b/releases/9/assets?name=x", uploads[5]!.url)
+  local _ = Github.upload_asset("t", repo, release, "x", "", uploading(201, asset_json(9, "x"), uploads,
+    "https://api.github.test:8443/v1"))
+  assert(uploads[6]!.url == "https://uploads.github.test:8443/v1/repos/whilp/scratch/releases/9/assets?name=x",
+    uploads[6]!.url)
+  for _, root in ipairs({ "https://u:p@api.github.com", "https://api.x@evil.test", "https://api.github.com/?q" }) do
+    local before = #uploads
+    local _, odd = Github.upload_asset("t", repo, release, "x", "", uploading(201, asset_json(9, "x"), uploads, root))
+    assert(odd ~= nil and #uploads == before, root)
+  end
+  local _, held = Github.upload_asset("t", repo, release, "x", "", uploading(422,
+    '{"message": "Validation Failed", "errors": [{"resource": "ReleaseAsset", "code": "already_exists", "field": "name"}]}',
+    uploads))
+  assert(held ~= nil and held.code == 422 and tostring(held):find("holds an asset named x", 1, true) ~= nil, tostring(held))
+  local count = #uploads
+  local _, unnamed = Github.upload_asset("t", repo, release, "", "", uploading(201, "{}", uploads))
+  assert(unnamed ~= nil and #uploads == count, tostring(unnamed))
+  local leaky: Github.Options = { timeout_ns = Clock.seconds(1),
+    request = function(_: string, _: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+      return nil, Failure.new("refused " .. tostring((how.headers or {})["Authorization"]))
+    end }
+  local _, scrubbed = Github.upload_asset("ghs_SECRET", repo, release, "x", "", leaky)
+  assert(tostring(scrubbed):find("refused Bearer <token>", 1, true) ~= nil, tostring(scrubbed))
+end
+
+--- An asset is deleted by its id; GitHub answers 204, and any other
+--- status fails with it as the code.
+local function test_delete_asset_by_id()
+  local repo = assert(Github.repository(REPO))
+  local asset: Github.Asset = { id = 5, name = "x", api_url = "https://evil.test/5", download_url = "", size = 0,
+    state = "uploaded", content_type = "" }
+  local uploads: mut {Upload} = {}
+  assert(Github.delete_asset("ghs_x", repo, asset, uploading(204, "", uploads)))
+  assert(uploads[1]!.method == "DELETE" and uploads[1]!.url == "https://api.github.com/repos/whilp/scratch/releases/assets/5",
+    uploads[1]!.url)
+  local _, gone = Github.delete_asset("t", repo, asset, uploading(404, '{"message": "Not Found"}', uploads))
+  assert(gone ~= nil and gone.code == 404, tostring(gone))
+end
