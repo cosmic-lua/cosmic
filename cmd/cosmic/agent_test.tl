@@ -399,6 +399,15 @@ local function test_the_sandbox_on_the_command_line()
   local held = cli({ "policy" }, { XDG_DATA_HOME = assert(Fs.absolute(".")) .. "/data" }, {})
   assert(held.code == Flags.REFUSED and held.err:find("keeps its sessions", 1, true) ~= nil, held.err)
   assert(not assert(Fs.status(assert(Fs.absolute(".")) .. "/data/cosmic")).exists, "a refused run makes no data directory")
+  -- A session under --sandbox write with no data directory to keep its
+  -- .git's lock and snapshot in is refused: it could take nothing aside at
+  -- its end; `policy` runs no command, and shows the policy.
+  local file = scratch() .. "/file"
+  assert(Fs.write(file, "x"))
+  local nowhere: {string: string} = { ANTHROPIC_API_KEY = "k", XDG_DATA_HOME = file .. "/data" }
+  local unkept = cli({ "ask", "--sandbox", "write", "x" }, nowhere, {})
+  assert(unkept.code == Flags.REFUSED and unkept.err:find("keeps what it takes aside", 1, true) ~= nil, unkept.err)
+  assert(cli({ "policy" }, nowhere, {}).out:find("grants", 1, true) ~= nil)
   local before = cli({ "sessions" }, KEYED, {})
   local refused = cli({ "ask", "--grant", "/no/such/path", "x" }, KEYED, {})
   assert(refused.code == Flags.REFUSED and cli({ "sessions" }, KEYED, {}).out == before.out, refused.err)
