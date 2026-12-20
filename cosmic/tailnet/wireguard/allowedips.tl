@@ -1,7 +1,7 @@
 --- WireGuard's AllowedIPs: IP prefixes, each held by one peer, which the
 --- longest prefix that holds a destination routes it by. A peer is named
 --- by a string (its public key). Prefixes are the bytes of an address
---- and a length; [`AllowedIps.prefix`] reads them from text.
+--- and a length, which internal.cosmic.ip reads from text.
 ---
 --- A lookup tries each prefix length in use, longest first, as one table
 --- lookup each, so it costs the number of distinct lengths, not of
@@ -9,25 +9,7 @@
 
 local Ip = require("internal.cosmic.ip")
 
---- A prefix: an address's bytes (4 or 16), host bits zeroed, and its
---- length in bits.
-local record Prefix
-  bytes: string
-  bits: integer
-end
-
---- The address `bytes` cut to its first `bits` bits, the rest zero.
-local function mask(bytes: string, bits: integer): string
-  local whole = bits // 8
-  local rest = bits % 8
-  local out = bytes:sub(1, whole)
-  if rest > 0 then
-    local byte = string.byte(bytes, whole + 1)!
-    out = out .. string.char(byte & (0xff << (8 - rest)) & 0xff)
-    whole = whole + 1
-  end
-  return out .. string.rep("\0", #bytes - whole)
-end
+local type Prefix = Ip.Prefix
 
 --- One family's prefixes.
 local record Family
@@ -102,7 +84,7 @@ local class Table
     local family = self.families[#address]
     if family == nil then return nil end
     for _, bits in ipairs(family.lengths) do
-      local peer = family.by_bits[bits]![mask(address, bits)]
+      local peer = family.by_bits[bits]![Ip.mask(address, bits)]
       if peer ~= nil then return peer end
     end
     return nil
@@ -122,30 +104,6 @@ function AllowedIps.new(): Table
     families = { [4] = { by_bits = {}, lengths = {} }, [16] = { by_bits = {}, lengths = {} } },
     owned = {},
   }
-end
-
---- The prefix `text` names: a numeric address and a length
---- (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), or an address alone for
---- the whole of it. Host bits past the length are zeroed. Nil where it
---- is none.
-function AllowedIps.prefix(text: string): Prefix?
-  local host, length = text:match("^([^/]+)/(%d+)$")
-  if host == nil then host = text end
-  local parsed = Ip.address(host)
-  if parsed == nil then return nil end
-  local bytes = string.char(table.unpack(parsed))
-  local bits = #bytes * 8
-  if length ~= nil then
-    if #length > 3 then return nil end
-    bits = math.tointeger(tonumber(length))!
-    if bits > #bytes * 8 then return nil end
-  end
-  return { bytes = mask(bytes, bits), bits = bits }
-end
-
---- Whether `prefix` holds the address `address` (4 or 16 bytes).
-function AllowedIps.contains(prefix: Prefix, address: string): boolean
-  return #address == #prefix.bytes and mask(address, prefix.bits) == prefix.bytes
 end
 
 return AllowedIps
