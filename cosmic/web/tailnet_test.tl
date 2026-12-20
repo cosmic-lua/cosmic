@@ -43,8 +43,8 @@ end
 --- A whois that knows WILL and DB, this node at 100.64.0.1 (WILL's own
 --- node), fails for 100.64.0.99, and says any
 --- other address is no peer's, noting each address it is asked.
-local function stand_in(seen: Seen): function(string): (Tailscale.WhoIs | false) | (nil, Failure)
-  return function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+local function stand_in(seen: Seen): function(address: string, service?: string): (Tailscale.WhoIs | false) | (nil, Failure)
+  return function(address: string, _?: string): (Tailscale.WhoIs | false) | (nil, Failure)
     seen.asked[#seen.asked + 1] = address
     if address == "100.64.0.2" then return WILL end
     if address == "100.64.0.3" then return DB end
@@ -319,32 +319,99 @@ local function test_serve_headers_name_who_asked_at_the_apps_own_socket()
 end
 
 --- At the socket `socket` names, which a Serve configuration filed
---- outside the app passes requests to, the daemon's headers name who
---- asked, without `serve`, but grant no capabilities; one that Funnel
---- brought has none, and one from this node's own address none either.
---- Another unix socket names nobody, and an empty path is refused.
-local function test_serve_headers_name_who_asked_at_the_socket_named()
+--- outside the app passes requests to, who asked is the whois of the
+--- last X-Forwarded-For entry, a person's node or a tagged one, with
+--- its capabilities; the identity headers are never read. No header,
+--- this node's own address, or Funnel names nobody, and a daemon that
+--- cannot be asked is 503. Another unix socket names nobody.
+local function test_whois_names_who_asked_at_the_socket_named()
   local seen = new_seen()
   local named, side = Net.unix("/run/user/999/app.sock"), Net.unix("")
   local app = app_of(seen, { whois = stand_in(seen), socket = named.path })
   -- Capabilities the app's own socket forwards count only there.
   app.serve_socket, app.serve_caps = "/run/app/s", { "example.com/cap/admin" }
   local client = Web.test_client(app)
-  local who = { ["Tailscale-User-Login"] = "rene@example.com", ["Tailscale-User-Name"] = "Rene",
-    ["Tailscale-App-Capabilities"] = '{"example.com/cap/admin":[{}]}' }
-  local home = client:get("/", { peer = side, listener = named, headers = who })
-  assert(home.body == "rene@example.com Rene serve - tagged=false", home.body)
-  assert(client:get("/admin", { peer = side, listener = named, headers = who }).status == 403)
-  assert(client:get("/", { peer = side, listener = Net.unix("/run/user/999/other.sock"), headers = who }).status == 403)
-  -- The loopback is not the socket: without `serve` its headers are anyone's.
-  assert(client:get("/", { peer = Net.tcp("127.0.0.1", 50000), headers = who }).status == 403)
-  local funneled = client:get("/", { peer = side, listener = named,
-    headers = { ["Tailscale-Funnel-Request"] = "?1", ["Tailscale-User-Login"] = "forged@example.com" } })
-  assert(funneled.status == 403, tostring(funneled.status))
-  local own = { ["Tailscale-User-Login"] = "rene@example.com", ["X-Forwarded-For"] = "100.64.0.1" }
-  assert(client:get("/", { peer = side, listener = named, headers = own }).status == 403)
-  local ok, why = pcall(Web.tailnet, { socket = "" })
-  assert(not ok and tostring(why):find("socket", 1, true) ~= nil, tostring(why))
+  local function get(path: string, headers: {string:string}, listener?: Net.Address): Web.TestResponse
+    return client:get(path, { peer = side, listener = listener or named, headers = headers })
+  end
+  -- The identity headers a client wrote, with X-Forwarded-For `from` where given.
+  local function forged(from?: string): {string:string}
+    local headers: mut {string:string} = { ["Tailscale-User-Login"] = "rene@example.com",
+      ["Tailscale-User-Name"] = "Rene", ["Tailscale-App-Capabilities"] = '{"example.com/cap/admin":[{}]}' }
+    if from ~= nil then headers["X-Forwarded-For"] = from end
+    return headers
+  end
+  local will = forged("100.64.0.2")
+  local home = get("/", will)
+  assert(home.body == "will@example.com Will whois laptop.tail1234.ts.net tagged=false", home.body)
+  assert(get("/admin", will).status == 200)
+  -- A tagged node, which the headers cannot name, is its node; DB has no grant.
+  local db = { ["X-Forwarded-For"] = "100.64.0.3" }
+  local tagged = get("/", db)
+  assert(tagged.body == "tagged-devices Tagged Devices whois db.tail1234.ts.net tagged=true", tagged.body)
+  assert(get("/admin", db).status == 403)
+  -- The daemon appends the true peer: only the last entry counts, unmapped.
+  assert(get("/", { ["X-Forwarded-For"] = "100.64.0.2, 100.64.0.3" }).body:find("^tagged%-devices") ~= nil)
+  assert(get("/", { ["X-Forwarded-For"] = "100.64.0.3,::ffff:100.64.0.2" }).body:find("^will@") ~= nil)
+  -- Headers alone name nobody, and nor does this node's own address or Funnel.
+  assert(get("/", forged()).status == 403)
+  assert(get("/", forged("100.64.0.1")).status == 403)
+  assert(get("/", { ["X-Forwarded-For"] = "192.0.2.7" }).status == 403)
+  assert(get("/", { ["X-Forwarded-For"] = "100.64.0.2", ["Tailscale-Funnel-Request"] = "?1" }).status == 403)
+  assert(#seen.lines == 0, table.concat(seen.lines, "|"))
+  assert(get("/", { ["X-Forwarded-For"] = "100.64.0.99" }).status == 503)
+  assert(#seen.lines == 1 and assert(seen.lines[1]):find("refused", 1, true) ~= nil, table.concat(seen.lines, "|"))
+  -- Another socket, and the loopback without `serve`, name nobody.
+  assert(get("/", will, Net.unix("/run/user/999/other.sock")).status == 403)
+  assert(client:get("/", { peer = Net.tcp("127.0.0.1", 50000), headers = forged() }).status == 403)
+  -- Kept per address: the second ask of each was not made.
+  assert(table.concat(seen.asked, ",") == "100.64.0.2,100.64.0.3,100.64.0.1,192.0.2.7,100.64.0.99,127.0.0.1",
+    table.concat(seen.asked, ","))
+end
+
+--- With `service`, the whois at the socket asks for the capabilities
+--- granted at that Service, kept apart from the node's: here DB, which
+--- the node grants nothing, holds the admin capability at `svc:hub`.
+local function test_whois_at_a_service_takes_its_capabilities()
+  local asked: mut {string} = {}
+  local function whois(address: string, service?: string): (Tailscale.WhoIs | false) | (nil, Failure)
+    local line = address .. " " .. tostring(service)
+    asked[#asked + 1] = line
+    if address ~= "100.64.0.3" then return false end
+    if service == "svc:hub" then return { ...DB, caps = { ["example.com/cap/admin"] = {} } } end
+    return DB
+  end
+  local seen = new_seen()
+  local named = Net.unix("/run/hub/hub.sock")
+  local client = Web.test_client(app_of(seen, { whois = whois, socket = named.path, service = "svc:hub" }))
+  local db = { ["X-Forwarded-For"] = "100.64.0.3" }
+  assert(client:get("/admin", { peer = Net.unix(""), listener = named, headers = db }).status == 200)
+  -- A direct connection is asked about at the node.
+  assert(client:get("/admin", { peer = Net.tcp("100.64.0.3", 40000) }).status == 403)
+  assert(table.concat(asked, ",") == "100.64.0.3 svc:hub,100.64.0.3 nil", table.concat(asked, ","))
+end
+
+--- Options that cannot go together, or a Service's name that is none, raise.
+local function test_socket_options_that_cannot_be_raise()
+  local function whois(_: string, _?: string): (Tailscale.WhoIs | false) | (nil, Failure)
+    return false
+  end
+  Test.raises(function() local _ = Web.tailnet({ socket = "" }) end, "socket")
+  Test.raises(function() local _ = Web.tailnet({ service = "svc:hub" }) end, "service needs socket")
+  Test.raises(function() local _ = Web.tailnet({ socket = "/s", service = "hub" }) end, "svc:hub")
+  Test.raises(function() local _ = Web.tailnet({ socket = "/s", service = "svc:a.b" }) end, "svc:hub")
+  local ts = assert(Tailscale.connect({ socket = "/nonexistent/ts.sock" }))
+  Test.raises(function() local _ = Web.tailnet({ client = ts, whois = whois }) end, "one of node, whois and client")
+end
+
+--- `client` names the daemon asked: here one at a socket nobody serves,
+--- so a peer's request is 503, saying why.
+local function test_a_client_given_is_the_daemon_asked(tmp: string)
+  local seen = new_seen()
+  local ts = assert(Tailscale.connect({ socket = tmp .. "/none.sock", timeout_ns = Clock.seconds(5) }))
+  local client = Web.test_client(app_of(seen, { client = ts }))
+  assert(client:get("/", { peer = Net.tcp("100.64.0.2", 50123) }).status == 503)
+  assert(#seen.lines == 1 and assert(seen.lines[1]):find("none.sock", 1, true) ~= nil, table.concat(seen.lines, "|"))
 end
 
 --- The daemon names this node's owner in its headers for a request from
@@ -431,7 +498,7 @@ local function test_the_middleware_asks_a_daemon_in_the_requests_own_run(tmp: st
         timeout_ns = Clock.seconds(5) }))
       local seen = new_seen()
       local client = Web.test_client(app_of(seen, {
-        whois = function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+        whois = function(address: string, _?: string): (Tailscale.WhoIs | false) | (nil, Failure)
           return ts:whois(address)
         end,
       }))
@@ -584,6 +651,8 @@ local function test_a_node_names_who_came_in_at_its_own_listeners()
   local own = Net.tcp("100.64.0.1", 80)
   local node: StandInNode = { seen = seen, listener = own }
   local client = Web.test_client(app_of(seen, { node = node }))
+  -- The node's map knows nothing of the machine daemon's forwards.
+  Test.raises(function() local _ = Web.tailnet({ node = node, socket = "/s" }) end, "node or socket")
   local will = Net.tcp("100.64.0.2", 50123)
   local home = client:get("/", { peer = will, listener = own })
   assert(home.status == 200 and home.body == "will@example.com Will whois laptop.tail1234.ts.net tagged=false",
@@ -598,5 +667,5 @@ local function test_a_node_names_who_came_in_at_its_own_listeners()
   assert(again.status == 200)
   assert(table.concat(seen.asked, ",") == "100.64.0.2,100.64.0.2", table.concat(seen.asked, ","))
   local ok, raised = pcall(Web.tailnet, { node = node, whois = stand_in(seen) })
-  assert(not ok and tostring(raised):find("node or whois", 1, true) ~= nil, tostring(raised))
+  assert(not ok and tostring(raised):find("one of node, whois and client", 1, true) ~= nil, tostring(raised))
 end

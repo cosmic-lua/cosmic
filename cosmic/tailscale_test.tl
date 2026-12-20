@@ -66,6 +66,9 @@ local PAIR <const> = "-----BEGIN EC PRIVATE KEY-----\nKEY\n-----END EC PRIVATE K
 local EVENTS <const> = '{"Version":"1.90.0","State":5}\n\n{"BrowseToURL":"https://login.example/a"}\n' ..
   '{"LoginFinished":{},"State":6}\n'
 
+--- The version the stand-in's status reports.
+local version = "1.90.0"
+
 --- The requests the stand-in saw, one line each: method, target and the
 --- headers that matter.
 local record Seen
@@ -85,6 +88,9 @@ local function answer(req: Server.Request): Server.Reply
     -- The node's own address, which the status lists.
     return { status = 200, body = WHOIS }
   end
+  if target == "/localapi/v0/whois?addr=100.64.0.3&svc_name=svc%3Ahub" then
+    return { status = 200, body = (TAGGED:gsub("}%s*$", ', "CapMap": {"example.com/cap/hub": null}}')) }
+  end
   if target == "/localapi/v0/whois?addr=100.64.0.4" then
     return { status = 403, body = "whois access denied\n" }
   end
@@ -95,7 +101,7 @@ local function answer(req: Server.Request): Server.Reply
     return { status = 404, body = "no match for IP:port\n" }
   end
   if target == "/localapi/v0/status" or target == "/localapi/v0/status?peers=false" then
-    return { status = 200, body = STATUS }
+    return { status = 200, body = (STATUS:gsub('"Version": "1%.90%.0"', '"Version": "' .. version .. '"')) }
   end
   if target == "/localapi/v0/prefs" then return { status = 200, body = PREFS } end
   if target == "/localapi/v0/cert/box.tail1234.ts.net?type=pair" then
@@ -229,6 +235,42 @@ local function test_whois_tells_a_stranger_from_a_daemon_that_is_not_there(tmp: 
     "nil true",
     "",
   }, "\n"), said)
+end
+
+--- With a Service's name, whois asks the daemon for the capabilities
+--- granted at that Service; a daemon too old to scope them (it would
+--- answer with the node's) is a Failure, and a name that is no
+--- Service's raises.
+local function test_whois_at_a_service_asks_for_its_capabilities(tmp: string)
+  local client = over_socket([[
+  local who, why = ts:whois("100.64.0.3", "svc:hub")
+  if who == nil then
+    say("nil " .. tostring(why))
+  elseif who ~= false then
+    say(who.node.name .. " hub=" .. tostring(who.caps["example.com/cap/hub"] ~= nil))
+  end
+  local ok, bad = pcall(function() local _, _ = ts:whois("100.64.0.3", "hub") end)
+  say(tostring(ok) .. " " .. tostring(tostring(bad):find("svc:hub", 1, true) ~= nil))
+]])
+  local old, old_seen = across(tmp, Net.unix(tmp .. "/old.sock"), client)
+  assert(old == "nil tailscale: whois: the daemon (1.90.0) cannot scope capabilities to a Service: " ..
+      "it needs 1.100 or later\nfalse true\n", old)
+  assert(Array.at(old_seen, 1):find("^GET /localapi/v0/whois%?addr=100%.64%.0%.3&svc_name=svc%%3Ahub ") ~= nil, Array.at(old_seen, 1))
+  version = "1.100.0"
+  local new, _ = across(tmp, Net.unix(tmp .. "/new.sock"), client)
+  version = "1.90.0"
+  assert(new == "db.tail1234.ts.net hub=true\nfalse true\n", new)
+end
+
+--- A Service's name is `svc:` and one DNS label.
+local function test_service_names_are_svc_and_a_label()
+  for _, name in ipairs({ "svc:hub", "svc:a", "svc:web-2", "svc:" .. string.rep("a", 63) }) do
+    assert(Tailscale.service_name_ok(name), name)
+  end
+  for _, name in ipairs({ "hub", "svc:", "svc:-hub", "svc:hub-", "svc:a.b", "svc:a b", "svc:a/b",
+      "svc:" .. string.rep("a", 64), "SVC:hub", "tag:hub" }) do
+    assert(not Tailscale.service_name_ok(name), name)
+  end
 end
 
 --- The status lists this node and its peers in order of name, with the

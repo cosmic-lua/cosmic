@@ -131,6 +131,7 @@ local record WireSelf
 end
 
 local record WireMe
+  Version?: string
   Self?: WireSelf
 end
 
@@ -575,6 +576,27 @@ local function file_name_ok(name: string): boolean
   if name == "" or name == "." or name == ".." then return false end
   if name:match("%.partial$") ~= nil or name:match("%.deleted$") ~= nil then return false end
   return name:find("[%c/\\\127]") == nil
+end
+
+--- Whether `name` is a Tailscale Service's name: `svc:` and a DNS label
+--- (letters, digits and inner hyphens, 63 at most), as the daemon takes it.
+local function service_name_ok(name: string): boolean
+  if type(name) ~= "string" then return false end
+  local label = name:match("^svc:(.*)$")
+  if label == nil or #label < 1 or #label > 63 then return false end
+  return label:find("^[%w-]+$") ~= nil and label:sub(1, 1) ~= "-" and label:sub(-1) ~= "-"
+end
+
+--- Whether a daemon of `version` (`1.100.0`, `1.102.0-t1234`) scopes a
+--- whois's capabilities to a Service (`svc_name`, 1.100 and later). A
+--- version that cannot be read does not.
+local function scopes_services(version?: string): boolean
+  if version == nil then return false end
+  local major, minor = version:match("^(%d+)%.(%d+)")
+  if major == nil or minor == nil then return false end
+  local a, b = math.tointeger(tonumber(major)), math.tointeger(tonumber(minor))
+  if a == nil or b == nil then return false end
+  return a > 1 or (a == 1 and b >= 100)
 end
 
 local function whois_of(wire: WireWhoIs, own: boolean): WhoIs
@@ -1333,10 +1355,23 @@ local class Client is Types.Source
   --- be asked or its response cannot be read. A result whose `own` is
   --- true names this node itself: some process on this machine
   --- connected, and the owner in `user` is not who asked.
-  -- TODO: take the daemon's `svc_name` and `proto` once a server can host
-  -- a Tailscale Service, whose grants scope the CapMap to it.
-  function whois(self, address: string): (WhoIs | false) | (nil, Failure)
-    local answer = ok(self.endpoint, self.timeout_ns, "GET", "/localapi/v0/whois?addr=" .. Url.escape(address))
+  ---
+  --- With `service` (`svc:hub`), `caps` are the grants that apply to the
+  --- peer at that Tailscale Service this node hosts, not at the node: a
+  --- grant whose `dst` is the Service shows only there. A daemon older
+  --- than 1.100 ignores the ask and answers with the node's grants, so
+  --- such a daemon is a Failure instead. Raises where `service` is not
+  --- `svc:` and a DNS label.
+  -- TODO: take the daemon's `proto` where a server tells TCP from UDP.
+  function whois(self, address: string, service?: string): (WhoIs | false) | (nil, Failure)
+    local target = "/localapi/v0/whois?addr=" .. Url.escape(address)
+    if service ~= nil then
+      if not service_name_ok(service) then
+        error("tailscale: whois: service must be svc: and a DNS label (svc:hub)", 2)
+      end
+      target = target .. "&svc_name=" .. Url.escape(service)
+    end
+    local answer = ok(self.endpoint, self.timeout_ns, "GET", target)
     local text = answer.body
     if text == nil then
       if answer.status == 404 then return false end
@@ -1353,6 +1388,10 @@ local class Client is Types.Source
     if status_text == nil then return nil, Failure.new(mine.reason) end
     local status, unread = ME:decode_into(status_text)
     if status == nil then return nil, Failure.new("tailscale: status: " .. unread) end
+    if service ~= nil and not scopes_services(status.Version) then
+      return nil, Failure.new("tailscale: whois: the daemon (" .. tostring(status.Version) ..
+          ") cannot scope capabilities to a Service: it needs 1.100 or later")
+    end
     -- A node that cannot be told from this one is taken for it.
     local me = status.Self
     if me == nil or me.ID == "" or wire.Node.StableID == "" then
@@ -1784,6 +1823,12 @@ end
 --- any other, as [`Client.waiting_files`] does one the daemon lists.
 function Tailscale.file_name_ok(name: string): boolean
   return file_name_ok(name)
+end
+
+--- Whether `name` is a Tailscale Service's name, as [`Client.whois`]
+--- takes it: `svc:` and a DNS label (`svc:hub`).
+function Tailscale.service_name_ok(name: string): boolean
+  return service_name_ok(name)
 end
 
 --- A proof's endpoint, and whether the app's user holds its port.
