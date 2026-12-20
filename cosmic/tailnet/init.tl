@@ -99,10 +99,10 @@ local HYBRID_VERSION <const> = 152
 local DISABLE_HYBRID <const> = "https://tailscale.com/cap/disable-hybrid-handshakes"
 --- How long the map poll waits before it connects again after a
 --- failure, at first and at most, doubling between.
-local RETRY_FIRST_NS <const> = 1000000000
-local RETRY_MOST_NS <const> = 60 * 1000000000
+local RETRY_FIRST_NS <const> = Clock.seconds(1)
+local RETRY_MOST_NS <const> = Clock.seconds(60)
 --- How long the map poll's login waits on control, before a person.
-local LOGIN_WAIT_NS <const> = 30 * 1000000000
+local LOGIN_WAIT_NS <const> = Clock.seconds(30)
 --- The names a node keeps in its store.
 local MACHINE <const> = "machine"
 local NODE <const> = "node"
