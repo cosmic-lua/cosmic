@@ -289,6 +289,21 @@ local function error_name(code: integer): string
   return ERROR_NAMES[code] or ("error 0x%x"):format(code)
 end
 
+local SHOWN_MOST <const> = 200
+
+--- The server's own bytes as a failure may carry them: control bytes,
+--- bytes past ASCII (UTF-8 C1 controls and bidi overrides among them) and
+--- the backslash written as `\xHH`, so that none moves a terminal, starts
+--- a forged log line or reads as an escape; cut to SHOWN_MOST bytes.
+local function shown(text: string): string
+  local cut = text:sub(1, SHOWN_MOST)
+  local escaped = cut:gsub("[%c\\\128-\255]", function(c: string): string
+    return ("\\x%02x"):format(c:byte()!)
+  end)
+  if #text > SHOWN_MOST then escaped = escaped .. "..." end
+  return escaped
+end
+
 local SETTINGS_HEADER_TABLE_SIZE <const> = 0x1
 local SETTINGS_ENABLE_PUSH <const> = 0x2
 local SETTINGS_MAX_CONCURRENT_STREAMS <const> = 0x3
@@ -703,7 +718,9 @@ local function field_map(fields: {Hpack.Field}, from: integer): ({string: string
     if name:sub(1, 1) == ":" then
       return nil, "a pseudo-header follows a field, or is not :status"
     end
-    if not Fields.token(name) then return nil, ("a field's name, %q, is no token"):format(name) end
+    if not Fields.token(name) then
+      return nil, "a field's name, " .. shown(name) .. ", is no token"
+    end
     if name:find("[A-Z]") then return nil, "a field's name holds an uppercase letter" end
     -- Go's transport refuses the same bytes (httpguts.ValidHeaderFieldValue).
     if Fields.controls(value) then
@@ -747,7 +764,7 @@ local function on_headers(c: Connection, x: H2.Exchange, fields: {Hpack.Field}, 
     end
     local status = first.value:match("^[1-5]%d%d$") and math.tointeger(tonumber(first.value))
     if status == nil or status == 101 then
-      stream_error(c, x, H2.PROTOCOL_ERROR, "a response's :status is " .. first.value)
+      stream_error(c, x, H2.PROTOCOL_ERROR, "a response's :status is " .. shown(first.value))
       return
     end
     local map, why = field_map(fields, 2)
@@ -768,7 +785,7 @@ local function on_headers(c: Connection, x: H2.Exchange, fields: {Hpack.Field}, 
     if length ~= nil and x.method ~= "HEAD" and status ~= 204 and status ~= 304 then
       local n = length:match("^%d+$") and math.tointeger(tonumber(length))
       if n == nil then
-        stream_error(c, x, H2.PROTOCOL_ERROR, "a content-length is " .. length)
+        stream_error(c, x, H2.PROTOCOL_ERROR, "a content-length is " .. shown(length))
         return
       end
       x.content_length = n
@@ -926,7 +943,7 @@ local function on_goaway(c: Connection, f: H2.Frame): Fault?
   local debug = f.payload:sub(9)
   c.goaway = true
   local words = "h2: the server sent GOAWAY (" .. error_name(code) .. ")"
-  if debug ~= "" then words = words .. ": " .. debug end
+  if debug ~= "" then words = words .. ": " .. shown(debug) end
   local refused = Failure.coded(words .. "; the stream was not processed", H2.REFUSED_STREAM)
   for id, x in pairs(c.streams) do
     if id > last then fail_exchange(c, x, refused) end

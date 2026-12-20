@@ -144,7 +144,7 @@ end
 --- The IPv4 header of `packet`, nil and why where it is none: too short,
 --- a header length or total length that does not fit, a bad header
 --- checksum, a fragment (one with more to come or an offset), which
---- nothing here reassembles, or a source route.
+--- nothing here reassembles, a malformed option, or a source route.
 local function parse4(packet: string): (Packet.Header) | (nil, string)
   local n = #packet
   if n < 20 then return nil, "shorter than an IPv4 header" end
@@ -164,9 +164,12 @@ local function parse4(packet: string): (Packet.Header) | (nil, string)
       at = at + 1
     else
       if kind == 131 or kind == 137 then return nil, "an IPv4 source route" end
-      if at + 1 > ihl then break end
+      -- An option that runs past the header hides what follows it, a
+      -- source route too: it is dropped, as Linux's ip_options_compile
+      -- drops one.
+      if at + 1 > ihl then return nil, "a malformed IPv4 option" end
       local len = string.byte(packet, at + 1)!
-      if len < 2 then break end
+      if len < 2 or at + len - 1 > ihl then return nil, "a malformed IPv4 option" end
       at = at + len
     end
   end
