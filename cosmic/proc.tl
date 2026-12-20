@@ -100,6 +100,7 @@ Proc.NO_ARTIFACT = "this process has no artifact to start again"
 ---
 ---     local stamp = Proc.stamp()
 ---     print(if stamp ~= nil then stamp.version else "unstamped" end)
+--- @entry a program built with `cosmic build --stamp` calls it to name its version
 function Proc.stamp(): Proc.Stamp?
   -- Required here, not at load: cosmic.store brings SQLite, which most users of Proc never need.
   local value = require("cosmic.store").meta("commit_stamp")
