@@ -190,7 +190,8 @@ end
 
 --- [`Child.relaunch_command`] puts a source run's script between the
 --- relaunch's words and the caller's, and starts the child where the
---- program started unless the caller names a directory; a built
+--- program started unless the caller names a directory or leaves the
+--- script out, as [`Test.cosmic`] does; a built
 --- program's command line has no script and keeps the caller's
 --- directory, nil included.
 local function test_relaunch_command_runs_a_source_run_s_script_again()
@@ -204,6 +205,12 @@ local function test_relaunch_command_runs_a_source_run_s_script_again()
         assert(opts.fds)[254] == 7)
     local _, elsewhere = assert(Child.relaunch_command({}, { timeout_ns = -1, cwd = "/w" }))
     assert(elsewhere.cwd == "/w")
+    -- Without the script, the command starts cosmic itself: Test.cosmic's.
+    local bare, bare_opts = assert(Child.relaunch_command({ "x" }, { timeout_ns = -1 }, false))
+    assert(table.concat(bare, " ") == "/cache/core-x --artifact /a x" and bare_opts.cwd == nil, table.concat(bare, " "))
+    local tested = Test.cosmic({ "x" })
+    assert(table.concat(tested.argv, " ") == "/cache/core-x --artifact /a x" and tested.options.cwd == nil,
+      table.concat(tested.argv, " "))
     -- Held, the start relaunches the executable: the script still leads the words.
     local held = assert(Child.relaunch_command({ "x" }, { timeout_ns = -1, layers = { {} } }))
     assert(#held == 3 and held[1] == assert(Proc.executable()) and held[2] == "/tree/main.tl" and held[3] == "x",

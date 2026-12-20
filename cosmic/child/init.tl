@@ -4633,7 +4633,9 @@ end
 --- the program is as [`Proc.executable`] names it. Under a source run the
 --- relaunch's `script` goes before `words`, and the child starts in the
 --- relaunch's `cwd` where `opts.cwd` is nil, so it runs the same file in
---- the same tree.
+--- the same tree. With `script` false they are left out: the command
+--- starts cosmic itself, whose verbs a script drives (and a script that
+--- starts this program for a verb would otherwise start itself).
 ---
 --- The options are a copy of `opts`, its tables left as they were except
 --- `env` and `fds`. `env` is `opts.env` or, where it is nil, the whole of
@@ -4659,8 +4661,9 @@ end
 ---     local handle = assert(Child.start(argv, options))
 --- @param words the words after the program (and a source run's script)
 --- @param opts the options to start it with
+--- @param script false to leave a source run's script and `cwd` out
 --- @return the command line and options to hand [`Child.start`] or [`Child.run`]
-function Child.relaunch_command(words: {string}, opts: Options): ({string}, Options) | (nil, Failure)
+function Child.relaunch_command(words: {string}, opts: Options, script?: boolean): ({string}, Options) | (nil, Failure)
   local held = opts.policy ~= nil or opts.layers ~= nil
   if held and opts.env ~= nil then
     error("child: relaunch_command: env beside a policy: the policy's env and set_env are the " ..
@@ -4680,9 +4683,9 @@ function Child.relaunch_command(words: {string}, opts: Options): ({string}, Opti
     if executable == nil then return nil, why end
     argv[1] = executable
   end
-  local script = if relaunch ~= nil then relaunch.script else nil end
-  if script ~= nil then
-    argv[#argv + 1] = script
+  local file = if relaunch ~= nil and script ~= false then relaunch.script else nil end
+  if file ~= nil then
+    argv[#argv + 1] = file
   end
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
@@ -4712,7 +4715,7 @@ function Child.relaunch_command(words: {string}, opts: Options): ({string}, Opti
     env = fresh
   end
   local cwd = opts.cwd
-  if cwd == nil and relaunch ~= nil and script ~= nil then
+  if cwd == nil and relaunch ~= nil and file ~= nil then
     cwd = relaunch.cwd
   end
   -- Field by field: a record has no copy that keeps its type. A field
