@@ -823,7 +823,7 @@
       defaults: {run: {"working-directory": "ci", shell: "leg-shell {0}"}},
       "runs-on": "ubuntu-24.04",
       # actions: to find and download the pull request's last failed try in
-      # the merge queue.
+      # the merge queue, and its base entry's run.
       permissions: {contents: "read", packages: "read", actions: "read"},
       "timeout-minutes": 60,
       env: {
@@ -853,7 +853,7 @@
           name: "restore the leg's verdicts",
           id: "verdicts",
           uses: "./.github/actions/leg-verdicts",
-          with: {host: "linux-x86_64-checked", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", runner: "ubuntu-24.04", tried: "queue-tried-verdicts-${{ matrix.name }}", shell: "leg-shell {0}"},
+          with: {host: "linux-x86_64-checked", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", runner: "ubuntu-24.04", tried: "queue-tried-verdicts-${{ matrix.name }}", base: "queue-tried-verdicts-${{ matrix.name }}", shell: "leg-shell {0}"},
         },
         {
           name: "restore compiles and parses",
@@ -917,8 +917,10 @@
           run: "cosmic-ci verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.setup.outputs.since || 'whole' }}",
         },
         # Read by this pull request's next try in the merge queue where
-        # the run fails, whether this job passed or failed: no other step
-        # relays these rows.
+        # the run fails, whether this job passed or failed, and by the
+        # same share of the entries built on this one (leg-verdicts' "find
+        # the merge queue's run of this entry's base", `base`): no other
+        # step relays these rows.
         {
           name: "upload what this try in the merge queue reached",
           if: "always() && github.event_name == 'merge_group' && steps.verdicts-trim.outputs.digest != ''",
@@ -984,7 +986,7 @@
       defaults: {run: {"working-directory": "ci", shell: "leg-shell {0}"}},
       "runs-on": "ubuntu-24.04",
       # actions: to find and download the pull request's last failed try in
-      # the merge queue.
+      # the merge queue, and its base entry's run.
       permissions: {contents: "read", packages: "read", actions: "read"},
       "timeout-minutes": 60,
       env: {
@@ -1013,7 +1015,7 @@
           name: "restore the leg's verdicts",
           id: "verdicts",
           uses: "./.github/actions/leg-verdicts",
-          with: {host: "linux-x86_64-checked-narrowing", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", runner: "ubuntu-24.04", tried: "queue-tried-verdicts-${{ matrix.name }}", shell: "leg-shell {0}"},
+          with: {host: "linux-x86_64-checked-narrowing", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", runner: "ubuntu-24.04", tried: "queue-tried-verdicts-${{ matrix.name }}", base: "queue-tried-verdicts-${{ matrix.name }}", shell: "leg-shell {0}"},
         },
         {
           name: "restore compiles and parses",
@@ -1052,8 +1054,10 @@
           run: "cosmic-ci verdicts-trim ${{ (job.status == 'success' || github.event_name == 'merge_group') && steps.setup.outputs.since || 'whole' }}",
         },
         # Read by this pull request's next try in the merge queue where
-        # the run fails, whether this job passed or failed: no other step
-        # relays these rows.
+        # the run fails, whether this job passed or failed, and by the
+        # same share of the entries built on this one (leg-verdicts' "find
+        # the merge queue's run of this entry's base", `base`): no other
+        # step relays these rows.
         {
           name: "upload what this try in the merge queue reached",
           if: "always() && github.event_name == 'merge_group' && steps.verdicts-trim.outputs.digest != ''",

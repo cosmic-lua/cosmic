@@ -761,6 +761,11 @@ A leg's `product` and `portable` jobs read their leg's
 the portable suite keys a sealed test as the native suite does, so some
 11k of its 12.7k tests stand on the native suite's rows, and it runs the
 1.6k or so that run the portable artifact itself.
+Each checked and narrowing share takes in the same share's
+`queue-tried-verdicts-<job>` from its entry's base run
+(`driver.tl queue-base-run`). A test's share turns on its id alone
+(`internal/build/test.tl`'s `dealt`), so the same share holds the same
+tests.
 The queue's format job, where its check passed, seals the memo of the
 tree checks (the shared rows of `internal/build/check_memo.tl`, in the cache
 directory: `driver.tl checks-seal` keeps the rows the run used, in one
