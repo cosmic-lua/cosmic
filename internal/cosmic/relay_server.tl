@@ -863,6 +863,10 @@ local function judged(sniff: Sniff, seen: Wire.Hello, requested: string): boolea
   end
   if seen.status == "no_sni" then
     if sniff.strict and sniff.kind == "name" then
+      if seen.reason ~= nil then
+        return false, ("refused %s on a TLS port, which carries no server name: the relay matches it to %s, so " ..
+          "the client must send a TLS ClientHello with SNI"):format(seen.reason!, requested)
+      end
       return false, ("refused a ClientHello with no server name on a TLS port: the relay matches it to %s, so " ..
         "the client must send SNI"):format(requested)
     end

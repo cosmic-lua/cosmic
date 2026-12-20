@@ -709,7 +709,8 @@ local function test_client_hello_says_what_is_not_tls()
     "CONNECT a.example:443 HTTP/1.1\r\n",
     "SSH-2.0-OpenSSH_9.6\r\n",
     "\0\0\0\0",
-    "\128\46\1\3\1\0\21\0\0\0\16",
+    "\128\46\2\3\1",
+    "\128\46\1\2\1",
     "\23\2hello",
     "\21x",
   }
@@ -727,6 +728,22 @@ local function test_client_hello_says_what_is_not_tls()
   assert(client_hello("").status == "more")
   assert(client_hello("\22").status == "more")
   assert(client_hello("\22\3\1").status == "more")
+end
+
+--- An SSLv2-format ClientHello is a hello with no server name, decided on
+--- its first four bytes, however they come.
+local function test_client_hello_sslv2_format_has_no_name()
+  local input = "\128\46\1\3\1\0\21\0\0\0\16"
+  for cut = 0, 3 do
+    assert(client_hello(input:sub(1, cut)).status == "more", tostring(cut))
+  end
+  for cut = 4, #input do
+    local r = client_hello(input:sub(1, cut))
+    assert(r.status == "no_sni" and r.consumed == 4 and (r.reason or ""):find("SSLv2", 1, true) ~= nil, tostring(cut))
+  end
+  local reader = Wire.hello_reader()
+  assert(reader:feed("\128").status == "more" and reader:feed("\46\1").status == "more")
+  assert(reader:feed("\3").status == "no_sni")
 end
 
 --- A TLS record that is no handshake, first: a server may skip it (an
