@@ -14,6 +14,7 @@ local ControlMap = require("cosmic.tailnet.control_map")
 local Derp = require("cosmic.tailnet.derp")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local H2 = require("cosmic.http.h2")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
@@ -51,6 +52,10 @@ local record Known
   mut expired: boolean
   --- The endpoints it last told control.
   mut endpoints: {string}
+  --- The ServicesHash of its Hostinfo control last read; "" for none.
+  mut services_hash: string
+  --- The addresses of each service control approved it to host.
+  mut vips: {string: {string}}
 end
 
 --- A node's open map stream.
@@ -88,6 +93,8 @@ local record World
   mut derp_json: string
   --- The MagicDNS names hostnames are given, where not the default.
   names: mut {string: string}
+  --- Each c2n answer to `GET /vip-services`, its body, in order.
+  vip_answers: mut {string}
 end
 
 --- A socket that hands each datagram to the socket of the peer it is for.
@@ -153,7 +160,7 @@ end
 local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, expired = {}, unnamed = 0, hang = false,
-    limits = {}, silent = false, names = {},
+    limits = {}, silent = false, names = {}, vip_answers = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
       '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[{"Dsts":["100.64.0.0/10"],' ..
@@ -184,7 +191,36 @@ local function node_json(n: Known): string
     fields["Endpoints"] = endpoints
   end
   if n.disco ~= "" then fields["DiscoKey"] = TailKey.public_text("disco", n.disco) end
+  if next(n.vips) ~= nil then
+    -- The node hosts services: their addresses are its AllowedIPs too,
+    -- and its own map names them under `service-host`.
+    local allowed: mut {Json.Value} = { ("100.64.0.%d/32"):format(n.id), ("fd7a:115c:a1e0::%d/128"):format(n.id) }
+    local mapping: mut {string: Json.Value} = {}
+    for name, addresses in pairs(n.vips) do
+      local list: mut {Json.Value} = {}
+      for _, a in ipairs(addresses) do
+        list[#list + 1] = a
+        allowed[#allowed + 1] = a .. (if a:find(":", 1, true) ~= nil then "/128" else "/32" end)
+      end
+      mapping[name] = list
+    end
+    fields["AllowedIPs"] = allowed
+    fields["CapMap"] = { ["service-host"] = { mapping } }
+  end
   return assert(Json.encode(fields))
+end
+
+--- The DNS records of every service a node hosts, as control sends them.
+local function service_records(world: World): string
+  local records: mut {string} = {}
+  for _, n in ipairs(world.known) do
+    for name, addresses in pairs(n.vips) do
+      for _, a in ipairs(addresses) do
+        records[#records + 1] = ('{"Name":"%s.example.ts.net.","Value":"%s"}'):format(name:sub(5), a)
+      end
+    end
+  end
+  return '{"ExtraRecords":[' .. table.concat(records, ",") .. ']}'
 end
 
 --- The whole map of the node whose key is `key`.
@@ -196,8 +232,8 @@ local function map_of(world: World, key: string): string
   end
   return ('{"Node":%s,"Peers":[%s],"Domain":"example.ts.net","DERPMap":' .. world.derp_json .. ',' ..
     '"UserProfiles":[{"ID":1,"LoginName":"alice@example.com","DisplayName":"Alice"},' ..
-    '{"ID":2,"LoginName":"bob@example.com","DisplayName":"Bob"}],"PacketFilter":%s}'):format(self_json,
-      table.concat(peers, ","), world.filter)
+    '{"ID":2,"LoginName":"bob@example.com","DisplayName":"Bob"}],"PacketFilter":%s,"DNSConfig":%s}'):format(
+      self_json, table.concat(peers, ","), world.filter, service_records(world))
 end
 
 local function known_by_key(world: World, key: string): Known?
@@ -217,6 +253,37 @@ local function changed(world: World, delta?: string)
       p.notifier:notify_all()
     end
   end
+end
+
+--- Control reads the ServicesHash of `n`'s Hostinfo; where it changed,
+--- asks the node for its services by c2n, and approves each active one,
+--- giving it addresses, as an auto-approver would.
+local function read_services(world: World, n: Known, opts: Control.MapOptions)
+  local hostinfo = opts.hostinfo or {}
+  local hash = hostinfo["ServicesHash"]
+  local now = if hash is string then hash else "" end
+  if now == n.services_hash then return end
+  n.services_hash = now
+  local on_c2n = assert(opts.on_c2n, "the node answers c2n")
+  local answer = on_c2n({ method = "GET", target = "/vip-services", protocol = "HTTP/1.1", headers = {},
+    values = {}, body = "" })
+  assert(answer.status == 200)
+  local body = assert(answer.body)
+  world.vip_answers[#world.vip_answers + 1] = body
+  local decoded, why = Json.decode(body)
+  if decoded == nil then error(tostring(why)) end
+  local o = assert(Json.object_of(decoded))
+  assert(o["ServicesHash"] == now)
+  local vips: mut {string: {string}} = {}
+  for i, v in ipairs(Json.array_of(o["VIPServices"]) or {}) do
+    local service = assert(Json.object_of(v))
+    local name = service["Name"]
+    if service["Active"] == true and name is string then
+      vips[name] = { ("100.100.%d.%d"):format(n.id, i), ("fd7a:115c:a1e0:ab12::%d:%d"):format(n.id, i) }
+    end
+  end
+  n.vips = vips
+  changed(world)
 end
 
 --- A client of the stand-in control.
@@ -274,7 +341,8 @@ local class FakeClient is Control.Client
     end
     if n == nil then
       n = { id = #world.known + 1, key = key, disco = "", hostname = opts.hostname, user = self.user,
-        tags = self.tags, machine = self.machine, name = world.names[opts.hostname], expired = false, endpoints = {} }
+        tags = self.tags, machine = self.machine, name = world.names[opts.hostname], expired = false, endpoints = {},
+        services_hash = "", vips = {} }
       world.known[#world.known + 1] = n
       changed(world)
     end
@@ -292,6 +360,7 @@ local class FakeClient is Control.Client
     world.pollers[#world.pollers + 1] = p
     self.open[#self.open + 1] = p
     changed(world)
+    read_services(world, n, opts)
     while not p.closed do
       while #p.queue > 0 and not world.silent do
         local text = table.remove(p.queue, 1)!
@@ -318,6 +387,7 @@ local class FakeClient is Control.Client
       end
       n.endpoints = endpoints
       changed(world)
+      read_services(world, n, opts)
     end
     return true
   end
@@ -635,6 +705,70 @@ local function eventually(cond: function(): boolean, what: string)
     assert(Clock.monotonic_ns() < deadline, "never: " .. what)
     local _, _ = Clock.sleep(Clock.ms(10))
   end
+end
+
+--- A tagged node hosts a Tailscale Service, as tsnet's ListenService:
+--- its Hostinfo carries the services' hash, control asks it for the list
+--- by c2n and gives the service addresses, and a peer reaches it there
+--- by the service's name; the list follows the listeners open, and a
+--- node that is not tagged is refused.
+local function test_a_tagged_node_hosts_a_service()
+  local world = new_world()
+  local host = Tailnet.new(options(world, "wiki-1", 2, { tags = { "tag:wiki" } }))
+  -- A listener made before the node is up waits for the service's addresses.
+  local listener <close> = assert(host:listen_service("svc:wiki", 80))
+  for _, bad in ipairs({ "wiki", "svc:", "svc:-wiki", "svc:wi.ki", "svc:" .. string.rep("a", 64) }) do
+    local none, why = host:listen_service(bad, 80)
+    assert(none == nil and why.message:find("no Tailscale Service name", 1, true) ~= nil, bad)
+  end
+  Poll.run(function()
+    assert(host:up(WAIT))
+    local alice = assert(Tailnet.start(options(world, "alice-laptop", 1), WAIT))
+    local one = '[{"Name":"svc:wiki","Ports":["tcp:80"],"Active":true}]'
+    eventually(function(): boolean return #world.vip_answers > 0 end, "control asked for the services")
+    assert(world.vip_answers[1] == ('{"VIPServices":%s,"ServicesHash":"%s"}'):format(one,
+      Hash.hex_sha256(one .. "\n")), world.vip_answers[1])
+    assert(host:service_fqdn("svc:wiki") == "wiki.example.ts.net")
+    eventually(function(): boolean return alice:lookup("wiki") ~= nil end, "the service's name in alice's map")
+    assert(alice:lookup("wiki") == "100.100.1.1", alice:lookup("wiki"))
+    for _, target in ipairs({ "wiki", "fd7a:115c:a1e0:ab12::1:1" }) do
+      local served = Poll.spawn(function()
+        local conn <close> = assert(listener:accept(WAIT))
+        local here = assert(conn.listener)
+        assert(host:owns(here), here.host)
+        local who, why = host:whois(assert(conn:peer()).host!)
+        assert(who ~= nil and who ~= false and who.node.host_name == "alice-laptop", tostring(why))
+        assert(conn:write("wiki at " .. here.host!))
+      end)
+      local conn <close> = assert(alice:dial(target, 80, { timeout_ns = WAIT }))
+      local got = conn:read()
+      local at = if target == "wiki" then "100.100.1.1" else target end
+      assert(got == "wiki at " .. at, tostring(got))
+      assert(served:join(WAIT))
+    end
+    -- The node's own addresses at the port are not the service's.
+    local own, why = alice:dial("wiki-1", 80, { timeout_ns = Clock.ms(300) })
+    assert(own == nil and why.message:find("refused", 1, true) ~= nil, tostring(why))
+    -- A second port joins the first in one range; closing both withdraws the service.
+    local second = assert(host:listen_service("svc:wiki", 81))
+    local two = '[{"Name":"svc:wiki","Ports":["tcp:80-81"],"Active":true}]'
+    eventually(function(): boolean
+      return world.vip_answers[#world.vip_answers]!:find(two, 1, true) ~= nil
+    end,
+      "the second port")
+    assert(second:close())
+    assert(listener:close())
+    eventually(function(): boolean
+      return world.vip_answers[#world.vip_answers] == '{"ServicesHash":""}'
+    end,
+      "the service withdrawn")
+    -- Only a tagged node hosts a service.
+    local refused, why2 = alice:listen_service("svc:wiki", 80)
+    assert(refused == nil and why2.message:find("tagged", 1, true) ~= nil, tostring(why2))
+    assert(next(world.known[2]!.vips) == nil)
+    alice:close()
+    host:close()
+  end)
 end
 
 --- A name of one label resolves under the node's own MagicDNS suffix
