@@ -48,6 +48,12 @@ local function test_a_certificate_with_bytes_after_it_is_refused()
   assert(Tls.leaf(as_pem(der)), "the certificate itself reads")
   local none, why = Tls.leaf(as_pem(der .. "\0"))
   assert(none == nil and tostring(why):find("^tls: the certificate: ") ~= nil, tostring(why))
+  -- A DNS name that holds a NUL is read whole, not cut short at the NUL. The read checks no signature,
+  -- so the name is changed in place, at the same length.
+  local at = assert(der:find("\x82\x09localhost", 1, true), "a.pem's dNSName localhost")
+  local nul = der:sub(1, at + 1) .. "good\0evil" .. der:sub(at + 11)
+  local name = assert(Tls.leaf(as_pem(nul))).names[1]
+  assert(name == "good\0evil", (tostring(name):gsub("%z", "\\0")))
 end
 
 local function test_a_load_serves_the_pairs_and_says_when_they_renew()
