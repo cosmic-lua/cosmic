@@ -199,8 +199,9 @@ local record Policy
     found: {string}
     --- What each of `found` is, by its path: its kind, device and inode
     --- (a link's target too) for a `.git`; for a `HEAD`, which of the
-    --- names git reads of a bare repository are beside it. Two that differ
-    --- are not the same repository.
+    --- names git reads of a bare repository are beside it; and for each,
+    --- what is at the gitdir and common dir it names. Two that differ are
+    --- not the same repository.
     identity: {string: string}
     --- The directories below it this process could not list, sorted.
     unlisted: {string}
@@ -282,11 +283,12 @@ local function first_line(text: string): string
   return line:match("^%s*(.-)%s*$") or ""
 end
 
---- The first line of the file at `path`, of its first 4 KB: nil where no
---- file is there. A link is not followed, and a FIFO, whose read would
---- wait for a writer, is no file.
-local function head_line(path: string): string?
-  local fd, _ = sys.open(path, sys.O_RDONLY | sys.O_NONBLOCK | sys.O_NOFOLLOW)
+--- The text git takes of the file at `path`, as it reads a `.git` file or
+--- a `commondir`: its first 4 KB, links followed, the line ends at its end
+--- dropped (git keeps any other space). Nil where no file is there; a
+--- FIFO, whose read would wait for a writer, is no file.
+local function git_file_text(path: string): string?
+  local fd, _ = sys.open(path, sys.O_RDONLY | sys.O_NONBLOCK)
   if fd == nil then return nil end
   local st, _ = sys.fstat(fd)
   local text: string? = nil
@@ -296,38 +298,55 @@ local function head_line(path: string): string?
   end
   local _, _ = sys.close(fd)
   if text == nil then return nil end
-  return first_line(text)
+  return (text:gsub("[\r\n]+$", ""))
 end
 
---- The path the line `named` of the file `file` names, absolute: a
---- relative one is relative to the file's directory. Nil where it names none.
+--- The path `named`, read from the file `file`, names, as git takes it:
+--- a relative one is relative to the directory `file` is named in, not
+--- where a link to it leads. Nil where it names none.
 local function named_in(file: string, named: string): string?
   if named == "" or named:find("\0", 1, true) ~= nil then return nil end
   return if named:sub(1, 1) == "/" then named else Fs.dirname(file) .. "/" .. named end
 end
 
---- The directories git reads a repository's config and hooks from past
---- `path`, a `.git` or a bare layout's directory (absolute): the gitdir a
---- `.git` file names ("gitdir: path"), and the common git dir that the
---- `commondir` in `path`, or in that gitdir, names. Each as named,
---- absolute, whether it is there or not.
-local function linked_dirs(path: string): {string}
-  local out: mut {string} = {}
-  local real, _ = sys.realpath(path)
-  if real == nil then return out end
-  local dir = real
-  if not is_dir(real) then
-    local line = head_line(real)
-    local named = if line ~= nil then line:match("^gitdir:%s*(.-)$") else nil end
-    local gitdir = if named ~= nil then named_in(real, named) else nil end
-    if gitdir == nil then return out end
-    out[#out + 1] = gitdir
+--- What git reads a repository's config and hooks from past `path`, a
+--- `.git` or a bare layout's directory (absolute).
+local record Linked
+  --- The gitdir a `.git` file names ("gitdir: path"), and the common git
+  --- dir the `commondir` in `path`, or in that gitdir, names: each as
+  --- named, absolute, whether it is there or not.
+  dirs: {string}
+  --- The `commondir` read, where it is a link: git reads what it leads to.
+  commondir: string?
+end
+
+--- What git reads past `path` ([`Linked`]).
+local function linked_of(path: string): Linked
+  local dirs: mut {string} = {}
+  local dir = path
+  if not is_dir(path) then
+    local text = git_file_text(path)
+    local gitdir = if text ~= nil and text:sub(1, 8) == "gitdir: " then named_in(path, text:sub(9)) else nil end
+    if gitdir == nil then return { dirs = dirs, commondir = nil } end
+    dirs[#dirs + 1] = gitdir
     dir = gitdir
   end
-  local line = head_line(dir .. "/commondir")
-  local common = if line ~= nil then named_in(dir .. "/commondir", line) else nil end
-  if common ~= nil then out[#out + 1] = common end
-  return out
+  local file = dir .. "/commondir"
+  local text = git_file_text(file)
+  local common = if text ~= nil then named_in(file, text) else nil end
+  if common ~= nil then dirs[#dirs + 1] = common end
+  local link, _ = sys.readlink(file)
+  return { dirs = dirs, commondir = if link ~= nil then file else nil end }
+end
+
+--- Whether git takes the directory `dir` for a git directory or a common
+--- one: a HEAD in it, or objects and refs.
+local function takes(dir: string): boolean
+  local function there(name: string): boolean
+    local st, _ = Fs.status(dir .. "/" .. name)
+    return st ~= nil and st.exists
+  end
+  return there("HEAD") or (there("objects") and there("refs"))
 end
 
 --- What git would find at the directory `dir`, which a `.git` file or a
@@ -345,13 +364,45 @@ local function linked_identity(dir: string): string
   return table.concat(present, " ")
 end
 
---- The identities ([`linked_identity`]) of the directories `path` links git to ([`linked_dirs`]), each after " | ".
+--- The identities ([`linked_identity`]) of the directories git reads past
+--- `path` ([`linked_of`]), each after " | ", and where a `commondir` is a
+--- link, what it leads to.
 local function linked_identities(path: string): string
+  local linked = linked_of(path)
   local out: mut {string} = {}
-  for _, dir in ipairs(linked_dirs(path)) do
+  for _, dir in ipairs(linked.dirs) do
     out[#out + 1] = " | " .. linked_identity(dir)
   end
+  if linked.commondir ~= nil then
+    local real, _ = sys.realpath(linked.commondir)
+    out[#out + 1] = " | commondir " .. tostring(real) .. " " .. (if real ~= nil then identity_of(real) else "" end)
+  end
   return table.concat(out)
+end
+
+--- What [`Policy.of`] caps of what git reads past `path` ([`linked_of`]),
+--- each by its real name, added to `caps`: each directory named that is
+--- there and that git takes ([`takes`]), and a `commondir` link's target.
+--- A directory that holds the working directory `root` is not capped
+--- whole, which would hold every write of the run: [`Policy.git_dirs`]
+--- finds `root` bare where git takes it so. Returns the directories
+--- named that are not there, or that git does not take yet.
+local function linked_caps(path: string, root: string, caps: mut {string}): {string}
+  local linked = linked_of(path)
+  local unheld: mut {string} = {}
+  for _, dir in ipairs(linked.dirs) do
+    local real, _ = sys.realpath(dir)
+    if real ~= nil and is_dir(real) and takes(real) then
+      if not Fs.within(root, real) then caps[#caps + 1] = real end
+    else
+      unheld[#unheld + 1] = dir
+    end
+  end
+  if linked.commondir ~= nil then
+    local real, _ = sys.realpath(linked.commondir)
+    if real ~= nil then caps[#caps + 1] = real end
+  end
+  return unheld
 end
 
 --- What git takes for a repository's own below `root`, root included,
@@ -446,7 +497,8 @@ function Policy.git_dirs(root: string, kept?: {string: boolean}): Policy.Reposit
 end
 
 --- The most repositories below the working directory a policy caps:
---- each is a cap, and a start holds a bounded number.
+--- each is up to four caps (with what it names), and a start holds a
+--- bounded number.
 local MOST_NESTED <const> = 64
 
 --- The refusals a sandbox's read-only hold gives a write: a read-only mount (Linux's own root), Landlock's and
@@ -713,17 +765,29 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   end
   if dotgit ~= nil and dotgit.exists then table.insert(repository, 1, root .. "/.git") end
   -- What a .git file or a commondir names is where git reads config and
-  -- hooks from: read alone too where it is there. The working
-  -- directory's own is not checked at the run's end, so one that names
-  -- what is not there yet, which a command could make, is refused.
+  -- hooks from: read alone too. The working directory's own is not
+  -- checked at the run's end, so one that names what git does not take
+  -- yet, which a command could make, is refused.
   if config.mode == "write" then
-    for _, dir in ipairs(linked_dirs(root .. "/.git")) do
+    -- Where a command may write: the working directory and what a grant opens to writes.
+    local writable: mut {string} = { root }
+    for _, g in ipairs(config.grants) do
+      if g.letters:find("[wc]") ~= nil then writable[#writable + 1] = reached(g.path) end
+    end
+    for _, dir in ipairs(linked_caps(root .. "/.git", root, repository)) do
+      local at = reached(dir)
+      for _, open in ipairs(writable) do
+        if Fs.within(at, open) then
+          return nil, root .. "/.git names " .. dir .. ", which is not a git directory, where a command could " ..
+            "make one, so a sandbox cannot hold it; remove " .. root .. "/.git, or run with --sandbox off"
+        end
+      end
+    end
+    for _, dir in ipairs(linked_of(root .. "/.git").dirs) do
       local real, _ = sys.realpath(dir)
-      if real ~= nil and is_dir(real) then
-        repository[#repository + 1] = real
-      elseif Fs.within(reached(dir), root) then
-        return nil, root .. "/.git names " .. dir .. ", which is not there, so a sandbox cannot hold it; make " ..
-          "it a repository, remove " .. root .. "/.git, or run with --sandbox off"
+      if real ~= nil and Fs.within(root, real) and takes(real) then
+        return nil, root .. "/.git names " .. dir .. ", which holds the working directory, so a sandbox cannot " ..
+          "hold it; run with --sandbox off"
       end
     end
   end
@@ -748,22 +812,12 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
             "or run with --sandbox off"
         end
         repository[#repository + 1] = real
-        -- What it names that is not there yet, a command could make: the
-        -- run's end takes the .git aside then ([`Policy.git_dirs`] identity).
-        for _, linked in ipairs(linked_dirs(real)) do
-          local linked_real, _ = sys.realpath(linked)
-          if linked_real ~= nil and is_dir(linked_real) then
-            repository[#repository + 1] = linked_real
-          end
-        end
+        -- What it names that git does not take yet, a command could make:
+        -- the run's end takes the .git aside then ([`Policy.git_dirs`]).
+        local _ = linked_caps(root .. "/" .. path, root, repository)
       else
         local dir = Fs.dirname(path)
-        for _, linked in ipairs(linked_dirs(if dir ~= "." and dir ~= "" then root .. "/" .. dir else root end)) do
-          local linked_real, _ = sys.realpath(linked)
-          if linked_real ~= nil and is_dir(linked_real) then
-            repository[#repository + 1] = linked_real
-          end
-        end
+        local _ = linked_caps(if dir ~= "." and dir ~= "" then root .. "/" .. dir else root end, root, repository)
         if dir ~= "." and dir ~= "" then
           repository[#repository + 1] = root .. "/" .. dir
         else
