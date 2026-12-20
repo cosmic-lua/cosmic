@@ -407,6 +407,7 @@ local function test_the_sandbox_on_the_command_line()
   local nowhere: {string: string} = { ANTHROPIC_API_KEY = "k", XDG_DATA_HOME = file .. "/data" }
   local unkept = cli({ "ask", "--sandbox", "write", "x" }, nowhere, {})
   assert(unkept.code == Flags.REFUSED and unkept.err:find("keeps what it takes aside", 1, true) ~= nil, unkept.err)
+  assert(not assert(Fs.status(".git")).exists, "a refused run leaves no .git it would never take away")
   assert(cli({ "policy" }, nowhere, {}).out:find("grants", 1, true) ~= nil)
   local before = cli({ "sessions" }, KEYED, {})
   local refused = cli({ "ask", "--grant", "/no/such/path", "x" }, KEYED, {})

@@ -227,9 +227,9 @@ local record Policy
     git_dirs: {string: string}
     --- The directories below `root` this process could not list then.
     closed: {string: boolean}
-    --- A line for each repository taken aside as the run began, which
-    --- a run that ended without letting go (killed, or out of memory)
-    --- left a command's ([`Policy.hold_git`]).
+    --- A line for each repository taken aside as the run began: one
+    --- made or changed since a run that ended without letting go
+    --- (killed, or out of memory) began ([`Policy.hold_git`]).
     left: {string}
   end
 end
@@ -964,8 +964,9 @@ local function read_snapshot(path: string): Snapshot?, string
   return { git_dirs = dirs, closed = closed }, ""
 end
 
---- Writes `snapshot` to `path` whole, or not at all.
-local function write_snapshot(path: string, snapshot: Snapshot): boolean, string
+--- Writes `snapshot` to a new file at `path`, whole or not at all: nil and
+--- a [`Failure`] with errno EEXIST where one is there.
+local function write_snapshot(path: string, snapshot: Snapshot): (true) | (nil, Failure)
   local lines: mut {string} = { SNAPSHOT }
   local names: mut {string} = {}
   for name, _ in pairs(snapshot.git_dirs) do
@@ -983,9 +984,7 @@ local function write_snapshot(path: string, snapshot: Snapshot): boolean, string
   for _, name in ipairs(names) do
     lines[#lines + 1] = "c\t" .. field(name)
   end
-  local wrote, why = Fs.write(path, table.concat(lines, "\n") .. "\n", 0x180)
-  if not wrote then return false, tostring(why) end
-  return true, ""
+  return Fs.write_new(path, table.concat(lines, "\n") .. "\n", 0x180)
 end
 
 --- What git takes for a repository's own below `root` now ([`Policy.git_dirs`]), as a snapshot.
@@ -1017,11 +1016,20 @@ local function aside(path: string): string
   end
 end
 
+--- `identity` ([`identity_of`]) with no device numbers: a file system's
+--- may change between mounts (btrfs), and a reboot after a run was killed
+--- would otherwise make every repository look changed.
+local function without_devices(identity: string): string
+  return (identity:gsub("(%a+) %-?%d+:(%d+)", "%1 %2"))
+end
+
 --- Takes aside each repository below `root` that `before` does not hold
 --- as it is now ([`Policy.release_git`]): a line for each, and one for a
 --- directory that `before` could list and no longer can, each begun with
---- `who` ("a command").
-local function take_aside(root: string, before: Snapshot, who: string): {string}
+--- `who` ("a command"). Where `mounted` (a snapshot from before a run that
+--- may have outlived a mount), identities are compared without device
+--- numbers.
+local function take_aside(root: string, before: Snapshot, who: string, mounted?: boolean): {string}
   local said: mut {string} = {}
   -- A directory a command closed to listing is opened, so what it holds
   -- is checked too: git needs only to search it.
@@ -1044,7 +1052,11 @@ local function take_aside(root: string, before: Snapshot, who: string): {string}
     outward[path] = true
   end
   for _, path in ipairs(taken) do
-    if before.git_dirs[path] ~= seen.identity[path] then
+    local was, now = before.git_dirs[path], seen.identity[path]
+    if mounted == true and was ~= nil and now ~= nil then
+      was, now = without_devices(was), without_devices(now)
+    end
+    if was ~= now then
       local from = root .. "/" .. path
       local to = aside(from)
       local moved, move_why = Fs.rename(from, to)
@@ -1085,8 +1097,10 @@ end
 --- them began ([`Policy.git_dirs`]) is kept beside the lock until the
 --- last of them lets go, so a later run holds to it too. One left there
 --- with no run holding the lock is a run's that ended without letting go
---- (killed, or out of memory): what its commands made is taken aside now,
---- before this run starts any, and `left` says what.
+--- (killed, or out of memory): what was made or changed below `cwd` since
+--- is taken aside now, before this run starts any command, and `left`
+--- says what. That includes a repository the person made in the meantime,
+--- which they rename back.
 ---
 ---     local held = assert(Policy.hold_git("/work", "/data/agent"))
 ---     -- ... the run, under Policy.of("/work", ...) ...
@@ -1098,27 +1112,35 @@ function Policy.hold_git(cwd: string, locks: string): Policy.Held?, string
   local lock_path, marker, kept = base .. ".lock", base .. ".made", base .. ".dirs"
   local fd, open_why = sys.open(lock_path, sys.O_RDWR | sys.O_CREAT, 0x180)
   if fd == nil then return nil, lock_path .. ": " .. tostring(open_why) end
+  local left: mut {string} = {}
   local function refuse(why: string): nil, string
     local _, _ = sys.close(fd)
-    return nil, why
+    -- What was taken aside already is still said.
+    left[#left + 1] = why
+    return nil, table.concat(left, "\n")
+  end
+  local function unreadable(why: string): nil, string
+    return refuse(why .. "; remove it, and look below " .. root .. " for a repository before you run git there")
   end
   -- Alone: no other run here is live (a run's lock goes with its
-  -- process), so a snapshot there is a run's that never let go.
+  -- process), so a snapshot there is a run's that never let go. It is
+  -- taken up alone, which is rare; the walk of a first run is shared, so
+  -- a run that starts meanwhile does not wait on it.
   local alone, _ = sys.flock(fd, "exclusive", 0)
-  if not alone then
-    -- Shared: other runs here go on; a run letting the .git go takes it alone, briefly.
-    local locked, lock_why = sys.flock(fd, "shared", GIT_WAIT_MS)
-    if not locked then return refuse(lock_path .. ": " .. tostring(lock_why)) end
+  if alone then
+    local stale, stale_why = read_snapshot(kept)
+    if stale == nil and stale_why ~= "" then return unreadable(stale_why) end
+    if stale ~= nil then
+      for _, line in ipairs(take_aside(root, stale, "a command of a run that ended without letting go", true)) do
+        left[#left + 1] = line
+      end
+      local removed, removed_why = Fs.remove(kept)
+      if not removed then return refuse(tostring(removed_why)) end
+    end
   end
-  local before, before_why = read_snapshot(kept)
-  if before == nil and before_why ~= "" then
-    return refuse(before_why .. "; remove it, and look below " .. root .. " for a repository before you run git there")
-  end
-  local left: {string} = {}
-  if alone and before ~= nil then
-    left = take_aside(root, before, "a command of a run that ended without letting go")
-    before = nil
-  end
+  -- Shared: other runs here go on; a run letting the .git go takes it alone, briefly.
+  local locked, lock_why = sys.flock(fd, "shared", GIT_WAIT_MS)
+  if not locked then return refuse(lock_path .. ": " .. tostring(lock_why)) end
   local path = root .. "/.git"
   local status, _ = Fs.status(path)
   if status ~= nil and not status.exists then
@@ -1134,17 +1156,25 @@ function Policy.hold_git(cwd: string, locks: string): Policy.Held?, string
       end
     end
   end
-  -- The first run here keeps what it found, before its commands run; a
-  -- later one holds to that, so a repository an earlier run's command
-  -- made is no more its own than this run's.
+  -- The first run here to keep what it found, before its commands run,
+  -- is the one every later run holds to: the snapshot is made new or
+  -- not at all, so one taken after another run's commands began is
+  -- dropped for the one taken before.
+  local before, before_why = read_snapshot(kept)
+  if before == nil and before_why ~= "" then return unreadable(before_why) end
   if before == nil then
-    before = snapshot_of(root)
-    local wrote, write_why = write_snapshot(kept, before)
-    if not wrote then return refuse(kept .. ": " .. write_why) end
-  end
-  if alone then
-    local shared, shared_why = sys.flock(fd, "shared", GIT_WAIT_MS)
-    if not shared then return refuse(lock_path .. ": " .. tostring(shared_why)) end
+    local found = snapshot_of(root)
+    local wrote, write_why = write_snapshot(kept, found)
+    if wrote then
+      before = found
+    elseif write_why.errno ~= sys.EEXIST then
+      return refuse(tostring(write_why))
+    else
+      before, before_why = read_snapshot(kept)
+      if before == nil then
+        return unreadable(if before_why ~= "" then before_why else kept .. ": gone" end)
+      end
+    end
   end
   return { lock = fd, path = path, marker = marker, root = root, git_dirs = before.git_dirs, closed = before.closed,
     left = left }, ""
@@ -1159,8 +1189,9 @@ end
 --- macOS Seatbelt holds the cap by the path, which a removed `.git` keeps.
 ---
 --- A repository below the working directory that was not there when the
---- first live run here began, or is not the one that was ([`Policy.git_dirs`]: a `.git`
---- link swapped for a directory, a `commondir` added beside a `HEAD`),
+--- first live run here began, or is not the one that was
+--- ([`Policy.git_dirs`]: a `.git` link swapped for a directory, a
+--- `commondir` added beside a `HEAD`),
 --- is taken aside, not removed: its `.git`, or the `HEAD` of a bare
 --- layout, is renamed `<name>.refused`, so git run there neither obeys
 --- its config nor runs its hooks (a command under --sandbox write cannot
