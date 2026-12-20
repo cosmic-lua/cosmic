@@ -115,9 +115,9 @@ local record Link
   --- Sends `segment`, a TCP header and its data, checksum filled in,
   --- from `source` to `destination`.
   emit: function(source: string, destination: string, segment: string)
-  --- The Tcb has a timer due at `at`, which may be earlier than any the
-  --- stack knew of.
-  armed: function(at: integer)
+  --- The Tcb of `key` has a timer due at `at`, which may be earlier than
+  --- any the stack knew of.
+  armed: function(key: string, at: integer)
   --- The Tcb has reached ESTABLISHED from SYN-RECEIVED: a listener's
   --- accept queue takes it.
   established: function(key: string)
@@ -291,9 +291,12 @@ local class Tcb
     end
   end
 
-  --- Arms a timer at `at`, telling the stack.
+  --- Arms a timer at `at`, telling the stack. Every write of a time to
+  --- `rto_at`, `persist_at`, `delack_at` or `wait_at` calls it: the
+  --- stack's timer heap holds only what was armed, and a timer it does
+  --- not hold never fires.
   function arm(self, at: integer)
-    self.link.armed(at)
+    self.link.armed(self.key, at)
   end
 
   --- The window to advertise now, and its field, scaled. It never moves
@@ -941,6 +944,11 @@ local class Tcb
       if at >= 0 and (best == nil or at < best) then best = at end
     end
     return best
+  end
+
+  --- Whether one of the timers runs to `at`.
+  function runs(self, at: integer): boolean
+    return self.rto_at == at or self.persist_at == at or self.delack_at == at or self.wait_at == at
   end
 
   --- Runs the timers due at `now`.

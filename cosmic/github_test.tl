@@ -10,6 +10,7 @@ local Http = require("cosmic.http")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
+local Stream = require("cosmic.stream")
 
 local type Sent = GithubFixture.Sent
 local fake = GithubFixture.fake
@@ -208,4 +209,206 @@ local function test_pull_state_reads_the_pull_and_its_checks()
   local odd = assert(Github.pull_state("t", repo, 7, fake({ { status = 200, body = pull },
     { status = 200, body = '{"total_count": 0}' } }, {})))
   assert(odd.checks == nil and tostring(odd.checks_why):find("lacks check_runs", 1, true) ~= nil, odd.checks_why)
+end
+
+--- One asset as GitHub lists it with its release; its `url` names
+--- another host, which no request may follow.
+local function asset_json(id: integer, name: string): string
+  return string.format('{"id": %d, "name": "%s", "url": "https://elsewhere.test/a/%d", "browser_download_url": ' ..
+      '"https://github.com/whilp/scratch/releases/download/v1/%s", "size": 12, "state": "uploaded", ' ..
+      '"content_type": "application/octet-stream"}', id, name, id, name)
+end
+
+--- A release as GitHub sends it, with `assets` (JSON objects).
+local function release_json(tag: string, draft: boolean, ...: string): string
+  return string.format('{"id": 9, "tag_name": "%s", "name": null, "draft": %s, "prerelease": true, ' ..
+      '"target_commitish": "main", "published_at": %s, "html_url": "https://github.com/whilp/scratch/releases/tag/%s", ' ..
+      '"upload_url": "https://uploads.github.com/repos/whilp/scratch/releases/9/assets{?name,label}", "assets": [%s]}',
+    tag, tostring(draft), if draft then "null" else '"2026-12-20T10:00:00Z"' end, tag, table.concat({ ... }, ","))
+end
+
+--- The latest release is read whole, its assets with it; a read with
+--- no token sends no Authorization, and a repository with none fails
+--- with GitHub's 404 as its code.
+local function test_latest_release_reads_the_release_and_its_assets()
+  local sent: mut {Sent} = {}
+  local repo = assert(Github.repository(REPO))
+  local release = assert(Github.latest_release("", repo, fake({ { status = 200,
+    body = release_json("v1", false, asset_json(1, "tool"), asset_json(2, "SHA256SUMS")) } }, sent)))
+  assert(release.id == 9 and release.tag == "v1" and release.name == "" and not release.draft and release.prerelease)
+  assert(release.target == "main" and release.published_at == "2026-12-20T10:00:00Z", release.published_at)
+  assert(#release.assets == 2 and release.assets[2]!.name == "SHA256SUMS" and release.assets[1]!.size == 12)
+  assert(release.assets[1]!.download_url == "https://github.com/whilp/scratch/releases/download/v1/tool")
+  assert(sent[1]!.url == "https://api.github.com/repos/whilp/scratch/releases/latest", sent[1]!.url)
+  assert(sent[1]!.headers["Authorization"] == nil, sent[1]!.headers["Authorization"])
+  local _, none = Github.latest_release("t", repo, fake({ { status = 404, body = '{"message": "Not Found"}' } }, {}))
+  assert(none ~= nil and none.code == 404 and tostring(none):find("no latest release", 1, true) ~= nil, tostring(none))
+  local _, odd = Github.latest_release("t", repo, fake({ { status = 200, body = '{"id": 9}' } }, {}))
+  assert(tostring(odd):find("lacks id, tag_name", 1, true) ~= nil, tostring(odd))
+end
+
+--- A release is found by its tag, escaped in the path; a tag with no
+--- release is false, a refusal fails with its status, and a tag that
+--- would leave the path is refused unasked.
+local function test_release_by_tag_finds_one_or_none()
+  local sent: mut {Sent} = {}
+  local repo = assert(Github.repository(REPO))
+  local found, why_found = Github.release_by_tag("ghs_x", repo, "rel/v1 x", fake({ { status = 200,
+    body = release_json("rel/v1 x", false) } }, sent))
+  assert(found ~= nil and found ~= false, tostring(why_found))
+  assert(found.tag == "rel/v1 x" and #found.assets == 0)
+  assert(sent[1]!.url == "https://api.github.com/repos/whilp/scratch/releases/tags/rel%2Fv1%20x", sent[1]!.url)
+  assert(sent[1]!.headers["Authorization"] == "Bearer ghs_x")
+  local none = Github.release_by_tag("t", repo, "v2", fake({ { status = 404, body = '{"message": "Not Found"}' } }, {}))
+  assert(none == false)
+  local _, limited = Github.release_by_tag("t", repo, "v2", fake({ { status = 403, body = '{"message": "rate"}' } }, {}))
+  assert(limited ~= nil and limited.code == 403, tostring(limited))
+  for _, tag in ipairs({ "", ".", ".." }) do
+    local asked: mut {Sent} = {}
+    local _, why = Github.release_by_tag("t", repo, tag, fake({}, asked))
+    assert(tostring(why):find("not a tag", 1, true) ~= nil and #asked == 0, tostring(why))
+  end
+end
+
+--- A generic read goes under the repository's path and fails with the
+--- status as its code.
+local function test_get_reads_under_the_repository()
+  local sent: mut {Sent} = {}
+  local repo = assert(Github.repository(REPO))
+  local got, why_got = Github.get("", repo, "git/matching-refs/tags", fake({ { status = 200, body = '[{"ref": "x"}]' } },
+    sent))
+  assert(got ~= nil, tostring(why_got))
+  assert(#(Json.array_of(got) or {}) == 1)
+  assert(sent[1]!.url == "https://api.github.com/repos/whilp/scratch/git/matching-refs/tags", sent[1]!.url)
+  local _, why = Github.get("", repo, "commits", fake({ { status = 429, body = "{}" } }, {}))
+  assert(why ~= nil and why.code == 429, tostring(why))
+  for _, path in ipairs({ "../../x", "a/./b", "%2e%2E/x", "/user", "..?x=1" }) do
+    local asked: mut {Sent} = {}
+    local _, out = Github.get("t", repo, path, fake({}, asked))
+    assert(tostring(out):find("a path under the repository", 1, true) ~= nil and #asked == 0, path)
+  end
+end
+
+--- An asset is downloaded from the API's URL made from its id, never
+--- the URL the reply named, with the token, following GitHub's one
+--- redirect to https only, checked against the digest given; a mismatch
+--- keeps its kind, and a refusal its status.
+local function test_download_asset_asks_the_api_by_id()
+  local repo = assert(Github.repository(REPO))
+  local release = assert(Github.latest_release("", repo, fake({ { status = 200,
+    body = release_json("v1", false, asset_json(77, "tool")) } }, {})))
+  local asked: mut {string} = {}
+  local given: mut {Http.DownloadOptions} = {}
+  local opts: Github.Options = { timeout_ns = Clock.seconds(5), download = function(url: string, _: string,
+                                                                                    how: Http.DownloadOptions): (true) | (nil, Failure)
+    asked[#asked + 1] = url
+    given[#given + 1] = how
+    if #asked == 2 then
+      return nil, Failure.mismatch("sha256 mismatch: want aa, got bb", "o/tool")
+    end
+    if #asked == 3 then return nil, Failure.coded("x: HTTP 404", 404) end
+    if #asked == 4 then return nil, Failure.new("connect failed sending Bearer ghs_SECRET") end
+    return true
+  end }
+  local asset = release.assets[1]!
+  assert(Github.download_asset("ghs_x", repo, asset, "o/tool", opts, "aa"))
+  assert(asked[1] == "https://api.github.com/repos/whilp/scratch/releases/assets/77", asked[1])
+  local how = given[1]!
+  local headers = how.headers or {}
+  assert(headers["Authorization"] == "Bearer ghs_x" and headers["Accept"] == "application/octet-stream")
+  assert(how.follow == true and how.max_redirects == 1 and how.classical == true)
+  local protocols = how.redirect_protocols or {}
+  assert(#protocols == 1 and protocols[1] == "https")
+  assert((how.digests or {})["sha256"] == "aa")
+  local _, mismatch = Github.download_asset("ghs_x", repo, asset, "o/tool", opts, "aa")
+  assert(mismatch ~= nil and mismatch.kind == "mismatch" and mismatch.message:find("tool", 1, true) ~= nil,
+    tostring(mismatch))
+  local _, missing = Github.download_asset("ghs_x", repo, asset, "o/tool", opts)
+  assert(missing ~= nil and missing.code == 404 and (given[3]!.digests == nil), tostring(missing))
+  local _, leaked = Github.download_asset("ghs_SECRET", repo, asset, "o/tool", opts)
+  assert(tostring(leaked):find("SECRET", 1, true) == nil, tostring(leaked))
+  local _, open = Github.download_asset("t", repo, { ...asset, state = "open" }, "o/tool", opts)
+  assert(tostring(open):find("has not finished", 1, true) ~= nil and #asked == 4, tostring(open))
+end
+
+--- What curl sent to each hop of a GET of an asset over `script`, and
+--- the options: the request stand-in opens over the scripted transport
+--- with the headers, redirects and timeout [`Github.asset_bytes`]
+--- chose, the schemes a redirect may take as `protocols` names where
+--- given (a script cannot speak TLS).
+local function over_script(script: {string}, protocols?: {string}): Github.Options, {string}
+  local sent: mut {string} = {}
+  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+    local response, trouble = Http.open(url, { method = method, headers = how.headers, follow = how.follow,
+      max_redirects = how.max_redirects, redirect_protocols = protocols or how.redirect_protocols,
+      timeout_ns = how.timeout_ns, script = script })
+    if response == nil then return nil, trouble end
+    local body = Stream.read_all(response) or ""
+    local text = response:sent()
+    sent[#sent + 1] = text
+    local _, _ = response:close()
+    return { status = response.status, body = body, headers = response.headers }
+  end
+  return { timeout_ns = Clock.seconds(30), api = "http://api.test", request = request }, sent
+end
+
+--- A whole reply: a status line, `head`'s header lines, and `body`.
+local function reply(status: string, head: string, body?: string): string
+  body = body or ""
+  return "HTTP/1.1 " .. status .. "\r\n" .. head ..
+    "Content-Length: " .. tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
+end
+
+--- The redirect from the API to the blob store carries no token: curl
+--- sends it to the API's origin alone. A redirect to http, or a second
+--- redirect, fails.
+local function test_asset_bytes_leaves_the_token_at_the_api()
+  local repo = assert(Github.repository(REPO))
+  local asset: Github.Asset = { id = 5, name = "SHA256SUMS", api_url = "", download_url = "", size = 3, state = "uploaded",
+    content_type = "" }
+  local opts, sent = over_script({ reply("302 Found", "Location: http://blob.test/signed?sig=1\r\n"),
+    reply("200 OK", "", "sum") }, { "http", "https" })
+  assert(Github.asset_bytes("ghs_SECRET", repo, asset, opts) == "sum")
+  local hops = sent[1]!
+  local blob_at = assert(hops:find("GET /signed?sig=1 HTTP/1.1", 1, true), hops)
+  local api_part, blob_part = hops:sub(1, blob_at - 1), hops:sub(blob_at)
+  assert(api_part:find("GET /repos/whilp/scratch/releases/assets/5 HTTP/1.1", 1, true) ~= nil, api_part)
+  assert(api_part:find("Authorization: Bearer ghs_SECRET", 1, true) ~= nil, api_part)
+  assert(blob_part:find("SECRET", 1, true) == nil, blob_part)
+  local plain = over_script({ reply("302 Found", "Location: http://blob.test/x\r\n"), reply("200 OK", "", "sum") })
+  local _, refused = Github.asset_bytes("t", repo, asset, plain)
+  assert(refused ~= nil, "a redirect to http was followed")
+  local twice = over_script({ reply("302 Found", "Location: http://blob.test/x\r\n"),
+    reply("302 Found", "Location: http://blob.test/y\r\n"), reply("200 OK", "", "sum") }, { "http", "https" })
+  local _, again = Github.asset_bytes("t", repo, asset, twice)
+  assert(again ~= nil, "a second redirect was followed")
+  local big: Github.Options = { timeout_ns = Clock.seconds(30), api = "http://api.test",
+    request = function(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+      return Http.request(method, url, { ...how, script = { reply("200 OK", "", string.rep("x", 10)) } })
+    end }
+  local _, long = Github.asset_bytes("t", repo, asset, big, 4)
+  assert(long ~= nil, "a body past max_bytes was read")
+  assert(Github.asset_bytes("t", repo, asset, big, 10) == string.rep("x", 10))
+  -- A transport whose error holds the token has it cut out.
+  local leaky: Github.Options = { timeout_ns = Clock.seconds(1),
+    request = function(_: string, _: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+      return nil, Failure.new("refused " .. tostring((how.headers or {})["Authorization"]))
+    end }
+  local _, scrubbed = Github.asset_bytes("ghs_SECRET", repo, asset, leaky)
+  assert(tostring(scrubbed):find("refused Bearer <token>", 1, true) ~= nil, tostring(scrubbed))
+end
+
+--- Every request takes a classical key exchange unless told not to, an
+--- Enterprise host's too.
+local function test_requests_take_a_classical_key_exchange_by_default()
+  local seen: mut {boolean} = {}
+  local function request(_: string, _: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+    seen[#seen + 1] = how.classical == true
+    return { status = 404, body = "{}", headers = {} }
+  end
+  local enterprise = assert(Github.repository("https://git.example.com/a/b", { "git.example.com" }))
+  local _ = Github.release_by_tag("", enterprise, "v1", { timeout_ns = Clock.seconds(1), request = request })
+  local _ = Github.release_by_tag("", enterprise, "v1", { timeout_ns = Clock.seconds(1), request = request,
+    classical = false })
+  assert(seen[1] == true and seen[2] == false, tostring(seen[2]))
 end

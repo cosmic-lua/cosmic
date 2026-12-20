@@ -42,7 +42,14 @@ local digest <const> = Hash.hex_sha256(binary)
 local newest <const> = string.rep("a", 40)
 local older <const> = "ab" .. string.rep("c", 38)
 local oldest <const> = "ab" .. string.rep("d", 38)
-local all_assets <const> = '[{"name":"cosmic"},{"name":"SHA256SUMS"},{"name":"source.json"}]'
+--- One asset as the API lists it with its release.
+local function asset(id: integer, name: string): string
+  return string.format('{"id":%d,"name":"%s","url":"https://api.github.com/repos/cosmic-lua/cosmic/releases/assets/%d",' ..
+      '"browser_download_url":"https://github.com/cosmic-lua/cosmic/releases/download/x/%s","size":1,' ..
+      '"state":"uploaded"}', id, name, id, name)
+end
+local all_assets <const> = "[" .. asset(1, "cosmic") .. "," .. asset(2, "SHA256SUMS") .. "," ..
+  asset(3, "source.json") .. "]"
 
 local function reply(status: string, body: string): string
   return "HTTP/1.1 " .. status .. "\r\nContent-Length: " .. tostring(#body) ..
@@ -63,8 +70,10 @@ local function dated(commit: string): string return "20261018-" .. commit end
 
 --- One release as the API lists it, of a commit or of a tag.
 local function entry(commit: string, published: string, draft?: boolean, assets?: string): string
-  return string.format('{"tag_name":"%s","draft":%s,"prerelease":true,"published_at":"%s","assets":%s}',
-    tag_for(commit), tostring(draft == true), published, assets or all_assets)
+  return string.format('{"id":1,"tag_name":"%s","draft":%s,"prerelease":true,"published_at":"%s",' ..
+      '"html_url":"https://github.com/cosmic-lua/cosmic/releases/tag/x",' ..
+      '"upload_url":"https://uploads.github.com/repos/cosmic-lua/cosmic/releases/1/assets{?name,label}",' ..
+      '"assets":%s}', tag_for(commit), tostring(draft == true), published, assets or all_assets)
 end
 
 --- What this stand-in for git matching-refs returns for the tags of
@@ -122,7 +131,7 @@ local function run(words: {string}, script: {string}, env?: {string:string}, api
     requested = function(url: string) asked[#asked + 1] = url end,
     script = scripts,
     classical = classical,
-    api = api or "http://cosmic.test/repo",
+    api = api or "http://cosmic.test",
     downloads = "http://cosmic.test/download/",
     env = env or {},
     out = function(text: string): boolean, string
@@ -166,8 +175,7 @@ end
 local function test_a_promoted_release_is_found()
   local ran = run({}, {
     refs(dated(newest), older), history(newest, older),
-    ok(string.format('{"tag_name":"%s","draft":false,"prerelease":false,"published_at":"%s","assets":%s}',
-      dated(newest), "2026-10-18T10:00:00Z", all_assets)),
+    ok((entry(dated(newest), "2026-10-18T10:00:00Z"):gsub('"prerelease":true', '"prerelease":false'))),
     sums(), source(newest) })
   assert(ran.code == 0, ran.err)
   assert(ran.out == release.pin_text(dated(newest), newest, digest), ran.out)
@@ -233,7 +241,7 @@ local function test_a_prefix_passes_over_tags_without_a_release()
   failed(run({ "--commit", "abcdef0" }, { refs() }), "no release matches, among the tags of commits starting abcdef0")
   failed(run({ "--commit", "abcdef0", "--until", "2026-01-01" }, { refs(earlier), ok(entry(earlier, "2026-10-17T10:00:00Z")) }),
     "published by --until 2026-01-01")
-  failed(run({ "--commit", "abcdef0" }, { reply("404 Not Found", "{}") }), "matching-refs/tags: HTTP 404")
+  failed(run({ "--commit", "abcdef0" }, { reply("404 Not Found", "{}") }), "matching-refs/tags: status 404")
 end
 
 local function test_a_prefix_two_releases_share_is_refused_naming_both()
@@ -271,7 +279,7 @@ local function test_until_takes_the_latest_published_at_or_before()
     sums(), source(older) })
   assert(at.code == 0, at.err)
   assert(at.out:sub(1, 41) == older .. "\n", "a time includes itself: " .. at.out)
-  assert(at.asked[2] == "http://cosmic.test/repo/commits?sha=main&per_page=100&until=2026-10-17T10:00:00Z&page=1",
+  assert(at.asked[2] == "http://cosmic.test/repos/cosmic-lua/cosmic/commits?sha=main&per_page=100&until=2026-10-17T10:00:00Z&page=1",
     tostring(at.asked[2]))
   local day = run({ "--until", "2026-10-17" }, {
     refs(late, older), history(late, older),
@@ -293,11 +301,11 @@ local function test_history_passes_over_commits_without_a_usable_release()
   local ran = run({}, {
     refs(newest, gone, draft, oldest, older),
     history(untagged, newest, gone, draft, oldest, older),
-    ok(entry(newest, "2026-10-18T10:00:00Z", false, '[{"name":"cosmic"},{"name":"SHA256SUMS"}]')),
+    ok(entry(newest, "2026-10-18T10:00:00Z", false, '[' .. asset(1, "cosmic") .. "," .. asset(2, "SHA256SUMS") .. ']')),
     reply("404 Not Found", "{}"),
     ok(entry(draft, "2026-10-18T09:30:00Z", true)),
     ok(entry(oldest, "2026-10-18T09:00:00Z", false,
-      '[{"name":"cosmic"},{"name":"SHA256SUMS"},{"name":"source.json"},{"name":"extra"}]')),
+      all_assets:sub(1, -2) .. "," .. asset(4, "extra") .. "]")),
     ok(entry(older, "2026-10-17T10:00:00Z")),
     sums(), source(older),
   })

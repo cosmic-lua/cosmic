@@ -53,6 +53,12 @@ local record hash
   -- inclusive; the whole string by default). Raises when first < 1,
   -- last > #data, or first > last + 1; an empty range sums to 0.
   byte_sum: function(data: string, first?: integer, last?: integer): integer
+  -- The ones' complement sum (RFC 1071) of the big-endian 16-bit words of
+  -- data[first..last] (1-based, inclusive; the whole string by default)
+  -- added to sum (0 by default), folded to 16 bits. A last odd byte is a
+  -- word's high byte. Raises on a range as byte_sum does, or a negative
+  -- sum.
+  ones_sum: function(data: string, sum?: integer, first?: integer, last?: integer): integer
   -- Whether a and b hold the same bytes, in a time that depends on their
   -- length alone; different lengths are false at once.
   equal: function(a: string, b: string): boolean

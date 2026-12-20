@@ -281,6 +281,36 @@ static int hash_byte_sum (lua_State *L) {
   return 1;
 }
 
+/* ones_sum(data, sum, first, last): the ones' complement sum (RFC 1071)
+ * of the big-endian 16-bit words of data[first..last], 1-based and
+ * inclusive, the whole string by default, added to `sum` (0 by
+ * default), folded to 16 bits with its end-around carries. A last odd
+ * byte is the high byte of a word whose low byte is zero. A range
+ * outside the string, or a negative sum, raises. */
+static int hash_ones_sum (lua_State *L) {
+  size_t len;
+  const unsigned char *data =
+      (const unsigned char *)luaL_checklstring(L, 1, &len);
+  lua_Integer sum = luaL_optinteger(L, 2, 0);
+  lua_Integer first = luaL_optinteger(L, 3, 1);
+  lua_Integer last = luaL_optinteger(L, 4, (lua_Integer)len);
+  luaL_argcheck(L, sum >= 0, 2, "sum must not be negative");
+  luaL_argcheck(L, first >= 1, 3, "first must be at least 1");
+  luaL_argcheck(L, last >= 0 && (lua_Unsigned)last <= len, 4,
+                "last must be within the string");
+  luaL_argcheck(L, first <= last + 1, 3, "first is past last");
+  /* sum < 2^63, and each word adds under 2^16: no overflow for any
+   * string a process can hold. */
+  uint64_t acc = (uint64_t)sum;
+  const unsigned char *p = data + (first - 1);
+  size_t n = (size_t)(last - first + 1);
+  for (; n >= 2; p += 2, n -= 2) acc += (uint64_t)p[0] << 8 | p[1];
+  if (n == 1) acc += (uint64_t)p[0] << 8;
+  while (acc >> 16) acc = (acc & 0xffff) + (acc >> 16);
+  lua_pushinteger(L, (lua_Integer)acc);
+  return 1;
+}
+
 /* equal(a, b): whether two strings hold the same bytes, in a time that depends on their
  * length alone: every byte is compared and the differences accumulate, with
  * no branch on a byte. The accumulator is volatile so the compiler cannot
@@ -486,6 +516,7 @@ static const luaL_Reg module[] = {
   {"hmac_hasher", hash_hmac_hasher},
   {"feed_fd", hash_feed_fd},
   {"byte_sum", hash_byte_sum},
+  {"ones_sum", hash_ones_sum},
   {"equal", hash_equal},
   {"siphash", hash_siphash},
   {"blake2s", hash_blake2s},

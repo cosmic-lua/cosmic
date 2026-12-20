@@ -910,6 +910,118 @@ local function test_a_reset_inside_the_window_in_syn_received_draws_an_ack()
   local _, _ = listener:close()
 end
 
+--- TIME-WAITs entered 10 ms apart each end one TIME-WAIT after it began,
+--- the earliest first. A bulk transfer then restarts a retransmission
+--- timer on every ACK: a heap that kept the stale entries this leaves
+--- would grow with the transfer.
+local function test_timers_end_in_order_and_stale_ones_are_dropped()
+  local w = wire()
+  local listener = assert(w.b:listen(80))
+  local entered: mut {tcp.Tcb: integer} = {}
+  local order: mut {tcp.Tcb} = {}
+  for _ = 1, 20 do
+    local client = assert(w.a:open(B4, 80))
+    local server: Net.Conn? = nil
+    assert(pump(w, function(): boolean
+      if server == nil then
+        local got, _ = listener:accept(0)
+        server = got
+      end
+      return server ~= nil
+    end), "the handshake completes")
+    local tcb: tcp.Tcb? = nil
+    for _, t in pairs(w.a.tcbs) do
+      if t.state ~= "TIME-WAIT" then tcb = t end
+    end
+    local client_tcb = assert(tcb)
+    assert(client:close())
+    assert(server!:close())
+    assert(pump(w, function(): boolean return client_tcb.state == "TIME-WAIT" end), "the client waits")
+    entered[client_tcb] = w.clock[1]!
+    order[#order + 1] = client_tcb
+    advance(w, w.clock[1]! + Clock.ms(10))
+  end
+  local ended: mut {tcp.Tcb: integer} = {}
+  assert(pump(w, function(): boolean
+    for _, t in ipairs(order) do
+      if t.state == "CLOSED" and ended[t] == nil then ended[t] = w.clock[1]! end
+    end
+    return count(w.a) == 0
+  end), "every TIME-WAIT ends")
+  for i, t in ipairs(order) do
+    local waited = ended[t]! - entered[t]!
+    assert(waited >= Clock.seconds(1) and waited <= Clock.seconds(1) + Clock.ms(10), tostring(waited))
+    if i > 1 then assert(ended[t]! >= ended[order[i - 1]!]!, "the earliest ends first") end
+  end
+  local client, server = connected(w, B4, 81)
+  local data = payload(2 * 1024 * 1024, 3)
+  assert(transfer(w, client, w.a, server, data) == data)
+  for _, stack in ipairs({ w.a, w.b }) do
+    assert(stack.timers_size < 100, tostring(stack.timers_size))
+  end
+end
+
+--- A connection with a delayed ACK due before its retransmission: the
+--- ACK's timer fires, and the retransmission's still runs and fires.
+local function test_a_timer_fired_leaves_a_later_one_running()
+  local w = wire()
+  local client, server = connected(w, B4, 80)
+  local lost = true
+  w.faults.drop = function(from_a: boolean, _: string): boolean return from_a and lost end
+  assert(client:write("x"))
+  collect(w)
+  assert(server:write("y"))
+  collect(w)
+  local tcb = only_tcb(w.a)
+  assert(pump(w, function(): boolean return tcb.recv_len == 1 end), "A reads y")
+  local rto_at = assert(tcb.rto_at)
+  local delack_at = assert(tcb.delack_at)
+  assert(delack_at < rto_at)
+  -- Pushes that make the heap rebuild, which keeps the later timer's
+  -- entry too.
+  for n = 1, 200 do
+    w.a:due("none", n)
+  end
+  advance(w, delack_at)
+  w.a:tick()
+  assert(w.a:deadline() == rto_at, "the retransmission's timer still runs")
+  lost = false
+  assert(pump(w, function(): boolean return only_tcb(w.b).recv_len == 1 end), "x is sent again")
+end
+
+--- Finding the next timer looks at no idle connection: a scan of 2000
+--- of them makes a table for each on every call.
+local function test_the_next_timer_is_found_without_a_scan()
+  local w = wire()
+  local listener = assert(w.b:listen(80))
+  local conns: mut {Net.Conn} = {}
+  local accepted: mut {Net.Conn} = {}
+  for _ = 1, 20 do
+    for _ = 1, 100 do
+      table.insert(conns, assert(w.a:open(B4, 80)))
+    end
+    assert(pump(w, function(): boolean
+      while true do
+        local got, _ = listener:accept(0)
+        if got == nil then break end
+        accepted[#accepted + 1] = got
+      end
+      return #accepted == #conns
+    end), "each is accepted")
+  end
+  assert(pump(w, function(): boolean return w.a:deadline() == nil end), "the last ACKs are sent")
+  conns[1]!:write("x")!
+  collectgarbage("collect")
+  collectgarbage("stop")
+  local before = collectgarbage("count")
+  for _ = 1, 100 do
+    assert(w.a:deadline() ~= nil)
+  end
+  local grown = collectgarbage("count") - before
+  collectgarbage("restart")
+  assert(grown < 64, tostring(grown) .. " KiB")
+end
+
 local function bench_bulk_transfer(b: Bench.B)
   local data = payload(1024 * 1024, 9)
   b.bytes = #data
