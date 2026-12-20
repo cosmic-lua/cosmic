@@ -654,8 +654,8 @@ local function test_an_ack_older_than_the_window_moves_nothing()
 end
 
 --- Window updates (RFC 5681 2: an ACK whose window moved is none) are
---- no duplicate ACKs: a reader that opens its window three times while
---- data is in flight draws no fast retransmit and leaves cwnd whole.
+--- no duplicate ACKs: three ACKs that each move the window while
+--- data is in flight draw no fast retransmit and leave cwnd whole.
 local function test_window_updates_are_no_duplicate_acks()
   local b, conn, seq = handshaken()
   local tcb = only_tcb(b)
