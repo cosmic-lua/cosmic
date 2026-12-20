@@ -133,6 +133,10 @@ local class FakeSock is Tailnet.Sock
     return 1
   end
 
+  function home_up(self): boolean
+    return true
+  end
+
   function derp_drops(self): {integer: integer}
     local _ = self
     return { [900] = 3 }
@@ -881,9 +885,14 @@ local function test_two_nodes_over_the_real_magicsock()
         end)
       end
     end)
+    -- Up means reachable: a dial at once takes no WireGuard handshake
+    -- retry (5 s), which a first handshake lost before b was on DERP drew.
+    local dialed = Clock.monotonic_ns()
     local conn <close> = assert(a:dial("b", 7, { timeout_ns = WAIT }))
     assert(conn:write("hi"))
     assert(conn:read() == "echo hi")
+    local took = Clock.monotonic_ns() - dialed
+    assert(took < Clock.seconds(3), tostring(took // 1000000) .. " ms to the first echo")
     local a_sock = assert(socks[assert(a:netmap()).node_key])
     local b_key = assert(b:netmap()).node_key
     -- Traffic keeps disco pinging until a pong makes the loopback path the one.

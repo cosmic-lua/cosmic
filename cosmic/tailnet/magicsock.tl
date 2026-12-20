@@ -143,6 +143,8 @@ local record Options
   on_endpoints?: function(endpoints: {Endpoint})
   --- Called with the home DERP region each time it changes.
   on_home_derp?: function(region: integer)
+  --- Called with a DERP region each time its connection comes up.
+  on_derp_up?: function(region: integer)
   --- The UDP port to bind: 0, the default, takes one the system picks.
   port?: integer
   --- A numeric address to bind alone, in place of every address of
@@ -1203,6 +1205,8 @@ local class Socket
         c.client = client
         local n = c.notifier
         if n ~= nil then n:notify_all() end
+        local on = self.opts.on_derp_up
+        if on ~= nil then on(c.region) end
         while true do
           local m, why = client:receive()
           if m == nil then
@@ -1451,6 +1455,13 @@ local class Socket
   --- The home DERP region; 0 until a STUN round has picked one.
   function home_derp(self): integer
     return self.home
+  end
+
+  --- Whether the socket holds a connection to its home DERP region, so
+  --- that a peer sending there reaches it: false before a home is picked.
+  function home_up(self): boolean
+    local c = if self.home ~= 0 then self.derps[self.home] else nil end
+    return c ~= nil and c.client ~= nil
   end
 
   --- How many datagrams this socket dropped, unsent, to keep to the rate
