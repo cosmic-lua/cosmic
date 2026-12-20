@@ -1364,6 +1364,24 @@ COSMIC_SYSCALL(memory_census, 0) {
   return 1;
 }
 
+COSMIC_SYSCALL(purge_delay, 1) {
+  lua_Integer ms = luaL_checkinteger(L, 1);
+  /* An hour at most: mimalloc multiplies the delay for its arenas' pages
+   * and adds it to the clock, which a delay near the largest integer
+   * overflows. */
+  luaL_argcheck(L, ms >= 0 && ms <= 3600000, 1, "the delay is not 0 to 3600000 ms");
+#if defined(__linux__)
+  long previous = mi_option_get(mi_option_purge_delay);
+  /* mimalloc reads the option at each purge it schedules, so the new
+   * delay holds from the next page freed. */
+  mi_option_set(mi_option_purge_delay, (long)ms);
+  lua_pushinteger(L, (lua_Integer)previous);
+  return 1;
+#else
+  return cosmic_fail(L, ENOSYS);
+#endif
+}
+
 COSMIC_SYSCALL(memory_available, 0) {
 #if defined(__APPLE__)
   mach_port_t host = mach_host_self();
