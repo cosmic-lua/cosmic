@@ -101,6 +101,8 @@ local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local type Failure = require("cosmic.failure")
+local Github = require("cosmic.github")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -127,7 +129,7 @@ local record verb
     --- GitHub's own hosts take one and a test's stand-ins do not.
     classical?: boolean
     --- In place of GitHub's, for a test whose script cannot speak TLS:
-    --- the API's URL of the repository and the prefix of a release's asset URLs,
+    --- the API's root ([`cosmic.github.Options.api`]) and the prefix of a release's asset URLs,
     --- which the printed and pinned URLs still name GitHub's.
     api?: string
     downloads?: string
@@ -161,7 +163,6 @@ end
 local commands <const> = assert(Verb.subcommands, "release names its commands")
 
 local repository <const> = "cosmic-lua/cosmic"
-local api <const> = "https://api.github.com/repos/" .. repository
 local downloads <const> = "https://github.com/" .. repository .. "/releases/download/"
 local per_page <const> = 100
 --- The most tags a `--commit` prefix may name, each a request: more is a
@@ -183,19 +184,6 @@ local record Miss
   why: string
 end
 
---- One asset of a release, as the API lists it.
-local record Asset
-  name: string
-end
---- One release, as the API lists it. Only what is read is kept.
-local record ApiRelease
-  tag_name: string
-  draft: boolean
-  prerelease: boolean
-  published_at: string?
-  assets: {Asset}
-end
-local RELEASE <const>: Shape.Typed<ApiRelease> = Shape.record_of("ApiRelease")
 --- One commit as the API lists main's history; only its hash is read.
 local record Commit
   sha: string
@@ -269,12 +257,12 @@ end
 --- holding the three assets and no others, as ci/prerelease.tl
 --- publishes one. It may be a prerelease or no longer one: promote.yml
 --- makes the newest the latest release each week (ci/release_promote.tl).
-local function usable(r: ApiRelease): verb.Release?
+local function usable(r: Github.Release): verb.Release?
   local published = r.published_at
   if r.draft or published == nil or #r.assets ~= #required_assets then
     return nil
   end
-  local commit = tag_commit(r.tag_name)
+  local commit = tag_commit(r.tag)
   if commit == nil then return nil end
   local names: mut {string:boolean} = {}
   for _, asset in ipairs(r.assets) do
@@ -283,7 +271,7 @@ local function usable(r: ApiRelease): verb.Release?
   for _, name in ipairs(required_assets) do
     if names[name] ~= true then return nil end
   end
-  return { tag = r.tag_name, commit = commit, published_at = published, url = binary_url(r.tag_name) }
+  return { tag = r.tag, commit = commit, published_at = published, url = binary_url(r.tag) }
 end
 
 --- How many requests a run has made, which picks each one's script.
@@ -405,9 +393,8 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     return refuse("give -o or --cache, not both")
   end
 
-  local repo_url = to.api or api
+  local repo = assert(Github.repository("https://github.com/" .. repository))
   local classical = verb.classical_for(to.api, to.downloads, to.classical)
-  local releases_url = repo_url .. "/releases"
   local assets_url = to.downloads or downloads
   local token = getenv("GH_TOKEN")
   local https_only: {string} = { "https" }
@@ -419,13 +406,20 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     if scripts == nil then return nil end
     return scripts[requests.made] or { "" }
   end
-  --- The options of one call to the API. It takes no redirect: its token
-  --- is for the API's own origin, and a response that moved (a renamed
-  --- repository) fails rather than be followed.
-  local function asking(headers: {string:string}): Http.GetOptions
-    return { timeout_ns = Http.FOREVER, script = scripted(), headers = headers, follow = false,
-      redirect_protocols = https_only, roots = "minimal", classical = classical }
+  --- How a call to the API is sent: [`cosmic.github`] takes no
+  --- redirect, since its token is for the API's own origin, and a
+  --- response that moved (a renamed repository) fails rather than be
+  --- followed. The API's response names the digests downloads are checked
+  --- against, so its server is trusted by the minimal roots (and
+  --- $SSL_CERT_FILE's), not every root the binary carries.
+  local function sending(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+    local requested = to.requested
+    if requested ~= nil then requested(url) end
+    return Http.request(method, url, { ...how, timeout_ns = Http.FOREVER, script = scripted(),
+      redirect_protocols = https_only, roots = "minimal" })
   end
+  local github: Github.Options = { timeout_ns = Http.FOREVER, api = to.api, classical = classical,
+    request = sending }
   --- The options of opening an asset. SHA256SUMS names the digest each
   --- download is checked against, so it trusts the minimal roots
   --- (and $SSL_CERT_FILE's), not every root the binary carries, as
@@ -441,29 +435,22 @@ function verb.run(argv: {string}, io?: verb.Io): integer
       classical = classical }
   end
 
-  --- One request to the API: the body, or nil and why. A 404 is nil and "".
-  local function call(url: string): string?, string
-    local headers: mut {string:string} = {
-      ["Accept"] = "application/vnd.github+json",
-      ["X-GitHub-Api-Version"] = "2022-11-28",
-      ["User-Agent"] = "cosmic-release",
-    }
-    if token ~= "" then headers["Authorization"] = "Bearer " .. token end
-    local requested = to.requested
-    if requested ~= nil then requested(url) end
-    local got, why = Http.get(url, asking(headers))
-    if got == nil then return nil, url .. ": " .. tostring(why) end
-    local status = tostring(got.status)
-    if got.status == 404 then return nil, "" end
-    if got.status == 403 or got.status == 429 then
-      local hint = ""
-      if token == "" then hint = " (set GH_TOKEN to lift the unauthenticated limit)" end
-      return nil, url .. ": HTTP " .. status .. ", likely the API's rate limit" .. hint
-    end
-    if got.status < 200 or got.status >= 300 then
-      return nil, url .. ": HTTP " .. status
-    end
-    return got.body, ""
+  --- Why a call to the API failed: GitHub's 403 and 429 are most
+  --- likely its rate limit, which a token lifts.
+  local function why_failed(failure: Failure): string
+    local status = failure.code
+    if status ~= 403 and status ~= 429 then return tostring(failure) end
+    local hint = ""
+    if token == "" then hint = " (set GH_TOKEN to lift the unauthenticated limit)" end
+    return tostring(failure) .. ", likely the API's rate limit" .. hint
+  end
+
+  --- The release of `tag`, false where there is none or only a draft,
+  --- or nil and why.
+  local function release_of(tag: string): (Github.Release | false) | (nil, string)
+    local got, failed = Github.release_by_tag(token, repo, tag, github)
+    if got == nil then return nil, why_failed(assert(failed)) end
+    return got
   end
 
   local function wanted(r: verb.Release): boolean
@@ -480,7 +467,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local function matches(need: integer): {verb.Release}?, string
     local found: mut {verb.Release} = {}
     local seen: mut {string:boolean} = {}
-    local function take(r: ApiRelease)
+    local function take(r: Github.Release)
       local release = usable(r)
       if release ~= nil and seen[release.tag] == nil and wanted(release) then
         seen[release.tag] = true
@@ -498,14 +485,11 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     --- Every tag of the repository that names a release's commit, by
     --- commit, in the order the API lists them; nil and why on failure.
     local function tagged_commits(): {string:{string}}?, {string}, string
-      local refs_url = repo_url .. "/git/matching-refs/tags"
-      local refs_text, refs_why = call(refs_url)
-      if refs_text == nil then
-        if refs_why == "" then refs_why = refs_url .. ": HTTP 404" end
-        return nil, {}, refs_why
-      end
-      local refs, refs_trouble = Shape.decode_into(refs_text, REFS)
-      if refs == nil then return nil, {}, refs_url .. ": no list of refs: " .. refs_trouble end
+      local refs_path = "git/matching-refs/tags"
+      local refs_value, refs_why = Github.get(token, repo, refs_path, github)
+      if refs_value == nil then return nil, {}, why_failed(assert(refs_why)) end
+      local refs, refs_trouble = Shape.into(refs_value, REFS)
+      if refs == nil then return nil, {}, refs_path .. ": no list of refs: " .. refs_trouble end
       local by_commit: mut {string:mut {string}} = {}
       local order: mut {string} = {}
       for _, ref in ipairs(refs) do
@@ -538,16 +522,9 @@ function verb.run(argv: {string}, io?: verb.Io): integer
         return nil, plural.count(#tags, "tag") .. " are of commits starting with " .. prefix .. "; give more of it"
       end
       for _, tag in ipairs(tags) do
-        local url = releases_url .. "/tags/" .. tag
-        local text, why = call(url)
-        -- A tag with no release, or only a draft's, gets a 404.
-        if text == nil and why ~= "" then return nil, why end
-        if text ~= nil then
-          local r, shape_trouble =
-            Shape.decode_into(text, RELEASE.spec, { null_value = Json.null })
-          if r == nil then return nil, url .. ": no release: " .. shape_trouble end
-          take(r)
-        end
+        local r, why = release_of(tag)
+        if r == nil then return nil, why end
+        if r ~= false then take(r) end
       end
       return sorted(), ""
     end
@@ -563,14 +540,11 @@ function verb.run(argv: {string}, io?: verb.Io): integer
       query = query .. "&until=" .. Time.format_rfc3339(until_ns, nil, { digits = 0 })
     end
     for page = 1, max_pages do
-      local url = repo_url .. "/commits" .. query .. "&page=" .. tostring(page)
-      local text, why = call(url)
-      if text == nil then
-        if why == "" then why = url .. ": HTTP 404" end
-        return nil, why
-      end
-      local commits, shape_trouble = Shape.decode_into(text, HISTORY)
-      if commits == nil then return nil, url .. ": no list of commits: " .. shape_trouble end
+      local path = "commits" .. query .. "&page=" .. tostring(page)
+      local value, why = Github.get(token, repo, path, github)
+      if value == nil then return nil, why_failed(assert(why)) end
+      local commits, shape_trouble = Shape.into(value, HISTORY)
+      if commits == nil then return nil, path .. ": no list of commits: " .. shape_trouble end
       for _, commit in ipairs(commits) do
         -- History that grew between two pages' requests repeats a commit.
         local commit_tags = tagged[commit.sha]
@@ -578,13 +552,9 @@ function verb.run(argv: {string}, io?: verb.Io): integer
           asked[commit.sha] = true
           unpassed = unpassed - 1
           for _, tag in ipairs(commit_tags) do
-            local release_url = releases_url .. "/tags/" .. tag
-            local release_text, release_why = call(release_url)
-            if release_text == nil and release_why ~= "" then return nil, release_why end
-            if release_text ~= nil then
-              local r, release_trouble =
-                Shape.decode_into(release_text, RELEASE.spec, { null_value = Json.null })
-              if r == nil then return nil, release_url .. ": no release: " .. release_trouble end
+            local r, release_why = release_of(tag)
+            if r == nil then return nil, release_why end
+            if r ~= false then
               take(r)
               if #found >= need then return found, "" end
             end
@@ -594,7 +564,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
       end
       if #commits < per_page then return found, "" end
     end
-    return nil, repo_url .. ": main's history runs past " .. plural.count(max_pages, "page") ..
+    return nil, repository .. ": main's history runs past " .. plural.count(max_pages, "page") ..
       " with tags not yet passed"
   end
 
