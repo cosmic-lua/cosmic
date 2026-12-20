@@ -461,7 +461,7 @@ local function test_a_servers_bytes_in_a_failure_hold_no_control_bytes()
     assert(refused == nil and goaway.message:find("%c") == nil and goaway.message:find("forged line\\x5cx41\\xe2\\x80\\xaeddd", 1, true) ~= nil and
         goaway.message:find(("d"):rep(150) .. "...;", 1, true) ~= nil and not goaway.message:find(("d"):rep(201), 1, true),
       ("%q"):format(goaway!.message))
-  end, { huffman = "never" })
+  end)
 end
 
 --- A header block split over HEADERS and CONTINUATION frames reads as
@@ -487,7 +487,7 @@ local function test_continuation_and_trailers()
     assert(response.headers["x-a"] == "1" and response.headers["x-b"] == "2")
     assert(body_of(response) == "body")
     assert(response:trailers()["grpc-status"] == "0")
-  end, { huffman = "never" })
+  end)
 end
 
 --- A frame that breaks the protocol is a connection error: the client
@@ -832,7 +832,7 @@ local function test_malformed_response_fields_reset_the_stream()
       local response, why = client:request({ method = "GET", path = "/", authority = "a" })
       assert(response == nil and why.code == H2.PROTOCOL_ERROR, field[1])
     end
-  end, { huffman = "never" })
+  end)
 end
 
 --- With a stream window of 1 no WINDOW_UPDATE of 0 goes out: the window
@@ -916,6 +916,33 @@ local function test_padded_headers_with_priority_read_as_their_block()
     local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a" }))
     assert(response.status == 200 and response.headers["x-a"] == "1")
     assert(response:read() == false)
+  end)
+end
+
+--- The client opens the connection's window to 16 MiB at once.
+local function test_the_connection_window_opens_to_16_mib()
+  exchange(function(conn: Net.Conn)
+    local p = greet(conn)
+    local f = next_frame(p)
+    assert(f.type == H2.WINDOW_UPDATE and f.stream == 0)
+    assert(string.unpack(">I4", f.payload) == 16 * 1024 * 1024 - 65535)
+    send(p, H2.SETTINGS, 0, 0, "")
+    next_of(p, H2.GOAWAY)
+  end, function(_: H2.Client) end)
+end
+
+--- A name repeated in a response joins as HTTP/1's reader joins it:
+--- a list with ", ", cookie pairs with "; ".
+local function test_repeated_fields_join_as_http_1s_do()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    respond(p, f.stream, { { ":status", "200" }, { "x-a", "1" }, { "cookie", "a=1" }, { "x-a", "2" }, { "cookie", "b=2" },
+      { "x-a", "3" } }, true)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a" }))
+    assert(response.headers["x-a"] == "1, 2, 3" and response.headers["cookie"] == "a=1; b=2")
   end)
 end
 

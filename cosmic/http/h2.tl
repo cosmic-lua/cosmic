@@ -113,16 +113,10 @@ local record H2
     --- send that the caller has not read yet. 1 MiB when nil; at least 1
     --- and at most 2^31-1.
     window?: integer
-    --- The window of the connection, all streams together: 16 MiB when
-    --- nil, at least 65535. It is given back as frames arrive, so a
-    --- stream that is not read does not hold it up.
-    connection_window?: integer
     --- The largest header list a response may have, each field counted as
     --- its name and value lengths plus 32: 256 KiB when nil. A larger
     --- one fails that request with [`H2.PROTOCOL_ERROR`].
     max_header_list_bytes?: integer
-    --- How the client's header blocks write strings ([`Hpack.Huffman`]).
-    huffman?: Hpack.Huffman
   end
 
   --- A response: its status and headers, and its body as a
@@ -287,12 +281,16 @@ H2.ENHANCE_YOUR_CALM = 0xb
 H2.INADEQUATE_SECURITY = 0xc
 H2.HTTP_1_1_REQUIRED = 0xd
 
-local ERROR_NAMES <const>: {integer: string} = {
-  [0x0] = "NO_ERROR", [0x1] = "PROTOCOL_ERROR", [0x2] = "INTERNAL_ERROR", [0x3] = "FLOW_CONTROL_ERROR",
-  [0x4] = "SETTINGS_TIMEOUT", [0x5] = "STREAM_CLOSED", [0x6] = "FRAME_SIZE_ERROR", [0x7] = "REFUSED_STREAM",
-  [0x8] = "CANCEL", [0x9] = "COMPRESSION_ERROR", [0xa] = "CONNECT_ERROR", [0xb] = "ENHANCE_YOUR_CALM",
-  [0xc] = "INADEQUATE_SECURITY", [0xd] = "HTTP_1_1_REQUIRED",
+--- RFC 9113's error codes by name, from 0 up.
+local ERROR_LIST <const> = {
+  "NO_ERROR", "PROTOCOL_ERROR", "INTERNAL_ERROR", "FLOW_CONTROL_ERROR", "SETTINGS_TIMEOUT", "STREAM_CLOSED",
+  "FRAME_SIZE_ERROR", "REFUSED_STREAM", "CANCEL", "COMPRESSION_ERROR", "CONNECT_ERROR", "ENHANCE_YOUR_CALM",
+  "INADEQUATE_SECURITY", "HTTP_1_1_REQUIRED",
 }
+local ERROR_NAMES <const>: mut {integer: string} = {}
+for i, name in ipairs(ERROR_LIST) do
+  ERROR_NAMES[i - 1] = name
+end
 
 --- The name of an error code, or its number for one RFC 9113 does not name.
 local function error_name(code: integer): string
@@ -330,7 +328,9 @@ local MOST_STREAM <const> = 0x7fffffff
 local HEAD_BYTES <const> = 9
 
 local DEFAULT_WINDOW <const> = 1024 * 1024
-local DEFAULT_CONNECTION_WINDOW <const> = 16 * 1024 * 1024
+--- The window of the connection, all streams together: given back as
+--- frames arrive, so a stream that is not read does not hold it up.
+local CONNECTION_WINDOW <const> = 16 * 1024 * 1024
 local DEFAULT_LIST_BYTES <const> = 256 * 1024
 --- Below this many bytes, a DATA frame's piece is held in `small`.
 local SMALL_CHUNK <const> = 4096
@@ -346,13 +346,13 @@ local REPLIES_MOST <const> = 2 * QUEUED_MOST
 --- How long [`Connection.close`] waits for what was queued to be written.
 local CLOSE_WAIT_NS <const> = Clock.seconds(1)
 
---- The bytes of `frame`.
-function H2.frame(frame: H2.Frame): string
-  return string.pack(">I3BBI4", #frame.payload, frame.type, frame.flags, frame.stream & MOST_STREAM) .. frame.payload
-end
-
 local function frame_bytes(kind: integer, flags: integer, stream: integer, payload: string): string
   return string.pack(">I3BBI4", #payload, kind, flags, stream) .. payload
+end
+
+--- The bytes of `frame`.
+function H2.frame(frame: H2.Frame): string
+  return frame_bytes(frame.type, frame.flags, frame.stream & MOST_STREAM, frame.payload)
 end
 
 local class FrameReader is H2.Frames
@@ -442,8 +442,6 @@ local class Connection
   writer: Stream.Writer
   --- Internal: each stream's receive window, as given.
   window: integer
-  --- Internal: the connection's receive window, as given.
-  connection_window: integer
   --- Internal: the HPACK state of what the client sends.
   encoder: Hpack.Encoder
   --- Internal: the HPACK state of what the server sends.
@@ -751,6 +749,9 @@ local CONNECTION_FIELDS <const>: {string: boolean} = {
 --- and NUL among them), or a field only HTTP/1.1 has.
 local function field_map(fields: {Hpack.Field}, from: integer): ({string: string}) | (nil, string)
   local out: mut {string: string} = {}
+  -- A repeated name's values are joined once all are read: joined as
+  -- each came, a name repeated through a list would cost its square.
+  local repeated: mut {string: mut {string}} = {}
   for i = from, #fields do
     local field = fields[i]!
     local name, value = field.name, field.value
@@ -772,8 +773,13 @@ local function field_map(fields: {Hpack.Field}, from: integer): ({string: string
     if was == nil then
       out[name] = value
     else
-      out[name] = was .. (if name == "cookie" then "; " else ", " end) .. value
+      local list = repeated[name] or { was }
+      list[#list + 1] = value
+      repeated[name] = list
     end
+  end
+  for name, list in pairs(repeated) do
+    out[name] = Fields.join(name, list)
   end
   return out
 end
@@ -832,7 +838,7 @@ local function on_headers(c: Connection, x: H2.Exchange, fields: {Hpack.Field}, 
     x.got_headers = true
     local length = map["content-length"]
     if length ~= nil and x.method ~= "HEAD" and status ~= 204 and status ~= 304 then
-      local n = length:match("^%d+$") and math.tointeger(tonumber(length))
+      local n = Fields.length(length)
       if n == nil then
         stream_error(c, x, H2.PROTOCOL_ERROR, "a content-length is " .. shown(length))
         return
@@ -890,7 +896,7 @@ local function on_data(c: Connection, f: H2.Frame): Fault?
   c.receive_window = c.receive_window - length
   -- Given back as it arrives: each stream's own window bounds what is held.
   c.unacked = c.unacked + length
-  if c.unacked >= c.connection_window // 2 then
+  if c.unacked >= CONNECTION_WINDOW // 2 then
     Steps.enqueue(c, frame_bytes(H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", c.unacked)))
     c.receive_window = c.receive_window + c.unacked
     c.unacked = 0
@@ -1390,18 +1396,14 @@ function H2.client(reader: Stream.Reader, writer: Stream.Writer, opts?: H2.Clien
   local o = opts or {}
   local window = o.window or DEFAULT_WINDOW
   if window < 1 or window > MOST_WINDOW then error("h2: window must be 1 to 2^31-1", 2) end
-  local connection_window = o.connection_window or DEFAULT_CONNECTION_WINDOW
-  if connection_window < START_WINDOW or connection_window > MOST_WINDOW then
-    error("h2: connection_window must be 65535 to 2^31-1", 2)
-  end
   local max_list = o.max_header_list_bytes or DEFAULT_LIST_BYTES
   if max_list < 1 then error("h2: max_header_list_bytes must be positive", 2) end
   local c: Connection = {
-    reader = reader, writer = writer, window = window, connection_window = connection_window,
-    encoder = Hpack.encoder({ huffman = o.huffman }),
+    reader = reader, writer = writer, window = window,
+    encoder = Hpack.encoder(),
     decoder = Hpack.decoder({ max_list_bytes = max_list }),
     streams = {}, active = 0, next_id = 1, peer_window = START_WINDOW, peer_frame_size = START_FRAME_SIZE,
-    peer_streams = math.maxinteger, send_window = START_WINDOW, receive_window = connection_window, unacked = 0,
+    peer_streams = math.maxinteger, send_window = START_WINDOW, receive_window = CONNECTION_WINDOW, unacked = 0,
     queue = {}, queued = 0, wake_writer = Poll.notifier(), room = Poll.notifier(), pongs = Poll.notifier(),
     answered = {}, pings_sent = 0, goaway = false, finishing = false, max_list = max_list, block_stream = 0,
     block_parts = {}, block_size = 0, block_ends = false, failed = nil, reader_task = nil, writer_task = nil,
@@ -1409,9 +1411,7 @@ function H2.client(reader: Stream.Reader, writer: Stream.Writer, opts?: H2.Clien
   local settings = string.pack(">I2I4I2I4I2I4", SETTINGS_ENABLE_PUSH, 0, SETTINGS_INITIAL_WINDOW_SIZE, window,
     SETTINGS_MAX_HEADER_LIST_SIZE, max_list)
   Steps.enqueue(c, H2.PREFACE .. frame_bytes(H2.SETTINGS, 0, 0, settings))
-  if connection_window > START_WINDOW then
-    Steps.enqueue(c, frame_bytes(H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", connection_window - START_WINDOW)))
-  end
+  Steps.enqueue(c, frame_bytes(H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", CONNECTION_WINDOW - START_WINDOW)))
   c.writer_task = Poll.spawn(function() run_writer(c) end)
   c.reader_task = Poll.spawn(function() run_reader(c) end)
   return c
