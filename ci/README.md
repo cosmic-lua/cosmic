@@ -841,8 +841,12 @@ of them, and each item says what failed without it:
    default at a pinned commit, checked by its sha256) to allow just
    those seven, not `seccomp=unconfined`, which drops every other rule.
    The container holds no extra capability. The root step (`root-tests.sh`)
-   therefore skips the idmapped-mount tests (19 sandbox tests), which the leg
-   refuses with EINVAL; the todo `ci-leg-idmapped-mount-skips` tracks the cause.
+   makes idmapped mounts, which need `CAP_SYS_ADMIN` in the host's user
+   namespace and a file system that maps: it runs through
+   `leg-shell --admin` in a second container, `cosmic-leg-admin`, the same
+   but with `--cap-add SYS_ADMIN`, which that step starts. Both bind
+   `$RUNNER_TEMP/leg/tmp` (the host's ext4) at `/tmp`, as Docker's
+   overlayfs refuses an idmapped mount with EINVAL.
 3. Docker's default AppArmor profile denies mount: with the narrowed
    seccomp profile alone, unveil still failed with EACCES. So
    `leg-container.sh` loads `cosmic-leg`, docker-default's rules with
