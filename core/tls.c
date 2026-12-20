@@ -82,7 +82,16 @@ struct config {
 struct session {
   SSL *ssl;
   struct config *config;
+  /* The socket the session runs over; -1 for one over memory, whose
+   * bytes the caller carries: `feed` and `drain`. */
   int fd;
+  /* A memory session's: what the peer sent and the session has not
+   * read, and what the session wrote and the caller has not drained. */
+  BIO *in;
+  BIO *out;
+  /* Whether `feed_end` said the peer's bytes ended (a memory
+   * session's). */
+  bool ended;
   /* The errno a send or a receive last failed with, 0 for none. */
   int failure;
   /* Whether a receive found the peer's socket ended (recv's 0). */
@@ -730,7 +739,9 @@ static struct session *checked_session (lua_State *L) {
                                                    failure */
   }
   s->failure = 0;
-  s->peer_gone = false;
+  /* A memory session's peer is gone once what was fed before
+   * `feed_end` is read, as a socket's is at recv's 0. */
+  s->peer_gone = s->ended && BIO_pending(s->in) == 0;
   ERR_clear_error();
   return s;
 }
@@ -867,7 +878,10 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
 
 /* session(config, fd, server_name?): a session of `config` over the
  * socket `fd`, which it does not own: a server's over an accepted
- * socket, or a client's over a connected one. A client's asks for
+ * socket, or a client's over a connected one. With `fd` false, a
+ * session over memory: the caller carries its bytes, handing it what
+ * the peer sent (`feed`, `feed_end`) and sending what it wrote
+ * (`drain`), and READ means it waits for more fed. A client's asks for
  * `server_name` (SNI) and verifies that the server's certificate names
  * it, where its configuration verifies; an IP address is asked for by
  * no name, and must be among the certificate's IP Subject Alternative
@@ -876,7 +890,8 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
  * or more than 255 bytes. */
 static int tls_session (lua_State *L) {
   struct config *c = luaL_checkudata(L, 1, CONFIG_TYPE);
-  int fd = cosmic_checkfd(L, 2);
+  bool memory = lua_isboolean(L, 2) && !lua_toboolean(L, 2);
+  int fd = memory ? -1 : cosmic_checkfd(L, 2);
   size_t name_size = 0;
   const char *name = luaL_optlstring(L, 3, NULL, &name_size);
   if (c->client) {
@@ -893,6 +908,9 @@ static int tls_session (lua_State *L) {
   s->ssl = NULL;
   s->config = c;
   s->fd = fd;
+  s->in = NULL;
+  s->out = NULL;
+  s->ended = false;
   s->failure = 0;
   s->peer_gone = false;
   s->live = true;
@@ -913,16 +931,34 @@ static int tls_session (lua_State *L) {
     return 2;
   }
   SSL_set_app_data(s->ssl, s);
-  BIO *bio = BIO_new(socket_method);
-  if (bio == NULL) {
-    lua_pushnil(L);
-    push_error(L, "setting up a session");
-    return 2;
+  if (memory) {
+    BIO *in = BIO_new(BIO_s_mem());
+    BIO *out = BIO_new(BIO_s_mem());
+    if (in == NULL || out == NULL) {
+      BIO_free(in);
+      BIO_free(out);
+      lua_pushnil(L);
+      push_error(L, "setting up a session");
+      return 2;
+    }
+    /* An empty input waits for more, until `feed_end`. */
+    BIO_set_mem_eof_return(in, -1);
+    s->in = in;
+    s->out = out;
+    /* The session owns both; `in` and `out` are borrowed. */
+    SSL_set_bio(s->ssl, in, out);
+  } else {
+    BIO *bio = BIO_new(socket_method);
+    if (bio == NULL) {
+      lua_pushnil(L);
+      push_error(L, "setting up a session");
+      return 2;
+    }
+    BIO_set_data(bio, s);
+    BIO_set_init(bio, 1);
+    /* The session owns the one reference, for both directions. */
+    SSL_set_bio(s->ssl, bio, bio);
   }
-  BIO_set_data(bio, s);
-  BIO_set_init(bio, 1);
-  /* The session owns the one reference, for both directions. */
-  SSL_set_bio(s->ssl, bio, bio);
   if (c->client) {
     SSL_set_connect_state(s->ssl);
     if (name != NULL) {
@@ -992,8 +1028,8 @@ static int session_read (lua_State *L) {
   return 1;
 }
 
-/* write(data, from): how many bytes of `data` from `from` the session
- * took, handshaking first where that is not done; nil and what
+/* write(data, from, most?): how many bytes of `data` from `from`, at
+ * most `most`, the session took, handshaking first where that is not done; nil and what
  * `handshake` says otherwise. One that waited must be called again
  * with the same bytes. An empty `data` (from 1) sends one empty
  * application record and answers 0: a peer may send such records
@@ -1007,9 +1043,13 @@ static int session_write (lua_State *L) {
   luaL_argcheck(L, from >= 1 && ((lua_Unsigned)from - 1 < size ||
                                  (size == 0 && from == 1)), 3,
                 "out of range");
+  lua_Integer most = luaL_optinteger(L, 4, INT32_MAX);
+  luaL_argcheck(L, most >= 1, 4, "must be positive");
   size_t left = size - (size_t)(from - 1);
-  /* At most what an int counts; the rest is taken by a later call. */
-  int asked = left > (size_t)INT32_MAX ? INT32_MAX : (int)left;
+  /* At most `most`, and what an int counts; the rest is taken by a
+   * later call. */
+  if (most > INT32_MAX) most = INT32_MAX;
+  int asked = left > (size_t)most ? (int)most : (int)left;
   int took = SSL_write(s->ssl, data + (from - 1), asked);
   if (took > 0 || (asked == 0 && took == 0 && ERR_peek_error() == 0 &&
                    s->failure == 0 && SSL_is_init_finished(s->ssl))) {
@@ -1026,6 +1066,58 @@ static int session_close_notify (lua_State *L) {
   int ret = SSL_shutdown(s->ssl);
   if (ret < 0) return unfinished(L, s, ret, true);
   lua_pushboolean(L, 1);
+  return 1;
+}
+
+/* The memory session at argument 1; raises on a socket's. */
+static struct session *memory_session (lua_State *L) {
+  struct session *s = checked_session(L);
+  if (s->in == NULL) {
+    luaL_error(L, "tls: the session is over a socket, not memory"); /* throws:
+                                                                       a caller's
+                                                                       bug */
+  }
+  return s;
+}
+
+/* feed(data): hands the session bytes the peer sent, for its next
+ * call to read. Raises after `feed_end`. */
+static int session_feed (lua_State *L) {
+  struct session *s = memory_session(L);
+  size_t size;
+  const char *data = luaL_checklstring(L, 2, &size);
+  if (s->ended) {
+    return luaL_error(L, "tls: the peer's bytes have ended"); /* throws: a
+                                                                 caller's bug */
+  }
+  while (size > 0) {
+    int piece = size > (size_t)INT32_MAX ? INT32_MAX : (int)size;
+    int wrote = BIO_write(s->in, data, piece);
+    if (wrote <= 0) return luaL_error(L, "tls: out of memory"); /* throws */
+    data += wrote;
+    size -= (size_t)wrote;
+  }
+  return 0;
+}
+
+/* feed_end(): says the peer's bytes have ended, as a socket's 0 does:
+ * a read past what was fed fails, or ends at a close_notify. */
+static int session_feed_end (lua_State *L) {
+  struct session *s = memory_session(L);
+  s->ended = true;
+  BIO_set_mem_eof_return(s->in, 0);
+  return 0;
+}
+
+/* drain(): what the session wrote for the peer since the last drain,
+ * "" for nothing, which the caller sends in order. */
+static int session_drain (lua_State *L) {
+  struct session *s = memory_session(L);
+  const uint8_t *data = NULL;
+  size_t size = 0;
+  if (!BIO_mem_contents(s->out, &data, &size)) size = 0;
+  lua_pushlstring(L, (const char *)data, size);
+  (void)BIO_reset(s->out);
   return 1;
 }
 
@@ -1261,6 +1353,9 @@ static const luaL_Reg session_methods[] = {
   {"read", session_read},
   {"write", session_write},
   {"close_notify", session_close_notify},
+  {"feed", session_feed},
+  {"feed_end", session_feed_end},
+  {"drain", session_drain},
   {"info", session_info},
   {"free", session_free},
   {NULL, NULL},

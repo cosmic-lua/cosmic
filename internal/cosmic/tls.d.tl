@@ -59,9 +59,11 @@ local record tls
     peer?: Peer
   end
 
-  -- A session over a socket it does not own. A call that does
+  -- A session over a socket it does not own, or over memory whose
+  -- bytes the caller carries (feed, drain). A call that does
   -- not finish returns nil (or false), why, and what stopped it: READ
-  -- or WRITE, why "", where it waits for the socket to be ready so,
+  -- or WRITE, why "", where it waits for the socket to be ready so
+  -- (over memory, READ: for more fed),
   -- before the same call is made again; ENDED, why "", where the peer
   -- ended the session; FAILED and why otherwise. Every method but
   -- `free` raises once the session is freed.
@@ -75,12 +77,23 @@ local record tls
     -- its socket ending with none is FAILED, as what it sent may have
     -- been cut short there.
     read: function(Session, max: integer): (string) | (nil, string, integer)
-    -- How many bytes of data from `from` were taken; called again with
-    -- the same bytes after a wait. Raises on a `from` past the end. An
-    -- empty `data`, from 1, sends one empty application record: 0.
-    write: function(Session, data: string, from: integer): (integer) | (nil, string, integer)
+    -- How many bytes of data from `from`, at most `most`, were taken;
+    -- called again with the same bytes and `most` after a wait. Raises
+    -- on a `from` past the end, or a `most` below 1. An empty `data`,
+    -- from 1, sends one empty application record: 0.
+    write: function(Session, data: string, from: integer, most?: integer): (integer) | (nil, string, integer)
     -- True once the alert that ends the session is sent.
     close_notify: function(Session): (true) | (false, string, integer)
+    -- A session over memory's: hands it bytes the peer sent. Raises on
+    -- a socket's session, and after feed_end.
+    feed: function(Session, data: string)
+    -- A session over memory's: the peer's bytes have ended, as a
+    -- socket's end. Raises on a socket's session.
+    feed_end: function(Session)
+    -- A session over memory's: what it wrote for the peer since the
+    -- last drain, "" for nothing, to be sent in order. Raises on a
+    -- socket's session.
+    drain: function(Session): string
     -- What the handshake settled; meaningful only once it is done.
     info: function(Session): Info
     -- Frees the session, once; its socket is the caller's.
@@ -136,7 +149,8 @@ local record tls
   -- config verifies (an IP address is matched against the certificate's
   -- IP addresses, and sent as no name). Raises on a client's verifying
   -- session with no server_name, and on one for a server's config.
-  session: function(config: Config, fd: integer, server_name?: string): Session?, string
+  -- With fd false, a session over memory.
+  session: function(config: Config, fd: integer | boolean, server_name?: string): Session?, string
   -- What the first certificate of a PEM chain says of itself.
   leaf: function(pem: string): Leaf?, string
 end

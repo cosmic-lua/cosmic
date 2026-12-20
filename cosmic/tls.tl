@@ -410,9 +410,10 @@ local class Client
   pins?: {string: boolean}
 
   --- Internal: a session of this client over the connected socket `fd`,
-  --- asking for `server_name`; nil and why where none can be made.
+  --- or over memory where `fd` is false, asking for `server_name`; nil
+  --- and why where none can be made.
   --- [`Net.Conn`]'s `start_tls` makes one.
-  function session(self, fd: integer, server_name?: string): raw_tls.Session?, string
+  function session(self, fd: integer | boolean, server_name?: string): raw_tls.Session?, string
     if self.verify and server_name == nil then
       return nil, "tls: a client that verifies needs a server name to verify against"
     end
