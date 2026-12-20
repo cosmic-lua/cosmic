@@ -425,6 +425,15 @@ end
 --- on the handle that returns as [`Handle.transact`]'s work does.
 local type Migration = string | function(Handle): (true) | (nil, Failure)
 
+--- How [`Handle.migrate`] brings a database up to date.
+local record MigrateOptions
+  --- SQL that makes a new database at the last step's version at once,
+  --- in place of running every step: run only on a database at version
+  --- 0 that holds no schema yet. [`Sqlite.check_fresh`] holds it to the
+  --- schema the steps make.
+  fresh?: string
+end
+
 --- The value `PRAGMA synchronous` takes for each [`Synchronous`].
 local SYNCHRONOUS <const>: {Synchronous: string} = { off = "OFF", normal = "NORMAL", full = "FULL", extra = "EXTRA" }
 
@@ -978,12 +987,26 @@ local class Handle
   --- transaction (`VACUUM`, `PRAGMA foreign_keys`) is no step: set
   --- `foreign_keys` off around the call to rebuild a table.
   ---
+  --- `opts.fresh` is SQL that makes a new database at `#steps` in one
+  --- go: on a database at version 0 with no schema, it runs in place of
+  --- every step, in the same transaction, and the version is then set to
+  --- `#steps`. It never runs on a database with a version or a schema. A
+  --- test holds it to the steps with [`Sqlite.check_fresh`], or the two
+  --- drift apart. A `fresh` that is not a string raises.
+  ---
   ---     local version, why = db:migrate({
   ---       "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)",
   ---       "ALTER TABLE notes ADD COLUMN made INTEGER",
-  ---     })
-  function migrate(self, steps: {Migration}): (integer) | (nil, Failure)
+  ---     }, { fresh = "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, made INTEGER)" })
+  function migrate(self, steps: {Migration}, opts?: MigrateOptions): (integer) | (nil, Failure)
+    local fresh = opts and opts.fresh
+    if fresh ~= nil and type(fresh) ~= "string" then
+      error("sqlite: migrate: fresh is SQL, a string", 2)
+    end
     local wanted = #steps
+    if fresh ~= nil and wanted == 0 then
+      error("sqlite: migrate: fresh makes the last step's version, and there are no steps", 2)
+    end
     local function counted(sql: string): (integer) | (nil, Failure)
       local rows, why = self:rows(sql)
       if rows == nil then return nil, why end
@@ -1023,6 +1046,19 @@ local class Handle
               "another program's database, or one made before migrate; set PRAGMA user_version to the step it is " ..
               "at to adopt it")
         end
+      end
+      if at == 0 and fresh ~= nil then
+        local made, made_why = self:exec(fresh)
+        if not made then
+          local said = "sqlite: migrate: fresh: " .. tostring(made_why)
+          if made_why.code == nil then return nil, Failure.new(said) end
+          return nil, Failure.coded(said, made_why.code, made_why.extended_code, made_why.kind)
+        end
+        if not self:in_transaction() then
+          return nil, Failure.new("sqlite: migrate: fresh ended the transaction with a COMMIT or ROLLBACK of its own, " ..
+              "so what it wrote is not undone")
+        end
+        return self:exec(("PRAGMA user_version = %d"):format(wanted))
       end
       for k, step in ipairs(steps) do
         if k > at then
@@ -1576,6 +1612,9 @@ local record Sqlite
   --- One step of [`Handle.migrate`]: SQL, or work on the handle.
   type Migration = Migration
 
+  --- How [`Handle.migrate`] brings a database up to date.
+  type MigrateOptions = MigrateOptions
+
   --- How [`Sqlite.open`] opens a database.
   record OpenOptions
     --- Opens for reading and writing. Without it the database is read-only.
@@ -1583,6 +1622,11 @@ local record Sqlite
     --- With `writable`, creates a missing file unless explicitly false.
     --- False refuses a missing named file; read-only opens never create.
     create?: boolean
+    --- With `writable`, the file's permission bits, at most 0x1ff and
+    --- with the owner's read and write (0x180, 0600): see
+    --- [`Sqlite.open`]. Nil leaves them as they are, and a new file gets
+    --- 0644 less the umask.
+    mode?: integer
     --- Opens read-only a database that nothing will change while it is
     --- open: see [`Sqlite.open`]. Giving it with `writable` raises.
     immutable?: boolean
@@ -1640,6 +1684,65 @@ local record Sqlite
   type Connection = raw_sqlite.Handle
 end
 
+--- Gives the database file at `path` the permission bits `mode`
+--- before it opens. A missing one, where `create`, is made empty with an
+--- exclusive create (which follows no link) and set to `mode` through
+--- its descriptor, so the umask takes no bit; until then it has `mode`
+--- less the umask, never more. An existing regular file is set to
+--- `mode` by name, following a link as the open does, unless it has
+--- those bits already. Then any `-wal`, `-shm` or `-journal` file
+--- beside the file a link leads to, where SQLite keeps them, and which
+--- may outlive the file they were made for, is set to `mode` through a
+--- descriptor opened with no link followed: one that is a link fails.
+--- A link to a missing file fails, where `create`: SQLite would make
+--- its target with the umask's bits. Anything else that is not there to
+--- set, or is no regular file, is left for the open to refuse with
+--- SQLite's code.
+local function file_mode(path: string, mode: integer, create: boolean): (true) | (nil, Failure)
+  local made = false
+  if create then
+    local fd, _, errno = sys.open(path, sys.O_RDWR | sys.O_CREAT | sys.O_EXCL, mode)
+    if fd ~= nil then
+      local set, _, set_errno = sys.fchmod(fd, mode)
+      local _, _ = sys.close(fd)
+      if not set then
+        local _, _ = sys.unlink(path)
+        return nil, Failure.system(set_errno, path)
+      end
+      made = true
+    elseif errno ~= sys.EEXIST then
+      return true
+    end
+  end
+  if not made then
+    local st, _, stat_errno = sys.stat(path)
+    if st == nil and create and stat_errno == sys.ENOENT then
+      -- The name is there but leads nowhere: a link SQLite's create
+      -- would follow, making its target at the umask's bits.
+      return nil, Failure.system(stat_errno, path, "a link to a missing file, which mode does not make")
+    end
+    if st == nil or st.mode & 0xf000 ~= 0x8000 then return true end
+    if st.mode & 0xfff ~= mode then
+      local set, _, errno = sys.chmod(path, mode)
+      if not set then return nil, Failure.system(errno, path) end
+    end
+  end
+  local real, _, _ = sys.realpath(path)
+  local beside = real or path
+  for _, suffix in ipairs({ "-wal", "-shm", "-journal" }) do
+    local side = beside .. suffix
+    local fd, _, errno = sys.open(side, sys.O_RDONLY | sys.O_NOFOLLOW | sys.O_NONBLOCK | sys.O_NOCTTY)
+    if fd == nil then
+      if errno ~= sys.ENOENT then return nil, Failure.system(errno, side) end
+    else
+      local set, _, set_errno = sys.fchmod(fd, mode)
+      local _, _ = sys.close(fd)
+      if not set then return nil, Failure.system(set_errno, side) end
+    end
+  end
+  return true
+end
+
 --- Opens the database file at `path`: read-only unless `opts.writable`
 --- is true, in which case a missing file is created unless `opts.create`
 --- is false. Returns the handle, or `nil` and why, with SQLite's codes
@@ -1689,6 +1792,21 @@ end
 ---   is how a database stores it ([`cosmic.store`]): as it is, or
 ---   raw-deflated by an older build.
 ---
+--- `opts.mode` keeps the file its owner's alone, with `0x180` (0600),
+--- or gives it other permission bits. A missing file is made empty
+--- with those bits before SQLite opens it, by an exclusive create that
+--- follows no link (until its bits are set the umask may hold back
+--- some, never add one), and an existing file is set to them. So is
+--- any `-wal`, `-shm` or `-journal` file already beside it, opened
+--- following no link: one that is a link fails. SQLite gives the
+--- `-wal`, `-shm` and journal files it makes later the main file's
+--- bits. A failed create or `chmod` is nil and why, naming the path.
+--- `mode` that is not an integer from 0 to 0x1ff with the owner's read
+--- and write bits (0x180), without `writable`, or with a temporary
+--- database (`""` or `:memory:`) raises.
+---
+---     Sqlite.open(path, { writable = true, mode = 0x180, wal = true })
+---
 --- `handle:limit(name, value)` sets one of the connection's limits and
 --- returns the old one. A handle may attach 10 databases
 --- (`ATTACH DATABASE`) until `handle:limit("attached", n)` sets more,
@@ -1709,6 +1827,24 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
   local syncs: string? = if synchronous ~= nil then SYNCHRONOUS[synchronous] else nil end
   if synchronous ~= nil and syncs == nil then
     error("sqlite: synchronous is \"off\", \"normal\", \"full\" or \"extra\"", 2)
+  end
+  local mode = opts and opts.mode
+  if mode ~= nil then
+    if math.type(mode) ~= "integer" or mode < 0 or mode > 0x1ff then
+      error("sqlite: mode is permission bits, an integer from 0 to 0x1ff", 2)
+    end
+    if mode & 0x180 ~= 0x180 then
+      error(("sqlite: mode 0x%x lacks the owner's read and write bits (0x180), which a writable open needs"):format(mode), 2)
+    end
+    if writable ~= true then error("sqlite: mode is given only with writable", 2) end
+    if path == "" or path == ":memory:" then
+      error("sqlite: mode is a file's, and a temporary database has no file", 2)
+    end
+    -- A path with a NUL is left for the open to refuse, as it does without `mode`.
+    if path:find("\0", 1, true) == nil then
+      local set, why = file_mode(path, mode, create ~= false)
+      if not set then return nil, why end
+    end
   end
   local defensive = not (opts ~= nil and opts.defensive == false)
   -- `open_result` raises for a path it refuses before SQLite reads it (a
@@ -1894,6 +2030,132 @@ end
 function Sqlite.memory(opts?: Sqlite.MemoryOptions): (Sqlite.Handle) | (nil, Failure)
   return Sqlite.open(":memory:", { writable = true, schema = opts and opts.schema })
 end
+
+--- `sql` as one spelling of its tokens: comments and spaces between
+--- tokens dropped, one space between two words, and the quotes gone
+--- from a quoted name that needs none (letters, digits, `_` and `$`,
+--- not first a digit); a name that needs them is kept in double quotes.
+--- Case is kept, as in a bare `DEFAULT` word, which is a value. SQL
+--- that differs only in spacing, comments and quotes spells the same.
+local function sql_spelled(sql: string): string
+  local out: mut {string} = {}
+  local last_word = false
+  local function put(token: string, word: boolean)
+    if word and last_word then out[#out + 1] = " " end
+    out[#out + 1] = token
+    last_word = word
+  end
+  local at, size = 1, #sql
+  while at <= size do
+    local c = sql:sub(at, at)
+    local pair = sql:sub(at, at + 1)
+    if c:match("%s") ~= nil then
+      at = at + 1
+    elseif pair == "--" then
+      local ends = sql:find("\n", at, true)
+      at = (ends or size) + 1
+    elseif pair == "/*" then
+      local ends = sql:find("*/", at + 2, true)
+      at = if ends ~= nil then ends + 2 else size + 1 end
+    elseif c == "'" or c == '"' or c == "`" or c == "[" then
+      local close = if c == "[" then "]" else c end
+      local stop = size
+      local search = at + 1
+      while true do
+        local found = sql:find(close, search, true)
+        if found == nil then break end
+        if close ~= "]" and sql:sub(found + 1, found + 1) == close then
+          search = found + 2
+        else
+          stop = found
+          break
+        end
+      end
+      if c == "'" then
+        put(sql:sub(at, stop), false)
+      else
+        local inner = sql:sub(at + 1, stop - 1)
+        if close ~= "]" then inner = (inner:gsub(close .. close, close)) end
+        if inner:match("^[%a_\128-\255][%w_$\128-\255]*$") ~= nil then
+          put(inner, true)
+        else
+          put('"' .. (inner:gsub('"', '""')) .. '"', false)
+        end
+      end
+      at = stop + 1
+    else
+      local word = sql:match("^[%w_$\128-\255]+", at)
+      if word ~= nil then
+        put(word, true)
+        at = at + #word
+      else
+        put(c, false)
+        at = at + 1
+      end
+    end
+  end
+  return table.concat(out)
+end
+
+--- Each schema object of `db`'s main database but SQLite's own, as a
+--- line of its type, name and SQL ([`sql_spelled`]), as a set.
+local function shape_of(db: Sqlite.Handle): ({string: boolean}) | (nil, Failure)
+  local rows, why = db:rows("SELECT type, name, ifnull(sql, '') FROM main.sqlite_schema " ..
+      "WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
+  if rows == nil then return nil, why end
+  local lines: mut {string: boolean} = {}
+  for _, row in ipairs(rows) do
+    lines[row:text(1) .. " " .. row:text(2) .. ": " .. sql_spelled(row:text(3))] = true
+  end
+  return lines
+end
+
+--- Checks that `fresh` makes the schema `steps` make, for a test of a
+--- program that gives both to [`Handle.migrate`]: it migrates one
+--- database in memory through every step and another with `fresh`,
+--- then compares each table, index, view and trigger by its SQL as
+--- SQLite keeps it in `sqlite_schema` (where an `ALTER TABLE` step
+--- adds a column to the end of its table's `CREATE TABLE`, and a
+--- rename rewrites each use of the name), up to spacing, comments and
+--- quotes around names. So `fresh` writes each object as the steps
+--- leave it: its columns in the order they were added, each with the
+--- words its step gave it, in the same case. Only the schema is
+--- compared: rows a step inserts, and pragmas it sets, are not.
+--- Returns true, or nil and a [`Failure`] that lists the objects that
+--- differ, or why a step or `fresh` failed. No steps raises, as
+--- [`Handle.migrate`] does with `fresh`.
+---
+---     assert(Sqlite.check_fresh(STEPS, FRESH))
+function Sqlite.check_fresh(steps: {Sqlite.Migration}, fresh: string): (true) | (nil, Failure)
+  if type(fresh) ~= "string" then error("sqlite: check_fresh: fresh is SQL, a string", 2) end
+  if #steps == 0 then error("sqlite: check_fresh: there are no steps for fresh to stand for", 2) end
+  local by_steps_db <close> = assert(Sqlite.memory())
+  local made <close> = assert(Sqlite.memory())
+  local one, one_why = by_steps_db:migrate(steps)
+  if one == nil then
+    return nil, Failure.new("sqlite: check_fresh: the steps fail: " .. tostring(one_why))
+  end
+  local other, other_why = made:migrate(steps, { fresh = fresh })
+  if other == nil then
+    return nil, Failure.new("sqlite: check_fresh: fresh fails: " .. tostring(other_why))
+  end
+  local by_steps, steps_why = shape_of(by_steps_db)
+  if by_steps == nil then return nil, steps_why end
+  local by_fresh, fresh_why = shape_of(made)
+  if by_fresh == nil then return nil, fresh_why end
+  local differs: mut {string} = {}
+  for line in pairs(by_steps) do
+    if by_fresh[line] == nil then differs[#differs + 1] = "only the steps make: " .. line end
+  end
+  for line in pairs(by_fresh) do
+    if by_steps[line] == nil then differs[#differs + 1] = "only fresh makes: " .. line end
+  end
+  if #differs == 0 then return true end
+  table.sort(differs)
+  return nil, Failure.new("sqlite: check_fresh: fresh does not make the schema the steps make:\n  " ..
+      table.concat(differs, "\n  "))
+end
+
 --- Internal: the handle of a connection the runtime opened, for
 --- [`cosmic.store`] and for tests of the connection itself. No other
 --- caller uses it.
