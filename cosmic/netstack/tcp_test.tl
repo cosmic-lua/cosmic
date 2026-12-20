@@ -682,8 +682,8 @@ end
 
 --- A new connection on the port pair a peer still holds in TIME-WAIT
 --- is taken at once: its initial sequence number comes from a clock and
---- the port pair (RFC 6528), so it is past the old connection's. A
---- second stack with A's seed draws A's port again.
+--- the port pair (RFC 6528), so it is past the old connection's, which
+--- sent little. A second stack with A's seed draws A's port and key again.
 local function test_a_reconnect_on_a_port_pair_in_time_wait_is_taken()
   local w = wire()
   local client, server = connected(w, B4, 80)
