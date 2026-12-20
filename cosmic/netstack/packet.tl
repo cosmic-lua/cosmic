@@ -14,6 +14,7 @@
 --- [`Packet.address`] reads from text and [`Packet.text`] writes back.
 
 local Ip = require("internal.cosmic.ip")
+local raw = require("internal.cosmic.hash")
 
 local record Packet
   --- What [`Packet.parse`] reads off a packet.
@@ -61,47 +62,12 @@ local ROUTING <const> = 43
 --- reassembles one.
 local FRAGMENT <const> = 44
 
---- Eight big-endian 32-bit words at once: what [`Packet.sum`] reads a
---- step at a time.
-local WORDS8 <const> = ">I4I4I4I4I4I4I4I4"
-
---- Adds the big-endian 16-bit words of `data` from `from` to `to`, both
---- byte positions from 1, to `acc`, unfolded. A last odd byte counts as
---- the high byte of a word whose low byte is zero. Each 32-bit word read
---- counts as its two halves, since 2^16 is 1 modulo 0xffff.
-local function add(data: string, from: integer, to: integer, acc: integer): integer
-  local i = from
-  while i + 31 <= to do
-    local a, b, c, d, e, f, g, h = string.unpack(WORDS8, data, i)
-    acc = acc + a + b + c + d + e + f + g + h
-    i = i + 32
-  end
-  while i + 3 <= to do
-    acc = acc + string.unpack(">I4", data, i)
-    i = i + 4
-  end
-  if i + 1 <= to then
-    acc = acc + string.unpack(">I2", data, i)
-    i = i + 2
-  end
-  if i == to then acc = acc + (string.byte(data, i)! << 8) end
-  return acc
-end
-
---- `acc` folded to 16 bits, end-around carry included.
-local function fold(acc: integer): integer
-  while acc > 0xffff do
-    acc = (acc & 0xffff) + (acc >> 16)
-  end
-  return acc
-end
-
 --- The ones' complement sum of `data`'s 16-bit words, from `from` (1 by
 --- default) to `to` (its end by default), added to `sum` (0 by default):
 --- a running sum, which [`Packet.checksum`] complements. Chain calls to sum
 --- pieces, each but the last of an even length.
 function Packet.sum(data: string, sum?: integer, from?: integer, to?: integer): integer
-  return fold(add(data, from or 1, to or #data, sum or 0))
+  return raw.ones_sum(data, sum, from, to)
 end
 
 --- The Internet checksum of `data` with `sum` (0 by default) added
@@ -109,7 +75,7 @@ end
 --- carries it. A packet whose checksum field holds its checksum sums to
 --- 0xffff, so `Packet.checksum(whole) == 0` checks it.
 function Packet.checksum(data: string, sum?: integer): integer
-  return (~fold(add(data, 1, #data, sum or 0))) & 0xffff
+  return (~raw.ones_sum(data, sum)) & 0xffff
 end
 
 --- The sum of a transport's pseudo-header (RFC 768, RFC 8200 8.1) for a
@@ -117,9 +83,7 @@ end
 --- `destination` (each an address's bytes), to give [`Packet.checksum`] as
 --- its `sum`.
 function Packet.pseudo(source: string, destination: string, protocol: integer, length: integer): integer
-  local acc = add(source, 1, #source, 0)
-  acc = add(destination, 1, #destination, acc)
-  return fold(acc + protocol + (length >> 16) + (length & 0xffff))
+  return raw.ones_sum(destination, raw.ones_sum(source) + protocol + (length >> 16) + (length & 0xffff))
 end
 
 --- The bytes of the numeric address `text`, 4 for IPv4 and 16 for IPv6,
@@ -152,7 +116,7 @@ local function parse4(packet: string): (Packet.Header) | (nil, string)
   local ihl = (first & 0x0f) * 4
   if ihl < 20 or ihl > n then return nil, "an IPv4 header length that does not fit" end
   if total < ihl or total > n then return nil, "an IPv4 total length that does not fit" end
-  if fold(add(packet, 1, ihl, 0)) ~= 0xffff then return nil, "a bad IPv4 header checksum" end
+  if raw.ones_sum(packet, 0, 1, ihl) ~= 0xffff then return nil, "a bad IPv4 header checksum" end
   if flags & 0x3fff ~= 0 then return nil, "an IPv4 fragment" end
   -- A source route (LSRR 131, SSRR 137) names hops past this end, which
   -- routes nothing: it is dropped, as Linux drops one by default.

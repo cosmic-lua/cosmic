@@ -706,3 +706,26 @@ local function test_algorithms_lists_each_once_and_each_digests()
   assert(seen["blake2s"] == true and seen["sha256"] == true and seen["unsafe-md5"] == true)
   assert(#Hash.algorithms == 11, tostring(#Hash.algorithms))
 end
+
+--- The ones' complement sum: RFC 1071's worked example, an odd last
+--- byte as a word's high byte, a range, a running sum carried in, the
+--- end-around carry, and the refusals of a bad range or sum.
+local function test_ones_sum()
+  local example = "\x00\x01\xf2\x03\xf4\xf5\xf6\xf7"
+  assert(raw.ones_sum(example) == 0xddf2, ("%x"):format(raw.ones_sum(example)))
+  assert(raw.ones_sum("\x12") == 0x1200)
+  assert(raw.ones_sum("\x12\x34\x56") == 0x1234 + 0x5600)
+  assert(raw.ones_sum(example, 0, 3, 6) == 0xf203 + 0xf4f5 - 0xffff)
+  assert(raw.ones_sum("", 0x1234) == 0x1234)
+  assert(raw.ones_sum(example, 0, 9, 8) == 0)
+  assert(raw.ones_sum("\xff\xff\xff\xff") == 0xffff)
+  assert(raw.ones_sum("\x00\x01", 0x2ffff) == 0x3)
+  for _, bad in ipairs({
+      function() local _ = raw.ones_sum(example, -1) end,
+      function() local _ = raw.ones_sum(example, 0, 0, 2) end,
+      function() local _ = raw.ones_sum(example, 0, 1, 9) end,
+      function() local _ = raw.ones_sum(example, 0, 4, 2) end,
+  }) do
+    local _ = Test.raises(bad)
+  end
+end
