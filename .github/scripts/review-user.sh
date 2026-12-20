@@ -27,6 +27,9 @@ home="$REVIEW_HOME"
 
 case "${1-}" in
 start)
+  # The runner's steps run with umask 0: nothing made here is left
+  # writable by others after the check below.
+  umask 022
   # No group beyond its own: not sudo, not docker, not adm. No skeleton:
   # the runner image's /etc/skel holds a .cache writable by others, which
   # bin/cosmic refuses to build in.
@@ -37,16 +40,23 @@ start)
   done
   sudo install -d -o "$user" -g "$user" -m 0700 "$home"
   # The runner image leaves system directories writable by others
-  # (/usr/local/bin, /opt/pipx_bin, /usr/share, measured 2026-12-17): a
-  # program planted there would run as the runner's user in a later step.
-  # Each is closed, but for the shared scratch directories (sticky, or
-  # pruned below); then nothing outside them and the user's own may be
-  # writable as the user, or the review does not start.
-  sudo find / \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp -o -path /var/tmp \) -prune \
-    -o -perm -0002 ! -type l ! -perm -1000 -exec chmod o-w {} + 2>/dev/null || true
-  open=$(sudo -n -u "$user" -- find / \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp \
-    -o -path /var/tmp -o -path "$home" \) -prune -o -writable ! -type l ! -user "$user" \
-    ! \( -type d -perm -1000 \) -print 2>/dev/null | head -20)
+  # (/usr/local/bin, /opt/pipx_bin, /usr/share, measured 2026-12-17), some
+  # of them sticky (/opt/hostedtoolcache/Ruby/..., /var/crash, /run/lock):
+  # a program planted there would run as the runner's user in a later
+  # step, a sticky directory's too where a setup-* action puts it on PATH.
+  # Each is closed, but for the shared scratch directories (/tmp, /var/tmp,
+  # and /dev/shm under /dev, pruned below) and sockets, which hold no
+  # program; docker's and containerd's image layers, which the user cannot
+  # reach (0710), keep their own /tmp; then nothing outside them and the
+  # user's own may be writable as the user, or the review does not start.
+  # A snap's own /dev/null and the like, in its read-only image, are no
+  # place to plant a program, and chmod cannot close them.
+  sudo find / \( -path /proc -o -path /sys -o -path /dev -o -path /tmp -o -path /var/tmp -o -path /var/lib/docker \
+    -o -path /var/lib/containerd \) -prune \
+    -o -perm -0002 ! -type l ! -type s -exec chmod o-w {} + 2>/dev/null || true
+  open=$(sudo -n -u "$user" -- find / \( -path /proc -o -path /sys -o -path /dev -o -path /tmp \
+    -o -path /var/tmp -o -path "$home" \) -prune -o -writable ! -type l ! -type s ! -user "$user" \
+    ! \( -type c -path "/snap/*" \) -print 2>/dev/null | head -20)
   if [ -n "$open" ]; then
     printf 'review-user.sh: %s can still write:\n%s\n' "$user" "$open" >&2
     exit 1
