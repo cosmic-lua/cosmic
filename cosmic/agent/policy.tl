@@ -221,11 +221,16 @@ local record Policy
     marker: string
     --- The working directory, by its real name.
     root: string
-    --- What git took for a repository's own below `root` when the run
-    --- began ([`Policy.git_dirs`]): each one's identity, by its path.
+    --- What git took for a repository's own below `root` when the first
+    --- run here still live began ([`Policy.git_dirs`]): each one's
+    --- identity, by its path.
     git_dirs: {string: string}
     --- The directories below `root` this process could not list then.
     closed: {string: boolean}
+    --- A line for each repository taken aside as the run began, which
+    --- a run that ended without letting go (killed, or out of memory)
+    --- left a command's ([`Policy.hold_git`]).
+    left: {string}
   end
 end
 
@@ -904,62 +909,99 @@ end
 -- How long a run waits for another run in the same directory to let its .git go, in ms.
 local GIT_WAIT_MS <const> = 10000
 
---- Holds the name `.git` in `cwd` for one run under --sandbox write, as
---- [`Policy.of`] does, but so that the run can take it away again: where
---- there is none, an empty one is made, and [`Policy.release_git`] removes
---- it at the run's end, when no other run in `cwd` still holds it and it
---- is still empty. Runs in one directory share a lock in `locks` (a
---- directory of the agent's own, which must be there), named by `cwd`'s
---- real name, and a marker beside it says a run made the `.git`, so the
---- last run to end removes it whichever run made it. A `.git` that was
---- there before (a repository's, or an empty one of the person's own) is
---- never removed. Nil and why where the lock cannot be had; then
---- Policy.of makes the `.git` as before, and it stays.
----
----     local held = assert(Policy.hold_git("/work", "/data/agent"))
----     -- ... the run, under Policy.of("/work", ...) ...
----     Policy.release_git(held)
-function Policy.hold_git(cwd: string, locks: string): Policy.Held?, string
-  local root, root_why = Fs.absolute(cwd)
-  if root == nil then return nil, tostring(root_why) end
-  local base = locks .. "/git-" .. Hash.hex_sha256(root)
-  local lock_path, marker = base .. ".lock", base .. ".made"
-  local fd, open_why = sys.open(lock_path, sys.O_RDWR | sys.O_CREAT, 0x180)
-  if fd == nil then return nil, lock_path .. ": " .. tostring(open_why) end
-  -- Shared: other runs here go on; a run letting the .git go takes it alone, briefly.
-  local locked, lock_why = sys.flock(fd, "shared", GIT_WAIT_MS)
-  if not locked then
-    local _, _ = sys.close(fd)
-    return nil, lock_path .. ": " .. tostring(lock_why)
+--- The first line of the file a run keeps what git took for a repository's own in ([`Policy.hold_git`]).
+local SNAPSHOT <const> = "cosmic agent git snapshot 1"
+
+--- `text` with `%`, tab, newline and carriage return written `%XX`, so it fits one field of a line.
+local function field(text: string): string
+  return (text:gsub("[%%\t\n\r]", function(c: string): string
+    return string.format("%%%02X", c:byte()!)
+  end))
+end
+
+--- What [`field`] wrote of `text`.
+local function unfield(text: string): string
+  return (text:gsub("%%(%x%x)", function(hex: string): string
+    return string.char(math.tointeger(tonumber(hex, 16))!)
+  end))
+end
+
+--- What git took for a repository's own below a directory, and the
+--- directories this process could not list there, as a snapshot file
+--- holds them.
+local record Snapshot
+  git_dirs: {string: string}
+  closed: {string: boolean}
+end
+
+--- The snapshot file at `path`: nil and "" where there is none, nil and
+--- why where it cannot be read or is not one.
+local function read_snapshot(path: string): Snapshot?, string
+  local text, why = Fs.read(path)
+  if text == nil then
+    if why.errno == sys.ENOENT then return nil, "" end
+    return nil, tostring(why)
   end
-  local path = root .. "/.git"
-  local status, _ = Fs.status(path)
-  if status ~= nil and not status.exists then
-    -- Where this process cannot make it (a read-only directory, a link
-    -- that leads nowhere), a snippet, which is this user too, cannot either.
-    local made, _ = Fs.mkdirs(path, 0x1ed)
-    if made then
-      local marked, mark_why = Fs.write(marker, root .. "\n")
-      if not marked then
-        -- Without the marker no run would remove it: take it back now.
-        local _, _ = sys.rmdir(path)
-        local _, _ = sys.close(fd)
-        return nil, marker .. ": " .. tostring(mark_why)
-      end
-    end
+  local lines: mut {string} = {}
+  for line in text:gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
   end
-  local before = Policy.git_dirs(root)
+  if lines[1] ~= SNAPSHOT then return nil, path .. ": not a snapshot of " .. SNAPSHOT end
   local dirs: mut {string: string} = {}
-  for _, list in ipairs({ before.found, before.out }) do
-    for _, dir in ipairs(list) do
-      dirs[dir] = before.identity[dir]!
+  local closed: mut {string: boolean} = {}
+  for i = 2, #lines do
+    local line = lines[i]!
+    local path_field, id = line:match("^d\t([^\t]*)\t([^\t]*)$")
+    local closed_field = line:match("^c\t([^\t]*)$")
+    if path_field ~= nil and id ~= nil then
+      dirs[unfield(path_field)] = unfield(id)
+    elseif closed_field ~= nil then
+      closed[unfield(closed_field)] = true
+    else
+      return nil, path .. ": line " .. tostring(i) .. " is not a snapshot's"
     end
   end
-  local unlisted: mut {string: boolean} = {}
-  for _, dir in ipairs(before.unlisted) do
-    unlisted[dir] = true
+  return { git_dirs = dirs, closed = closed }, ""
+end
+
+--- Writes `snapshot` to `path` whole, or not at all.
+local function write_snapshot(path: string, snapshot: Snapshot): boolean, string
+  local lines: mut {string} = { SNAPSHOT }
+  local names: mut {string} = {}
+  for name, _ in pairs(snapshot.git_dirs) do
+    names[#names + 1] = name
   end
-  return { lock = fd, path = path, marker = marker, root = root, git_dirs = dirs, closed = unlisted }, ""
+  table.sort(names)
+  for _, name in ipairs(names) do
+    lines[#lines + 1] = "d\t" .. field(name) .. "\t" .. field(snapshot.git_dirs[name]!)
+  end
+  names = {}
+  for name, _ in pairs(snapshot.closed) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  for _, name in ipairs(names) do
+    lines[#lines + 1] = "c\t" .. field(name)
+  end
+  local wrote, why = Fs.write(path, table.concat(lines, "\n") .. "\n", 0x180)
+  if not wrote then return false, tostring(why) end
+  return true, ""
+end
+
+--- What git takes for a repository's own below `root` now ([`Policy.git_dirs`]), as a snapshot.
+local function snapshot_of(root: string): Snapshot
+  local now = Policy.git_dirs(root)
+  local dirs: mut {string: string} = {}
+  for _, list in ipairs({ now.found, now.out }) do
+    for _, dir in ipairs(list) do
+      dirs[dir] = now.identity[dir]!
+    end
+  end
+  local closed: mut {string: boolean} = {}
+  for _, dir in ipairs(now.unlisted) do
+    closed[dir] = true
+  end
+  return { git_dirs = dirs, closed = closed }
 end
 
 --- The name `path` is taken aside to: the first of `<path>.refused`,
@@ -975,35 +1017,20 @@ local function aside(path: string): string
   end
 end
 
---- Lets go of the `.git` `held` holds ([`Policy.hold_git`]): where no
---- other run in its directory holds it, a run made it and it is still
---- empty, it is removed; one that now holds anything (a `git init` of the
---- person's own) stays. The lock is let go either way. Nothing a run's
---- sandbox started outlives the name: on Linux its root and pid namespace
---- end with the run (and with the agent, by PR_SET_PDEATHSIG), and on
---- macOS Seatbelt holds the cap by the path, which a removed `.git` keeps.
----
---- A repository below the working directory that was not there when the
---- run began, or is not the one that was ([`Policy.git_dirs`]: a `.git`
---- link swapped for a directory, a `commondir` added beside a `HEAD`),
---- is taken aside, not removed: its `.git`, or the `HEAD` of a bare
---- layout, is renamed `<name>.refused`, so git run there neither obeys
---- its config nor runs its hooks (a command under --sandbox write cannot
---- write .git, and could otherwise make one beside it). Returns a line
---- for each, saying what was moved where, one for a directory a command
---- closed to listing. Until the run ends, git run there by anyone else
---- (a person, an editor) obeys what a command made; the agent's own
---- Host.git runs no git program.
-function Policy.release_git(held: Policy.Held): {string}
+--- Takes aside each repository below `root` that `before` does not hold
+--- as it is now ([`Policy.release_git`]): a line for each, and one for a
+--- directory that `before` could list and no longer can, each begun with
+--- `who` ("a command").
+local function take_aside(root: string, before: Snapshot, who: string): {string}
   local said: mut {string} = {}
   -- A directory a command closed to listing is opened, so what it holds
   -- is checked too: git needs only to search it.
-  local seen = Policy.git_dirs(held.root, held.closed)
+  local seen = Policy.git_dirs(root, before.closed)
   -- A command may hide a repository in a directory it then closes to its
   -- own user; git, which needs only to search it, would still find one.
   for _, dir in ipairs(seen.unlisted) do
-    if held.closed[dir] == nil then
-      said[#said + 1] = "a command made " .. held.root .. "/" .. dir .. " unlisted, so no repository it holds was " ..
+    if before.closed[dir] == nil then
+      said[#said + 1] = who .. " made " .. root .. "/" .. dir .. " unlisted, so no repository it holds was " ..
         "checked for; look before you run git there"
     end
   end
@@ -1017,8 +1044,8 @@ function Policy.release_git(held: Policy.Held): {string}
     outward[path] = true
   end
   for _, path in ipairs(taken) do
-    if held.git_dirs[path] ~= seen.identity[path] then
-      local from = held.root .. "/" .. path
+    if before.git_dirs[path] ~= seen.identity[path] then
+      local from = root .. "/" .. path
       local to = aside(from)
       local moved, move_why = Fs.rename(from, to)
       local what = if outward[path] == true then
@@ -1032,21 +1059,131 @@ function Policy.release_git(held: Policy.Held): {string}
         local _, _ = Fs.rename(to .. "/HEAD", to .. "/HEAD.refused")
       end
       if moved then
-        said[#said + 1] = "a command made or changed " .. from .. ", " .. what .. "; it is renamed " .. to
+        said[#said + 1] = who .. " made or changed " .. from .. ", " .. what .. "; it is renamed " .. to
       else
-        said[#said + 1] = "a command made or changed " .. from .. ", " .. what .. ", and it could not be " ..
+        said[#said + 1] = who .. " made or changed " .. from .. ", " .. what .. ", and it could not be " ..
           "renamed: " .. tostring(move_why) .. "; remove it before you run git there"
       end
     end
   end
+  return said
+end
+
+--- Holds the name `.git` in `cwd` for one run under --sandbox write, as
+--- [`Policy.of`] does, but so that the run can take it away again: where
+--- there is none, an empty one is made, and [`Policy.release_git`] removes
+--- it at the run's end, when no other run in `cwd` still holds it and it
+--- is still empty. Runs in one directory share a lock in `locks` (a
+--- directory of the agent's own, which must be there), named by `cwd`'s
+--- real name, and a marker beside it says a run made the `.git`, so the
+--- last run to end removes it whichever run made it. A `.git` that was
+--- there before (a repository's, or an empty one of the person's own) is
+--- never removed. Nil and why where the lock cannot be had, or the
+--- snapshot below cannot be kept; the caller refuses the run.
+---
+--- What git takes for a repository's own below `cwd` as the first of
+--- them began ([`Policy.git_dirs`]) is kept beside the lock until the
+--- last of them lets go, so a later run holds to it too. One left there
+--- with no run holding the lock is a run's that ended without letting go
+--- (killed, or out of memory): what its commands made is taken aside now,
+--- before this run starts any, and `left` says what.
+---
+---     local held = assert(Policy.hold_git("/work", "/data/agent"))
+---     -- ... the run, under Policy.of("/work", ...) ...
+---     Policy.release_git(held)
+function Policy.hold_git(cwd: string, locks: string): Policy.Held?, string
+  local root, root_why = Fs.absolute(cwd)
+  if root == nil then return nil, tostring(root_why) end
+  local base = locks .. "/git-" .. Hash.hex_sha256(root)
+  local lock_path, marker, kept = base .. ".lock", base .. ".made", base .. ".dirs"
+  local fd, open_why = sys.open(lock_path, sys.O_RDWR | sys.O_CREAT, 0x180)
+  if fd == nil then return nil, lock_path .. ": " .. tostring(open_why) end
+  local function refuse(why: string): nil, string
+    local _, _ = sys.close(fd)
+    return nil, why
+  end
+  -- Alone: no other run here is live (a run's lock goes with its
+  -- process), so a snapshot there is a run's that never let go.
+  local alone, _ = sys.flock(fd, "exclusive", 0)
+  if not alone then
+    -- Shared: other runs here go on; a run letting the .git go takes it alone, briefly.
+    local locked, lock_why = sys.flock(fd, "shared", GIT_WAIT_MS)
+    if not locked then return refuse(lock_path .. ": " .. tostring(lock_why)) end
+  end
+  local before, before_why = read_snapshot(kept)
+  if before == nil and before_why ~= "" then
+    return refuse(before_why .. "; remove it, and look below " .. root .. " for a repository before you run git there")
+  end
+  local left: {string} = {}
+  if alone and before ~= nil then
+    left = take_aside(root, before, "a command of a run that ended without letting go")
+    before = nil
+  end
+  local path = root .. "/.git"
+  local status, _ = Fs.status(path)
+  if status ~= nil and not status.exists then
+    -- Where this process cannot make it (a read-only directory, a link
+    -- that leads nowhere), a snippet, which is this user too, cannot either.
+    local made, _ = Fs.mkdirs(path, 0x1ed)
+    if made then
+      local marked, mark_why = Fs.write(marker, root .. "\n")
+      if not marked then
+        -- Without the marker no run would remove it: take it back now.
+        local _, _ = sys.rmdir(path)
+        return refuse(marker .. ": " .. tostring(mark_why))
+      end
+    end
+  end
+  -- The first run here keeps what it found, before its commands run; a
+  -- later one holds to that, so a repository an earlier run's command
+  -- made is no more its own than this run's.
+  if before == nil then
+    before = snapshot_of(root)
+    local wrote, write_why = write_snapshot(kept, before)
+    if not wrote then return refuse(kept .. ": " .. write_why) end
+  end
+  if alone then
+    local shared, shared_why = sys.flock(fd, "shared", GIT_WAIT_MS)
+    if not shared then return refuse(lock_path .. ": " .. tostring(shared_why)) end
+  end
+  return { lock = fd, path = path, marker = marker, root = root, git_dirs = before.git_dirs, closed = before.closed,
+    left = left }, ""
+end
+
+--- Lets go of the `.git` `held` holds ([`Policy.hold_git`]): where no
+--- other run in its directory holds it, a run made it and it is still
+--- empty, it is removed; one that now holds anything (a `git init` of the
+--- person's own) stays. The lock is let go either way. Nothing a run's
+--- sandbox started outlives the name: on Linux its root and pid namespace
+--- end with the run (and with the agent, by PR_SET_PDEATHSIG), and on
+--- macOS Seatbelt holds the cap by the path, which a removed `.git` keeps.
+---
+--- A repository below the working directory that was not there when the
+--- first live run here began, or is not the one that was ([`Policy.git_dirs`]: a `.git`
+--- link swapped for a directory, a `commondir` added beside a `HEAD`),
+--- is taken aside, not removed: its `.git`, or the `HEAD` of a bare
+--- layout, is renamed `<name>.refused`, so git run there neither obeys
+--- its config nor runs its hooks (a command under --sandbox write cannot
+--- write .git, and could otherwise make one beside it). Returns a line
+--- for each, saying what was moved where, one for a directory a command
+--- closed to listing. Until the run ends, git run there by anyone else
+--- (a person, an editor) obeys what a command made; the agent's own
+--- Host.git runs no git program. The last run to let go removes the
+--- snapshot it held to.
+function Policy.release_git(held: Policy.Held): {string}
+  local said = take_aside(held.root, { git_dirs = held.git_dirs, closed = held.closed }, "a command")
   -- Alone, or not at all: another run here still needs the name held.
   local alone, _ = sys.flock(held.lock, "exclusive", 0)
-  if alone and is_file(held.marker) then
-    -- rmdir refuses one that holds anything, so nothing of the person's goes.
-    local _, _ = sys.rmdir(held.path)
-    -- The marker stays only while an empty .git it names is still there.
-    local left, _ = Fs.list(held.path)
-    if left == nil or #left > 0 then local _, _ = Fs.remove(held.marker) end
+  if alone then
+    local base = held.marker:sub(1, #held.marker - #".made")
+    local _, _ = Fs.remove(base .. ".dirs")
+    if is_file(held.marker) then
+      -- rmdir refuses one that holds anything, so nothing of the person's goes.
+      local _, _ = sys.rmdir(held.path)
+      -- The marker stays only while an empty .git it names is still there.
+      local left, _ = Fs.list(held.path)
+      if left == nil or #left > 0 then local _, _ = Fs.remove(held.marker) end
+    end
   end
   local _, _ = sys.close(held.lock)
   return said

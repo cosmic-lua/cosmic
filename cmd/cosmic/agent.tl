@@ -1468,26 +1468,33 @@ end
 --- --sandbox write ([`Policy.hold_git`]), for the whole run, so its end
 --- can take it away: held by the outermost process alone (not the held
 --- session it starts, nor a worker), and by a bare `policy` too, which
---- prints the cap on it. Nil and "" where none is wanted or there is no
---- data directory to lock in; nil and why where its lock cannot be had,
---- which refuses the run:
---- a .git made without the lock could be taken away by another run's end
---- while this one's snippets still need its name held.
+--- prints the cap on it. Nil and "" where none is wanted; nil and why
+--- where its lock cannot be had, or a session has no data directory to
+--- lock in, which refuses the run: a .git made without the lock could be
+--- taken away by another run's end while this one's snippets still need
+--- its name held, and a run that holds none takes nothing aside at its
+--- end that its commands made (security estimate D101).
 local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, string
   if SESSIONS[sub] ~= true and (sub ~= "policy" or #got.words > 0) then return nil, "" end
   if r.io.env("COSMIC_AGENT_HELD") == "1" or (got.values["--sandbox"] or "write") ~= "write" then
     return nil, ""
   end
-  -- No data directory to lock in, or one the working directory holds,
-  -- which Policy.of refuses: nothing is made, the run says why where it
-  -- needs one, and `policy` shows what Policy.of alone holds.
-  local named, _ = Fs.data_dir("cosmic", { environment = r.environment, make = false })
-  if named == nil or Fs.within(real_of(named), cwd(r)) then return nil, "" end
-  local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
-  if data == nil then return nil, "" end
+  -- `policy` runs no command: where there is nothing to lock in, it shows
+  -- what Policy.of alone holds.
+  local function none(why: string): nil, string
+    if sub == "policy" then return nil, "" end
+    return nil, why .. ", where a run under --sandbox write keeps what it takes aside at its end; set HOME or " ..
+      "XDG_DATA_HOME, or run with --sandbox read"
+  end
+  -- One the working directory holds, which Policy.of refuses: nothing is made.
+  local named, named_why = Fs.data_dir("cosmic", { environment = r.environment, make = false })
+  if named == nil then return none("no data directory: " .. tostring(named_why)) end
+  if Fs.within(real_of(named), cwd(r)) then return nil, "" end
+  local data, data_why = Fs.data_dir("cosmic", { environment = r.environment })
+  if data == nil then return none("no data directory: " .. tostring(data_why)) end
   local locks = data .. "/agent"
-  local made, _ = Fs.mkdirs(locks, 0x1c0)
-  if not made then return nil, "" end
+  local made, made_why = Fs.mkdirs(locks, 0x1c0)
+  if not made then return none(locks .. ": " .. tostring(made_why)) end
   return Policy.hold_git(cwd(r), locks)
 end
 
@@ -1533,6 +1540,11 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   if git == nil and git_why ~= "" then
     complain(sub .. ": the empty .git the sandbox holds: " .. git_why)
     return bare.refused
+  end
+  if git ~= nil then
+    for _, line in ipairs(git.left) do
+      complain(line)
+    end
   end
   -- Let go even where the run raises, so its .git does not wait for a later run's end.
   local ran, code = pcall(function(): integer

@@ -493,6 +493,43 @@ local function test_a_repository_reached_another_way_is_held()
   assert(not Fs.status(swap .. "/vendor/lib.git/HEAD")!.exists)
 end
 
+--- What git took for a repository's own as the first live run in a directory began is kept on disk, beside the
+--- lock: a run that ends without letting go (killed) leaves it, and the next run takes aside what its commands made
+--- before it starts any; a run that starts while another is live holds to the first's.
+local function test_a_killed_runs_repositories_are_taken_aside_at_the_next_start()
+  local dir, locks = scratch(), scratch()
+  assert(Fs.mkdirs(dir .. "/old/.git"))
+  local killed = assert(Policy.hold_git(dir, locks))
+  assert(#killed.left == 0)
+  assert(Fs.mkdirs(dir .. "/planted/.git/hooks"))
+  -- Killed: its lock goes with its process, and release_git never runs.
+  assert(sys.close(killed.lock))
+  local next_run = assert(Policy.hold_git(dir, locks))
+  assert(#next_run.left == 1 and next_run.left[1]!:find("ended without letting go", 1, true) ~= nil,
+    table.concat(next_run.left, "\n"))
+  assert(Fs.status(dir .. "/planted/.git.refused")!.is_dir and not Fs.status(dir .. "/planted/.git")!.exists)
+  assert(Fs.status(dir .. "/old/.git")!.is_dir)
+  -- A run that starts while another is live holds to the first one's snapshot.
+  assert(Fs.mkdirs(dir .. "/during/.git"))
+  local later = assert(Policy.hold_git(dir, locks))
+  assert(#later.left == 0)
+  local said = Policy.release_git(later)
+  assert(#said == 1 and said[1]!:find("during/.git.refused", 1, true) ~= nil, table.concat(said, "\n"))
+  assert(#Policy.release_git(next_run) == 0)
+  local kept, _ = Fs.list(locks)
+  for _, name in ipairs(kept or {}) do
+    assert(name:find("%.dirs$") == nil, "the last run removes the snapshot: " .. name)
+  end
+  -- One that is not a snapshot refuses the run, rather than holding to nothing.
+  local odd = scratch()
+  assert(sys.close(assert(Policy.hold_git(odd, locks)).lock))
+  for _, name in ipairs(assert(Fs.list(locks))) do
+    if name:find("%.dirs$") ~= nil then assert(Fs.write(locks .. "/" .. name, "what\n")) end
+  end
+  local refused, why = Policy.hold_git(odd, locks)
+  assert(refused == nil and why:find("not a snapshot", 1, true) ~= nil, why)
+end
+
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.
 local function test_a_grant_over_what_is_kept_out_is_refused()
   local dir, kept = scratch(), scratch()
