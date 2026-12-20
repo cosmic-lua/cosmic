@@ -410,7 +410,7 @@ end
 
 --- Whether `job` holds a token that writes: a permission at `write`,
 --- the repository's default token (no permissions at either level), a
---- secret other than GITHUB_TOKEN (an App's key, which mints one), or
+--- secret other than the run's own token (an App's key, which mints one), or
 --- an App token it mints.
 local function job_writes(workflow: Workflow, job: Job): boolean
   local named = job.permissions or workflow.permissions
@@ -420,7 +420,7 @@ local function job_writes(workflow: Workflow, job: Job): boolean
   end
   local text = assert(Json.encode_any(job))
   for secret in text:gmatch("secrets%.([%w_]+)") do
-    if secret ~= "GITHUB_TOKEN" then return true end
+    if secret:lower() ~= "github_token" then return true end
   end
   return text:find("actions/create-github-app-token@", 1, true) ~= nil
 end
