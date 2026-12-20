@@ -20,3 +20,5 @@ cite a [design.md](../design.md) promise or principle by name and number where
 the record rests on one.
 
 - [0001 friction triage](0001-friction-triage.md)
+- [0002 one companion file, one runner](0002-one-companion-one-runner.md)
+- [0003 a program names its build in its database](0003-build-stamp.md)
