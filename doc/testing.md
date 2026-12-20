@@ -283,6 +283,14 @@ cache (`/cache/...`), which it finds by the host's. So a verdict stands
 for a run started from another home, with another PATH. A test that
 needs another value of one sets it for the process it starts.
 
+Every worker, sandboxed or not, has a HOME of its own: a `home`
+directory in its scratch directory, which nothing makes until a program
+writes there. XDG_CACHE_HOME is unset, and XDG_DATA_HOME,
+XDG_CONFIG_HOME and XDG_STATE_HOME are passed only where the module
+declares them. So [`Fs.data_dir`] and [`Fs.program_cache_dir`] land in the
+test's own home, and no test reads or writes a user's files. A module
+that grants a host cache keeps the runner's HOME to reach it.
+
 Every worker, sandboxed or not, has `TZ=UTC` unless its module declares
 `env = { "TZ" }`. With TZ unset, [`cosmic.time`] takes the host's zone from
 /etc/localtime, which an unsandboxed worker could read and its key would
@@ -1580,7 +1588,9 @@ Other rules:
 [`Fake.given`]: ../cosmic/fake/init.tl
 [`Fake.place`]: ../cosmic/fake/init.tl
 [`Fake.reply`]: ../cosmic/fake/init.tl
+[`Fs.data_dir`]: ../cosmic/fs.tl
 [`Fs.mkdtemp`]: ../cosmic/fs.tl
+[`Fs.program_cache_dir`]: ../cosmic/fs.tl
 [`Fuzz.inputs`]: ../cosmic/fuzz.tl
 [`Fuzz.label`]: ../cosmic/fuzz.tl
 [`Fuzz.more`]: ../cosmic/fuzz.tl

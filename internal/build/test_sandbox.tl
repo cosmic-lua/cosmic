@@ -172,8 +172,10 @@ test_sandbox.switch = "COSMIC_TEST_SANDBOX"
 test_sandbox.path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 --- The HOME a sandboxed worker of a module that declares no host cache
---- has, in its scratch directory. Nothing makes it: a program that keeps
---- a file there makes it, and it goes with the test.
+--- has, in its scratch directory, and the one its key holds when it runs
+--- unsandboxed (its own scratch directory's `home` there). Nothing makes
+--- it: a program that keeps a file there makes it, and it goes with the
+--- test.
 local worker_home <const> = test_sandbox.scratch .. "/home"
 
 --- The base of the build directories a sandboxed worker has
@@ -291,6 +293,15 @@ end
 ---   a host cache finds it by the runner's HOME and XDG_CACHE_HOME, which
 ---   its worker keeps and its key holds.
 
+local function own_home(out: mut {string:string}, environment: {string:string},
+                        effective: test_inputs.Effective, home: string)
+  if #(effective.caches or {}) > 0 then return end
+  out["HOME"] = home
+  out["XDG_CACHE_HOME"] = nil
+  local cores = caches.cores(environment)
+  if cores ~= nil then out["COSMIC_PORTABLE_CACHE"] = cores end
+end
+
 -- TODO: give a module that declares a host cache the fixed home too,
 -- each cache bound beneath it (`at`) wherever the host keeps it and the
 -- variables that name another place for one left out, so its key holds
@@ -305,21 +316,22 @@ function test_sandbox.environment(environment: {string:string},
   if effective.env["PATH"] == true then out["PATH"] = test_sandbox.path end
   out["COSMIC_AUTO_BOOT"] = "0"
   out[test_sandbox.switch] = nil
-  if #(effective.caches or {}) == 0 then
-    out["HOME"] = worker_home
-    out["XDG_CACHE_HOME"] = nil
-    local cores = caches.cores(environment)
-    if cores ~= nil then out["COSMIC_PORTABLE_CACHE"] = cores end
-  end
+  own_home(out, environment, effective, worker_home)
   return out
 end
 
 --- The environment a worker keyed as a sandboxed one but run
 --- unsandboxed is keyed by, with
 --- `environment` the runner's view of a worker's: the variables it may
---- read as the runner has them (`passed`), PATH, HOME and how it boots
---- and sandboxes among them, which no sandbox makes one value here, and
---- COSMIC_PORTABLE_CACHE as the view has it. The cores of its own a sandbox gives it are at a path only a
+--- read as the runner has them (`passed`), PATH and how it boots
+--- and sandboxes among them, which no sandbox makes one value here.
+--- Its home is its own as a sandboxed one's is: for a module that
+--- declares no host cache, HOME is [`worker_home`] here and XDG_CACHE_HOME
+--- unset, with COSMIC_PORTABLE_CACHE where the host has this program's
+--- core, so no test reads or writes the runner's home and no key holds
+--- it; one that declares a host cache has the runner's HOME and
+--- XDG_CACHE_HOME, and COSMIC_PORTABLE_CACHE as the view has it. The
+--- cores of its own a sandbox gives it are at a path only a
 --- sandbox has, and a process confined to them (internal/build/c/init.tl's
 --- compilers) would find no directory there and not start; nothing
 --- here keeps it from writing over this program's core in the host's
@@ -334,13 +346,15 @@ function test_sandbox.unenforced_view(environment: {string:string},
     local view = environment["COSMIC_PORTABLE_CACHE"]
     if view ~= nil then out["COSMIC_PORTABLE_CACHE"] = view end
   end
+  own_home(out, environment, effective, worker_home)
   return out
 end
 
 --- The environment such a worker is given: its key's
 --- ([`unenforced_view`]), but with TMPDIR `scratch`, its own scratch
---- directory on the host, where the key names a sandbox's, and
---- COSMIC_BUILD_HOME beneath it, as [`unenforced_home`] makes it, and, for a
+--- directory on the host, where the key names a sandbox's,
+--- COSMIC_BUILD_HOME beneath it, as [`unenforced_home`] makes it, HOME
+--- `home` beneath it where the key names [`worker_home`], and, for a
 --- module that declares files above the project, COSMIC_TEST_PARENT the
 --- directory above the project's `root`.
 function test_sandbox.unenforced_environment(environment: {string:string},
@@ -350,6 +364,7 @@ function test_sandbox.unenforced_environment(environment: {string:string},
   if #(effective.parent or {}) > 0 then out["COSMIC_TEST_PARENT"] = root .. "/.." end
   out["TMPDIR"] = scratch
   out["COSMIC_BUILD_HOME"] = scratch .. "/build"
+  if out["HOME"] == worker_home then out["HOME"] = scratch .. "/home" end
   return out
 end
 

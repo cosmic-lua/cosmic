@@ -901,8 +901,9 @@ end
 --- The environment the workers of `m`'s tests are given, which a
 --- variable they read is keyed by: what a sandbox gives one
 --- ([`test_sandbox.environment`]), TMPDIR its scratch directory; one
---- unsandboxed has the runner's PATH and HOME, and the host's cores
---- cache in place of the sandbox's own
+--- unsandboxed has the runner's PATH, the sandbox's fixed HOME unless it
+--- declares a host cache, and the host's cores cache in place of the
+--- sandbox's own
 --- ([`test_sandbox.unenforced_view`]), as it is given.
 local function view_of(rec: Recording, m: Module): {string:string} -- checked: not_assigned
   local view = rec.views[m.path]

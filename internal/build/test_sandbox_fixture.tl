@@ -123,7 +123,9 @@ local function test_view(tmp: string)
   local secret, _ = Fs.read(here .. "/suite/secret.txt")
   error(table.concat({ "seen", here, tmp, tostring(data), tostring(secret),
     tostring(sys.stat(%q) ~= nil), tostring(sys.getenv("DECLARED_VAR")),
-    tostring(sys.getenv("UNDECLARED_VAR")), (tostring(child.stdout):gsub("\n", "")), "end" }, "|"))
+    tostring(sys.getenv("UNDECLARED_VAR")), (tostring(child.stdout):gsub("\n", "")),
+    tostring(sys.getenv("TMPDIR")), tostring(sys.getenv("HOME")), tostring(sys.getenv("XDG_DATA_HOME")),
+    tostring(sys.getenv("XDG_CACHE_HOME")), tostring((Fs.data_dir("x"))), "end" }, "|"))
 end
 ]], hidden)))
 end
