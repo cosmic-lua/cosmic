@@ -76,8 +76,8 @@
 ---   the pinned variables and the declared ones, but for where a cache
 ---   is, which is no input ([`cache_places`]). A sandboxed worker's PATH
 ---   and how it boots and sandboxes are one value on every host, not the
----   runner's, and so is its HOME where its module declares no host
----   cache, so they move no key;
+---   runner's, and so is any worker's HOME, sandboxed or not, where its
+---   module declares no host cache, so they move no key;
 --- - where the tree is, only for a worker no sandbox gives it at /tree
 ---   ([`Spec`]'s `tree`).
 ---

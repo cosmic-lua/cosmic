@@ -293,6 +293,9 @@ end
 ---   a host cache finds it by the runner's HOME and XDG_CACHE_HOME, which
 ---   its worker keeps and its key holds.
 
+-- Naming the core by COSMIC_PORTABLE_CACHE costs a portable start its
+-- warm path (the launcher trusts only its own default leaf), as it does
+-- a sandboxed worker's: the price of a home the runner's is not.
 local function own_home(out: mut {string:string}, environment: {string:string},
                         effective: test_inputs.Effective, home: string)
   if #(effective.caches or {}) > 0 then return end
@@ -364,7 +367,7 @@ function test_sandbox.unenforced_environment(environment: {string:string},
   if #(effective.parent or {}) > 0 then out["COSMIC_TEST_PARENT"] = root .. "/.." end
   out["TMPDIR"] = scratch
   out["COSMIC_BUILD_HOME"] = scratch .. "/build"
-  if out["HOME"] == worker_home then out["HOME"] = scratch .. "/home" end
+  if #(effective.caches or {}) == 0 then out["HOME"] = scratch .. "/home" end
   return out
 end
 

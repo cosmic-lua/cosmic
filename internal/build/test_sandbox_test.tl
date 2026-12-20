@@ -91,6 +91,11 @@ local function test_an_unenforced_worker_has_a_home_of_its_own()
   local kept = test_sandbox.unenforced_environment(other, cached, "/host/scratch", "/host/tree")
   assert(kept["HOME"] == "/home/dev" and kept["XDG_CACHE_HOME"] == "/var/cache/dev")
   assert(test_sandbox.unenforced_view(other, cached)["HOME"] == "/home/dev")
+  -- Even where the runner's own home is the fixed one (a run nested in a
+  -- sandboxed worker): it is the declaration that decides, not the value.
+  local nested = { HOME = test_sandbox.scratch .. "/home" }
+  assert(test_sandbox.unenforced_environment(nested, cached, "/host/scratch", "/host/tree")["HOME"] ==
+      nested["HOME"])
 end
 
 --- A module that declares a host cache finds it by the host's home, which
