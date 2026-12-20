@@ -776,7 +776,7 @@ local function test_a_project_run_holds_the_tool_to_the_checkout_it_was_built_fr
 end
 
 --- Only a lean tool is held back before its command runs, and one whose checkout is gone refuses rather than run
---- with what it lacks.
+--- with what it lacks. `--version` runs on it as it is, so a tool the tree refuses still says which build it is.
 local function test_a_lean_tool_runs_nothing_before_it_builds_itself_again(tmp: string)
   local checkout = tmp .. "/checkout"
   assert(Fs.mkdirs(checkout .. "/core"))
@@ -792,6 +792,12 @@ local function test_a_lean_tool_runs_nothing_before_it_builds_itself_again(tmp: 
   end)
   assert(code == "3", code)
   assert(said:find("lean", 1, true) ~= nil, said)
+  for _, word in ipairs({ "--version", "version" }) do
+    local version_code, version_said = complaints(function(): string
+      return tostring(reboot.lean_exit({ word }, lean))
+    end)
+    assert(version_code == "nil" and version_said == "", word .. ": " .. version_code .. ": " .. version_said)
+  end
 end
 
 --- While another run holds the checkout's rebuild lock -- a `cosmic test`

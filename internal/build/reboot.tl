@@ -972,7 +972,7 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   if result == nil then
     return command .. ": " .. tostring(trouble), false
   end
-  -- internal/build/zig.tl's `refused_status`: a seeded boot's stage refused the tree and said why. This file
+  -- internal/build/zig.tl's `refused_status`: the boot's stage, seeded or zig's, refused the tree and said why. This file
   -- cannot require that one, which runs on the pinned release.
   if result.code == 5 then
     return command .. " refused the tree with its own checker, as it said above; fix that and run this again", true
@@ -1245,9 +1245,10 @@ end
 --- it holds none of what a reader or a program asks for (docs, links, CA roots, notices), so no path that goes on
 --- unchecked, a run in a project or one that finds the working database busy among them, may run with it. Waits
 --- for the rebuild lock and settles in the checkout the tool was built from ([`reboot.guard`]), re-entering `argv`.
---- Nil for a tool that is not lean; else the exit code, having said why.
+--- Nil for a tool that is not lean, or for `--version`, which reads only the file the tool runs from and so runs on
+--- a lean tool whose settle the tree refuses; else the exit code, having said why.
 function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
-  if meta_of(writer.lean_key, seen) == nil then
+  if meta_of(writer.lean_key, seen) == nil or argv[1] == "--version" or argv[1] == "version" then
     return nil
   end
   local checked = if seen ~= nil then seen.environment[start_checking] else sys.getenv(start_checking) end
@@ -1277,8 +1278,8 @@ function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
         "run `bin/zig build boot` there"))
     return 3
   end
-  -- A settle that went through replaced this process; one that failed leaves a tool that runs nothing.
-  log:complain("this lean tool runs nothing until it is built again: fix what failed above, or run " ..
+  -- A settle that went through replaced this process; one that failed leaves a tool that runs only `--version`.
+  log:complain("this lean tool runs nothing but `--version` until it is built again: fix what failed above, or run " ..
       "`bin/zig build boot` in " .. home)
   return code
 end

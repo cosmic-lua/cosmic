@@ -1242,11 +1242,25 @@ function Zig.with_lock(output: string, environment: {string:string},
   return hold(lock)
 end
 
---- The exit status of a boot that ended where a seeded boot's stage
---- refused the tree, having said why: one no other way out of bin/zig
---- gives (a zig build exits 1, and the pinned release's refusal of this
---- file exits 4), so internal/build/reboot.tl can tell it says the findings.
+--- The exit status of a boot that ended where its stage refused the tree,
+--- a seeded boot's or zig's ([`Zig.stage_refused`]), having said why: one
+--- no other way out of bin/zig gives (a zig build exits 1, and the pinned
+--- release's refusal of this file exits 4), so internal/build/reboot.tl can
+--- tell it says the findings.
 Zig.refused_status = 5
+
+--- The mark internal/build/boot.tl's `--stage` leaves in the build directory `output` where the tree's checker
+--- refused the tree and said why: what zig's build, which exits 1 for any step that failed, does not tell.
+function Zig.refused_mark(output: string): string
+  return output .. "/carried.db.refused"
+end
+
+--- Whether a boot into the build directory `output` ended where its stage refused the tree ([`Zig.refused_mark`]):
+--- bin/zig then exits [`Zig.refused_status`], as a seeded boot's refusal does.
+function Zig.stage_refused(output: string): boolean
+  local status, _ = Fs.status(Zig.refused_mark(output))
+  return status ~= nil and status.exists
+end
 
 --- What the exit status `status` of internal/build/seeded_boot.tl means
 --- for the boot: 0 (booted) and [`Zig.refused_status`] where its stage
@@ -1421,7 +1435,13 @@ function Zig.enter(argv: {string}, script: string): integer
       end)
     end
     if Zig.boots(given) then
-      return Zig.with_lock(output, environment, build)
+      local booted = Zig.with_lock(output, environment, function(env: {string:string}): integer
+        -- A mark left by an earlier boot's stage would say this one's refused the tree when it never ran.
+        local _, _ = Fs.remove(Zig.refused_mark(output))
+        return build(env)
+      end)
+      if booted ~= 0 and Zig.stage_refused(output) then return Zig.refused_status end
+      return booted
     end
     return build()
   end
