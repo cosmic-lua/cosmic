@@ -73,35 +73,14 @@ end
 Disco.MAGIC = MAGIC
 Disco.HEADER_BYTES = #MAGIC + KEY_BYTES
 
---- The 16 bytes and the port of `text`, `ip:port` or `[ip]:port`, an
---- IPv4 address mapped into IPv6; nil where it is neither.
+--- The 16 bytes and the port of the endpoint `text` ([`Ip.endpoint`]),
+--- an IPv4 address mapped into IPv6; nil where it is none.
 local function address_bytes(text: string): (string, integer) | (nil)
-  local host, port_text = text:match("^%[([^%]]+)%]:(%d+)$")
-  if host == nil then host, port_text = text:match("^([^:]+):(%d+)$") end
-  if host == nil or port_text == nil then return nil end
-  local port = math.tointeger(tonumber(port_text))
-  local bytes = Ip.address(host)
-  if bytes == nil or port == nil or port > 65535 then return nil end
-  if #bytes == 4 then
-    return string.rep("\0", 10) .. "\xff\xff" .. string.char(bytes[1]!, bytes[2]!, bytes[3]!, bytes[4]!), port
-  end
-  local chars: mut {string} = {}
-  for i, b in ipairs(bytes) do
-    chars[i] = string.char(b)
-  end
-  return table.concat(chars), port
-end
-
---- `ip:port` of 16 address bytes and a port: an IPv4-mapped address as
---- IPv4, any other IPv6 one in brackets.
-local function address_text(bytes: string, port: integer): string
-  local list: mut {integer} = {}
-  for i = 1, #bytes do
-    list[i] = bytes:byte(i)!
-  end
-  local four = Ip.unmapped(list)
-  if #four == 4 then return table.concat(four, ".") .. ":" .. tostring(port) end
-  return "[" .. Ip.ipv6_text(four) .. "]:" .. tostring(port)
+  local bytes, port = Ip.endpoint(text)
+  if bytes == nil then return nil end
+  local packed = string.char(table.unpack(bytes))
+  if #packed == 4 then packed = string.rep("\0", 10) .. "\xff\xff" .. packed end
+  return packed, port
 end
 
 --- The bytes of `message` inside the box: its type, version 0 and
@@ -165,14 +144,14 @@ function Disco.decode(plain: string): (Message) | (nil, Failure)
     local port: integer = string.unpack(">I2", body, TX_ID_BYTES + 17)
     return {
       kind = "pong", tx_id = body:sub(1, TX_ID_BYTES),
-      source = address_text(body:sub(TX_ID_BYTES + 1, TX_ID_BYTES + 16), port),
+      source = Ip.endpoint_text({ body:byte(TX_ID_BYTES + 1, TX_ID_BYTES + 16) }, port),
     }
   elseif kind == CALL_ME_MAYBE then
     local endpoints: mut {string} = {}
     if #body % 18 == 0 and version == 0 then
       for at = 1, #body, 18 do
         local port: integer = string.unpack(">I2", body, at + 16)
-        endpoints[#endpoints + 1] = address_text(body:sub(at, at + 15), port)
+        endpoints[#endpoints + 1] = Ip.endpoint_text({ body:byte(at, at + 15) }, port)
       end
     end
     return { kind = "call_me_maybe", endpoints = endpoints }

@@ -235,17 +235,9 @@ end
 --- The numeric host of `address`: `ip`, `ip:port` or `[ip]:port`, an
 --- IPv4-mapped IPv6 address as IPv4; nil where it is none.
 local function host_of(address: string): string?
-  local host = address
-  local bracketed = address:match("^%[([^%]]+)%]")
-  if bracketed ~= nil then
-    host = bracketed
-  else
-    local _, colons = address:gsub(":", "")
-    if colons == 1 then host = assert(address:match("^([^:]+)")) end
-  end
-  host = Ip.unmap_text(host)
-  if Packet.address(host) == nil then return nil end
-  return host
+  local bytes = Ip.address(address:match("^%[([^%]]+)%]$") or address) or Ip.endpoint(address)
+  if bytes == nil then return nil end
+  return Ip.text(bytes)
 end
 
 --- Writes `line` to standard error.

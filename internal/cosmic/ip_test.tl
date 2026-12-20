@@ -1,3 +1,4 @@
+local Test = require("cosmic.test")
 local Ip = require("internal.cosmic.ip")
 
 --- 127/8 in its one spelling is loopback; a name, ::1, a port or another
@@ -61,4 +62,25 @@ local function test_loopback_reads_every_spelling_of_the_loopback()
       "[::1]", "" }) do
     assert(not Ip.loopback(host), host)
   end
+end
+
+local function test_endpoint_reads_and_writes_canonical_text()
+  local cases: {{string}} = {
+    { "192.0.2.7:41641", "192.0.2.7:41641" },
+    { "[::ffff:192.0.2.7]:9", "192.0.2.7:9" },
+    { "[2001:DB8:0:0:0:0:0:1]:0", "[2001:db8::1]:0" },
+    { "[::1]:65535", "[::1]:65535" },
+  }
+  for _, case in ipairs(cases) do
+    local bytes, port = Ip.endpoint(case[1]!)
+    assert(bytes ~= nil, case[1])
+    assert(Ip.endpoint_text(bytes, port) == case[2], Ip.endpoint_text(bytes, port))
+  end
+  for _, bad in ipairs({ "192.0.2.7", "::1:9", "[::1]", "192.0.2.7:65536", "192.0.2.7:000000009", "[192.0.2.7:9",
+      "host:9", "1.2.3.4:-1", "" }) do
+    assert(Ip.endpoint(bad) == nil, bad)
+  end
+  assert(Ip.text({ 192, 0, 2, 7 }) == "192.0.2.7")
+  assert(Ip.text(assert(Ip.address("fe80::1"))) == "fe80::1")
+  assert(Test.raises(function() local _ = Ip.text({ 1, 2, 3 }) end, "4 or 16 bytes"))
 end
