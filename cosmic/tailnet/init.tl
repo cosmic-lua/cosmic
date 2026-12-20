@@ -238,6 +238,10 @@ local record Options
   --- a cookie reply first ([`Wireguard.Options.under_load`]): 128 where
   --- nil. A test lowers it.
   under_load?: integer
+  --- How long a TCP connection over the tailnet is quiet before a
+  --- keepalive probe ([`Netstack.Options.keepalive_ns`]): 60 s where
+  --- nil, 0 for none.
+  keepalive_ns?: integer
   --- Connects to control: [`Control.connect`] where nil. A test gives
   --- a stand-in.
   control?: function(Control.Options): (Control.Client) | (nil, Failure)
@@ -996,7 +1000,7 @@ local class Node is WebTailnet.Node
   --- Internal: makes the stack, the device and the socket, and runs them.
   function build(self, addresses: {string}): (true) | (nil, Failure)
     local stack, why = Netstack.new({
-      addresses = addresses,
+      addresses = addresses, keepalive_ns = self.options.keepalive_ns,
       output = function(packet: string) self:outbound(packet) end,
     })
     if stack == nil then return nil, why end

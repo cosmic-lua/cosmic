@@ -187,6 +187,13 @@ local record Options
   --- How long an ACK of a lone segment waits for another to ride
   --- with: 40 ms by default.
   delayed_ack_ns?: integer
+  --- How long a TCP connection is quiet before it sends a keepalive
+  --- probe, and how long between probes; past 9 unanswered it fails
+  --- "connection timed out", so that one whose peer vanished without a
+  --- FIN or RST ends. 60 seconds by default, so that a dead peer's
+  --- connection ends in 10 minutes and an idle one sends a probe a
+  --- minute; 0 for none. Raises for less than 0.
+  keepalive_ns?: integer
 end
 
 --- What [`Stack.listen`] takes.
@@ -981,7 +988,7 @@ local class Stack
   end
 
   --- Runs the timers due now: retransmissions, delayed ACKs, window
-  --- probes, TIME-WAIT's end.
+  --- probes, keepalive probes, TIME-WAIT's end.
   function tick(self)
     self.depth = self.depth + 1
     local now = self.clock()
@@ -1334,6 +1341,8 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
   if send_bytes < 1024 then error("netstack: send_bytes is from 1024", 2) end
   local time_wait_limit = opts.time_wait_limit or 4096
   if time_wait_limit < 0 then error("netstack: time_wait_limit is from 0", 2) end
+  local keepalive_ns = opts.keepalive_ns or Clock.seconds(60)
+  if keepalive_ns < 0 then error("netstack: keepalive_ns is from 0", 2) end
   local seed = opts.seed
   local secret: string
   if seed == nil then
@@ -1353,7 +1362,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
     options = {
       receive_bytes = receive_bytes, send_bytes = send_bytes, mss = mtu - 40,
       time_wait_ns = opts.time_wait_ns or Clock.seconds(1), min_rto_ns = opts.min_rto_ns or Clock.ms(200),
-      delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40),
+      delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40), keepalive_ns = keepalive_ns,
     },
     draw = draw, secret = secret, out = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
     listeners = {}, bound = {}, held = {}, sockets = {}, timers = {}, timers_size = 0, timers_kept = 0, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = { set = {} }, timer = nil, planned = nil, closed = false,
