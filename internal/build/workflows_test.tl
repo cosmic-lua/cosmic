@@ -2244,8 +2244,8 @@ end
 --- The merge queue runs what main's push runs, so a commit that would
 --- break a push breaks its queue entry first: every leg's native suite,
 --- assemble, the fixtures, the regressions, the portable suite, the
---- attestation and the product, the credential proofs, and the checked
---- and narrowing jobs. Beside, linux-x86_64's format check runs as a job
+--- attestation and the product, the credential proofs, and both phases
+--- of the checked job. Beside, linux-x86_64's format check runs as a job
 --- of its own, which skips all of that.
 local function test_the_merge_queue_runs_what_mains_push_runs()
   local jobs = ci_workflow().jobs
@@ -2868,8 +2868,9 @@ local function test_the_queue_runs_each_checked_phase_in_three_shares()
   end
   for _, kind in ipairs({ "queue", "push", "full", "dispatch" }) do
     for _, entry in ipairs(legs_of(checked, kind)) do
-      assert(entry["phase"] == "checked" or entry["phase"] == "narrowing",
-        "a checked job of no phase: " .. tostring(entry["phase"]))
+      assert(entry["phase"] == "checked" and entry["worker"] == "linux-x86_64-checked" or
+          entry["phase"] == "narrowing" and entry["worker"] == "linux-x86_64-checked-narrowing",
+        "a checked job's phase and worker do not match: " .. tostring(entry["phase"]) .. " " .. tostring(entry["worker"]))
     end
   end
   assert(full_condition(checked) == "github.event_name == 'schedule' || github.ref == 'refs/heads/main'",
@@ -2886,6 +2887,11 @@ local function test_the_queue_runs_each_checked_phase_in_three_shares()
     local phase = if id == "checked-suite" then "checked" else "narrowing" end
     assert(step_with_id(checked.steps, id)["if"] == "matrix.phase == '" .. phase .. "'", id .. " runs in the other phase")
   end
+  assert(step_named(checked.steps, "build the checked core and the format decoder")["if"] == "matrix.phase == 'checked'",
+    "the narrowing phase builds the checked core")
+  assert(param(step_named(checked.steps, "tear down the leg"), "diagnostics") ==
+      "${{ runner.temp }}/cosmic-ci/platform/${{ matrix.phase == 'checked' && 'checked' || 'local' }}-diagnostics",
+    "a phase keeps another phase's diagnostics")
   for _, step in ipairs(checked.steps) do
     if step.uses ~= nil and step.uses:find("upload-artifact", 1, true) ~= nil then
       local name = tostring(with_of(step)["name"])
