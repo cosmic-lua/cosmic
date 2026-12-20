@@ -29,6 +29,11 @@
       required: false,
       default: "",
     },
+    base: {
+      description: "The artifact this job takes from its base entry's merge-queue run, where that is not `passed`; empty to take `passed`",
+      required: false,
+      default: "",
+    },
     shell: {
       description: "The shell the job's steps run under (`leg-shell {0}` in a container, else sh)",
       required: false,
@@ -75,16 +80,20 @@
       # or the nearest entry's before it that left some, of a commit the
       # entry holds (ci/queue_verdicts.tl's `find_base`): it starts as the
       # base merges or before, ahead of the relay's save as main's, and
-      # macOS has no relay. Only a job that reads a passed try's
-      # artifact (`passed`). None of the three fails the job.
+      # macOS has no relay. Only a job that names the base's artifact:
+      # a release leg's suite, product and portable jobs read a passed
+      # try's (`passed`), and each checked and narrowing share reads the
+      # same share of the base's run (`base`), which holds the same tests
+      # since a test's share turns on its name alone (test.tl's `dealt`).
+      # None of the three fails the job.
       {
         name: "find the merge queue's run of this entry's base",
         id: "base-run",
-        if: "github.event_name == 'merge_group' && inputs.passed != ''",
+        if: "github.event_name == 'merge_group' && (inputs.base != '' || inputs.passed != '')",
         "working-directory": "ci",
         shell: "sh",
         "continue-on-error": true,
-        env: {SHA: "${{ github.event.merge_group.base_sha }}", HEAD: "${{ github.sha }}", ARTIFACT: "${{ inputs.passed }}", GH_TOKEN: "${{ github.token }}"},
+        env: {SHA: "${{ github.event.merge_group.base_sha }}", HEAD: "${{ github.sha }}", ARTIFACT: "${{ inputs.base || inputs.passed }}", GH_TOKEN: "${{ github.token }}"},
         run: "cosmic-ci queue-base-run",
       },
       {

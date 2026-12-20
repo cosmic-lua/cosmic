@@ -660,18 +660,24 @@ local function test_a_shard_is_one_of_n_shares_from_one()
 end
 
 --- The N shares of one run's tests hold each test once, whatever order
---- they come in, spread every module's tests across them, and differ
---- in size by one at most.
+--- they come in, spread every module's tests across them, and hold
+--- about as many each. A test's share turns on its own id alone: a
+--- test added moves no other test to another share, so a share of a
+--- merge-queue entry holds the tests the same share of its base did.
 local function test_the_shares_deal_each_test_once()
   local ids: mut {string} = {}
   for module = 1, 5 do
-    for name = 1, module * 3 do
-      ids[#ids + 1] = string.format("m%d test_%02d", module, name)
+    for name = 1, module * 60 do
+      ids[#ids + 1] = string.format("m%d test_%03d", module, name)
     end
   end
   local reversed: mut {string} = {}
   for i = #ids, 1, -1 do
     reversed[#reversed + 1] = support.nth(ids, i)
+  end
+  local added: mut {string} = { "m0 test_added" }
+  for _, id in ipairs(ids) do
+    added[#added + 1] = id
   end
   for count = 1, 4 do
     local held: mut {string:integer} = {}
@@ -679,10 +685,12 @@ local function test_the_shares_deal_each_test_once()
     for index = 1, count do
       local dealt = test.dealt(ids, { index = index, count = count })
       local again = test.dealt(reversed, { index = index, count = count })
+      local more = test.dealt(added, { index = index, count = count })
       local size = 0
       local modules: mut {string:boolean} = {}
       for id in pairs(dealt) do
         assert(again[id] == true, id .. " is dealt by the order the ids came in")
+        assert(more[id] == true, id .. " moved to another share when a test was added")
         held[id] = (held[id] or 0) + 1
         size = size + 1
         modules[assert(id:match("^(%S+)"), id .. " names a module")] = true
@@ -691,14 +699,18 @@ local function test_the_shares_deal_each_test_once()
         assert(dealt[id] == true, id)
       end
       sizes[#sizes + 1] = size
-      -- m5's fifteen tests reach every share.
-      assert(modules.m5, "share " .. tostring(index) .. " of " .. tostring(count) .. " holds none of m5") -- checked: map_field
+      -- m1's sixty tests reach every share.
+      assert(modules.m1, "share " .. tostring(index) .. " of " .. tostring(count) .. " holds none of m1") -- checked: map_field
     end
     for _, id in ipairs(ids) do
       assert(held[id] == 1, id .. " is in " .. tostring(held[id]) .. " of " .. tostring(count) .. " shares")
     end
     table.sort(sizes)
-    assert(support.nth(sizes, #sizes) - support.nth(sizes, 1) <= 1, "shares of " .. tostring(count) .. " differ by more than one")
+    -- 900 tests: each share within a fifth of an even deal.
+    local even = #ids // count
+    assert(support.nth(sizes, 1) >= even * 4 // 5 and support.nth(sizes, #sizes) <= even * 6 // 5,
+      "shares of " .. tostring(count) .. " are uneven: " .. tostring(support.nth(sizes, 1)) .. " to " ..
+        tostring(support.nth(sizes, #sizes)))
   end
 end
 

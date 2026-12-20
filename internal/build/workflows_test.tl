@@ -2401,9 +2401,11 @@ end
 
 --- A merge-queue entry takes in the verdicts its base's queue run left
 --- (ci/queue_verdicts.tl's `find_base`), after main's cache and before
---- its failed try's, so a try's own rows win. Only where the job reads a
---- passed try's artifact, only in the queue, by the artifact's id the
---- lookup checked, and never failing the job.
+--- its failed try's, so a try's own rows win. Only where the job names
+--- the base's artifact (`base`, else a passed try's, `passed`): each
+--- checked and narrowing share reads the same share's upload of the
+--- base's run, which it uploads passing or failing. Only in the queue,
+--- by the artifact's id the lookup checked, and never failing the job.
 local function test_a_queue_entry_stands_on_its_bases_verdicts()
   local steps = local_action(LEG_VERDICTS).runs.steps
   local _, restore_at = step_with_id(steps, "verdicts-restore")
@@ -2415,9 +2417,10 @@ local function test_a_queue_entry_stands_on_its_bases_verdicts()
     "the base's verdicts are taken in out of order")
   local env = map_of(find.env)
   -- On the runner's own shell: a leg's container takes in only some of the step's env.
-  assert(find["if"] == "github.event_name == 'merge_group' && inputs.passed != ''" and find["continue-on-error"] == true and
+  assert(find["if"] == "github.event_name == 'merge_group' && (inputs.base != '' || inputs.passed != '')" and
+      find["continue-on-error"] == true and
       find.shell == "sh" and env["SHA"] == "${{ github.event.merge_group.base_sha }}" and
-      env["ARTIFACT"] == "${{ inputs.passed }}" and env["GH_TOKEN"] == "${{ github.token }}" and
+      env["ARTIFACT"] == "${{ inputs.base || inputs.passed }}" and env["GH_TOKEN"] == "${{ github.token }}" and
       (find.run or ""):find("cosmic-ci queue-base-run", 1, true) ~= nil,
     "the base run's lookup")
   assert(download["if"] == "steps.base-run.outputs.artifact != ''" and download["continue-on-error"] == true and
@@ -2428,6 +2431,15 @@ local function test_a_queue_entry_stands_on_its_bases_verdicts()
       taken.shell == "${{ inputs.shell }}" and
       (taken.run or ""):find("cosmic-ci verdicts-merge \"" .. param(download, "path") .. "\"", 1, true) ~= nil,
     "the base's verdicts are taken in otherwise")
+  for _, job_name in ipairs({ "checked", "narrowing" }) do
+    local job_steps = job_of(ci_workflow().jobs, job_name).steps
+    local verdicts = step_with_id(job_steps, "verdicts")
+    local upload = step_named(job_steps, "upload what this try in the merge queue reached")
+    assert(param(verdicts, "base") == "queue-tried-verdicts-${{ matrix.name }}" and
+        param(upload, "name") == param(verdicts, "base") and
+        param(verdicts, "tried") == "queue-tried-verdicts-${{ matrix.name }}",
+      job_name .. " does not read the same share of its base's run")
+  end
 end
 
 --- A merge-queue run takes in what the last failed try of its pull

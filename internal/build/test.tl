@@ -554,21 +554,22 @@ function test.shard(text: string): test.Shard?, string
 end
 
 --- Of `ids`, the tests a run chose, each `"<module> <name>"`, the ones
---- `shard` runs: dealt in turn, in sorted order, to shares 1 to N, so
---- the N shares of one choice run each test exactly once, a module's
---- tests are spread across them, and one share holds at most one test
---- more than another. It turns on the ids alone, never on what a run
---- recorded of their cost, which another host's run need not have read
---- alike: so every share of one tree deals the same.
+--- `shard` runs: each test goes to the share its id's SHA-256 names
+--- (its first four bytes, modulo N), so the N shares of one choice run
+--- each test exactly once and a module's tests are spread across them.
+--- A test's share turns on its own id alone: a test added or removed
+--- moves no other test to another share, so the same share of another
+--- tree (the merge queue entry's base) holds the same tests and its
+--- verdicts stand here. The shares hold about as many tests each (at
+--- three shares of some 12,500 tests, within a few dozen of each
+--- other), not to within one, and a share of a few tests may hold none. It never
+--- turns on what a run recorded of their cost, which another host's run
+--- need not have read alike: so every share of one tree deals the same.
 function test.dealt(ids: {string}, shard: test.Shard): {string:boolean}
-  local sorted: mut {string} = {}
-  for i, id in ipairs(ids) do
-    sorted[i] = id
-  end
-  table.sort(sorted)
   local out: mut {string:boolean} = {}
-  for k, id in ipairs(sorted) do
-    if (k - 1) % shard.count == shard.index - 1 then out[id] = true end
+  for _, id in ipairs(ids) do
+    local first = string.unpack(">I4", Hash.sha256(id))
+    if first is integer and first % shard.count == shard.index - 1 then out[id] = true end
   end
   return out
 end

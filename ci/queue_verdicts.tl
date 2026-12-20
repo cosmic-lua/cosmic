@@ -227,7 +227,8 @@ end
 --- `queue-tried-verdicts-<job>`, and one whose suite passed left them as
 --- `queue-verdicts-<leg>` for main's push; a checked shard and the
 --- narrowing suite upload theirs as `queue-tried-verdicts-<job>` whether
---- they pass or fail.
+--- they pass or fail, which the same share of the entries built on that
+--- run reads too ([`QueueVerdicts.find_base`]).
 ---
 --- Only a try built on main with this try's change. A merge-queue commit
 --- holds the entries queued ahead of it too, and an entry dropped from the
