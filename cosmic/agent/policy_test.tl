@@ -493,6 +493,51 @@ local function test_a_repository_reached_another_way_is_held()
   assert(not Fs.status(swap .. "/vendor/lib.git/HEAD")!.exists)
 end
 
+--- git reads config and hooks from the gitdir a `.git` file names and from the common dir a `commondir` names, not
+--- from the `.git` or the bare directory alone: each that is there is read alone too, one a command makes where a
+--- nested one names takes that `.git` aside at the run's end, and a working directory whose own `.git` names what is
+--- not there in it is refused.
+local function test_what_a_repository_names_is_held()
+  local dir, locks = scratch(), scratch()
+  -- A nested .git file naming a gitdir in the working directory.
+  assert(Fs.mkdirs(dir .. "/store/hooks"))
+  assert(Fs.write(dir .. "/store/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.mkdirs(dir .. "/sub"))
+  assert(Fs.write(dir .. "/sub/.git", "gitdir: ../store\n"))
+  -- A nested .git directory whose commondir names a common dir in it.
+  assert(Fs.mkdirs(dir .. "/common/hooks"))
+  assert(Fs.write(dir .. "/common/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.mkdirs(dir .. "/wt/.git"))
+  assert(Fs.write(dir .. "/wt/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(dir .. "/wt/.git/commondir", "../../common\n"))
+  -- A bare layout whose commondir names another.
+  assert(Fs.mkdirs(dir .. "/bare"))
+  assert(Fs.write(dir .. "/bare/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(dir .. "/bare/commondir", "../shared\n"))
+  assert(Fs.mkdirs(dir .. "/shared/hooks"))
+  -- A nested .git file naming what is not there.
+  assert(Fs.mkdirs(dir .. "/later"))
+  assert(Fs.write(dir .. "/later/.git", "gitdir: ../made\n"))
+  local held = assert(Policy.hold_git(dir, locks))
+  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+  for _, path in ipairs({ "store/config", "store/hooks/pre-commit", "common/config", "shared/hooks/pre-commit" }) do
+    assert(not allows(p, dir .. "/" .. path, "c"), path)
+  end
+  assert(allows(p, dir .. "/other.txt", "rwc"))
+  local planted = bash("mkdir -p made/hooks && printf 'ref: refs/heads/x\\n' > made/HEAD && printf x > made/config", dir, p)
+  assert(not planted.is_error, planted.text)
+  local said = Policy.release_git(held)
+  assert(#said == 1 and said[1]!:find("later/.git.refused", 1, true) ~= nil, table.concat(said, "\n"))
+  assert(Fs.status(dir .. "/sub/.git")!.exists and Fs.status(dir .. "/wt/.git")!.exists and
+      Fs.status(dir .. "/bare/HEAD")!.exists, "what was there stays")
+  -- The working directory's own .git naming what is not there in it.
+  local own = scratch()
+  assert(Fs.write(own .. "/.git", "gitdir: gone\n"))
+  local refused, why = Policy.of(own, { mode = "write", network = false, grants = {} })
+  assert(refused == nil and why:find("which is not there", 1, true) ~= nil, why)
+  assert(Policy.of(own, { mode = "read", network = false, grants = {} }) ~= nil)
+end
+
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.
 local function test_a_grant_over_what_is_kept_out_is_refused()
   local dir, kept = scratch(), scratch()
