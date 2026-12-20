@@ -555,6 +555,37 @@ local function test_what_a_repository_names_is_held()
       said[2]!:find("made/HEAD.refused", 1, true) ~= nil, table.concat(said, "\n"))
   assert(Fs.status(dir .. "/sub/.git")!.exists and Fs.status(dir .. "/wt/.git")!.exists and
       Fs.status(dir .. "/bare/HEAD")!.exists and Fs.status(dir .. "/up/.git")!.exists, "what was there stays")
+  -- A common dir that holds the working directory, one whose refs is a link that leads nowhere yet, a name cut at a
+  -- NUL, and one past a run of "/" longer than a path may be, each as git reads it.
+  local top, more = scratch(), scratch()
+  common(top)
+  assert(Fs.mkdirs(top .. "/up/.git"))
+  assert(Fs.write(top .. "/up/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(top .. "/up/.git/commondir", "../..\n"))
+  assert(Fs.mkdirs(more .. "/dangling/objects"))
+  assert(sys.symlink("../refs-later", more .. "/dangling/refs"))
+  assert(Fs.write(more .. "/dangling/config", "[core]\n"))
+  assert(Fs.mkdirs(top .. "/e/.git"))
+  assert(Fs.write(top .. "/e/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(top .. "/e/.git/commondir", more .. "/dangling\n"))
+  common(more .. "/cut")
+  assert(Fs.write(more .. "/cut/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.mkdirs(top .. "/n"))
+  assert(Fs.write(top .. "/n/.git", "gitdir: " .. more .. "/cut\0junk\n"))
+  common(more .. "/long")
+  assert(Fs.mkdirs(top .. "/l/.git"))
+  assert(Fs.write(top .. "/l/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(top .. "/l/.git/commondir", string.rep("/", 5000) .. more .. "/long\n"))
+  local q = assert(Policy.of(top, { mode = "write", network = false, grants = { { path = more, letters = "rwc" } } }))
+  for _, path in ipairs({ top .. "/config", top .. "/hooks/pre-commit", more .. "/dangling/config",
+      more .. "/cut/config", more .. "/long/config" }) do
+    assert(not allows(q, path, if path:find("pre%-commit$") ~= nil then "c" else "w" end), path)
+  end
+  assert(allows(q, top .. "/new.txt", "rwc"), "the working directory is not capped whole")
+  -- One git reads whole, past what this reads, is refused.
+  assert(Fs.write(top .. "/l/.git/commondir", string.rep("/", 2 * 1024 * 1024) .. more .. "/long\n"))
+  local big, big_why = Policy.of(top, { mode = "write", network = false, grants = {} })
+  assert(big == nil and big_why:find("cannot be read as git reads it", 1, true) ~= nil, big_why)
   -- The working directory's own .git naming what git does not take, or what holds it.
   local own = scratch()
   local open = scratch()
