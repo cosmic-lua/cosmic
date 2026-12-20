@@ -2620,6 +2620,14 @@ local function fork_tests(names: {string}, tested: function(string): (worker.Rep
   return 0
 end
 
+--- The purge delay a worker sets ([`sys.purge_delay`]), in milliseconds. The core starts every process at 0, so the
+--- copies a build forks share no freed page they would copy; a worker's tests free and take pages again at once, and
+--- at 0 each is faulted in and zeroed again: with every process at 10, a full run on 12 processors spent 369 s in the
+--- kernel where it spent 437 s at 0, and 100 did no better, but a cold `fix --check .` peaked 0.4 GB higher. So only
+--- a worker and the copies it forks wait: a build or `cosmic test` a test starts is a program of its own, and starts
+--- at 0 again (or at what MIMALLOC_PURGE_DELAY names, which a worker sets over).
+local purge_delay_ms <const> = 10
+
 --- Runs the one test the command line names and writes its report.
 --- Exits 0 once the report is written, whatever the verdict; anything
 --- else fails even if a finalizer ends the process after the report was
@@ -2665,6 +2673,8 @@ end
 --- program would run, the tool's own modules, which no key of the test
 --- holds, is none of its test's ([`Hold`]).
 function worker.run(argv: {string}): integer
+  -- Not a failure where it cannot be set (macOS's malloc keeps its own): a worker runs as well at 0.
+  local _, _ = sys.purge_delay(purge_delay_ms)
   local root, module_path, name, tmp = argv[3], argv[4], argv[5], argv[6]
   local children_path = argv[7]
   local expected_needs = argv[8] or ""

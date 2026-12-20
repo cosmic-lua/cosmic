@@ -201,6 +201,46 @@ function Ip.ipv6_text(bytes: {integer}): string
   return table.concat(parts, ":")
 end
 
+--- The text of an address of 4 or 16 `bytes`: an IPv4 address, or one
+--- mapped into IPv6, dotted; any other IPv6 one in RFC 5952's form.
+--- Raises on another count.
+---
+---     assert(Ip.text(assert(Ip.address("::ffff:192.0.2.7"))) == "192.0.2.7")
+function Ip.text(bytes: {integer}): string
+  local four = Ip.unmapped(bytes)
+  if #four == 4 then return table.concat(four, ".") end
+  if #four ~= 16 then
+    error("ip: text takes the 4 or 16 bytes of an address, not " .. tostring(#bytes), 2)
+  end
+  return Ip.ipv6_text(four)
+end
+
+--- The bytes ([`Ip.address`]) and port of the endpoint `text`, `ip:port`
+--- or `[ip]:port` for IPv6, port 0 to 65535; nil where it is neither.
+---
+---     local bytes, port = Ip.endpoint("[::1]:41641")
+---     assert(#bytes == 16 and port == 41641)
+function Ip.endpoint(text: string): ({integer}, integer) | (nil)
+  local host, port_text = text:match("^%[([^%]]+)%]:(%d+)$")
+  if host == nil then host, port_text = text:match("^([^:]+):(%d+)$") end
+  if host == nil or port_text == nil or #port_text > 5 then return nil end
+  local port = math.tointeger(tonumber(port_text))
+  local bytes = Ip.address(host)
+  if port == nil or port > 65535 or bytes == nil then return nil end
+  return bytes, port
+end
+
+--- The canonical text of the endpoint at the address of 4 or 16 `bytes`
+--- and `port`: `ip:port` for IPv4 (an IPv4-mapped address too), `[ip]:port`
+--- for IPv6, its address as [`Ip.text`] writes it.
+---
+---     assert(Ip.endpoint_text(assert(Ip.address("::FFFF:192.0.2.7")), 9) == "192.0.2.7:9")
+function Ip.endpoint_text(bytes: {integer}, port: integer): string
+  local text = Ip.text(bytes)
+  if text:find(":", 1, true) then return "[" .. text .. "]:" .. tostring(port) end
+  return text .. ":" .. tostring(port)
+end
+
 --- `host` with an IPv4 address mapped into IPv6 (`::ffff:192.0.2.7`, as a
 --- listener on `::` names an IPv4 peer) written as the IPv4 address;
 --- any other text as it is.

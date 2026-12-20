@@ -76,7 +76,7 @@
         if: "always() && inputs.status == 'failure' && inputs.image != ''",
         "working-directory": "/",
         shell: "sh",
-        run: "docker inspect cosmic-leg || :; docker logs cosmic-leg || :",
+        run: "docker inspect cosmic-leg || :; docker logs cosmic-leg || :; docker inspect cosmic-leg-admin || :; docker logs cosmic-leg-admin || :",
       },
       # Whatever came before, so nothing left running there writes to
       # the tree the last step moves back.
@@ -85,7 +85,7 @@
         if: "always() && inputs.image != ''",
         "working-directory": "/",
         shell: "sh",
-        run: "docker rm -f cosmic-leg || :",
+        run: "docker rm -f cosmic-leg cosmic-leg-admin || :",
       },
       # As late as the tree is in place, so that a failed job's log ends
       # near why it failed: the lines its failed commands said of that

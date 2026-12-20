@@ -770,6 +770,15 @@ COSMIC_SYSCALL(memory_available, 0);
 COSMIC_SYSCALL(memory_census, 0);
 
 /*
+ * --- Sets mimalloc's purge delay on Linux, in milliseconds, for the rest of this process and the copies it forks: how long a freed page waits before it is handed back to the kernel (mimalloc's arena pages wait four times that, and until it next collects). The core sets 0 at start unless MIMALLOC_PURGE_DELAY names one, so the copies a build forks share no freed page they would copy, and a program a process starts begins at that again. A process whose freed pages are soon taken again (a test worker) spends less in the kernel at 10 than at 0: each page handed back is faulted in and zeroed again when next taken. A delay below 0 or past an hour (3600000) raises. ENOSYS on a system whose malloc has no such delay (macOS's keeps its own).
+ * ---@param ms integer the delay, 0 to 3600000
+ * ---@return integer|nil previous the delay before this call, or nil on failure
+ * ---@return string error what went wrong, when previous is nil
+ * ---@return integer errno the error number, when previous is nil
+ */
+COSMIC_SYSCALL(purge_delay, 1);
+
+/*
  * --- The processor's features the core's own and vendored code may choose code by, each by the name Linux's /proc/cpuinfo lists it under, in byte order: on x86_64 those cosmic dispatches on, from cpuid ("aes", "avx2", "avx512f", "pclmulqdq" and the like), with "osxsave" (cpuid's OSXSAVE), "xcr0_ymm" (`avx` with XCR0's AVX state) and "xcr0_zmm" (`avx512f` with XCR0's AVX-512 state), which /proc/cpuinfo does not list, "xsave" (cpuid's XSAVE) and "genuine_intel" (cpuid's vendor GenuineIntel, which /proc/cpuinfo writes as its vendor_id); on aarch64 "aes", "asimd", "crc32", "pmull", "sha2" and "sha512", from the auxiliary vector's hardware capabilities on Linux and sysctlbyname's hw.optional names on Darwin. Those this processor lacks are left out, and every one on any other machine.
  * ---@return {string} features the features this processor has
  */

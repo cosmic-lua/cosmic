@@ -52,44 +52,42 @@ local Derp = require("cosmic.tailnet.derp")
 local Disco = require("cosmic.tailnet.disco")
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
-local Key = require("cosmic.key")
+local Keys = require("cosmic.key")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Stun = require("cosmic.tailnet.stun")
 
-local MS <const> = 1000000
-local SECOND <const> = 1000 * MS
 --- The constants of Go's magicsock (magicsock.go and tsconst).
-local SESSION_ACTIVE_NS <const> = 45 * SECOND
-local UPGRADE_INTERVAL_NS <const> = 60 * SECOND
-local HEARTBEAT_NS <const> = 3 * SECOND
-local TRUST_NS <const> = 6500 * MS
-local GOOD_ENOUGH_LATENCY_NS <const> = 5 * MS
-local ENDPOINTS_FRESH_NS <const> = 27 * SECOND
-local PING_TIMEOUT_NS <const> = 5 * SECOND
-local DISCO_PING_INTERVAL_NS <const> = 5 * SECOND
-local DERP_INACTIVE_NS <const> = 60 * SECOND
-local DERP_CLEAN_NS <const> = 15 * SECOND
+local SESSION_ACTIVE_NS <const> = Clock.seconds(45)
+local UPGRADE_INTERVAL_NS <const> = Clock.seconds(60)
+local HEARTBEAT_NS <const> = Clock.seconds(3)
+local TRUST_NS <const> = Clock.ms(6500)
+local GOOD_ENOUGH_LATENCY_NS <const> = Clock.ms(5)
+local ENDPOINTS_FRESH_NS <const> = Clock.seconds(27)
+local PING_TIMEOUT_NS <const> = Clock.seconds(5)
+local DISCO_PING_INTERVAL_NS <const> = Clock.seconds(5)
+local DERP_INACTIVE_NS <const> = Clock.seconds(60)
+local DERP_CLEAN_NS <const> = Clock.seconds(15)
 --- How long netcheck keeps a round's latencies to pick a home from: its
 --- full report interval and a report's timeout.
-local HISTORY_NS <const> = 5 * 60 * SECOND + 5 * SECOND
+local HISTORY_NS <const> = Clock.seconds(5 * 60 + 5)
 --- A DERP frame from the old home this recently keeps it home without a
 --- STUN answer: Go's PreferredDERPFrameTime.
-local HEARD_NS <const> = 8 * SECOND
+local HEARD_NS <const> = Clock.seconds(8)
 --- How much faster a region must be, at least, to become home.
-local HOME_DIFF_NS <const> = 10 * MS
+local HOME_DIFF_NS <const> = Clock.ms(10)
 --- How long a STUN round waits for answers, and how long past the first.
-local STUN_WAIT_NS <const> = 3 * SECOND
-local STUN_AFTER_FIRST_NS <const> = 1 * SECOND
+local STUN_WAIT_NS <const> = Clock.seconds(3)
+local STUN_AFTER_FIRST_NS <const> = Clock.seconds(1)
 --- Go re-STUNs every 20 to 26 seconds.
-local RESTUN_MIN_NS <const> = 20 * SECOND
-local RESTUN_MAX_NS <const> = 26 * SECOND
+local RESTUN_MIN_NS <const> = Clock.seconds(20)
+local RESTUN_MAX_NS <const> = Clock.seconds(26)
 --- How often [`Socket.run`] runs its timers.
-local TICK_NS <const> = 200 * MS
+local TICK_NS <const> = Clock.ms(200)
 --- The longest a DERP connection backs off before connecting again.
-local DERP_BACKOFF_MAX_NS <const> = 5 * SECOND
-local DERP_BACKOFF_MIN_NS <const> = 100 * MS
+local DERP_BACKOFF_MAX_NS <const> = Clock.seconds(5)
+local DERP_BACKOFF_MIN_NS <const> = Clock.ms(100)
 --- Datagrams held for a DERP connection not yet up (Go's write channel
 --- holds 32).
 local DERP_QUEUE <const> = 32
@@ -132,9 +130,9 @@ end
 --- What [`Magicsock.new`] takes.
 local record Options
   --- The node's X25519 key: its DERP login and WireGuard key.
-  node: Key.Secret
+  node: Keys.Secret
   --- The node's X25519 disco key, which disco messages are sealed with.
-  disco: Key.Secret
+  disco: Keys.Secret
   --- Called with each WireGuard datagram that arrives, the endpoint
   --- string of its peer (or of its UDP source, for one not tied to a
   --- peer), and the peer's node key where it is known.
@@ -304,23 +302,15 @@ end
 local function key_of(host: string, port: integer): string?
   local bytes = Ip.address(host)
   if bytes == nil then return nil end
-  local four = Ip.unmapped(bytes)
-  if #four == 4 then return table.concat(four, ".") .. ":" .. tostring(port) end
-  return "[" .. Ip.ipv6_text(four) .. "]:" .. tostring(port)
+  return Ip.endpoint_text(bytes, port)
 end
 
 --- The host and port of `text`, `ip:port` or `[ip]:port`, canonical;
 --- nil where it is neither.
 local function split(text: string): (string, integer) | (nil)
-  local host, port_text = text:match("^%[([^%]]+)%]:(%d+)$")
-  if host == nil then host, port_text = text:match("^([^:]+):(%d+)$") end
-  if host == nil or port_text == nil then return nil end
-  local port = math.tointeger(tonumber(port_text))
-  local bytes = Ip.address(host)
-  if port == nil or port > 65535 or bytes == nil then return nil end
-  local four = Ip.unmapped(bytes)
-  if #four == 4 then return table.concat(four, "."), port end
-  return Ip.ipv6_text(four), port
+  local bytes, port = Ip.endpoint(text)
+  if bytes == nil then return nil end
+  return Ip.text(bytes), port
 end
 
 --- The bytes of numeric `host`, IPv4-mapped unmapped.
@@ -398,8 +388,8 @@ local function better(a: string, a_ns: integer, b?: string, b_ns?: integer): boo
 end
 
 --- The keys of `map`, sorted, so iteration does not depend on the hash.
-local function sorted_keys<V>(map: {string: V}): {string}
-  local keys: mut {string} = {}
+local function sorted_keys<K is Key & Ordered, V>(map: {K: V}): {K}
+  local keys: mut {K} = {}
   for k in pairs(map) do
     keys[#keys + 1] = k
   end
@@ -471,7 +461,7 @@ local class Socket
   function box(self, disco: string): string?
     local known = self.shared[disco]
     if known == nil then
-      local public = Key.public("x25519", disco)
+      local public = Keys.public("x25519", disco)
       local key: string? = nil
       if public ~= nil then key = Cipher.box_key(self.opts.disco, public) end
       local kept: string | boolean = false
@@ -939,12 +929,7 @@ local class Socket
     local round: Round = { started = now, pending = {}, latency = {}, found = {} }
     self.round = round
     local regions = map.regions or {}
-    local ids: mut {integer} = {}
-    for id in pairs(regions) do
-      ids[#ids + 1] = id
-    end
-    table.sort(ids)
-    for _, id in ipairs(ids) do
+    for _, id in ipairs(sorted_keys(regions)) do
       local region = regions[id]!
       if not region.no_measure_no_home then
         for _, node in ipairs(region.nodes) do
@@ -1027,11 +1012,7 @@ local class Socket
         if had == nil or d < had then best_recent[id] = d end
       end
     end
-    local ids: mut {integer} = {}
-    for id in pairs(regions) do
-      ids[#ids + 1] = id
-    end
-    table.sort(ids)
+    local ids = sorted_keys(regions)
     -- Whether `region` can be home: a DERP server, not to be avoided.
     local function homes(region: Derp.Region): boolean
       if region.avoid or region.no_measure_no_home then return false end
@@ -1287,14 +1268,7 @@ local class Socket
 
   --- Internal: starts the tasks of connections that have none.
   function start_conns(self)
-    for _, region in ipairs((function(): {integer}
-      local ids: mut {integer} = {}
-      for id in pairs(self.derps) do
-        ids[#ids + 1] = id
-      end
-      table.sort(ids)
-      return ids
-    end)()) do
+    for _, region in ipairs(sorted_keys(self.derps)) do
       local c = self.derps[region]!
       if c.task == nil then
         c.notifier = Poll.notifier()
@@ -1311,7 +1285,7 @@ local class Socket
       if packet == nil then
         if why.kind == "cancelled" or self.closed then return end
         if why.kind ~= "timeout" then
-          local slept, _ = Clock.sleep(100 * MS)
+          local slept, _ = Clock.sleep(Clock.ms(100))
           if not slept then return end
         end
       else

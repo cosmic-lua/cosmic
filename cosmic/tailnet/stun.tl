@@ -98,17 +98,6 @@ local function each_attr(attrs: string, each: function(kind: integer, value: str
   return true
 end
 
---- The address of `bytes`, 4 or 16 of them, as text, IPv4-mapped as IPv4.
-local function address_text(bytes: string): string
-  local list: mut {integer} = {}
-  for i = 1, #bytes do
-    list[i] = bytes:byte(i)!
-  end
-  local four = Ip.unmapped(list)
-  if #four == 4 then return table.concat(four, ".") end
-  return Ip.ipv6_text(four)
-end
-
 local function family_bytes(family: integer): integer
   if family == 1 then return 4 elseif family == 2 then return 16 end
   return 0
@@ -136,11 +125,11 @@ function Stun.parse_response(packet: string): (Response) | (nil, Failure)
         return
       end
       local mask = COOKIE .. tx_id
-      local bytes: mut {string} = {}
+      local bytes: mut {integer} = {}
       for i = 1, length do
-        bytes[i] = string.char(value:byte(4 + i)! ~ mask:byte(i)!)
+        bytes[i] = value:byte(4 + i)! ~ mask:byte(i)!
       end
-      host = address_text(table.concat(bytes))
+      host = Ip.text(bytes)
       port = (string.unpack(">I2", value, 3)) ~ 0x2112
     elseif kind == ATTR_MAPPED then
       local length = family_bytes(value:byte(2) or 0)
@@ -148,7 +137,7 @@ function Stun.parse_response(packet: string): (Response) | (nil, Failure)
         bad = true
         return
       end
-      fallback_host = address_text(value:sub(5, 4 + length))
+      fallback_host = Ip.text({ value:byte(5, 4 + length) })
       fallback_port = string.unpack(">I2", value, 3)
     end
   end)

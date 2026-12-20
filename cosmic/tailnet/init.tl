@@ -99,10 +99,10 @@ local HYBRID_VERSION <const> = 152
 local DISABLE_HYBRID <const> = "https://tailscale.com/cap/disable-hybrid-handshakes"
 --- How long the map poll waits before it connects again after a
 --- failure, at first and at most, doubling between.
-local RETRY_FIRST_NS <const> = 1000000000
-local RETRY_MOST_NS <const> = 60 * 1000000000
+local RETRY_FIRST_NS <const> = Clock.seconds(1)
+local RETRY_MOST_NS <const> = Clock.seconds(60)
 --- How long the map poll's login waits on control, before a person.
-local LOGIN_WAIT_NS <const> = 30 * 1000000000
+local LOGIN_WAIT_NS <const> = Clock.seconds(30)
 --- The names a node keeps in its store.
 local MACHINE <const> = "machine"
 local NODE <const> = "node"
@@ -235,17 +235,9 @@ end
 --- The numeric host of `address`: `ip`, `ip:port` or `[ip]:port`, an
 --- IPv4-mapped IPv6 address as IPv4; nil where it is none.
 local function host_of(address: string): string?
-  local host = address
-  local bracketed = address:match("^%[([^%]]+)%]")
-  if bracketed ~= nil then
-    host = bracketed
-  else
-    local _, colons = address:gsub(":", "")
-    if colons == 1 then host = assert(address:match("^([^:]+)")) end
-  end
-  host = Ip.unmap_text(host)
-  if Packet.address(host) == nil then return nil end
-  return host
+  local bytes = Ip.address(address:match("^%[([^%]]+)%]$") or address) or Ip.endpoint(address)
+  if bytes == nil then return nil end
+  return Ip.text(bytes)
 end
 
 --- Writes `line` to standard error.
