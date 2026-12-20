@@ -740,6 +740,13 @@ local record Connection
   --- the session cannot be set up, the socket closed.
   secured: function(socket: raw_socket.Socket, timeout_ns: integer?, config: raw_tls.Config): Conn?, string
 
+  --- Puts `conn`, accepted at a listener of [`Net.ServeSpec.listening`]
+  --- and in the clear, under a TLS session of `config`, the server's
+  --- side, whose handshake waits for its first read or write as one
+  --- [`secured`] made does. False and why where the session cannot be
+  --- set up, or the connection is already over TLS.
+  serves: function(conn: Conn, config: raw_tls.Config): boolean, string
+
   --- Waits for `fd` to be readable, or writable, at most `timeout_ns`.
   waited: function(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
 end
@@ -768,6 +775,14 @@ function Connection.secured(socket: raw_socket.Socket, timeout_ns: integer?, con
   end
   conn.session = session
   return conn, ""
+end
+
+function Connection.serves(conn: SocketConn, config: raw_tls.Config): boolean, string
+  if conn.session ~= nil then return false, "net: the connection is already over TLS" end
+  local session, why = tls.session(config, if conn.carrier ~= nil then false else conn.fd end)
+  if session == nil then return false, why end
+  conn.session = session
+  return true, ""
 end
 
 function Connection.waited(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string

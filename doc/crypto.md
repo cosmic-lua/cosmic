@@ -42,7 +42,9 @@ refused, and the error names the opt-in: `classical = true` on a
 [`cosmic.http`] request, on [`Tls.CertsOptions`] or on
 [`Tls.ClientOptions`], or on [`Acme.ClientOptions`] for an ACME server
 such as Let's Encrypt, which offers no hybrid group yet. that option
-also takes TLS 1.2 and the classical groups, after the hybrid ones.
+also takes TLS 1.2 and the classical groups, after the hybrid ones. a
+tailnet node's `certs` ([`cosmic.tailnet`]) keeps the two apart: `ca_classical` for
+its request to the CA, `classical` for what it serves.
 
 - **key exchange**: `COSMIC_TLS_HYBRID_GROUPS` in [`core/http.h`]:
   X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024. two cosmic

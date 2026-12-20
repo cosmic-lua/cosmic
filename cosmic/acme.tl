@@ -275,6 +275,10 @@ local record Acme
     --- kept in `dir` while it is valid as long as the load asks, and
     --- issues a new one otherwise.
     certs: Tls.Certs
+    --- What `certs` loads from, for a caller that makes its own
+    --- [`Tls.certs`] of it. One process at a time uses a `dir`, so only
+    --- one Certs loads from it.
+    source: Tls.Source
     --- The response an http-01 check of this server asks for at
     --- `path`, while one is pending; nil otherwise.
     answer: function(self: Auto, path: string): string?
@@ -1257,6 +1261,7 @@ function Acme.auto(opts: Acme.AutoOptions): Acme.Auto
 
   local auto: Acme.Auto = {
     certs = Tls.certs(source),
+    source = source,
     answer = function(_self: Acme.Auto, path: string): string?
       return pending[path]
     end,

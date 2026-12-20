@@ -97,6 +97,8 @@
 -- A and AAAA extra records (its resolvers, other record types); waits
 -- on a program that dials such names.
 
+local Acme = require("cosmic.acme")
+local Cert = require("cosmic.tailnet.cert")
 local Clock = require("cosmic.clock")
 local Control = require("cosmic.tailnet.control")
 local type ControlMap = require("cosmic.tailnet.control_map")
@@ -109,6 +111,7 @@ local Ip = require("internal.cosmic.ip")
 local Json = require("cosmic.json")
 local type Key = require("cosmic.key")
 local type Message = require("cosmic.http.message")
+local Tls = require("cosmic.tls")
 local Magicsock = require("cosmic.tailnet.magicsock")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
@@ -134,6 +137,8 @@ local RETRY_FIRST_NS <const> = Clock.seconds(1)
 local RETRY_MOST_NS <const> = Clock.seconds(60)
 --- How long the map poll's login waits on control, before a person.
 local LOGIN_WAIT_NS <const> = Clock.seconds(30)
+--- How long a set-dns request for a certificate may take.
+local SET_DNS_NS <const> = Clock.seconds(30)
 --- The capability under which control gives a service host each of its
 --- services' addresses (Go's `tailcfg.NodeAttrServiceHost`).
 local SERVICE_HOST <const> = "service-host"
@@ -246,6 +251,44 @@ local record Options
   --- a stand-in.
   control?: function(Control.Options): (Control.Client) | (nil, Failure)
 end
+--- What [`Node.certs`] takes.
+local record CertOptions
+  --- Which of the node's ts.net names ([`Node.cert_domains`]) the
+  --- certificate is for: the first where nil.
+  domain?: string
+  --- Where the account key and the certificate are kept, so a restart
+  --- asks the CA for nothing while it is valid: `certs/<domain>` in the
+  --- node's `state` directory where nil, which a node whose state is
+  --- no directory needs.
+  dir?: string
+  --- True to reach a CA that offers no hybrid ML-KEM key exchange, as
+  --- [`Acme.AutoOptions.classical`] says. Let's Encrypt, the CA of
+  --- ts.net names, offers none yet, so certs raises without it where
+  --- `directory` is Let's Encrypt's (or nil). Only the request for the
+  --- certificate goes over that connection; what the server serves
+  --- keeps to `classical`.
+  ca_classical?: boolean
+  --- True to serve a client that offers no hybrid ML-KEM key exchange,
+  --- as [`Tls.CertsOptions.classical`] says.
+  classical?: boolean
+  --- As [`Tls.CertsOptions.alpn`].
+  alpn?: {string}
+  --- As [`Tls.CertsOptions.clients`].
+  clients?: Tls.Clients
+  --- The ACME directory: Let's Encrypt's where nil. A test gives
+  --- another.
+  directory?: string
+  --- How long an issue waits after control publishes the record before
+  --- the CA checks it, in nanoseconds: 30 s where nil, as tailscaled.
+  settle_ns?: integer
+  --- As [`Acme.AutoOptions.key`].
+  key?: Key.Secret
+  --- As [`Acme.AutoOptions.request`]: a test's stand-in CA.
+  request?: Acme.Request
+  --- As [`Acme.AutoOptions.pause`].
+  pause?: function(ns: integer): (true) | (nil, Failure)
+end
+
 --- Tasks waiting for one thing, each on a notifier of its own.
 local class Waiters
   --- Each waiting task's notifier.
@@ -1268,6 +1311,98 @@ local class Node is WebTailnet.Node
     return self.map
   end
 
+  --- The ts.net names control lets this node get certificates for (the
+  --- map's `CertDomains`, `host.tailnet.ts.net`): none before the node
+  --- is up, or where the tailnet has HTTPS certificates off.
+  function cert_domains(self): {string}
+    local map = self.map
+    if map == nil then return {} end
+    return Cert.domains(map.dns)
+  end
+
+  --- The certificate of one of the node's ts.net names, for
+  --- [`Net.ServeSpec.tls`] (or [`Web.serve`]'s `tls`) beside a
+  --- listener of [`listen`] in `listening`, as tsnet's ListenTLS. The
+  --- name is the map's, so the node is up before the server's first
+  --- load: in the app's lifespan, which runs first.
+  ---
+  ---     local node = Tailnet.new{ hostname = "wiki", state = "/var/lib/wiki/tailnet" }
+  ---     local app = Web.app{
+  ---       routes = routes,
+  ---       lifespan = function(): function()
+  ---         assert(node:up())
+  ---         return function() node:close() end
+  ---       end,
+  ---     }
+  ---     assert(Web.serve(app, { listening = { node:listen(443) }, tls = node:certs({ ca_classical = true }) }))
+  ---
+  --- Each load serves the one kept in `opts.dir` while it is valid, and
+  --- otherwise has Let's Encrypt issue one by dns-01, whose TXT record
+  --- control publishes for the node; the server that holds it renews
+  --- it. A load fails, saying what to do, where the node is not up, the
+  --- tailnet gives it no name to certify (HTTPS certificates off), or
+  --- there is no directory to keep it in.
+  -- TODO: a wildcard certificate (`*.<name>`), which tailscaled gets
+  -- where the map grants the dns-subdomain-resolve capability; waits on
+  -- a caller that serves a node's subdomains.
+  function certs(self, opts?: CertOptions): Tls.Certs
+    local o: CertOptions = opts or {}
+    Poll.checked_ns(o.settle_ns, "tailnet", "opts.settle_ns", 2)
+    local lets_encrypt = o.directory == nil or o.directory == Acme.LETS_ENCRYPT or
+      o.directory == Acme.LETS_ENCRYPT_STAGING
+    if lets_encrypt and o.ca_classical ~= true then
+      error("tailnet: Let's Encrypt offers no hybrid ML-KEM key exchange yet, so certs reaches it " ..
+          "only with opts.ca_classical = true (the request for the certificate goes classical; " ..
+          "what the server serves keeps to opts.classical)", 2)
+    end
+    -- One issuer per name: a renamed node (another CertDomains) gets
+    -- another, kept in its own directory.
+    local issuers: mut {string: Acme.Auto} = {}
+    return Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
+      if self.map == nil then
+        return nil, "tailnet: the node is not up: certs reads its name from the map, so bring it up first " ..
+          "(node:up() in the app's lifespan)"
+      end
+      local domains = self:cert_domains()
+      if #domains == 0 then
+        return nil, "tailnet: control gives this node no name to certify: turn on MagicDNS and " ..
+          "HTTPS Certificates in the tailnet's DNS settings"
+      end
+      local domain = o.domain or domains[1]!
+      local listed = false
+      for _, d in ipairs(domains) do
+        if d == domain then listed = true end
+      end
+      if not listed then
+        return nil, ("tailnet: %s is none of the node's names to certify: %s"):format(domain,
+          table.concat(domains, ", "))
+      end
+      local auto = issuers[domain]
+      if auto == nil then
+        local dir = o.dir
+        local state = self.options.state
+        if dir == nil and state is string then dir = state .. "/certs/" .. domain end
+        if dir == nil then
+          return nil, "tailnet: certs needs opts.dir to keep the certificate in: the node's state is no directory"
+        end
+        auto = Cert.auto({
+          domain = domain, dir = dir, settle_ns = o.settle_ns, directory = o.directory, classical = o.ca_classical,
+          key = o.key, request = o.request, pause = o.pause,
+          set_dns = function(name: string, value: string): (true) | (nil, Failure)
+            local client, node = self.client, self.node_key
+            if client == nil or node == nil then
+              return nil, Failure.new("tailnet: the node has no connection to control to publish " .. name ..
+                  " (it is reconnecting); the next try may")
+            end
+            return client:set_dns(node.public, name, "TXT", value, SET_DNS_NS)
+          end,
+        })
+        issuers[domain] = auto
+      end
+      return auto.source(min_validity_ns)
+    end, { alpn = o.alpn, classical = o.classical, clients = o.clients })
+  end
+
   --- Datagrams this node dropped, unsent, to keep to the rate each DERP
   --- region's server set, by region id ([`cosmic.tailnet.magicsock.Socket.derp_drops`]); none
   --- before the node is up.
@@ -1555,6 +1690,7 @@ local record Tailnet
   type SockOptions = SockOptions
   type Sock = Sock
   type Options = Options
+  type CertOptions = CertOptions
   type Node = Node
   type Listener = Listener
   --- Tasks waiting on a node: internal.
