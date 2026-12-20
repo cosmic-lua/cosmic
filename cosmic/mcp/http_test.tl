@@ -454,6 +454,56 @@ local function test_a_quiet_call_is_cancelled_soon_after_its_client_closes()
   assert(at - closed_ns < Clock.seconds(1), tostring(at - closed_ns))
 end
 
+--- A read of a call's event stream in a task that is cancelled ends at once, failing "cancelled", rather than wait
+--- out the keepalive in a loop of waits that each fail at once.
+local function test_a_stream_read_whose_task_is_cancelled_ends_at_once()
+  local quiet: Server.ToolSpec = {
+    tool = { name = "quiet", inputSchema = Mcp.object_schema({}) },
+    call = function(_: {string: Json.Value}, call: Server.Call): (Mcp.ToolResult) | (nil, Failure)
+      while not call.cancelled() do
+        local ok, _ = Clock.sleep(Clock.ms(2))
+        if not ok then break end
+      end
+      return nil, Failure.new("cancelled")
+    end,
+  }
+  local handle = Server.new{ info = { name = "quiet", version = "1" }, tools = { quiet } }:handler{
+    authorize = Server.anyone }
+  local body = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"quiet","arguments":{},' ..
+    '"_meta":{"progressToken":"p","io.modelcontextprotocol/protocolVersion":"2026-07-28",' ..
+    '"io.modelcontextprotocol/clientCapabilities":{}}}}'
+  -- The tool and the read are tasks of one loop, as a server's are.
+  Poll.run(function()
+    local reply = handle({ gone = function(): boolean return false end,
+      wait_gone = function(_?: integer): boolean return false end, method = "POST", target = "/mcp", path = "/mcp",
+      query = "", version = "HTTP/1.1", headers = { ["content-type"] = "application/json",
+        accept = "application/json, text/event-stream", ["mcp-protocol-version"] = Mcp.VERSION,
+        ["mcp-method"] = "tools/call", ["mcp-name"] = "quiet" },
+      body = Stream.from_string(body), length = #body })
+    local events = reply.body
+    assert(reply.status == 200 and events ~= nil and not events is string, tostring(reply.status))
+    local ended: mut {Failure} = {}
+    local reader = Poll.spawn(function()
+      while true do
+        local got, why = events:read()
+        if got == nil then
+          ended[1] = why
+          return
+        end
+        if got == false then return end
+      end
+    end)
+    assert(Clock.sleep(Clock.ms(20)))
+    local cancelled_ns = Clock.monotonic_ns()
+    reader:cancel()
+    local _, _ = reader:join(WAIT)
+    assert(Clock.monotonic_ns() - cancelled_ns < Clock.seconds(1), "the read waited out the keepalive")
+    local why = assert(ended[1], "the read did not fail")
+    assert(why.kind == "cancelled", tostring(why))
+    assert(events:close())
+  end)
+end
+
 --- An allowed origin that is no origin is refused when the handler is made,
 --- not met as a 403 later.
 local function test_an_origin_that_is_no_origin_raises_when_the_handler_is_made()
