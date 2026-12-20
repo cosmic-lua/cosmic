@@ -746,6 +746,22 @@ local function test_a_tagged_node_hosts_a_service()
       assert(got == "wiki at " .. at, tostring(got))
       assert(served:join(WAIT))
     end
+    local twice, why0 = host:listen_service("svc:wiki", 80)
+    assert(twice == nil and why0.message:find("already hosted", 1, true) ~= nil, tostring(why0))
+    -- Control moves the service to new addresses: an accept that waits
+    -- goes on there.
+    local moved = Poll.spawn(function()
+      local conn <close> = assert(listener:accept(WAIT))
+      assert(conn:write("moved to " .. assert(conn.listener).host!))
+    end)
+    local entry = world.known[1]!
+    entry.vips = { ["svc:wiki"] = { "100.100.9.9", "fd7a:115c:a1e0:ab12::9:9" } }
+    changed(world)
+    eventually(function(): boolean return alice:lookup("wiki") == "100.100.9.9" end, "the moved address")
+    local again <close> = assert(alice:dial("wiki", 80, { timeout_ns = WAIT }))
+    local said = again:read()
+    assert(said == "moved to 100.100.9.9", tostring(said))
+    assert(moved:join(WAIT))
     -- The node's own addresses at the port are not the service's.
     local own, why = alice:dial("wiki-1", 80, { timeout_ns = Clock.ms(300) })
     assert(own == nil and why.message:find("refused", 1, true) ~= nil, tostring(why))
@@ -768,6 +784,20 @@ local function test_a_tagged_node_hosts_a_service()
     assert(next(world.known[2]!.vips) == nil)
     alice:close()
     host:close()
+  end)
+end
+
+--- A service's listener made before an untagged node is up fails its
+--- accept once the map says the node is not tagged.
+local function test_an_untagged_node_hosts_no_service()
+  local world = new_world()
+  local plain = Tailnet.new(options(world, "plain", 1))
+  local listener = assert(plain:listen_service("svc:wiki", 80))
+  Poll.run(function()
+    assert(plain:up(WAIT))
+    local conn, why = listener:accept(WAIT)
+    assert(conn == nil and why.message:find("only a tagged node", 1, true) ~= nil, tostring(why))
+    plain:close()
   end)
 end
 
