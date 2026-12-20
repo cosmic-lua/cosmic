@@ -1389,7 +1389,7 @@ local class Client is Types.Source
     local status, unread = ME:decode_into(status_text)
     if status == nil then return nil, Failure.new("tailscale: status: " .. unread) end
     if service ~= nil and not scopes_services(status.Version) then
-      return nil, Failure.new("tailscale: whois: the daemon (" .. tostring(status.Version) ..
+      return nil, Failure.new("tailscale: whois: the daemon (" .. (status.Version or "an unknown version") ..
           ") cannot scope capabilities to a Service: it needs 1.100 or later")
     end
     -- A node that cannot be told from this one is taken for it.

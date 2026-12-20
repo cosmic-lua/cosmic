@@ -357,6 +357,10 @@ local function test_whois_names_who_asked_at_the_socket_named()
   assert(get("/", forged()).status == 403)
   assert(get("/", forged("100.64.0.1")).status == 403)
   assert(get("/", { ["X-Forwarded-For"] = "192.0.2.7" }).status == 403)
+  -- No address in the last entry names nobody, and nobody is asked.
+  for _, odd in ipairs({ "100.64.0.2,", "100.64.0.2, ", "nodekey:00", "100.64.0.2:443", "[100.64.0.2]", "x y" }) do
+    assert(get("/", { ["X-Forwarded-For"] = odd }).status == 403, odd)
+  end
   assert(get("/", { ["X-Forwarded-For"] = "100.64.0.2", ["Tailscale-Funnel-Request"] = "?1" }).status == 403)
   assert(#seen.lines == 0, table.concat(seen.lines, "|"))
   assert(get("/", { ["X-Forwarded-For"] = "100.64.0.99" }).status == 503)
@@ -377,6 +381,9 @@ local function test_whois_at_a_service_takes_its_capabilities()
   local function whois(address: string, service?: string): (Tailscale.WhoIs | false) | (nil, Failure)
     local line = address .. " " .. tostring(service)
     asked[#asked + 1] = line
+    if address == "fd7a:115c:a1e0::99" then
+      return nil, Failure.new("tailscale: whois: the daemon (1.90.0) is old")
+    end
     if address ~= "100.64.0.3" then return false end
     if service == "svc:hub" then return { ...DB, caps = { ["example.com/cap/admin"] = {} } } end
     return DB
@@ -388,7 +395,12 @@ local function test_whois_at_a_service_takes_its_capabilities()
   assert(client:get("/admin", { peer = Net.unix(""), listener = named, headers = db }).status == 200)
   -- A direct connection is asked about at the node.
   assert(client:get("/admin", { peer = Net.tcp("100.64.0.3", 40000) }).status == 403)
-  assert(table.concat(asked, ",") == "100.64.0.3 svc:hub,100.64.0.3 nil", table.concat(asked, ","))
+  -- A daemon that cannot scope to the Service is 503, and asked again next time.
+  local old = { ["X-Forwarded-For"] = "fd7a:115c:a1e0::99" }
+  assert(client:get("/", { peer = Net.unix(""), listener = named, headers = old }).status == 503)
+  assert(client:get("/", { peer = Net.unix(""), listener = named, headers = old }).status == 503)
+  assert(table.concat(asked, ",") == "100.64.0.3 svc:hub,100.64.0.3 nil,fd7a:115c:a1e0::99 svc:hub," ..
+      "fd7a:115c:a1e0::99 svc:hub", table.concat(asked, ","))
 end
 
 --- Options that cannot go together, or a Service's name that is none, raise.
@@ -498,8 +510,8 @@ local function test_the_middleware_asks_a_daemon_in_the_requests_own_run(tmp: st
         timeout_ns = Clock.seconds(5) }))
       local seen = new_seen()
       local client = Web.test_client(app_of(seen, {
-        whois = function(address: string, _?: string): (Tailscale.WhoIs | false) | (nil, Failure)
-          return ts:whois(address)
+        whois = function(address: string, service?: string): (Tailscale.WhoIs | false) | (nil, Failure)
+          return ts:whois(address, service)
         end,
       }))
       local peer = Net.tcp("100.64.0.2", 50123)

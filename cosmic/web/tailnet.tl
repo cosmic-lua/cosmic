@@ -170,7 +170,9 @@ local record Tailnet
     --- `service` where one is given: a client's
     --- [`cosmic.tailscale.Client.whois`] by default, of `client` or
     --- [`Tailscale.connect`]'s daemon. Given, it is how a test stands in
-    --- for the daemon, or a program puts a cache of its own in front.
+    --- for the daemon, or a program puts a cache of its own in front;
+    --- with `service`, such a function must pass it on, or the node's
+    --- capabilities stand in for the Service's.
     whois?: function(address: string, service?: string): (Tailscale.WhoIs | false) | (nil, Failure)
     --- The daemon to ask (`Tailscale.connect({ socket = path })`), in
     --- place of [`Tailscale.connect`]'s own; not with `whois` or `node`.
@@ -493,9 +495,14 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
         -- The socket `socket` names: who asked is the daemon's whois of
         -- the address it set last in X-Forwarded-For; no other header
         -- counts. A request Funnel brought is from the internet.
+        -- TODO: refuse a connecting peer that is neither root nor this
+        -- user (SO_PEERCRED / LOCAL_PEERCRED), so a socket left where
+        -- others reach it lends no one a tailnet identity.
+        -- The daemon deletes a client's Tailscale-Funnel-Request and sets
+        -- X-Forwarded-For to one bare address; anything else is no peer's.
         funneled = req.headers["tailscale-funnel-request"] == "?1"
         local from = if funneled then nil else forwarded_from(req) end
-        if from ~= nil then
+        if from ~= nil and Ip.address(from) ~= nil then
           local who, why = asked(from, service)
           if who == nil then return unasked(req, assert(why)) end
           -- This node's own address is any process here, not its owner.
