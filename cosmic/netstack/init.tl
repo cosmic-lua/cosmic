@@ -71,7 +71,6 @@ local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
-local Tls = require("cosmic.tls")
 local Connection = require("internal.cosmic.connection")
 local tcp = require("cosmic.netstack.tcp")
 
@@ -250,8 +249,9 @@ local class Conn is Connection.Carrier
   -- dropped connections the stack drains at its next call, which waits
   -- on a caller that drops one (Net.serve and Server.serve close theirs).
 
-  --- Sets how long each wait of a `read`, and a whole `write`, may take,
-  --- in nanoseconds; nil for no limit.
+  --- Sets how long a whole `read` or `write` may take, in nanoseconds;
+  --- nil for no limit. A peer that sends segments with nothing to read
+  --- in them does not hold a read past it.
   function set_timeout(self, wait_ns: integer?)
     Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
     self.limit = wait_ns
@@ -266,6 +266,8 @@ local class Conn is Connection.Carrier
       error("netstack: read's max_bytes must be positive", 2)
     end
     local tcb = self.tcb
+    local limit = self.limit
+    local deadline: integer? = if limit ~= nil then Clock.monotonic_ns() + limit else nil end
     while true do
       if self.closed then return nil, Failure.new("netstack: the connection is closed") end
       local stack = self.stack
@@ -276,7 +278,7 @@ local class Conn is Connection.Carrier
       if tcb.read_shut or tcb.fin_received then return false end
       if tcb.failure ~= "" then return nil, Failure.of_words(tcb.failure) end
       if tcb.state == "CLOSED" then return false end
-      local ok, why = tcb_wait(tcb, self.limit)
+      local ok, why = tcb_wait(tcb, left(deadline))
       if ok == nil then return nil, why end
     end
   end
@@ -308,34 +310,14 @@ local class Conn is Connection.Carrier
           stack:leave()
         end
       end
-      if at <= #data then
+      -- The peer's ACKs may have come within the push (a peer that
+      -- answers at once, as a stack joined back to back does), and
+      -- their wake with them: wait only where there is still no room.
+      if at <= #data and (tcb:room() <= 0 or tcb.state == "SYN-SENT" or tcb.state == "SYN-RECEIVED") then
         local ok, why = tcb_wait(tcb, left(deadline))
         if ok == nil then return nil, why end
       end
     end
-  end
-
-  --- True: a stack connection has no TLS to complete.
-  function handshake(self): boolean, string
-    return true, ""
-  end
-
-  --- Nil: a stack connection is in the clear.
-  function tls(self): Tls.Info?
-    return nil
-  end
-
-  -- TODO: run TLS over a stack connection once cosmic.tls takes a
-  -- session over a Reader and Writer rather than a descriptor.
-
-  --- False: TLS over a stack connection is not supported yet.
-  function start_tls(self, _client: Tls.Client, _server_name?: string): boolean, string
-    return false, "netstack: TLS over a stack connection is not supported"
-  end
-
-  --- False, as [`start_tls`].
-  function serve_tls(self, _certs: Tls.Certs): boolean, string
-    return false, "netstack: TLS over a stack connection is not supported"
   end
 
   --- The peer's address and port, as a "tcp" address.
@@ -472,7 +454,7 @@ local class Listener
           for _, a in ipairs(self.all) do
             if Packet.address(a.host!) == tcb.source then at = a end
           end
-          return Connection.over(conn, at)
+          return Connection.over(conn, at, conn.limit)
         end
       end
       local ok, why = self.waiters:wait(wait)
@@ -1030,7 +1012,7 @@ local class Stack
     if port < 1 or port > 65535 then error("netstack: a port to dial is from 1 to 65535", 2) end
     local conn, why = self:opened(host, port, opts)
     if conn == nil then return nil, why end
-    return Connection.over(conn)
+    return Connection.over(conn, nil, conn.limit)
   end
 
   --- Internal: [`open`]'s connection, its carrier.
@@ -1087,7 +1069,7 @@ local class Stack
     if tcb.state == "CLOSED" then
       return nil, Failure.new("netstack: the connection closed as it opened")
     end
-    return Connection.over(conn)
+    return Connection.over(conn, nil, conn.limit)
   end
 
   --- Closes the stack: every connection is reset, every listener and

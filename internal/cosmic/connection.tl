@@ -20,6 +20,14 @@ local DEFAULT_READ <const> = 64 * 1024
 --- The most a TLS session's read gives: one record's plaintext.
 local RECORD_BYTES <const> = 16 * 1024
 
+--- Over a carrier, the most plaintext one step of a write encrypts
+--- before its records are handed to the carrier.
+local WRITE_SLICE <const> = 64 * 1024
+
+--- Over a carrier, the most bytes of records a read leaves waiting
+--- behind another call's hand-over before it waits too.
+local OUTGOING_MOST <const> = 64 * 1024
+
 --- How often [`SocketConn.wait_gone`] asks whether the peer has gone,
 --- where the system has no event that says it (macOS).
 local GONE_SLICE_NS <const> = Clock.ms(250)
@@ -62,13 +70,13 @@ end
 --- [`cosmic.netstack`] stack's TCP connection): a [`SocketConn`] made by
 --- [`Connection.over`] hands each call of its own to the carrier's
 --- method of the same name, so whatever takes a [`Net.Conn`] takes one
---- over it. Each method is as [`SocketConn`]'s is documented.
+--- over it. Each method is as [`SocketConn`]'s is documented. TLS is the
+--- connection's own: once [`SocketConn.start_tls`] or
+--- [`SocketConn.serve_tls`] secures it, its reads and writes go through
+--- a session over memory, whose records the carrier's `read` and
+--- `write` carry.
 local interface Carrier is Duplex
   set_timeout: function(Carrier, wait_ns: integer?)
-  handshake: function(Carrier): boolean, string
-  tls: function(Carrier): Tls.Info?
-  start_tls: function(Carrier, client: Tls.Client, server_name?: string): boolean, string
-  serve_tls: function(Carrier, certs: Tls.Certs): boolean, string
   peer: function(Carrier): raw_socket.Address?, string
   peer_user: function(Carrier): (integer) | (nil, Failure)
   gone: function(Carrier): boolean
@@ -91,7 +99,8 @@ local class SocketConn is Duplex
   fd: integer
   --- Internal: what carries a connection that is no socket's, as
   --- [`Connection.over`] made it; nil for a socket's. Every method of the
-  --- connection is the carrier's.
+  --- connection is the carrier's, but over TLS, whose session is the
+  --- connection's.
   carrier?: Carrier
   --- Internal: see `socket`.
   mut open: boolean
@@ -107,11 +116,125 @@ local class SocketConn is Duplex
   skip?: function(SocketConn, n: integer): (true) | (nil, Failure)
   --- Internal: the TLS session every read and write goes through, on a
   --- connection a TLS listener accepted or [`start_tls`] secured; nil
-  --- for one in the clear. No caller reads or writes it.
+  --- for one in the clear. Over a carrier, a session over memory. No
+  --- caller reads or writes it.
   mut session?: raw_tls.Session
+  --- Internal: over a carrier, the session's records not yet handed to
+  --- the carrier's `write`, in order. No caller reads or writes it.
+  mut outgoing: mut {string}
+  --- Internal: over a carrier, how many bytes of records were queued,
+  --- and how many of them the carrier took. No caller reads or writes
+  --- them.
+  mut queued: integer
+  --- Internal: see `queued`.
+  mut sent: integer
+  --- Internal: the calls waiting for another's [`flush`] to end. No
+  --- caller reads or writes it.
+  flushed: mut {Poll.Notifier: boolean}
+  --- Internal: whether a call is handing `outgoing` to the carrier, so
+  --- that another call's records wait behind it rather than cut into
+  --- it. No caller reads or writes it.
+  mut flushing: boolean
   --- The address of the listener that accepted it, as the listener
   --- was given it; nil for a connection [`Net.connect`] made.
   mut listener?: raw_socket.Address
+
+  --- Internal: hands the session's records to the carrier, in order,
+  --- waiting at most until `deadline`; at once where the connection is
+  --- a socket's, whose session writes to it itself. One call hands
+  --- them over at a time: where another is, a `whole` call (a write's,
+  --- a close's) waits until its own records have gone, and any other
+  --- (a read's, which a key update's answer may come of) only while
+  --- more than [`OUTGOING_MOST`] bytes wait, so a peer that does not
+  --- read cannot make them grow without bound. False and why where the
+  --- carrier's `write` failed, which is every write's after, or where
+  --- a `whole` call's wait ended first.
+  function flush(self, deadline: integer?, whole: boolean): boolean, string
+    local carrier, session = self.carrier, self.session
+    if carrier == nil or session == nil then return true, "" end
+    local out = session:drain()
+    if out ~= "" then
+      local outgoing = self.outgoing
+      outgoing[#outgoing + 1] = out
+      self.queued = self.queued + #out
+    end
+    local target = self.queued
+    while self.sent < target do
+      if self.write_failure ~= "" then return false, self.write_failure end
+      if not self.flushing then
+        self.flushing = true
+        local chunk = table.concat(self.outgoing)
+        self.outgoing = {}
+        -- Each of the carrier's calls takes its limit as it starts, so
+        -- this one is the call's alone.
+        carrier:set_timeout(left(deadline))
+        local ok, why = carrier:write(chunk)
+        self.flushing = false
+        if ok == nil then
+          self.write_failure = why.message
+        else
+          self.sent = self.sent + #chunk
+        end
+        for notifier in pairs(self.flushed) do
+          notifier:notify_all()
+        end
+      elseif not whole and self.queued - self.sent <= OUTGOING_MOST then
+        return true, ""
+      else
+        if not Poll.in_task() then
+          return false, "net: a wait over a carrier runs only in a task of Poll.run"
+        end
+        local notifier = Poll.notifier()
+        self.flushed[notifier] = true
+        local ok, why = notifier:wait(left(deadline))
+        self.flushed[notifier] = nil
+        if ok == nil then
+          if whole then self.write_failure = why.message end
+          return false, why.message
+        end
+      end
+    end
+    if self.write_failure ~= "" then return false, self.write_failure end
+    return true, ""
+  end
+
+  --- Internal: sends, at once and where the carrier takes them, the
+  --- records a failed session wrote (its alert), so the peer is told
+  --- why; the connection's failures are left as they were.
+  function alert(self)
+    local failure = self.write_failure
+    if failure ~= "" then return end
+    local _, _ = self:flush(deadline_of(0), false)
+    self.write_failure = failure
+  end
+
+  --- Internal: waits for what stopped a session's call, until
+  --- `deadline`: over a socket, for it to be readable (or writable
+  --- where `stop` is WRITE); over a carrier, the session's records
+  --- handed to it, and then, where `stop` is READ, what the carrier
+  --- reads fed to the session. False and why otherwise.
+  function pumped(self, stop: integer, deadline: integer?): boolean, string
+    local carrier, session = self.carrier, self.session
+    if carrier == nil or session == nil then
+      return waited(self.fd, stop == tls.WRITE, left(deadline))
+    end
+    local flushed, why = self:flush(deadline, false)
+    if not flushed then return false, why end
+    if stop ~= tls.READ then return true, "" end
+    carrier:set_timeout(left(deadline))
+    local data, failure = carrier:read()
+    if data == nil then return false, failure.message end
+    if not self.open then return false, "net: the connection is closed" end
+    if data == false then session:feed_end() else session:feed(data) end
+    return true, ""
+  end
+
+  --- Internal: whether a call of this connection is the carrier's
+  --- alone: one over a carrier in the clear.
+  function carried(self): Carrier?
+    if self.session ~= nil then return nil end
+    return self.carrier
+  end
 
   --- Sets how long a `read` or a `write` waits, in nanoseconds, from 0;
   --- nil for no limit. It bounds a whole `write`; and a whole `read` on
@@ -145,7 +268,7 @@ local class SocketConn is Duplex
     if max_bytes ~= nil and max_bytes <= 0 then
       error("net: read's max_bytes must be positive", 2)
     end
-    local carrier = self.carrier
+    local carrier = self:carried()
     if carrier ~= nil then return carrier:read(max_bytes) end
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     if self.read_failure ~= "" then return nil, Failure.of_words(self.read_failure) end
@@ -158,16 +281,23 @@ local class SocketConn is Duplex
       local deadline = deadline_of(self.limit)
       while true do
         local data, why, stop = session:read(math.min(max_bytes or RECORD_BYTES, RECORD_BYTES))
-        if data ~= nil then return data end
+        if data ~= nil then
+          -- A read may write too (a TLS 1.3 key update's answer): over a
+          -- carrier that goes out now, and its failure is the next
+          -- write's.
+          local _, _ = self:flush(deadline, false)
+          return data
+        end
         -- ENDED is the peer's close_notify alone: a TCP end with none
         -- is FAILED (core/tls.c), so a body read to the connection's end
         -- cannot be cut short there unnoticed.
         if stop == tls.ENDED then return false end
         if stop == tls.FAILED then
+          self:alert()
           self.read_failure = why
           return nil, Failure.of_words(why)
         end
-        local ready, waiting = waited(fd, stop == tls.WRITE, left(deadline))
+        local ready, waiting = self:pumped(stop, deadline)
         if not ready then return nil, Failure.of_words(waiting) end
         if not self.open then return nil, Failure.of_words("net: the connection is closed") end
       end
@@ -195,7 +325,7 @@ local class SocketConn is Duplex
   --- "interrupted" or a task of [`Poll.run`] cancelled) may leave part of it sent,
   --- so it is every write's after; reading is left be.
   function write(self, data: string): (true) | (nil, Failure)
-    local carrier = self.carrier
+    local carrier = self:carried()
     if carrier ~= nil then return carrier:write(data) end
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
@@ -204,16 +334,25 @@ local class SocketConn is Duplex
     local session = self.session
     if session ~= nil then
       local deadline = deadline_of(self.limit)
+      -- Over a carrier a slice at a time, each handed over before the
+      -- next is encrypted, so a large write is never held whole in
+      -- records.
+      local most: integer? = if self.carrier ~= nil then WRITE_SLICE else nil end
       while from <= #data do
-        local took, why, stop = session:write(data, from)
+        local took, why, stop = session:write(data, from, most)
         if took ~= nil then
           from = from + took
+          if most ~= nil then
+            local flushed, failure = self:flush(deadline, true)
+            if not flushed then return nil, Failure.of_words(failure) end
+          end
         elseif stop == tls.FAILED or stop == tls.ENDED then
+          if stop == tls.FAILED then self:alert() end
           local trouble = if stop == tls.ENDED then "tls: the peer ended the session" else why end
           self.write_failure = trouble
           return nil, Failure.of_words(trouble)
         else
-          local ready, waiting = waited(fd, stop == tls.WRITE, left(deadline))
+          local ready, waiting = self:pumped(stop, deadline)
           if not ready then
             self.write_failure = waiting
             return nil, Failure.of_words(waiting)
@@ -221,6 +360,8 @@ local class SocketConn is Duplex
           if not self.open then return nil, Failure.of_words("net: the connection is closed") end
         end
       end
+      local flushed, why = self:flush(deadline, true)
+      if not flushed then return nil, Failure.of_words(why) end
       return true
     end
     -- One deadline for the call, as over TLS: a peer that takes a byte
@@ -253,8 +394,6 @@ local class SocketConn is Duplex
   --- what [`tls`] says before it reads. False and why otherwise, which
   --- is every read's and write's after.
   function handshake(self): boolean, string
-    local carrier = self.carrier
-    if carrier ~= nil then return carrier:handshake() end
     local session = self.session
     if session == nil then return true, "" end
     if not self.open then return false, "net: the connection is closed" end
@@ -262,14 +401,16 @@ local class SocketConn is Duplex
     local deadline = deadline_of(self.limit)
     while true do
       local done, why, stop = session:handshake()
-      if done then return true, "" end
+      -- A client's last flight is written as its handshake ends.
+      if done then return self:flush(deadline, true) end
       if stop == tls.FAILED or stop == tls.ENDED then
+        if stop == tls.FAILED then self:alert() end
         local trouble = if stop == tls.ENDED then "tls: the peer left during the handshake" else why end
         self.read_failure = trouble
         self.write_failure = trouble
         return false, trouble
       end
-      local ready, waiting = waited(self.fd, stop == tls.WRITE, left(deadline))
+      local ready, waiting = self:pumped(stop, deadline)
       if not ready then return false, waiting end
       if not self.open then return false, "net: the connection is closed" end
     end
@@ -280,8 +421,6 @@ local class SocketConn is Duplex
   --- -- on a connection over TLS, once [`handshake`] or a read has
   --- completed it; nil for a connection in the clear, or one closed.
   function tls(self): Tls.Info?
-    local carrier = self.carrier
-    if carrier ~= nil then return carrier:tls() end
     local session = self.session
     if session == nil or not self.open then return nil end
     return Tls.info(session)
@@ -301,11 +440,9 @@ local class SocketConn is Duplex
   --- left of no further use but to close. Raises on one already over
   --- TLS.
   function start_tls(self, client: Tls.Client, server_name?: string): boolean, string
-    local carrier = self.carrier
-    if carrier ~= nil then return carrier:start_tls(client, server_name) end
     if self.session ~= nil then error("net: the connection is already over TLS", 2) end
     if not self.open then return false, "net: the connection is closed" end
-    local session, why = client:session(self.fd, server_name)
+    local session, why = client:session(if self.carrier ~= nil then false else self.fd end, server_name)
     if session == nil then
       self.read_failure = why
       self.write_failure = why
@@ -337,8 +474,6 @@ local class SocketConn is Duplex
   --- connection that fails so is of no further use but to close. Raises
   --- on one already over TLS.
   function serve_tls(self, certs: Tls.Certs): boolean, string
-    local carrier = self.carrier
-    if carrier ~= nil then return carrier:serve_tls(certs) end
     if self.session ~= nil then error("net: the connection is already over TLS", 2) end
     if not self.open then return false, "net: the connection is closed" end
     local config = certs:config()
@@ -347,7 +482,7 @@ local class SocketConn is Duplex
       if not loaded then return false, why end
       config = assert(certs:config(), "tls: a load that succeeded left no configuration")
     end
-    local session, why = tls.session(config, self.fd)
+    local session, why = tls.session(config, if self.carrier ~= nil then false else self.fd end)
     if session == nil then
       self.read_failure = why
       self.write_failure = why
@@ -476,8 +611,6 @@ local class SocketConn is Duplex
   --- A `how` that is none of "read", "write" and "both" is refused where
   --- it is written; a caller the checker does not read raises.
   function shutdown(self, how: Shutdown): boolean, string
-    local carrier = self.carrier
-    if carrier ~= nil then return carrier:shutdown(how) end
     -- The type refuses a wrong `how` in checked code; this is for a caller
     -- the checker does not read. The test reads `how` as text, which a
     -- wrong value is, so that no narrowing of it is taken as proved.
@@ -490,10 +623,13 @@ local class SocketConn is Duplex
     if session ~= nil and how ~= "read" then
       -- The peer reads the end of what was sent from the alert: a TCP
       -- end alone may be an attacker's truncation. Sent if the socket
-      -- takes it now; a TLS session is never resumed, so one lost costs
-      -- the peer only that certainty.
+      -- (or the carrier) takes it now; a TLS session is never resumed,
+      -- so one lost costs the peer only that certainty.
       local _, _ = session:close_notify()
+      local _, _ = self:flush(deadline_of(self.limit), true)
     end
+    local carrier = self.carrier
+    if carrier ~= nil then return carrier:shutdown(how) end
     local ok, why = raw.shutdown(self.fd, how)
     if not ok then return false, why end
     return true, ""
@@ -502,11 +638,23 @@ local class SocketConn is Duplex
   --- Closes the connection. Safe to call more than once.
   function close(self): (true) | (nil, Failure)
     local carrier = self.carrier
-    if carrier ~= nil then return carrier:close() end
+    if carrier ~= nil and self.session == nil then return carrier:close() end
     if not self.open then return true end
+    local session = self.session
+    if carrier ~= nil and session ~= nil then
+      -- The alert and what other calls queued go before the carrier's
+      -- end, within the connection's timeout: a carrier's buffer may
+      -- be full where a socket's would take them at once.
+      if self.write_failure == "" then
+        local _, _ = session:close_notify()
+        local _, _ = self:flush(deadline_of(self.limit), true)
+      end
+      self.open = false
+      session:free()
+      return carrier:close()
+    end
     self.open = false
     Poll.closing(self.fd)
-    local session = self.session
     if session ~= nil then
       -- As in `shutdown`: sent if the socket takes it at once.
       if self.write_failure == "" then local _, _ = session:close_notify() end
@@ -521,7 +669,14 @@ local class SocketConn is Duplex
   --- The same as `close`: nothing sent can be taken back.
   function abort(self): (true) | (nil, Failure)
     local carrier = self.carrier
-    if carrier ~= nil then return carrier:abort() end
+    if carrier ~= nil then
+      local session = self.session
+      if session ~= nil and self.open then
+        self.open = false
+        session:free()
+      end
+      return carrier:abort()
+    end
     return self:close()
   end
 
@@ -576,9 +731,9 @@ local record Connection
 
   --- The connection over `carrier`, every call of it the carrier's, its
   --- `listener` the address of the listener that accepted it (nil for
-  --- one dialed): how [`cosmic.netstack`] gives its connections as
-  --- [`Net.Conn`]s.
-  over: function(carrier: Carrier, listener?: raw_socket.Address): Conn
+  --- one dialed), and `timeout_ns` the carrier's own: how
+  --- [`cosmic.netstack`] gives its connections as [`Net.Conn`]s.
+  over: function(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer): Conn
 
   --- The connection over the accepted `socket`, as [`new`]'s, through
   --- a TLS session of `config`, the server's side; nil and why where
@@ -592,14 +747,15 @@ end
 function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?): SocketConn
   local conn: SocketConn = {
     socket = socket, fd = socket:fd(), open = true, limit = timeout_ns,
-    read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil }
+    read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
+    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {} }
   return conn
 end
 
-function Connection.over(carrier: Carrier, listener?: raw_socket.Address): SocketConn
+function Connection.over(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer): SocketConn
   local conn: SocketConn = {
-    socket = nil, fd = -1, open = true, limit = nil, read_failure = "", write_failure = "", skip = nil, session = nil,
-    listener = listener, carrier = carrier }
+    socket = nil, fd = -1, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil,
+    listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {} }
   return conn
 end
 

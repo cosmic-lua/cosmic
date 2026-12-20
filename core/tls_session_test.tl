@@ -1,5 +1,5 @@
---- core/tls.c's sessions over a pair of connected sockets, driven by
---- hand: what a read answers when the peer's socket ends, or after
+--- core/tls.c's sessions over a pair of connected sockets, or over
+--- memory, driven by hand: what a read answers when the peer's socket ends, or after
 --- empty records, and the key exchange a handshake agrees on.
 
 local Fs = require("cosmic.fs")
@@ -139,6 +139,48 @@ local function test_a_handshake_agrees_on_post_quantum_key_exchange()
   end
   client:free()
   server:free()
+end
+
+--- A session over memory takes the peer's bytes from `feed` and gives
+--- its own to `drain`: two of them handshake and carry data by hand,
+--- READ says it waits for more, and `feed_end` without a close_notify
+--- fails a read as a socket's end does.
+local function test_a_session_over_memory_carries_its_bytes_by_feed_and_drain()
+  local server = assert(tls.session(assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } })), false))
+  local client = assert(tls.session(assert(tls.client(fixture("ca.pem"))), false, "localhost"))
+  local client_done, server_done = false, false
+  for _ = 1, 10 do
+    local c, _, _ = client:handshake()
+    server:feed(client:drain())
+    local s, _, _ = server:handshake()
+    client:feed(server:drain())
+    client_done, server_done = c, s
+    if client_done and server_done then break end
+  end
+  local finished, _, _ = client:handshake()
+  assert(client_done and server_done and finished)
+  assert(assert(client:info().peer).verified)
+  assert(client:write("hello", 1) == 5)
+  server:feed(client:drain())
+  assert(server:read(100) == "hello")
+  local none, why, stop = server:read(100)
+  assert(none == nil and why == "" and stop == tls.READ, why)
+  server:feed_end()
+  local cut, said, failed = server:read(100)
+  assert(cut == nil and failed == tls.FAILED and said:find("no close_notify", 1, true) ~= nil, said)
+  Test.raises(function() server:feed("x") end, "have ended")
+  client:free()
+  server:free()
+end
+
+--- A session over a socket has no bytes to feed or drain.
+local function test_a_session_over_a_socket_refuses_feed_and_drain()
+  local client_socket <close>, accepted = connected()
+  local _server_socket <close> = accepted
+  local client = assert(tls.session(assert(tls.client(false)), client_socket:fd()))
+  Test.raises(function() local _ = client:drain() end, "over a socket, not memory")
+  Test.raises(function() client:feed("x") end, "over a socket, not memory")
+  client:free()
 end
 
 --- A TLS 1.2 ClientHello that offers only `suites`, the cipher suite
