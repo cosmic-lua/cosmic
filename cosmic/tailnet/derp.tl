@@ -130,7 +130,6 @@ end
 
 local HEAD_BYTES <const> = 5
 local KEY_BYTES <const> = 32
-local NONCE_BYTES <const> = 24
 local MAGIC <const> = "DERP\xf0\x9f\x94\x91"
 local MAX_PACKET <const> = 64 * 1024
 local MAX_FRAME <const> = 1024 * 1024
@@ -254,11 +253,11 @@ local SERVER_INFO_SHAPE <const> = Shape.record_of("WireServerInfo")
 --- The [`server_info`] message of `payload`, a nonce and a box sealed
 --- under `box_key`, or nil and why.
 local function server_info(payload: string, box_key: string): (Received) | (nil, Failure)
-  if #payload < NONCE_BYTES then
+  if #payload < Cipher.extended_nonce_length then
     return nil, Failure.new("derp: a server info frame is shorter than its nonce")
   end
-  local plain, why = Cipher.open("xsalsa20-poly1305", box_key, payload:sub(1, NONCE_BYTES),
-    payload:sub(NONCE_BYTES + 1))
+  local plain, why = Cipher.open("xsalsa20-poly1305", box_key, payload:sub(1, Cipher.extended_nonce_length),
+    payload:sub(Cipher.extended_nonce_length + 1))
   if plain == nil then return nil, Failure.within(why, "derp: the server info does not open") end
   local info, bad = Shape.decode_into(plain, SERVER_INFO_SHAPE.spec)
   if info == nil then return nil, Failure.new("derp: the server info is not its JSON: " .. bad) end
@@ -762,8 +761,8 @@ function Derp.client_info(secret: Key.Secret, server_key: string, app_name?: str
     json = json .. ',"AppName":' .. json_string(app_name)
   end
   json = json .. "}"
-  local n = nonce or assert(Rand.entropy(NONCE_BYTES))
-  if #n ~= NONCE_BYTES then error("derp: nonce must be 24 bytes", 2) end
+  local n = nonce or assert(Rand.entropy(Cipher.extended_nonce_length))
+  if #n ~= Cipher.extended_nonce_length then error("derp: nonce must be 24 bytes", 2) end
   return secret.public.bytes .. n .. Cipher.seal("xsalsa20-poly1305", key, n, json)
 end
 
@@ -989,8 +988,9 @@ end
 --- The TLS client that dials `t`, or nil and why.
 local function tls_for(t: Target, given?: Tls.Client): (Tls.Client) | (nil, Failure)
   if t.insecure or t.cert_sha256 ~= nil then
-    -- What a relay carries is sealed end to end, so a classical key
-    -- exchange gives a recording of the session only who talked to whom.
+    -- What a relay carries is sealed end to end (WireGuard, NaCl box)
+    -- by classical key exchanges too, so a hybrid one here would add no
+    -- quantum safety.
     return Tls.client({ verify = false, classical = true })
   end
   if given ~= nil then return given end

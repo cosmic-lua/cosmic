@@ -66,6 +66,7 @@
 -- on magicsock and the facade (phase 3), which configure every peer
 -- eagerly until they need them.
 
+local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Key = require("cosmic.key")
@@ -784,7 +785,7 @@ local class Device
       self.cookie_secret, self.cookie_secret_set = secret, now
     end
     local reply = Noise.cookie_reply(message, (string.unpack("<I4", message, 5)), self.cookie_key,
-      Noise.cookie(secret, endpoint), assert(Rand.entropy(24)))
+      Noise.cookie(secret, endpoint), assert(Rand.entropy(Cipher.extended_nonce_length)))
     self:owe({ deliver = false, data = reply, endpoint = endpoint })
     return false
   end

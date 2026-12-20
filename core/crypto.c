@@ -226,12 +226,18 @@ static const struct algorithm {
   {"sha384", EVP_sha384},     {"sha512", EVP_sha512},
   {"sha3-224", EVP_sha3_224}, {"sha3-256", EVP_sha3_256},
   {"sha3-384", EVP_sha3_384}, {"sha3-512", EVP_sha3_512},
+  /* The core's own: no EVP digest. */
+  {"blake2s", NULL},
 };
+
+const char *cosmic_hash_algorithm_name (size_t i) {
+  return i < sizeof algorithms / sizeof *algorithms ? algorithms[i].name : NULL;
+}
 
 const EVP_MD *cosmic_hash_algorithm (const char *name) {
   for (size_t i = 0; i < sizeof algorithms / sizeof *algorithms; i++) {
     if (strcmp(algorithms[i].name, name) == 0) {
-      return algorithms[i].md();
+      return algorithms[i].md == NULL ? NULL : algorithms[i].md();
     }
   }
   return NULL;

@@ -67,9 +67,14 @@ void cosmic_hmac_blake2s_final (struct cosmic_hmac_blake2s *mac,
 #define COSMIC_ENTROPY_MAX (1 << 20)
 
 /* The digest an algorithm name names, or NULL when no algorithm has that
- * name. Shared with the streaming hasher, so the name-to-algorithm table
- * lives in exactly one place. */
+ * name or for blake2s, the core's own, which no EVP digest computes:
+ * check [`cosmic_is_blake2s`] first. Shared with the streaming hasher, so
+ * the name-to-algorithm table lives in exactly one place. */
 const EVP_MD *cosmic_hash_algorithm (const char *name);
+
+/* The name of the `i`th digest algorithm, from 0, blake2s among them, or
+ * NULL past the last. */
+const char *cosmic_hash_algorithm_name (size_t i);
 
 /* Fills `out` with `len` bytes from the operating system's entropy
  * source: 0 on success, an errno otherwise. */
