@@ -83,6 +83,12 @@
 -- TODO: TSMP, the messages Tailscale sends inside the tunnel (the pong
 -- of `tailscale ping --tsmp`, a reject telling a peer a connection was
 -- refused): a TSMP packet is dropped; waits on a peer that relies on them.
+-- TODO: Go's other c2n requests (/update, /debug/..., /logtail/flush,
+-- /posture/identity, ...), which are answered 400; waits on a control
+-- that relies on one.
+-- TODO: a service's modes past plain TCP at a port (Go's ServiceModeTCP
+-- TerminateTLS and PROXY protocol, ServiceModeHTTP); waits on HTTPS at
+-- the node's ts.net name.
 -- TODO: MagicDNS beyond the map's own names and the DNS configuration's
 -- A and AAAA extra records (its resolvers, other record types); waits
 -- on a program that dials such names.
@@ -427,7 +433,8 @@ local class Listener is Net.Acceptor
         local conn, why = inner:accept(left(deadline))
         if conn ~= nil then return conn end
         -- A service's listener moved to new addresses: the wait goes on there.
-        if self.inner == inner or not self.open then return nil, why end
+        if not self.open then return nil, Failure.new("tailnet: the listener is closed") end
+        if self.inner == inner then return nil, why end
       else
         local failure = self.failure
         if failure ~= nil then return nil, failure end
@@ -510,6 +517,12 @@ local class Node is WebTailnet.Node
   mut reporting: boolean
   --- Internal: whether another report is owed once it ends.
   mut report_again: boolean
+  --- Internal: whether the last map says the node is tagged.
+  mut tagged: boolean
+  --- Internal: whether the services changed since control was told.
+  mut services_changed: boolean
+  --- Internal: what wakes the task that tells control the services changed.
+  mut services_notifier?: Poll.Notifier
   --- Internal: listeners made by [`listen`] and [`listen_service`], and open.
   listeners: mut {Listener: boolean}
   --- Internal: the services it hosts: by name, the ports a listener is open at.
@@ -550,24 +563,49 @@ local class Node is WebTailnet.Node
       out[k] = v
     end
     if self.home_derp > 0 then out["NetInfo"] = { PreferredDERP = self.home_derp } end
-    local _, hash = services_json(self.services)
+    local _, hash = services_json(self:advertised())
     if hash ~= "" then out["ServicesHash"] = hash end
     return out
   end
 
+  --- Internal: the services the node tells control it hosts: none
+  --- until its map says it is tagged, as Go refuses one before it is told.
+  function advertised(self): {string: {integer: boolean}}
+    if not self.tagged then return {} end
+    return self.services
+  end
+
+  --- Internal: tells control each time the services change, in a task
+  --- of the node's, so a listener opened or closed anywhere (outside a
+  --- task, or in the `<close>` of a task being killed, which cannot
+  --- spawn) is told.
+  function telling_services(self)
+    local notifier = Poll.notifier()
+    self.services_notifier = notifier
+    while not self.closed do
+      if self.services_changed then
+        self.services_changed = false
+        self:report()
+      else
+        local ok, _ = notifier:wait()
+        if ok == nil then return end
+      end
+    end
+  end
+
   --- Internal: answers control's request to the node (c2n), as Go
-  --- answers it: `GET /vip-services`, the services it hosts; `POST
-  --- /echo`, its body; 404 else.
+  --- answers it: `GET /vip-services`, the services it hosts; `/echo`,
+  --- its body; 400 else.
   function c2n(self, request: Message.Request): Message.ResponseParts
     local path = request.target:match("^[^?]*")
     -- Control's own check that c2n works, as Go answers it.
-    if request.method == "POST" and path == "/echo" then
+    if path == "/echo" then
       return { status = 200, body = request.body }
     end
     if request.method ~= "GET" or path ~= "/vip-services" then
-      return { status = 404, body = "" }
+      return { status = 400, headers = { ["Content-Type"] = "text/plain; charset=utf-8" }, body = "unknown c2n path\n" }
     end
-    local list, hash = services_json(self.services)
+    local list, hash = services_json(self:advertised())
     local body = if list == "" then '{"ServicesHash":""}'
       else ('{"VIPServices":%s,"ServicesHash":"%s"}'):format(list, hash) end
     return { status = 200, headers = { ["Content-Type"] = "application/json" }, body = body }
@@ -804,14 +842,15 @@ local class Node is WebTailnet.Node
   end
 
   --- Internal: notes that a listener of `name` at `port` opened (or,
-  --- with `open` false, closed), and tells control the list changed. A
-  --- node not yet polling sends the list with its map request; outside
-  --- a task, with the next report.
+  --- with `open` false, closed), for control to be told: by the map
+  --- poll's request before the node is up, by [`telling_services`] after.
   function advertise(self, name: string, port: integer, open: boolean)
     local ports: mut {integer: boolean} = self.services[name] or {}
     if open then ports[port] = true else ports[port] = nil end
     if next(ports) ~= nil then self.services[name] = ports else self.services[name] = nil end
-    if self.client ~= nil and not self.closed and Poll.in_task() then self:report() end
+    self.services_changed = true
+    local notifier = self.services_notifier
+    if notifier ~= nil then notifier:notify_all() end
   end
 
   --- Internal: makes the stack, the device and the socket, and runs them.
@@ -865,6 +904,7 @@ local class Node is WebTailnet.Node
     self:spawn(function() stack:run() end)
     self:spawn(function() device:run() end)
     self:spawn(function() sock:run() end)
+    self:spawn(function() self:telling_services() end)
     for listener in pairs(self.listeners) do
       self:bind(listener, stack)
     end
@@ -890,6 +930,15 @@ local class Node is WebTailnet.Node
       end
     end
     self.map = map
+    local tagged = #map.self.tags > 0
+    if tagged ~= self.tagged then
+      self.tagged = tagged
+      if next(self.services) ~= nil then
+        self.services_changed = true
+        local notifier = self.services_notifier
+        if notifier ~= nil then notifier:notify_all() end
+      end
+    end
     for listener in pairs(self.listeners) do
       self:bind(listener, assert(self.stack))
     end
@@ -1019,7 +1068,9 @@ local class Node is WebTailnet.Node
   --- Listens for TCP connections at `port` (1 to 65535) on each of the
   --- node's addresses: an acceptor for [`Net.ServeSpec.listening`], usable
   --- before the node is up (it takes connections from then). Nil and a
-  --- [`Failure`] where the node is up and the port is taken.
+  --- [`Failure`] where the node is up and the port is taken; raises for
+  --- a port out of range or `opts.addresses` ([`listen_service`]
+  --- listens at a service's).
   function listen(self, port: integer, opts?: Netstack.ListenOptions): (Listener) | (nil, Failure)
     if math.type(port) ~= "integer" or port < 1 or port > 65535 then
       error("tailnet: a port to listen at is from 1 to 65535", 2)
@@ -1152,9 +1203,10 @@ local class Node is WebTailnet.Node
       local r = Json.object_of(v)
       if r ~= nil then
         local rname, value, kind = r["Name"], r["Value"], r["Type"]
-        if rname is string and value is string and (kind == nil or kind == "" or kind == "A" or kind == "AAAA") and
-            rname:lower():gsub("%.$", "") == wanted then
-          local bytes = Packet.address(value)
+        local bytes = if value is string then Packet.address(value) else nil end
+        local fits = bytes ~= nil and (kind == nil or kind == "" or (kind == "A" and #bytes == 4) or
+          (kind == "AAAA" and #bytes == 16))
+        if rname is string and value is string and fits and rname:lower():gsub("%.$", "") == wanted then
           if bytes ~= nil and #bytes == 4 then return value end
           if bytes ~= nil then fallback = fallback or value end
         end
@@ -1323,6 +1375,7 @@ function Tailnet.new(opts: Options): Node
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
     device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, by_address = {}, derp_text = "",
     endpoints = {}, home_derp = 0, reporting = false, report_again = false, listeners = {}, services = {},
+    services_changed = false, services_notifier = nil, tagged = false,
     owned = setmetatable({}, { __mode = "k" }), tasks = {},
     ready = { set = {} }, failure = nil, closed = false, started = false,
   }
