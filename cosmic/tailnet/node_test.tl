@@ -198,7 +198,6 @@ local function node_json(n: Known): string
   return assert(Json.encode(fields))
 end
 
---- The whole map of the node whose key is `key`.
 --- Takes the home region `hostinfo` reports for `n`, where the world
 --- keeps reported homes: whether it changed.
 local function take_home(world: World, n: Known, hostinfo: {string: Json.Value}): boolean
@@ -210,6 +209,7 @@ local function take_home(world: World, n: Known, hostinfo: {string: Json.Value})
   return true
 end
 
+--- The whole map of the node whose key is `key`.
 local function map_of(world: World, key: string): string
   local self_json = ""
   local peers: mut {string} = {}
@@ -838,11 +838,10 @@ local class FakeDerp
   end
 end
 
---- Two nodes on the real magicsock, bound on loopback, with a DERP and
---- a STUN server here: their first datagrams go over DERP, a connection
---- between them works, and disco then finds the direct path, the
---- endpoints each told control.
-local function test_two_nodes_over_the_real_magicsock()
+--- Starts two nodes on the real magicsock and checks them, with control
+--- taking `home_delay_ns` to put a reported home in the maps (see
+--- [`World.home_delay_ns`]).
+local function two_nodes_over_the_real_magicsock(home_delay_ns: integer)
   local world = new_world()
   local socks: mut {string: Magicsock.Socket} = {}
   local function sock(o: Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
@@ -892,13 +891,13 @@ local function test_two_nodes_over_the_real_magicsock()
     -- Control puts a reported home in the maps a second later: a peer
     -- that dials before its map names b's home has nowhere to send.
     world.homes_reported = true
-    world.home_delay_ns = Clock.seconds(1)
+    world.home_delay_ns = home_delay_ns
     local started = Clock.monotonic_ns()
     local a = assert(Tailnet.start(options(world, "a", 1, { sock = sock }), WAIT))
     local b = assert(Tailnet.start(options(world, "b", 2, { sock = sock }), WAIT))
     -- Up waits for DERP and for the map to give the home, not its 5 s cap.
     local starting = Clock.monotonic_ns() - started
-    assert(starting < Clock.seconds(3), tostring(starting // 1000000) .. " ms to start both")
+    assert(starting < 2 * home_delay_ns + Clock.seconds(3), tostring(starting // 1000000) .. " ms to start both")
     assert(assert(b:netmap()).self.home_derp == 1)
     eventually(function(): boolean return a:lookup("b") ~= nil end, "b in a's map")
     local listener <close> = assert(b:listen(7))
@@ -940,4 +939,18 @@ local function test_two_nodes_over_the_real_magicsock()
       task:cancel()
     end
   end)
+end
+
+--- Two nodes on the real magicsock, bound on loopback, with a DERP and
+--- a STUN server here: their first datagrams go over DERP, a connection
+--- between them works at once after both are up, and disco then finds
+--- the direct path, the endpoints each told control.
+local function test_two_nodes_over_the_real_magicsock()
+  two_nodes_over_the_real_magicsock(0)
+end
+
+--- As above, with control slow to put each reported home in the maps:
+--- up waits for its own map to name the home.
+local function test_two_nodes_with_control_slow_to_name_homes()
+  two_nodes_over_the_real_magicsock(Clock.seconds(1))
 end

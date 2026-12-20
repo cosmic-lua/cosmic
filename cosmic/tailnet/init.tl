@@ -21,7 +21,8 @@
 --- ([`cosmic.tailnet.wireguard`]), the stack's, and the socket that
 --- moves WireGuard's datagrams (magicsock: direct UDP and DERP). It
 --- returns once the first network map has given the node its addresses
---- and the node is on its home DERP region, which the map names.
+--- and, waiting at most 5 seconds more, the node is on its home DERP
+--- region and its map names it, so a peer dialing at once gets through.
 ---
 --- A server listens before the node is up: [`Node.listen`] returns an
 --- acceptor at once, which takes connections once the node is up, so a
@@ -663,6 +664,7 @@ local class Node is WebTailnet.Node
       on_home_derp = function(region: integer)
         self.home_derp = region
         self:report()
+        self.ready:wake()
       end,
       on_derp_up = function(_region: integer)
         self.ready:wake()
@@ -761,16 +763,17 @@ local class Node is WebTailnet.Node
   --- Connects to control, registers, and runs the node's tasks in the
   --- caller's run, returning once the first network map has given the
   --- node its addresses and peers can reach it: the socket is on its
-  --- home DERP region and the node's map names that region. That wait
-  --- ends after 5 seconds or at `timeout_ns`, logged, and `up` returns
-  --- true, since direct paths may serve where DERP cannot. True, or nil
-  --- and a [`Failure`] where control
-  --- cannot be reached, refuses the registration, or `timeout_ns`
-  --- passes first (no limit where nil: a login URL waits on a person).
-  --- Runs in a task of [`Poll.run`]; the run goes on until [`close`].
-  --- Where it fails before control has registered the node, `up` may be
-  --- called again; where it fails after (no first map in time), the
-  --- node is closed.
+  --- home DERP region and the node's map names that region. That last
+  --- wait ends after 5 seconds or at `timeout_ns`, logged, and `up` then
+  --- returns true, since direct paths may serve where DERP cannot.
+  ---
+  --- True, or nil and a [`Failure`] where control cannot be reached,
+  --- refuses the registration, or `timeout_ns` passes before the first
+  --- map (no limit where nil: a login URL waits on a person), or the
+  --- node is closed or the task cancelled meanwhile. Runs in a task of
+  --- [`Poll.run`]; the run goes on until [`close`]. Where it fails
+  --- before control has registered the node, `up` may be called again;
+  --- where it fails after, the node is closed.
   function up(self, timeout_ns?: integer): (true) | (nil, Failure)
     if not Poll.in_task() then error("tailnet: up runs in a task of Poll.run", 2) end
     Poll.checked_ns(timeout_ns, "tailnet", "timeout_ns", 2)
@@ -808,9 +811,10 @@ local class Node is WebTailnet.Node
   end
 
   -- TODO: a peer learns the node's home region from its own next map,
-  -- which may come after up returns; wireguard-go's 5 s handshake retry
-  -- then delays its first dial. Send a pending handshake again once a
-  -- peer's path appears; waits on a test with two controls' timing.
+  -- which may come a little after this node's; a handshake it sends
+  -- before waits wireguard-go's 5 s retry. Send a pending handshake
+  -- again once a peer's path appears; waits on a peer seen doing so
+  -- against real control.
 
   --- Internal: waits, at most REACHABLE_WAIT_NS and to `deadline`, until
   --- a peer can reach the node: the socket is on its home DERP region,

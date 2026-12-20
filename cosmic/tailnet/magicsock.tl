@@ -412,6 +412,15 @@ end
 
 --- A socket, from [`Magicsock.new`]. A class, so a `<close>` local holds
 --- one.
+--- Whether `region` can be home: a DERP server, not to be avoided.
+local function homes(region: Derp.Region): boolean
+  if region.avoid or region.no_measure_no_home then return false end
+  for _, node in ipairs(region.nodes) do
+    if not node.stun_only then return true end
+  end
+  return false
+end
+
 local class Socket
   --- Internal: the options. No caller reads or writes this or any field
   --- below.
@@ -1035,14 +1044,6 @@ local class Socket
       ids[#ids + 1] = id
     end
     table.sort(ids)
-    -- Whether `region` can be home: a DERP server, not to be avoided.
-    local function homes(region: Derp.Region): boolean
-      if region.avoid or region.no_measure_no_home then return false end
-      for _, node in ipairs(region.nodes) do
-        if not node.stun_only then return true end
-      end
-      return false
-    end
     local old = if regions[self.home] ~= nil then self.home else 0 end
     local best, best_any, old_latency = 0, 0, 0
     for _, id in ipairs(ids) do
@@ -1460,16 +1461,14 @@ local class Socket
 
   --- Whether a peer sending to the home DERP region reaches the
   --- socket: it holds a connection there. Before a home is picked, false
-  --- where the DERP map has a region a home could be, else true: there
-  --- is no DERP to wait for.
+  --- where the DERP map has a region a home could be, else (no map yet,
+  --- or none a home can be) true: there is no DERP to wait for.
   function home_up(self): boolean
     if self.home == 0 then
       local map = self.derp_map
       local regions: {integer: Derp.Region} = if map ~= nil then map.regions or {} else {} end
       for _, region in pairs(regions) do
-        for _, node in ipairs(region.nodes) do
-          if not node.stun_only then return false end
-        end
+        if homes(region) then return false end
       end
       return true
     end
