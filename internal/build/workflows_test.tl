@@ -2970,6 +2970,34 @@ local function test_prerelease_attests_in_a_job_of_its_own()
   assert(map_of(prerelease.permissions)["id-token"] == nil, "prerelease.yml grants id-token to every job")
 end
 
+--- review.yml's agent runs as a user of its own (.github/scripts/review-user.sh),
+--- whose every process ends, whatever the agent's outcome, before any later
+--- step: those get the Actions runtime token. The only later step hands the
+--- fixes on, and only where none was left; an action added after the agent
+--- (a setup-* that puts a tool cache on PATH) would run what the agent's
+--- user could have planted.
+local function test_the_review_agents_user_ends_before_any_later_step()
+  local review = assert(decoded_workflows()[DIR .. "/review.yml"])
+  local steps = job_of(review.jobs, "review").steps
+  local start, started_at = step_named(steps, "make the review's user")
+  assert(start.run == "sh .github/scripts/review-user.sh start", "review.yml's start step: " .. tostring(start.run))
+  local ran, ran_at = step_named(steps, "run the weekly review")
+  assert(started_at == ran_at - 1, "review.yml makes the review's user right before the review")
+  -- A start that fails, a path left open, stops the review.
+  assert(start["continue-on-error"] == nil and start["if"] == nil and ran["if"] == nil,
+    "review.yml runs the review where the review's user's start failed")
+  local stop, stopped_at = step_named(steps, "end the review's user's processes")
+  assert(stopped_at == ran_at + 1, "review.yml ends the review's user's processes right after the review")
+  assert(stop.id == "end" and stop["if"] == "always()" and stop.run == "sh .github/scripts/review-user.sh end",
+    "review.yml's end step runs review-user.sh end always, as id end")
+  assert(#steps == stopped_at + 1, "review.yml runs more than the hand-off after the review's user ends")
+  local hand = assert(steps[#steps])
+  assert((hand.uses or ""):find("actions/upload-artifact@", 1, true) == 1, "review.yml's last step: " ..
+      tostring(hand.uses))
+  assert(hand["if"] == "!cancelled() && steps.end.outcome == 'success'",
+    "review.yml hands the fixes on where a process of the review's user may be left: " .. tostring(hand["if"]))
+end
+
 --- review.yml's agent holds no GitHub write token: its job's token
 --- reads alone and it mints no App token; `open`, which runs main's ci/
 --- and no byte the agent wrote, alone mints whilpbot's.
