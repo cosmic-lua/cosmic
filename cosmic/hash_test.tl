@@ -720,12 +720,10 @@ local function test_ones_sum()
   assert(raw.ones_sum(example, 0, 9, 8) == 0)
   assert(raw.ones_sum("\xff\xff\xff\xff") == 0xffff)
   assert(raw.ones_sum("\x00\x01", 0x2ffff) == 0x3)
-  for _, bad in ipairs({
-      function() local _ = raw.ones_sum(example, -1) end,
-      function() local _ = raw.ones_sum(example, 0, 0, 2) end,
-      function() local _ = raw.ones_sum(example, 0, 1, 9) end,
-      function() local _ = raw.ones_sum(example, 0, 4, 2) end,
-  }) do
-    local _ = Test.raises(bad)
-  end
+  -- 0x1ffff folds to 0x10000, which folds again to 1.
+  assert(raw.ones_sum("\xff\xff\x00\x01", 0xffff) == 0x0001)
+  local _ = Test.raises(function() local _ = raw.ones_sum(example, -1) end, "sum must not be negative")
+  local _ = Test.raises(function() local _ = raw.ones_sum(example, 0, 0, 2) end, "first must be at least 1")
+  local _ = Test.raises(function() local _ = raw.ones_sum(example, 0, 1, 9) end, "last must be within")
+  local _ = Test.raises(function() local _ = raw.ones_sum(example, 0, 4, 2) end, "first is past last")
 end

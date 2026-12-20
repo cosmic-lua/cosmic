@@ -65,7 +65,8 @@ local FRAGMENT <const> = 44
 --- The ones' complement sum of `data`'s 16-bit words, from `from` (1 by
 --- default) to `to` (its end by default), added to `sum` (0 by default):
 --- a running sum, which [`Packet.checksum`] complements. Chain calls to sum
---- pieces, each but the last of an even length.
+--- pieces, each but the last of an even length. Raises on a negative
+--- `sum`, or a range not within `data` (`from` past `to` + 1).
 function Packet.sum(data: string, sum?: integer, from?: integer, to?: integer): integer
   return raw.ones_sum(data, sum, from, to)
 end
@@ -83,7 +84,8 @@ end
 --- `destination` (each an address's bytes), to give [`Packet.checksum`] as
 --- its `sum`.
 function Packet.pseudo(source: string, destination: string, protocol: integer, length: integer): integer
-  return raw.ones_sum(destination, raw.ones_sum(source) + protocol + (length >> 16) + (length & 0xffff))
+  local sum = raw.ones_sum(source) + protocol + (length >> 16) + (length & 0xffff)
+  return raw.ones_sum(destination, sum)
 end
 
 --- The bytes of the numeric address `text`, 4 for IPv4 and 16 for IPv6,
