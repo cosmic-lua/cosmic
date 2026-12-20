@@ -341,6 +341,8 @@ local class Client
   mut tokens: number
   --- Internal: when `tokens` was counted, [`Clock.monotonic_ns`].
   mut filled_ns: integer
+  --- Internal: how many packets the server's rate has dropped.
+  mut dropped: integer
 
   --- Internal: writes `bytes`, one frame or more, whole, after any frame
   --- another task is writing. A write that fails, or a task killed in
@@ -391,7 +393,8 @@ local class Client
 
   --- Sends `packet` to the client whose 32-byte public key is `dst`.
   --- True once it is written, and true too where the server's rate
-  --- ([`Received.rate`]) drops it, as Tailscale's client does. Nil
+  --- ([`Received.rate`]) drops it, as Tailscale's client does; such a
+  --- drop is counted in [`Client.drops`]. Nil
   --- and a [`Failure`] for a packet past [`Derp.MAX_PACKET`] bytes,
   --- or a failed write. A `dst` that is not 32 bytes raises.
   function send(self, dst: string, packet: string): (true) | (nil, Failure)
@@ -400,8 +403,17 @@ local class Client
       return nil, Failure.new(("derp: a packet of %s is past the most, %d"):format(String.counted(#packet, "byte"),
         MAX_PACKET))
     end
-    if not self:allowed(HEAD_BYTES + KEY_BYTES + #packet) then return true end
+    if not self:allowed(HEAD_BYTES + KEY_BYTES + #packet) then
+      self.dropped = self.dropped + 1
+      return true
+    end
     return self:write(frame_of(SEND_PACKET, dst .. packet))
+  end
+
+  --- How many packets [`Client.send`] has dropped for the server's rate:
+  --- a server that sets a rate too low to carry anything shows here.
+  function drops(self): integer
+    return self.dropped
   end
 
   --- Sends a ping of 8 bytes `data`, which the server returns in a
@@ -850,7 +862,7 @@ local function logged_in(reader: Stream.Reader, writer: Stream.Writer, closer: f
     "the server's key was sealed to above")
   local c: Client = {
     public = secret.public.bytes, server_key = server_key, reader = reader, writer = writer, closer = closer,
-    frames = frames, box_key = box_key, writing = false, turn = nil, written = nil, failed = nil, ping_held = nil, closed = false, rate = 0, burst = 0, tokens = 0.0,
+    frames = frames, box_key = box_key, writing = false, turn = nil, written = nil, failed = nil, ping_held = nil, closed = false, rate = 0, burst = 0, tokens = 0.0, dropped = 0,
     filled_ns = 0,
   }
   c.written = Defer.new(function()

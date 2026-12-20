@@ -29,6 +29,10 @@ local class FakeDerp
   secret: Key.Secret
   clients: mut {string: Net.Conn}
   mut relayed: integer
+  --- SendPacket frames it read, relayed or not.
+  mut sent: integer
+  --- The ServerInfo JSON it sends: `{"version":2}` where nil.
+  info?: string
 
   function serve(self, conn: Net.Conn)
     local buffer = ""
@@ -53,13 +57,14 @@ local class FakeDerp
     self.clients[key] = conn
     local nonce = string.rep("\7", 24)
     if not conn:write(Derp.frame(Derp.SERVER_INFO, nonce .. Cipher.seal("xsalsa20-poly1305", box, nonce,
-        '{"version":2}'))) then
+        self.info or '{"version":2}'))) then
       return
     end
     while true do
       local frame = frames:next()
       if frame == nil or frame == false then break end
       if frame.type == Derp.SEND_PACKET then
+        self.sent = self.sent + 1
         local to = self.clients[frame.payload:sub(1, 32)]
         if to ~= nil then
           self.relayed = self.relayed + 1
@@ -103,9 +108,9 @@ local function spawn(f: function())
 end
 
 --- Starts a fake DERP server on loopback: its port, and the server.
-local function start_derp(): (integer, FakeDerp)
+local function start_derp(info?: string): (integer, FakeDerp)
   local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-  local server: FakeDerp = { secret = Key.generate("x25519"), clients = {}, relayed = 0 }
+  local server: FakeDerp = { secret = Key.generate("x25519"), clients = {}, relayed = 0, sent = 0, info = info }
   spawn(function()
     local _l <close> = listener
     while true do
@@ -688,5 +693,38 @@ local function test_stun_answer_from_its_server_only()
     assert(#round.found == 1 and round.found[1] == "127.0.0.1:1234")
     sock.round = nil
     sock:close()
+  end)
+end
+
+--- A DERP server whose rate drops what the socket sends shows in
+--- `derp_drops`, by region.
+local function test_derp_rate_drops_are_counted()
+  Poll.run(function()
+    local port, server = start_derp('{"version":2,"TokenBucketBytesPerSecond":1,"TokenBucketBytesBurst":1}')
+    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = region(900, port, -1) } })!))
+    local node = Key.generate("x25519")
+    local sock = assert(Magicsock.new{
+      node = node, disco = Key.generate("x25519"), host = "127.0.0.1", derp_http = true, clock = clock,
+      receive = function(_: string, _: string, _?: string) end,
+    })
+    sock:set_derp_map(map)
+    spawn(function() sock:run() end)
+    local carol = Key.generate("x25519").public.bytes
+    sock:set_peers({ { public = carol, disco = "", endpoints = {}, home_derp = 900 } })
+    assert(next(sock:derp_drops()) == nil)
+    -- Sends before the ServerInfo is read go through unthrottled.
+    eventually(function(): boolean
+      local _ = sock:send("dropped", carol)
+      return (sock:derp_drops()[900] or 0) > 0
+    end, "a counted drop")
+    local drops, sent = sock:derp_drops()[900]!, server.sent
+    for _ = 1, 5 do
+      assert(sock:send("dropped", carol))
+    end
+    eventually(function(): boolean return sock:derp_drops()[900]! >= drops + 5 end, "five more drops")
+    assert(Clock.sleep(Clock.ms(50)))
+    assert(server.sent == sent, "a dropped datagram reached the server")
+    sock:close()
+    stop_background()
   end)
 end

@@ -219,8 +219,10 @@ local function test_rate_drops_past_the_burst()
   assert(client:receive()!.rate == 1000)
   assert(client:send(SERVER_PUBLIC, string.rep("x", 1900)))
   assert(#taken(sent) == 5 + 32 + 1900)
+  assert(client:drops() == 0)
   assert(client:send(SERVER_PUBLIC, string.rep("x", 1000)))
   assert(taken(sent) == "")
+  assert(client:drops() == 1)
 end
 
 --- An app name cut short, past 32 bytes, or of a byte no client may
