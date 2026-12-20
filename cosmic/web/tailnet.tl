@@ -494,12 +494,12 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
       elseif at ~= nil and at.kind == "unix" and named ~= nil and at.path == named then
         -- The socket `socket` names: who asked is the daemon's whois of
         -- the address it set last in X-Forwarded-For; no other header
-        -- counts. A request Funnel brought is from the internet.
+        -- counts. A request Funnel brought is from the internet. The
+        -- daemon deletes a client's Tailscale-Funnel-Request and sets
+        -- X-Forwarded-For to one bare address; anything else is no peer's.
         -- TODO: refuse a connecting peer that is neither root nor this
         -- user (SO_PEERCRED / LOCAL_PEERCRED), so a socket left where
         -- others reach it lends no one a tailnet identity.
-        -- The daemon deletes a client's Tailscale-Funnel-Request and sets
-        -- X-Forwarded-For to one bare address; anything else is no peer's.
         funneled = req.headers["tailscale-funnel-request"] == "?1"
         local from = if funneled then nil else forwarded_from(req) end
         if from ~= nil and Ip.address(from) ~= nil then
