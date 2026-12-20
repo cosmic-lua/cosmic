@@ -302,23 +302,15 @@ end
 local function key_of(host: string, port: integer): string?
   local bytes = Ip.address(host)
   if bytes == nil then return nil end
-  local four = Ip.unmapped(bytes)
-  if #four == 4 then return table.concat(four, ".") .. ":" .. tostring(port) end
-  return "[" .. Ip.ipv6_text(four) .. "]:" .. tostring(port)
+  return Ip.endpoint_text(bytes, port)
 end
 
 --- The host and port of `text`, `ip:port` or `[ip]:port`, canonical;
 --- nil where it is neither.
 local function split(text: string): (string, integer) | (nil)
-  local host, port_text = text:match("^%[([^%]]+)%]:(%d+)$")
-  if host == nil then host, port_text = text:match("^([^:]+):(%d+)$") end
-  if host == nil or port_text == nil then return nil end
-  local port = math.tointeger(tonumber(port_text))
-  local bytes = Ip.address(host)
-  if port == nil or port > 65535 or bytes == nil then return nil end
-  local four = Ip.unmapped(bytes)
-  if #four == 4 then return table.concat(four, "."), port end
-  return Ip.ipv6_text(four), port
+  local bytes, port = Ip.endpoint(text)
+  if bytes == nil then return nil end
+  return Ip.text(bytes), port
 end
 
 --- The bytes of numeric `host`, IPv4-mapped unmapped.

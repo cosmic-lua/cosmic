@@ -224,8 +224,7 @@ local function peer_present(payload: string): Received
   for i = KEY_BYTES + 1, KEY_BYTES + 16 do
     bytes[#bytes + 1] = payload:byte(i)!
   end
-  local four = Ip.unmapped(bytes)
-  local address = if #four == 4 then table.concat(four, ".") else Ip.ipv6_text(bytes) end
+  local address = Ip.text(bytes)
   local port: integer = string.unpack(">I2", payload, KEY_BYTES + 17)
   local at = KEY_BYTES + 19
   local flags = payload:byte(at)
