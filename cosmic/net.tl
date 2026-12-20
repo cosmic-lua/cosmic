@@ -13,6 +13,13 @@
 ---     local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
 ---     local port = server.address.port -- the one the kernel chose
 ---
+--- A server at a fixed socket file that only its own user may reach,
+--- which takes the file's name from a server of its own that died
+--- without removing it, is [`ListenOptions`]' `mode` and `stale`:
+---
+---     local opts: Net.ListenOptions = { mode = 0x180, stale = "replace" }
+---     local server <close> = assert(Net.listen(Net.unix("/run/app/app.sock"), opts))
+---
 --- A connection is one object for both directions; `shutdown("write")`
 --- tells the peer the end of what was sent while its response is still
 --- read. That suits a protocol whose request ends at end of file. After a
@@ -431,6 +438,42 @@ local record Net
     --- and a TCP one waits or is reset, as the kernel has it (see
     --- [`ConnectOptions.timeout_ns`]).
     backlog?: integer
+    --- A unix socket file's permission bits, from 0 to 0x1ff (0x180
+    --- for 0600: its owner alone): set before the socket listens, so
+    --- no connection is made before they hold. Nil keeps the umask's.
+    --- Linux checks them at each connect (write permission); POSIX
+    --- leaves that to the system, so a directory others cannot search
+    --- is the guard that holds everywhere. In a sandbox it needs the
+    --- `fattr` calls. A TCP listener ignores it.
+    mode?: integer
+    --- What a unix listener does where a file is at its path already
+    --- (see [`Stale`]): "refuse", the default, or "replace". A TCP
+    --- listener ignores it.
+    stale?: Stale
+  end
+
+  --- What a unix listener does with a file already at its path.
+  --- "refuse" fails "Address in use". "replace" takes the name of a
+  --- stale socket file, one at which a connect is refused since no
+  --- server listens there: it removes that file and binds once more.
+  --- The connect is a real one, which a live server accepts and sees
+  --- end at once. Anything but a refused connect is taken for a live
+  --- server, and fails "Address in use", as does a file that changed
+  --- while it was asked; a connect the file's bits refuse fails
+  --- "Permission denied", and a file that is no socket file, a symlink
+  --- included, which is never followed, "Not a socket" (ENOTSOCK).
+  --- Each file is left alone. One starter at a time: a listener bound
+  --- but not yet listening reads as stale, so two that replace one name
+  --- at once can take it from each other, and the one that lost fails
+  --- "Address in use" once it reads its file back. A process that may
+  --- write the directory can put a socket file of its own at the name
+  --- between the last check and the remove, and so lose it; it could
+  --- remove the file any time. On macOS a connect to a server whose
+  --- backlog is full is refused as well, so such a server reads as
+  --- stale.
+  enum Stale
+    "refuse"
+    "replace"
   end
 
   --- A socket listening at an address, returned by [`Net.listen`]. A class,
@@ -554,6 +597,11 @@ local record Net
     --- `tls` tells them apart. Raises without `tls`, which would serve
     --- every listener in the clear.
     clear?: {Address}
+    --- How each of `listeners` and `clear` is listened at: a unix
+    --- socket file's `mode` and what is done with a `stale` one, the
+    --- `backlog`, and `accept`'s `timeout_ns` (which only bounds each
+    --- wait of the server's accepts). Nil for [`Net.listen`]'s defaults.
+    listen?: ListenOptions
     --- Each connection's `timeout_ns`: how long any one wait of a read,
     --- or any one write in all, takes, from 0; nil for no limit.
     timeout_ns?: integer
@@ -899,6 +947,31 @@ local function connection(address: Net.Address, timeout_ns: integer?): Attempt
   return { socket = socket }
 end
 
+--- Which of `opts`' `mode` and `stale` is out of range, and what it
+--- must be; "" and "" where neither is.
+local function listen_trouble(opts: Net.ListenOptions): string, string
+  local mode, stale = opts.mode, opts.stale
+  if mode ~= nil and (math.type(mode) ~= "integer" or mode < 0 or mode > 0x1ff) then
+    return "mode", "an integer from 0 to 0x1ff"
+  end
+  if stale ~= nil and stale ~= "refuse" and stale ~= "replace" then
+    return "stale", "\"refuse\" or \"replace\""
+  end
+  return "", ""
+end
+
+--- What a unix listener's failure `errno` leaves unsaid of a file at
+--- its path: whether a server answers there, or the file is no socket
+--- file, and that `stale` takes a stale one's name; "" for any other.
+local function taken_hint(errno: integer, replace: boolean): string
+  if errno == raw.ENOTSOCK then
+    return " (the file there is no socket file: stale = \"replace\" removes only a socket file no server listens at)"
+  end
+  if errno ~= raw.EADDRINUSE then return "" end
+  if replace then return " (a server answers there, or the file changed while it was asked)" end
+  return " (a file is there: stale = \"replace\" takes the name of a socket file no server listens at)"
+end
+
 --- What [`Net.listen`] opens, with its descriptor, or why not, with
 --- the errno of the system call that failed; it raises at `level` above
 --- its caller.
@@ -909,8 +982,15 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
   local backlog = opts.backlog or DEFAULT_BACKLOG
   if backlog < 1 then error("net: backlog must be at least 1", level + 1) end
   Poll.checked_ns(opts.timeout_ns, "net", "timeout_ns", level + 1)
-  local socket, trouble, errno = raw.listen(address, backlog)
+  local field, wanted = listen_trouble(opts)
+  if field ~= "" then error("net: " .. field .. " must be " .. wanted, level + 1) end
+  local replace = opts.stale == "replace"
+  local socket, trouble, errno = raw.listen(address, backlog, opts.mode, replace)
   if socket == nil then
+    local hint = if address.kind == "unix" then taken_hint(errno, replace) else "" end
+    if hint ~= "" then
+      return nil, Failure.system(errno, nil, named(address) .. ": " .. trouble .. hint)
+    end
     -- Where `said` adds to the errno's words, they are kept, and the
     -- errno lost; elsewhere the failure keeps it.
     local hinted = errno == 0 or errno == raw.ENAMETOOLONG or errno == raw.EINVAL or errno == raw.EAGAIN or
@@ -938,11 +1018,15 @@ end
 --- another listens at; its `address` names the port it has.
 --- A unix path too long to bind whole is bound from its directory,
 --- and raises where the process cannot return to its working directory
---- after. A failure a system call returned keeps its errno, which
+--- after. With `opts.stale` "replace", a socket file at which no server
+--- listens is removed first (see [`Net.Stale`]); with `opts.mode`, the
+--- file's permission bits are set before it listens.
+--- A failure a system call returned keeps its errno, which
 --- [`sys.errno_name`] names: EADDRNOTAVAIL for an address no interface
 --- has, EAFNOSUPPORT for IPv6 where the kernel has it off. An `address`
 --- that is no [`Net.Address`] (a unix one with an empty path, a TCP
---- port past 65535) raises, as does a `backlog` below 1.
+--- port past 65535) raises, as do a `backlog` below 1, a `mode` past
+--- 0x1ff and a `stale` that is no [`Net.Stale`].
 function Net.listen(address: Net.Address, opts?: Net.ListenOptions): (Net.Listener) | (nil, Failure)
   local opened, why = listening(address, opts or {}, 2)
   if opened == nil then return nil, why end
@@ -1192,6 +1276,16 @@ local function checked_spec(spec: Net.ServeSpec)
       local trouble = address_trouble(address)
       if trouble ~= "" then spec_error("clear[" .. tostring(i) .. "]", trouble) end
     end
+  end
+  local listen = spec.listen
+  if listen ~= nil then
+    local field, wanted = listen_trouble(listen)
+    if field ~= "" then spec_error("listen." .. field, wanted) end
+    local backlog = listen.backlog
+    if backlog ~= nil and backlog < 1 then
+      spec_error("listen.backlog", "nil or an integer from 1")
+    end
+    Poll.checked_ns(listen.timeout_ns, "net", "spec.listen.timeout_ns", 3)
   end
   local limits = spec.limits
   if limits ~= nil then
@@ -1558,7 +1652,7 @@ local function serving(spec: Net.ServeSpec): boolean, string
   for i = 1, #spec.listeners + #clear do
     local in_clear = i > #spec.listeners
     local address = if in_clear then clear[i - #spec.listeners] else spec.listeners[i] end
-    local opened, trouble = listening(assert(address), {}, 1)
+    local opened, trouble = listening(assert(address), spec.listen or {}, 1)
     if opened == nil then return false, tostring(trouble) end
     s.accepts[#s.accepts + 1] = { listener = opened.listener, fd = opened.fd, clear = in_clear, failing = 0 }
     addresses[#addresses + 1] = opened.listener.address
