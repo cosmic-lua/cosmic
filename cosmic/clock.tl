@@ -122,7 +122,7 @@ function Clock.now_ns(): integer
 end
 
 --- A clock that only moves forward, for measuring elapsed duration in
---- nanoseconds. Use it for timing in place of os.clock; it measures wall
+--- nanoseconds. Use it for elapsed time in place of os.clock; it measures wall
 --- duration, so load from other processes counts: [`cpu_ns`] measures the CPU
 --- time of the calling thread. Raises when the clock cannot
 --- be read, which a host that runs cosmic at all never refuses.
