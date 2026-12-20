@@ -342,10 +342,13 @@ local function test_an_unsandboxed_run_reads_the_tree_and_a_platform_with_no_san
   -- Unsandboxed too, its home is its own, beneath its scratch directory
   -- (TMPDIR), and no XDG variable names the runner's: a program's data
   -- lands there, never in the runner's home.
+  assert(fields[9] ~= nil and fields[9] ~= "nil", seen)
   local home = fields[9]! .. "/home"
-  assert(fields[9] ~= "nil" and fields[10] == home and fields[11] == "nil" and fields[12] == "nil" and
+  assert(fields[10] == home and fields[11] == "nil" and fields[12] == "nil" and
       fields[13] == home .. "/.local/share/x", seen)
-  assert(not Fs.status(tmp .. "/runner-data")!.exists, "the runner's data is not touched")
+  for _, runner in ipairs({ "/runner-home", "/runner-data", "/runner-cache" }) do
+    assert(not Fs.status(tmp .. runner)!.exists, runner .. ": the runner's home is not touched")
+  end
   -- Branches on the platform: where it can sandbox, the run does, and that
   -- is checked by the module that requires a nest.
   if assert(sys.uname()).sysname ~= "Linux" then

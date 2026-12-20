@@ -288,7 +288,8 @@ directory in its scratch directory, which nothing makes until a program
 writes there. XDG_CACHE_HOME is unset, and XDG_DATA_HOME,
 XDG_CONFIG_HOME and XDG_STATE_HOME are passed only where the module
 declares them. So [`Fs.data_dir`] and [`Fs.program_cache_dir`] land in the
-test's own home, and no test reads or writes a user's files. A module
+test's own home, not the user's, and a verdict does not move with the
+user's home. A module
 that grants a host cache keeps the runner's HOME to reach it.
 
 Every worker, sandboxed or not, has `TZ=UTC` unless its module declares

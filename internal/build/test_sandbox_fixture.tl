@@ -91,7 +91,8 @@ end
 --- Makes `root` as [`suite_tree`] does, with `hidden`, a directory outside it,
 --- and a suite of one test that declares a file of the tree and the fake
 --- and fails with what it and a process it starts see, `seen|<cwd>|<tmp>|
---- <data>|<secret>|<hidden exists>|<declared var>|<undeclared var>|<child>|end`.
+--- <data>|<secret>|<hidden exists>|<declared var>|<undeclared var>|<child>|<TMPDIR>|
+--- <HOME>|<XDG_DATA_HOME>|<XDG_CACHE_HOME>|<Fs.data_dir("x")>|end`.
 --- @param tmp the test's directory
 --- @param root the suite's tree
 --- @param hidden a directory outside the tree

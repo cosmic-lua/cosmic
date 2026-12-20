@@ -19,6 +19,7 @@
 ---   named by the binary and the file's bytes.
 
 local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
 local zig_caches = require("internal.build.zig_caches")
 
 --- The names a declaration may give are [`internal.build.cache_names`]', which the
@@ -68,14 +69,23 @@ local function paths(name: string, root: string, environment: {string:string}): 
 end
 
 --- Where a portable cosmic's launcher extracts its cores, with
---- `environment` the variables that locate it: COSMIC_PORTABLE_CACHE,
---- or the `cores` cache ([`Fs.cache_dir`]). Nil where neither names a
+--- `environment` the variables that locate it: COSMIC_PORTABLE_CACHE;
+--- else, on macOS with no absolute XDG_CACHE_HOME,
+--- `$HOME/Library/Caches/cosmic/cores`, as the launcher has it; else the
+--- `cores` cache ([`Fs.cache_dir`]). Nil where none names a
 --- directory. This program's own core is there, where it is a portable
 --- artifact, so a sandboxed worker that declares the `bootstrap` cache
 --- is given cores of its own to write instead ([`internal.build.test_sandbox`]).
 function caches.cores(environment: {string:string}): string?
   local portable = environment["COSMIC_PORTABLE_CACHE"]
   if portable ~= nil then return portable end
+  local xdg, home = environment["XDG_CACHE_HOME"], environment["HOME"]
+  if (xdg == nil or xdg:sub(1, 1) ~= "/") and home ~= nil and home:sub(1, 1) == "/" then
+    local uname, _ = sys.uname()
+    if uname ~= nil and uname.sysname == "Darwin" then
+      return home .. "/Library/Caches/cosmic/cores"
+    end
+  end
   local cores, _ = Fs.cache_dir("cores", { environment = environment, make = false })
   return cores
 end
