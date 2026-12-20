@@ -66,8 +66,31 @@ local function test_a_sandboxed_worker_is_not_told_where_or_how_its_run_was_star
   assert(first["COSMIC_PORTABLE_CACHE"] == "/root/.cache/cosmic/cores", tostring(first["COSMIC_PORTABLE_CACHE"]))
   assert(second["COSMIC_PORTABLE_CACHE"] == "/var/cache/dev/cosmic/cores", tostring(second["COSMIC_PORTABLE_CACHE"]))
   local unenforced = test_sandbox.unenforced_view(other, inputs)
-  assert(unenforced["PATH"] == "/opt/bin" and unenforced["HOME"] == "/home/dev" and
-      unenforced["COSMIC_TEST_SANDBOX"] == "1" and unenforced["COSMIC_PORTABLE_CACHE"] == nil)
+  assert(unenforced["PATH"] == "/opt/bin" and unenforced["COSMIC_TEST_SANDBOX"] == "1")
+end
+
+--- Run unsandboxed, a worker of a module that declares no host cache has
+--- a home of its own too: its key holds the sandbox's fixed one, so a
+--- run from another home or scratch directory keys it alike, and it is
+--- given one beneath its own scratch directory. It finds this program's
+--- core where the host has it. One that declares a host cache keeps the
+--- runner's home.
+local function test_an_unenforced_worker_has_a_home_of_its_own()
+  local inputs = { ...TestInputsFixture.effective({}), env = host_named() }
+  local one = { HOME = "/root" }
+  local other = { HOME = "/home/dev", XDG_CACHE_HOME = "/var/cache/dev" }
+  local first, second = test_sandbox.unenforced_view(one, inputs), test_sandbox.unenforced_view(other, inputs)
+  assert(first["HOME"] == test_sandbox.scratch .. "/home" and second["HOME"] == first["HOME"])
+  assert(first["XDG_CACHE_HOME"] == nil and second["XDG_CACHE_HOME"] == nil)
+  assert(first["COSMIC_PORTABLE_CACHE"] == "/root/.cache/cosmic/cores", tostring(first["COSMIC_PORTABLE_CACHE"]))
+  assert(second["COSMIC_PORTABLE_CACHE"] == "/var/cache/dev/cosmic/cores",
+    tostring(second["COSMIC_PORTABLE_CACHE"]))
+  local env = test_sandbox.unenforced_environment(other, inputs, "/host/scratch", "/host/tree")
+  assert(env["HOME"] == "/host/scratch/home" and env["XDG_CACHE_HOME"] == nil, tostring(env["HOME"]))
+  local cached = { ...TestInputsFixture.effective({}), env = host_named(), caches = { "zig" } }
+  local kept = test_sandbox.unenforced_environment(other, cached, "/host/scratch", "/host/tree")
+  assert(kept["HOME"] == "/home/dev" and kept["XDG_CACHE_HOME"] == "/var/cache/dev")
+  assert(test_sandbox.unenforced_view(other, cached)["HOME"] == "/home/dev")
 end
 
 --- A module that declares a host cache finds it by the host's home, which

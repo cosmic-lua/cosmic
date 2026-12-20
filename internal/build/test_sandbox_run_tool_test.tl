@@ -85,6 +85,9 @@ local function test_a_sandboxed_run_holds_each_worker_to_its_inputs(tmp: string)
   env["COSMIC_SANDBOX"] = nil
   env["DECLARED_VAR"] = "d"
   env["UNDECLARED_VAR"] = "u"
+  env["HOME"] = assert(Fs.absolute(tmp)) .. "/runner-home"
+  env["XDG_DATA_HOME"] = assert(Fs.absolute(tmp)) .. "/runner-data"
+  env["XDG_CACHE_HOME"] = assert(Fs.absolute(tmp)) .. "/runner-cache"
   local text, ok: string, boolean
   env["COSMIC_TEST_SANDBOX"] = nil
   text, ok = run(root, tmp .. "/sandboxed", env)
@@ -100,6 +103,11 @@ local function test_a_sandboxed_run_holds_each_worker_to_its_inputs(tmp: string)
   assert(fields[1] == "/tree" and fields[2] == test_sandbox.scratch .. "/tmp" and fields[3] == "declared" and
       fields[4] == "nil" and fields[5] == "false" and fields[6] == "d" and fields[7] == "nil" and
       fields[8] == "declared/d/", seen)
+  -- Its home is its own, in its scratch directory, and no XDG variable
+  -- names the runner's: a program's data lands there.
+  local home = test_sandbox.scratch .. "/home"
+  assert(fields[9] == test_sandbox.scratch and fields[10] == home and fields[11] == "nil" and
+      fields[12] == "nil" and fields[13] == home .. "/.local/share/x", seen)
   -- Its failure is its own, and says how to run it again as it ran.
   assert(not text:find("does not declare", 1, true), text)
   assert(text:find("rerun: cosmic test suite/view_test.tl:test_view", 1, true), text)

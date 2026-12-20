@@ -319,6 +319,9 @@ local function test_an_unsandboxed_run_reads_the_tree_and_a_platform_with_no_san
   env["COSMIC_SANDBOX"] = nil
   env["DECLARED_VAR"] = "d"
   env["UNDECLARED_VAR"] = "u"
+  env["HOME"] = assert(Fs.absolute(tmp)) .. "/runner-home"
+  env["XDG_DATA_HOME"] = assert(Fs.absolute(tmp)) .. "/runner-data"
+  env["XDG_CACHE_HOME"] = assert(Fs.absolute(tmp)) .. "/runner-cache"
   local real_root = assert(Fs.absolute(root))
   env["COSMIC_TEST_SANDBOX"] = "0"
   local text, ok = run(root, tmp .. "/plain", env)
@@ -336,6 +339,13 @@ local function test_an_unsandboxed_run_reads_the_tree_and_a_platform_with_no_san
   assert(fields[1] == real_root and fields[3] == "declared" and fields[4] == "undeclared" and
       fields[5] == "true" and fields[6] == "d" and fields[7] == "nil" and
       fields[8] == "declaredundeclared/d/", seen)
+  -- Unsandboxed too, its home is its own, beneath its scratch directory
+  -- (TMPDIR), and no XDG variable names the runner's: a program's data
+  -- lands there, never in the runner's home.
+  local home = fields[9]! .. "/home"
+  assert(fields[9] ~= "nil" and fields[10] == home and fields[11] == "nil" and fields[12] == "nil" and
+      fields[13] == home .. "/.local/share/x", seen)
+  assert(not Fs.status(tmp .. "/runner-data")!.exists, "the runner's data is not touched")
   -- Branches on the platform: where it can sandbox, the run does, and that
   -- is checked by the module that requires a nest.
   if assert(sys.uname()).sysname ~= "Linux" then
