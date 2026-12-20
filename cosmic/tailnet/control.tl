@@ -84,7 +84,7 @@ local HEAD_MOST <const> = 64 * 1024
 --- How long a map stream may go with no message before it is taken for
 --- dead: Go's watchdog. Control sends a keep-alive about every minute.
 local WATCHDOG_NS <const> = 120 * 1000000000
---- The most bytes of a c2n request's body, and of its answer's.
+--- The most bytes of a c2n request's body, and of its whole answer.
 local C2N_MOST <const> = 1024 * 1024
 --- How long a c2n handler may run, and posting its answer back to
 --- control may take, each, as Go's.
@@ -207,7 +207,8 @@ local record Control
     --- (unanswered) or when the client closes; what it returns is posted
     --- back to control as the HTTP/1 response (a nil body is an empty
     --- one), and a handler that raises, or returns parts that do not
-    --- format, answers 500. At most 16 run at once. Nil leaves them
+    --- format, answers 500. At most 16 run at once, each until its
+    --- answer is posted; one past them is dropped. Nil leaves them
     --- unanswered, as Go's client does with no c2n handler.
     on_c2n?: function(request: Message.Request): Message.ResponseParts
   end
@@ -589,8 +590,10 @@ local class Connected is Control.Client
   mut closed: boolean
   --- The URL of the last PingRequest, across polls: a repeat is ignored.
   mut last_ping: string
-  --- The tasks answering c2n requests, and their timers, which `close` cancels.
+  --- The tasks answering c2n requests, which `close` kills.
   c2n: mut {Poll.Task: boolean}
+  --- The timers that kill a c2n handler past its minute, which `close` cancels.
+  timers: mut {Poll.Task: boolean}
 
   function challenge(self): string
     return self.early.challenge
@@ -714,12 +717,11 @@ local class Connected is Control.Client
     if running >= C2N_RUNNING_MOST then return end
     local task: Poll.Task? = nil
     local timer: Poll.Task? = nil
-    local ended = false
     local function forget()
       local t, w = task, timer
       if t ~= nil then self.c2n[t] = nil end
       if w ~= nil then
-        self.c2n[w] = nil
+        self.timers[w] = nil
         w:cancel()
       end
     end
@@ -738,7 +740,7 @@ local class Connected is Control.Client
       end
       local w = timer
       if w ~= nil then
-        self.c2n[w] = nil
+        self.timers[w] = nil
         w:cancel()
         timer = nil
       end
@@ -749,21 +751,20 @@ local class Connected is Control.Client
           local _, _ = posted:close()
         end
       end
-      ended = true
       forget()
     end)
-    if not ended then
-      self.c2n[task!] = true
-      -- A handler past Go's minute is ended, unanswered.
-      timer = Poll.spawn(function()
-        local slept = Clock.sleep(C2N_HANDLER_NS)
-        if slept == nil then return end
-        local t = task!
-        forget()
-        t:kill()
-      end)
-      self.c2n[timer!] = true
-    end
+    self.c2n[task!] = true
+    -- A handler past Go's minute is ended, unanswered. A `<close>` of
+    -- its that raises as it is killed ends nothing more.
+    timer = Poll.spawn(function()
+      local slept = Clock.sleep(C2N_HANDLER_NS)
+      if slept == nil then return end
+      local t = task!
+      timer = nil
+      forget()
+      local _, _ = pcall(function() t:kill() end)
+    end)
+    self.timers[timer!] = true
   end
 
   -- TODO: the map's other PingRequests (a HEAD to a URL, disco and TSMP
@@ -869,8 +870,20 @@ local class Connected is Control.Client
     for task in pairs(self.c2n) do
       running[#running + 1] = task
     end
-    for _, task in ipairs(running) do
+    local timers: mut {Poll.Task} = {}
+    for task in pairs(self.timers) do
+      timers[#timers + 1] = task
+    end
+    for _, task in ipairs(timers) do
+      self.timers[task] = nil
       task:cancel()
+    end
+    for _, task in ipairs(running) do
+      self.c2n[task] = nil
+      -- A handler that closes the client is in its own task, which kill
+      -- refuses: it is cancelled, and ends at its next wait.
+      local killed, _ = pcall(function() task:kill() end)
+      if not killed then task:cancel() end
     end
     return self.h2:close()
   end
@@ -910,6 +923,7 @@ function Control.connect(opts: Control.Options): (Control.Client) | (nil, Failur
         host = host, authority = t.authority, version = version, control_key = control,
         machine_public = opts.machine.public.bytes,
         h2 = H2.client(early, secured), early = early, closed = false, last_ping = "", c2n = {},
+        timers = {},
       }
       return client
     end
