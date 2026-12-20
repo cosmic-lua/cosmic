@@ -1,8 +1,8 @@
 local Array = require("cosmic.array")
 local Flags = require("cosmic.flags")
-local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local sys = require("cosmic.sys")
+local Testing = require("cosmic.flags.testing")
+local support = require("internal.build.test_support_fixture")
 
 local spec: {string:boolean} = { ["--check"] = false, ["--jobs"] = true }
 
@@ -1526,37 +1526,12 @@ local function test_a_refuser_ends_why_with_the_usage_line_of_the_named_subcomma
   assert(said[3] == "name a command; usage: prog <command> ...", said[3])
 end
 
---- What `run` wrote to the descriptor `fd` (1 or 2), pointed at a file in
---- `dir` while it runs.
-local function captured(fd: integer, dir: string, run: function()): string
-  local path = dir .. "/captured." .. tostring(fd)
-  local file = assert(sys.open(path, sys.O_RDWR | sys.O_CREAT | sys.O_TRUNC, 0x180))
-  local saved = assert(sys.dup(fd))
-  assert(sys.dup2(file, fd))
-  local ok, failure = pcall(run)
-  assert(sys.dup2(saved, fd))
-  assert(sys.close(saved))
-  assert(sys.close(file))
-  if not ok then error(failure) end
-  return (assert(Fs.read(path)))
-end
-
 local function test_std_io_writes_out_to_stdout_and_err_as_said_to_stderr(tmp: string)
   local streams = Flags.std_io(function(line: string): string return "prog: " .. line end)
-  assert(captured(1, tmp, function() streams.out("asked") end) == "asked\n")
-  assert(captured(2, tmp, function() streams.err("wrong") end) == "prog: wrong\n")
+  assert(support.captured(1, tmp, function() streams.out("asked") end) == "asked\n")
+  assert(support.captured(2, tmp, function() streams.err("wrong") end) == "prog: wrong\n")
   local plain = Flags.std_io()
-  assert(captured(2, tmp, function() plain.err("wrong") end) == "wrong\n")
-end
-
---- An Io that keeps what is written to each stream.
-local function kept_io(): Flags.Io, {string}, {string}
-  local out: mut {string} = {}
-  local err: mut {string} = {}
-  return {
-    out = function(line: string) out[#out + 1] = line end,
-    err = function(line: string) err[#err + 1] = line end,
-  }, out, err
+  assert(support.captured(2, tmp, function() plain.err("wrong") end) == "wrong\n")
 end
 
 --- An empty line is the program's help and a refusal; help gets the
@@ -1566,22 +1541,27 @@ local function test_main_answers_help_runs_a_command_and_says_where_to_look()
   local commands: {string: Flags.Command} = {
     hello = { about = "Says hello.", run = function(_: Flags.Parsed): integer return 3 end },
   }
-  local io, out, err = kept_io()
-  assert(Flags.main({}, commands, "prog", nil, io) == Flags.REFUSED)
-  assert(#out == 1 and out[1] == Flags.program_help("prog", commands), tostring(out[1]))
-  assert(Flags.main({ "--help" }, commands, "prog", nil, io) == 0)
-  assert(#out == 2 and out[2] == out[1], tostring(out[2]))
-  assert(Flags.main({ "hello" }, commands, "prog", nil, io) == 3)
-  assert(Flags.main({ "help", "hello" }, commands, "prog", nil, io) == 0)
-  assert(#out == 3 and assert(out[3]):find("Says hello.", 1, true) ~= nil, tostring(out[3]))
-  assert(Flags.main({ "hello", "--help" }, commands, "prog", nil, io) == 0)
-  assert(#out == 4 and out[4] == out[3], tostring(out[4]))
-  assert(#err == 0, table.concat(err, "\n"))
-  assert(Flags.main({ "helo" }, commands, "prog", nil, io) == Flags.REFUSED)
-  assert(table.concat(err, "\n") == "no such command: helo; did you mean one of help, hello?\n`prog help` lists the commands.",
-    table.concat(err, "\n"))
-  local topic_io, _, topical = kept_io()
-  assert(Flags.main({ "helo" }, commands, "prog", { topics = { greeting = { about = "How.", text = "Wave." } } },
-    topic_io) == Flags.REFUSED)
-  assert(topical[2] == "`prog help` lists the commands and topics.", tostring(topical[2]))
+  local function main(argv: {string}, documented?: Flags.Documented): Testing.Ran
+    return Testing.capture(function(io: Flags.Io): integer
+      return Flags.main(argv, commands, "prog", documented, io)
+    end)
+  end
+  local empty = main({})
+  assert(empty.code == Flags.REFUSED and empty.err == "", empty.err)
+  assert(empty.out == Flags.program_help("prog", commands), empty.out)
+  local asked = main({ "--help" })
+  assert(asked.code == 0 and asked.out == empty.out and asked.err == "", asked.out .. asked.err)
+  local ran = main({ "hello" })
+  assert(ran.code == 3 and ran.out == "" and ran.err == "", ran.out .. ran.err)
+  local page = main({ "help", "hello" })
+  assert(page.code == 0 and page.out:find("Says hello.", 1, true) ~= nil and page.err == "", page.out)
+  local flagged = main({ "hello", "--help" })
+  assert(flagged.code == 0 and flagged.out == page.out and flagged.err == "", flagged.out .. flagged.err)
+  local refused = main({ "helo" })
+  assert(refused.code == Flags.REFUSED and refused.out == "", refused.out)
+  assert(refused.err == "no such command: helo; did you mean one of help, hello?\n`prog help` lists the commands.",
+    refused.err)
+  local topical = main({ "helo" }, { topics = { greeting = { about = "How.", text = "Wave." } } })
+  assert(topical.code == Flags.REFUSED, topical.err)
+  assert(topical.err:match("\n([^\n]*)$") == "`prog help` lists the commands and topics.", topical.err)
 end

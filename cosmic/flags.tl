@@ -31,6 +31,9 @@
 --- index -- for [`Flags.dispatch`] and [`Flags.program_help`] alike.
 --- [`Flags.main`] runs a program's whole line with them, writing its help
 --- and refusals and returning its exit status.
+---
+--- A test of such a program requires [`cosmic.flags.testing`]: it runs `main`
+--- with what it writes caught, and holds each command to the rules of help.
 
 local Distance = require("internal.cosmic.distance")
 local Fs = require("cosmic.fs")

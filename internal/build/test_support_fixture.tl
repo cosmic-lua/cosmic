@@ -1,7 +1,7 @@
 --- Small helpers the tests of the tree each need: an element they know is
 --- there, a list that holds a string, a scratch directory, a fresh build
 --- directory, the open descriptors, a named pipe, more bytes than a pipe
---- holds and a small project. Test support.
+--- holds, what a call writes to a descriptor and a small project. Test support.
 
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
@@ -134,6 +134,21 @@ function test_support_fixture.sql_project(): string
       "(3, char(27) || '[31m' || char(127) || '\\N')"))
   assert(db:close())
   return root
+end
+
+--- What `run` writes to the descriptor `fd` (1 or 2), kept in a file of `dir`
+--- while it runs. `fd` is restored if `run` raises, and the raise goes on.
+function test_support_fixture.captured(fd: integer, dir: string, run: function()): string
+  local path = dir .. "/captured." .. tostring(fd)
+  local file = assert(sys.open(path, sys.O_RDWR | sys.O_CREAT | sys.O_TRUNC, 0x180))
+  local saved = assert(sys.dup(fd))
+  assert(sys.dup2(file, fd))
+  local ok, failure = pcall(run)
+  assert(sys.dup2(saved, fd))
+  assert(sys.close(saved))
+  assert(sys.close(file))
+  if not ok then error(failure) end
+  return (assert(Fs.read(path)))
 end
 
 return test_support_fixture

@@ -696,6 +696,23 @@ table of answers. A main that does more is made of the steps of
 [`cosmic.fake.steps`], one case per first argument, as the tree's own
 fakes are.
 
+### a command line
+
+A test of a program built on [`cosmic.flags`] requires
+[`cosmic.flags.testing`]. [`Testing.capture`] runs the program's `main`
+with an Io that keeps each line it writes, and returns its status and
+both streams. [`Testing.check`] holds every command to the rules of
+help: a line of its own, examples that say what they do and that its
+options take, and `see` names that exist. Its checks ask for more: an
+example for every command, a section of the index, a page.
+
+    local Testing = require("cosmic.flags.testing")
+    local ran = Testing.capture(function(io: Flags.Io): integer
+      return Flags.main({ "help" }, commands, "ledger", nil, io)
+    end)
+    assert(ran.code == 0, ran.err)
+    Testing.check(commands, { program = "ledger", examples = true })
+
 ## host requirements
 
 A test whose host lacks what it is about does not probe by hand and
@@ -1561,6 +1578,8 @@ Other rules:
 [`cosmic.bench`]: ../cosmic/bench.tl
 [`cosmic.fake.steps`]: ../cosmic/fake/steps.tl
 [`cosmic.fake`]: ../cosmic/fake/init.tl
+[`cosmic.flags.testing`]: ../cosmic/flags/testing.tl
+[`cosmic.flags`]: ../cosmic/flags.tl
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
 [`cosmic.layout`]: ../cosmic/layout.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
@@ -1649,3 +1668,5 @@ Other rules:
 [`Test.relaunch`]: ../cosmic/test.tl
 [`Test.skip`]: ../cosmic/test.tl
 [`test_key.sealed_stamps`]: ../internal/build/test_key.tl
+[`Testing.capture`]: ../cosmic/flags/testing.tl
+[`Testing.check`]: ../cosmic/flags/testing.tl
