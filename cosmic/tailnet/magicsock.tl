@@ -34,7 +34,8 @@
 --- destination, for a cookie reply.
 ---
 --- Callbacks run in the socket's tasks: `receive` in the task that read
---- the datagram, [`on_endpoints`] and [`on_home_derp`] in [`Socket.run`]'s.
+--- the datagram, [`on_endpoints`] and [`on_home_derp`] in [`Socket.run`]'s,
+--- [`on_derp_up`] in the task that keeps that region's connection.
 --- They must not wait: a callback that talks to control hands the work
 --- to a task of its own.
 --- @public
@@ -141,6 +142,8 @@ local record Options
   on_endpoints?: function(endpoints: {Endpoint})
   --- Called with the home DERP region each time it changes.
   on_home_derp?: function(region: integer)
+  --- Called with a DERP region each time its connection comes up.
+  on_derp_up?: function(region: integer)
   --- The UDP port to bind: 0, the default, takes one the system picks.
   port?: integer
   --- A numeric address to bind alone, in place of every address of
@@ -397,8 +400,18 @@ local function sorted_keys<K is Key & Ordered, V>(map: {K: V}): {K}
   return keys
 end
 
+--- Whether `region` can be home: a DERP server, not to be avoided.
+local function homes(region: Derp.Region): boolean
+  if region.avoid or region.no_measure_no_home then return false end
+  for _, node in ipairs(region.nodes) do
+    if not node.stun_only then return true end
+  end
+  return false
+end
+
 --- A socket, from [`Magicsock.new`]. A class, so a `<close>` local holds
 --- one.
+
 local class Socket
   --- Internal: the options. No caller reads or writes this or any field
   --- below.
@@ -1013,14 +1026,6 @@ local class Socket
       end
     end
     local ids = sorted_keys(regions)
-    -- Whether `region` can be home: a DERP server, not to be avoided.
-    local function homes(region: Derp.Region): boolean
-      if region.avoid or region.no_measure_no_home then return false end
-      for _, node in ipairs(region.nodes) do
-        if not node.stun_only then return true end
-      end
-      return false
-    end
     local old = if regions[self.home] ~= nil then self.home else 0 end
     local best, best_any, old_latency = 0, 0, 0
     for _, id in ipairs(ids) do
@@ -1184,6 +1189,8 @@ local class Socket
         c.client = client
         local n = c.notifier
         if n ~= nil then n:notify_all() end
+        local on = self.opts.on_derp_up
+        if on ~= nil then on(c.region) end
         while true do
           local m, why = client:receive()
           if m == nil then
@@ -1425,6 +1432,23 @@ local class Socket
   --- The home DERP region; 0 until a STUN round has picked one.
   function home_derp(self): integer
     return self.home
+  end
+
+  --- Whether a peer sending to the home DERP region reaches the
+  --- socket: it holds a connection there. Before a home is picked, false
+  --- where the DERP map has a region a home could be, else (no map yet,
+  --- or none a home can be) true: there is no DERP to wait for.
+  function home_up(self): boolean
+    if self.home == 0 then
+      local map = self.derp_map
+      local regions: {integer: Derp.Region} = if map ~= nil then map.regions or {} else {} end
+      for _, region in pairs(regions) do
+        if homes(region) then return false end
+      end
+      return true
+    end
+    local c = self.derps[self.home]
+    return c ~= nil and c.client ~= nil
   end
 
   --- How many datagrams this socket dropped, unsent, to keep to the rate
