@@ -51,6 +51,8 @@ local record Admin
     --- `-` (the default), the token's own tailnet.
     tailnet?: string
     --- The API's root: `https://api.tailscale.com/api/v2` when nil.
+    --- It is https, or http to a loopback address: a token sent in the
+    --- clear is refused before any request.
     api?: string
     --- Whether to take a TLS key exchange with no hybrid ML-KEM, as
     --- [`Http.Options.classical`] says. False by default.
@@ -291,8 +293,18 @@ local function sender(request: Admin.Request?, classical: boolean?): Admin.Reque
   end
 end
 
-local function root(api?: string): string
-  return ((api or API):gsub("/+$", ""))
+--- `api` with no trailing slash, or a failure where it is not https
+--- (or http to a loopback address), so that no token goes in the clear.
+local function root(api?: string): (string) | (nil, Failure)
+  local text = api or API
+  local parts = Url.parse(text)
+  if parts == nil or not Url.secure(parts) then
+    -- Named by scheme and host alone: userinfo may hold a password.
+    local named = if parts ~= nil then Url.origin(parts.scheme, parts.host, parts.port) else "that does not parse" end
+    return refuse("the API root " .. Oauth.clip(named, 80) ..
+        " is not https (or http to a loopback address), so no token was sent over it")
+  end
+  return (text:gsub("/+$", ""))
 end
 
 --- What a call sends and what it takes back.
@@ -321,8 +333,10 @@ local function exchange(client: Admin.Client, method: string, path: string, call
     headers[name] = value
   end
   if call.body ~= nil then headers["Content-Type"] = call.content_type or "application/json" end
+  local base, unsafe = root(client.api)
+  if base == nil then return nil, unsafe end
   local send = sender(client.request, client.classical)
-  local response, trouble = send(method, root(client.api) .. path,
+  local response, trouble = send(method, base .. path,
     { headers = headers, timeout_ns = client.timeout_ns, body = call.body, follow = false })
   if response == nil then
     return refuse(method .. " " .. path .. ": " .. scrub(tostring(trouble), client.token))
@@ -412,7 +426,9 @@ function Admin.oauth_token(id: string, secret: string, opts: Admin.TokenOptions)
   if opts.tags ~= nil then
     form[#form + 1] = { name = "tags", value = table.concat(opts.tags, " ") }
   end
-  local got, trouble = Oauth.post(root(opts.api) .. "/oauth/token", form,
+  local base, unsafe = root(opts.api)
+  if base == nil then return nil, unsafe end
+  local got, trouble = Oauth.post(base .. "/oauth/token", form,
     { timeout_ns = opts.timeout_ns, request = sender(opts.request, opts.classical) })
   if got == nil then return refuse(scrub(tostring(trouble), secret)) end
   local tokens, refused = Oauth.tokens(got)

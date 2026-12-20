@@ -251,3 +251,33 @@ local function test_the_least_table_size_is_sent_before_the_last()
   assert(#assert(decoder:decode(block)) == 0)
   assert(decoder:size() == 0 and encoder:size() == 0)
 end
+
+--- Eviction does not copy the dynamic table on each add: with the
+--- collector stopped, 6000 adds to a full table of 1724 entries
+--- allocate about what their fields take, where a copy per add would
+--- allocate some 75 MiB. The table still holds the newest entries, in
+--- order.
+local function test_eviction_does_not_copy_the_table()
+  local parts: mut {string} = {}
+  for i = 1, 6000 do
+    local value = ("%05d"):format(i)
+    parts[i] = "\x40\x01a" .. string.char(#value) .. value
+  end
+  local block = table.concat(parts)
+  local d = Hpack.decoder({ max_size = 64 * 1024, max_list_bytes = 1024 * 1024 })
+  collectgarbage("collect")
+  collectgarbage("stop")
+  local before = collectgarbage("count")
+  local fields, why = d:decode(block)
+  local grew_kib = collectgarbage("count") - before
+  collectgarbage("restart")
+  if fields == nil then error(tostring(why)) end
+  assert(#fields == 6000)
+  assert(grew_kib < 16 * 1024, ("decoding allocated %d KiB"):format(math.floor(grew_kib)))
+  local entries = d:entries()
+  local kept = (64 * 1024) // (1 + 5 + 32)
+  assert(#entries == kept and d:size() == kept * 38, ("%d entries, %d bytes"):format(#entries, d:size()))
+  for i, e in ipairs(entries) do
+    assert(e.name == "a" and e.value == ("%05d"):format(6001 - i), e.value)
+  end
+end

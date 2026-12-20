@@ -5,6 +5,8 @@ local PrereleaseGate = require("ci.prerelease_gate")
 local base <const> = "https://api.test/repos/owner/repo"
 local head <const> = string.rep("a", 40)
 local tip <const> = string.rep("b", 40)
+local older <const> = string.rep("c", 40)
+local releases_path <const> = "/releases?per_page=100"
 
 --- A client that answers each path below the repository from `answers`
 --- (a 404 where none), and records each request as "METHOD path".
@@ -36,6 +38,21 @@ local function branch_at(sha: string): string
   return '{"name":"main","commit":{"sha":"' .. sha .. '"}}'
 end
 
+--- The releases list's first page, holding a published release of
+--- `commit` (none where nil) after a draft, a vendor bundle's release and
+--- a release of `older` on a later day than the draft's.
+local function releases_of(commit?: string): string
+  local items: mut {string} = {
+    '{"tag_name":"20991231-' .. tip .. '","draft":true}',
+    '{"tag_name":"vendor-libs-0123","draft":false,"published_at":"2026-12-20T00:00:00Z"}',
+  }
+  if commit ~= nil then
+    items[#items + 1] = '{"tag_name":"20261219-' .. commit .. '","draft":false,"published_at":"2026-12-19T09:00:00Z"}'
+  end
+  items[#items + 1] = '{"tag_name":"20261101-' .. older .. '","draft":false,"published_at":"2026-12-19T10:00:00Z"}'
+  return "[" .. table.concat(items, ",") .. "]"
+end
+
 local function context(client: GithubApi.Client, output: string, sha?: string): PrereleaseGate.Context
   return { client = client, repository = "owner/repo", run_id = "7", head_sha = sha or head, output = output }
 end
@@ -49,17 +66,19 @@ local function test_a_run_of_a_commit_in_mains_history_is_written_out(tmp: strin
     ["/actions/runs/7"] = run_of(head, "workflow_dispatch", "success"),
     ["/branches/main"] = branch_at(tip),
     ["/compare/" .. head .. "..." .. tip .. "?per_page=1"] = '{"status":"ahead"}',
+    [releases_path] = releases_of(head),
   })
   local said = PrereleaseGate.gate(context(client, output))
   assert(said:find("publish follows", 1, true), said)
   assert(assert(Fs.read(output)) == "run_id=7\nhead_sha=" .. head .. "\n")
   assert(table.concat(calls, "|") == "GET /actions/runs/7|GET /branches/main|GET /compare/" ..
-      head .. "..." .. tip .. "?per_page=1", table.concat(calls, "|"))
-  -- The tip itself needs no comparison.
+      head .. "..." .. tip .. "?per_page=1|GET " .. releases_path, table.concat(calls, "|"))
+  -- The tip itself, already the newest release's, needs no comparison.
   local at_tip = tmp .. "/tip"
-  client, calls = fake({ ["/actions/runs/7"] = run_of(tip, "schedule", "success"), ["/branches/main"] = branch_at(tip) })
+  client, calls = fake({ ["/actions/runs/7"] = run_of(tip, "schedule", "success"), ["/branches/main"] = branch_at(tip),
+    [releases_path] = releases_of(tip) })
   PrereleaseGate.gate(context(client, at_tip, tip))
-  assert(#calls == 2, table.concat(calls, "|"))
+  assert(#calls == 3, table.concat(calls, "|"))
   assert(assert(Fs.read(at_tip)) == "run_id=7\nhead_sha=" .. tip .. "\n")
 end
 
@@ -113,4 +132,59 @@ local function test_the_run_must_be_a_green_full_run_of_the_commit(tmp: string)
   bad, why = pcall(PrereleaseGate.gate, context(unknown, output))
   assert(not bad and tostring(why):find("404", 1, true) ~= nil, tostring(why))
   assert(not assert(Fs.status(output)).exists, "an output was written")
+end
+
+--- A re-run of an old full run of main passes every check above, but its
+--- commit is older than the newest release's: the gate refuses it, so no
+--- old build is published again. A commit the newest release's is behind
+--- passes, and so does a repository with no release yet.
+local function test_a_commit_older_than_the_newest_release_is_refused(tmp: string)
+  local output = tmp .. "/output"
+  local function answers(status: string, releases: string): mut {string:string}
+    return {
+      ["/actions/runs/7"] = run_of(head, "workflow_dispatch", "success"),
+      ["/branches/main"] = branch_at(tip),
+      ["/compare/" .. head .. "..." .. tip .. "?per_page=1"] = '{"status":"ahead"}',
+      [releases_path] = releases,
+      ["/compare/" .. older .. "..." .. head .. "?per_page=1"] = '{"status":"' .. status .. '"}',
+    }
+  end
+  for _, status in ipairs({ "behind", "diverged", "identical" }) do
+    local client = fake(answers(status, releases_of()))
+    local said = PrereleaseGate.gate(context(client, output))
+    assert(said:find("^::warning::prerelease skipped: ") ~= nil, said)
+    assert(said:find("older than the newest release's, " .. older, 1, true), said)
+    assert(PrereleaseGate.command({}, context(client, output)) == 0)
+  end
+  assert(not assert(Fs.status(output)).exists, "an output was written")
+  -- A promoted release counts, and a draft GitHub sends with a null
+  -- publish time does not.
+  local promoted = '[{"tag_name":"20991231-' .. tip .. '","draft":true,"published_at":null},' ..
+    '{"tag_name":"20261101-' .. older .. '","draft":false,"prerelease":false,"published_at":"2026-12-19T10:00:00Z"}]'
+  local said = PrereleaseGate.gate(context(fake(answers("behind", promoted)), output))
+  assert(said:find(older, 1, true) ~= nil and not said:find(tip, 1, true), said)
+  assert(not assert(Fs.status(output)).exists, "an output was written")
+  -- A releases list GitHub does not send, or one that is no list, fails
+  -- the gate rather than letting the run through.
+  for _, releases in ipairs({ "", '{"message":"Bad credentials"}' }) do
+    local fields = answers("ahead", releases)
+    if releases == "" then fields[releases_path] = nil end
+    local ok, why = pcall(PrereleaseGate.gate, context(fake(fields), output))
+    assert(not ok, "a missing releases list passed: " .. releases)
+    assert(tostring(why) ~= "", tostring(why))
+  end
+  assert(not assert(Fs.status(output)).exists, "an output was written")
+  -- The newest release is by day: the release of `older`, published
+  -- later on an older day, is not it, so `head` (the 12-19 one) is.
+  local client, calls = fake(answers("behind", releases_of(head)))
+  PrereleaseGate.gate(context(client, output))
+  assert(not table.concat(calls, "|"):find(older, 1, true), table.concat(calls, "|"))
+  -- A commit newer than the newest release's passes.
+  client = fake(answers("ahead", releases_of()))
+  PrereleaseGate.gate(context(client, tmp .. "/ahead"))
+  assert(assert(Fs.read(tmp .. "/ahead")) == "run_id=7\nhead_sha=" .. head .. "\n")
+  -- No release yet: nothing to compare.
+  client, calls = fake(answers("behind", "[]"))
+  PrereleaseGate.gate(context(client, tmp .. "/none"))
+  assert(#calls == 4, table.concat(calls, "|"))
 end

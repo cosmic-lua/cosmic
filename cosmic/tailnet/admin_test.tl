@@ -266,3 +266,30 @@ local function test_reads_and_deletes_by_id()
   assert(Admin.delete_service(client, "svc:wiki"))
   assert(sent[5]!.method == "DELETE" and sent[5]!.url == API .. "/tailnet/-/services/svc:wiki", sent[5]!.url)
 end
+
+--- An API root in the clear is refused before a request carries the
+--- token or the client secret, and the refusal names no userinfo; http
+--- to a loopback address is not refused.
+local function test_an_api_root_in_the_clear_is_refused()
+  for _, api in ipairs({ "http://api.test/api/v2", "HTTP://api.test", "ftp://api.test", "not a url",
+      "http://127.0.0.1@evil.test/api/v2", "http://localhost:8080", "http://user:hunter2@api.test" }) do
+    local sent: mut {Sent} = {}
+    local faked = fake({ { status = 200, body = "{}" } }, sent)
+    local client: Admin.Client = { token = TOKEN, timeout_ns = faked.timeout_ns, request = faked.request, api = api }
+    local value, why = Admin.call(client, "GET", "/tailnet/-/devices")
+    assert(value == nil and #sent == 0, api)
+    assert(tostring(why):find("not https", 1, true) ~= nil and tostring(why):find("hunter2", 1, true) == nil,
+      tostring(why))
+    local token, refused = Admin.oauth_token("kID", "tskey-client-kID-SECRET",
+      { timeout_ns = Clock.seconds(1), request = faked.request, api = api })
+    assert(token == nil and #sent == 0 and tostring(refused):find("SECRET", 1, true) == nil, tostring(refused))
+  end
+  for _, api in ipairs({ "http://127.0.0.1:8080/api/v2", "http://[::1]:8080/api/v2", "http://[::ffff:127.0.0.1]/api/v2" }) do
+    local sent: mut {Sent} = {}
+    local faked = fake({ { status = 200, body = "{}" } }, sent)
+    local client: Admin.Client = { token = TOKEN, timeout_ns = faked.timeout_ns, request = faked.request, api = api }
+    local value, why = Admin.call(client, "GET", "/tailnet/-/devices")
+    assert(value ~= nil, tostring(why))
+    assert(sent[1]!.url == api .. "/tailnet/-/devices", sent[1]!.url)
+  end
+end

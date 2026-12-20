@@ -596,7 +596,8 @@ git and API.
 
 `.github/workflows/ci.yml` says what each step does; this is why.
 
-Its three leg jobs (`platform`, `checked`, `narrowing`) share their
+Its two leg jobs (`platform`, and `checked` with its two phases,
+`checked` and `narrowing`) share their
 first and last steps through three composite actions:
 `.github/actions/leg-setup` (the container, the pinned zig, the zig
 build outputs and the driver), `.github/actions/leg-verdicts` (the
@@ -651,7 +652,7 @@ branch's push runs nothing.
   branch's name alone. The run it skips takes 22 min (p50) of each
   batch's way to main.
 - **the merge queue** (`merge_group`) runs what a push to main runs:
-  every Linux leg and the checked and narrowing jobs. Each leg is two jobs
+  every Linux leg and both phases of the checked job. Each leg is two jobs
   at once, each booting the tree: `<leg>` (part `suite`) runs the native
   suite and its boundary, the darwin suite, the sandbox probe and the
   credential proofs; `<leg>-product` (part `product`) runs assemble, the
@@ -680,8 +681,8 @@ branch's push runs nothing.
 - **a push to main** runs all four legs whole, macOS among them (the
   native suite, the credential proofs, assemble, the regressions, the
   portable suite, the attestation and the product), the checked core's
-  whole suite (`checked`) and the whole suite on a checked run
-  (`narrowing`), and the gate compares the four products
+  whole suite and the whole suite on a checked run (the `checked`
+  job's two phases), and the gate compares the four products
   (`COSMIC_CI_PRODUCTS=4`). So each commit that lands is tested in full on
   every platform within about 25 min, where the queue ran only macOS's
   native suite. Its macOS job stands on the queue's macOS verdicts and
@@ -761,6 +762,11 @@ A leg's `product` and `portable` jobs read their leg's
 the portable suite keys a sealed test as the native suite does, so some
 11k of its 12.7k tests stand on the native suite's rows, and it runs the
 1.6k or so that run the portable artifact itself.
+Each checked and narrowing share takes in the same share's
+`queue-tried-verdicts-<job>` from its entry's base run
+(`driver.tl queue-base-run`). A test's share turns on its id alone
+(`internal/build/test.tl`'s `dealt`), so the same share holds the same
+tests.
 The queue's format job, where its check passed, seals the memo of the
 tree checks (the shared rows of `internal/build/check_memo.tl`, in the cache
 directory: `driver.tl checks-seal` keeps the rows the run used, in one
@@ -776,7 +782,7 @@ place of the entry it restored, so a pull request or a queue entry that
 boots soon after a merge takes them rather than compiling the tree from
 cold (about a minute).
 No other markers, products or verdicts reach main's push: the queue's
-product jobs and its checked and narrowing jobs relay nothing to it, so
+product jobs and its checked jobs relay nothing to it, so
 it runs those rows again.
 
 `COSMIC_CI_SAVES` is `true` only for a push to main and the scheduled runs,

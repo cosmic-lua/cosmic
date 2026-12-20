@@ -370,6 +370,20 @@ local function test_the_server_key_is_never_fetched_in_the_clear()
   end)
 end
 
+--- An `http` URL to a host that is not loopback would fetch the key in
+--- the clear: it is refused before any dial, by server_key and connect.
+local function test_an_http_url_off_loopback_needs_a_given_key()
+  Poll.run(function()
+    for _, url in ipairs({ "http://192.0.2.1", "http://control.test:8080", "http://[2001:db8::1]" }) do
+      local opts: Control.Options = { url = url, machine = TailKey.generate(), timeout_ns = Clock.seconds(2) }
+      local key, why = Control.server_key(opts)
+      assert(key == nil and why!.message:find("control_key", 1, true) ~= nil, why!.message)
+      local client, why2 = Control.connect(opts)
+      assert(client == nil and why2!.message:find("control_key", 1, true) ~= nil, why2!.message)
+    end
+  end)
+end
+
 --- A server that answers PINGs but never the map request fails the poll
 --- in the watchdog's time, as Go's watchdog covers the request too.
 local function test_an_unanswered_map_request_trips_the_watchdog()

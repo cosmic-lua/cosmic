@@ -131,6 +131,9 @@ local interface Sock
   endpoints: function(Sock): {Magicsock.Endpoint}
   --- The node's home DERP region, 0 before one is chosen.
   home_derp: function(Sock): integer
+  --- Datagrams this node dropped to keep to the rate each DERP region's
+  --- server set, by region id.
+  derp_drops: function(Sock): {integer: integer}
   --- Runs the socket, in a task of [`Poll.run`], until it is closed.
   run: function(Sock)
   --- Closes the socket; `run` ends.
@@ -148,6 +151,10 @@ local record Options
   --- The control server: `TS_CONTROL_URL` from the environment where
   --- nil, else `https://controlplane.tailscale.com`.
   control_url?: string
+  --- The control server's Noise key, from its `/key` where nil. An
+  --- `http` control URL to a host that is not loopback needs it (headscale
+  --- run in the clear): a key fetched in the clear could be anyone's.
+  control_key?: Key.Public
   --- Where the node keeps its keys: a directory ([`Store.dir`]) or a
   --- [`Store.State`]. Nil only for an ephemeral node, which then keeps
   --- them in memory; otherwise it raises.
@@ -168,7 +175,11 @@ local record Options
   --- Dials DERP servers over plain HTTP at their `DERPPort`, as Go's
   --- `TS_DEBUG_USE_DERP_HTTP` does: for a development server (`derper
   --- -dev`, headscale's embedded DERP). That variable, read as a
-  --- boolean, where nil.
+  --- boolean, where nil. Unsafe past a development setup: DERP frames
+  --- go unencrypted and the server unauthenticated, so anyone on the
+  --- path can read the node's DERP login, see who it talks to, and drop
+  --- or delay its packets (WireGuard still seals what they carry). The
+  --- node logs a warning when the variable turns it on.
   derp_http?: boolean
   --- Makes the socket that carries WireGuard's datagrams:
   --- [`Magicsock.new`] where nil. A test gives a stand-in that hands
@@ -466,7 +477,8 @@ local class Node is WebTailnet.Node
   --- `deadline` (nil for none); the register that waits for a person to
   --- visit a login URL waits until `person_deadline`.
   function login(self, deadline?: integer, person_deadline?: integer): (true) | (nil, Failure)
-    local client, why = self.connect({ url = self.control_url, machine = self.machine!, timeout_ns = left(deadline) })
+    local client, why = self.connect({ url = self.control_url, machine = self.machine!,
+      control_key = self.options.control_key, timeout_ns = left(deadline) })
     if client == nil then return nil, why end
     local old_node: Key.Public? = nil
     local function register(followup?: string): (Control.Registration) | (nil, Failure)
@@ -619,7 +631,13 @@ local class Node is WebTailnet.Node
       deliver = function(packet: string, _public: string) self:inbound(packet) end,
     })
     local derp_http = self.options.derp_http
-    if derp_http == nil then derp_http = env_bool("TS_DEBUG_USE_DERP_HTTP") end
+    if derp_http == nil then
+      derp_http = env_bool("TS_DEBUG_USE_DERP_HTTP")
+      if derp_http then
+        self.log("WARNING: TS_DEBUG_USE_DERP_HTTP is set: DERP goes over plain HTTP, unencrypted and " ..
+            "unauthenticated; unset it outside a development setup")
+      end
+    end
     local sock, why2 = self.make_sock({
       node = self.node_key!, disco = self.disco!, port = self.options.port, derp_http = derp_http,
       receive = function(datagram: string, endpoint: string, _public?: string)
@@ -783,6 +801,15 @@ local class Node is WebTailnet.Node
   --- The last network map control sent; nil before the first.
   function netmap(self): ControlMap.NetMap?
     return self.map
+  end
+
+  --- Datagrams this node dropped, unsent, to keep to the rate each DERP
+  --- region's server set, by region id ([`cosmic.tailnet.magicsock.Socket.derp_drops`]); none
+  --- before the node is up.
+  function derp_drops(self): {integer: integer}
+    local sock = self.sock
+    if sock == nil then return {} end
+    return sock:derp_drops()
   end
 
   --- Listens for TCP connections at `port` (1 to 65535) on each of the

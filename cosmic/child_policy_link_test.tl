@@ -8,19 +8,76 @@
 --- root's in a directory only root writes, are followed, and so are
 --- links beneath no grant.
 
+local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local ChildPolicy = require("internal.build.child_policy_fixture")
+local process = require("internal.cosmic.process")
+local test_child = require("internal.build.test_child")
+local testing = require("internal.cosmic.testing")
 
 --- As cosmic/child_policy_cap_test.tl: the temporary directory, and a
---- sandbox that nests.
+--- sandbox that nests, which also makes the user namespace of
+--- "root of a user namespace".
 Test.policy{
   env = { "TMPDIR" },
+  profiles = { "cosmic" },
   grants = { { calls = "nest" } },
   requires = { "nest" },
 }
+
+--- In a user namespace of its own that maps its user to root, where the
+--- files the test made read as root's, restricts itself to `args[1]` with
+--- the letters `args[2]` and to `args[3]` with `r`, and says
+--- `restrict=<done> <why>` and, once held, what `args[3]` reads, or
+--- `skip=<why>` where the namespace cannot be made. A worker held to a sandbox is not root and so cannot make
+--- the system's link; here it can. CLONE_NEWUSER 0x10000000.
+test_child.register("root of a user namespace", function(args: {string}): integer
+  local grant, letters, granted = args[1]!, args[2]!, args[3]!
+  local uid, gid = sys.getuid(), sys.getgid()
+  local shared, shared_why = testing.unshare(0x10000000)
+  if not shared then
+    print("skip=unshare: " .. tostring(shared_why))
+    return 0
+  end
+  local function wrote(path: string, text: string): boolean
+    local fd = sys.open(path, sys.O_WRONLY)
+    if fd == nil then return false end
+    local n = sys.write(fd, text)
+    local closed, _ = sys.close(fd)
+    return closed == true and n == #text
+  end
+  if not (wrote("/proc/self/setgroups", "deny") and wrote("/proc/self/uid_map", string.format("0 %d 1", uid)) and
+      wrote("/proc/self/gid_map", string.format("0 %d 1", gid))) then
+    print("skip=the namespace's id maps cannot be written")
+    return 0
+  end
+  local done, why = process.restrict_self({ grants = { { path = grant, access = letters },
+    { path = granted, access = "r" } }, promises = {}, rlimits = {} }, {})
+  print("restrict=" .. tostring(done) .. " " .. tostring(why))
+  if done then
+    local text, trouble = Fs.read(granted)
+    print("read=" .. (if text ~= nil then text else tostring(trouble) end))
+  end
+  return 0
+end)
+
+--- What "root of a user namespace" says for `grant` with `letters` and `granted`;
+--- the test skips where the namespace or Landlock is missing, and fails
+--- a held run on a leg that promises them.
+local function as_root(base: string, grant: string, letters: string, granted: string): string
+  local started = Test.cosmic(test_child.words(base, "cosmic.child_policy_link_test", "root of a user namespace",
+    { grant, letters, granted }), { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout" })
+  local result = assert(Child.run(started.argv, started.options))
+  local out = result.stdout or ""
+  assert(result.code == 0, tostring(result.code) .. ": " .. out)
+  local skip = out:match("skip=([^\n]*)")
+  if skip ~= nil then Test.skip(skip, "userns") end
+  if out:find("Landlock is not available", 1, true) ~= nil then Test.skip(out, "landlock") end
+  return out
+end
 
 local function test_a_link_beneath_a_writable_grant_is_not_followed(tmp: string)
   local at = ChildPolicy.nest_placed(tmp)
@@ -154,25 +211,54 @@ end
 --- beneath a grant that writes nothing. Beneath one that gives `c` they
 --- are refused, since a program held to it may have put them there.
 local function test_a_grant_that_writes_but_creates_nothing_plants_no_link(tmp: string)
-  -- The system's link: root's, in a directory only root writes.
-  if sys.geteuid() ~= 0 then Test.skip("only root makes a link the system's") end
-  local at = ChildPolicy.nest_placed(tmp)
-  local work = at.work .. "/written"
+  -- The system's link, root's in a directory only root writes, made as
+  -- root of a user namespace of the test's own: it leads out of the
+  -- grant, so only the system's is followed.
+  local base = assert(sys.realpath(tmp))
+  local work = base .. "/own"
   assert(Fs.mkdirs(work .. "/etc"))
-  assert(Fs.mkdirs(work .. "/usr"))
-  assert(Fs.write(work .. "/usr/f", "real\n"))
-  assert(sys.symlink("../usr", work .. "/etc/lib"))
-  -- Writable by the user a root caller's program runs as, which the
-  -- grant's `w` asks; `etc`, which holds the link, by root alone.
-  assert(sys.chmod(work, 0x1ff))
+  assert(Fs.mkdirs(base .. "/outside/usr"))
+  assert(Fs.write(base .. "/outside/usr/f", "real\n"))
+  assert(sys.symlink("../../outside/usr", work .. "/etc/lib"))
   assert(sys.chmod(work .. "/etc", 0x1ed))
-  local function grants(letters: string): {Sandbox.Grant}
-    return { { path = at.probe, letters = "rx" }, { path = at.work, letters = "r" },
-      { path = work, letters = letters }, { path = work .. "/etc/lib/f", letters = "r" } }
+  local f = work .. "/etc/lib/f"
+  for _, letters in ipairs({ "r", "rw" }) do
+    local held = as_root(base, work, letters, f)
+    assert(held:find("restrict=true", 1, true) ~= nil and held:find("read=real\n", 1, true) ~= nil,
+      letters .. ": " .. held)
   end
-  local read = ChildPolicy.under(at.probe, { grants = grants("rw") }, at.work, { "cat", work .. "/usr/f" })
-  assert(read.code == 0 and read.said == "real\n", tostring(read.code) .. ": " .. read.said)
-  local why = ChildPolicy.refused(at.probe, { grants = grants("rwc") }, at.work)
-  assert(why:find("reached through link " .. work .. "/etc/lib, beneath grant " .. work .. ", which gives c", 1, true) ~=
-      nil, why)
+  local refused = as_root(base, work, "rwc", f)
+  assert(refused:find("reached through link " .. work .. "/etc/lib, beneath grant " .. work .. ", which gives c", 1,
+    true) ~= nil, refused)
+  -- Not where another may write the link's directory, as in /tmp: a
+  -- root-owned link may be moved there.
+  assert(sys.chmod(work .. "/etc", 0x1ff))
+  for _, letters in ipairs({ "r", "rw" }) do
+    local moved = as_root(base, work, letters, f)
+    assert(moved:find("reached through link " .. work .. "/etc/lib, which leads out of grant " .. work, 1, true) ~=
+        nil, letters .. ": " .. moved)
+  end
+  -- A host root's start, whose program runs as a user of the pool, also
+  -- follows the system's link.
+  if sys.geteuid() == 0 then
+    local at = ChildPolicy.nest_placed(tmp)
+    local written = at.work .. "/written"
+    assert(Fs.mkdirs(written .. "/etc"))
+    assert(Fs.mkdirs(written .. "/usr"))
+    assert(Fs.write(written .. "/usr/f", "real\n"))
+    assert(sys.symlink("../usr", written .. "/etc/lib"))
+    -- Writable by the user a root caller's program runs as, which the
+    -- grant's `w` asks; `etc`, which holds the link, by root alone.
+    assert(sys.chmod(written, 0x1ff))
+    assert(sys.chmod(written .. "/etc", 0x1ed))
+    local function grants(letters: string): {Sandbox.Grant}
+      return { { path = at.probe, letters = "rx" }, { path = at.work, letters = "r" },
+        { path = written, letters = letters }, { path = written .. "/etc/lib/f", letters = "r" } }
+    end
+    local read = ChildPolicy.under(at.probe, { grants = grants("rw") }, at.work, { "cat", written .. "/usr/f" })
+    assert(read.code == 0 and read.said == "real\n", tostring(read.code) .. ": " .. read.said)
+    local why = ChildPolicy.refused(at.probe, { grants = grants("rwc") }, at.work)
+    assert(why:find("reached through link " .. written .. "/etc/lib, beneath grant " .. written .. ", which gives c", 1, true) ~=
+        nil, why)
+  end
 end

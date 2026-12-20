@@ -4,9 +4,10 @@
 
 local AllowedIps = require("cosmic.tailnet.wireguard.allowedips")
 local Codec = require("cosmic.codec")
+local Ip = require("internal.cosmic.ip")
 
 local function prefix(text: string): AllowedIps.Prefix
-  return (assert(AllowedIps.prefix(text), text))
+  return (assert(Ip.prefix(text), text))
 end
 
 local function address(text: string): string
@@ -47,12 +48,12 @@ local function test_host_bits_are_zeroed_and_bad_text_refused()
   assert(prefix("100.64.1.255/10").bits == 10)
   assert(prefix("10.0.0.1").bits == 32 and prefix("::1").bits == 128)
   assert(Codec.hex(prefix("fd7a:115c:a1e0:ab12::1/52").bytes) == "fd7a115ca1e0a0000000000000000000")
-  assert(AllowedIps.prefix("10.0.0.0/33") == nil)
-  assert(AllowedIps.prefix("::/129") == nil)
-  assert(AllowedIps.prefix("10.0.0.0/") == nil)
-  assert(AllowedIps.prefix("example.com/8") == nil)
-  assert(AllowedIps.prefix("10.0.0.0/0008") == nil)
-  assert(AllowedIps.contains(prefix("10.0.0.0/8"), address("10.255.0.1")))
-  assert(not AllowedIps.contains(prefix("10.0.0.0/8"), address("11.0.0.1")))
-  assert(not AllowedIps.contains(prefix("::/0"), address("10.0.0.1")))
+  assert(Ip.prefix("10.0.0.0/33") == nil)
+  assert(Ip.prefix("::/129") == nil)
+  assert(Ip.prefix("10.0.0.0/") == nil)
+  assert(Ip.prefix("example.com/8") == nil)
+  assert(Ip.prefix("10.0.0.0/0008") == nil)
+  assert(Ip.contains(prefix("10.0.0.0/8"), address("10.255.0.1")))
+  assert(not Ip.contains(prefix("10.0.0.0/8"), address("11.0.0.1")))
+  assert(not Ip.contains(prefix("::/0"), address("10.0.0.1")))
 end

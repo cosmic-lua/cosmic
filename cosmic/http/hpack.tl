@@ -265,9 +265,14 @@ local function integer_bytes(n: integer, prefix: integer, flags: integer): strin
   return table.concat(out)
 end
 
---- A dynamic table: entries newest last, so the newest is index 1.
+--- A dynamic table: entries from `first` to `last`, newest last, so
+--- the newest is index 1. Eviction moves `first` up and copies what is
+--- kept down only once as many slots are dropped as kept, so that each
+--- entry is copied a bounded number of times, not once per add.
 local record Table
-  mut entries: mut {Hpack.Field}
+  mut entries: mut {integer: Hpack.Field}
+  mut first: integer
+  mut last: integer
   mut size: integer
   mut max: integer
 end
@@ -279,18 +284,19 @@ end
 --- Drops the oldest entries until the table fits `max`.
 local function evict(t: Table)
   local entries = t.entries
-  local drop = 0
   while t.size > t.max do
-    drop = drop + 1
-    local e = entries[drop]!
+    local e = entries[t.first]!
+    entries[t.first] = nil
+    t.first = t.first + 1
     t.size = t.size - entry_size(e.name, e.value)
   end
-  if drop > 0 then
-    local kept: mut {Hpack.Field} = {}
-    for i = drop + 1, #entries do
-      kept[#kept + 1] = entries[i]!
+  local count = t.last - t.first + 1
+  if t.first > 16 and t.first > count then
+    local kept: mut {integer: Hpack.Field} = {}
+    for i = 1, count do
+      kept[i] = entries[t.first + i - 1]!
     end
-    t.entries = kept
+    t.entries, t.first, t.last = kept, 1, count
   end
 end
 
@@ -299,19 +305,19 @@ end
 local function add(t: Table, name: string, value: string)
   local size = entry_size(name, value)
   if size > t.max then
-    t.entries = {}
+    t.entries, t.first, t.last = {}, 1, 0
     t.size = 0
     return
   end
   t.size = t.size + size
-  local entries: mut {Hpack.Field} = t.entries
-  entries[#entries + 1] = { name = name, value = value }
+  t.last = t.last + 1
+  t.entries[t.last] = { name = name, value = value }
   evict(t)
 end
 
 local function listed(t: Table): {Hpack.Field}
   local out: mut {Hpack.Field} = {}
-  for i = #t.entries, 1, -1 do
+  for i = t.last, t.first, -1 do
     local e = t.entries[i]!
     out[#out + 1] = { name = e.name, value = e.value }
   end
@@ -352,12 +358,11 @@ local class HpackEncoder is Hpack.Encoder
       local exact = static_pair[name .. "\0" .. value]
       local named = static_name[name]
       if exact == nil or named == nil then
-        local entries = t.entries
-        local count = #entries
-        for i = count, 1, -1 do
+        local entries, last = t.entries, t.last
+        for i = last, t.first, -1 do
           local e = entries[i]!
           if e.name == name then
-            local index = STATIC_COUNT + count - i + 1
+            local index = STATIC_COUNT + last - i + 1
             if named == nil then named = index end
             if e.value == value and exact == nil then
               exact = index
@@ -406,7 +411,7 @@ function Hpack.encoder(opts?: Hpack.EncoderOptions): Hpack.Encoder
   local max = o.max_size or DEFAULT_TABLE_SIZE
   if max < 0 then error("hpack: max_size must not be negative", 2) end
   local e: HpackEncoder = {
-    table_ = { entries = {}, size = 0, max = math.min(max, DEFAULT_TABLE_SIZE) },
+    table_ = { entries = {}, first = 1, last = 0, size = 0, max = math.min(max, DEFAULT_TABLE_SIZE) },
     huffman = o.huffman or "shorter",
     own_max = max,
     least = nil,
@@ -476,10 +481,9 @@ local class HpackDecoder is Hpack.Decoder
       if index >= 1 and index <= STATIC_COUNT then
         return { name = STATIC_NAMES[index]!, value = STATIC_VALUES[index] or "" }
       end
-      local entries = t.entries
       local back = index - STATIC_COUNT
-      if back < 1 or back > #entries then return nil end
-      return entries[#entries - back + 1]!
+      if back < 1 or back > t.last - t.first + 1 then return nil end
+      return t.entries[t.last - back + 1]!
     end
 
     while at <= stop do
@@ -559,7 +563,7 @@ function Hpack.decoder(opts?: Hpack.DecoderOptions): Hpack.Decoder
   local max = o.max_size or DEFAULT_TABLE_SIZE
   if max < 0 then error("hpack: max_size must not be negative", 2) end
   local d: HpackDecoder = {
-    table_ = { entries = {}, size = 0, max = max },
+    table_ = { entries = {}, first = 1, last = 0, size = 0, max = max },
     max_size = max,
     max_list = o.max_list_bytes or DEFAULT_LIST_BYTES,
   }

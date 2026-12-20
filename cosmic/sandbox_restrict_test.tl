@@ -379,6 +379,48 @@ say("read", reads(%q))
   end
 end
 
+--- A relative grant is walked from / through the working directory's
+--- real path, so a grant above that directory is met on the way: beneath
+--- one that gives `c`, a link the relative grant is reached through is
+--- refused, as it is for the grant spelled absolute. As written, the walk
+--- began at the working directory and met no grant above it, so the
+--- link was followed out of the writable grant. [`Sandbox.restrict`]
+--- names every path absolute first, so the case asks the kernel's
+--- restriction itself, which a relative grant reaches.
+local function test_a_relative_grant_meets_a_writable_grant_above_the_working_directory(tmp: string)
+  local real = assert(sys.realpath(tmp))
+  assert(Fs.mkdirs(tmp .. "/w/sub"))
+  assert(Fs.mkdirs(tmp .. "/secret"))
+  assert(Fs.write(tmp .. "/secret/key", "TOPSECRET"))
+  assert(sys.symlink(real .. "/secret", tmp .. "/w/sub/tools"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.sandbox_restrict_fake"))
+  local result = assert(Child.run({ probe, "restrict-relative", real .. "/w/sub", real .. "/w", "tools",
+    real .. "/secret/key" }, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout" }))
+  local said = assert(result.stdout)
+  if said:find("Landlock is not available", 1, true) ~= nil then Test.skip(said) end
+  assert(said:find("^restrict=false") ~= nil and said:find("reached through link " .. real .. "/w/sub/tools", 1,
+    true) ~= nil, said)
+  assert(said:find("TOPSECRET", 1, true) == nil, said)
+end
+
+--- [`Sandbox.held`] names a restriction's caps beside its paths, so a
+--- program that asks what it is held to (the agent worker tells a write
+--- refused under a cap as held) sees the cap, a relative one made
+--- absolute against the directory the call was made in.
+local function test_held_names_a_restrictions_caps(tmp: string)
+  local real = assert(sys.realpath(tmp))
+  assert(Fs.mkdirs(tmp .. "/data/.git"))
+  local said = Restrict.in_child(string.format("assert(sys.chdir(%q))\n", real) .. restricted(
+    string.format("{ grants = { { path = %q, letters = \"rw\" }, { at_most = \"data\", letters = \"r\" } } }",
+      real .. "/data/.git"), string.format([[
+assert(sys.chdir(%q))
+local held = assert(Sandbox.held())
+for _, cap in ipairs(Sandbox.caps(held)) do say("cap", cap.at_most, cap.letters) end
+]], real .. "/data")))
+  assert(said.lines["restrict"] == "true ", said.raw)
+  assert(said.lines["cap"] == real .. "/data r", said.raw)
+end
+
 --- A limit a later restriction lowers asks for setrlimit, which the first
 --- filter allows where the process cannot raise a hard limit.
 local function test_a_later_limit_is_lowered_under_the_filter()

@@ -227,7 +227,8 @@ end
 --- `queue-tried-verdicts-<job>`, and one whose suite passed left them as
 --- `queue-verdicts-<leg>` for main's push; a checked shard and the
 --- narrowing suite upload theirs as `queue-tried-verdicts-<job>` whether
---- they pass or fail.
+--- they pass or fail, which the same share of the entries built on that
+--- run reads too ([`QueueVerdicts.find_base`]).
 ---
 --- Only a try built on main with this try's change. A merge-queue commit
 --- holds the entries queued ahead of it too, and an entry dropped from the
@@ -252,7 +253,7 @@ end
 --- TODO: upload the rows a release leg's product, portable and
 --- regressions parts used where they pass too, so the next try and the
 --- next entry rerun none of the tests that run the portable artifact,
---- once a day of the checked and narrowing jobs' uploads shows what one
+--- once a day of the checked job's uploads shows what one
 --- costs (a leg's `queue-verdicts` is some 44 MB).
 
 --- How many of the newest failed merge-queue runs are read for the pull
@@ -287,9 +288,10 @@ local function under(host: Github.Host, repository: string, sha: string, head: s
 end
 
 --- Whether commit `sha` is on main in `repository`: main is it or is
---- ahead of it. False where GitHub does not say.
+--- ahead of it. False where GitHub does not say. The branch is named by
+--- its full ref, which no tag named main can answer.
 local function on_main(host: Github.Host, repository: string, sha: string): boolean
-  return under(host, repository, sha, "main")
+  return under(host, repository, sha, "refs/heads/main")
 end
 
 --- What a comparison's changed file is read for.

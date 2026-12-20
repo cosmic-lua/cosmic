@@ -526,13 +526,47 @@ local function git_ref(p: Prerelease.Publish, path: string): GitRef
   return ref
 end
 
+--- How many times the tag's ref is read before its 404 fails the
+--- publish; the waits between grow by 2 s, 20 s in all.
+local TAG_READS <const> = 5
+
+--- The tag's ref, read from the API. GitHub may answer a read of a ref it
+--- has just made with a 404 for a moment (run 48489454491), and a read
+--- after one that found it may 404 again: each read of the tag is tried
+--- again while it answers 404, up to TAG_READS times. Any status but 2xx and 404 raises,
+--- as does a 404 on every read.
+local function tag_ref(p: Prerelease.Publish): GitRef
+  local tag = tag_of(p)
+  local path = "repos/" .. p.repository .. "/git/ref/tags/" .. tag
+  for try = 1, TAG_READS do
+    local reply, why = GithubApi.request(p.client, "GET", path)
+    assert(reply ~= nil, why)
+    if reply.status ~= 404 then
+      assert(reply.status >= 200 and reply.status <= 299,
+        "GET " .. path .. " failed (HTTP status " .. tostring(reply.status) .. ")")
+      local ref, trouble = GIT_REF:decode_into(reply.body)
+      assert(ref ~= nil, "GET " .. path .. ": " .. trouble)
+      return ref
+    end
+    assert(try < TAG_READS, tag .. ": each read of " .. path .. " answered 404 (" ..
+        tostring(TAG_READS) .. " reads)")
+    local wait = p.wait
+    if wait ~= nil then
+      wait(Clock.seconds(try * 2))
+    else
+      assert(Clock.sleep(Clock.seconds(try * 2)))
+    end
+  end
+  error("unreachable")
+end
+
 --- The tag names the commit being published. It is resolved as a tag,
 --- through git/ref/tags/, and not by commits/<name>, which would also
 --- take a branch of that name; an annotated tag is peeled to the commit
 --- it tags.
 local function verify_tag(p: Prerelease.Publish)
   local tag = tag_of(p)
-  local ref = git_ref(p, "repos/" .. p.repository .. "/git/ref/tags/" .. tag)
+  local ref = tag_ref(p)
   assert(ref.ref == "refs/tags/" .. tag, tag .. ": the API answered another ref")
   local sha, kind = target(ref.object, tag)
   -- A tag may tag a tag; a chain longer than this is no release tag.
@@ -570,7 +604,8 @@ local function workflows_moved(p: Prerelease.Publish): boolean
   assert(repo ~= nil, "GET " .. path .. ": " .. why)
   local branch = repo.default_branch
   assert(branch is string, p.repository .. " names no default branch")
-  local compare_path = "repos/" .. p.repository .. "/compare/" .. p.commit .. "..." .. branch
+  -- The branch's full ref: a tag of the same name would answer its short one.
+  local compare_path = "repos/" .. p.repository .. "/compare/" .. p.commit .. "...refs/heads/" .. branch
   local compare, trouble = COMPARISON:decode_into(api_object(p, compare_path))
   assert(compare ~= nil, "GET " .. compare_path .. ": " .. trouble)
   local files = compare.files
@@ -595,10 +630,6 @@ end
 -- TODO: publish with a token that holds the `workflows` permission (a
 -- GitHub App's installation token, kept as a secret) rather than
 -- GITHUB_TOKEN, so such a commit is tagged too, and drop the skip.
---- How many times a tag just made is read before its 404 fails the
---- publish; the waits between grow by 2 s, 20 s in all.
-local TAG_READS <const> = 5
-
 local function ensure_tag(p: Prerelease.Publish): boolean
   local tag = tag_of(p)
   if not api_probe(p, "repos/" .. p.repository .. "/git/ref/tags/" .. tag) then
@@ -606,8 +637,10 @@ local function ensure_tag(p: Prerelease.Publish): boolean
     local made, why = GithubApi.request(p.client, "POST", path,
       { ref = "refs/tags/" .. tag, sha = p.commit })
     assert(made ~= nil, why)
-    -- Another run of the key made it meanwhile.
-    local raced = p.any_commit == true and made.status == 422 and
+    -- Another run made it meanwhile, or the probe above read a tag that
+    -- is there as a 404 for a moment: verify_tag below holds it to the
+    -- commit (to some commit, for a vendor bundle's tag).
+    local raced = made.status == 422 and
       made.body:find("Reference already exists", 1, true) ~= nil
     if (made.status < 200 or made.status > 299) and not raced then
       if made.status == 403 and
@@ -618,20 +651,8 @@ local function ensure_tag(p: Prerelease.Publish): boolean
       error("POST " .. path .. " ref=refs/tags/" .. tag .. " failed (HTTP status " ..
           tostring(made.status) .. ")", 0)
     end
-    -- GitHub may answer a read of a ref it has just made with a 404 for a
-    -- moment (run 48489454491): read it until it is there, a few times.
-    local ref_path = "repos/" .. p.repository .. "/git/ref/tags/" .. tag
-    for try = 1, TAG_READS do
-      if api_probe(p, ref_path) then break end
-      assert(try < TAG_READS, tag .. ": made, but each read of " .. ref_path .. " answered 404 (" ..
-          tostring(TAG_READS) .. " reads)")
-      local wait = p.wait
-      if wait ~= nil then
-        wait(Clock.seconds(try * 2))
-      else
-        assert(Clock.sleep(Clock.seconds(try * 2)))
-      end
-    end
+    -- A read of the ref just made may 404 for a moment: verify_tag
+    -- reads it until it is there.
   end
   verify_tag(p)
   return true

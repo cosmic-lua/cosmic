@@ -778,12 +778,232 @@ static bool climbs (const char *target) {
   return false;
 }
 
-/* Every grant among `count`, written to `writers`, which has room for
- * `count`, sorted by the file it names: how many. Each is told by its
- * index and by that file (device and inode; a grant whose file cannot be
- * read is left out), so a walk meets it by whatever name the walk
- * reaches it ([`cosmic_grant_open`]), and by whether it writes: its
- * `flags` hold `mask`. Under Landlock that is `c` alone: a grant that
+/* Grants by path, for [`meet`]'s search by the name a walk reached. */
+static int grant_name_order (const void *a, const void *b) {
+  const struct grant_writer *x = a, *y = b;
+  return strcmp(x->name, y->name);
+}
+
+/* Whether `path` is absolute and clean: no empty, `.` or `..` name, and
+ * no slash at its end but for / itself. */
+static bool clean_absolute (const char *path) {
+  if (path[0] != '/') return false;
+  if (path[1] == '\0') return true;
+  for (const char *at = path; *at != '\0';) {
+    at++;
+    size_t length = strcspn(at, "/");
+    if (length == 0 || (length == 1 && at[0] == '.') || (length == 2 && at[0] == '.' && at[1] == '.'))
+      return false;
+    at += length;
+  }
+  return true;
+}
+
+/* A line of /proc/self/mountinfo: its mount id, its device
+ * (`major:minor`), the directory of that device it shows (`root`) and
+ * where (`point`), both with their octal escapes read. */
+struct mount_line {
+  uint64_t id;
+  char dev[32];
+  char *root;
+  char *point;
+};
+
+/* `text` with mountinfo's octal escapes (`\040` a space) read, in place. */
+static void mount_unescape (char *text) {
+  char *to = text;
+  for (char *at = text; *at != '\0'; at++) {
+    if (at[0] == '\\' && at[1] >= '0' && at[1] <= '3' && at[2] >= '0' && at[2] <= '7' && at[3] >= '0' &&
+        at[3] <= '7') {
+      *to++ = (char)((at[1] - '0') * 64 + (at[2] - '0') * 8 + (at[3] - '0'));
+      at += 3;
+    } else {
+      *to++ = *at;
+    }
+  }
+  *to = '\0';
+}
+
+/* Whether `path` is `outer` or beneath it, both absolute and clean. */
+static bool within_path (const char *path, const char *outer) {
+  size_t length = strlen(outer);
+  if (length == 1) return path[0] == '/';
+  return strncmp(path, outer, length) == 0 && (path[length] == '\0' || path[length] == '/');
+}
+
+/* This process's mounts, read from /proc/self/mountinfo into `*lines`
+ * (their text in `*text`, which the caller frees with them): how many,
+ * -1 where it cannot be read, or -2 for no memory. */
+static int mounts_read (struct mount_line **lines, char **text) {
+  *lines = NULL;
+  *text = NULL;
+  FILE *file = fopen("/proc/self/mountinfo", "re");
+  if (file == NULL) return -1;
+  size_t used = 0, room = 16384;
+  char *buffer = cosmic_malloc(room);
+  while (buffer != NULL) {
+    size_t got = fread(buffer + used, 1, room - used - 1, file);
+    used += got;
+    if (used + 1 < room) break;
+    room *= 2;
+    char *grown = cosmic_realloc(buffer, room);
+    if (grown == NULL) cosmic_free(buffer);
+    buffer = grown;
+  }
+  bool unread = buffer != NULL && ferror(file);
+  fclose(file);
+  if (buffer == NULL) return -2;
+  if (unread) {
+    cosmic_free(buffer);
+    return -1;
+  }
+  buffer[used] = '\0';
+  int count = 0;
+  for (size_t k = 0; k < used; k++) count += buffer[k] == '\n';
+  struct mount_line *out = cosmic_malloc((size_t)(count > 0 ? count : 1) * sizeof *out);
+  if (out == NULL) {
+    cosmic_free(buffer);
+    return -2;
+  }
+  int found = 0;
+  char *save = NULL;
+  for (char *line = strtok_r(buffer, "\n", &save); line != NULL && found < count; line = strtok_r(NULL, "\n", &save)) {
+    char *fields[5];
+    char *word_save = NULL;
+    int n = 0;
+    for (char *word = strtok_r(line, " ", &word_save); word != NULL && n < 5; word = strtok_r(NULL, " ", &word_save))
+      fields[n++] = word;
+    if (n < 5 || strlen(fields[2]) >= sizeof out[found].dev) continue;
+    out[found].id = strtoull(fields[0], NULL, 10);
+    memcpy(out[found].dev, fields[2], strlen(fields[2]) + 1);
+    mount_unescape(fields[3]);
+    mount_unescape(fields[4]);
+    out[found].root = fields[3];
+    out[found].point = fields[4];
+    found++;
+  }
+  *lines = out;
+  *text = buffer;
+  return found;
+}
+
+static int grant_mount_order (const void *a, const void *b) {
+  const struct grant_mount *x = a, *y = b;
+  return (x->id > y->id) - (x->id < y->id);
+}
+
+/* The mounts that show a directory beneath a grant of `named` (absolute,
+ * clean) at another name: a bind of it, whose root on the device lies
+ * beneath the directory the grant names on that device. Each grant is
+ * placed on the mount its path lies in (the longest point; the later of
+ * two at one point), and its directory there is that mount's root and
+ * the rest of the path, its path read through its links first. A mount
+ * beneath two grants is told with the one that writes, else the deeper.
+ * Where no mount shows a directory other than its device's root, which
+ * a bind of a subdirectory does, there is none to tell, and nothing more
+ * is read. Where /proc cannot tell (no /proc, a root made by a plain
+ * chroot), or the kernel gives no mount id (STATX_MNT_ID, Linux 5.8), a
+ * walk meets a grant only at its root's file or path, as before; so it
+ * does where a mount the list names is hidden by a later one. */
+static int grant_mounts (const struct grant_writer *named, int names, struct grant_set *set) {
+  set->mounts = NULL;
+  set->mount_count = 0;
+  if (names == 0) return 0;
+  struct mount_line *lines;
+  char *text;
+  int count = mounts_read(&lines, &text);
+  if (count == -2) return ENOMEM;
+  if (count < 0) return 0;
+  bool binds = false;
+  for (int m = 0; m < count; m++) binds = binds || strcmp(lines[m].root, "/") != 0;
+  if (!binds) {
+    cosmic_free(lines);
+    cosmic_free(text);
+    return 0;
+  }
+  /* Each grant's mount and its directory on that mount's device. */
+  int *mount_of_grant = cosmic_malloc((size_t)names * sizeof *mount_of_grant);
+  char **grant_dir = cosmic_calloc((size_t)names, sizeof *grant_dir);
+  struct grant_mount *out = cosmic_malloc((size_t)(count > 0 ? count : 1) * sizeof *out);
+  int failure = mount_of_grant == NULL || grant_dir == NULL || out == NULL ? ENOMEM : 0;
+  for (int g = 0; !failure && g < names; g++) {
+    char real[PATH_MAX];
+    const char *path = realpath(named[g].name, real) != NULL ? real : named[g].name;
+    int best = -1;
+    for (int m = 0; m < count; m++) {
+      if (within_path(path, lines[m].point) && (best < 0 || strlen(lines[m].point) >= strlen(lines[best].point)))
+        best = m;
+    }
+    mount_of_grant[g] = best;
+    if (best < 0) continue;
+    const char *point = lines[best].point, *root = lines[best].root;
+    const char *rest = strcmp(point, "/") == 0 ? path : path + strlen(point);
+    if (strcmp(rest, "/") == 0) rest = "";
+    size_t size = strlen(root) + strlen(rest) + 2;
+    grant_dir[g] = cosmic_malloc(size);
+    if (grant_dir[g] == NULL) {
+      failure = ENOMEM;
+      break;
+    }
+    if (rest[0] == '\0') snprintf(grant_dir[g], size, "%s", root);
+    else if (strcmp(root, "/") == 0) snprintf(grant_dir[g], size, "%s", rest);
+    else snprintf(grant_dir[g], size, "%s%s", root, rest);
+  }
+  int found = 0;
+  for (int m = 0; !failure && m < count; m++) {
+    int chosen = -1;
+    for (int g = 0; g < names; g++) {
+      int own = mount_of_grant[g];
+      if (own < 0 || grant_dir[g] == NULL || strcmp(lines[own].dev, lines[m].dev) != 0 ||
+          strcmp(lines[m].root, grant_dir[g]) == 0 || !within_path(lines[m].root, grant_dir[g]))
+        continue;
+      if (chosen < 0 || (named[g].writes && !named[chosen].writes) ||
+          (named[g].writes == named[chosen].writes && strlen(grant_dir[g]) > strlen(grant_dir[chosen])))
+        chosen = g;
+    }
+    if (chosen >= 0)
+      out[found++] = (struct grant_mount){ .id = lines[m].id, .index = named[chosen].index,
+      .writes = named[chosen].writes };
+  }
+  if (grant_dir != NULL)
+    for (int g = 0; g < names; g++) cosmic_free(grant_dir[g]);
+  cosmic_free(grant_dir);
+  cosmic_free(mount_of_grant);
+  cosmic_free(lines);
+  cosmic_free(text);
+  if (failure || found == 0) {
+    cosmic_free(out);
+    return failure;
+  }
+  qsort(out, (size_t)found, sizeof *out, grant_mount_order);
+  set->mounts = out;
+  set->mount_count = found;
+  return 0;
+}
+
+void cosmic_grant_set_free (struct grant_set *set) {
+  cosmic_free(set->mounts);
+  set->mounts = NULL;
+  set->mount_count = 0;
+}
+
+/* Every grant among `count`, told in `set` from `writers`, which has
+ * room for twice `count`: first sorted by the file it names, then those
+ * whose path is absolute and clean sorted by that path. Each is told by
+ * its index and by that file (device and inode; a grant whose file
+ * cannot be read is left out of the first), so a walk meets it by
+ * whatever name the walk reaches it ([`cosmic_grant_open`]), and by its
+ * path, so a walk meets it there too where its directory was swapped for
+ * another between the stat here and the walk (a program an earlier
+ * sandbox held to the directory it is in may rename it): its rule is on
+ * the file the grant's own walk reaches, and what is beneath its name is
+ * beneath it. A relative path, or one not clean, is met by its file
+ * alone: callers pass the clean absolute paths a policy merge gives.
+ * And by the mounts that show a directory beneath it at another name
+ * ([`grant_mounts`]): a walk that enters one is beneath the grant.
+ * Returns 0, or ENOMEM; the caller frees `set` with
+ * [`cosmic_grant_set_free`].
+ * And by whether it writes: its `flags` hold `mask`. Under Landlock that is `c` alone: a grant that
  * gives `w` and not `c` makes, renames and removes nothing, so it plants
  * no link (a writable bind, which the kernel does not split so, is a
  * writer whatever its letters). The root does not write
@@ -791,28 +1011,35 @@ static bool climbs (const char *target) {
  * there moves any file it reaches beneath a nested grant by itself, so a
  * link it plants gives it nothing. */
 int cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsigned mask, unsigned root_mask,
-                          int count, struct grant_writer *writers) {
+                          int count, struct grant_writer *writers, struct grant_set *set) {
   int found = 0;
+  struct grant_writer *named = writers + count;
+  int names = 0;
   for (int j = 0; j < count; j++) {
+    bool writes = (flags[j] & mask) != 0 && !((flags[j] & root_mask) != 0 && paths[j][strspn(paths[j], "/")] == '\0');
+    const char *name = clean_absolute(paths[j]) ? paths[j] : NULL;
+    if (name != NULL)
+      named[names++] = (struct grant_writer){ .index = j, .writes = writes, .name = name };
     struct stat st;
     if (stat(paths[j], &st) != 0) continue;
-    writers[found].index = j;
-    writers[found].writes = (flags[j] & mask) != 0 &&
-                            !((flags[j] & root_mask) != 0 && paths[j][strspn(paths[j], "/")] == '\0');
-    writers[found].dev = st.st_dev;
-    writers[found].ino = st.st_ino;
+    writers[found] = (struct grant_writer){ .index = j, .writes = writes, .dev = st.st_dev, .ino = st.st_ino,
+      .name = name };
     found++;
   }
   qsort(writers, (size_t)found, sizeof *writers, grant_file_order);
-  return found;
+  qsort(named, (size_t)names, sizeof *named, grant_name_order);
+  *set = (struct grant_set){ .file = writers, .files = found, .name = named, .names = names };
+  return grant_mounts(named, names, set);
 }
 
-/* Meets the file `st` on a walk of grant `i`: where it is the file of a
- * grant other than `i`, `way` is beneath that grant -- held, beneath the
- * first that writes; else granted, beneath the innermost. */
-static void meet (struct grant_way *way, const struct grant_writer *writers, int writer_count, int i,
-                  const struct stat *st) {
-  int low = 0, high = writer_count;
+/* Meets the file `st`, reached by the real path `walked`, on a walk of
+ * grant `i`: where it is the file of a grant other than `i`, or that
+ * grant's path, `way` is beneath that grant -- held, beneath the first
+ * that writes; else granted, beneath the innermost. */
+static void meet (struct grant_way *way, const struct grant_set *set, int i, const struct stat *st,
+                  const char *walked) {
+  const struct grant_writer *writers = set->file;
+  int low = 0, high = set->files;
   while (low < high) {
     int middle = low + (high - low) / 2;
     const struct grant_writer *w = &writers[middle];
@@ -823,7 +1050,7 @@ static void meet (struct grant_way *way, const struct grant_writer *writers, int
   }
   int found = -1;
   bool writes = false;
-  for (int k = low; k < writer_count && writers[k].dev == st->st_dev && writers[k].ino == st->st_ino; k++) {
+  for (int k = low; k < set->files && writers[k].dev == st->st_dev && writers[k].ino == st->st_ino; k++) {
     if (writers[k].index == i) {
       way->skipped = true;
       continue;
@@ -833,12 +1060,60 @@ static void meet (struct grant_way *way, const struct grant_writer *writers, int
       writes = writers[k].writes;
     }
   }
+  const char *name = walked[0] == '\0' ? "/" : walked;
+  const struct grant_writer *named = set->name;
+  low = 0;
+  high = set->names;
+  while (low < high) {
+    int middle = low + (high - low) / 2;
+    if (strcmp(named[middle].name, name) < 0)
+      low = middle + 1;
+    else
+      high = middle;
+  }
+  for (int k = low; k < set->names && strcmp(named[k].name, name) == 0; k++) {
+    if (named[k].index == i) {
+      way->skipped = true;
+      continue;
+    }
+    if (found < 0 || (named[k].writes && !writes)) {
+      found = named[k].index;
+      writes = named[k].writes;
+    }
+  }
   if (found < 0 || way->held) return;
   way->held = writes;
   way->granted = true;
   way->index = found;
   way->dev = st->st_dev;
   way->ino = st->st_ino;
+}
+
+/* Meets the mount `id` a walk of grant `i` entered: where it shows a
+ * directory beneath another grant ([`grant_mounts`]), `way` is beneath
+ * that grant, as [`meet`] holds a grant met by its file or path. */
+static void meet_mount (struct grant_way *way, const struct grant_set *set, int i, uint64_t id) {
+  struct grant_mount key = { .id = id };
+  const struct grant_mount *found = bsearch(&key, set->mounts, (size_t)set->mount_count, sizeof key, grant_mount_order);
+  if (found == NULL) return;
+  if (found->index == i) {
+    way->skipped = true;
+    return;
+  }
+  /* Held stays held; a grant met already stays, unless this one writes. */
+  if (way->held || (way->granted && !found->writes)) return;
+  /* The way is beneath the grant's own directory, met by its file, which
+   * an absolute link's target is to pass through: not the mount's root.
+   * A grant whose file was not read is not met. */
+  for (int k = 0; k < set->files; k++) {
+    if (set->file[k].index != found->index) continue;
+    way->held = found->writes;
+    way->granted = true;
+    way->index = found->index;
+    way->dev = set->file[k].dev;
+    way->ino = set->file[k].ino;
+    return;
+  }
 }
 
 /* Whether the link `st` in the directory `dir` is the system's: root
@@ -880,15 +1155,17 @@ static bool system_link (int dir, const struct stat *st) {
           system.f_type == 0x01021994 /* TMPFS_MAGIC */ && root_mount(dir));
 }
 
-/* paths[i] opened with O_PATH, or -1 with errno, walked from / (or from
- * the working directory, for a relative path) a name at a time with
+/* paths[i] opened with O_PATH, or -1 with errno, walked from / (a
+ * relative path through the working directory's real path, so it meets
+ * the grants above that directory too) a name at a time with
  * O_NOFOLLOW, each step held by its descriptor, so a link swapped in
  * meanwhile is met too. Past another grant's root, a grant is reached
  * through no link that leaves that grant: a program an earlier sandbox
  * held to a writable grant there may have put one, which a later policy
  * cannot know of, and by which a rule or bind would land on what the
  * link names. Grants are met by the file each is ([`cosmic_grant_writers`]),
- * whatever name the walk reaches them by. So a link met is followed
+ * whatever name the walk reaches them by, and by the path each names, the
+ * walk's real path, whatever file is there now. So a link met is followed
  * where
  *
  * - it is beneath no grant: on the way to the grants, the policy's own
@@ -911,8 +1188,8 @@ static bool system_link (int dir, const struct stat *st) {
  *
  * Any other fails with ELOOP; `refused` (room for PATH_MAX, or NULL)
  * names the link, and `*above` the grant it is beneath. A grant is
- * met by its root's file alone: one reached by another mount of a
- * directory beneath it is not met there. A `..` in the
+ * met at its root's file or path, or as the walk enters a mount that
+ * shows a directory beneath it ([`grant_mounts`]). A `..` in the
  * path itself fails so too: a policy's clean paths never hold one.
  * Grants in one directory share their walk to it: `cache`, where not
  * NULL, keeps the directory of the last absolute path walked with no
@@ -922,7 +1199,7 @@ static bool system_link (int dir, const struct stat *st) {
  * /proc name reads after the walk, is where it is: a program a writer
  * held may rename a directory on the way between the two, which would
  * move the name read to one it chose. */
-int cosmic_grant_open (const char *const *paths, const struct grant_writer *writers, int writer_count, int i,
+int cosmic_grant_open (const char *const *paths, const struct grant_set *set, int i,
                        int *above, char *walked, char *refused, struct grant_walk *cache) {
   *above = -1;
   if (refused != NULL) refused[0] = '\0';
@@ -955,28 +1232,54 @@ int cosmic_grant_open (const char *const *paths, const struct grant_writer *writ
       memmove(rest, rest + parent, strlen(rest + parent) + 1);
     }
   }
+  /* For a relative path, where the walk is to be the working directory
+   * (`anchor`, an offset in `rest`, -1 for none), and the directory that
+   * is, met by the file. */
+  long anchor = -1;
+  struct stat here;
   if (reused) {
     /* Taken from the cache above. */
-  } else if (rest[0] == '/') {
-    dir = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
   } else {
-    dir = open(".", O_PATH | O_DIRECTORY | O_CLOEXEC);
-    if (dir >= 0) {
-      char link[32];
-      snprintf(link, sizeof link, "/proc/self/fd/%d", dir);
-      ssize_t got = readlink(link, walked, PATH_MAX);
-      if (got <= 0 || got >= PATH_MAX || walked[0] != '/') {
-        close(dir);
-        errno = got >= PATH_MAX ? ENAMETOOLONG : EIO;
+    if (rest[0] != '/') {
+      /* A relative path is walked from / through the working directory's
+       * real path, so the grants above that directory are met on the way
+       * as they are for an absolute one; the walk is to reach the
+       * working directory itself there, or another directory renamed
+       * onto its name meanwhile would take the grant. A working
+       * directory removed, or outside this process's root, has no such
+       * path: ENOENT. */
+      int cwd_fd = open(".", O_PATH | O_DIRECTORY | O_CLOEXEC);
+      if (cwd_fd < 0) return -1;
+      int stated = fstat(cwd_fd, &here);
+      int number = errno;
+      close(cwd_fd);
+      if (stated != 0) {
+        errno = number;
         return -1;
       }
-      walked_length = got == 1 ? 0 : (size_t)got;
+      char cwd[PATH_MAX];
+      if (getcwd(cwd, sizeof cwd) == NULL) return -1;
+      if (cwd[0] != '/') {
+        errno = ENOENT;
+        return -1;
+      }
+      bool top = cwd[1] == '\0';
+      if (snprintf(rest, sizeof rest, "%s/%s", top ? "" : cwd, paths[i]) >= (int)sizeof rest) {
+        errno = ENAMETOOLONG;
+        return -1;
+      }
+      anchor = top ? 0 : (long)strlen(cwd);
     }
+    dir = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
   }
   if (dir < 0) return -1;
   walked[walked_length] = '\0';
   struct stat st;
-  if (!reused && fstat(dir, &st) == 0) meet(&way, writers, writer_count, i, &st);
+  if (!reused && fstat(dir, &st) == 0) meet(&way, set, i, &st, walked);
+  /* The mount the walk is on, where a mount may show a directory beneath
+   * a grant ([`meet_mount`]): it is met as the walk enters it. */
+  uint64_t on_mount = set->mount_count > 0 ? mount_of(dir) : 0;
+  if (!reused && on_mount != 0) meet_mount(&way, set, i, on_mount);
   /* An absolute link's target is to lie beneath a directory, met by the
    * file it is: `pending` until the walk reaches it, and the link is
    * named in `pending_name` for a refusal. */
@@ -990,6 +1293,14 @@ int cosmic_grant_open (const char *const *paths, const struct grant_writer *writ
   bool climbing = false;
   const char *at = rest;
   while (true) {
+    if (anchor >= 0 && links == 0 && at - rest == anchor) {
+      anchor = -1;
+      if (fstat(dir, &st) != 0 || st.st_dev != here.st_dev || st.st_ino != here.st_ino) {
+        close(dir);
+        errno = ESTALE;
+        return -1;
+      }
+    }
     while (*at == '/') at++;
     if (pending && fstat(dir, &st) == 0 && st.st_dev == bound_dev && st.st_ino == bound_ino) pending = false;
     if (*at == '\0') {
@@ -1050,6 +1361,7 @@ int cosmic_grant_open (const char *const *paths, const struct grant_writer *writ
       }
       close(dir);
       dir = up;
+      if (set->mount_count > 0) on_mount = mount_of(dir);
       while (walked_length > 0 && walked[walked_length - 1] != '/') walked_length--;
       if (walked_length > 0) walked_length--;
       walked[walked_length] = '\0';
@@ -1121,7 +1433,11 @@ int cosmic_grant_open (const char *const *paths, const struct grant_writer *writ
         walked_length = 0;
         walked[0] = '\0';
         way = (struct grant_way){ .held = false, .granted = false, .skipped = false, .index = -1 };
-        if (fstat(dir, &st) == 0) meet(&way, writers, writer_count, i, &st);
+        if (fstat(dir, &st) == 0) meet(&way, set, i, &st, walked);
+        if (set->mount_count > 0) {
+          on_mount = mount_of(dir);
+          if (on_mount != 0) meet_mount(&way, set, i, on_mount);
+        }
       }
       climbing = loose;
       continue;
@@ -1136,7 +1452,12 @@ int cosmic_grant_open (const char *const *paths, const struct grant_writer *writ
     memcpy(walked + walked_length, name, length + 1);
     walked_length += length;
     dir = next;
-    meet(&way, writers, writer_count, i, &st);
+    meet(&way, set, i, &st, walked);
+    if (set->mount_count > 0) {
+      uint64_t id = mount_of(dir);
+      if (id != on_mount) meet_mount(&way, set, i, id);
+      on_mount = id;
+    }
   }
 }
 
@@ -1281,21 +1602,28 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
     return -1;
   }
   int ruleset = (int)made;
-  struct grant_writer *writers = cosmic_malloc((size_t)(count > 0 ? count : 1) * sizeof *writers);
+  struct grant_writer *writers = cosmic_malloc(2 * (size_t)(count > 0 ? count : 1) * sizeof *writers);
   if (writers == NULL) {
     close(ruleset);
     *error = ENOMEM;
     snprintf(message, room, "no memory for the grants");
     return -1;
   }
-  int writer_count = cosmic_grant_writers(paths, letters, GRANT_CREATE, GRANT_CREATE, count, writers);
+  struct grant_set set;
+  if (cosmic_grant_writers(paths, letters, GRANT_CREATE, GRANT_CREATE, count, writers, &set) != 0) {
+    cosmic_free(writers);
+    close(ruleset);
+    *error = ENOMEM;
+    snprintf(message, room, "no memory for the grants");
+    return -1;
+  }
   struct grant_walk cache = { .fd = -1 };
   for (int i = 0; i < count; i++) {
     int above;
     char *target = targets != NULL ? targets + (size_t)i * PATH_MAX : NULL;
     char refused[PATH_MAX];
     /* The walk gives the name it reached the file by. */
-    int fd = cosmic_grant_open(paths, writers, writer_count, i, &above, target, refused, &cache);
+    int fd = cosmic_grant_open(paths, &set, i, &above, target, refused, &cache);
     struct stat st;
     int number = 0;
     if (fd < 0 || fstat(fd, &st) != 0) {
@@ -1312,6 +1640,7 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
     if (number != 0) {
       if (cache.fd >= 0) close(cache.fd);
       close(ruleset);
+      cosmic_grant_set_free(&set);
       cosmic_free(writers);
       *error = number;
       if (number == ELOOP && above >= 0 && refused[0] != '\0' && (letters[above] & GRANT_CREATE) != 0)
@@ -1331,6 +1660,7 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
     }
   }
   if (cache.fd >= 0) close(cache.fd);
+  cosmic_grant_set_free(&set);
   cosmic_free(writers);
   return ruleset;
 }
@@ -1423,18 +1753,25 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
     return number;
   }
   int ruleset = (int)made;
-  struct grant_writer *writers = cosmic_malloc((size_t)(count > 0 ? count : 1) * sizeof *writers);
+  struct grant_writer *writers = cosmic_malloc(2 * (size_t)(count > 0 ? count : 1) * sizeof *writers);
   if (writers == NULL) {
     close(ruleset);
     cosmic_free(block);
     snprintf(message, room, "no memory for the grants");
     return ENOMEM;
   }
-  int writer_count = cosmic_grant_writers(paths, letters, GRANT_CREATE, GRANT_CREATE, count, writers);
+  struct grant_set set;
+  if (cosmic_grant_writers(paths, letters, GRANT_CREATE, GRANT_CREATE, count, writers, &set) != 0) {
+    cosmic_free(writers);
+    close(ruleset);
+    cosmic_free(block);
+    snprintf(message, room, "no memory for the grants");
+    return ENOMEM;
+  }
   struct grant_walk cache = { .fd = -1 };
   for (int i = 0; i < count; i++) {
     int above;
-    int fd = cosmic_grant_open(paths, writers, writer_count, i, &above, NULL, NULL, &cache);
+    int fd = cosmic_grant_open(paths, &set, i, &above, NULL, NULL, &cache);
     struct stat st;
     int number = 0;
     if (fd < 0 || fstat(fd, &st) != 0) {
@@ -1456,12 +1793,14 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
       if (cache.fd >= 0) close(cache.fd);
       close(ruleset);
       snprintf(message, room, "grant %s: %s", paths[i], cosmic_errno_describe(number, NULL));
+      cosmic_grant_set_free(&set);
       cosmic_free(writers);
       cosmic_free(block);
       return number;
     }
   }
   if (cache.fd >= 0) close(cache.fd);
+  cosmic_grant_set_free(&set);
   cosmic_free(writers);
   cosmic_free(block);
   int failure = 0;

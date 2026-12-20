@@ -592,9 +592,9 @@ static lua_Integer unix_seconds (const ASN1_TIME *t) {
 }
 
 /* leaf(pem): what the first certificate of the PEM chain `pem` says of
- * itself: `names`, the DNS names of its Subject Alternative Names, and
- * `not_before` and `not_after`, seconds since the epoch; or nil and why,
- * where it cannot be read. */
+ * itself: `names`, the DNS names of its Subject Alternative Names, each
+ * as the certificate holds it, and `not_before` and `not_after`, seconds
+ * since the epoch; or nil and why, where it cannot be read. */
 static int tls_leaf (lua_State *L) {
   size_t size;
   const char *pem = luaL_checklstring(L, 1, &size);
@@ -619,7 +619,8 @@ static int tls_leaf (lua_State *L) {
   lua_Integer after = unix_seconds(X509_get0_notAfter(crt));
   /* The names are copied out before any push: each push can raise. */
   enum { listed_most = 100 };
-  char listed[listed_most][name_most + 1];
+  char listed[listed_most][name_most];
+  size_t listed_size[listed_most];
   int count = 0;
   GENERAL_NAMES *sans = X509_get_ext_d2i(crt, NID_subject_alt_name, NULL, NULL);
   for (size_t i = 0; i < sk_GENERAL_NAME_num(sans) && count < listed_most; i++) {
@@ -629,7 +630,7 @@ static int tls_leaf (lua_State *L) {
     int length = ASN1_STRING_length(dns);
     if (length > 0 && length <= name_most) {
       memcpy(listed[count], ASN1_STRING_get0_data(dns), (size_t)length);
-      listed[count][length] = '\0';
+      listed_size[count] = (size_t)length;
       count++;
     }
   }
@@ -637,7 +638,7 @@ static int tls_leaf (lua_State *L) {
   X509_free(crt);
   ERR_clear_error();
   for (int i = 0; i < count; i++) {
-    lua_pushstring(L, listed[i]);
+    lua_pushlstring(L, listed[i], listed_size[i]);
     lua_rawseti(L, -2, i + 1);
   }
   lua_setfield(L, -2, "names");

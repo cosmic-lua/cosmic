@@ -129,3 +129,18 @@ local function test_sendable_takes_a_token_and_a_value_without_control_bytes()
     assert(not Fields.sendable("X-Id", { "ok", value }), value)
   end
 end
+
+local function test_join_lists_values_but_cookie_pairs()
+  assert(Fields.join("accept", { "a", "b" }) == "a, b")
+  assert(Fields.join("cookie", { "a=1", "b=2" }) == "a=1; b=2")
+  assert(Fields.join("x-one", { "v" }) == "v")
+end
+
+local function test_length_reads_digits_of_at_most_18()
+  assert(Fields.length("0") == 0 and Fields.length("000") == 0 and Fields.length("0042") == 42)
+  assert(Fields.length(("9"):rep(18)) == 999999999999999999)
+  assert(Fields.length("0" .. ("9"):rep(18)) == 999999999999999999)
+  for _, bad in ipairs({ "", " 1", "1 ", "+1", "-1", "1.0", "0x10", "1, 1", ("9"):rep(19) }) do
+    assert(Fields.length(bad) == nil, bad)
+  end
+end

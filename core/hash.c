@@ -442,6 +442,18 @@ static int hash_blake2s (lua_State *L) {
   return 1;
 }
 
+/* algorithms(): the names of the digest algorithms, as a list in the
+ * core's table order. */
+static int hash_algorithms (lua_State *L) {
+  lua_newtable(L);
+  const char *name;
+  for (size_t i = 0; (name = cosmic_hash_algorithm_name(i)) != NULL; i++) {
+    lua_pushstring(L, name);
+    lua_rawseti(L, -2, (lua_Integer)i + 1);
+  }
+  return 1;
+}
+
 static const luaL_Reg hasher_methods[] = {
   {"update", hasher_update},
   {"digest", hasher_digest},
@@ -477,6 +489,7 @@ static const luaL_Reg module[] = {
   {"equal", hash_equal},
   {"siphash", hash_siphash},
   {"blake2s", hash_blake2s},
+  {"algorithms", hash_algorithms},
   {NULL, NULL},
 };
 

@@ -29,6 +29,10 @@ local class FakeDerp
   secret: Key.Secret
   clients: mut {string: Net.Conn}
   mut relayed: integer
+  --- SendPacket frames it read, relayed or not.
+  mut sent: integer
+  --- The ServerInfo JSON it sends: `{"version":2}` where nil.
+  info?: string
 
   function serve(self, conn: Net.Conn)
     local buffer = ""
@@ -53,13 +57,14 @@ local class FakeDerp
     self.clients[key] = conn
     local nonce = string.rep("\7", 24)
     if not conn:write(Derp.frame(Derp.SERVER_INFO, nonce .. Cipher.seal("xsalsa20-poly1305", box, nonce,
-        '{"version":2}'))) then
+        self.info or '{"version":2}'))) then
       return
     end
     while true do
       local frame = frames:next()
       if frame == nil or frame == false then break end
       if frame.type == Derp.SEND_PACKET then
+        self.sent = self.sent + 1
         local to = self.clients[frame.payload:sub(1, 32)]
         if to ~= nil then
           self.relayed = self.relayed + 1
@@ -103,9 +108,9 @@ local function spawn(f: function())
 end
 
 --- Starts a fake DERP server on loopback: its port, and the server.
-local function start_derp(): (integer, FakeDerp)
+local function start_derp(info?: string): (integer, FakeDerp)
   local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-  local server: FakeDerp = { secret = Key.generate("x25519"), clients = {}, relayed = 0 }
+  local server: FakeDerp = { secret = Key.generate("x25519"), clients = {}, relayed = 0, sent = 0, info = info }
   spawn(function()
     local _l <close> = listener
     while true do
@@ -568,5 +573,158 @@ local function test_home_from_recent_rounds()
     for _, s in ipairs({ sock, other, scored, zero }) do
       s:close()
     end
+  end)
+end
+
+--- The number of entries of `map`.
+local function size<V>(map: {string: V}): integer
+  local n = 0
+  for _ in pairs(map) do
+    n = n + 1
+  end
+  return n
+end
+
+--- One ping replayed from many source ports keeps at most 100 paths of
+--- its peer, the newest, and ties none of those sources to it; a path a
+--- pong answered is not evicted. A repeat from a port keeps its path no
+--- longer: once stale, a tick prunes it. A ping from a listed path ties
+--- it.
+local function test_replayed_ping_from_many_ports_is_capped()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob = keys()
+    local b_pub = bob.node.public.bytes
+    local raw <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local listed = "127.0.0.1:" .. tostring(raw.address.port)
+    sock:set_peers({ { public = b_pub, disco = bob.disco.public.bytes, endpoints = { listed }, home_derp = 0 } })
+    local ping = sealed(bob, sock, { kind = "ping", tx_id = string.rep("\5", 12), node_key = b_pub })
+    local peer = sock.peers[b_pub]!
+    sock:on_disco(ping, "127.0.0.1:10000")
+    peer.paths["127.0.0.1:10000"]!.latency = 1
+    for i = 1, 5000 do
+      sock:on_disco(ping, "127.0.0.1:" .. tostring(10000 + i))
+    end
+    assert(size(peer.paths) == 100 and peer.count == 100, tostring(size(peer.paths)))
+    assert(next(sock.by_addr) == nil, "a replayed ping tied its source")
+    assert(peer.paths["127.0.0.1:10000"] ~= nil, "an answered path was evicted")
+    assert(peer.paths["127.0.0.1:10001"] == nil and peer.paths["127.0.0.1:15000"] ~= nil)
+
+    sock:on_disco(ping, listed)
+    assert(sock.by_addr[listed] == peer)
+    local pong = opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data)
+    assert(pong.kind == "pong" and pong.source == listed)
+
+    -- Two captured pings, replayed in turn, keep no path alive.
+    local other = sealed(bob, sock, { kind = "ping", tx_id = string.rep("\6", 12), node_key = b_pub })
+    now = now + Clock.seconds(20)
+    sock:on_disco(other, "127.0.0.1:15000")
+    now = now + Clock.seconds(20)
+    sock:on_disco(ping, "127.0.0.1:15000")
+    now = now + Clock.seconds(6)
+    sock:tick()
+    assert(peer.paths["127.0.0.1:15000"] == nil, "a repeated ping kept its path")
+    assert(peer.paths[listed] ~= nil and size(peer.paths) == peer.count)
+    sock:on_disco(ping, "127.0.0.1:20001")
+    assert(peer.paths["127.0.0.1:20001"] ~= nil)
+    sock:close()
+  end)
+end
+
+--- A call-me-maybe gives at most 64 paths, none of them unspecified,
+--- multicast or broadcast, and the same message again within the ping
+--- interval pings none of them again; past it, it pings them all.
+local function test_call_me_maybe_caps_endpoints()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob = keys()
+    local b_pub = bob.node.public.bytes
+    sock:set_peers({ { public = b_pub, disco = bob.disco.public.bytes, endpoints = {}, home_derp = 0 } })
+    local endpoints: mut {string} = {
+      "0.0.0.0:1", "224.0.0.1:1", "255.255.255.255:1", "[::ffff:255.255.255.255]:1", "[ff02::1]:1", "[::]:1",
+    }
+    for i = 1, 3600 do
+      endpoints[#endpoints + 1] = "127.0.0.1:" .. tostring(10000 + i)
+    end
+    local call = sealed(bob, sock, { kind = "call_me_maybe", endpoints = endpoints })
+    sock:on_disco(call, nil, 900, b_pub)
+    now = now + Clock.seconds(1)
+    sock:on_disco(call, nil, 900, b_pub)
+    local peer = sock.peers[b_pub]!
+    assert(size(peer.paths) == 64 and peer.count == 64, tostring(size(peer.paths)))
+    assert(peer.paths["127.0.0.1:10001"] ~= nil and peer.paths["127.0.0.1:10065"] == nil)
+    assert(size(peer.sent) == 64, tostring(size(peer.sent)))
+    -- A call naming new paths within the interval pings them once it
+    -- ends, from the tick.
+    table.insert(endpoints, 1, "127.0.0.1:30000")
+    sock:on_disco(sealed(bob, sock, { kind = "call_me_maybe", endpoints = endpoints }), nil, 900, b_pub)
+    local new = peer.paths["127.0.0.1:30000"]!
+    assert(size(peer.sent) == 64 and new.last_ping == nil)
+    now = now + Clock.seconds(4)
+    sock:tick()
+    -- The tick timed out the first 64 pings, then sent 64 more.
+    assert(new.last_ping == now and size(peer.sent) == 64, tostring(size(peer.sent)))
+    sock:close()
+  end)
+end
+
+--- A STUN answer counts only from where its request went, and the
+--- address it reports only where it can be a path: loopback only from a
+--- server on loopback.
+local function test_stun_answer_from_its_server_only()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local tx1, tx2, tx3 = string.rep("\1", 12), string.rep("\2", 12), string.rep("\3", 12)
+    local round: Magicsock.Round = {
+      started = now, latency = {}, found = {}, pending = {
+        [tx1] = { region = 900, at = now, to = "127.0.0.1:3478" },
+        [tx2] = { region = 900, at = now, to = "127.0.0.1:3479" },
+        [tx3] = { region = 900, at = now, to = "198.51.100.7:3478" },
+      },
+    }
+    sock.round = round
+    sock:on_stun(Stun.response(tx1, "203.0.113.5", 1234), "127.0.0.1:3477")
+    assert(#round.found == 0 and round.pending[tx1] ~= nil, "an answer from elsewhere counted")
+    sock:on_stun(Stun.response(tx1, "0.0.0.0", 1234), "127.0.0.1:3478")
+    assert(#round.found == 0 and round.pending[tx1] == nil)
+    sock:on_stun(Stun.response(tx3, "127.0.0.1", 1234), "198.51.100.7:3478")
+    assert(#round.found == 0, "loopback from a server not on loopback")
+    sock:on_stun(Stun.response(tx2, "127.0.0.1", 1234), "127.0.0.1:3479")
+    assert(#round.found == 1 and round.found[1] == "127.0.0.1:1234")
+    sock.round = nil
+    sock:close()
+  end)
+end
+
+--- A DERP server whose rate drops what the socket sends shows in
+--- `derp_drops`, by region.
+local function test_derp_rate_drops_are_counted()
+  Poll.run(function()
+    local port, server = start_derp('{"version":2,"TokenBucketBytesPerSecond":1,"TokenBucketBytesBurst":1}')
+    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = region(900, port, -1) } })!))
+    local node = Key.generate("x25519")
+    local sock = assert(Magicsock.new{
+      node = node, disco = Key.generate("x25519"), host = "127.0.0.1", derp_http = true, clock = clock,
+      receive = function(_: string, _: string, _?: string) end,
+    })
+    sock:set_derp_map(map)
+    spawn(function() sock:run() end)
+    local carol = Key.generate("x25519").public.bytes
+    sock:set_peers({ { public = carol, disco = "", endpoints = {}, home_derp = 900 } })
+    assert(next(sock:derp_drops()) == nil)
+    -- Sends before the ServerInfo is read go through unthrottled.
+    eventually(function(): boolean
+      local _ = sock:send("dropped", carol)
+      return (sock:derp_drops()[900] or 0) > 0
+    end, "a counted drop")
+    local drops, sent = sock:derp_drops()[900]!, server.sent
+    for _ = 1, 5 do
+      assert(sock:send("dropped", carol))
+    end
+    eventually(function(): boolean return sock:derp_drops()[900]! >= drops + 5 end, "five more drops")
+    assert(Clock.sleep(Clock.ms(50)))
+    assert(server.sent == sent, "a dropped datagram reached the server")
+    sock:close()
+    stop_background()
   end)
 end

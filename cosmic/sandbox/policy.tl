@@ -1448,6 +1448,111 @@ function rules.live_caps(merged: rules.Policy, base?: string): {rules.Live}
   return out
 end
 
+--- A mount of /proc/self/mountinfo: its device (`major:minor`), the
+--- directory of that device it shows (`root`), and where (`point`).
+local record Mount
+  dev: string
+  root: string
+  point: string
+end
+
+--- `text`, a mountinfo field, with its octal escapes (`\040` a space) read.
+local function mount_field(text: string): string
+  return (text:gsub("\\(%d%d%d)", function(octal: string): string
+    return string.char(tonumber(octal, 8)!)
+  end))
+end
+
+--- This process's mounts, in the order mounted; nil where /proc cannot tell.
+local function mounts_of(): {Mount}?
+  local text, _ = Fs.read("/proc/self/mountinfo")
+  if text == nil then return nil end
+  local out: mut {Mount} = {}
+  for line in text:gmatch("[^\n]+") do
+    local dev, root, point = line:match("^%S+ %S+ (%S+) (%S+) (%S+)")
+    if dev ~= nil and root ~= nil and point ~= nil then
+      out[#out + 1] = { dev = dev, root = mount_field(root), point = mount_field(point) }
+    end
+  end
+  return out
+end
+
+--- `path`, which is `within` `outer`, past it: "" for `outer` itself.
+local function tail_of(path: string, outer: string): string
+  if path == outer then return "" end
+  if outer == "/" then return path end
+  return path:sub(#outer + 1)
+end
+
+--- `outer` and `rest` ("" or a path from /) as one path.
+local function joined(outer: string, rest: string): string
+  if rest == "" then return outer end
+  if outer == "/" then return rest end
+  return outer .. rest
+end
+
+--- The other names, as absolute paths, by which `mounts` show the cap at
+--- `at` (a real path) or a directory or file beneath it: each mount of the
+--- cap's device whose root holds the cap's directory there shows the cap
+--- at its point and the rest of the path (a bind of the cap, or of one
+--- above it), and each whose root lies beneath it shows part of the cap at
+--- its point (a bind of what the cap holds).
+local function cap_aliases(at: string, mounts: {Mount}): {string}
+  local own: Mount? = nil
+  for _, mount in ipairs(mounts) do
+    if within(at, mount.point) and (own == nil or #mount.point >= #own.point) then own = mount end
+  end
+  if own == nil then return {} end
+  local file = joined(own.root, tail_of(at, own.point))
+  local out: mut {string} = {}
+  for _, mount in ipairs(mounts) do
+    if mount.dev == own.dev then
+      local alias: string? = nil
+      if within(file, mount.root) then
+        alias = joined(mount.point, tail_of(file, mount.root))
+      elseif within(mount.root, file) then
+        alias = mount.point
+      end
+      if alias ~= nil and alias ~= at and not within(alias, at) then out[#out + 1] = alias end
+    end
+  end
+  return out
+end
+
+--- Whether `grant` gives a letter `cap` leaves out.
+local function gives_more(grant: rules.Path, cap: rules.Cap): boolean
+  for letter in grant.letters:gmatch(".") do
+    if not cap.letters:find(letter, 1, true) then return true end
+  end
+  return false
+end
+
+--- Why `grant`, a file at the real path `real` with more than one name,
+--- may write a cap of `caps` (named by `named`) by another of them, or
+--- nil: a file's other names cannot be told, so one that gives `w` or `c`
+--- a cap on its device leaves out is refused, where it is not beneath the
+--- cap by name. A directory granted that holds such a file is not judged:
+--- its files are not walked.
+local function linked_file_meets_cap(grant: rules.Path, real: string, caps: {rules.Cap},
+                                     named: function(string): string): string?
+  if grant.letters:find("[wc]") == nil then return nil end
+  local st, _ = sys.stat(real)
+  if st == nil or st.kind ~= "file" or st.nlink <= 1 then return nil end
+  for _, cap in ipairs(caps) do
+    local at = named(cap.at_most)
+    local cap_st, _ = sys.stat(at)
+    local writes = (grant.letters:find("w", 1, true) ~= nil and cap.letters:find("w", 1, true) == nil) or
+      (grant.letters:find("c", 1, true) ~= nil and cap.letters:find("c", 1, true) == nil)
+    if cap_st ~= nil and cap_st.dev == st.dev and writes and not within(real, at) then
+      return "grant \"" .. grant.path .. "\" is a file with " .. tostring(st.nlink) .. " names, and cap \"" ..
+        cap.at_most .. "\" on its device leaves out a letter that writes, which the grant gives: another of " ..
+        "its names may lie beneath the cap, which meets a grant by name; grant a file with one name, or " ..
+        "give it no letter the cap leaves out"
+    end
+  end
+  return nil
+end
+
 --- Why the merged policy `merged`'s caps cannot be held by what its grants
 --- reach, or nil where they can. A cap must name a directory or file that
 --- is there by its real path, no link on the way: a bind and a rule hold
@@ -1456,8 +1561,12 @@ end
 --- the file a grant reaches: through a link, or from `from`. One whose
 --- real path lies beneath a cap, or above one, where its name does not,
 --- and that gives a letter the cap leaves out, would give what the cap
---- takes back. Seatbelt holds grants and caps by their real paths, so
---- macOS refuses none of those. A relative path is named beneath `base`,
+--- takes back. So would a grant of another mount of a capped directory
+--- (a bind of it, of one above it, or of what it holds: the cap's device
+--- and directory read from /proc/self/mountinfo), or of a file with more
+--- than one name that writes. Seatbelt holds grants and caps by their real
+--- paths, so macOS refuses none of those but the file of many names. A
+--- relative path is named beneath `base`,
 --- the absolute directory the program runs in: this process's own where
 --- it is not given.
 function rules.caps_unreached(merged: rules.Policy, base?: string): string?
@@ -1480,7 +1589,53 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
         "; name the real path, which is what a bind holds"
     end
   end
+  if #caps == 0 then return nil end
+  for _, grant in ipairs(rules.paths(merged)) do
+    local real, _ = sys.realpath(named(grant.from or grant.path))
+    if real ~= nil then
+      local why = linked_file_meets_cap(grant, real, caps, named)
+      if why ~= nil then return why end
+    end
+  end
   if rules.on_macos() then return nil end
+  -- A bind of the cap, of one above it or of what it holds shows the capped files at another name, which the
+  -- merge does not meet; a grant of that name, or of one above it, reaches them with its own letters, unless a cap
+  -- of that name, giving no more, holds it there too. Where the mounts cannot be read nothing is told of them, so
+  -- the caps are not taken as held.
+  local mounts = mounts_of()
+  if mounts == nil then
+    return "cap \"" .. caps[1]!.at_most .. "\": /proc/self/mountinfo cannot be read, so whether another mount " ..
+      "shows what the cap holds at a name it does not meet cannot be told; mount /proc"
+  end
+  local grants = rules.paths(merged)
+  local names: mut {string} = {}
+  local reals: mut {string} = {}
+  for i, grant in ipairs(grants) do
+    names[i] = named(grant.path)
+    local found, _ = sys.realpath(named(grant.from or grant.path))
+    reals[i] = found or names[i]!
+  end
+  for _, cap in ipairs(caps) do
+    local at = named(cap.at_most)
+    for _, alias in ipairs(cap_aliases(at, mounts)) do
+      local covered = false
+      for _, other in ipairs(caps) do
+        if within(alias, named(other.at_most)) and not gives_more({ path = alias, letters = other.letters }, cap) then
+          covered = true
+        end
+      end
+      for i, grant in ipairs(grants) do
+        local path, real = names[i]!, reals[i]!
+        if not covered and gives_more(grant, cap) and (within(alias, path) or within(path, alias) or
+            within(alias, real) or within(real, alias)) then
+          return "grant \"" .. grant.path .. "\" reaches " .. alias .. ", a mount that shows cap \"" ..
+            cap.at_most .. "\" or what it holds at another name, which the cap does not meet: a cap meets " ..
+            "a grant by name; cap " .. alias .. " too, grant no path that holds or lies beneath it, or give the " ..
+            "grant no letter the cap leaves out"
+        end
+      end
+    end
+  end
   for _, grant in ipairs(rules.paths(merged)) do
     local path = named(grant.path)
     local real, _ = sys.realpath(named(grant.from or grant.path))

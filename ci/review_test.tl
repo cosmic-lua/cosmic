@@ -133,7 +133,12 @@ local function env(temp: string): mut {string:string}
   return { RUNNER_TEMP = temp, ACTIONS_ID_TOKEN_REQUEST_URL = "https://mint/?x=1",
     ACTIONS_ID_TOKEN_REQUEST_TOKEN = "secret", GITHUB_WORKSPACE = "/work/cosmic",
     GH_TOKEN = "bot", HOME = "/home/runner", REVIEW_USER = "cosmic-review", REVIEW_HOME = temp .. "/home",
-    REVIEW_IDENTITY = temp .. "/identity" }
+    REVIEW_IDENTITY = temp .. "/identity", ACTIONS_RUNTIME_TOKEN = "runtime", ACTIONS_CACHE_URL = "https://cache/",
+    COSMIC_BUILD_CACHE = temp .. "/build-cache/cache.db", PATH = "/home/runner/work/_temp/bin:/usr/bin",
+    ANTHROPIC_ORGANIZATION_ID = "org", ANTHROPIC_FEDERATION_RULE_ID = "rule", ANTHROPIC_SERVICE_ACCOUNT_ID = "account",
+    ANTHROPIC_API_KEY = "key", ANTHROPIC_IDENTITY_TOKEN_FILE = "/elsewhere", GITHUB_REPOSITORY = "cosmic-lua/cosmic",
+    GITHUB_SHA = "abc", GITHUB_REF = "refs/heads/main", GITHUB_EVENT_NAME = "schedule", GITHUB_ACTIONS = "true",
+    CI = "true", LANG = "C.UTF-8", LC_ALL = "C.UTF-8", TERM = "dumb", TZ = "UTC" }
 end
 
 --- The runs that end the agent's user's processes, once none is left.
@@ -170,6 +175,19 @@ local function test_review_refreshes_the_token_every_four_minutes(tmp: string)
   assert(seen.env["ACTIONS_ID_TOKEN_REQUEST_URL"] == nil)
   assert(seen.env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] == nil)
   assert(seen.env["GH_TOKEN"] == "bot" and seen.env["HOME"] == tmp .. "/home")
+  -- The allowlist alone, and the agent's own over the step's: no variable the runner
+  -- added (its runtime token, a cache's address, a cache under its
+  -- RUNNER_TEMP) reaches the agent's user.
+  local names: mut {string} = {}
+  for name, _ in pairs(seen.env) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  assert(table.concat(names, " ") == "ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_IDENTITY_TOKEN_FILE ANTHROPIC_ORGANIZATION_ID " ..
+      "ANTHROPIC_SERVICE_ACCOUNT_ID CI GH_TOKEN GITHUB_ACTIONS GITHUB_EVENT_NAME GITHUB_REF GITHUB_REPOSITORY GITHUB_SHA " ..
+      "HOME LANG LC_ALL REVIEW_FIXES TERM TZ XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME",
+    table.concat(names, " "))
+  assert(seen.env["ANTHROPIC_ORGANIZATION_ID"] == "org" and seen.env["LANG"] == "C.UTF-8")
   assert(#seen.warned == 0 and seen.closed == 1)
 end
 

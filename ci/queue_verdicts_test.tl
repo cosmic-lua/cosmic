@@ -432,8 +432,12 @@ local function test_the_newest_failed_try_of_the_pull_request_is_named()
         run(13, tried_sha(13), mine, "fork/r"), run(15, tried_sha(15), ahead), run(16, tried_sha(16), mine, nil, 2),
         run(20, NOW, "gh-readonly-queue/main/pr-41-" .. SHA) }, ",") .. ']}'
     end
-    if path == "repos/o/r/compare/" .. OTHER .. "...main" then return '{"status":"ahead"}' end
-    if path == "repos/o/r/compare/" .. AHEAD .. "...main" then return '{"status":"diverged"}' end
+    if path == "repos/o/r/compare/" .. OTHER .. "...refs/heads/main" then
+      return '{"status":"ahead"}'
+    end
+    if path == "repos/o/r/compare/" .. AHEAD .. "...refs/heads/main" then
+      return '{"status":"diverged"}'
+    end
     for _, ref in ipairs({ mine, ahead }) do
       if path == "repos/o/r/actions/caches?ref=refs/heads/" .. ref .. "&per_page=1" then
         return '{"total_count":0}'
@@ -566,7 +570,7 @@ local function test_a_change_that_cannot_be_matched_is_not_taken()
         if path == "repos/o/r/actions/caches?ref=refs/heads/" .. mine .. "&per_page=1" then
           return pick(case.caches, '{"total_count":0}')
         end
-        if path == "repos/o/r/compare/" .. OTHER .. "...main" then
+        if path == "repos/o/r/compare/" .. OTHER .. "...refs/heads/main" then
           return pick(case.main, '{"status":"ahead"}')
         end
         if path == "repos/o/r/compare/" .. SHA .. "..." .. NOW then
@@ -654,7 +658,9 @@ local function test_a_job_that_passed_in_a_failed_try_is_taken()
       if path == "repos/o/r/actions/caches?ref=refs/heads/" .. mine .. "&per_page=1" then
         return '{"total_count":0}'
       end
-      if path == "repos/o/r/compare/" .. OTHER .. "...main" then return '{"status":"ahead"}' end
+      if path == "repos/o/r/compare/" .. OTHER .. "...refs/heads/main" then
+        return '{"status":"ahead"}'
+      end
       if path == "repos/o/r/compare/" .. SHA .. "..." .. NOW then return change("aa") end
       if path == "repos/o/r/compare/" .. OTHER .. "..." .. tried_sha(5) then return change("aa") end
       if path == "repos/o/r/actions/runs/5/jobs?per_page=100" then

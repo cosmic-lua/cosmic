@@ -113,16 +113,10 @@ local record H2
     --- send that the caller has not read yet. 1 MiB when nil; at least 1
     --- and at most 2^31-1.
     window?: integer
-    --- The window of the connection, all streams together: 16 MiB when
-    --- nil, at least 65535. It is given back as frames arrive, so a
-    --- stream that is not read does not hold it up.
-    connection_window?: integer
     --- The largest header list a response may have, each field counted as
     --- its name and value lengths plus 32: 256 KiB when nil. A larger
     --- one fails that request with [`H2.PROTOCOL_ERROR`].
     max_header_list_bytes?: integer
-    --- How the client's header blocks write strings ([`Hpack.Huffman`]).
-    huffman?: Hpack.Huffman
   end
 
   --- A response: its status and headers, and its body as a
@@ -151,6 +145,13 @@ local record H2
     mut first: integer
     --- See `chunks`.
     mut last: integer
+    --- DATA pieces under SMALL_CHUNK bytes that came after `last`, joined
+    --- into one chunk once they hold SMALL_CHUNK bytes or are read, so
+    --- that a window's worth of tiny frames is neither as many chunks nor
+    --- a join per frame.
+    mut small: mut {string}
+    --- The bytes in `small`.
+    mut small_bytes: integer
     --- The response's status, once `got_headers`.
     mut status: integer
     --- The response's fields, once `got_headers`.
@@ -171,6 +172,9 @@ local record H2
     mut content_length?: integer
     --- How many bytes of body came.
     mut received: integer
+    --- The header list bytes of the informational responses that came,
+    --- each field counted as its name and value lengths plus 32.
+    mut informational: integer
     --- The request's method: a HEAD's content-length says nothing of its body.
     method: string
     --- The task sending the request's body, while it runs: cancelled
@@ -277,12 +281,16 @@ H2.ENHANCE_YOUR_CALM = 0xb
 H2.INADEQUATE_SECURITY = 0xc
 H2.HTTP_1_1_REQUIRED = 0xd
 
-local ERROR_NAMES <const>: {integer: string} = {
-  [0x0] = "NO_ERROR", [0x1] = "PROTOCOL_ERROR", [0x2] = "INTERNAL_ERROR", [0x3] = "FLOW_CONTROL_ERROR",
-  [0x4] = "SETTINGS_TIMEOUT", [0x5] = "STREAM_CLOSED", [0x6] = "FRAME_SIZE_ERROR", [0x7] = "REFUSED_STREAM",
-  [0x8] = "CANCEL", [0x9] = "COMPRESSION_ERROR", [0xa] = "CONNECT_ERROR", [0xb] = "ENHANCE_YOUR_CALM",
-  [0xc] = "INADEQUATE_SECURITY", [0xd] = "HTTP_1_1_REQUIRED",
+--- RFC 9113's error codes by name, from 0 up.
+local ERROR_LIST <const> = {
+  "NO_ERROR", "PROTOCOL_ERROR", "INTERNAL_ERROR", "FLOW_CONTROL_ERROR", "SETTINGS_TIMEOUT", "STREAM_CLOSED",
+  "FRAME_SIZE_ERROR", "REFUSED_STREAM", "CANCEL", "COMPRESSION_ERROR", "CONNECT_ERROR", "ENHANCE_YOUR_CALM",
+  "INADEQUATE_SECURITY", "HTTP_1_1_REQUIRED",
 }
+local ERROR_NAMES <const>: mut {integer: string} = {}
+for i, name in ipairs(ERROR_LIST) do
+  ERROR_NAMES[i - 1] = name
+end
 
 --- The name of an error code, or its number for one RFC 9113 does not name.
 local function error_name(code: integer): string
@@ -320,8 +328,12 @@ local MOST_STREAM <const> = 0x7fffffff
 local HEAD_BYTES <const> = 9
 
 local DEFAULT_WINDOW <const> = 1024 * 1024
-local DEFAULT_CONNECTION_WINDOW <const> = 16 * 1024 * 1024
+--- The window of the connection, all streams together: given back as
+--- frames arrive, so a stream that is not read does not hold it up.
+local CONNECTION_WINDOW <const> = 16 * 1024 * 1024
 local DEFAULT_LIST_BYTES <const> = 256 * 1024
+--- Below this many bytes, a DATA frame's piece is held in `small`.
+local SMALL_CHUNK <const> = 4096
 --- How many bytes may wait to be written before a body's sender waits
 --- for them to go: the window alone could let a body queue a gigabyte.
 local QUEUED_MOST <const> = 256 * 1024
@@ -334,27 +346,43 @@ local REPLIES_MOST <const> = 2 * QUEUED_MOST
 --- How long [`Connection.close`] waits for what was queued to be written.
 local CLOSE_WAIT_NS <const> = Clock.seconds(1)
 
---- The bytes of `frame`.
-function H2.frame(frame: H2.Frame): string
-  return string.pack(">I3BBI4", #frame.payload, frame.type, frame.flags, frame.stream & MOST_STREAM) .. frame.payload
-end
-
 local function frame_bytes(kind: integer, flags: integer, stream: integer, payload: string): string
   return string.pack(">I3BBI4", #payload, kind, flags, stream) .. payload
 end
 
+--- The bytes of `frame`.
+function H2.frame(frame: H2.Frame): string
+  return frame_bytes(frame.type, frame.flags, frame.stream & MOST_STREAM, frame.payload)
+end
+
 local class FrameReader is H2.Frames
   reader: Stream.Reader
+  --- The bytes from `at` on are not yet read as frames.
   mut buffer: string
   mut at: integer
+  --- What came after `buffer`, not yet joined onto it: joined once enough
+  --- is held for a frame's head and again for its payload, so a server
+  --- that sends a byte at a time costs two joins per frame, not one per
+  --- byte.
+  mut pending: mut {string}
+  mut pending_bytes: integer
   mut max: integer
+
+  --- Joins what is pending onto what is left of `buffer`.
+  function join(self)
+    if #self.pending == 0 then return end
+    self.buffer = self.buffer:sub(self.at) .. table.concat(self.pending)
+    self.at = 1
+    self.pending, self.pending_bytes = {}, 0
+  end
 
   function next(self): (H2.Frame | false) | (nil, Failure)
     local need = HEAD_BYTES
     local length = -1
     while true do
-      local held = #self.buffer - self.at + 1
+      local held = #self.buffer - self.at + 1 + self.pending_bytes
       if length < 0 and held >= HEAD_BYTES then
+        self:join()
         length = string.unpack(">I3", self.buffer, self.at)
         if length > self.max then
           return nil, Failure.coded("h2: a frame of " .. String.counted(length, "byte") .. " is past the most, " .. tostring(self.max),
@@ -363,6 +391,7 @@ local class FrameReader is H2.Frames
         need = HEAD_BYTES + length
       end
       if held >= need and length >= 0 then
+        self:join()
         local at = self.at
         local kind, flags, stream = string.unpack(">BBI4", self.buffer, at + 3)
         local payload = self.buffer:sub(at + HEAD_BYTES, at + HEAD_BYTES + length - 1)
@@ -375,8 +404,8 @@ local class FrameReader is H2.Frames
         if held == 0 then return false end
         return nil, Failure.new("h2: the connection ended inside a frame")
       end
-      self.buffer = self.buffer:sub(self.at) .. chunk
-      self.at = 1
+      self.pending[#self.pending + 1] = chunk
+      self.pending_bytes = self.pending_bytes + #chunk
     end
   end
 
@@ -388,7 +417,7 @@ end
 --- The frames `reader` gives, each with a payload of at most `max_size`
 --- bytes (16384 when nil, the size every peer starts with).
 function H2.frames(reader: Stream.Reader, max_size?: integer): H2.Frames
-  local f: FrameReader = { reader = reader, buffer = "", at = 1, max = max_size or START_FRAME_SIZE }
+  local f: FrameReader = { reader = reader, buffer = "", at = 1, pending = {}, pending_bytes = 0, max = max_size or START_FRAME_SIZE }
   return f
 end
 
@@ -413,8 +442,6 @@ local class Connection
   writer: Stream.Writer
   --- Internal: each stream's receive window, as given.
   window: integer
-  --- Internal: the connection's receive window, as given.
-  connection_window: integer
   --- Internal: the HPACK state of what the client sends.
   encoder: Hpack.Encoder
   --- Internal: the HPACK state of what the server sends.
@@ -542,6 +569,14 @@ local class Connection
   end
 end
 
+--- Moves `x.small` into one chunk after `x.last`.
+local function settle_small(x: H2.Exchange)
+  if #x.small == 0 then return end
+  x.last = x.last + 1
+  x.chunks[x.last] = table.concat(x.small)
+  x.small, x.small_bytes = {}, 0
+end
+
 local class ResponseReader is Stream.Reader
   --- Internal: the stream's state. No caller reads or writes it.
   exchange: H2.Exchange
@@ -569,6 +604,7 @@ local class ResponseReader is Stream.Reader
     if self.closed then return nil, Failure.new("h2: the response is closed") end
     local x = self.exchange
     while true do
+      if x.first > x.last then settle_small(x) end
       local chunk = x.chunks[x.first]
       if chunk ~= nil then
         if max_bytes ~= nil and #chunk > max_bytes then
@@ -599,6 +635,7 @@ local class ResponseReader is Stream.Reader
       Steps.reset(self.client, x, H2.CANCEL, Failure.coded("h2: the response is closed", H2.CANCEL))
     end
     x.chunks, x.first, x.last = {}, 1, 0
+    x.small, x.small_bytes = {}, 0
     return true
   end
 
@@ -606,7 +643,7 @@ local class ResponseReader is Stream.Reader
   --- returned `false`; empty before then and where the server sent none.
   function trailers(self): {string: string}
     local x = self.exchange
-    if x.ended and x.first > x.last then return x.trailers end
+    if x.ended and x.first > x.last and #x.small == 0 then return x.trailers end
     return {}
   end
 
@@ -712,6 +749,9 @@ local CONNECTION_FIELDS <const>: {string: boolean} = {
 --- and NUL among them), or a field only HTTP/1.1 has.
 local function field_map(fields: {Hpack.Field}, from: integer): ({string: string}) | (nil, string)
   local out: mut {string: string} = {}
+  -- A repeated name's values are joined once all are read: joined as
+  -- each came, a name repeated through a list would cost its square.
+  local repeated: mut {string: mut {string}} = {}
   for i = from, #fields do
     local field = fields[i]!
     local name, value = field.name, field.value
@@ -733,8 +773,13 @@ local function field_map(fields: {Hpack.Field}, from: integer): ({string: string
     if was == nil then
       out[name] = value
     else
-      out[name] = was .. (if name == "cookie" then "; " else ", " end) .. value
+      local list = repeated[name] or { was }
+      list[#list + 1] = value
+      repeated[name] = list
     end
+  end
+  for name, list in pairs(repeated) do
+    out[name] = Fields.join(name, list)
   end
   return out
 end
@@ -775,6 +820,16 @@ local function on_headers(c: Connection, x: H2.Exchange, fields: {Hpack.Field}, 
     if status < 200 then
       if end_stream then
         stream_error(c, x, H2.PROTOCOL_ERROR, "an informational response ends the stream")
+        return
+      end
+      -- Their sum is held to max_list as each one is: a server could
+      -- otherwise send them without end.
+      for _, field in ipairs(fields) do
+        x.informational = x.informational + #field.name + #field.value + 32
+      end
+      if x.informational > c.max_list then
+        stream_error(c, x, H2.PROTOCOL_ERROR,
+          "informational responses past " .. String.counted(c.max_list, "byte"))
       end
       return
     end
@@ -783,7 +838,7 @@ local function on_headers(c: Connection, x: H2.Exchange, fields: {Hpack.Field}, 
     x.got_headers = true
     local length = map["content-length"]
     if length ~= nil and x.method ~= "HEAD" and status ~= 204 and status ~= 304 then
-      local n = length:match("^%d+$") and math.tointeger(tonumber(length))
+      local n = Fields.length(length)
       if n == nil then
         stream_error(c, x, H2.PROTOCOL_ERROR, "a content-length is " .. shown(length))
         return
@@ -841,7 +896,7 @@ local function on_data(c: Connection, f: H2.Frame): Fault?
   c.receive_window = c.receive_window - length
   -- Given back as it arrives: each stream's own window bounds what is held.
   c.unacked = c.unacked + length
-  if c.unacked >= c.connection_window // 2 then
+  if c.unacked >= CONNECTION_WINDOW // 2 then
     Steps.enqueue(c, frame_bytes(H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", c.unacked)))
     c.receive_window = c.receive_window + c.unacked
     c.unacked = 0
@@ -875,7 +930,16 @@ local function on_data(c: Connection, f: H2.Frame): Fault?
     stream_error(c, x, H2.PROTOCOL_ERROR, ("the body is longer than its content-length, %d"):format(limit))
     return nil
   end
-  if #data > 0 then
+  if #data > 0 and (x.method == "HEAD" or x.status == 204 or x.status == 304) then
+    stream_error(c, x, H2.PROTOCOL_ERROR, "a body on a response that has none, to " .. x.method .. " with status " .. tostring(x.status))
+    return nil
+  end
+  if #data > 0 and #data < SMALL_CHUNK then
+    x.small[#x.small + 1] = data
+    x.small_bytes = x.small_bytes + #data
+    if x.small_bytes >= SMALL_CHUNK then settle_small(x) end
+  elseif #data > 0 then
+    settle_small(x)
     x.last = x.last + 1
     x.chunks[x.last] = data
   end
@@ -1296,8 +1360,8 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
   end
   local x: H2.Exchange = {
     id = id, notifier = Poll.notifier(), send_window = c.peer_window, receive_window = c.window, unacked = 0,
-    chunks = {}, first = 1, last = 0, status = 0, headers = {}, trailers = {}, got_headers = false, ended = false,
-    sent_end = no_body, released = false, received = 0, method = request.method,
+    chunks = {}, first = 1, last = 0, small = {}, small_bytes = 0, status = 0, headers = {}, trailers = {}, got_headers = false, ended = false,
+    sent_end = no_body, released = false, received = 0, informational = 0, method = request.method,
   }
   c.streams[id] = x
   c.active = c.active + 1
@@ -1332,18 +1396,14 @@ function H2.client(reader: Stream.Reader, writer: Stream.Writer, opts?: H2.Clien
   local o = opts or {}
   local window = o.window or DEFAULT_WINDOW
   if window < 1 or window > MOST_WINDOW then error("h2: window must be 1 to 2^31-1", 2) end
-  local connection_window = o.connection_window or DEFAULT_CONNECTION_WINDOW
-  if connection_window < START_WINDOW or connection_window > MOST_WINDOW then
-    error("h2: connection_window must be 65535 to 2^31-1", 2)
-  end
   local max_list = o.max_header_list_bytes or DEFAULT_LIST_BYTES
   if max_list < 1 then error("h2: max_header_list_bytes must be positive", 2) end
   local c: Connection = {
-    reader = reader, writer = writer, window = window, connection_window = connection_window,
-    encoder = Hpack.encoder({ huffman = o.huffman }),
+    reader = reader, writer = writer, window = window,
+    encoder = Hpack.encoder(),
     decoder = Hpack.decoder({ max_list_bytes = max_list }),
     streams = {}, active = 0, next_id = 1, peer_window = START_WINDOW, peer_frame_size = START_FRAME_SIZE,
-    peer_streams = math.maxinteger, send_window = START_WINDOW, receive_window = connection_window, unacked = 0,
+    peer_streams = math.maxinteger, send_window = START_WINDOW, receive_window = CONNECTION_WINDOW, unacked = 0,
     queue = {}, queued = 0, wake_writer = Poll.notifier(), room = Poll.notifier(), pongs = Poll.notifier(),
     answered = {}, pings_sent = 0, goaway = false, finishing = false, max_list = max_list, block_stream = 0,
     block_parts = {}, block_size = 0, block_ends = false, failed = nil, reader_task = nil, writer_task = nil,
@@ -1351,9 +1411,7 @@ function H2.client(reader: Stream.Reader, writer: Stream.Writer, opts?: H2.Clien
   local settings = string.pack(">I2I4I2I4I2I4", SETTINGS_ENABLE_PUSH, 0, SETTINGS_INITIAL_WINDOW_SIZE, window,
     SETTINGS_MAX_HEADER_LIST_SIZE, max_list)
   Steps.enqueue(c, H2.PREFACE .. frame_bytes(H2.SETTINGS, 0, 0, settings))
-  if connection_window > START_WINDOW then
-    Steps.enqueue(c, frame_bytes(H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", connection_window - START_WINDOW)))
-  end
+  Steps.enqueue(c, frame_bytes(H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", CONNECTION_WINDOW - START_WINDOW)))
   c.writer_task = Poll.spawn(function() run_writer(c) end)
   c.reader_task = Poll.spawn(function() run_reader(c) end)
   return c

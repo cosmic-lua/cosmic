@@ -1,5 +1,6 @@
 --- The pieces of HTTP field grammar (RFC 9110 section 5.6) that the
---- server, its wire reader, multipart and the web framework all read:
+--- server, its wire reader, the HTTP/2 client, multipart and the web
+--- framework all read:
 --- a token, optional whitespace and a weight. Each is written once here,
 --- so a fix to one is made once, and each runs in time linear in its
 --- text, whatever a client sends. It requires nothing.
@@ -34,6 +35,23 @@ end
 Fields.TOKEN = "[%w!#$%%&'*+.^_`|~-]+"
 
 local WHOLE_TOKEN <const> = "^" .. Fields.TOKEN .. "$"
+
+--- The values of a field `name` (lowercase) given more than once, as one
+--- value: a list (", "), but cookie pairs with "; " (RFC 6265 5.4, RFC
+--- 9113 8.2.3).
+function Fields.join(name: string, values: {string}): string
+  return table.concat(values, if name == "cookie" then "; " else ", " end)
+end
+
+--- The size a Content-Length of one value names: nil where it is not
+--- digits alone or names more than 18 digits past its leading zeros.
+function Fields.length(text: string): integer?
+  if not text:find("^%d+$") then return nil end
+  local digits = text:gsub("^0+", "")
+  if digits == "" then return 0 end
+  if #digits > 18 then return nil end
+  return math.tointeger(tonumber(digits))
+end
 
 --- Whether `text` is a token (RFC 9110 5.6.2): a method, a header's name,
 --- a coding. False for anything that is not a string.
@@ -195,8 +213,8 @@ function Fields.names(headers: Fields.Headers, name: string): {string}
   return names
 end
 
---- Every line of the header `name` of `headers`, in any case, joined as a
---- list (", "); "" where there is none.
+--- Every line of the header `name` of `headers`, in any case, joined as
+--- [`Fields.join`] joins them; "" where there is none.
 function Fields.joined(headers: Fields.Headers, name: string): string
   local parts: mut {string} = {}
   for _, key in ipairs(Fields.names(headers, name)) do
@@ -209,7 +227,7 @@ function Fields.joined(headers: Fields.Headers, name: string): string
       end
     end
   end
-  return table.concat(parts, ", ")
+  return Fields.join(name:lower(), parts)
 end
 
 --- Adds the field names of `value` ("Accept-Encoding, Cookie") to the

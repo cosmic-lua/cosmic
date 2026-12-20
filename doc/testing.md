@@ -1056,7 +1056,7 @@ read the checker narrowed wrongly is a failing test and a row of
 `type_violations` of a real run ([`internal/build/fact_hook_tool_test.tl`] plants
 one).
 
-CI runs the whole suite so in the `checked-narrowing` job
+CI runs the whole suite so in the `checked` job's `narrowing` phase
 (`cosmic-ci platform checked-narrowing`): whole
 on main's push and the scheduled run, and in three shares at once
 (`--check-types --shard I/3`, jobs `linux-x86_64-checked-narrowing-1` to

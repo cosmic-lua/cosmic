@@ -28,8 +28,9 @@
 --- in the clear could be anyone's. The upgrade of an `https` URL is tried
 --- over TLS at its port (443), then, where it names no port, in the clear
 --- at port 80, as Go falls back; the key already fetched authenticates
---- the server there. An `http` URL is tried in the clear alone, its key
---- too: one for a test, or a key given in `control_key`.
+--- the server there. An `http` URL is tried in the clear alone. Its key
+--- is fetched in the clear only from a loopback address (a server of a
+--- test); for any other host the key must be given in `control_key`.
 ---
 --- Keys are the caller's to keep: the machine key (one per machine), the
 --- node key (one per registration) and the disco key, each an X25519
@@ -109,7 +110,9 @@ local record Control
     --- This machine's key, which the server knows the machine by. Keep it:
     --- a new one is a new machine.
     machine: Key.Secret
-    --- The server's Noise key, from `/key` where nil.
+    --- The server's Noise key, from `/key` where nil. An `http` URL to
+    --- a host that is not loopback needs it: a key read in the clear
+    --- could be anyone's.
     control_key?: Key.Public
     --- The TLS client of an `https` URL; [`Tls.client()`] where nil.
     tls?: Tls.Client
@@ -378,7 +381,9 @@ end
 
 --- The server's Noise key, from `GET /key?v=<version>` at the URL as it
 --- names it: over TLS for an `https` URL, with no fallback to the clear,
---- since the key is what authenticates the server from then on. Nil and
+--- since the key is what authenticates the server from then on. An
+--- `http` URL to a host that is not loopback is refused without a dial:
+--- give its key in `control_key` instead. Nil and
 --- a [`Failure`] where the request failed, or the server sent no
 --- `publicKey` (it predates ts2021). Runs in a task of [`Poll.run`] or
 --- outside one.
@@ -386,6 +391,11 @@ function Control.server_key(opts: Control.Options): (Key.Public) | (nil, Failure
   local t, why0 = target(opts.url)
   if t == nil then return nil, why0 end
   local attempt = t.attempts[1]!
+  -- A key read in the clear is one anyone on the path could have sent.
+  if attempt.scheme == "http" and not Url.loopback(t.host) then
+    return nil, refuse("the URL " .. opts.url .. " is http to a host that is not loopback, " ..
+        "so its key would come in the clear: use https, or give the server's key as control_key")
+  end
   local key, why = fetch_key(t.host, attempt, opts)
   if key == nil then
     return nil, refuse(("GET /key over %s at port %d failed: %s"):format(attempt.scheme, attempt.port, why.message))

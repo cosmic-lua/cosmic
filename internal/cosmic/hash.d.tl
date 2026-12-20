@@ -25,6 +25,8 @@ local record hash
   -- sha224, sha256, sha384, sha512, sha3-224, sha3-256, sha3-384,
   -- sha3-512, blake2s). Raises when no algorithm has that name.
   digest: function(algorithm: string, data: string): string
+  -- The names of the digest algorithms, in the core's table order.
+  algorithms: function(): {string}
   -- The raw SHA-1 of data, by sha1dc, and whether data holds a block of
   -- a known SHA-1 near-collision attack. The digest is plain SHA-1 either
   -- way.

@@ -62,3 +62,21 @@ local function test_loopback_reads_every_spelling_of_the_loopback()
     assert(not Ip.loopback(host), host)
   end
 end
+
+--- A prefix's bits past its length are zeroed, or refused where strict;
+--- a mask and a containment test read the bytes alone.
+local function test_prefix_mask_and_contains()
+  local p = assert(Ip.prefix("100.64.1.255/10"))
+  assert(p.bits == 10 and p.bytes == "\100\64\0\0")
+  assert(Ip.prefix("100.64.1.255/10", { strict = true }) == nil)
+  assert(assert(Ip.prefix("100.64.0.0/10", { strict = true })).bytes == "\100\64\0\0")
+  assert(assert(Ip.prefix("10.0.0.1")).bits == 32 and assert(Ip.prefix("::1")).bits == 128)
+  for _, text in ipairs({ "10.0.0.0/33", "::/129", "10.0.0.0/", "example.com/8", "10.0.0.0/0008", "10.0.0.0/08", "/8" }) do
+    assert(Ip.prefix(text) == nil, text)
+  end
+  assert(Ip.mask("\10\1\2\3", 0) == "\0\0\0\0" and Ip.mask("\10\1\2\3", 32) == "\10\1\2\3")
+  assert(Ip.mask("\10\255\2\3", 12) == "\10\240\0\0")
+  assert(Ip.contains(assert(Ip.prefix("10.0.0.0/8")), "\10\255\0\1"))
+  assert(not Ip.contains(assert(Ip.prefix("10.0.0.0/8")), "\11\0\0\1"))
+  assert(not Ip.contains(assert(Ip.prefix("::/0")), "\10\0\0\1"))
+end

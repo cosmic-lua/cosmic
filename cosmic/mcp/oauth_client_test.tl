@@ -71,6 +71,8 @@ local record Seen
   mut metadata?: {string: Json.Value}
   --- Whether the MCP endpoint refuses every request 403 with an error other than insufficient_scope.
   mut forbid?: boolean
+  --- The status the authorization server metadata comes with in place of 200.
+  mut metadata_status?: integer
 end
 
 local function json_reply(status: integer, value: {string: Json.Value}): HttpServer.Reply
@@ -107,6 +109,8 @@ local function serving(base: string, seen: Seen): function(HttpServer.Request): 
   end
   return function(req: HttpServer.Request): HttpServer.Reply
     if req.path == "/.well-known/oauth-authorization-server" then
+      local status = seen.metadata_status
+      if status ~= nil then return json_reply(status, { error = "down" }) end
       local doc: mut {string: Json.Value} = { issuer = base, authorization_endpoint = base .. "/authorize",
         token_endpoint = base .. "/token", authorization_response_iss_parameter_supported = true,
         code_challenge_methods_supported = Json.array(if seen.no_s256 then { "plain" } else { "S256" } end) }
@@ -265,6 +269,54 @@ local function test_a_sign_in_that_never_comes_back_times_out()
   end))
 end
 
+--- A sign-in wait ends at its time even where a connection that sends nothing was accepted just before it, and a
+--- call whose task is cancelled while it waits fails saying so.
+local function test_a_sign_in_wait_ends_at_its_time_or_its_cancel()
+  local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
+  local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
+    no_s256 = false, refuse_refreshed = false }
+  assert(HttpServer.serving({
+    handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    handle = serving(base, seen)
+    local idle: mut {Net.Conn} = {}
+    local held = Client.http(base .. "/mcp", { timeout_ns = WAIT, oauth = { client_id = "test-client",
+      timeout_ns = WAIT, wait_ns = Clock.ms(300),
+      open = function(url: string): (true) | (nil, Failure)
+        local redirect = assert(Url.query_first(assert(Url.decode_query(url:match("%?(.*)$") or "")), "redirect_uri"))
+        local port = assert(math.tointeger(tonumber(redirect:match("^http://127%.0%.0%.1:(%d+)/"))))
+        local conn = assert(Net.connect(Net.tcp("127.0.0.1", port)))
+        idle[#idle + 1] = conn
+        return true
+      end } })
+    local started_ns = Clock.monotonic_ns()
+    local none, why = held:call("read", {})
+    assert(none == nil and why.message:find("no sign-in came back in time", 1, true) ~= nil, tostring(why))
+    assert(Clock.monotonic_ns() - started_ns < Clock.seconds(5), "the wait outlived its time")
+    assert(assert(idle[1]):close())
+    -- open is called just before the wait, with no yield between.
+    local shown = false
+    local cancelled = Client.http(base .. "/mcp", { timeout_ns = WAIT, oauth = { client_id = "test-client",
+      timeout_ns = WAIT, wait_ns = WAIT, open = function(_: string): (true) | (nil, Failure)
+        shown = true
+        return true
+      end } })
+    local ended: mut {Failure} = {}
+    local caller = Poll.spawn(function()
+      local _, call_why = cancelled:call("read", {})
+      if call_why ~= nil then ended[#ended + 1] = call_why end
+    end)
+    while not shown and #ended == 0 do
+      assert(Clock.sleep(0))
+    end
+    caller:cancel()
+    local _, _ = caller:join(WAIT)
+    local said = assert(ended[1], "the cancelled call did not end")
+    assert(said.message:find("the sign-in was cancelled", 1, true) ~= nil, tostring(said))
+  end))
+end
+
 --- An endpoint that is not https off this machine, or that names a user or a fragment, is refused where the client is
 --- made.
 local function test_a_client_of_an_endpoint_that_is_not_secure_raises()
@@ -307,6 +359,13 @@ local function test_a_client_refuses_unsafe_endpoints_and_a_plain_403()
       assert(opened[1] == 0 and seen.signins == 0, case.said)
     end
     seen.metadata = nil
+    -- Metadata that fails with neither 200 nor a 4xx (taken for none) is no metadata to sign in by.
+    seen.metadata_status = 503
+    local down: mut {integer} = { 0 }
+    local none, down_why = client(resource, down):call("read", {})
+    assert(none == nil and down_why.message:find("HTTP 503", 1, true) ~= nil, tostring(down_why))
+    assert(down[1] == 0 and seen.signins == 0)
+    seen.metadata_status = nil
     seen.forbid = true
     local forbidden: mut {integer} = { 0 }
     local refused, why = client(resource, forbidden):call("read", {})

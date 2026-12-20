@@ -159,7 +159,7 @@ local command: Flags.Command = {
     ["--min-file"] = { value = "pct", about = "fail the run when any one file's line coverage is " ..
         "under pct percent, naming each file with its percentage; needs a whole run" },
     ["--shard"] = { value = "i/n", about = "run only the i-th of n shares of the chosen " ..
-        "tests, dealt in turn in sorted order, so n runs, i = 1 to n, run each test once" },
+        "tests, each dealt by a hash of its name, so n runs, i = 1 to n, run each test once" },
     ["--timeout"] = { value = "seconds",
       about = "fail a test that runs longer (COSMIC_TEST_TIMEOUT, else 10, 120 for a checked run, or ten times FUZZ_SECONDS " ..
         "where that is set); a module's " ..

@@ -1528,14 +1528,20 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
    * show what it names. One with a descriptor is bound from that. Linux
    * alone builds a root. */
 #if defined(__linux__)
-  struct grant_writer *writers = cosmic_malloc((size_t)count * sizeof *writers);
+  struct grant_writer *writers = cosmic_malloc(2 * (size_t)(count > 0 ? count : 1) * sizeof *writers);
   if (writers == NULL) {
     cosmic_free(at);
     return ENOMEM;
   }
-  int writer_count = cosmic_grant_writers(o->unveiled, (const unsigned *)o->unveiled_writable, 1, 1, count, writers);
+  struct grant_set set;
+  if (cosmic_grant_writers(o->unveiled, (const unsigned *)o->unveiled_writable, 1, 1, count, writers, &set) != 0) {
+    cosmic_free(writers);
+    cosmic_free(at);
+    return ENOMEM;
+  }
   struct grant_walk *cache = cosmic_malloc(sizeof *cache);
   if (cache == NULL) {
+    cosmic_grant_set_free(&set);
     cosmic_free(writers);
     cosmic_free(at);
     return ENOMEM;
@@ -1548,7 +1554,7 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     ssize_t got = -1;
 #if defined(__linux__)
     int above;
-    int held = o->unveiled_fd[i] >= 0 ? -1 : cosmic_grant_open(o->unveiled, writers, writer_count, i, &above, real, NULL, cache);
+    int held = o->unveiled_fd[i] >= 0 ? -1 : cosmic_grant_open(o->unveiled, &set, i, &above, real, NULL, cache);
     if (held < 0 && o->unveiled_fd[i] < 0) {
       failure = errno != 0 ? errno : EIO;
       break;
@@ -1608,6 +1614,7 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
 #if defined(__linux__)
   if (cache->fd >= 0) close(cache->fd);
   cosmic_free(cache);
+  cosmic_grant_set_free(&set);
   cosmic_free(writers);
 #endif
   if (failure) {

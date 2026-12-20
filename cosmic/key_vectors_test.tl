@@ -1,5 +1,6 @@
 --- Proves [`cosmic.key`]'s Ed25519 against the test vectors of RFC 8032
---- section 7.1, its ML-DSA against NIST's ACVP vectors, and that a
+--- section 7.1, its ML-DSA and ML-KEM against NIST's ACVP vectors, its
+--- ML-KEM key's PEM against RFC 9935's example, and that a
 --- signature, a message or a key changed by a bit, or malformed, is
 --- refused with false rather than a raise.
 
@@ -1464,4 +1465,39 @@ local function test_an_ml_kem_768_public_key_nist_refuses_is_refused()
   assert(ciphertext == nil and trouble.message ~= "", tostring(trouble))
   local short, short_why = Key.public("ml-kem-768", bad:sub(2))
   assert(short == nil and tostring(short_why):find("1184", 1, true) ~= nil, tostring(short_why))
+end
+
+--- RFC 9935 Appendix C's ML-KEM-768 private key in seed form, of the
+--- seed 00 01 .. 3f, as lamps-wg/kyber-certificates example/
+--- ML-KEM-768-seed.priv holds it.
+local RFC_9935_SEED_PEM <const> = "-----BEGIN PRIVATE KEY-----\n" ..
+  "MFQCAQAwCwYJYIZIAWUDBAQCBEKAQAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZ\n" ..
+  "GhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\n" ..
+  "-----END PRIVATE KEY-----\n"
+
+--- The SHA-256 of the same appendix's ML-KEM-768 public key PEM
+--- (example/ML-KEM-768.pub) and of its private key PEM in the form
+--- that holds both seed and expanded key (example/ML-KEM-768-both.priv).
+local RFC_9935_PUBLIC_PEM_SHA256 <const> = "990d18361a0c4d15d3f1fab8580b979867b082f5572fdf554452f189e0ccda15"
+local RFC_9935_BOTH_PEM_SHA256 <const> = "4e8c07f6ea2f70f5c8f866be1f9aaf35bf148f0ff45ed79768dabea2a4c5ba99"
+
+--- RFC 9935's example key reads back, writes the same PEM byte for byte,
+--- and its public key and the both form of its private key are the
+--- appendix's bytes.
+local function test_the_rfc_9935_example_key_is_byte_exact()
+  local key = assert(Key.read(RFC_9935_SEED_PEM))
+  local seed: mut {string} = {}
+  for i = 0, 63 do
+    seed[#seed + 1] = string.char(i)
+  end
+  assert(key.alg == "ml-kem-768" and key.secret == table.concat(seed))
+  assert(key:pem() == RFC_9935_SEED_PEM, key:pem())
+  local public = Der.pem("PUBLIC KEY", key.public:spki())
+  assert(Hash.hex_sha256(public) == RFC_9935_PUBLIC_PEM_SHA256, public)
+  local oid = Der.oid("2.16.840.1.101.3.4.4.2")
+  local both = Der.pem("PRIVATE KEY", Der.sequence(Der.unsigned("\0"), Der.sequence(oid),
+    Der.element(0x04, Der.sequence(Der.element(0x04, key.secret),
+      Der.element(0x04, raw_cipher.mlkem_expanded(key.secret))))))
+  assert(Hash.hex_sha256(both) == RFC_9935_BOTH_PEM_SHA256, Hash.hex_sha256(both))
+  assert(assert(Key.read(both)).secret == key.secret)
 end
