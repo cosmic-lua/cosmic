@@ -6,6 +6,7 @@
 
 local TestInputsFixture = require("internal.build.test_inputs_fixture")
 local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
 local test_sandbox = require("internal.build.test_sandbox")
 local test_sandbox_probe = require("internal.build.test_sandbox_probe")
 
@@ -32,6 +33,13 @@ local function test_a_worker_s_zone_is_utc_unless_it_declares_tz()
   local declared = { ...TestInputsFixture.effective({}), env = { TZ = true } }
   assert(test_sandbox.environment({ TZ = "Europe/Paris" }, declared)["TZ"] == "Europe/Paris")
   assert(test_sandbox.unenforced_view({}, declared)["TZ"] == nil)
+end
+
+--- Where the launcher keeps its cores for HOME /root with no
+--- XDG_CACHE_HOME: ~/Library/Caches on macOS, ~/.cache elsewhere.
+local function root_cores(): string
+  if assert(sys.uname()).sysname == "Darwin" then return "/root/Library/Caches/cosmic/cores" end
+  return "/root/.cache/cosmic/cores"
 end
 
 --- The variables a sandboxed worker may read that name the host, or how
@@ -63,7 +71,7 @@ local function test_a_sandboxed_worker_is_not_told_where_or_how_its_run_was_star
   assert(first["XDG_CACHE_HOME"] == nil and first["COSMIC_TEST_SANDBOX"] == nil)
   assert(first["COSMIC_AUTO_BOOT"] == "0")
   -- The core is where each host has it, and the worker is told.
-  assert(first["COSMIC_PORTABLE_CACHE"] == "/root/.cache/cosmic/cores", tostring(first["COSMIC_PORTABLE_CACHE"]))
+  assert(first["COSMIC_PORTABLE_CACHE"] == root_cores(), tostring(first["COSMIC_PORTABLE_CACHE"]))
   assert(second["COSMIC_PORTABLE_CACHE"] == "/var/cache/dev/cosmic/cores", tostring(second["COSMIC_PORTABLE_CACHE"]))
   local unenforced = test_sandbox.unenforced_view(other, inputs)
   assert(unenforced["PATH"] == "/opt/bin" and unenforced["COSMIC_TEST_SANDBOX"] == "1")
@@ -82,7 +90,7 @@ local function test_an_unenforced_worker_has_a_home_of_its_own()
   local first, second = test_sandbox.unenforced_view(one, inputs), test_sandbox.unenforced_view(other, inputs)
   assert(first["HOME"] == test_sandbox.scratch .. "/home" and second["HOME"] == first["HOME"])
   assert(first["XDG_CACHE_HOME"] == nil and second["XDG_CACHE_HOME"] == nil)
-  assert(first["COSMIC_PORTABLE_CACHE"] == "/root/.cache/cosmic/cores", tostring(first["COSMIC_PORTABLE_CACHE"]))
+  assert(first["COSMIC_PORTABLE_CACHE"] == root_cores(), tostring(first["COSMIC_PORTABLE_CACHE"]))
   assert(second["COSMIC_PORTABLE_CACHE"] == "/var/cache/dev/cosmic/cores",
     tostring(second["COSMIC_PORTABLE_CACHE"]))
   local env = test_sandbox.unenforced_environment(other, inputs, "/host/scratch", "/host/tree")
