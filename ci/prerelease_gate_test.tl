@@ -140,7 +140,7 @@ end
 --- passes, and so does a repository with no release yet.
 local function test_a_commit_older_than_the_newest_release_is_refused(tmp: string)
   local output = tmp .. "/output"
-  local function answers(status: string, releases: string): {string:string}
+  local function answers(status: string, releases: string): mut {string:string}
     return {
       ["/actions/runs/7"] = run_of(head, "workflow_dispatch", "success"),
       ["/branches/main"] = branch_at(tip),
@@ -151,10 +151,27 @@ local function test_a_commit_older_than_the_newest_release_is_refused(tmp: strin
   end
   for _, status in ipairs({ "behind", "diverged", "identical" }) do
     local client = fake(answers(status, releases_of()))
-    local ok, why = pcall(PrereleaseGate.gate, context(client, output))
-    assert(not ok, status .. " passed")
-    assert(tostring(why):find("older than the newest release's, " .. older, 1, true), tostring(why))
-    assert(PrereleaseGate.command({}, context(client, output)) == 1)
+    local said = PrereleaseGate.gate(context(client, output))
+    assert(said:find("^::warning::prerelease skipped: ") ~= nil, said)
+    assert(said:find("older than the newest release's, " .. older, 1, true), said)
+    assert(PrereleaseGate.command({}, context(client, output)) == 0)
+  end
+  assert(not assert(Fs.status(output)).exists, "an output was written")
+  -- A promoted release counts, and a draft GitHub sends with a null
+  -- publish time does not.
+  local promoted = '[{"tag_name":"20991231-' .. tip .. '","draft":true,"published_at":null},' ..
+    '{"tag_name":"20261101-' .. older .. '","draft":false,"prerelease":false,"published_at":"2026-12-19T10:00:00Z"}]'
+  local said = PrereleaseGate.gate(context(fake(answers("behind", promoted)), output))
+  assert(said:find(older, 1, true) ~= nil and not said:find(tip, 1, true), said)
+  assert(not assert(Fs.status(output)).exists, "an output was written")
+  -- A releases list GitHub does not send, or one that is no list, fails
+  -- the gate rather than letting the run through.
+  for _, releases in ipairs({ "", '{"message":"Bad credentials"}' }) do
+    local fields = answers("ahead", releases)
+    if releases == "" then fields[releases_path] = nil end
+    local ok, why = pcall(PrereleaseGate.gate, context(fake(fields), output))
+    assert(not ok, "a missing releases list passed: " .. releases)
+    assert(tostring(why) ~= "", tostring(why))
   end
   assert(not assert(Fs.status(output)).exists, "an output was written")
   -- The newest release is by day: the release of `older`, published
