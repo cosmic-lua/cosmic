@@ -48,8 +48,8 @@
 --- no auth key. The disco key is drawn afresh each run, as Go draws it.
 --- An ephemeral node registers anew each time it starts.
 ---
---- Each map sets the WireGuard peers (a peer's own addresses are its
---- AllowedIPs), the socket's peers and DERP map, and the packet filter
+--- Each map sets the WireGuard peers (a peer's AllowedIPs are its own
+--- addresses and the services' it hosts), the socket's peers and DERP map, and the packet filter
 --- ([`cosmic.tailnet.node_filter`]) incoming packets are held to.
 ---
 --- A tagged node hosts a Tailscale Service, as Go's tsnet `ListenService`
@@ -60,8 +60,14 @@
 ---
 ---     local node = Tailnet.new{ hostname = "wiki-1", state = "/var/lib/wiki/tailnet",
 ---       hostinfo = { RequestTags = { "tag:wiki" } } }
----     local listener = assert(node:listen_service("svc:wiki", 80))
----     assert(Web.serve(app, { listening = { listener } }))
+---     local app = Web.app{
+---       routes = routes,
+---       lifespan = function(): function()
+---         assert(node:up())
+---         return function() node:close() end
+---       end,
+---     }
+---     assert(Web.serve(app, { listening = { assert(node:listen_service("svc:wiki", 80)) } }))
 --- @public
 
 -- TODO: a self address that changes under a running node (control
@@ -77,8 +83,9 @@
 -- TODO: TSMP, the messages Tailscale sends inside the tunnel (the pong
 -- of `tailscale ping --tsmp`, a reject telling a peer a connection was
 -- refused): a TSMP packet is dropped; waits on a peer that relies on them.
--- TODO: MagicDNS beyond the map's own names (the DNS configuration's
--- resolvers and extra records); waits on a program that dials such names.
+-- TODO: MagicDNS beyond the map's own names and the DNS configuration's
+-- A and AAAA extra records (its resolvers, other record types); waits
+-- on a program that dials such names.
 
 local Clock = require("cosmic.clock")
 local Control = require("cosmic.tailnet.control")
@@ -123,6 +130,8 @@ local SERVICE_HOST <const> = "service-host"
 --- peer's AllowedIPs, past its own, is a service's it hosts, and is
 --- reached through it, as Go routes it without RouteAll.
 local TAILSCALE_V4 <const> = assert(Ip.prefix("100.64.0.0/10"))
+--- Of those, ChromeOS's VM range, which Go's IsTailscaleIP leaves out.
+local CHROMEOS_VM <const> = assert(Ip.prefix("100.115.92.0/23"))
 local TAILSCALE_V6 <const> = assert(Ip.prefix("fd7a:115c:a1e0::/48"))
 --- The names a node keeps in its store.
 local MACHINE <const> = "machine"
@@ -259,7 +268,7 @@ end
 --- sorted by name, each with its ports in ranges, active; and the hex
 --- SHA-256 of that JSON and a newline, Go's `ServicesHash`, which
 --- tells control to ask the node for the list. Both "" for none.
-local function services_json(services: {string: {integer: integer}}): string, string
+local function services_json(services: {string: {integer: boolean}}): string, string
   local names: mut {string} = {}
   for name in pairs(services) do
     names[#names + 1] = name
@@ -304,7 +313,8 @@ local function routable(p: ControlMap.Node): {string}
   for _, prefix in ipairs(p.allowed_ips) do
     local parsed = Ip.prefix(prefix)
     if parsed ~= nil and seen[prefix] == nil and parsed.bits == #parsed.bytes * 8 and
-        (Ip.contains(TAILSCALE_V4, parsed.bytes) or Ip.contains(TAILSCALE_V6, parsed.bytes)) then
+        ((Ip.contains(TAILSCALE_V4, parsed.bytes) and not Ip.contains(CHROMEOS_VM, parsed.bytes)) or
+            Ip.contains(TAILSCALE_V6, parsed.bytes)) then
       out[#out + 1] = prefix
       seen[prefix] = true
     end
@@ -416,14 +426,15 @@ local class Listener is Net.Acceptor
       if inner ~= nil then
         local conn, why = inner:accept(left(deadline))
         if conn ~= nil then return conn end
-        -- A service's listener moved to new addresses: the wait goes on.
+        -- A service's listener moved to new addresses: the wait goes on there.
         if self.inner == inner or not self.open then return nil, why end
+      else
+        local failure = self.failure
+        if failure ~= nil then return nil, failure end
+        if self.gone() then return nil, Failure.new("tailnet: the node is closed") end
+        local ok, why = self.ready:wait(left(deadline))
+        if ok == nil then return nil, why end
       end
-      local failure = self.failure
-      if failure ~= nil then return nil, failure end
-      if self.gone() then return nil, Failure.new("tailnet: the node is closed") end
-      local ok, why = self.ready:wait(left(deadline))
-      if ok == nil then return nil, why end
     end
   end
 
@@ -501,8 +512,8 @@ local class Node is WebTailnet.Node
   mut report_again: boolean
   --- Internal: listeners made by [`listen`] and [`listen_service`], and open.
   listeners: mut {Listener: boolean}
-  --- Internal: the services it hosts: by name, each port's count of open listeners.
-  services: mut {string: mut {integer: integer}}
+  --- Internal: the services it hosts: by name, the ports a listener is open at.
+  services: mut {string: mut {integer: boolean}}
   --- Internal: the addresses the stack's listeners name each connection
   --- they take by ([`Net.Conn`]'s listener), the tables themselves:
   --- what [`owns`] knows a connection of the node's by. Weak keys.
@@ -544,10 +555,15 @@ local class Node is WebTailnet.Node
     return out
   end
 
-  --- Internal: answers control's request to the node (c2n): `GET
-  --- /vip-services`, the services it hosts, as Go answers it; 404 else.
+  --- Internal: answers control's request to the node (c2n), as Go
+  --- answers it: `GET /vip-services`, the services it hosts; `POST
+  --- /echo`, its body; 404 else.
   function c2n(self, request: Message.Request): Message.ResponseParts
     local path = request.target:match("^[^?]*")
+    -- Control's own check that c2n works, as Go answers it.
+    if request.method == "POST" and path == "/echo" then
+      return { status = 200, body = request.body }
+    end
     if request.method ~= "GET" or path ~= "/vip-services" then
       return { status = 404, body = "" }
     end
@@ -746,12 +762,16 @@ local class Node is WebTailnet.Node
       local map = self.map
       if map == nil then return end
       if #map.self.tags == 0 then
+        listener:bind(stack, {})
+        listener.bound_at = ""
         listener.failure = Failure.new("tailnet: " .. name .. ": only a tagged node hosts a Tailscale Service: " ..
             "give the node a tag (hostinfo RequestTags, or a tagged auth key)")
         return
       end
       local addresses = self:service_addresses(name)
-      local at = table.concat(addresses, ",")
+      local sorted: mut {string} = { table.unpack(addresses) }
+      table.sort(sorted)
+      local at = table.concat(sorted, ",")
       if at == listener.bound_at and listener.failure == nil then return end
       listener.bound_at = at
       listener:bind(stack, addresses)
@@ -783,18 +803,15 @@ local class Node is WebTailnet.Node
     return out
   end
 
-  --- Internal: counts `by` more (or fewer) listeners of `name` at `port`,
-  --- and tells control where the list of services changed.
-  function advertise(self, name: string, port: integer, by: integer)
-    local ports: mut {integer: integer} = self.services[name] or {}
-    self.services[name] = ports
-    local count = (ports[port] or 0) + by
-    if count > 0 then ports[port] = count else ports[port] = nil end
-    if next(ports) == nil then self.services[name] = nil end
-    if (count == 1 and by > 0) or count == 0 then
-      -- Before the node is up, the map poll's request carries it.
-      if self.stack ~= nil and not self.closed then self:report() end
-    end
+  --- Internal: notes that a listener of `name` at `port` opened (or,
+  --- with `open` false, closed), and tells control the list changed. A
+  --- node not yet polling sends the list with its map request; outside
+  --- a task, with the next report.
+  function advertise(self, name: string, port: integer, open: boolean)
+    local ports: mut {integer: boolean} = self.services[name] or {}
+    if open then ports[port] = true else ports[port] = nil end
+    if next(ports) ~= nil then self.services[name] = ports else self.services[name] = nil end
+    if self.client ~= nil and not self.closed and Poll.in_task() then self:report() end
   end
 
   --- Internal: makes the stack, the device and the socket, and runs them.
@@ -1033,12 +1050,14 @@ local class Node is WebTailnet.Node
   --- for), and returns an acceptor for [`Net.ServeSpec.listening`] that
   --- takes TCP connections to the service's addresses at `port` once
   --- control has approved the node as the service's host and given them;
-  --- until then `accept` waits. Usable before the node is up. A service
-  --- of several ports takes a listener of each; closing the last of a
-  --- port withdraws it. Nil and a [`Failure`] for a name that is not
-  --- `svc:` and a DNS label, a node that is closed, or one whose map says
-  --- it is not tagged (only tagged nodes host services); raises for a
-  --- port out of range or `opts.addresses`, which the service's are.
+  --- until then `accept` waits. Usable before the node is up; where the
+  --- node's map then says it is not tagged, `accept` fails. A service of
+  --- several ports takes a listener of each, and closing one withdraws
+  --- its port. Nil and a [`Failure`] for a name that is not `svc:` and
+  --- a DNS label, a port of the service a listener already holds, a
+  --- node that is closed, or one whose map says it is not tagged (only
+  --- tagged nodes host services); raises for a port out of range or
+  --- `opts.addresses`, which the service's are.
   --- The service is reached at `<label>.<tailnet's domain>` ([`service_fqdn`]).
   function listen_service(self, name: string, port: integer, opts?: Netstack.ListenOptions):
       (Listener) | (nil, Failure)
@@ -1053,6 +1072,10 @@ local class Node is WebTailnet.Node
           "as svc:wiki")
     end
     if self.closed then return nil, Failure.new("tailnet: the node is closed") end
+    local ports = self.services[name]
+    if ports ~= nil and ports[port] ~= nil then
+      return nil, Failure.new(("tailnet: %s is already hosted at port %d: close that listener first"):format(name, port))
+    end
     local listener: Listener = {
       address = Net.tcp("0.0.0.0", port), service = name, bound_at = "", on_close = nil, ready = self.ready,
       gone = function(): boolean return self.closed end,
@@ -1063,15 +1086,11 @@ local class Node is WebTailnet.Node
     if stack ~= nil then
       self:bind(listener, stack)
       local failure = listener.failure
-      if failure ~= nil then
-        local inner = listener.inner
-        if inner ~= nil then local _, _ = inner:close() end
-        return nil, failure
-      end
+      if failure ~= nil then return nil, failure end
     end
     self.listeners[listener] = true
-    listener.on_close = function() self:advertise(name, port, -1) end
-    self:advertise(name, port, 1)
+    listener.on_close = function() self:advertise(name, port, false) end
+    self:advertise(name, port, true)
     return listener
   end
 
@@ -1098,7 +1117,9 @@ local class Node is WebTailnet.Node
   --- a final dot or not, any case, or `db`, a name of one label, under
   --- the node's own MagicDNS suffix alone, as Go resolves it), or of a
   --- numeric address as it is: IPv4 where the node has an IPv4 address.
-  --- Nil where the map names none.
+  --- A name no node has is looked up in the DNS configuration's A and
+  --- AAAA extra records, where a Tailscale Service's name is. Nil where
+  --- the map names none.
   function lookup(self, name: string): string?
     if host_of(name) ~= nil and name:find("]", 1, true) == nil then return name end
     local map = self.map
