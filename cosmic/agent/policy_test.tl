@@ -520,6 +520,20 @@ local function test_a_killed_runs_repositories_are_taken_aside_at_the_next_start
   for _, name in ipairs(kept or {}) do
     assert(name:find("%.dirs$") == nil, "the last run removes the snapshot: " .. name)
   end
+  -- One that cannot be renamed refuses the next run, and stays to be taken aside by a later one.
+  if sys.geteuid() ~= 0 then
+    local stuck = scratch()
+    local first = assert(Policy.hold_git(stuck, locks))
+    assert(Fs.mkdirs(stuck .. "/p/.git/hooks"))
+    assert(sys.chmod(stuck .. "/p", 0x16d))
+    assert(sys.close(first.lock))
+    local refused, why = Policy.hold_git(stuck, locks)
+    assert(refused == nil and why:find("could not be renamed", 1, true) ~= nil, why)
+    assert(sys.chmod(stuck .. "/p", 0x1ed))
+    local again = assert(Policy.hold_git(stuck, locks))
+    assert(#again.left == 1 and Fs.status(stuck .. "/p/.git.refused")!.is_dir, table.concat(again.left, "\n"))
+    assert(#Policy.release_git(again) == 0)
+  end
   -- One that is not a snapshot refuses the run, rather than holding to nothing.
   local odd = scratch()
   assert(sys.close(assert(Policy.hold_git(odd, locks)).lock))
@@ -527,7 +541,7 @@ local function test_a_killed_runs_repositories_are_taken_aside_at_the_next_start
     if name:find("%.dirs$") ~= nil then assert(Fs.write(locks .. "/" .. name, "what\n")) end
   end
   local refused, why = Policy.hold_git(odd, locks)
-  assert(refused == nil and why:find("not a snapshot", 1, true) ~= nil, why)
+  assert(refused == nil and why:find("not a whole snapshot", 1, true) ~= nil, why)
 end
 
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.

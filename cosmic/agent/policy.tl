@@ -227,9 +227,10 @@ local record Policy
     git_dirs: {string: string}
     --- The directories below `root` this process could not list then.
     closed: {string: boolean}
-    --- A line for each repository taken aside as the run began: one
-    --- made or changed since a run that ended without letting go
-    --- (killed, or out of memory) began ([`Policy.hold_git`]).
+    --- What was found as the run began of a run that ended without letting
+    --- go (killed, or out of memory) ([`Policy.hold_git`]): a line for
+    --- each repository made or changed since it began, and for each
+    --- directory made unlisted.
     left: {string}
   end
 end
@@ -946,7 +947,9 @@ local function read_snapshot(path: string): Snapshot?, string
   for line in text:gmatch("([^\n]*)\n") do
     lines[#lines + 1] = line
   end
-  if lines[1] ~= SNAPSHOT then return nil, path .. ": not a snapshot of " .. SNAPSHOT end
+  if lines[1] ~= SNAPSHOT or text:sub(-1) ~= "\n" then
+    return nil, path .. ": not a whole snapshot of " .. SNAPSHOT
+  end
   local dirs: mut {string: string} = {}
   local closed: mut {string: boolean} = {}
   for i = 2, #lines do
@@ -1028,8 +1031,9 @@ end
 --- directory that `before` could list and no longer can, each begun with
 --- `who` ("a command"). Where `mounted` (a snapshot from before a run that
 --- may have outlived a mount), identities are compared without device
---- numbers.
-local function take_aside(root: string, before: Snapshot, who: string, mounted?: boolean): {string}
+--- numbers. The second result is false where one could not be renamed.
+local function take_aside(root: string, before: Snapshot, who: string, mounted?: boolean): {string}, boolean
+  local all = true
   local said: mut {string} = {}
   -- A directory a command closed to listing is opened, so what it holds
   -- is checked too: git needs only to search it.
@@ -1075,10 +1079,11 @@ local function take_aside(root: string, before: Snapshot, who: string, mounted?:
       else
         said[#said + 1] = who .. " made or changed " .. from .. ", " .. what .. ", and it could not be " ..
           "renamed: " .. tostring(move_why) .. "; remove it before you run git there"
+        all = false
       end
     end
   end
-  return said
+  return said, all
 end
 
 --- Holds the name `.git` in `cwd` for one run under --sandbox write, as
@@ -1100,7 +1105,9 @@ end
 --- (killed, or out of memory): what was made or changed below `cwd` since
 --- is taken aside now, before this run starts any command, and `left`
 --- says what. That includes a repository the person made in the meantime,
---- which they rename back.
+--- which they rename back. One that cannot be renamed refuses the run, and
+--- the snapshot stays. Only a run in the same directory takes it up: one
+--- in a directory below holds a lock of its own.
 ---
 ---     local held = assert(Policy.hold_git("/work", "/data/agent"))
 ---     -- ... the run, under Policy.of("/work", ...) ...
@@ -1115,9 +1122,12 @@ function Policy.hold_git(cwd: string, locks: string): Policy.Held?, string
   local left: mut {string} = {}
   local function refuse(why: string): nil, string
     local _, _ = sys.close(fd)
-    -- What was taken aside already is still said.
-    left[#left + 1] = why
-    return nil, table.concat(left, "\n")
+    -- What was taken aside already is still said, after why.
+    local lines: mut {string} = { why }
+    for _, line in ipairs(left) do
+      lines[#lines + 1] = line
+    end
+    return nil, table.concat(lines, "\n")
   end
   local function unreadable(why: string): nil, string
     return refuse(why .. "; remove it, and look below " .. root .. " for a repository before you run git there")
@@ -1131,9 +1141,13 @@ function Policy.hold_git(cwd: string, locks: string): Policy.Held?, string
     local stale, stale_why = read_snapshot(kept)
     if stale == nil and stale_why ~= "" then return unreadable(stale_why) end
     if stale ~= nil then
-      for _, line in ipairs(take_aside(root, stale, "a command of a run that ended without letting go", true)) do
+      local said, all = take_aside(root, stale, "a command of a run that ended without letting go", true)
+      for _, line in ipairs(said) do
         left[#left + 1] = line
       end
+      -- One left in place would be this run's own once the snapshot went:
+      -- the snapshot stays until the person removes it.
+      if not all then return refuse("a repository a command made could not be taken aside") end
       local removed, removed_why = Fs.remove(kept)
       if not removed then return refuse(tostring(removed_why)) end
     end
@@ -1200,14 +1214,19 @@ end
 --- closed to listing. Until the run ends, git run there by anyone else
 --- (a person, an editor) obeys what a command made; the agent's own
 --- Host.git runs no git program. The last run to let go removes the
---- snapshot it held to.
+--- snapshot it held to, unless a repository could not be renamed: the
+--- next run here then tries again, and is refused until it can.
 function Policy.release_git(held: Policy.Held): {string}
-  local said = take_aside(held.root, { git_dirs = held.git_dirs, closed = held.closed }, "a command")
+  local said, all = take_aside(held.root, { git_dirs = held.git_dirs, closed = held.closed }, "a command")
   -- Alone, or not at all: another run here still needs the name held.
   local alone, _ = sys.flock(held.lock, "exclusive", 0)
   if alone then
-    local base = held.marker:sub(1, #held.marker - #".made")
-    local _, _ = Fs.remove(base .. ".dirs")
+    -- Kept where one could not be renamed, so the next run here holds to
+    -- it and does not take that repository for one that was there.
+    if all then
+      local base = held.marker:sub(1, #held.marker - #".made")
+      local _, _ = Fs.remove(base .. ".dirs")
+    end
     if is_file(held.marker) then
       -- rmdir refuses one that holds anything, so nothing of the person's goes.
       local _, _ = sys.rmdir(held.path)
