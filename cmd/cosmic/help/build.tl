@@ -63,7 +63,7 @@
 ---   UTC day of the commit's committer date and the full commit, with
 ---   `+modified` after where a file under the project differs from that
 ---   commit, or is in neither the commit nor .gitignore. The program
----   reads it with [`Proc.stamp`].
+---   reads it with [`Store.stamp`].
 --- - Git is read with no git binary. Outside a git checkout, or before
 ---   the first commit, `--stamp` fails the build.
 --- - Without `--stamp` the build reads no git and the program has no
@@ -105,7 +105,7 @@ local command: Flags.Command = {
     ["--out"] = { value = "dir", about = "also write each executable to dir/<name>, made if missing; a program " ..
         "not built leaves none there or in bin/" },
     ["--stamp"] = { about = "record the git commit the files are built from, and +modified if they differ from it, " ..
-        "for Proc.stamp to read; fails outside a git checkout" },
+        "for Store.stamp to read; fails outside a git checkout" },
     ["--roots"] = { value = "set", choices = { "minimal", "mozilla" }, about = "the CA roots its requests trust by " ..
         "default, minimal when not given; every root goes along either way" },
   },

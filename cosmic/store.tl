@@ -39,6 +39,21 @@ local record Read
 end
 
 local record Store
+  --- The commit a program was built from, as `cosmic build --stamp`
+  --- recorded it ([`Store.stamp`]).
+  record Stamp
+    --- The commit: 40 lowercase hex digits.
+    commit: string
+    --- The UTC day of the commit's committer date, `YYYYMMDD`.
+    day: string
+    --- Whether a file under the project differed from the commit, or
+    --- was in neither the commit nor .gitignore, when it was built.
+    modified: boolean
+    --- `YYYYMMDD-<commit>`, with `+modified` after where `modified`: how
+    --- cosmic names a release.
+    version: string
+  end
+
   --- How [`Store.closure`] follows requires.
   record ClosureOptions
     --- Follows the requires a module makes only to name types
@@ -328,6 +343,26 @@ end
 --- at every open.
 function Store.paths(): {string}
   return store.paths()
+end
+
+--- The commit this program was built from, which `cosmic build --stamp`
+--- recorded in its own database (`cosmic help build`); nil for a program
+--- built without `--stamp`, and for code that runs from source, as `-e` or
+--- as a test. A program that wants a word for no stamp, such as
+--- `unstamped`, says it itself.
+---
+---     local stamp = Store.stamp()
+---     print(if stamp ~= nil then stamp.version else "unstamped" end)
+--- @entry a program built with `cosmic build --stamp` calls it to name its version
+function Store.stamp(): Store.Stamp?
+  -- core/store.c reads this row from the program's own database alone: one searched ahead of it names no commit.
+  local value = store.meta("commit_stamp")
+  if value == nil then return nil end
+  local day, commit, rest = value:match("^(%d%d%d%d%d%d%d%d)%-(%x+)(.*)$")
+  if day == nil or commit == nil or #commit ~= 40 or (rest ~= "" and rest ~= "+modified") then
+    error("this program's commit_stamp row is no YYYYMMDD-<commit>[+modified]: " .. value)
+  end
+  return { commit = commit, day = day, modified = rest == "+modified", version = value }
 end
 
 --- The database this program carries, as bytes, as [`Store.seal`] wrote

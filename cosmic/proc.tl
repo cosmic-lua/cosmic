@@ -57,21 +57,6 @@ local record Proc
     --- `--database` and this path); nil for any other start.
     database?: string
   end
-
-  --- The commit a program was built from, as `cosmic build --stamp`
-  --- recorded it ([`Proc.stamp`]).
-  record Stamp
-    --- The commit: 40 lowercase hex digits.
-    commit: string
-    --- The UTC day of the commit's committer date, `YYYYMMDD`.
-    day: string
-    --- Whether a file under the project differed from the commit, or
-    --- was not in it, when the program was built.
-    modified: boolean
-    --- `YYYYMMDD-<commit>`, with `+modified` after where `modified`: how
-    --- cosmic names a release.
-    version: string
-  end
 end
 
 -- The descriptors a relaunched child sees its artifact and core as:
@@ -91,26 +76,6 @@ local cached: Cached = {}
 
 Proc.NO_ACCOUNT = "no such account"
 Proc.NO_ARTIFACT = "this process has no artifact to start again"
-
---- The commit this program was built from, which `cosmic build --stamp`
---- recorded in its database (`cosmic help build`); nil for a program built
---- without `--stamp`, and for code that runs from source, as `-e` or as a
---- test. A program that wants a word for no stamp, such as `unstamped`,
---- says it itself.
----
----     local stamp = Proc.stamp()
----     print(if stamp ~= nil then stamp.version else "unstamped" end)
---- @entry a program built with `cosmic build --stamp` calls it to name its version
-function Proc.stamp(): Proc.Stamp?
-  -- Required here, not at load: cosmic.store brings SQLite, which most users of Proc never need.
-  local value = require("cosmic.store").meta("commit_stamp")
-  if value == nil then return nil end
-  local day, commit, rest = value:match("^(%d%d%d%d%d%d%d%d)%-(%x+)(.*)$")
-  if day == nil or commit == nil or #commit ~= 40 or (rest ~= "" and rest ~= "+modified") then
-    error("this program's commit_stamp row is no YYYYMMDD-<commit>[+modified]: " .. value)
-  end
-  return { commit = commit, day = day, modified = rest == "+modified", version = value }
-end
 
 --- Ends the process with a status. This is the explicit replacement for
 --- os.exit; it does not run finalizers and does not return.
