@@ -491,7 +491,7 @@ end
 local function segments(packets: {string}): {tcp.Segment}
   local all: mut {tcp.Segment} = {}
   for _, bytes in ipairs(packets) do
-    all[#all + 1] = assert(tcp.parse(assert(Packet.parse(bytes)).payload))
+    all[#all + 1] = assert(tcp.parse(Packet.payload(assert(Packet.parse(bytes)))))
   end
   return all
 end

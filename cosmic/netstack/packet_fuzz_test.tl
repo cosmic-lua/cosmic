@@ -53,7 +53,7 @@ local function mended(packet: string): string
   local header = Packet.parse(packet)
   if header == nil then return packet end
   local at = CHECKSUM_AT[header.protocol]
-  local payload = header.payload
+  local payload = Packet.payload(header)
   if at == nil or #payload < at + 1 then
     return Packet.ip(header.source, header.destination, header.protocol, payload)
   end
@@ -100,9 +100,9 @@ local function fuzz_a_stack_takes_any_packet(): Fuzz.Target
         if at == nil then return false, "the stack sent protocol " .. tostring(header.protocol) end
         local pseudo = 0
         if header.protocol ~= Packet.ICMP then
-          pseudo = Packet.pseudo(header.source, header.destination, header.protocol, #header.payload)
+          pseudo = Packet.pseudo(header.source, header.destination, header.protocol, #Packet.payload(header))
         end
-        if Packet.checksum(header.payload, pseudo) ~= 0 then
+        if Packet.checksum(Packet.payload(header), pseudo) ~= 0 then
           return false, "the stack sent a bad checksum"
         end
         Fuzz.label("answered")
@@ -128,7 +128,7 @@ local function fuzz_parse_never_reads_past_the_packet(): Fuzz.Target
         return true, ""
       end
       Fuzz.label("read")
-      if #header.payload > #input then return false, "a payload longer than the packet" end
+      if #Packet.payload(header) > #input then return false, "a payload longer than the packet" end
       if #header.source ~= #header.destination then return false, "addresses of two lengths" end
       return true, ""
     end,

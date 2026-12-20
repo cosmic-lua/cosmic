@@ -32,9 +32,15 @@ local record Packet
     protocol: integer
     --- The TTL (IPv4) or hop limit (IPv6) it arrived with.
     hops: integer
-    --- The transport's bytes, the payload alone: the packet cut to the
-    --- length its header gives, padding past it dropped.
-    payload: string
+    --- The packet parsed, whole.
+    packet: string
+    --- The index in `packet` of the transport's first byte, the
+    --- payload's. [`Packet.payload`] copies the payload out; reading it
+    --- in place copies nothing.
+    first: integer
+    --- The index of the payload's last byte: padding past the length
+    --- the header gives is left out.
+    last: integer
   end
 
   --- ICMP's protocol number.
@@ -141,7 +147,7 @@ local function parse4(packet: string): (Packet.Header) | (nil, string)
   end
   return {
     version = 4, source = packet:sub(13, 16), destination = packet:sub(17, 20), protocol = protocol,
-    hops = ttl, payload = packet:sub(ihl + 1, total),
+    hops = ttl, packet = packet, first = ihl + 1, last = total,
   }
 end
 
@@ -178,7 +184,7 @@ local function parse6(packet: string): (Packet.Header) | (nil, string)
   if next_header == FRAGMENT then return nil, "an IPv6 fragment" end
   return {
     version = 6, source = packet:sub(9, 24), destination = packet:sub(25, 40), protocol = next_header,
-    hops = hops, payload = packet:sub(at, stop),
+    hops = hops, packet = packet, first = at, last = stop,
   }
 end
 
@@ -195,6 +201,11 @@ function Packet.parse(packet: string): (Packet.Header) | (nil, string)
   return nil, "IP version " .. tostring(version)
 end
 
+--- The transport's bytes of `header`, copied out of its packet.
+function Packet.payload(header: Packet.Header): string
+  return header.packet:sub(header.first, header.last)
+end
+
 --- An IPv4 packet of `payload` from `source` to `destination` (4 bytes
 --- each) carrying `protocol`, its TTL `hops` (64 by default) and the
 --- header's checksum filled in; nothing in the payload is changed, so a
@@ -202,12 +213,10 @@ end
 --- past what one packet holds.
 function Packet.ipv4(source: string, destination: string, protocol: integer, payload: string,
                      hops?: integer): string
-  local total = 20 + #payload
-  if total > 0xffff then error("packet: an IPv4 packet holds at most 65515 bytes of payload", 2) end
-  local head = string.pack(">BBI2I2I2BBI2", 0x45, 0, total, 0, 0x4000, hops or 64, protocol, 0) ..
-    source .. destination
-  local sum = Packet.checksum(head)
-  return head:sub(1, 10) .. string.pack(">I2", sum) .. head:sub(13) .. payload
+  if 20 + #payload > 0xffff then
+    error("packet: an IPv4 packet holds at most 65515 bytes of payload", 2)
+  end
+  return Packet.header(source, destination, protocol, #payload, hops) .. payload
 end
 
 --- An IPv6 packet of `payload` from `source` to `destination` (16 bytes
@@ -218,7 +227,28 @@ function Packet.ipv6(source: string, destination: string, protocol: integer, pay
   if #payload > 0xffff then
     error("packet: an IPv6 packet holds at most 65535 bytes of payload", 2)
   end
-  return string.pack(">I4I2BB", 0x60000000, #payload, protocol, hops or 64) .. source .. destination .. payload
+  return Packet.header(source, destination, protocol, #payload, hops) .. payload
+end
+
+--- The IP header of a packet of `length` bytes of payload from `source`
+--- to `destination`, IPv4 or IPv6 by the length of the addresses, as
+--- [`Packet.ipv4`] and [`Packet.ipv6`] write it: what goes before a
+--- payload sent in pieces, joined in one concatenation. Raises for a
+--- `length` past what one packet holds.
+function Packet.header(source: string, destination: string, protocol: integer, length: integer,
+                       hops?: integer): string
+  if #source == 4 then
+    if 20 + length > 0xffff then
+      error("packet: an IPv4 packet holds at most 65515 bytes of payload", 2)
+    end
+    local first = string.pack(">BBI2I2I2BB", 0x45, 0, 20 + length, 0, 0x4000, hops or 64, protocol)
+    local sum = raw.ones_sum(destination, raw.ones_sum(source, raw.ones_sum(first)))
+    return first .. string.pack(">I2", (~sum) & 0xffff) .. source .. destination
+  end
+  if length > 0xffff then
+    error("packet: an IPv6 packet holds at most 65535 bytes of payload", 2)
+  end
+  return string.pack(">I4I2BB", 0x60000000, length, protocol, hops or 64) .. source .. destination
 end
 
 --- A packet of `payload` from `source` to `destination`, IPv4 or IPv6 by
