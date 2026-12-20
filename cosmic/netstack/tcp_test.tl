@@ -704,6 +704,31 @@ local function test_time_wait_takes_only_a_later_syn_and_no_reset()
   assert(w.b.time_waiting == 0, tostring(w.b.time_waiting))
 end
 
+--- A new connection on the port pair a peer still holds in TIME-WAIT
+--- is taken at once: its initial sequence number comes from a clock and
+--- the port pair (RFC 6528), so it is past the old connection's, which
+--- sent little. A second stack with A's seed draws A's port and key again.
+local function test_a_reconnect_on_a_port_pair_in_time_wait_is_taken()
+  local w = wire()
+  local client, server = connected(w, B4, 80)
+  assert(server:close())
+  assert(pump(w, function(): boolean return only_tcb(w.a).fin_received end))
+  assert(client:read() == false)
+  assert(client:close())
+  assert(pump(w, function(): boolean return only_tcb(w.b).state == "TIME-WAIT" end))
+  local waiting = only_tcb(w.b)
+  advance(w, w.clock[1]! + 1000000)
+  local again = assert(Netstack.new({
+    addresses = { A4, A6 }, seed = 1, clock = function(): integer return w.clock[1]! end,
+  }))
+  local _ = assert(again:open(B4, 80))
+  local syn = again:packets()
+  assert(#syn == 1 and segments(syn)[1]!.source_port == waiting.destination_port)
+  w.b:input(syn[1]!)
+  local fresh = only_tcb(w.b)
+  assert(fresh ~= waiting and fresh.state == "SYN-RECEIVED", fresh.state)
+end
+
 local function test_a_syn_sent_again_does_not_hold_a_half_open_connection()
   local clock: mut {integer} = { 1000000000 }
   local b = assert(Netstack.new({ addresses = { B4 }, seed = 2, clock = function(): integer
