@@ -66,9 +66,61 @@
     VARIANT: "${{ (github.event_name == 'schedule' || inputs.fresh) && format('fresh-{0}', github.run_id) || '' }}",
   },
 
+  # Two jobs, as a job's permissions take no expression: a run of a
+  # branch builds with a token that reads, since the branch's tree runs
+  # in it, and only a run of main holds the token that writes packages
+  # (workflows_test's write-token rule).
   jobs: {
     build: {
       name: "build ${{ matrix.image }} ${{ matrix.arch }}",
+      if: "!(github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main')",
+      "runs-on": "${{ matrix.runner }}",
+      "timeout-minutes": 20,
+      permissions: {contents: "read"},
+      strategy: {
+        "fail-fast": false,
+        matrix: {
+          include: [
+            {image: "ubuntu", arch: "amd64", runner: "ubuntu-24.04", tag: "ubuntu:24.04"},
+            {image: "ubuntu", arch: "arm64", runner: "ubuntu-24.04-arm", tag: "ubuntu:24.04"},
+            {image: "alpine", arch: "amd64", runner: "ubuntu-24.04", tag: "alpine:3.24"},
+          ],
+        },
+      },
+      steps: [
+        {
+          # The weekly review's fixes, which push already ignores: an
+          # agent wrote them, so a manual run of one builds nothing.
+          name: "refuse a manual run of a weekly-review branch",
+          if: "startsWith(github.ref, 'refs/heads/weekly-review/')",
+          run: "echo 'an agent wrote the weekly-review branches; build them on a branch of your own' >&2; exit 1",
+        },
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"persist-credentials": false},
+        },
+
+        {
+          name: "bootstrap the pinned CI driver",
+          uses: "./.github/actions/cosmic-driver",
+        },
+
+        {
+          name: "build the image for this architecture",
+          env: {
+            IMAGE: "${{ matrix.image }}",
+            ARCH: "${{ matrix.arch }}",
+            FRESH_FROM: "${{ env.VARIANT != '' && matrix.tag || '' }}",
+          },
+          "working-directory": "ci",
+          run: "cosmic-ci image-build",
+        },
+      ],
+    },
+
+    publish: {
+      name: "publish ${{ matrix.image }} ${{ matrix.arch }}",
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main'",
       "runs-on": "${{ matrix.runner }}",
       "timeout-minutes": 20,
       permissions: {
@@ -87,20 +139,12 @@
       },
       steps: [
         {
-          # The weekly review's fixes, which push already ignores: a manual
-          # run of one would hand an agent's tree this job's token.
-          name: "refuse a manual run of a weekly-review branch",
-          if: "startsWith(github.ref, 'refs/heads/weekly-review/')",
-          run: "echo 'an agent wrote the weekly-review branches; this job holds a token that writes packages' >&2; exit 1",
-        },
-        {
           name: "refuse a manual fresh run of main",
-          if: "inputs.fresh && github.ref == 'refs/heads/main'",
+          if: "inputs.fresh",
           run: "echo 'a fresh build of main publishes from the weekly run alone; run it on a branch' >&2; exit 1",
         },
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
-          # The branch's tree runs below: it gets no token in git config.
           with: {"persist-credentials": false},
         },
 
@@ -111,13 +155,12 @@
 
         {
           name: "log in to GHCR",
-          if: "env.PUBLISH == 'true'",
           env: {TOKEN: "${{ secrets.GITHUB_TOKEN }}"},
           run: "printf '%s\\n' \"$TOKEN\" | docker login ghcr.io -u \"$GITHUB_ACTOR\" --password-stdin",
         },
 
         {
-          name: "build, and on main push, the image for this architecture",
+          name: "build and push the image for this architecture",
           env: {
             IMAGE: "${{ matrix.image }}",
             ARCH: "${{ matrix.arch }}",
