@@ -84,6 +84,14 @@ local HEAD_MOST <const> = 64 * 1024
 --- How long a map stream may go with no message before it is taken for
 --- dead: Go's watchdog. Control sends a keep-alive about every minute.
 local WATCHDOG_NS <const> = 120 * 1000000000
+--- The most bytes of a c2n request's body, and of its answer's.
+local C2N_MOST <const> = 1024 * 1024
+--- How long a c2n handler may run, and posting its answer back to
+--- control may take, each, as Go's.
+local C2N_HANDLER_NS <const> = 60 * 1000000000
+local C2N_REPLY_NS <const> = 60 * 1000000000
+--- The most c2n requests answered at once; one past them is dropped.
+local C2N_RUNNING_MOST <const> = 16
 
 local ENDPOINT_TYPES <const>: {string: integer} = {
   ["local"] = 1, stun = 2, portmap = 3, stun4localport = 4, explicitconf = 5,
@@ -193,6 +201,15 @@ local record Control
     watchdog_ns?: integer
     --- For `update`: the longest it waits, in nanoseconds; no limit where nil.
     timeout_ns?: integer
+    --- For `poll`: answers control's requests to the node (c2n: a map
+    --- message's `PingRequest` of type `c2n`, which carries an HTTP/1
+    --- request). Each runs in a task of its own, killed past a minute
+    --- (unanswered) or when the client closes; what it returns is posted
+    --- back to control as the HTTP/1 response (a nil body is an empty
+    --- one), and a handler that raises, or returns parts that do not
+    --- format, answers 500. At most 16 run at once. Nil leaves them
+    --- unanswered, as Go's client does with no c2n handler.
+    on_c2n?: function(request: Message.Request): Message.ResponseParts
   end
 
   --- A connection to a control server, from [`Control.connect`].
@@ -570,6 +587,10 @@ local class Connected is Control.Client
   machine_public: string
   --- Whether `close` was called.
   mut closed: boolean
+  --- The URL of the last PingRequest, across polls: a repeat is ignored.
+  mut last_ping: string
+  --- The tasks answering c2n requests, and their timers, which `close` cancels.
+  c2n: mut {Poll.Task: boolean}
 
   function challenge(self): string
     return self.early.challenge
@@ -582,9 +603,12 @@ local class Connected is Control.Client
 
   --- Internal: `post`, with a load-balancing header of each key of
   --- `lb_keys` in turn (Go's ts2021.AddLBHeader, which skips a nil one).
-  function send(self, path: string, body: string, lb_keys: {Key.Public}, timeout_ns?: integer):
-      (H2.Response) | (nil, Failure)
-    local headers: mut {string: string | {string}} = { ["content-type"] = "application/json" }
+  --- `content_type` is "application/json" where nil, and none where "".
+  function send(self, path: string, body: string, lb_keys: {Key.Public}, timeout_ns?: integer,
+                content_type?: string): (H2.Response) | (nil, Failure)
+    local headers: mut {string: string | {string}} = {}
+    local kind = content_type or "application/json"
+    if kind ~= "" then headers["content-type"] = kind end
     local lb: mut {string} = {}
     for _, k in ipairs(lb_keys) do
       lb[#lb + 1] = TailKey.public_text("node", k)
@@ -664,8 +688,86 @@ local class Connected is Control.Client
     return assert(Json.encode(request))
   end
 
-  -- TODO: the map's PingRequest, ClientVersion, health and c2n requests
-  -- (control asking the node by HTTP), which this poll leaves unanswered.
+  --- Internal: answers the c2n request a map message's `PingRequest`
+  --- carries, in a task of its own: `handler`'s response, posted to the
+  --- request's URL, which Go posts to `/` where it names no path. A
+  --- payload that is no HTTP/1 request is dropped, as Go drops it, and
+  --- so is a request past the most running at once.
+  function answer_c2n(self, ping: {string: Json.Value}, handler: function(Message.Request): Message.ResponseParts)
+    local url, payload = ping["URL"], ping["Payload"]
+    if not url is string or not payload is string then return end
+    local parts = Url.parse(url)
+    if parts == nil then return end
+    local query = parts.query
+    local path = (if parts.path == "" then "/" else parts.path end) .. (if query ~= nil then "?" .. query else "" end)
+    local bytes = Codec.unbase64(payload)
+    if bytes == nil then return end
+    local reader = Message.request_reader({ body_bytes = C2N_MOST })
+    local read = reader:feed(bytes)
+    if read.status == "more" then read = reader:finish() end
+    local request = read.request
+    if read.status ~= "done" or request == nil then return end
+    local running = 0
+    for _ in pairs(self.c2n) do
+      running = running + 1
+    end
+    if running >= C2N_RUNNING_MOST then return end
+    local task: Poll.Task? = nil
+    local timer: Poll.Task? = nil
+    local ended = false
+    local function forget()
+      local t, w = task, timer
+      if t ~= nil then self.c2n[t] = nil end
+      if w ~= nil then
+        self.c2n[w] = nil
+        w:cancel()
+      end
+    end
+    task = Poll.spawn(function()
+      local response: string? = nil
+      -- What the handler returns is formatted inside the pcall too: a
+      -- value of the wrong shape answers 500, and ends no other task.
+      local ok, _ = pcall(function()
+        local answer = handler(request)
+        response = Message.format_response({ status = answer.status, reason = answer.reason,
+          protocol = answer.protocol, headers = answer.headers, fields = answer.fields, body = answer.body or "" })
+      end)
+      local given = response
+      if not ok or given == nil or #given > C2N_MOST then
+        given = assert(Message.format_response({ status = 500, body = "" }))
+      end
+      local w = timer
+      if w ~= nil then
+        self.c2n[w] = nil
+        w:cancel()
+        timer = nil
+      end
+      if not self.closed then
+        local posted = self:send(path, given, {}, C2N_REPLY_NS, "")
+        if posted ~= nil then
+          local _ = body_of(posted, BODY_MOST)
+          local _, _ = posted:close()
+        end
+      end
+      ended = true
+      forget()
+    end)
+    if not ended then
+      self.c2n[task!] = true
+      -- A handler past Go's minute is ended, unanswered.
+      timer = Poll.spawn(function()
+        local slept = Clock.sleep(C2N_HANDLER_NS)
+        if slept == nil then return end
+        local t = task!
+        forget()
+        t:kill()
+      end)
+      self.c2n[timer!] = true
+    end
+  end
+
+  -- TODO: the map's other PingRequests (a HEAD to a URL, disco and TSMP
+  -- pings), ClientVersion and health, which this poll leaves unanswered.
   function poll(self, opts: Control.MapOptions): (true) | (nil, Failure)
     local on_netmap = opts.on_netmap
     if on_netmap == nil then error("tailnet.control: poll takes on_netmap", 2) end
@@ -730,8 +832,23 @@ local class Connected is Control.Client
         end
         text = decoded
       end
-      local netmap, why5 = session:apply(text)
-      if netmap == nil then return finish(nil, why5) end
+      local value, why5 = Json.decode(text, { null_value = Json.null })
+      if value == nil then
+        return finish(nil, refuse("a map message is not JSON: " .. why5.message))
+      end
+      local o = Json.object_of(value)
+      if o == nil then return finish(nil, refuse("a map message is not a JSON object")) end
+      -- Control asks once per URL; a repeat of the last, of any type, is
+      -- ignored, as Go's isUniquePingRequest ignores it.
+      local ping = Json.object_of(o["PingRequest"])
+      local url = if ping ~= nil then ping["URL"] else nil end
+      if ping ~= nil and url is string and url ~= "" and url ~= self.last_ping then
+        self.last_ping = url
+        local on_c2n = opts.on_c2n
+        if ping["Types"] == "c2n" and on_c2n ~= nil then self:answer_c2n(ping, on_c2n) end
+      end
+      local netmap, why6 = session:apply_value(o)
+      if netmap == nil then return finish(nil, why6) end
       if netmap ~= false then on_netmap(netmap) end
     end
   end
@@ -748,6 +865,13 @@ local class Connected is Control.Client
 
   function close(self): (true) | (nil, Failure)
     self.closed = true
+    local running: mut {Poll.Task} = {}
+    for task in pairs(self.c2n) do
+      running[#running + 1] = task
+    end
+    for _, task in ipairs(running) do
+      task:cancel()
+    end
     return self.h2:close()
   end
 end
@@ -785,7 +909,7 @@ function Control.connect(opts: Control.Options): (Control.Client) | (nil, Failur
       local client: Connected = {
         host = host, authority = t.authority, version = version, control_key = control,
         machine_public = opts.machine.public.bytes,
-        h2 = H2.client(early, secured), early = early, closed = false,
+        h2 = H2.client(early, secured), early = early, closed = false, last_ping = "", c2n = {},
       }
       return client
     end
