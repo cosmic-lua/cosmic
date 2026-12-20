@@ -98,13 +98,14 @@ local function bench_bulk_1_mib(b: Bench.B)
   bulk(b, DIRECT, MIB)
 end
 
---- Each way holds a packet 10 ms: a 20 ms round trip, where the window
---- and the ACK clock bound the rate.
+--- Each way holds a packet 10 ms: a 20 ms round trip. Each batch opens a
+--- new connection, so slow start from the initial window counts.
 local function bench_bulk_1_mib_with_20_ms_round_trip(b: Bench.B)
   bulk(b, { loss = 0, delay_ns = Clock.ms(10) }, MIB)
 end
 
---- 2% of packets dropped each way: how fast the stack recovers.
+--- 2% of packets dropped each way, the same drops in every batch (the
+--- link's source is seeded): how fast the stack recovers from them.
 local function bench_bulk_256_kib_over_2_percent_loss(b: Bench.B)
   bulk(b, { loss = 0.02, delay_ns = 0 }, 256 * KIB)
 end
@@ -139,8 +140,8 @@ local function bench_round_trip_64_bytes(b: Bench.B)
   end)
 end
 
---- A connection dialed, accepted and closed by both ends; each leaves a
---- port pair in TIME-WAIT, so a run of them reuses pairs still held.
+--- A connection dialed and accepted; the server closes first, and the
+--- client reads to that close and closes too.
 local function bench_connect_and_close(b: Bench.B)
   over(DIRECT, function(a: Netstack.Stack, stack_b: Netstack.Stack)
     local listener = assert(stack_b:listen(80))
@@ -148,13 +149,13 @@ local function bench_connect_and_close(b: Bench.B)
       while true do
         local conn = listener:accept()
         if conn == nil then break end
-        local _ = conn:read()!
         conn:close()!
       end
     end)
     b.reset()
     for _ = 1, b.n do
       local conn = a:dial("100.64.0.2", 80, { timeout_ns = WAIT })!
+      assert(conn:read()! == false, "the server closed without a word")
       conn:close()!
     end
     listener:close()!

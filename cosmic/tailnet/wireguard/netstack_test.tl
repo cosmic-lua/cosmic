@@ -1,9 +1,11 @@
 --- Two userspace TCP/IP stacks ([`cosmic.netstack`]) joined by two
 --- WireGuard devices, back to back: a TCP connection opens and carries
 --- data through the tunnel, and a stack that speaks from an address its
---- peer does not allow it reaches nothing.
+--- peer does not allow it reaches nothing. A bench times bulk data
+--- through the tunnel.
 
 local Bench = require("cosmic.bench")
+local Clock = require("cosmic.clock")
 local Key = require("cosmic.key")
 local Netstack = require("cosmic.netstack")
 local Poll = require("cosmic.poll")
@@ -109,7 +111,7 @@ local function bench_bulk_1_mib_through_the_tunnel(b: Bench.B)
       end
       conn:close()!
     end)
-    local conn = p.a:dial("100.64.0.2", 80, { timeout_ns = 30000000000 })!
+    local conn = p.a:dial("100.64.0.2", 80, { timeout_ns = Clock.seconds(30) })!
     b.reset()
     for _ = 1, b.n do
       for _ = 1, size // #block do
@@ -119,6 +121,8 @@ local function bench_bulk_1_mib_through_the_tunnel(b: Bench.B)
     end
     conn:close()!
     server:join()!
+    p.a:close()
+    p.b:close()
     for _, run in ipairs(runs) do
       run:cancel()
     end
