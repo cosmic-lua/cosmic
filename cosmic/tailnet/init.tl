@@ -21,7 +21,7 @@
 --- ([`cosmic.tailnet.wireguard`]), the stack's, and the socket that
 --- moves WireGuard's datagrams (magicsock: direct UDP and DERP). It
 --- returns once the first network map has given the node its addresses
---- and a peer that dials it at once gets through.
+--- and the node is on its home DERP region, which the map names.
 ---
 --- A server listens before the node is up: [`Node.listen`] returns an
 --- acceptor at once, which takes connections once the node is up, so a
@@ -137,7 +137,8 @@ local interface Sock
   --- The node's home DERP region, 0 before one is chosen.
   home_derp: function(Sock): integer
   --- Whether a peer sending to the home DERP region reaches the node:
-  --- the socket is connected there. A socket with no DERP says true.
+  --- the socket is connected there, or the DERP map has no region to
+  --- connect to.
   home_up: function(Sock): boolean
   --- Datagrams this node dropped to keep to the rate each DERP region's
   --- server set, by region id.
@@ -395,8 +396,6 @@ local class Node is WebTailnet.Node
   mut endpoints: {Control.Endpoint}
   --- Internal: the home DERP region the socket last reported, 0 for none.
   mut home_derp: integer
-  --- Internal: the home DERP region control last took a report of.
-  mut reported_home: integer
   --- Internal: whether a report to control is running.
   mut reporting: boolean
   --- Internal: whether another report is owed once it ends.
@@ -588,16 +587,10 @@ local class Node is WebTailnet.Node
         self.report_again = false
         local client = self.client
         if client ~= nil then
-          local home = self.home_derp
           local opts = self:map_options(Clock.seconds(30))
           local ok, why = client:update(opts)
-          if ok == nil then
-            if why.kind ~= "cancelled" then
-              self.log("telling control the endpoints: " .. why.message)
-            end
-          else
-            self.reported_home = home
-            self.ready:wake()
+          if ok == nil and why.kind ~= "cancelled" then
+            self.log("telling control the endpoints: " .. why.message)
           end
         end
       until not self.report_again or self.closed
@@ -768,9 +761,10 @@ local class Node is WebTailnet.Node
   --- Connects to control, registers, and runs the node's tasks in the
   --- caller's run, returning once the first network map has given the
   --- node its addresses and peers can reach it: the socket is on its
-  --- home DERP region and control knows that region (waited for at most
-  --- 5 seconds, since direct paths may serve where DERP cannot). True,
-  --- or nil and a [`Failure`] where control
+  --- home DERP region and the node's map names that region. That wait
+  --- ends after 5 seconds or at `timeout_ns`, logged, and `up` returns
+  --- true, since direct paths may serve where DERP cannot. True, or nil
+  --- and a [`Failure`] where control
   --- cannot be reached, refuses the registration, or `timeout_ns`
   --- passes first (no limit where nil: a login URL waits on a person).
   --- Runs in a task of [`Poll.run`]; the run goes on until [`close`].
@@ -805,28 +799,40 @@ local class Node is WebTailnet.Node
         return nil, why3
       end
     end
-    self:reachable(deadline)
+    local reached, why4 = self:reachable(deadline)
+    if reached == nil then
+      self:close()
+      return nil, why4
+    end
     return true
   end
 
+  -- TODO: a peer learns the node's home region from its own next map,
+  -- which may come after up returns; wireguard-go's 5 s handshake retry
+  -- then delays its first dial. Send a pending handshake again once a
+  -- peer's path appears; waits on a test with two controls' timing.
+
   --- Internal: waits, at most REACHABLE_WAIT_NS and to `deadline`, until
-  --- a peer can reach the node: the socket is on its home DERP region
-  --- and control has taken a report naming it. A peer that sends before
-  --- loses its first handshake, which WireGuard sends again only after
-  --- 5 seconds.
-  function reachable(self, deadline?: integer)
+  --- a peer can reach the node: the socket is on its home DERP region,
+  --- and the node's own map names that region, so control is handing
+  --- it to peers. A peer that sends before loses its first handshake.
+  --- True once reached or past the wait (logged); nil and a [`Failure`]
+  --- where the node closes or the task is cancelled meanwhile.
+  function reachable(self, deadline?: integer): (true) | (nil, Failure)
     local until_ns = Clock.monotonic_ns() + REACHABLE_WAIT_NS
     if deadline ~= nil and deadline < until_ns then until_ns = deadline end
-    while not self.closed do
-      local sock = self.sock
-      if sock == nil then return end
-      if sock:home_up() and (self.home_derp == 0 or self.reported_home == self.home_derp) then
-        return
+    while true do
+      if self.closed then return nil, self.failure or Failure.new("tailnet: the node is closed") end
+      local sock, map = self.sock, self.map
+      if sock ~= nil and sock:home_up() then
+        local home = sock:home_derp()
+        if home == 0 or (map ~= nil and map.self.home_derp == home) then return true end
       end
-      local waited, _ = self.ready:wait(math.max(until_ns - Clock.monotonic_ns(), 0))
+      local waited, why = self.ready:wait(math.max(until_ns - Clock.monotonic_ns(), 0))
       if waited == nil then
-        self.log("up: not yet reachable through a home DERP region; going on")
-        return
+        if why.kind == "cancelled" then return nil, why end
+        self.log("up: going on before peers can reach the node through its home DERP region")
+        return true
       end
     end
   end
@@ -1075,7 +1081,7 @@ function Tailnet.new(opts: Options): Node
     log = opts.log or to_stderr, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
     device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, by_address = {}, derp_text = "",
-    endpoints = {}, home_derp = 0, reported_home = 0, reporting = false, report_again = false, listeners = {},
+    endpoints = {}, home_derp = 0, reporting = false, report_again = false, listeners = {},
     owned = setmetatable({}, { __mode = "k" }), tasks = {},
     ready = { set = {} }, failure = nil, closed = false, started = false,
   }

@@ -51,6 +51,8 @@ local record Known
   mut expired: boolean
   --- The endpoints it last told control.
   mut endpoints: {string}
+  --- Its home DERP region as the map gives it.
+  mut home: integer
 end
 
 --- A node's open map stream.
@@ -84,6 +86,11 @@ local record World
   limits: mut {boolean}
   --- While true, a map poll streams nothing.
   mut silent: boolean
+  --- Whether each node's home DERP region is the one it last reported
+  --- (0 before), as control's is, in place of region 1 for every node.
+  mut homes_reported: boolean
+  --- How long control takes to put a reported home in the maps.
+  mut home_delay_ns: integer
   --- The DERP map each map carries, as JSON.
   mut derp_json: string
   --- The MagicDNS names hostnames are given, where not the default.
@@ -157,7 +164,7 @@ end
 local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, expired = {}, unnamed = 0, hang = false,
-    limits = {}, silent = false, names = {},
+    limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, names = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
       '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[{"Dsts":["100.64.0.0/10"],' ..
@@ -176,7 +183,7 @@ local function node_json(n: Known): string
     Machine = TailKey.public_text("machine", n.machine),
     Addresses = { ("100.64.0.%d/32"):format(n.id), ("fd7a:115c:a1e0::%d/128"):format(n.id) },
     Hostinfo = { Hostname = n.hostname, OS = "cosmic" }, MachineAuthorized = true, Cap = 130,
-    HomeDERP = 1,
+    HomeDERP = n.home,
   }
   if #tags > 0 then fields["Tags"] = tags end
   if n.expired then fields["Expired"] = true end
@@ -192,6 +199,17 @@ local function node_json(n: Known): string
 end
 
 --- The whole map of the node whose key is `key`.
+--- Takes the home region `hostinfo` reports for `n`, where the world
+--- keeps reported homes: whether it changed.
+local function take_home(world: World, n: Known, hostinfo: {string: Json.Value}): boolean
+  if not world.homes_reported then return false end
+  local info = Json.object_of(hostinfo["NetInfo"])
+  local home = if info ~= nil then Json.integer_of(info["PreferredDERP"]) or 0 else 0 end
+  if home == n.home then return false end
+  n.home = home
+  return true
+end
+
 local function map_of(world: World, key: string): string
   local self_json = ""
   local peers: mut {string} = {}
@@ -278,7 +296,8 @@ local class FakeClient is Control.Client
     end
     if n == nil then
       n = { id = #world.known + 1, key = key, disco = "", hostname = opts.hostname, user = self.user,
-        tags = self.tags, machine = self.machine, name = world.names[opts.hostname], expired = false, endpoints = {} }
+        tags = self.tags, machine = self.machine, name = world.names[opts.hostname], expired = false, endpoints = {},
+        home = if world.homes_reported then 0 else 1 end }
       world.known[#world.known + 1] = n
       changed(world)
     end
@@ -291,6 +310,7 @@ local class FakeClient is Control.Client
     local key = opts.node.public.bytes
     local n = assert(known_by_key(world, key), "a poll of a node never registered")
     n.disco = opts.disco.bytes
+    local _ = take_home(world, n, opts.hostinfo or {})
     local p: Poller = { key = key, session = ControlMap.session(key, self.machine), queue = {},
       notifier = Poll.notifier(), closed = false }
     world.pollers[#world.pollers + 1] = p
@@ -321,6 +341,8 @@ local class FakeClient is Control.Client
         endpoints[#endpoints + 1] = e.addr
       end
       n.endpoints = endpoints
+      if world.home_delay_ns > 0 then local _, _ = Clock.sleep(world.home_delay_ns) end
+      local _ = take_home(world, n, opts.hostinfo or {})
       changed(world)
     end
     return true
@@ -826,7 +848,7 @@ local function test_two_nodes_over_the_real_magicsock()
   local function sock(o: Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
     local made, why = Magicsock.new({
       node = o.node, disco = o.disco, receive = o.receive, on_endpoints = o.on_endpoints,
-      on_home_derp = o.on_home_derp, host = "127.0.0.1", derp_http = true,
+      on_home_derp = o.on_home_derp, on_derp_up = o.on_derp_up, host = "127.0.0.1", derp_http = true,
     })
     if made == nil then return nil, why end
     socks[o.node.public.bytes] = made
@@ -867,8 +889,17 @@ local function test_two_nodes_over_the_real_magicsock()
         DERPPort = derp_listener.address.port!, STUNPort = stun.address.port!,
       } },
     } } }))
+    -- Control puts a reported home in the maps a second later: a peer
+    -- that dials before its map names b's home has nowhere to send.
+    world.homes_reported = true
+    world.home_delay_ns = Clock.seconds(1)
+    local started = Clock.monotonic_ns()
     local a = assert(Tailnet.start(options(world, "a", 1, { sock = sock }), WAIT))
     local b = assert(Tailnet.start(options(world, "b", 2, { sock = sock }), WAIT))
+    -- Up waits for DERP and for the map to give the home, not its 5 s cap.
+    local starting = Clock.monotonic_ns() - started
+    assert(starting < Clock.seconds(3), tostring(starting // 1000000) .. " ms to start both")
+    assert(assert(b:netmap()).self.home_derp == 1)
     eventually(function(): boolean return a:lookup("b") ~= nil end, "b in a's map")
     local listener <close> = assert(b:listen(7))
     bg(function()

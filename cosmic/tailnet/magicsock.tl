@@ -34,7 +34,8 @@
 --- destination, for a cookie reply.
 ---
 --- Callbacks run in the socket's tasks: `receive` in the task that read
---- the datagram, [`on_endpoints`] and [`on_home_derp`] in [`Socket.run`]'s.
+--- the datagram, [`on_endpoints`] and [`on_home_derp`] in [`Socket.run`]'s,
+--- [`on_derp_up`] in the task that keeps that region's connection.
 --- They must not wait: a callback that talks to control hands the work
 --- to a task of its own.
 --- @public
@@ -1457,10 +1458,22 @@ local class Socket
     return self.home
   end
 
-  --- Whether the socket holds a connection to its home DERP region, so
-  --- that a peer sending there reaches it: false before a home is picked.
+  --- Whether a peer sending to the home DERP region reaches the
+  --- socket: it holds a connection there. Before a home is picked, false
+  --- where the DERP map has a region a home could be, else true: there
+  --- is no DERP to wait for.
   function home_up(self): boolean
-    local c = if self.home ~= 0 then self.derps[self.home] else nil end
+    if self.home == 0 then
+      local map = self.derp_map
+      local regions: {integer: Derp.Region} = if map ~= nil then map.regions or {} else {} end
+      for _, region in pairs(regions) do
+        for _, node in ipairs(region.nodes) do
+          if not node.stun_only then return false end
+        end
+      end
+      return true
+    end
+    local c = self.derps[self.home]
     return c ~= nil and c.client ~= nil
   end
 
