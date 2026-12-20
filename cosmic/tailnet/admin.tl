@@ -129,7 +129,8 @@ local record Admin
     id: string
     --- Its MagicDNS name: `wiki.example.ts.net`.
     name: string
-    --- Its machine name in the admin console.
+    --- The host name the device reports: `localhost` on iOS, so
+    --- [`cosmic.tailnet.admin.Device.name`] is the one to show.
     hostname: string
     --- Its tailnet addresses, IPv4 first.
     addresses: {string}
@@ -229,6 +230,9 @@ local record Admin
     id: string
     --- `not-approved`, `approved:auto` or `approved:manual`.
     approval: string
+    --- Whether it serves the Service now: `ready` once it does; empty
+    --- where Tailscale does not say.
+    configured: string
   end
 end
 
@@ -694,9 +698,11 @@ function Admin.service_hosts(client: Admin.Client, name: string): ({Admin.Servic
   local out: mut {Admin.ServiceHost} = {}
   for _, v in ipairs(Json.array_of(found["hosts"]) or {}) do
     local host = Json.object_of(v) or {}
-    local id = Json.string_of(host["stableNodeID"])
-    if id == nil then return refuse("GET " .. path .. ": a host has no stableNodeID") end
-    out[#out + 1] = { id = id, approval = Json.string_of(host["approvalLevel"]) or "" }
+    local id = Json.string_of(host["nodeId"])
+    if id == nil then return refuse("GET " .. path .. ": a host has no nodeId") end
+    out[#out + 1] = {
+      id = id, approval = Json.string_of(host["approvalLevel"]) or "", configured = Json.string_of(host["configured"]) or "",
+    }
   end
   return out
 end
