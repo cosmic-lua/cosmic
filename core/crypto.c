@@ -75,31 +75,22 @@ static const uint8_t blake2s_sigma[10][16] = {
   {10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0},
 };
 
-static uint32_t rotr32 (uint32_t x, int b) {
-  return (x >> b) | (x << (32 - b));
-}
-
-static uint32_t load_le32 (const uint8_t *p) {
-  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
-         (uint32_t)p[3] << 24;
-}
-
 #define BLAKE2S_G(a, b, c, d, x, y) \
   do { \
     v[a] = v[a] + v[b] + (x); \
-    v[d] = rotr32(v[d] ^ v[a], 16); \
+    v[d] = cosmic_rotr32(v[d] ^ v[a], 16); \
     v[c] = v[c] + v[d]; \
-    v[b] = rotr32(v[b] ^ v[c], 12); \
+    v[b] = cosmic_rotr32(v[b] ^ v[c], 12); \
     v[a] = v[a] + v[b] + (y); \
-    v[d] = rotr32(v[d] ^ v[a], 8); \
+    v[d] = cosmic_rotr32(v[d] ^ v[a], 8); \
     v[c] = v[c] + v[d]; \
-    v[b] = rotr32(v[b] ^ v[c], 7); \
+    v[b] = cosmic_rotr32(v[b] ^ v[c], 7); \
   } while (0)
 
 static void blake2s_compress (struct cosmic_blake2s *state, bool last) {
   uint32_t m[16];
   uint32_t v[16];
-  for (int i = 0; i < 16; i++) m[i] = load_le32(state->block + 4 * i);
+  for (int i = 0; i < 16; i++) m[i] = cosmic_load_le32(state->block + 4 * i);
   for (int i = 0; i < 8; i++) {
     v[i] = state->h[i];
     v[i + 8] = blake2s_iv[i];

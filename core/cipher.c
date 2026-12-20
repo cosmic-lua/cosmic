@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "crypto.h"
 #include "fail.h"
 #include "lauxlib.h"
 #include <openssl/aead.h>
@@ -40,19 +41,6 @@ static const struct aead aeads[] = {
  * extensions HSalsa20 and XSalsa20 ("Extending the Salsa20 nonce"), for
  * NaCl's secretbox and box, which AWS-LC does not have. */
 
-static uint32_t rotl32 (uint32_t x, int b) {
-  return (x << b) | (x >> (32 - b));
-}
-
-static uint32_t load_le32 (const uint8_t *p) {
-  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
-         (uint32_t)p[3] << 24;
-}
-
-static void store_le32 (uint8_t *p, uint32_t x) {
-  for (int i = 0; i < 4; i++) p[i] = (uint8_t)(x >> (8 * i));
-}
-
 /* "expand 32-byte k", the constant of a 32-byte key. */
 static const uint32_t salsa_sigma[4] = {0x61707865, 0x3320646e, 0x79622d32,
   0x6b206574};
@@ -66,47 +54,33 @@ static void salsa_setup (uint32_t x[16], const uint8_t key[32],
   x[10] = salsa_sigma[2];
   x[15] = salsa_sigma[3];
   for (int i = 0; i < 4; i++) {
-    x[1 + i] = load_le32(key + 4 * i);
-    x[11 + i] = load_le32(key + 16 + 4 * i);
-    x[6 + i] = load_le32(input + 4 * i);
+    x[1 + i] = cosmic_load_le32(key + 4 * i);
+    x[11 + i] = cosmic_load_le32(key + 16 + 4 * i);
+    x[6 + i] = cosmic_load_le32(input + 4 * i);
   }
 }
+
+/* Salsa20's quarter-round of words a, b, c and d of `x`. */
+#define SALSA_QR(a, b, c, d) \
+  do { \
+    x[b] ^= cosmic_rotl32(x[a] + x[d], 7); \
+    x[c] ^= cosmic_rotl32(x[b] + x[a], 9); \
+    x[d] ^= cosmic_rotl32(x[c] + x[b], 13); \
+    x[a] ^= cosmic_rotl32(x[d] + x[c], 18); \
+  } while (0)
 
 /* Salsa20's twenty rounds over `x`, in place, with no feed-forward. */
 static void salsa_rounds (uint32_t x[16]) {
   for (int i = 0; i < 10; i++) {
-    x[4] ^= rotl32(x[0] + x[12], 7);
-    x[8] ^= rotl32(x[4] + x[0], 9);
-    x[12] ^= rotl32(x[8] + x[4], 13);
-    x[0] ^= rotl32(x[12] + x[8], 18);
-    x[9] ^= rotl32(x[5] + x[1], 7);
-    x[13] ^= rotl32(x[9] + x[5], 9);
-    x[1] ^= rotl32(x[13] + x[9], 13);
-    x[5] ^= rotl32(x[1] + x[13], 18);
-    x[14] ^= rotl32(x[10] + x[6], 7);
-    x[2] ^= rotl32(x[14] + x[10], 9);
-    x[6] ^= rotl32(x[2] + x[14], 13);
-    x[10] ^= rotl32(x[6] + x[2], 18);
-    x[3] ^= rotl32(x[15] + x[11], 7);
-    x[7] ^= rotl32(x[3] + x[15], 9);
-    x[11] ^= rotl32(x[7] + x[3], 13);
-    x[15] ^= rotl32(x[11] + x[7], 18);
-    x[1] ^= rotl32(x[0] + x[3], 7);
-    x[2] ^= rotl32(x[1] + x[0], 9);
-    x[3] ^= rotl32(x[2] + x[1], 13);
-    x[0] ^= rotl32(x[3] + x[2], 18);
-    x[6] ^= rotl32(x[5] + x[4], 7);
-    x[7] ^= rotl32(x[6] + x[5], 9);
-    x[4] ^= rotl32(x[7] + x[6], 13);
-    x[5] ^= rotl32(x[4] + x[7], 18);
-    x[11] ^= rotl32(x[10] + x[9], 7);
-    x[8] ^= rotl32(x[11] + x[10], 9);
-    x[9] ^= rotl32(x[8] + x[11], 13);
-    x[10] ^= rotl32(x[9] + x[8], 18);
-    x[12] ^= rotl32(x[15] + x[14], 7);
-    x[13] ^= rotl32(x[12] + x[15], 9);
-    x[14] ^= rotl32(x[13] + x[12], 13);
-    x[15] ^= rotl32(x[14] + x[13], 18);
+    /* Columns, then rows. */
+    SALSA_QR(0, 4, 8, 12);
+    SALSA_QR(5, 9, 13, 1);
+    SALSA_QR(10, 14, 2, 6);
+    SALSA_QR(15, 3, 7, 11);
+    SALSA_QR(0, 1, 2, 3);
+    SALSA_QR(5, 6, 7, 4);
+    SALSA_QR(10, 11, 8, 9);
+    SALSA_QR(15, 12, 13, 14);
   }
 }
 
@@ -118,7 +92,7 @@ static void hsalsa20 (uint8_t out[32], const uint8_t key[32],
   salsa_setup(x, key, nonce);
   salsa_rounds(x);
   static const int words[8] = {0, 5, 10, 15, 6, 7, 8, 9};
-  for (int i = 0; i < 8; i++) store_le32(out + 4 * i, x[words[i]]);
+  for (int i = 0; i < 8; i++) cosmic_store_le32(out + 4 * i, x[words[i]]);
   OPENSSL_cleanse(x, sizeof x);
 }
 
@@ -142,7 +116,7 @@ static void xsalsa20_xor (uint8_t *out, const uint8_t *in, size_t len,
     salsa_setup(initial, subkey, input);
     memcpy(x, initial, sizeof x);
     salsa_rounds(x);
-    for (int i = 0; i < 16; i++) store_le32(stream + 4 * i, x[i] + initial[i]);
+    for (int i = 0; i < 16; i++) cosmic_store_le32(stream + 4 * i, x[i] + initial[i]);
     for (; at < 64 && done < len; at++, done++) out[done] = in[done] ^ stream[at];
     at = 0;
     block++;
