@@ -820,9 +820,11 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
   -- -1 is Child.FOREVER, which a worker loading this cannot read: cosmic.child
   -- is not in its store before the test runs. A test's runner bounds it.
   local given: Child.Options = opts or { timeout_ns = -1 }
-  local held = given.policy ~= nil or given.layers ~= nil
-  if not held then
-    -- The handshake out of a copy, the caller's own left as it was.
+  if given.policy == nil and given.layers == nil then
+    -- The handshake out of a copy, the caller's own left as it was: the
+    -- options a start takes hold a view of `env`, which nothing writes.
+    -- Field by field, as a record has no copy that keeps its type; a field
+    -- [`Child.Options`] gains is copied here too.
     local env: mut {string:string} = {}
     for name, value in pairs(given.env or Env.all()) do
       env[name] = value

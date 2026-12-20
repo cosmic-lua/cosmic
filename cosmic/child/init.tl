@@ -4648,7 +4648,9 @@ end
 --- `argv` is [`Proc.executable`], the script and `words`, `env` is left
 --- nil (the policy's own `env` and `set_env` are the child's whole
 --- environment, so `opts.env` beside one raises), and `fds` is
---- `opts.fds` alone.
+--- `opts.fds` alone. A source run's `cwd` is the policy's too, where
+--- its relative grants resolve: name `opts.cwd` to have them resolve
+--- elsewhere.
 ---
 --- Returns nil and a [`Failure`] of kind "system" where this program's
 --- executable or core cannot be reopened, as [`Proc.relaunch`] does.
