@@ -7,7 +7,7 @@
 # through the shell this installs.
 #
 #     sh .github/scripts/leg-container.sh start IMAGE
-#     leg-shell [--root] SCRIPT
+#     leg-shell [--root | --admin] SCRIPT
 #
 # `start`, from the checkout's root on the host, pulls IMAGE (logged in
 # to ghcr.io as $ACTOR with $TOKEN, and out again) and starts it as the
@@ -21,12 +21,15 @@
 # $RUNNER_TEMP/leg/tmp (see below); --init puts a
 # reaper at PID 1, as the job's container had. It runs on Docker's
 # default bridge network, as a job container's network of its own
-# would, with nothing else on it. ci.yml removes it (`docker rm -f
-# cosmic-leg`) before the job's last step.
+# would, with nothing else on it. Beside it, `cosmic-leg-admin` runs the
+# same image with the same options and binds, and CAP_SYS_ADMIN (see
+# below). ci.yml removes both (`docker rm -f cosmic-leg
+# cosmic-leg-admin`) before the job's last step.
 #
 # `leg-shell SCRIPT`, a step's shell (`leg-shell {0}`), runs `sh -e
 # SCRIPT` in the container as `runner`, the unprivileged builder a
-# step creates first; `--root` runs it as root, for that step. It runs
+# step creates first; `--root` runs it as root, for that step;
+# `--admin` runs it as root in `cosmic-leg-admin`, for the root tests alone. It runs
 # where the step does (its working-directory), and passes the step's
 # variables whose names the runner, the job or the driver use --
 # GITHUB_*, RUNNER_*, COSMIC_*, CI, TARGET, XDG_CACHE_HOME -- as a job
@@ -124,12 +127,26 @@ PROFILE
   # probed on a hosted runner's kernel 7.0, 2026-12-20): with it, every
   # sandbox test that maps a scratch directory to the sandbox's user
   # skipped on this leg.
+  #
+  # An idmapped mount of that ext4 is made in the container's mount
+  # namespace, which is the host's user namespace's: it needs CAP_SYS_ADMIN
+  # there (EPERM without, the root tests' run 2026-12-20). So the root
+  # tests (.github/scripts/root-tests.sh) run in a second container,
+  # `cosmic-leg-admin`, which holds it, and every other step in
+  # `cosmic-leg`, which does not: in cosmic-leg-admin root is near the
+  # host's own root, on pull requests too (Will chose that, 2026-12-20),
+  # which the job's ephemeral runner bounds.
   mkdir -p "$state/tmp"
   chmod 1777 "$state/tmp"
-  docker run -d --name "$container" --init --security-opt systempaths=unconfined \
-    --security-opt "seccomp=$RUNNER_TEMP/seccomp.json" --security-opt apparmor=cosmic-leg \
-    -v "$work:$work" -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$state/tmp:/tmp" \
-    --entrypoint tail "$image" -f /dev/null
+  for name in "$container" "$container-admin"; do
+    admin=
+    [ "$name" = "$container" ] || admin='--cap-add SYS_ADMIN'
+    # shellcheck disable=SC2086 # $admin is one option or none.
+    docker run -d --name "$name" --init --security-opt systempaths=unconfined \
+      --security-opt "seccomp=$RUNNER_TEMP/seccomp.json" --security-opt apparmor=cosmic-leg $admin \
+      -v "$work:$work" -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$state/tmp:/tmp" \
+      --entrypoint tail "$image" -f /dev/null
+  done
   # What a later step's PATH adds to this one's is what the steps
   # between added to the job's; the image's own follows it in the
   # container (see above).
@@ -142,11 +159,11 @@ PROFILE
 fi
 
 user=runner
-if [ "${1-}" = --root ]; then
-  user=root
-  shift
-fi
-[ $# -eq 1 ] || { echo "usage: leg-shell [--root] SCRIPT" >&2; exit 2; }
+case ${1-} in
+  --root) user=root; shift ;;
+  --admin) user=root; container=$container-admin; shift ;;
+esac
+[ $# -eq 1 ] || { echo "usage: leg-shell [--root | --admin] SCRIPT" >&2; exit 2; }
 script=$1
 
 host_path=$(cat "$state/host-path")
