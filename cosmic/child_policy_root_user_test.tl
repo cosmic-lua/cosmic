@@ -13,7 +13,7 @@
 --- run in a run that is not sandboxed, as root
 --- (`COSMIC_TEST_SANDBOX=0 cosmic test`).
 -- .github/scripts/root-tests.sh runs this module as root on CI's linux-x86_64
--- leg. The leg refuses idmapped mounts, so the sandbox cases skip there.
+-- leg, in a container that may make idmapped mounts (leg-shell --admin).
 -- TODO: require `root`, and that the worker is, once a CI leg promises
 -- `root` (ci/capabilities.json; internal/build/tree_checks/ refuses a
 -- name no leg promises) and a requirement names the worker's user: `root`
