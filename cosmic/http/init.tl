@@ -1416,12 +1416,17 @@ local DIGESTS_CALLER <const> = 4
 
 --- Every [`Hash.Algorithm`], ranked in the order a download checks
 --- them, so the first mismatch reported is the same each time: sha256,
---- sha512 and sha3-256 first.
-local DIGEST_RANKS <const>: {string:integer} = {
-  ["sha256"] = 1, ["sha512"] = 2, ["sha3-256"] = 3, ["unsafe-md5"] = 4, ["unsafe-sha1"] = 5,
-  ["sha224"] = 6, ["sha384"] = 7, ["sha3-224"] = 8, ["sha3-384"] = 9, ["sha3-512"] = 10,
-  ["blake2s"] = 11,
-}
+--- sha512 and sha3-256 first, then [`Hash.algorithms`]' order.
+local DIGEST_RANKS <const>: mut {string:integer} = { ["sha256"] = 1, ["sha512"] = 2, ["sha3-256"] = 3 }
+do
+  local rank = 3
+  for _, name in ipairs(Hash.algorithms) do
+    if DIGEST_RANKS[name] == nil then
+      rank = rank + 1
+      DIGEST_RANKS[name] = rank
+    end
+  end
+end
 
 --- The digests a download is held to, from `opts.digests`, in
 --- [`DIGEST_RANKS`]' order. Raises, blaming the public entry point's

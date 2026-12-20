@@ -60,6 +60,10 @@ local record Hash
     "blake2s"
   end
 
+  --- The names of the algorithms, each a [`Hash.Algorithm`] (the
+  --- module raises as it loads where one is not), in the core's order.
+  algorithms: {Algorithm}
+
   --- An incremental digest, or HMAC from [`Hash.hmac_hasher`]: feed it
   --- chunks with `update`, then read the raw digest (or code) with
   --- `digest`, which returns `digest, ""` (or `nil, error`) and finishes
@@ -92,6 +96,17 @@ local record Hash
     size?: integer
   end
 end
+
+Hash.algorithms = (function(): {Hash.Algorithm}
+  local names: mut {Hash.Algorithm} = {}
+  for _, name in ipairs(raw.algorithms()) do
+    if not (name is Hash.Algorithm) then
+      error("hash: the core's algorithm " .. name .. " is no Hash.Algorithm")
+    end
+    names[#names + 1] = name
+  end
+  return names
+end)()
 
 --- The raw digest of some bytes under an algorithm: 16 bytes for MD5,
 --- 20 for SHA-1, 32 for BLAKE2s, and 28 to 64 for the SHA-2 and SHA-3

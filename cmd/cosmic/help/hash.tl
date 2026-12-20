@@ -51,19 +51,21 @@
 --- @public
 
 local Flags = require("cosmic.flags")
+local Hash = require("cosmic.hash")
 
 --- `own` with the options both of `hash`'s commands take: the algorithm, and an HMAC's key.
 local function shared(own: {string: boolean | Flags.Option}): {string: boolean | Flags.Option}
   local spec: mut {string: boolean | Flags.Option} = {
     ["--algorithm"] = { value = "name", aliases = { "-a" }, default = "sha512", about = "the digest's algorithm",
-      choices = { "unsafe-md5", "unsafe-sha1", "sha224", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384",
-        "sha3-512", "blake2s" } },
+      choices = Hash.algorithms },
     ["--hmac"] = { value = "key", about = "make each digest an HMAC under key (visible in ps)" },
     ["--hmac-file"] = { value = "path", about = "make each digest an HMAC under the bytes of a file", dash = "input" },
   }
-  -- The algorithms' own options, before -a named them.
-  for _, name in ipairs({ "sha224", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384", "sha3-512" }) do
-    spec["--" .. name] = { moved = "name the algorithm with -a " .. name }
+  -- The SHA-2 and SHA-3 algorithms' own options, before -a named them.
+  for _, name in ipairs(Hash.algorithms) do
+    if name:find("^sha") then
+      spec["--" .. name] = { moved = "name the algorithm with -a " .. name }
+    end
   end
   -- MD5 and SHA-1 are broken: their names say so.
   for _, name in ipairs({ "md5", "sha1" }) do

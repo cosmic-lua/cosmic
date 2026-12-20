@@ -693,3 +693,16 @@ local function test_md5_and_sha1_need_their_unsafe_names()
   end
   assert(#Hash.digest("unsafe-md5", "abc") == 16 and #Hash.digest("unsafe-sha1", "abc") == 20)
 end
+
+--- Hash.algorithms names each algorithm once, the core's own blake2s
+--- among them, and each digests.
+local function test_algorithms_lists_each_once_and_each_digests()
+  local seen: mut {string:boolean} = {}
+  for _, name in ipairs(Hash.algorithms) do
+    assert(seen[name] == nil, name)
+    seen[name] = true
+    assert(#Hash.digest(name, "") >= 16, name)
+  end
+  assert(seen["blake2s"] == true and seen["sha256"] == true and seen["unsafe-md5"] == true)
+  assert(#Hash.algorithms == 11, tostring(#Hash.algorithms))
+end
