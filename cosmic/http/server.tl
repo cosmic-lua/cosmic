@@ -283,6 +283,8 @@ local record Server
     --- [`cosmic.poll`], and a [`Failure`] it returns stops
     --- [`Server.serve`] before it listens, which returns it.
     on_start?: function(): (true) | (nil, Failure)
+    --- As [`Net.ServeSpec.on_end`].
+    on_end?: function()
     --- As [`Net.ServeSpec.on_stop`]: called once, as the server begins
     --- to stop, in a task of its run. The server has by then marked
     --- itself stopping (a reply in flight is sent with `Connection:
@@ -343,7 +345,7 @@ local LINGER_BYTES <const> = 256 * KIB
 
 local SPEC_FIELDS <const>: {string:boolean} = {
   listeners = true, listening = true, handle = true, limits = true, tls = true, clear = true, compress = true, timeout_ns = true, grace_ns = true,
-  idle_ns = true, head_ns = true, body_ns = true, on_ready = true, on_listen = true, on_start = true, on_stop = true,
+  idle_ns = true, head_ns = true, body_ns = true, on_ready = true, on_listen = true, on_start = true, on_end = true, on_stop = true,
   on_error = true, body_limit = true,
 }
 
@@ -1238,6 +1240,7 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
     timeout_ns = s.timeout_ns,
     grace_ns = spec.grace_ns,
     on_start = spec.on_start,
+    on_end = spec.on_end,
     on_ready = spec.on_ready,
     on_listen = spec.on_listen,
     on_stop = function(server: Net.Server)
@@ -1299,7 +1302,7 @@ function Server.serving(spec: Server.ServeSpec, fn: function(address: Net.Addres
     handle = spec.handle, limits = spec.limits, body_limit = spec.body_limit, tls = spec.tls, clear = spec.clear,
     timeout_ns = spec.timeout_ns, grace_ns = spec.grace_ns, idle_ns = spec.idle_ns, head_ns = spec.head_ns,
     body_ns = spec.body_ns, compress = spec.compress, on_listen = spec.on_listen, on_start = spec.on_start,
-    on_stop = spec.on_stop, listening = spec.listening,
+    on_end = spec.on_end, on_stop = spec.on_stop, listening = spec.listening,
     listeners = { Net.tcp("127.0.0.1", 0) },
     on_error = function(trouble: string) troubles[#troubles + 1] = trouble end,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)

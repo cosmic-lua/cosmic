@@ -444,6 +444,16 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
       listeners = listeners, listening = if opts.listening ~= nil then listening else nil end, clear = clear, limits = opts.limits, tls = tls, timeout_ns = opts.timeout_ns,
       idle_ns = opts.idle_ns, head_ns = opts.head_ns, body_ns = opts.body_ns, compress = opts.compress,
       grace_ns = opts.grace_ns or GRACE_NS, on_start = start, on_ready = ready, on_listen = opts.on_listen,
+      -- The lifespan's cleanup runs in the run, so what its start began
+      -- there (a tailnet node's tasks) ends before the run waits for it.
+      on_end = function()
+        local shutdown = served.shutdown
+        served.shutdown = nil
+        if shutdown ~= nil then
+          local trouble = raised_by(shutdown)
+          if trouble ~= nil then sink:line("lifespan cleanup: " .. trouble) end
+        end
+      end,
       handle = handle, body_limit = body_limit,
       on_stop = function(server: Net.Server)
         app.stopped = true
