@@ -1014,3 +1014,103 @@ local function test_a_flood_of_empty_continuations_ends_the_connection()
     assert(response == nil and why.code == H2.ENHANCE_YOUR_CALM, tostring(why))
   end, { max_header_list_bytes = 1000 })
 end
+
+--- A frame that comes a byte at a time is joined once, not once per
+--- byte: with the collector stopped, reading a 16 KiB frame so allocates
+--- about what the bytes and their reads take, where joining per byte
+--- would allocate some 250 MiB.
+local function test_a_frame_read_a_byte_at_a_time_is_joined_once()
+  local payload = ("p"):rep(16384)
+  local reader = H2.frames(Stream.from_string(H2.frame({ type = H2.DATA, flags = 0, stream = 1, payload = payload }), 1))
+  collectgarbage("collect")
+  collectgarbage("stop")
+  local before = collectgarbage("count")
+  local got, why = reader:next()
+  local grew_kib = collectgarbage("count") - before
+  collectgarbage("restart")
+  if got == nil then error(tostring(why)) end
+  assert(got ~= false and got.payload == payload)
+  assert(grew_kib < 16 * 1024, ("reading the frame allocated %d KiB"):format(math.floor(grew_kib)))
+end
+
+--- Tiny DATA frames are held together and joined once 4 KiB of them
+--- came, or once they are read, so a window's worth of them is neither
+--- as many pieces nor a join per frame. The client's PING, echoed after
+--- the frames, means the reader has taken them all before the body is
+--- read.
+local function test_tiny_data_frames_join()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    respond(p, f.stream, { { ":status", "200" } }, false)
+    local parts: mut {string} = {}
+    for i = 1, 6000 do
+      parts[i] = H2.frame({ type = H2.DATA, flags = 0, stream = f.stream, payload = "b" })
+    end
+    parts[#parts + 1] = H2.frame({ type = H2.DATA, flags = H2.END_STREAM, stream = f.stream, payload = "" })
+    assert(conn:write(table.concat(parts)))
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a" }))
+    assert(client:ping(LIMIT))
+    local sizes: mut {integer} = {}
+    while true do
+      local chunk, why = response:read()
+      if chunk == nil then error(tostring(why)) end
+      if chunk == false then break end
+      sizes[#sizes + 1] = #chunk
+    end
+    assert(#sizes == 2 and sizes[1] == 4096 and sizes[2] == 1904, ("%d reads, the first of %d bytes"):format(#sizes, sizes[1] or 0))
+  end)
+end
+
+--- Informational responses whose header lists add up past
+--- max_header_list_bytes reset the stream with PROTOCOL_ERROR, though
+--- each is under it.
+local function test_informational_responses_past_the_list_bound_reset_the_stream()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    for _ = 1, 3 do
+      respond(p, f.stream, { { ":status", "103" }, { "link", ("l"):rep(400) } }, false)
+    end
+    -- A client that let them pass would take this one as the response.
+    respond(p, f.stream, { { ":status", "200" } }, true)
+    local stream, code = reset_of(p)
+    assert(stream == f.stream and code == H2.PROTOCOL_ERROR)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local response, why = client:request({ method = "GET", path = "/", authority = "a" })
+    assert(response == nil and why.code == H2.PROTOCOL_ERROR and why.message:find("informational", 1, true) ~= nil,
+      tostring(why))
+  end, { max_header_list_bytes = 1000 })
+end
+
+--- A body on a response to HEAD, or of status 204 or 304, resets the
+--- stream with PROTOCOL_ERROR; the content-length of a HEAD's response
+--- with no body is no fault.
+local function test_a_body_on_a_bodiless_response_resets_the_stream()
+  local cases: {{string}} = { { "HEAD", "200" }, { "GET", "204" }, { "GET", "304" } }
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, empty = read_request(p)
+    respond(p, empty.stream, { { ":status", "200" }, { "content-length", "5" } }, false)
+    send(p, H2.DATA, H2.END_STREAM, empty.stream, "")
+    for _ = 1, #cases do
+      local _, f = read_request(p)
+      respond(p, f.stream, { { ":status", cases[(f.stream - 1) // 2]![2]! } }, false)
+      send(p, H2.DATA, H2.END_STREAM, f.stream, "abc")
+      local stream, code = reset_of(p)
+      assert(stream == f.stream and code == H2.PROTOCOL_ERROR)
+    end
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local head <close> = assert(client:request({ method = "HEAD", path = "/", authority = "a" }))
+    assert(head.status == 200 and head:read() == false)
+    for _, case in ipairs(cases) do
+      local response <close> = assert(client:request({ method = case[1]!, path = "/", authority = "a" }))
+      local got, why = Stream.read_all(response)
+      assert(got == nil and why.code == H2.PROTOCOL_ERROR and why.message:find("has none", 1, true) ~= nil, tostring(why))
+    end
+  end)
+end
