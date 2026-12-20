@@ -757,6 +757,11 @@ local record Types
     --- Listeners already open, as [`Server.ServeSpec.listening`]: a
     --- [`cosmic.netstack`] stack's, to serve the app over a tunnel.
     listening?: {Net.Acceptor}
+    --- How each of `listeners` and `clear` is listened at, as
+    --- [`Server.ServeSpec.listen`]: a socket file only its owner may
+    --- reach, which takes the name of a stale one a server of its own
+    --- left, is `{ mode = 0x180, stale = "replace" }`.
+    listen?: Net.ListenOptions
     --- Serves HTTPS, as [`Server.ServeSpec.tls`].
     tls?: Tls.Certs
     --- Serves the app to the tailnet over HTTPS: at each of the node's
