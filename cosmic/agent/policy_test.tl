@@ -582,7 +582,12 @@ local function test_what_a_repository_names_is_held()
     assert(not allows(q, path, if path:find("pre%-commit$") ~= nil then "c" else "w" end), path)
   end
   assert(allows(q, top .. "/new.txt", "rwc"), "the working directory is not capped whole")
-  -- One git reads whole, past what this reads, is refused.
+  -- Line ends are dropped from the end alone: a file of them read in time linear in its size.
+  assert(Fs.mkdirs(more .. "/ends"))
+  assert(Fs.write(more .. "/ends/.git", string.rep("\n", 200000) .. "x"))
+  assert(#Policy.git_dirs(more).found >= 1)
+  -- A .git file past what git takes names nothing; a commondir git reads whole, past what this reads, is refused.
+  assert(Fs.write(top .. "/n/.git", "gitdir: " .. more .. "/cut" .. string.rep("/", 2 * 1024 * 1024) .. "\n"))
   assert(Fs.write(top .. "/l/.git/commondir", string.rep("/", 2 * 1024 * 1024) .. more .. "/long\n"))
   local big, big_why = Policy.of(top, { mode = "write", network = false, grants = {} })
   assert(big == nil and big_why:find("cannot be read as git reads it", 1, true) ~= nil, big_why)

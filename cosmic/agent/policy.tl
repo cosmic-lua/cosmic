@@ -268,7 +268,8 @@ local function is_dir(path: string): boolean
 end
 
 --- The names git reads of a bare repository, beside its `HEAD`.
-local BARE <const>: {string} = { "HEAD", "commondir", "config", "hooks", "info", "objects", "refs" }
+local BARE <const>: {string} = { "HEAD", "commondir", "config", "config.worktree", "hooks", "info", "objects",
+  "refs" }
 
 --- `path`'s kind, device and inode, as lstat reads it; "gone" where it cannot.
 local function identity_of(path: string): string
@@ -283,22 +284,27 @@ local function first_line(text: string): string
   return line:match("^%s*(.-)%s*$") or ""
 end
 
---- The most of a `.git` file or a `commondir` read: one past it refuses
---- the run, since git reads it whole.
+--- The most of a `.git` file or a `commondir` read: git takes no `.git`
+--- file past it, and reads a `commondir` whole, so one past it refuses
+--- the run.
 local MOST_GIT_FILE <const> = 1024 * 1024
 
 --- The text git takes of the file at `path`, as it reads a `.git` file or
 --- a `commondir`: links followed, up to a NUL, the line ends at its end
---- dropped (git keeps any other space). Nil where no file is there; a
---- FIFO, whose read would wait for a writer, is no file. The second
---- result is false where it holds more than [`MOST_GIT_FILE`].
+--- dropped (git keeps any other space). Nil where no regular file is
+--- there (a FIFO or a device is not opened). The second result is false
+--- where it holds more than [`MOST_GIT_FILE`].
 local function git_file_text(path: string): string?, boolean
-  local fd, _ = sys.open(path, sys.O_RDONLY | sys.O_NONBLOCK)
+  local real, _ = sys.realpath(path)
+  if real == nil then return nil, true end
+  local st, _ = sys.lstat(real)
+  if st == nil or st.kind ~= "file" then return nil, true end
+  local fd, _ = sys.open(real, sys.O_RDONLY | sys.O_NONBLOCK | sys.O_NOFOLLOW)
   if fd == nil then return nil, true end
-  local st, _ = sys.fstat(fd)
+  local opened, _ = sys.fstat(fd)
   local parts: mut {string} = {}
   local size = 0
-  local file = st ~= nil and st.kind == "file"
+  local file = opened ~= nil and opened.kind == "file"
   while file and size <= MOST_GIT_FILE do
     local chunk, _ = sys.read(fd, 65536)
     if chunk == nil or #chunk == 0 then break end
@@ -310,8 +316,14 @@ local function git_file_text(path: string): string?, boolean
   if size > MOST_GIT_FILE then return nil, false end
   local text = table.concat(parts)
   local nul = text:find("\0", 1, true)
-  if nul ~= nil then text = text:sub(1, nul - 1) end
-  return (text:gsub("[\r\n]+$", "")), true
+  local last = if nul ~= nil then nul - 1 else #text end
+  -- From the end, byte by byte: a pattern anchored at the end tries each line end afresh.
+  while last > 0 do
+    local byte = text:byte(last)
+    if byte ~= 10 and byte ~= 13 then break end
+    last = last - 1
+  end
+  return text:sub(1, last), true
 end
 
 --- The path `named`, read from the file `file`, names, as git takes it:
@@ -350,8 +362,8 @@ local function linked_of(path: string): Linked
   local dirs: mut {string} = {}
   local dir = path
   if not is_dir(path) then
-    local text, whole = git_file_text(path)
-    if not whole then return { dirs = dirs, commondir = nil, unread = path } end
+    -- git takes no .git file past MOST_GIT_FILE.
+    local text, _ = git_file_text(path)
     local gitdir = if text ~= nil and text:sub(1, 8) == "gitdir: " then named_in(path, text:sub(9)) else nil end
     if gitdir == nil then return { dirs = dirs, commondir = nil, unread = "" } end
     dirs[#dirs + 1] = gitdir
@@ -546,8 +558,9 @@ function Policy.git_dirs(root: string, kept?: {string: boolean}): Policy.Reposit
 end
 
 --- The most repositories below the working directory a policy caps:
---- each is up to four caps (with what it names), and a start holds a
---- bounded number.
+--- each is a few caps (with what it names, a cap for each name git reads
+--- of one that holds the working directory), and a start holds a bounded
+--- number.
 local MOST_NESTED <const> = 64
 
 --- The refusals a sandbox's read-only hold gives a write: a read-only mount (Linux's own root), Landlock's and
@@ -819,8 +832,9 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   -- yet, which a command could make, is refused.
   -- TODO: check the working directory's own .git at the run's end too
   -- (todo agent-git-root-gitdir-link-swap): a link on the way to the
-  -- gitdir it names, where a command may write, can be pointed at a
-  -- repository the command made.
+  -- gitdir or the common dir it leads to, or a commondir that is a link,
+  -- where a command may write, can be pointed at a repository the
+  -- command made.
   if config.mode == "write" then
     -- Where a command may write: the working directory, its kept home and what a grant opens to writes.
     local writable: mut {string} = { root }
