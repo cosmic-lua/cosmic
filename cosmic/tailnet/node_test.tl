@@ -797,6 +797,9 @@ local function test_an_untagged_node_hosts_no_service()
     assert(plain:up(WAIT))
     local conn, why = listener:accept(WAIT)
     assert(conn == nil and why.message:find("only a tagged node", 1, true) ~= nil, tostring(why))
+    -- Nor does it tell control it hosts the service.
+    local entry = world.known[1]!
+    assert(entry.services_hash == "" and #world.vip_answers == 0, entry.services_hash)
     plain:close()
   end)
 end
