@@ -20,7 +20,9 @@
 --- [`Node.close`]: the map poll, the WireGuard device's timers
 --- ([`cosmic.tailnet.wireguard`]), the stack's, and the socket that
 --- moves WireGuard's datagrams (magicsock: direct UDP and DERP). It
---- returns once the first network map has given the node its addresses.
+--- returns once the first network map has given the node its addresses
+--- and, waiting at most 5 seconds more, the node is on its home DERP
+--- region and its map names it, so a peer dialing at once gets through.
 ---
 --- A server listens before the node is up: [`Node.listen`] returns an
 --- acceptor at once, which takes connections once the node is up, so a
@@ -139,6 +141,10 @@ local TAILSCALE_V4 <const> = assert(Ip.prefix("100.64.0.0/10"))
 --- Of those, ChromeOS's VM range, which Go's IsTailscaleIP leaves out.
 local CHROMEOS_VM <const> = assert(Ip.prefix("100.115.92.0/23"))
 local TAILSCALE_V6 <const> = assert(Ip.prefix("fd7a:115c:a1e0::/48"))
+--- How long [`Node.up`] waits, past the first map, for the node to be
+--- reachable through its home DERP region and for control to know it:
+--- where DERP is out of reach, direct paths may still serve.
+local REACHABLE_WAIT_NS <const> = Clock.seconds(5)
 --- The names a node keeps in its store.
 local MACHINE <const> = "machine"
 local NODE <const> = "node"
@@ -167,6 +173,10 @@ local interface Sock
   endpoints: function(Sock): {Magicsock.Endpoint}
   --- The node's home DERP region, 0 before one is chosen.
   home_derp: function(Sock): integer
+  --- Whether a peer sending to the home DERP region reaches the node:
+  --- the socket is connected there, or there is no DERP map yet or no
+  --- region in it can be home.
+  home_up: function(Sock): boolean
   --- Datagrams this node dropped to keep to the rate each DERP region's
   --- server set, by region id.
   derp_drops: function(Sock): {integer: integer}
@@ -894,6 +904,9 @@ local class Node is WebTailnet.Node
         self.home_derp = region
         self:report()
       end,
+      on_derp_up = function(_region: integer)
+        self.ready:wake()
+      end,
     })
     if sock == nil then
       stack:close()
@@ -1001,13 +1014,18 @@ local class Node is WebTailnet.Node
 
   --- Connects to control, registers, and runs the node's tasks in the
   --- caller's run, returning once the first network map has given the
-  --- node its addresses: true, or nil and a [`Failure`] where control
-  --- cannot be reached, refuses the registration, or `timeout_ns`
-  --- passes first (no limit where nil: a login URL waits on a person).
-  --- Runs in a task of [`Poll.run`]; the run goes on until [`close`].
-  --- Where it fails before control has registered the node, `up` may be
-  --- called again; where it fails after (no first map in time), the
-  --- node is closed.
+  --- node its addresses and peers can reach it: the socket is on its
+  --- home DERP region and the node's map names that region. That last
+  --- wait ends after 5 seconds or at `timeout_ns`, logged, and `up` then
+  --- returns true, since direct paths may serve where DERP cannot.
+  ---
+  --- True, or nil and a [`Failure`] where control cannot be reached,
+  --- refuses the registration, or `timeout_ns` passes before the first
+  --- map (no limit where nil: a login URL waits on a person), or the
+  --- node is closed or the task cancelled meanwhile. Runs in a task of
+  --- [`Poll.run`]; the run goes on until [`close`]. Where it fails
+  --- before control has registered the node, `up` may be called again;
+  --- where it fails after, the node is closed.
   function up(self, timeout_ns?: integer): (true) | (nil, Failure)
     if not Poll.in_task() then error("tailnet: up runs in a task of Poll.run", 2) end
     Poll.checked_ns(timeout_ns, "tailnet", "timeout_ns", 2)
@@ -1036,7 +1054,43 @@ local class Node is WebTailnet.Node
         return nil, why3
       end
     end
+    local reached, why4 = self:reachable(deadline)
+    if reached == nil then
+      self:close()
+      return nil, why4
+    end
     return true
+  end
+
+  -- TODO: a peer learns the node's home region from its own next map,
+  -- which may come a little after this node's; a handshake it sends
+  -- before waits wireguard-go's 5 s retry. If a live test against real
+  -- control (todo http-tailnet-interop-headscale) shows that delay,
+  -- have the peer send a pending handshake again once a path appears.
+
+  --- Internal: waits, at most REACHABLE_WAIT_NS and to `deadline`, until
+  --- a peer can reach the node: the socket is on its home DERP region,
+  --- and the node's own map names that region, so control is handing
+  --- it to peers. A peer that sends before loses its first handshake.
+  --- True once reached or past the wait (logged); nil and a [`Failure`]
+  --- where the node closes or the task is cancelled meanwhile.
+  function reachable(self, deadline?: integer): (true) | (nil, Failure)
+    local until_ns = Clock.monotonic_ns() + REACHABLE_WAIT_NS
+    if deadline ~= nil and deadline < until_ns then until_ns = deadline end
+    while true do
+      if self.closed then return nil, self.failure or Failure.new("tailnet: the node is closed") end
+      local sock, map = self.sock, self.map
+      if sock ~= nil and sock:home_up() then
+        local home = sock:home_derp()
+        if home == 0 or (map ~= nil and map.self.home_derp == home) then return true end
+      end
+      local waited, why = self.ready:wait(math.max(until_ns - Clock.monotonic_ns(), 0))
+      if waited == nil then
+        if why.kind == "cancelled" then return nil, why end
+        self.log("up: going on before peers can reach the node through its home DERP region")
+        return true
+      end
+    end
   end
 
   --- The node's tailnet addresses, IPv4 first as control lists them

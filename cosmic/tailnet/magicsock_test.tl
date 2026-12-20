@@ -576,6 +576,51 @@ local function test_home_from_recent_rounds()
   end)
 end
 
+--- A peer sending to the home region reaches the socket only once it
+--- is connected there; with no region that can be home, there is no
+--- DERP to wait for.
+local function test_home_up()
+  Poll.run(function()
+    local function new_socket(): Magicsock.Socket
+      return assert(Magicsock.new{
+        node = Key.generate("x25519"), disco = Key.generate("x25519"), host = "127.0.0.1", clock = clock,
+        receive = function(_: string, _: string, _?: string) end,
+      })
+    end
+    local function socket(regions: {string: Json.Value}): Magicsock.Socket
+      local sock = new_socket()
+      sock:set_derp_map(assert(Derp.map(Json.encode({ Regions = regions })!)))
+      return sock
+    end
+    -- Region `id`, with `mark` set on the region, or STUNOnly on its node
+    -- when `mark` is "STUNOnly".
+    local function marked(id: integer, mark: string): Json.Value
+      local node: {string: Json.Value} = {
+        Name = tostring(id) .. "a", RegionID = id, HostName = "127.0.0.1", IPv4 = "127.0.0.1", IPv6 = "none",
+        DERPPort = 9, STUNPort = 9, STUNOnly = mark == "STUNOnly",
+      }
+      local r: {string: Json.Value} = {
+        RegionID = id, RegionCode = "r" .. tostring(id), RegionName = "R", Nodes = { node },
+        Avoid = mark == "Avoid", NoMeasureNoHome = mark == "NoMeasureNoHome",
+      }
+      return r
+    end
+    local unmapped = new_socket()
+    assert(unmapped:home_up())
+    local none = socket({
+      ["900"] = marked(900, "Avoid"), ["901"] = marked(901, "NoMeasureNoHome"), ["902"] = marked(902, "STUNOnly"),
+    })
+    assert(none:home_up())
+    local one = socket({ ["900"] = marked(900, "Avoid"), ["901"] = region(901, 9, 9) })
+    assert(not one:home_up())
+    one:set_home(901)
+    assert(not one:home_up())
+    for _, s in ipairs({ unmapped, none, one }) do
+      s:close()
+    end
+  end)
+end
+
 --- The number of entries of `map`.
 local function size<V>(map: {string: V}): integer
   local n = 0
