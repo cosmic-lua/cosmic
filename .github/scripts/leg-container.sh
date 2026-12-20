@@ -123,15 +123,12 @@ PROFILE
   # /tmp is on Docker's overlayfs, which refuses an idmapped mount (EINVAL;
   # probed on a hosted runner's kernel 7.0, 2026-12-20): with it, every
   # sandbox test that maps a scratch directory to the sandbox's user
-  # skipped on this leg. CAP_SYS_ADMIN: the mount is idmapped in the
-  # container's own namespace, which needs it (EPERM without, probed by
-  # this leg's root step 2026-12-20); only the root steps hold it, as
-  # `runner`, the steps' user, gets no capability.
+  # skipped on this leg.
   mkdir -p "$state/tmp"
   chmod 1777 "$state/tmp"
   docker run -d --name "$container" --init --security-opt systempaths=unconfined \
     --security-opt "seccomp=$RUNNER_TEMP/seccomp.json" --security-opt apparmor=cosmic-leg \
-    --cap-add SYS_ADMIN -v "$work:$work" -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$state/tmp:/tmp" \
+    -v "$work:$work" -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$state/tmp:/tmp" \
     --entrypoint tail "$image" -f /dev/null
   # What a later step's PATH adds to this one's is what the steps
   # between added to the job's; the image's own follows it in the
