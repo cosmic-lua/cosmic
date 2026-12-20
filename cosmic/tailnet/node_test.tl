@@ -6,6 +6,7 @@
 --- peer it is for. Everything between (WireGuard, the stack, the filter,
 --- whois, the store) is the node's own.
 
+local Acme = require("cosmic.acme")
 local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -15,6 +16,7 @@ local Derp = require("cosmic.tailnet.derp")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
+local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Magicsock = require("cosmic.tailnet.magicsock")
@@ -502,12 +504,20 @@ local function test_a_node_serves_https_at_its_ts_net_name(tmp: string)
     end,
   }
   local got: mut {string} = {}
+  -- What reaches the CA: the request goes classical, the server not.
+  local ca_classical: mut {boolean} = {}
+  local certs = wiki:certs({
+    dir = tmp .. "/certs", directory = acme_fixture.BASE .. "/directory",
+    request = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+      ca_classical[#ca_classical + 1] = opts.classical == true
+      return ca.request(method, url, opts)
+    end,
+    pause = acme_fixture.no_pause, settle_ns = 0, ca_classical = true,
+  })
+  assert(not certs.classical)
   assert(Web.serve(app, {
     listening = { assert(wiki:listen(443)) },
-    tls = wiki:certs({
-      dir = tmp .. "/certs", directory = acme_fixture.BASE .. "/directory", request = ca.request,
-      pause = acme_fixture.no_pause, settle_ns = 0,
-    }),
+    tls = certs,
     on_ready = function(_: {Net.Address}, server: Net.Server)
       Poll.spawn(function()
         assert(alice:up(WAIT))
@@ -519,7 +529,10 @@ local function test_a_node_serves_https_at_its_ts_net_name(tmp: string)
         -- The stand-in CA's leaf is signed by no CA: the name is what
         -- is checked here.
         assert(conn:start_tls(assert(Tls.client({ verify = false })), "wiki.example.ts.net"))
-        local peer = assert(assert(conn:tls()).peer)
+        local info = assert(conn:tls())
+        local settled = info.version .. " " .. (info.group or "none")
+        got[#got + 1] = settled
+        local peer = assert(info.peer)
         local names = table.concat(peer.names, ",")
         local page = get(conn, "/", "wiki.example.ts.net")
         got[#got + 1] = names
@@ -529,10 +542,29 @@ local function test_a_node_serves_https_at_its_ts_net_name(tmp: string)
       end)
     end,
   }))
-  assert(got[1] == "wiki.example.ts.net", got[1])
-  assert(got[2] == "over tls", got[2])
+  assert(got[1] == "TLSv1.3 X25519MLKEM768", got[1])
+  assert(#ca_classical > 0)
+  for _, c in ipairs(ca_classical) do
+    assert(c)
+  end
+  assert(got[2] == "wiki.example.ts.net", got[2])
+  assert(got[3] == "over tls", got[3])
   assert(world.txt["_acme-challenge.wiki.example.ts.net"] ~= nil)
   assert(Fs.read(tmp .. "/certs/certificate.pem") ~= nil)
+end
+
+--- Let's Encrypt, which offers no hybrid ML-KEM key exchange yet, is
+--- reached only where the caller says the request may go classical.
+local function test_certs_from_lets_encrypt_need_ca_classical()
+  local world = new_world()
+  local wiki = Tailnet.new(options(world, "wiki", 1))
+  local ok, why = pcall(wiki.certs, wiki, { dir = "/nowhere" })
+  assert(not ok and tostring(why):find("ca_classical = true", 1, true) ~= nil, tostring(why))
+  local ok_staging, why_staging = pcall(wiki.certs, wiki, { dir = "/nowhere", directory = Acme.LETS_ENCRYPT_STAGING })
+  assert(not ok_staging and tostring(why_staging):find("ca_classical = true", 1, true) ~= nil, tostring(why_staging))
+  -- The served side goes classical only where classical says so.
+  assert(not wiki:certs({ dir = "/nowhere", ca_classical = true }).classical)
+  assert(wiki:certs({ dir = "/nowhere", ca_classical = true, classical = true }).classical)
 end
 
 --- A node whose tailnet gives it no name to certify fails the server's
@@ -547,10 +579,10 @@ local function test_a_serve_says_how_to_turn_https_certificates_on()
       return function() wiki:close() end, ""
     end,
   }
-  local ok, why = Web.serve(app, { listening = { assert(wiki:listen(443)) }, tls = wiki:certs({ dir = "/nowhere" }) })
+  local ok, why = Web.serve(app, { listening = { assert(wiki:listen(443)) }, tls = wiki:certs({ dir = "/nowhere", ca_classical = true }) })
   assert(ok == nil and why.message:find("HTTPS Certificates", 1, true) ~= nil, tostring(why))
   -- A node not up says to bring it up first.
-  local loaded, unloaded = Tailnet.new(options(world, "idle", 1)):certs({ dir = "/nowhere" }):load()
+  local loaded, unloaded = Tailnet.new(options(world, "idle", 1)):certs({ dir = "/nowhere", ca_classical = true }):load()
   assert(not loaded and unloaded:find("node:up()", 1, true) ~= nil, unloaded)
 end
 

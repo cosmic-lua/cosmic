@@ -69,7 +69,7 @@
 -- TODO: MagicDNS beyond the map's own names (the DNS configuration's
 -- resolvers and extra records); waits on a program that dials such names.
 
-local type Acme = require("cosmic.acme")
+local Acme = require("cosmic.acme")
 local Cert = require("cosmic.tailnet.cert")
 local Clock = require("cosmic.clock")
 local Control = require("cosmic.tailnet.control")
@@ -209,10 +209,14 @@ local record CertOptions
   --- no directory needs.
   dir?: string
   --- True to reach a CA that offers no hybrid ML-KEM key exchange, as
-  --- [`Acme.AutoOptions.classical`] says, and to serve a client that
-  --- offers none, as [`Tls.CertsOptions.classical`] says. Let's
-  --- Encrypt, the CA of ts.net names, offers none yet, so it needs
-  --- this.
+  --- [`Acme.AutoOptions.classical`] says. Let's Encrypt, the CA of
+  --- ts.net names, offers none yet, so certs raises without it where
+  --- `directory` is Let's Encrypt's (or nil). Only the request for the
+  --- certificate goes over that connection; what the server serves
+  --- keeps to `classical`.
+  ca_classical?: boolean
+  --- True to serve a client that offers no hybrid ML-KEM key exchange,
+  --- as [`Tls.CertsOptions.classical`] says.
   classical?: boolean
   --- As [`Tls.CertsOptions.alpn`].
   alpn?: {string}
@@ -857,7 +861,7 @@ local class Node is WebTailnet.Node
   ---         return function() node:close() end
   ---       end,
   ---     }
-  ---     assert(Web.serve(app, { listening = { node:listen(443) }, tls = node:certs({ classical = true }) }))
+  ---     assert(Web.serve(app, { listening = { node:listen(443) }, tls = node:certs({ ca_classical = true }) }))
   ---
   --- Each load serves the one kept in `opts.dir` while it is valid, and
   --- otherwise has Let's Encrypt issue one by dns-01, whose TXT record
@@ -871,6 +875,13 @@ local class Node is WebTailnet.Node
   function certs(self, opts?: CertOptions): Tls.Certs
     local o: CertOptions = opts or {}
     Poll.checked_ns(o.settle_ns, "tailnet", "opts.settle_ns", 2)
+    local lets_encrypt = o.directory == nil or o.directory == Acme.LETS_ENCRYPT or
+      o.directory == Acme.LETS_ENCRYPT_STAGING
+    if lets_encrypt and o.ca_classical ~= true then
+      error("tailnet: Let's Encrypt offers no hybrid ML-KEM key exchange yet, so certs reaches it " ..
+          "only with opts.ca_classical = true (the request for the certificate goes classical; " ..
+          "what the server serves keeps to opts.classical)", 2)
+    end
     -- One issuer per name: a renamed node (another CertDomains) gets
     -- another, kept in its own directory.
     local issuers: mut {string: Acme.Auto} = {}
@@ -902,7 +913,7 @@ local class Node is WebTailnet.Node
           return nil, "tailnet: certs needs opts.dir to keep the certificate in: the node's state is no directory"
         end
         auto = Cert.auto({
-          domain = domain, dir = dir, settle_ns = o.settle_ns, directory = o.directory, classical = o.classical,
+          domain = domain, dir = dir, settle_ns = o.settle_ns, directory = o.directory, classical = o.ca_classical,
           key = o.key, request = o.request, pause = o.pause,
           set_dns = function(name: string, value: string): (true) | (nil, Failure)
             local client, node = self.client, self.node_key
