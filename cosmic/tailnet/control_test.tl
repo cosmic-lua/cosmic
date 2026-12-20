@@ -317,6 +317,36 @@ local function test_refusals()
   end)
 end
 
+--- set-dns posts the record for the node, as Go's SetDNSRequest, and
+--- a refusal says control's words.
+local function test_set_dns_asks_control_for_the_record()
+  local control, machine, node = TailKey.generate(), TailKey.generate(), TailKey.generate()
+  local node_text = TailKey.public_text("node", node.public)
+  local seen: mut {string} = {}
+  local handle = function(p: Peer, r: Request)
+    assert(r.headers[":path"] == "/machine/set-dns" and r.headers["ts-lb"] == node_text)
+    local body = json_of(r.body)
+    assert(body["Version"] == 130 and body["NodeKey"] == node_text and body["Type"] == "TXT")
+    local line = tostring(body["Name"]) .. "=" .. tostring(body["Value"])
+    seen[#seen + 1] = line
+    if body["Name"] == "_acme-challenge.wiki.example.ts.net" then
+      respond(p, r.stream, 200, "{}")
+    else
+      respond(p, r.stream, 403, "not your name\n")
+    end
+  end
+  with_server(control, 1, handle, "", function(url: string)
+    local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+    assert(client:set_dns(node.public, "_acme-challenge.wiki.example.ts.net", "TXT", "abc", LIMIT))
+    local ok, why = client:set_dns(node.public, "_acme-challenge.other.example.ts.net", "TXT", "def", LIMIT)
+    assert(ok == nil and why.message:find("set-dns answered 403", 1, true) ~= nil and
+        why.message:find("not your name", 1, true) ~= nil, why!.message)
+    assert(client:close())
+  end)
+  assert(table.concat(seen, ",") == "_acme-challenge.wiki.example.ts.net=abc,_acme-challenge.other.example.ts.net=def",
+    table.concat(seen, ","))
+end
+
 --- A map stream that goes quiet past the watchdog fails, as Go's does.
 local function test_a_quiet_map_stream_trips_the_watchdog()
   local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()

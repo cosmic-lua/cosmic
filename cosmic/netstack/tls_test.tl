@@ -199,3 +199,38 @@ local function test_a_write_past_the_send_buffer_goes_whole_when_acks_come_at_on
     assert(conn:write(big))
   end)
 end
+
+--- Net.serve serves a stack's listener of `listening` over TLS where
+--- `tls` is given, the handshake at the connection's first read.
+local function test_net_serve_serves_a_stack_listener_over_tls()
+  local a, b = pair()
+  local said: mut {string} = {}
+  assert(Net.serve{
+    listeners = {},
+    listening = { assert(b:listen(443)) },
+    tls = certs(),
+    timeout_ns = Clock.seconds(10),
+    on_error = function(trouble: string) said[#said + 1] = trouble end,
+    serve = function(conn: Net.Conn)
+      local line, _ = conn:read()
+      local info = conn:tls()
+      local _, _ = conn:write(tostring(line) .. " " .. (if info ~= nil then info.version else "clear" end))
+    end,
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function() a:run() end)
+      Poll.spawn(function() b:run() end)
+      Poll.spawn(function()
+        local conn <close> = assert(a:dial("100.64.0.2", 443, { timeout_ns = Clock.seconds(10) }))
+        assert(conn:start_tls(trusting(), "localhost"))
+        assert(conn:write("hi"))
+        local back, why = conn:read()
+        local line = if back ~= nil then tostring(back) else tostring(why) end
+        said[#said + 1] = line
+        server:stop()
+        a:close()
+        b:close()
+      end)
+    end,
+  })
+  assert(table.concat(said, ",") == "hi TLSv1.3", table.concat(said, ","))
+end

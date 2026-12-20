@@ -239,6 +239,12 @@ local record Control
     --- (a map request with `OmitPeers`), as Go's magicsock has it do
     --- when its endpoints change: true once control answered 200.
     update: function(Client, opts: Control.MapOptions): (true) | (nil, Failure)
+    --- Asks control to publish the DNS record `name` of type `kind`
+    --- ("TXT") with `value` for node `node` (`/machine/set-dns`), as
+    --- tailscaled does for an ACME dns-01 check: true once control
+    --- answered 200, nil and a [`Failure`] in control's words otherwise.
+    set_dns: function(Client, node: Key.Public, name: string, kind: string, value: string,
+                      timeout_ns?: integer): (true) | (nil, Failure)
     --- Sends `body`, JSON, to `path` and returns the response, for a
     --- request this module has no call of; `node_key` goes in control's
     --- load-balancing header.
@@ -852,6 +858,20 @@ local class Connected is Control.Client
       if netmap == nil then return finish(nil, why6) end
       if netmap ~= false then on_netmap(netmap) end
     end
+  end
+
+  function set_dns(self, node: Key.Public, name: string, kind: string, value: string,
+                   timeout_ns?: integer): (true) | (nil, Failure)
+    local request: {string: Json.Value} = {
+      Version = self.version, NodeKey = TailKey.public_text("node", node), Name = name, Type = kind, Value = value,
+    }
+    local response, why = self:post("/machine/set-dns", assert(Json.encode(request)), node, timeout_ns)
+    if response == nil then return nil, why end
+    if response.status ~= 200 then return nil, status_refusal("POST /machine/set-dns", response) end
+    local _, why2 = body_of(response, BODY_MOST)
+    local _, _ = response:close()
+    if why2 ~= nil then return nil, why2 end
+    return true
   end
 
   function update(self, opts: Control.MapOptions): (true) | (nil, Failure)

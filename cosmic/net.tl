@@ -507,8 +507,10 @@ local record Net
     --- Listeners already open, beside `listeners`, that the server
     --- accepts at with their own `accept` and closes on stopping: a
     --- [`cosmic.netstack`] stack's, so a protocol serves over a tunnel
-    --- as over a socket. Their connections are served in the clear,
-    --- `tls` or not, and count against `limits.connections`; at the
+    --- as over a socket. Their connections are served over TLS where
+    --- `tls` is given, as `listeners`' are (`clear` is for a listener in
+    --- the clear beside them), and in the clear otherwise,
+    --- and count against `limits.connections`; at the
     --- limit a connection waits in its listener, `on_full` not called.
     --- Their addresses follow those of `listeners` and `clear` in what
     --- `on_ready` is given.
@@ -593,6 +595,13 @@ local record Net
     --- it spawns is of the run, which [`Net.serve`] waits for: it must
     --- end once the server stops (see `on_stop`).
     on_start?: function(): (true) | (nil, Failure)
+    --- Called once in a task of the server's run where `on_start` did
+    --- not fail, once serving has ended -- stopped, or failed before it
+    --- served (a first load of `tls` that failed) -- and before the run
+    --- waits for its tasks: where what `on_start` began ends (a
+    --- [`cosmic.tailnet`] node's tasks), so the run can. What it raises,
+    --- [`Net.serve`] raises.
+    on_end?: function()
     --- Called once, as the server begins to stop -- at [`Server.stop`],
     --- or at a SIGHUP, SIGINT or SIGTERM its guard caught -- in a task of the
     --- server's run, with the server, once every listener is closed;
@@ -1380,7 +1389,25 @@ local function accepting_from(s: Serving, a: Accepting)
       end
       local timeout_ns = s.spec.timeout_ns
       if timeout_ns ~= nil then conn:set_timeout(timeout_ns) end
-      serve_conn(s, conn)
+      local certs = s.spec.tls
+      local refused: string? = nil
+      if certs ~= nil then
+        -- The handshake waits for the connection's first read, as a
+        -- socket's of a TLS listener does.
+        local config = certs:config()
+        if config == nil then
+          refused = "no certificates are loaded; closed the connection"
+        else
+          local secured, trouble = Connection.serves(conn, config)
+          if not secured then refused = trouble end
+        end
+      end
+      if refused ~= nil then
+        local _, _ = conn:close()
+        report(s, "accepting at " .. named(a.listener.address) .. ": " .. refused)
+      else
+        serve_conn(s, conn)
+      end
     else
       if s.stopping or why.kind == "cancelled" then return end
       -- A timeout is the listener's own limit on an idle accept
@@ -1537,7 +1564,7 @@ local function serving(spec: Net.ServeSpec): boolean, string
     addresses[#addresses + 1] = opened.listener.address
   end
   for _, acceptor in ipairs(spec.listening or {}) do
-    s.accepts[#s.accepts + 1] = { listener = acceptor, fd = -1, clear = true, failing = 0 }
+    s.accepts[#s.accepts + 1] = { listener = acceptor, fd = -1, clear = certs == nil, failing = 0 }
     addresses[#addresses + 1] = acceptor.address
   end
   local server: Net.Server = {
@@ -1686,6 +1713,8 @@ function Net.serve(spec: Net.ServeSpec): (true) | (nil, Failure)
       end
     end
     served.ok, served.why = serving(spec)
+    local on_end = spec.on_end
+    if on_end ~= nil then on_end() end
   end)
   local failure = served.failure
   if failure ~= nil then return nil, failure end

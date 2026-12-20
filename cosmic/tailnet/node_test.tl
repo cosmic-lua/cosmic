@@ -6,6 +6,7 @@
 --- peer it is for. Everything between (WireGuard, the stack, the filter,
 --- whois, the store) is the node's own.
 
+local Acme = require("cosmic.acme")
 local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -16,6 +17,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local H2 = require("cosmic.http.h2")
+local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Magicsock = require("cosmic.tailnet.magicsock")
@@ -28,7 +30,9 @@ local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
 local Test = require("cosmic.test")
 local Time = require("cosmic.time")
+local Tls = require("cosmic.tls")
 local Web = require("cosmic.web")
+local acme_fixture = require("internal.build.acme_fixture")
 
 -- The cookie test waits WireGuard's 5 s retry of a handshake, and the
 -- magicsock test a disco round on loopback.
@@ -108,6 +112,11 @@ local record World
   mut derp_json: string
   --- The MagicDNS names hostnames are given, where not the default.
   names: mut {string: string}
+  --- Whether each map lists the node's name in its DNSConfig's
+  --- CertDomains, as a tailnet with HTTPS certificates on does.
+  mut certs: boolean
+  --- The TXT records set-dns published, by name.
+  txt: mut {string: string}
   --- Each c2n answer to `GET /vip-services`, its body, in order.
   vip_answers: mut {string}
 end
@@ -179,7 +188,7 @@ end
 local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, expired = {}, refuse_renewals = 0, unnamed = 0, hang = false,
-    limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, names = {}, vip_answers = {},
+    limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, names = {}, vip_answers = {}, certs = false, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
       '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[{"Dsts":["100.64.0.0/10"],' ..
@@ -230,8 +239,10 @@ local function node_json(n: Known): string
   return assert(Json.encode(fields))
 end
 
---- The DNS records of every service a node hosts, as control sends them.
-local function service_records(world: World): string
+--- The DNSConfig a map carries: the DNS records of every service a
+--- node hosts, and `cert_domains`, the node's names to certify (JSON
+--- strings joined), as control sends them.
+local function dns_config(world: World, cert_domains: string): string
   local records: mut {string} = {}
   for _, n in ipairs(world.known) do
     for name, addresses in pairs(n.vips) do
@@ -240,7 +251,7 @@ local function service_records(world: World): string
       end
     end
   end
-  return '{"ExtraRecords":[' .. table.concat(records, ",") .. ']}'
+  return '{"ExtraRecords":[' .. table.concat(records, ",") .. '],"CertDomains":[' .. cert_domains .. ']}'
 end
 
 --- Takes the home region `hostinfo` reports for `n`, where the world
@@ -257,6 +268,7 @@ end
 --- The whole map of the node whose key is `key`.
 local function map_of(world: World, key: string): string
   local self_json = ""
+  local cert_domains = ""
   local control_time = ""
   local skew = world.control_skew_ns
   if skew ~= nil then
@@ -264,12 +276,17 @@ local function map_of(world: World, key: string): string
   end
   local peers: mut {string} = {}
   for _, n in ipairs(world.known) do
-    if n.key == key then self_json = node_json(n) else peers[#peers + 1] = node_json(n) end
+    if n.key == key then
+      self_json = node_json(n)
+      if world.certs then cert_domains = '"' .. n.hostname .. '.example.ts.net"' end
+    else
+      peers[#peers + 1] = node_json(n)
+    end
   end
   return ('{"Node":%s,"Peers":[%s],"Domain":"example.ts.net","DERPMap":' .. world.derp_json .. ',' ..
     '"UserProfiles":[{"ID":1,"LoginName":"alice@example.com","DisplayName":"Alice"},' ..
     '{"ID":2,"LoginName":"bob@example.com","DisplayName":"Bob"}],"PacketFilter":%s,"DNSConfig":%s%s}'):format(
-      self_json, table.concat(peers, ","), world.filter, service_records(world), control_time)
+      self_json, table.concat(peers, ","), world.filter, dns_config(world, cert_domains), control_time)
 end
 
 local function known_by_key(world: World, key: string): Known?
@@ -440,6 +457,17 @@ local class FakeClient is Control.Client
     return true
   end
 
+  function set_dns(self, node: Key.Public, name: string, kind: string, value: string,
+                   _timeout_ns?: integer): (true) | (nil, Failure)
+    local world = self.world
+    local known = known_by_key(world, node.bytes)
+    if known == nil or kind ~= "TXT" or name ~= "_acme-challenge." .. known.hostname .. ".example.ts.net" then
+      return nil, Failure.new("tailnet.control: POST /machine/set-dns answered 403: not this node's name")
+    end
+    world.txt[name] = value
+    return true
+  end
+
   function post(self, _path: string, _body: string, _node_key?: Key.Public, _timeout_ns?: integer):
       (H2.Response) | (nil, Failure)
     local _ = self
@@ -569,6 +597,111 @@ local function test_one_node_serves_the_other_and_knows_who_asked()
   assert(got[5] == "the switches", got[5])
   assert(got[6] == "alice@example.com alice-laptop.example.ts.net 100.64.0.2", got[6])
   assert(world.updates >= 1, "the socket's endpoints went to control")
+end
+
+--- A node serves HTTPS at its ts.net name, as tsnet's ListenTLS: the
+--- app's lifespan brings it up, and the certificate's first load
+--- publishes the dns-01 record through control's set-dns and has the
+--- CA issue for the name the map's CertDomains gives; the other node
+--- reads the page over TLS.
+local function test_a_node_serves_https_at_its_ts_net_name(tmp: string)
+  local world = new_world()
+  world.certs = true
+  local ca = acme_fixture.new_server()
+  ca.check = function(domain: string, _token: string): string
+    if world.txt["_acme-challenge." .. domain] == nil then return "invalid" end
+    return "valid"
+  end
+  local alice = Tailnet.new(options(world, "alice-laptop", 1))
+  local wiki = Tailnet.new(options(world, "wiki", 2))
+  local app = Web.app{
+    routes = { Web.get("/", function(_: Web.Request): Web.Response return Web.text("over tls") end) },
+    lifespan = function(_: Web.App): (function()?, string)
+      assert(wiki:up(WAIT))
+      return function() wiki:close() end, ""
+    end,
+  }
+  local got: mut {string} = {}
+  -- What reaches the CA: the request goes classical, the server not.
+  local ca_classical: mut {boolean} = {}
+  local certs = wiki:certs({
+    dir = tmp .. "/certs", directory = acme_fixture.BASE .. "/directory",
+    request = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+      ca_classical[#ca_classical + 1] = opts.classical == true
+      return ca.request(method, url, opts)
+    end,
+    pause = acme_fixture.no_pause, settle_ns = 0, ca_classical = true,
+  })
+  assert(not certs.classical)
+  assert(Web.serve(app, {
+    listening = { assert(wiki:listen(443)) },
+    tls = certs,
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        assert(alice:up(WAIT))
+        local deadline = Clock.monotonic_ns() + WAIT
+        while alice:lookup("wiki") == nil and Clock.monotonic_ns() < deadline do
+          local _, _ = Clock.sleep(Clock.ms(10))
+        end
+        local conn <close> = assert(alice:dial("wiki", 443, { timeout_ns = WAIT }))
+        -- The stand-in CA's leaf is signed by no CA: the name is what
+        -- is checked here.
+        assert(conn:start_tls(assert(Tls.client({ verify = false })), "wiki.example.ts.net"))
+        local info = assert(conn:tls())
+        local settled = info.version .. " " .. (info.group or "none")
+        got[#got + 1] = settled
+        local peer = assert(info.peer)
+        local names = table.concat(peer.names, ",")
+        local page = get(conn, "/", "wiki.example.ts.net")
+        got[#got + 1] = names
+        got[#got + 1] = page
+        alice:close()
+        server:stop()
+      end)
+    end,
+  }))
+  assert(got[1] == "TLSv1.3 X25519MLKEM768", got[1])
+  assert(#ca_classical > 0)
+  for _, c in ipairs(ca_classical) do
+    assert(c)
+  end
+  assert(got[2] == "wiki.example.ts.net", got[2])
+  assert(got[3] == "over tls", got[3])
+  assert(world.txt["_acme-challenge.wiki.example.ts.net"] ~= nil)
+  assert(Fs.read(tmp .. "/certs/certificate.pem") ~= nil)
+end
+
+--- Let's Encrypt, which offers no hybrid ML-KEM key exchange yet, is
+--- reached only where the caller says the request may go classical.
+local function test_certs_from_lets_encrypt_need_ca_classical()
+  local world = new_world()
+  local wiki = Tailnet.new(options(world, "wiki", 1))
+  local ok, why = pcall(wiki.certs, wiki, { dir = "/nowhere" })
+  assert(not ok and tostring(why):find("ca_classical = true", 1, true) ~= nil, tostring(why))
+  local ok_staging, why_staging = pcall(wiki.certs, wiki, { dir = "/nowhere", directory = Acme.LETS_ENCRYPT_STAGING })
+  assert(not ok_staging and tostring(why_staging):find("ca_classical = true", 1, true) ~= nil, tostring(why_staging))
+  -- The served side goes classical only where classical says so.
+  assert(not wiki:certs({ dir = "/nowhere", ca_classical = true }).classical)
+  assert(wiki:certs({ dir = "/nowhere", ca_classical = true, classical = true }).classical)
+end
+
+--- A node whose tailnet gives it no name to certify fails the server's
+--- first load, which says what to turn on, and the serve returns it.
+local function test_a_serve_says_how_to_turn_https_certificates_on()
+  local world = new_world()
+  local wiki = Tailnet.new(options(world, "wiki", 1))
+  local app = Web.app{
+    routes = {},
+    lifespan = function(_: Web.App): (function()?, string)
+      assert(wiki:up(WAIT))
+      return function() wiki:close() end, ""
+    end,
+  }
+  local ok, why = Web.serve(app, { listening = { assert(wiki:listen(443)) }, tls = wiki:certs({ dir = "/nowhere", ca_classical = true }) })
+  assert(ok == nil and why.message:find("HTTPS Certificates", 1, true) ~= nil, tostring(why))
+  -- A node not up says to bring it up first.
+  local loaded, unloaded = Tailnet.new(options(world, "idle", 1)):certs({ dir = "/nowhere", ca_classical = true }):load()
+  assert(not loaded and unloaded:find("node:up()", 1, true) ~= nil, unloaded)
 end
 
 --- whois names a node by an address with a port or without, a tagged
