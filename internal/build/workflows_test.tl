@@ -342,9 +342,9 @@ local function job_of(jobs: {string: Job}, name: string): Job
   return (assert(jobs[name], "no job " .. name))
 end
 
---- ci.yml's leg jobs (platform, checked, narrowing) share their setup,
+--- ci.yml's leg jobs (platform, checked) share their setup,
 --- their verdicts' restore and their teardown through these actions.
-local LEG_JOBS <const> = { "platform", "checked", "narrowing" }
+local LEG_JOBS <const> = { "platform", "checked" }
 local LEG_SETUP <const> = "./.github/actions/leg-setup"
 local LEG_VERDICTS <const> = "./.github/actions/leg-verdicts"
 local LEG_TEARDOWN <const> = "./.github/actions/leg-teardown"
@@ -1487,7 +1487,7 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
       end
     end
   end
-  assert(placed >= 3, "only " .. tostring(placed) .. " jobs move their tree")
+  assert(placed >= 2, "only " .. tostring(placed) .. " jobs move their tree")
   -- leg-setup's last step bootstraps the driver, so its outcome says the
   -- driver is there; leg-teardown's last step puts the tree back, where
   -- it is.
@@ -1574,7 +1574,7 @@ local function test_a_job_that_starts_a_leg_container_removes_it()
       end
     end
   end
-  assert(checked >= 4, "only " .. tostring(checked) .. " jobs start a leg's container")
+  assert(checked >= 3, "only " .. tostring(checked) .. " jobs start a leg's container")
 end
 
 --- The names of the variables `leg-shell` hands a step's script in the
@@ -1863,7 +1863,7 @@ local function test_a_manual_run_stands_on_verdicts_unless_it_asks_for_every_tes
       end
     end
   end
-  assert(seen == 3, "jobs that name COSMIC_CI_EVENT: " .. tostring(seen))
+  assert(seen == 2, "jobs that name COSMIC_CI_EVENT: " .. tostring(seen))
 end
 
 --- The vendor part of the zig build cache's key hashes the vendored
@@ -2000,10 +2000,13 @@ local function test_every_leg_has_its_promises_and_no_other_does()
       ran[assert(leg["leg"])] = true
     end
   end
-  ran[assert(map_of(assert(ci_workflow().jobs["narrowing"]).env)["COSMIC_WORKER"])] = true
-  local ci = ci_workflow()
-  local checked = ci.jobs["checked"]
-  ran[assert(map_of(assert(checked).env)["COSMIC_WORKER"])] = true
+  local checked = job_of(ci_workflow().jobs, "checked")
+  assert(map_of(checked.env)["COSMIC_WORKER"] == "${{ matrix.worker }}", "the checked job names its worker otherwise")
+  for _, kind in ipairs({ "queue", "push", "full", "dispatch" }) do
+    for _, entry in ipairs(legs_of(checked, kind)) do
+      ran[assert(entry["worker"])] = true
+    end
+  end
   for name in pairs(ran) do
     assert(promised[name] == true, name .. ": a leg with no entry in capabilities.json")
   end
@@ -2259,7 +2262,7 @@ local function test_the_merge_queue_runs_what_mains_push_runs()
     "assemble is skipped in the merge queue, or ungated on a pull request")
   assert(step_named(steps, "run runtime, launcher, rebuild, and identity regressions")["if"] == PR_FIXTURES,
     "the regressions are skipped in the merge queue, or ungated on a pull request")
-  for _, name in ipairs({ "checked", "narrowing" }) do
+  for _, name in ipairs({ "checked" }) do
     assert(job_of(jobs, name)["if"] == QUEUE_REF .. " && " .. PR_SKIPS, name .. " is skipped in the merge queue")
   end
   -- Each queue job runs its part's phases, as GitHub would choose them: the suite job the native suite and what
@@ -2376,7 +2379,7 @@ local function test_only_main_saves_and_only_the_queue_relays_to_main()
   assert(map_of(ci.env)["COSMIC_CI_SAVES"] == MAIN_SAVES, "the saves' condition: " .. tostring(map_of(ci.env)["COSMIC_CI_SAVES"]))
   for name, job in pairs(ci.jobs) do
     local actions = map_of(job.permissions)["actions"]
-    assert(actions == nil or ((name == "platform" or name == "checked" or name == "narrowing" or name == "queue-ref" or name == "ci") and actions == "read"), name .. " holds actions permission")
+    assert(actions == nil or ((name == "platform" or name == "checked" or name == "queue-ref" or name == "ci") and actions == "read"), name .. " holds actions permission")
     for _, step in ipairs(job.steps) do
       local condition = step["if"] or ""
       if (step.uses or ""):find("actions/cache/save@", 1, true) ~= nil then
@@ -2393,7 +2396,7 @@ local function test_only_main_saves_and_only_the_queue_relays_to_main()
   end
   -- Each verdicts' save holds the saves' condition itself: the queue trims them too, for the
   -- relay and the next try, and a save on a queue ref fails the run (`queue-ref`).
-  for _, name in ipairs({ "platform", "checked", "narrowing" }) do
+  for _, name in ipairs(LEG_JOBS) do
     local save = step_named(job_of(ci.jobs, name).steps, "save test verdicts")
     assert((save["if"] or ""):find(SAVES, 1, true) ~= nil, name .. " saves its verdicts in the queue: " .. tostring(save["if"]))
   end
@@ -2431,7 +2434,7 @@ local function test_a_queue_entry_stands_on_its_bases_verdicts()
       taken.shell == "${{ inputs.shell }}" and
       (taken.run or ""):find("cosmic-ci verdicts-merge \"" .. param(download, "path") .. "\"", 1, true) ~= nil,
     "the base's verdicts are taken in otherwise")
-  for _, job_name in ipairs({ "checked", "narrowing" }) do
+  for _, job_name in ipairs({ "checked" }) do
     local job_steps = job_of(ci_workflow().jobs, job_name).steps
     local verdicts = step_with_id(job_steps, "verdicts")
     local upload = step_named(job_steps, "upload what this try in the merge queue reached")
@@ -2457,7 +2460,7 @@ local function test_a_queue_try_stands_on_its_pull_requests_last_failed_try()
   for _, leg in ipairs({
       { "platform", "release-suite", "queue-tried-verdicts-${{ matrix.name }}", "job.status == 'failure' && ", release },
       { "checked", "checked-suite", "queue-tried-verdicts-${{ matrix.name }}", "", "" },
-      { "narrowing", "checked-narrowing", "queue-tried-verdicts-${{ matrix.name }}", "", "" } }) do
+      { "checked", "checked-narrowing", "queue-tried-verdicts-${{ matrix.name }}", "", "" } }) do
     local job_name, suite, name, waits, passed = leg[1]!, leg[2]!, leg[3]!, leg[4]!, leg[5]!
     local steps = job_of(ci_workflow().jobs, job_name).steps
     local verdicts, verdicts_at = step_with_id(steps, "verdicts")
@@ -2823,69 +2826,66 @@ local function test_mains_push_takes_the_queues_verdicts_before_its_suites()
     "the queue uploads its verdicts otherwise: " .. tostring(upload["if"]))
 end
 
---- The merge queue and a manual run of a branch run the checked narrowing suite in three shares at once too, each a
---- job named for its share: whole and standing on no verdict, it took 1276 and 1289 s of its 1260 s deadline (#4241,
---- #4245). Main's push and the scheduled run, which save its verdicts, run it whole. Each share's uploads are its own.
-local function test_the_queue_runs_the_narrowing_suite_in_three_shares()
-  local narrowing = job_of(ci_workflow().jobs, "narrowing")
-  assert(narrowing.name == "${{ matrix.name }}", "the narrowing job is not named for its share")
-  local function shares(kind: string): string
-    local out: mut {string} = {}
-    for _, entry in ipairs(legs_of(narrowing, kind)) do
-      out[#out + 1] = assert(entry["name"]) .. "=" .. assert(entry["shard"])
-    end
-    table.sort(out)
-    return table.concat(out, " ")
-  end
-  local three = "linux-x86_64-checked-narrowing-1=1/3 linux-x86_64-checked-narrowing-2=2/3 linux-x86_64-checked-narrowing-3=3/3"
-  assert(shares("queue") == three, "the queue's narrowing shares: " .. shares("queue"))
-  assert(shares("dispatch") == three, "a branch's manual run's narrowing shares: " .. shares("dispatch"))
-  for _, kind in ipairs({ "push", "full" }) do
-    assert(shares(kind) == "linux-x86_64-checked-narrowing=", kind .. " runs the narrowing suite in shares: " .. shares(kind))
-  end
-  assert(full_condition(narrowing) == "github.event_name == 'schedule' || github.ref == 'refs/heads/main'",
-    "the narrowing suite is whole on other manual runs: " .. tostring(full_condition(narrowing)))
-  local env = map_of(narrowing.env)
-  assert(env["COSMIC_CI_NARROWING_SHARD"] == "${{ matrix.shard }}" and env["COSMIC_WORKER"] == "linux-x86_64-checked-narrowing",
-    "the share does not reach the suite, or a share keys its verdicts apart")
-  for _, step in ipairs(narrowing.steps) do
-    if step.uses ~= nil and step.uses:find("upload-artifact", 1, true) ~= nil then
-      local name = tostring(with_of(step)["name"])
-      assert(name:find("${{ matrix.name }}", 1, true) ~= nil, "two shares upload under one name: " .. name)
-    end
-  end
-end
-
---- The merge queue and a manual run of a branch run the checked suite in three shares at once, each a job named for
---- its share, which saves no verdicts; every other run runs it whole, as one job, `linux-x86_64-checked`, whose run checks the C functions,
---- which a share cannot (internal/build/test.tl). The performance fixture runs in the third share, and once elsewhere.
---- Each job's uploads are named for it, so the shares' do not collide.
-local function test_the_queue_runs_the_checked_suite_in_three_shares()
+--- The merge queue and a manual run of a branch run each checked phase in three shares at once, each a job named
+--- for its share, which saves no verdicts; every other run runs each whole, as one job: `linux-x86_64-checked`, whose
+--- run checks the C functions, which a share cannot (internal/build/test.tl), and `linux-x86_64-checked-narrowing`.
+--- Whole, the checked suite took 1738-1749 s of its 1860 s deadline and missed it on slower runners (45557741219);
+--- the narrowing suite took 1276 and 1289 s of its 1260 s deadline (#4241, #4245). The performance fixture runs in
+--- the third checked share, and once elsewhere. Each phase keys its verdicts under a worker of its own, and each
+--- job's uploads are named for it, so the shares' do not collide.
+local function test_the_queue_runs_each_checked_phase_in_three_shares()
   local checked = job_of(ci_workflow().jobs, "checked")
   assert(checked.name == "${{ matrix.name }}", "the checked job is not named for its share")
-  local function shares(kind: string): string
+  local function shares(kind: string, phase: string): string
     local out: mut {string} = {}
     for _, entry in ipairs(legs_of(checked, kind)) do
-      out[#out + 1] = assert(entry["name"]) .. "=" .. assert(entry["shard"]) .. "=" .. assert(entry["performance"])
+      if entry["phase"] == phase then
+        out[#out + 1] = assert(entry["name"]) .. "=" .. assert(entry["shard"]) .. "=" .. assert(entry["performance"]) ..
+          "=" .. assert(entry["worker"])
+      end
     end
     table.sort(out)
     return table.concat(out, " ")
   end
-  assert(shares("queue") == "linux-x86_64-checked-1=1/3=skip linux-x86_64-checked-2=2/3=skip linux-x86_64-checked-3=3/3=run",
-    "the queue's shares: " .. shares("queue"))
-  for _, kind in ipairs({ "push", "full" }) do
-    assert(shares(kind) == "linux-x86_64-checked==run", kind .. " runs the checked suite in shares: " .. shares(kind))
+  local queue: {string: string} = {
+    checked = "linux-x86_64-checked-1=1/3=skip=linux-x86_64-checked linux-x86_64-checked-2=2/3=skip=linux-x86_64-checked " ..
+      "linux-x86_64-checked-3=3/3=run=linux-x86_64-checked",
+    narrowing = "linux-x86_64-checked-narrowing-1=1/3=skip=linux-x86_64-checked-narrowing " ..
+      "linux-x86_64-checked-narrowing-2=2/3=skip=linux-x86_64-checked-narrowing " ..
+      "linux-x86_64-checked-narrowing-3=3/3=skip=linux-x86_64-checked-narrowing",
+  }
+  local whole: {string: string} = {
+    checked = "linux-x86_64-checked==run=linux-x86_64-checked",
+    narrowing = "linux-x86_64-checked-narrowing==skip=linux-x86_64-checked-narrowing",
+  }
+  for _, phase in ipairs({ "checked", "narrowing" }) do
+    assert(shares("queue", phase) == queue[phase], "the queue's " .. phase .. " shares: " .. shares("queue", phase))
+    -- A manual run of a branch runs the queue's shares; the scheduled run and a manual run of main run it whole.
+    assert(shares("dispatch", phase) == queue[phase], "a branch's manual run's shares: " .. shares("dispatch", phase))
+    for _, kind in ipairs({ "push", "full" }) do
+      assert(shares(kind, phase) == whole[phase], kind .. " runs the " .. phase .. " suite in shares: " .. shares(kind, phase))
+    end
   end
-  -- A manual run of a branch runs the queue's shares: whole, the suite took 1738-1749 s of its 1860 s deadline and
-  -- missed it on slower runners (45557741219). The scheduled run and a manual run of main run it whole.
-  assert(shares("dispatch") == shares("queue"), "a branch's manual run's shares: " .. shares("dispatch"))
+  for _, kind in ipairs({ "queue", "push", "full", "dispatch" }) do
+    for _, entry in ipairs(legs_of(checked, kind)) do
+      assert(entry["phase"] == "checked" or entry["phase"] == "narrowing",
+        "a checked job of no phase: " .. tostring(entry["phase"]))
+    end
+  end
   assert(full_condition(checked) == "github.event_name == 'schedule' || github.ref == 'refs/heads/main'",
-    "the checked suite is whole on other manual runs: " .. tostring(full_condition(checked)))
+    "the checked suites are whole on other manual runs: " .. tostring(full_condition(checked)))
   local env = map_of(checked.env)
-  assert(env["COSMIC_CI_CHECKED_SHARD"] == "${{ matrix.shard }}" and env["COSMIC_WORKER"] == "linux-x86_64-checked",
+  assert(env["COSMIC_CI_CHECKED_SHARD"] == "${{ matrix.shard }}" and
+      env["COSMIC_CI_NARROWING_SHARD"] == "${{ matrix.shard }}" and env["COSMIC_WORKER"] == "${{ matrix.worker }}",
     "the share does not reach the suite, or a share keys its verdicts apart")
+  assert(param(step_with_id(checked.steps, "verdicts"), "host") == "${{ matrix.worker }}",
+    "a phase restores another phase's verdicts")
   local performance = step_named(checked.steps, "check performance fixture histories on the checked core")
   assert(performance["if"] == "matrix.performance == 'run'", "the performance fixture runs in no share or in several")
+  for _, id in ipairs({ "checked-suite", "checked-narrowing" }) do
+    local phase = if id == "checked-suite" then "checked" else "narrowing" end
+    assert(step_with_id(checked.steps, id)["if"] == "matrix.phase == '" .. phase .. "'", id .. " runs in the other phase")
+  end
   for _, step in ipairs(checked.steps) do
     if step.uses ~= nil and step.uses:find("upload-artifact", 1, true) ~= nil then
       local name = tostring(with_of(step)["name"])
@@ -2898,7 +2898,7 @@ end
 
 --- The gate (`ci`, the one check a ruleset requires) needs every job and
 --- fails on any that failed or was cancelled, but for a pull request's
---- cancelled run, which skips it. The checked and narrowing jobs read as
+--- cancelled run, which skips it. The checked job's suites read as
 --- passed on a pull request, which skips them. On every
 --- other run it compares the legs' products: the queue's three, a push's, the
 --- scheduled and a manual run's four (prerelease.yml publishes from the
@@ -2906,14 +2906,14 @@ end
 local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   local jobs = ci_workflow().jobs
   local gate = job_of(jobs, "ci")
-  assert(table.concat(needs_of(gate), ",") == "queue-ref,platform,checked,narrowing" and
+  assert(table.concat(needs_of(gate), ",") == "queue-ref,platform,checked" and
       gate["if"] == "always() && !(cancelled() && github.event_name == 'pull_request')",
     "the gate needs " .. table.concat(needs_of(gate), ","))
   local passed = step_named(gate.steps, "every job passed")
   local env = map_of(passed.env)
   assert(env["RESULT"] == "${{ (" .. BATCH_PR .. ") && 'success' || needs.platform.result }}" and
       env["CHECKED"] == "${{ github.event_name == 'pull_request' && 'success' || needs.checked.result }}" and
-      env["NARROWING"] == "${{ github.event_name == 'pull_request' && 'success' || needs.narrowing.result }}" and
+      env["NARROWING"] == nil and
       env["QUEUE_REF"] == "${{ github.event_name == 'merge_group' && needs.queue-ref.result || 'success' }}" and
       env["DRIVER"] == nil and (passed.run or ""):find("DRIVER", 1, true) == nil and
       (passed.run or ""):find("[ \"$QUEUE_REF\" = success ]", 1, true) ~= nil,
@@ -3045,7 +3045,7 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
     assert(follow_env[name] ~= nil, "prerelease.yml's follow job does not set " .. name .. ", which prerelease-follow needs")
   end
   for name in pairs(jobs) do
-    assert(name == "queue-ref" or name == "platform" or name == "checked" or name == "narrowing" or name == "driver" or
+    assert(name == "queue-ref" or name == "platform" or name == "checked" or name == "driver" or
         name == "ci",
       "ci.yml has a job " .. name)
   end
@@ -3128,7 +3128,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   local types = table.concat(filters_of(ci["on"])["pull_request"]!.types or {}, " ")
   assert(types == "opened synchronize reopened ready_for_review", "marking a pull request ready does not run its check: " ..
       types)
-  for _, name in ipairs({ "checked", "narrowing" }) do
+  for _, name in ipairs({ "checked" }) do
     assert(job_of(ci.jobs, name)["if"] == QUEUE_REF .. " && " .. PR_SKIPS, name .. " runs on a pull request")
   end
 end
@@ -3144,7 +3144,7 @@ local function test_a_batchs_pull_request_skips_its_legs_and_passes()
     "a batch's pull request runs its legs: " .. tostring(job_of(jobs, "platform")["if"]))
   assert(BATCH_PR:find("head.repo.full_name == github.repository", 1, true) ~= nil,
     "a fork's pull request named like a batch skips its legs")
-  for _, name in ipairs({ "checked", "narrowing" }) do
+  for _, name in ipairs({ "checked" }) do
     assert(job_of(jobs, name)["if"] == QUEUE_REF .. " && " .. PR_SKIPS, name .. " runs on a batch's pull request")
   end
 end
@@ -3156,7 +3156,7 @@ end
 local function test_the_gate_joins_the_checked_shares_c_functions()
   local jobs = ci_workflow().jobs
   local upload = step_named(job_of(jobs, "checked").steps, "upload the C functions this share's tests did not enter")
-  assert(upload["if"] == "matrix.shard != ''", tostring(upload["if"]))
+  assert(upload["if"] == "matrix.phase == 'checked' && matrix.shard != ''", tostring(upload["if"]))
   assert(with_of(upload)["name"] == "checked-unentered-${{ matrix.name }}", tostring(with_of(upload)["name"]))
   assert(with_of(upload)["overwrite"] == true, "a share's job run again cannot upload its list again")
   local gate = job_of(jobs, "ci").steps

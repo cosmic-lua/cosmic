@@ -253,7 +253,7 @@ end
 --- TODO: upload the rows a release leg's product, portable and
 --- regressions parts used where they pass too, so the next try and the
 --- next entry rerun none of the tests that run the portable artifact,
---- once a day of the checked and narrowing jobs' uploads shows what one
+--- once a day of the checked job's uploads shows what one
 --- costs (a leg's `queue-verdicts` is some 44 MB).
 
 --- How many of the newest failed merge-queue runs are read for the pull

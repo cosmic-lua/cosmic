@@ -769,7 +769,7 @@ local checked_suite_timeout_ns <const> = Clock.seconds(2100)
 local checked_suite_test_timeout_s <const> = "120"
 
 --- The whole suite on a checked run ([`phase_checked_narrowing`]), in ci.yml's
---- `narrowing` job; a test 120 s at most, as on the checked core. The whole run
+--- `checked` job (phase `narrowing`); a test 120 s at most, as on the checked core. The whole run
 --- took 726 to 861 s on CI's runner where no verdict stood (the merge queue's
 --- runs of 23 October 2026), and by November 1276 and 1289 s, past its deadline
 --- (the bound less `checked_margin_ns`, 1260 s; #4241, #4245). The bound is
@@ -1834,7 +1834,7 @@ end
 --- whose fact is false fails there ("fact violated at <file>:<y>:<x>",
 --- doc/testing.md's "checked narrowing"). A checked run stands on verdicts of its own, kept in `narrowing.db`
 --- ([`suite_verdicts`]): where [`stands`] says it may, it runs the tests whose key moved, else every test
---- (`--all`). ci.yml runs it in the `narrowing` job, after `boot`. It need make no check that some test enters
+--- (`--all`). ci.yml runs it in the `checked` job's `narrowing` phase, after `boot`. It need make no check that some test enters
 --- each C function (internal/build/test.tl): that check
 --- is held on this core by the linux-x86_64 leg's whole native suite in every
 --- run, since a checked run enters no C function a plain one does not:
@@ -1859,7 +1859,7 @@ local function phase_checked_narrowing(p: PlatformContext): integer
   local out = p.local_diagnostics .. "/checked-narrowing-test.out"
   local values = release_promises(run.env)
   -- The merge queue and a manual run of a branch run it in shares, each a job of its own
-  -- (COSMIC_CI_NARROWING_SHARD, `I/N`; ci.yml's `narrowing`), as the checked suite's.
+  -- (COSMIC_CI_NARROWING_SHARD, `I/N`; ci.yml's `checked`, phase `narrowing`), as the checked suite's.
   local status = logged(c, "checked narrowing", Orchestration.with_share(argv, named("COSMIC_CI_NARROWING_SHARD")), out,
     p.local_diagnostics .. "/checked-narrowing-test.err", checked_narrowing_timeout_ns, c.root,
     Orchestration.deadlined(values, checked_narrowing_timeout_ns, checked_margin_ns))
