@@ -401,3 +401,75 @@ local function test_an_unanswered_map_request_trips_the_watchdog()
     assert(client:close())
   end)
 end
+
+--- Control asks the node by HTTP (c2n): a map message's PingRequest of
+--- type `c2n` carries an HTTP/1 request, and the node posts its answer,
+--- an HTTP/1 response, to the request's URL. A repeat of the last URL
+--- is ignored, as is a ping of another type or a payload that is no
+--- request; a handler that raises, or returns parts that do not format,
+--- answers 500; and closing the client ends a handler still running.
+local function test_c2n_requests_are_answered()
+  local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
+  local self_json = ('{"Node":{"ID":1,"Key":"%s","Addresses":["100.64.0.1/32"]}}'):format(
+    TailKey.public_text("node", node.public))
+  local function ping(url: string, request: string, kind?: string): string
+    return ('{"PingRequest":{"URL":"%s","Types":"%s","Payload":"%s"}}'):format(url, kind or "c2n",
+      Codec.base64(request))
+  end
+  local asked = "GET /vip-services HTTP/1.1\r\nHost: node\r\n\r\n"
+  local answers: mut {string: string} = {}
+  local map_stream = 0
+  local handle = function(p: Peer, r: Request)
+    local path = r.headers[":path"]!
+    if path == "/machine/map" then
+      map_stream = r.stream
+      respond(p, r.stream, 200, message(self_json) .. message(ping("https://unused/c2n/one?x=1", asked)) ..
+          message(ping("https://unused/c2n/one?x=1", asked)) ..
+          message(ping("https://unused/c2n/disco", asked, "disco")) ..
+          message('{"PingRequest":{"URL":"https://unused/c2n/junk","Types":"c2n","Payload":"!!"}}') ..
+          message(ping("https://unused/c2n/garbled", "not a request\r\n\r\n")) ..
+          message(ping("https://unused/c2n/hang", "GET /hang HTTP/1.1\r\n\r\n")) ..
+          message(ping("https://unused/c2n/bad", "GET /bad HTTP/1.1\r\n\r\n")) ..
+          message(ping("https://unused/c2n/two", "POST /boom HTTP/1.1\r\nContent-Length: 2\r\n\r\nhi")), true)
+    else
+      assert(answers[path] == nil, "answered twice: " .. path)
+      answers[path] = r.body
+      respond(p, r.stream, 200, "")
+      if answers["/c2n/one?x=1"] ~= nil and answers["/c2n/two"] ~= nil and answers["/c2n/bad"] ~= nil then
+        send(p, H2.DATA, H2.END_STREAM, map_stream, "")
+      end
+    end
+  end
+  local started = Clock.monotonic_ns()
+  with_server(control, 1, handle, "", function(url: string)
+    local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+    local seen: mut {string} = {}
+    local ok, why = client:poll({ node = node, disco = disco.public, hostname = "x", watchdog_ns = LIMIT,
+      on_netmap = function(_: ControlMap.NetMap) end,
+      on_c2n = function(request: Message.Request): Message.ResponseParts
+        seen[#seen + 1] = request.method .. " " .. request.target .. " " .. request.body
+        if request.target == "/boom" then error("boom") end
+        if request.target == "/hang" then
+          local _ = Clock.sleep(LIMIT * 10)
+        end
+        if request.target == "/bad" then return { status = 42 } end
+        return { status = 200, headers = { ["Content-Type"] = "application/json" }, body = '{"ok":true}' }
+      end })
+    assert(ok == true, why and why.message)
+    assert(table.concat(seen, ",") == "GET /vip-services ,GET /hang ,GET /bad ,POST /boom hi", table.concat(seen, ","))
+    assert(answers["/c2n/hang"] == nil and answers["/c2n/disco"] == nil and answers["/c2n/junk"] == nil)
+    assert(answers["/c2n/garbled"] == nil)
+    local reader = Message.response_reader()
+    local read = reader:feed(answers["/c2n/one?x=1"]!)
+    local response = assert(read.response, read.reason)
+    assert(response.status == 200 and response.body == '{"ok":true}', response.body)
+    assert(response.headers["content-type"] == "application/json")
+    for _, path in ipairs({ "/c2n/two", "/c2n/bad" }) do
+      local failed = assert(Message.response_reader():feed(answers[path]!).response)
+      assert(failed.status == 500, tostring(failed.status))
+    end
+    -- The handler still asleep is ended with the client, so the run ends.
+    assert(client:close())
+  end)
+  assert(Clock.monotonic_ns() - started < LIMIT)
+end
