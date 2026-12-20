@@ -177,7 +177,8 @@ local record Options
   --- How many connections TIME-WAIT holds at once: 4096 by default.
   --- A connection that would enter TIME-WAIT past them ends at once,
   --- as Linux's past tcp_max_tw_buckets, so a peer that closes many
-  --- connections, or keeps re-sending its FIN, holds no more.
+  --- connections holds no more. A peer re-sending its FIN restarts
+  --- TIME-WAIT, up to 4 times its length.
   time_wait_limit?: integer
   --- The shortest retransmission timeout: 200 ms by default, as Linux
   --- and gVisor have it.
