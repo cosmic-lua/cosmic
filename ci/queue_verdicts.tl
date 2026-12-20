@@ -287,9 +287,10 @@ local function under(host: Github.Host, repository: string, sha: string, head: s
 end
 
 --- Whether commit `sha` is on main in `repository`: main is it or is
---- ahead of it. False where GitHub does not say.
+--- ahead of it. False where GitHub does not say. The branch is named by
+--- its full ref, which no tag named main can answer.
 local function on_main(host: Github.Host, repository: string, sha: string): boolean
-  return under(host, repository, sha, "main")
+  return under(host, repository, sha, "refs/heads/main")
 end
 
 --- What a comparison's changed file is read for.

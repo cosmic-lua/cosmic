@@ -182,7 +182,9 @@ local function start_full(c: PrereleaseFollow.Context, base: string): string
   if newest ~= nil and c.now - newest < c.window then
     return "a full run of main started " .. String.counted((c.now - newest) // 60, "minute") .. " ago: none is started"
   end
-  local reply = assert(GithubApi.request(c.client, "POST", base .. "/workflows/ci.yml/dispatches", { ref = "main" }))
+  -- The full ref: a tag named main would answer the short name.
+  local reply = assert(GithubApi.request(c.client, "POST", base .. "/workflows/ci.yml/dispatches",
+    { ref = "refs/heads/main" }))
   assert(reply.status == 204, "dispatching ci.yml on main answered " .. tostring(reply.status) .. ": " .. reply.body)
   return "no full run of main in the last " .. String.counted(c.window // 3600, "hour") .. ": one is started"
 end

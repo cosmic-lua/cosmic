@@ -553,6 +553,12 @@ local function serve(r: Repo, request: GithubApi.Request): GithubApi.Reply?, str
       return not_found(), ""
     end
     if sha == nil then return not_found(), "" end
+    -- A ref that has come through may 404 again on the next read: a
+    -- "flap" makes the read after this one do so.
+    if r.fail["flap"] then
+      r.fail["flap"] = nil
+      r.fail["lagging"] = "1"
+    end
     local object: GitObjectJson = { sha = sha, type = "commit" }
     local annotated = r.annotated[assert(probed)]
     if annotated ~= nil then
@@ -567,7 +573,7 @@ local function serve(r: Repo, request: GithubApi.Request): GithubApi.Reply?, str
     local object: GitObjectJson = { sha = tagged, type = "commit" }
     return reply(200, '{"sha":' .. json(tag_object) .. ',"object":' .. json(object) .. "}"), ""
   end
-  if (rest:match("^compare/%x+%.%.%.main$") and method == "GET") == true then
+  if (rest:match("^compare/%x+%.%.%.refs/heads/main$") and method == "GET") == true then
     local files: mut {string} = {}
     for _, name in ipairs(r.compare) do
       files[#files + 1] = json({ filename = name })
@@ -936,7 +942,7 @@ local function test_publish_skips_a_commit_the_default_branchs_workflows_moved_p
   assert(line == "::warning::prerelease skipped: " .. tag .. ": GitHub refused the tag, " ..
       "the default branch's workflows having moved past it", line)
   assert(next(r.tags) == nil and #r.releases == 0)
-  assert(count(r, "GET repos/owner/repo/compare/" .. commit .. "...main") == 1, logged(r))
+  assert(count(r, "GET repos/owner/repo/compare/" .. commit .. "...refs/heads/main") == 1, logged(r))
   assert(count(r, "POST repos/owner/repo/releases") == 0, logged(r))
 end
 
@@ -1001,7 +1007,7 @@ local function test_publish_refuses_a_branch_named_for_the_tag(tmp: string)
   r.tags[tag] = nil
   r.branches[tag] = commit
   rel.target = commit
-  refused("git/ref/tags/" .. tag .. ": HTTP 404", function() publish(r) end)
+  refused("git/ref/tags/" .. tag .. " answered 404 (5 reads)", function() publish(r) end)
   assert(count(r, "PATCH ") == 0)
   assert(r.tags[tag] == nil)
   assert(rel.draft)
@@ -1294,5 +1300,10 @@ local function test_publish_reads_a_tag_just_made_until_it_is_there(tmp: string)
   refused("answered 404 (5 reads)", function() publish(stuck) end)
   assert(#stuck.releases == 0, logged(stuck))
   -- Four waits, of 2, 4, 6 and 8 s: none after the last read.
-  assert(#waits == 4 and waits[4] == 8000000000, tostring(#waits))
+  assert(#waits == 4 and waits[4] == 8000000000, tostring(#waits))  -- A read that comes through is what is verified: a later read that
+  -- 404s again fails nothing.
+  local flapping = repo(tmp .. "/flapping")
+  flapping.fail["lag"] = "1"
+  flapping.fail["flap"] = "1"
+  assert(publish(flapping) == "prerelease published and verified: " .. tag, logged(flapping))
 end
