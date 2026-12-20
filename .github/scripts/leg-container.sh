@@ -117,9 +117,16 @@ PROFILE
   # processes and cannot confine one of its own. The container's own
   # user is unprivileged for every step but the builder's creation, and
   # its /proc/sys is root's to write, as on the host.
+  #
+  # /tmp is a directory of the host's, on its ext4: the image's own is on
+  # Docker's overlayfs, which refuses an idmapped mount (EINVAL, kernel
+  # 7.0, probed 2026-12-20), so every sandbox test that maps a test's
+  # scratch directory to the sandbox's user skipped on this leg.
+  mkdir -p "$state/tmp"
+  chmod 1777 "$state/tmp"
   docker run -d --name "$container" --init --security-opt systempaths=unconfined \
     --security-opt "seccomp=$RUNNER_TEMP/seccomp.json" --security-opt apparmor=cosmic-leg \
-    -v "$work:$work" -v "$RUNNER_TEMP:$RUNNER_TEMP" \
+    -v "$work:$work" -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$state/tmp:/tmp" \
     --entrypoint tail "$image" -f /dev/null
   # What a later step's PATH adds to this one's is what the steps
   # between added to the job's; the image's own follows it in the
