@@ -888,8 +888,8 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer)
         DERPPort = derp_listener.address.port!, STUNPort = stun.address.port!,
       } },
     } } }))
-    -- Control puts a reported home in the maps a second later: a peer
-    -- that dials before its map names b's home has nowhere to send.
+    -- Control puts a reported home in the maps `home_delay_ns` later: a
+    -- peer that dials before its map names b's home has nowhere to send.
     world.homes_reported = true
     world.home_delay_ns = home_delay_ns
     local started = Clock.monotonic_ns()
@@ -915,8 +915,8 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer)
         end)
       end
     end)
-    -- Up means reachable: a dial at once takes no WireGuard handshake
-    -- retry (5 s), which a first handshake lost before b was on DERP drew.
+    -- Up means reachable: a dial at once needs no WireGuard handshake
+    -- retry (5 s).
     local dialed = Clock.monotonic_ns()
     local conn <close> = assert(a:dial("b", 7, { timeout_ns = WAIT }))
     assert(conn:write("hi"))

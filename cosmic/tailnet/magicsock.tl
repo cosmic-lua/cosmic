@@ -410,8 +410,6 @@ local function sorted_keys<V>(map: {string: V}): {string}
   return keys
 end
 
---- A socket, from [`Magicsock.new`]. A class, so a `<close>` local holds
---- one.
 --- Whether `region` can be home: a DERP server, not to be avoided.
 local function homes(region: Derp.Region): boolean
   if region.avoid or region.no_measure_no_home then return false end
@@ -420,6 +418,9 @@ local function homes(region: Derp.Region): boolean
   end
   return false
 end
+
+--- A socket, from [`Magicsock.new`]. A class, so a `<close>` local holds
+--- one.
 
 local class Socket
   --- Internal: the options. No caller reads or writes this or any field

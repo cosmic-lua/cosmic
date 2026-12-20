@@ -138,8 +138,8 @@ local interface Sock
   --- The node's home DERP region, 0 before one is chosen.
   home_derp: function(Sock): integer
   --- Whether a peer sending to the home DERP region reaches the node:
-  --- the socket is connected there, or the DERP map has no region to
-  --- connect to.
+  --- the socket is connected there, or there is no DERP map yet or no
+  --- region in it can be home.
   home_up: function(Sock): boolean
   --- Datagrams this node dropped to keep to the rate each DERP region's
   --- server set, by region id.
@@ -664,7 +664,6 @@ local class Node is WebTailnet.Node
       on_home_derp = function(region: integer)
         self.home_derp = region
         self:report()
-        self.ready:wake()
       end,
       on_derp_up = function(_region: integer)
         self.ready:wake()
@@ -812,9 +811,9 @@ local class Node is WebTailnet.Node
 
   -- TODO: a peer learns the node's home region from its own next map,
   -- which may come a little after this node's; a handshake it sends
-  -- before waits wireguard-go's 5 s retry. Send a pending handshake
-  -- again once a peer's path appears; waits on a peer seen doing so
-  -- against real control.
+  -- before waits wireguard-go's 5 s retry. If a live test against real
+  -- control (todo http-tailnet-interop-headscale) shows that delay,
+  -- have the peer send a pending handshake again once a path appears.
 
   --- Internal: waits, at most REACHABLE_WAIT_NS and to `deadline`, until
   --- a peer can reach the node: the socket is on its home DERP region,
