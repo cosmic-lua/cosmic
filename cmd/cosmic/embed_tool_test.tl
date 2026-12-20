@@ -892,7 +892,7 @@ local function test_build_in_cosmic_s_own_tree_takes_out_alone(tmp: string)
   assert(Fs.mkdirs(Fs.dirname(tool)))
   assert(Fs.write(tool, "#!/bin/sh\necho the tool\n", 0x1ed))
   local own = assert(tree.built_from(root))
-  for _, words in ipairs({ { "--host" }, { "--roots", "mozilla" }, { "cmd/hello" } }) do
+  for _, words in ipairs({ { "--host" }, { "--roots", "mozilla" }, { "--stamp" }, { "cmd/hello" } }) do
     local argv = { "build", "--out", tmp .. "/refused" }
     for _, word in ipairs(words) do
       argv[#argv + 1] = word
@@ -1081,6 +1081,14 @@ local function test_stamp_names_the_commit_a_program_is_built_from(tmp: string)
   assert(#rows_of(projection, "SELECT 1 FROM meta WHERE key = 'commit_stamp'") == 0, "the projection holds no stamp")
   said = build_and_run({ "build", "--host" })
   assert(said == "unstamped\n", said)
+
+  -- A copy in --out carries the stamp; what earlier builds wrote there, untracked under the project, is no change.
+  for _ = 1, 2 do
+    said = build_and_run({ "build", "--host", "--stamp", "--out", "dist" })
+    assert(said == "20260101-" .. oid .. " 20260101 false\n", said)
+  end
+  local copy = run_program(root .. "/dist/ver")
+  assert(copy.ok and copy.stdout == "20260101-" .. oid .. " 20260101 false\n", tostring(copy.stdout) .. tostring(copy.stderr))
 
   assert(Fs.write(root .. "/cmd/ver/notes.txt", "not yet committed\n"))
   said = build_and_run({ "build", "--host", "--stamp" })

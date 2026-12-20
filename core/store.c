@@ -901,8 +901,9 @@ static int push_binary_meta (lua_State *L, int list, const char *key) {
  * context and its own final database, never from a project database searched
  * ahead of it, and so does `ca_roots_default`, the roots its requests trust by
  * default (cosmic/http/init.tl's [`Http.default_roots`]), which a database
- * searched first must not widen. Other build metadata keeps ordinary database
- * search order. */
+ * searched first must not widen, and `commit_stamp`, the commit the program was
+ * built from (cosmic/proc.tl's [`Proc.stamp`]), which one searched first must
+ * not name. Other build metadata keeps ordinary database search order. */
 static int store_meta (lua_State *L) {
   const char *key = luaL_checkstring(L, 1);
   int list = lua_upvalueindex(1);
@@ -926,7 +927,8 @@ static int store_meta (lua_State *L) {
       lua_pushnil(L);
     return 1;
   }
-  if (strcmp(key, "ca_roots_default") == 0) return push_binary_meta(L, list, key);
+  if (strcmp(key, "ca_roots_default") == 0 || strcmp(key, "commit_stamp") == 0)
+    return push_binary_meta(L, list, key);
   if (strcmp(key, "host") == 0 || strcmp(key, "host_image") == 0 ||
       strcmp(key, "runtime") == 0 || strcmp(key, "runtime_basis") == 0 ||
       strcmp(key, "artifact") == 0) {

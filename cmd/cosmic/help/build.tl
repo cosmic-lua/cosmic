@@ -62,7 +62,8 @@
 ---   built from, as cosmic names a release: `YYYYMMDD-<commit>`, the
 ---   UTC day of the commit's committer date and the full commit, with
 ---   `+modified` after where a file under the project differs from that
----   commit or is not in it. The program reads it with [`Proc.stamp`].
+---   commit, or is in neither the commit nor .gitignore. The program
+---   reads it with [`Proc.stamp`].
 --- - Git is read with no git binary. Outside a git checkout, or before
 ---   the first commit, `--stamp` fails the build.
 --- - Without `--stamp` the build reads no git and the program has no

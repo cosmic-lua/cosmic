@@ -133,7 +133,7 @@ local function run(argv: {string}, at?: string, carried?: string): integer
   -- Read before the build, once for every program: a commit made while it compiles is not the one built.
   local stamp: string? = nil
   if parsed.set["--stamp"] == true then
-    local read, stamp_trouble = commit_stamp.read(root)
+    local read, stamp_trouble = commit_stamp.read(root, out)
     if read == nil then
       log:complain("build: " .. stamp_trouble)
       return 1
