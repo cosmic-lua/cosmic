@@ -21,22 +21,26 @@ local function under(path: string, prefix: string): boolean
   return path == prefix or path:sub(1, #prefix + 1) == prefix .. "/"
 end
 
---- The stamp of the project at `root`: `YYYYMMDD-<commit>`, the UTC day of
+--- The stamp of the project at `root`, leaving out what is under `out`
+--- (an absolute path, `cosmic build --out`), where earlier builds wrote: `YYYYMMDD-<commit>`, the UTC day of
 --- HEAD's committer date and HEAD's full commit, with `+modified` after
 --- where the files under `root` may not be that commit's -- a change git
 --- status shows under it, staged, unstaged, unmerged, untracked, or one
 --- cosmic.git cannot tell (`filtered`). The build reads the tree from disk,
 --- so an untracked file under `root` can be built; a change elsewhere in
---- the repository is not one of the project's. Nil and why where there is
+--- the repository is not one of the project's. An ignored file is not
+--- looked at: one the build reads is not named by the stamp. Nil and why where there is
 --- no repository, no commit, or git cannot be read: `--stamp` then fails
 --- the build rather than write a program that names no version.
 --- Like `git status`, the read may refresh the stat data in the index.
-function commit_stamp.read(root: string): string?, string
+function commit_stamp.read(root: string, out?: string): string?, string
   local Git = require("cosmic.git")
   local function refused(why: string): string?, string
     return nil, "--stamp names the commit the files are built from, and " .. why .. "; build without --stamp"
   end
-  local repo, open_trouble = Git.open(root)
+  -- Plain: a git hook sets GIT_DIR, and with it the worktree would be `root`, not the repository's top, so every
+  -- file of a project below the top would read as deleted.
+  local repo, open_trouble = Git.open(root, true)
   if repo == nil then
     return refused(root .. " is in no git checkout (" .. tostring(open_trouble) .. ")")
   end
@@ -61,15 +65,27 @@ function commit_stamp.read(root: string): string?, string
   if prefix == nil then
     return refused(root .. " is not in the worktree " .. top .. " (" .. tostring(prefix_trouble) .. ")")
   end
+  local written: string? = nil
+  if out ~= nil then
+    local out_path, _ = Fs.absolute(out)
+    if out_path ~= nil then
+      local relative, _ = Fs.relative(out_path, top)
+      written = relative
+    end
+  end
+  --- Whether `path` (from the top) is the project's: under `root`, and not where a build wrote.
+  local function counts(path: string): boolean
+    return under(path, prefix) and not (written ~= nil and under(path, written))
+  end
   local modified = false
   for _, changes in ipairs({ status.staged, status.unstaged }) do
     for _, change in ipairs(changes) do
-      if under(change.path, prefix) then modified = true end
+      if counts(change.path) then modified = true end
     end
   end
   for _, paths in ipairs({ status.unmerged, status.untracked, status.filtered }) do
     for _, path in ipairs(paths) do
-      if under(path, prefix) then modified = true end
+      if counts(path) then modified = true end
     end
   end
   local day = Time.format_date(commit.committer.time * 1000000000):gsub("-", "")

@@ -39,8 +39,9 @@ Three facts shape the answer:
    committer date, not the day in the committer's own time zone. No source
    file is written, so there is no lock and nothing to put back.
 2. **Git is read through cosmic.git, once per build.** The build opens the
-   repository that holds the project root (`Git.open(root)`, which honours
-   GIT_DIR and GIT_WORK_TREE as git does), reads HEAD and its commit, and
+   repository that holds the project root (`Git.open(root, true)`, which
+   reads no GIT_DIR: a git hook sets it, and the worktree would then be the
+   project root, not the repository's top), reads HEAD and its commit, and
    runs `status` once. Every program of that build carries the same stamp.
    A program built with `--host` or `--arch`, and the copy written to
    `--out`, carry the same database and so the same stamp.
@@ -49,7 +50,11 @@ Three facts shape the answer:
    unmerged, untracked (not ignored), or a file whose change cosmic.git
    cannot tell (`filtered`). The build reads the tree from disk, not from
    git, so an untracked file under the root can be built. A change outside
-   the project root in the same repository does not count.
+   the project root in the same repository does not count, nor does one
+   under the `--out` directory, where earlier builds wrote. An ignored file
+   does not count either, though the build reads one that is a source: a
+   project's ignored files are mostly what it makes or keeps aside
+   (`*.log`, `.env`), and counting them would make most builds `+modified`.
 4. **`--stamp` fails where it cannot stamp.** Outside a git checkout, in a
    repository with no commit, or when git cannot be read, the build fails
    with a message that names the cause and says to build without `--stamp`.
@@ -68,8 +73,9 @@ Three facts shape the answer:
    function Proc.stamp(): Proc.Stamp?
    ```
 
-   It reads the row through the running core's own store, as
-   Proc.relaunch reads the artifact and database. A program that wants a
+   It reads the row from the program's own database alone (core/store.c,
+   as `ca_roots_default`), so a database searched ahead of it, such as a
+   project's projection, cannot name another commit. A program that wants a
    word for "no stamp", such as `unstamped`, writes it itself.
 6. **cosmic's own tree refuses `--stamp`.** Its program is the tool that
    `bin/zig build boot` makes, and `cosmic --version` stays the SHA-256 of
