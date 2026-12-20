@@ -589,6 +589,54 @@ local class Datagram
   end
 end
 
+--- A connection's timer in a stack's heap: the connection's key and when
+--- it is due.
+local record Due
+  --- When the timer is due, on the stack's clock.
+  at: integer
+  --- The connection's key in [`Stack.tcbs`].
+  key: string
+end
+
+--- The entry at `i` of a heap that holds one there.
+local function due_at(heap: {integer: Due}, i: integer): Due
+  return (assert(heap[i], "netstack: the timer heap holds an entry in every slot to its size"))
+end
+
+--- Puts `entry` in the min-heap `heap`, ordered by `at`, as its
+--- `size`th entry.
+local function heap_push(heap: mut {integer: Due}, size: integer, entry: Due)
+  local i = size
+  while i > 1 do
+    local parent = i // 2
+    local above = due_at(heap, parent)
+    if above.at <= entry.at then break end
+    heap[i] = above
+    i = parent
+  end
+  heap[i] = entry
+end
+
+--- Takes the top entry off the min-heap `heap` of `size` entries, one
+--- or more.
+local function heap_pop(heap: mut {integer: Due}, size: integer)
+  local last = due_at(heap, size)
+  heap[size] = nil
+  local n = size - 1
+  if n == 0 then return end
+  local i = 1
+  while true do
+    local child = 2 * i
+    if child > n then break end
+    if child < n and due_at(heap, child + 1).at < due_at(heap, child).at then child = child + 1 end
+    local below = due_at(heap, child)
+    if last.at <= below.at then break end
+    heap[i] = below
+    i = child
+  end
+  heap[i] = last
+end
+
 --- A userspace TCP/IP stack, from [`Netstack.new`].
 local class Stack
   --- What it has done: see [`Netstack.Counts`].
@@ -639,6 +687,17 @@ local class Stack
   sockets: mut {integer: Datagram}
   --- Internal: tasks waiting for a packet, and the timer task.
   out_waiters: Waiters
+  --- Internal: a min-heap of when a connection's timer is due, by `at`.
+  --- Each running timer has an entry, pushed when its Tcb arms it; an
+  --- entry goes stale when its connection ends or its timer moves, and is
+  --- dropped when it reaches the top. [`deadline`] and [`tick`] take the
+  --- earliest without looking at every connection.
+  mut timers: mut {integer: Due}
+  --- Internal: how many entries `timers` holds, and held after its last
+  --- rebuild.
+  mut timers_size: integer
+  --- Internal: see `timers_size`.
+  mut timers_kept: integer
   --- Internal: what wakes [`run`] early while it waits, and the time it waits for.
   mut timer?: Poll.Notifier
   --- Internal: see `timer`.
@@ -861,14 +920,64 @@ local class Stack
     return all
   end
 
+  --- Internal: puts an entry in `timers` for the connection of `key`,
+  --- due at `at`. Stale entries pile up as timers move (one per ACK that
+  --- restarts a retransmission timer), so when the heap has grown to
+  --- twice what its last rebuild kept, it is made again from the entries
+  --- whose timers still run, a sort of what it held. A rebuild drops the
+  --- entry of a Tcb the stack does not hold yet: an accepted Tcb arms its
+  --- SYN-ACK's timer once before it is put in `tcbs`, and the rebuild
+  --- comes before that push.
+  function due(self, key: string, at: integer)
+    if self.timers_size >= 2 * self.timers_kept + 64 then
+      local kept: mut {Due} = {}
+      local held: mut {string: boolean} = {}
+      for n = 1, self.timers_size do
+        local entry = due_at(self.timers, n)
+        local tcb = self.tcbs[entry.key]
+        local id = entry.key .. string.pack("<i8", entry.at)
+        if tcb ~= nil and tcb:runs(entry.at) and held[id] == nil then
+          held[id] = true
+          kept[#kept + 1] = entry
+        end
+      end
+      -- A sorted array is a heap.
+      table.sort(kept, function(x: Due, y: Due): boolean return x.at < y.at end)
+      local heap: mut {integer: Due} = {}
+      for i, entry in ipairs(kept) do
+        heap[i] = entry
+      end
+      self.timers, self.timers_size, self.timers_kept = heap, #kept, #kept
+    end
+    self.timers_size = self.timers_size + 1
+    heap_push(self.timers, self.timers_size, { at = at, key = key })
+  end
+
+  --- Internal: the earliest entry of `timers` still running, with the
+  --- stale ones above it dropped; nil when none runs.
+  function earliest(self): Due?
+    while self.timers_size > 0 do
+      local top = due_at(self.timers, 1)
+      local tcb = self.tcbs[top.key]
+      -- Not deadline() == at: in a tick, a later timer's entry comes up
+      -- while the Tcb's earlier timer is still set, and is no less due.
+      if tcb ~= nil and tcb:runs(top.at) then return top end
+      self:drop_earliest()
+    end
+    return nil
+  end
+
+  --- Internal: takes the top entry off `timers`, which holds one.
+  function drop_earliest(self)
+    heap_pop(self.timers, self.timers_size)
+    self.timers_size = self.timers_size - 1
+  end
+
   --- When the next timer is due, on the stack's clock; nil when none runs.
   function deadline(self): integer?
-    local best: integer? = nil
-    for _, tcb in pairs(self.tcbs) do
-      local at = tcb:deadline()
-      if at ~= nil and (best == nil or at < best) then best = at end
-    end
-    return best
+    local top = self:earliest()
+    if top == nil then return nil end
+    return top.at
   end
 
   --- Runs the timers due now: retransmissions, delayed ACKs, window
@@ -877,9 +986,15 @@ local class Stack
     self.depth = self.depth + 1
     local now = self.clock()
     local due: mut {tcp.Tcb} = {}
-    for _, tcb in pairs(self.tcbs) do
-      local at = tcb:deadline()
-      if at ~= nil and at <= now then due[#due + 1] = tcb end
+    local seen: mut {string: boolean} = {}
+    while true do
+      local top = self:earliest()
+      if top == nil or top.at > now then break end
+      self:drop_earliest()
+      if seen[top.key] == nil then
+        seen[top.key] = true
+        due[#due + 1] = self.tcbs[top.key]!
+      end
     end
     for _, tcb in ipairs(due) do
       tcb:tick(now)
@@ -1134,6 +1249,8 @@ local record Netstack
   type Conn = Conn
   --- The tasks waiting on a listener or a socket: internal.
   type Waiters = Waiters
+  --- An entry of a stack's timer heap: internal.
+  type Due = Due
 end
 
 --- What the connections of `stack` call it by.
@@ -1142,7 +1259,8 @@ local function link_of(stack: Stack): tcp.Link
     emit = function(source: string, destination: string, segment: string)
       stack:send(Packet.ip(source, destination, Packet.TCP, segment))
     end,
-    armed = function(at: integer)
+    armed = function(key: string, at: integer)
+      stack:due(key, at)
       local timer = stack.timer
       local planned = stack.planned
       if timer ~= nil and (planned == nil or at < planned) then timer:notify_all() end
@@ -1181,7 +1299,7 @@ end
 --- A link that does nothing, which a stack holds until its own is made.
 local UNLINKED: tcp.Link = {
   emit = function(_source: string, _destination: string, _segment: string) end,
-  armed = function(_at: integer) end,
+  armed = function(_key: string, _at: integer) end,
   established = function(_key: string) end,
   closed = function(_key: string) end,
   time_wait = function(_entering: boolean): boolean return false end,
@@ -1238,7 +1356,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
       delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40),
     },
     draw = draw, secret = secret, out = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
-    listeners = {}, bound = {}, held = {}, sockets = {}, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = { set = {} }, timer = nil, planned = nil, closed = false,
+    listeners = {}, bound = {}, held = {}, sockets = {}, timers = {}, timers_size = 0, timers_kept = 0, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = { set = {} }, timer = nil, planned = nil, closed = false,
     link = UNLINKED,
   }
   stack.link = link_of(stack)
