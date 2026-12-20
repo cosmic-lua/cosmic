@@ -325,6 +325,73 @@ local function test_a_p256_secret_past_32_bytes_is_refused()
   end
 end
 
+--- A SEC 1 EC private key's own publicKey [1], uncompressed or
+--- compressed, must be the point its secret derives, as a PKCS #8 one's
+--- must; an element after it, or in place of it, is refused.
+local function test_a_sec1_public_key_must_be_its_secrets_own()
+  local own = assert(Key.secret("p256", ("\1"):rep(32)))
+  local other = assert(Key.secret("p256", ("\2"):rep(32)))
+  local point = own.public.bytes
+  local x, odd = point:sub(2, 33), point:byte(65)! % 2
+  local parameters = Der.element(0xa0, Der.oid("1.2.840.10045.3.1.7"))
+  local function sec1(...: string): string
+    return Der.sequence(Der.element(0x02, "\1"), Der.element(0x04, ("\1"):rep(32)), ...)
+  end
+  local function public(bytes: string): string
+    return Der.element(0xa1, Der.bits(bytes))
+  end
+  local function read(der: string, label: string): Key.Secret?, string
+    local key, why = Key.read(Der.pem(label, der))
+    return key, if why == nil then "" else why.message end
+  end
+  local function pkcs8(inner: string, outer?: string, curve?: string): string
+    local algorithm = Der.sequence(Der.oid("1.2.840.10045.2.1"), Der.oid(curve or "1.2.840.10045.3.1.7"))
+    if outer == nil then
+      return Der.sequence(Der.element(0x02, "\0"), algorithm, Der.element(0x04, inner))
+    end
+    return Der.sequence(Der.element(0x02, "\1"), algorithm, Der.element(0x04, inner),
+      Der.element(0x81, "\0" .. outer))
+  end
+  local kept = {
+    sec1(parameters, public(point)),
+    sec1(public(point)),
+    sec1(parameters, public(string.char(2 + odd) .. x)),
+  }
+  for i, der in ipairs(kept) do
+    for _, wrapped in ipairs({ { der, "EC PRIVATE KEY" }, { pkcs8(der), "PRIVATE KEY" } }) do
+      local key, why = read(assert(wrapped[1]), assert(wrapped[2]))
+      assert(key ~= nil and key.public.bytes == point, tostring(i) .. ": " .. why)
+    end
+  end
+  -- PKCS #8 version 2 holds a publicKey of its own beside the SEC 1 one; each must be the key's.
+  local compressed = string.char(2 + odd) .. x
+  local own_inner = sec1(public(point))
+  local both, reason = read(pkcs8(own_inner, compressed), "PRIVATE KEY")
+  assert(both ~= nil and both.public.bytes == point, reason)
+  both, reason = read(pkcs8(own_inner, other.public.bytes), "PRIVATE KEY")
+  assert(both == nil and reason:find("not the one its private key derives", 1, true) ~= nil, reason)
+  both, reason = read(pkcs8(sec1(public(other.public.bytes)), point), "PRIVATE KEY")
+  assert(both == nil and reason:find("not the one its secret derives", 1, true) ~= nil, reason)
+  -- The algorithm's curve and the SEC 1 parameters [0] must agree.
+  both, reason = read(pkcs8(sec1(parameters), nil, "1.3.132.0.34"), "PRIVATE KEY")
+  assert(both == nil and reason:find("name another curve than its algorithm", 1, true) ~= nil, reason)
+  local refused = {
+    { sec1(parameters, public(other.public.bytes)), "is not the one its secret derives" },
+    { sec1(parameters, public(string.char(3 - odd) .. x)), "is not the one its secret derives" },
+    { sec1(parameters, public(point:sub(1, 64))), "is not the one its secret derives" },
+    { sec1(parameters, public(point), Der.element(0xa2, "")), "only parameters [0] and a publicKey [1]" },
+    { sec1(public(point), parameters), "only parameters [0] and a publicKey [1]" },
+    { sec1(parameters, Der.element(0xa1, Der.element(0x04, point))), "is a BIT STRING of whole bytes" },
+  }
+  for i, case in ipairs(refused) do
+    local der, expected = assert(case[1]), assert(case[2])
+    for _, wrapped in ipairs({ { der, "EC PRIVATE KEY" }, { pkcs8(der), "PRIVATE KEY" } }) do
+      local key, why = read(assert(wrapped[1]), assert(wrapped[2]))
+      assert(key == nil and why:find(expected, 1, true) ~= nil, tostring(i) .. ": " .. why)
+    end
+  end
+end
+
 local function test_generate_refuses_bits_but_for_rsa()
   local ok, why = pcall(Key.generate, "p256", { bits = 2048 })
   assert(not ok and tostring(why):find("bits is the size of an RSA key", 1, true) ~= nil, tostring(why))

@@ -580,10 +580,19 @@ local function secret_of(alg: Alg, secret: string): Key.Secret?, string
   return make(alg, secret, public), ""
 end
 
---- The P-256 secret of the DER ECPrivateKey `der_bytes` (SEC 1 section
+--- Whether `point` is the P-256 point `own` (uncompressed), itself or
+--- compressed (SEC 1 section 2.3.3).
+local function p256_point_is(point: string, own: string): boolean
+  if point == own then return true end
+  local odd = (own:byte(65) or 0) % 2
+  return #point == 33 and point:sub(2) == own:sub(2, 33) and point:byte(1) == 2 + odd
+end
+
+--- The P-256 key of the DER ECPrivateKey `der_bytes` (SEC 1 section
 --- C.4) whose curve, where it or `curve` names one, is P-256, or nil and
---- why.
-local function sec1_secret(der_bytes: string, curve?: string): string?, string
+--- why. Where both name one, they name the same. A publicKey it holds,
+--- uncompressed or compressed, must be the point its secret derives.
+local function sec1_key(der_bytes: string, curve?: string): Key.Secret?, string
   local parts = Der.sequence_of(der_bytes)
   local version = if parts == nil then nil else parts[1] end
   local secret = if parts == nil then nil else parts[2] end
@@ -592,15 +601,39 @@ local function sec1_secret(der_bytes: string, curve?: string): string?, string
     return nil, "key: not an EC private key: no SEC 1 ECPrivateKey"
   end
   local named = curve
-  for i = 3, #parts do
-    local part = assert(parts[i])
-    if part.tag == 0xa0 then named = part.content end
+  local point = ""
+  local at = 3
+  local parameters = parts[at]
+  if parameters ~= nil and parameters.tag == 0xa0 then
+    if curve ~= nil and parameters.content ~= curve then
+      return nil, "key: an EC private key's parameters [0] name another curve than its algorithm"
+    end
+    named = parameters.content
+    at = at + 1
+  end
+  local field = parts[at]
+  if field ~= nil and field.tag == 0xa1 then
+    local bits = Der.read(field.content, 1)
+    if bits == nil or bits.tag ~= 0x03 or bits.after ~= #field.content + 1 or
+        bits.content:byte(1) ~= 0 or #bits.content < 2 then
+      return nil, "key: an EC private key's publicKey [1] is a BIT STRING of whole bytes"
+    end
+    point = bits.content:sub(2)
+    at = at + 1
+  end
+  if parts[at] ~= nil then
+    return nil, "key: an EC private key holds only parameters [0] and a publicKey [1] after its secret"
   end
   if named ~= nil and named ~= Der.oid(OID_P256) then
     return nil, "key: an EC key is on P-256, not another curve"
   end
   if #secret.content > 32 then return nil, "key: a P-256 secret is 32 bytes at most" end
-  return string.rep("\0", 32 - #secret.content) .. secret.content, ""
+  local key, why = secret_of("p256", string.rep("\0", 32 - #secret.content) .. secret.content)
+  if key == nil then return nil, why end
+  if point ~= "" and not p256_point_is(point, key.public.bytes) then
+    return nil, "key: an EC private key's publicKey is not the one its secret derives"
+  end
+  return key, ""
 end
 
 --- The ML-DSA algorithm whose object identifier, as DER, is `oid_der`,
@@ -687,9 +720,7 @@ local function pkcs8_secret(parts: {Der.Element}): Key.Secret?, string
   if oid_der == Der.oid(OID_RSA_ENCRYPTION) then return secret_of("rsa", inner.content) end
   if oid_der == Der.oid(OID_EC_PUBLIC_KEY) then
     local curve = if parameters == nil then nil else Der.element(parameters.tag, parameters.content) end
-    local secret, why = sec1_secret(inner.content, curve)
-    if secret == nil then return nil, why end
-    return secret_of("p256", secret)
+    return sec1_key(inner.content, curve)
   end
   if oid_der == Der.oid(OID_ED25519) or oid_der == Der.oid(OID_X25519) then
     local alg: Alg = if oid_der == Der.oid(OID_ED25519) then "ed25519" else "x25519" end
@@ -732,7 +763,9 @@ local function pkcs8_key(der_bytes: string): Key.Secret?, string
   if public == nil then return nil, public_why end
   local key, why = pkcs8_secret(parts)
   if key == nil then return nil, why end
-  if public ~= "" and public ~= key.public.bytes then
+  local derived = if key.public.alg == "p256" then p256_point_is(public, key.public.bytes)
+    else public == key.public.bytes end
+  if public ~= "" and not derived then
     return nil, "key: a PKCS #8 private key's publicKey is not the one its private key derives"
   end
   return key, ""
@@ -759,9 +792,7 @@ local function read_text(text: string): Key.Secret?, string
       end
       if label == "PRIVATE KEY" then return pkcs8_key(der_bytes) end
       if label == "RSA PRIVATE KEY" then return secret_of("rsa", der_bytes) end
-      local secret, why = sec1_secret(der_bytes)
-      if secret == nil then return nil, why end
-      return secret_of("p256", secret)
+      return sec1_key(der_bytes)
     end
   end
   return nil, "key: no private key in the text: no EC, RSA or PKCS #8 PRIVATE KEY block"
@@ -774,10 +805,13 @@ end
 --- included; the first key block decides. A Failure for text with no
 --- such block, a block whose base64 or DER is broken, a key on another
 --- curve or of another algorithm, a P-256 secret out of range, or an
---- RSA key of fewer than 2048 bits or more than 4096, and for a PKCS #8
---- key whose publicKey (RFC 5958) is not the one its private key
---- derives, that holds one in version 1, or that holds any field but
---- attributes and a publicKey after its private key. An encrypted key
+--- RSA key of fewer than 2048 bits or more than 4096; for a SEC 1 key
+--- (alone or inside PKCS #8) whose publicKey [1] is not the one its
+--- secret derives, or that holds any field but parameters [0] and then
+--- a publicKey [1] after its secret; and for a PKCS #8 key whose
+--- publicKey (RFC 5958) is not the one its private key derives, that
+--- holds one in version 1, or that holds any field but attributes and a
+--- publicKey after its private key. A P-256 publicKey may be compressed. An encrypted key
 --- ("ENCRYPTED PRIVATE KEY", or a block with a `Proc-Type` header) is
 --- not read: decrypt it first (`openssl pkey -in key.pem -out
 --- plain.pem`).
