@@ -53,6 +53,22 @@ function Example.private_and_migrated()
   assert(Fs.remove_tree(dir))
 end
 
+--- A copy of a database that others may be writing, for a backup:
+--- `snapshot` writes it whole or not at all, at 0600 unless `mode` says
+--- otherwise, and keeps a file already there unless `replace`.
+function Example.snapshot()
+  local dir = assert(Fs.mkdtemp("cosmic-sqlite-example-"))
+  local db = assert(Sqlite.open(dir .. "/notes.db", { writable = true, wal = true }))
+  assert(db:exec("CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('hi')"))
+  assert(db:snapshot(dir .. "/backup.db"))
+  local again, why = db:snapshot(dir .. "/backup.db")
+  assert(again == nil, "a second copy replaced the first: " .. tostring(why))
+  assert(db:snapshot(dir .. "/backup.db", { replace = true }))
+  assert(assert(Fs.stat(dir .. "/backup.db")).mode & 0x1ff == 0x180)
+  assert(db:close())
+  assert(Fs.remove_tree(dir))
+end
+
 --- Read a value without losing its SQLite storage class.
 function Example.typed_row()
   local db = assert(Sqlite.memory())
