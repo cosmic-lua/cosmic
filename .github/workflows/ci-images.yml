@@ -87,12 +87,21 @@
       },
       steps: [
         {
+          # The weekly review's fixes, which push already ignores: a manual
+          # run of one would hand an agent's tree this job's token.
+          name: "refuse a manual run of a weekly-review branch",
+          if: "startsWith(github.ref, 'refs/heads/weekly-review/')",
+          run: "echo 'an agent wrote the weekly-review branches; this job holds a token that writes packages' >&2; exit 1",
+        },
+        {
           name: "refuse a manual fresh run of main",
           if: "inputs.fresh && github.ref == 'refs/heads/main'",
           run: "echo 'a fresh build of main publishes from the weekly run alone; run it on a branch' >&2; exit 1",
         },
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          # The branch's tree runs below: it gets no token in git config.
+          with: {"persist-credentials": false},
         },
 
         {
