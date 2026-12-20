@@ -570,3 +570,123 @@ local function test_home_from_recent_rounds()
     end
   end)
 end
+
+--- The number of entries of `map`.
+local function size<V>(map: {string: V}): integer
+  local n = 0
+  for _ in pairs(map) do
+    n = n + 1
+  end
+  return n
+end
+
+--- One ping replayed from many source ports keeps at most 100 paths of
+--- its peer, the newest, and ties none of those sources to it; a path a
+--- pong answered is not evicted. A repeat from a port keeps its path no
+--- longer: once stale, a tick prunes it. A ping from a listed path ties
+--- it.
+local function test_replayed_ping_from_many_ports_is_capped()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob = keys()
+    local b_pub = bob.node.public.bytes
+    local raw <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local listed = "127.0.0.1:" .. tostring(raw.address.port)
+    sock:set_peers({ { public = b_pub, disco = bob.disco.public.bytes, endpoints = { listed }, home_derp = 0 } })
+    local ping = sealed(bob, sock, { kind = "ping", tx_id = string.rep("\5", 12), node_key = b_pub })
+    local peer = sock.peers[b_pub]!
+    sock:on_disco(ping, "127.0.0.1:10000")
+    peer.paths["127.0.0.1:10000"]!.latency = 1
+    for i = 1, 5000 do
+      sock:on_disco(ping, "127.0.0.1:" .. tostring(10000 + i))
+    end
+    assert(size(peer.paths) == 100 and peer.count == 100, tostring(size(peer.paths)))
+    assert(next(sock.by_addr) == nil, "a replayed ping tied its source")
+    assert(peer.paths["127.0.0.1:10000"] ~= nil, "an answered path was evicted")
+    assert(peer.paths["127.0.0.1:10001"] == nil and peer.paths["127.0.0.1:15000"] ~= nil)
+
+    sock:on_disco(ping, listed)
+    assert(sock.by_addr[listed] == peer)
+    local pong = opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data)
+    assert(pong.kind == "pong" and pong.source == listed)
+
+    -- Two captured pings, replayed in turn, keep no path alive.
+    local other = sealed(bob, sock, { kind = "ping", tx_id = string.rep("\6", 12), node_key = b_pub })
+    now = now + Clock.seconds(20)
+    sock:on_disco(other, "127.0.0.1:15000")
+    now = now + Clock.seconds(20)
+    sock:on_disco(ping, "127.0.0.1:15000")
+    now = now + Clock.seconds(6)
+    sock:tick()
+    assert(peer.paths["127.0.0.1:15000"] == nil, "a repeated ping kept its path")
+    assert(peer.paths[listed] ~= nil and size(peer.paths) == peer.count)
+    sock:on_disco(ping, "127.0.0.1:20001")
+    assert(peer.paths["127.0.0.1:20001"] ~= nil)
+    sock:close()
+  end)
+end
+
+--- A call-me-maybe gives at most 64 paths, none of them unspecified,
+--- multicast or broadcast, and the same message again within the ping
+--- interval pings none of them again; past it, it pings them all.
+local function test_call_me_maybe_caps_endpoints()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob = keys()
+    local b_pub = bob.node.public.bytes
+    sock:set_peers({ { public = b_pub, disco = bob.disco.public.bytes, endpoints = {}, home_derp = 0 } })
+    local endpoints: mut {string} = {
+      "0.0.0.0:1", "224.0.0.1:1", "255.255.255.255:1", "[::ffff:255.255.255.255]:1", "[ff02::1]:1", "[::]:1",
+    }
+    for i = 1, 3600 do
+      endpoints[#endpoints + 1] = "127.0.0.1:" .. tostring(10000 + i)
+    end
+    local call = sealed(bob, sock, { kind = "call_me_maybe", endpoints = endpoints })
+    sock:on_disco(call, nil, 900, b_pub)
+    now = now + Clock.seconds(1)
+    sock:on_disco(call, nil, 900, b_pub)
+    local peer = sock.peers[b_pub]!
+    assert(size(peer.paths) == 64 and peer.count == 64, tostring(size(peer.paths)))
+    assert(peer.paths["127.0.0.1:10001"] ~= nil and peer.paths["127.0.0.1:10065"] == nil)
+    assert(size(peer.sent) == 64, tostring(size(peer.sent)))
+    -- A call naming new paths within the interval pings them once it
+    -- ends, from the tick.
+    table.insert(endpoints, 1, "127.0.0.1:30000")
+    sock:on_disco(sealed(bob, sock, { kind = "call_me_maybe", endpoints = endpoints }), nil, 900, b_pub)
+    local new = peer.paths["127.0.0.1:30000"]!
+    assert(size(peer.sent) == 64 and new.last_ping == nil)
+    now = now + Clock.seconds(4)
+    sock:tick()
+    -- The tick timed out the first 64 pings, then sent 64 more.
+    assert(new.last_ping == now and size(peer.sent) == 64, tostring(size(peer.sent)))
+    sock:close()
+  end)
+end
+
+--- A STUN answer counts only from where its request went, and the
+--- address it reports only where it can be a path: loopback only from a
+--- server on loopback.
+local function test_stun_answer_from_its_server_only()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local tx1, tx2, tx3 = string.rep("\1", 12), string.rep("\2", 12), string.rep("\3", 12)
+    local round: Magicsock.Round = {
+      started = now, latency = {}, found = {}, pending = {
+        [tx1] = { region = 900, at = now, to = "127.0.0.1:3478" },
+        [tx2] = { region = 900, at = now, to = "127.0.0.1:3479" },
+        [tx3] = { region = 900, at = now, to = "198.51.100.7:3478" },
+      },
+    }
+    sock.round = round
+    sock:on_stun(Stun.response(tx1, "203.0.113.5", 1234), "127.0.0.1:3477")
+    assert(#round.found == 0 and round.pending[tx1] ~= nil, "an answer from elsewhere counted")
+    sock:on_stun(Stun.response(tx1, "0.0.0.0", 1234), "127.0.0.1:3478")
+    assert(#round.found == 0 and round.pending[tx1] == nil)
+    sock:on_stun(Stun.response(tx3, "127.0.0.1", 1234), "198.51.100.7:3478")
+    assert(#round.found == 0, "loopback from a server not on loopback")
+    sock:on_stun(Stun.response(tx2, "127.0.0.1", 1234), "127.0.0.1:3479")
+    assert(#round.found == 1 and round.found[1] == "127.0.0.1:1234")
+    sock.round = nil
+    sock:close()
+  end)
+end
