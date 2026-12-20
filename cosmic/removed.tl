@@ -110,8 +110,8 @@ local replacements: {string:string} = {
     "(Time.local_zone() for local time, Time.zone(\"Europe/Paris\") for " ..
     "another) and refuses a field out of range (day 32) rather than " ..
     "normalizing it (" .. clock .. "; " .. time .. ")",
-  ["os.clock"] = "use Clock.monotonic_ns() to measure elapsed time; there " ..
-    "is no process CPU clock (" .. clock .. ")",
+  ["os.clock"] = "use Clock.cpu_ns() for the CPU time this thread took, " ..
+    "or Clock.monotonic_ns() for elapsed time (" .. clock .. ")",
   ["os.difftime"] = "subtract two Clock.now_ns() readings (" .. clock .. ")",
   ["os.date"] = "use Time.civil(Clock.now_ns(), zone) for the calendar's " ..
     "fields -- UTC's without a zone, local time with Time.local_zone(), " ..
