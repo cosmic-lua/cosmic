@@ -1321,8 +1321,8 @@ end
 
 --- The checked core's suite runs on no leg of ci.yml's platform job
 --- (COSMIC_CI_CHECKED_SUITE=skip) but whole in a job of its own, beside the
---- legs, `checked`, and the whole suite on a checked run in another,
---- `narrowing`. Each runs the phases that build what it reads: run after a
+--- legs, `checked` (phase `checked`), and the whole suite on a checked run
+--- in the same job's other phase, `narrowing`. Each runs the phases that build what it reads: run after a
 --- leg's own suites, the suite would make that leg the run's longest. The
 --- format check, which gives the same verdict on every leg, runs on one,
 --- linux-x86_64, in a step of its own (COSMIC_CI_FORMAT=run there alone),
@@ -1366,12 +1366,10 @@ local function test_the_checked_suite_runs_in_jobs_of_its_own_and_the_format_che
   end
   local checked = assert(jobs["checked"], "ci.yml has no checked job")
   assert(assert(checked.env)["COSMIC_CI_CHECKED_SUITE"] == "run", "the checked job does not run the checked suite")
-  assert(phases_of(checked) == "boot checked-build checked performance-checked",
+  -- Each phase (`matrix.phase`) runs its own: the checked suite on the checked core, or the narrowing suite.
+  assert(phases_of(checked) == "boot checked-build checked checked-narrowing performance-checked",
     "the checked job runs the phases " .. phases_of(checked))
-  local narrowing = assert(jobs["narrowing"], "ci.yml has no checked narrowing job")
-  assert(phases_of(narrowing) == "boot checked-narrowing",
-    "the checked narrowing job runs the phases " .. phases_of(narrowing))
-  for _, gone in ipairs({ "format", "checked-shard", "checked-narrowing", "checked-narrowing-merge", "seed", "reuse" }) do
+  for _, gone in ipairs({ "format", "narrowing", "checked-shard", "checked-narrowing", "checked-narrowing-merge", "seed", "reuse" }) do
     assert(jobs[gone] == nil, "ci.yml has a job " .. gone)
   end
 end
