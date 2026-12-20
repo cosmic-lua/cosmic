@@ -1,0 +1,405 @@
+--- The packet filter a [`cosmic.tailnet`] node holds incoming packets
+--- to, as Go's `wgengine/filter` runs it: control sends the rules in the
+--- map (`PacketFilter`, [`ControlMap.NetMap.packet_filter`]), each naming
+--- sources (`SrcIPs`), destinations with ports (`DstPorts`) and
+--- protocols (`IPProto`), and a packet that opens something no rule
+--- allows is dropped.
+---
+---     local filter = NodeFilter.new(netmap.packet_filter)
+---     local header = assert(Packet.parse(packet))
+---     if filter:allows_in(header) then stack:input(packet) end
+---
+--- As in Go, a TCP segment that is no SYN passes (a connection can only
+--- be opened by one), an ICMP echo reply or error passes, as does any
+--- ICMP to an address a rule opens a port of, a UDP datagram passes
+--- where it answers one of the 512 flows this node sent last
+--- ([`NodeFilter.note_out`]) or a rule allows it, and another protocol
+--- passes where a rule names it and opens every port. A rule's `CapGrant`s are
+--- read by [`NodeFilter.caps`]: what the policy grants a peer on this node,
+--- which [`cosmic.tailnet.Node.whois`] reports.
+---
+--- A source or destination is `*`, an address, a prefix or a range
+--- `a-b` of one family; a name control resolves itself (`autogroup:`)
+--- matches nothing here.
+--- @public
+
+-- TODO: the rules' SrcCaps (a source named by a capability its node
+-- has, not an address); waits on a tailnet whose policy sends them.
+
+local Json = require("cosmic.json")
+local Packet = require("cosmic.netstack.packet")
+
+--- The protocols of a rule that names none, as Go's filter has them:
+--- TCP, UDP, ICMP and ICMPv6.
+local DEFAULT_PROTOCOLS <const>: {integer: boolean} = { [6] = true, [17] = true, [1] = true, [58] = true }
+
+--- The UDP flows this node sent that a reply may come back on, at most,
+--- as Go's filter keeps 512 in an LRU.
+local FLOWS_MOST <const> = 512
+
+--- A prefix: an address's bytes with those past `bits` zeroed.
+local record Prefix
+  --- The address's bytes, masked.
+  bytes: string
+  --- How many leading bits count.
+  bits: integer
+end
+
+--- `bytes` with every bit past the first `bits` zeroed.
+local function mask(bytes: string, bits: integer): string
+  local whole = bits // 8
+  if whole >= #bytes then return bytes end
+  local partial = bits % 8
+  local out = bytes:sub(1, whole)
+  if partial > 0 then
+    out = out .. string.char(bytes:byte(whole + 1)! & (0xff << (8 - partial)) & 0xff)
+    whole = whole + 1
+  end
+  return out .. string.rep("\0", #bytes - whole)
+end
+
+--- The prefix `text` names (an address alone is all of it), or nil:
+--- one with bits set past its length is none, as Go refuses it.
+local function prefix_of(text: string): Prefix?
+  local host, length = text:match("^([^/]+)/(%d+)$")
+  if host == nil then host = text end
+  local bytes = Packet.address(host)
+  if bytes == nil then return nil end
+  local bits = #bytes * 8
+  if length ~= nil then
+    if #length > 3 then return nil end
+    bits = math.tointeger(tonumber(length))!
+    if bits > #bytes * 8 then return nil end
+  end
+  local masked = mask(bytes, bits)
+  if masked ~= bytes then return nil end
+  return { bytes = masked, bits = bits }
+end
+
+--- A set of addresses: prefixes and ranges.
+local record Range
+  --- The first address's bytes.
+  low: string
+  --- The last address's bytes, of the same family.
+  high: string
+end
+
+local record Set
+  --- Its prefixes.
+  prefixes: mut {Prefix}
+  --- Its ranges.
+  ranges: mut {Range}
+end
+
+--- A destination of a rule: its addresses and its ports.
+local record Destination
+  --- Its addresses.
+  set: Set
+  --- The first port it opens.
+  first: integer
+  --- The last port it opens.
+  last: integer
+end
+
+--- A grant of capabilities: where it applies, and what it gives.
+local record Grant
+  --- The node addresses it applies at.
+  destinations: Set
+  --- Each capability's name to its values.
+  caps: {string: {Json.Value}}
+end
+
+--- A rule read from its JSON.
+local record Rule
+  --- Where a packet it allows comes from.
+  sources: Set
+  --- Where such a packet may go.
+  destinations: {Destination}
+  --- The protocol numbers it allows.
+  protocols: {integer: boolean}
+  --- Its grants of capabilities.
+  grants: {Grant}
+end
+
+--- Adds what `text` names to `set`: `*`, an address, a prefix, or a range.
+local function add(set: Set, text: string)
+  if text == "*" then
+    local all4 = assert(prefix_of("0.0.0.0/0"))
+    local all6 = assert(prefix_of("::/0"))
+    set.prefixes[#set.prefixes + 1] = all4
+    set.prefixes[#set.prefixes + 1] = all6
+    return
+  end
+  local a, b = text:match("^([^-]+)-([^-]+)$")
+  if a ~= nil and b ~= nil then
+    local low, high = Packet.address(a), Packet.address(b)
+    if low ~= nil and high ~= nil and #low == #high and low <= high then
+      set.ranges[#set.ranges + 1] = { low = low, high = high }
+    end
+    return
+  end
+  local prefix = prefix_of(text)
+  if prefix ~= nil then set.prefixes[#set.prefixes + 1] = prefix end
+end
+
+--- Whether `set` holds `address`, its bytes.
+local function holds(set: Set, address: string): boolean
+  for _, prefix in ipairs(set.prefixes) do
+    if #address == #prefix.bytes and mask(address, prefix.bits) == prefix.bytes then return true end
+  end
+  for _, r in ipairs(set.ranges) do
+    if #r.low == #address and address >= r.low and address <= r.high then return true end
+  end
+  return false
+end
+
+--- The strings of `v`, a JSON array; none where it is not one.
+local function strings(v?: Json.Value): {string}
+  local out: mut {string} = {}
+  local list, _ = Json.to_array(v)
+  for _, each in ipairs(list or {}) do
+    if each is string then out[#out + 1] = each end
+  end
+  return out
+end
+
+local function set_of(v?: Json.Value): Set
+  local set: Set = { prefixes = {}, ranges = {} }
+  for _, text in ipairs(strings(v)) do
+    add(set, text)
+  end
+  return set
+end
+
+--- A rule of its JSON; a value of the wrong shape names nothing.
+local function rule_of(v: Json.Value): Rule
+  local o = Json.object_of(v) or {}
+  local destinations: mut {Destination} = {}
+  local list, _ = Json.to_array(o["DstPorts"])
+  for _, each in ipairs(list or {}) do
+    local d = Json.object_of(each) or {}
+    local ip = d["IP"]
+    local set: Set = { prefixes = {}, ranges = {} }
+    if ip is string then add(set, ip) end
+    local ports = Json.object_of(d["Ports"]) or {}
+    local first = Json.integer_of(ports["First"]) or 0
+    local last = Json.integer_of(ports["Last"]) or 0
+    destinations[#destinations + 1] = { set = set, first = first, last = last }
+  end
+  local protocols: mut {integer: boolean} = {}
+  -- A list names protocols even where none of its entries is one: Go
+  -- keeps those from 0 to 255, and a rule of none allows nothing.
+  local protos, _ = Json.to_array(o["IPProto"])
+  local named = protos ~= nil and #protos > 0
+  for _, each in ipairs(protos or {}) do
+    local n = Json.integer_of(each)
+    if n ~= nil and n >= 0 and n <= 0xff then protocols[n] = true end
+  end
+  local grants: mut {Grant} = {}
+  local caps_list, _ = Json.to_array(o["CapGrant"])
+  for _, each in ipairs(caps_list or {}) do
+    local g = Json.object_of(each) or {}
+    local caps: mut {string: {Json.Value}} = {}
+    for name, values in pairs(Json.object_of(g["CapMap"]) or {}) do
+      local array, _ = Json.to_array(values)
+      caps[name] = array or {}
+    end
+    -- An older server names capabilities with no values.
+    for _, name in ipairs(strings(g["Caps"])) do
+      if caps[name] == nil then caps[name] = {} end
+    end
+    grants[#grants + 1] = { destinations = set_of(g["Dsts"]), caps = caps }
+  end
+  return {
+    sources = set_of(o["SrcIPs"]), destinations = destinations,
+    protocols = if named then protocols else DEFAULT_PROTOCOLS end, grants = grants,
+  }
+end
+
+local record NodeFilter
+  --- A prefix of addresses: internal.
+  type Prefix = Prefix
+  --- A range of addresses: internal.
+  type Range = Range
+  --- A set of addresses: internal.
+  type Set = Set
+  --- A destination of a rule: internal.
+  type Destination = Destination
+  --- A grant of capabilities: internal.
+  type Grant = Grant
+  --- A rule: internal.
+  type Rule = Rule
+  --- The filter of a node: see the module's description.
+  record Filter
+    --- Internal: the rules, in order.
+    rules: {Rule}
+    --- Internal: the UDP flows sent, by key: where the key is in `order`.
+    flows: mut {string: integer}
+    --- Internal: the keys of `flows`, by when each was last used, with
+    --- holes where a key moved on.
+    order: mut {integer: string}
+    --- Internal: where `order` starts.
+    mut first: integer
+    --- Internal: where `order` ends.
+    mut last: integer
+    --- Internal: how many flows `flows` holds.
+    mut count: integer
+  end
+end
+
+local type Filter = NodeFilter.Filter
+
+--- The key of a UDP flow from `source`:`sport` to `destination`:`dport`.
+local function flow_key(source: string, sport: integer, destination: string, dport: integer): string
+  return source .. string.pack(">I2", sport) .. destination .. string.pack(">I2", dport)
+end
+
+--- The ports of a TCP or UDP payload, or nil where it is too short.
+local function ports(payload: string): integer?, integer?
+  if #payload < 4 then return nil, nil end
+  local sport, dport = string.unpack(">I2I2", payload)
+  return math.tointeger(sport)!, math.tointeger(dport)!
+end
+
+--- Whether a rule of `f` lets `header` in, at port `port`, or with
+--- `port` nil, at a destination that opens every port (Go's
+--- matchProtoAndIPsOnlyIfAllPorts, for a protocol with no ports).
+local function matched(f: Filter, header: Packet.Header, port?: integer): boolean
+  for _, rule in ipairs(f.rules) do
+    if rule.protocols[header.protocol] == true and holds(rule.sources, header.source) then
+      for _, d in ipairs(rule.destinations) do
+        local opens = if port == nil then d.first == 0 and d.last == 65535
+          else port >= d.first and port <= d.last end
+        if opens and holds(d.set, header.destination) then return true end
+      end
+    end
+  end
+  return false
+end
+
+--- Whether a rule of `f` lets `header` reach its destination at any
+--- port, whatever the rule's protocols: Go's matchIPsOnly, for ICMP.
+local function matched_ips(f: Filter, header: Packet.Header): boolean
+  for _, rule in ipairs(f.rules) do
+    if holds(rule.sources, header.source) then
+      for _, d in ipairs(rule.destinations) do
+        if holds(d.set, header.destination) then return true end
+      end
+    end
+  end
+  return false
+end
+
+--- Moves `key`, a flow of `f`, to the end of its order, as most lately used.
+local function touch(f: Filter, key: string)
+  local at = f.flows[key]
+  if at ~= nil then f.order[at] = nil end
+  f.last = f.last + 1
+  f.order[f.last] = key
+  f.flows[key] = f.last
+end
+
+--- Whether `header`, a packet that came from a peer, may go on to the
+--- node's stack.
+function NodeFilter.allows_in(f: Filter, header: Packet.Header): boolean
+  local protocol = header.protocol
+  local payload = header.payload
+  if protocol == Packet.TCP then
+    if #payload < 14 then return false end
+    local flags = payload:byte(14)!
+    -- SYN without ACK opens a connection; anything else rides on one.
+    if flags & 0x12 ~= 0x02 then return true end
+    local _, dport = ports(payload)
+    return matched(f, header, dport)
+  elseif protocol == Packet.UDP then
+    local sport, dport = ports(payload)
+    if sport == nil or dport == nil then return false end
+    local key = flow_key(header.destination, dport, header.source, sport)
+    if f.flows[key] ~= nil then
+      touch(f, key)
+      return true
+    end
+    return matched(f, header, dport)
+  elseif protocol == Packet.ICMP or protocol == Packet.ICMPV6 then
+    -- Go reads an ICMP message's type only with its 8-byte header whole.
+    if #payload >= 8 then
+      local kind, code = payload:byte(1)!, payload:byte(2)!
+      if protocol == Packet.ICMP then
+        -- An echo reply; unreachable, time exceeded, parameter problem.
+        if (kind == 0 and code == 0) or kind == 3 or kind == 11 or kind == 12 then return true end
+      else
+        -- An echo reply; unreachable, too big, time exceeded, parameter problem.
+        if (kind == 129 and code == 0) or (kind >= 1 and kind <= 4) then return true end
+      end
+    end
+    -- Any port open to the address lets ICMP to it in.
+    return matched_ips(f, header)
+  end
+  return matched(f, header, nil)
+end
+
+--- Notes `header`, a packet the node's stack sends, so that UDP's
+--- replies to it come back in.
+function NodeFilter.note_out(f: Filter, header: Packet.Header)
+  if header.protocol ~= Packet.UDP then return end
+  local sport, dport = ports(header.payload)
+  if sport == nil or dport == nil then return end
+  local key = flow_key(header.source, sport, header.destination, dport)
+  local fresh = f.flows[key] == nil
+  touch(f, key)
+  if fresh then
+    f.count = f.count + 1
+    if f.count > FLOWS_MOST then
+      -- The least lately used goes: the first key `order` still holds.
+      while f.order[f.first] == nil do
+        f.first = f.first + 1
+      end
+      f.flows[f.order[f.first]!] = nil
+      f.order[f.first] = nil
+      f.first = f.first + 1
+      f.count = f.count - 1
+    end
+  end
+end
+
+--- What the rules' grants give the peer at `source` on this node at
+--- `destination` (each an address's bytes): each capability's name to
+--- its values, those of several grants joined.
+function NodeFilter.caps(f: Filter, source: string, destination: string): {string: {Json.Value}}
+  local out: mut {string: mut {Json.Value}} = {}
+  for _, rule in ipairs(f.rules) do
+    if #rule.grants > 0 and holds(rule.sources, source) then
+      for _, g in ipairs(rule.grants) do
+        if holds(g.destinations, destination) then
+          for name, values in pairs(g.caps) do
+            local list: mut {Json.Value} = out[name] or {}
+            out[name] = list
+            for _, v in ipairs(values) do
+              list[#list + 1] = v
+            end
+          end
+        end
+      end
+    end
+  end
+  return out
+end
+
+--- The filter of `rules`, the packet filter's JSON rules. With no rules
+--- it lets in nothing but replies, as Go's does before control sends any.
+function NodeFilter.new(rules: {Json.Value}): Filter
+  local read: mut {Rule} = {}
+  for _, v in ipairs(rules) do
+    read[#read + 1] = rule_of(v)
+  end
+  return { rules = read, flows = {}, order = {}, first = 1, last = 0, count = 0 }
+end
+
+--- The same filter with `rules` in place of its own, keeping the UDP
+--- flows it has seen sent.
+function NodeFilter.renew(f: Filter, rules: {Json.Value}): Filter
+  local made = NodeFilter.new(rules)
+  return { rules = made.rules, flows = f.flows, order = f.order, first = f.first, last = f.last, count = f.count }
+end
+
+return NodeFilter

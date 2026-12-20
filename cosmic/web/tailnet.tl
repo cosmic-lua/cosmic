@@ -130,8 +130,26 @@ local record Tailnet
   --- Who a request comes from: see [`cosmic.web.identity.Tailnet`].
   type Identity = Identities.Tailnet
 
+  --- A tailnet node of this process ([`cosmic.tailnet.Node`]), as
+  --- [`cosmic.web.tailnet.Options.node`] takes it.
+  interface Node
+    --- Who an address of the tailnet is, by the node's own map.
+    whois: function(Node, address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+    --- Whether `address`, the listener a connection names, is one of the
+    --- node's own listeners: the table itself, not the address it names,
+    --- which a socket of the system's may share.
+    owns: function(Node, address: Net.Address): boolean
+  end
+
   --- What [`Web.tailnet`] takes; every field is optional.
   record Options
+    --- A [`cosmic.tailnet`] node the app is served on (`listening = {
+    --- node:listen(80) }`): a request that came in at one of its
+    --- listeners is who the node's own map says the connection's address
+    --- is, which WireGuard vouches for; one that came in anywhere else
+    --- has none. In place of `whois`, and `cache_ns` is 0 by default,
+    --- since the map is at hand.
+    node?: Tailnet.Node
     --- Asks who an address is: a client's [`cosmic.tailscale.Client.whois`] by
     --- default, of [`Tailscale.connect`]'s daemon. Given, it is how a
     --- test stands in for the daemon, or a program puts a cache of its
@@ -150,7 +168,8 @@ local record Tailnet
     --- the module's description.
     socket?: string
     --- How long a reply of the daemon is kept for its address, in
-    --- nanoseconds (60 seconds); 0 keeps none. A failure is never kept.
+    --- nanoseconds (60 seconds; 0 with `node`); 0 keeps none. A failure is
+    --- never kept.
     cache_ns?: integer
     --- Host names besides an address, "localhost", a name of one label (a
     --- MagicDNS short name) and a `.ts.net` name that a request with an
@@ -286,11 +305,18 @@ end
 ---     local app = Web.app{ routes = routes, middleware = { Web.tailnet() } }
 function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
   local o: Tailnet.Options = opts or {}
-  local cache_ns = o.cache_ns or Clock.seconds(60)
+  local cache_ns = o.cache_ns or (if o.node ~= nil then 0 else Clock.seconds(60) end)
   if math.type(cache_ns) ~= "integer" or cache_ns < 0 then
     error("web: tailnet: cache_ns must be an integer of at least 0", 2)
   end
+  local node = o.node
+  if node ~= nil and o.whois ~= nil then error("web: tailnet takes node or whois, not both", 2) end
   local whois = o.whois or daemon_whois()
+  if node ~= nil then
+    whois = function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+      return node:whois(address)
+    end
+  end
   local required = o.required ~= false
   local serve = o.serve == true
   local named = o.socket
@@ -428,9 +454,13 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
       elseif peer == nil or peer.kind == "unix" then
         -- Any other unix socket: nobody this middleware can name.
         identity = nil
+      elseif node ~= nil and (at == nil or not node:owns(at)) then
+        -- Served on a node, a connection another listener took is from
+        -- no address the node's map can name.
+        identity = nil
       elseif peer.kind == "tcp" and peer.host ~= nil then
         local host = Ip.unmap_text(assert(peer.host))
-        if serve and Net.is_loopback(host) then
+        if node == nil and serve and Net.is_loopback(host) then
           -- No capabilities: a daemon passes a client's own header on
           -- unless the serve config forwards them, which is not known here.
           funneled = req.headers["tailscale-funnel-request"] == "?1"

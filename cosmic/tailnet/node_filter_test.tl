@@ -1,0 +1,158 @@
+--- [`cosmic.tailnet.node_filter`]: incoming packets held to control's
+--- rules as Go's wgengine/filter holds them, and the capabilities the
+--- rules' grants give a peer.
+local Json = require("cosmic.json")
+local NodeFilter = require("cosmic.tailnet.node_filter")
+local Packet = require("cosmic.netstack.packet")
+local Test = require("cosmic.test")
+
+Test.policy{}
+
+local SELF <const> = "100.64.0.1"
+local SYN <const> = 0x02
+local ACK <const> = 0x10
+
+local function rules(text: string): {Json.Value}
+  return Json.decode_array(text)!
+end
+
+--- The header of a packet from `source` to `destination` carrying `payload`.
+local function header(source: string, destination: string, protocol: integer, payload: string): Packet.Header
+  local packet = Packet.ip(assert(Packet.address(source)), assert(Packet.address(destination)), protocol, payload)
+  local parsed, why = Packet.parse(packet)
+  assert(parsed ~= nil, why)
+  return parsed
+end
+
+local function tcp(source: string, sport: integer, destination: string, dport: integer, flags: integer): Packet.Header
+  return header(source, destination, Packet.TCP,
+    string.pack(">I2I2I4I4BBI2I2I2", sport, dport, 0, 0, 0x50, flags, 65535, 0, 0))
+end
+
+local function udp(source: string, sport: integer, destination: string, dport: integer): Packet.Header
+  return header(source, destination, Packet.UDP, string.pack(">I2I2I2I2", sport, dport, 8, 0))
+end
+
+--- A SYN opens only what a rule names, by source, port and protocol;
+--- a segment that is no SYN rides on a connection and passes.
+local function test_a_syn_needs_a_rule_and_the_rest_of_tcp_passes()
+  local f = NodeFilter.new(rules('[{"SrcIPs":["100.64.0.2","100.64.0.10-100.64.0.20"],' ..
+      '"DstPorts":[{"IP":"' .. SELF .. '","Ports":{"First":80,"Last":81}}],"IPProto":[6]}]'))
+  assert(NodeFilter.allows_in(f, tcp("100.64.0.2", 5000, SELF, 80, SYN)))
+  assert(NodeFilter.allows_in(f, tcp("100.64.0.15", 5000, SELF, 81, SYN)))
+  assert(not NodeFilter.allows_in(f, tcp("100.64.0.2", 5000, SELF, 22, SYN)))
+  assert(not NodeFilter.allows_in(f, tcp("100.64.0.3", 5000, SELF, 80, SYN)))
+  assert(not NodeFilter.allows_in(f, tcp("100.64.0.21", 5000, SELF, 80, SYN)))
+  assert(NodeFilter.allows_in(f, tcp("100.64.0.3", 22, SELF, 5000, SYN | ACK)))
+  assert(NodeFilter.allows_in(f, tcp("100.64.0.3", 22, SELF, 5000, ACK)))
+  -- The rule names TCP alone.
+  assert(not NodeFilter.allows_in(f, udp("100.64.0.2", 5000, SELF, 80)))
+end
+
+--- UDP passes where a rule allows it, or where it answers a datagram the
+--- node sent; no rules at all let in nothing else.
+local function test_udp_replies_pass_and_no_rules_allow_nothing_new()
+  local f = NodeFilter.new({})
+  assert(not NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 40000)))
+  assert(not NodeFilter.allows_in(f, tcp("100.64.0.2", 5000, SELF, 80, SYN)))
+  NodeFilter.note_out(f, udp(SELF, 40000, "100.64.0.2", 53))
+  assert(NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 40000)))
+  assert(not NodeFilter.allows_in(f, udp("100.64.0.2", 54, SELF, 40000)))
+  -- New rules keep the flows sent.
+  local renewed = NodeFilter.renew(f, rules('[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]}]'))
+  assert(NodeFilter.allows_in(renewed, udp("100.64.0.2", 53, SELF, 40000)))
+  assert(NodeFilter.allows_in(renewed, udp("fd7a:115c:a1e0::2", 1, "fd7a:115c:a1e0::1", 2)))
+end
+
+--- An echo request needs a rule that opens some port to the address; an
+--- echo reply always passes.
+local function test_icmp_echo()
+  local f = NodeFilter.new(rules('[{"SrcIPs":["100.64.0.0/16"],"DstPorts":[{"IP":"*","Ports":{"First":22,"Last":22}}]}]'))
+  local request = string.pack(">BBI2I2I2", 8, 0, 0, 1, 1)
+  local reply = string.pack(">BBI2I2I2", 0, 0, 0, 1, 1)
+  assert(NodeFilter.allows_in(f, header("100.64.0.2", SELF, Packet.ICMP, request)))
+  assert(not NodeFilter.allows_in(f, header("100.65.0.2", SELF, Packet.ICMP, request)))
+  assert(NodeFilter.allows_in(f, header("100.65.0.2", SELF, Packet.ICMP, reply)))
+end
+
+--- A grant's capabilities go to a source its rule names, at a
+--- destination the grant names; values of two grants join.
+local function test_caps_of_grants()
+  local f = NodeFilter.new(rules('[{"SrcIPs":["100.64.0.2"],"CapGrant":[' ..
+      '{"Dsts":["100.64.0.1/32"],"CapMap":{"example.com/cap/admin":[{"level":"all"}]}},' ..
+      '{"Dsts":["100.64.0.0/10"],"CapMap":{"example.com/cap/admin":[{"level":"some"}]},"Caps":["old"]},' ..
+      '{"Dsts":["100.64.0.9/32"],"CapMap":{"example.com/cap/other":[]}}]}]'))
+  local caps = NodeFilter.caps(f, assert(Packet.address("100.64.0.2")), assert(Packet.address(SELF)))
+  local admin = assert(caps["example.com/cap/admin"])
+  assert(#admin == 2 and Json.encode(admin)! == '[{"level":"all"},{"level":"some"}]')
+  assert(caps["old"] ~= nil and #caps["old"]! == 0)
+  assert(caps["example.com/cap/other"] == nil)
+  local none = NodeFilter.caps(f, assert(Packet.address("100.64.0.3")), assert(Packet.address(SELF)))
+  assert(next(none) == nil)
+end
+
+--- ICMP errors pass as Go's IsError takes them (IPv4 3, 11, 12; IPv6 1
+--- to 4), others only where a rule opens a port of the address, of
+--- any protocol; a message cut short of its header is no reply.
+local function test_icmp_errors_are_those_go_takes()
+  local f = NodeFilter.new(rules('[{"SrcIPs":["100.64.0.2"],"DstPorts":[{"IP":"' .. SELF ..
+      '","Ports":{"First":22,"Last":22}}],"IPProto":[6]}]'))
+  local function icmp(source: string, kind: integer): Packet.Header
+    return header(source, SELF, Packet.ICMP, string.pack(">BBI2I4", kind, 0, 0, 0))
+  end
+  local function icmp6(kind: integer): Packet.Header
+    return header("fd7a:115c:a1e0::9", "fd7a:115c:a1e0::1", Packet.ICMPV6, string.pack(">BBI2I4", kind, 0, 0, 0))
+  end
+  for _, kind in ipairs({ 3, 11, 12 }) do
+    assert(NodeFilter.allows_in(f, icmp("100.64.0.9", kind)), tostring(kind))
+  end
+  for _, kind in ipairs({ 4, 5, 8 }) do
+    assert(not NodeFilter.allows_in(f, icmp("100.64.0.9", kind)), tostring(kind))
+  end
+  -- A rule of TCP alone opens ICMP to its address, as Go's matchIPsOnly.
+  assert(NodeFilter.allows_in(f, icmp("100.64.0.2", 8)))
+  for _, kind in ipairs({ 1, 2, 3, 4, 129 }) do
+    assert(NodeFilter.allows_in(f, icmp6(kind)), tostring(kind))
+  end
+  for _, kind in ipairs({ 0, 5, 100, 128, 135 }) do
+    assert(not NodeFilter.allows_in(f, icmp6(kind)), tostring(kind))
+  end
+  assert(not NodeFilter.allows_in(f, header("100.64.0.9", SELF, Packet.ICMP, string.pack(">BB", 0, 0))))
+end
+
+--- A protocol with no ports passes only a rule that names it and opens
+--- every port, as Go's matchProtoAndIPsOnlyIfAllPorts.
+local function test_a_portless_protocol_needs_every_port_open()
+  local gre = 47
+  local some = NodeFilter.new(rules('[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":1,"Last":65535}}],' ..
+      '"IPProto":[47]}]'))
+  assert(not NodeFilter.allows_in(some, header("100.64.0.2", SELF, gre, "data")))
+  local all = NodeFilter.new(rules('[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}],' ..
+      '"IPProto":[47]}]'))
+  assert(NodeFilter.allows_in(all, header("100.64.0.2", SELF, gre, "data")))
+end
+
+--- A prefix with bits set past its length names nothing, as Go refuses
+--- it; an IPProto list of no protocol allows none, not the default.
+local function test_bad_prefixes_and_protocols_open_nothing()
+  local f = NodeFilter.new(rules('[{"SrcIPs":["100.64.0.2/16"],"DstPorts":[{"IP":"*","Ports":{"First":0,' ..
+      '"Last":65535}}]},{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}],' ..
+      '"IPProto":["tcp",300]}]'))
+  assert(not NodeFilter.allows_in(f, tcp("100.64.0.3", 5000, SELF, 80, SYN)))
+  assert(not NodeFilter.allows_in(f, udp("100.64.9.9", 5000, SELF, 80)))
+end
+
+--- The UDP flows are kept as an LRU: a reply refreshes its flow, so 512
+--- newer flows push out the one not answered, not the one answered.
+local function test_udp_flows_are_least_recently_used()
+  local f = NodeFilter.new({})
+  NodeFilter.note_out(f, udp(SELF, 1000, "100.64.0.2", 53))
+  NodeFilter.note_out(f, udp(SELF, 1001, "100.64.0.2", 53))
+  assert(NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 1000)))
+  for port = 2000, 2000 + 510 do
+    NodeFilter.note_out(f, udp(SELF, port, "100.64.0.3", 53))
+  end
+  assert(NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 1000)))
+  assert(not NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 1001)))
+  assert(NodeFilter.allows_in(f, udp("100.64.0.3", 53, SELF, 2000)))
+end
