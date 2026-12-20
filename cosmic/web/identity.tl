@@ -20,10 +20,11 @@ local Types = require("cosmic.web.types")
 local record Identity
   --- Where a [`Tailnet`] identity came from.
   enum TailnetSource
-    --- The daemon's whois of the connection's far end.
+    --- The daemon's whois of the connection's far end, or, at `socket`,
+    --- of the address the daemon set last in `X-Forwarded-For`.
     "whois"
     --- The headers of `tailscale serve`, from a loopback peer (with
-    --- `serve`) or at the socket the daemon's Serve passes requests to.
+    --- `serve`) or at the socket [`Web.serve`] opened for the daemon's Serve.
     "serve"
   end
 

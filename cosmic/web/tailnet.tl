@@ -55,10 +55,24 @@
 --- capabilities its `caps` names, once the daemon is seen to keep them.
 --- Where a Serve configuration filed outside the app passes requests to
 --- a unix socket the app listens at (a Tailscale Service's, say),
---- `socket` names that socket, and its headers are read there, with no
---- capabilities, as on the loopback. Any process that can connect to it
---- can send them: keep it where only the daemon and the program's own
---- user reach it.
+--- `socket` names that socket. There the identity headers are not read:
+--- who asked is the daemon's whois of the address it set last in
+--- `X-Forwarded-For`, so a tagged node, which the headers do not name, has
+--- an identity too, with its node, its tags and the capabilities the
+--- policy grants it. A request with no `X-Forwarded-For` (a process of this
+--- machine), from this node's own address, or that Funnel brought has
+--- none; where the daemon cannot be asked it is 503. Any process that can
+--- connect to the socket can write that header: keep the socket where
+--- only the daemon and the program's own user reach it. With `service`
+--- (`svc:hub`), the capabilities are those the policy grants at that
+--- Service, as a grant whose `dst` is the Service gives them, and not
+--- at the node; without it, a grant must name the node or its tag:
+---
+---     { "src": ["group:admins"], "dst": ["svc:hub"],
+---       "app": { "example.com/cap/admin": [{}] } }
+---
+--- A reply of the daemon is kept for `cache_ns` (60 seconds), so a
+--- capability the policy takes back still counts for up to that long.
 --- A request that has an identity is also made to a host name of the tailnet
 --- (an address, "localhost", one label, a `.ts.net` name, or one of
 --- `hosts`; see [`Web.tailnet`]'s options), or it is 403: a page of another
@@ -152,11 +166,17 @@ local record Tailnet
     --- listener of [`Web.serve`]'s `listening` (a stack's) has none: the
     --- machine's daemon knows nothing of a stack's addresses.
     node?: Tailnet.Node
-    --- Asks who an address is: a client's [`cosmic.tailscale.Client.whois`] by
-    --- default, of [`Tailscale.connect`]'s daemon. Given, it is how a
-    --- test stands in for the daemon, or a program puts a cache of its
-    --- own in front.
-    whois?: function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+    --- Asks who an address is, with the capabilities granted at
+    --- `service` where one is given: a client's
+    --- [`cosmic.tailscale.Client.whois`] by default, of `client` or
+    --- [`Tailscale.connect`]'s daemon. Given, it is how a test stands in
+    --- for the daemon, or a program puts a cache of its own in front;
+    --- with `service`, such a function must pass it on, or the node's
+    --- capabilities stand in for the Service's.
+    whois?: function(address: string, service?: string): (Tailscale.WhoIs | false) | (nil, Failure)
+    --- The daemon to ask (`Tailscale.connect({ socket = path })`), in
+    --- place of [`Tailscale.connect`]'s own; not with `whois` or `node`.
+    client?: Tailscale.Client
     --- Respond 403 to a request with no identity (true); false lets it
     --- through with none.
     required?: boolean
@@ -164,11 +184,17 @@ local record Tailnet
     --- (false): see the module's description.
     serve?: boolean
     --- The path of a unix socket a Serve configuration filed outside the
-    --- app passes requests to: `tailscale serve`'s identity headers are
-    --- read from a request that comes in at it, as from a loopback peer
-    --- with `serve`. It is the path exactly as the listener names it. See
-    --- the module's description.
+    --- app passes requests to (a Tailscale Service's): who a request that
+    --- comes in at it is comes from the daemon's whois of its last
+    --- `X-Forwarded-For` entry, never from the identity headers. It is the
+    --- path exactly as the listener names it. Not with `node`. See the
+    --- module's description.
     socket?: string
+    --- The Tailscale Service (`svc:hub`) whose socket `socket` is: the
+    --- capabilities of a request there are those the policy grants at
+    --- the Service, not at the node. Needs `socket`, and a daemon of
+    --- 1.100 or later (an older one is 503).
+    service?: string
     --- How long a reply of the daemon is kept for its address, in
     --- nanoseconds (60 seconds; 0 with `node`); 0 keeps none. A failure is
     --- never kept.
@@ -285,11 +311,11 @@ local function of_serve(req: Types.Request, forwarded: {string}): Tailnet.Identi
   }
 end
 
---- The whois of [`Tailscale.connect`]'s daemon, made on the first call,
---- so an app that never meets a request asks for no daemon.
-local function daemon_whois(): function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
-  local client: Tailscale.Client? = nil
-  return function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+--- The whois of `given`, or of [`Tailscale.connect`]'s daemon, made on
+--- the first call, so an app that never meets a request asks for no daemon.
+local function daemon_whois(given?: Tailscale.Client): function(address: string, service?: string): (Tailscale.WhoIs | false) | (nil, Failure)
+  local client: Tailscale.Client? = given
+  return function(address: string, service?: string): (Tailscale.WhoIs | false) | (nil, Failure)
     local c = client
     if c == nil then
       local made, why = Tailscale.connect()
@@ -297,7 +323,7 @@ local function daemon_whois(): function(address: string): (Tailscale.WhoIs | fal
       client = made
       c = made
     end
-    return c:whois(address)
+    return c:whois(address, service)
   end
 end
 
@@ -311,11 +337,13 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
   if math.type(cache_ns) ~= "integer" or cache_ns < 0 then
     error("web: tailnet: cache_ns must be an integer of at least 0", 2)
   end
-  local node = o.node
-  if node ~= nil and o.whois ~= nil then error("web: tailnet takes node or whois, not both", 2) end
-  local whois = o.whois or daemon_whois()
+  local node, client = o.node, o.client
+  local given = (if node ~= nil then 1 else 0 end) + (if o.whois ~= nil then 1 else 0 end) +
+    (if client ~= nil then 1 else 0 end)
+  if given > 1 then error("web: tailnet takes one of node, whois and client", 2) end
+  local whois = o.whois or daemon_whois(client)
   if node ~= nil then
-    whois = function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+    whois = function(address: string, _?: string): (Tailscale.WhoIs | false) | (nil, Failure)
       return node:whois(address)
     end
   end
@@ -324,6 +352,15 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
   local named = o.socket
   if named ~= nil and (type(named) ~= "string" or named == "") then
     error("web: tailnet: socket must be a socket's path", 2)
+  end
+  -- The node's map knows nothing of the machine daemon's forwards.
+  if named ~= nil and node ~= nil then error("web: tailnet takes node or socket, not both", 2) end
+  local service = o.service
+  if service ~= nil then
+    if named == nil then error("web: tailnet: service needs socket", 2) end
+    if not Tailscale.service_name_ok(service) then
+      error("web: tailnet: service must be a Service's name (svc:hub)", 2)
+    end
   end
   -- Peers and strangers apart, so that addresses off the tailnet,
   -- which anyone has many of, never push a peer's reply out.
@@ -350,11 +387,14 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
   end
   local peers: Cache = { entries = {}, held = 0 }
   local strangers: Cache = { entries = {}, held = 0 }
-  local function asked(host: string): (Tailscale.WhoIs | false) | (nil, Failure)
+  -- Who `address` is, with the capabilities granted at `at_service`
+  -- where given: kept apart from its node's, under a key of both.
+  local function asked(address: string, at_service?: string): (Tailscale.WhoIs | false) | (nil, Failure)
+    local host = if at_service ~= nil then address .. " " .. at_service else address end
     local now = Clock.monotonic_ns()
     local kept = peers.entries[host] or strangers.entries[host]
     if kept ~= nil and kept.until_ns > now then return kept.who end
-    local who, why = whois(host)
+    local who, why = whois(address, at_service)
     if who == nil then return nil, why end
     if cache_ns > 0 then
       local into = if who ~= false then peers else strangers end
@@ -441,18 +481,33 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
       local at = req.raw.listener
       local own = req.app.serve_socket
       local filed = at ~= nil and at.kind == "unix" and own ~= nil and at.path == own
-      if filed or (at ~= nil and at.kind == "unix" and named ~= nil and at.path == named) then
+      if filed then
         -- The socket Web.serve opened for the daemon's Serve, in a
-        -- directory only the daemon and this user can reach, or the one
-        -- `socket` names: the daemon's headers say who asked. Only the
-        -- first is known to forward capabilities.
+        -- directory only the daemon and this user can reach: the
+        -- daemon's headers say who asked, with the capabilities it was
+        -- told to forward.
         funneled = req.headers["tailscale-funnel-request"] == "?1"
-        if not funneled then
-          identity = of_serve(req, if filed then req.app.serve_caps or {} else {} end)
-        end
+        if not funneled then identity = of_serve(req, req.app.serve_caps or {}) end
         local kept, why = vouched(req, identity)
         if why ~= nil then return unasked(req, why) end
         identity = kept
+      elseif at ~= nil and at.kind == "unix" and named ~= nil and at.path == named then
+        -- The socket `socket` names: who asked is the daemon's whois of
+        -- the address it set last in X-Forwarded-For; no other header
+        -- counts. A request Funnel brought is from the internet. The
+        -- daemon deletes a client's Tailscale-Funnel-Request and sets
+        -- X-Forwarded-For to one bare address; anything else is no peer's.
+        -- TODO: refuse a connecting peer that is neither root nor this
+        -- user (SO_PEERCRED / LOCAL_PEERCRED), so a socket left where
+        -- others reach it lends no one a tailnet identity.
+        funneled = req.headers["tailscale-funnel-request"] == "?1"
+        local from = if funneled then nil else forwarded_from(req) end
+        if from ~= nil and Ip.address(from) ~= nil then
+          local who, why = asked(from, service)
+          if who == nil then return unasked(req, assert(why)) end
+          -- This node's own address is any process here, not its owner.
+          if who ~= false and not who.own then identity = of_whois(who) end
+        end
       elseif peer == nil or peer.kind == "unix" then
         -- Any other unix socket: nobody this middleware can name.
         identity = nil
