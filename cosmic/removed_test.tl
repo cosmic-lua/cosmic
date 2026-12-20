@@ -54,6 +54,12 @@ local function test_the_removed_package_fields_say_what_to_do_instead()
   assert(Removed.message("package", "loaded") == "package.loaded is not available")
 end
 
+--- os.clock's CPU time has a replacement, and the message names it.
+local function test_os_clock_names_the_cpu_clock()
+  local text = Removed.message("os", "clock")
+  assert(text:find("Clock.cpu_ns()", 1, true) ~= nil, text)
+end
+
 local function test_a_field_with_no_replacement_names_where_to_look()
   assert(Removed.message("debug", "nonesuch") ==
       "debug.nonesuch is not available: " .. Removed.names.debug) -- checked: map_field
