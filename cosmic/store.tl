@@ -902,7 +902,7 @@ function Store.seal(names: {string}, path: string,
     if vacuumed == nil then
       return nil, tostring(open_trouble)
     end
-    local moved, why = vacuumed:run("VACUUM INTO ?1", { text(scratch .. "/sealed.db") })
+    local moved, why = vacuumed:snapshot(scratch .. "/sealed.db")
     local _, _ = vacuumed:close()
     if not moved then
       return nil, tostring(why)

@@ -421,6 +421,18 @@ local enum Synchronous
   "extra"
 end
 
+--- How [`Handle.snapshot`] writes its copy.
+local record SnapshotOptions
+  --- The copy's permission bits: 0x180 (0600) when nil.
+  mode?: integer
+  --- Replaces a file already at the path; without it the copy fails there.
+  replace?: boolean
+end
+
+--- How many temporary names [`Handle.snapshot`] has tried in this
+--- process, a part of the next one.
+local snapshots = 0
+
 --- One step of [`Handle.migrate`]: SQL that [`Handle.exec`] runs, or work
 --- on the handle that returns as [`Handle.transact`]'s work does.
 local type Migration = string | function(Handle): (true) | (nil, Failure)
@@ -1297,6 +1309,92 @@ local class Handle
     return true
   end
 
+  --- Writes a consistent copy of the main database to `path`, as of one
+  --- moment, while other connections go on writing: `VACUUM INTO` a new
+  --- file beside `path`, then a move onto it, so `path` is never a
+  --- partial copy. The copy is compact, holds the commits made before
+  --- it began and none after, and has no `-wal` file. The new file is
+  --- made empty with an exclusive create and given `opts.mode` (0x180,
+  --- 0600, by default: a copy holds what the database holds) through
+  --- its descriptor before a byte is written, and synced before the
+  --- move; the directory is not synced. Where `path` is there, the copy
+  --- fails with EEXIST (`why.errno == sys.EEXIST`) unless `opts.replace`
+  --- is true, which renames onto it. Without `replace` the move is a
+  --- hard link, so a file made at `path` meanwhile is never replaced,
+  --- and a file system with no hard links refuses it. Returns true, or
+  --- nil and why, naming `path`, with the new file removed; a crash
+  --- part way can leave it beside `path` as `<path>.snapshot.*`.
+  ---
+  --- It takes a read-only handle or a writable one. A handle held to
+  --- queries ([`Handle.reads_only`]) refuses it, and so does one inside
+  --- a transaction. `opts.mode` that is not an integer from 0 to 0x1ff
+  --- with the owner's read and write bits (0x180) raises.
+  ---
+  ---     local db = assert(Sqlite.open("notes.db"))
+  ---     assert(db:snapshot("backup/notes.db", { replace = true }))
+  function snapshot(self, path: string, opts?: SnapshotOptions): (true) | (nil, Failure)
+    local mode = opts and opts.mode or 0x180
+    if math.type(mode) ~= "integer" or mode < 0 or mode > 0x1ff or mode & 0x180 ~= 0x180 then
+      error("sqlite: snapshot: mode is permission bits from 0 to 0x1ff with the owner's read and write (0x180)", 2)
+    end
+    local replace = opts ~= nil and opts.replace == true
+    -- SQLite reads a name that begins `file:` as a URI on a handle opened
+    -- with them (an `immutable` one): `./` keeps it a file's name.
+    local named = if path:sub(1, 5) == "file:" then "./" .. path else path end
+    local temporary = ""
+    local fd: integer? = nil
+    local errno = 0
+    -- A name that a crash, or another process with this pid, left there
+    -- is passed over for the next.
+    for _ = 1, 100 do
+      snapshots = snapshots + 1
+      temporary = ("%s.snapshot.%d.%d.%d"):format(named, sys.getpid(), now_ns() % 1000000007, snapshots)
+      local opened, _, open_errno = sys.open(temporary, sys.O_RDWR | sys.O_CREAT | sys.O_EXCL, mode)
+      fd = opened
+      if opened ~= nil then break end
+      errno = open_errno
+      if errno ~= sys.EEXIST then break end
+    end
+    if fd == nil then return nil, Failure.system(errno, path) end
+    local file: integer = fd
+    local function undone(why: Failure): nil, Failure
+      local _, _ = sys.close(file)
+      local _, _ = sys.unlink(temporary)
+      local _, _ = sys.unlink(temporary .. "-journal")
+      return nil, why
+    end
+    local set, _, set_errno = sys.fchmod(file, mode)
+    if not set then return undone(Failure.system(set_errno, path)) end
+    local copied, why = self:run("VACUUM main INTO ?1", { temporary })
+    if not copied then return undone(why) end
+    -- SQLite opened the file again by its name: the copy must be in the
+    -- file made above, not one swapped in at the name.
+    local held, _, held_errno = sys.fstat(file)
+    if held == nil then return undone(Failure.system(held_errno, path)) end
+    local there, _, _ = sys.stat(temporary)
+    if there == nil or there.dev ~= held.dev or there.ino ~= held.ino or held.size == 0 then
+      return undone(Failure.new("sqlite: snapshot: the copy did not go into the file made for it", path))
+    end
+    local synced, _, sync_errno = sys.fsync(file)
+    if not synced then return undone(Failure.system(sync_errno, path)) end
+    local _, _ = sys.close(file)
+    if replace then
+      local moved, _, move_errno = sys.rename(temporary, named)
+      if not moved then
+        local _, _ = sys.unlink(temporary)
+        return nil, Failure.system(move_errno, path)
+      end
+      return true
+    end
+    -- TODO: a no-replace rename (renameat2 RENAME_NOREPLACE, renamex_np
+    -- RENAME_EXCL) once cosmic.sys has one, for a file system with no
+    -- hard links.
+    local linked, _, link_errno = sys.link(temporary, named)
+    local _, _ = sys.unlink(temporary)
+    if not linked then return nil, Failure.system(link_errno, path) end
+    return true
+  end
+
   --- Closes the connection: true, or nil and why, [`Sqlite.BUSY`] as
   --- SQLite returns it, while a statement or query is still open.
   --- Closing one already closed does nothing. A borrowed handle, such as
@@ -1614,6 +1712,9 @@ local record Sqlite
 
   --- How [`Handle.migrate`] brings a database up to date.
   type MigrateOptions = MigrateOptions
+
+  --- How [`Handle.snapshot`] writes its copy.
+  type SnapshotOptions = SnapshotOptions
 
   --- How [`Sqlite.open`] opens a database.
   record OpenOptions
