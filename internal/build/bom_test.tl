@@ -240,11 +240,6 @@ local function test_the_json_is_a_cyclonedx_document()
   assert(sqlite ~= nil and #sqlite == 1 and sqlite[1].alg == "SHA3-256" and sqlite[1].content == "11ee")
 end
 
--- TODO: hold internal/build/bom/musl.pin's version and both notices copied
--- beside it to the pinned zig's own lib/libc/musl and LICENSE, once a
--- test can find the pinned zig install: only [`internal/build/zig.tl`], run
--- standalone by [`bin/zig`], knows where it unpacked it.
-
 --- The zig record's version is the pinned compiler's, and Lua's notice
 --- is the license block at the end of lua.h, not lines a new release
 --- moved: each is a fact the record repeats, held to its source here.

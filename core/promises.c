@@ -122,11 +122,9 @@ enum { AARCH64_CALLS(NUMBER_OF) };
  * tables do: a table of another architecture's, or one shifted, is a
  * build that fails. Not every call: a header older than the tables (the
  * kernel's calls past 451 are only in the newest) lacks some names, so
- * the rest are as the kernel's own list numbers them.
- * TODO: check both lists in full against the pinned zig's
- * asm/unistd_64.h, once a test can find the pinned zig install (as the
- * TODO in internal/build/bom_test.tl waits on): only bin/zig's own Teal knows
- * where it unpacked it. */
+ * the rest are as the kernel's own list numbers them. Both lists are
+ * held in full to the pinned zig's asm/unistd_64.h by
+ * internal/build/zig_install_test.tl. */
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #define HOST_NUMBER(name) \
   _Static_assert(__NR_##name == NUMBER_##name, "core/promises_calls.h and the headers disagree on " #name);
