@@ -13,6 +13,7 @@ local Doc = require("cosmic.doc")
 local Errors = require("cosmic.errors")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
@@ -1037,6 +1038,65 @@ local function test_the_embedded_database_is_reproducible(tmp: string)
   local one = assert(embed.database(support.build_dir(tmp) .. "/cosmic.db", "cmd.hello.main"))
   local two = assert(embed.database(support.build_dir(tmp) .. "/cosmic.db", "cmd.hello.main"))
   assert(one == two, "repeating the embed changed its database")
+end
+
+local stamp_source = [[
+local Proc = require("cosmic.proc")
+
+return function(): integer
+  local stamp = Proc.stamp()
+  print(if stamp ~= nil then stamp.version .. " " .. stamp.day .. " " .. tostring(stamp.modified) else "unstamped" end)
+  return 0
+end
+]]
+
+--- `build --stamp` puts the commit a program is built from in its database, for [`Proc.stamp`] to read: the UTC day
+--- of the committer date and the full commit, `+modified` once a file under the project is not the commit's. A build
+--- without it stamps nothing, and neither changes the projection the tree's tests are keyed by.
+local function test_stamp_names_the_commit_a_program_is_built_from(tmp: string)
+  local root = tmp .. "/repo"
+  assert(Fs.mkdirs(root .. "/cmd/ver"))
+  assert(Fs.mkdirs(root .. "/.git/objects"))
+  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
+  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"))
+  assert(Fs.write(root .. "/cmd/ver/main.tl", stamp_source))
+  -- 2026-01-01 00:05 UTC, a day earlier where it was committed.
+  local who: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "-0800" }
+  local repo = assert(Git.open(root, true))
+  assert(repo:add({ "cmd/ver/main.tl" }))
+  local oid = assert(repo:commit({ message = "ver", author = who, committer = who }))
+  local program = support.build_dir(root) .. "/bin/ver"
+  local function build_and_run(words: {string}): string
+    local built = invoke.run(words, { cwd = root, env = build_env() })
+    assert(built.code == 0, built.stdout .. built.stderr)
+    local r = run_program(program)
+    assert(r.ok, tostring(r.stderr))
+    return assert(r.stdout)
+  end
+
+  local said = build_and_run({ "build", "--host", "--stamp" })
+  assert(said == "20260101-" .. oid .. " 20260101 false\n", said)
+  local projection = support.build_dir(root) .. "/cosmic.db"
+  assert(#rows_of(projection, "SELECT 1 FROM meta WHERE key = 'commit_stamp'") == 0, "the projection holds no stamp")
+  said = build_and_run({ "build", "--host" })
+  assert(said == "unstamped\n", said)
+
+  assert(Fs.write(root .. "/cmd/ver/notes.txt", "not yet committed\n"))
+  said = build_and_run({ "build", "--host", "--stamp" })
+  assert(said == "20260101-" .. oid .. "+modified 20260101 true\n", said)
+end
+
+--- `build --stamp` outside a git checkout writes nothing and says how to build without it.
+local function test_stamp_outside_a_checkout_fails_the_build(tmp: string)
+  local _, open_trouble = Git.open(tmp)
+  if open_trouble == nil then Test.skip("the temporary directory is in a git checkout") end
+  write_project(tmp)
+  local built = invoke.run({ "build", "--host", "--stamp" }, { cwd = tmp, env = build_env() })
+  assert(built.code == 1, built.stdout .. built.stderr)
+  assert(built.stderr:find("build without --stamp", 1, true) ~= nil, built.stderr)
+  local there = assert(Fs.status(support.build_dir(tmp) .. "/bin/hello"))
+  assert(not there.exists, "no program is written")
 end
 
 --- A host program is no core: a policy that runs a program on a database

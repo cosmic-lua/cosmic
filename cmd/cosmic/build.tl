@@ -6,6 +6,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Verb = require("cmd.cosmic.help.build")
 local artifact = require("internal.build.artifact")
+local commit_stamp = require("internal.build.commit_stamp")
 local build_paths = require("internal.build.paths")
 local clock = require("internal.build.clock")
 local embed = require("internal.build.embed")
@@ -59,7 +60,7 @@ end
 --- choose among a project's programs and how each is made, are refused.
 local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: string?, started: integer): integer
   if parsed.set["--host"] == true or parsed.values["--arch"] ~= nil or parsed.values["--roots"] ~= nil or
-      #parsed.words > 0 then
+      parsed.set["--stamp"] == true or #parsed.words > 0 then
     log:complain("build: this is cosmic's own tree, whose program is the tool bin/zig build boot builds: " ..
         "it takes --out alone")
     return 2
@@ -81,7 +82,7 @@ local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: 
   return 0
 end
 
---- `cosmic build [--host] [--roots minimal|mozilla] [--out dir] [path...]`: the tree in the working directory,
+--- `cosmic build [--host] [--roots minimal|mozilla] [--out dir] [--stamp] [path...]`: the tree in the working directory,
 --- and its executables in its build directory's `bin/` -- only those whose `main.tl` is
 --- under one of the paths, when there are any -- and in `dir` when it is given. Prints each executable it
 --- wrote on stdout, a path per line, for a caller to run; its summary on
@@ -129,10 +130,20 @@ local function run(argv: {string}, at?: string, carried?: string): integer
     return 1
   end
   if standing.own then return run_own(argv, root, parsed, out, started) end
+  -- Read before the build, once for every program: a commit made while it compiles is not the one built.
+  local stamp: string? = nil
+  if parsed.set["--stamp"] == true then
+    local read, stamp_trouble = commit_stamp.read(root)
+    if read == nil then
+      log:complain("build: " .. stamp_trouble)
+      return 1
+    end
+    stamp = read
+  end
   local outcome: importer.Outcome = { refused = false }
   local report: embed.Report = { unbuilt = {}, removed = {}, refusal = "" }
   local names, trouble = embed.tree(root, host, narrow.paths(root, parsed.words), roots, carried, outcome, out,
-    report, arch)
+    report, arch, stamp)
   -- The refusals are named whatever else happens; a failure to read, stage or write is 1 and outranks them
   -- ([`exit_status.uncompiled`] is for a run that failed only because a file did not compile).
   local refused = report.refusal ~= ""

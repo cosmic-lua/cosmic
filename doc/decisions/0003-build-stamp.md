@@ -34,7 +34,7 @@ Three facts shape the answer:
 
 1. **`cosmic build --stamp` writes the stamp into each program's
    database.** It is one row of the program database's `meta` table, key
-   `stamp`, value `YYYYMMDD-<commit>` or `YYYYMMDD-<commit>+modified`. The
+   `commit_stamp` (the `stamp_*` rows are the build's own identities), value `YYYYMMDD-<commit>` or `YYYYMMDD-<commit>+modified`. The
    commit is the full 40 hexadecimal digits. The day is the UTC day of the
    committer date, not the day in the committer's own time zone. No source
    file is written, so there is no lock and nothing to put back.
@@ -54,7 +54,7 @@ Three facts shape the answer:
    repository with no commit, or when git cannot be read, the build fails
    with a message that names the cause and says to build without `--stamp`.
    A stamp the user asked for is never left out with only a warning.
-5. **The reader is `Proc.stamp()` in cosmic.proc.** It returns the stamp of
+5. **The reader is [`Proc.stamp()`] in cosmic.proc.** It returns the stamp of
    the running program, or nil when the program was built without
    `--stamp`, or when the code runs from source or as a test:
 
@@ -100,7 +100,7 @@ Three facts shape the answer:
   for one. Failing moves the error to the build (shift errors left).
 - **Three rows (`stamp_commit`, `stamp_day`, `stamp_modified`).** One row
   in the format every reader wants is simpler to write and to read, and
-  `Proc.stamp` parses it into its parts.
+  [`Proc.stamp`] parses it into its parts.
 
 ## consequences
 
@@ -114,13 +114,15 @@ Three facts shape the answer:
   commit reruns no test that it would not rerun today. A test of the stamp
   builds a program in a temporary git repository and runs it.
 - whilp/tools, after the next pin, drops the lock, the copy and the `sed`
-  from bin/build and passes `--stamp`; kit/version.tl reads `Proc.stamp()`
+  from bin/build and passes `--stamp`; kit/version.tl reads [`Proc.stamp()`]
   and keeps `unstamped` for its own nil case; kit/build_info.tl goes away.
 - Todo build-bom-names-project-in-embedded-rows can read the same row to
   name a program's version.
 
 [`embed.database`]: ../../internal/build/embed.tl
 [`Git.open`]: ../../cosmic/git.tl
+[`Proc.stamp()`]: ../../cosmic/proc.tl
+[`Proc.stamp`]: ../../cosmic/proc.tl
 [`Repo:commit_info`]: ../../cosmic/git.tl
 [`Repo:head`]: ../../cosmic/git.tl
 [`Repo:status`]: ../../cosmic/git.tl

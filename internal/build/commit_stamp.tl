@@ -1,0 +1,79 @@
+--- The stamp `cosmic build --stamp` writes into each program's database
+--- (doc/decisions/0003-build-stamp.md): the commit the project's files
+--- were built from, as cosmic names a release, read from git through
+--- [`cosmic.git`] with no git binary. [`Proc.stamp`] reads it back.
+
+local Fs = require("cosmic.fs")
+local Time = require("cosmic.time")
+
+local record commit_stamp
+  --- The key of the program database's `meta` row that holds the stamp.
+  KEY: string
+end
+
+commit_stamp.KEY = "commit_stamp"
+
+--- Whether the worktree path `path` (from the top, `/` between parts; a
+--- nested repository ends in `/`) is under `prefix`, the project root
+--- relative to the top: "." holds every path.
+local function under(path: string, prefix: string): boolean
+  if prefix == "." then return true end
+  return path == prefix or path:sub(1, #prefix + 1) == prefix .. "/"
+end
+
+--- The stamp of the project at `root`: `YYYYMMDD-<commit>`, the UTC day of
+--- HEAD's committer date and HEAD's full commit, with `+modified` after
+--- where the files under `root` may not be that commit's -- a change git
+--- status shows under it, staged, unstaged, unmerged, untracked, or one
+--- cosmic.git cannot tell (`filtered`). The build reads the tree from disk,
+--- so an untracked file under `root` can be built; a change elsewhere in
+--- the repository is not one of the project's. Nil and why where there is
+--- no repository, no commit, or git cannot be read: `--stamp` then fails
+--- the build rather than write a program that names no version.
+--- Like `git status`, the read may refresh the stat data in the index.
+function commit_stamp.read(root: string): string?, string
+  local Git = require("cosmic.git")
+  local function refused(why: string): string?, string
+    return nil, "--stamp names the commit the files are built from, and " .. why .. "; build without --stamp"
+  end
+  local repo, open_trouble = Git.open(root)
+  if repo == nil then
+    return refused(root .. " is in no git checkout (" .. tostring(open_trouble) .. ")")
+  end
+  local head, head_trouble = repo:head()
+  if head == nil then return refused("HEAD cannot be read: " .. tostring(head_trouble)) end
+  if head == false then
+    return refused("the repository at " .. repo.worktree .. " has no commit yet")
+  end
+  local commit, commit_trouble = repo:commit_info(head)
+  if commit == nil then
+    return refused("HEAD's commit cannot be read: " .. tostring(commit_trouble))
+  end
+  local status, status_trouble = repo:status()
+  if status == nil then
+    return refused("git status cannot be read: " .. tostring(status_trouble))
+  end
+  local top, top_trouble = Fs.absolute(repo.worktree)
+  if top == nil then return refused(tostring(top_trouble)) end
+  local here, here_trouble = Fs.absolute(root)
+  if here == nil then return refused(tostring(here_trouble)) end
+  local prefix, prefix_trouble = Fs.relative(here, top)
+  if prefix == nil then
+    return refused(root .. " is not in the worktree " .. top .. " (" .. tostring(prefix_trouble) .. ")")
+  end
+  local modified = false
+  for _, changes in ipairs({ status.staged, status.unstaged }) do
+    for _, change in ipairs(changes) do
+      if under(change.path, prefix) then modified = true end
+    end
+  end
+  for _, paths in ipairs({ status.unmerged, status.untracked, status.filtered }) do
+    for _, path in ipairs(paths) do
+      if under(path, prefix) then modified = true end
+    end
+  end
+  local day = Time.format_date(commit.committer.time * 1000000000):gsub("-", "")
+  return day .. "-" .. head .. (if modified then "+modified" else "" end), ""
+end
+
+return commit_stamp

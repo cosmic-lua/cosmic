@@ -56,6 +56,18 @@
 ---   ones later, `cosmic pack <path> -o <copy> --refresh all` writes a
 ---   copy.
 ---
+--- The commit it was built from:
+---
+--- - `--stamp` writes, in each executable, the commit the project is
+---   built from, as cosmic names a release: `YYYYMMDD-<commit>`, the
+---   UTC day of the commit's committer date and the full commit, with
+---   `+modified` after where a file under the project differs from that
+---   commit or is not in it. The program reads it with [`Proc.stamp`].
+--- - Git is read with no git binary. Outside a git checkout, or before
+---   the first commit, `--stamp` fails the build.
+--- - Without `--stamp` the build reads no git and the program has no
+---   stamp, so two builds of the same files are the same bytes.
+---
 --- In cosmic's own tree, the program is the tool itself, which
 --- `bin/zig build boot` builds. There, `build` rebuilds a stale tool and
 --- prints the tool's path. `--out` writes a copy to dir/cosmic, which
@@ -82,6 +94,7 @@ local command: Flags.Command = {
     { line = "", about = "write an executable per program" },
     { line = "--host cmd/tally", about = "write one program, native to this system" },
     { line = "--arch linux-aarch64 cmd/tally", about = "write one program, native to linux-aarch64" },
+    { line = "--stamp", about = "write every program with the commit it is built from" },
   },
   spec = {
     ["--host"] = { about = "this system's native executable: no launcher, runs only here" },
@@ -90,6 +103,8 @@ local command: Flags.Command = {
     ["--from"] = { moved = "`cosmic pack <program> -o <out> --rebase --without launcher` makes a built program native" },
     ["--out"] = { value = "dir", about = "also write each executable to dir/<name>, made if missing; a program " ..
         "not built leaves none there or in bin/" },
+    ["--stamp"] = { about = "record the git commit the files are built from, and +modified if they differ from it, " ..
+        "for Proc.stamp to read; fails outside a git checkout" },
     ["--roots"] = { value = "set", choices = { "minimal", "mozilla" }, about = "the CA roots its requests trust by " ..
         "default, minimal when not given; every root goes along either way" },
   },
