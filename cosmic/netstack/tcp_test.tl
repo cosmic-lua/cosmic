@@ -40,6 +40,7 @@ local record Sizes
   receive_bytes?: integer
   send_bytes?: integer
   time_wait_limit?: integer
+  keepalive_ns?: integer
 end
 
 local record Wire
@@ -61,6 +62,7 @@ local function wire(faults?: Faults, opts?: Sizes): Wire
     return assert(Netstack.new({
       addresses = { v4, v6 }, seed = seed, clock = function(): integer return clock[1]! end,
       receive_bytes = o.receive_bytes, send_bytes = o.send_bytes, time_wait_limit = o.time_wait_limit,
+      keepalive_ns = o.keepalive_ns,
     }))
   end
   local w: Wire = {
@@ -425,7 +427,10 @@ local function test_three_duplicate_acks_retransmit_before_the_timer()
 end
 
 local function test_a_shut_window_opens_again()
-  local w = wire(nil, { receive_bytes = 64 * 1024 })
+  -- No keepalive: B sends nothing at all for a while below, which would
+  -- end the connection as a silent peer's once its probes went
+  -- unanswered.
+  local w = wire(nil, { receive_bytes = 64 * 1024, keepalive_ns = 0 })
   local client, server = connected(w, B4, 80)
   local data = payload(400000, 8)
   local at = 1
@@ -992,7 +997,8 @@ end
 --- Finding the next timer looks at no idle connection: a scan of 2000
 --- of them makes a table for each on every call.
 local function test_the_next_timer_is_found_without_a_scan()
-  local w = wire()
+  -- No keepalive, so that the connections go quiet with no timer.
+  local w = wire(nil, { keepalive_ns = 0 })
   local listener = assert(w.b:listen(80))
   local conns: mut {Net.Conn} = {}
   local accepted: mut {Net.Conn} = {}
@@ -1031,4 +1037,90 @@ local function bench_bulk_transfer(b: Bench.B)
     local client, server = connected(w, B4, 80)
     assert(transfer(w, client, w.a, server, data) == data)
   end
+end
+
+--- Counts the bare ACKs A sends from now, and drops all B sends.
+local function silence_b(w: Wire): {integer}
+  local probes: mut {integer} = { 0 }
+  w.faults.drop = function(from_a: boolean, bytes: string): boolean
+    if from_a then
+      local s = assert(tcp.parse(bytes:sub(21)))
+      if #s.data == 0 and s.flags & 0x07 == 0 then probes[1] = probes[1]! + 1 end
+    end
+    return not from_a
+  end
+  return probes
+end
+
+--- A quiet connection whose peer vanished, sending nothing more, is
+--- probed every 60 s after 60 s quiet, and fails "timed out" after 9
+--- probes unanswered.
+local function test_a_quiet_connection_whose_peer_vanished_times_out()
+  local w = wire()
+  local client, _ = connected(w, B4, 80)
+  local tcb = only_tcb(w.a)
+  local started = w.clock[1]!
+  local probes = silence_b(w)
+  assert(pump(w, function(): boolean return tcb.state == "CLOSED" end), "the connection ends")
+  local took = w.clock[1]! - started
+  assert(took >= Clock.seconds(600) and took <= Clock.seconds(601), tostring(took))
+  assert(probes[1] == 9, tostring(probes[1]))
+  local got, why = client:read()
+  assert(got == nil and assert(why).message:find("timed out", 1, true) ~= nil, tostring(why))
+end
+
+--- A half-closed connection (FIN-WAIT-2) whose peer vanished ends too.
+local function test_a_half_closed_connection_whose_peer_vanished_times_out()
+  local w = wire()
+  local client, _ = connected(w, B4, 80)
+  local tcb = only_tcb(w.a)
+  assert(client:shutdown("write"))
+  assert(pump(w, function(): boolean return tcb.state == "FIN-WAIT-2" end), "the FIN is acked")
+  local started = w.clock[1]!
+  local _ = silence_b(w)
+  assert(pump(w, function(): boolean return tcb.state == "CLOSED" end), "the connection ends")
+  assert(w.clock[1]! - started <= Clock.seconds(601), tostring(w.clock[1]! - started))
+end
+
+--- A spoofed segment in the window with an ACK the connection refuses
+--- does not keep a vanished peer's connection alive.
+local function test_a_spoofed_ack_does_not_keep_a_dead_connection()
+  local w = wire()
+  local _, _ = connected(w, B4, 80)
+  local tcb = only_tcb(w.a)
+  local _ = silence_b(w)
+  local next_spoof = w.clock[1]!
+  assert(pump(w, function(): boolean
+    if w.clock[1]! >= next_spoof and tcb.state ~= "CLOSED" then
+      next_spoof = w.clock[1]! + Clock.seconds(10)
+      w.a:input(raw(B4, A4, tcb.destination_port, tcb.source_port, tcb.rcv_nxt, tcb.snd_max + 100000, 0x10, 1000, ""))
+    end
+    return tcb.state == "CLOSED"
+  end), "the connection ends")
+end
+
+--- A quiet connection whose peer answers the probes lives on, and an
+--- idle one keeps no more than its keepalive timer.
+local function test_a_quiet_connection_whose_peer_answers_lives_on()
+  local w = wire()
+  local client, server = connected(w, B4, 80)
+  local started = w.clock[1]!
+  assert(pump(w, function(): boolean return w.clock[1]! > started + Clock.seconds(1800) end, 5000))
+  assert(only_tcb(w.a).state == "ESTABLISHED" and only_tcb(w.b).state == "ESTABLISHED")
+  assert(w.delivered > 20, "probes and their ACKs went both ways: " .. tostring(w.delivered))
+  assert(client:write("still here"))
+  local got = ""
+  assert(pump(w, function(): boolean
+    got = got .. drained(server)
+    return got == "still here"
+  end))
+end
+
+--- With keepalive_ns 0 a quiet connection runs no timer.
+local function test_no_keepalive_leaves_a_quiet_connection_without_timers()
+  local w = wire(nil, { keepalive_ns = 0 })
+  local _, _ = connected(w, B4, 80)
+  assert(pump(w, function(): boolean return false end, 100) == false)
+  assert(w.a:deadline() == nil and w.b:deadline() == nil)
+  assert(only_tcb(w.a).state == "ESTABLISHED")
 end

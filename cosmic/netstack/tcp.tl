@@ -11,15 +11,12 @@
 --- (RFC 6298) and on three duplicate ACKs, NewReno's congestion control
 --- (RFC 6582), out-of-order segments held until the gap fills, every
 --- close order (a simultaneous one included) and a short TIME_WAIT,
---- and resets checked as RFC 5961 says.
+--- resets checked as RFC 5961 says, and keepalive probes (RFC 9293
+--- 3.8.4) that end a connection whose peer went silent.
 
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 
--- TODO: keepalive probes (RFC 9293 3.8.4) after an idle time, so a
--- connection whose peer vanished without a FIN or RST ends; until then
--- it lives until a write's retransmissions give up, or a server's idle
--- timeout closes it. Waits on a keepalive option of Net.Conn.
 -- TODO: selective acknowledgments (RFC 2018, RFC 6675), which recover
 -- several losses in a window in one round trip where NewReno takes one
 -- round trip a loss, and a timeout where the window is small; waits on
@@ -57,6 +54,11 @@ local MAX_WINDOW <const> = 0xffff
 --- KiB window of 1240-byte segments is 212 of them. A peer sending tiny
 --- ones meets this before the window.
 local MAX_HELD <const> = 1024
+--- How many keepalive probes go unanswered before a connection fails
+--- "timed out", as Go's and Linux's.
+local KEEPALIVE_PROBES <const> = 9
+-- TODO: keepalive set per connection (a Net.Conn option, as Go's
+-- SetKeepAlive), not only per stack; waits on a Net.Conn option for it.
 --- How many zero-window probes a connection its owner closed sends
 --- before it gives up, as Linux's tcp_orphan_retries does: a peer that
 --- keeps its window shut would otherwise hold it, and what it has left
@@ -144,6 +146,9 @@ local record Options
   min_rto_ns: integer
   --- How long an ACK of one segment may wait for a second.
   delayed_ack_ns: integer
+  --- How long a connection is quiet before a keepalive probe, and
+  --- between probes; 0 for none.
+  keepalive_ns: integer
 end
 
 --- The segment's header and options, `data` beside it, from `source_port`
@@ -269,6 +274,15 @@ local class Tcb
   mut delack_at?: integer
   --- TIME-WAIT's end, or FIN-WAIT-2's limit after a close.
   mut wait_at?: integer
+  --- When the keepalive timer looks at the connection next.
+  mut keep_at?: integer
+  --- When the peer last sent an acceptable segment.
+  mut heard_at: integer
+  --- Keepalive probes sent since the peer was last heard.
+  mut probes: integer
+  --- How long the connection is quiet before a keepalive probe, and
+  --- between probes; 0 for none.
+  keepalive: integer
   --- When TIME-WAIT began: a re-sent FIN restarts it, but never past
   --- MAX_TIME_WAITS of its length from here.
   mut wait_since: integer
@@ -292,7 +306,7 @@ local class Tcb
   end
 
   --- Arms a timer at `at`, telling the stack. Every write of a time to
-  --- `rto_at`, `persist_at`, `delack_at` or `wait_at` calls it: the
+  --- `rto_at`, `persist_at`, `delack_at`, `wait_at` or `keep_at` calls it: the
   --- stack's timer heap holds only what was armed, and a timer it does
   --- not hold never fires.
   function arm(self, at: integer)
@@ -470,7 +484,7 @@ local class Tcb
     if self.state == "TIME-WAIT" then self.link.time_wait(false) end
     self.state = "CLOSED"
     if self.failure == "" then self.failure = why end
-    self.rto_at, self.persist_at, self.delack_at, self.wait_at = nil, nil, nil, nil
+    self.rto_at, self.persist_at, self.delack_at, self.wait_at, self.keep_at = nil, nil, nil, nil, nil
     self.link.closed(self.key)
     self:wake()
   end
@@ -838,11 +852,16 @@ local class Tcb
       self.snd_wl1, self.snd_wl2 = seq, s.ack
       self.link.established(self.key)
       state = "ESTABLISHED"
+      self:start_keepalive(now)
     end
     if not self:take_ack(s.seq, s.ack, s.window, length, now) then
       self:output(now)
       return
     end
+    -- Heard only from a segment whose ACK holds, as a blind spoofer's
+    -- seldom does.
+    self.heard_at = now
+    self.probes = 0
     if self.state == "CLOSED" then return end
     if self:fin_acked() then
       if state == "FIN-WAIT-1" then
@@ -912,6 +931,8 @@ local class Tcb
       end
       self.retries = 0
       self.state = "ESTABLISHED"
+      self.heard_at = now
+      self:start_keepalive(now)
       self.ack_now = true
       self:wake()
     else
@@ -940,7 +961,8 @@ local class Tcb
   --- The earliest timer running, or nil.
   function deadline(self): integer?
     local best: integer? = nil
-    for _, at in ipairs({ self.rto_at or -1, self.persist_at or -1, self.delack_at or -1, self.wait_at or -1 }) do
+    for _, at in ipairs({ self.rto_at or -1, self.persist_at or -1, self.delack_at or -1, self.wait_at or -1,
+        self.keep_at or -1 }) do
       if at >= 0 and (best == nil or at < best) then best = at end
     end
     return best
@@ -948,7 +970,46 @@ local class Tcb
 
   --- Whether one of the timers runs to `at`.
   function runs(self, at: integer): boolean
-    return self.rto_at == at or self.persist_at == at or self.delack_at == at or self.wait_at == at
+    return self.rto_at == at or self.persist_at == at or self.delack_at == at or self.wait_at == at or
+      self.keep_at == at
+  end
+
+  --- Starts the keepalive timer, where the stack runs one.
+  function start_keepalive(self, now: integer)
+    if self.keepalive <= 0 then return end
+    local at = now + self.keepalive
+    self.keep_at = at
+    self:arm(at)
+  end
+
+  --- The keepalive timer, due: where the peer was quiet as long as the
+  --- keepalive time, nothing in flight, it probes with a segment one
+  --- before the window, which the peer answers with an ACK (RFC 9293
+  --- 3.8.4); past [`KEEPALIVE_PROBES`] unanswered, the connection
+  --- fails. A half-closed connection (FIN-WAIT-2) is probed too, as
+  --- Linux's is.
+  function keep(self, now: integer)
+    local state = self.state
+    if state ~= "ESTABLISHED" and state ~= "CLOSE-WAIT" and state ~= "FIN-WAIT-1" and state ~= "FIN-WAIT-2" then
+      return
+    end
+    local at: integer
+    if self.snd_una ~= self.snd_max then
+      -- Retransmissions find a silent peer.
+      self.probes = 0
+      at = now + self.keepalive
+    elseif self.probes == 0 and now - self.heard_at < self.keepalive then
+      at = self.heard_at + self.keepalive
+    elseif self.probes >= KEEPALIVE_PROBES then
+      self:reset("connection timed out")
+      return
+    else
+      self:emit(add(self.snd_una, -1), ACK, "")
+      self.probes = self.probes + 1
+      at = now + self.keepalive
+    end
+    self.keep_at = at
+    self:arm(at)
   end
 
   --- Runs the timers due at `now`.
@@ -1013,6 +1074,11 @@ local class Tcb
         self.ack_now = true
         self:output(now)
       end
+    end
+    local keep_at = self.keep_at
+    if keep_at ~= nil and keep_at <= now then
+      self.keep_at = nil
+      self:keep(now)
     end
   end
 
@@ -1160,7 +1226,8 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     irs = 0, rcv_nxt = 0, rcv_adv = 0, rcv_at = 0, recv = {}, recv_first = 1, recv_last = 0, recv_skip = 0,
     recv_len = 0, receive_bytes = opts.receive_bytes, ooo_at = {}, ooo_data = {}, ooo_bytes = 0, ooo_fin = nil,
     fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
-    rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, wait_since = 0, persist_backoff = 0,
+    rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, keep_at = nil, heard_at = 0, probes = 0,
+    keepalive = opts.keepalive_ns, wait_since = 0, persist_backoff = 0,
     time_wait = opts.time_wait_ns, delayed_ack = opts.delayed_ack_ns, failure = "", waiters = {}, queued = false,
   }
   return tcb
