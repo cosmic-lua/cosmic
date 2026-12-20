@@ -5,6 +5,8 @@
 --- from its parts is read back as those parts, under HTTP's name and
 --- under RTSP's. A reader of either kind, and of both protocols, is held
 --- to the same, and reads each message as the reader of its kind does.
+--- A step reader reads a response as a response reader does, however
+--- its bytes are fed.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Fuzz = require("cosmic.fuzz")
@@ -128,15 +130,21 @@ local record Reader
   finish: function(): Answer
 end
 
---- A reader of `kind` (`request`, `response` or `either`), of
---- `protocol`, of RTSP/1.0 and HTTP/1.1 where that is `both`, or of
---- HTTP/1.1 with `lengthless = "empty"` where it is `HTTP/1.1 empty`.
-local function new_reader(kind: string, protocol: string): Reader
-  local opts: Message.Options = { ...LIMITS, protocol = protocol }
-  if protocol == "both" then opts = { ...LIMITS, protocols = { "RTSP/1.0", "HTTP/1.1" } } end
+--- The options of a reader of `protocol`, of RTSP/1.0 and HTTP/1.1
+--- where that is `both`, or of HTTP/1.1 with `lengthless = "empty"`
+--- where it is `HTTP/1.1 empty`.
+local function options(protocol: string): Message.Options
+  if protocol == "both" then return { ...LIMITS, protocols = { "RTSP/1.0", "HTTP/1.1" } } end
   -- HTTP read with `lengthless = "empty"`, so that where a message with
   -- no length ends is held to every split too.
-  if protocol == "HTTP/1.1 empty" then opts = { ...LIMITS, lengthless = "empty" } end
+  if protocol == "HTTP/1.1 empty" then return { ...LIMITS, lengthless = "empty" } end
+  return { ...LIMITS, protocol = protocol }
+end
+
+--- A reader of `kind` (`request`, `response` or `either`) with the
+--- [`options`] of `protocol`.
+local function new_reader(kind: string, protocol: string): Reader
+  local opts = options(protocol)
   if kind == "either" then
     local reader = Message.reader(opts)
     return {
@@ -520,5 +528,134 @@ local function fuzz_a_written_message_reads_back(): Fuzz.Target
     end,
     requires = { "request", "response", "body", "rtsp", "refused body", "to the end of the stream", "fields",
       "rtsp with no length", "lengthless" },
+  })
+end
+
+--- What a step reader gives for `data` fed in pieces of `sizes`, then
+--- the rest whole, as [`read_whole`] says it: how reading ended, the
+--- bytes a response took, its head and its pieces joined as its body.
+--- Raises where the steps do not end, or a step is not one the reader
+--- may give where it comes. `labelled` sets the labels of the steps.
+local function stepped(data: string, sizes: {integer}, protocol: string, labelled: boolean): string
+  local reader = Message.response_steps(options(protocol))
+  local head = ""
+  local pieces: mut {string} = {}
+  local steps = 0
+  local function label(name: string)
+    if labelled then Fuzz.label(name) end
+  end
+  --- The final text of `step`, nil where it is not final; `taken` is
+  --- where in `data` the step's `next` points.
+  local function took(step: Message.Step, taken: integer): string?
+    steps = steps + 1
+    assert(steps <= 4 * #data + 8, "the steps do not end")
+    local got = step.response
+    if step.status == "head" then
+      assert(head == "" and got ~= nil and got.body == "", "a head that is not the first step")
+      head = table.concat({ got.protocol, tostring(got.status), got.reason, listed(got.headers, got.values) }, "\n")
+      label("head")
+      return nil
+    end
+    assert(got == nil, "a response with a step that is not head")
+    if step.status == "data" then
+      assert(head ~= "" and step.piece ~= nil, "data before the head, or with no piece")
+      pieces[#pieces + 1] = step.piece
+      return nil
+    end
+    if step.status == "more" then return nil end
+    assert(step.piece == nil)
+    if step.status == "done" then
+      assert(head ~= "", "done before a head")
+      label("done")
+      -- Either run: a byte at a time always splits a body of two bytes.
+      if #pieces > 1 then Fuzz.label("pieces") end
+      return ("done %d\n%s\n%s"):format(taken, head, table.concat(pieces))
+    end
+    assert((step.reason ~= "") == (step.status == "refused"), "a reason that does not go with " .. step.status)
+    label(step.status)
+    return step.status .. " " .. step.reason
+  end
+  local at, next_size = 1, 1
+  while at <= #data do
+    local size = sizes[next_size] or #data
+    next_size = next_size + 1
+    local chunk = data:sub(at, at + size - 1)
+    local base = at - 1
+    at = at + #chunk
+    local from = 1
+    while true do
+      local step = reader:feed(chunk, from)
+      -- A refusal takes no bytes: its `next` is 1, as a response reader's is.
+      if step.status ~= "more" and step.status ~= "refused" then
+        assert(step.next >= from and step.next <= #chunk + 1, "next is not in the chunk")
+      end
+      local final = took(step, base + step.next - 1)
+      if final ~= nil then return final end
+      if step.status == "more" then break end
+      from = step.next
+    end
+  end
+  return took(reader:finish(), #data) or error("finish gave a step that is not final")
+end
+
+--- What a response reader gives for the whole of `data`: how reading
+--- ended, and for a response read, the bytes it took, its head and body.
+local function read_whole(data: string, protocol: string): string
+  local reader = new_reader("response", protocol)
+  local read = reader.feed(data, 1)
+  if read.status == "more" then read = reader.finish() end
+  if read.status == "done" then return ("done %d\n%s"):format(read.consumed, assert(read.text)) end
+  return read.status .. " " .. read.reason
+end
+
+-- A step reader reads a response as a response reader does, wherever
+-- the feeds split: how reading ends, the bytes the response took, its
+-- head and its pieces joined are the response reader's, and its steps
+-- end. Some draws are empty or cut short, to reach the stream's end
+-- before or inside a head; some bodies are near or past the body limit.
+local function fuzz_steps_read_as_a_response_reader_does(): Fuzz.Target
+  return Fuzz.target({
+    name = "http message steps",
+    gen = function(src: Fuzz.Source): string
+      local data = draw_message(src, true)
+      local edit = src:int(0, 5)
+      if edit <= 1 then data = Fuzz.mutate(src, data, 4) end
+      if edit == 3 then data = "" end
+      if edit == 4 then data = data:sub(1, src:int(1, 8)) end
+      if edit == 5 then
+        local body = ("z"):rep(src:int(250, 300))
+        data = Fuzz.pick(src, { "HTTP/1.1 200 OK\r\nContent-Length: " .. tostring(#body) .. "\r\n\r\n" .. body,
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" .. ("%x"):format(#body) .. "\r\n" .. body .. "\r\n0\r\n\r\n" })
+      end
+      local packed: mut {string} = {
+        "response", Fuzz.pick(src, { "HTTP/1.1", "HTTP/1.1", "RTSP/1.0", "both", "HTTP/1.1 empty", "HTTP/1.1 empty" }),
+        data,
+      }
+      while Fuzz.more(src, #packed - 3, 12) do
+        local size = tostring(src:int(1, 24))
+        packed[#packed + 1] = size
+      end
+      return Fuzz.pack(packed)
+    end,
+    check = function(input: string): boolean, string
+      local _, protocol, data, sizes = unpacked(input)
+      local whole = read_whole(data, protocol)
+      local cut = stepped(data, sizes, protocol, true)
+      if whole ~= cut then return false, "a response reader:\n" .. whole .. "\nsteps:\n" .. cut end
+      local bytewise: mut {integer} = {}
+      for i = 1, #data do
+        bytewise[i] = 1
+      end
+      local single = stepped(data, bytewise, protocol, false)
+      if whole ~= single then
+        return false, "a response reader:\n" .. whole .. "\nsteps a byte at a time:\n" .. single
+      end
+      if whole:find("^refused the body is longer") then Fuzz.label("body limit") end
+      if protocol == "HTTP/1.1 empty" and whole:sub(1, 4) == "done" then
+        Fuzz.label("lengthless")
+      end
+      return true, ""
+    end,
+    requires = { "head", "done", "pieces", "refused", "empty", "body limit", "lengthless" },
   })
 end
