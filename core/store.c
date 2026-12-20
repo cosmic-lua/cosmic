@@ -902,7 +902,7 @@ static int push_binary_meta (lua_State *L, int list, const char *key) {
  * ahead of it, and so does `ca_roots_default`, the roots its requests trust by
  * default (cosmic/http/init.tl's [`Http.default_roots`]), which a database
  * searched first must not widen, and `commit_stamp`, the commit the program was
- * built from (cosmic/proc.tl's [`Proc.stamp`]), which one searched first must
+ * built from (cosmic/store.tl's [`Store.stamp`]), which one searched first must
  * not name. Other build metadata keeps ordinary database search order. */
 static int store_meta (lua_State *L) {
   const char *key = luaL_checkstring(L, 1);

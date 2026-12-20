@@ -1,7 +1,7 @@
 --- The stamp `cosmic build --stamp` writes into each program's database
 --- (doc/decisions/0003-build-stamp.md): the commit the project's files
 --- were built from, as cosmic names a release, read from git through
---- [`cosmic.git`] with no git binary. [`Proc.stamp`] reads it back.
+--- [`cosmic.git`] with no git binary. [`Store.stamp`] reads it back.
 
 local Fs = require("cosmic.fs")
 local Time = require("cosmic.time")

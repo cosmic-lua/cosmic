@@ -59,24 +59,26 @@ Three facts shape the answer:
    repository with no commit, or when git cannot be read, the build fails
    with a message that names the cause and says to build without `--stamp`.
    A stamp the user asked for is never left out with only a warning.
-5. **The reader is [`Proc.stamp()`] in cosmic.proc.** It returns the stamp of
+5. **The reader is [`Store.stamp()`] in cosmic.store.** It returns the stamp of
    the running program, or nil when the program was built without
    `--stamp`, or when the code runs from source or as a test:
 
    ```text
-   record Proc.Stamp
+   record Store.Stamp
      commit: string    -- 40 hex digits
      day: string       -- YYYYMMDD, UTC
      modified: boolean
      version: string   -- YYYYMMDD-<commit>[+modified], the row as written
    end
-   function Proc.stamp(): Proc.Stamp?
+   function Store.stamp(): Store.Stamp?
    ```
 
    It reads the row from the program's own database alone (core/store.c,
    as `ca_roots_default`), so a database searched ahead of it, such as a
    project's projection, cannot name another commit. A program that wants a
-   word for "no stamp", such as `unstamped`, writes it itself.
+   word for "no stamp", such as `unstamped`, writes it itself. cosmic.store
+   already answers for the program's own database ([`Store.own_database`],
+   [`Store.meta`]).
 6. **cosmic's own tree refuses `--stamp`.** Its program is the tool that
    `bin/zig build boot` makes, and `cosmic --version` stays the SHA-256 of
    the executable. Releases keep their names from ci/prerelease.tl.
@@ -91,8 +93,14 @@ Three facts shape the answer:
   version format. The one need today is the version. A generic define can
   come later, as its own row, if a second need appears.
 - **A new module, cosmic.build, for the reader.** One function does not earn
-  a module (principle 5, the least tree). cosmic.proc already answers
-  "what is this running program", beside Proc.relaunch.
+  a module (principle 5, the least tree).
+- **The reader in cosmic.proc, beside Proc.relaunch** (the plan review's
+  pick). cosmic.proc is part of the test harness, which may reach no
+  `cosmic.*` module beyond the few internal/build/harness_epoch.tl names,
+  and only cosmic.store is handed the raw store. The reader there would
+  either pull cosmic.store and SQLite into the harness and every verdict
+  key, or widen the raw store's grant (it can attach a database and so
+  change what `require` loads) to cosmic.proc.
 - **Read git with the git binary.** cosmic is self-sufficient (promise 3);
   a build must not need a tool that is not installed. cosmic.git reads the
   same files.
@@ -106,7 +114,7 @@ Three facts shape the answer:
   for one. Failing moves the error to the build (shift errors left).
 - **Three rows (`stamp_commit`, `stamp_day`, `stamp_modified`).** One row
   in the format every reader wants is simpler to write and to read, and
-  [`Proc.stamp`] parses it into its parts.
+  [`Store.stamp`] parses it into its parts.
 
 ## consequences
 
@@ -120,15 +128,17 @@ Three facts shape the answer:
   commit reruns no test that it would not rerun today. A test of the stamp
   builds a program in a temporary git repository and runs it.
 - whilp/tools, after the next pin, drops the lock, the copy and the `sed`
-  from bin/build and passes `--stamp`; kit/version.tl reads [`Proc.stamp()`]
+  from bin/build and passes `--stamp`; kit/version.tl reads [`Store.stamp()`]
   and keeps `unstamped` for its own nil case; kit/build_info.tl goes away.
 - Todo build-bom-names-project-in-embedded-rows can read the same row to
   name a program's version.
 
 [`embed.database`]: ../../internal/build/embed.tl
 [`Git.open`]: ../../cosmic/git.tl
-[`Proc.stamp()`]: ../../cosmic/proc.tl
-[`Proc.stamp`]: ../../cosmic/proc.tl
 [`Repo:commit_info`]: ../../cosmic/git.tl
 [`Repo:head`]: ../../cosmic/git.tl
 [`Repo:status`]: ../../cosmic/git.tl
+[`Store.meta`]: ../../cosmic/store.tl
+[`Store.own_database`]: ../../cosmic/store.tl
+[`Store.stamp()`]: ../../cosmic/store.tl
+[`Store.stamp`]: ../../cosmic/store.tl

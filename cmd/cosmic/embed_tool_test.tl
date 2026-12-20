@@ -1041,16 +1041,16 @@ local function test_the_embedded_database_is_reproducible(tmp: string)
 end
 
 local stamp_source = [[
-local Proc = require("cosmic.proc")
+local Store = require("cosmic.store")
 
 return function(): integer
-  local stamp = Proc.stamp()
+  local stamp = Store.stamp()
   print(if stamp ~= nil then stamp.version .. " " .. stamp.day .. " " .. tostring(stamp.modified) else "unstamped" end)
   return 0
 end
 ]]
 
---- `build --stamp` puts the commit a program is built from in its database, for [`Proc.stamp`] to read: the UTC day
+--- `build --stamp` puts the commit a program is built from in its database, for [`Store.stamp`] to read: the UTC day
 --- of the committer date and the full commit, `+modified` once a file under the project is not the commit's. A build
 --- without it stamps nothing, and neither changes the projection the tree's tests are keyed by.
 local function test_stamp_names_the_commit_a_program_is_built_from(tmp: string)

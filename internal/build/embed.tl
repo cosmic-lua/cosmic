@@ -513,7 +513,7 @@ end
 --- `roots`, when given, is recorded as the roots a request that names
 --- none trusts ("minimal" or "mozilla", [`Http.default_roots`]); every
 --- root the binary carries goes along either way. `stamp`, when given, is
---- recorded as the `commit_stamp` row [`Proc.stamp`] reads
+--- recorded as the `commit_stamp` row [`Store.stamp`] reads
 --- ([`internal.build.commit_stamp`]).
 function embed.database(project: string, main: string, roots?: string, stamp?: string): string?, string
   local databases = Store.databases()
