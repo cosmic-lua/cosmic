@@ -18,7 +18,10 @@
 --- the newest release already published (a prerelease, or one promote.yml
 --- promoted): that release's commit is it, or one of its ancestors.
 --- Otherwise an old, perhaps vulnerable build would be published again,
---- and promote.yml would make it the latest release.
+--- and, of the newest release's day, promote.yml would make it the
+--- latest release. Such a run is skipped, not failed: it writes no
+--- outputs, so `publish` does not start, and says so in a warning, as
+--- a run `sweep` named before a newer commit was published is no fault.
 ---
 --- It reads REPOSITORY, RUN_ID, HEAD_SHA and GITHUB_OUTPUT from its
 --- environment, with the client GH_TOKEN makes. A missing input, a
@@ -136,9 +139,10 @@ function PrereleaseGate.gate(c: PrereleaseGate.Context): string
   if newest ~= nil and newest ~= c.head_sha then
     local text = assert(GithubApi.get(c.client, repo .. "/compare/" .. newest .. "..." .. c.head_sha .. "?per_page=1"))
     local compared = assert(COMPARE:decode_into(text))
-    assert(compared.status == "ahead",
-      named .. ": the commit is older than the newest release's, " .. newest .. " (the commit is " ..
-      compared.status .. " of it); a re-run of an old run publishes nothing")
+    if compared.status ~= "ahead" then
+      return "::warning::prerelease skipped: " .. named .. ": the commit is older than the newest release's, " ..
+        newest .. " (the commit is " .. compared.status .. " of it); an old run publishes nothing"
+    end
   end
   assert(Fs.append(c.output, "run_id=" .. c.run_id .. "\nhead_sha=" .. c.head_sha .. "\n"))
   return named .. " is a green full run of a commit in main's history (main is " .. tip ..

@@ -532,8 +532,8 @@ local TAG_READS <const> = 5
 
 --- The tag's ref, read from the API. GitHub may answer a read of a ref it
 --- has just made with a 404 for a moment (run 48489454491), and a read
---- after one that found it may 404 again: each read of the tag is read
---- until it is there, a few times. Any status but 2xx and 404 raises,
+--- after one that found it may 404 again: each read of the tag is tried
+--- again while it answers 404, up to TAG_READS times. Any status but 2xx and 404 raises,
 --- as does a 404 on every read.
 local function tag_ref(p: Prerelease.Publish): GitRef
   local tag = tag_of(p)
@@ -637,8 +637,10 @@ local function ensure_tag(p: Prerelease.Publish): boolean
     local made, why = GithubApi.request(p.client, "POST", path,
       { ref = "refs/tags/" .. tag, sha = p.commit })
     assert(made ~= nil, why)
-    -- Another run of the key made it meanwhile.
-    local raced = p.any_commit == true and made.status == 422 and
+    -- Another run made it meanwhile, or the probe above read a tag that
+    -- is there as a 404 for a moment: verify_tag below holds it to the
+    -- commit (to some commit, for a vendor bundle's tag).
+    local raced = made.status == 422 and
       made.body:find("Reference already exists", 1, true) ~= nil
     if (made.status < 200 or made.status > 299) and not raced then
       if made.status == 403 and

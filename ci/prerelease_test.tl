@@ -1300,7 +1300,8 @@ local function test_publish_reads_a_tag_just_made_until_it_is_there(tmp: string)
   refused("answered 404 (5 reads)", function() publish(stuck) end)
   assert(#stuck.releases == 0, logged(stuck))
   -- Four waits, of 2, 4, 6 and 8 s: none after the last read.
-  assert(#waits == 4 and waits[4] == 8000000000, tostring(#waits))  -- A read that comes through is what is verified: a later read that
+  assert(#waits == 4 and waits[4] == 8000000000, tostring(#waits))
+  -- A read that comes through is what is verified: a later read that
   -- 404s again fails nothing.
   local flapping = repo(tmp .. "/flapping")
   flapping.fail["lag"] = "1"
