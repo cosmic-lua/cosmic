@@ -389,6 +389,174 @@ local function test_a_pull_request_job_that_writes_runs_mains_code()
   assert(seen > 0, "no pull_request job that writes checks out code; rebaseable.yml's does")
 end
 
+--- Whether `workflow` starts on a trigger that runs a branch's code:
+--- a pull request, a merge queue's entry, a manual run (of any branch),
+--- or a push of a branch other than main.
+local function runs_branch_code(workflow: Workflow): boolean
+  local on = workflow["on"]
+  if on["pull_request"] ~= nil or on["merge_group"] ~= nil or on["workflow_dispatch"] ~= nil then
+    return true
+  end
+  local push = on["push"]
+  if push == nil then return false end
+  local filters = assert(BRANCHES:into(push))
+  local branches = filters.branches
+  return not (branches ~= nil and #branches == 1 and branches[1] == "main")
+end
+
+--- Whether `job` holds a token that writes: a permission at `write`,
+--- the repository's default token (no permissions at either level), or
+--- an App token it mints.
+local function job_writes(workflow: Workflow, job: Job): boolean
+  local named = job.permissions or workflow.permissions
+  if named == nil then return true end
+  for _, level in pairs(named) do
+    if level == "write" then return true end
+  end
+  for _, step in ipairs(job.steps) do
+    if (step.uses or ""):find("^actions/create%-github%-app%-token@") ~= nil then return true end
+  end
+  return false
+end
+
+--- The condition that holds a job or step to main: one of the `&&`
+--- terms of an `if` with no `||`, so that no other term can widen it.
+local MAIN_ONLY <const> = "github.ref == 'refs/heads/main'"
+
+local function held_to_main(condition?: string): boolean
+  if condition == nil or condition:find("||", 1, true) ~= nil then return false end
+  for term in (condition .. " && "):gmatch("(.-) && ") do
+    if term == MAIN_ONLY then return true end
+  end
+  return false
+end
+
+--- The jobs that hold a write token and run a branch's own tree on
+--- purpose, each with why; the test below holds them to the rest.
+local BRANCH_WRITERS <const>: {string: string} = {
+  -- A branch builds its images to show the Dockerfiles work; only a run
+  -- of main logs in to GHCR (env.PUBLISH) and publishes.
+  [DIR .. "/ci-images.yml build"] = "builds a branch's images, and publishes main's alone",
+}
+
+--- A job that holds a token that writes, in a workflow a branch's code
+--- reaches (a pull request, a queue entry, a manual run of a branch, a
+--- push of a branch), runs main's code, so the token never meets the
+--- branch's (the weekly review's fixes are written by an agent that read
+--- text it did not write, ci/review_open.tl):
+---
+--- - It is held to main by its `if` (`github.ref == 'refs/heads/main'`
+---   as an `&&` term), or, on pull_request, checks out the base's commit
+---   (the previous test).
+--- - Or it is one of BRANCH_WRITERS, which leaves no token in the
+---   checkout's git config (`persist-credentials: false`) and names the
+---   token only in steps held to main, directly or through an env flag
+---   the workflow sets from that condition.
+---
+--- Wherever such a job runs, no checkout names another repository, and
+--- no `run` fetches the pull request's head.
+local function test_a_job_that_writes_runs_only_mains_code()
+  local writers = 0
+  local exempt: mut {string: boolean} = {}
+  for path, workflow in pairs(decoded_workflows()) do
+    if runs_branch_code(workflow) then
+      local flags: mut {string: boolean} = {}
+      for key, value in pairs(workflow.env or {}) do
+        if value == "${{ github.repository == 'cosmic-lua/cosmic' && " .. MAIN_ONLY .. " }}" or
+            value == "${{ " .. MAIN_ONLY .. " }}" then
+          flags["env." .. key .. " == 'true'"] = true
+        end
+      end
+      for name, job in pairs(workflow.jobs) do
+        if job_writes(workflow, job) then
+          writers = writers + 1
+          local named = path .. ": job " .. name
+          for _, step in ipairs(job.steps) do
+            local uses = step.uses or ""
+            if uses:find("^actions/checkout@") ~= nil then
+              assert(with_of(step)["repository"] == nil,
+                named .. " holds a token that writes and checks out another repository")
+            end
+            local run = step.run or ""
+            for _, head in ipairs({ "head.sha", "head_sha", "head_ref", "pull_request.head" }) do
+              assert(run:find(head, 1, true) == nil,
+                named .. " holds a token that writes and a step that names the branch's head (" .. head .. ")")
+            end
+          end
+          local key = path .. " " .. name
+          local on_pull = workflow["on"]["pull_request"] ~= nil
+          if BRANCH_WRITERS[key] ~= nil then
+            exempt[key] = true
+            for _, step in ipairs(job.steps) do
+              if (step.uses or ""):find("^actions/checkout@") ~= nil then
+                assert(with_of(step)["persist-credentials"] == false,
+                  named .. " runs a branch's tree with a token that writes: its checkout must not keep the " ..
+                  "token in git config (persist-credentials: false)")
+              end
+              local text = assert(Json.encode_any(step))
+              if text:find("GITHUB_TOKEN", 1, true) ~= nil or text:find("github.token", 1, true) ~= nil then
+                local condition = step["if"]
+                assert(held_to_main(condition) or (condition ~= nil and flags[condition] == true),
+                  named .. ": step " .. tostring(step.name or step.uses) .. " names the token but is not held to " ..
+                  "main (" .. MAIN_ONLY .. ")")
+              end
+            end
+          elseif not held_to_main(job["if"]) then
+            assert(on_pull and workflow["on"]["merge_group"] == nil and workflow["on"]["workflow_dispatch"] == nil
+                and workflow["on"]["push"] == nil,
+              named .. " holds a token that writes and runs on a branch's trigger: hold it to main with an `if` " ..
+              "whose `&&` terms include " .. MAIN_ONLY .. ", or, where it must run a branch's tree, add it to " ..
+              "BRANCH_WRITERS")
+          end
+        end
+      end
+    end
+  end
+  assert(writers > 0, "no job that writes runs where a branch's code reaches; promote.yml's does")
+  for key in pairs(BRANCH_WRITERS) do
+    assert(exempt[key] == true, key .. " is in BRANCH_WRITERS but is no such job: drop it")
+  end
+end
+
+--- A step of ci-images.yml, the one workflow whose write token runs on a
+--- branch, refuses a manual run of a weekly-review/* branch, as its push
+--- trigger ignores them: an agent wrote those branches.
+local function test_ci_images_refuses_the_weekly_reviews_branches()
+  local workflow = assert(decoded_workflows()[DIR .. "/ci-images.yml"])
+  local steps = assert(workflow.jobs["build"]).steps
+  local first = assert(steps[1])
+  assert(first["if"] == "startsWith(github.ref, 'refs/heads/weekly-review/')" and
+      (first.run or ""):find("exit 1", 1, true) ~= nil, "ci-images.yml's first step does not refuse weekly-review/*")
+  local push = assert(BRANCHES:into(workflow["on"]["push"]))
+  assert(push.branches == nil, "ci-images.yml's push filters by branches")
+  local text = assert(Fs.read(DIR .. "/ci-images.yml"))
+  assert(text:find('"weekly-review/**"', 1, true) ~= nil, "ci-images.yml's push does not ignore weekly-review/**")
+end
+
+--- Each action the workflows and local actions use is pinned to one
+--- commit everywhere, so an old pin cannot hide in one file.
+local function test_each_action_has_one_pin()
+  local pins: mut {string: string} = {}
+  local where: mut {string: string} = {}
+  local files: mut {string} = {}
+  for path in pairs(flow_workflows()) do files[#files + 1] = path end
+  for _, path in ipairs(action_paths()) do files[#files + 1] = path end
+  table.sort(files)
+  local seen = 0
+  for _, path in ipairs(files) do
+    local text = assert(Fs.read(path))
+    for action, pin in text:gmatch('uses:%s*"([%w_%.%-]+/[%w_%.%-/]+)@([^"]+)"') do
+      seen = seen + 1
+      local earlier = pins[action]
+      assert(earlier == nil or earlier == pin, path .. " pins " .. action .. " at " .. pin .. ", but " ..
+          tostring(where[action]) .. " at " .. tostring(earlier) .. ": use one pin")
+      pins[action] = pin
+      where[action] = where[action] or path
+    end
+  end
+  assert(seen > 0 and pins["actions/checkout"] ~= nil, "no pinned action was found")
+end
+
 --- The string input `key` of `step`'s `with`; a step that has none fails.
 local function param(step: Step, key: string): string
   local value = with_of(step)[key]
