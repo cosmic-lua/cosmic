@@ -68,6 +68,7 @@ local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
+local Hash = require("cosmic.hash")
 local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
 local Tls = require("cosmic.tls")
@@ -588,8 +589,10 @@ local class Stack
   output?: function(packet: string)
   --- Internal: what each TCP connection is made with.
   options: tcp.Options
-  --- Internal: draws sequence numbers and ports.
+  --- Internal: draws ports, and the key of [`isn`].
   draw: Rand.Source
+  --- Internal: the SipHash key of [`isn`].
+  secret: string
   --- Internal: packets waiting to go, from `out_first`.
   out: mut {integer: string}
   --- Internal: see `out`.
@@ -772,7 +775,7 @@ local class Stack
     if listener ~= nil and s.flags & (tcp.SYN | tcp.ACK | tcp.RST) == tcp.SYN then
       if listener.pending >= listener.backlog then return end
       listener.pending = listener.pending + 1
-      local made = tcp.accepted(self.link, key, destination, source, s, self.draw:int(0, 0xffffffff),
+      local made = tcp.accepted(self.link, key, destination, source, s, self:isn(key),
         self.options, now, s.destination_port)
       if made.state ~= "CLOSED" then self.tcbs[key] = made end
       return
@@ -850,6 +853,17 @@ local class Stack
       if why ~= nil and why.kind == "cancelled" then return end
       self:tick()
     end
+  end
+
+  --- Internal: the initial sequence number of the connection keyed
+  --- `key` (this end's address, the peer's, this end's port, the peer's),
+  --- as RFC 6528 draws one: a clock ticking every 4 microseconds plus a
+  --- keyed hash of the four. A new connection on a port pair so starts
+  --- past the sequence numbers of the last one, which a peer still
+  --- holding that one in TIME-WAIT needs before it takes the new SYN.
+  function isn(self, key: string): integer
+    local tag: integer = string.unpack("<I4", Hash.siphash(self.secret, key))
+    return (self.clock() // 4000 + tag) & 0xffffffff
   end
 
   --- A new port for an active open or a socket at port 0.
@@ -944,7 +958,7 @@ local class Stack
     end)
     if local_port == nil then return nil, Failure.new("netstack: no port is free") end
     local key = key_of(local_port)
-    local tcb = tcp.new(self.link, key, source, local_port, destination, port, self.draw:int(0, 0xffffffff),
+    local tcb = tcp.new(self.link, key, source, local_port, destination, port, self:isn(key),
       self.options)
     self.tcbs[key] = tcb
     self.depth = self.depth + 1
@@ -1102,6 +1116,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
     local bytes = assert(Rand.entropy(8))
     seed = string.unpack("<i8", bytes)
   end
+  local draw = Rand.new(seed)
   local stack: Stack = {
     counts = { received = 0, dropped = 0, sent = 0, unsent = 0, why = "" }, mtu = mtu, v4 = v4, v6 = v6,
     clock = opts.clock or Clock.monotonic_ns, output = opts.output,
@@ -1110,7 +1125,8 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
       time_wait_ns = opts.time_wait_ns or Clock.seconds(1), min_rto_ns = opts.min_rto_ns or Clock.ms(200),
       delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40),
     },
-    draw = Rand.new(seed), out = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
+    draw = draw, secret = string.pack(">I4I4I4I4", draw:int(0, 0xffffffff), draw:int(0, 0xffffffff),
+      draw:int(0, 0xffffffff), draw:int(0, 0xffffffff)), out = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
     listeners = {}, sockets = {}, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = { set = {} }, timer = nil, planned = nil, closed = false,
     link = UNLINKED,
   }
