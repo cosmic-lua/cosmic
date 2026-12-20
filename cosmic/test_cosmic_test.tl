@@ -1,4 +1,5 @@
---- How a test starts this very program ([`Test.cosmic`]) and what it hands it ([`Test.environment`]).
+--- How a test starts this very program ([`Test.cosmic`], [`Child.relaunch_command`]) and what it hands it
+--- ([`Test.environment`]).
 
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
@@ -9,6 +10,7 @@ local Failure = require("cosmic.failure")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 --- What `cosmic` copies is this process's environment, which for a
 --- worker is the variables it declares and the pinned ones, and what it
@@ -17,11 +19,12 @@ Test.policy{
   profiles = { "cosmic", "proc" },
 }
 
---- Swaps [`Proc.relaunch`] for one returning `relaunch` while `fn` runs.
-local function relaunching(relaunch: Proc.Relaunch?, fn: function())
+--- Swaps [`Proc.relaunch`] for one returning `relaunch` while `fn` runs:
+--- where it is nil, `trouble`, or else no artifact.
+local function relaunching(relaunch: Proc.Relaunch?, fn: function(), failure?: Failure)
   local real = Proc.relaunch
   Proc.relaunch = function(): (Proc.Relaunch) | (nil, Failure) -- checked: field_fixed
-    if relaunch == nil then return nil, Failure.new("no artifact") end
+    if relaunch == nil then return nil, failure or Failure.new(Proc.NO_ARTIFACT) end
     return relaunch
   end
   local ok, trouble = pcall(function(): string
@@ -182,6 +185,69 @@ local function test_cosmic_under_a_policy_leaves_the_relaunch_to_the_start()
     assert(started.argv[1] == "/cache/core-x" and started.argv[2] == "--database")
     assert(started.options.env ~= nil and assert(started.options.fds)[254] == 7)
   end)
+end
+
+--- [`Child.relaunch_command`] puts a source run's script between the
+--- relaunch's words and the caller's, and starts the child where the
+--- program started unless the caller names a directory; a built
+--- program's command line has no script and keeps the caller's
+--- directory, nil included.
+local function test_relaunch_command_runs_a_source_run_s_script_again()
+  local relaunch: Proc.Relaunch = { argv = { "/cache/core-x", "--artifact", "/a" },
+    env = { COSMIC_PORTABLE_ARTIFACT = "/a" }, fds = { [254] = 7 }, cwd = "/tree", script = "/tree/main.tl" }
+  relaunching(relaunch, function()
+    local argv, opts = assert(Child.relaunch_command({ "serve", "--port", "1" }, { timeout_ns = -1 }))
+    assert(table.concat(argv, " ") == "/cache/core-x --artifact /a /tree/main.tl serve --port 1",
+      table.concat(argv, " "))
+    assert(opts.cwd == "/tree" and assert(opts.env)["COSMIC_PORTABLE_ARTIFACT"] == "/a" and
+        assert(opts.fds)[254] == 7)
+    local _, elsewhere = assert(Child.relaunch_command({}, { timeout_ns = -1, cwd = "/w" }))
+    assert(elsewhere.cwd == "/w")
+    -- Held, the start relaunches the executable: the script still leads the words.
+    local held = assert(Child.relaunch_command({ "x" }, { timeout_ns = -1, layers = {} }))
+    assert(#held == 3 and held[1] == assert(Proc.executable()) and held[2] == "/tree/main.tl" and held[3] == "x",
+      table.concat(held, " "))
+  end)
+  local built: Proc.Relaunch = { argv = { "/cache/core-x", "--artifact", "/a" }, env = {}, fds = {}, cwd = "/tree" }
+  relaunching(built, function()
+    local argv, opts = assert(Child.relaunch_command({ "x" }, { timeout_ns = -1 }))
+    assert(table.concat(argv, " ") == "/cache/core-x --artifact /a x" and opts.cwd == nil, table.concat(argv, " "))
+  end)
+end
+
+--- With no artifact to relaunch the command line starts the executable,
+--- and the environment is the caller's or this process's whole; any
+--- other failure of [`Proc.relaunch`] is returned.
+local function test_relaunch_command_falls_back_only_where_there_is_no_artifact()
+  relaunching(nil, function()
+    local argv, opts = assert(Child.relaunch_command({ "-e", "" }, { timeout_ns = -1, env = { A = "1" } }))
+    assert(#argv == 3 and argv[1] == assert(Proc.executable()) and argv[2] == "-e", table.concat(argv, " "))
+    assert(assert(opts.env)["A"] == "1" and next(assert(opts.env), "A") == nil)
+    assert(next(assert(opts.fds)) == nil)
+  end)
+  relaunching(nil, function()
+    local argv, trouble = Child.relaunch_command({}, { timeout_ns = -1 })
+    assert(argv == nil and trouble.errno == sys.ENOENT, tostring(trouble))
+    Test.raises(function() Test.cosmic({}) end, "test: cosmic: ")
+  end, Failure.system(sys.ENOENT))
+end
+
+--- The command line and options [`Child.relaunch_command`] makes start
+--- this same program, with the caller's environment and the relaunch's.
+local function test_relaunch_command_starts_this_same_program(tmp: string)
+  local _ = Test.relaunch()
+  local env: mut {string:string} = {}
+  for name, value in pairs(Test.environment()) do
+    env[name] = value
+  end
+  env["RELAUNCH_WORD"] = "again"
+  local chunk = 'local Proc = require("cosmic.proc") local Env = require("cosmic.env") ' ..
+    'print(assert(Env.get("RELAUNCH_WORD")), (assert(Proc.executable())))'
+  local argv, options = assert(Child.relaunch_command({ "-e", chunk }, { env = env, cwd = tmp,
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+  local r = assert(Child.run(argv, options))
+  assert(r.ok, tostring(r.stderr))
+  assert(r.stdout == "again\t" .. assert(Proc.executable()) .. "\n", tostring(r.stdout))
 end
 
 --- `environment` passes on each of `runtime_environment` this process
