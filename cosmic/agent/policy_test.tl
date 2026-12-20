@@ -544,6 +544,118 @@ local function test_a_killed_runs_repositories_are_taken_aside_at_the_next_start
   assert(refused == nil and why:find("not a whole snapshot", 1, true) ~= nil, why)
 end
 
+--- git reads config and hooks from the common dir a `commondir` names, which needs objects and refs but no HEAD,
+--- and from the gitdir a `.git` file names, not from the `.git` or the bare directory alone: each is read alone too
+--- (git reads a `commondir` link's target, and a `.git` link's gitdir from where the link is); one a command makes
+--- where a nested one names takes that `.git` aside at the run's end; and a working directory whose own `.git` names
+--- what git does not take, or what holds the working directory, is refused.
+local function test_what_a_repository_names_is_held()
+  local dir, locks, away = scratch(), scratch(), scratch()
+  local function common(at: string)
+    assert(Fs.mkdirs(at .. "/objects"))
+    assert(Fs.mkdirs(at .. "/refs"))
+    assert(Fs.mkdirs(at .. "/hooks"))
+    assert(Fs.write(at .. "/config", "[core]\n"))
+  end
+  -- A nested .git file naming a gitdir whose commondir names a common dir with no HEAD.
+  common(dir .. "/common")
+  assert(Fs.mkdirs(dir .. "/store"))
+  assert(Fs.write(dir .. "/store/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(dir .. "/store/commondir", "../common\n"))
+  assert(Fs.mkdirs(dir .. "/sub"))
+  assert(Fs.write(dir .. "/sub/.git", "gitdir: ../store\n"))
+  -- A nested .git directory whose commondir is a link to a file naming another.
+  common(dir .. "/common2")
+  assert(Fs.mkdirs(dir .. "/wt/.git"))
+  assert(Fs.write(dir .. "/wt/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(dir .. "/ptr", "../../common2\n"))
+  assert(sys.symlink("../../ptr", dir .. "/wt/.git/commondir"))
+  -- A bare layout whose commondir names a common dir outside the working directory.
+  common(away .. "/shared")
+  assert(Fs.mkdirs(dir .. "/bare"))
+  assert(Fs.write(dir .. "/bare/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(dir .. "/bare/commondir", away .. "/shared\n"))
+  -- A .git link to a gitfile elsewhere: its relative gitdir is taken from the link's directory.
+  assert(Fs.mkdirs(dir .. "/lnk"))
+  assert(Fs.mkdirs(dir .. "/deep/x"))
+  assert(Fs.write(dir .. "/deep/x/gitfile", "gitdir: ../real.git\n"))
+  assert(sys.symlink("../deep/x/gitfile", dir .. "/lnk/.git"))
+  assert(Fs.mkdirs(dir .. "/real.git"))
+  common(dir .. "/real.git")
+  assert(Fs.write(dir .. "/real.git/HEAD", "ref: refs/heads/main\n"))
+  -- A nested .git file naming what is not there, and one naming the working directory, which is no repository.
+  assert(Fs.mkdirs(dir .. "/later"))
+  assert(Fs.write(dir .. "/later/.git", "gitdir: ../made\n"))
+  assert(Fs.mkdirs(dir .. "/up"))
+  assert(Fs.write(dir .. "/up/.git", "gitdir: ..\n"))
+  local held = assert(Policy.hold_git(dir, locks))
+  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = { { path = away, letters = "rwc" } } }))
+  for _, path in ipairs({ dir .. "/common/config", dir .. "/common/hooks/pre-commit", dir .. "/common2/config",
+      away .. "/shared/config", dir .. "/real.git/hooks/pre-commit" }) do
+    assert(not allows(p, path, "c"), path)
+  end
+  assert(not allows(p, dir .. "/ptr", "w"), "a commondir link's target")
+  assert(allows(p, dir .. "/other.txt", "rwc"), "the working directory is not capped whole")
+  assert(allows(p, dir .. "/deep/other.txt", "rwc"))
+  local planted = bash("mkdir -p made/objects made/refs && printf 'ref: refs/heads/x\\n' > made/HEAD && " ..
+      "printf x > made/config", dir, p)
+  assert(not planted.is_error, planted.text)
+  local said = Policy.release_git(held)
+  -- made is a bare repository of its own now, and later/.git names it.
+  assert(#said == 2 and said[1]!:find("later/.git.refused", 1, true) ~= nil and
+      said[2]!:find("made/HEAD.refused", 1, true) ~= nil, table.concat(said, "\n"))
+  assert(Fs.status(dir .. "/sub/.git")!.exists and Fs.status(dir .. "/wt/.git")!.exists and
+      Fs.status(dir .. "/bare/HEAD")!.exists and Fs.status(dir .. "/up/.git")!.exists, "what was there stays")
+  -- A common dir that holds the working directory, one whose refs is a link that leads nowhere yet, a name cut at a
+  -- NUL, and one past a run of "/" longer than a path may be, each as git reads it.
+  local top, more = scratch(), scratch()
+  common(top)
+  assert(Fs.mkdirs(top .. "/up/.git"))
+  assert(Fs.write(top .. "/up/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(top .. "/up/.git/commondir", "../..\n"))
+  assert(Fs.mkdirs(more .. "/dangling/objects"))
+  assert(sys.symlink("../refs-later", more .. "/dangling/refs"))
+  assert(Fs.write(more .. "/dangling/config", "[core]\n"))
+  assert(Fs.mkdirs(top .. "/e/.git"))
+  assert(Fs.write(top .. "/e/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(top .. "/e/.git/commondir", more .. "/dangling\n"))
+  common(more .. "/cut")
+  assert(Fs.write(more .. "/cut/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.mkdirs(top .. "/n"))
+  assert(Fs.write(top .. "/n/.git", "gitdir: " .. more .. "/cut\0junk\n"))
+  common(more .. "/long")
+  assert(Fs.mkdirs(top .. "/l/.git"))
+  assert(Fs.write(top .. "/l/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(top .. "/l/.git/commondir", string.rep("/", 5000) .. more .. "/long\n"))
+  local q = assert(Policy.of(top, { mode = "write", network = false, grants = { { path = more, letters = "rwc" } } }))
+  for _, path in ipairs({ top .. "/config", top .. "/hooks/pre-commit", more .. "/dangling/config",
+      more .. "/cut/config", more .. "/long/config" }) do
+    assert(not allows(q, path, if path:find("pre%-commit$") ~= nil then "c" else "w" end), path)
+  end
+  assert(allows(q, top .. "/new.txt", "rwc"), "the working directory is not capped whole")
+  -- Line ends are dropped from the end alone: a file of them read in time linear in its size.
+  assert(Fs.mkdirs(more .. "/ends"))
+  assert(Fs.write(more .. "/ends/.git", string.rep("\n", 200000) .. "x"))
+  assert(#Policy.git_dirs(more).found >= 1)
+  -- A .git file past what git takes names nothing; a commondir git reads whole, past what this reads, is refused.
+  assert(Fs.write(top .. "/n/.git", "gitdir: " .. more .. "/cut" .. string.rep("/", 2 * 1024 * 1024) .. "\n"))
+  assert(Fs.write(top .. "/l/.git/commondir", string.rep("/", 2 * 1024 * 1024) .. more .. "/long\n"))
+  local big, big_why = Policy.of(top, { mode = "write", network = false, grants = {} })
+  assert(big == nil and big_why:find("cannot be read as git reads it", 1, true) ~= nil, big_why)
+  -- The working directory's own .git naming what git does not take, or what holds it.
+  local own = scratch()
+  local open = scratch()
+  for _, text in ipairs({ "gitdir: gone\n", "gitdir: .\n", "gitdir: " .. open .. "/made\n" }) do
+    assert(Fs.write(own .. "/.git", text))
+    local refused, why = Policy.of(own, { mode = "write", network = false, grants = { { path = open, letters = "rwc" } } })
+    assert(refused == nil and why:find(own .. "/.git names", 1, true) ~= nil, text .. ": " .. why)
+  end
+  -- What no command can make there is no one's to hold: git refuses it as it is.
+  assert(Fs.write(own .. "/.git", "gitdir: /\n"))
+  assert(Policy.of(own, { mode = "write", network = false, grants = {} }) ~= nil)
+  assert(Policy.of(own, { mode = "read", network = false, grants = {} }) ~= nil)
+end
+
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.
 local function test_a_grant_over_what_is_kept_out_is_refused()
   local dir, kept = scratch(), scratch()
