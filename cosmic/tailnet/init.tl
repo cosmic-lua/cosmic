@@ -148,6 +148,10 @@ local record Options
   --- The control server: `TS_CONTROL_URL` from the environment where
   --- nil, else `https://controlplane.tailscale.com`.
   control_url?: string
+  --- The control server's Noise key, from its `/key` where nil. An
+  --- `http` control URL to a host that is not loopback needs it (headscale
+  --- run in the clear): a key fetched in the clear could be anyone's.
+  control_key?: Key.Public
   --- Where the node keeps its keys: a directory ([`Store.dir`]) or a
   --- [`Store.State`]. Nil only for an ephemeral node, which then keeps
   --- them in memory; otherwise it raises.
@@ -466,7 +470,8 @@ local class Node is WebTailnet.Node
   --- `deadline` (nil for none); the register that waits for a person to
   --- visit a login URL waits until `person_deadline`.
   function login(self, deadline?: integer, person_deadline?: integer): (true) | (nil, Failure)
-    local client, why = self.connect({ url = self.control_url, machine = self.machine!, timeout_ns = left(deadline) })
+    local client, why = self.connect({ url = self.control_url, machine = self.machine!,
+      control_key = self.options.control_key, timeout_ns = left(deadline) })
     if client == nil then return nil, why end
     local old_node: Key.Public? = nil
     local function register(followup?: string): (Control.Registration) | (nil, Failure)

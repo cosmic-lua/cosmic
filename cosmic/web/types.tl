@@ -687,6 +687,12 @@ local record Types
     --- The capabilities the daemon's Serve passes on to `serve_socket`,
     --- which [`Web.tailnet`] reads from its header there, and no others.
     mut serve_caps?: {string}
+    --- The listener (by the table itself) each connection names that
+    --- came through [`ServeOptions.listening`] (a stack's, such as a
+    --- [`cosmic.tailnet`] node's): [`Web.tailnet`] with no `node` names no
+    --- one who came in at one, as the machine's daemon knows nothing of a
+    --- stack's addresses. Weak keys.
+    stack_listeners: mut {Net.Address: boolean}
     --- The peers of [`AppSpec.trusted_proxy`], as [`Web.app`] read them;
     --- nil where it names none.
     proxies?: Proxies

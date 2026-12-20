@@ -5,11 +5,13 @@
 
 local Clock = require("cosmic.clock")
 local Dev = require("cosmic.web.dev")
+local Failure = require("cosmic.failure")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
+local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
 local Web = require("cosmic.web")
 
@@ -321,4 +323,81 @@ local function test_a_stack_conn_checks_its_arguments_at_the_caller()
   assert(raised:find("serve_test", 1, true) ~= nil, raised)
   a:close()
   b:close()
+end
+
+--- An acceptor that hands on another's connections, as a node's
+--- listener hands on its stack's: each names the inner listener.
+local class Wrapper is Net.Acceptor
+  address: Net.Address
+  inner: Net.Acceptor
+
+  function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
+    return self.inner:accept(wait_ns)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.inner:close()
+  end
+end
+
+--- Web.tailnet with no `node`, on an app served at a stack's listener:
+--- the machine's daemon knows nothing of a stack's addresses, and would
+--- name whoever holds the same address on its own tailnet. A whois that
+--- names someone for every address names nobody here.
+local function test_a_stack_listener_without_node_has_no_identity()
+  local a, b = pair()
+  local listener = assert(b:listen(8081))
+  local asked = 0
+  local anyone: Tailscale.WhoIs = {
+    node = { id = 7, stable_id = "nA", name = "laptop.tail1234.ts.net", host_name = "laptop", os = "macOS",
+      user_id = 42, addresses = { "100.64.0.1" }, tags = {} },
+    user = { id = 42, login_name = "will@example.com", display_name = "Will" },
+    tagged = false, caps = {}, own = false,
+  }
+  local function serve_once(required: boolean, wrapped: boolean): Message.Response
+    local app = Web.app({
+      middleware = { Web.tailnet({ required = required, whois = function(_: string): (Tailscale.WhoIs | false) | (nil, Failure)
+        asked = asked + 1
+        return anyone
+      end }) },
+      routes = {
+        Web.get("/who", function(req: Web.Request): Web.Response
+          local who = Web.who(req).tailnet
+          return Web.text(if who == nil then "nobody" else who.login_name end)
+        end),
+      },
+    })
+    local got: Message.Response? = nil
+    -- A node's listener wraps its stack's, under an address of its own.
+    local acceptor: Net.Acceptor = listener
+    if wrapped then
+      local inner = listener
+      local wrapper: Wrapper = { address = Net.tcp("0.0.0.0", 8081), inner = inner }
+      acceptor = wrapper
+    end
+    assert(Web.serve(app, {
+      listening = { acceptor },
+      on_ready = function(_: {Net.Address}, server: Net.Server)
+        Poll.spawn(function() a:run() end)
+        Poll.spawn(function() b:run() end)
+        Poll.spawn(function()
+          local conn <close> = assert(a:dial("100.64.0.2", 8081, { timeout_ns = Clock.seconds(10) }))
+          got = exchange(conn, { method = "GET", target = "/who", headers = { Host = "b", Connection = "close" } })
+          server:stop()
+          a:close()
+          b:close()
+        end)
+      end,
+    }))
+    return assert(got)
+  end
+  local refused = serve_once(true, false)
+  assert(refused.status == 403, tostring(refused.status))
+  for _, wrapped in ipairs({ false, true }) do
+    a, b = pair()
+    listener = assert(b:listen(8081))
+    local open = serve_once(false, wrapped)
+    assert(open.status == 200 and open.body == "nobody", open.body)
+  end
+  assert(asked == 0, tostring(asked))
 end

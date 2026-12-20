@@ -148,7 +148,9 @@ local record Tailnet
     --- listeners is who the node's own map says the connection's address
     --- is, which WireGuard vouches for; one that came in anywhere else
     --- has none. In place of `whois`, and `cache_ns` is 0 by default,
-    --- since the map is at hand.
+    --- since the map is at hand. Without it, a request that came in at a
+    --- listener of [`Web.serve`]'s `listening` (a stack's) has none: the
+    --- machine's daemon knows nothing of a stack's addresses.
     node?: Tailnet.Node
     --- Asks who an address is: a client's [`cosmic.tailscale.Client.whois`] by
     --- default, of [`Tailscale.connect`]'s daemon. Given, it is how a
@@ -453,6 +455,11 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
         identity = kept
       elseif peer == nil or peer.kind == "unix" then
         -- Any other unix socket: nobody this middleware can name.
+        identity = nil
+      elseif node == nil and at ~= nil and req.app.stack_listeners[at] == true then
+        -- A stack's listener (a node of this process), served without
+        -- `node`: the machine's daemon would name whoever has the same
+        -- address on its own tailnet.
         identity = nil
       elseif node ~= nil and (at == nil or not node:owns(at)) then
         -- Served on a node, a connection another listener took is from

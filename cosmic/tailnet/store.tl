@@ -61,12 +61,41 @@ local class Dir is Store.State
   --- Internal: what the file held when last read or written; nil until read.
   mut values?: mut {string: string}
 
-  --- Internal: what the file holds, read once.
+  --- Internal: what the file holds, read once. The directory must be
+  --- this user's and closed to others ([`Fs.private_dir`]), and the file
+  --- this user's and closed to others too: keys another user could have
+  --- written, or could read, are refused.
   function load(self): (mut {string: string}) | (nil, Failure)
     local values = self.values
     if values ~= nil then return values end
-    local text, why = Fs.read(self.path .. "/" .. STATE_FILE)
     local read: mut {string: string} = {}
+    local there, gone = Fs.stat(self.path)
+    if there == nil then
+      if gone.errno ~= sys.ENOENT then
+        return nil, Failure.within(gone, "tailnet: the state's directory")
+      end
+      self.values = read
+      return read
+    end
+    local private, open = Fs.private_dir(self.path)
+    if private == nil then return nil, Failure.within(open, "tailnet: the state's directory") end
+    local file = self.path .. "/" .. STATE_FILE
+    local st, why0 = Fs.stat(file)
+    if st == nil and why0.errno ~= sys.ENOENT then
+      return nil, Failure.within(why0, "tailnet: the state")
+    end
+    if st ~= nil then
+      if st.kind ~= "file" then
+        return nil, Failure.new("tailnet: the state is not a file", file)
+      end
+      if st.uid ~= sys.getuid() then
+        return nil, Failure.new("tailnet: the state is owned by another user", file)
+      end
+      if st.mode & 0x3f ~= 0 then
+        return nil, Failure.new("tailnet: the state is open to its group or others (chmod 600 it)", file)
+      end
+    end
+    local text, why = Fs.read(file)
     if text == nil then
       if why.errno ~= sys.ENOENT then return nil, Failure.within(why, "tailnet: the state") end
     else
@@ -94,6 +123,7 @@ local class Dir is Store.State
     local values, why = self:load()
     if values == nil then return nil, why end
     local made, why2 = Fs.mkdirs(self.path, DIR_MODE)
+    if made ~= nil then made, why2 = Fs.private_dir(self.path) end
     if made == nil then return nil, Failure.within(why2!, "tailnet: the state's directory") end
     local copy: mut {string: Json.Value} = {}
     for k, v in pairs(values) do
@@ -120,7 +150,10 @@ end
 
 --- A store in the directory `path`, made (mode 0700) on the first write:
 --- its file is `tailnet.state` (mode 0600). Nothing is read until a
---- node reads it.
+--- node reads it. A directory or file of another user's, or open to
+--- others (a directory others may write, a file others may read), fails
+--- each read and write. The directories above it are not checked: keep
+--- it under one only its owner (or root) may change.
 function Store.dir(path: string): Store.State
   if path == "" then error("tailnet: a store's directory is a path", 2) end
   local dir: Dir = { path = path, values = nil }
