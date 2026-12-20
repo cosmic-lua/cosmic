@@ -324,6 +324,13 @@ struct grant_writer {
   const char *name;
 };
 
+/* A mount whose root is a directory beneath grant `index` (or its file). */
+struct grant_mount {
+  uint64_t id;
+  int index;
+  bool writes;
+};
+
 /* The grants of a policy as [`cosmic_grant_open`] meets them on a walk:
  * `file` sorted by the file each names, `name` (the absolute, clean
  * paths among them) sorted by that path. Both point into the caller's
@@ -333,7 +340,14 @@ struct grant_set {
   int files;
   const struct grant_writer *name;
   int names;
+  /* The mounts that show a directory beneath a grant at another name (a
+   * bind of it), by mount id, sorted: each with the grant it is beneath.
+   * Owned: [`cosmic_grant_set_free`] frees it. */
+  struct grant_mount *mounts;
+  int mount_count;
 };
+
+void cosmic_grant_set_free (struct grant_set *set);
 
 /* Where a walk of a grant is ([`cosmic_grant_open`]): beneath a grant
  * (`granted`), and beneath one that writes (`held`): its index, and the
@@ -348,8 +362,8 @@ struct grant_way {
   ino_t ino;
 };
 
-void cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsigned mask, unsigned root_mask,
-                           int count, struct grant_writer *writers, struct grant_set *set);
+int cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsigned mask, unsigned root_mask,
+                          int count, struct grant_writer *writers, struct grant_set *set);
 
 /* The directory the last grant walked was in, which [`cosmic_grant_open`]
  * starts the next grant in that same directory from: `fd` -1 for none.

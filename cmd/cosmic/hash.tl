@@ -73,20 +73,6 @@ end
 
 local type Algorithm = Hash.Algorithm
 
---- The algorithms [`cosmic.hash`] has, in the order of their options.
-local ALGORITHMS <const>: {Algorithm} = {
-  "unsafe-md5", "unsafe-sha1", "sha224", "sha256", "sha384", "sha512",
-  "sha3-224", "sha3-256", "sha3-384", "sha3-512", "blake2s",
-}
-
---- The digest sizes of `ALGORITHMS`, in bytes, which fix how long a hex
---- digest in a sums file must be.
-local SIZE <const>: {string:integer} = {
-  ["unsafe-md5"] = 16, ["unsafe-sha1"] = 20, ["sha224"] = 28, ["sha256"] = 32, ["sha384"] = 48, ["sha512"] = 64,
-  ["sha3-224"] = 28, ["sha3-256"] = 32, ["sha3-384"] = 48, ["sha3-512"] = 64,
-  ["blake2s"] = 32,
-}
-
 --- `name` as a sums line writes it, and whether it needed escaping: a
 --- backslash, newline or carriage return becomes `\\`, `\n` or `\r`, as GNU
 --- coreutils writes them, and the line then begins with `\`.
@@ -233,7 +219,7 @@ end
 local function arguments(checking: boolean, parsed: Flags.Parsed): Request?, string
   local named = parsed.values["--algorithm"]
   local algorithm: Algorithm = "sha512"
-  for _, name in ipairs(ALGORITHMS) do
+  for _, name in ipairs(Hash.algorithms) do
     if name == named then algorithm = name end
   end
   local request: Request = {
@@ -377,7 +363,8 @@ local function run_read(given: verb_spec.Read, to: verb.Io): integer
     end
     request.algorithm = SHA2_BY_WIDTH[width] or request.algorithm
   end
-  local sums = verb.parse_sums(text, (assert(SIZE[request.algorithm], "every algorithm has its digest size")))
+  -- The digest's size fixes how long a hex digest in a sums file must be.
+  local sums = verb.parse_sums(text, #Hash.digest(request.algorithm, ""))
   for _, bad in ipairs(sums.bad) do
     complain(Flags.input_name(sums_name) .. ":" .. tostring(bad.line) .. ": " .. bad.why)
   end

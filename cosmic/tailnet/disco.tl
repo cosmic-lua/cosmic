@@ -25,7 +25,6 @@ local Rand = require("cosmic.rand")
 
 local MAGIC <const> = "TS\xf0\x9f\x92\xac"
 local KEY_BYTES <const> = 32
-local NONCE_BYTES <const> = 24
 local TX_ID_BYTES <const> = 12
 local PING <const> = 0x01
 local PONG <const> = 0x02
@@ -199,8 +198,8 @@ end
 --- is for a test: by default one is drawn from entropy, as Go does.
 function Disco.seal(key: string, sender: string, message: Message, nonce?: string): string
   if #sender ~= KEY_BYTES then error("disco: the sender must be a 32-byte public key", 2) end
-  local n = nonce or assert(Rand.entropy(NONCE_BYTES))
-  if #n ~= NONCE_BYTES then error("disco: a nonce is 24 bytes", 2) end
+  local n = nonce or assert(Rand.entropy(Cipher.extended_nonce_length))
+  if #n ~= Cipher.extended_nonce_length then error("disco: a nonce is 24 bytes", 2) end
   return MAGIC .. sender .. n .. Cipher.seal("xsalsa20-poly1305", key, n, Disco.encode(message))
 end
 
@@ -210,12 +209,12 @@ end
 --- open (another recipient's, a forgery), or whose message does not
 --- read ([`Disco.decode`]).
 function Disco.open(key: string, packet: string): (Message) | (nil, Failure)
-  if not Disco.looks_like(packet) or #packet < Disco.HEADER_BYTES + NONCE_BYTES then
+  if not Disco.looks_like(packet) or #packet < Disco.HEADER_BYTES + Cipher.extended_nonce_length then
     return nil, Failure.new("disco: not a disco message")
   end
   local at = Disco.HEADER_BYTES
-  local plain, why = Cipher.open("xsalsa20-poly1305", key, packet:sub(at + 1, at + NONCE_BYTES),
-    packet:sub(at + NONCE_BYTES + 1))
+  local plain, why = Cipher.open("xsalsa20-poly1305", key, packet:sub(at + 1, at + Cipher.extended_nonce_length),
+    packet:sub(at + Cipher.extended_nonce_length + 1))
   if plain == nil then return nil, Failure.within(why, "disco: the message does not open") end
   return Disco.decode(plain)
 end

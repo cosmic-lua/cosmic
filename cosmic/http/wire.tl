@@ -740,9 +740,7 @@ end
 --- them.
 function wire.length_of(value: string | {string}): integer?
   if not value is string then return nil end
-  local size = decimal(value)
-  if size == math.maxinteger then return nil end
-  return size
+  return Fields.length(value)
 end
 
 --- True, or nil and why the server cannot send `headers` as given: a
@@ -1136,8 +1134,7 @@ local function parsed(p: StepParser, after: integer, protocol: string, length: i
   -- the square of it.
   local headers = p.headers
   for name, list in pairs(p.repeated) do
-    -- Cookie pairs are separated by "; " (RFC 6265 5.4, RFC 9113 8.2.3).
-    headers[name] = table.concat(list, if name == "cookie" then "; " else ", " end)
+    headers[name] = Fields.join(name, list)
   end
   p.head = {
     kind = if p.response then "response" else "request" end, first = p.first, second = p.second,

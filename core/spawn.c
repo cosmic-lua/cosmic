@@ -1534,9 +1534,14 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
     return ENOMEM;
   }
   struct grant_set set;
-  cosmic_grant_writers(o->unveiled, (const unsigned *)o->unveiled_writable, 1, 1, count, writers, &set);
+  if (cosmic_grant_writers(o->unveiled, (const unsigned *)o->unveiled_writable, 1, 1, count, writers, &set) != 0) {
+    cosmic_free(writers);
+    cosmic_free(at);
+    return ENOMEM;
+  }
   struct grant_walk *cache = cosmic_malloc(sizeof *cache);
   if (cache == NULL) {
+    cosmic_grant_set_free(&set);
     cosmic_free(writers);
     cosmic_free(at);
     return ENOMEM;
@@ -1609,6 +1614,7 @@ static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
 #if defined(__linux__)
   if (cache->fd >= 0) close(cache->fd);
   cosmic_free(cache);
+  cosmic_grant_set_free(&set);
   cosmic_free(writers);
 #endif
   if (failure) {

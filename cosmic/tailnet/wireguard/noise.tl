@@ -271,7 +271,9 @@ end
 --- it does not open.
 function Noise.open_cookie(reply: string, cookie_key: string, last_mac1: string): string?
   if #reply ~= Noise.COOKIE_REPLY_SIZE then return nil end
-  local cookie = Cipher.open("xchacha20-poly1305", cookie_key, reply:sub(9, 32), reply:sub(33), last_mac1)
+  -- After the type (4 bytes) and the receiver index (4), the nonce, then the sealed cookie.
+  local after = 8 + Cipher.extended_nonce_length
+  local cookie = Cipher.open("xchacha20-poly1305", cookie_key, reply:sub(9, after), reply:sub(after + 1), last_mac1)
   return cookie
 end
 

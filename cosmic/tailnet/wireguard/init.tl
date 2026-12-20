@@ -66,6 +66,7 @@
 -- on magicsock and the facade (phase 3), which configure every peer
 -- eagerly until they need them.
 
+local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Key = require("cosmic.key")
@@ -74,6 +75,7 @@ local Rand = require("cosmic.rand")
 local AllowedIps = require("cosmic.tailnet.wireguard.allowedips")
 local Noise = require("cosmic.tailnet.wireguard.noise")
 local Replay = require("cosmic.tailnet.wireguard.replay")
+local Ip = require("internal.cosmic.ip")
 
 local SECOND <const> = 1000000000
 --- The constants of the WireGuard paper, section 6.1, and wireguard-go.
@@ -783,7 +785,7 @@ local class Device
       self.cookie_secret, self.cookie_secret_set = secret, now
     end
     local reply = Noise.cookie_reply(message, (string.unpack("<I4", message, 5)), self.cookie_key,
-      Noise.cookie(secret, endpoint), assert(Rand.entropy(24)))
+      Noise.cookie(secret, endpoint), assert(Rand.entropy(Cipher.extended_nonce_length)))
     self:owe({ deliver = false, data = reply, endpoint = endpoint })
     return false
   end
@@ -896,7 +898,7 @@ local class Device
       return nil
     end
     for _, prefix in ipairs(peer.prefixes) do
-      if AllowedIps.contains(prefix, source) then return packet end
+      if Ip.contains(prefix, source) then return packet end
     end
     return nil
   end
@@ -1009,7 +1011,7 @@ local class Device
     if texts ~= nil then
       local list: mut {AllowedIps.Prefix} = {}
       for _, text in ipairs(texts) do
-        local prefix = AllowedIps.prefix(text)
+        local prefix = Ip.prefix(text)
         if prefix == nil then
           return nil, Failure.new("wireguard: " .. text .. " is no IP prefix")
         end

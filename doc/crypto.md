@@ -172,6 +172,30 @@ with the core's own XSalsa20 and AWS-LC's Poly1305 for NaCl's.
   for Tailscale's disco and DERP messages. the cipher is quantum-safe;
   X25519 is not.
 
+## tailnet
+
+[`cosmic.tailnet`] joins a tailnet as a node of its own, with its own
+keys, and runs Tailscale's protocols in cosmic.
+
+- control (ts2021): Noise_IK_25519_ChaChaPoly_BLAKE2s
+  ([`cosmic.tailnet.noise`]) to the control server, X25519 alone, so
+  not quantum-safe. for an `https` URL it runs inside TLS, strict by
+  default, which is; the fallback to port 80 in the clear, which an
+  attacker who blocks port 443 can force, is not.
+- WireGuard ([`cosmic.tailnet.wireguard`]): Noise_IKpsk2 over X25519,
+  not quantum-safe. Tailscale's hybrid handshake adds ML-KEM-768, which
+  is, but a peer takes it only where both nodes send capability version
+  152 or past and control's map does not give the peer
+  `disable-hybrid-handshakes`. cosmic sends 130
+  ([`Control.CAPABILITY_VERSION`]), so its tunnels are classical. a
+  peer cannot turn a hybrid peer classical: an initiation of the other
+  kind is refused.
+- DERP relays: TLS with `classical = true`, against the strict default.
+  it adds no quantum safety to what it carries, WireGuard and NaCl box,
+  which have none of their own.
+- disco and DERP messages: NaCl's box (`xsalsa20-poly1305` under
+  [`Cipher.box_key`]). not quantum-safe: X25519.
+
 ## randomness
 
 [`Rand.entropy`] reads the operating system's generator (`getentropy`).
@@ -182,8 +206,9 @@ simulations and tests.
 
 ## outside cosmic
 
-- [`cosmic.tailscale`] asks the local tailscaled. the WireGuard
-  tunnels and the node keys are tailscaled's, not cosmic's.
+- [`cosmic.tailscale`] asks the local tailscaled. the tunnels and
+  node keys it reports are that daemon's; [`cosmic.tailnet`] is the
+  node cosmic runs itself.
 - a macOS binary carries an ad-hoc code signature, made by zig. it
   signs nothing a person can check: it only lets macOS run the binary.
 
@@ -192,6 +217,7 @@ simulations and tests.
 [`bin/vendor-libs.pin`]: ../bin/vendor-libs.pin
 [`Cipher.Algorithm`]: ../cosmic/cipher.tl
 [`Cipher.box_key`]: ../cosmic/cipher.tl
+[`Control.CAPABILITY_VERSION`]: ../cosmic/tailnet/control.tl
 [`core/http.h`]: ../core/http.h
 [`core/tls.c`]: ../core/tls.c
 [`cosmic.acme`]: ../cosmic/acme.tl
@@ -204,6 +230,9 @@ simulations and tests.
 [`cosmic.mcp`]: ../cosmic/mcp/init.tl
 [`cosmic.net`]: ../cosmic/net.tl
 [`cosmic.srp`]: ../cosmic/srp.tl
+[`cosmic.tailnet.noise`]: ../cosmic/tailnet/noise.tl
+[`cosmic.tailnet.wireguard`]: ../cosmic/tailnet/wireguard/init.tl
+[`cosmic.tailnet`]: ../cosmic/tailnet/init.tl
 [`cosmic.tailscale`]: ../cosmic/tailscale.tl
 [`cosmic.tls`]: ../cosmic/tls.tl
 [`cosmic.web.assets`]: ../cosmic/web/assets.tl

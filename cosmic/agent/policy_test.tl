@@ -493,6 +493,57 @@ local function test_a_repository_reached_another_way_is_held()
   assert(not Fs.status(swap .. "/vendor/lib.git/HEAD")!.exists)
 end
 
+--- What git took for a repository's own as the first live run in a directory began is kept on disk, beside the
+--- lock: a run that ends without letting go (killed) leaves it, and the next run takes aside what its commands made
+--- before it starts any; a run that starts while another is live holds to the first's.
+local function test_a_killed_runs_repositories_are_taken_aside_at_the_next_start()
+  local dir, locks = scratch(), scratch()
+  assert(Fs.mkdirs(dir .. "/old/.git"))
+  local killed = assert(Policy.hold_git(dir, locks))
+  assert(#killed.left == 0)
+  assert(Fs.mkdirs(dir .. "/planted/.git/hooks"))
+  -- Killed: its lock goes with its process, and release_git never runs.
+  assert(sys.close(killed.lock))
+  local next_run = assert(Policy.hold_git(dir, locks))
+  assert(#next_run.left == 1 and next_run.left[1]!:find("ended without letting go", 1, true) ~= nil,
+    table.concat(next_run.left, "\n"))
+  assert(Fs.status(dir .. "/planted/.git.refused")!.is_dir and not Fs.status(dir .. "/planted/.git")!.exists)
+  assert(Fs.status(dir .. "/old/.git")!.is_dir)
+  -- A run that starts while another is live holds to the first one's snapshot.
+  assert(Fs.mkdirs(dir .. "/during/.git"))
+  local later = assert(Policy.hold_git(dir, locks))
+  assert(#later.left == 0)
+  local said = Policy.release_git(later)
+  assert(#said == 1 and said[1]!:find("during/.git.refused", 1, true) ~= nil, table.concat(said, "\n"))
+  assert(#Policy.release_git(next_run) == 0)
+  local kept, _ = Fs.list(locks)
+  for _, name in ipairs(kept or {}) do
+    assert(name:find("%.dirs$") == nil, "the last run removes the snapshot: " .. name)
+  end
+  -- One that cannot be renamed refuses the next run, and stays to be taken aside by a later one.
+  if sys.geteuid() ~= 0 then
+    local stuck = scratch()
+    local first = assert(Policy.hold_git(stuck, locks))
+    assert(Fs.mkdirs(stuck .. "/p/.git/hooks"))
+    assert(sys.chmod(stuck .. "/p", 0x16d))
+    assert(sys.close(first.lock))
+    local refused, why = Policy.hold_git(stuck, locks)
+    assert(refused == nil and why:find("could not be renamed", 1, true) ~= nil, why)
+    assert(sys.chmod(stuck .. "/p", 0x1ed))
+    local again = assert(Policy.hold_git(stuck, locks))
+    assert(#again.left == 1 and Fs.status(stuck .. "/p/.git.refused")!.is_dir, table.concat(again.left, "\n"))
+    assert(#Policy.release_git(again) == 0)
+  end
+  -- One that is not a snapshot refuses the run, rather than holding to nothing.
+  local odd = scratch()
+  assert(sys.close(assert(Policy.hold_git(odd, locks)).lock))
+  for _, name in ipairs(assert(Fs.list(locks))) do
+    if name:find("%.dirs$") ~= nil then assert(Fs.write(locks .. "/" .. name, "what\n")) end
+  end
+  local refused, why = Policy.hold_git(odd, locks)
+  assert(refused == nil and why:find("not a whole snapshot", 1, true) ~= nil, why)
+end
+
 --- git reads config and hooks from the common dir a `commondir` names, which needs objects and refs but no HEAD,
 --- and from the gitdir a `.git` file names, not from the `.git` or the bare directory alone: each is read alone too
 --- (git reads a `commondir` link's target, and a `.git` link's gitdir from where the link is); one a command makes

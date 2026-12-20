@@ -1,0 +1,114 @@
+--- A cap meets a grant through another mount of what it holds
+--- ([`Sandbox.caps_unreached`]): Landlock holds a rule on a file, and a
+--- bind shows one, whatever path names it, so a grant of a bind of a
+--- capped directory, of one above it or of one beneath it, or of a
+--- directory that holds such a bind, would reach the capped files with
+--- letters the cap leaves out, though the merge, which meets paths by
+--- name, kept them. A file of many names: cosmic/sandbox_caps_link_test.tl.
+
+local Child = require("cosmic.child")
+local Fs = require("cosmic.fs")
+local Sandbox = require("cosmic.sandbox")
+local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
+local test_child = require("internal.build.test_child")
+local testing = require("internal.cosmic.testing")
+
+--- The temporary directory, and namespaces of the child's own, which binds an alias of a capped directory.
+Test.policy{
+  env = { "TMPDIR" },
+  profiles = { "cosmic" },
+  grants = { { calls = "nest" } },
+  requires = { "nest" },
+}
+
+--- Why `policy` cannot hold its caps, or "": [`Sandbox.caps_unreached`] of it merged.
+local function unreached(policy: Sandbox.Policy): string
+  local merged = assert(Sandbox.union(policy))
+  return Sandbox.caps_unreached(merged) or ""
+end
+
+--- In a user and mount namespace of its own, binds `args[1]` (a capped directory) at `args[2]`, `args[3]` (the
+--- directory above it) at `args[4]`, the cap again at `args[5]` (deep in a directory) and `args[6]` (beneath the cap)
+--- at `args[7]` (`args[8]` a sibling that holds none), and says what [`Sandbox.caps_unreached`] makes of a grant of each: `name=<why>` lines, or
+--- `skip=<why>` where the namespace cannot be made. CLONE_NEWUSER 0x10000000, CLONE_NEWNS 0x20000; MS_BIND 4096,
+--- MS_REC 16384, MS_PRIVATE 262144.
+test_child.register("aliases", function(args: {string}): integer
+  local capped, alias, above, alias_above = args[1]!, args[2]!, args[3]!, args[4]!
+  local deep, beneath, alias_beneath = args[5]!, args[6]!, args[7]!
+  local uid, gid = sys.getuid(), sys.getgid()
+  local shared, shared_why = testing.unshare(0x10000000 | 0x20000)
+  if not shared then
+    print("skip=unshare: " .. tostring(shared_why))
+    return 0
+  end
+  local function wrote(path: string, text: string): boolean
+    local fd = sys.open(path, sys.O_WRONLY)
+    if fd == nil then return false end
+    local n = sys.write(fd, text)
+    local closed, _ = sys.close(fd)
+    return closed == true and n == #text
+  end
+  if not (wrote("/proc/self/setgroups", "deny") and wrote("/proc/self/uid_map", string.format("%d %d 1", uid, uid)) and
+      wrote("/proc/self/gid_map", string.format("%d %d 1", gid, gid))) then
+    print("skip=the namespace's id maps cannot be written")
+    return 0
+  end
+  local private, private_why = testing.mount(nil, "/", nil, 262144 | 16384)
+  if not private then
+    print("skip=mount /: " .. tostring(private_why))
+    return 0
+  end
+  for _, bind in ipairs({ { capped, alias }, { above, alias_above }, { capped, deep }, { beneath, alias_beneath } }) do
+    local mounted, mounted_why = testing.mount(bind[1]!, bind[2]!, nil, 4096)
+    if not mounted then
+      print("skip=mount " .. bind[2]! .. ": " .. tostring(mounted_why))
+      return 0
+    end
+  end
+  local cap: Sandbox.Grant = { at_most = capped, letters = "r" }
+  print("alias=" .. unreached({ grants = { { path = above, letters = "r" }, { path = alias, letters = "rw" }, cap } }))
+  print("above=" .. unreached({ grants = { { path = alias_above, letters = "rwc" }, cap } }))
+  print("deep=" .. unreached({ grants = { { path = above, letters = "r" }, { path = deep:match("^(.*)/[^/]+/[^/]+$")!,
+    letters = "rw" }, cap } }))
+  print("beneath=" .. unreached({ grants = { { path = above, letters = "r" }, { path = alias_beneath, letters = "rw" },
+    cap } }))
+  -- Capped at the alias's name too, the alias is held; a writable sibling that holds no alias is not refused.
+  print("capped=" .. unreached({ grants = { { path = above, letters = "r" }, { path = alias, letters = "rw" }, cap,
+    { at_most = alias, letters = "r" } } }))
+  print("sibling=" .. unreached({ grants = { { path = above, letters = "r" }, { path = args[8]!, letters = "rwc" }, cap } }))
+  print("plain=" .. unreached({ grants = { { path = above, letters = "r" }, { path = alias, letters = "r" }, cap } }))
+  return 0
+end)
+
+local function test_a_grant_of_a_bind_alias_of_a_capped_dir_is_refused(tmp: string)
+  local base = assert(sys.realpath(tmp))
+  local data = base .. "/data"
+  assert(Fs.mkdirs(data .. "/.git"))
+  assert(Fs.mkdirs(base .. "/alias"))
+  assert(Fs.mkdirs(base .. "/alias_above"))
+  assert(Fs.mkdirs(base .. "/mnt/sub/deep"))
+  assert(Fs.mkdirs(data .. "/.git/hooks"))
+  assert(Fs.mkdirs(base .. "/hooks"))
+  assert(Fs.mkdirs(base .. "/other"))
+  local started = Test.cosmic(test_child.words(base, "cosmic.sandbox_caps_file_test", "aliases",
+    { data .. "/.git", base .. "/alias", data, base .. "/alias_above", base .. "/mnt/sub/deep", data .. "/.git/hooks",
+      base .. "/hooks", base .. "/other" }),
+    { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout" })
+  local result = assert(Child.run(started.argv, started.options))
+  local said = result.stdout or ""
+  assert(result.code == 0, tostring(result.code) .. ": " .. said)
+  local skip = said:match("skip=([^\n]*)")
+  if skip ~= nil then Test.skip(skip) end
+  local got: mut {string: string} = {}
+  for name, why in said:gmatch("(%w+)=([^\n]*)") do
+    got[name] = why
+  end
+  -- A writable grant of an alias of the capped directory, of an alias of the directory above it, of a directory
+  -- that holds an alias deeper down, and of an alias of what the cap holds.
+  for _, name in ipairs({ "alias", "above", "deep", "beneath" }) do
+    assert((got[name] or ""):find("a mount that shows cap", 1, true) ~= nil, name .. ": " .. said)
+  end
+  -- An alias granted no more than the cap gives is held, and so is one capped by its own name, and a sibling.
+  assert(got["plain"] == "" and got["capped"] == "" and got["sibling"] == "", said)
+end
