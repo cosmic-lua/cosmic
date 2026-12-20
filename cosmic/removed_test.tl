@@ -54,7 +54,8 @@ local function test_the_removed_package_fields_say_what_to_do_instead()
   assert(Removed.message("package", "loaded") == "package.loaded is not available")
 end
 
---- os.clock's CPU time has a replacement, and the message names it.
+--- A hint that sends CPU timing to monotonic_ns alone, or says there is
+--- no CPU clock, fails here.
 local function test_os_clock_names_the_cpu_clock()
   local text = Removed.message("os", "clock")
   assert(text:find("Clock.cpu_ns()", 1, true) ~= nil, text)
