@@ -32,6 +32,27 @@ function Example.open()
   assert(Fs.remove_tree(dir))
 end
 
+--- A database its owner alone reads: `mode` makes the file with those
+--- bits, and the `-wal` and `-shm` files take them too. `migrate` makes
+--- a new database from `fresh` at once, and an older one through the
+--- steps past its version; `check_fresh`, in a test, keeps the two alike.
+function Example.private_and_migrated()
+  local dir = assert(Fs.mkdtemp("cosmic-sqlite-example-"))
+  local path = dir .. "/notes.db"
+  local steps: {Sqlite.Migration} = {
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)",
+    "ALTER TABLE notes ADD COLUMN made INTEGER",
+  }
+  local fresh = "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, made INTEGER)"
+  assert(Sqlite.check_fresh(steps, fresh))
+  local db = assert(Sqlite.open(path, { writable = true, mode = 0x180, wal = true }))
+  assert(db:migrate(steps, { fresh = fresh }) == 2)
+  assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180)
+  assert(assert(Fs.stat(path .. "-wal")).mode & 0x1ff == 0x180)
+  assert(db:close())
+  assert(Fs.remove_tree(dir))
+end
+
 --- Read a value without losing its SQLite storage class.
 function Example.typed_row()
   local db = assert(Sqlite.memory())

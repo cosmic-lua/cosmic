@@ -150,3 +150,139 @@ local function test_sqlites_own_tables_and_a_negative_version()
   assert(assert(why).code == nil)
   assert(negative:close())
 end
+
+local FRESH_FIRST <const> = "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)"
+local FRESH_SECOND <const> = "ALTER TABLE notes ADD COLUMN made INTEGER DEFAULT 0; CREATE INDEX notes_made ON notes (made)"
+local FRESH_STEPS <const>: {Sqlite.Migration} = { FRESH_FIRST, FRESH_SECOND }
+local FRESH <const> = [[
+  CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, made INTEGER DEFAULT 0);
+  CREATE INDEX notes_made ON notes(made);
+]]
+
+local function test_fresh_makes_a_new_database_once(tmp: string)
+  assert(Sqlite.check_fresh(FRESH_STEPS, FRESH))
+  local ran = 0
+  local counted: {Sqlite.Migration} = { FRESH_FIRST, function(h: Sqlite.Handle): (true) | (nil, Failure)
+    ran = ran + 1
+    return h:exec(FRESH_SECOND)
+  end }
+  local db = assert(Sqlite.open(tmp .. "/f.db", { writable = true }))
+  assert(db:migrate(counted, { fresh = FRESH }) == 2)
+  assert(ran == 0, "a step ran beside fresh")
+  assert(figure(db, "PRAGMA user_version") == 2)
+  assert(db:run("INSERT INTO notes (body) VALUES ('x')"))
+  assert(figure(db, "SELECT made FROM notes") == 0)
+  -- At its version, fresh never runs again; past version 0, only the steps run.
+  assert(db:migrate(counted, { fresh = "CREATE TABLE never (x)" }) == 2)
+  assert(figure(db, "SELECT count(*) FROM sqlite_schema WHERE name = 'never'") == 0)
+  local older = assert(Sqlite.memory())
+  assert(older:migrate({ FRESH_FIRST }) == 1)
+  assert(older:migrate(counted, { fresh = "CREATE TABLE never (x)" }) == 2)
+  assert(ran == 1, tostring(ran))
+  assert(figure(older, "SELECT count(*) FROM sqlite_schema WHERE name = 'never'") == 0)
+  assert(older:close())
+  assert(db:close())
+end
+
+local function test_fresh_on_a_database_with_tables_refuses_as_the_steps_do()
+  local db = assert(Sqlite.memory())
+  assert(db:exec("CREATE TABLE theirs (x)"))
+  local version, why = db:migrate(FRESH_STEPS, { fresh = FRESH })
+  assert(version == nil and tostring(why):find("holds a schema but no version", 1, true) ~= nil, tostring(why))
+  assert(figure(db, "SELECT count(*) FROM sqlite_schema WHERE name = 'notes'") == 0)
+  assert(db:close())
+end
+
+local function test_fresh_that_fails_changes_nothing()
+  local db = assert(Sqlite.memory())
+  local version, why = db:migrate(FRESH_STEPS, { fresh = "CREATE TABLE notes (x); CREATE TABLE notes (y)" })
+  assert(version == nil and tostring(why):find("fresh: ", 1, true) ~= nil, tostring(why))
+  assert(assert(why).code == Sqlite.ERROR, tostring(why))
+  assert(figure(db, "PRAGMA user_version") == 0)
+  assert(figure(db, "SELECT count(*) FROM sqlite_schema") == 0)
+  local ended, ended_why = db:migrate(FRESH_STEPS, { fresh = "CREATE TABLE notes (x); COMMIT" })
+  assert(ended == nil and tostring(ended_why):find("fresh ended the transaction", 1, true) ~= nil, tostring(ended_why))
+  assert(db:close())
+end
+
+--- A `fresh` that differs from the steps, and a word of what
+--- [`Sqlite.check_fresh`] says of it.
+local record Drift
+  fresh: string
+  said: string
+end
+
+local function test_check_fresh_names_what_differs()
+  local cases: {Drift} = {
+    { fresh = "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, made INTEGER)", said = "DEFAULT" },
+    { fresh = "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT, made INTEGER DEFAULT 0); " ..
+      "CREATE INDEX notes_made ON notes (made)", said = "NOT NULL" },
+    { fresh = "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, made INTEGER DEFAULT 0)", said = "only the steps make: index notes_made" },
+    { fresh = "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, made INTEGER DEFAULT 0); " ..
+      "CREATE UNIQUE INDEX notes_made ON notes (made)", said = "UNIQUE" },
+    { fresh = "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, made INTEGER DEFAULT 0) STRICT; " ..
+      "CREATE INDEX notes_made ON notes (made)", said = "STRICT" },
+    { fresh = FRESH .. "CREATE VIEW v AS SELECT 1", said = "only fresh makes: view v" },
+  }
+  for _, case in ipairs(cases) do
+    local ok, why = Sqlite.check_fresh(FRESH_STEPS, case.fresh)
+    assert(ok == nil and tostring(why):find(case.said, 1, true) ~= nil, case.said .. ": " .. tostring(why))
+  end
+  local failed, failed_why = Sqlite.check_fresh(FRESH_STEPS, "CREATE TABLE")
+  assert(failed == nil and tostring(failed_why):find("fresh fails", 1, true) ~= nil, tostring(failed_why))
+  local broken, broken_why = Sqlite.check_fresh({ "CREATE TABL x" }, "CREATE TABLE x (y)")
+  assert(broken == nil and tostring(broken_why):find("the steps fail", 1, true) ~= nil, tostring(broken_why))
+end
+
+local function test_check_fresh_reads_past_case_spaces_quotes_and_renames()
+  local steps: {Sqlite.Migration} = {
+    "CREATE TABLE a (x INTEGER); CREATE VIEW v AS SELECT x FROM a WHERE x > 0",
+    "ALTER TABLE a RENAME TO t",
+    "ALTER TABLE t ADD COLUMN y TEXT CHECK (y <> '')",
+  }
+  assert(Sqlite.check_fresh(steps, [[
+    CREATE TABLE "t" (x INTEGER, y TEXT CHECK(y<>'')); -- as the steps leave it
+    CREATE VIEW v AS
+      SELECT x FROM [t] WHERE x>0;
+  ]]))
+end
+
+local function test_check_fresh_finds_what_the_pragmas_miss()
+  local steps: {Sqlite.Migration} = {
+    "CREATE TABLE p (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT CHECK (x <> 'A'), " ..
+      "g TEXT GENERATED ALWAYS AS (lower(x)))",
+    "CREATE INDEX p_x ON p (lower(x))",
+  }
+  local drifts: {string} = {
+    "CREATE TABLE p (id INTEGER PRIMARY KEY, x TEXT CHECK (x <> 'A'), g TEXT GENERATED ALWAYS AS (lower(x))); " ..
+      "CREATE INDEX p_x ON p (lower(x))",
+    "CREATE TABLE p (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT CHECK (x <> 'a'), " ..
+      "g TEXT GENERATED ALWAYS AS (lower(x))); CREATE INDEX p_x ON p (lower(x))",
+    "CREATE TABLE p (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT CHECK (x <> 'A'), " ..
+      "g TEXT GENERATED ALWAYS AS (upper(x))); CREATE INDEX p_x ON p (lower(x))",
+    "CREATE TABLE p (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT CHECK (x <> 'A'), " ..
+      "g TEXT GENERATED ALWAYS AS (lower(x))); CREATE INDEX p_x ON p (upper(x))",
+  }
+  for _, fresh in ipairs(drifts) do
+    local ok, why = Sqlite.check_fresh(steps, fresh)
+    assert(ok == nil and tostring(why):find("does not make the schema", 1, true) ~= nil, fresh .. ": " .. tostring(why))
+  end
+end
+
+local function test_check_fresh_keeps_case_and_quoted_spaces()
+  local same, same_why = Sqlite.check_fresh({ "CREATE TABLE t (x DEFAULT ABC, y)" }, "CREATE TABLE t (x DEFAULT abc, y)")
+  assert(same == nil and tostring(same_why):find("DEFAULT ABC", 1, true) ~= nil, tostring(same_why))
+  local spaced, spaced_why = Sqlite.check_fresh({ "CREATE TABLE t (a b)" }, 'CREATE TABLE t ("a b")')
+  assert(spaced == nil and tostring(spaced_why):find('"a b"', 1, true) ~= nil, tostring(spaced_why))
+  local wide, wide_why = Sqlite.check_fresh({ "CREATE TABLE t (\u{e9} INTEGER)" }, "CREATE TABLE t (\u{e9}INTEGER)")
+  assert(wide == nil, tostring(wide_why))
+  local ok, why = pcall(function() local _, _ = Sqlite.check_fresh({}, "CREATE TABLE t (x)") end)
+  assert(not ok and tostring(why):find("no steps", 1, true) ~= nil, tostring(why))
+end
+
+local function test_fresh_with_no_steps_raises()
+  local db = assert(Sqlite.memory())
+  local ok, why = pcall(function() local _, _ = db:migrate({}, { fresh = "CREATE TABLE t (x)" }) end)
+  assert(not ok and tostring(why):find("there are no steps", 1, true) ~= nil, tostring(why))
+  assert(db:close())
+end
