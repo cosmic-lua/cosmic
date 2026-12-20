@@ -501,7 +501,7 @@ local function test_a_job_that_writes_runs_only_mains_code()
           local named = path .. ": job " .. name
           assert(held_to_main(job["if"]) or pull_only,
             named .. " holds a token that writes and runs on a branch's trigger: hold it to main with an `if` " ..
-            "whose top-level `&&` terms include " .. MAIN_ONLY)
+              "whose top-level `&&` terms include " .. MAIN_ONLY)
           for _, step in ipairs(job.steps) do
             if (step.uses or ""):find("^actions/checkout@") ~= nil then
               local with = with_of(step)
@@ -511,7 +511,7 @@ local function test_a_job_that_writes_runs_only_mains_code()
               assert(ref == nil or ref == "${{ github.sha }}" or
                   (pull_only and ref == "${{ github.event.pull_request.base.sha }}"),
                 named .. " holds a token that writes and checks out " .. tostring(ref) ..
-                ", not the run's commit (github.sha) or a pull request's base")
+                  ", not the run's commit (github.sha) or a pull request's base")
             end
             local text = assert(Json.encode_any(step))
             for _, head in ipairs(BRANCH_HEADS) do
@@ -566,7 +566,9 @@ end
 --- its pin; nil for a local action, a container, or no `uses`.
 local function pinned(step: Step): string?, string
   local uses = step.uses
-  if uses == nil or uses:find("^%./") ~= nil or uses:find("^docker://") ~= nil then return nil, "" end
+  if uses == nil or uses:find("^%./") ~= nil or uses:find("^docker://") ~= nil then
+    return nil, ""
+  end
   local action, pin = uses:match("^([^@]+)@(.+)$")
   assert(action ~= nil and pin ~= nil, "a step uses " .. uses .. ", with no pin")
   return action:lower(), pin
@@ -592,7 +594,9 @@ local function test_each_action_has_one_pin()
     end
   end
   for path, workflow in pairs(decoded_workflows()) do
-    for _, job in pairs(workflow.jobs) do take(path, job.steps) end
+    for _, job in pairs(workflow.jobs) do
+      take(path, job.steps)
+    end
   end
   for _, path in ipairs(action_paths()) do
     take(path, read_as(ACTION, path, (assert(Fs.read(path)))).runs.steps)
