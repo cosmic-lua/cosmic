@@ -78,10 +78,12 @@
 -- TODO: subnet routes and exit nodes (a peer's routes past its own
 -- addresses in its AllowedIPs, as Go's RouteAll takes them); waits on a
 -- program that asks for them.
--- TODO: a node key that control expires while the node runs is renewed
--- by registering again with a new key and remaking the WireGuard device;
--- until then the map poll fails and retries in vain. (One found expired
--- as the node starts is renewed.)
+-- TODO: renewing a node key control expires while the node runs is
+-- tested only against a stand-in for control and with an auth key, not
+-- where control answers with a login URL, nor where a map says the key
+-- expired and the register does not (the poll then ends at each map, in
+-- backoff); waits on the interop test (todo
+-- http-tailnet-interop-headscale).
 -- TODO: TSMP, the messages Tailscale sends inside the tunnel (the pong
 -- of `tailscale ping --tsmp`, a reject telling a peer a connection was
 -- refused): a TSMP packet is dropped; waits on a peer that relies on them.
@@ -115,6 +117,7 @@ local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local Store = require("cosmic.tailnet.store")
 local TailKey = require("cosmic.tailnet.key")
+local Time = require("cosmic.time")
 local type Tailscale = require("cosmic.tailscale")
 local type WebTailnet = require("cosmic.web.tailnet")
 local Wireguard = require("cosmic.tailnet.wireguard")
@@ -501,6 +504,23 @@ local class Node is WebTailnet.Node
   mut disco?: Key.Secret
   --- Internal: whether control registered the node key (it is in the store).
   mut enrolled: boolean
+  --- Internal: the public node key control expired, while the key that
+  --- replaces it is not yet registered; each register names it.
+  mut renew_from?: Key.Public
+  --- Internal: the public node key the device and the socket run under.
+  mut plane_key: string
+  --- Internal: the key expiry a task is armed for, as the map gave it;
+  --- "" for none.
+  mut expiry_text: string
+  --- Internal: how far control's clock is ahead of this one's, as the
+  --- last map that gave a `ControlTime` said. Go's expiry manager keeps
+  --- it as its clock delta.
+  mut skew_ns: integer
+  --- Internal: the task that ends the map poll at the key expiry.
+  mut expiry_task?: Poll.Task
+  --- Internal: counts the expiry watches armed; a task whose count is no
+  --- longer the last does nothing, as a cancel may come after it woke.
+  mut expiry_armed: integer
   --- Internal: the connection to control, while there is one.
   mut client?: Control.Client
   --- Internal: the last network map.
@@ -553,8 +573,9 @@ local class Node is WebTailnet.Node
   mut started: boolean
 
   --- Internal: runs `fn` as a task of the node's, which [`close`]
-  --- cancels; it forgets the task once it ends.
-  function spawn(self, fn: function())
+  --- cancels; it forgets the task once it ends. Returns the task, nil
+  --- when it ended at once.
+  function spawn(self, fn: function()): Poll.Task?
     local task: Poll.Task? = nil
     local ended = false
     task = Poll.spawn(function()
@@ -563,7 +584,9 @@ local class Node is WebTailnet.Node
       local t = task
       if t ~= nil then self.tasks[t] = nil end
     end)
-    if not ended then self.tasks[task!] = true end
+    if ended then return nil end
+    self.tasks[task!] = true
+    return task
   end
 
   --- Internal: the Hostinfo fields sent beside the host name.
@@ -672,20 +695,20 @@ local class Node is WebTailnet.Node
     local client, why = self.connect({ url = self.control_url, machine = self.machine!,
       control_key = self.options.control_key, timeout_ns = left(deadline) })
     if client == nil then return nil, why end
-    local old_node: Key.Public? = nil
     local function register(followup?: string): (Control.Registration) | (nil, Failure)
       return client:register({
-        node = self.node_key!, old_node = old_node, hostname = self.hostname, hostinfo = self:hostinfo(),
+        node = self.node_key!, old_node = self.renew_from, hostname = self.hostname, hostinfo = self:hostinfo(),
         followup = followup, ephemeral = self.options.ephemeral,
         auth_key = if self.enrolled then nil else self.auth_key end,
         timeout_ns = if followup ~= nil then left(person_deadline) else left(deadline) end,
       })
     end
     local reg, why2 = register()
-    if reg ~= nil and reg.node_key_expired and self.device == nil then
+    if reg ~= nil and reg.node_key_expired then
       -- As Go does, a key control expired is replaced by a new one, which
-      -- names the old, before WireGuard runs under it.
-      old_node = self.node_key!.public
+      -- names the first expired key until control registers one; a
+      -- running node's device and socket take it then.
+      if self.renew_from == nil then self.renew_from = self.node_key!.public end
       self.node_key = TailKey.generate()
       self.enrolled = false
       reg, why2 = register()
@@ -717,8 +740,115 @@ local class Node is WebTailnet.Node
       end
     end
     self.enrolled = true
+    self.renew_from = nil
+    if self.stack ~= nil and self.plane_key ~= self.node_key!.public.bytes then
+      local ok, why3 = self:rekey()
+      if ok == nil then
+        local _, _ = client:close()
+        return nil, why3
+      end
+    end
     self.client = client
     return true
+  end
+
+  --- Internal: remakes the WireGuard device and the socket under the
+  --- node key that replaced an expired one. The stack stays, and with it
+  --- the connections, whose peers handshake again with the new key; the
+  --- next map configures the peers. The old socket closes first, so that
+  --- the new one may take its port.
+  function rekey(self): (true) | (nil, Failure)
+    local old_device, old_sock = self.device, self.sock
+    self.device, self.sock = nil, nil
+    if old_device ~= nil then old_device:close() end
+    if old_sock ~= nil then old_sock:close() end
+    for public in pairs(self.configured) do
+      self.configured[public] = nil
+    end
+    self.derp_text = ""
+    self:watch_expiry("")
+    self.endpoints = {}
+    self.home_derp = 0
+    local ok, why = self:plane()
+    if ok == nil then return nil, why end
+    self.log("renewed the expired node key")
+    return true
+  end
+
+  --- Internal: the moment the key expiry `text` (RFC 3339) names; nil
+  --- for "" and Go's zero time, which are none, and for text it cannot
+  --- read.
+  function expiry_of(self, text: string): integer?
+    local _ = self
+    if text == "" or text:sub(1, 5) == "0001-" then return nil end
+    local at, _ = Time.parse_rfc3339(text)
+    return at
+  end
+
+  --- Internal: the time on control's clock: this one's moved by the
+  --- skew the last `ControlTime` showed.
+  function control_now(self): integer
+    return Clock.now_ns() + self.skew_ns
+  end
+
+  --- Internal: takes the skew of control's clock from `map`'s
+  --- `ControlTime`, where it gives one.
+  function take_control_time(self, map: ControlMap.NetMap)
+    if map.control_time == "" then return end
+    local at, _ = Time.parse_rfc3339(map.control_time)
+    if at == nil then return end
+    local skew = at - Clock.now_ns()
+    -- A skew that moved arms the expiry watch again, at the new moment.
+    if math.abs(skew - self.skew_ns) > Clock.seconds(1) then self.expiry_text = "" end
+    self.skew_ns = skew
+  end
+
+  --- Internal: whether `map`'s KeyExpiry has passed on control's clock.
+  --- Control may say a node's own key expired by this alone, without
+  --- the `Expired` flag.
+  function expiry_passed(self, map: ControlMap.NetMap): boolean
+    self:take_control_time(map)
+    local at = self:expiry_of(map.self.key_expiry)
+    return at ~= nil and at <= self:control_now()
+  end
+
+  --- Internal: ends the map poll when the key expiry `text` the map
+  --- gives passes on control's clock, so that the login that follows
+  --- renews the key. Once it has, the next map arms it again, so that
+  --- each map past the expiry ends the poll until control expires the
+  --- key.
+  function watch_expiry(self, text: string)
+    if text == self.expiry_text then return end
+    self.expiry_text = text
+    self.expiry_armed = self.expiry_armed + 1
+    local armed = self.expiry_armed
+    local task = self.expiry_task
+    if task ~= nil then
+      self.expiry_task = nil
+      task:cancel()
+    end
+    local at = self:expiry_of(text)
+    if at == nil then
+      if text ~= "" and text:sub(1, 5) ~= "0001-" then
+        self.log("the map's key expiry is not RFC 3339: " .. text)
+      end
+      return
+    end
+    self.expiry_task = self:spawn(function()
+      local left_ns = at - self:control_now()
+      if left_ns > 0 then
+        local slept, _ = Clock.sleep(left_ns)
+        if slept == nil then return end
+      end
+      if self.expiry_armed ~= armed then return end
+      self.expiry_task = nil
+      self.expiry_text = ""
+      local client = self.client
+      if client ~= nil and not self.closed then
+        self.log("the node key expired")
+        local _, _ = client:close()
+      end
+    end)
   end
 
   --- Internal: polls the map until the node closes, connecting again
@@ -739,7 +869,7 @@ local class Node is WebTailnet.Node
       end
       if client ~= nil then
         local opts = self:map_options(nil, function(map: ControlMap.NetMap)
-          wait = RETRY_FIRST_NS
+          if not map.self.expired and not self:expiry_passed(map) then wait = RETRY_FIRST_NS end
           self:apply(map)
         end)
         local ok, why = client:poll(opts)
@@ -870,6 +1000,23 @@ local class Node is WebTailnet.Node
       output = function(packet: string) self:outbound(packet) end,
     })
     if stack == nil then return nil, why end
+    local ok, why2 = self:plane()
+    if ok == nil then
+      stack:close()
+      return nil, why2
+    end
+    self.stack = stack
+    self:spawn(function() stack:run() end)
+    self:spawn(function() self:telling_services() end)
+    for listener in pairs(self.listeners) do
+      self:bind(listener, stack)
+    end
+    return true
+  end
+
+  --- Internal: makes the WireGuard device and the socket under the node
+  --- key, and runs them.
+  function plane(self): (true) | (nil, Failure)
     local device = Wireguard.new({
       secret = self.node_key!, under_load = self.options.under_load,
       send = function(datagram: string, public?: string, endpoint?: string)
@@ -909,24 +1056,31 @@ local class Node is WebTailnet.Node
       end,
     })
     if sock == nil then
-      stack:close()
       device:close()
       return nil, Failure.within(why2, "tailnet: the socket")
     end
-    self.stack, self.device, self.sock = stack, device, sock
-    self:spawn(function() stack:run() end)
+    self.device, self.sock = device, sock
+    self.plane_key = self.node_key!.public.bytes
     self:spawn(function() device:run() end)
     self:spawn(function() sock:run() end)
-    self:spawn(function() self:telling_services() end)
-    for listener in pairs(self.listeners) do
-      self:bind(listener, stack)
-    end
     return true
   end
 
   --- Internal: takes a network map.
   function apply(self, map: ControlMap.NetMap)
     if self.closed then return end
+    if map.self.expired then
+      -- The poll ends, and the login that follows registers a new key.
+      self:watch_expiry("")
+      local client = self.client
+      if client ~= nil then
+        self.log("control expired the node key")
+        local _, _ = client:close()
+      end
+      return
+    end
+    self:take_control_time(map)
+    self:watch_expiry(map.self.key_expiry)
     if self.stack == nil then
       local addresses: mut {string} = {}
       for _, prefix in ipairs(map.self.addresses) do
@@ -1428,7 +1582,8 @@ function Tailnet.new(opts: Options): Node
     log = opts.log or to_stderr, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
     device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, by_address = {}, derp_text = "",
-    endpoints = {}, home_derp = 0, reporting = false, report_again = false, listeners = {}, services = {},
+    endpoints = {}, home_derp = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0,
+    expiry_task = nil, expiry_armed = 0, reporting = false, report_again = false, listeners = {}, services = {},
     services_changed = false, services_notifier = nil, tagged = false,
     owned = setmetatable({}, { __mode = "k" }), tasks = {},
     ready = { set = {} }, failure = nil, closed = false, started = false,

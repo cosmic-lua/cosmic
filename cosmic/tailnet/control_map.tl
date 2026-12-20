@@ -140,6 +140,9 @@ local record ControlMap
     --- `PacketFilter`, or the named `PacketFilters` in the order of their
     --- names, as Go joins them.
     packet_filter: {Json.Value}
+    --- The response's `ControlTime` (RFC 3339), control's clock as it
+    --- sent it; "" where the response gave none.
+    control_time: string
   end
 
   --- What a node's state is kept in: [`ControlMap.session`] makes one.
@@ -481,7 +484,7 @@ local function merged_derp(dm: {string: Json.Value}, last?: {string: Json.Value}
 end
 
 --- The NetMap `s` holds now.
-local function netmap_of(s: State): ControlMap.NetMap
+local function netmap_of(s: State, control_time: string): ControlMap.NetMap
   local ids: mut {integer} = {}
   for id in pairs(s.peers) do
     ids[#ids + 1] = id
@@ -523,6 +526,7 @@ local function netmap_of(s: State): ControlMap.NetMap
   return {
     self = self, node_key = s.node_key, machine_key = s.machine_key, peers = peers, user_profiles = profiles,
     derp_map = s.derp_map, domain = s.domain, dns = s.dns, packet_filter = rules,
+    control_time = control_time,
   }
 end
 
@@ -680,6 +684,8 @@ local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | fa
   end
   local domain, why9 = string_field(r["Domain"], "Domain")
   if domain == nil then return nil, why9 end
+  local control_time, why10 = string_field(r["ControlTime"], "ControlTime")
+  if control_time == nil then return nil, why10 end
 
   s.self = self
   s.peers = peers
@@ -688,7 +694,7 @@ local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | fa
   s.filters = filters
   s.dns = dns
   if domain ~= "" then s.domain = domain end
-  return netmap_of(s)
+  return netmap_of(s, control_time)
 end
 
 --- The session of the node whose key is `node_key` (32 bytes), on the

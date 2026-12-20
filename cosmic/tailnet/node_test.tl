@@ -27,6 +27,7 @@ local Stun = require("cosmic.tailnet.stun")
 local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
 local Test = require("cosmic.test")
+local Time = require("cosmic.time")
 local Web = require("cosmic.web")
 
 -- The cookie test waits WireGuard's 5 s retry of a handshake, and the
@@ -50,6 +51,8 @@ local record Known
   name?: string
   --- Whether the map says its key has expired.
   mut expired: boolean
+  --- Its KeyExpiry as the map gives it (RFC 3339), "" for none.
+  mut key_expiry: string
   --- The endpoints it last told control.
   mut endpoints: {string}
   --- The ServicesHash of its Hostinfo control last read; "" for none.
@@ -83,6 +86,11 @@ local record World
   mut updates: integer
   --- Node keys control holds expired.
   expired: mut {string: boolean}
+  --- Registers naming an old key control refuses before it takes one.
+  mut refuse_renewals: integer
+  --- How far control's clock, as each map's ControlTime gives it, is
+  --- ahead of the node's; nil for maps with no ControlTime.
+  mut control_skew_ns?: integer
   --- Datagrams a socket sent to where one came from, naming no peer.
   mut unnamed: integer
   --- While true, a register waits for its whole limit, never answering.
@@ -170,7 +178,7 @@ end
 
 local function new_world(): World
   return {
-    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, expired = {}, unnamed = 0, hang = false,
+    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, expired = {}, refuse_renewals = 0, unnamed = 0, hang = false,
     limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, names = {}, vip_answers = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
@@ -194,6 +202,7 @@ local function node_json(n: Known): string
   }
   if #tags > 0 then fields["Tags"] = tags end
   if n.expired then fields["Expired"] = true end
+  if n.key_expiry ~= "" then fields["KeyExpiry"] = n.key_expiry end
   if #n.endpoints > 0 then
     local endpoints: mut {Json.Value} = {}
     for _, e in ipairs(n.endpoints) do
@@ -248,14 +257,19 @@ end
 --- The whole map of the node whose key is `key`.
 local function map_of(world: World, key: string): string
   local self_json = ""
+  local control_time = ""
+  local skew = world.control_skew_ns
+  if skew ~= nil then
+    control_time = ',"ControlTime":"' .. Time.format_rfc3339(Clock.now_ns() + skew) .. '"'
+  end
   local peers: mut {string} = {}
   for _, n in ipairs(world.known) do
     if n.key == key then self_json = node_json(n) else peers[#peers + 1] = node_json(n) end
   end
   return ('{"Node":%s,"Peers":[%s],"Domain":"example.ts.net","DERPMap":' .. world.derp_json .. ',' ..
     '"UserProfiles":[{"ID":1,"LoginName":"alice@example.com","DisplayName":"Alice"},' ..
-    '{"ID":2,"LoginName":"bob@example.com","DisplayName":"Bob"}],"PacketFilter":%s,"DNSConfig":%s}'):format(
-      self_json, table.concat(peers, ","), world.filter, service_records(world))
+    '{"ID":2,"LoginName":"bob@example.com","DisplayName":"Bob"}],"PacketFilter":%s,"DNSConfig":%s%s}'):format(
+      self_json, table.concat(peers, ","), world.filter, service_records(world), control_time)
 end
 
 local function known_by_key(world: World, key: string): Known?
@@ -341,10 +355,19 @@ local class FakeClient is Control.Client
         display_name = "" }
     end
     local old = opts.old_node
+    if old ~= nil and world.refuse_renewals > 0 then
+      world.refuse_renewals = world.refuse_renewals - 1
+      world.registers[#world.registers + 1] = "refused"
+      return nil, Failure.new("tailnet.control: control refused the registration: busy")
+    end
     if n == nil and old ~= nil then
       -- A new key for a node control knows: the same node.
       n = known_by_key(world, old.bytes)
-      if n ~= nil then n.key = key end
+      if n ~= nil then
+        n.key = key
+        n.expired = false
+        n.key_expiry = ""
+      end
     end
     if opts.followup ~= nil then
       world.registers[#world.registers + 1] = "followup"
@@ -363,7 +386,7 @@ local class FakeClient is Control.Client
     end
     if n == nil then
       n = { id = #world.known + 1, key = key, disco = "", hostname = opts.hostname, user = self.user,
-        tags = self.tags, machine = self.machine, name = world.names[opts.hostname], expired = false, endpoints = {},
+        tags = self.tags, machine = self.machine, name = world.names[opts.hostname], expired = false, key_expiry = "", endpoints = {},
         services_hash = "", vips = {}, home = if world.homes_reported then 0 else 1 end }
       world.known[#world.known + 1] = n
       changed(world)
@@ -1119,4 +1142,132 @@ end
 --- up waits for its own map to name the home.
 local function test_two_nodes_with_control_slow_to_name_homes()
   two_nodes_over_the_real_magicsock(Clock.seconds(1))
+end
+
+--- How control tells a running node its key expired.
+local enum Expiry
+  --- The map's `Expired` flag on the node itself.
+  "flag"
+  --- The map's KeyExpiry, a moment that then passes.
+  "time"
+  --- The flag, and the first register of the new key refused.
+  "refused"
+  --- The KeyExpiry passes on the node's clock 2 s before control expires
+  --- the key, as with a node clock ahead of control's.
+  "early"
+  --- The KeyExpiry passes on the node's clock, but the map's ControlTime
+  --- puts control's an hour behind, so the poll goes on; then the flag.
+  "behind"
+  --- The map's ControlTime puts control's clock an hour ahead, so a
+  --- KeyExpiry half an hour off on the node's clock has passed.
+  "ahead"
+end
+
+--- A node key control expires while the node runs is renewed: the node
+--- registers a new key naming the old, its device and socket take it,
+--- and a peer reaches it again at the same addresses, through the same
+--- listener.
+local function renewed_while_running(how: Expiry, registers: string)
+  -- `registers` is a pattern of what each register was asked.
+  local world = new_world()
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    local c = assert(Tailnet.start(options(world, "c", 2), WAIT))
+    local listener <close> = assert(c:listen(7))
+    local echo = Poll.spawn(function()
+      while true do
+        local conn = listener:accept()
+        if conn == nil then return end
+        local line = conn:read()
+        if line is string then local _, _ = conn:write("echo " .. line) end
+        local _, _ = conn:close()
+      end
+    end)
+    local function reached(): boolean
+      local conn = a:dial("c", 7, { timeout_ns = Clock.seconds(2) })
+      if conn == nil then return false end
+      local _, _ = conn:write("hi")
+      local got = conn:read()
+      local _, _ = conn:close()
+      return got == "echo hi"
+    end
+    eventually(function(): boolean return a:lookup("c") ~= nil end, "c in a's map")
+    eventually(reached, "a reaches c")
+    local old_key = assert(c:netmap()).node_key
+    local addresses = table.concat(c:addresses(), " ")
+    world.expired[old_key] = true
+    local known = assert(known_by_key(world, old_key))
+    if how == "time" or how == "early" or how == "behind" then
+      known.key_expiry = Time.format_rfc3339(Clock.now_ns() + Clock.ms(300))
+    else
+      known.expired = true
+    end
+    if how == "refused" then world.refuse_renewals = 1 end
+    if how == "early" then world.expired[old_key] = nil end
+    if how == "behind" then world.control_skew_ns = -Clock.seconds(3600) end
+    if how == "ahead" then
+      world.control_skew_ns = Clock.seconds(3600)
+      known.key_expiry = Time.format_rfc3339(Clock.now_ns() + Clock.seconds(1800))
+    end
+    changed(world)
+    if how == "early" then
+      local _, _ = Clock.sleep(Clock.seconds(2))
+      world.expired[old_key] = true
+    end
+    if how == "behind" then
+      local _, _ = Clock.sleep(Clock.ms(1500))
+      assert(table.concat(world.registers, ",") == "auth,auth", table.concat(world.registers, ","))
+      known.expired = true
+      changed(world)
+    end
+    eventually(function(): boolean return assert(c:netmap()).node_key ~= old_key end, "c's new key")
+    assert(table.concat(world.registers, ","):match("^" .. registers .. "$"), table.concat(world.registers, ","))
+    assert(table.concat(c:addresses(), " ") == addresses)
+    assert(world.socks[old_key] == nil, "the old socket is closed")
+    local new_key = assert(c:netmap()).node_key
+    eventually(function(): boolean
+      for _, peer in ipairs(assert(a:netmap()).peers) do
+        if peer.key == new_key then return true end
+      end
+      return false
+    end, "a's map has c's new key")
+    eventually(reached, "a reaches c again")
+    a:close()
+    c:close()
+    echo:cancel()
+  end)
+end
+
+--- The map's `Expired` flag on the node itself renews its key.
+local function test_a_key_expired_while_running_is_renewed()
+  renewed_while_running("flag", "auth,auth,expired,auth")
+end
+
+--- The map's KeyExpiry passing renews the key, as real control says it.
+local function test_a_key_expiry_passing_renews_the_key()
+  renewed_while_running("time", "auth,auth,expired,auth")
+end
+
+--- A refused register of the new key is tried again, still naming the
+--- old, so that the node stays the same.
+local function test_a_refused_renewal_is_tried_again_naming_the_old_key()
+  renewed_while_running("refused", "auth,auth,expired,refused,auth")
+end
+
+--- A KeyExpiry that passes on the node's clock before control expires
+--- the key ends each poll until control does, then the key is renewed.
+local function test_a_key_expiry_passed_early_is_renewed_once_control_agrees()
+  renewed_while_running("early", "auth,auth,none[,none]*,expired,auth")
+end
+
+--- A KeyExpiry passed on the node's clock but not on control's, as the
+--- map's ControlTime gives it, leaves the poll alone.
+local function test_a_key_expiry_is_read_on_controls_clock()
+  renewed_while_running("behind", "auth,auth,expired,auth")
+end
+
+--- A KeyExpiry still ahead on the node's clock but passed on control's
+--- renews the key.
+local function test_a_key_expiry_passed_on_controls_clock_renews_the_key()
+  renewed_while_running("ahead", "auth,auth,expired,auth")
 end
