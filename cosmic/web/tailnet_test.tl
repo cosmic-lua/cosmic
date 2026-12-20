@@ -559,3 +559,44 @@ local function test_an_encoded_name_of_several_words_joins_and_a_bad_grant_grant
   } })
   assert(home.body == "rene@example.com René Doe serve - tagged=false", home.body)
 end
+
+--- Served on a cosmic.tailnet node, a request that came in at one of
+--- its listeners is who the node's map says; one another listener took
+--- has no identity, whatever its address.
+local class StandInNode is Tailnet.Node
+  seen: Seen
+  --- The address its listener names each connection by.
+  listener: Net.Address
+
+  function whois(self, address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+    self.seen.asked[#self.seen.asked + 1] = address
+    if address == "100.64.0.2" then return WILL end
+    return false
+  end
+
+  function owns(self, address: Net.Address): boolean
+    return rawequal(address, self.listener)
+  end
+end
+
+local function test_a_node_names_who_came_in_at_its_own_listeners()
+  local seen = new_seen()
+  local own = Net.tcp("100.64.0.1", 80)
+  local node: StandInNode = { seen = seen, listener = own }
+  local client = Web.test_client(app_of(seen, { node = node }))
+  local will = Net.tcp("100.64.0.2", 50123)
+  local home = client:get("/", { peer = will, listener = own })
+  assert(home.status == 200 and home.body == "will@example.com Will whois laptop.tail1234.ts.net tagged=false",
+    home.body)
+  local elsewhere = client:get("/", { peer = will, listener = Net.tcp("0.0.0.0", 80) })
+  assert(elsewhere.status == 403, tostring(elsewhere.status))
+  -- A socket of the system's at the node's own address is not the node's.
+  local alike = client:get("/", { peer = will, listener = Net.tcp("100.64.0.1", 80) })
+  assert(alike.status == 403, tostring(alike.status))
+  -- Nothing is kept: the map is at hand, and a peer it drops is gone at once.
+  local again = client:get("/", { peer = will, listener = own })
+  assert(again.status == 200)
+  assert(table.concat(seen.asked, ",") == "100.64.0.2,100.64.0.2", table.concat(seen.asked, ","))
+  local ok, raised = pcall(Web.tailnet, { node = node, whois = stand_in(seen) })
+  assert(not ok and tostring(raised):find("node or whois", 1, true) ~= nil, tostring(raised))
+end

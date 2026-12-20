@@ -1,0 +1,572 @@
+--- [`cosmic.tailnet.magicsock`]: two sockets in one process, on
+--- loopback, with a DERP server and a STUN server written here. They
+--- pick the one region as home, relay over DERP while neither knows the
+--- other's disco key, find the direct path by disco pings once they do,
+--- and fall back to DERP when it dies. The disco timers run on a clock
+--- the test moves.
+
+local Cipher = require("cosmic.cipher")
+local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
+local Derp = require("cosmic.tailnet.derp")
+local Disco = require("cosmic.tailnet.disco")
+local Json = require("cosmic.json")
+local Key = require("cosmic.key")
+local Magicsock = require("cosmic.tailnet.magicsock")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Rand = require("cosmic.rand")
+local Stun = require("cosmic.tailnet.stun")
+local Test = require("cosmic.test")
+
+Test.policy{ cpu_features = true, loopback = { "127.0.0.1" } }
+
+local UPGRADED <const> = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: DERP\r\nConnection: Upgrade\r\n\r\n"
+
+--- A DERP server in the clear that relays SendPacket frames and counts
+--- them.
+local class FakeDerp
+  secret: Key.Secret
+  clients: mut {string: Net.Conn}
+  mut relayed: integer
+
+  function serve(self, conn: Net.Conn)
+    local buffer = ""
+    while not buffer:find("\r\n\r\n", 1, true) do
+      local chunk, _ = conn:read()
+      if chunk == nil or chunk == false then return end
+      buffer = buffer .. chunk
+    end
+    local head_end = buffer:find("\r\n\r\n", 1, true)!
+    local fast = buffer:sub(1, head_end):find("Derp-Fast-Start: 1", 1, true) ~= nil
+    if not fast and not conn:write(UPGRADED) then return end
+    if not conn:write(Derp.frame(Derp.SERVER_KEY, Derp.MAGIC .. self.secret.public.bytes)) then
+      return
+    end
+    local frames = Derp.frames(conn, nil, buffer:sub(head_end + 4))
+    local login, _ = frames:next()
+    if not (login is Derp.Frame) then return end
+    local key = login.payload:sub(1, 32)
+    local box = assert(Cipher.box_key(self.secret, assert(Key.public("x25519", key))))
+    local json = assert(Cipher.open("xsalsa20-poly1305", box, login.payload:sub(33, 56), login.payload:sub(57)))
+    assert(Json.decode_object(json) ~= nil)
+    self.clients[key] = conn
+    local nonce = string.rep("\7", 24)
+    if not conn:write(Derp.frame(Derp.SERVER_INFO, nonce .. Cipher.seal("xsalsa20-poly1305", box, nonce,
+        '{"version":2}'))) then
+      return
+    end
+    while true do
+      local frame = frames:next()
+      if frame == nil or frame == false then break end
+      if frame.type == Derp.SEND_PACKET then
+        local to = self.clients[frame.payload:sub(1, 32)]
+        if to ~= nil then
+          self.relayed = self.relayed + 1
+          local _, _ = to:write(Derp.frame(Derp.RECV_PACKET, key .. frame.payload:sub(33)))
+        end
+      end
+    end
+    if self.clients[key] == conn then self.clients[key] = nil end
+  end
+end
+
+--- What the test's clock reads, moved by the test.
+local now = 1000000000000
+
+local function clock(): integer
+  return now
+end
+
+--- Waits, in real time, up to two seconds, for `cond`.
+local function eventually(cond: function(): boolean, what: string)
+  for _ = 1, 200 do
+    if cond() then return end
+    assert(Clock.sleep(Clock.ms(10)))
+  end
+  error("never: " .. what)
+end
+
+--- A datagram a socket received.
+local record Got
+  data: string
+  endpoint: string
+  public?: string
+end
+
+--- The tasks a test started, cancelled as it ends.
+local background: mut {Poll.Task} = {}
+
+local function spawn(f: function())
+  local task = Poll.spawn(f)
+  background[#background + 1] = task
+end
+
+--- Starts a fake DERP server on loopback: its port, and the server.
+local function start_derp(): (integer, FakeDerp)
+  local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local server: FakeDerp = { secret = Key.generate("x25519"), clients = {}, relayed = 0 }
+  spawn(function()
+    local _l <close> = listener
+    while true do
+      local conn = listener:accept()
+      if conn == nil then return end
+      spawn(function()
+        local c <close> = conn
+        server:serve(c)
+      end)
+    end
+  end)
+  return listener.address.port!, server
+end
+
+--- Starts a STUN server on loopback: its port.
+local function start_stun(): integer
+  local socket = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+  spawn(function()
+    local _s <close> = socket
+    while true do
+      local packet = socket:receive()
+      if packet == nil then return end
+      local tx = Stun.parse_request(packet.data)
+      if tx ~= nil then
+        local _, _ = socket:send(Stun.response(tx, packet.address.host!, packet.address.port!), packet.address)
+      end
+    end
+  end)
+  return socket.address.port!
+end
+
+--- A region of one node on loopback, as control writes it.
+local function region(id: integer, derp_port: integer, stun_port: integer): Json.Value
+  return { RegionID = id, RegionCode = "r" .. tostring(id), RegionName = "R", Nodes = { {
+    Name = tostring(id) .. "a", RegionID = id, HostName = "127.0.0.1", IPv4 = "127.0.0.1", IPv6 = "none",
+    DERPPort = derp_port, STUNPort = stun_port,
+  } } }
+end
+
+--- Ends what the test started.
+local function stop_background()
+  for _, task in ipairs(background) do
+    task:cancel()
+  end
+  background = {}
+end
+
+local function test_derp_then_direct_then_derp_again()
+  Poll.run(function()
+    local derp_port, server = start_derp()
+    local stun_port = start_stun()
+    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = region(900, derp_port, stun_port) } })!))
+
+    local keys = {
+      alice = { node = Key.generate("x25519"), disco = Key.generate("x25519") },
+      bob = { node = Key.generate("x25519"), disco = Key.generate("x25519") },
+    }
+    local got: mut {string: mut {Got}} = { alice = {}, bob = {} }
+    local homes: mut {string: integer} = {}
+    local socks: mut {string: Magicsock.Socket} = {}
+    local runs: mut {Poll.Task} = {}
+    for _, name in ipairs({ "alice", "bob" }) do
+      local k = keys[name]!
+      local sock = assert(Magicsock.new{
+        node = k.node, disco = k.disco, host = "127.0.0.1", derp_http = true, clock = clock, seed = 1,
+        receive = function(data: string, endpoint: string, public?: string)
+          local list = got[name]!
+          list[#list + 1] = { data = data, endpoint = endpoint, public = public }
+        end,
+        on_home_derp = function(id: integer) homes[name] = id end,
+      })
+      socks[name] = sock
+      sock:set_derp_map(map)
+      local task = Poll.spawn(function() sock:run() end)
+      runs[#runs + 1] = task
+    end
+    local alice, bob = socks["alice"]!, socks["bob"]!
+    local a_pub, b_pub = keys.alice.node.public.bytes, keys.bob.node.public.bytes
+
+    -- The STUN round picks region 900, and its answer, the socket's own
+    -- address on loopback, is the one endpoint.
+    eventually(function(): boolean return homes["alice"] == 900 and homes["bob"] == 900 end, "a home")
+    assert(alice:home_derp() == 900)
+    local a_eps = alice:endpoints()
+    assert(#a_eps == 1 and a_eps[1]!.type == "stun" and a_eps[1]!.addr:find("^127%.0%.0%.1:%d+$") ~= nil,
+      tostring(a_eps[1] and a_eps[1]!.addr))
+    eventually(function(): boolean
+      return server.clients[a_pub] ~= nil and server.clients[b_pub] ~= nil
+    end,
+      "both on DERP")
+
+    -- Without disco keys, datagrams go over DERP alone.
+    alice:set_peers({ { public = b_pub, disco = "", endpoints = {}, home_derp = 900 } })
+    bob:set_peers({ { public = a_pub, disco = "", endpoints = {}, home_derp = 900 } })
+    assert(alice:send("over derp", b_pub))
+    eventually(function(): boolean return #got["bob"]! == 1 end, "bob gets it over DERP")
+    local first = got["bob"]![1]!
+    assert(first.data == "over derp" and first.public == a_pub and first.endpoint == "peer:" .. Codec.hex(a_pub))
+    assert(server.relayed == 1 and alice:path(b_pub) == nil)
+    assert(not alice:send("nobody", string.rep("\1", 32)))
+
+    -- With them, disco pings find the direct path and traffic takes it.
+    local b_eps = bob:endpoints()
+    alice:set_peers({ { public = b_pub, disco = keys.bob.disco.public.bytes, endpoints = { b_eps[1]!.addr },
+      home_derp = 900 } })
+    bob:set_peers({ { public = a_pub, disco = keys.alice.disco.public.bytes, endpoints = { a_eps[1]!.addr },
+      home_derp = 900 } })
+    assert(alice:send("finding", b_pub))
+    eventually(function(): boolean return alice:path(b_pub) == b_eps[1]!.addr end, "a direct path")
+    local relayed = server.relayed
+    local before = #got["bob"]!
+    assert(alice:send("direct", b_pub))
+    eventually(function(): boolean return #got["bob"]! == before + 1 end, "bob gets it directly")
+    local direct = got["bob"]![before + 1]!
+    assert(direct.data == "direct" and direct.public == a_pub and direct.endpoint == "peer:" .. Codec.hex(a_pub))
+    assert(server.relayed == relayed, "the direct datagram went over DERP")
+    -- Bob answers over the path Alice's ping told him of.
+    assert(bob:send("back", a_pub))
+    eventually(function(): boolean
+      return #got["alice"]! >= 1 and got["alice"]![#got["alice"]!]!.data == "back"
+    end,
+      "alice gets the answer")
+
+    -- The path dies: once it goes untrusted, datagrams go over DERP too,
+    -- and once its pings time out, over DERP alone.
+    local bob_udp = bob.udp[1]!.socket
+    assert(bob_udp:close())
+    now = now + Clock.seconds(7)
+    alice:tick()
+    relayed = server.relayed
+    before = #got["bob"]!
+    assert(alice:send("fallback", b_pub))
+    eventually(function(): boolean return #got["bob"]! == before + 1 end, "bob gets it over DERP again")
+    assert(got["bob"]![before + 1]!.data == "fallback" and server.relayed > relayed)
+    now = now + Clock.seconds(6)
+    alice:tick()
+    assert(alice:path(b_pub) == nil)
+
+    alice:close()
+    bob:close()
+    for _, task in ipairs(runs) do
+      assert(task:join(Clock.seconds(5)))
+    end
+    stop_background()
+  end)
+end
+
+--- A socket connects on demand to a peer's home region, which is not
+--- its own, and closes that connection after a minute unused; it
+--- connects again to its home when the server drops it; it reaches a
+--- peer over the region the peer last sent from where it knows no home
+--- for it.
+local function test_other_regions_reconnect_and_idle()
+  Poll.run(function()
+    local home_port, home_server = start_derp()
+    local other_port, other_server = start_derp()
+    local stun_port = start_stun()
+    local map = assert(Derp.map(Json.encode({ Regions = {
+      ["900"] = region(900, home_port, stun_port), ["901"] = region(901, other_port, -1),
+    } })!))
+    local node = Key.generate("x25519")
+    local got: mut {Got} = {}
+    local sock = assert(Magicsock.new{
+      node = node, disco = Key.generate("x25519"), host = "127.0.0.1", derp_http = true, clock = clock,
+      receive = function(data: string, endpoint: string, public?: string)
+        got[#got + 1] = { data = data, endpoint = endpoint, public = public }
+      end,
+    })
+    sock:set_derp_map(map)
+    spawn(function() sock:run() end)
+    eventually(function(): boolean return home_server.clients[node.public.bytes] ~= nil end, "home connected")
+    assert(sock:home_derp() == 900)
+
+    -- Carol is a bare DERP client on region 901.
+    local carol_key = Key.generate("x25519")
+    local carol <close> = assert(Derp.connect("http://127.0.0.1:" .. tostring(other_port), carol_key))
+    local carol_pub = carol_key.public.bytes
+    sock:set_peers({ { public = carol_pub, disco = "", endpoints = {}, home_derp = 901 } })
+    assert(sock:send("to carol", carol_pub))
+    local m = assert(carol:receive())
+    while m.kind ~= "packet" do m = assert(carol:receive()) end
+    assert(m.data == "to carol" and m.source == node.public.bytes)
+    assert(carol:send(node.public.bytes, "from carol"))
+    eventually(function(): boolean return #got == 1 end, "carol's datagram")
+    assert(got[1]!.data == "from carol" and got[1]!.public == carol_pub)
+
+    -- A peer with no home is reached over the connection it last sent
+    -- from, while that is up.
+    sock:set_peers({ { public = carol_pub, disco = "", endpoints = {}, home_derp = 0 } })
+    assert(carol:send(node.public.bytes, "again"))
+    eventually(function(): boolean return #got == 2 end, "carol's second datagram")
+    assert(sock:send("routed", carol_pub))
+    m = assert(carol:receive())
+    while m.kind ~= "packet" do m = assert(carol:receive()) end
+    assert(m.data == "routed")
+
+    -- Unused for a minute, the connection to 901 closes, and the route
+    -- over it with it; home stays.
+    now = now + Clock.seconds(61)
+    sock:tick()
+    eventually(function(): boolean return other_server.clients[node.public.bytes] == nil end, "901 closed")
+    assert(home_server.clients[node.public.bytes] ~= nil)
+    assert(not sock:send("no route", carol_pub))
+    sock:set_peers({ { public = carol_pub, disco = "", endpoints = {}, home_derp = 901 } })
+    assert(sock:send("home again", carol_pub))
+    m = assert(carol:receive())
+    while m.kind ~= "packet" do m = assert(carol:receive()) end
+    assert(m.data == "home again")
+
+    -- The home server drops the connection: the socket connects again.
+    local conn = home_server.clients[node.public.bytes]!
+    assert(conn:close())
+    eventually(function(): boolean
+      local c = home_server.clients[node.public.bytes]
+      return c ~= nil and c ~= conn
+    end, "home reconnected")
+    sock:close()
+    stop_background()
+  end)
+end
+
+--- A datagram from an address no disco exchange tied to a peer is
+--- named by that address, and a send to the name reaches it; STUN,
+--- disco from a key no peer has, and Geneve-wrapped datagrams are not
+--- given to `receive`.
+local function test_unknown_sources_and_what_is_not_wireguard()
+  Poll.run(function()
+    local got: mut {Got} = {}
+    local sock = assert(Magicsock.new{
+      node = Key.generate("x25519"), disco = Key.generate("x25519"), host = "127.0.0.1", clock = clock,
+      receive = function(data: string, endpoint: string, public?: string)
+        got[#got + 1] = { data = data, endpoint = endpoint, public = public }
+      end,
+    })
+    spawn(function() sock:run() end)
+    local raw <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local to = Net.udp("127.0.0.1", sock.udp[1]!.port)
+    local stranger = Key.generate("x25519")
+    local disco = "TS\xf0\x9f\x92\xac" .. stranger.public.bytes .. string.rep("\0", 40)
+    local geneve = "\0\0\x7a\x12\0\0\1\0" .. "\4\0\0\0wireguard"
+    for _, data in ipairs({ Stun.request(string.rep("\1", 12)), disco, geneve, "\4\0\0\0data" }) do
+      assert(raw:send(data, to))
+    end
+    eventually(function(): boolean return #got >= 1 end, "the datagram")
+    assert(Clock.sleep(Clock.ms(50)))
+    assert(#got == 1 and got[1]!.data == "\4\0\0\0data" and got[1]!.public == nil)
+    local endpoint = got[1]!.endpoint
+    assert(endpoint == "udp:127.0.0.1:" .. tostring(raw.address.port), endpoint)
+    assert(sock:send("reply", nil, endpoint))
+    local back = assert(raw:receive(Clock.seconds(2)))
+    assert(back.data == "reply")
+    assert(not sock:send("x", nil, "nowhere"))
+    sock:close()
+    stop_background()
+  end)
+end
+
+--- A socket that does not run, with the peers `peers` (name to node and
+--- disco keys) and the regions `ids` in its DERP map, each a node on
+--- loopback nobody serves.
+local function idle_socket(ids: {integer}, score?: {string: number}): Magicsock.Socket
+  local regions: mut {string: Json.Value} = {}
+  for _, id in ipairs(ids) do
+    regions[tostring(id)] = region(id, 9, 9)
+  end
+  local wire: mut {string: Json.Value} = { Regions = regions }
+  if score ~= nil then wire["HomeParams"] = { RegionScore = score } end
+  local sock = assert(Magicsock.new{
+    node = Key.generate("x25519"), disco = Key.generate("x25519"), host = "127.0.0.1", clock = clock,
+    receive = function(_: string, _: string, _?: string) end,
+  })
+  sock:set_derp_map(assert(Derp.map(Json.encode(wire)!)))
+  return sock
+end
+
+--- A node's keys.
+local record Keys
+  node: Key.Secret
+  disco: Key.Secret
+end
+
+local function keys(): Keys
+  return { node = Key.generate("x25519"), disco = Key.generate("x25519") }
+end
+
+--- `message` as `from` seals it for `sock`.
+local function sealed(from: Keys, sock: Magicsock.Socket, message: Disco.Message): string
+  local box = assert(Cipher.box_key(from.disco, assert(Key.public("x25519", sock.disco_public))))
+  return Disco.seal(box, from.disco.public.bytes, message)
+end
+
+--- What `packet`, a disco message `sock` sent, says to `to`.
+local function opened(to: Keys, sock: Magicsock.Socket, packet: string): Disco.Message
+  local box = assert(Cipher.box_key(to.disco, assert(Key.public("x25519", sock.disco_public))))
+  return assert(Disco.open(box, packet))
+end
+
+--- A ping over DERP from a region whose id does not fit 16 bits gets a
+--- pong whose source port is the id cut to 16 bits, as Go's is, and does
+--- not raise in the reader.
+local function test_derp_pong_from_a_region_past_16_bits()
+  Poll.run(function()
+    local sock = idle_socket({ 70000 })
+    local bob = keys()
+    sock:set_peers({ { public = bob.node.public.bytes, disco = bob.disco.public.bytes, endpoints = {}, home_derp = 0 } })
+    local tx = string.rep("\9", 12)
+    sock:on_disco(sealed(bob, sock, { kind = "ping", tx_id = tx }), nil, 70000, bob.node.public.bytes)
+    local queued = sock.derps[70000]!.queue
+    assert(#queued == 1 and queued[1]![1] == bob.node.public.bytes)
+    local pong = opened(bob, sock, queued[1]![2]!)
+    assert(pong.kind == "pong" and pong.tx_id == tx and pong.source == "127.3.3.40:4464", pong.source)
+    sock:close()
+  end)
+end
+
+--- No disco message, however its plaintext reads, raises where a reader
+--- task handles it: over UDP, or over DERP from a region of any id.
+local function test_hostile_disco_does_not_raise()
+  Poll.run(function()
+    local sock = idle_socket({ 1, 70000 })
+    local bob = keys()
+    sock:set_peers({ { public = bob.node.public.bytes, disco = bob.disco.public.bytes, endpoints = { "127.0.0.1:9" },
+      home_derp = 1 } })
+    local box = assert(Cipher.box_key(bob.disco, assert(Key.public("x25519", sock.disco_public))))
+    local draw = Rand.new(7)
+    for i = 1, 400 do
+      local length = draw:int(0, 80)
+      local bytes: mut {string} = { string.char(draw:int(1, 3)), string.char(draw:int(0, 1)) }
+      for _ = 3, length do
+        bytes[#bytes + 1] = string.char(draw:int(0, 255))
+      end
+      local plain = table.concat(bytes)
+      local nonce = string.pack(">I8", i) .. string.rep("\0", 16)
+      local packet = Disco.MAGIC .. bob.disco.public.bytes .. nonce ..
+        Cipher.seal("xsalsa20-poly1305", box, nonce, plain)
+      sock:on_disco(packet, "127.0.0.1:9")
+      sock:on_disco(packet, nil, if i % 2 == 0 then 1 else 70000 end, bob.node.public.bytes)
+      sock:on_udp(plain, "127.0.0.1", 9)
+      sock:on_udp(packet:sub(1, length), "127.0.0.1", 9)
+    end
+    sock:close()
+  end)
+end
+
+--- A call-me-maybe is heeded only over DERP, from the node whose disco
+--- key sealed it.
+local function test_call_me_maybe_only_from_its_sender()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob, carol = keys(), keys()
+    local b_pub, c_pub = bob.node.public.bytes, carol.node.public.bytes
+    sock:set_peers({
+      { public = b_pub, disco = bob.disco.public.bytes, endpoints = {}, home_derp = 0 },
+      { public = c_pub, disco = carol.disco.public.bytes, endpoints = {}, home_derp = 0 },
+    })
+    local call = sealed(bob, sock, { kind = "call_me_maybe", endpoints = { "127.0.0.1:9" } })
+    sock:on_disco(call, "127.0.0.1:9")
+    sock:on_disco(call, nil, 900, c_pub)
+    assert(next(sock.peers[b_pub]!.paths) == nil and next(sock.peers[c_pub]!.paths) == nil)
+    sock:on_disco(call, nil, 900, b_pub)
+    assert(sock.peers[b_pub]!.paths["127.0.0.1:9"] ~= nil)
+    assert(next(sock.peers[c_pub]!.paths) == nil)
+    sock:close()
+  end)
+end
+
+--- A ping repeated from the same address, with the same transaction id,
+--- gets one pong; a new one gets another.
+local function test_repeated_ping_gets_one_pong()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob = keys()
+    sock:set_peers({ { public = bob.node.public.bytes, disco = bob.disco.public.bytes, endpoints = {}, home_derp = 0 } })
+    local raw <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local from = "127.0.0.1:" .. tostring(raw.address.port)
+    local tx = string.rep("\3", 12)
+    local ping = sealed(bob, sock, { kind = "ping", tx_id = tx, node_key = bob.node.public.bytes })
+    sock:on_disco(ping, from)
+    sock:on_disco(ping, from)
+    local first = assert(raw:receive(Clock.seconds(2)))
+    local pong = opened(bob, sock, first.data)
+    assert(pong.kind == "pong" and pong.tx_id == tx and pong.source == from)
+    assert(raw:receive(Clock.ms(200)) == nil, "the repeated ping got a pong")
+    local tx2 = string.rep("\4", 12)
+    sock:on_disco(sealed(bob, sock, { kind = "ping", tx_id = tx2 }), from)
+    local second = assert(raw:receive(Clock.seconds(2)))
+    assert(opened(bob, sock, second.data).tx_id == tx2)
+    sock:close()
+  end)
+end
+
+--- A DERP packet routes its sender's datagrams back over its connection
+--- only where the sender is a peer, and only while the connection is up
+--- and the peer is one; a peer gone from the server loses its route.
+local function test_derp_routes_only_for_peers_while_up()
+  Poll.run(function()
+    local sock = idle_socket({ 900, 901 })
+    local bob = keys()
+    local b_pub = bob.node.public.bytes
+    local peers: {Magicsock.Peer} = { { public = b_pub, disco = "", endpoints = {}, home_derp = 0 } }
+    sock:set_peers(peers)
+    local c = sock:conn(901)
+    for i = 1, 50 do
+      sock:on_derp(c, { kind = "packet", source = string.rep(string.char(i), 32), data = "\4\0\0\0x" })
+    end
+    assert(next(sock.derp_route) == nil, "a stranger got a route")
+    sock:on_derp(c, { kind = "packet", source = b_pub, data = "\4\0\0\0x" })
+    assert(sock.derp_route[b_pub] == c)
+    assert(sock:send("routed", b_pub) and #c.queue == 1)
+    sock:on_derp(c, { kind = "peer_gone", peer = b_pub })
+    assert(sock.derp_route[b_pub] == nil)
+
+    sock:on_derp(c, { kind = "packet", source = b_pub, data = "\4\0\0\0x" })
+    sock:close_conn(c)
+    assert(sock.derp_route[b_pub] == nil and not sock:send("closed", b_pub))
+
+    local c2 = sock:conn(901)
+    sock:on_derp(c2, { kind = "packet", source = b_pub, data = "\4\0\0\0x" })
+    assert(sock.derp_route[b_pub] == c2)
+    sock:set_peers({})
+    assert(next(sock.derp_route) == nil and next(sock.shared) == nil)
+    sock:close()
+  end)
+end
+
+--- The home is picked from the best latency of recent rounds, weighted by
+--- scores above 0; a region that missed a round stays home while DERP
+--- frames come from it.
+local function test_home_from_recent_rounds()
+  Poll.run(function()
+    local ms = Clock.ms(1)
+    local sock = idle_socket({ 900, 901 })
+    sock:pick_home({ [900] = 20 * ms, [901] = 50 * ms }, now, now)
+    assert(sock:home_derp() == 900)
+    -- 900's answer is lost, but its connection was heard from.
+    sock.derp_heard[900] = now
+    sock:pick_home({ [901] = 5 * ms }, now, now)
+    assert(sock:home_derp() == 900)
+    -- Not heard from: one round without it moves home.
+    sock.derp_heard[900] = nil
+    sock:pick_home({ [901] = 5 * ms }, now, now)
+    assert(sock:home_derp() == 901)
+
+    -- 901 answered in 5 ms a round ago: against home 900's 30 ms now it
+    -- wins, though its 25 ms this round alone would not move home.
+    local other = idle_socket({ 900, 901 })
+    other:pick_home({ [900] = 40 * ms, [901] = 5 * ms }, now, now)
+    assert(other:home_derp() == 901)
+    other:set_home(900)
+    other:pick_home({ [900] = 30 * ms, [901] = 25 * ms }, now, now)
+    assert(other:home_derp() == 901)
+
+    -- A score of 0 is ignored; 2 doubles a latency.
+    local scored = idle_socket({ 900, 901 }, { ["900"] = 0, ["901"] = 2 })
+    scored:pick_home({ [900] = 30 * ms, [901] = 20 * ms }, now, now)
+    assert(scored:home_derp() == 900)
+    local zero = idle_socket({ 900, 901 }, { ["900"] = 0 })
+    zero:pick_home({ [900] = 30 * ms, [901] = 20 * ms }, now, now)
+    assert(zero:home_derp() == 901)
+    for _, s in ipairs({ sock, other, scored, zero }) do
+      s:close()
+    end
+  end)
+end
