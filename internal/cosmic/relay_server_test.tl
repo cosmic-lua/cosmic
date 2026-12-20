@@ -837,6 +837,12 @@ local function test_a_hello_with_no_name_is_refused_on_a_tls_port_only(tmp: stri
     assert(read_all(conn) == "\21\3\3\0\2\2\40")
     assert(#lines_with(strict, "no server name on a TLS port") == 1, table.concat(strict.log, "\n"))
     local _, _ = conn:close()
+    -- An SSLv2-format hello carries no name either.
+    local v2 = connect_to(strict, "svc.test:" .. tostring(port))
+    assert(v2:write("\128\46\1\3\1\0\21\0\0\0\16" .. string.rep("\1", 37)))
+    assert(read_all(v2) == "\21\3\3\0\2\2\40")
+    assert(#lines_with(strict, "refused an SSLv2-format ClientHello on a TLS port") == 1, table.concat(strict.log, "\n"))
+    local _, _ = v2:close()
     -- A connection to an address names no host to match: a nameless hello is what it sends.
     local literal = connect_to(strict, "127.0.0.1:" .. tostring(port))
     assert(literal:write(nameless))

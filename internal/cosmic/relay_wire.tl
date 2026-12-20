@@ -264,7 +264,8 @@ local record relay_wire
   --- The server name of a TLS ClientHello.
   record Hello
     --- `name`: the hello names a server, in `name`. `no_sni`: a well-formed
-    --- hello with no server_name extension. `encrypted_sni`: it carries an
+    --- hello with no server_name extension, or an SSLv2-format hello (its
+    --- first four bytes judge it, and `consumed` is 4). `encrypted_sni`: it carries an
     --- Encrypted Client Hello (extension 0xfe0d) or an encrypted-SNI draft
     --- (0xffce, 0xff02, 0xff03), so any server_name it holds is only the
     --- public name and is not given. `not_tls`: the bytes are not a TLS
@@ -278,7 +279,8 @@ local record relay_wire
     consumed: integer
     --- When `name`, the server name.
     name?: string
-    --- When `encrypted_sni`, `not_tls` or `malformed`, why.
+    --- When `encrypted_sni`, `not_tls` or `malformed`, why; for `no_sni`,
+    --- an SSLv2-format hello says so here.
     reason?: string
   end
 
@@ -1315,6 +1317,26 @@ local function record_header(data: string, pos: integer, first: boolean): Header
     return { length = 0 }
   end
   local kind = String.byte_at(data, pos)
+  -- An SSLv2-format ClientHello (a two-byte header with the top bit set,
+  -- message type 1, a version of SSL 3 or TLS): OpenSSL 3 still takes
+  -- one. It carries no server name, so it is judged as a hello without
+  -- one on its first four bytes (`consumed`), never passed as not TLS.
+  -- Other bytes of 0x80 or more first wait for the third (and fourth)
+  -- byte: a client that sends fewer and waits for the server meets the
+  -- hello's deadline.
+  if first and kind >= 0x80 then
+    if have < 3 then
+      return { length = 0 }
+    end
+    if data:byte(pos + 2) == 1 then
+      if have < 4 then
+        return { length = 0 }
+      end
+      if data:byte(pos + 3) == 3 then
+        return { refusal = { status = "no_sni", consumed = 4, reason = "an SSLv2-format ClientHello" }, length = 0 }
+      end
+    end
+  end
   if first and kind ~= 22 and kind >= 20 and kind <= 24 then
     if have < 2 then
       return { length = 0 }
