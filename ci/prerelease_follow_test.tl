@@ -61,7 +61,7 @@ local function test_a_green_push_starts_a_full_run_where_none_is_recent()
   assert(said:find("one is started", 1, true), said)
   assert(#calls == 4 and calls[1] == "GET /actions/workflows/ci.yml/runs?branch=main&event=schedule&per_page=5 " and
       calls[2] == "GET /actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&per_page=5 ", table.concat(calls, "|"))
-  assert(calls[3] == 'POST /actions/workflows/ci.yml/dispatches {"ref":"main"}', calls[3])
+  assert(calls[3] == 'POST /actions/workflows/ci.yml/dispatches {"ref":"refs/heads/main"}', calls[3])
   assert(calls[4] == "GET /issues?state=open&creator=github-actions%5Bbot%5D&per_page=100 ", calls[4])
 end
 
@@ -193,7 +193,7 @@ local function test_a_refused_issue_fails_the_command()
   local green, calls = fake(runs_text(), nil, "not json")
   local passed, _ = pcall(PrereleaseFollow.follow, context(green, "push", "success"))
   assert(not passed, "an unreadable issue list passed")
-  assert(calls[3] == 'POST /actions/workflows/ci.yml/dispatches {"ref":"main"}', table.concat(calls, "|"))
+  assert(calls[3] == 'POST /actions/workflows/ci.yml/dispatches {"ref":"refs/heads/main"}', table.concat(calls, "|"))
 end
 
 --- A recent full run that cannot publish any more, one that failed again,

@@ -13,6 +13,16 @@
 --- `run_id` and `head_sha` to $GITHUB_OUTPUT, for `publish`; otherwise
 --- it fails, and nothing is published.
 ---
+--- A re-run of an old full run would pass all that: its commit is an
+--- ancestor of main. So the gate holds the commit, too, to no older than
+--- the newest release already published (a prerelease, or one promote.yml
+--- promoted): that release's commit is it, or one of its ancestors.
+--- Otherwise an old, perhaps vulnerable build would be published again,
+--- and, of the newest release's day, promote.yml would make it the
+--- latest release. Such a run is skipped, not failed: it writes no
+--- outputs, so `publish` does not start, and says so in a warning, as
+--- a run `sweep` named before a newer commit was published is no fault.
+---
 --- It reads REPOSITORY, RUN_ID, HEAD_SHA and GITHUB_OUTPUT from its
 --- environment, with the client GH_TOKEN makes. A missing input, a
 --- request GitHub refuses or one that gets no response fails the job.
@@ -67,6 +77,34 @@ local record CompareAnswer
 end
 local COMPARE <const> = Shape.record_of("CompareAnswer")
 
+--- What the gate reads of a release in the releases list.
+local record ReleaseItem
+  tag_name: string
+  draft: boolean
+  published_at?: string
+end
+local RELEASES <const> = Shape.list(Shape.record_of("ReleaseItem").spec)
+
+--- The commit of the newest published release on the first page of the
+--- releases list (which lists the newest first), by its tag's day and
+--- then the time it was published; nil where there is none. Only a tag
+--- `<YYYYMMDD>-<commit>` names a release `publish` made (not
+--- vendor-libs-*, nor next-*).
+local function newest_published(c: PrereleaseGate.Context, repo: string): string?
+  local releases = assert(Shape.decode_into(assert(GithubApi.get(c.client, repo .. "/releases?per_page=100")), RELEASES))
+  local best_commit, best_day, best_at: string?, string, string = nil, "", ""
+  for _, release in ipairs(releases) do
+    local day, commit = release.tag_name:match("^(%d%d%d%d%d%d%d%d)%-(%x+)$")
+    local at = release.published_at
+    if day ~= nil and commit ~= nil and #commit == 40 and commit:find("[A-F]") == nil and
+        not release.draft and at ~= nil and
+        (day > best_day or (day == best_day and at > best_at)) then
+      best_commit, best_day, best_at = commit, day, at
+    end
+  end
+  return best_commit
+end
+
 --- The runs that test all four legs and so publish a prerelease.
 local full_events <const>: {string:boolean} = { schedule = true, workflow_dispatch = true }
 
@@ -97,8 +135,18 @@ function PrereleaseGate.gate(c: PrereleaseGate.Context): string
     assert(compared.status == "ahead",
       named .. ": the commit is not in main's history (main " .. tip .. " is " .. compared.status .. " of it)")
   end
+  local newest = newest_published(c, repo)
+  if newest ~= nil and newest ~= c.head_sha then
+    local text = assert(GithubApi.get(c.client, repo .. "/compare/" .. newest .. "..." .. c.head_sha .. "?per_page=1"))
+    local compared = assert(COMPARE:decode_into(text))
+    if compared.status ~= "ahead" then
+      return "::warning::prerelease skipped: " .. named .. ": the commit is older than the newest release's, " ..
+        newest .. " (the commit is " .. compared.status .. " of it); an old run publishes nothing"
+    end
+  end
   assert(Fs.append(c.output, "run_id=" .. c.run_id .. "\nhead_sha=" .. c.head_sha .. "\n"))
-  return named .. " is a green full run of a commit in main's history (main is " .. tip .. "): publish follows"
+  return named .. " is a green full run of a commit in main's history (main is " .. tip ..
+    "), no older than the newest release's: publish follows"
 end
 
 --- The context the job's environment `env` gives.

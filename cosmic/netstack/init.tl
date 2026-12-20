@@ -174,6 +174,12 @@ local record Options
   --- by default, short as tsnet's are, since a tunnel's peers rarely
   --- reuse a pair of ports at once.
   time_wait_ns?: integer
+  --- How many connections TIME-WAIT holds at once: 4096 by default.
+  --- A connection that would enter TIME-WAIT past them ends at once,
+  --- as Linux's past tcp_max_tw_buckets, so a peer that closes many
+  --- connections holds no more. A peer re-sending its FIN restarts
+  --- TIME-WAIT, up to 4 times its length.
+  time_wait_limit?: integer
   --- The shortest retransmission timeout: 200 ms by default, as Linux
   --- and gVisor have it.
   min_rto_ns?: integer
@@ -599,6 +605,11 @@ local class Stack
   tcbs: mut {string: tcp.Tcb}
   --- Internal: see `tcbs`.
   listeners: mut {integer: Listener}
+  --- Internal: how many connections are in TIME-WAIT, and the most
+  --- there may be.
+  mut time_waiting: integer
+  --- Internal: see `time_waiting`.
+  time_wait_limit: integer
   --- Internal: see `tcbs`.
   sockets: mut {integer: Datagram}
   --- Internal: tasks waiting for a packet, and the timer task.
@@ -1036,6 +1047,15 @@ local function link_of(stack: Stack): tcp.Link
         if listener ~= nil then listener.pending = listener.pending - 1 end
       end
     end,
+    time_wait = function(entering: boolean): boolean
+      if not entering then
+        stack.time_waiting = stack.time_waiting - 1
+        return true
+      end
+      if stack.time_waiting >= stack.time_wait_limit then return false end
+      stack.time_waiting = stack.time_waiting + 1
+      return true
+    end,
   }
 end
 
@@ -1045,6 +1065,7 @@ local UNLINKED: tcp.Link = {
   armed = function(_at: integer) end,
   established = function(_key: string) end,
   closed = function(_key: string) end,
+  time_wait = function(_entering: boolean): boolean return false end,
 }
 
 --- A stack as `opts` says. Nil and a [`Failure`] for an address that is no
@@ -1074,6 +1095,8 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
     error("netstack: receive_bytes is from 1024 to 2^30", 2)
   end
   if send_bytes < 1024 then error("netstack: send_bytes is from 1024", 2) end
+  local time_wait_limit = opts.time_wait_limit or 4096
+  if time_wait_limit < 0 then error("netstack: time_wait_limit is from 0", 2) end
   local seed = opts.seed
   if seed == nil then
     local bytes = assert(Rand.entropy(8))
@@ -1088,7 +1111,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
       delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40),
     },
     draw = Rand.new(seed), out = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
-    listeners = {}, sockets = {}, out_waiters = { set = {} }, timer = nil, planned = nil, closed = false,
+    listeners = {}, sockets = {}, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = { set = {} }, timer = nil, planned = nil, closed = false,
     link = UNLINKED,
   }
   stack.link = link_of(stack)

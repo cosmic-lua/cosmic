@@ -48,6 +48,9 @@ local MAX_RTO <const> = 60 * SECOND
 local MAX_RETRIES <const> = 12
 --- How many SYNs a connection sends in all before connecting fails.
 local MAX_SYNS <const> = 6
+--- How many times its own length TIME-WAIT may last, restarted by a
+--- peer re-sending its FIN: a peer cannot hold one forever.
+local MAX_TIME_WAITS <const> = 4
 --- The most a window field says before scaling.
 local MAX_WINDOW <const> = 0xffff
 --- How many out-of-order segments a connection holds at most: a 256
@@ -120,6 +123,10 @@ local record Link
   established: function(key: string)
   --- The Tcb is CLOSED and holds nothing more: the stack forgets it.
   closed: function(key: string)
+  --- The Tcb enters TIME-WAIT (`entering`), or leaves it: whether the
+  --- stack has room for one more TIME-WAIT; where it has none, the Tcb
+  --- ends at once.
+  time_wait: function(entering: boolean): boolean
 end
 
 --- What a connection is made with.
@@ -262,6 +269,9 @@ local class Tcb
   mut delack_at?: integer
   --- TIME-WAIT's end, or FIN-WAIT-2's limit after a close.
   mut wait_at?: integer
+  --- When TIME-WAIT began: a re-sent FIN restarts it, but never past
+  --- MAX_TIME_WAITS of its length from here.
+  mut wait_since: integer
   mut persist_backoff: integer
   time_wait: integer
   delayed_ack: integer
@@ -454,6 +464,7 @@ local class Tcb
   --- the stack and every waiter.
   function finish(self, why: string)
     if self.state == "CLOSED" then return end
+    if self.state == "TIME-WAIT" then self.link.time_wait(false) end
     self.state = "CLOSED"
     if self.failure == "" then self.failure = why end
     self.rto_at, self.persist_at, self.delack_at, self.wait_at = nil, nil, nil, nil
@@ -470,9 +481,17 @@ local class Tcb
     self:finish(why)
   end
 
-  --- Enters TIME-WAIT, its timer started at `now`.
+  --- Enters TIME-WAIT, its timer started at `now`; where the stack
+  --- holds as many TIME-WAITs as it may, ACKs the peer's FIN and ends
+  --- instead, as Linux does past tcp_max_tw_buckets.
   function enter_time_wait(self, now: integer)
+    if not self.link.time_wait(true) then
+      if self.ack_now then self:emit(self.snd_nxt, ACK, "") end
+      self:finish("")
+      return
+    end
     self.state = "TIME-WAIT"
+    self.wait_since = now
     self.rto_at, self.persist_at = nil, nil
     local at = now + self.time_wait
     self.wait_at = at
@@ -757,11 +776,11 @@ local class Tcb
     if flags & RST ~= 0 then
       -- TIME-WAIT keeps its time whatever resets come (RFC 1337).
       if not acceptable or state == "TIME-WAIT" then return end
-      if off == 0 or state == "SYN-RECEIVED" then
+      if off == 0 then
         self:finish(if self.passive and state == "SYN-RECEIVED" then "" else "connection reset by peer" end)
       else
         -- RFC 5961 3.2: a reset in the window, not at its edge, is
-        -- answered with an ACK.
+        -- answered with an ACK, in SYN-RECEIVED too.
         self:emit(self.snd_nxt, ACK, "")
       end
       return
@@ -775,7 +794,12 @@ local class Tcb
       return
     end
     if not acceptable then
-      if state == "TIME-WAIT" and fin then
+      -- TIME-WAIT starts again only for the peer's FIN sent again, its
+      -- ACK of ours acceptable (RFC 9293 3.10.7.4, eighth step), not
+      -- for any FIN, or a peer could keep it as long as it liked.
+      local behind = diff(s.ack, self.snd_nxt)
+      if state == "TIME-WAIT" and flags & FIN ~= 0 and flags & ACK ~= 0 and (behind == 0 or behind == -1) and
+          diff(add(seq, #s.data), self.rcv_nxt) == -1 and now + self.time_wait <= self.wait_since + MAX_TIME_WAITS * self.time_wait then
         local at = now + self.time_wait
         self.wait_at = at
         self:arm(at)
@@ -835,12 +859,9 @@ local class Tcb
       end
     end
     if state == "TIME-WAIT" then
-      if fin then
-        self.ack_now = true
-        local at = now + self.time_wait
-        self.wait_at = at
-        self:arm(at)
-      end
+      -- A FIN past the peer's first is no retransmission of it: it is
+      -- ACKed and TIME-WAIT keeps its time.
+      if fin then self.ack_now = true end
       self:output(now)
       return
     end
@@ -1131,7 +1152,7 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     irs = 0, rcv_nxt = 0, rcv_adv = 0, rcv_at = 0, recv = {}, recv_first = 1, recv_last = 0, recv_skip = 0,
     recv_len = 0, receive_bytes = opts.receive_bytes, ooo_at = {}, ooo_data = {}, ooo_bytes = 0, ooo_fin = nil,
     fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
-    rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, persist_backoff = 0,
+    rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, wait_since = 0, persist_backoff = 0,
     time_wait = opts.time_wait_ns, delayed_ack = opts.delayed_ack_ns, failure = "", waiters = {}, queued = false,
   }
   return tcb

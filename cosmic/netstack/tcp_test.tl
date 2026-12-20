@@ -34,10 +34,12 @@ local record Faults
   mut drop?: function(from_a: boolean, bytes: string): boolean
 end
 
---- The buffers of the stacks a wire joins, nil for the default.
+--- The buffers and TIME-WAIT limit of the stacks a wire joins, nil
+--- for the default.
 local record Sizes
   receive_bytes?: integer
   send_bytes?: integer
+  time_wait_limit?: integer
 end
 
 local record Wire
@@ -58,7 +60,7 @@ local function wire(faults?: Faults, opts?: Sizes): Wire
   local function made(v4: string, v6: string, seed: integer): Netstack.Stack
     return assert(Netstack.new({
       addresses = { v4, v6 }, seed = seed, clock = function(): integer return clock[1]! end,
-      receive_bytes = o.receive_bytes, send_bytes = o.send_bytes,
+      receive_bytes = o.receive_bytes, send_bytes = o.send_bytes, time_wait_limit = o.time_wait_limit,
     }))
   end
   local w: Wire = {
@@ -675,6 +677,7 @@ local function test_time_wait_takes_only_a_later_syn_and_no_reset()
   w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt + 5000, 0, tcp.SYN, 65535, ""))
   local fresh = only_tcb(w.b)
   assert(fresh ~= waiting and fresh.state == "SYN-RECEIVED")
+  assert(w.b.time_waiting == 0, tostring(w.b.time_waiting))
 end
 
 local function test_a_syn_sent_again_does_not_hold_a_half_open_connection()
@@ -698,6 +701,163 @@ local function test_a_syn_sent_again_does_not_hold_a_half_open_connection()
     local _ = b:packets()
   end
   assert(count(b) == 0, "the half-open connection ended")
+  local _, _ = listener:close()
+end
+
+--- A wire whose B holds a connection from A in TIME-WAIT, B having
+--- closed first: the wire, and B's connection.
+local function time_waiting(): (Wire, tcp.Tcb)
+  local w = wire()
+  local client, server = connected(w, B4, 80)
+  assert(server:close())
+  assert(pump(w, function(): boolean return only_tcb(w.a).fin_received end))
+  assert(client:read() == false)
+  assert(client:close())
+  assert(pump(w, function(): boolean
+    return only_tcb(w.b).state == "TIME-WAIT" and #w.flight == 0
+  end))
+  local _ = w.a:packets()
+  local _ = w.b:packets()
+  return w, only_tcb(w.b)
+end
+
+local function test_an_out_of_window_fin_does_not_extend_time_wait()
+  local w, waiting = time_waiting()
+  local a_port = waiting.destination_port
+  -- A FIN at a sequence number the peer's FIN was not at, every 0.9 s
+  -- for 10 s: TIME-WAIT (1 s) still ends on its first timer.
+  for i = 1, 11 do
+    advance(w, w.clock[1]! + 900 * 1000000)
+    w.b:tick()
+    if count(w.b) == 0 then break end
+    w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt - 1000 * i, waiting.snd_nxt, tcp.FIN | tcp.ACK, 65535, ""))
+    local _ = w.b:packets()
+  end
+  assert(count(w.b) == 0, "TIME-WAIT ended")
+  assert(w.b.time_waiting == 0, tostring(w.b.time_waiting))
+end
+
+local function test_a_fin_sent_again_restarts_time_wait()
+  local w, waiting = time_waiting()
+  local a_port = waiting.destination_port
+  local started = w.clock[1]!
+  advance(w, started + 900 * 1000000)
+  w.b:tick()
+  -- The peer's FIN again, at rcv_nxt - 1: our ACK of it was lost.
+  w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt - 1, waiting.snd_nxt, tcp.FIN | tcp.ACK, 65535, ""))
+  local answer = segments(w.b:packets())
+  assert(#answer == 1 and answer[1]!.flags == tcp.ACK and answer[1]!.ack == waiting.rcv_nxt)
+  advance(w, started + 1500 * 1000000)
+  w.b:tick()
+  assert(only_tcb(w.b) == waiting and waiting.state == "TIME-WAIT", "restarted at 0.9 s, it lasts past 1 s")
+  -- A FIN in the window is no retransmission: ACKed, no restart.
+  w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt, waiting.snd_nxt, tcp.FIN | tcp.ACK, 65535, ""))
+  assert(#segments(w.b:packets()) == 1)
+  advance(w, started + 1900 * 1000000)
+  w.b:tick()
+  assert(count(w.b) == 0, "TIME-WAIT ended 1 s after the FIN sent again")
+end
+
+local function test_a_fin_sent_again_and_again_holds_time_wait_only_so_long()
+  local w, waiting = time_waiting()
+  local a_port = waiting.destination_port
+  local started = w.clock[1]!
+  for _ = 1, 20 do
+    advance(w, w.clock[1]! + 900 * 1000000)
+    w.b:tick()
+    if count(w.b) == 0 then break end
+    w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt - 1, waiting.snd_nxt, tcp.FIN | tcp.ACK, 65535, ""))
+    local _ = w.b:packets()
+  end
+  assert(count(w.b) == 0, "TIME-WAIT ended")
+  assert(w.clock[1]! - started <= 4 * 1000000000 + 900 * 1000000, tostring(w.clock[1]! - started))
+  assert(w.b.time_waiting == 0, tostring(w.b.time_waiting))
+end
+
+local function test_a_fin_at_the_peers_but_with_another_ack_does_not_restart_time_wait()
+  local w, waiting = time_waiting()
+  local a_port = waiting.destination_port
+  local started = w.clock[1]!
+  advance(w, started + 900 * 1000000)
+  w.b:tick()
+  w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt - 1, waiting.snd_nxt + 1000, tcp.FIN | tcp.ACK, 65535, ""))
+  w.b:input(raw(A4, B4, a_port, 80, waiting.rcv_nxt - 1, 0, tcp.FIN, 65535, ""))
+  advance(w, started + 1000 * 1000000)
+  w.b:tick()
+  assert(count(w.b) == 0, "TIME-WAIT ended on its first timer")
+  assert(w.b.time_waiting == 0, tostring(w.b.time_waiting))
+end
+
+local function test_closing_the_stack_ends_its_time_waits()
+  local w, _ = time_waiting()
+  assert(w.b.time_waiting == 1, tostring(w.b.time_waiting))
+  w.b:close()
+  assert(count(w.b) == 0 and w.b.time_waiting == 0, tostring(w.b.time_waiting))
+end
+
+local function test_a_time_wait_limit_of_zero_holds_none()
+  local w = wire(nil, { time_wait_limit = 0 })
+  local client, server = connected(w, B4, 80)
+  assert(server:close())
+  assert(pump(w, function(): boolean return only_tcb(w.a).fin_received end))
+  assert(client:read() == false)
+  assert(client:close())
+  assert(pump(w, function(): boolean return count(w.a) == 0 end), "B ACKed A's FIN")
+  assert(count(w.b) == 0 and w.b.time_waiting == 0)
+end
+
+local function test_time_wait_holds_no_more_connections_than_its_limit()
+  local w = wire(nil, { time_wait_limit = 2 })
+  local listener = assert(w.b:listen(80))
+  local clients: mut {Net.Conn} = {}
+  local servers: mut {Net.Conn} = {}
+  for i = 1, 3 do
+    clients[i] = assert(w.a:open(B4, 80))
+  end
+  assert(pump(w, function(): boolean
+    local got, _ = listener:accept(0)
+    if got ~= nil then servers[#servers + 1] = got end
+    return #servers == 3
+  end), "three connections")
+  -- B closes each first, so each would wait in TIME-WAIT at B.
+  for i = 1, 3 do
+    assert(servers[i]!:close())
+  end
+  assert(pump(w, function(): boolean
+    for _, t in pairs(w.a.tcbs) do
+      if not t.fin_received then return false end
+    end
+    return true
+  end))
+  for i = 1, 3 do
+    assert(clients[i]!:close())
+  end
+  assert(pump(w, function(): boolean return count(w.a) == 0 end), "A's connections end: B ACKed each FIN")
+  assert(count(w.b) == 2 and w.b.time_waiting == 2, tostring(count(w.b)))
+  for _, t in pairs(w.b.tcbs) do
+    assert(t.state == "TIME-WAIT")
+  end
+  assert(pump(w, function(): boolean return count(w.b) == 0 end))
+  assert(w.b.time_waiting == 0, tostring(w.b.time_waiting))
+  local _, _ = listener:close()
+end
+
+local function test_a_reset_inside_the_window_in_syn_received_draws_an_ack()
+  local b = assert(Netstack.new({ addresses = { B4 }, seed = 2 }))
+  local listener = assert(b:listen(80))
+  b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
+  local synack = segments(b:packets())[1]!
+  assert(synack.flags == tcp.SYN | tcp.ACK)
+  -- RFC 5961 3.2: a reset in the window but not at its edge is answered
+  -- with an ACK; the half-open connection stays.
+  b:input(raw(A4, B4, 5000, 80, 1011, 0, tcp.RST, 0, ""))
+  local tcb = only_tcb(b)
+  assert(tcb.state == "SYN-RECEIVED", tcb.state)
+  local answer = segments(b:packets())
+  assert(#answer == 1 and answer[1]!.flags == tcp.ACK and answer[1]!.ack == 1001)
+  -- One at the edge ends it.
+  b:input(raw(A4, B4, 5000, 80, 1001, 0, tcp.RST, 0, ""))
+  assert(count(b) == 0 and listener.pending == 0)
   local _, _ = listener:close()
 end
 
