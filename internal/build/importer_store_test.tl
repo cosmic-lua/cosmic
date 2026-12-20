@@ -29,8 +29,12 @@ local support = require("internal.build.test_support_fixture")
 local LibraryNames = require("internal.cosmic.library_names")
 
 --- The projection, asked directly, and whether the tree is cosmic's own.
+--- test_stored_edges_equal_the_parsed_ones parses every module of the
+--- library, so its time grows with the library: 3 to 5 s here, past 10 s
+--- on a loaded CI runner.
 Test.policy{
   grants = { { path = "core", letters = "r" }, { path = "o/cosmic.db", letters = "r" } },
+  timeout = 60,
 }
 
 --- Writes every entry of `files` (filename -> source) into a fresh
