@@ -1956,6 +1956,35 @@ local function test_the_credential_proof_follows_the_native_database_boundary()
       runner["continue-on-error"] == nil, "local runner proof lost its required privileged Linux gate")
 end
 
+--- `leg-shell --admin` runs a step as root in the leg's container that
+--- holds CAP_SYS_ADMIN (.github/scripts/leg-container.sh): the root tests
+--- alone, which make idmapped mounts, and no other step of any workflow.
+local function test_only_the_root_tests_run_in_the_admin_container()
+  local admins: mut {string} = {}
+  local function look(where: string, steps: {Step}, shell: string)
+    for _, step in ipairs(steps) do
+      if step.run ~= nil and (step.shell or shell):find("--admin", 1, true) ~= nil then
+        local line = where .. ": " .. tostring(step.run)
+        admins[#admins + 1] = line
+      end
+    end
+  end
+  for path, workflow in pairs(decoded_workflows()) do
+    for name, job in pairs(workflow.jobs) do
+      local shell = ""
+      for _, defaults in ipairs(run_defaults(job, workflow)) do
+        if shell == "" then shell = defaults["shell"] or "" end
+      end
+      look(path .. " " .. name, job.steps, shell)
+    end
+  end
+  for _, path in ipairs(action_paths()) do
+    look(path, read_as(ACTION, path, (assert(Fs.read(path)))).runs.steps, "")
+  end
+  assert(#admins == 1 and admins[1]:find(" platform: sh .github/scripts/root-tests.sh", 1, true) ~= nil,
+    "steps that run with CAP_SYS_ADMIN: " .. table.concat(admins, "; "))
+end
+
 --- The proof runs as root with caches of its own, under which the
 --- resolver would name another build directory than the one the build
 --- step built the helper in (and would refuse the runner's): the build

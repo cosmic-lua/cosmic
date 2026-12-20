@@ -969,6 +969,21 @@ local function test_memory_available_is_a_plausible_count_of_bytes()
   if kilobytes ~= nil then assert(bytes <= kilobytes * 1024, tostring(bytes) .. " past MemTotal") end
 end
 
+local function test_purge_delay_takes_a_delay_and_refuses_one_out_of_range()
+  for _, bad in ipairs({ -1, 3600001, math.maxinteger }) do
+    local raised, message = pcall(function() local _, _ = sys.purge_delay(bad) end)
+    assert(not raised and tostring(message):find("not 0 to 3600000", 1, true) ~= nil, tostring(message))
+  end
+  local first, why, number = sys.purge_delay(10)
+  if assert(sys.uname()).sysname ~= "Linux" then
+    assert(first == nil and number == sys.ENOSYS, why)
+    return
+  end
+  assert(first ~= nil, why)
+  assert(sys.purge_delay(20) == 10, "the delay set is the one the next call finds")
+  assert(sys.purge_delay(first) == 20)
+end
+
 local function test_memory_census_counts_external_strings_the_lua_count_leaves_out()
   collectgarbage("collect")
   local before = assert(sys.memory_census())

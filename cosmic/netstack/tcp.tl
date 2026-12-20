@@ -587,10 +587,10 @@ local class Tcb
       self.rto_at = nil
       if self.snd_una ~= self.snd_max then self:start_rto(now) end
       self:wake()
-    elseif acked == 0 and length == 0 and old_wnd > 0 and wnd > 0 and self.snd_una ~= self.snd_max then
-      -- A duplicate ACK, its window let differ (RFC 5681 counts only an
-      -- unchanged one): a receiver whose reader keeps up opens its
-      -- window in each ACK, which would hide every duplicate.
+    elseif acked == 0 and length == 0 and wnd == old_wnd and wnd > 0 and self.snd_una ~= self.snd_max then
+      -- A duplicate ACK (RFC 5681 2): one that moved the window is a
+      -- window update, and counting those resends what was never lost
+      -- and halves cwnd each time a reader catches up.
       self.dupacks = self.dupacks + 1
       if self.dupacks == 3 and not self.recovering then
         -- Fast retransmit (RFC 5681 3.2, RFC 6582 3.2).

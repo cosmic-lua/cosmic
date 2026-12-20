@@ -47,7 +47,8 @@
 --- wireguard-go does, or one peer could speak as another. The stack
 --- itself drops a packet from no address a peer could have: the
 --- unspecified address, the loopback, multicast or broadcast, an
---- IPv4-mapped IPv6 address, or one of the stack's own.
+--- IPv4-mapped IPv6 address, one of the stack's own, or one a listener
+--- holds ([`Netstack.ListenOptions.addresses`]).
 
 -- TODO: reassemble IPv4 and IPv6 fragments (RFC 791, RFC 8200 4.5), as
 -- gVisor does for tsnet, for a peer whose MTU is past this stack's;
@@ -196,6 +197,13 @@ local record ListenOptions
   --- How long `accept` waits, and then each read and write of the
   --- connections it gives; nil for no limit.
   timeout_ns?: integer
+  --- Numeric addresses past the stack's own, at which this listener
+  --- alone takes connections (a Tailscale Service's addresses): the
+  --- stack takes TCP to them while a listener holds them, or a
+  --- connection taken there lasts, and those connections send from
+  --- them. A listener with `addresses` takes nothing at the stack's own
+  --- addresses; one with none takes nothing at these.
+  addresses?: {string}
 end
 
 --- What [`Stack.dial`] takes.
@@ -393,10 +401,18 @@ local class Conn is Connection.Carrier
 end
 
 --- A TCP listener of a stack, from [`Stack.listen`]: it takes
---- connections to its port at any of the stack's addresses.
+--- connections to its port at any of the stack's addresses, or at the
+--- addresses of its [`ListenOptions.addresses`].
 local class Listener
-  --- Where it listens: the stack's first address and the port.
+  --- Where it listens: the stack's first address, or the first of its
+  --- own addresses, and the port.
   address: Net.Address
+  --- Every address it listens at with the port, `address` first: for a
+  --- listener of the stack's own addresses, `address` alone. A
+  --- connection it takes names the one it came to as its listener.
+  all: {Net.Address}
+  --- Internal: the bytes of its own addresses; nil for the stack's.
+  addresses?: {string}
   --- Internal.
   stack: Stack
   --- Internal: the port, the backlog and the timeout of `accept`.
@@ -434,7 +450,11 @@ local class Listener
         local tcb = self.stack.tcbs[key]
         if tcb ~= nil then
           local conn: Conn = { stack = self.stack, tcb = tcb, limit = self.limit, skip = nil, closed = false }
-          return Connection.over(conn, self.address, conn.limit)
+          local at = self.address
+          for _, a in ipairs(self.all) do
+            if Packet.address(a.host!) == tcb.source then at = a end
+          end
+          return Connection.over(conn, at, conn.limit)
         end
       end
       local ok, why = self.waiters:wait(wait)
@@ -448,10 +468,24 @@ local class Listener
     if not self.open then return true end
     self.open = false
     local stack = self.stack
-    stack.listeners[self.port] = nil
-    stack.depth = stack.depth + 1
+    local mine: mut {tcp.Tcb} = {}
     for _, tcb in pairs(stack.tcbs) do
-      if tcb.listener == self.port and not tcb.queued then tcb:reset("") end
+      if tcb.listener == self.port and not tcb.queued and stack:listener_at(tcb.source, self.port) == self then
+        mine[#mine + 1] = tcb
+      end
+    end
+    local addresses = self.addresses
+    if addresses == nil then
+      stack.listeners[self.port] = nil
+    else
+      for _, bytes in ipairs(addresses) do
+        stack.bound[bytes .. string.pack(">I2", self.port)] = nil
+        stack:hold(bytes, -1)
+      end
+    end
+    stack.depth = stack.depth + 1
+    for _, tcb in ipairs(mine) do
+      tcb:reset("")
     end
     for _, key in ipairs(self.queue) do
       local tcb = stack.tcbs[key]
@@ -587,6 +621,12 @@ local class Stack
   tcbs: mut {string: tcp.Tcb}
   --- Internal: see `tcbs`.
   listeners: mut {integer: Listener}
+  --- Internal: listeners of [`ListenOptions.addresses`], by an address's
+  --- bytes and the port's two; and how many of them, and of the
+  --- connections they took, hold each address.
+  bound: mut {string: Listener}
+  --- Internal: see `bound`.
+  held: mut {string: integer}
   --- Internal: how many connections are in TIME-WAIT, and the most
   --- there may be.
   mut time_waiting: integer
@@ -663,12 +703,17 @@ local class Stack
     local header, bad = Packet.parse(packet)
     if header == nil then return bad end
     local destination = header.destination
-    if destination ~= self.v4 and destination ~= self.v6 then return "not to this stack" end
+    local protocol = header.protocol
+    -- At an address a listener or a connection it took holds, TCP alone
+    -- is taken.
+    local foreign = destination ~= self.v4 and destination ~= self.v6
+    if foreign and (protocol ~= Packet.TCP or self.held[destination] == nil) then
+      return "not to this stack"
+    end
     local source = header.source
-    if source == self.v4 or source == self.v6 or martian(source) then
+    if source == self.v4 or source == self.v6 or self.held[source] ~= nil or martian(source) then
       return "from no peer's address"
     end
-    local protocol = header.protocol
     local payload = header.payload
     if protocol == Packet.TCP then
       if Packet.checksum(payload, Packet.pseudo(source, destination, Packet.TCP, #payload)) ~= 0 then
@@ -676,8 +721,7 @@ local class Stack
       end
       local segment, why = tcp.parse(payload)
       if segment == nil then return why end
-      self:take_tcp(source, destination, segment)
-      return ""
+      return self:take_tcp(source, destination, segment, foreign)
     elseif protocol == Packet.UDP then
       return self:take_udp(source, destination, payload)
     elseif protocol == Packet.ICMP and header.version == 4 then
@@ -733,13 +777,15 @@ local class Stack
   end
 
   --- Internal: routes a TCP segment to its connection or listener, or
-  --- refuses it.
-  function take_tcp(self, source: string, destination: string, s: tcp.Segment)
+  --- refuses it: "" where it was taken or refused, else why it was
+  --- dropped. `foreign` says `destination` is none of the stack's own,
+  --- but one held.
+  function take_tcp(self, source: string, destination: string, s: tcp.Segment, foreign: boolean): string
     local key = destination .. source .. string.pack(">I2I2", s.destination_port, s.source_port)
     local now = self.clock()
     local tcb = self.tcbs[key]
     if tcb ~= nil and tcb.state == "TIME-WAIT" and s.flags & tcp.SYN ~= 0 and s.flags & tcp.ACK == 0 and
-        self.listeners[s.destination_port] ~= nil and tcp.after(s.seq, tcb.rcv_nxt) then
+        self:listener_at(destination, s.destination_port) ~= nil and tcp.after(s.seq, tcb.rcv_nxt) then
       -- A new connection on the pair of ports TIME-WAIT holds, its
       -- sequence numbers past the old one's (RFC 9293 3.6.1); any other
       -- SYN is the old connection's, which TIME-WAIT answers.
@@ -748,19 +794,39 @@ local class Stack
     end
     if tcb ~= nil then
       tcb:input(s, now)
-      return
+      return ""
     end
-    local listener = self.listeners[s.destination_port]
+    local listener = self:listener_at(destination, s.destination_port)
     if listener ~= nil and s.flags & (tcp.SYN | tcp.ACK | tcp.RST) == tcp.SYN then
-      if listener.pending >= listener.backlog then return end
+      if listener.pending >= listener.backlog then return "a full backlog" end
       listener.pending = listener.pending + 1
       local made = tcp.accepted(self.link, key, destination, source, s, self.draw:int(0, 0xffffffff),
         self.options, now, s.destination_port)
-      if made.state ~= "CLOSED" then self.tcbs[key] = made end
-      return
+      if made.state ~= "CLOSED" then
+        self.tcbs[key] = made
+        if foreign then self:hold(destination, 1) end
+      end
+      return ""
     end
     local refusal = tcp.refusal(destination, source, s)
     if refusal ~= nil then self:send(Packet.ip(destination, source, Packet.TCP, refusal)) end
+    return ""
+  end
+
+  --- Internal: counts `by` more (or fewer) listeners or connections
+  --- holding `address` (its bytes), which is forgotten at none.
+  function hold(self, address: string, by: integer)
+    local held = (self.held[address] or 0) + by
+    if held > 0 then self.held[address] = held else self.held[address] = nil end
+  end
+
+  --- Internal: the listener that takes a connection to `destination`
+  --- (an address's bytes) at `port`, if any.
+  function listener_at(self, destination: string, port: integer): Listener?
+    local bound = self.bound[destination .. string.pack(">I2", port)]
+    if bound ~= nil then return bound end
+    if destination == self.v4 or destination == self.v6 then return self.listeners[port] end
+    return nil
   end
 
   --- The next packet the stack sends, waiting for one as long as
@@ -845,29 +911,72 @@ local class Stack
   end
 
   --- Listens for TCP connections at `port` (0 for one the stack chooses)
-  --- on every address of the stack. Nil and a [`Failure`] where the port
-  --- is taken.
+  --- on every address of the stack, or at `opts.addresses` alone. Nil
+  --- and a [`Failure`] where the port is taken there, or where
+  --- `opts.addresses` is empty, or one of them is not numeric, is the
+  --- stack's own, is none a peer could reach, or is given twice.
   function listen(self, port: integer, opts?: ListenOptions): (Listener) | (nil, Failure)
     opts = opts or {}
     if port < 0 or port > 65535 then error("netstack: a port is from 0 to 65535", 2) end
     Poll.checked_ns(opts.timeout_ns, "netstack", "timeout_ns", 2)
     if self.closed then return nil, Failure.new("netstack: the stack is closed") end
+    local addresses: mut {string}? = nil
+    local given = opts.addresses
+    if given ~= nil then
+      if #given == 0 then return nil, Failure.new("netstack: a listener's addresses are none") end
+      local list: mut {string} = {}
+      local seen: mut {string: boolean} = {}
+      for _, text in ipairs(given) do
+        local bytes = Packet.address(text)
+        if bytes == nil then
+          return nil, Failure.new("netstack: " .. text .. " is no numeric address")
+        end
+        if bytes == self.v4 or bytes == self.v6 then
+          return nil, Failure.new("netstack: " .. text .. " is the stack's own address: listen without addresses")
+        end
+        if martian(bytes) then
+          return nil, Failure.new("netstack: " .. text .. " is no address a peer could reach")
+        end
+        if seen[bytes] == true then
+          return nil, Failure.new("netstack: " .. text .. " is given twice")
+        end
+        seen[bytes] = true
+        list[#list + 1] = bytes
+      end
+      addresses = list
+    end
+    local function taken(p: integer): boolean
+      if addresses == nil then return self.listeners[p] ~= nil end
+      for _, bytes in ipairs(addresses) do
+        if self.bound[bytes .. string.pack(">I2", p)] ~= nil then return true end
+      end
+      return false
+    end
     if port == 0 then
-      local chosen = self:ephemeral(function(p: integer): boolean
-        return self.listeners[p] ~= nil
-      end)
+      local chosen = self:ephemeral(taken)
       if chosen == nil then return nil, Failure.new("netstack: no port is free") end
       port = chosen
     end
-    if self.listeners[port] ~= nil then
+    if taken(port) then
       return nil, Failure.new("netstack: TCP port " .. tostring(port) .. " is taken")
     end
-    local host = Packet.text(self.v4 or self.v6 or "")
+    local all: mut {Net.Address} = {}
+    for _, bytes in ipairs(addresses or { self.v4 or self.v6 or "" }) do
+      all[#all + 1] = Net.tcp(Packet.text(bytes), port)
+    end
     local listener: Listener = {
-      address = Net.tcp(host, port), stack = self, port = port, backlog = opts.backlog or 128,
-      limit = opts.timeout_ns, queue = {}, pending = 0, open = true, waiters = { set = {} },
+      address = all[1]!, all = all, addresses = addresses, stack = self, port = port,
+      backlog = opts.backlog or 128, limit = opts.timeout_ns, queue = {}, pending = 0, open = true,
+      waiters = { set = {} },
     }
-    self.listeners[port] = listener
+    if addresses == nil then
+      self.listeners[port] = listener
+    else
+      for _, bytes in ipairs(addresses) do
+        self.bound[bytes .. string.pack(">I2", port)] = listener
+        self:hold(bytes, 1)
+      end
+    end
     return listener
   end
 
@@ -973,7 +1082,14 @@ local class Stack
       tcb:reset("netstack: the stack is closed")
     end
     self:leave()
+    local listening: mut {Listener} = {}
     for _, listener in pairs(self.listeners) do
+      listening[#listening + 1] = listener
+    end
+    for _, listener in pairs(self.bound) do
+      listening[#listening + 1] = listener
+    end
+    for _, listener in ipairs(listening) do
       local _, _ = listener:close()
     end
     for _, socket in pairs(self.sockets) do
@@ -1014,7 +1130,7 @@ local function link_of(stack: Stack): tcp.Link
     established = function(key: string)
       local tcb = stack.tcbs[key]
       if tcb == nil then return end
-      local listener = stack.listeners[tcb.listener or -1]
+      local listener = stack:listener_at(tcb.source, tcb.listener or -1)
       if listener == nil then return end
       tcb.queued = true
       listener.queue[#listener.queue + 1] = key
@@ -1024,8 +1140,9 @@ local function link_of(stack: Stack): tcp.Link
       local tcb = stack.tcbs[key]
       if tcb == nil then return end
       stack.tcbs[key] = nil
+      if tcb.source ~= stack.v4 and tcb.source ~= stack.v6 then stack:hold(tcb.source, -1) end
       if tcb.passive and not tcb.queued then
-        local listener = stack.listeners[tcb.listener or -1]
+        local listener = stack:listener_at(tcb.source, tcb.listener or -1)
         if listener ~= nil then listener.pending = listener.pending - 1 end
       end
     end,
@@ -1093,7 +1210,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
       delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40),
     },
     draw = Rand.new(seed), out = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
-    listeners = {}, sockets = {}, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = { set = {} }, timer = nil, planned = nil, closed = false,
+    listeners = {}, bound = {}, held = {}, sockets = {}, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = { set = {} }, timer = nil, planned = nil, closed = false,
     link = UNLINKED,
   }
   stack.link = link_of(stack)

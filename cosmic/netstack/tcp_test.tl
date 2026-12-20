@@ -653,6 +653,30 @@ local function test_an_ack_older_than_the_window_moves_nothing()
   assert(tcb.snd_wnd == wnd, tostring(tcb.snd_wnd))
 end
 
+--- Window updates (RFC 5681 2: an ACK whose window moved is none) are
+--- no duplicate ACKs: three ACKs that each move the window while
+--- data is in flight draw no fast retransmit and leave cwnd whole.
+local function test_window_updates_are_no_duplicate_acks()
+  local b, conn, seq = handshaken()
+  local tcb = only_tcb(b)
+  assert(conn:write(payload(6000, 15)))
+  local sent = segments(b:packets())
+  assert(#sent >= 4, tostring(#sent))
+  local una, cwnd = tcb.snd_una, tcb.cwnd
+  for i = 1, 3 do
+    b:input(raw(A4, B4, 5000, 80, seq, una, tcp.ACK, 400 + i, ""))
+  end
+  assert(not tcb.recovering and tcb.dupacks == 0 and tcb.cwnd == cwnd, tostring(tcb.dupacks))
+  assert(#segments(b:packets()) == 0, "a window update drew a retransmission")
+  -- Three with the window unchanged are duplicates, and send again
+  -- what SND.UNA starts.
+  for _ = 1, 3 do
+    b:input(raw(A4, B4, 5000, 80, seq, una, tcp.ACK, 403, ""))
+  end
+  local again = segments(b:packets())
+  assert(tcb.recovering and #again >= 1 and again[1]!.seq == una, tostring(#again))
+end
+
 local function test_time_wait_takes_only_a_later_syn_and_no_reset()
   local w = wire()
   local client, server = connected(w, B4, 80)
