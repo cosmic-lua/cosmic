@@ -426,22 +426,28 @@ local function job_writes(workflow: Workflow, job: Job): boolean
 end
 
 --- The condition that holds a job to main, as one of the `&&` terms at
---- the top of its `if`: inside parentheses (`!(a && <it>)`) or beside a
---- `||` another term could widen it.
+--- the top of its `if`: not inside parentheses (`!(a && <it>)`), nor
+--- where a top-level `||` could widen it; quoted text is skipped.
 local MAIN_ONLY <const> = "github.ref == 'refs/heads/main'"
 
 local function held_to_main(condition?: string): boolean
-  if condition == nil or condition:find("||", 1, true) ~= nil then return false end
+  if condition == nil then return false end
   local text = condition:match("^%s*%${{%s*(.-)%s*}}%s*$") or condition
   local terms: mut {string} = {}
-  local depth, from = 0, 1
+  local depth, from, quoted = 0, 1, false
   local i = 1
   while i <= #text do
     local c = text:sub(i, i)
-    if c == "(" then
+    if c == "'" then
+      quoted = not quoted
+    elseif quoted then
+      -- A parenthesis or an operator inside a string is no part of the expression.
+    elseif c == "(" then
       depth = depth + 1
     elseif c == ")" then
       depth = depth - 1
+    elseif depth == 0 and text:sub(i, i + 1) == "||" then
+      return false
     elseif depth == 0 and text:sub(i, i + 1) == "&&" then
       terms[#terms + 1] = text:sub(from, i - 1)
       from = i + 2
@@ -465,6 +471,8 @@ local function test_held_to_main_reads_only_top_level_terms()
   assert(not held_to_main("!(always() && " .. MAIN_ONLY .. " && true)"))
   assert(not held_to_main("always() || " .. MAIN_ONLY))
   assert(not held_to_main("github.ref_name == 'main'"))
+  assert(held_to_main(MAIN_ONLY .. " && (inputs.a || inputs.b) && 'x)' != ''"))
+  assert(not held_to_main("'(' != '' && " .. MAIN_ONLY .. " || always()"))
 end
 
 --- What a step that names any of these takes is the branch's head, not
@@ -553,6 +561,19 @@ local function test_ci_images_refuses_the_weekly_reviews_branches()
     if branch == "weekly-review/**" then ignored = true end
   end
   assert(ignored, "ci-images.yml's push does not ignore weekly-review/**")
+  -- The two jobs build the same images: neither's matrix nor build step drifts from the other's.
+  local build, publish = assert(workflow.jobs["build"]), assert(workflow.jobs["publish"])
+  assert(Json.encode_any(build.strategy) == Json.encode_any(publish.strategy),
+    "ci-images.yml's build and publish build different matrices")
+  local function image_build(job: Job): string
+    for _, step in ipairs(job.steps) do
+      if step.run == "cosmic-ci image-build" then
+        return assert(Json.encode_any({ env = step.env, dir = step["working-directory"] }))
+      end
+    end
+    error("a ci-images.yml job runs no cosmic-ci image-build")
+  end
+  assert(image_build(build) == image_build(publish), "ci-images.yml's build and publish build differently")
   for name, job in pairs(workflow.jobs) do
     local writes = false
     for _, level in pairs(job.permissions or {}) do
