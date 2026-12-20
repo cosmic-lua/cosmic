@@ -801,8 +801,9 @@ local handshake: {string} = {
 
 --- How to start this very program with `args` after it, skipping its
 --- launcher as `cosmic test` starts a worker: [`Child.relaunch_command`]
---- with `opts`, the startup test's handshake taken out of the
---- environment it hands the child.
+--- with `opts` and no source run's script, so a fixture script that calls
+--- this starts cosmic and not itself, the startup test's handshake taken
+--- out of the environment it hands the child.
 ---
 --- What the launcher does, a program started this way never sees: it
 --- makes no core cache under XDG_CACHE_HOME or HOME, nor checks the one
@@ -841,7 +842,7 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
     }
   end
   -- Required here: a worker loads this before cosmic.child is in its store.
-  local argv, options = require("cosmic.child").relaunch_command(args, given)
+  local argv, options = require("cosmic.child").relaunch_command(args, given, false)
   if argv == nil then
     error("test: cosmic: " .. tostring(options), 2)
   end
