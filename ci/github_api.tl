@@ -11,6 +11,9 @@
 --- to the one origin GitHub takes release assets on ([`GithubApi.upload`]):
 --- a download takes the API's redirect by hand and fetches its `Location`
 --- without it, since that URL is a signed link to another host.
+-- TODO: call cosmic.github's release calls (latest_release, release_by_tag, download_asset, create_release,
+-- upload_asset, delete_asset, publish_release) in place of this client's own, once ci/cosmic-driver.pin names a
+-- release that holds them.
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local type Failure = require("cosmic.failure")
