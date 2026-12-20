@@ -179,7 +179,7 @@ end
 --- database through, which `env` names, so a child stays on the file this
 --- process checked and never opens the path again. Append the
 --- child's own arguments to `argv`, add `env` to its environment, and
---- pass `fds` to [`Child.start`]; [`Child.relaunch_command`] does all of
+--- pass `fds` to [`Child.start`]; [`Proc.relaunch_command`] does all of
 --- that. Returns nil and a [`Failure`] when this process cannot start
 --- again: [`Proc.NO_ARTIFACT`] for a native start, a
 --- core run with no artifact, which a caller may take for the absence it
@@ -211,6 +211,79 @@ function Proc.relaunch(): (Proc.Relaunch) | (nil, Failure)
   end
   cached.relaunch = relaunch
   return relaunch
+end
+
+--- The command line, environment, descriptors and directory that start
+--- this same program again with `words` after it, past its launcher
+--- ([`Proc.relaunch`]): the relaunch's `argv`, then under a source run its
+--- `script`, then `words`. With no artifact to relaunch
+--- ([`Proc.NO_ARTIFACT`]) the program is as [`Proc.executable`] names it.
+--- With `script` false a source run's script is left out, and the command
+--- starts cosmic itself, whose verbs a script drives (a script that starts
+--- this program for a verb would otherwise start itself).
+---
+--- The environment is a copy of `env` or, where it is nil, of the whole of
+--- this process's (a child given none inherits them, and nothing can be
+--- added to an inherited environment), with the relaunch's added. The
+--- descriptors are a copy of `fds` with the relaunch's beside them, as
+--- [`Child.Options.fds`] takes them; `fds` naming a number the relaunch
+--- hands the child its artifact, core or database as raises. The
+--- directory is the relaunch's `cwd` where the script leads the words, so
+--- the child runs the same file in the same tree, and nil otherwise.
+--- [`Child.relaunch_command`] makes [`Child.Options`] of these.
+---
+--- Returns nil and a [`Failure`] of kind "system" where this program's
+--- executable or core cannot be reopened, as [`Proc.relaunch`] does.
+--- @param words the words after the program (and a source run's script)
+--- @param env the child's environment before the relaunch's is added; nil for this process's
+--- @param fds the child's descriptors before the relaunch's are added
+--- @param script false to leave a source run's script out
+--- @return the command line, environment, descriptors and directory to start the child with
+function Proc.relaunch_command(words: {string}, env?: {string:string}, fds?: {integer:integer | string},
+                               script?: boolean): ({string}, {string:string}, {integer:integer | string}, string?) | (nil, Failure)
+  local relaunch, trouble = Proc.relaunch()
+  if relaunch == nil and trouble.message ~= Proc.NO_ARTIFACT then
+    return nil, trouble
+  end
+  local argv: mut {string} = {}
+  if relaunch ~= nil then
+    for _, word in ipairs(relaunch.argv) do
+      argv[#argv + 1] = word
+    end
+  else
+    local executable, why = Proc.executable()
+    if executable == nil then return nil, why end
+    argv[1] = executable
+  end
+  local file = if relaunch ~= nil and script ~= false then relaunch.script else nil end
+  if file ~= nil then
+    argv[#argv + 1] = file
+  end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
+  local merged_env: mut {string:string} = {}
+  for name, value in pairs(env or Env.all()) do
+    merged_env[name] = value
+  end
+  local merged_fds: mut {integer:integer | string} = {}
+  for number, fd in pairs(fds or {}) do
+    merged_fds[number] = fd
+  end
+  if relaunch == nil then
+    return argv, merged_env, merged_fds, nil
+  end
+  for name, value in pairs(relaunch.env) do
+    merged_env[name] = value
+  end
+  for number, fd in pairs(relaunch.fds) do
+    if merged_fds[number] ~= nil then
+      error("proc: relaunch_command: descriptor " .. tostring(number) ..
+          " is the one the relaunch hands the program its artifact, core or database as", 2)
+    end
+    merged_fds[number] = fd
+  end
+  return argv, merged_env, merged_fds, if file ~= nil then relaunch.cwd else nil end
 end
 
 -- The search list `find` uses when PATH is unset, as execvp does.

@@ -66,7 +66,6 @@ local errors = require("internal.cosmic.errors")
 local TestPolicy = require("internal.cosmic.test_policy")
 -- What `cosmic` and `environment` take: every worker loads these
 -- already, and internal/build/harness_epoch.tl's `library` names each.
-local Env = require("cosmic.env")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local type Child = require("cosmic.child")
@@ -800,10 +799,14 @@ local handshake: {string} = {
 }
 
 --- How to start this very program with `args` after it, skipping its
---- launcher as `cosmic test` starts a worker: [`Child.relaunch_command`]
---- with `opts` and no source run's script, so a fixture script that calls
---- this starts cosmic and not itself, the startup test's handshake taken
---- out of the environment it hands the child.
+--- launcher as `cosmic test` starts a worker: [`Proc.relaunch_command`]
+--- with no source run's script, so a fixture script that calls this
+--- starts cosmic and not itself. The options are a copy of `opts` with
+--- what that call answers as `env` and `fds`, the startup test's
+--- handshake taken out of `env`. Under `opts.policy` or `opts.layers` the
+--- command line is the one a held start takes, as
+--- [`Child.relaunch_command`] says: [`Proc.executable`] and `args`, no
+--- `env`, and `opts.fds` alone.
 ---
 --- What the launcher does, a program started this way never sees: it
 --- makes no core cache under XDG_CACHE_HOME or HOME, nor checks the one
@@ -821,31 +824,53 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
   -- -1 is Child.FOREVER, which a worker loading this cannot read: cosmic.child
   -- is not in its store before the test runs. A test's runner bounds it.
   local given: Child.Options = opts or { timeout_ns = -1 }
-  if given.policy == nil and given.layers == nil then
-    -- The handshake out of a copy, the caller's own left as it was: the
-    -- options a start takes hold a view of `env`, which nothing writes.
-    -- Field by field, as a record has no copy that keeps its type; a field
-    -- [`Child.Options`] gains is copied here too.
-    local env: mut {string:string} = {}
-    for name, value in pairs(given.env or Env.all()) do
-      env[name] = value
+  -- A start with layers is held as one with a policy is.
+  local held = given.policy ~= nil or given.layers ~= nil
+  if held and given.env ~= nil then
+    error("test: cosmic: env beside a policy: the policy's env and set_env are the " ..
+        "child's whole environment", 2)
+  end
+  local argv: {string}
+  local env: mut {string:string}?
+  local fds: {integer:integer | string}
+  if held then
+    -- The relaunch's own words and descriptors are the held start's to add.
+    local lead: mut {string} = { assert(Proc.executable()) }
+    for _, word in ipairs(args) do
+      lead[#lead + 1] = word
+    end
+    argv = lead
+    local copied: mut {integer:integer | string} = {}
+    for number, fd in pairs(given.fds or {}) do
+      copied[number] = fd
+    end
+    fds = copied
+  else
+    local found_argv, found_env, found_fds = Proc.relaunch_command(args, given.env, given.fds, false)
+    if found_argv == nil then
+      error("test: cosmic: " .. tostring(found_env), 2)
+    end
+    argv = found_argv
+    local fresh: mut {string:string} = {}
+    for name, value in pairs(found_env) do
+      fresh[name] = value
     end
     for _, name in ipairs(handshake) do
-      env[name] = nil
+      fresh[name] = nil
     end
-    given = {
-      env = env, fds = given.fds, cwd = given.cwd, stdin = given.stdin, input = given.input,
-      stdout = given.stdout, stderr = given.stderr, capture_limit = given.capture_limit,
-      process_group = given.process_group, ends_with_parent = given.ends_with_parent, timeout_ns = given.timeout_ns,
-      grace_ns = given.grace_ns, sandbox = given.sandbox, credentials = given.credentials, relay_log = given.relay_log,
-      tailscale = given.tailscale,
-    }
+    env = fresh
+    fds = found_fds
   end
-  -- Required here: a worker loads this before cosmic.child is in its store.
-  local argv, options = require("cosmic.child").relaunch_command(args, given, false)
-  if argv == nil then
-    error("test: cosmic: " .. tostring(options), 2)
-  end
+  -- Field by field: a record has no copy that keeps its type. A field
+  -- [`Child.Options`] gains is copied here too.
+  local options: Child.Options = {
+    env = env, fds = fds, cwd = given.cwd, stdin = given.stdin, input = given.input,
+    stdout = given.stdout, stderr = given.stderr, capture_limit = given.capture_limit,
+    process_group = given.process_group, ends_with_parent = given.ends_with_parent, timeout_ns = given.timeout_ns,
+    grace_ns = given.grace_ns,
+    sandbox = given.sandbox, credentials = given.credentials, policy = given.policy, layers = given.layers,
+    relay_log = given.relay_log, tailscale = given.tailscale,
+  }
   return { argv = argv, options = options }
 end
 
