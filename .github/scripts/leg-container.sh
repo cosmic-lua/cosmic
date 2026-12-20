@@ -21,15 +21,16 @@
 # $RUNNER_TEMP/leg/tmp (see below); --init puts a
 # reaper at PID 1, as the job's container had. It runs on Docker's
 # default bridge network, as a job container's network of its own
-# would, with nothing else on it. Beside it, `cosmic-leg-admin` runs the
-# same image with the same options and binds, and CAP_SYS_ADMIN (see
-# below). ci.yml removes both (`docker rm -f cosmic-leg
-# cosmic-leg-admin`) before the job's last step.
+# would, with nothing else on it. The first `leg-shell --admin` starts
+# `cosmic-leg-admin` beside it: the same image with the same options and
+# binds, and CAP_SYS_ADMIN (see below). ci.yml removes both (`docker rm
+# -f cosmic-leg cosmic-leg-admin`) before the job's last step.
 #
 # `leg-shell SCRIPT`, a step's shell (`leg-shell {0}`), runs `sh -e
 # SCRIPT` in the container as `runner`, the unprivileged builder a
 # step creates first; `--root` runs it as root, for that step;
-# `--admin` runs it as root in `cosmic-leg-admin`, for the root tests alone. It runs
+# `--admin` runs it as root in `cosmic-leg-admin`, for the root tests
+# alone. It runs
 # where the step does (its working-directory), and passes the step's
 # variables whose names the runner, the job or the driver use --
 # GITHUB_*, RUNNER_*, COSMIC_*, CI, TARGET, XDG_CACHE_HOME -- as a job
@@ -46,6 +47,17 @@ set -eu
 
 container=cosmic-leg
 state=$RUNNER_TEMP/leg
+
+# Starts the leg's image as the container `$1`, with the options `start`
+# says why of, and more (`--cap-add SYS_ADMIN` for the admin container).
+run_container() {
+  name=$1
+  shift
+  docker run -d --name "$name" --init --security-opt systempaths=unconfined \
+    --security-opt "seccomp=$RUNNER_TEMP/seccomp.json" --security-opt apparmor=cosmic-leg "$@" \
+    -v "$(dirname "$GITHUB_WORKSPACE"):$(dirname "$GITHUB_WORKSPACE")" -v "$RUNNER_TEMP:$RUNNER_TEMP" \
+    -v "$state/tmp:/tmp" --entrypoint tail "$(cat "$state/image")" -f /dev/null >/dev/null
+}
 
 if [ "${1-}" = start ]; then
   [ $# -eq 2 ] || { echo "usage: leg-container.sh start IMAGE" >&2; exit 2; }
@@ -64,7 +76,6 @@ if [ "${1-}" = start ]; then
   docker logout ghcr.io
   [ "$pulled" -eq 0 ] || exit "$pulled"
   mkdir -p "$state/bin"
-  work=$(dirname "$GITHUB_WORKSPACE")
   # What spawn's sandbox needs of the host and the container, each said
   # in ci.yml's comment on the platform job's sandbox: the host's
   # restriction of unprivileged user namespaces off, a seccomp profile
@@ -132,21 +143,15 @@ PROFILE
   # namespace, which is the host's user namespace's: it needs CAP_SYS_ADMIN
   # there (EPERM without, the root tests' run 2026-12-20). So the root
   # tests (.github/scripts/root-tests.sh) run in a second container,
-  # `cosmic-leg-admin`, which holds it, and every other step in
-  # `cosmic-leg`, which does not: in cosmic-leg-admin root is near the
+  # `cosmic-leg-admin`, which holds it and which their step starts
+  # (`leg-shell --admin`), so no other job has one; every other step runs
+  # in `cosmic-leg`, which does not. In cosmic-leg-admin root is near the
   # host's own root, on pull requests too (Will chose that, 2026-12-20),
   # which the job's ephemeral runner bounds.
   mkdir -p "$state/tmp"
   chmod 1777 "$state/tmp"
-  for name in "$container" "$container-admin"; do
-    admin=
-    [ "$name" = "$container" ] || admin='--cap-add SYS_ADMIN'
-    # shellcheck disable=SC2086 # $admin is one option or none.
-    docker run -d --name "$name" --init --security-opt systempaths=unconfined \
-      --security-opt "seccomp=$RUNNER_TEMP/seccomp.json" --security-opt apparmor=cosmic-leg $admin \
-      -v "$work:$work" -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$state/tmp:/tmp" \
-      --entrypoint tail "$image" -f /dev/null
-  done
+  printf '%s' "$image" > "$state/image"
+  run_container "$container"
   # What a later step's PATH adds to this one's is what the steps
   # between added to the job's; the image's own follows it in the
   # container (see above).
@@ -161,7 +166,12 @@ fi
 user=runner
 case ${1-} in
   --root) user=root; shift ;;
-  --admin) user=root; container=$container-admin; shift ;;
+  --admin)
+    user=root
+    container=$container-admin
+    shift
+    docker inspect "$container" >/dev/null 2>&1 || run_container "$container" --cap-add SYS_ADMIN
+    ;;
 esac
 [ $# -eq 1 ] || { echo "usage: leg-shell [--root | --admin] SCRIPT" >&2; exit 2; }
 script=$1
