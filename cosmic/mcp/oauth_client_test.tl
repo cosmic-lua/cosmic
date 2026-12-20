@@ -269,7 +269,7 @@ local function test_a_sign_in_that_never_comes_back_times_out()
   end))
 end
 
---- A sign-in wait ends at its time even while a connection that sends nothing holds the listener past it, and a
+--- A sign-in wait ends at its time even where a connection that sends nothing was accepted just before it, and a
 --- call whose task is cancelled while it waits fails saying so.
 local function test_a_sign_in_wait_ends_at_its_time_or_its_cancel()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
@@ -295,8 +295,11 @@ local function test_a_sign_in_wait_ends_at_its_time_or_its_cancel()
     assert(none == nil and why.message:find("no sign-in came back in time", 1, true) ~= nil, tostring(why))
     assert(Clock.monotonic_ns() - started_ns < Clock.seconds(5), "the wait outlived its time")
     assert(assert(idle[1]):close())
+    -- open is called just before the wait, with no yield between.
+    local shown = false
     local cancelled = Client.http(base .. "/mcp", { timeout_ns = WAIT, oauth = { client_id = "test-client",
       timeout_ns = WAIT, wait_ns = WAIT, open = function(_: string): (true) | (nil, Failure)
+        shown = true
         return true
       end } })
     local ended: mut {Failure} = {}
@@ -304,11 +307,9 @@ local function test_a_sign_in_wait_ends_at_its_time_or_its_cancel()
       local _, call_why = cancelled:call("read", {})
       if call_why ~= nil then ended[#ended + 1] = call_why end
     end)
-    for _ = 1, 5000 do
-      if seen.signins > 0 or #ended > 0 then break end
-      assert(Clock.sleep(Clock.ms(1)))
+    while not shown and #ended == 0 do
+      assert(Clock.sleep(0))
     end
-    assert(Clock.sleep(Clock.ms(50)))
     caller:cancel()
     local _, _ = caller:join(WAIT)
     local said = assert(ended[1], "the cancelled call did not end")
