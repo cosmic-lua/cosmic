@@ -439,6 +439,31 @@ local function test_goaway_lets_the_streams_before_it_finish()
   assert(ended, "the client did not close the connection after its last stream")
 end
 
+--- A server's own bytes in a failure (a bad `:status`, GOAWAY's debug
+--- data) carry no control byte, so none reaches a terminal or a log as is.
+local function test_a_servers_bytes_in_a_failure_hold_no_control_bytes()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    respond(p, f.stream, { { ":status", "\27[31m\r\nX-Forged: 1" } }, true)
+    next_of(p, H2.RST_STREAM)
+    local _, again = read_request(p)
+    assert(again.stream == 3)
+    send(p, H2.GOAWAY, 0, 0, string.pack(">I4I4", 1, H2.NO_ERROR) .. "\27[2J\r\nforged line\\x41\u{202e}" .. ("d"):rep(300))
+    -- The client, with no stream left, ends the connection.
+    local last, why = p.frames:next()
+    assert(last == false, tostring(why))
+  end, function(client: H2.Client)
+    local bad, why = client:request({ method = "GET", path = "/1", authority = "a" })
+    assert(bad == nil and why.message:find("%c") == nil and why.message:find("\\x1b", 1, true) ~= nil,
+      ("%q"):format(why!.message))
+    local refused, goaway = client:request({ method = "GET", path = "/3", authority = "a" })
+    assert(refused == nil and goaway.message:find("%c") == nil and goaway.message:find("forged line\\x5cx41\\xe2\\x80\\xaeddd", 1, true) ~= nil and
+        goaway.message:find(("d"):rep(150) .. "...;", 1, true) ~= nil and not goaway.message:find(("d"):rep(201), 1, true),
+      ("%q"):format(goaway!.message))
+  end, { huffman = "never" })
+end
+
 --- A header block split over HEADERS and CONTINUATION frames reads as
 --- one, both ways; trailers come after the body.
 local function test_continuation_and_trailers()

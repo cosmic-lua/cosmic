@@ -229,7 +229,7 @@ end
 function Noise.check_mac1(message: string, mac1_key: string): boolean
   local n = #message
   if n < 32 then return false end
-  return mac(mac1_key, message:sub(1, n - 32)) == message:sub(n - 31, n - 16)
+  return Hash.equal(mac(mac1_key, message:sub(1, n - 32)), message:sub(n - 31, n - 16))
 end
 
 --- The cookie of `source` (the bytes naming where a message came from)
@@ -242,7 +242,7 @@ end
 function Noise.check_mac2(message: string, cookie: string): boolean
   local n = #message
   if n < 32 then return false end
-  return mac(cookie, message:sub(1, n - 16)) == message:sub(n - 15, n)
+  return Hash.equal(mac(cookie, message:sub(1, n - 16)), message:sub(n - 15, n))
 end
 
 --- A cookie reply to `message`, a handshake message whose sender chose

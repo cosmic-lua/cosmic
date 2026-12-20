@@ -677,6 +677,30 @@ local function test_time_wait_takes_only_a_later_syn_and_no_reset()
   assert(fresh ~= waiting and fresh.state == "SYN-RECEIVED")
 end
 
+local function test_a_syn_sent_again_does_not_hold_a_half_open_connection()
+  local clock: mut {integer} = { 1000000000 }
+  local b = assert(Netstack.new({ addresses = { B4 }, seed = 2, clock = function(): integer
+    return clock[1]!
+  end }))
+  local listener = assert(b:listen(80, { backlog = 1 }))
+  b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
+  assert(segments(b:packets())[1]!.flags == tcp.SYN | tcp.ACK)
+  -- The peer sends its SYN again: the SYN-ACK goes again too.
+  b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
+  assert(segments(b:packets())[1]!.flags == tcp.SYN | tcp.ACK)
+  -- Re-sent every 0.9 s, faster than the timer: the timer still counts,
+  -- so the half-open connection ends after MAX_SYNS, as with no re-sends.
+  for _ = 1, 100 do
+    clock[1] = clock[1]! + 900 * 1000000
+    b:tick()
+    if count(b) == 0 then break end
+    b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
+    local _ = b:packets()
+  end
+  assert(count(b) == 0, "the half-open connection ended")
+  local _, _ = listener:close()
+end
+
 local function bench_bulk_transfer(b: Bench.B)
   local data = payload(1024 * 1024, 9)
   b.bytes = #data

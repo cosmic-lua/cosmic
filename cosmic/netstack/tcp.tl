@@ -767,9 +767,10 @@ local class Tcb
       return
     end
     if state == "SYN-RECEIVED" and flags & SYN ~= 0 and flags & ACK == 0 and seq == self.irs then
-      -- The peer's SYN again: our SYN-ACK was lost.
+      -- The peer's SYN again: our SYN-ACK was lost. Send it again, but
+      -- leave the retransmission timer running, so that a peer re-sending
+      -- its SYN cannot hold a half-open connection past MAX_SYNS.
       self.snd_nxt = self.iss
-      self.rto_at = nil
       self:output(now)
       return
     end
