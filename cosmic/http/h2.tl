@@ -151,6 +151,13 @@ local record H2
     mut first: integer
     --- See `chunks`.
     mut last: integer
+    --- DATA pieces under SMALL_CHUNK bytes that came after `last`, joined
+    --- into one chunk once they hold SMALL_CHUNK bytes or are read, so
+    --- that a window's worth of tiny frames is neither as many chunks nor
+    --- a join per frame.
+    mut small: mut {string}
+    --- The bytes in `small`.
+    mut small_bytes: integer
     --- The response's status, once `got_headers`.
     mut status: integer
     --- The response's fields, once `got_headers`.
@@ -171,6 +178,9 @@ local record H2
     mut content_length?: integer
     --- How many bytes of body came.
     mut received: integer
+    --- The header list bytes of the informational responses that came,
+    --- each field counted as its name and value lengths plus 32.
+    mut informational: integer
     --- The request's method: a HEAD's content-length says nothing of its body.
     method: string
     --- The task sending the request's body, while it runs: cancelled
@@ -322,6 +332,8 @@ local HEAD_BYTES <const> = 9
 local DEFAULT_WINDOW <const> = 1024 * 1024
 local DEFAULT_CONNECTION_WINDOW <const> = 16 * 1024 * 1024
 local DEFAULT_LIST_BYTES <const> = 256 * 1024
+--- Below this many bytes, a DATA frame's piece is held in `small`.
+local SMALL_CHUNK <const> = 4096
 --- How many bytes may wait to be written before a body's sender waits
 --- for them to go: the window alone could let a body queue a gigabyte.
 local QUEUED_MOST <const> = 256 * 1024
@@ -345,16 +357,32 @@ end
 
 local class FrameReader is H2.Frames
   reader: Stream.Reader
+  --- The bytes from `at` on are not yet read as frames.
   mut buffer: string
   mut at: integer
+  --- What came after `buffer`, not yet joined onto it: joined once enough
+  --- is held for a frame's head and again for its payload, so a server
+  --- that sends a byte at a time costs two joins per frame, not one per
+  --- byte.
+  mut pending: mut {string}
+  mut pending_bytes: integer
   mut max: integer
+
+  --- Joins what is pending onto what is left of `buffer`.
+  function join(self)
+    if #self.pending == 0 then return end
+    self.buffer = self.buffer:sub(self.at) .. table.concat(self.pending)
+    self.at = 1
+    self.pending, self.pending_bytes = {}, 0
+  end
 
   function next(self): (H2.Frame | false) | (nil, Failure)
     local need = HEAD_BYTES
     local length = -1
     while true do
-      local held = #self.buffer - self.at + 1
+      local held = #self.buffer - self.at + 1 + self.pending_bytes
       if length < 0 and held >= HEAD_BYTES then
+        self:join()
         length = string.unpack(">I3", self.buffer, self.at)
         if length > self.max then
           return nil, Failure.coded("h2: a frame of " .. String.counted(length, "byte") .. " is past the most, " .. tostring(self.max),
@@ -363,6 +391,7 @@ local class FrameReader is H2.Frames
         need = HEAD_BYTES + length
       end
       if held >= need and length >= 0 then
+        self:join()
         local at = self.at
         local kind, flags, stream = string.unpack(">BBI4", self.buffer, at + 3)
         local payload = self.buffer:sub(at + HEAD_BYTES, at + HEAD_BYTES + length - 1)
@@ -375,8 +404,8 @@ local class FrameReader is H2.Frames
         if held == 0 then return false end
         return nil, Failure.new("h2: the connection ended inside a frame")
       end
-      self.buffer = self.buffer:sub(self.at) .. chunk
-      self.at = 1
+      self.pending[#self.pending + 1] = chunk
+      self.pending_bytes = self.pending_bytes + #chunk
     end
   end
 
@@ -388,7 +417,7 @@ end
 --- The frames `reader` gives, each with a payload of at most `max_size`
 --- bytes (16384 when nil, the size every peer starts with).
 function H2.frames(reader: Stream.Reader, max_size?: integer): H2.Frames
-  local f: FrameReader = { reader = reader, buffer = "", at = 1, max = max_size or START_FRAME_SIZE }
+  local f: FrameReader = { reader = reader, buffer = "", at = 1, pending = {}, pending_bytes = 0, max = max_size or START_FRAME_SIZE }
   return f
 end
 
@@ -542,6 +571,14 @@ local class Connection
   end
 end
 
+--- Moves `x.small` into one chunk after `x.last`.
+local function settle_small(x: H2.Exchange)
+  if #x.small == 0 then return end
+  x.last = x.last + 1
+  x.chunks[x.last] = table.concat(x.small)
+  x.small, x.small_bytes = {}, 0
+end
+
 local class ResponseReader is Stream.Reader
   --- Internal: the stream's state. No caller reads or writes it.
   exchange: H2.Exchange
@@ -569,6 +606,7 @@ local class ResponseReader is Stream.Reader
     if self.closed then return nil, Failure.new("h2: the response is closed") end
     local x = self.exchange
     while true do
+      if x.first > x.last then settle_small(x) end
       local chunk = x.chunks[x.first]
       if chunk ~= nil then
         if max_bytes ~= nil and #chunk > max_bytes then
@@ -599,6 +637,7 @@ local class ResponseReader is Stream.Reader
       Steps.reset(self.client, x, H2.CANCEL, Failure.coded("h2: the response is closed", H2.CANCEL))
     end
     x.chunks, x.first, x.last = {}, 1, 0
+    x.small, x.small_bytes = {}, 0
     return true
   end
 
@@ -606,7 +645,7 @@ local class ResponseReader is Stream.Reader
   --- returned `false`; empty before then and where the server sent none.
   function trailers(self): {string: string}
     local x = self.exchange
-    if x.ended and x.first > x.last then return x.trailers end
+    if x.ended and x.first > x.last and #x.small == 0 then return x.trailers end
     return {}
   end
 
@@ -775,6 +814,16 @@ local function on_headers(c: Connection, x: H2.Exchange, fields: {Hpack.Field}, 
     if status < 200 then
       if end_stream then
         stream_error(c, x, H2.PROTOCOL_ERROR, "an informational response ends the stream")
+        return
+      end
+      -- Their sum is held to max_list as each one is: a server could
+      -- otherwise send them without end.
+      for _, field in ipairs(fields) do
+        x.informational = x.informational + #field.name + #field.value + 32
+      end
+      if x.informational > c.max_list then
+        stream_error(c, x, H2.PROTOCOL_ERROR,
+          "informational responses past " .. String.counted(c.max_list, "byte"))
       end
       return
     end
@@ -875,7 +924,16 @@ local function on_data(c: Connection, f: H2.Frame): Fault?
     stream_error(c, x, H2.PROTOCOL_ERROR, ("the body is longer than its content-length, %d"):format(limit))
     return nil
   end
-  if #data > 0 then
+  if #data > 0 and (x.method == "HEAD" or x.status == 204 or x.status == 304) then
+    stream_error(c, x, H2.PROTOCOL_ERROR, "a body on a response that has none, to " .. x.method .. " with status " .. tostring(x.status))
+    return nil
+  end
+  if #data > 0 and #data < SMALL_CHUNK then
+    x.small[#x.small + 1] = data
+    x.small_bytes = x.small_bytes + #data
+    if x.small_bytes >= SMALL_CHUNK then settle_small(x) end
+  elseif #data > 0 then
+    settle_small(x)
     x.last = x.last + 1
     x.chunks[x.last] = data
   end
@@ -1296,8 +1354,8 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
   end
   local x: H2.Exchange = {
     id = id, notifier = Poll.notifier(), send_window = c.peer_window, receive_window = c.window, unacked = 0,
-    chunks = {}, first = 1, last = 0, status = 0, headers = {}, trailers = {}, got_headers = false, ended = false,
-    sent_end = no_body, released = false, received = 0, method = request.method,
+    chunks = {}, first = 1, last = 0, small = {}, small_bytes = 0, status = 0, headers = {}, trailers = {}, got_headers = false, ended = false,
+    sent_end = no_body, released = false, received = 0, informational = 0, method = request.method,
   }
   c.streams[id] = x
   c.active = c.active + 1
