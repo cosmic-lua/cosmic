@@ -405,6 +405,8 @@ local class Socket
   derp_route: mut {string: Conn}
   --- When a frame last came over DERP, by region.
   derp_heard: mut {integer: integer}
+  --- How many datagrams each region's server rate dropped.
+  derp_dropped: mut {integer: integer}
   --- The latencies of the STUN rounds of the last 5 minutes.
   mut history: mut {Report}
   --- Internal: the endpoints.
@@ -1163,7 +1165,12 @@ local class Socket
         end
       else
         local item = table.remove(c.queue, 1)!
+        local before = client:drops()
         local ok, why = client:send(item[1]!, item[2]!)
+        local dropped = client:drops() - before
+        if dropped > 0 then
+          self.derp_dropped[c.region] = (self.derp_dropped[c.region] or 0) + dropped
+        end
         if not ok then
           if why.kind == "cancelled" then return end
           self:drop_client(c, client)
@@ -1351,6 +1358,19 @@ local class Socket
     return self.home
   end
 
+  --- How many datagrams this socket dropped, unsent, to keep to the rate
+  --- each DERP region's server set ([`cosmic.tailnet.derp.Client.drops`]), by region
+  --- id, since the socket was made. Magicsock does not fail over from a
+  --- region for it; a count that keeps growing names a server that
+  --- throttles this node.
+  function derp_drops(self): {integer: integer}
+    local copy: mut {integer: integer} = {}
+    for region, n in pairs(self.derp_dropped) do
+      copy[region] = n
+    end
+    return copy
+  end
+
   --- The UDP path `public`'s datagrams take alone now, `ip:port`; nil
   --- while they go over DERP.
   function path(self, public: string): string?
@@ -1504,7 +1524,7 @@ function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
   local s: Socket = {
     opts = opts, node_public = opts.node.public.bytes, disco_public = opts.disco.public.bytes, clock = clock,
     draw = Rand.new(seed), udp = udp, home = 0, derps = {}, peers = {}, by_disco = {}, by_addr = {}, shared = {},
-    derp_route = {}, derp_heard = {}, history = {}, current = {}, next_stun = clock(), next_clean = clock() + DERP_CLEAN_NS, call_waiting = {},
+    derp_route = {}, derp_heard = {}, derp_dropped = {}, history = {}, current = {}, next_stun = clock(), next_clean = clock() + DERP_CLEAN_NS, call_waiting = {},
     running = false, closed = false, tasks = {}, derp_map = nil, endpoints_at = nil, round = nil, wake = nil,
   }
   return s
