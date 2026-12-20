@@ -17,7 +17,8 @@
 # $GITHUB_WORKSPACE's parent and $RUNNER_TEMP at their host paths, so
 # the checkout, the caches the host restored, the runner's script and
 # file-command files (GITHUB_ENV, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY,
-# ...) are where a step and an action alike find them; --init puts a
+# ...) are where a step and an action alike find them, and its /tmp is
+# $RUNNER_TEMP/leg/tmp (see below); --init puts a
 # reaper at PID 1, as the job's container had. It runs on Docker's
 # default bridge network, as a job container's network of its own
 # would, with nothing else on it. ci.yml removes it (`docker rm -f
@@ -118,10 +119,11 @@ PROFILE
   # user is unprivileged for every step but the builder's creation, and
   # its /proc/sys is root's to write, as on the host.
   #
-  # /tmp is a directory of the host's, on its ext4: the image's own is on
-  # Docker's overlayfs, which refuses an idmapped mount (EINVAL, kernel
-  # 7.0, probed 2026-12-20), so every sandbox test that maps a test's
-  # scratch directory to the sandbox's user skipped on this leg.
+  # /tmp is a directory of the host's, on its ext4. The container's own
+  # /tmp is on Docker's overlayfs, which refuses an idmapped mount (EINVAL;
+  # probed on a hosted runner's kernel 7.0, 2026-12-20): with it, every
+  # sandbox test that maps a scratch directory to the sandbox's user
+  # skipped on this leg.
   mkdir -p "$state/tmp"
   chmod 1777 "$state/tmp"
   docker run -d --name "$container" --init --security-opt systempaths=unconfined \
