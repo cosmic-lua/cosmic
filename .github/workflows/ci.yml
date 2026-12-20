@@ -478,7 +478,7 @@
           name: "run the root caller's tests as root",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'suite')",
           "working-directory": ".",
-          shell: "leg-shell --root {0}",
+          shell: "leg-shell --admin {0}",
           run: "sh .github/scripts/root-tests.sh",
         },
         # The macOS leg's darwin-branch tests, which stand on no verdict
