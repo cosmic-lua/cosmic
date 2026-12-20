@@ -133,6 +133,11 @@ local class FakeSock is Tailnet.Sock
     return 1
   end
 
+  function derp_drops(self): {integer: integer}
+    local _ = self
+    return { [900] = 3 }
+  end
+
   function run(self)
     while not self.closed do
       local _, _ = Clock.sleep(Clock.ms(50))
@@ -419,6 +424,7 @@ local function test_one_node_serves_the_other_and_knows_who_asked()
         -- A listener of the system's at the node's own address is not the node's.
         local owned = tostring(wiki:owns(Net.tcp("100.64.0.1", 80)))
         got[#got + 1] = owned
+        assert(alice:derp_drops()[900] == 3)
         local alice_at = table.concat(alice:addresses(), " ")
         got[#got + 1] = alice_at
         local wiki_at = table.concat(wiki:addresses(), " ")
