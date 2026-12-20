@@ -223,6 +223,43 @@ local function test_relaunch_command_runs_a_source_run_s_script_again()
   end)
 end
 
+--- [`Child.relaunch_command`] copies every other option as the caller
+--- gave it and refuses a descriptor of the relaunch's; held, the
+--- command is [`Proc.executable`]'s, with no environment, the caller's
+--- descriptors alone and the script's directory.
+local function test_relaunch_command_copies_the_options_and_holds_a_policy_start()
+  local relaunch: Proc.Relaunch = { argv = { "/cache/core-x", "--artifact", "/a" },
+    env = { COSMIC_PORTABLE_ARTIFACT = "/a" }, fds = { [254] = 7 }, cwd = "/tree", script = "/tree/main.tl" }
+  relaunching(relaunch, function()
+    local sandbox: Child.Sandbox = { offline = true }
+    local credentials: Child.Credentials = { user = 1000 }
+    local given: Child.Options = { env = { A = "1" }, cwd = "/w", stdin = "stream", input = "bytes",
+      stdout = "capture", stderr = "stdout", fds = { [3] = 1 }, capture_limit = 9, process_group = false,
+      ends_with_parent = true, timeout_ns = Clock.ms(5), grace_ns = 3, sandbox = sandbox,
+      credentials = credentials, relay_log = 5 }
+    local _, opts = assert(Child.relaunch_command({}, given))
+    assert(opts.cwd == "/w" and opts.stdin == "stream" and opts.input == "bytes" and opts.stdout == "capture" and
+        opts.stderr == "stdout" and opts.capture_limit == 9 and opts.process_group == false and
+        opts.ends_with_parent == true and opts.timeout_ns == Clock.ms(5) and opts.grace_ns == 3 and
+        opts.sandbox == sandbox and opts.credentials == credentials and opts.relay_log == 5)
+    assert(assert(opts.env)["A"] == "1" and assert(opts.fds)[3] == 1 and assert(opts.fds)[254] == 7)
+    Test.raises(function()
+      local _, _ = Child.relaunch_command({}, { timeout_ns = -1, fds = { [254] = "capture" } })
+    end, "descriptor 254")
+    local policy: Sandbox.Policy = {}
+    local held, held_opts = assert(Child.relaunch_command({ "x" }, { timeout_ns = -1, policy = policy,
+      fds = { [254] = "capture" } }))
+    assert(table.concat(held, " ") == assert(Proc.executable()) .. " /tree/main.tl x", table.concat(held, " "))
+    assert(held_opts.env == nil and held_opts.cwd == "/tree" and held_opts.policy == policy)
+    assert(assert(held_opts.fds)[254] == "capture" and next(assert(held_opts.fds), 254) == nil)
+    local bare, bare_opts = assert(Child.relaunch_command({ "x" }, { timeout_ns = -1, policy = policy }, false))
+    assert(#bare == 2 and bare[2] == "x" and bare_opts.cwd == nil, table.concat(bare, " "))
+    Test.raises(function()
+      local _, _ = Child.relaunch_command({}, { timeout_ns = -1, policy = policy, env = {} })
+    end, "env beside a policy")
+  end)
+end
+
 --- With no artifact to relaunch the command line starts the executable,
 --- and the environment is the caller's or this process's whole; any
 --- other failure of [`Proc.relaunch`] is returned.

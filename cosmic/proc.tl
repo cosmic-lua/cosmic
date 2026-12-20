@@ -230,7 +230,13 @@ end
 --- hands the child its artifact, core or database as raises. The
 --- directory is the relaunch's `cwd` where the script leads the words, so
 --- the child runs the same file in the same tree, and nil otherwise.
---- [`Child.relaunch_command`] makes [`Child.Options`] of these.
+---
+--- With `held` true the command is the one a start under a policy takes,
+--- which relaunches the program itself ([`Child.start`]): the command line
+--- leads with [`Proc.executable`], the environment is nil (the policy's
+--- `env` and `set_env` are the child's whole environment, so an `env`
+--- beside it raises), and the descriptors are a copy of `fds` alone.
+--- [`Child.relaunch_command`] makes [`Child.Options`] of all this.
 ---
 --- Returns nil and a [`Failure`] of kind "system" where this program's
 --- executable or core cannot be reopened, as [`Proc.relaunch`] does.
@@ -238,15 +244,20 @@ end
 --- @param env the child's environment before the relaunch's is added; nil for this process's
 --- @param fds the child's descriptors before the relaunch's are added
 --- @param script false to leave a source run's script out
+--- @param held true for the command of a start under a policy
 --- @return the command line, environment, descriptors and directory to start the child with
 function Proc.relaunch_command(words: {string}, env?: {string:string}, fds?: {integer:integer | string},
-                               script?: boolean): ({string}, {string:string}, {integer:integer | string}, string?) | (nil, Failure)
+                               script?: boolean, held?: boolean): ({string}, {string:string}?, {integer:integer | string}, string?) | (nil, Failure)
+  if held == true and env ~= nil then
+    error("proc: relaunch_command: env beside a policy: the policy's env and set_env are the " ..
+        "child's whole environment", 2)
+  end
   local relaunch, trouble = Proc.relaunch()
   if relaunch == nil and trouble.message ~= Proc.NO_ARTIFACT then
     return nil, trouble
   end
   local argv: mut {string} = {}
-  if relaunch ~= nil then
+  if relaunch ~= nil and held ~= true then
     for _, word in ipairs(relaunch.argv) do
       argv[#argv + 1] = word
     end
@@ -262,28 +273,31 @@ function Proc.relaunch_command(words: {string}, env?: {string:string}, fds?: {in
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
   end
-  local merged_env: mut {string:string} = {}
-  for name, value in pairs(env or Env.all()) do
-    merged_env[name] = value
-  end
+  local cwd = if relaunch ~= nil and file ~= nil then relaunch.cwd else nil end
   local merged_fds: mut {integer:integer | string} = {}
   for number, fd in pairs(fds or {}) do
     merged_fds[number] = fd
   end
-  if relaunch == nil then
-    return argv, merged_env, merged_fds, nil
+  if held == true then
+    return argv, nil, merged_fds, cwd
   end
-  for name, value in pairs(relaunch.env) do
+  local merged_env: mut {string:string} = {}
+  for name, value in pairs(env or Env.all()) do
     merged_env[name] = value
   end
-  for number, fd in pairs(relaunch.fds) do
-    if merged_fds[number] ~= nil then
-      error("proc: relaunch_command: descriptor " .. tostring(number) ..
-          " is the one the relaunch hands the program its artifact, core or database as", 2)
+  if relaunch ~= nil then
+    for name, value in pairs(relaunch.env) do
+      merged_env[name] = value
     end
-    merged_fds[number] = fd
+    for number, fd in pairs(relaunch.fds) do
+      if merged_fds[number] ~= nil then
+        error("proc: relaunch_command: descriptor " .. tostring(number) ..
+            " is the one the relaunch hands the program its artifact, core or database as", 2)
+      end
+      merged_fds[number] = fd
+    end
   end
-  return argv, merged_env, merged_fds, if file ~= nil then relaunch.cwd else nil end
+  return argv, merged_env, merged_fds, cwd
 end
 
 -- The search list `find` uses when PATH is unset, as execvp does.

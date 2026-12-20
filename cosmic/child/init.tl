@@ -4625,23 +4625,15 @@ function Child.run(argv: {string}, opts: Options): (Result) | (nil, Failure)
 end
 
 --- How to start this same program again with `words` after it, as
---- [`Child.start`] and [`Child.run`] take it: the command line and a copy
---- of `opts` with the relaunch added, as [`Proc.relaunch_command`] makes
---- them, so the child skips the launcher and runs on the core, artifact or
---- database this process runs. Under a source run the script leads
---- `words`, and the child starts in the directory this program started in
---- where `opts.cwd` is nil, unless `script` is false. The copy's tables
---- are new except `env` and `fds`, which hold the relaunch's beside the
---- caller's.
----
---- Under `opts.policy` or `opts.layers` the command line is the one a
---- held start takes: [`Child.start`] relaunches the program itself, so
---- `argv` is [`Proc.executable`], the script and `words`, `env` is left
---- nil (the policy's own `env` and `set_env` are the child's whole
---- environment, so `opts.env` beside one raises), and `fds` is a copy of
---- `opts.fds` alone. A source run's directory is the policy's too, where
---- its relative grants resolve: name `opts.cwd` to have them resolve
---- elsewhere.
+--- [`Child.start`] and [`Child.run`] take it: the command line, and a
+--- copy of `opts` whose `env`, `fds` and `cwd` are what
+--- [`Proc.relaunch_command`] answers, held where `opts.policy` or
+--- `opts.layers` is set, so the child skips the launcher and runs on the
+--- core, artifact or database this process runs. Its other tables are the
+--- caller's own. Under a source run the script leads `words`, and the
+--- child starts in the directory this program started in where
+--- `opts.cwd` is nil, unless `script` is false; under a policy that
+--- directory is also where its relative grants resolve.
 ---
 ---     local argv, options = assert(Child.relaunch_command({ "serve" }, { timeout_ns = Child.FOREVER }))
 ---     local handle = assert(Child.start(argv, options))
@@ -4650,39 +4642,9 @@ end
 --- @param script false to leave a source run's script and its directory out
 --- @return the command line and options to hand [`Child.start`] or [`Child.run`]
 function Child.relaunch_command(words: {string}, opts: Options, script?: boolean): ({string}, Options) | (nil, Failure)
-  local argv: {string}
-  local env: {string:string}?
-  local fds: {integer:integer | string}
-  local cwd: string?
-  if opts.policy ~= nil or opts.layers ~= nil then
-    if opts.env ~= nil then
-      error("child: relaunch_command: env beside a policy: the policy's env and set_env are the " ..
-          "child's whole environment", 2)
-    end
-    -- The relaunch's own words and descriptors are the held start's to add.
-    local relaunch, trouble = Proc.relaunch()
-    if relaunch == nil and trouble.message ~= Proc.NO_ARTIFACT then return nil, trouble end
-    local executable, why = Proc.executable()
-    if executable == nil then return nil, why end
-    local held: mut {string} = { executable }
-    if relaunch ~= nil and script ~= false and relaunch.script ~= nil then
-      held[#held + 1] = relaunch.script
-      cwd = relaunch.cwd
-    end
-    for _, word in ipairs(words) do
-      held[#held + 1] = word
-    end
-    argv = held
-    local given: mut {integer:integer | string} = {}
-    for number, fd in pairs(opts.fds or {}) do
-      given[number] = fd
-    end
-    fds = given
-  else
-    local found_argv, found_env, found_fds, found_cwd = Proc.relaunch_command(words, opts.env, opts.fds, script)
-    if found_argv == nil then return nil, found_env end
-    argv, env, fds, cwd = found_argv, found_env, found_fds, found_cwd
-  end
+  local held = opts.policy ~= nil or opts.layers ~= nil
+  local argv, env, fds, cwd = Proc.relaunch_command(words, opts.env, opts.fds, script, held)
+  if argv == nil then return nil, env end
   -- Field by field: a record has no copy that keeps its type. A field
   -- [`Child.Options`] gains is copied here too.
   local options: Options = {

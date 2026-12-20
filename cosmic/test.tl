@@ -803,10 +803,8 @@ local handshake: {string} = {
 --- with no source run's script, so a fixture script that calls this
 --- starts cosmic and not itself. The options are a copy of `opts` with
 --- what that call answers as `env` and `fds`, the startup test's
---- handshake taken out of `env`. Under `opts.policy` or `opts.layers` the
---- command line is the one a held start takes, as
---- [`Child.relaunch_command`] says: [`Proc.executable`] and `args`, no
---- `env`, and `opts.fds` alone.
+--- handshake taken out of `env`; under `opts.policy` or `opts.layers`,
+--- the command a held start takes.
 ---
 --- What the launcher does, a program started this way never sees: it
 --- makes no core cache under XDG_CACHE_HOME or HOME, nor checks the one
@@ -826,31 +824,13 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
   local given: Child.Options = opts or { timeout_ns = -1 }
   -- A start with layers is held as one with a policy is.
   local held = given.policy ~= nil or given.layers ~= nil
-  if held and given.env ~= nil then
-    error("test: cosmic: env beside a policy: the policy's env and set_env are the " ..
-        "child's whole environment", 2)
+  local argv, found_env, fds = Proc.relaunch_command(args, given.env, given.fds, false, held)
+  if argv == nil then
+    error("test: cosmic: " .. tostring(found_env), 2)
   end
-  local argv: {string}
   local env: mut {string:string}?
-  local fds: {integer:integer | string}
-  if held then
-    -- The relaunch's own words and descriptors are the held start's to add.
-    local lead: mut {string} = { assert(Proc.executable()) }
-    for _, word in ipairs(args) do
-      lead[#lead + 1] = word
-    end
-    argv = lead
-    local copied: mut {integer:integer | string} = {}
-    for number, fd in pairs(given.fds or {}) do
-      copied[number] = fd
-    end
-    fds = copied
-  else
-    local found_argv, found_env, found_fds = Proc.relaunch_command(args, given.env, given.fds, false)
-    if found_argv == nil then
-      error("test: cosmic: " .. tostring(found_env), 2)
-    end
-    argv = found_argv
+  if found_env ~= nil then
+    -- A copy to write: the answer is a view.
     local fresh: mut {string:string} = {}
     for name, value in pairs(found_env) do
       fresh[name] = value
@@ -859,7 +839,6 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
       fresh[name] = nil
     end
     env = fresh
-    fds = found_fds
   end
   -- Field by field: a record has no copy that keeps its type. A field
   -- [`Child.Options`] gains is copied here too.
