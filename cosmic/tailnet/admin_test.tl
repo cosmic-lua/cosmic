@@ -182,7 +182,7 @@ local function test_services_are_defined_and_approved()
   local client = fake({
     { status = 200, body = stored },
     { status = 200, body = '{"vipServices": [' .. stored .. ']}' },
-    { status = 200, body = '{"hosts": [{"stableNodeID": "nMACK", "approvalLevel": "not-approved"}]}' },
+    { status = 200, body = '{"hosts": [{"nodeId": "nMACK", "approvalLevel": "not-approved", "configured": "ready"}]}' },
     { status = 200, body = '{"approved": true, "autoApproved": false}' },
   }, sent, true)
   local service = assert(Admin.put_service(client, { name = "svc:hub-nts", ports = { "tcp:443" }, tags = { "tag:hub" },
@@ -194,7 +194,8 @@ local function test_services_are_defined_and_approved()
   local all = assert(Admin.services(client))
   assert(#all == 1 and all[1]!.name == "svc:hub-nts")
   local hosts = assert(Admin.service_hosts(client, "svc:hub-nts"))
-  assert(#hosts == 1 and hosts[1]!.id == "nMACK" and hosts[1]!.approval == "not-approved")
+  assert(#hosts == 1 and hosts[1]!.id == "nMACK" and hosts[1]!.approval == "not-approved" and
+      hosts[1]!.configured == "ready")
   assert(Admin.approve_service(client, "svc:hub-nts", "nMACK", true))
   assert(sent[4]!.url == API .. "/tailnet/-/services/svc:hub-nts/device/nMACK/approved", sent[4]!.url)
   -- `classical` reaches every request.
