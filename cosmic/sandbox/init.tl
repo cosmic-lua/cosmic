@@ -735,8 +735,9 @@ local function held_again()
 end
 
 --- Records `merged`, which [`Sandbox.restrict`] just held this process
---- to, with `extra` grants beside its own, each relative path made
---- absolute against the directory it was opened from.
+--- to (its paths, caps, calls and limits), with `extra` grants beside its
+--- own, each relative path made absolute against the directory it was
+--- opened from.
 local function record_held(merged: Sandbox.Policy, extra: {Sandbox.Path})
   local cwd, _ = sys.getcwd()
   local grants: mut {Sandbox.Grant} = {}
@@ -746,6 +747,11 @@ local function record_held(merged: Sandbox.Policy, extra: {Sandbox.Path})
       if path:sub(1, 1) ~= "/" and cwd ~= nil then path = cwd .. "/" .. path end
       grants[#grants + 1] = { path = path, letters = grant.letters, from = grant.from }
     end
+  end
+  for _, cap in ipairs(rules.caps(merged)) do
+    local path = cap.at_most
+    if path:sub(1, 1) ~= "/" and cwd ~= nil then path = cwd .. "/" .. path end
+    grants[#grants + 1] = { at_most = path, letters = cap.letters }
   end
   for _, promise in ipairs(rules.calls(merged)) do
     grants[#grants + 1] = { calls = promise }

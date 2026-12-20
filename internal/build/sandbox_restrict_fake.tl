@@ -4,6 +4,7 @@
 
 local Steps = require("cosmic.fake.steps")
 local process = require("internal.cosmic.process")
+local sys = require("cosmic.sys")
 
 --- Each case, handed the words past its name.
 local cases: {string:function({string}): integer} = {
@@ -17,6 +18,18 @@ local cases: {string:function({string}): integer} = {
   mdwe = function(_: {string}): integer
     local bits, why = process.mdwe()
     return Steps.print(if bits ~= nil then tostring(bits) else "none: " .. why end) or 0
+  end,
+  -- In directory `words[1]`, restricts itself to `words[2]` with `rwc` and the relative grant `words[3]` with `r`
+  -- (the kernel's restriction itself: [`Sandbox.restrict`] names every path absolute first), and says
+  -- `restrict=<done> <why>`; where it held, cats `words[4]`.
+  ["restrict-relative"] = function(words: {string}): integer
+    local moved, moved_why = sys.chdir(words[1]!)
+    if not moved then return Steps.fail("chdir", moved_why) end
+    local done, why = process.restrict_self({ grants = { { path = words[2]!, access = "rwc" },
+      { path = words[3]!, access = "r" } }, promises = {}, rlimits = {} }, {})
+    local said = Steps.print("restrict=" .. tostring(done) .. " " .. tostring(why))
+    if said ~= nil or not done then return said or 0 end
+    return Steps.cat(words[4]!) or 0
   end,
 }
 
