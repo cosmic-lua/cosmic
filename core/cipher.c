@@ -250,12 +250,21 @@ static int cipher_seal (lua_State *L) {
   size_t aad_length = 0;
   const unsigned char *aad =
       (const unsigned char *)luaL_optlstring(L, 5, "", &aad_length);
-  size_t size = length + TAG_LENGTH;
-  unsigned char *sealed = lua_newuserdatauv(L, size, 0);
+  size_t prefix_length = 0;
+  const char *prefix = luaL_optlstring(L, 6, "", &prefix_length);
   if (aead->algorithm == NULL) {
     luaL_argcheck(L, aad_length == 0, 5, "xsalsa20-poly1305 takes no aad");
+  }
+  size_t size = length + TAG_LENGTH;
+  luaL_argcheck(L, size <= SIZE_MAX - prefix_length, 6, "the prefix and message are too long");
+  /* The prefix goes first in the same userdata, so that the caller
+   * joins no header to the message. */
+  unsigned char *out = lua_newuserdatauv(L, prefix_length + size, 0);
+  memcpy(out, prefix, prefix_length);
+  unsigned char *sealed = out + prefix_length;
+  if (aead->algorithm == NULL) {
     secretbox_seal(sealed, plaintext, length, key, nonce);
-    lua_pushlstring(L, (const char *)sealed, size);
+    lua_pushlstring(L, (const char *)out, prefix_length + size);
     return 1;
   }
   size_t sealed_length = 0;
@@ -272,7 +281,7 @@ static int cipher_seal (lua_State *L) {
      * out of memory or refusing what it advertises */
     return luaL_error(L, "cipher: sealing failed");
   }
-  lua_pushlstring(L, (const char *)sealed, sealed_length);
+  lua_pushlstring(L, (const char *)out, prefix_length + sealed_length);
   return 1;
 }
 
@@ -280,15 +289,20 @@ static int cipher_open (lua_State *L) {
   const unsigned char *key;
   const unsigned char *nonce;
   const struct aead *aead = checked_aead(L, &key, &nonce);
-  size_t length;
-  const unsigned char *sealed =
-      (const unsigned char *)luaL_checklstring(L, 4, &length);
+  size_t whole;
+  const unsigned char *message =
+      (const unsigned char *)luaL_checklstring(L, 4, &whole);
   size_t aad_length = 0;
   const unsigned char *aad =
       (const unsigned char *)luaL_optlstring(L, 5, "", &aad_length);
+  lua_Integer from = luaL_optinteger(L, 6, 1);
+  luaL_argcheck(L, from >= 1 && (lua_Unsigned)from - 1 <= whole, 6,
+                "the sealed message starts past the string");
   if (aead->algorithm == NULL) {
     luaL_argcheck(L, aad_length == 0, 5, "xsalsa20-poly1305 takes no aad");
   }
+  const unsigned char *sealed = message + (from - 1);
+  size_t length = whole - (size_t)(from - 1);
   if (length < TAG_LENGTH) return cosmic_failure(L, "cipher: the sealed message is shorter than its tag");
   size_t size = length - TAG_LENGTH;
   unsigned char *plaintext = lua_newuserdatauv(L, size, 0);

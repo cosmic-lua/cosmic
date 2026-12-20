@@ -9,6 +9,7 @@ local Codec = require("cosmic.codec")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
 local Rand = require("cosmic.rand")
+local raw = require("internal.cosmic.cipher")
 
 local function unhex(hex: string): string
   return (assert(Codec.unhex(hex)))
@@ -360,5 +361,27 @@ local function bench_open_chacha20_1_mib(b: Bench.B)
   b.reset()
   for _ = 1, b.n do
     local _ = Cipher.open("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, sealed)!
+  end
+end
+
+--- The core's seal writes a prefix before the message in one piece, and
+--- its open reads a message from an offset, for every algorithm: what
+--- WireGuard's transport messages are made and read with.
+local function test_seal_with_a_prefix_and_open_from_an_offset()
+  local key = string.rep("k", 32)
+  local nonce_lengths: {string: integer} = { ["chacha20-poly1305"] = 12, ["xchacha20-poly1305"] = 24,
+    ["xsalsa20-poly1305"] = 24 }
+  for algorithm, length in pairs(nonce_lengths) do
+    local nonce = string.rep("n", length)
+    local plain = string.rep("p", 1280)
+    local whole = raw.seal(algorithm, key, nonce, plain, nil, "head")
+    assert(whole == "head" .. raw.seal(algorithm, key, nonce, plain), algorithm)
+    assert(raw.open(algorithm, key, nonce, whole, nil, 5) == plain, algorithm)
+    assert(raw.open(algorithm, key, nonce, whole, nil, 4) == nil, "a byte too early does not open")
+    local short, why = raw.open(algorithm, key, nonce, whole, nil, #whole - 14)
+    assert(short == nil and why!.message:find("shorter than its tag", 1, true) ~= nil, tostring(why))
+    assert(raw.open(algorithm, key, nonce, "", nil, 1) == nil)
+    Test.raises(function() local _ = raw.open(algorithm, key, nonce, whole, nil, 0) end, "starts past")
+    Test.raises(function() local _ = raw.open(algorithm, key, nonce, whole, nil, #whole + 2) end, "starts past")
   end
 end

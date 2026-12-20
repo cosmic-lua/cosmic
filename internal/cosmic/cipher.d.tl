@@ -16,12 +16,17 @@ local record cipher
   -- a 24-byte nonce, which writes the tag before the ciphertext and takes
   -- no aad. Raises when no algorithm has that name, the key or nonce is
   -- not the algorithm's length, or xsalsa20-poly1305 is given a non-empty
-  -- aad.
-  seal: function(algorithm: string, key: string, nonce: string, plaintext: string, aad?: string): string
+  -- aad. With `prefix`, the result is `prefix` then that, made in one
+  -- piece.
+  seal: function(algorithm: string, key: string, nonce: string, plaintext: string, aad?: string,
+    prefix?: string): string
   -- The plaintext of what `seal` gave for the same algorithm, key,
-  -- nonce and aad; nil and a Failure when `sealed` is shorter than a tag or does
-  -- not authenticate. Raises as `seal` does.
-  open: function(algorithm: string, key: string, nonce: string, sealed: string, aad?: string): (string) | (nil, Failure)
+  -- nonce and aad, read from byte `from` of `sealed` (1 where nil) on;
+  -- nil and a Failure when that is shorter than a tag or does not
+  -- authenticate. Raises as `seal` does, and for a `from` outside 1 to
+  -- one past `sealed`'s end.
+  open: function(algorithm: string, key: string, nonce: string, sealed: string, aad?: string,
+    from?: integer): (string) | (nil, Failure)
   -- The 32-byte public key of a 32-byte private key, which is clamped as
   -- RFC 7748 says. Raises on a private key of another length.
   x25519_public: function(private: string): string

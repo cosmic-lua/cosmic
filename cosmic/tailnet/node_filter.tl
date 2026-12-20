@@ -260,9 +260,9 @@ local function flow_key(source: string, sport: integer, destination: string, dpo
 end
 
 --- The ports of a TCP or UDP payload, or nil where it is too short.
-local function ports(payload: string): integer?, integer?
-  if #payload < 4 then return nil, nil end
-  local sport, dport = string.unpack(">I2I2", payload)
+local function ports(header: Packet.Header): integer?, integer?
+  if header.last - header.first + 1 < 4 then return nil, nil end
+  local sport, dport = string.unpack(">I2I2", header.packet, header.first)
   return math.tointeger(sport)!, math.tointeger(dport)!
 end
 
@@ -314,16 +314,18 @@ end
 --- node's stack.
 function NodeFilter.allows_in(f: Filter, header: Packet.Header): boolean
   local protocol = header.protocol
-  local payload = header.payload
+  -- The payload is read in place, never copied.
+  local packet, first = header.packet, header.first
+  local length = header.last - first + 1
   if protocol == Packet.TCP then
-    if #payload < 14 then return false end
-    local flags = payload:byte(14)!
+    if length < 14 then return false end
+    local flags = packet:byte(first + 13)!
     -- SYN without ACK opens a connection; anything else rides on one.
     if flags & 0x12 ~= 0x02 then return true end
-    local _, dport = ports(payload)
+    local _, dport = ports(header)
     return matched(f, header, dport)
   elseif protocol == Packet.UDP then
-    local sport, dport = ports(payload)
+    local sport, dport = ports(header)
     if sport == nil or dport == nil then return false end
     local key = flow_key(header.destination, dport, header.source, sport)
     if f.flows[key] ~= nil then
@@ -333,8 +335,8 @@ function NodeFilter.allows_in(f: Filter, header: Packet.Header): boolean
     return matched(f, header, dport)
   elseif protocol == Packet.ICMP or protocol == Packet.ICMPV6 then
     -- Go reads an ICMP message's type only with its 8-byte header whole.
-    if #payload >= 8 then
-      local kind, code = payload:byte(1)!, payload:byte(2)!
+    if length >= 8 then
+      local kind, code = packet:byte(first)!, packet:byte(first + 1)!
       if protocol == Packet.ICMP then
         -- An echo reply; unreachable, time exceeded, parameter problem.
         if (kind == 0 and code == 0) or kind == 3 or kind == 11 or kind == 12 then return true end
@@ -353,7 +355,7 @@ end
 --- replies to it come back in.
 function NodeFilter.note_out(f: Filter, header: Packet.Header)
   if header.protocol ~= Packet.UDP then return end
-  local sport, dport = ports(header.payload)
+  local sport, dport = ports(header)
   if sport == nil or dport == nil then return end
   local key = flow_key(header.source, sport, header.destination, dport)
   local fresh = f.flows[key] == nil

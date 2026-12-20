@@ -45,13 +45,13 @@ local function test_packets_linux_wrote_read_back()
   local syn = assert(Packet.parse(bytes(LINUX_SYN)))
   assert(syn.version == 4 and syn.protocol == Packet.TCP and syn.hops == 64)
   assert(Packet.text(syn.source) == "100.64.0.1" and Packet.text(syn.destination) == "100.64.0.5")
-  assert(Packet.checksum(syn.payload, Packet.pseudo(syn.source, syn.destination, Packet.TCP, #syn.payload)) == 0)
-  local segment = assert(tcp.parse(syn.payload))
+  assert(Packet.checksum(Packet.payload(syn), Packet.pseudo(syn.source, syn.destination, Packet.TCP, #Packet.payload(syn))) == 0)
+  local segment = assert(tcp.parse(Packet.payload(syn)))
   assert(segment.source_port == 36014 and segment.destination_port == 8080)
   assert(segment.flags == tcp.SYN and segment.mss == 1460 and segment.scale == 10 and segment.data == "")
   local udp = assert(Packet.parse(bytes(LINUX_UDP)))
-  assert(udp.protocol == Packet.UDP and udp.payload:sub(9) == "hello")
-  assert(Packet.checksum(udp.payload, Packet.pseudo(udp.source, udp.destination, Packet.UDP, #udp.payload)) == 0)
+  assert(udp.protocol == Packet.UDP and Packet.payload(udp):sub(9) == "hello")
+  assert(Packet.checksum(Packet.payload(udp), Packet.pseudo(udp.source, udp.destination, Packet.UDP, #Packet.payload(udp))) == 0)
 end
 
 local function test_a_stack_answers_linuxs_syn()
@@ -62,21 +62,21 @@ local function test_a_stack_answers_linuxs_syn()
   assert(#out == 1)
   local reply = assert(Packet.parse(out[1]!))
   assert(Packet.text(reply.destination) == "100.64.0.1")
-  assert(Packet.checksum(reply.payload, Packet.pseudo(reply.source, reply.destination, Packet.TCP, #reply.payload)) ==
+  assert(Packet.checksum(Packet.payload(reply), Packet.pseudo(reply.source, reply.destination, Packet.TCP, #Packet.payload(reply))) ==
       0)
-  local rst = assert(tcp.parse(reply.payload))
+  local rst = assert(tcp.parse(Packet.payload(reply)))
   assert(rst.flags == tcp.RST | tcp.ACK and rst.ack == 0x364435cb and rst.destination_port == 36014)
   -- A listener: a SYN-ACK with this end's MSS and window scale.
   assert(stack:listen(8080))
   stack:input(bytes(LINUX_SYN))
   out = stack:packets()
   assert(#out == 1)
-  local answer = assert(tcp.parse(assert(Packet.parse(out[1]!)).payload))
+  local answer = assert(tcp.parse(Packet.payload(assert(Packet.parse(out[1]!)))))
   assert(answer.flags == tcp.SYN | tcp.ACK and answer.ack == 0x364435cb, tostring(answer.flags))
   assert(answer.mss == 1240 and answer.scale ~= nil)
   -- The same SYN again (the SYN-ACK was lost): the SYN-ACK again.
   stack:input(bytes(LINUX_SYN))
-  local again = assert(tcp.parse(assert(Packet.parse(stack:packets()[1]!)).payload))
+  local again = assert(tcp.parse(Packet.payload(assert(Packet.parse(stack:packets()[1]!)))))
   assert(again.flags == tcp.SYN | tcp.ACK and again.seq == answer.seq)
 end
 
@@ -113,9 +113,9 @@ local function test_a_stack_answers_a_ping_over_both_families()
     local reply = assert(Packet.parse(out[1]!))
     assert(reply.source == destination and reply.destination == source)
     local pseudo = if #source == 4 then 0 else
-      Packet.pseudo(reply.source, reply.destination, reply.protocol, #reply.payload) end
-    assert(Packet.checksum(reply.payload, pseudo) == 0, "the reply's checksum holds")
-    assert(string.byte(reply.payload, 1) == case.reply and reply.payload:sub(5) == rest)
+      Packet.pseudo(reply.source, reply.destination, reply.protocol, #Packet.payload(reply)) end
+    assert(Packet.checksum(Packet.payload(reply), pseudo) == 0, "the reply's checksum holds")
+    assert(string.byte(Packet.payload(reply), 1) == case.reply and Packet.payload(reply):sub(5) == rest)
   end
   -- A request with a bad checksum is dropped.
   local bad = echo(assert(Packet.address("100.64.0.1")), assert(Packet.address("100.64.0.5")), 8, "abcd")
@@ -201,4 +201,47 @@ local function test_a_ping_whose_reply_is_past_the_mtu_is_dropped()
     stack.counts.why)
   stack:input(echo(source, destination, 8, string.rep("p", 1280 - 28)))
   assert(#stack:packets() == 1)
+end
+
+--- Packet.header is the header Packet.ip writes before a payload of that
+--- length, for both versions.
+local function test_a_header_alone_is_the_one_ip_writes()
+  local payload = string.rep("x", 1001)
+  for _, pair in ipairs({ { "100.64.0.1", "100.64.0.2" }, { "fd7a:115c:a1e0::1", "fd7a:115c:a1e0::2" } }) do
+    local source, destination = assert(Packet.address(pair[1]!)), assert(Packet.address(pair[2]!))
+    local whole = Packet.ip(source, destination, Packet.TCP, payload, 9)
+    local head = Packet.header(source, destination, Packet.TCP, #payload, 9)
+    assert(head .. payload == whole, pair[1])
+    local parsed = assert(Packet.parse(whole))
+    assert(parsed.packet == whole and parsed.first == #head + 1 and parsed.last == #whole)
+    assert(Packet.payload(parsed) == payload)
+  end
+end
+
+--- A TCP segment read in place out of a padded packet takes its header
+--- and data from the payload's bytes alone, not the padding.
+local function test_a_segment_is_parsed_in_place_without_its_padding()
+  local source, destination = assert(Packet.address("100.64.0.1")), assert(Packet.address("100.64.0.2"))
+  local head = string.pack(">I2I2I4I4BBI2I2I2", 1000, 80, 7, 9, 6 << 4, 0x18, 512, 0, 0) ..
+    string.pack(">BBI2", 2, 4, 1200)
+  local packet = Packet.ip(source, destination, Packet.TCP, head .. "data") .. "pad!"
+  local header = assert(Packet.parse(packet))
+  assert(header.last == #packet - 4)
+  local s = assert(tcp.parse(header.packet, header.first, header.last))
+  assert(s.source_port == 1000 and s.destination_port == 80 and s.seq == 7 and s.ack == 9)
+  assert(s.mss == 1200 and s.data == "data", s.data)
+  local _, why = tcp.parse(header.packet, header.first, header.first + 18)
+  assert(why == "shorter than a TCP header")
+end
+
+--- A TCP packet with padding past its IP length is checked and read
+--- over its own bytes alone: the stack answers it as it answers the
+--- packet unpadded.
+local function test_a_padded_syn_is_answered_as_the_bare_one()
+  local stack = assert(Netstack.new({ addresses = { "100.64.0.5" }, seed = 1 }))
+  stack:input(bytes(LINUX_SYN) .. "\1\2\3")
+  local out = stack:packets()
+  assert(#out == 1, "the padded SYN is answered")
+  local rst = assert(tcp.parse(Packet.payload(assert(Packet.parse(out[1]!)))))
+  assert(rst.flags == tcp.RST | tcp.ACK and rst.ack == 0x364435cb)
 end

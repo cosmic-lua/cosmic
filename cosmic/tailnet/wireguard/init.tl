@@ -886,13 +886,14 @@ local class Device
       if #packet < 20 then return nil end
       local length = string.unpack(">I2", packet, 3)
       if length > #packet or length < 20 then return nil end
-      packet = packet:sub(1, length)
+      -- Cut to its length only where padding follows: a cut copies.
+      if length < #packet then packet = packet:sub(1, length) end
       source = packet:sub(13, 16)
     elseif version == 6 then
       if #packet < 40 then return nil end
       local length = string.unpack(">I2", packet, 5) + 40
       if length > #packet then return nil end
-      packet = packet:sub(1, length)
+      if length < #packet then packet = packet:sub(1, length) end
       source = packet:sub(9, 24)
     else
       return nil

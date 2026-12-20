@@ -20,6 +20,7 @@
 local Cipher = require("cosmic.cipher")
 local Hash = require("cosmic.hash")
 local Key = require("cosmic.key")
+local raw = require("internal.cosmic.cipher")
 
 local CONSTRUCTION <const> = "Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s"
 local HYBRID_CONSTRUCTION <const> = "Noise_IKhfs+psk2_25519+MLKEM768_ChaChaPoly_BLAKE2s"
@@ -491,7 +492,7 @@ end
 --- with `counter`, to the peer's `receiver` index.
 function Noise.transport(key: string, receiver: integer, counter: integer, plaintext: string): string
   local header = string.pack("<I4I4i8", Noise.TRANSPORT, receiver, counter)
-  return header .. Cipher.seal("chacha20-poly1305", key, Noise.nonce(counter), plaintext)
+  return raw.seal("chacha20-poly1305", key, Noise.nonce(counter), plaintext, nil, header)
 end
 
 --- The plaintext of the transport message `message` under `key`, and its
@@ -499,7 +500,7 @@ end
 function Noise.open_transport(key: string, message: string): (string, integer) | (nil)
   if #message < Noise.KEEPALIVE_SIZE then return nil end
   local counter = string.unpack("<i8", message, 9)
-  local plain = Cipher.open("chacha20-poly1305", key, Noise.nonce(counter), message:sub(17))
+  local plain = raw.open("chacha20-poly1305", key, Noise.nonce(counter), message, nil, 17)
   if plain == nil then return nil end
   return plain, counter
 end

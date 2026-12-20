@@ -783,20 +783,22 @@ local class Stack
     if source == self.v4 or source == self.v6 or self.held[source] ~= nil or martian(source) then
       return "from no peer's address"
     end
-    local payload = header.payload
     if protocol == Packet.TCP then
-      if Packet.checksum(payload, Packet.pseudo(source, destination, Packet.TCP, #payload)) ~= 0 then
+      -- Read in place: the segment's data is the one copy made.
+      local first, last = header.first, header.last
+      local pseudo = Packet.pseudo(source, destination, Packet.TCP, last - first + 1)
+      if Packet.sum(packet, pseudo, first, last) ~= 0xffff then
         return "a bad TCP checksum"
       end
-      local segment, why = tcp.parse(payload)
+      local segment, why = tcp.parse(packet, first, last)
       if segment == nil then return why end
       return self:take_tcp(source, destination, segment, foreign)
     elseif protocol == Packet.UDP then
-      return self:take_udp(source, destination, payload)
+      return self:take_udp(source, destination, Packet.payload(header))
     elseif protocol == Packet.ICMP and header.version == 4 then
-      return self:take_icmp(source, destination, payload, 8, 0)
+      return self:take_icmp(source, destination, Packet.payload(header), 8, 0)
     elseif protocol == Packet.ICMPV6 and header.version == 6 then
-      return self:take_icmp(source, destination, payload, 128, 129)
+      return self:take_icmp(source, destination, Packet.payload(header), 128, 129)
     end
     return "protocol " .. tostring(protocol)
   end
@@ -1263,8 +1265,8 @@ end
 --- What the connections of `stack` call it by.
 local function link_of(stack: Stack): tcp.Link
   return {
-    emit = function(source: string, destination: string, segment: string)
-      stack:send(Packet.ip(source, destination, Packet.TCP, segment))
+    emit = function(source: string, destination: string, head: string, data: string)
+      stack:send(Packet.header(source, destination, Packet.TCP, #head + #data) .. head .. data)
     end,
     armed = function(key: string, at: integer)
       stack:due(key, at)
@@ -1305,7 +1307,7 @@ end
 
 --- A link that does nothing, which a stack holds until its own is made.
 local UNLINKED: tcp.Link = {
-  emit = function(_source: string, _destination: string, _segment: string) end,
+  emit = function(_source: string, _destination: string, _head: string, _data: string) end,
   armed = function(_key: string, _at: integer) end,
   established = function(_key: string) end,
   closed = function(_key: string) end,

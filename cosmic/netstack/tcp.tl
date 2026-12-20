@@ -114,9 +114,10 @@ end
 
 --- What a Tcb needs of its stack.
 local record Link
-  --- Sends `segment`, a TCP header and its data, checksum filled in,
-  --- from `source` to `destination`.
-  emit: function(source: string, destination: string, segment: string)
+  --- Sends a segment, its TCP header `head` (checksum filled in) and
+  --- `data`, from `source` to `destination`: apart, so that the packet
+  --- is made in one concatenation.
+  emit: function(source: string, destination: string, head: string, data: string)
   --- The Tcb of `key` has a timer due at `at`, which may be earlier than
   --- any the stack knew of.
   armed: function(key: string, at: integer)
@@ -151,19 +152,24 @@ local record Options
   keepalive_ns: integer
 end
 
---- The segment's header and options, `data` beside it, from `source_port`
+--- The segment's header and options, `data` not in it but beside it, from `source_port`
 --- to `destination_port` as `seq`, `ack`, `flags` and `window` say, its
 --- checksum over the pseudo-header of `source` and `destination`.
+local function header(source: string, destination: string, source_port: integer, destination_port: integer,
+                      seq: integer, ack: integer, flags: integer, window: integer, options: string,
+                      data: string): string
+  local offset = (20 + #options) // 4
+  local first = string.pack(">I2I2I4I4BBI2", source_port, destination_port, seq, ack, offset << 4, flags, window)
+  local sum = Packet.pseudo(source, destination, Packet.TCP, 20 + #options + #data)
+  sum = Packet.sum(data, Packet.sum(options, Packet.sum(first, sum)))
+  return first .. string.pack(">I2I2", (~sum) & 0xffff, 0) .. options
+end
+
+--- The whole segment, [`header`] and `data`.
 local function segment(source: string, destination: string, source_port: integer, destination_port: integer,
                        seq: integer, ack: integer, flags: integer, window: integer, options: string,
                        data: string): string
-  local offset = (20 + #options) // 4
-  local head = string.pack(">I2I2I4I4BBI2I2I2", source_port, destination_port, seq, ack, offset << 4, flags,
-    window, 0, 0) .. options
-  local sum = Packet.pseudo(source, destination, Packet.TCP, #head + #data)
-  sum = Packet.sum(head, sum)
-  local check = (~Packet.sum(data, sum)) & 0xffff
-  return head:sub(1, 16) .. string.pack(">I2", check) .. head:sub(19) .. data
+  return header(source, destination, source_port, destination_port, seq, ack, flags, window, options, data) .. data
 end
 
 --- One connection's state.
@@ -344,8 +350,9 @@ local class Tcb
     elseif flags & SYN ~= 0 then
       field = math.min(self.receive_bytes, MAX_WINDOW)
     end
-    self.link.emit(self.source, self.destination, segment(self.source, self.destination, self.source_port,
-      self.destination_port, seq, ack, flags, field, options or "", data))
+    local o = options or ""
+    self.link.emit(self.source, self.destination, header(self.source, self.destination, self.source_port,
+      self.destination_port, seq, ack, flags, field, o, data), data)
   end
 
   --- The SYN's options: MSS, and the window scale this end takes.
@@ -842,8 +849,8 @@ local class Tcb
     end
     if state == "SYN-RECEIVED" then
       if diff(s.ack, self.snd_una) <= 0 or diff(s.ack, self.snd_max) > 0 then
-        self.link.emit(self.source, self.destination, segment(self.source, self.destination, self.source_port,
-          self.destination_port, s.ack, 0, RST, 0, "", ""))
+        self.link.emit(self.source, self.destination, header(self.source, self.destination, self.source_port,
+          self.destination_port, s.ack, 0, RST, 0, "", ""), "")
         return
       end
       self.state = "ESTABLISHED"
@@ -903,8 +910,8 @@ local class Tcb
     if flags & ACK ~= 0 then
       if diff(s.ack, self.iss) <= 0 or diff(s.ack, self.snd_max) > 0 then
         if flags & RST == 0 then
-          self.link.emit(self.source, self.destination, segment(self.source, self.destination, self.source_port,
-            self.destination_port, s.ack, 0, RST, 0, "", ""))
+          self.link.emit(self.source, self.destination, header(self.source, self.destination, self.source_port,
+            self.destination_port, s.ack, 0, RST, 0, "", ""), "")
         end
         return
       end
@@ -1257,26 +1264,32 @@ function tcp.open(tcb: Tcb, now: integer)
 end
 
 --- The segment `bytes` parsed, its checksum already checked; nil and why
---- where its header does not fit.
-function tcp.parse(bytes: string): (Segment) | (nil, string)
-  local n = #bytes
+--- where its header does not fit. With `first` and `last` the segment is
+--- those bytes of `bytes` (an IP packet's payload read in place), and
+--- its data the one copy made.
+function tcp.parse(bytes: string, first?: integer, last?: integer): (Segment) | (nil, string)
+  local base = (first or 1) - 1
+  local stop = last or #bytes
+  if base < 0 or stop > #bytes then return nil, "a range past the bytes" end
+  local n = stop - base
   if n < 20 then return nil, "shorter than a TCP header" end
   local source_port, destination_port, seq, ack, offset, flags, window =
-    string.unpack(">I2I2I4I4BBI2", bytes)
+    string.unpack(">I2I2I4I4BBI2", bytes, base + 1)
   local hlen = (offset >> 4) * 4
   if hlen < 20 or hlen > n then return nil, "a TCP header length that does not fit" end
   local mss: integer? = nil
   local scale: integer? = nil
-  local at = 21
-  while at <= hlen do
+  local at = base + 21
+  local head_end = base + hlen
+  while at <= head_end do
     local kind = string.byte(bytes, at)!
     if kind == 0 then break end
     if kind == 1 then
       at = at + 1
     else
-      if at + 1 > hlen then break end
+      if at + 1 > head_end then break end
       local len = string.byte(bytes, at + 1)!
-      if len < 2 or at + len - 1 > hlen then break end
+      if len < 2 or at + len - 1 > head_end then break end
       if kind == 2 and len == 4 then
         mss = string.unpack(">I2", bytes, at + 2)
       elseif kind == 3 and len == 3 then
@@ -1287,7 +1300,7 @@ function tcp.parse(bytes: string): (Segment) | (nil, string)
   end
   return {
     source_port = source_port, destination_port = destination_port, seq = seq, ack = ack, flags = flags,
-    window = window, data = bytes:sub(hlen + 1), mss = mss, scale = scale,
+    window = window, data = bytes:sub(head_end + 1, stop), mss = mss, scale = scale,
   }
 end
 
