@@ -490,10 +490,13 @@ local function test_a_stream_read_whose_task_is_cancelled_ends_at_once()
           ended[1] = why
           return
         end
-        if got == false then return end
+        -- A ": working" ends it too, so a read that waits out the keepalive fails the check below, not the runner's
+        -- time.
+        if got == false or got is string then return end
       end
     end)
-    assert(Clock.sleep(Clock.ms(20)))
+    -- One yield: the read reaches its wait, a task of this loop.
+    assert(Clock.sleep(0))
     local cancelled_ns = Clock.monotonic_ns()
     reader:cancel()
     local _, _ = reader:join(WAIT)
