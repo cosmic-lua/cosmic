@@ -92,6 +92,16 @@ local function test_the_first_response_is_the_whole_map()
   assert(regions["1"] ~= nil and regions["9"] == nil, "a null region is dropped")
   assert(#m.packet_filter == 1)
   assert(Json.array_of(m.dns!["Domains"])![1] == "example.ts.net")
+  assert(m.control_time == "")
+end
+
+--- A response's ControlTime is its own: the next that gives none says "".
+local function test_control_time_is_the_responses_own()
+  local s = session()
+  local _ = netmap(s, FIRST)
+  local timed = netmap(s, '{"ControlTime":"2026-12-20T10:00:00Z"}')
+  assert(timed.control_time == "2026-12-20T10:00:00Z", timed.control_time)
+  assert(netmap(s, '{"Domain":"example.ts.net"}').control_time == "")
 end
 
 local function test_deltas_change_peers_and_keep_the_rest()
@@ -180,6 +190,7 @@ local function test_a_bad_response_changes_nothing()
     '{"PeersChangedPatch":[{"NodeID":2,"Endpoints":"x"}],"PeersRemoved":[5]}',
     '{"Node":{"ID":1}}',
     '{"Domain":7}',
+    '{"ControlTime":7}',
     '{"OnlineChange":{"2":"yes"}}',
     '{"PeerSeenChange":{"5":1}}',
     '{"OnlineChange":{"0x2":true}}',
