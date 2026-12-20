@@ -109,6 +109,31 @@ local function raised_by(fn: function()): string?
   return tostring(err)
 end
 
+--- An acceptor of [`ServeOptions.listening`] that notes, in `seen`, the
+--- listener each connection it takes names: a stack's listener may wrap
+--- another (a [`cosmic.tailnet`] node's names its stack's), so its own
+--- `address` is not what a request's `raw.listener` holds.
+local class Noted is Net.Acceptor
+  --- Where it listens: the wrapped acceptor's address.
+  address: Net.Address
+  --- The acceptor it wraps.
+  inner: Net.Acceptor
+  --- The listener of each connection taken, weak keys.
+  seen: mut {Net.Address: boolean}
+
+  function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
+    local conn, why = self.inner:accept(wait_ns)
+    if conn == nil then return nil, why end
+    if conn.listener == nil then conn.listener = self.address end
+    self.seen[conn.listener!] = true
+    return conn
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.inner:close()
+  end
+end
+
 --- What [`App.new`] makes.
 local class Built is Types.App
   function url_for(self, name: string, params?: {string: string | integer},
@@ -189,7 +214,8 @@ function App.new(spec: Types.AppSpec): Types.App
   local router = Router.build(routes, Errors.terminal, kept.trailing_slash, kept.builtin)
   local app: Built = { spec = kept, state = {}, router = router, handle = unbuilt, stopped = false, stoppers = {},
     streams = {}, stream_count = 0, stream_limit = kept.max_streams or DEFAULT_STREAM_LIMIT, serve_socket = nil,
-    client_streams = {}, client_stream_limit = 0, serve_caps = nil, proxies = proxies }
+    client_streams = {}, client_stream_limit = 0, serve_caps = nil, proxies = proxies,
+    stack_listeners = setmetatable({}, { __mode = "k" }) }
   app.client_stream_limit = per_client_limit(app)
   local function dispatch(req: Types.Request): Types.Response
     local given = req.outcome
@@ -332,6 +358,14 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   for _, address in ipairs(clear or {}) do
     everywhere[#everywhere + 1] = address
   end
+  -- A stack's connections are noted by the listener each names, which
+  -- Web.tailnet with no node names no one at: the machine's daemon
+  -- knows nothing of a stack's addresses. Kept across serves of the app.
+  local listening: mut {Net.Acceptor} = {}
+  for _, acceptor in ipairs(opts.listening or {}) do
+    local noted: Noted = { address = acceptor.address, inner = acceptor, seen = app.stack_listeners }
+    listening[#listening + 1] = noted
+  end
   local beyond = #(opts.listening or {}) > 0
   for _, address in ipairs(everywhere) do
     if not machine_only(address) then beyond = true end
@@ -407,7 +441,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   end
   local ran, raised = pcall(function()
     local ok, why = Server.serve({
-      listeners = listeners, listening = opts.listening, clear = clear, limits = opts.limits, tls = tls, timeout_ns = opts.timeout_ns,
+      listeners = listeners, listening = if opts.listening ~= nil then listening else nil end, clear = clear, limits = opts.limits, tls = tls, timeout_ns = opts.timeout_ns,
       idle_ns = opts.idle_ns, head_ns = opts.head_ns, body_ns = opts.body_ns, compress = opts.compress,
       grace_ns = opts.grace_ns or GRACE_NS, on_start = start, on_ready = ready, on_listen = opts.on_listen,
       handle = handle, body_limit = body_limit,

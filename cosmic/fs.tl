@@ -1001,8 +1001,11 @@ end
 --- A directory of this user's own at `path`, made 0700 when missing:
 --- one that exists owned by another user, or writable by its group or
 --- by others, is refused, since whatever such a directory holds could
---- have been put there by someone else.
-local function private_dir(path: string): (true) | (nil, Failure)
+--- have been put there by someone else. Its parent must exist. A
+--- store of secrets (keys, tokens) checks its directory with it.
+---
+---     assert(Fs.private_dir(assert(Fs.mkdtemp("keys"))))
+function Fs.private_dir(path: string): (true) | (nil, Failure)
   local made, why, number = sys.mkdir(path, 0x1c0)
   if not made and number ~= sys.EEXIST then
     return nil, Failure.of_errno(number, why, path)
@@ -1070,7 +1073,7 @@ local function own_dir(base: string, names: {string}, opts?: Fs.CacheOptions): (
     return nil, Failure.new("owned by another user", base)
   end
   for _, name in ipairs(names) do
-    local ok, ptrouble = private_dir(base .. "/" .. name)
+    local ok, ptrouble = Fs.private_dir(base .. "/" .. name)
     if not ok then
       return nil, ptrouble
     end
