@@ -1695,6 +1695,18 @@ per-host rules instead, on both OSes. a child's start runs a network
 relay that connects only to the hosts they grant ([`Child.start`]). a caller who needs
 more takes the Linux extension below, or a container.
 
+on Linux, a grant covers every file beneath its path, and Landlock
+only adds access, so no rule takes one file out of a granted
+directory. a cosmic child's core confines itself at boot to its
+policy without the `rx` its start gave the core's own file, unless the
+policy runs that file again. a host program beneath a directory its
+child is granted, such as a scratch directory, is still read through
+that grant, with the modules and database the program carries. this
+is a known limit. place a host program outside the directories its
+children are granted. on macOS the core's Seatbelt profile grants the
+core `r` at boot wherever it lies, so a child there always reads its
+own program.
+
 Linux extensions may only deny what the core allows, never allow what
 the core denies. they are a loopback-only network namespace, seccomp
 syscall lists, a private mount namespace, and abstract socket
