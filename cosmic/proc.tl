@@ -179,7 +179,7 @@ end
 --- database through, which `env` names, so a child stays on the file this
 --- process checked and never opens the path again. Append the
 --- child's own arguments to `argv`, add `env` to its environment, and pass
---- `fds` to [`Child.start`]. Returns nil and a [`Failure`] when this
+--- `fds` to [`Child.start`]; [`Child.relaunch_command`] does all of that. Returns nil and a [`Failure`] when this
 --- process cannot start again: [`Proc.NO_ARTIFACT`] for a native start, a
 --- core run with no artifact, which a caller may take for the absence it
 --- is, and one of kind "system" where its executable or core cannot be

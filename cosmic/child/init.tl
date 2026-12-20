@@ -78,6 +78,7 @@
 --- memory, up to `capture_limit` unread bytes of each, after which the
 --- child is left to wait until the caller reads. Nothing streamed is
 --- dropped, and nothing is kept for the Result.
+local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
@@ -4622,6 +4623,107 @@ function Child.run(argv: {string}, opts: Options): (Result) | (nil, Failure)
     error("child: a \"stream\" is read or written while the child runs: use Child.start", 2)
   end
   return run_checked(argv, opts)
+end
+
+--- How to start this same program again with `words` after it, as
+--- [`Child.start`] and [`Child.run`] take it: the command line, and a
+--- copy of `opts` with the relaunch ([`Proc.relaunch`]) added. So the
+--- child skips the launcher and runs on the core, artifact or database
+--- this process runs. With no artifact to relaunch ([`Proc.NO_ARTIFACT`])
+--- the program is as [`Proc.executable`] names it. Under a source run the
+--- relaunch's `script` goes before `words`, and the child starts in the
+--- relaunch's `cwd` where `opts.cwd` is nil, so it runs the same file in
+--- the same tree.
+---
+--- The options are a copy of `opts`, its tables left as they were except
+--- `env` and `fds`. `env` is `opts.env` or, where it is nil, the whole of
+--- this process's (a child given none inherits them, and nothing can be
+--- added to an inherited environment), with the relaunch's added. `fds`
+--- is `opts.fds` with the relaunch's descriptors beside them; `opts.fds`
+--- naming a number the relaunch hands the child its artifact, core or
+--- database as raises.
+---
+--- Under `opts.policy` or `opts.layers` the command line is the one a
+--- held start takes: [`Child.start`] relaunches the program itself, so
+--- `argv` is [`Proc.executable`], the script and `words`, `env` is left
+--- nil (the policy's own `env` and `set_env` are the child's whole
+--- environment, so `opts.env` beside one raises), and `fds` is
+--- `opts.fds` alone.
+---
+--- Returns nil and a [`Failure`] of kind "system" where this program's
+--- executable or core cannot be reopened, as [`Proc.relaunch`] does.
+---
+---     local argv, options = assert(Child.relaunch_command({ "serve" }, { timeout_ns = Child.FOREVER }))
+---     local handle = assert(Child.start(argv, options))
+--- @param words the words after the program (and a source run's script)
+--- @param opts the options to start it with
+--- @return the command line and options to hand [`Child.start`] or [`Child.run`]
+function Child.relaunch_command(words: {string}, opts: Options): ({string}, Options) | (nil, Failure)
+  local held = opts.policy ~= nil or opts.layers ~= nil
+  if held and opts.env ~= nil then
+    error("child: relaunch_command: env beside a policy: the policy's env and set_env are the " ..
+        "child's whole environment", 2)
+  end
+  local relaunch, trouble = Proc.relaunch()
+  if relaunch == nil and trouble.message ~= Proc.NO_ARTIFACT then
+    return nil, trouble
+  end
+  local argv: mut {string} = {}
+  if relaunch ~= nil and not held then
+    for _, word in ipairs(relaunch.argv) do
+      argv[#argv + 1] = word
+    end
+  else
+    local executable, why = Proc.executable()
+    if executable == nil then return nil, why end
+    argv[1] = executable
+  end
+  local script = if relaunch ~= nil then relaunch.script else nil end
+  if script ~= nil then
+    argv[#argv + 1] = script
+  end
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
+  local fds: mut {integer:integer | string} = {}
+  for number, fd in pairs(opts.fds or {}) do
+    fds[number] = fd
+  end
+  local env: mut {string:string}?
+  if not held then
+    local fresh: mut {string:string} = {}
+    for name, value in pairs(opts.env or Env.all()) do
+      fresh[name] = value
+    end
+    if relaunch ~= nil then
+      for name, value in pairs(relaunch.env) do
+        fresh[name] = value
+      end
+      for number, fd in pairs(relaunch.fds) do
+        if fds[number] ~= nil then
+          error("child: relaunch_command: descriptor " .. tostring(number) ..
+              " is the one the relaunch hands the program its artifact, core or database as", 2)
+        end
+        fds[number] = fd
+      end
+    end
+    env = fresh
+  end
+  local cwd = opts.cwd
+  if cwd == nil and relaunch ~= nil and script ~= nil then
+    cwd = relaunch.cwd
+  end
+  -- Field by field: a record has no copy that keeps its type. A field
+  -- [`Child.Options`] gains is copied here too.
+  local options: Options = {
+    env = env, fds = fds, cwd = cwd, stdin = opts.stdin, input = opts.input,
+    stdout = opts.stdout, stderr = opts.stderr, capture_limit = opts.capture_limit,
+    process_group = opts.process_group, ends_with_parent = opts.ends_with_parent, timeout_ns = opts.timeout_ns,
+    grace_ns = opts.grace_ns,
+    sandbox = opts.sandbox, credentials = opts.credentials, policy = opts.policy, layers = opts.layers,
+    relay_log = opts.relay_log, tailscale = opts.tailscale,
+  }
+  return argv, options
 end
 
 return Child
