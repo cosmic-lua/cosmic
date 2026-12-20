@@ -35,6 +35,7 @@ local Failure = require("cosmic.failure")
 local Store = require("cosmic.store")
 local clock = require("internal.build.clock")
 local artifact = require("internal.build.artifact")
+local commit_stamp = require("internal.build.commit_stamp")
 local type raw_store = require("internal.cosmic.store")
 local GrammarMode = require("internal.build.grammar_mode")
 local type Ast = require("lang.ast")
@@ -511,8 +512,10 @@ end
 --- the bytes are a function of the two databases and nothing else.
 --- `roots`, when given, is recorded as the roots a request that names
 --- none trusts ("minimal" or "mozilla", [`Http.default_roots`]); every
---- root the binary carries goes along either way.
-function embed.database(project: string, main: string, roots?: string): string?, string
+--- root the binary carries goes along either way. `stamp`, when given, is
+--- recorded as the `commit_stamp` row [`Proc.stamp`] reads
+--- ([`internal.build.commit_stamp`]).
+function embed.database(project: string, main: string, roots?: string, stamp?: string): string?, string
   local databases = Store.databases()
   local binary = databases[#databases]
   if binary == nil then
@@ -837,6 +840,13 @@ function embed.database(project: string, main: string, roots?: string): string?,
         return nil, failure
       end
     end
+    if stamp ~= nil then
+      local ok, failure = out:run(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2)", { text(commit_stamp.KEY), text(stamp) })
+      if not ok then
+        return nil, failure
+      end
+    end
     return true
   end)
   if not made then
@@ -949,7 +959,7 @@ end
 -- The build of [`embed.tree`], under the rebuild lock it takes.
 local function build_tree(root: string, host?: boolean, under?: {string},
                           roots?: string, carried?: string, outcome?: importer.Outcome, out?: string,
-                          report?: embed.Report, arch?: string): {string}?, string
+                          report?: embed.Report, arch?: string, stamp?: string): {string}?, string
   -- A failure before the programs are known (the tree's standing, the working database, the staging) says nothing
   -- of any program, and withdraws none.
   local standing, standing_trouble = tree.standing(root, carried)
@@ -1134,7 +1144,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     if name == nil then
       return failed(main, main .. " is not a cmd/<name>/main.tl")
     end
-    local database, database_trouble = embed.database(source, main, roots)
+    local database, database_trouble = embed.database(source, main, roots, stamp)
     if database == nil then
       return failed(name, name .. ": " .. database_trouble)
     end
@@ -1206,14 +1216,15 @@ end
 ---   written under its name
 --- @param report filled with the refusals, the programs not made and the executables removed
 --- @param arch with `host`, the system whose core the host programs carry ([`embed.arch_core`]) instead of this one's
+--- @param stamp what each program's database records as its `commit_stamp` ([`internal.build.commit_stamp`]); nil records none
 function embed.tree(root: string, host?: boolean, under?: {string},
                     roots?: string, carried?: string, outcome?: importer.Outcome, out?: string,
-                    report?: embed.Report, arch?: string): {string}?, string
+                    report?: embed.Report, arch?: string, stamp?: string): {string}?, string
   -- One build of a tree at a time: two would share `cosmic.db.partial` and the `--out` manifest, and one could
   -- remove what the other reads. A holder that has the lock already (`cosmic test`, a rebuild) goes on under it.
   local took, lock_trouble = rebuild_lock.hold(root, "write", "build")
   if took == nil then return nil, lock_trouble end
-  local names, trouble = build_tree(root, host, under, roots, carried, outcome, out, report, arch)
+  local names, trouble = build_tree(root, host, under, roots, carried, outcome, out, report, arch, stamp)
   if took then rebuild_lock.release() end
   if names == nil then return nil, trouble end
   return names, ""
