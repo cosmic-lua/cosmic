@@ -157,8 +157,8 @@ local record Sandbox
     --- Where the start is a script whose `#!` interpreter is a shim, named
     --- or found by /usr/bin/env: what the tool's argv starts with, ahead
     --- of the script's arguments, as the kernel and env would have run the
-    --- shim -- the tool, the `#!` line's word where it names one, the
-    --- script as given. Nil for the shim itself, whose argv is kept.
+    --- shim -- the tool, the `#!` line's words, the script as given. Nil
+    --- for the shim itself, whose argv is kept.
     argv?: {string}
   end
 
@@ -1033,8 +1033,10 @@ end
 --- reads (git's libexec, python3's framework, clang's SDK) is the
 --- policy's to grant. A script whose `#!` line names a shim, or names
 --- /usr/bin/env and a name it finds a shim for, starts that shim's tool
---- with the script ([`XcrunStart`]'s `argv`). xcrun itself, TOOLCHAINS
---- and a shim the tool runs in turn are not followed.
+--- with the script ([`XcrunStart`]'s `argv`), where env searches an
+--- absolute PATH. xcrun itself, TOOLCHAINS, env with flags (`-S`) or
+--- with words after the name, and a shim the tool runs in turn are not
+--- followed.
 ---
 ---     print(Sandbox.xcrun_start("/bin/sh")) -- nil
 function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}): Sandbox.XcrunStart?
@@ -1043,26 +1045,32 @@ function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}):
   local real, _ = sys.realpath(whole)
   if real == nil then return nil end
   if xcrun_shim(real) then return shim_start(real, env) end
-  -- A script: the kernel runs its interpreter with the line's word and
-  -- the script, and env(1) runs the name it finds with the script.
+  -- A script: the kernel runs its absolute interpreter with the line's
+  -- words, split at white space, and /usr/bin/env runs the name it finds
+  -- on an absolute PATH, each with the script.
   local found = Sandbox.interpreter(real)
-  if found == nil or not rules.on_macos() then return nil end
+  if found == nil or not rules.on_macos() or found.path:sub(1, 1) ~= "/" then return nil end
+  local interpreter_real, _ = sys.realpath(found.path)
+  if interpreter_real == nil then return nil end
   local words: mut {string} = {}
-  local shim: string? = nil
+  local shim = interpreter_real
+  -- TODO: follow env's `-S` and words after the name, which env_name
+  -- leaves to env, whose shim then fails under the profile.
   local name = env_name(found)
-  if name ~= nil then
+  if name ~= nil and interpreter_real == "/usr/bin/env" then
     local search = env and env["PATH"] or default_path()
+    if not all_absolute(search) then return nil end
     local on_path, _ = Proc.find(name, search)
-    if on_path ~= nil then
-      local real_path, _ = sys.realpath(on_path)
-      shim = real_path
-    end
-  else
-    local real_path, _ = sys.realpath(found.path)
+    if on_path == nil then return nil end
+    local real_path, _ = sys.realpath(on_path)
+    if real_path == nil then return nil end
     shim = real_path
-    if found.rest ~= "" then words[1] = found.rest end
+  else
+    for word in found.rest:gmatch("%S+") do
+      words[#words + 1] = word
+    end
   end
-  if shim == nil or not xcrun_shim(shim) then return nil end
+  if not xcrun_shim(shim) then return nil end
   local start = shim_start(shim, env)
   if start == nil then return nil end
   local argv: mut {string} = { start.tool }
