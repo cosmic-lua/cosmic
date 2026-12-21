@@ -2,9 +2,9 @@
 --- (`fill`): the identities every start of the tool would otherwise work
 --- out again from its own rows, which [`internal.build.stamp`] reads instead.
 ---
---- - `stamp_coded`: the code that reads and checks ([`internal.build.pipeline`]'s
----   [`code_of`]), which a compile is keyed by and a start compares the
----   database's compiler with.
+--- - `stamp_coded`: the code that reads and checks
+---   ([`code_identity.code_of`]), which a compile is keyed by and a start
+---   compares the database's compiler with.
 --- - `stamp_analyzer`: the analyzer's identity
 ---   ([`importer.analyzer_identity`]), which a parse is keyed by.
 --- - `stamp_harness`: the test harness's digests ([`test_key.harness`]),
@@ -42,25 +42,10 @@ local record stamps
   fill: function(db: Sqlite.Handle, running?: Sqlite.Handle): boolean, string
 end
 
---- The identity of the code `db` carries that works out its stamps:
---- this module and every module it requires, directly or not, each by
---- the hash of its source. Nil where `db` does not carry this module or
---- cannot be read.
--- TODO: name the stamping code by the modules that work a stamp out and no
--- others, once test_key.harness and importer.analyzer_identity
--- live in modules that require only what they run: today the stamping
--- code's identity holds all that this module requires, so an edit to the
--- code of any of them has the rebuilt tool write its database again.
-local function code_of(db: Sqlite.Handle): string?
-  local rows, _ = db:rows(
-    "WITH RECURSIVE reached(name) AS (VALUES ('internal.build.stamps') UNION " ..
-      "SELECT requires FROM imports JOIN reached ON path = name) " ..
-      "SELECT sum(path = 'internal.build.stamps'), lower(hex(sha256(group_concat(path || ' ' || " ..
-      "hex(source_hash), char(10) ORDER BY path)))) FROM modules WHERE path IN reached")
-  if rows == nil then return nil end
-  local row = rows[1]
-  if row == nil or row:is_null(1) or row:integer(1) ~= 1 then return nil end
-  return row:text(2)
+--- Whether `db` carries this module, the code that works out its stamps.
+local function carries_stamper(db: Sqlite.Handle): boolean
+  local rows, _ = db:rows("SELECT 1 FROM modules WHERE path = 'internal.build.stamps'")
+  return rows ~= nil and rows[1] ~= nil
 end
 
 --- `db`'s `meta` value of `key`, or nil.
@@ -71,14 +56,12 @@ local function meta_of(db: Sqlite.Handle, key: string): string?
   return row:as_text(1)
 end
 
---- Whether the code that works out `db`'s stamps is the one `binary` carries: by the
---- stamping code's identity each records ([`identity.Identities`]'s `stamper`), which is of code text, so an edit to
---- a comment in it leaves them the same; where either records none (one written before it was), by [`code_of`],
---- which holds each module by its source.
+--- Whether the code that works out `db`'s stamps is the one `binary` carries: by the stamping code's identity each
+--- records ([`identity.Identities`]'s `stamper`), which is of code text, so an edit to a comment in it leaves them the
+--- same. Where either records none, it is not.
 local function same_code(db: Sqlite.Handle, binary: Sqlite.Handle): boolean
   local wanted, carried = meta_of(db, "stamper"), meta_of(binary, "stamper")
-  if wanted ~= nil and carried ~= nil then return wanted == carried end
-  return code_of(binary) == code_of(db)
+  return wanted ~= nil and wanted == carried
 end
 
 --- What a walk over `db`'s sources found that leaves its stamps unknown.
@@ -174,7 +157,9 @@ function stamps.fill(db: Sqlite.Handle, running?: Sqlite.Handle): boolean, strin
     local databases = Store.databases()
     binary = databases[#databases]
   end
-  if code_of(db) == nil or (binary ~= nil and not same_code(db, binary)) then return true, "" end
+  if not carries_stamper(db) or (binary ~= nil and not same_code(db, binary)) then
+    return true, ""
+  end
   local content, content_trouble = Stamp.content(db)
   if content == nil then return false, content_trouble end
   local rows = worked(db)

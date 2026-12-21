@@ -76,8 +76,8 @@ local record Markers
   --- declares, so a signature shown from the line is shown without them.
   bare: function(line: string): string
 
-  --- The words that open a marker of each stage (`-- checked:`), in the order of the stages.
-  keys: function(): {string}
+  --- The code of `line`: the line without its markers ([`bare`]), its indent and its trailing space.
+  code: function(line: string): string
 
   --- Whether `text` has the words of any stage's marker, so that it is worth lexing.
   mentions: function(text: string): boolean
@@ -229,14 +229,6 @@ local function scan(text: string, name: string, out: Markers.Read)
   end
 end
 
-function Markers.keys(): {string}
-  local out: mut {string} = {}
-  for _, stage in ipairs(STAGES) do
-    out[#out + 1] = key_of(stage)
-  end
-  return out
-end
-
 function Markers.mentions(text: string): boolean
   for _, stage in ipairs(STAGES) do
     if find(text, key_of(stage), 1, true) ~= nil then
@@ -280,8 +272,7 @@ local function lines_of(text: string): {string}
   return out
 end
 
---- The code of `line`: the line without its markers, its indent and its trailing space.
-local function code_of(line: string): string
+function Markers.code(line: string): string
   return Markers.bare(line):match("^%s*(.-)%s*$") or ""
 end
 
@@ -294,7 +285,7 @@ function Markers.lost(before: string, after: string, name: string): {Markers.Los
   -- Each line of code in `after`, by its code, in order; each line of `before`, its place among the lines of its code.
   local where: mut {string: mut {integer}} = {}
   for i, line in ipairs(new) do
-    local code = code_of(line)
+    local code = Markers.code(line)
     local list = where[code] or {}
     where[code] = list
     list[#list + 1] = i
@@ -302,7 +293,7 @@ function Markers.lost(before: string, after: string, name: string): {Markers.Los
   local nth: mut {integer: integer} = {}
   local seen: mut {string: integer} = {}
   for i, line in ipairs(old) do
-    local code = code_of(line)
+    local code = Markers.code(line)
     seen[code] = (seen[code] or 0) + 1
     nth[i] = seen[code]!
   end
@@ -324,7 +315,7 @@ function Markers.lost(before: string, after: string, name: string): {Markers.Los
   local then_held, now_held = held_of(was), held_of(Markers.read(after, name).marks)
   local told: mut {integer: boolean} = {}
   for _, mark in ipairs(was) do
-    local code = code_of(old[mark.line] or "")
+    local code = Markers.code(old[mark.line] or "")
     local list = where[code]
     -- A code `after` has as many lines of as `before` pairs them in order; one added or taken away leaves no pairing to
     -- trust.

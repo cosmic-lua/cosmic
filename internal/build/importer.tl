@@ -474,7 +474,7 @@ end
 --- the binary's, or in a boot, which carries no database, the tree's.
 local function running_analyzer(handle: work.Handle): string?, string
   local identity = ""
-  if Store.meta("boot_hash") ~= nil then
+  if not Store.booting() then
     local named, named_trouble = analyzer_named()
     if named == nil then return nil, named_trouble end
     identity = named
@@ -567,7 +567,7 @@ end
 --- ([`internal.build.syntax_receivers`], [`internal.build.syntax_contracts`]), by their code text: a boot names them by the tree's
 --- source, a built tool by the source it carries.
 local function receivers_identity(db: Database): string?, string
-  local booting = Store.meta("boot_hash") == nil
+  local booting = Store.booting()
   return CodeHash.identity({ names = CodeWalk.receivers_modules, whole = true, source = function(name: string): string?, string
     if booting then
       local rows, trouble = db:rows("SELECT source FROM inputs WHERE path = ?1", { text(name) })
@@ -691,7 +691,7 @@ end
 -- format is versioned by internal.build.shared_compiles' `parsed_version`.
 local function shared_analyzer(handle: work.Handle, shared: importer.Shared,
                                sources: {Source}): string?, string
-  if Store.meta("boot_hash") ~= nil then
+  if not Store.booting() then
     return running_analyzer(handle)
   end
   local db = handle.db
@@ -996,7 +996,7 @@ function importer.derive(handle: work.Handle, shared?: importer.Shared,
   if taken == nil then
     return nil, derive_trouble
   end
-  if Store.meta("boot_hash") ~= nil then
+  if not Store.booting() then
     if shared ~= nil and #made > 0 then
       local identity, identity_trouble = running_analyzer(handle)
       if identity == nil then
@@ -2122,7 +2122,7 @@ local function prepare_compile(handle: work.Handle, tool: string,
     -- What it is made by is the code that reads: the checker and the readers. A boot runs the tree's own, which the
     -- tool it stands in for does not carry yet, so the tree says what it is; a rebuild runs the tool's.
     local code_identity = require("internal.build.code_identity")
-    if Store.meta("boot_hash") == nil then
+    if Store.booting() then
       local coded, coded_trouble = code_identity.coded_of(tool, handle.db)
       if coded == nil then return nil, coded_trouble end
       tool = coded

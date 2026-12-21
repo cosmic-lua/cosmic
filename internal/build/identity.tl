@@ -833,6 +833,10 @@ end
 
 --- The modules the stamping code's identity holds ([`Identities.stamper`]), sorted: internal.build.stamps, which works out the
 --- stamps a tool's database carries, and every module it requires, directly or not.
+-- TODO: name the stamping code by the modules that work a stamp out and no others, once test_key.harness and
+-- importer.analyzer_identity live in modules that require only what they run: today the stamping code's identity holds
+-- all that internal.build.stamps requires, so an edit to the code of any of them has the rebuilt tool write its
+-- database again.
 function identity.stamper_modules(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
   return reach({ "internal.build.stamps" }, requires)
 end
