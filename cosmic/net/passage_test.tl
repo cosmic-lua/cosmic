@@ -7,6 +7,7 @@ local Net = require("cosmic.net")
 local Passage = require("cosmic.net.passage")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
+local raw = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -49,6 +50,32 @@ local function test_a_dialled_connection_names_its_peer()
     local unnamed = assert(listener:accept())
     assert(unnamed:peer() ~= nil, "no named peer falls back to the socket's own")
     assert(bare:close() and unnamed:close())
+  end)
+end
+
+--- The starter holds each end it sent until the child says it took it
+--- (macOS shuts a socket in flight that no process holds), and lets go
+--- then; a child that writes anything but that word is gone.
+local function test_a_sent_end_is_held_until_the_child_takes_it()
+  Poll.run(function()
+    local gate <close> = assert(Passage.open())
+    local listener <close> = child_side(gate)
+    gate:started()
+    local near = assert(gate:dial())
+    assert(#gate.held == 1, "the sent end is held")
+    local far = assert(listener:accept())
+    while #gate.held > 0 do assert(Clock.sleep(Clock.ms(5))) end
+    assert(near:write("ok"))
+    assert(exactly(far, 2) == "ok")
+    assert(near:close() and far:close())
+    -- Heard while an end is held: the next, which the child leaves.
+    local second = assert(gate:dial())
+    assert(raw.send(listener.socket:fd(), "?") == 1)
+    while not gate.gone do assert(Clock.sleep(Clock.ms(5))) end
+    assert(#gate.held == 0, "a gone child's ends are let go")
+    assert(second:close())
+    local none, why = gate:dial()
+    assert(none == nil and tostring(why):find("gone", 1, true) ~= nil, tostring(why))
   end)
 end
 

@@ -34,7 +34,10 @@
 ---     <peer host> <peer port> <at host> <at port>\n
 ---
 --- naming the peer and the address it reached, which the child's
---- connection answers as its `peer` and `address`. Where the starter
+--- connection answers as its `peer` and `address`. The child writes one
+--- `+` on the channel for each end it receives; the starter holds the
+--- end it sent until then, as macOS shuts a socket in flight that no
+--- process holds, and passes no more once 64 ends wait for that. Where the starter
 --- names none (`-` and 0: no TCP address, or a host past 64 bytes), they
 --- answer the socket's own, a unix address naming no file. The starter
 --- then carries bytes both ways. A connection `accept` refuses is closed
@@ -61,6 +64,10 @@ local MOST_HOST <const> = 64
 --- to the end of their carrying; past that it accepts no more until one
 --- ends.
 local MOST_AT_ONCE <const> = 64
+
+--- How many sent ends the starter holds for the child to take; past
+--- that it passes no more.
+local MOST_HELD <const> = 64
 
 --- How long the child waits for that line once the end has arrived.
 local LINE_NS <const> = Clock.seconds(10)
@@ -166,6 +173,11 @@ local class Listener is Net.Acceptor
       end
       if received ~= nil then
         local socket = received[1]!
+        local told, told_why = self:taken()
+        if not told then
+          local _, _ = socket:close()
+          return nil, told_why
+        end
         local checked, why = raw.unix_stream(socket:fd())
         if not checked then
           local _, _ = socket:close()
@@ -182,6 +194,23 @@ local class Listener is Net.Acceptor
       if not ready then return nil, failure end
     end
     return nil, Failure.new("passage: the listener is closed")
+  end
+
+  --- Internal: tells the starter an end was taken, with one `+`, so that
+  --- it lets go of its own.
+  function taken(self): (true) | (nil, Failure)
+    local deadline = Clock.monotonic_ns() + LINE_NS
+    while true do
+      local sent, why, errno = raw.send(self.socket:fd(), "+")
+      if sent == 1 then return true end
+      if errno ~= raw.EAGAIN then
+        return nil, Failure.new("passage: the starter's channel: " .. tostring(why))
+      end
+      local left = deadline - Clock.monotonic_ns()
+      if left <= 0 then return nil, Failure.new("passage: the starter's channel takes nothing") end
+      local ready, failure = Poll.writable(self.socket:fd(), left)
+      if not ready then return nil, failure end
+    end
   end
 
   --- Internal: the connection over `socket`, once its opening line is read.
@@ -248,6 +277,8 @@ local record Serving
   tasks: mut {Net.Conn: Poll.Task}
   --- The tasks carrying a connection's bytes back from the child.
   backs: mut {Poll.Task: boolean}
+  --- The task accepting connections, which ends the serving.
+  mut accepting?: Poll.Task
 end
 
 --- The starter's side, which [`passage.open`] returns.
@@ -263,6 +294,14 @@ local class Gate
   mut closed: boolean
   --- Internal: the serving calls running, each ended by [`close`].
   serving: mut {Serving: boolean}
+  --- Internal: the ends sent to the child and held until it says it took
+  --- them, oldest first.
+  mut held: mut {raw.Socket}
+  --- Internal: the task reading the child's word on the channel, while
+  --- an end is held or a serving runs.
+  mut hearing?: Poll.Task
+  --- Internal: whether the child's end is gone, or it broke the protocol.
+  mut gone: boolean
 
   --- Closes this process's copy of the child's end, once the child holds
   --- it (once [`Child.start`] returns): from then the channel ends when
@@ -271,10 +310,57 @@ local class Gate
     local _, _ = self.theirs:close()
   end
 
+  --- Internal: reads the child's word on the channel: each `+` lets go of
+  --- the oldest end held; its end closing, or any other byte, is the
+  --- child gone, which ends every serving. Stops once nothing is held and
+  --- nothing served.
+  function hear(self)
+    while not self.closed and not self.gone do
+      local data, _, errno = raw.recv(self.mine:fd(), 256)
+      if data == nil and errno == raw.EAGAIN then
+        local ready, _ = Poll.readable(self.mine:fd())
+        if not ready then break end
+      elseif data == nil or data == "" or data:find("[^+]") ~= nil then
+        self:went()
+      else
+        for _ = 1, #data do
+          local oldest = table.remove(self.held, 1)
+          if oldest ~= nil then local _, _ = oldest:close() end
+        end
+        if #self.held == 0 and next(self.serving) == nil then break end
+      end
+    end
+    self.hearing = nil
+  end
+
+  --- Internal: the child is gone: let go of what is held, end each serving.
+  function went(self)
+    self.gone = true
+    for _, held in ipairs(self.held) do
+      local _, _ = held:close()
+    end
+    self.held = {}
+    for serving in pairs(self.serving) do
+      local accepting = serving.accepting
+      if accepting ~= nil then accepting:cancel() end
+    end
+  end
+
+  --- Internal: starts hearing the child, unless it is already.
+  function listening(self)
+    if self.hearing == nil and not self.gone and not self.closed then
+      self.hearing = Poll.spawn(function() self:hear() end)
+    end
+  end
+
   --- Internal: sends the child one end of a new pair, opened with the
   --- line naming `peer` and `at`; the other end, or nil and why.
   function handed(self, peer: Net.Address?, at: Net.Address?): (Net.Conn) | (nil, Failure)
     if self.closed then return nil, Failure.new("passage: the gate is closed") end
+    if self.gone then return nil, Failure.new("passage: the child's end is gone") end
+    if #self.held >= MOST_HELD then
+      return nil, Failure.new("passage: the child has taken none of " .. String.counted(MOST_HELD, "end") .. " sent")
+    end
     local pair, why = raw.pair()
     if pair == nil then return nil, Failure.new("passage: a socket pair: " .. why) end
     local near, far = pair[1]!, pair[2]!
@@ -286,11 +372,14 @@ local class Gate
       local again, again_why, again_errno = raw.sendfds(self.mine:fd(), { far:fd() })
       sent, sent_why, errno = again, again_why, again_errno
     end
-    local _, _ = far:close()
-    if not sent then
+    if not sent or self.closed or self.gone then
+      local _, _ = far:close()
       local _, _ = near:close()
       return nil, Failure.new("passage: the child's end: " .. tostring(sent_why))
     end
+    -- Held until the child says it took it (see the module's note).
+    self.held[#self.held + 1] = far
+    self:listening()
     local conn = Connection.new(near, LINE_NS)
     local peer_host, peer_port = host_of(peer)
     local at_host, at_port = host_of(at)
@@ -341,6 +430,10 @@ local class Gate
     local accept = if opts ~= nil then opts.accept else nil end
     local serving: Serving = { ended = false, busy = 0, live = {}, tasks = {}, backs = {} }
     self.serving[serving] = true
+    if self.gone then
+      self:ended(serving)
+      return
+    end
     local accepting = Poll.spawn(function()
       while not self.closed and not serving.ended do
         if serving.busy >= MOST_AT_ONCE then
@@ -375,15 +468,12 @@ local class Gate
         end
       end
     end)
-    -- The child writes nothing on the channel: its end readable is its end
-    -- closed, or a child that broke the protocol, and either ends serving.
-    local watching = Poll.spawn(function()
-      local _, _ = Poll.readable(self.mine:fd())
-      accepting:cancel()
-    end)
+    -- The child's end closing, or its breaking the protocol, ends serving
+    -- (see `hear`).
+    serving.accepting = accepting
+    self:listening()
     local _, _ = accepting:join()
     self:ended(serving)
-    watching:cancel()
     accepting:cancel()
   end
 
@@ -424,6 +514,12 @@ local class Gate
       for serving in pairs(self.serving) do
         self:ended(serving)
       end
+      local hearing = self.hearing
+      if hearing ~= nil then hearing:cancel() end
+      for _, held in ipairs(self.held) do
+        local _, _ = held:close()
+      end
+      self.held = {}
       Poll.closing(self.mine:fd())
       local _, _ = self.mine:close()
       local _, _ = self.theirs:close()
@@ -449,7 +545,7 @@ function passage.open(): (Gate) | (nil, Failure)
   local pair, why = raw.pair()
   if pair == nil then return nil, Failure.new("passage: a socket pair: " .. why) end
   local mine, theirs = pair[1]!, pair[2]!
-  local made: Gate = { child_fd = theirs:fd(), mine = mine, theirs = theirs, closed = false, serving = {} }
+  local made: Gate = { child_fd = theirs:fd(), mine = mine, theirs = theirs, closed = false, serving = {}, held = {}, hearing = nil, gone = false }
   return made
 end
 
