@@ -6,7 +6,7 @@ D=$(realpath $(mktemp -d)); A=$D/mark-A; B=$D/mark-B; touch $A $B
 mkdir -p $D/w
 for m in A B; do
   M=$([ $m = A ] && echo $A || echo $B)
-  printf '(version 1)\n(deny default)\n(import "system.sb")\n(allow process-fork)\n(allow process-exec)\n(allow file-read-metadata)\n(allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/System") (subpath "/Library") (subpath "/private/etc") (subpath "/dev") (literal "/") (literal "/private") (literal "/private/var"))\n(allow file-read* (subpath "%s/w"))\n(allow file-write* (subpath "%s/w"))\n(allow file-read-data (literal "%s"))\n' "$D" "$D" "$M" > $D/$m.sb
+  printf '(version 1)\n(deny default)\n(import "system.sb")\n(allow process-fork)\n(allow process-exec)\n(allow file-read-metadata)\n(allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/System") (subpath "/Library") (subpath "/private/etc") (subpath "/dev") (literal "/") (literal "/private") (literal "/private/var"))\n(allow file-read* (subpath "%s/w"))\n(allow file-write* (subpath "%s/w"))\n(allow file-read-data (literal "%s"))\n(deny file-read-data (literal "%s-not"))\n' "$D" "$D" "$M" "$M" > $D/$m.sb
 done
 # A: a shell that starts a setsid'd escapee (perl POSIX::setsid), then exits.
 sandbox-exec -f $D/A.sb /bin/sh -c "/usr/bin/perl -e 'use POSIX; fork and exit; POSIX::setsid(); \$0=\"escapee\"; open F, \">$D/w/esc.pid\"; print F \$\$; close F; sleep 120' & sleep 60 & echo \$! > $D/w/a.pid; wait" &
