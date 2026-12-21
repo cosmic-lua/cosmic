@@ -1201,6 +1201,9 @@ local class Node is WebTailnet.Node
       on_derp_up = function(_region: integer)
         self.ready:wake()
       end,
+      on_rebind = function(why: string)
+        self.log("the socket rebinds: " .. why)
+      end,
       on_room = function()
         local stack = self.stack
         if stack ~= nil then stack:writable() end
