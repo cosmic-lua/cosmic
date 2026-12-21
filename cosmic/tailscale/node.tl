@@ -3,7 +3,7 @@
 --- [`node.Source`], and its `status` returns a [`node.Status`]. A
 --- module that reads a status, such as [`cosmic.sandbox.tailnet`], takes
 --- a source and requires only this, not the client with its HTTP, TLS and
---- JSON.
+--- JSON. [`node.service_name_ok`] checks a Tailscale Service's name.
 --- @public
 
 local type Failure = require("cosmic.failure")
@@ -96,8 +96,6 @@ end
 --- Whether `name` is a Tailscale Service's name: `svc:` and a DNS label
 --- of 1 to 63 ASCII letters, digits and hyphens, with no hyphen first or
 --- last (`svc:hub`), as Go's `tailcfg.ServiceName.Validate` takes it.
---- The node, its LocalAPI client and the admin client all check a name
---- with this.
 function node.service_name_ok(name: string): boolean
   if type(name) ~= "string" then return false end
   local label = name:match("^svc:(.*)$")
