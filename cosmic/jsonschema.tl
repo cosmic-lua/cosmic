@@ -19,8 +19,7 @@
 --- `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`; `allOf`, `anyOf`, `oneOf`, `not`,
 --- `if`, `then`, `else`; and `$ref` to the schema's root (`#`), to one of its `$defs` (`#/$defs/name`), to one
 --- of its `definitions`, the older name for them (`#/definitions/name`; the two are kept apart), or to the
---- `$anchor` of the root or of one of those definitions (`#name`). An `$anchor` elsewhere names a place no `$ref`
---- here can follow, and so asserts nothing.
+--- `$anchor` of the root or of one of those definitions (`#name`). A `$ref` to an anchor elsewhere is refused.
 --- `true` and `false` are schemas too. Words for a reader are let through and assert nothing: `$schema`, `$id`
 --- (at the root only), `$comment`, `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`,
 --- `format` (an annotation in 2020-12), `contentMediaType`, `contentEncoding`, and any keyword that starts with
@@ -35,7 +34,7 @@
 --- ECMAScript does not define (`\A`, `\z`), `(?` but for `(?:` and `(?<name>`, and `[:` in a class.
 --- So is a `$ref` anywhere else, or to a `$defs` or `definitions` entry or an `$anchor` the schema lacks, an
 --- `$anchor` that is not a name (a letter or `_`, then letters, digits, `-`, `.` and `_`), and a name anchored
---- twice where one of the two is the root's or a definition's.
+--- twice anywhere in the schema, by `$anchor` or `$dynamicAnchor`.
 ---
 --- A failure's `path` is the JSON Pointer of the value that broke the schema ("" for the whole value, "/n" above),
 --- and its message says what is wrong and which keyword says so. A value nested past 64 levels, or a `$ref` that
@@ -430,11 +429,6 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
     if not value is string or value:find("^[%a_][%w%-%._]*$") == nil then
       return fail(here, "$anchor must be a name: a letter or _, then letters, digits, -, . and _")
     end
-    local named = build.anchors[value]
-    if named ~= nil and named ~= at then
-      return fail(here, "$anchor " .. Json.quote(value) .. " is anchored at " ..
-          (if named == "" then "the root" else named end) .. " too")
-    end
     return nil
   elseif key == "$id" then
     -- A nested $id moves the base a $ref is read against, which this checker does not follow.
@@ -609,7 +603,7 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
       name = build.anchors[anchor]
       if name == nil then
         return fail(here, "$ref " .. Json.quote(value) .. " names no $anchor of the schema's root or of one of " ..
-            "its definitions")
+            "its definitions: only those are followed")
       end
     else
       local under, escaped = value:match("^#/(%$defs)/([^/]+)$")
@@ -968,6 +962,46 @@ local class Compiled is JsonSchema.Schema
   end
 end
 
+--- The keywords whose values are data, not schemas: what is in them anchors nothing.
+local DATA_KEYWORDS <const>: {string: boolean} = { const = true, enum = true, default = true, examples = true }
+
+--- Adds to `found` the place of each `$anchor` and `$dynamicAnchor` in `value`, at `pointer`, by name; a failure
+--- where a name is anchored twice, or the schema is nested past what is read.
+local function anchors_in(value: Json.Value, pointer: string, found: mut {string: string}, depth: integer): Failure?
+  if depth > MAX_DEPTH * 4 then return fail(pointer, "the schema is nested past what is read") end
+  if kind_of(value) == "array" then
+    for i, each in ipairs(Json.array_of(value) or {}) do
+      local why = anchors_in(each, pointer .. "/" .. tostring(i - 1), found, depth + 1)
+      if why ~= nil then return why end
+    end
+    return nil
+  end
+  local o = if kind_of(value) == "object" then Json.object_of(value) else nil end
+  if o == nil then return nil end
+  local keys: mut {string} = {}
+  for key in pairs(o) do
+    keys[#keys + 1] = key
+  end
+  table.sort(keys)
+  for _, key in ipairs(keys) do
+    local each = o[key]!
+    if key == "$anchor" or key == "$dynamicAnchor" then
+      if each is string then
+        local before = found[each]
+        if before ~= nil then
+          return fail(pointer .. "/" .. key, key .. " " .. Json.quote(each) .. " is anchored at " ..
+              (if before == "" then "the root" else before end) .. " too")
+        end
+        found[each] = pointer
+      end
+    elseif DATA_KEYWORDS[key] ~= true and key:sub(1, 2) ~= "x-" then
+      local why = anchors_in(each, pointer .. "/" .. token(key), found, depth + 1)
+      if why ~= nil then return why end
+    end
+  end
+  return nil
+end
+
 --- `schema`, a JSON Schema as [`Json.decode`] reads one, compiled, or nil and why: the failure's `path` is the
 --- JSON Pointer of the part of the schema refused, and its message says why (a keyword it does not assert, a
 --- `$ref` it does not follow, a value a keyword cannot take). Each definition of `$defs` and of `definitions` is
@@ -991,24 +1025,13 @@ function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Fai
       end
     end
   end
-  -- An anchor a $ref may follow: the root's, and each definition's.
-  local places: mut {string} = { "" }
-  for pointer in pairs(defs) do
-    places[#places + 1] = pointer
-  end
-  table.sort(places)
-  for _, pointer in ipairs(places) do
-    local at = if pointer == "" then schema else defs[pointer]! end
-    local o = if kind_of(at) == "object" then Json.object_of(at) else nil end
-    local anchor = if o ~= nil then o["$anchor"] else nil end
-    if anchor is string then
-      local before = anchors[anchor]
-      if before ~= nil then
-        return nil, fail(pointer .. "/$anchor", "$anchor " .. Json.quote(anchor) .. " is anchored at " ..
-            (if before == "" then "the root" else before end) .. " too")
-      end
-      anchors[anchor] = pointer
-    end
+  -- Every anchor of the schema, wherever it is, so no name is anchored twice: a $ref to a name follows only the
+  -- root's or a definition's, and a real validator would find any other place that holds it too.
+  local found: mut {string: string} = {}
+  local doubled = anchors_in(schema, "", found, 0)
+  if doubled ~= nil then return nil, doubled end
+  for name, pointer in pairs(found) do
+    if pointer == "" or defs[pointer] ~= nil then anchors[name] = pointer end
   end
   local build: Build = { defs = defs, anchors = anchors, compiled = {}, nodes = 0, steps = 0 }
   local root, why = S.compile(build, schema, "", 0)
