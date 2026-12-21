@@ -30,6 +30,7 @@ local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local sums = require("internal.cosmic.compress")
 local PackIndex = require("internal.cosmic.git_pack_index")
+local RelativeName = require("internal.cosmic.relative_name")
 
 local record Git
   --- What an object is.
@@ -527,28 +528,12 @@ local function valid_ref(name: string): boolean
   return true
 end
 
---- The UTF-8 of each code point HFS+ ignores in a name, as git's
---- next_hfs_char lists them: U+200C-200F, U+202A-202E, U+206A-206F
---- and U+FEFF. HFS+ reads ".g\u{200c}it" as ".git".
-local HFS_IGNORED = "\xe2\x80[\x8c-\x8f\xaa-\xae]"
-local HFS_IGNORED_2 = "\xe2\x81[\xaa-\xaf]"
-local HFS_IGNORED_3 = "\xef\xbb\xbf"
-
---- `part` as a case-folding file system reads it: without the code
---- points HFS+ ignores, ASCII letters lowered, and, as NTFS reads it,
---- cut at a `:` (an alternate data stream, ".git::$INDEX_ALLOCATION")
---- and without the trailing dots and spaces.
-local function folded_part(part: string): string
-  local bare = part:gsub(HFS_IGNORED, ""):gsub(HFS_IGNORED_2, ""):gsub(HFS_IGNORED_3, "")
-  return (bare:lower():gsub(":.*$", ""):gsub("[%. ]+$", ""))
-end
-
 --- Whether the last part of `path` is `.gitmodules` in a spelling a
 --- case-folding, HFS+ or NTFS file system reads as it: NTFS short names
 --- included, "gitmod~1" to "gitmod~4" and the hashed "gi7eba~N" form
 --- git's is_ntfs_dotgitmodules names.
 local function is_gitmodules(path: string): boolean
-  local name = folded_part((path:gsub("^.*/", "")))
+  local name = RelativeName.folded((path:gsub("^.*/", "")))
   if name == ".gitmodules" or name:find("^gitmod~[1-4]$") ~= nil then return true end
   if #name > 8 then return false end
   local stem, number = name:match("^([^~]+)~([1-9]%d*)$")
@@ -576,8 +561,7 @@ local function path_trouble(path: string): string?
   for part in path:gmatch("[^/]+") do
     local c = part:byte(1)!
     if c == 46 or c == 103 or c == 71 or c >= 128 then
-      local folded = folded_part(part)
-      if part == "." or part == ".." or folded == ".git" or folded == "git~1" then
+      if part == "." or part == ".." or RelativeName.is_git(part) then
         return "path holds a \"" .. part .. "\" part"
       end
     end
