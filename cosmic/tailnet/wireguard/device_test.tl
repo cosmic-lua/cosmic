@@ -320,6 +320,36 @@ local function test_a_hybrid_handshake_runs_back_to_back()
   assert(#w.sent[2]!.data == Noise.HYBRID_RESPONSE_SIZE)
 end
 
+--- A hybrid initiation sets the retry bit when the timer sends it
+--- again, and, as wireguard-go does, when a handshake went out in the
+--- last two minutes, so the socket sends it over DERP too; the first
+--- carries none, and a classical one never does.
+local function test_a_hybrid_initiation_sent_again_sets_the_retry_bit()
+  for _, hybrid in ipairs({ true, false }) do
+    local w = wire({ hybrid = hybrid }, { hybrid = hybrid })
+    w.drop = function(_f: Flight): boolean return true end
+    assert(w.a:send(ipv4(A4, B4, "1")))
+    pump(w)
+    -- The timer tries again until it gives up, past 90 seconds.
+    advance(w, 100 * SECOND)
+    assert(w.a:send(ipv4(A4, B4, "2")))
+    pump(w)
+    local bits: mut {string} = {}
+    for _, f in ipairs(w.sent) do
+      local kind, retry = Noise.kind(f.data)
+      if kind == Noise.INITIATION then bits[#bits + 1] = if retry == true then "1" else "0" end end
+    end
+    local text = table.concat(bits)
+    -- The first, the timer's 18 tries, the user's send after it gave up.
+    assert(#text == 20, text)
+    if hybrid then
+      assert(text == "0" .. string.rep("1", 19), text)
+    else
+      assert(text == string.rep("0", 20), text)
+    end
+  end
+end
+
 local function test_peers_that_disagree_on_hybrid_never_handshake()
   local w = wire({ hybrid = true }, { hybrid = false })
   assert(w.a:send(ipv4(A4, B4, "pq")))

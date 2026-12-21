@@ -92,6 +92,9 @@ local C2N_HANDLER_NS <const> = 60 * 1000000000
 local C2N_REPLY_NS <const> = 60 * 1000000000
 --- The most c2n requests answered at once; one past them is dropped.
 local C2N_RUNNING_MOST <const> = 16
+--- The longest a rate-limited answer may ask the client to wait: Go's
+--- maxRetryWindow.
+local RETRY_AFTER_MOST_NS <const> = 5 * 60 * 1000000000
 
 local ENDPOINT_TYPES <const>: {string: integer} = {
   ["local"] = 1, stun = 2, portmap = 3, stun4localport = 4, explicitconf = 5,
@@ -102,11 +105,15 @@ local ZERO_NODE_KEY <const> = "nodekey:" .. string.rep("0", 64)
 local ZERO_NL_KEY <const> = "nlpub:" .. string.rep("0", 64)
 
 local record Control
-  --- The capability version this client sends, 130: past the versions
+  --- The capability version this client sends, 152: past the versions
   --- whose map fields [`cosmic.tailnet.control_map`] reads (a peer's
-  --- `HomeDERP` at 111, AllowedIPs of nil at 112), and short of 152, at
-  --- which a client takes WireGuard handshakes of hybrid post-quantum
-  --- keys, which cosmic's WireGuard does not.
+  --- `HomeDERP` at 111, AllowedIPs of nil at 112), past those at which
+  --- a client honors a rate-limited answer's `Retry-After` (137, 147;
+  --- see [`Control.retry_after`]), and at 152, from which a peer
+  --- takes WireGuard handshakes of hybrid post-quantum keys: control
+  --- tells a peer of 152 or past that this node takes them, so the two
+  --- handshake with ML-KEM-768. The versions between add node
+  --- attributes and c2n paths that a client may ignore.
   CAPABILITY_VERSION: integer
 
   --- How to reach a control server: what [`Control.connect`] and
@@ -255,7 +262,7 @@ local record Control
   end
 end
 
-Control.CAPABILITY_VERSION = 130
+Control.CAPABILITY_VERSION = 152
 
 local function refuse(message: string): Failure
   return Failure.new("tailnet.control: " .. message)
@@ -535,15 +542,71 @@ local function body_of(response: H2.Response, most: integer): (string) | (nil, F
   return table.concat(parts)
 end
 
+--- How long `response` asks the client to wait, where it is
+--- rate-limited (a 429, or a 503 with a `Retry-After`), as Go's
+--- parseRateLimitError reads it; 0 where it is not.
+local function retry_after(response: H2.Response): integer
+  local text = response.headers["retry-after"]
+  -- As Go's Header.Get, an empty field is none.
+  if response.status ~= 429 and (response.status ~= 503 or text == nil or text == "") then
+    return 0
+  end
+  local value = String.trim(text or "")
+  local wait = 0
+  if value:find("^%d+$") ~= nil then
+    local digits = value:gsub("^0+(%d)", "%1")
+    wait = if #digits > 9 then math.maxinteger else Clock.seconds(math.tointeger(tonumber(digits)) or 0) end
+  else
+    local at, _ = Time.parse_http(value)
+    if at ~= nil then wait = at - Clock.now_ns() end
+  end
+  -- Go waits 5 to 10 seconds where the header gives no wait it takes.
+  if wait <= 0 or wait > Clock.seconds(3600) then
+    wait = Clock.seconds(5) + math.random(0, Clock.seconds(5) - 1)
+  end
+  return math.min(wait, RETRY_AFTER_MOST_NS)
+end
+
+--- The waits of rate-limited failures, by failure; weak, so a failure
+--- dropped takes its entry with it.
+local waits: mut {Failure: integer} = setmetatable({}, { __mode = "k" })
+
+--- How long the failure `why` of a `register`, `poll` or `update`
+--- asks the client to wait before asking control again, in
+--- nanoseconds, as Go's client takes it: the `Retry-After` of a 429,
+--- or of a 503 that has one, in seconds or an HTTP date; 5 to 10
+--- seconds where it reads as neither, is not past now or is past an
+--- hour; then at most 5 minutes. 0 for any other failure.
+function Control.retry_after(why: Failure): integer
+  return waits[why] or 0
+end
+
+--- The failure of a call control rate-limited, of kind "library",
+--- its `code` `status`, which [`Control.retry_after`] gives `wait_ns`
+--- for: what a stand-in for [`Control.Client`] returns in a test.
+function Control.rate_limited(message: string, status: integer, wait_ns: integer): Failure
+  local why = Failure.coded(message, status)
+  waits[why] = wait_ns
+  return why
+end
+
 --- The failure of a request control answered with `response`'s status,
---- other than 200: of kind "library", its `code` the status.
+--- other than 200: of kind "library", its `code` the status, and
+--- rate-limited where it asks the client to wait.
 local function status_refusal(what: string, response: H2.Response): Failure
+  local wait = retry_after(response)
   local body = body_of(response, BODY_MOST) or ""
   local _, _ = response:close()
   local words = String.trim(body):sub(1, 200)
-  local removed = if response.status == 404 then " (control no longer knows the node)" else "" end
-  return Failure.coded(("tailnet.control: %s answered %d%s: %s"):format(what, response.status, removed, words),
-    response.status)
+  local note = ""
+  if response.status == 404 then
+    note = " (control no longer knows the node)"
+  elseif wait > 0 then
+    note = (" (rate limited: ask again in %d s)"):format((wait + 999999999) // 1000000000)
+  end
+  local message = ("tailnet.control: %s answered %d%s: %s"):format(what, response.status, note, words)
+  if wait > 0 then return Control.rate_limited(message, response.status, wait) end
+  return Failure.coded(message, response.status)
 end
 
 --- The Hostinfo of `hostname` and `extra`.
@@ -855,7 +918,9 @@ local class Connected is Control.Client
     }
     local response, why = self:post("/machine/set-dns", assert(Json.encode(request)), node, timeout_ns)
     if response == nil then return nil, why end
-    if response.status ~= 200 then return nil, status_refusal("POST /machine/set-dns", response) end
+    if response.status ~= 200 then
+      return nil, status_refusal("POST /machine/set-dns", response)
+    end
     local _, why2 = body_of(response, BODY_MOST)
     local _, _ = response:close()
     if why2 ~= nil then return nil, why2 end

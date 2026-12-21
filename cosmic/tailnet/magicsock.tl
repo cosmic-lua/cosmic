@@ -24,7 +24,8 @@
 ---
 --- [`Socket.send`] sends a WireGuard datagram to a peer by its node key:
 --- over the peer's best UDP path while one is trusted (a pong came in
---- the last 6.5 seconds), else over DERP and over that path at once,
+--- the last 6.5 seconds; a WireGuard handshake with the retry bit goes
+--- over DERP too), else over DERP and over that path at once,
 --- pinging every endpoint the peer has to find a better one. Each
 --- datagram that arrives is given to `receive` with an endpoint string
 --- that names the peer, not the path, as Go's magicsock gives
@@ -1574,6 +1575,12 @@ local class Socket
     if peer == nil then return false end
     local now = self.clock()
     local udp, region = peer.best, self:derp_for_send(peer, now)
+    -- A handshake sent again with the retry bit goes over DERP too, as
+    -- Go mirrors it: a hybrid handshake (1,348 bytes) may be past what
+    -- the UDP path carries.
+    if region == 0 and #datagram >= 4 and string.byte(datagram, 4)! & 0x80 ~= 0 then
+      region = peer.home_derp
+    end
     if udp == nil or now > peer.trust_until then self:ping_all(peer, now, true) end
     peer.last_send = now
     if peer.heartbeat_at == nil then peer.heartbeat_at = now + HEARTBEAT_NS end

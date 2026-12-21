@@ -41,6 +41,10 @@ local acme_fixture = require("internal.build.acme_fixture")
 Test.policy{ cpu_features = true, loopback = { "127.0.0.1" }, timeout = 30 }
 
 local WAIT <const> = Clock.seconds(10)
+--- A WireGuard handshake initiation's size, classical and hybrid (with
+--- an ML-KEM-768 key and its tag).
+local INITIATION_SIZE <const> = 148
+local HYBRID_INITIATION_SIZE <const> = 148 + 1184 + 16
 local GOOD_KEY <const> = "tskey-auth-good"
 local LOGIN_URL <const> = "https://control.test/a/login"
 
@@ -67,6 +71,11 @@ local record Known
   mut vips: {string: {string}}
   --- Its home DERP region as the map gives it.
   mut home: integer
+  --- Its capability version as the map gives it.
+  cap: integer
+  --- Whether its CapMap has the capability that turns hybrid
+  --- WireGuard handshakes off.
+  no_hybrid: boolean
 end
 
 --- A node's open map stream.
@@ -154,6 +163,19 @@ local record World
   txt: mut {string: string}
   --- Each c2n answer to `GET /vip-services`, its body, in order.
   vip_answers: mut {string}
+  --- The capability version control gives a node, by hostname: 152
+  --- where unset, as a current Tailscale client sends.
+  caps: mut {string: integer}
+  --- The hostnames whose CapMap turns hybrid handshakes off.
+  no_hybrid: mut {string: boolean}
+  --- The size of each WireGuard handshake initiation a socket sent.
+  initiations: mut {integer}
+  --- Registers control answers 429 before it takes one, each asking
+  --- the client to wait `rate_wait_ns`.
+  mut rate_limited: integer
+  mut rate_wait_ns: integer
+  --- Registers control rate-limited.
+  mut rate_limited_asks: integer
 end
 
 --- A socket that hands each datagram to the socket of the peer it is for.
@@ -183,6 +205,9 @@ local class FakeSock is Tailnet.Sock
       public = Codec.unhex(endpoint:match("^fake:(%x+)$") or "")
     end
     if public == nil then return false end
+    if string.byte(datagram, 1) == 1 then
+      self.world.initiations[#self.world.initiations + 1] = #datagram
+    end
     local target = self.world.socks[public]
     if target == nil or target.closed or self.closed then return false end
     target.receive(datagram, "fake:" .. Codec.hex(self.public), self.public)
@@ -239,6 +264,7 @@ end
 local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false,
+    caps = {}, no_hybrid = {}, initiations = {}, rate_limited = 0, rate_wait_ns = 0, rate_limited_asks = 0,
     limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
@@ -257,7 +283,7 @@ local function node_json(n: Known, hide_home?: boolean): string
     Key = TailKey.public_text("node", n.key),
     Machine = TailKey.public_text("machine", n.machine),
     Addresses = { ("100.64.0.%d/32"):format(n.id), ("fd7a:115c:a1e0::%d/128"):format(n.id) },
-    Hostinfo = { Hostname = n.hostname, OS = "cosmic" }, MachineAuthorized = true, Cap = 130,
+    Hostinfo = { Hostname = n.hostname, OS = "cosmic" }, MachineAuthorized = true, Cap = n.cap,
     HomeDERP = if hide_home == true then 0 else n.home end,
   }
   if #tags > 0 then fields["Tags"] = tags end
@@ -286,6 +312,14 @@ local function node_json(n: Known, hide_home?: boolean): string
     end
     fields["AllowedIPs"] = allowed
     fields["CapMap"] = { ["service-host"] = { mapping } }
+  end
+  if n.no_hybrid then
+    local caps = Json.object_of(fields["CapMap"]) or {}
+    local with: mut {string: Json.Value} = { ["https://tailscale.com/cap/disable-hybrid-handshakes"] = Json.array() }
+    for k, v in pairs(caps) do
+      with[k] = v
+    end
+    fields["CapMap"] = with
   end
   return assert(Json.encode(fields))
 end
@@ -409,6 +443,12 @@ local class FakeClient is Control.Client
   function register(self, opts: Control.RegisterOptions): (Control.Registration) | (nil, Failure)
     local world = self.world
     world.limits[#world.limits + 1] = opts.timeout_ns ~= nil
+    if world.rate_limited > 0 then
+      world.rate_limited = world.rate_limited - 1
+      world.rate_limited_asks = world.rate_limited_asks + 1
+      return nil, Control.rate_limited("tailnet.control: POST /machine/register answered 429 (rate limited): slow down",
+        429, world.rate_wait_ns)
+    end
     if self.dead then
       world.registers[#world.registers + 1] = "dead"
       return nil, Failure.coded("h2: the server ended the connection with GOAWAY", 0)
@@ -497,7 +537,8 @@ local class FakeClient is Control.Client
     if n == nil then
       n = { id = #world.known + 1, key = key, disco = "", hostname = opts.hostname, user = self.user,
         tags = self.tags, machine = self.machine, name = world.names[opts.hostname], expired = false, key_expiry = "", endpoints = {},
-        services_hash = "", vips = {}, home = if world.homes_reported then 0 else 1 end }
+        services_hash = "", vips = {}, home = if world.homes_reported then 0 else 1 end,
+        cap = world.caps[opts.hostname] or 152, no_hybrid = world.no_hybrid[opts.hostname] == true }
       world.known[#world.known + 1] = n
       changed(world)
     end
@@ -614,7 +655,7 @@ local function options(world: World, hostname: string, user: integer, extra?: Ex
         return nil, Failure.new("tailnet.control: no attempt reached the server")
       end
       local client: FakeClient = {
-        host = "control.test", version = Control.CAPABILITY_VERSION, control_key = TailKey.generate().public,
+        host = "control.test", version = world.caps[hostname] or Control.CAPABILITY_VERSION, control_key = TailKey.generate().public,
         world = world, machine = o.machine.public.bytes, user = user, tags = tags or {}, open = {}, dead = false,
       }
       return client
@@ -1468,6 +1509,73 @@ local function test_up_bounds_the_login()
   end)
 end
 
+--- A register control rate-limits is asked again once the wait it
+--- asked for is out, on the same connection, as Go's client does; a
+--- wait past the login's limit fails `up` at once.
+local function test_a_rate_limited_register_is_asked_again_after_its_wait()
+  local world = new_world()
+  world.rate_limited, world.rate_wait_ns = 2, Clock.ms(100)
+  Poll.run(function()
+    local a = Tailnet.new(options(world, "a", 1))
+    local started = Clock.monotonic_ns()
+    assert(a:up(WAIT))
+    assert(Clock.monotonic_ns() - started >= Clock.ms(200))
+    assert(world.rate_limited == 0 and #world.registers == 1, tostring(#world.registers))
+    a:close()
+    world.rate_limited, world.rate_wait_ns = 1, Clock.seconds(3600)
+    local b = Tailnet.new(options(world, "b", 2))
+    started = Clock.monotonic_ns()
+    local ok, why = b:up(WAIT)
+    assert(ok == nil and why.code == 429, tostring(why))
+    assert(Clock.monotonic_ns() - started < Clock.seconds(5))
+    b:close()
+  end)
+end
+
+--- A login of the map poll that control rate-limits for longer than
+--- the login's own limit waits the whole wait before it asks again,
+--- not its backoff.
+local function test_a_poll_login_waits_out_a_long_rate_limit()
+  local world = new_world()
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    world.rate_limited, world.rate_wait_ns = 100, Clock.seconds(3600)
+    for _, p in ipairs(world.pollers) do
+      p.closed = true
+      p.notifier:notify_all()
+    end
+    eventually(function(): boolean return world.rate_limited_asks >= 1 end, "a rate-limited login")
+    -- The backoff alone would have asked again after 1 second.
+    local _ = Clock.sleep(Clock.seconds(2))
+    assert(world.rate_limited_asks == 1, tostring(world.rate_limited_asks))
+    local started = Clock.monotonic_ns()
+    a:close()
+    assert(Clock.monotonic_ns() - started < Clock.seconds(1))
+  end)
+end
+
+--- Closing a node ends `up`'s wait on a rate-limited register, which
+--- runs in the caller's task, not the node's: `up` fails as cancelled.
+local function test_closing_ends_ups_rate_limit_wait()
+  local world = new_world()
+  world.rate_limited, world.rate_wait_ns = 1, Clock.seconds(30)
+  Poll.run(function()
+    local a = Tailnet.new(options(world, "a", 1))
+    local done: mut {Failure} = {}
+    local task = Poll.spawn(function()
+      local _, why = a:up(Clock.seconds(60))
+      done[1] = why or Failure.new("up succeeded")
+    end)
+    eventually(function(): boolean return world.rate_limited_asks == 1 end, "a rate-limited register")
+    local started = Clock.monotonic_ns()
+    a:close()
+    eventually(function(): boolean return done[1] ~= nil end, "up to return")
+    assert(Clock.monotonic_ns() - started < Clock.seconds(5))
+    assert(done[1]!.kind == "cancelled", tostring(done[1]))
+    assert(task:join(WAIT))
+  end)
+end
+
 --- A node control registers but sends no map in time fails `up`, and
 --- is closed, not left half up.
 local function test_up_that_times_out_waiting_for_the_map_closes_the_node()
@@ -1854,6 +1962,51 @@ local function bench_round_trip_64_bytes_between_two_nodes(b: Bench.B)
     conn:close()!
     assert(server:join(WAIT))
   end)
+end
+
+--- The size of each handshake initiation two nodes send for a first
+--- connection: `b`'s capability version is `cap` (its own and in the
+--- maps), and where `no_hybrid` each node's CapMap turns hybrid
+--- handshakes off, as control's tailnet-wide switch does.
+local function initiations(cap: integer, no_hybrid: boolean): {integer}
+  local world = new_world()
+  world.caps["b"] = cap
+  world.no_hybrid["a"], world.no_hybrid["b"] = no_hybrid, no_hybrid
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    local b = assert(Tailnet.start(options(world, "b", 2), WAIT))
+    eventually(function(): boolean return a:lookup("b") ~= nil end, "b in a's map")
+    local listener <close> = assert(b:listen(7))
+    local served = Poll.spawn(function()
+      local conn <close> = assert(listener:accept(WAIT))
+      assert(conn:write("through"))
+    end)
+    local conn <close> = assert(a:dial("b", 7, { timeout_ns = WAIT }))
+    assert(conn:read() == "through")
+    assert(served:join(WAIT))
+    a:close()
+    b:close()
+  end)
+  assert(#world.initiations >= 1)
+  return world.initiations
+end
+
+--- Peers at capability version 152 or past handshake with ML-KEM-768,
+--- as Tailscale's do: control tells each the other's version.
+local function test_peers_at_152_handshake_hybrid()
+  for _, size in ipairs(initiations(152, false)) do
+    assert(size == HYBRID_INITIATION_SIZE, tostring(size))
+  end
+end
+
+--- A peer short of 152, or one control turns hybrid handshakes off
+--- for, gets the classical handshake.
+local function test_a_peer_short_of_152_or_turned_off_handshakes_classically()
+  for _, sizes in ipairs({ initiations(151, false), initiations(152, true) }) do
+    for _, size in ipairs(sizes) do
+      assert(size == INITIATION_SIZE, tostring(size))
+    end
+  end
 end
 
 --- How control tells a running node its key expired.

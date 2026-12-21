@@ -537,6 +537,36 @@ local function test_derp_routes_only_for_peers_while_up()
   end)
 end
 
+--- While a UDP path is trusted, a datagram goes over it alone, but a
+--- WireGuard handshake message with the retry bit goes over DERP too, as
+--- Go mirrors it: a hybrid one may be past what the path carries. With
+--- no home region it goes over UDP alone.
+local function test_a_handshake_retry_goes_over_derp_too()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob, carol = keys(), keys()
+    local b_pub, c_pub = bob.node.public.bytes, carol.node.public.bytes
+    sock:set_peers({
+      { public = b_pub, disco = "", endpoints = {}, home_derp = 900 },
+      { public = c_pub, disco = "", endpoints = {}, home_derp = 0 },
+    })
+    for _, pub in ipairs({ b_pub, c_pub }) do
+      local peer = sock.peers[pub]!
+      peer.best, peer.trust_until = "127.0.0.1:9", math.maxinteger
+    end
+    local c = sock:conn(900)
+    assert(sock:send("\x04\x00\x00\x00data", b_pub))
+    assert(sock:send("\x01\x00\x00\x00first", b_pub))
+    assert(#c.queue == 0, tostring(#c.queue))
+    assert(sock:send("\x01\x00\x00\x80again", b_pub))
+    assert(sock:send("\x02\x00\x00\x80answer", b_pub))
+    assert(#c.queue == 2 and c.queue[1]![2] == "\x01\x00\x00\x80again" and c.queue[2]![2] == "\x02\x00\x00\x80answer")
+    assert(sock:send("\x01\x00\x00\x80again", c_pub))
+    assert(#c.queue == 2)
+    sock:close()
+  end)
+end
+
 --- A burst of datagrams sent before the DERP writer runs is held whole,
 --- up to a netstack connection's window of them, not cut to the oldest.
 local function test_a_window_burst_over_derp_is_held_whole()
