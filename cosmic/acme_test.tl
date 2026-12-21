@@ -359,6 +359,35 @@ local function test_a_body_that_is_no_pem_certificate_is_refused()
   assert(chain == nil and tostring(why) == "acme: certificate: the server sent no PEM certificate", tostring(why))
 end
 
+local function test_a_certificate_not_found_yet_is_asked_for_again()
+  -- Let's Encrypt may answer 404 "Certificate not found" just after the
+  -- order is valid; the download is asked again, not failed.
+  local server = new_server()
+  server.cert_missing = 2
+  local chain, why = client_of(server):issue({ "example.com" }, {
+    key = Key.generate("p256"),
+    present = function(_c: Acme.Challenge): (true) | (nil, Failure) return true end,
+  })
+  assert(chain ~= nil and chain:find("BEGIN CERTIFICATE", 1, true) ~= nil, tostring(why))
+  assert(server.cert_missing == 0)
+  -- One that is never found is asked for until the wait's time is spent.
+  local gone = new_server()
+  gone.cert_missing = math.maxinteger
+  gone.polls_left = 0
+  local pauses = 0
+  local client = Acme.client({ directory = BASE .. "/directory", key = Key.generate("p256"), request = gone.request,
+    pause = function(ns: integer): (true) | (nil, Failure)
+      pauses = pauses + 1
+      return Clock.sleep(ns)
+    end, wait = { timeout_ns = Clock.ms(350), interval_ns = Clock.ms(100) } })
+  local none, lost = client:issue({ "example.com" }, {
+    key = Key.generate("p256"),
+    present = function(_c: Acme.Challenge): (true) | (nil, Failure) return true end,
+  })
+  assert(none == nil and tostring(lost):find("Certificate not found", 1, true) ~= nil, tostring(lost))
+  assert(pauses >= 3 and pauses <= 4, tostring(pauses))
+end
+
 local function test_a_token_that_is_not_base64url_is_never_presented()
   local server = new_server()
   server.token_prefix = "../"
