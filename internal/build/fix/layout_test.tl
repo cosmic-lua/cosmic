@@ -213,6 +213,22 @@ local function test_a_statements_semicolon_is_deleted()
   lays("do\n  x = 1\n  ; -- c\nend\n", "do\n  x = 1\n  -- c\nend\n")
 end
 
+--- A `;` that begins its line keeps the comments before its line's end from the doc comment of a declaration after it,
+--- so it stays where deleting it would join them to one.
+local function test_a_deleted_semicolon_joins_no_comment_to_a_doc_comment()
+  lays("x = 1\n; -- c\nlocal y = 2\n", "x = 1\n; -- c\nlocal y = 2\n")
+  lays("x = 1\n-- c\n;local y = 2\n", "x = 1\n-- c\n;\nlocal y = 2\n")
+  lays("x = 1\n-- c\n;;\nlocal function f() end\n", "x = 1\n-- c\n; ;\nlocal function f() end\n")
+  lays("x = 1\n; -- a\n-- b\nlocal y = 2\n", "x = 1\n; -- a\n-- b\nlocal y = 2\n")
+  lays("do\n  x = 1\n  ; -- c\n  local y = 2\nend\n", "do\n  x = 1\n  ; -- c\n  local y = 2\nend\n")
+  -- A comment after the `;`'s line is the declaration's doc comment already, and stays one.
+  lays("x = 1\n;\n-- c\nlocal y = 2\n", "x = 1\n-- c\nlocal y = 2\n")
+  -- A blank line parts them already.
+  lays("x = 1\n; -- c\n\nlocal y = 2\n", "x = 1\n-- c\n\nlocal y = 2\n")
+  -- Before a statement that is no declaration, nothing is a doc comment.
+  lays("x = 1\n; -- c\ny = 2\n", "x = 1\n-- c\ny = 2\n")
+end
+
 --- The previous formatter wrote a record, interface or enum body as the author did, and authors align the columns of
 --- an enum's values and a record's fields ([`lang/stdlib.d.tl`]'s `OpenMode`). Collapsing the padding would rewrite
 --- every such declaration.
