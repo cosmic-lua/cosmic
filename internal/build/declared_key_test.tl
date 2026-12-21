@@ -1429,6 +1429,27 @@ local function test_a_projection_written_at_another_path_keys_the_same(tmp: stri
   assert(key_of(tmp, whole) ~= before, "another row of the meta left the key")
 end
 
+--- A projection written again for an edit that moved nothing it holds but the rows that move with the whole tree --
+--- `boot_hash`, and its signatures `projected` and `projected_code` -- keys the same, as a tool rebuilt so does
+--- ([`internal.build.meta_keys`]).
+local function test_a_projection_written_again_for_an_edit_it_does_not_hold_keys_the_same(tmp: string)
+  tree(tmp)
+  assert(support.build_dir(tmp))
+  local projection = support.build_dir(tmp) .. "/cosmic.db"
+  local whole = stored(nil, nil)
+  local meta: mut {string:string} = { boot_hash = "one", projected = "one", projected_code = "one", writer = "w" }
+  projection_at(projection, meta, "return 1")
+  local before = key_of(tmp, whole)
+  local bytes = assert(Fs.read(projection))
+  meta["boot_hash"], meta["projected"], meta["projected_code"] = "two", "two", "two"
+  projection_at(projection, meta, "return 1")
+  assert(assert(Fs.read(projection)) ~= bytes, "the projection's bytes did not move")
+  assert(key_of(tmp, whole) == before, "boot_hash and the projection's signatures moved a store worker's key")
+  meta["writer"] = "another writer"
+  projection_at(projection, meta, "return 1")
+  assert(key_of(tmp, whole) ~= before, "another row of the meta left the key")
+end
+
 --- A checked run's key holds the file its worker is given at o/cosmic.db, where its module declares `store`:
 --- a checked worker is given `cosmic.checked.db`, so a key that digested `cosmic.db` would describe bytes it
 --- never reads.
