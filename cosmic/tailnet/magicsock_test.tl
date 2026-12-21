@@ -536,6 +536,26 @@ local function test_derp_routes_only_for_peers_while_up()
   end)
 end
 
+--- A burst of datagrams sent before the DERP writer runs is held whole,
+--- up to a netstack connection's window of them, not cut to the oldest.
+local function test_a_window_burst_over_derp_is_held_whole()
+  Poll.run(function()
+    local sock = idle_socket({ 900, 901 })
+    local bob = keys()
+    local b_pub = bob.node.public.bytes
+    local peers: {Magicsock.Peer} = { { public = b_pub, disco = "", endpoints = {}, home_derp = 0 } }
+    sock:set_peers(peers)
+    local c = sock:conn(901)
+    sock:on_derp(c, { kind = "packet", source = b_pub, data = "\4\0\0\0x" })
+    for i = 1, 212 do
+      assert(sock:send("datagram " .. tostring(i), b_pub))
+    end
+    assert(#c.queue == 212, tostring(#c.queue))
+    assert(c.queue[1]![2] == "datagram 1")
+    sock:close()
+  end)
+end
+
 --- The home is picked from the best latency of recent rounds, weighted by
 --- scores above 0; a region that missed a round stays home while DERP
 --- frames come from it.
