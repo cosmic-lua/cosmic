@@ -81,10 +81,12 @@ local function wire(a_config?: Wireguard.PeerConfig, b_config?: Wireguard.PeerCo
   local ac = a_config or {}
   local bc = b_config or {}
   assert(w.a:set_peer(b_key.public.bytes, {
-    allowed_ips = ac.allowed_ips or { "100.64.0.2/32", "fd7a:115c:a1e0::2/128" }, hybrid = ac.hybrid,
+    allowed_ips = ac.allowed_ips or { "100.64.0.2/32", "fd7a:115c:a1e0::2/128" }, endpoint = "b:51820",
+    psk = ac.psk, hybrid = ac.hybrid, keepalive = ac.keepalive,
   }))
   assert(w.b:set_peer(a_key.public.bytes, {
-    allowed_ips = bc.allowed_ips or { "100.64.0.1/32", "fd7a:115c:a1e0::1/128" }, hybrid = bc.hybrid,
+    allowed_ips = bc.allowed_ips or { "100.64.0.1/32", "fd7a:115c:a1e0::1/128" }, endpoint = bc.endpoint,
+    psk = bc.psk, hybrid = bc.hybrid, keepalive = bc.keepalive,
   }))
   return w
 end
@@ -296,6 +298,28 @@ local function test_a_keepalive_answers_data_after_keepalive_timeout()
   assert(keepalives == 1)
 end
 
+local function test_a_persistent_keepalive_starts_and_holds_a_session()
+  local w = wire({ keepalive = 25 })
+  -- Turning it on sent a keepalive, so a handshake.
+  pump(w)
+  assert(w.a:peer(w.b_key.public.bytes)!.established)
+  local before = #w.sent
+  advance(w, 26 * SECOND)
+  local from_a = 0
+  for i = before + 1, #w.sent do
+    if w.sent[i]!.from_a then from_a = from_a + 1 end
+  end
+  assert(from_a >= 1)
+end
+
+local function test_a_configured_endpoint_takes_the_first_datagram()
+  local w = wire()
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "1")))
+  assert(w.flight[1]!.endpoint == "b:51820")
+  local _, bad = w.a:set_peer(w.b_key.public.bytes, { keepalive = 65536 })
+  assert(bad ~= nil and bad.message == "wireguard: keepalive is from 0 to 65535 seconds")
+end
+
 local function test_a_cookie_reply_under_load_lets_the_next_initiation_through()
   local w = wire(nil, nil, 1)
   assert(w.a:send(Packet.ip(A4, B4, UDP, "busy")))
@@ -354,6 +378,17 @@ local function test_peers_that_disagree_on_hybrid_never_handshake()
   assert(#w.at_b == 0 and w.b.counts.why == "an initiation of the other kind of handshake")
 end
 
+local function test_a_preshared_key_must_match()
+  local w = wire({ psk = string.rep("k", 32) }, { psk = string.rep("k", 32) })
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "1")))
+  pump(w)
+  assert(#w.at_b == 1)
+  local bad = wire({ psk = string.rep("k", 32) }, { psk = string.rep("j", 32) })
+  assert(bad.a:send(Packet.ip(A4, B4, UDP, "1")))
+  pump(bad)
+  assert(#bad.at_b == 0 and bad.a.counts.why == "the response does not authenticate")
+end
+
 local function test_an_initiation_from_no_peer_and_a_replayed_one_are_dropped()
   local w = wire()
   assert(w.a:send(Packet.ip(A4, B4, UDP, "1")))
@@ -394,6 +429,8 @@ local function test_set_peer_refuses_what_it_cannot_use()
   assert(why ~= nil)
   local _, bad_prefix = w.a:set_peer(w.b_key.public.bytes, { allowed_ips = { "10.0.0.0/40" } })
   assert(bad_prefix ~= nil and bad_prefix.message == "wireguard: 10.0.0.0/40 is no IP prefix")
+  local _, bad_psk = w.a:set_peer(w.b_key.public.bytes, { psk = "x" })
+  assert(bad_psk ~= nil and bad_psk.message == "wireguard: a preshared key is 32 bytes")
 end
 
 local function test_a_callback_may_call_back_into_the_device()
