@@ -76,6 +76,22 @@ local cases: {string:function({string}): integer} = {
       Steps.write("/tmp/g", "w") or Steps.print("tmp-written") or
       unless(function(): integer? return Steps.write("sub/g", "x") end, "tree-read-only") or 0
   end,
+  -- What is at each of `words`, unfollowed, a line each: its kind and,
+  -- for a link, where it leads ("none" where nothing is); then the file
+  -- at the last word, read through every link.
+  kinds = function(words: {string}): integer
+    for _, word in ipairs(words) do
+      local st, _ = sys.lstat(word)
+      local said = if st == nil then "none" else st.kind end
+      if st ~= nil and st.kind == "link" then
+        local led, why = sys.readlink(word)
+        said = said .. " " .. (led or why)
+      end
+      local failed = Steps.print(said)
+      if failed ~= nil then return failed end
+    end
+    return Steps.cat(words[#words]!) or 0
+  end,
   -- Its pid, as its /proc says, and that /proc's mounts.
   ["pid-and-mounts"] = function(_: {string}): integer
     return Steps.status_field("Pid") or Steps.cat("/proc/self/mountinfo") or 0
