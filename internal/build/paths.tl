@@ -46,6 +46,12 @@ local record paths
     --- The projection less the tree's tests and examples, which the
     --- tool carries, `carried.db`.
     carried: string
+    --- The mark internal/build/boot.tl's `--stage` leaves where the
+    --- tree's checker refused the tree and said why, `carried.db.refused`:
+    --- what zig's build, which exits 1 for any step that failed, does not
+    --- tell internal/build/zig.tl, so a stale tool that booted does not
+    --- repeat its own rebuild's findings after the stage's.
+    refused: string
     --- The database `cosmic fix --check .` renders the docs it checks into.
     docs_check: string
     --- The memo of what `cosmic fix --check .` found in each file it lexes
@@ -101,6 +107,7 @@ function paths.under(directory: string): paths.Layout
     projection = directory .. "/cosmic.db",
     working = directory .. "/build.db",
     carried = directory .. "/carried.db",
+    refused = directory .. "/carried.db.refused",
     docs_check = directory .. "/docs-check.db",
     translate_check = directory .. "/translate-check.db",
     uses = directory .. "/uses-by-source.db",
