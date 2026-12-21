@@ -379,6 +379,101 @@ static void push_source_only (lua_State *L, const char *name) {
                   name);
 }
 
+#define STORE_STATEMENTS "cosmic.store.statements"
+#define STATEMENT_TYPE "cosmic.store.statement"
+
+static int finalize_statement (lua_State *L) {
+  sqlite3_stmt **slot = (sqlite3_stmt **)luaL_checkudata(L, 1, STATEMENT_TYPE);
+  sqlite3_finalize(*slot);
+  *slot = NULL;
+  return 0;
+}
+
+static const char by_name_query[] = "SELECT bytecode, kind FROM main.modules WHERE path = ?1";
+
+/* Prepares the lookup of one module by name in `db`, with `by_name` set
+ * over the prepare alone: nothing there can raise. */
+static int prepare_by_name (sqlite3 *db, unsigned flags, sqlite3_stmt **stmt) {
+  observed.by_name++;
+  int rc = sqlite3_prepare_v3(db, by_name_query, -1, flags, stmt, NULL);
+  observed.by_name--;
+  return rc;
+}
+
+/* The lookup of one module by name in `db`, prepared at the first
+ * `require` that searches `db` and kept for the rest of the state, in a
+ * registry table keyed by the connection: a start that loads hundreds of
+ * modules prepares it once per database, not once per module. Each kept
+ * one is held by a userdata whose `__gc` finalizes it, so an allocation
+ * that raises here leaks none. A connection the store searches is closed
+ * only after its state ([`store_attach`] only adds, and core/main.c
+ * closes the binary's after `lua_close`).
+ *
+ * `*owned` is set where the statement is this call's alone, prepared for
+ * it and finalized by [`finish`]: where the kept one is already
+ * finalized, as it is when a `__gc` that `lua_close` runs requires a
+ * module. A statement kept for a database first searched then is never
+ * finalized: its `__gc` is set after the state's last finalizers were
+ * chosen, so core/main.c's `sqlite3_close_v2` leaves the connection to the
+ * process's exit. No finalizer runs inside a load
+ * (patch/lua/19-finalizers-at-calls-gc.txt), so a kept statement is never
+ * in use when a load asks for it. NULL, with `*rc` set, when it fails to
+ * prepare. */
+static sqlite3_stmt *by_name_statement (lua_State *L, sqlite3 *db, int *rc, bool *owned) {
+  *owned = false;
+  if (lua_getfield(L, LUA_REGISTRYINDEX, STORE_STATEMENTS) != LUA_TTABLE) {
+    lua_pop(L, 1);
+    lua_newtable(L);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, LUA_REGISTRYINDEX, STORE_STATEMENTS);
+  }
+  if (lua_rawgetp(L, -1, db) == LUA_TUSERDATA) {
+    sqlite3_stmt *kept = *(sqlite3_stmt **)lua_touserdata(L, -1);
+    lua_pop(L, 2);
+    if (kept != NULL) return kept;
+    sqlite3_stmt *stmt = NULL;
+    *rc = prepare_by_name(db, 0, &stmt);
+    if (*rc != SQLITE_OK) {
+      sqlite3_finalize(stmt);
+      return NULL;
+    }
+    *owned = true;
+    return stmt;
+  }
+  lua_pop(L, 1);
+  sqlite3_stmt **slot = (sqlite3_stmt **)lua_newuserdatauv(L, sizeof *slot, 0);
+  *slot = NULL;
+  if (luaL_newmetatable(L, STATEMENT_TYPE)) {
+    lua_pushcfunction(L, finalize_statement);
+    lua_setfield(L, -2, "__gc");
+  }
+  lua_setmetatable(L, -2);
+  *rc = prepare_by_name(db, SQLITE_PREPARE_PERSISTENT, slot);
+  if (*rc != SQLITE_OK) {
+    sqlite3_finalize(*slot);
+    *slot = NULL;
+    lua_pop(L, 2);
+    return NULL;
+  }
+  sqlite3_stmt *stmt = *slot;
+  lua_rawsetp(L, -2, db);
+  lua_pop(L, 1);
+  return stmt;
+}
+
+/* Ends one use of a statement of [`by_name_statement`]'s: one of the
+ * call's own is finalized; a kept one is reset, which ends its read
+ * transaction, and lets go of the name it was bound to, a borrowed
+ * pointer. */
+static void finish (sqlite3_stmt *stmt, bool owned) {
+  if (owned) {
+    sqlite3_finalize(stmt);
+    return;
+  }
+  sqlite3_reset(stmt);
+  sqlite3_clear_bindings(stmt);
+}
+
 /* Reads one module's bytecode out of one database, inflating what a build
  * stored deflated. Returns 1
  * with the chunk on the stack, 0 when that database does not hold it, and
@@ -391,14 +486,10 @@ static void push_source_only (lua_State *L, const char *name) {
  * "main". */
 static int load_from (lua_State *L, sqlite3 *db, const char *name,
                       int is_binary, int *trusted) {
-  static const char *query =
-    "SELECT bytecode, kind FROM main.modules WHERE path = ?1";
-  sqlite3_stmt *stmt = NULL;
-  observed.by_name++;
-  int rc = sqlite3_prepare_v2(db, query, -1, &stmt, NULL);
-  if (rc != SQLITE_OK) {
-    observed.by_name--;
-    sqlite3_finalize(stmt);
+  int rc = SQLITE_OK;
+  bool owned = false;
+  sqlite3_stmt *stmt = by_name_statement(L, db, &rc, &owned);
+  if (stmt == NULL) {
     if (out_of_memory(rc)) {
       lua_pushliteral(L, "not enough memory");
       return -1;
@@ -407,15 +498,17 @@ static int load_from (lua_State *L, sqlite3 *db, const char *name,
   }
   sqlite3_bind_text(stmt, 1, name, -1, SQLITE_STATIC);
 
+  /* A step can prepare the statement again, past a change of schema. */
+  observed.by_name++;
   rc = sqlite3_step(stmt);
   observed.by_name--;
   if (is_binary) observe(name);
   if (rc == SQLITE_DONE) {
-    sqlite3_finalize(stmt);
+    finish(stmt, owned);
     return 0;
   }
   if (rc != SQLITE_ROW) {
-    sqlite3_finalize(stmt);
+    finish(stmt, owned);
     if (out_of_memory(rc)) {
       lua_pushliteral(L, "not enough memory");
       return -1;
@@ -429,7 +522,7 @@ static int load_from (lua_State *L, sqlite3 *db, const char *name,
   const void *bytes = sqlite3_column_blob(stmt, 0);
   int len = sqlite3_column_bytes(stmt, 0);
   if (bytes == NULL && len > 0) {
-    sqlite3_finalize(stmt);
+    finish(stmt, owned);
     lua_pushliteral(L, "not enough memory");
     return -1;
   }
@@ -438,7 +531,7 @@ static int load_from (lua_State *L, sqlite3 *db, const char *name,
    * not hold (internal/build/closure_store.tl): no chunk to inflate, so
    * say that, not that a deflate stream is truncated. */
   if (len == 0) {
-    sqlite3_finalize(stmt);
+    finish(stmt, owned);
     push_source_only(L, name);
     return -1;
   }
@@ -448,21 +541,21 @@ static int load_from (lua_State *L, sqlite3 *db, const char *name,
   snprintf(chunk, sizeof chunk, "@%s", name);
   /* A chunk the build stored as it is ([`internal.build.writer`]) is loaded from the
    * row itself: `luaL_loadbufferx` runs protected and so returns, never
-   * raises, and the statement is finalized after it. */
+   * raises, and the statement is finished after it. */
   if (cosmic_stored_chunk(bytes, (size_t)len)) {
     int stored = luaL_loadbufferx(L, bytes, (size_t)len, chunk, "b");
-    sqlite3_finalize(stmt);
+    finish(stmt, owned);
     return stored == LUA_OK ? 1 : -1;
   }
   /* One a build stored deflated is inflated into
-   * a block of its own, so the statement is finalized before anything can
+   * a block of its own, so the statement is finished before anything can
    * fail; the block is freed right after `luaL_loadbufferx`, which
    * returns with it in hand. */
   unsigned char *code = NULL;
   size_t code_len = 0;
   const char *why = cosmic_inflate_raw(
     bytes, (size_t)len, inflate_limit(db), &code, &code_len);
-  sqlite3_finalize(stmt);
+  finish(stmt, owned);
   if (why != NULL) {
     /* Memory running out is told as every other path of this function
      * tells it, not as the module's fault. */
@@ -1662,6 +1755,18 @@ int cosmic_checkfd (lua_State *L, int arg) {
   int fd = cosmic_checkint(L, arg);
   cosmic_argfd(L, arg, fd);
   return fd;
+}
+
+bool cosmic_store_kept_statement (lua_State *L, sqlite3_stmt *stmt) {
+  if (lua_getfield(L, LUA_REGISTRYINDEX, STORE_STATEMENTS) != LUA_TTABLE) {
+    lua_pop(L, 1);
+    return false;
+  }
+  bool kept = false;
+  if (lua_rawgetp(L, -1, sqlite3_db_handle(stmt)) == LUA_TUSERDATA)
+    kept = *(sqlite3_stmt **)lua_touserdata(L, -1) == stmt;
+  lua_pop(L, 2);
+  return kept;
 }
 
 sqlite3 *cosmic_store_database (lua_State *L, int index) {

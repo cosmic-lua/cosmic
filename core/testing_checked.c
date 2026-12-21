@@ -381,7 +381,8 @@ static int testing_open_descriptors (lua_State *L) {
 }
 
 /* open_statements(): how many statements are prepared and not yet
- * finalized, across every database the store searches. */
+ * finalized, across every database the store searches, but for the
+ * lookup by name the store keeps for each for the life of the state. */
 static int testing_open_statements (lua_State *L) {
   lua_Integer open = 0;
   int count = cosmic_store_count(L);
@@ -389,7 +390,7 @@ static int testing_open_statements (lua_State *L) {
     sqlite3 *db = cosmic_store_database(L, i);
     for (sqlite3_stmt *s = db == NULL ? NULL : sqlite3_next_stmt(db, NULL);
          s != NULL; s = sqlite3_next_stmt(db, s)) {
-      open++;
+      if (!cosmic_store_kept_statement(L, s)) open++;
     }
   }
   lua_pushinteger(L, open);
