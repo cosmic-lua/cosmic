@@ -180,7 +180,12 @@ local function drop(k: Kept)
   stop(k)
   local _, _ = k.near:close()
   local far = k.far
-  if far ~= nil then local _, _ = far:close() end
+  if far ~= nil then
+    -- An adopted socket is curl's too: shut down, curl finds it ended
+    -- rather than going on over it.
+    if k.adopted then local _, _ = far:shutdown("both") end
+    local _, _ = far:close()
+  end
 end
 
 --- Keeps each connection curl opened for an open `dial` request since
@@ -285,10 +290,13 @@ end
 --- request and any later one over it, and no task carries its bytes.
 --- No wait comes between the read that finds curl's end empty and the
 --- adoption, so curl, which writes only in a pump, cannot write in
---- between. True where nothing is left to carry: the socket is curl's,
---- curl closed its end, the turn is over, or a write to the socket
---- failed (the request's trouble). False where the socket cannot take
---- curl's end's place: what is left is carried as any connection is.
+--- between. The socket must take all curl wrote without a wait: a
+--- server that answers before it reads the whole request (a 413) needs
+--- what it sends read while the rest goes, which only the tasks of
+--- [`carry_turn`] do. True where nothing is left to carry: the socket is
+--- curl's, curl closed its end, the turn is over, or a write to the
+--- socket failed (the request's trouble). False where the tasks carry
+--- the connection from here.
 local function adopted(k: Kept, turn: integer, remote: Net.Conn, fd: integer): boolean
   local pair = k.near.fd
   while true do
@@ -298,24 +306,31 @@ local function adopted(k: Kept, turn: integer, remote: Net.Conn, fd: integer): b
       local ok, _, failed = http.adopt(k.id, fd)
       if ok then
         k.adopted = true
-        -- Its number only: the socket lives on under curl's.
-        local _, _ = remote:close()
+        -- Its peer is gone; `remote` stays open, for [`drop`] to shut the
+        -- socket down under curl.
+        local _, _ = k.near:close()
       end
       -- EBADF: curl closed its end, though another holder kept it open.
       return ok or failed == sys.EBADF
     end
     -- curl closed its end before the dial was made.
     if data == "" then return true end
-    local wrote, failed = remote:write(data)
-    if k.turn ~= turn then
-      if wrote == nil then poison(k) end
-      return true
-    end
-    if wrote == nil then
-      trouble_of(k, Failure.within(failed!, ("http: the connection to %s port %d failed"):format(k.host, k.port)))
-      k.dead = true
-      local _, _ = k.near:close()
-      return true
+    local put, _, _ = sys.write(fd, data)
+    local sent = put or 0
+    if sent < #data then
+      -- The socket would wait: what is left goes as any connection's.
+      local wrote, failed = remote:write(data:sub(sent + 1))
+      if k.turn ~= turn then
+        if wrote == nil then poison(k) end
+        return true
+      end
+      if wrote == nil then
+        trouble_of(k, Failure.within(failed!, ("http: the connection to %s port %d failed"):format(k.host, k.port)))
+        k.dead = true
+        local _, _ = k.near:close()
+        return true
+      end
+      return false
     end
   end
 end
