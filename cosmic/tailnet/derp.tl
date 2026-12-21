@@ -973,9 +973,9 @@ local function url_target(text: string): (Target) | (nil, Failure)
   }
 end
 
--- TODO: race a node's IPv4 and IPv6 dials, IPv6 first where it is
--- preferred, each in 1.5 seconds, as Go's dialNode does, once magicsock
--- knows which family works.
+-- TODO: dial a node's IPv6 first where it is preferred, as Go's
+-- dialNode does, once magicsock knows which family works; its IPv4 is
+-- dialed first, and the two raced ([`Net.dial`]).
 --- The target `node` names. Its `ipv4` and `ipv6` each say how that
 --- family is dialed, as Go's dialNode reads them: empty or nil, by
 --- resolving the host name; an address of the family, that address;
@@ -1048,12 +1048,18 @@ local function addresses_of(t: Target, timeout_ns: integer): ({string}) | (nil, 
   return addresses
 end
 
+--- What is left until `deadline`, a monotonic time, from 0.
+local function left(deadline: integer): integer
+  return math.max(deadline - Clock.monotonic_ns(), 0)
+end
+
 -- TODO: send the host name as SNI and verify the certificate against
 -- a node's `cert_name`, as Go's SetConfigExpectedCert does, once
 -- cosmic.tls verifies a name other than the one it asks for; the
 -- cert name is asked for in its place.
 --- A connection to `t`, secured where it is https, or nil and why.
 local function dialed(t: Target, opts: Derp.Options, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+  local deadline = Clock.monotonic_ns() + timeout_ns
   local addresses: {string}
   if opts.address ~= nil then
     addresses = { opts.address }
@@ -1072,24 +1078,19 @@ local function dialed(t: Target, opts: Derp.Options, timeout_ns: integer): (Net.
     -- own addresses, where no cert name is given.
     name = t.cert_name or (if Ip.address(t.host) == nil then t.host else nil end)
   end
-  local last: Failure = Failure.new("derp: " .. t.host .. " has no address")
-  for _, address in ipairs(addresses) do
-    local conn, why = Net.connect(Net.tcp(address, t.port), { tls = tls, server_name = name, timeout_ns = timeout_ns })
-    if conn ~= nil then
-      local hash = t.cert_sha256
-      if hash ~= nil then
-        local info = conn:tls()
-        local peer = if info ~= nil then info.peer else nil end
-        if peer == nil or peer.sha256 ~= hash then
-          local _, _ = conn:close()
-          return nil, Failure.new("derp: the server's certificate is not the one its cert name gives")
-        end
-      end
-      return conn
+  local conn, why = Net.dial(t.host, t.port,
+    { addresses = addresses, tls = tls, server_name = name, timeout_ns = left(deadline) })
+  if conn == nil then return nil, Failure.within(why, "derp") end
+  local hash = t.cert_sha256
+  if hash ~= nil then
+    local info = conn:tls()
+    local peer = if info ~= nil then info.peer else nil end
+    if peer == nil or peer.sha256 ~= hash then
+      local _, _ = conn:close()
+      return nil, Failure.new("derp: the server's certificate is not the one its cert name gives")
     end
-    last = why
   end
-  return nil, last
+  return conn
 end
 
 -- TODO: connect again with backoff, and go through a region's nodes in
@@ -1102,11 +1103,12 @@ end
 --- addresses are dialed as its `ipv4` and `ipv6` say, its `derp_port`
 --- in place of 443, and its `cert_name` verified (asked for by SNI in
 --- place of its host name). A host name resolves to every address it
---- has, each dialed in turn until one connects. Nil and a [`Failure`]
+--- has, and they are raced as [`Net.dial`] races them, the families in
+--- turn, until one connects. Nil and a [`Failure`]
 --- where none connects, TLS fails, or the login fails.
 ---
---- Each wait to dial, secure and log in lasts at most
---- `opts.timeout_ns`; once logged in, a wait lasts at most
+--- Looking the host up and connecting last at most `opts.timeout_ns`
+--- together, and each wait to secure and log in at most as long; once logged in, a wait lasts at most
 --- [`Derp.DEAD_NS`], twice the span the server sends a keepalive in.
 function Derp.connect(target: string | Derp.Node, secret: Key.Secret,
                       opts?: Derp.Options): (Derp.Client) | (nil, Failure)
