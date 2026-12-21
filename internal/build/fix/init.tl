@@ -1179,7 +1179,7 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
         parts[#parts + 1] = public .. " binary " .. (Store.meta("boot_hash") or "")
       end
     end
-    if borrowed > 1 or Store.meta("boot_hash") == nil then return nil end
+    if borrowed > 1 or Store.booting() then return nil end
     return Hash.hex_sha256(table.concat(parts, "\n"))
   end
   -- The view opens once a run, so what it says is worked out once.
