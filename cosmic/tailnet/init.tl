@@ -282,10 +282,15 @@ local record CertOptions
   --- Which of the node's ts.net names ([`Node.cert_domains`]) the
   --- certificate is for: the first where nil.
   domain?: string
+  --- Several of the node's names, each with a certificate of its own,
+  --- served by the name a client asks for: a node hosting more than one
+  --- Service. In place of `domain`; raises with both.
+  domains?: {string}
   --- Where the account key and the certificate are kept, so a restart
   --- asks the CA for nothing while it is valid: `certs/<domain>` in the
   --- node's `state` directory where nil, which a node whose state is
-  --- no directory needs.
+  --- no directory needs. With `domains`, each name's are kept in
+  --- `<dir>/<domain>`.
   dir?: string
   --- True to reach a CA that offers no hybrid ML-KEM key exchange, as
   --- [`Acme.AutoOptions.classical`] says. Let's Encrypt, the CA of
@@ -1556,6 +1561,10 @@ local class Node is WebTailnet.Node
   --- record, the CA did not answer or its check failed
   --- ([`Acme.Auto.again`]), or `opts.domain` is not yet among the map's
   --- names, as a Service's is until control lists the node as its host.
+  --- With `opts.domains`, a load gets each name's in turn and fails
+  --- where any does, so a server serves all of them or none; an issue
+  --- waits about a minute on control and the CA, so a first load of two
+  --- new names takes about two.
   --- One fails for good, saying what to do, where the node is not up,
   --- the tailnet gives it no name to certify (HTTPS certificates off),
   --- or there is no directory to keep it in.
@@ -1565,6 +1574,18 @@ local class Node is WebTailnet.Node
   function certs(self, opts?: CertOptions): Tls.Certs
     local o: CertOptions = opts or {}
     Poll.checked_ns(o.settle_ns, "tailnet", "opts.settle_ns", 2)
+    local many = o.domains
+    if many ~= nil then
+      if o.domain ~= nil then
+        error("tailnet: certs takes opts.domain or opts.domains, not both", 2)
+      end
+      if #many == 0 then error("tailnet: opts.domains names no name", 2) end
+      local seen: mut {string: boolean} = {}
+      for _, name in ipairs(many) do
+        if seen[name] == true then error("tailnet: opts.domains names " .. name .. " twice", 2) end
+        seen[name] = true
+      end
+    end
     local lets_encrypt = o.directory == nil or o.directory == Acme.LETS_ENCRYPT or
       o.directory == Acme.LETS_ENCRYPT_STAGING
     if lets_encrypt and o.ca_classical ~= true then
@@ -1575,19 +1596,22 @@ local class Node is WebTailnet.Node
     -- One issuer per name: a renamed node (another CertDomains) gets
     -- another, kept in its own directory.
     local issuers: mut {string: Acme.Auto} = {}
-    -- The issuer the last load asked; nil where it got to none.
-    local asked: Acme.Auto? = nil
-    -- Whether the last load found `opts.domain` not yet among the map's
-    -- names: a Service's name joins them once control lists the node
-    -- as its host, which a map after the first may do.
+    -- The issuers the last load asked.
+    local asked: mut {Acme.Auto} = {}
+    -- Whether the last load found a name not yet among the map's names:
+    -- a Service's name joins them once control lists the node as its
+    -- host, which a map after the first may do.
     local unlisted = false
     local function again(): boolean
-      local auto = asked
-      return unlisted or (auto ~= nil and auto.again())
+      if unlisted then return true end
+      for _, auto in ipairs(asked) do
+        if auto.again() then return true end
+      end
+      return false
     end
-    return Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
-      asked = nil
-      unlisted = false
+    -- The pairs of `wanted` (the first of the node's names where nil),
+    -- kept in `kept` (the node's state's certs/<domain> where nil).
+    local function pairs_of(wanted: string?, kept: string?, min_validity_ns?: integer): {Tls.Pair}?, string
       if self.map == nil then
         return nil, "tailnet: the node is not up: certs reads its name from the map, so bring it up first " ..
           "(node:up() in the app's lifespan)"
@@ -1597,7 +1621,7 @@ local class Node is WebTailnet.Node
         return nil, "tailnet: control gives this node no name to certify: turn on MagicDNS and " ..
           "HTTPS Certificates in the tailnet's DNS settings"
       end
-      local domain = o.domain or domains[1]!
+      local domain = wanted or domains[1]!
       local listed = false
       for _, d in ipairs(domains) do
         if d == domain then listed = true end
@@ -1609,7 +1633,7 @@ local class Node is WebTailnet.Node
       end
       local auto = issuers[domain]
       if auto == nil then
-        local dir = o.dir
+        local dir = kept
         local state = self.options.state
         if dir == nil and state is string then dir = state .. "/certs/" .. domain end
         if dir == nil then
@@ -1633,8 +1657,24 @@ local class Node is WebTailnet.Node
         })
         issuers[domain] = auto
       end
-      asked = auto
+      asked[#asked + 1] = auto
       return auto.source(min_validity_ns)
+    end
+    return Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
+      asked = {}
+      unlisted = false
+      if many == nil then return pairs_of(o.domain, o.dir, min_validity_ns) end
+      -- One name after another, as tailscaled issues them.
+      local all: mut {Tls.Pair} = {}
+      for _, name in ipairs(many) do
+        local dir = o.dir
+        local held, why = pairs_of(name, if dir ~= nil then dir .. "/" .. name else nil end, min_validity_ns)
+        if held == nil then return nil, why end
+        for _, pair in ipairs(held) do
+          all[#all + 1] = pair
+        end
+      end
+      return all, ""
     end, { again = again, alpn = o.alpn, classical = o.classical, clients = o.clients })
   end
 

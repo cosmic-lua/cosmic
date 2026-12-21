@@ -363,7 +363,14 @@ local function map_of(world: World, key: string): string
   for _, n in ipairs(world.known) do
     if n.key == key then
       self_json = node_json(n, world.own_home_hidden)
-      if world.certs then cert_domains = '"' .. n.hostname .. '.example.ts.net"' end
+      if world.certs then
+        -- The names of the services it hosts join its own, as control's do.
+        local names: mut {string} = { '"' .. n.hostname .. '.example.ts.net"' }
+        for name, _ in pairs(n.vips) do
+          names[#names + 1] = '"' .. name:sub(5) .. '.example.ts.net"'
+        end
+        cert_domains = table.concat(names, ",")
+      end
     else
       peers[#peers + 1] = node_json(n)
     end
@@ -603,7 +610,14 @@ local class FakeClient is Control.Client
                    _timeout_ns?: integer): (true) | (nil, Failure)
     local world = self.world
     local known = known_by_key(world, node.bytes)
-    if known == nil or kind ~= "TXT" or name ~= "_acme-challenge." .. known.hostname .. ".example.ts.net" then
+    -- The node's own name, or a service's it hosts.
+    local own = known ~= nil and name == "_acme-challenge." .. known.hostname .. ".example.ts.net"
+    if known ~= nil and not own then
+      for service, _ in pairs(known.vips) do
+        if name == "_acme-challenge." .. service:sub(5) .. ".example.ts.net" then own = true end
+      end
+    end
+    if known == nil or kind ~= "TXT" or not own then
       return nil, Failure.new("tailnet.control: POST /machine/set-dns answered 403: not this node's name")
     end
     if world.no_dns then
@@ -2169,4 +2183,52 @@ local function test_a_node_reports_its_status_from_its_map()
     a:close()
     assert(assert(a:status()).backend_state == "Stopped")
   end)
+end
+
+--- A node that hosts two Services gets a certificate for each name,
+--- kept apart, and serves both from one load; a load is tried again
+--- while a name is not yet listed. Both `domain` and `domains`, or a
+--- name twice, raise.
+local function test_a_node_hosting_two_services_gets_a_certificate_for_each(tmp: string)
+  local world = new_world()
+  world.certs = true
+  local ca = acme_fixture.new_server()
+  ca.check = function(domain: string, _token: string): string
+    if world.txt["_acme-challenge." .. domain] == nil then return "invalid" end
+    return "valid"
+  end
+  local host = Tailnet.new(options(world, "media-node", 2, { tags = { "tag:media" } }))
+  local _miles <close> = assert(host:listen_service("svc:miles", 443))
+  local _tv <close> = assert(host:listen_service("svc:tv", 443))
+  local names = { "miles.example.ts.net", "tv.example.ts.net" }
+  local ok, why = pcall(host.certs, host, { domain = "miles.example.ts.net", domains = names, ca_classical = true })
+  assert(not ok and tostring(why):find("not both", 1, true) ~= nil, tostring(why))
+  local twice, twice_why = pcall(host.certs, host, { domains = { "tv.example.ts.net", "tv.example.ts.net" }, ca_classical = true })
+  assert(not twice and tostring(twice_why):find("twice", 1, true) ~= nil, tostring(twice_why))
+  local certs = host:certs({
+    domains = names, dir = tmp .. "/certs", directory = acme_fixture.BASE .. "/directory", request = ca.request,
+    pause = acme_fixture.no_pause, settle_ns = 0, ca_classical = true,
+  })
+  Poll.run(function()
+    -- Not up: no name is listed, and the load is asked again.
+    local early, early_why = certs:load()
+    assert(not early and early_why:find("not up", 1, true) ~= nil, early_why)
+    assert(host:up(WAIT))
+    eventually(function(): boolean
+      local listed = table.concat(host:cert_domains(), ",")
+      return listed:find("miles.", 1, true) ~= nil and listed:find("tv.", 1, true) ~= nil
+    end, "both services' names to certify")
+    local loaded, loaded_why = certs:load()
+    assert(loaded, loaded_why)
+    local held: mut {string} = {}
+    for _, leaf in ipairs(certs:leaves()) do
+      held[#held + 1] = table.concat(leaf.names, ",")
+    end
+    assert(table.concat(held, " ") == "miles.example.ts.net tv.example.ts.net", table.concat(held, " "))
+    host:close()
+  end)
+  for _, name in ipairs(names) do
+    assert(world.txt["_acme-challenge." .. name] ~= nil, name)
+    assert(Fs.read(tmp .. "/certs/" .. name .. "/certificate.pem") ~= nil, name)
+  end
 end
