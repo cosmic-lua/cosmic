@@ -16,7 +16,10 @@ int main(int argc, char **argv) {
     pid_t pid = atoi(argv[i]);
     errno = 0; int held = sandbox_check(pid, NULL, 0); int e1 = errno;
     errno = 0; int denied = sandbox_check(pid, "file-read-data", FILTER_PATH | NO_REPORT, marker); int e2 = errno;
-    printf("pid %d held=%d(errno %d) marker-denied=%d(errno %d)\n", pid, held, e1, denied, e2);
+    errno = 0; int d2 = sandbox_check(pid, "file-read-data", FILTER_PATH, marker); int e3 = errno;
+    errno = 0; int d3 = sandbox_check(pid, "file-read-data", FILTER_PATH | NO_REPORT, "/etc/passwd"); int e4 = errno;
+    errno = 0; int d4 = sandbox_check(pid, "file-write-data", FILTER_PATH | NO_REPORT, "/etc/passwd"); int e5 = errno;
+    printf("pid %d held=%d(%d) marker=%d(%d) marker-report=%d(%d) passwd-read=%d(%d) passwd-write=%d(%d)\n", pid, held, e1, denied, e2, d2, e3, d3, e4, d4, e5);
   }
   int n = proc_listallpids(NULL, 0);
   pid_t *all = calloc((size_t)n + 64, sizeof *all);
