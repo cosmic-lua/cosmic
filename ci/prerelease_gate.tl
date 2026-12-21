@@ -15,8 +15,9 @@
 ---
 --- A re-run of an old full run would pass all that: its commit is an
 --- ancestor of main. So the gate holds the commit, too, to no older than
---- the newest release already published (a prerelease, or one promote.yml
---- promoted): that release's commit is it, or one of its ancestors.
+--- the newest releases already published (a prerelease, or one promote.yml
+--- promoted), those of the two newest tag days: each one's commit is it,
+--- or one of its ancestors ([`PrereleaseGate.behind`]).
 --- Otherwise an old, perhaps vulnerable build would be published again,
 --- and, of the newest release's day, promote.yml would make it the
 --- latest release. Such a run is skipped, not failed: it writes no
@@ -42,6 +43,12 @@ local record PrereleaseGate
     head_sha: string
     --- The file the job's outputs go to.
     output: string
+  end
+  --- A published release a commit is not ahead of: its commit, and how
+  --- the commit compares with it (`behind`, `diverged`).
+  record Behind
+    commit: string
+    status: string
   end
 end
 
@@ -85,24 +92,87 @@ local record ReleaseItem
 end
 local RELEASES <const> = Shape.list(Shape.record_of("ReleaseItem").spec)
 
---- The commit of the newest published release on the first page of the
---- releases list (which lists the newest first), by its tag's day and
---- then the time it was published; nil where there is none. Only a tag
+--- A dated release: its commit, its tag's day and when it was published.
+local record Dated
+  commit: string
+  day: string
+  at: string
+end
+
+--- The dated releases published on the first page of the releases list
+--- (which lists the newest first) of its two newest tag days, newest
+--- first by day and then by the time each was published. Only a tag
 --- `<YYYYMMDD>-<commit>` names a release `publish` made (not
---- vendor-libs-*, nor next-*).
-local function newest_published(c: PrereleaseGate.Context, repo: string): string?
-  local releases = assert(Shape.decode_into(assert(GithubApi.get(c.client, repo .. "/releases?per_page=100")), RELEASES))
-  local best_commit, best_day, best_at: string?, string, string = nil, "", ""
+--- vendor-libs-*, nor next-*). A tag's day is its commit's committer
+--- date, which need not grow along history (a clock off near midnight,
+--- a commit made one day and landed the next), so the newest by day is
+--- not surely the newest by history: each of the two newest days' counts.
+local function newest_published(c: GithubApi.Client, repo: string): {Dated}
+  local releases = assert(Shape.decode_into(assert(GithubApi.get(c, repo .. "/releases?per_page=100")), RELEASES))
+  local dated: mut {Dated} = {}
   for _, release in ipairs(releases) do
     local day, commit = release.tag_name:match("^(%d%d%d%d%d%d%d%d)%-(%x+)$")
     local at = release.published_at
     if day ~= nil and commit ~= nil and #commit == 40 and commit:find("[A-F]") == nil and
-        not release.draft and at ~= nil and
-        (day > best_day or (day == best_day and at > best_at)) then
-      best_commit, best_day, best_at = commit, day, at
+        not release.draft and at ~= nil then
+      dated[#dated + 1] = { commit = commit, day = day, at = at }
     end
   end
-  return best_commit
+  table.sort(dated, function(a: Dated, b: Dated): boolean
+    if a.day ~= b.day then return a.day > b.day end
+    return a.at > b.at
+  end)
+  local kept: mut {Dated} = {}
+  local days = 0
+  for _, release in ipairs(dated) do
+    local last = kept[#kept]
+    if last == nil or last.day ~= release.day then days = days + 1 end
+    if days > 2 then break end
+    kept[#kept + 1] = release
+  end
+  return kept
+end
+
+--- The newest of the releases of the two newest tag days on the first
+--- page of `repository`'s releases list that `head` is neither the commit
+--- of nor ahead of, or nil where `head` is no older than each: a build of
+--- an older commit is not to be published past a newer one. Raises where
+--- GitHub does not answer.
+function PrereleaseGate.behind(client: GithubApi.Client, repository: string, head: string): PrereleaseGate.Behind?
+  local repo = "repos/" .. repository
+  local seen: mut {string:boolean} = {}
+  for _, release in ipairs(newest_published(client, repo)) do
+    if release.commit ~= head and seen[release.commit] == nil then
+      seen[release.commit] = true
+      local text = assert(GithubApi.get(client, repo .. "/compare/" .. release.commit .. "..." .. head .. "?per_page=1"))
+      local compared = assert(COMPARE:decode_into(text))
+      if compared.status ~= "ahead" then
+        return { commit = release.commit, status = compared.status }
+      end
+    end
+  end
+  return nil
+end
+
+--- The commit the branch main names in `repository`, where `sha` is it
+--- or one of its ancestors; raises otherwise, naming `named`. The branch
+--- is read from `branches/main`, which no tag can answer, and compared
+--- by its commit, so a tag or a branch named main off main's history
+--- (whose run's `head_branch` is `main` too) is refused.
+function PrereleaseGate.in_history(client: GithubApi.Client, repository: string, sha: string, named: string): string
+  assert(sha:find("^%x+$") ~= nil and #sha == 40, "HEAD_SHA is not a commit: " .. sha)
+  local repo = "repos/" .. repository
+  local branch = assert(BRANCH:decode_into((assert(GithubApi.get(client, repo .. "/branches/main")))))
+  assert(branch.name == "main", "branches/main answered " .. branch.name)
+  local tip = branch.commit.sha
+  assert(tip:find("^%x+$") ~= nil and #tip == 40, "branches/main answered no commit: " .. tip)
+  if tip ~= sha then
+    local text = assert(GithubApi.get(client, repo .. "/compare/" .. sha .. "..." .. tip .. "?per_page=1"))
+    local compared = assert(COMPARE:decode_into(text))
+    assert(compared.status == "ahead",
+      named .. ": the commit is not in main's history (main " .. tip .. " is " .. compared.status .. " of it)")
+  end
+  return tip
 end
 
 --- The runs that test all four legs and so publish a prerelease.
@@ -125,28 +195,15 @@ function PrereleaseGate.gate(c: PrereleaseGate.Context): string
   assert(full_events[run.event] == true, named .. ": a " .. run.event .. " run, not a full run, publishes nothing")
   assert(run.status == "completed" and run.conclusion == "success",
     named .. ": the run is " .. run.status .. " " .. (run.conclusion or "") .. ", not a green one")
-  local branch = assert(BRANCH:decode_into((assert(GithubApi.get(c.client, repo .. "/branches/main")))))
-  assert(branch.name == "main", "branches/main answered " .. branch.name)
-  local tip = branch.commit.sha
-  assert(tip:find("^%x+$") ~= nil and #tip == 40, "branches/main answered no commit: " .. tip)
-  if tip ~= c.head_sha then
-    local text = assert(GithubApi.get(c.client, repo .. "/compare/" .. c.head_sha .. "..." .. tip .. "?per_page=1"))
-    local compared = assert(COMPARE:decode_into(text))
-    assert(compared.status == "ahead",
-      named .. ": the commit is not in main's history (main " .. tip .. " is " .. compared.status .. " of it)")
-  end
-  local newest = newest_published(c, repo)
-  if newest ~= nil and newest ~= c.head_sha then
-    local text = assert(GithubApi.get(c.client, repo .. "/compare/" .. newest .. "..." .. c.head_sha .. "?per_page=1"))
-    local compared = assert(COMPARE:decode_into(text))
-    if compared.status ~= "ahead" then
-      return "::warning::prerelease skipped: " .. named .. ": the commit is older than the newest release's, " ..
-        newest .. " (the commit is " .. compared.status .. " of it); an old run publishes nothing"
-    end
+  local tip = PrereleaseGate.in_history(c.client, c.repository, c.head_sha, named)
+  local behind = PrereleaseGate.behind(c.client, c.repository, c.head_sha)
+  if behind ~= nil then
+    return "::warning::prerelease skipped: " .. named .. ": the commit is older than a newest release's, " ..
+      behind.commit .. " (the commit is " .. behind.status .. " of it); an old run publishes nothing"
   end
   assert(Fs.append(c.output, "run_id=" .. c.run_id .. "\nhead_sha=" .. c.head_sha .. "\n"))
   return named .. " is a green full run of a commit in main's history (main is " .. tip ..
-    "), no older than the newest release's: publish follows"
+    "), no older than the newest releases': publish follows"
 end
 
 --- The context the job's environment `env` gives.
@@ -158,6 +215,20 @@ function PrereleaseGate.context(env: {string:string}): PrereleaseGate.Context
     head_sha = StepEnv.required(env, "HEAD_SHA"),
     output = StepEnv.required(env, "GITHUB_OUTPUT"),
   }
+end
+
+--- `driver.tl main-history`: holds HEAD_SHA, a commit a workflow_run
+--- names as its triggering run's head (a run of a tag named main shows
+--- `head_branch` main too), to main's history in REPOSITORY before a job
+--- that writes acts on it ([`PrereleaseGate.in_history`]).
+function PrereleaseGate.history_command(argv: {string}, client?: GithubApi.Client): integer
+  return StepEnv.run_command("main-history", argv, function(): string
+    local env = Env.all()
+    local repository = StepEnv.required(env, "REPOSITORY")
+    local sha = StepEnv.required(env, "HEAD_SHA")
+    local tip = PrereleaseGate.in_history(client or assert(GithubApi.live(env)), repository, sha, sha)
+    return sha .. " is in main's history (main is " .. tip .. ")"
+  end)
 end
 
 --- `driver.tl prerelease-gate`.

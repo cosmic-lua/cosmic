@@ -33,7 +33,7 @@
     promote: {
       # Main's copy alone holds the write token: a manual run of another
       # branch would run that branch's ci/ with it.
-      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main'",
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
       # To edit a release; nothing else.
       permissions: {contents: "write"},
       concurrency: {group: "promote-release", "cancel-in-progress": false},

@@ -11,6 +11,7 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local ArtifactRow = require("ci.artifact_row")
 local GithubApi = require("ci.github_api")
+local PrereleaseGate = require("ci.prerelease_gate")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Sandbox = require("cosmic.sandbox")
@@ -848,6 +849,16 @@ function Prerelease.publish(p: Prerelease.Publish): string
     end
   end
   verify_assets(p, release, digest, "completed")
+  -- The gate held the commit to no older than the newest releases, but
+  -- minutes ago: another run's gate may have passed a newer commit, which
+  -- published first. Checked again just before the un-draft, so such a
+  -- build stays a draft; two runs that both check before either
+  -- un-drafts still both publish.
+  local behind = PrereleaseGate.behind(p.client, p.repository, p.commit)
+  if behind ~= nil then
+    return "::warning::prerelease skipped: " .. tag .. " is left a draft: its commit is older than a newest " ..
+      "release's, " .. behind.commit .. " (it is " .. behind.status .. " of it)"
+  end
   local edited, trouble = GithubApi.object(p.client, "PATCH",
     "repos/" .. p.repository .. "/releases/" .. tostring(release), { draft = false, prerelease = true })
   assert(edited ~= nil, trouble)
@@ -1032,9 +1043,17 @@ function Prerelease.vendor_libs_command(argv: {string}, context?: Prerelease.Pub
   end)
 end
 
+--- `driver.tl prerelease-publish`. Where the release was published or
+--- verified, not skipped, it writes `published=true` to $GITHUB_OUTPUT,
+--- which the steps after it (the SHA256SUMS attest signs, the vendor
+--- library bundles) wait on.
 function Prerelease.publish_command(argv: {string}, context?: Prerelease.Publish): integer
   return StepEnv.run_command("prerelease-publish", argv, function(): string
-    return Prerelease.publish(context or Prerelease.publish_context(Env.all()))
+    local line = Prerelease.publish(context or Prerelease.publish_context(Env.all()))
+    if line:find("^::warning::") == nil then
+      assert(StepEnv.output(Env.all(), "published=true\n"))
+    end
+    return line
   end)
 end
 
