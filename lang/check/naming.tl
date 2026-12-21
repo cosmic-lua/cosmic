@@ -97,6 +97,15 @@ function Naming.must(ctx: Ctx, node: Ast.Node): Codes.Rewrite?
   return nil
 end
 
+--- The fix that requires the module of `decl` where it is used, or nil when `decl` is this module's own or declared
+--- in a block (its module has an `@`), which no require reaches.
+function Naming.require_fix(ctx: Ctx, decl: Types.Decl): string?
+  if decl.module == ctx.input.module or decl.module:find("@", 1, true) ~= nil then
+    return nil
+  end
+  return "require the module where you use it (`local " .. decl.name .. " = require(\"" .. decl.module .. "\")`)"
+end
+
 --- Reports `code` on the tokens of `node`. A value that may be nil because an assignment dropped what a test had
 --- shown is told that (`narrowing_dropped`), with the assignment as the second place. `rewrite` is the one rewrite of
 --- `node` that puts it right ([`Codes.Rewrite`]), where there is one.
