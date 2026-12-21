@@ -519,7 +519,8 @@ COSMIC_SYSCALL(environ, 0);
 COSMIC_SYSCALL(exit, 1);
 
 /*
- * --- Returns the process's own identifier.
+ * --- Returns the process's own identifier, asked of the kernel once and
+ * --- asked again in the child of a fork.
  * ---@return integer pid the process identifier
  */
 COSMIC_SYSCALL(getpid, 0);

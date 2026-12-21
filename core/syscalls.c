@@ -18,6 +18,7 @@
 #if !defined(POLLRDHUP)
 #define POLLRDHUP 0
 #endif
+#include <pthread.h>
 #include <pwd.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -376,8 +377,36 @@ COSMIC_SYSCALL(exit, 1) {
   _exit(status); /* exits: the process boundary has no caller to return to */
 }
 
+/* The process's id, asked of the kernel once and forgotten in a fork's
+ * child: Poll asks it at each wait, to leave a parent's epoll set alone
+ * in a forked child. Every fork after which Lua runs is libc's
+ * (`sys.fork`), which runs the atfork handlers; the core's raw clones
+ * exec or exit without running Lua. 0 until asked. Where the handler
+ * could not be set, each call asks the kernel. */
+static _Atomic pid_t own_pid;
+static bool own_pid_kept;
+static pthread_once_t own_pid_once = PTHREAD_ONCE_INIT;
+
+static void own_pid_forget (void) {
+  atomic_store(&own_pid, 0);
+}
+
+static void own_pid_watch (void) {
+  own_pid_kept = pthread_atfork(NULL, NULL, own_pid_forget) == 0;
+}
+
 COSMIC_SYSCALL(getpid, 0) {
-  lua_pushinteger(L, (lua_Integer)getpid());
+  (void)pthread_once(&own_pid_once, own_pid_watch);
+  if (!own_pid_kept) {
+    lua_pushinteger(L, (lua_Integer)getpid());
+    return 1;
+  }
+  pid_t pid = atomic_load(&own_pid);
+  if (pid == 0) {
+    pid = getpid();
+    atomic_store(&own_pid, pid);
+  }
+  lua_pushinteger(L, (lua_Integer)pid);
   return 1;
 }
 
