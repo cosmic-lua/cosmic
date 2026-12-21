@@ -200,6 +200,14 @@ keys, and runs Tailscale's protocols in cosmic.
 - disco and DERP messages: NaCl's box (`xsalsa20-poly1305` under
   [`Cipher.box_key`]). not quantum-safe: X25519.
 
+keys held in Lua are never written over. WireGuard's session keys and
+handshake state, and the control and DERP Noise keys, are Lua strings,
+which cannot be: a key the tailnet forgets (WireGuard's "zeroed" keys
+too) stays in memory until the collector frees it and the allocator
+reuses its bytes. the C core wipes only its own buffers. forward
+secrecy holds against a recorded tunnel, not against a reader of the
+process's memory, a core file or swap.
+
 ## randomness
 
 [`Rand.entropy`] reads the operating system's generator (`getentropy`).
