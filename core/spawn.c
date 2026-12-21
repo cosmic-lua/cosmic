@@ -262,7 +262,14 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
   /* A terminal is acquired by the session leader that opens it, so its
    * start leads a session whatever the profile. */
   bool leads_session = plan->seatbelt_profile != NULL || terminal;
-  bool trampolined = plan->rlimit_count > 0 || leads_session || plan->ends_with_parent;
+  /* A process a profile holds runs no trampoline for `ends_with_parent`
+   * alone: its profile may grant the core no `x`, and its watcher could
+   * signal no one but itself. Its child outlives it, as without the ask.
+   * TODO: end it with its parent too, which needs a watcher outside the
+   * profile (the relay, or the start's own starter). */
+  int unknown = 0;
+  bool watched = plan->ends_with_parent && seatbelt_holding(&unknown) == 0;
+  bool trampolined = plan->rlimit_count > 0 || leads_session || watched;
   /* A profile is applied by the system's own call, found before the child
    * starts so that a system without it fails the start here, ENOSYS. */
   if (plan->seatbelt_profile != NULL && seatbelt_init() == NULL) {
@@ -383,7 +390,7 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
       words[at++] = profiled ? numbers[3] : (char *)"-";
       words[at++] = (char *)(plan->seatbelt_boot ? "1" : "0");
       words[at++] = (char *)(terminal ? plan->terminal_path : "");
-      words[at++] = plan->ends_with_parent ? numbers[4] : (char *)"-";
+      words[at++] = watched ? numbers[4] : (char *)"-";
       for (int i = 0; i < plan->rlimit_count; i++) {
         char *resource = numbers[5 + 2 * i], *value = numbers[6 + 2 * i];
         snprintf(resource, sizeof numbers[0], "%d", plan->rlimits[i].resource);

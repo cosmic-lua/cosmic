@@ -410,7 +410,9 @@ extern pid_t inspected_by;
  * does anything else (core/sandbox_rules.c's `cosmic_trampoline_asked`); it is a process of its
  * own, free to do all that, and it executes the child's program last,
  * having applied the profile to itself: the program, and what it starts,
- * is held by it, and the profile is never applied to the parent. The
+ * is held by it, and the profile is never applied to the parent. It
+ * also leaves the watcher that ends a program with its parent
+ * (`ends_with_parent`), which posix_spawn has no step for either. The
  * start's status pipe is handed to it, and a failure of any step -- the
  * profile refused above all -- is written there, so the start fails and
  * the program is never run unconfined.

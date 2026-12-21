@@ -328,7 +328,7 @@ local record Options
   --- and ends with it; true by default. False for a child meant to
   --- outlive the call that started it.
   process_group?: boolean
-  --- Whether the kernel ends the child (SIGKILL) when this process ends,
+  --- Whether the child is ended (SIGKILL) when this process ends,
   --- even by a SIGKILL that no handler sees; false by default. For a child
   --- that serves this process alone (a worker, a session, an app under a
   --- supervisor), which a parent that is killed would leave running. The
@@ -339,8 +339,10 @@ local record Options
   --- set-group-ID or file capabilities -- unless `credentials` holds
   --- no_new_privs. macOS has none: the start leaves a watcher process,
   --- outside the child's group and session, that ends the child once this
-  --- process ends, unless the child gained privilege this process's user
-  --- may not signal. A macOS start with a relay always asks for it.
+  --- process ends -- with its group, for a policy's child, which leads its
+  --- own -- unless the child gained privilege this process's user may not
+  --- signal, or a Seatbelt profile holds this process, whose child then
+  --- outlives it. A macOS start with a relay always asks for it.
   ends_with_parent?: boolean
   --- How long the child may run, from its start, before it is ended as an
   --- expired [`Handle.wait`] ends it -- SIGTERM, a grace period, then
@@ -3944,10 +3946,13 @@ local function start_relay(held: Held, opts: Options,
     -- This process keeps its own hold of the listeners (the handover's
     -- descriptors) until the program is settled, so the port its profile
     -- reaches stays bound after the relay dies ([`relay_lost`]).
-    -- The program ends with this process (`ends_with_parent`), as one in
-    -- a Linux pid namespace does: else it would outlive it, and once the
-    -- relay ends too (its standard input closes) the port is free for
-    -- another process to listen at, which its profile still reaches.
+    -- The program, and its process group, end with this process
+    -- (`ends_with_parent`): else it would outlive it, and once the relay
+    -- ends too (its standard input closes) the port is free for another
+    -- process to listen at, which its profile still reaches.
+    -- TODO: a descendant that leaves the group, or outlives the program,
+    -- still reaches it; core/sandbox_rules.c's `watch_parent` says what
+    -- ending it needs.
     early = launched
   elseif held_relay ~= nil then
     -- The relay starts first and opens its database before the program
@@ -4202,7 +4207,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     terminal = if pty.name ~= nil then pty.name else true end
   end
   local called, pid, trouble, errno = pcall(raw.spawn, { path = path, argv = run_argv, environment = env, cwd = cwd, -- checked: overload_none -- untyped: call
-    stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or early ~= nil })
+    stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) })
   if not called then
     unwire(wiring, false)
     if channel ~= nil then local _, _ = sys.close(channel[1]) end -- checked: index_may_be_nil

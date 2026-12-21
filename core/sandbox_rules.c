@@ -404,27 +404,33 @@ static bool seatbelt_pipe (const char *text, int *fd) {
   return true;
 }
 
-/* The watcher [`watch_parent`] leaves: it ends `program` (SIGKILL) once
- * `parent` ends, and itself once either has. It holds none of the
- * trampoline's descriptors below `below` but `ready`, to which it writes
- * a byte once both are watched, and leads a session of its own, so no
- * signal sent to the program's group or terminal reaches it. Of
- * `program`'s exit and `parent`'s read together, the program's wins: a
- * program already ended may be reaped and its pid taken by another. */
-static _Noreturn void watch_parent_end (pid_t parent, pid_t program, int ready, int below) {
+/* The watcher [`watch_parent`] leaves: it ends `program` (SIGKILL), and
+ * its process group with it where `group`, once `parent` ends, and ends
+ * itself once either has. It holds none of the trampoline's descriptors
+ * below `below` but `ready`, to which it writes 0 once both are watched
+ * or the errno that stopped it, nor its directory, and leads a session of
+ * its own, so no signal sent to the program's group or terminal reaches
+ * it. Of `program`'s exit and `parent`'s read together, the program's
+ * wins: a program already ended may be reaped and its pid taken by
+ * another. It ends by _exit, which reports no coverage
+ * (internal/build/c_functions.tl exempts it). */
+static _Noreturn void watch_parent_end (pid_t parent, pid_t program, bool group, int ready, int below) {
   for (int fd = 0; fd < below; fd++) {
     if (fd != ready) close(fd);
   }
   (void)setsid();
+  (void)chdir("/");
   (void)signal(SIGPIPE, SIG_IGN);
+  int failure = 0;
   int queue = kqueue();
+  if (queue < 0) failure = errno;
   struct kevent changes[2];
   EV_SET(&changes[0], (uintptr_t)parent, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
   EV_SET(&changes[1], (uintptr_t)program, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
-  if (queue < 0 || kevent(queue, changes, 2, NULL, 0, NULL) != 0) _exit(1);
-  char byte = 1;
-  if (write(ready, &byte, 1) != 1) _exit(1);
+  if (!failure && kevent(queue, changes, 2, NULL, 0, NULL) != 0) failure = errno;
+  (void)cosmic_write_whole(ready, &failure, sizeof failure);
   close(ready);
+  if (failure) _exit(1);
   for (;;) {
     struct kevent seen[2];
     int count = kevent(queue, NULL, 0, seen, 2, NULL);
@@ -436,7 +442,7 @@ static _Noreturn void watch_parent_end (pid_t parent, pid_t program, int ready, 
       if (seen[i].ident == (uintptr_t)parent) parent_ended = true;
     }
     if (parent_ended) {
-      (void)kill(program, SIGKILL);
+      (void)kill(group ? -program : program, SIGKILL);
       _exit(0);
     }
   }
@@ -444,34 +450,46 @@ static _Noreturn void watch_parent_end (pid_t parent, pid_t program, int ready, 
 
 /* Leaves a watcher that ends this process, the program it executes next,
  * once `parent` ends, as Linux's PR_SET_PDEATHSIG does: Darwin has none.
- * It is forked twice, so launchd reaps it and the program never sees a
- * child it did not start, and holds every descriptor below `below` closed.
- * 0 once it watches both, else the errno: ESRCH where `parent` is not
- * this process's parent, or has ended. */
-static int watch_parent (pid_t parent, int below) {
+ * `group`: this process leads its own group (the trampoline's session),
+ * which the watcher ends with it. It is forked twice, so launchd reaps it
+ * and the program never sees a child it did not start, and holds every
+ * descriptor below `below` closed. 0 once it watches both, else the
+ * errno: ESRCH where `parent` is not this process's parent, or has ended.
+ * TODO: a descendant that leaves the program's group, or outlives the
+ * program, is not ended, where a Linux sandbox's pid namespace ends with
+ * its init; ending them needs a watch past the program's own end. */
+static int watch_parent (pid_t parent, bool group, int below) {
   if (getppid() != parent) return ESRCH;
   pid_t program = getpid();
   int ready[2];
   if (pipe(ready) != 0) return errno;
   pid_t between = fork();
   if (between == 0) {
+    close(ready[0]);
     pid_t watcher = fork();
-    if (watcher == 0) {
-      close(ready[0]);
-      watch_parent_end(parent, program, ready[1], below);
+    if (watcher == 0) watch_parent_end(parent, program, group, ready[1], below);
+    if (watcher < 0) {
+      int number = errno;
+      (void)cosmic_write_whole(ready[1], &number, sizeof number);
     }
-    _exit(watcher < 0 ? 1 : 0);
+    _exit(0);
   }
   int failure = between < 0 ? errno : 0;
   close(ready[1]);
   if (between > 0) {
     int waited;
     while (waitpid(between, &waited, 0) < 0 && errno == EINTR) {}
-    char byte;
-    ssize_t got;
-    do got = read(ready[0], &byte, 1); while (got < 0 && errno == EINTR);
-    /* The watcher that could not watch the parent ends without a byte. */
-    if (got != 1 || getppid() != parent) failure = ESRCH;
+    int answer = 0;
+    size_t received = 0;
+    while (received < sizeof answer) {
+      ssize_t got = read(ready[0], (char *)&answer + received, sizeof answer - received);
+      if (got > 0) { received += (size_t)got; continue; }
+      if (got < 0 && errno == EINTR) continue;
+      break;
+    }
+    if (received != sizeof answer) failure = EIO;
+    else if (answer != 0) failure = answer;
+    else if (getppid() != parent) failure = ESRCH;
   }
   close(ready[0]);
   return failure;
@@ -525,14 +543,13 @@ _Noreturn void cosmic_trampoline (int argc, char **argv) {
     failure = errno;
   }
   if (profile_fd >= 0 && !boot) close(profile_fd);
-  /* After the profile's read, so the parent's write of it is never held
-   * up; before the session, which the watcher leaves for its own. Every
-   * descriptor this process holds is the program's, the status pipe's or
-   * the profile pipe's (POSIX_SPAWN_CLOEXEC_DEFAULT), all below `status`
-   * + 2. */
+  /* After the profile's read, where this process reads it; before the
+   * session, which the watcher leaves for its own. Every descriptor this
+   * process holds is the program's, the status pipe's or the profile
+   * pipe's (POSIX_SPAWN_CLOEXEC_DEFAULT), all below `status` + 2. */
   if (!failure && watching) {
     step = "watch parent";
-    failure = watch_parent((pid_t)parent, status + 2);
+    failure = watch_parent((pid_t)parent, session != 0, status + 2);
   }
   /* A confined program leads a session with no terminal, so it can neither
    * open the caller's through /dev/tty nor push input into it; the session is
