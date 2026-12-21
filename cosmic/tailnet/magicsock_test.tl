@@ -835,3 +835,49 @@ local function test_derp_rate_drops_are_counted()
     stop_background()
   end)
 end
+
+--- `room` counts down what is left of the DERP queue's room for a
+--- peer's datagrams; the writer calls `on_room` as it takes the queue,
+--- and the queue still takes datagrams past the room, the oldest
+--- dropped only past the whole queue.
+local function test_room_counts_down_and_on_room_follows_the_write()
+  Poll.run(function()
+    local port, server = start_derp()
+    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = region(900, port, -1) } })!))
+    local roomy = 0
+    local sock = assert(Magicsock.new{
+      node = Key.generate("x25519"), disco = Key.generate("x25519"), host = "127.0.0.1", derp_http = true,
+      clock = clock, receive = function(_: string, _: string, _?: string) end,
+      on_room = function() roomy = roomy + 1 end,
+    })
+    sock:set_derp_map(map)
+    spawn(function() sock:run() end)
+    local carol = Key.generate("x25519").public.bytes
+    assert(sock:room(carol) == math.maxinteger, "a peer not known takes what send does: nothing")
+    sock:set_peers({ { public = carol, disco = "", endpoints = {}, home_derp = 900 } })
+    eventually(function(): boolean
+      assert(sock:send("hello", carol))
+      return server.sent > 0
+    end, "the DERP connection up")
+    eventually(function(): boolean return sock:room(carol) == 192 end, "an empty queue")
+    local before = roomy
+    assert(before > 0, "each write calls on_room")
+    -- No task runs between these sends: the writer takes none of them.
+    for i = 1, 192 do
+      assert(sock:send("d", carol))
+      assert(sock:room(carol) == 192 - i)
+    end
+    for _ = 1, 64 do
+      assert(sock:send("d", carol))
+    end
+    assert(sock:room(carol) == 0)
+    assert(sock:queue_drops() == 0, "the queue holds what is past the room")
+    assert(sock:send("d", carol))
+    assert(sock:queue_drops() == 1, "past the whole queue the oldest drops")
+    assert(roomy == before)
+    eventually(function(): boolean return roomy > before end, "on_room as the writer takes the queue")
+    eventually(function(): boolean return sock:room(carol) == 192 end, "the queue written")
+    sock:close()
+    stop_background()
+  end)
+end

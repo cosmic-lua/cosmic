@@ -140,6 +140,12 @@ local function martian(source: string): boolean
   return mark == "\0\0" or mark == "\xff\xff"
 end
 
+--- The destination address's bytes of the IP `packet`.
+local function destination_of(packet: string): string
+  if (string.byte(packet, 1) or 0) >> 4 == 6 then return packet:sub(25, 40) end
+  return packet:sub(17, 20)
+end
+
 --- What is left of a wait ending at `deadline` (nil for none), from 0.
 local function left(deadline: integer?): integer?
   if deadline == nil then return nil end
@@ -159,6 +165,14 @@ local record Options
   --- that sent it is done; nil to queue them for [`Stack.next_packet`].
   --- It may call another stack's `input`, or this one's.
   output?: function(packet: string)
+  --- How many more packets to `destination` (an address's 4 or 16
+  --- bytes) `output` takes now without dropping one; nil for no limit.
+  --- Where it takes no more, a TCP connection holds its data unsent, as
+  --- Linux's does at a full device queue, rather than losing it and
+  --- waiting out a retransmission; [`Stack.writable`] has it send once
+  --- there is room. For a way out with a queue of its own, as a relay's
+  --- connection has.
+  room?: function(destination: string): integer
   --- The time, in nanoseconds of a monotonic clock:
   --- [`Clock.monotonic_ns`] by default. A test gives its own.
   clock?: function(): integer
@@ -663,6 +677,16 @@ local class Stack
   clock: function(): integer
   --- Internal: where packets go, if not to the queue.
   output?: function(packet: string)
+  --- Internal: see [`Options.room`].
+  room?: function(destination: string): integer
+  --- Internal: the keys of connections holding data for want of room
+  --- on the way out, in the order they are to send, and the set of them.
+  mut stalled: mut {string}
+  --- Internal: see `stalled`.
+  mut stalling: mut {string: boolean}
+  --- Internal: how many packets of `out` go to each destination, by
+  --- its address's bytes, while there is a `room` to count against.
+  mut pending: mut {string: integer}
   --- Internal: what each TCP connection is made with.
   options: tcp.Options
   --- Internal: draws ports, and the key of [`isn`].
@@ -729,6 +753,75 @@ local class Stack
     self.out[last] = packet
     self.out_last = last
     self.counts.sent = self.counts.sent + 1
+    if self.room ~= nil then
+      local to = destination_of(packet)
+      self.pending[to] = (self.pending[to] or 0) + 1
+    end
+  end
+
+  --- Internal: takes the oldest packet off `out`, which holds one.
+  function pop(self): string
+    local first = self.out_first
+    local packet = self.out[first]!
+    self.out[first] = nil
+    self.out_first = first + 1
+    if self.room ~= nil then
+      local to = destination_of(packet)
+      local n = (self.pending[to] or 1) - 1
+      if n > 0 then self.pending[to] = n else self.pending[to] = nil end
+    end
+    return packet
+  end
+
+  --- Internal: whether the way out takes another packet to
+  --- `destination` now, past those to it queued to go at the end of this
+  --- call. Datagrams WireGuard holds until its own call ends, or until a
+  --- handshake completes, are not counted: what the way out keeps past
+  --- its room absorbs them.
+  function ready(self, destination: string): boolean
+    local room = self.room
+    if room == nil then return true end
+    return room(destination) > (self.pending[destination] or 0)
+  end
+
+  --- Internal: the connection of `key` holds data for want of room.
+  function stall(self, key: string)
+    if self.stalling[key] == true then return end
+    self.stalling[key] = true
+    self.stalled[#self.stalled + 1] = key
+  end
+
+  --- Tells the stack that the way out ([`Options.output`]) has room
+  --- again: each connection that held data for want of it sends what it
+  --- can, the one that waited longest first, those that sent and still
+  --- hold data then after those that did not.
+  function writable(self)
+    if #self.stalled == 0 or self.closed then return end
+    local keys = self.stalled
+    self.stalled, self.stalling = {}, {}
+    self.depth = self.depth + 1
+    local now = self.clock()
+    local sent: mut {string: boolean} = {}
+    for _, key in ipairs(keys) do
+      local tcb = self.tcbs[key]
+      if tcb ~= nil and tcb.state ~= "CLOSED" then
+        local before = tcb.snd_nxt
+        tcb:output(now)
+        if tcb.snd_nxt ~= before then sent[key] = true end
+      end
+    end
+    -- Those that sent go to the back, so that one with a wide window
+    -- does not take all the room each time.
+    local first: mut {string} = {}
+    local last: mut {string} = {}
+    for _, key in ipairs(self.stalled) do
+      if sent[key] == true then last[#last + 1] = key else first[#first + 1] = key end
+    end
+    for _, key in ipairs(last) do
+      first[#first + 1] = key
+    end
+    self.stalled = first
+    self:leave()
   end
 
   --- Internal: ends one of the stack's own calls; at the outermost,
@@ -745,10 +838,7 @@ local class Stack
     if self.flushing then return end
     self.flushing = true
     while self.out_first <= self.out_last do
-      local first = self.out_first
-      local packet = self.out[first]!
-      self.out[first] = nil
-      self.out_first = first + 1
+      local packet = self:pop()
       local ok, err: boolean, any = pcall(output, packet)
       if not ok then
         self.flushing = false
@@ -910,13 +1000,7 @@ local class Stack
   --- without `output`. Nil and a [`Failure`] where none comes.
   function next_packet(self, wait_ns?: integer): (string) | (nil, Failure)
     while true do
-      local first = self.out_first
-      if first <= self.out_last then
-        local packet = self.out[first]!
-        self.out[first] = nil
-        self.out_first = first + 1
-        return packet
-      end
+      if self.out_first <= self.out_last then return self:pop() end
       if self.closed then return nil, Failure.new("netstack: the stack is closed") end
       local ok, why = self.out_waiters:wait(wait_ns)
       if ok == nil then return nil, why end
@@ -931,6 +1015,7 @@ local class Stack
       self.out[i] = nil
     end
     self.out_first, self.out_last = 1, 0
+    self.pending = {}
     return all
   end
 
@@ -1273,6 +1358,8 @@ local function link_of(stack: Stack): tcp.Link
     emit = function(source: string, destination: string, head: string, data: string)
       stack:send(Packet.header(source, destination, Packet.TCP, #head + #data) .. head .. data)
     end,
+    ready = function(destination: string): boolean return stack:ready(destination) end,
+    stalled = function(key: string) stack:stall(key) end,
     armed = function(key: string, at: integer)
       stack:due(key, at)
       local timer = stack.timer
@@ -1313,6 +1400,8 @@ end
 --- A link that does nothing, which a stack holds until its own is made.
 local UNLINKED: tcp.Link = {
   emit = function(_source: string, _destination: string, _head: string, _data: string) end,
+  ready = function(_destination: string): boolean return true end,
+  stalled = function(_key: string) end,
   armed = function(_key: string, _at: integer) end,
   established = function(_key: string) end,
   closed = function(_key: string) end,
@@ -1365,7 +1454,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
   local draw = Rand.new(seed)
   local stack: Stack = {
     counts = { received = 0, dropped = 0, sent = 0, unsent = 0, why = "" }, mtu = mtu, v4 = v4, v6 = v6,
-    clock = opts.clock or Clock.monotonic_ns, output = opts.output,
+    clock = opts.clock or Clock.monotonic_ns, output = opts.output, room = opts.room, stalled = {}, stalling = {}, pending = {},
     options = {
       receive_bytes = receive_bytes, send_bytes = send_bytes, mss = mtu - 40,
       time_wait_ns = opts.time_wait_ns or Clock.seconds(1), min_rto_ns = opts.min_rto_ns or Clock.ms(200),

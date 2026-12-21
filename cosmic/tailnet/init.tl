@@ -192,6 +192,10 @@ local interface Sock
   --- Datagrams this node dropped to keep to the rate each DERP region's
   --- server set, by region id.
   derp_drops: function(Sock): {integer: integer}
+  --- How many more datagrams to the peer whose node key is `public` it
+  --- takes now without dropping one ([`cosmic.tailnet.magicsock.Socket.room`]);
+  --- once 0, the socket calls `on_room` when there is room again.
+  room: function(Sock, public: string): integer
   --- Runs the socket, in a task of [`Poll.run`], until it is closed.
   run: function(Sock)
   --- Closes the socket; `run` ends.
@@ -1064,6 +1068,16 @@ local class Node is WebTailnet.Node
     if device ~= nil then device:send(packet) end
   end
 
+  --- Internal: how many more packets to `destination` the socket takes
+  --- now, on the path to the peer WireGuard sends them to.
+  function room(self, destination: string): integer
+    local device, sock = self.device, self.sock
+    if device == nil or sock == nil then return math.maxinteger end
+    local public = device:route(destination)
+    if public == nil then return math.maxinteger end
+    return sock:room(public)
+  end
+
   --- Internal: a packet a peer sent, which WireGuard has already
   --- matched to the peer's AllowedIPs.
   function inbound(self, packet: string)
@@ -1143,6 +1157,7 @@ local class Node is WebTailnet.Node
     local stack, why = Netstack.new({
       addresses = addresses, keepalive_ns = self.options.keepalive_ns,
       output = function(packet: string) self:outbound(packet) end,
+      room = function(destination: string): integer return self:room(destination) end,
     })
     if stack == nil then return nil, why end
     local ok, why2 = self:plane()
@@ -1198,6 +1213,10 @@ local class Node is WebTailnet.Node
       end,
       on_derp_up = function(_region: integer)
         self.ready:wake()
+      end,
+      on_room = function()
+        local stack = self.stack
+        if stack ~= nil then stack:writable() end
       end,
     })
     if sock == nil then
