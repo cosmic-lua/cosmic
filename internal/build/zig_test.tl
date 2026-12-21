@@ -208,11 +208,11 @@ local function test_a_seeded_refusal_ends_the_boot()
 end
 
 --- A boot with zig learns that its stage refused the tree from the mark the stage leaves in the build directory
---- (internal/build/boot.tl's `refused_path`), which zig's own exit of 1 does not say: no mark, no refusal.
+--- (internal/build/paths.tl's [`Layout.refused`], where internal/build/boot.tl writes it), which zig's own exit of 1
+--- does not say: no mark, no refusal.
 local function test_a_stage_s_refusal_is_its_mark_in_the_build_directory(tmp: string)
-  assert(Zig.refused_mark(tmp) == tmp .. "/carried.db.refused")
   assert(not Zig.stage_refused(tmp), "a build directory with no mark was refused")
-  assert(Fs.write(Zig.refused_mark(tmp), ""))
+  assert(Fs.write(build_paths.under(tmp).refused, ""))
   assert(Zig.stage_refused(tmp), "the mark was not read as a refusal")
   assert(not Zig.stage_refused(tmp .. "/missing"), "a missing build directory was refused")
 end

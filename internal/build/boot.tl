@@ -46,18 +46,11 @@ local function stamp_path(output: build_paths.Layout): string
   return output.carried .. ".stamp"
 end
 
---- The file a stage writes beside `carried.db` where the tree's checker refused the tree, having said why
---- ([`internal.build.zig`]'s `stage_refused`): zig's build exits 1 for any step that failed, so bin/zig learns of the
---- refusal here, and a stale tool that booted does not repeat its own rebuild's findings after the stage's.
-local function refused_path(output: build_paths.Layout): string
-  return output.carried .. ".refused"
-end
-
 --- The exit status of a stage that made nothing, `refused` where the tree's checker refused the tree: that one marks
---- it ([`refused_path`]).
+--- it ([`Layout.refused`] of [`internal.build.paths`]).
 local function unstaged(output: build_paths.Layout, refused: boolean): integer
   if not refused then return 1 end
-  local _, _ = Fs.write(refused_path(output), "")
+  local _, _ = Fs.write(output.refused, "")
   return exit_status.uncompiled
 end
 
@@ -493,7 +486,7 @@ local function boot(root: string, argv: {string}): integer
     -- No stamp survives into a stage that has not finished: an
     -- interrupted one leaves the assembly nothing to trust.
     local _, _ = Fs.remove(stamp_path(output))
-    local _, _ = Fs.remove(refused_path(output))
+    local _, _ = Fs.remove(output.refused)
     local made, refused = stage(root, working, output, started)
     if made == nil then return unstaged(output, refused) end
     local database, read_trouble = Fs.read(output.carried)
@@ -513,7 +506,7 @@ local function boot(root: string, argv: {string}): integer
   local staged: Staged
   local expected: string? = nil
   if mode == "boot" then
-    local _, _ = Fs.remove(refused_path(output))
+    local _, _ = Fs.remove(output.refused)
     local made, refused = stage(root, working, output, started)
     if made == nil then return unstaged(output, refused) end
     staged = made
