@@ -264,7 +264,9 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
   bool leads_session = plan->seatbelt_profile != NULL || terminal;
   /* A process a profile holds runs no trampoline for `ends_with_parent`
    * alone: its profile may grant the core no `x`, and its watcher could
-   * signal no one but itself. Its child outlives it, as without the ask.
+   * signal no one but itself. Its child outlives it, as without the ask;
+   * so does one where sandbox_check cannot tell (-1), which a policy's
+   * start refuses instead ([`read_seatbelt`]).
    * TODO: end it with its parent too, which needs a watcher outside the
    * profile (the relay, or the start's own starter). */
   int unknown = 0;

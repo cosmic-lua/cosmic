@@ -721,3 +721,49 @@ local function test_a_tailnet_target_goes_through_the_starters_node(tmp: string)
     assert(count.connections == 1, report)
   end)
 end
+
+--- Starts a program under a policy with `connect`, writes its pid to the
+--- file argv[2] names, and sleeps until it is ended.
+local KEEPER <const> = [==[
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
+return function(argv: {string}): integer
+  local started = assert(Child.start({ assert(Proc.executable()), "wait" }, { timeout_ns = Child.FOREVER, policy = {
+    setup = { database = { path = (argv[1] or ""), sha256 = nil } }, grants = { { profile = "system" }, { connect = "127.0.0.1:9" } } },
+    stdout = "null", stderr = "null" }))
+  assert(Fs.write(argv[2] or "", tostring(started.pid)))
+  local _, _ = Clock.sleep(Clock.seconds(120))
+  return 0
+end
+]==]
+
+--- A relayed program ends with the process that started it, killed or
+--- not: else it would outlive its relay and reach a port another process
+--- may take.
+local function test_a_relayed_program_ends_with_its_killed_starter(tmp: string)
+  SeatbeltFixture.macos_only()
+  local script, pid_file = tmp .. "/keep.tl", tmp .. "/pid"
+  assert(Fs.write(script, KEEPER))
+  local started = Test.cosmic({ "--standalone", script, sealed_client(tmp), pid_file },
+    { env = Test.environment(), stdout = "null", stderr = "null", timeout_ns = Child.FOREVER })
+  local starter = assert(Child.start(started.argv, started.options))
+  local deadline = Clock.monotonic_ns() + Clock.seconds(60)
+  local said, _ = Fs.read(pid_file)
+  while (said == nil or said == "") and Clock.monotonic_ns() < deadline do
+    local _, _ = Clock.sleep(Clock.ms(20))
+    said, _ = Fs.read(pid_file)
+  end
+  local program = assert(math.tointeger(tonumber(said or "")), "the starter wrote no pid")
+  assert(not gone(program))
+  assert(starter:stop(sys.SIGKILL))
+  local _ = assert(starter:wait(Clock.seconds(8)))
+  local by = Clock.monotonic_ns() + Clock.seconds(5)
+  while not gone(program) and Clock.monotonic_ns() < by do
+    local _, _ = Clock.sleep(Clock.ms(20))
+  end
+  local ended = gone(program)
+  if not ended then local _, _ = sys.kill(program, sys.SIGKILL) end
+  assert(ended, "the relayed program outlived its killed starter")
+end

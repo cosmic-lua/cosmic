@@ -412,8 +412,11 @@ static bool seatbelt_pipe (const char *text, int *fd) {
  * its own, so no signal sent to the program's group or terminal reaches
  * it. Of `program`'s exit and `parent`'s read together, the program's
  * wins: a program already ended may be reaped and its pid taken by
- * another. It ends by _exit, which reports no coverage
- * (internal/build/c_functions.tl exempts it). */
+ * another; a parent's read alone leaves a moment, between that read and
+ * the kill, in which the program may end and its pid be given again,
+ * which needs the system to have run through every pid. It reports its
+ * coverage once, as it starts to watch. Each watcher is a process of the
+ * user's, which counts against kern.maxprocperuid. */
 static _Noreturn void watch_parent_end (pid_t parent, pid_t program, bool group, int ready, int below) {
   for (int fd = 0; fd < below; fd++) {
     if (fd != ready) close(fd);
@@ -422,6 +425,7 @@ static _Noreturn void watch_parent_end (pid_t parent, pid_t program, bool group,
   (void)chdir("/");
   (void)signal(SIGPIPE, SIG_IGN);
   int failure = 0;
+  cosmic_coverage_report();
   int queue = kqueue();
   if (queue < 0) failure = errno;
   struct kevent changes[2];
@@ -442,7 +446,10 @@ static _Noreturn void watch_parent_end (pid_t parent, pid_t program, bool group,
       if (seen[i].ident == (uintptr_t)parent) parent_ended = true;
     }
     if (parent_ended) {
-      (void)kill(group ? -program : program, SIGKILL);
+      /* The program itself too: a parent that ends before the trampoline
+       * makes its session leaves no group of that number yet. */
+      if (group) (void)kill(-program, SIGKILL);
+      (void)kill(program, SIGKILL);
       _exit(0);
     }
   }

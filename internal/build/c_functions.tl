@@ -130,9 +130,6 @@ local exempt_on: {string: {string: string}} = {
     ["core/spawn.c:compare_names"] = "resolve_root's drop_held_names calls it, and resolve_root runs only for " ..
       "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
       "(cosmic/child_policy_isolate_test.tl)",
-    ["core/sandbox_rules.c:watch_parent_end"] = "only the watcher a trampoline forks for ends_with_parent " ..
-      "runs it, and it ends by _exit, which reports no coverage; cosmic/child_tool_test.tl's " ..
-      "test_a_child_ends_with_a_killed_parent_when_asked fails without it",
     ["core/spawn.c:compare_placed"] = "resolve_root's resolve_unveiled sorts by it, and resolve_root runs only " ..
       "for an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
       "(cosmic/child_policy_isolate_test.tl)",
