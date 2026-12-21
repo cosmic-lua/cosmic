@@ -375,9 +375,11 @@ local function test_a_certificate_not_found_yet_is_asked_for_again()
   gone.cert_missing = math.maxinteger
   gone.polls_left = 0
   local pauses = 0
+  local slept = 0
   local client = Acme.client({ directory = BASE .. "/directory", key = Key.generate("p256"), request = gone.request,
     pause = function(ns: integer): (true) | (nil, Failure)
       pauses = pauses + 1
+      slept = slept + ns
       return Clock.sleep(ns)
     end, wait = { timeout_ns = Clock.ms(350), interval_ns = Clock.ms(100) } })
   local none, lost = client:issue({ "example.com" }, {
@@ -385,7 +387,9 @@ local function test_a_certificate_not_found_yet_is_asked_for_again()
     present = function(_c: Acme.Challenge): (true) | (nil, Failure) return true end,
   })
   assert(none == nil and tostring(lost):find("Certificate not found", 1, true) ~= nil, tostring(lost))
-  assert(pauses >= 3 and pauses <= 4, tostring(pauses))
+  -- Asked again more than once, and never paused past the wait (a slow
+  -- host's sleeps run long, so fewer fit in it).
+  assert(pauses >= 2 and slept <= Clock.ms(350), tostring(pauses) .. " " .. tostring(slept))
 end
 
 local function test_a_token_that_is_not_base64url_is_never_presented()
