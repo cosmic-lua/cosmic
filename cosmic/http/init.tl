@@ -1,5 +1,6 @@
---- HTTP and HTTPS requests, typed: HTTP and HTTPS only, with no cookies,
---- no HTTP/2 and no compressed transfer-encoding. A compressed body
+--- HTTP and HTTPS requests, typed: HTTP and HTTPS only, with no cookies
+--- and no compressed transfer-encoding. HTTP/1.1 by default; HTTP/2
+--- where [`Http.Options.version`] says "2". A compressed body
 --- (`Content-Encoding`: zstd, gzip or deflate) is asked for and decoded
 --- only when `opts.decompress` says so.
 ---
@@ -148,8 +149,9 @@ local class Response is Stream.Reader
   --- Internal: where `read` takes the body from, the handle's or a decoder over it.
   --- No caller reads or writes it.
   mut body: Stream.Reader
-  --- Internal: the curl handle the response owns. No caller reads or writes it.
-  handle: raw_http.Handle
+  --- Internal: the curl handle the response owns; nil for an HTTP/2
+  --- response, which curl does not carry. No caller reads or writes it.
+  handle?: raw_http.Handle
   --- Internal: present only on a response whose body is decoded (see `opts.decompress`).
   --- No caller reads or writes it.
   mut skip?: function(Response, n: integer): (true) | (nil, Failure) -- declared: interface_disagrees
@@ -173,7 +175,9 @@ local class Response is Stream.Reader
   --- What curl wrote to the connection; for tests with a `script`.
   --- Raises after `close`.
   function sent(self): string
-    return self.handle:sent()
+    local handle = self.handle
+    if handle == nil then error("http: an HTTP/2 response keeps no copy of what was sent", 2) end
+    return handle:sent()
   end
 end
 
@@ -441,6 +445,22 @@ local record Http
     --- Public key pins, `sha256//<base64>`, one of which the server's
     --- key must match.
     pin?: string | {string}
+    --- The HTTP version: "1.1", the default, through curl; or "2",
+    --- through [`cosmic.http.h2`] with no curl: TLS that must choose
+    --- `h2` by ALPN for https, and HTTP/2 from the first byte (h2c, prior
+    --- knowledge) for http. Version 2 opens one connection per request,
+    --- sends through no proxy (a set proxy variable fails a request off
+    --- this machine), and refuses `via`, `script`, `retry`, `pace`,
+    --- `low_speed_bytes` and `low_speed_ns`. [`Http.open`] with it runs
+    --- in a task of [`Poll.run`]; [`Http.get`] and [`Http.request`]
+    --- start a run where they are called outside one.
+    version?: Version
+  end
+
+  --- What [`Http.Options.version`] names.
+  enum Version
+    "1.1"
+    "2"
   end
 
   --- What [`Http.open`] takes: [`Http.Options`], a method and a body.
@@ -1168,6 +1188,38 @@ end
 
 --- [`Http.open`]'s work, which each public entry point that opens
 --- calls itself (`CALLER`), sending `sent`'s method and body.
+--- [`opened`] over HTTP/2: `url` already escaped, `opts` already checked.
+local function opened_h2(url: string, opts: Http.Options, sent: Sent?): (Response) | (nil, Failure)
+  local refused: string? = if opts.via ~= nil then "via" elseif opts.script ~= nil then "script"
+    elseif opts.retry ~= nil then "retry" elseif opts.pace ~= nil then "pace"
+    elseif opts.low_speed_bytes ~= nil then "low_speed_bytes" elseif opts.low_speed_ns ~= nil then "low_speed_ns"
+    else nil end
+  if refused ~= nil then
+    return nil, Failure.new(("http: opts.version \"2\" does not take opts.%s yet"):format(refused))
+  end
+  local H2Fetch = require("cosmic.http.h2_fetch")
+  local method = "GET"
+  if sent ~= nil then method = sent.method or (if sent.body ~= nil then "POST" else "GET" end) end
+  local got, why = H2Fetch.open(url, method, sent and sent.body, {
+    headers = opts.headers, follow = opts.follow, max_redirects = opts.max_redirects,
+    redirect_protocols = opts.redirect_protocols, connect_timeout_ns = opts.connect_timeout_ns,
+    timeout_ns = opts.timeout_ns, classical = opts.classical, roots = opts.roots, ca = opts.ca, pin = opts.pin,
+  })
+  if got == nil then return nil, why end
+  local response: Response = {
+    status = got.status, headers = got.headers, url = got.url, handle = nil, body = got.body, skip = nil,
+  }
+  if opts.decompress == true then
+    local plain, unplain = decoded(response)
+    if plain == nil then return nil, Failure.of_words(unplain) end
+    response = plain
+  end
+  if opts.fail_status == true and response.status >= 400 then
+    return nil, refused_status(response, method, url)
+  end
+  return response
+end
+
 local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) | (nil, Failure)
   local escaped, refused = sendable(url)
   if escaped == nil then
@@ -1178,6 +1230,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
   if raw == nil then
     return nil, Failure.of_words(unmade)
   end
+  if opts.version == "2" then return opened_h2(url, opts, sent) end
   local policy = retry_of(opts, CALLER - 1)
   local pacer = pace_of(opts, CALLER - 1)
   local attempt = 1
@@ -1308,6 +1361,20 @@ local function whole(response: Response, limit: integer, encoded: boolean, metho
   return { status = response.status, body = table.concat(parts), headers = response.headers }
 end
 
+--- `fetch()`, in a run of its own where `opts.version` is "2" and the
+--- caller is in none: the HTTP/2 client's tasks need one.
+local function in_run(opts: Http.Options, fetch: function(): (Http.Body) | (nil, Failure)): (Http.Body) | (nil, Failure)
+  if opts.version ~= "2" or Poll.in_task() then return fetch() end
+  local body: Http.Body? = nil
+  local failure: Failure? = nil
+  Poll.run(function()
+    body, failure = fetch()
+  end)
+  local got = body
+  if got ~= nil then return got end
+  return nil, failure or Failure.new("http: the request ended with no response")
+end
+
 --- Opens `url`, blocking until the final response's headers arrive.
 --- The body is not read yet -- call `response:read(max_bytes)` until it
 --- returns `false` for a clean end, or use [`Http.request`] (or
@@ -1348,13 +1415,15 @@ end
 function Http.get(url: string, opts: Http.GetOptions): (Http.Body) | (nil, Failure)
   stated(opts)
   local limit = body_limit(opts.max_bytes)
-  local response, trouble = opened(url, opts, nil)
-  if response == nil then
-    return nil, trouble
-  end
-  local body, why = whole(response, limit, opts.decompress == true, "GET")
-  if body == nil then return nil, why end
-  return body
+  return in_run(opts, function(): (Http.Body) | (nil, Failure)
+    local response, trouble = opened(url, opts, nil)
+    if response == nil then
+      return nil, trouble
+    end
+    local body, why = whole(response, limit, opts.decompress == true, "GET")
+    if body == nil then return nil, why end
+    return body
+  end)
 end
 
 --- Sends `method` to `url`, with `opts.body` when given, and reads the
@@ -1385,13 +1454,15 @@ function Http.request(method: string, url: string, opts: Http.RequestOptions): (
     error(("http: Http.request sends no body with %s"):format(method), 2)
   end
   local limit = body_limit(opts.max_bytes)
-  local response, trouble = opened(url, opts, { method = method, body = opts.body })
-  if response == nil then
-    return nil, trouble
-  end
-  local body, why = whole(response, limit, opts.decompress == true, method)
-  if body == nil then return nil, why end
-  return body
+  return in_run(opts, function(): (Http.Body) | (nil, Failure)
+    local response, trouble = opened(url, opts, { method = method, body = opts.body })
+    if response == nil then
+      return nil, trouble
+    end
+    local body, why = whole(response, limit, opts.decompress == true, method)
+    if body == nil then return nil, why end
+    return body
+  end)
 end
 
 -- Own both resources while a writer or a hasher may raise: a failed
