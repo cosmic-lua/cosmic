@@ -3,6 +3,7 @@
 --- argument names the case and the rest are that case's words.
 
 local Steps = require("cosmic.fake.steps")
+local own_steps = require("internal.build.own_steps")
 
 local int = Steps.int
 
@@ -24,7 +25,7 @@ local cases: {string:function({string}): integer} = {
   ["loopback-unix"] = function(words: {string}): integer
     return Steps.loopback_unix(words[1]!) or 0
   end,
-  flip = function(words: {string}): integer return Steps.flip(words[1]!, words[2]!) end,
+  flip = function(words: {string}): integer return own_steps.flip(words[1]!, words[2]!) end,
 }
 
 local function main(argv: {string}): integer

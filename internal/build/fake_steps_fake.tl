@@ -3,6 +3,7 @@
 --- to check what each says and ends with.
 
 local Steps = require("cosmic.fake.steps")
+local own_steps = require("internal.build.own_steps")
 
 local int = Steps.int
 
@@ -20,7 +21,7 @@ local cases: {string:function({string}): integer} = {
     return Steps.write_fd(int(words[1]!), words[2]!) or 0
   end,
   ["status-field"] = function(words: {string}): integer
-    return Steps.status_field(words[1]!) or 0
+    return own_steps.status_field(words[1]!) or 0
   end,
   connect = function(words: {string}): integer return Steps.connect(words[1]!) or 0 end,
   ["find-writable"] = function(words: {string}): integer
