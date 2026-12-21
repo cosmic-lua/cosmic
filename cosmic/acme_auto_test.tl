@@ -8,6 +8,7 @@
 
 local Acme = require("cosmic.acme")
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Key = require("cosmic.key")
 local Http = require("cosmic.http")
@@ -162,16 +163,99 @@ local function test_a_kept_certificate_that_misses_a_name_is_issued_again(tmp: s
   assert(assert(Fs.read(dir .. "/certificate.pem")) == kept, "the kept certificate was written over")
 end
 
-local function test_a_check_that_fails_fails_the_serve_before_it_is_ready(tmp: string)
+--- A check the CA finds invalid leaves the server listening, not ready,
+--- and is asked for again: the next, which passes, is served.
+local function test_a_check_that_fails_is_asked_for_again(tmp: string)
   local dir = tmp .. "/acme"
   local clear: Clear = { port = 0 }
   local ca = fake_ca(clear)
-  ca.check = function(_domain: string, _token: string): string return "invalid" end
-  local served, ok, why = serve(auto_of(dir, ca), clear)
-  assert(not ok)
-  assert(why:find("invalid", 1, true) ~= nil, why)
-  assert(not served.ready, "on_ready ran though no certificate was loaded")
-  assert(not assert(Fs.status(dir .. "/certificate.pem")).exists)
+  local check = assert(ca.check)
+  local checks = 0
+  ca.check = function(domain: string, token: string): string
+    checks = checks + 1
+    if checks == 1 then return "invalid" end
+    return check(domain, token)
+  end
+  local auto = auto_of(dir, ca)
+  local troubles: mut {string} = {}
+  local kept_early = false
+  assert(Server.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) }, clear = { Net.tcp("127.0.0.1", 0) },
+    on_listen = listens(clear),
+    tls = Tls.certs(auto.source, { retry_ns = Clock.ms(1), again = auto.again }),
+    handle = auto:handler(),
+    on_error = function(trouble: string)
+      troubles[#troubles + 1] = trouble
+      kept_early = assert(Fs.status(dir .. "/certificate.pem")).exists
+    end,
+    on_ready = function(_: {Net.Address}, server: Net.Server) server:stop() end,
+  })
+  assert(#troubles == 1 and troubles[1]:find("invalid", 1, true) ~= nil, table.concat(troubles, "; "))
+  assert(checks == 2 and not kept_early)
+  assert(assert(Fs.status(dir .. "/certificate.pem")).exists)
+end
+
+--- What may mend by itself is tried again: a CA that does not answer or
+--- has a server error, and a `dns.present` that returns why. What the CA
+--- refuses, or fails here, is not.
+local function test_only_what_may_mend_is_tried_again(tmp: string)
+  local function again(name: string, ca: FakeCa, wanted: string, names?: {string}): boolean
+    local auto = auto_of(tmp .. "/" .. name, ca, names)
+    local loaded, why = auto.certs:load()
+    assert(not loaded and why:find(wanted, 1, true) ~= nil, why)
+    return auto.again()
+  end
+  --- A CA that passes every check, but answers what `path` ends with `status`.
+  local function answering(path: string, status: integer): FakeCa
+    local ca = fake_ca({ port = 0 })
+    ca.check = function(_domain: string, _token: string): string return "valid" end
+    local request = ca.request
+    ca.request = function(m: string, url: string, o: Http.RequestOptions): Http.Body?, string
+      if url:sub(-#path) ~= path then return request(m, url, o) end
+      return { status = status, headers = {}, body = "{}" }, ""
+    end
+    return ca
+  end
+  local down = acme_fixture.new_server()
+  down.request = function(_m: string, _url: string, _o: Http.RequestOptions): Http.Body?, string
+    return nil, "timed out"
+  end
+  assert(again("down", down, "timed out"))
+  assert(again("busy", answering("/directory", 503), "503"))
+  assert(not again("refused", answering("/directory", 403), "403"))
+  local fine = answering("/none", 500)
+  assert(not again("name", fine, "is not a DNS name", { "my_host" }))
+  -- The fake CA's leaf names localhost alone: another issue is no better.
+  assert(not again("leaf", fine, "not the names asked for", { "other.test" }))
+  assert(Fs.mkdirs(tmp .. "/key", 0x1c0))
+  assert(Fs.write(tmp .. "/key/account.pem", "no key", 0x180))
+  assert(not again("key", fine, "account.pem"))
+  -- A directory in the certificate's place: issued, and not kept.
+  assert(Fs.mkdirs(tmp .. "/full/certificate.pem/x", 0x1c0))
+  assert(not again("full", fine, "certificate.pem"))
+
+  -- No http-01 offered: the authorization left pending waits for no check.
+  local other = answering("/none", 500)
+  local request = other.request
+  other.request = function(m: string, url: string, o: Http.RequestOptions): Http.Body?, string
+    local body, why = request(m, url, o)
+    if body == nil then return nil, why end
+    return { status = body.status, headers = body.headers, body = (body.body:gsub("http%-01", "other-01")) }, ""
+  end
+  assert(not again("offer", other, "offers no http-01 challenge"))
+
+  local function hooked(present: function(c: Acme.Challenge): (true) | (nil, Failure)): boolean
+    local auto = Acme.auto({
+      names = { "localhost" }, dir = tmp .. "/hooked", terms_agreed = true, directory = BASE .. "/directory",
+      request = fine.request, pause = acme_fixture.no_pause, dns = { present = present },
+    })
+    assert(not auto.certs:load())
+    return auto.again()
+  end
+  assert(hooked(function(_: Acme.Challenge): (true) | (nil, Failure)
+    return nil, Failure.new("the zone is busy")
+  end))
+  assert(not hooked(function(_: Acme.Challenge): (true) | (nil, Failure) error("a bug") end))
 end
 
 --- A request as a server hands it over, for the handler alone.
@@ -211,6 +295,10 @@ end
 local function test_auto_refuses_options_out_of_shape()
   local ok, why = pcall(Acme.auto, { names = {}, dir = "d", terms_agreed = true })
   assert(not ok and tostring(why):find("names", 1, true) ~= nil, tostring(why))
+  ok, why = pcall(Acme.auto, { names = { "a.test" }, dir = "d", terms_agreed = true })
+  assert(not ok and tostring(why):find("only with opts.classical = true", 1, true) ~= nil, tostring(why))
+  ok, why = pcall(Acme.auto, { names = { "*.a.test" }, dir = "d", terms_agreed = true })
+  assert(not ok and tostring(why):find("a wildcard needs opts.dns", 1, true) ~= nil, tostring(why))
   ok, why = pcall(Acme.auto, { names = { "a.test" }, dir = "", terms_agreed = true })
   assert(not ok and tostring(why):find("dir", 1, true) ~= nil, tostring(why))
   ok, why = pcall(Acme.auto, { names = { "a.test" }, dir = "d", terms_agreed = true, key = Key.generate("ed25519") })
