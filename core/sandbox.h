@@ -321,16 +321,19 @@ struct grant_writer {
   dev_t dev;
   ino_t ino;
   /* The grant's path, absolute and clean, else NULL: a relative one is
-   * named against the working directory ([`cosmic_grant_writers`]). */
+   * named against the working directory, a writer's through its parent's
+   * real path ([`cosmic_grant_writers`]). */
   const char *name;
 };
 
 /* The file a grant named when [`cosmic_grant_writers`] read it: `known`
- * where it could be read. */
+ * where it could be read; `ends` where it is a writer's directory, which
+ * the grant's own walk is to end at. */
 struct grant_file {
   dev_t dev;
   ino_t ino;
   bool known;
+  bool ends;
 };
 
 /* A mount whose root is a directory beneath grant `index` (or its file). */

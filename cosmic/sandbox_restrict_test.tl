@@ -410,12 +410,11 @@ end
 --- restriction is made, after its file was read: the walk meets the
 --- link by the grant's name, and the grant's own walk ends at the file
 --- read or fails, so a nested grant's rule never lands beneath the
---- link's target while the writer's stays on its own directory. (A link
---- there when the writer's file is read is the policy's own name, which
---- every walk follows alike: the writer's rule lands on its target too.)
---- The writer is spelled relative, unclean, absolute and through a link
+--- link's target while the writer's stays on its own directory. The
+--- writer is spelled relative, unclean, absolute and through a link
 --- above it; the child reads a file of the link's target beneath the
---- nested grant's name and one beside it.
+--- nested grant's name and one beside it. A writer the policy names by
+--- a link, whose target may climb, holds a nested grant beneath it.
 local function test_a_writer_swapped_for_a_link_is_never_followed(tmp: string)
   local real = assert(sys.realpath(tmp))
   local granted, secret = real .. "/w", real .. "/secret"
@@ -435,6 +434,15 @@ local function test_a_writer_swapped_for_a_link_is_never_followed(tmp: string)
   local first = restrict("w")
   if first:find("Landlock is not available", 1, true) ~= nil then Test.skip(first, "landlock") end
   assert(first:find("^restrict=true") ~= nil and first:find(inside .. "=refused", 1, true) ~= nil, first)
+  assert(sys.symlink("w", real .. "/near"))
+  assert(sys.symlink("../" .. Fs.basename(real) .. "/w", real .. "/up"))
+  assert(sys.symlink("via/up", real .. "/chain"))
+  for _, link in ipairs({ "near", "up", "chain" }) do
+    local result = assert(Child.run({ probe, "restrict-reads", real, link, real .. "/" .. link .. "/d/sub",
+      granted .. "/d/sub/inside" }, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout" }))
+    local said = result.stdout or ""
+    assert(said:find("^restrict=true") ~= nil and said:find("/inside=read", 1, true) ~= nil, link .. ": " .. said)
+  end
   local stop = real .. "/stop"
   local swapping = assert(Child.start({ probe, "swap", granted, real .. "/aside", secret, stop },
     { timeout_ns = Child.FOREVER, process_group = false }))

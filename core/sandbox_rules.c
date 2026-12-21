@@ -1024,8 +1024,9 @@ static bool clean_name (const char *path, const char *cwd, char *out, size_t roo
 }
 
 /* Every grant among `count`, told in `set` from `writers`, which has
- * room for twice `count`: first sorted by the file it names, then those
- * whose path is absolute and clean sorted by that path. Each is told by
+ * room for twice `count`: first sorted by the file it names, then by
+ * its path, named absolute and clean (a writer's through its parent's
+ * real path), sorted by that. Each is told by
  * its index and by that file (device and inode; a grant whose file
  * cannot be read is left out of the first), so a walk meets it by
  * whatever name the walk reaches it ([`cosmic_grant_open`]), and by its
@@ -1036,8 +1037,8 @@ static bool clean_name (const char *path, const char *cwd, char *out, size_t roo
  * beneath it. A relative path is named against the working directory,
  * as its walk names it, and one not clean (`//`, `.`, a slash at its
  * end) is cleaned; one with a `..`, which its walk refuses, is met by its
- * file alone. Each grant's file is kept by its index too, so its own
- * walk ends there or fails.
+ * file alone. Each grant's file is kept by its index too, so a writer's
+ * own walk ends at its directory or fails.
  * And by the mounts that show a directory beneath it at another name
  * ([`grant_mounts`]): a walk that enters one is beneath the grant.
  * Returns 0, or ENOMEM; the caller frees `set` with
@@ -1089,9 +1090,11 @@ int cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsig
        * named so, a link above it (/home to /var/home) spells it alike. */
       char parent[PATH_MAX], real[PATH_MAX];
       size_t length = (size_t)(base - name);
-      memcpy(parent, name, length);
-      parent[length] = '\0';
-      if (realpath(length == 0 ? "/" : parent, real) != NULL &&
+      if (length < sizeof parent) {
+        memcpy(parent, name, length);
+        parent[length] = '\0';
+      }
+      if (length < sizeof parent && realpath(length == 0 ? "/" : parent, real) != NULL &&
           strlen(real) + strlen(base) < text_room - text_used) {
         char *spelled = text + text_used;
         snprintf(spelled, text_room - text_used, "%s%s", strcmp(real, "/") == 0 ? "" : real, base);
@@ -1103,7 +1106,8 @@ int cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsig
       named[names++] = (struct grant_writer){ .index = j, .writes = writes, .name = name };
     struct stat st;
     if (stat(paths[j], &st) != 0) continue;
-    by_index[j] = (struct grant_file){ .dev = st.st_dev, .ino = st.st_ino, .known = true };
+    by_index[j] = (struct grant_file){ .dev = st.st_dev, .ino = st.st_ino, .known = true,
+      .ends = writes && S_ISDIR(st.st_mode) };
     writers[found] = (struct grant_writer){ .index = j, .writes = writes, .dev = st.st_dev, .ino = st.st_ino,
       .name = name };
     found++;
@@ -1189,6 +1193,13 @@ static int named_writer (const struct grant_set *set, int i, const char *name) {
   for (int k = low; k < set->names && strcmp(named[k].name, name) == 0; k++)
     if (named[k].index != i && named[k].writes) return named[k].index;
   return -1;
+}
+
+/* Whether grant `index` is named `name` in `set`. */
+static bool grant_named (const struct grant_set *set, int index, const char *name) {
+  for (int k = 0; k < set->names; k++)
+    if (set->name[k].index == index) return strcmp(set->name[k].name, name) == 0;
+  return false;
 }
 
 /* Meets the mount `id` a walk of grant `i` entered: where it shows a
@@ -1290,17 +1301,22 @@ static bool system_link (int dir, const struct stat *st) {
  *
  * A link at the name of another grant that writes, beneath no writer, is
  * beneath that grant: that grant's directory was swapped for it since its
- * file was read, or the grant names a link. Its target has no `..` and,
- * relative or absolute, passes through the file read for that grant.
+ * file was read, or the grant names a link. Its target, relative or
+ * absolute, and each link it leads through, may climb and lead anywhere
+ * until the walk reaches the file read for that grant, which it must;
+ * past that file the rules above hold again. A writer whose file could
+ * not be read has none to reach, so such a link is refused.
  *
  * Any other fails with ELOOP; `refused` (room for PATH_MAX, or NULL)
  * names the link, and `*above` the grant it is beneath. A grant is
  * met at its root's file or path, or as the walk enters a mount that
  * shows a directory beneath it ([`grant_mounts`]). A `..` in the
  * path itself fails so too: a policy's clean paths never hold one. A
- * walk that ends at a file other than the one read for the grant
- * ([`cosmic_grant_writers`]) fails with ESTALE: the path was replaced
- * since, and the rule would land on another file.
+ * walk of a writer's directory that ends at another than the one read
+ * for it ([`cosmic_grant_writers`]) fails with ESTALE: the path was
+ * replaced since, and the rule would land elsewhere. Other grants take
+ * the file their path names now: a file replaced by a rename (an editor's
+ * save) is still the one the policy names.
  * Grants in one directory share their walk to it: `cache`, where not
  * NULL, keeps the directory of the last absolute path walked with no
  * link, and the next grant in that same directory starts there.
@@ -1401,6 +1417,10 @@ int cosmic_grant_open (const char *const *paths, const struct grant_set *set, in
   int links = 0;
   /* Whether `rest` holds a loose link's text, whose `..` climbs. */
   bool climbing = false;
+  /* Whether `pending` is a link's at a writer's name: until the writer's
+   * file is reached its text, and that of each link it leads through,
+   * may climb and lead anywhere, since the walk is to reach that file. */
+  bool writer_pending = false;
   const char *at = rest;
   while (true) {
     if (anchor >= 0 && links == 0 && at - rest == anchor) {
@@ -1412,7 +1432,12 @@ int cosmic_grant_open (const char *const *paths, const struct grant_set *set, in
       }
     }
     while (*at == '/') at++;
-    if (pending && fstat(dir, &st) == 0 && st.st_dev == bound_dev && st.st_ino == bound_ino) pending = false;
+    if (pending && fstat(dir, &st) == 0 && st.st_dev == bound_dev && st.st_ino == bound_ino) {
+      pending = false;
+      /* Past the writer's file its link's text climbs no more. */
+      if (writer_pending) climbing = false;
+      writer_pending = false;
+    }
     if (*at == '\0') {
       if (pending) {
         if (refused != NULL) memcpy(refused, pending_name, strlen(pending_name) + 1);
@@ -1423,10 +1448,10 @@ int cosmic_grant_open (const char *const *paths, const struct grant_set *set, in
       }
       *above = way.held ? way.index : -1;
       if (walked_length == 0) memcpy(walked, "/", 2);
-      /* The file [`cosmic_grant_writers`] read the grant as, or the path
-       * was swapped since: its rule would land on another. */
+      /* A writer's directory: the one [`cosmic_grant_writers`] read, or it
+       * was swapped since and the rule would land on another. */
       const struct grant_file *own = &set->by_index[i];
-      if (own->known && (fstat(dir, &st) != 0 || st.st_dev != own->dev || st.st_ino != own->ino)) {
+      if (own->ends && (fstat(dir, &st) != 0 || st.st_dev != own->dev || st.st_ino != own->ino)) {
         close(dir);
         errno = ESTALE;
         return -1;
@@ -1465,7 +1490,7 @@ int cosmic_grant_open (const char *const *paths, const struct grant_set *set, in
     if (strcmp(name, "..") == 0) {
       /* Only a loose link's text climbs (`climbing`), beneath no writer:
        * a name at a time, `..` popping a name. */
-      if (!climbing || way.held) {
+      if (!climbing || (way.held && !writer_pending)) {
         close(dir);
         errno = ELOOP;
         return -1;
@@ -1516,7 +1541,7 @@ int cosmic_grant_open (const char *const *paths, const struct grant_set *set, in
        * grant's directory was swapped for it since [`cosmic_grant_writers`]
        * read its file, or the grant names a link. The walk is beneath
        * that grant, and its target is to lead to the file read for it. */
-      int writer = way.held ? -1 : named_writer(set, i, link_name);
+      int writer = way.held || pending ? -1 : named_writer(set, i, link_name);
       if (writer >= 0) {
         way.held = true;
         way.granted = true;
@@ -1526,8 +1551,8 @@ int cosmic_grant_open (const char *const *paths, const struct grant_set *set, in
       }
       /* Loose: a link on the way to the grants, beneath none, or the
        * system's beneath a grant that writes nothing. */
-      bool loose = !way.held && (!way.granted || system_link(dir, &st));
-      bool inside = loose || !climbs(target);
+      bool loose = writer_pending || (!way.held && (!way.granted || system_link(dir, &st)));
+      bool inside = loose || writer >= 0 || !climbs(target);
       bool second = false;
       if (inside && (absolute || writer >= 0) && !loose) {
         /* Its target is to lie beneath the grant the link is beneath:
@@ -1542,6 +1567,7 @@ int cosmic_grant_open (const char *const *paths, const struct grant_set *set, in
           bound_ino = way.ino;
           pending = true;
           pending_index = way.index;
+          writer_pending = writer >= 0;
           memcpy(pending_name, link_name, strlen(link_name) + 1);
         }
       }
@@ -1574,7 +1600,7 @@ int cosmic_grant_open (const char *const *paths, const struct grant_set *set, in
           if (on_mount != 0) meet_mount(&way, set, i, on_mount);
         }
       }
-      climbing = loose;
+      climbing = loose || writer_pending;
       continue;
     }
     close(dir);
@@ -1775,10 +1801,14 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
     if (number != 0) {
       if (cache.fd >= 0) close(cache.fd);
       close(ruleset);
-      cosmic_grant_set_free(&set);
-      cosmic_free(writers);
       *error = number;
-      if (number == ELOOP && above >= 0 && refused[0] != '\0' && (letters[above] & GRANT_CREATE) != 0)
+      if (number == ELOOP && above >= 0 && refused[0] != '\0' && grant_named(&set, above, refused))
+        snprintf(message, room,
+                 "grant %s: reached through link %s, at the name of grant %s, which gives c, and the link "
+                 "does not lead to the directory that grant was read as: a program may have swapped it "
+                 "in since; grant the real path, or start again once nothing renames it",
+                 paths[i], refused, paths[above]);
+      else if (number == ELOOP && above >= 0 && refused[0] != '\0' && (letters[above] & GRANT_CREATE) != 0)
         snprintf(message, room,
                  "grant %s: reached through link %s, beneath grant %s, which gives c, so a program "
                  "held to it may have put the link there; grant the real path",
@@ -1791,11 +1821,13 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
                  paths[i], refused, paths[above]);
       else if (number == ESTALE)
         snprintf(message, room,
-                 "grant %s: replaced while the restriction was made (%s), so its rule would land on "
-                 "another file; restrict again once nothing renames it",
+                 "grant %s: its directory was replaced while the restriction was made (%s), so its "
+                 "rule would land on another; restrict again once nothing renames it",
                  paths[i], cosmic_errno_describe(number, NULL));
       else
         snprintf(message, room, "grant %s: %s", paths[i], cosmic_errno_describe(number, NULL));
+      cosmic_grant_set_free(&set);
+      cosmic_free(writers);
       return -1;
     }
   }
