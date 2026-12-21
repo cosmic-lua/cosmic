@@ -447,7 +447,7 @@ end
 
 --- What the parser is in: "start" (nothing read), "headers" (a delimiter is
 --- consumed up to its line end), "body" (inside a part), "delimited" (a
---- part's end delimiter is at the head of the buffer), "done" (after the
+--- part's end delimiter is at `at` of the buffer), "done" (after the
 --- closing delimiter or a close) or "failed".
 local class Parser is Multipart.Reader
   source: Stream.Reader
