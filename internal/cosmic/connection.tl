@@ -213,6 +213,9 @@ local class SocketConn is Duplex
   --- where `stop` is WRITE); over a carrier, the session's records
   --- handed to it, and then, where `stop` is READ, what the carrier
   --- reads fed to the session. False and why otherwise.
+  -- Only after a session call stopped: the library reads ahead
+  -- (core/tls.c), so a wait for the socket before a read could hold
+  -- for ever on records it already has.
   function pumped(self, stop: integer, deadline: integer?): boolean, string
     local carrier, session = self.carrier, self.session
     if carrier == nil or session == nil then

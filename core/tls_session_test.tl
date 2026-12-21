@@ -173,6 +173,40 @@ local function test_a_session_over_memory_carries_its_bytes_by_feed_and_drain()
   server:free()
 end
 
+--- The library reads ahead: records fed at once are read one by one
+--- with no READ between them, and a bad record among them, fed before
+--- `feed_end`, fails for what is wrong with it, not as an end with no
+--- close_notify.
+local function test_records_read_ahead_are_read_in_turn_and_a_bad_one_says_why()
+  local server = assert(tls.session(assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } })), false))
+  local client = assert(tls.session(assert(tls.client(fixture("ca.pem"))), false, "localhost"))
+  local client_done, server_done = false, false
+  for _ = 1, 10 do
+    local c, _, _ = client:handshake()
+    server:feed(client:drain())
+    local s, _, _ = server:handshake()
+    client:feed(server:drain())
+    client_done, server_done = c, s
+    if client_done and server_done then break end
+  end
+  assert(client_done and server_done)
+  assert(client:write("one", 1) == 3)
+  assert(client:write("two", 1) == 3)
+  assert(client:write("three", 1) == 5)
+  local records = client:drain()
+  -- The last byte is the third record's tag.
+  local last = records:byte(#records)!
+  server:feed(records:sub(1, -2) .. string.char(last ~ 1))
+  server:feed_end()
+  assert(server:read(100) == "one")
+  assert(server:read(100) == "two")
+  local cut, said, failed = server:read(100)
+  assert(cut == nil and failed == tls.FAILED, said)
+  assert(said:find("no close_notify", 1, true) == nil, said)
+  client:free()
+  server:free()
+end
+
 --- A session over a socket has no bytes to feed or drain.
 local function test_a_session_over_a_socket_refuses_feed_and_drain()
   local client_socket <close>, accepted = connected()
