@@ -49,7 +49,9 @@
 
   concurrency: {
     group: "tailnet-interop-${{ github.ref }}",
-    "cancel-in-progress": true,
+    # A newer push to a pull request replaces its run; main's runs and
+    # the daily one each run to their end.
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
   },
 
   jobs: {
@@ -90,16 +92,23 @@
           run: "sh .github/scripts/tailnet-interop.sh start",
         },
         # Unsandboxed: a sandboxed worker's loopback is its own, and
-        # headscale and the peers listen on the container's. --all: the
-        # verdict stands on nothing outside this tree, which is what this
-        # run is for. An unsandboxed run is not held, so it would count
-        # the test n/a, and pass, were COSMIC_TAILNET_INTEROP lost on the
-        # way (this job is ci/capabilities.json's leg tailnet-interop):
-        # the step fails unless the test ran.
+        # headscale and the peers listen on the container's. Held
+        # (COSMIC_CI_REQUIRE_SANDBOX, which goes on unsandboxed where
+        # COSMIC_TEST_SANDBOX=0 says so) to this job's promises, its entry
+        # tailnet-interop in ci/capabilities.json, so the test fails,
+        # rather than counting n/a or skipped, were COSMIC_TAILNET_INTEROP
+        # lost on the way. --all: the verdict stands on nothing outside
+        # this tree, which is what this run is for.
         {
           name: "run the interop test",
           "working-directory": ".",
-          run: "if ! COSMIC_TEST_SANDBOX=0 bin/cosmic test --all --show-output cosmic/tailnet/interop_test.tl >\"$RUNNER_TEMP/interop.log\" 2>&1; then cat \"$RUNNER_TEMP/interop.log\"; exit 1; fi; cat \"$RUNNER_TEMP/interop.log\"; grep -q ' 1 ran' \"$RUNNER_TEMP/interop.log\"",
+          env: {
+            COSMIC_CI_REQUIRE_SANDBOX: "1",
+            COSMIC_TEST_SANDBOX: "0",
+            COSMIC_TEST_LEG: "tailnet-interop",
+            COSMIC_TEST_PROMISES: "loopback,env:COSMIC_TAILNET_INTEROP",
+          },
+          run: "bin/cosmic test --all --show-output cosmic/tailnet/interop_test.tl",
         },
         {
           name: "show headscale's and the peers' logs",

@@ -41,7 +41,7 @@
 --- - tailnet-interop is tailnet-interop.yml's job, not a platform leg:
 ---   it starts headscale and Go peers on its container's loopback, sets
 ---   COSMIC_TAILNET_INTEROP for cosmic/tailnet/interop_test.tl, and
----   gives `cosmic test` this list itself.
+---   gives its held, unsandboxed `cosmic test` this list itself.
 --- - No macOS run is held (it has no sandbox), so a name it lacks is
 ---   skipped there rather than failed: the names its list holds say what
 ---   it gives.
