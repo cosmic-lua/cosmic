@@ -53,11 +53,12 @@ local function test_a_refusal_is_marked_on_each_line_it_counts()
     "lib/m.tl: 2 errors of nil_not_allowed in its bodies on line 7, marked 0; follow the fix above rather than add a marker",
     "lib/m.tl: 1 error of unused_name in its scopes on line 3, marked 0; follow the fix above rather than add a marker",
     "lib/m.tl: 2 errors of map_field in its bodies on line 4, marked 1; follow the fix above rather than add a marker",
+    "lib/m.tl: 1 error of call in its calls on line 5, marked 0; follow the fix above rather than add a marker",
     "lib/other.tl: 1 error of nil_not_allowed in its bodies on line 1, marked 0; follow the fix above",
   }, "\n")
   local text = "a\nb\nc\nd -- checked: map_field\ne\nf\ng\n"
   local marked = assert(mutate.marked(text, "lib/m.tl", refusal))
-  assert(marked == "a\nb\nc -- scoped: unused_name\nd -- checked: map_field -- checked: map_field\ne\nf\n" ..
+  assert(marked == "a\nb\nc -- scoped: unused_name\nd -- checked: map_field -- checked: map_field\ne -- untyped: call\nf\n" ..
       "g -- checked: nil_not_allowed*2\n", marked)
   assert(mutate.marked(text, "lib/m.tl", "lib/m.tl: 1 error of x in its bodies on line 1; follow the fix above") == nil,
     "a project's refusal, which no marker holds, was marked")

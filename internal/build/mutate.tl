@@ -222,7 +222,9 @@ function mutate.mutant(text: string, site: mutate.Site): string
 end
 
 --- The stage of a marker, by the words a refusal names its findings' place with.
-local STAGE_OF <const>: {string: string} = { scopes = "scoped", declarations = "declared", bodies = "checked" }
+local STAGE_OF <const>: {string: string} = {
+  scopes = "scoped", declarations = "declared", bodies = "checked", calls = "untyped",
+}
 
 --- `text`, the file `file` as a run refused it, with a marker for each finding of `file` the refusal in `output`
 --- counted ("<file>: 2 errors of nil_not_allowed in its bodies on line 9, marked 0; ..."), so the build holds them;
