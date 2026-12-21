@@ -306,6 +306,10 @@ local function test_a_source_failure_is_passed_on_as_it_was_given()
   }
   local reader = assert(Multipart.reader(source, { boundary = B }))
   local got = part_of(reader)
+  -- "ab" holds no CR, so no delimiter can start in it: it goes out
+  -- before the source is read again.
+  local first = got.body:read(100)
+  assert(first == "ab", tostring(first))
   local data, why = got.body:read(100)
   assert(data == nil and tostring(why) == "boom" and why.kind == "timeout", tostring(why))
   local _, again = reader:next_part()

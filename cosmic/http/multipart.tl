@@ -154,7 +154,7 @@ end
 local function fail(p: Parser, why: Failure): nil, Failure
   p.state = "failed"
   p.failure = why
-  p.buf = ""
+  p.buf, p.at = "", 1
   return nil, why
 end
 
@@ -168,7 +168,15 @@ local function fill(p: Parser): (true) | (nil, Failure)
     p.eof = true
     return true
   end
-  p.buf = p.buf .. chunk
+  if p.at > #p.buf then
+    -- Nothing is left unread: the chunk is the buffer, uncopied.
+    p.buf = chunk
+  elseif p.at == 1 then
+    p.buf = p.buf .. chunk
+  else
+    p.buf = p.buf:sub(p.at) .. chunk
+  end
+  p.at = 1
   return true
 end
 
@@ -386,24 +394,35 @@ local function read_part_headers(p: Parser, body: Stream.Reader): (Multipart.Par
 end
 
 --- The next bytes of the body of the current part, at most `max`; "" when
---- the part is over, with the delimiter at the head of the buffer.
+--- the part is over, with the delimiter at `at` of the buffer. The bytes
+--- handed out are not cut from the buffer: `at` moves past them, and a
+--- whole buffer that is safe goes out as it is, uncopied.
 local function take(p: Parser, max: integer): (string) | (nil, Failure)
   while true do
     if p.safe > 0 then
       local n = math.min(p.safe, max)
-      local chunk = p.buf:sub(1, n)
-      p.buf = p.buf:sub(n + 1)
+      local chunk: string
+      if p.at == 1 and n == #p.buf then
+        chunk, p.buf = p.buf, ""
+      else
+        chunk = p.buf:sub(p.at, p.at + n - 1)
+        p.at = p.at + n
+      end
       p.safe = p.safe - n
       return chunk
     end
-    local at = p.buf:find(p.delim, 1, true)
-    if at == 1 then
+    local at = p.buf:find(p.delim, p.at, true)
+    if at == p.at then
       p.state = "delimited"
       return ""
     elseif at ~= nil then
-      p.safe = at - 1
+      p.safe = at - p.at
     else
-      p.safe = #p.buf - (#p.delim - 1)
+      -- Every delimiter starts with CR LF: past the last bytes that could
+      -- start one, only a tail from a CR among them is held back.
+      local tail = math.max(p.at, #p.buf - #p.delim + 2)
+      local cr = p.buf:find("\r", tail, true)
+      p.safe = (if cr ~= nil then cr else #p.buf + 1 end) - p.at
       if p.safe <= 0 then
         p.safe = 0
         if p.eof then return nil, Failure.new(TRUNCATED) end
@@ -434,6 +453,9 @@ local class Parser is Multipart.Reader
   source: Stream.Reader
   delim: string
   mut buf: string
+  --- Where the bytes of `buf` not yet taken start: 1 but in a part's
+  --- body, which [`take`] reads by moving it.
+  mut at: integer
   --- Whether the source has ended.
   mut eof: boolean
   mut state: string
@@ -441,7 +463,7 @@ local class Parser is Multipart.Reader
   mut failure: Failure?
   mut count: integer
   mut generation: integer
-  --- Bytes at the head of `buf` known to hold no delimiter.
+  --- Bytes from `at` of `buf` known to hold no delimiter.
   mut safe: integer
   max_parts: integer
   max_header_bytes: integer
@@ -459,14 +481,14 @@ local class Parser is Multipart.Reader
       local ok, why = seek_first(self)
       if not ok then return fail(self, why) end
     else
-      -- "delimited": the delimiter is at the head of the buffer.
-      self.buf = self.buf:sub(#self.delim + 1)
+      -- "delimited": the delimiter is at `at` of the buffer.
+      self.buf, self.at = self.buf:sub(self.at + #self.delim), 1
     end
     local what, trouble = after_delimiter(self)
     if what == nil then return fail(self, trouble) end
     if what == "end" then
       self.state = "done"
-      self.buf = ""
+      self.buf, self.at = "", 1
       return false
     end
     self.count = self.count + 1
@@ -491,7 +513,7 @@ local class Parser is Multipart.Reader
 
   function close(self): (true) | (nil, Failure)
     if self.state ~= "failed" then self.state = "done" end
-    self.buf = ""
+    self.buf, self.at = "", 1
     return true
   end
 end
@@ -522,7 +544,7 @@ function Multipart.reader(source: Stream.Reader, opts: Multipart.Options): (Mult
   local p: Parser = {
     source = source, delim = "\r\n--" .. boundary,
     -- The first delimiter has no CRLF before it when the body starts with it.
-    buf = "\r\n", eof = false, state = "start", failure = nil, count = 0, generation = 0, safe = 0,
+    buf = "\r\n", at = 1, eof = false, state = "start", failure = nil, count = 0, generation = 0, safe = 0,
     max_parts = opts.max_parts or DEFAULT_PARTS,
     max_header_bytes = opts.max_header_bytes or DEFAULT_HEADER_BYTES,
     max_header_lines = opts.max_header_lines or DEFAULT_HEADER_LINES,
