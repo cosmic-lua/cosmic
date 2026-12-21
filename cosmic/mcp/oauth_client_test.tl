@@ -76,6 +76,8 @@ local record Seen
   --- The `resource` of protected resource metadata served at the origin's well-known URL alone, in place of the
   --- endpoint's own; a challenge then names no metadata, and the client is to ask for tokens for this resource.
   mut root_resource?: string
+  --- Whether the endpoint's own well-known URL serves the root metadata too.
+  mut root_at_path?: boolean
 end
 
 local function json_reply(status: integer, value: {string: Json.Value}): HttpServer.Reply
@@ -127,6 +129,9 @@ local function serving(base: string, seen: Seen): function(HttpServer.Request): 
       return json_reply(200, { resource = root, authorization_servers = { base } })
     end
     if root ~= nil and req.path == "/.well-known/oauth-protected-resource/mcp" then
+      if seen.root_at_path == true then
+        return json_reply(200, { resource = root, authorization_servers = { base } })
+      end
       return json_reply(404, { error = "none" })
     end
     if root ~= nil and req.path == "/mcp" then
@@ -350,8 +355,8 @@ local function test_a_client_of_an_endpoint_that_is_not_secure_raises()
 end
 
 --- Metadata at the origin's well-known URL names the origin: the client signs in and refreshes for that resource,
---- as the metadata names it, with or without a trailing `/`. A resource that is neither the endpoint nor its origin is
---- refused.
+--- as the metadata names it. A resource that is neither the endpoint nor its origin is refused, and so is the origin
+--- named by metadata at the endpoint's own well-known URL.
 local function test_a_client_takes_the_origin_as_the_resource_of_root_metadata()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
@@ -372,13 +377,23 @@ local function test_a_client_takes_the_origin_as_the_resource_of_root_metadata()
     end
     local _ = assert(session:call("read", {}))
     assert(seen.refreshes == 1 and opened[1] == 1, "the refresh asks for the metadata's resource too")
+    for _, token in ipairs(seen.issued) do
+      seen.revoked[token] = true
+    end
+    local _ = assert(session:call("read", {}))
+    assert(seen.refreshes == 2 and opened[1] == 1, "refreshed tokens keep the metadata's resource")
     local other_port = "http://127.0.0.1:" .. tostring(address.port! + 1)
     for _, other in ipairs({ base .. "/m", base .. "/mcp/x", other_port, base .. "/mc", "http:", "http://",
-        "http://127.0.0.1" }) do
+        "http://127.0.0.1", "https://127.0.0.1:" .. tostring(address.port), base .. "/?x", base .. "#" }) do
       seen.root_resource = other
       local none, why = client(base .. "/mcp", { 0 }):call("read", {})
       assert(none == nil and why.message:find("is for", 1, true) ~= nil, other .. ": " .. tostring(why))
     end
+    seen.root_resource = base
+    seen.root_at_path = true
+    local none, why = client(base .. "/mcp", { 0 }):call("read", {})
+    assert(none == nil and why.message:find("is for", 1, true) ~= nil, "the endpoint's own metadata names the origin: " ..
+        tostring(why))
   end))
 end
 
@@ -472,8 +487,8 @@ local function test_a_remote_endpoint_cannot_aim_the_client_at_this_machine()
   end))
 end
 
---- Stored tokens for another resource are not refreshed: the refresh token goes to no server for a token elsewhere.
-local function test_stored_tokens_for_another_resource_are_not_refreshed()
+--- Stored tokens for another resource are neither refreshed nor sent: this endpoint could replay them there.
+local function test_stored_tokens_for_another_resource_are_neither_sent_nor_refreshed()
   local function never(_: string): (true) | (nil, Failure) return nil, Failure.new("not shown") end
   local asked = 0
   assert(HttpServer.serving({
@@ -492,6 +507,13 @@ local function test_stored_tokens_for_another_resource_are_not_refreshed()
         save = function(_: string, _: McpOAuth.Tokens) end,
       } })
       assert(held.authorization() == nil and asked == refreshes, resource .. ": " .. tostring(asked))
+      local fresh: McpOAuth.Tokens = { access_token = "a", refresh_token = "r", expires = 4000000000, scopes = {},
+        issuer = base, token_endpoint = base .. "/token", resource = resource }
+      local live = McpOAuth.new(base .. "/mcp", { client_id = "test-client", open = never, store = {
+        load = function(_: string): McpOAuth.Tokens? return fresh end,
+        save = function(_: string, _: McpOAuth.Tokens) end,
+      } })
+      assert(live.authorization() == (if refreshes == 0 then nil else "Bearer a" end), resource)
     end
   end))
 end

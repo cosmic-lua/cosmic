@@ -7,8 +7,8 @@
 --- 1. The server's protected resource metadata (RFC 9728), from the
 ---    `resource_metadata` its challenge names, or its well-known URL.
 ---    Its `resource` must be the endpoint's URL, as the client uses it,
----    or the endpoint's origin, which metadata at the origin's
----    well-known URL names.
+---    or the endpoint's origin where the metadata is at the origin's
+---    own well-known URL.
 --- 2. The metadata of its first authorization server (RFC 8414, or
 ---    OpenID Connect discovery), whose `issuer` must be the one named,
 ---    and which must take PKCE's S256: a server that does not say so is
@@ -201,10 +201,11 @@ local record Resource
   scopes?: {string}
 end
 
---- Whether the protected resource `resource` holds the endpoint `url`: it is `url`, or `url`'s origin, with or
---- without a trailing `/`, as metadata at the origin's well-known URL names it.
-local function holds(resource: string, url: string): boolean
+--- Whether the protected resource `resource` holds the endpoint `url`: it is `url`, or, where `root`, `url`'s
+--- origin, with or without a trailing `/`, as metadata at the origin's own well-known URL names it.
+local function holds(resource: string, url: string, root: boolean): boolean
   if resource == url then return true end
+  if not root then return false end
   local parts, _ = Url.parse(url)
   if parts == nil then return false end
   local origin = Url.origin(parts.scheme, parts.host, parts.port)
@@ -216,18 +217,19 @@ local function resource_of(url: string, named: string?, timeout_ns: integer, loc
     (Resource) | (nil, Failure)
   local parts, why = secure(url, "the endpoint", local_ok)
   if parts == nil then return nil, why end
+  local origin = Url.origin(parts.scheme, parts.host, parts.port)
+  local at_root = origin .. "/.well-known/oauth-protected-resource"
   local tries: mut {string} = {}
   if named ~= nil then
     local at, bad = secure(named, "resource_metadata", local_ok)
     if at == nil then return nil, bad end
     tries[1] = named
   else
-    local origin = Url.origin(parts.scheme, parts.host, parts.port)
     local path = if parts.path == "/" then "" else parts.path end
     if path ~= "" then
       tries[#tries + 1] = origin .. "/.well-known/oauth-protected-resource" .. path
     end
-    tries[#tries + 1] = origin .. "/.well-known/oauth-protected-resource"
+    tries[#tries + 1] = at_root
   end
   for _, each in ipairs(tries) do
     local fetched, fwhy = fetch(each, timeout_ns, "protected resource metadata")
@@ -235,7 +237,7 @@ local function resource_of(url: string, named: string?, timeout_ns: integer, loc
     local doc = fetched.doc
     if doc ~= nil then
       local resource = doc["resource"]
-      if not (resource is string and holds(resource, url)) then
+      if not (resource is string and holds(resource, url, each == at_root)) then
         return nil, Failure.new("mcp: oauth: the protected resource metadata at " .. each .. " is for " ..
             clip(tostring(resource), 200) .. ", not " .. Json.quote(url))
       end
@@ -482,6 +484,11 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
   if usable == nil then error(uwhy.message, 2) end
   local store = opts.store
   local tokens: McpOAuth.Tokens? = if store ~= nil then store.load(resource) else nil end
+  -- Stored tokens for another resource are neither sent nor refreshed: this endpoint could replay them there.
+  local stored = tokens
+  if stored ~= nil and stored.resource ~= nil and not holds(stored.resource!, resource, true) then
+    tokens = nil
+  end
   -- A sign-in under way, and what the requests that came during it wait on (nil outside a task).
   local busy = false
   local finished: Poll.Notifier? = nil
@@ -499,8 +506,6 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     if held == nil then return false end
     local refresh = held.refresh_token
     if refresh == nil then return false end
-    -- A stored resource is checked as discovery checked it: a refresh asks for no token of another server.
-    if held.resource ~= nil and not holds(held.resource!, resource) then return false end
     -- What the store gave is checked as discovery would have: the refresh token goes nowhere else.
     local at, _ = secure(held.token_endpoint, "token_endpoint", local_ok)
     if at == nil then return false end
