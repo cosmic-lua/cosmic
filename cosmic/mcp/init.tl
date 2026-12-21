@@ -8,8 +8,9 @@
 --- session. Every request names its protocol version and the client's
 --- capabilities in its `_meta`, and a server handles each one on its
 --- own. A peer that speaks only an earlier revision (2025-11-25 or
---- before) cannot talk to these: the server refuses its `initialize`
---- naming the version it speaks, and the client fails on such a server
+--- before) cannot talk to these: the server refuses its `initialize`,
+--- over stdio naming the version it speaks and over HTTP as a method
+--- it does not implement (404), and the client fails on such a server
 --- with the reply it got.
 ---
 --- The records here use the protocol's own field names (`inputSchema`,
