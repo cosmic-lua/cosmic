@@ -148,8 +148,10 @@ local record Tailnet
   --- A tailnet node of this process ([`cosmic.tailnet.Node`]), as
   --- [`cosmic.web.tailnet.Options.node`] takes it.
   interface Node
-    --- Who an address of the tailnet is, by the node's own map.
-    whois: function(Node, address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+    --- Who an address of the tailnet is, by the node's own map, with
+    --- the capabilities granted at `at`, the address here it reached (a
+    --- Tailscale Service's, where it came in at one).
+    whois: function(Node, address: string, at?: string): (Tailscale.WhoIs | false) | (nil, Failure)
     --- Whether `address`, the listener a connection names, is one of the
     --- node's own listeners: the table itself, not the address it names,
     --- which a socket of the system's may share.
@@ -162,8 +164,11 @@ local record Tailnet
     --- node:listen(80) }`): a request that came in at one of its
     --- listeners is who the node's own map says the connection's address
     --- is, which WireGuard vouches for; one that came in anywhere else
-    --- has none. In place of `whois`, and `cache_ns` is 0 by default,
-    --- since the map is at hand. Without it, a request that came in at a
+    --- has none. Its capabilities are those granted where it came in: at
+    --- a Service's listener ([`cosmic.tailnet.Node.listen_service`]), a
+    --- grant whose `dst` is the Service (`svc:hub`) gives them, and one
+    --- that names the node or its tag does not. In place of `whois`,
+    --- and `cache_ns` is 0 by default, since the map is at hand. Without it, a request that came in at a
     --- listener of [`Web.serve`]'s `listening` (a stack's) has none: the
     --- machine's daemon knows nothing of a stack's addresses.
     node?: Tailnet.Node
@@ -344,8 +349,10 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
   if given > 1 then error("web: tailnet takes one of node, whois and client", 2) end
   local whois = o.whois or daemon_whois(client)
   if node ~= nil then
-    whois = function(address: string, _?: string): (Tailscale.WhoIs | false) | (nil, Failure)
-      return node:whois(address)
+    -- With a node, the second argument is the address here the peer
+    -- reached, not a Service's name.
+    whois = function(address: string, at?: string): (Tailscale.WhoIs | false) | (nil, Failure)
+      return node:whois(address, at)
     end
   end
   local required = o.required ~= false
@@ -388,14 +395,15 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
   end
   local peers: Cache = { entries = {}, held = 0 }
   local strangers: Cache = { entries = {}, held = 0 }
-  -- Who `address` is, with the capabilities granted at `at_service`
-  -- where given: kept apart from its node's, under a key of both.
-  local function asked(address: string, at_service?: string): (Tailscale.WhoIs | false) | (nil, Failure)
-    local host = if at_service ~= nil then address .. " " .. at_service else address end
+  -- Who `address` is, with the capabilities granted at `at` where given
+  -- (a Service's name; with `node`, the address here the peer reached):
+  -- kept apart from its node's, under a key of both.
+  local function asked(address: string, at?: string): (Tailscale.WhoIs | false) | (nil, Failure)
+    local host = if at ~= nil then address .. " " .. at else address end
     local now = Clock.monotonic_ns()
     local kept = peers.entries[host] or strangers.entries[host]
     if kept ~= nil and kept.until_ns > now then return kept.who end
-    local who, why = whois(address, at_service)
+    local who, why = whois(address, at)
     if who == nil then return nil, why end
     if cache_ns > 0 then
       local into = if who ~= false then peers else strangers end
@@ -532,7 +540,8 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
           if why ~= nil then return unasked(req, why) end
           identity = kept
         else
-          local who, why = asked(host)
+          local reached = if node ~= nil and at ~= nil then at.host else nil end
+          local who, why = asked(host, reached)
           if who == nil then return unasked(req, assert(why)) end
           -- This node's own address is any process here, not its owner.
           if who ~= false and not who.own then identity = of_whois(who) end
