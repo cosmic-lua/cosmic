@@ -199,6 +199,12 @@ local interface Sock
   --- takes now without dropping one ([`cosmic.tailnet.magicsock.Socket.room`]);
   --- once 0, the socket calls `on_room` when there is room again.
   room: function(Sock, public: string): integer
+  --- The UDP path, `ip:port`, the peer whose node key is `public` is
+  --- sent to alone now; nil while its datagrams go over DERP.
+  path: function(Sock, public: string): string?
+  --- Pings the peer whose node key is `public` by disco
+  --- ([`cosmic.tailnet.magicsock.Socket.ping`]).
+  ping: function(Sock, public: string, timeout_ns?: integer): (Magicsock.Pong) | (nil, Failure)
   --- Runs the socket, in a task of [`Poll.run`], until it is closed.
   run: function(Sock)
   --- Closes the socket; `run` ends.
@@ -262,6 +268,16 @@ local record Options
   --- a stand-in.
   control?: function(Control.Options): (Control.Client) | (nil, Failure)
 end
+--- What [`Node.ping`] found, shaped as [`cosmic.tailscale`]'s ping.
+local record Ping
+  --- The round trip, in nanoseconds.
+  latency_ns: integer
+  --- The address the pong came from, where it came directly.
+  endpoint?: string
+  --- The code of the DERP region that carried it, where one did.
+  derp_region?: string
+end
+
 --- What [`Node.certs`] takes.
 local record CertOptions
   --- Which of the node's ts.net names ([`Node.cert_domains`]) the
@@ -600,6 +616,11 @@ local class Node is WebTailnet.Node
   mut by_address: {string: ControlMap.Node}
   --- Internal: the DERP map last given the socket, as JSON.
   mut derp_text: string
+  --- Internal: the code of each region of that map, by id.
+  mut derp_codes: {integer: string}
+  --- Internal: the login URL a person is to visit, while the node waits
+  --- on them; "" else.
+  mut auth_url: string
   --- Internal: the endpoints the socket last reported.
   mut endpoints: {Control.Endpoint}
   --- Internal: the home DERP region the socket last reported, 0 for none.
@@ -797,6 +818,7 @@ local class Node is WebTailnet.Node
       local url = reg.auth_url
       if url ~= told then
         told = url
+        self.auth_url = url
         wait = RETRY_FIRST_NS
         local tell = self.options.on_login_url
         if tell ~= nil then
@@ -841,6 +863,7 @@ local class Node is WebTailnet.Node
         end
       end
     end
+    self.auth_url = ""
     if reg == nil then
       local _, _ = conn:close()
       return nil, why2!
@@ -1285,6 +1308,11 @@ local class Node is WebTailnet.Node
         local read, why = Derp.map(derp_map)
         if read ~= nil then
           self.derp_text = text
+          local codes: mut {integer: string} = {}
+          for id, r in pairs(read.regions or {}) do
+            codes[id] = r.region_code
+          end
+          self.derp_codes = codes
           sock:set_derp_map(read)
         else
           self.log("the DERP map: " .. why.message)
@@ -1610,6 +1638,142 @@ local class Node is WebTailnet.Node
     end, { again = again, alpn = o.alpn, classical = o.classical, clients = o.clients })
   end
 
+  --- Internal: the code of DERP region `id`; "" for 0.
+  function derp_code(self, id: integer): string
+    if id == 0 then return "" end
+    return self.derp_codes[id] or tostring(id)
+  end
+
+  --- Internal: `n` of the map as a status lists it.
+  function status_peer(self, n: ControlMap.Node, own: boolean): TsNode.Peer
+    local addresses: mut {string} = {}
+    for _, prefix in ipairs(n.addresses) do
+      addresses[#addresses + 1] = bare(prefix)
+    end
+    local sock, device = self.sock, self.device
+    local os = n.hostinfo["OS"]
+    local online = if own then self.client ~= nil else n.online == true end
+    local relay, direct, active = "", "", false
+    local handshake: string? = nil
+    if own then
+      if sock ~= nil then relay = self:derp_code(sock:home_derp()) end
+    else
+      relay = self:derp_code(n.home_derp)
+      if sock ~= nil then direct = sock:path(n.key) or "" end
+      local wg = if device ~= nil then device:peer(n.key) else nil end
+      if wg ~= nil then
+        active = wg.established
+        local at = wg.last_handshake_ns
+        if at ~= nil then handshake = Time.format_rfc3339(at) end
+      end
+    end
+    return {
+      id = n.stable_id, host_name = n.hostname, dns_name = (n.name:gsub("%.$", "")), os = if os is string then os else "" end,
+      user_id = n.user, addresses = addresses, tags = { table.unpack(n.tags) }, online = online, active = active, exit_node = false,
+      exit_node_option = false, relay = relay, direct = direct,
+      last_seen = if not online and n.last_seen ~= "" then n.last_seen else nil end,
+      key_expiry = if n.key_expiry ~= "" and n.key_expiry:sub(1, 5) ~= "0001-" then n.key_expiry else nil end,
+      last_handshake = handshake,
+    }
+  end
+
+  --- The node's status, shaped as tailscaled's ([`cosmic.tailscale.Status`]),
+  --- so a reader of a [`TsNode.Source`] takes either: its state
+  --- (`NoState` before [`up`], `NeedsLogin` while a person is to visit
+  --- `auth_url`, `Starting` until the first map, `Running`, `Stopped`
+  --- once closed), itself, and each peer with the DERP region it is
+  --- homed at (`relay`), the direct path its datagrams take where they
+  --- do (`direct`), whether WireGuard holds a session with it now
+  --- (`active`: a session lives up to 3 minutes past its handshake, where
+  --- tailscaled's Active means traffic in about the last 2), its last
+  --- handshake and whether control says it is
+  --- online. `health` names what keeps peers from reaching the node: no
+  --- connection to control, or to its home DERP region. Never fails.
+  function status(self): (TsNode.Status) | (nil, Failure)
+    local map = self.map
+    local state = "NoState"
+    if self.closed then
+      state = "Stopped"
+    elseif self.auth_url ~= "" then
+      state = "NeedsLogin"
+    elseif map ~= nil and self.stack ~= nil then
+      state = "Running"
+    elseif self.started then
+      state = "Starting"
+    end
+    local health: mut {string} = {}
+    local failure = self.failure
+    if failure ~= nil then health[#health + 1] = failure.message end
+    if self.started and not self.closed then
+      if self.client == nil then health[#health + 1] = "not connected to control" end
+      local sock = self.sock
+      if sock ~= nil and not sock:home_up() then
+        local home = sock:home_derp()
+        health[#health + 1] = if home == 0 then "no home DERP region yet"
+          else "not connected to the home DERP region " .. self:derp_code(home) end
+      end
+    end
+    local peers: mut {TsNode.Peer} = {}
+    local users: mut {integer: TsNode.User} = {}
+    local function user(id: integer)
+      local profile = if map ~= nil then map.user_profiles[id] else nil end
+      if profile ~= nil and users[id] == nil then
+        users[id] = { id = id, login_name = profile.login_name, display_name = profile.display_name,
+          picture_url = if profile.profile_pic_url ~= "" then profile.profile_pic_url else nil end }
+      end
+    end
+    local own: TsNode.Peer? = nil
+    if map ~= nil then
+      own = self:status_peer(map.self, true)
+      user(map.self.user)
+      for _, n in ipairs(map.peers) do
+        peers[#peers + 1] = self:status_peer(n, false)
+        user(n.user)
+      end
+    end
+    table.sort(peers, function(a: TsNode.Peer, b: TsNode.Peer): boolean
+      if a.dns_name ~= b.dns_name then return a.dns_name < b.dns_name end
+      return a.id < b.id
+    end)
+    local suffix = self:suffix()
+    return {
+      version = ("cosmic.tailnet (capability version %d)"):format(Control.CAPABILITY_VERSION),
+      backend_state = state, auth_url = if self.auth_url ~= "" then self.auth_url else nil end, self = own,
+      addresses = self:addresses(), health = health, tailnet = if map ~= nil then map.domain else "" end,
+      magic_dns_suffix = suffix, magic_dns = suffix ~= "", cert_domains = self:cert_domains(), peers = peers,
+      users = users,
+    }
+  end
+
+  --- Pings the peer at `target`, a tailnet address (a service's too) or
+  --- a MagicDNS name ([`lookup`]), by disco, as `tailscale ping` does by
+  --- default: over DERP and to each direct path at once, returning the
+  --- first pong, which says whether the peer answered directly
+  --- (`endpoint`) or through a DERP region (`derp_region`). Waits at most
+  --- `timeout_ns`, 5 s where nil. A pong over a direct path makes it the
+  --- one traffic takes, so pinging again until `endpoint` is set is how
+  --- `tailscale ping` waits for a direct path. Nil and a [`Failure`]
+  --- before the node is up, for a target no peer is, a peer with no disco
+  --- key, or where no pong came. Runs in a task of [`Poll.run`].
+  function ping(self, target: string, timeout_ns?: integer): (Ping) | (nil, Failure)
+    Poll.checked_ns(timeout_ns, "tailnet", "timeout_ns", 2)
+    local sock, device = self.sock, self.device
+    if sock == nil or device == nil then
+      return nil, Failure.new("tailnet: ping: the node is not up")
+    end
+    local address = self:lookup(target)
+    local bytes = if address ~= nil then Packet.address(address) else nil end
+    local public = if bytes ~= nil then device:route(bytes) else nil end
+    if public == nil then return nil, Failure.new("tailnet: ping: no peer is " .. target) end
+    local pong, why = sock:ping(public, timeout_ns)
+    if pong == nil then return nil, Failure.within(why, "tailnet: ping " .. target) end
+    local region = pong.derp_region
+    return {
+      latency_ns = pong.latency_ns, endpoint = pong.endpoint,
+      derp_region = if region ~= nil then self:derp_code(region) else nil end,
+    }
+  end
+
   --- Datagrams this node dropped, unsent, to keep to the rate each DERP
   --- region's server set, by region id ([`cosmic.tailnet.magicsock.Socket.derp_drops`]); none
   --- before the node is up.
@@ -1921,6 +2085,7 @@ local record Tailnet
   type Sock = Sock
   type Options = Options
   type CertOptions = CertOptions
+  type Ping = Ping
   type Node = Node
   type Listener = Listener
   --- Tasks waiting on a node: internal.
@@ -1951,7 +2116,7 @@ function Tailnet.new(opts: Options): Node
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
     log = opts.log or to_stderr, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
-    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, discos = {}, by_address = {}, derp_text = "",
+    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, discos = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0,
     expiry_task = nil, expiry_armed = 0, reporting = false, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     services_changed = false, services_notifier = nil, tagged = false,

@@ -213,6 +213,17 @@ local class FakeSock is Tailnet.Sock
     return math.maxinteger
   end
 
+  function path(self, _public: string): string?
+    local _ = self
+    return nil
+  end
+
+  function ping(self, public: string, _timeout_ns?: integer): (Magicsock.Pong) | (nil, Failure)
+    local target = self.world.socks[public]
+    if target == nil or target.closed then return nil, Failure.timeout("no pong") end
+    return { latency_ns = 1000, derp_region = 1 }
+  end
+
   function run(self)
     while not self.closed do
       local _, _ = Clock.sleep(Clock.ms(50))
@@ -1231,6 +1242,39 @@ local function eventually(cond: function(): boolean, what: string)
   end
 end
 
+--- A node's status follows its life: no state before up, its own
+--- entry and each peer's once running, with the users who own them;
+--- stopped once closed. A ping before up fails; one after names the
+--- region the stand-in socket says it answered over.
+local function test_status_names_the_node_and_its_peers()
+  local world = new_world()
+  local alice = Tailnet.new(options(world, "alice-laptop", 1))
+  assert(assert(alice:status()).backend_state == "NoState")
+  Poll.run(function()
+    local none, why = alice:ping("wiki")
+    assert(none == nil and why.message:find("not up", 1, true) ~= nil)
+    assert(alice:up(WAIT))
+    local wiki = assert(Tailnet.start(options(world, "wiki", 2), WAIT))
+    eventually(function(): boolean return alice:lookup("wiki") ~= nil end, "wiki in alice's map")
+    local status = assert(alice:status())
+    assert(status.backend_state == "Running", status.backend_state)
+    assert(status.magic_dns_suffix == "example.ts.net" and status.magic_dns)
+    assert(table.concat(status.addresses, " ") == table.concat(alice:addresses(), " "))
+    local own = assert(status.self)
+    assert(own.host_name == "alice-laptop" and own.dns_name == "alice-laptop.example.ts.net" and own.online)
+    assert(#status.peers == 1)
+    local peer = status.peers[1]!
+    assert(peer.host_name == "wiki" and peer.os == "cosmic" and peer.user_id == 2 and peer.direct == "")
+    assert(peer.addresses[1] == wiki:addresses()[1])
+    assert(status.users[1]!.login_name == "alice@example.com" and status.users[2]!.display_name == "Bob")
+    local pong = assert(alice:ping("wiki"))
+    assert(pong.derp_region == "one", pong.derp_region)
+    wiki:close()
+    alice:close()
+  end)
+  assert(assert(alice:status()).backend_state == "Stopped")
+end
+
 --- A tagged node hosts a Tailscale Service, as tsnet's ListenService:
 --- its Hostinfo carries the services' hash, control asks it for the list
 --- by c2n and gives the service addresses, and a peer reaches it there
@@ -1656,6 +1700,23 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_hom
     end, "a direct path from a to b")
     assert(a_sock:path(b_key)!:find("^127%.0%.0%.1:") ~= nil)
     assert(server.relayed >= 1, "the first datagrams went over DERP")
+    -- The status names b's region and the direct path a takes to it.
+    local status = assert(a:status())
+    assert(status.backend_state == "Running" and #status.health == 0, table.concat(status.health, "; "))
+    local listed = status.peers[1]!
+    assert(#status.peers == 1 and listed.host_name == "b" and listed.relay == "one", listed.relay)
+    assert(listed.direct == a_sock:path(b_key) and listed.active and listed.last_handshake ~= nil)
+    assert(assert(status.self).relay == "one" and assert(status.self).online)
+    -- A ping of b, by name or address, answers; a direct pong says where from.
+    eventually(function(): boolean
+      local pong = assert(a:ping("b", Clock.ms(500)))
+      assert(pong.latency_ns > 0)
+      return pong.endpoint ~= nil and pong.endpoint!:find("^127%.0%.0%.1:") ~= nil
+    end, "a direct pong")
+    assert(a:ping(b:addresses()[1]!))
+    local nobody, why = a:ping("100.64.0.99", Clock.ms(100))
+    assert(nobody == nil)
+    assert(why.message:find("no peer is", 1, true) ~= nil, why.message)
     if restart == true then
       -- b restarts with its state: a, whose WireGuard session is b's
       -- old one, reaches it again as soon as b is up.

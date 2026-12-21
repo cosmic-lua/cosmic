@@ -55,6 +55,9 @@ local record node
     last_seen?: string
     --- When its key expires, RFC 3339; nil where it never does.
     key_expiry?: string
+    --- When its last WireGuard handshake with this node completed, RFC
+    --- 3339; nil before one has, and for the node itself.
+    last_handshake?: string
   end
 
   --- The node's status: what a [`Source`] returns.
