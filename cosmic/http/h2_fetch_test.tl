@@ -117,12 +117,6 @@ local function test_fail_status_and_unsupported_options_fail_with_a_reason()
     local retried, refused = Http.get(base .. "/x", { timeout_ns = TIMEOUT, version = "2", retry = { attempts = 2 } })
     assert(retried == nil)
     assert(refused.message:find("opts.retry", 1, true) ~= nil, refused.message)
-    -- A client certificate is not sent yet: refused, not dropped.
-    local mutual, unsent = Http.get(base .. "/x", {
-      timeout_ns = TIMEOUT, version = "2", identity = { cert = fixture("a.pem"), key = fixture("a.key") },
-    })
-    assert(mutual == nil)
-    assert(unsent.message:find("opts.identity", 1, true) ~= nil, unsent.message)
   end)
   assert(#said == 0, table.concat(said, "\n"))
 end
@@ -308,4 +302,62 @@ local function test_redirect_options_out_of_range_raise_at_the_caller()
     assert(not ok and tostring(why):find("max_redirects", 1, true) ~= nil and
         tostring(why):find("h2_fetch_test", 1, true) ~= nil, tostring(why))
   end
+end
+
+--- A client certificate (`opts.identity`) reaches a server that asks
+--- for one; without it, a server that requires one refuses.
+local function test_an_identity_is_presented_to_a_server_that_asks()
+  assert(Server.serving({
+    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } }),
+      { alpn = { "h2" }, clients = { ca = fixture("client-ca.pem"), required = true } }),
+    handle = function(req: Server.Request): Server.Reply
+      local info = req.tls
+      local peer = info and info.peer
+      return { status = 200, body = if peer ~= nil and peer.verified then peer.uris[1] or "?" else "none" end }
+    end,
+  }, function(address: Net.Address)
+    local base = "https://127.0.0.1:" .. tostring(assert(address.port)) .. "/"
+    local opts: Http.GetOptions = {
+      timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem"),
+      identity = { cert = fixture("client.pem"), key = fixture("client.key") },
+    }
+    local got = assert(Http.get(base, opts))
+    assert(got.status == 200 and got.body == "spiffe://cosmic.test/client", got.body)
+    local refused, why = Http.get(base, { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem") })
+    assert(refused == nil and tostring(why):find("certificate required", 1, true) ~= nil, tostring(why))
+  end))
+end
+
+--- Only the first origin is shown the identity, a redirect back to it
+--- included, as curl shows it: A redirects to B (one server listening
+--- at two ports, so two origins), which redirects back to A.
+local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_to()
+  local a = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local b = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local a_base = "https://127.0.0.1:" .. tostring(assert(a.address.port))
+  local b_base = "https://127.0.0.1:" .. tostring(assert(b.address.port))
+  local seen: mut {string} = {}
+  assert(Server.serving({
+    listening = { a, b },
+    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } }),
+      { alpn = { "h2" }, clients = { ca = fixture("client-ca.pem"), required = false } }),
+    handle = function(req: Server.Request): Server.Reply
+      local info = req.tls
+      local peer = info and info.peer
+      seen[#seen + 1] = req.path .. " " .. (if peer ~= nil and peer.verified then "client" else "none" end)
+      if req.path == "/" then return { status = 302, headers = { Location = b_base .. "/b" } } end
+      if req.path == "/b" then
+        return { status = 302, headers = { Location = a_base .. "/back" } }
+      end
+      return { status = 200, body = "ok" }
+    end,
+  }, function(_: Net.Address)
+    local got = assert(Http.get(a_base .. "/", {
+      timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem"),
+      identity = { cert = fixture("client.pem"), key = fixture("client.key") },
+    }))
+    assert(got.status == 200 and got.body == "ok", got.body)
+  end))
+  local said = table.concat(seen, ", ")
+  assert(said == "/ client, /b none, /back client", said)
 end

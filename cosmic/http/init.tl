@@ -925,7 +925,7 @@ local record Http
     --- would read for the URL's scheme is set (`no_proxy` is not read), a
     --- request to a host off this machine fails, a loopback relay's too.
     --- It refuses `via`, `script`, `retry`, `pace`, `low_speed_bytes`,
-    --- `low_speed_ns`, `identity`, user info in the URL and a Host header (the URL
+    --- `low_speed_ns`, user info in the URL and a Host header (the URL
     --- names the host). [`Http.open`] with it runs in a task of
     --- [`Poll.run`]; [`Http.get`], [`Http.request`] and [`Http.download`]
     --- start a run where they are called outside one.
@@ -1723,10 +1723,23 @@ local function opened_h2(url: string, opts: Http.Options, sent: Sent?, headers: 
   local refused: string? = if opts.via ~= nil then "via" elseif opts.script ~= nil then "script"
     elseif opts.retry ~= nil then "retry" elseif opts.pace ~= nil then "pace"
     elseif opts.low_speed_bytes ~= nil then "low_speed_bytes" elseif opts.low_speed_ns ~= nil then "low_speed_ns"
-    elseif opts.identity ~= nil then "identity"
     else nil end
   if refused ~= nil then
     return nil, Failure.new(("http: opts.version \"2\" does not take opts.%s yet"):format(refused))
+  end
+  -- An identity the TLS stack cannot present fails before anything is
+  -- sent, in core/http.c's words, whatever the URL's scheme.
+  local identity = opts.identity
+  if identity ~= nil then
+    -- core/tls.c's identity_most, which Tls.client does not hold.
+    if #identity.cert > 1 << 20 or #identity.key > 1 << 20 then
+      return nil, Failure.new("invalid identity: too large: past 1 MiB")
+    end
+    -- verify = false: no roots to load, so only the identity can fail.
+    local _, unpresentable = require("cosmic.tls").client({ identity = identity, verify = false })
+    if unpresentable ~= nil then
+      return nil, Failure.new("invalid identity: " .. unpresentable.message)
+    end
   end
   local H2Fetch = require("cosmic.http.h2_fetch")
   local method = "GET"
@@ -1735,6 +1748,7 @@ local function opened_h2(url: string, opts: Http.Options, sent: Sent?, headers: 
     headers = headers, follow = opts.follow, max_redirects = opts.max_redirects,
     redirect_protocols = opts.redirect_protocols, connect_timeout_ns = opts.connect_timeout_ns,
     timeout_ns = opts.timeout_ns, classical = opts.classical, roots = opts.roots, ca = opts.ca, pin = opts.pin,
+    identity = opts.identity,
     escape = sendable,
   })
   if got == nil then return nil, why end

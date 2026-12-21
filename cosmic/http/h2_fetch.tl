@@ -48,6 +48,9 @@ local record H2Fetch
     ca?: string
     --- As [`Http.Options.pin`].
     pin?: string | {string}
+    --- As [`Http.Options.identity`]: the client certificate an https
+    --- server that asks for one sees.
+    identity?: Tls.Pair
     --- Escapes a URL as [`Http.open`] escapes one: a redirect's
     --- Location goes through it.
     escape: function(url: string): string?, string
@@ -197,13 +200,18 @@ end
 --- without IPv6 says less than the IPv4 one after it.
 -- TODO: race the addresses (Happy Eyeballs) once Net.dial lands: tried
 -- one at a time under one deadline, a silent first address spends it all.
-local function connect(parts: Url.Parts, opts: H2Fetch.Options, deadline: integer?): (Net.Conn) | (nil, Failure)
+--- `first` says whether `parts` has the request's first origin: only
+--- that origin is shown `opts.identity` and held to `opts.pin`, a
+--- redirect back to it included, as curl's `Curl_ssl_easy_config_complete`
+--- does; another origin a redirect leads to sees neither.
+local function connect(parts: Url.Parts, opts: H2Fetch.Options, first: boolean, deadline: integer?): (Net.Conn) | (nil, Failure)
   local addresses, why = addresses_of(parts.host, deadline)
   if addresses == nil then return nil, why end
   local client: Tls.Client? = nil
   if parts.scheme == "https" then
     local made, unmade = Tls.client({
-      alpn = { "h2" }, roots = opts.roots, ca = opts.ca, pin = opts.pin, classical = opts.classical,
+      alpn = { "h2" }, roots = opts.roots, ca = opts.ca, classical = opts.classical,
+      pin = if first then opts.pin else nil end, identity = if first then opts.identity else nil end,
     })
     if made == nil then return nil, unmade end
     client = made
@@ -290,12 +298,12 @@ end
 
 --- One exchange on a fresh connection.
 local function exchange(parts: Url.Parts, method: string, body: string?, fields: {string:string},
-                        opts: H2Fetch.Options, deadline: integer?): (Exchanged) | (nil, Failure)
+                        opts: H2Fetch.Options, first: boolean, deadline: integer?): (Exchanged) | (nil, Failure)
   local limit = opts.connect_timeout_ns or CONNECT_NS
   -- 0 turns the connect limit off, as on the curl path: the request's
   -- deadline alone bounds it.
   local own = if limit > 0 then deadline_of(limit, Clock.monotonic_ns()) else nil end
-  local conn, why = connect(parts, opts, earlier(own, deadline))
+  local conn, why = connect(parts, opts, first, earlier(own, deadline))
   if conn == nil then return nil, why end
   local client = H2.client(conn, conn)
   local response, refused = client:request({
@@ -332,6 +340,7 @@ function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.
   local fields, unsendable = fields_of(opts.headers, body)
   if fields == nil then return nil, unsendable end
   local hops = 0
+  local first = origin_of(parts)
   while true do
     -- Each hop: a redirect from this machine may lead off it.
     if not Url.loopback(parts.host, true) then
@@ -341,7 +350,7 @@ function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.
           "unset it or drop opts.version"):format(variable))
       end
     end
-    local got, failed = exchange(parts, method, body, fields, opts, deadline)
+    local got, failed = exchange(parts, method, body, fields, opts, origin_of(parts) == first, deadline)
     if got == nil then return nil, failed end
     local client, r = got.client, got.response
     local status = r.status
