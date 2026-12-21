@@ -66,8 +66,10 @@ int cosmic_open_syscalls (lua_State *L);
 bool cosmic_mountinfo_local_flock (const char *text, size_t used, const char *device);
 
 /* Removes `name` in the directory `parent` and, for a directory, all of
- * it, as [`remove_tree`] does: 0 or an errno. Calls nothing of Lua's. */
-int cosmic_remove_entry (int parent, const char *name);
+ * it, as [`remove_tree`] does, `depth` directories below where the
+ * removal began (0 at its start): 0 or an errno. Calls nothing of
+ * Lua's. */
+int cosmic_remove_entry (int parent, const char *name, int depth);
 
 #endif
 
