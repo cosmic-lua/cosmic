@@ -80,9 +80,10 @@ local record Leaf
   not_after_ns: integer
 end
 
---- What obtains the pairs: called once before a server first listens,
---- and again as they near expiry, with how long the leaves must still
---- be valid for (nil the first time): a source that keeps certificates
+--- What obtains the pairs: called as a server starts, again while the
+--- first load is tried again ([`CertsOptions.again`]), and as they near
+--- expiry, with how long the leaves must still be valid for (nil until
+--- a load succeeds): a source that keeps certificates
 --- of its own renews one that expires sooner. It returns 1 to 64 pairs,
 --- or nil and why.
 local type Source = function(min_validity_ns?: integer): {Pair}?, string
@@ -104,9 +105,15 @@ local record CertsOptions
   --- The protocols offered by ALPN, at most 8, each 1 to 255 bytes; nil
   --- for none, which leaves a client to speak the one it would without.
   alpn?: {string}
-  --- How long to wait after a renewal fails before the next try,
-  --- doubled after each failure up to an hour (1 minute).
+  --- How long to wait after a load fails before the next try, doubled
+  --- after each failure up to an hour (1 minute).
   retry_ns?: integer
+  --- Asked once a server's first load has failed: true to try again,
+  --- where a later load may succeed (a CA that timed out), the server
+  --- listening meanwhile with nothing to serve yet; false to end the
+  --- server with why. Nil ends it always. A renewal is always tried
+  --- again.
+  again?: function(): boolean
   --- Asks each client for a certificate, and verifies it (mutual TLS):
   --- see [`Clients`]. Nil to ask for none.
   clients?: Clients
@@ -146,8 +153,10 @@ local class Certs
   source: Source
   --- Internal: the protocols ALPN offers. No caller reads them.
   alpn?: {string}
-  --- Internal: the first wait after a failed renewal. No caller reads it.
+  --- Internal: the first wait after a failed load. No caller reads it.
   retry_ns: integer
+  --- Internal: [`CertsOptions.again`]. No caller reads it.
+  again?: function(): boolean
   --- Internal: the clients asked for a certificate. No caller reads it.
   clients?: Clients
   --- Internal: whether a client with a classical key exchange is
@@ -227,6 +236,36 @@ local class Certs
   --- first load. [`Net.serve`] reads it.
   function config(self): raw_tls.Config?
     return self.current
+  end
+
+  --- Internal: whether a server whose first load just failed tries
+  --- again. [`Net.serve`] reads it.
+  function tries_again(self): boolean
+    local again = self.again
+    return again ~= nil and again()
+  end
+
+  --- Internal: loads the first pairs, trying again while `again` says
+  --- to: after `retry_ns`, doubled after each failure, which goes to
+  --- `report`. `failed` is true where a load just failed so, to wait
+  --- before the first. True once loaded; false and why where a load
+  --- fails for good, `stopping` says to stop, or a wait is cancelled. [`Net.serve`] runs it.
+  function begin(self, failed: boolean, report: function(trouble: string), stopping: function(): boolean): boolean, string
+    local retry = self.retry_ns
+    local waits = failed
+    while not stopping() do
+      if waits then
+        local waited, _ = Clock.sleep(retry)
+        if not waited then break end
+        retry = math.min(retry * 2, RETRY_MOST_NS)
+      end
+      local loaded, why = self:load()
+      if loaded then return true, "" end
+      if stopping() or not self:tries_again() then return false, why end
+      report(why)
+      waits = true
+    end
+    return false, "tls: stopped before a certificate was loaded"
   end
 
   --- Loads the pairs where none are, then renews them as they come due, until `stopping` says to stop
@@ -554,7 +593,7 @@ function Tls.certs(source: Source, opts?: CertsOptions): Certs
     error("tls: opts.clients.ca must be the PEM roots a client's certificate leads to", 2)
   end
   local certs: Certs = {
-    source = source, alpn = alpn, retry_ns = retry, clients = o.clients, classical = o.classical == true,
+    source = source, alpn = alpn, retry_ns = retry, again = o.again, clients = o.clients, classical = o.classical == true,
     current = nil, held = {},
     due_ns = 0, life_ns = 0, now_ns = Clock.now_ns,
   }
