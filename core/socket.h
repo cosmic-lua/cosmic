@@ -340,7 +340,7 @@ COSMIC_SYSCALL(bound, 1);
 COSMIC_SYSCALL(reset_on_close, 1);
 
 /*
- * --- Sets keepalive on the TCP socket `fd`, a listener's passing to each connection it accepts: with `seconds` above 0 the kernel probes a connection quiet that long, then each `seconds` more, and after 9 unanswered fails it ETIMEDOUT (SO_KEEPALIVE, TCP_KEEPIDLE or macOS's TCP_KEEPALIVE, TCP_KEEPINTVL, TCP_KEEPCNT); 0 turns probes off. Every TCP socket this table makes, and every listener it adopts, starts with 60 seconds.
+ * --- Sets keepalive on the TCP socket `fd`, a listener's passing to each connection it accepts: with `seconds` above 0 the kernel probes a connection quiet that long, then each `seconds` more, and after 9 unanswered fails it ETIMEDOUT (SO_KEEPALIVE, TCP_KEEPIDLE or macOS's TCP_KEEPALIVE, TCP_KEEPINTVL, TCP_KEEPCNT); 0 turns probes off. Every TCP socket this table makes, and every listener it adopts, starts with 60 seconds where the system takes it; one that refuses it is made even so. On macOS `accept` gives each connection its listener's quiet time, which XNU does not copy.
  * ---@param fd integer the TCP descriptor
  * ---@param seconds integer from 0 to 32767
  * ---@return boolean ok false on failure
