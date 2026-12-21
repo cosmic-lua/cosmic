@@ -39,6 +39,20 @@ local function test_each_datagram_arrives_whole_with_its_sender()
   assert(none == nil and why.kind == "timeout", why)
 end
 
+local function test_a_packet_given_to_receive_is_filled_and_returned()
+  local receiver <close> = bound()
+  local sender <close> = bound()
+  assert(sender:send("one", receiver.address))
+  local into = assert(receiver:receive())
+  local address = into.address
+  assert(sender:send("two", receiver.address))
+  local packet = assert(receiver:receive(nil, into))
+  assert(rawequal(packet, into) and rawequal(packet.address, address))
+  assert(packet.data == "two" and address.port == sender.address.port)
+  local none, why = receiver:receive(0, into)
+  assert(none == nil and why.kind == "timeout" and into.data == "two", why)
+end
+
 local function test_receive_waits_no_longer_than_its_timeout()
   local socket <close> = bound()
   local started = Clock.monotonic_ns()

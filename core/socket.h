@@ -101,14 +101,15 @@ COSMIC_SYSCALL(datagram, 2);
 COSMIC_SYSCALL(sendto, 3);
 
 /*
- * --- Takes one complete UDP datagram, with its sender's numeric address. A datagram larger than max_bytes is consumed and refused with EMSGSIZE, never returned cut short. An allocation failure after receipt consumes it too.
+ * --- Takes one complete UDP datagram, with its sender's numeric address. A datagram larger than max_bytes is consumed and refused with EMSGSIZE, never returned cut short. An allocation failure after receipt consumes it too. With `into`, a plain table such as a Packet an earlier call returned, its fields (and its address table's, made where it holds none) are written over and it is returned, so a reader of many datagrams makes no tables for each. On a failure it is left as it was.
  * ---@param fd integer the datagram descriptor
  * ---@param max_bytes integer the largest datagram to take, from 1 to 65535
+ * ---@param into? Packet a packet to fill in place of a new one
  * ---@return Packet|nil packet the complete datagram, or nil on failure: EAGAIN when none is waiting
  * ---@return string error what went wrong, when packet is nil
  * ---@return integer errno the error number, when packet is nil
  */
-COSMIC_SYSCALL(recvfrom, 2);
+COSMIC_SYSCALL(recvfrom, 3);
 
 /*
  * --- Joins a datagram socket to a multicast group on one interface, or takes it out again (IP_ADD_MEMBERSHIP and IP_DROP_MEMBERSHIP, IPV6_JOIN_GROUP and IPV6_LEAVE_GROUP, chosen by the group's family). An IPv4 group's interface is named by one of its numeric IPv4 addresses and an IPv6 group's by its index; nil is the one the system chooses. An interface of the other form raises.

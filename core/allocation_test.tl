@@ -224,6 +224,31 @@ local function test_udp_leaves_no_descriptor_whenever_an_allocation_fails(tmp: s
   assert(AllocationFixture.next_descriptor(tmp) == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
 end
 
+--- A packet given to receive is left as it was when an allocation in
+--- receiving into it is refused: the strings and any address table are
+--- made before its first field is written.
+local function test_a_packet_received_into_is_whole_whenever_an_allocation_fails(tmp: string)
+  local before = AllocationFixture.next_descriptor(tmp)
+  local ended = AllocationFixture.under_every_failure(function()
+    local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+    local client <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+    local into: raw_socket.Packet = { data = "old", hops = 300, address = { kind = "udp", host = "0.0.0.0", port = 1 } }
+    assert(client:send("hello", server.address))
+    local ok, packet = pcall(function(): raw_socket.Packet?
+      local got, _ = server:receive(nil, into)
+      return got
+    end)
+    if not ok or packet == nil then
+      assert(into.data == "old" and into.hops == 300)
+      assert(into.address.host == "0.0.0.0" and into.address.port == 1)
+    else
+      assert(rawequal(packet, into) and into.data == "hello")
+    end
+  end)
+  assert(ended > 0, "binding and receiving allocate")
+  assert(AllocationFixture.next_descriptor(tmp) == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
+end
+
 --- A lookup from a hosts file, which opens no socket, under every
 --- refusal: each raises or returns, no descriptor is left open, and the
 --- next lookup returns the same. What it cannot see is c-ares's own heap,

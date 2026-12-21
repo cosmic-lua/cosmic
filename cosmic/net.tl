@@ -283,14 +283,17 @@ local class UdpSocket
   --- [`Failure`] where none comes: of kind "timeout" when the wait ends,
   --- "cancelled" in a task of [`Poll.run`] that is cancelled or for a
   --- caught signal, else "other". Datagrams arrive in no promised order,
-  --- and one the network or a full buffer dropped never does.
-  function receive(self, wait_ns?: integer): (raw_socket.Packet) | (nil, Failure)
+  --- and one the network or a full buffer dropped never does. With
+  --- `into`, a packet an earlier call returned, that table and its
+  --- address are filled and returned, not new ones: a loop that reads
+  --- each datagram before the next makes no tables for each.
+  function receive(self, wait_ns?: integer, into?: raw_socket.Packet): (raw_socket.Packet) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
     if not self.open then return nil, Failure.of_words("net: the socket is closed") end
     wait_ns = wait_ns or self.limit
     local fd = self.fd
     while true do
-      local packet, why, errno = raw.recvfrom(fd, DATAGRAM_MAX)
+      local packet, why, errno = raw.recvfrom(fd, DATAGRAM_MAX, into)
       if packet ~= nil then return packet end
       if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
       local ready, waiting = waited(fd, false, wait_ns)
