@@ -203,7 +203,8 @@ end
 --- flight: the relay holds it until the starter answers. macOS shuts a
 --- socket that a message carries and no process holds, once any closed
 --- unix socket starts that sweep; here the starter takes the end only
---- after many sockets were closed.
+--- after many sockets were closed. Only macOS has such a sweep, run
+--- when it will, so there the old fault showed often, not every time.
 local function test_an_end_in_flight_outlives_a_sweep()
   Poll.run(function()
     local listener, server = echo_server()

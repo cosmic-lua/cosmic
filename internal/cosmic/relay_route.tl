@@ -9,7 +9,10 @@
 --- The two share a channel, a unix stream socket each holds one end of.
 --- For each connection the relay makes a pair of connected sockets
 --- ([`raw.pair`]), sends one end over the channel (`sendfds`), keeps the
---- other, and writes one line on it:
+--- other, and writes one line on it. It holds the end it sent until the
+--- answer comes (macOS shuts a socket in flight that no process holds), so
+--- a starter that closes an end unanswered is waited on until the ask's
+--- deadline:
 ---
 ---     <host> <port> <timeout_ns>\n
 ---
@@ -314,6 +317,11 @@ function Route.serve(channel: integer, dial: Route.Dial)
       local made, far = pcall(answered, conn, dial)
       busy = busy - 1
       if not made or far == nil then
+        -- A raising dial is answered too: the relay holds the end it sent
+        -- until an answer, so an unanswered close costs it its whole wait.
+        if not made then
+          local _, _ = conn:write("no route: the dial failed\n")
+        end
         local _, _ = conn:close()
         live[conn] = nil
         return
