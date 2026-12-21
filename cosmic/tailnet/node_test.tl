@@ -1408,7 +1408,8 @@ end
 --- taking `home_delay_ns` to put a reported home in the maps (see
 --- [`World.home_delay_ns`]), and leaving it out of a node's own map
 --- where `own_home_hidden`.
-local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_home_hidden?: boolean)
+local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_home_hidden?: boolean,
+                                                 restart?: boolean)
   local world = new_world()
   local socks: mut {string: Magicsock.Socket} = {}
   local function sock(o: Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
@@ -1461,28 +1462,34 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_hom
     world.home_delay_ns = home_delay_ns
     world.own_home_hidden = own_home_hidden == true
     local started = Clock.monotonic_ns()
+    local b_state = Store.memory()
     local a = assert(Tailnet.start(options(world, "a", 1, { sock = sock }), WAIT))
-    local b = assert(Tailnet.start(options(world, "b", 2, { sock = sock }), WAIT))
+    local b = assert(Tailnet.start(options(world, "b", 2, { sock = sock, state = b_state }), WAIT))
     -- Up waits for DERP and for control to take the home, not its 5 s cap.
     local starting = Clock.monotonic_ns() - started
     assert(starting < 2 * home_delay_ns + Clock.seconds(3), tostring(starting // 1000000) .. " ms to start both")
     assert(assert(b:netmap()).self.home_derp == (if own_home_hidden == true then 0 else 1 end))
     eventually(function(): boolean return a:lookup("b") ~= nil end, "b in a's map")
-    local listener <close> = assert(b:listen(7))
-    bg(function()
-      while true do
-        local conn = listener:accept()
-        if conn == nil then return end
-        bg(function()
-          local c <close> = conn
-          while true do
-            local line = c:read()
-            if line == nil or line == false then return end
-            if not c:write("echo " .. line) then return end
-          end
-        end)
-      end
-    end)
+    -- Echoes each line at port 7 of `node`.
+    local function echo(node: Tailnet.Node)
+      local listener = assert(node:listen(7))
+      bg(function()
+        local l <close> = listener
+        while true do
+          local conn = l:accept()
+          if conn == nil then return end
+          bg(function()
+            local c <close> = conn
+            while true do
+              local line = c:read()
+              if line == nil or line == false then return end
+              if not c:write("echo " .. line) then return end
+            end
+          end)
+        end
+      end)
+    end
+    echo(b)
     -- Up means reachable: a dial at once needs no WireGuard handshake
     -- retry (5 s).
     local dialed = Clock.monotonic_ns()
@@ -1501,6 +1508,32 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_hom
     end, "a direct path from a to b")
     assert(a_sock:path(b_key)!:find("^127%.0%.0%.1:") ~= nil)
     assert(server.relayed >= 1, "the first datagrams went over DERP")
+    if restart == true then
+      -- b restarts with its state: a, whose WireGuard session is b's
+      -- old one, reaches it again as soon as b is up.
+      local a_device = assert(a.device)
+      assert(assert(a_device:peer(b_key)).established, "a holds a session with b")
+      local restarted = Clock.monotonic_ns()
+      b:close()
+      b = assert(Tailnet.start(options(world, "b", 2, { sock = sock, state = b_state }), WAIT))
+      local up_ns = Clock.monotonic_ns() - restarted
+      echo(b)
+      local answered = false
+      while not answered do
+        assert(Clock.monotonic_ns() - restarted < Clock.seconds(25), "b never answered after its restart")
+        local again = a:dial("b", 7, { timeout_ns = Clock.ms(500) })
+        if again ~= nil then
+          local c <close> = again
+          assert(c:write("back"))
+          answered = c:read() == "echo back"
+        else
+          local _, _ = Clock.sleep(Clock.ms(10))
+        end
+      end
+      local outage = Clock.monotonic_ns() - restarted
+      -- WireGuard alone would wait 15 s; 5 s leaves room for a slow runner.
+      assert(outage < up_ns + Clock.seconds(5), tostring(outage // 1000000) .. " ms to the first answer")
+    end
     a:close()
     b:close()
     for _, task in ipairs(background) do
@@ -1528,6 +1561,13 @@ end
 --- report, not for its own map.
 local function test_two_nodes_when_control_hides_their_own_homes()
   two_nodes_over_the_real_magicsock(Clock.seconds(1), true)
+end
+
+--- A node that restarts with its state is reached again at once by a
+--- peer that held a WireGuard session with it before: the peer takes
+--- the new disco key in its map as a restart, and handshakes anew.
+local function test_a_restarted_node_is_reached_again_at_once()
+  two_nodes_over_the_real_magicsock(0, false, true)
 end
 
 --- How control tells a running node its key expired.

@@ -591,6 +591,9 @@ local class Node is WebTailnet.Node
   mut filter: NodeFilter.Filter
   --- Internal: the WireGuard configuration of each peer set, by node key.
   configured: mut {string: string}
+  --- Internal: the disco key of each peer set, by node key: a new one
+  --- means the peer restarted.
+  discos: mut {string: string}
   --- Internal: the nodes by the bytes of each address, self included.
   mut by_address: {string: ControlMap.Node}
   --- Internal: the DERP map last given the socket, as JSON.
@@ -1296,6 +1299,21 @@ local class Node is WebTailnet.Node
         local allowed = routable(p)
         local signature = table.concat(allowed, ",") .. (if hybrid then " hybrid" else "" end)
         wanted[p.key] = true
+        -- A peer whose disco key changed has restarted, and forgotten its
+        -- WireGuard sessions: as Go's wgengine does, drop this side's, so
+        -- that the next packet to it handshakes at once, not after
+        -- WireGuard's 15 s of sending into a session no one holds. As in
+        -- Go, a session the restarted peer made before this map came is
+        -- dropped too; the peer then waits on its own timer, unless this
+        -- side sends first.
+        local was = self.discos[p.key]
+        if was ~= nil and was ~= p.disco_key and p.disco_key ~= "" and self.configured[p.key] ~= nil then
+          device:remove_peer(p.key)
+          self.configured[p.key] = nil
+        end
+        -- A map that leaves the key out keeps the last: a peer that comes
+        -- back with another restarted all the same.
+        if p.disco_key ~= "" then self.discos[p.key] = p.disco_key end
         if self.configured[p.key] ~= signature then
           local ok, why = device:set_peer(p.key, { allowed_ips = allowed, hybrid = hybrid })
           if ok ~= nil then
@@ -1312,6 +1330,9 @@ local class Node is WebTailnet.Node
         device:remove_peer(public)
         self.configured[public] = nil
       end
+    end
+    for public in pairs(self.discos) do
+      if wanted[public] == nil then self.discos[public] = nil end
     end
     sock:set_peers(peers)
     self.ready:wake()
@@ -1873,7 +1894,7 @@ function Tailnet.new(opts: Options): Node
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
     log = opts.log or to_stderr, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
-    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, by_address = {}, derp_text = "",
+    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, discos = {}, by_address = {}, derp_text = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0,
     expiry_task = nil, expiry_armed = 0, reporting = false, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     services_changed = false, services_notifier = nil, tagged = false,
