@@ -240,7 +240,8 @@ static void end_aead (EVP_AEAD_CTX *ctx) {
  * key is loaded, for the same reason.
  *
  * What is wiped: a buffer that held plaintext or a shared secret, once
- * its bytes are a Lua string or the computation failed. What is not: the
+ * its bytes are a Lua string or the computation failed; a seal's buffer
+ * that held a message joined from two parts, where the seal failed. What is not: the
  * Lua string, which is the caller's, and that buffer when the push of
  * the string raises for want of memory: a stack frame the raise left, or
  * a userdata the collector frees as it is. */
@@ -257,21 +258,33 @@ static int cipher_seal (lua_State *L) {
       (const unsigned char *)luaL_optlstring(L, 5, "", &aad_length);
   size_t prefix_length = 0;
   const char *prefix = luaL_optlstring(L, 6, "", &prefix_length);
+  size_t rest_length = 0;
+  const char *rest = luaL_optlstring(L, 7, "", &rest_length);
   if (aead->algorithm == NULL) {
     luaL_argcheck(L, aad_length == 0, 5, "xsalsa20-poly1305 takes no aad");
   }
-  size_t size = length + TAG_LENGTH;
+  luaL_argcheck(L, rest_length <= SIZE_MAX - TAG_LENGTH - length, 7, "the message and its rest are too long");
+  size_t whole = length + rest_length;
+  size_t size = whole + TAG_LENGTH;
   luaL_argcheck(L, size <= SIZE_MAX - prefix_length, 6, "the prefix and message are too long");
   /* The prefix goes first in the same buffer, so that the caller joins
    * no header to the message. A result that fits (a packet's) is made
-   * on the C stack, which holds only the prefix and ciphertext, so the
-   * one allocation is the string's; a longer one in a userdata. Either
-   * is made before the key is loaded. */
+   * on the C stack, so the one allocation is the string's; a longer one
+   * in a userdata. Either is made before the key is loaded. */
   unsigned char small[ON_STACK];
   unsigned char *out = small;
   if (prefix_length + size > sizeof small) out = lua_newuserdatauv(L, prefix_length + size, 0);
   memcpy(out, prefix, prefix_length);
   unsigned char *sealed = out + prefix_length;
+  if (rest_length > 0) {
+    /* A message in two parts is joined where its ciphertext goes, and
+     * sealed in place there, which both ciphers allow. */
+    unsigned char *joined = aead->algorithm == NULL ? sealed + TAG_LENGTH : sealed;
+    memcpy(joined, plaintext, length);
+    memcpy(joined + length, rest, rest_length);
+    plaintext = joined;
+    length = whole;
+  }
   if (aead->algorithm == NULL) {
     secretbox_seal(sealed, plaintext, length, key, nonce);
     lua_pushlstring(L, (const char *)out, prefix_length + size);
@@ -287,6 +300,8 @@ static int cipher_seal (lua_State *L) {
   }
   end_aead(&ctx);
   if (!ok) {
+    /* A joined message left in the buffer is plaintext. */
+    if (rest_length > 0) OPENSSL_cleanse(sealed, whole);
     /* throws: with the arguments checked, what is left is the library
      * out of memory or refusing what it advertises */
     return luaL_error(L, "cipher: sealing failed");

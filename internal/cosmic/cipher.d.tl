@@ -17,9 +17,10 @@ local record cipher
   -- no aad. Raises when no algorithm has that name, the key or nonce is
   -- not the algorithm's length, or xsalsa20-poly1305 is given a non-empty
   -- aad. With `prefix`, the result is `prefix` then that, made in one
-  -- piece.
+  -- piece. With `rest`, the message sealed is `plaintext` then `rest`,
+  -- joined in no Lua string.
   seal: function(algorithm: string, key: string, nonce: string, plaintext: string, aad?: string,
-    prefix?: string): string
+    prefix?: string, rest?: string): string
   -- The plaintext of what `seal` gave for the same algorithm, key,
   -- nonce and aad, read from byte `from` of `sealed` (1 where nil) on;
   -- nil and a Failure when that is shorter than a tag or does not
