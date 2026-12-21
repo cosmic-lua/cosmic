@@ -580,11 +580,14 @@ local record Net
     --- every listener listens, `clear`'s serving meanwhile, and before it
     --- accepts at `listeners` or calls `on_ready`, so a source may wait
     --- on what `clear` serves, an ACME http-01 check ([`Acme.auto`]). A
-    --- source that fails fails [`Net.serve`]; a stop or a signal during
-    --- that load stops the server as at any other time. It renews them
-    --- in a task of its run as they
-    --- come due, a failure given to `on_error` and the old ones served
-    --- meanwhile. A connection's handshake happens at its first read or
+    --- source that fails fails [`Net.serve`], unless
+    --- [`Tls.CertsOptions.again`] says to try again, as [`Acme.auto`]'s
+    --- does where the CA did not answer: the why goes to `on_error`, and the
+    --- server listens, serving `clear` alone, and tries until it has
+    --- them; a connection to another listener waits in its backlog. A
+    --- stop or a signal meanwhile stops the server as at any other time.
+    --- It renews them in a task of its run as they come due, a failure
+    --- given to `on_error` and the old ones served meanwhile. A connection's handshake happens at its first read or
     --- write, or at [`Net.Conn`]'s `handshake`, under its timeout like
     --- any read; one that fails fails that read, and every one after.
     --- With no `timeout_ns` it is done before `serve` is given the
@@ -617,8 +620,8 @@ local record Net
     --- Called once every listener listens, in a task of the server's
     --- run, with where each listens -- a port the kernel chose for one
     --- at port 0 included -- in the order of `listeners` and then of
-    --- `clear`, and the server, to stop it by: with `clear`, once `tls`
-    --- has first loaded too. It may spawn tasks of its own there, which
+    --- `clear`, and the server, to stop it by: once `tls` has first
+    --- loaded too. It may spawn tasks of its own there, which
     --- [`Net.serve`] waits for too. What it raises, [`Net.serve`] raises,
     --- having closed every listener.
     on_ready?: function(addresses: {Address}, server: Server)
@@ -628,8 +631,8 @@ local record Net
     --- port the kernel chose for a `clear` listener at port 0, so that
     --- what checks it (a test's own ACME server) can reach it. Without
     --- `clear`, `tls` loads before any listener opens, and this runs
-    --- just before `on_ready`. Not called where a listener cannot be
-    --- opened. What it raises, [`Net.serve`] raises, having closed
+    --- just before `on_ready`, unless that load failed and is tried
+    --- again. Not called where a listener cannot be opened. What it raises, [`Net.serve`] raises, having closed
     --- every listener.
     on_listen?: function(addresses: {Address}, server: Server)
     --- Called once, before anything else: in a task of the server's
@@ -1630,6 +1633,10 @@ local function watch(s: Serving)
   end
 end
 
+--- What `on_error` is told before why, while a server has no
+--- certificate to serve and tries again for one.
+local UNCERTIFIED <const> = "no certificate to serve yet, trying again: "
+
 --- The body of [`Net.serve`]'s run, over listeners of its own.
 local function serving(spec: Net.ServeSpec): boolean, string
   local limits = spec.limits
@@ -1644,9 +1651,16 @@ local function serving(spec: Net.ServeSpec): boolean, string
   s.guard = guard
   local certs = spec.tls
   local clear = spec.clear or {}
+  -- Set where the first load failed and a later one may succeed: the
+  -- renewer tries again, the server listening meanwhile.
+  local failed = false
   if certs ~= nil and #clear == 0 and certs:config() == nil then
     local loaded, why = certs:load()
-    if not loaded then return false, why end
+    if not loaded then
+      if not certs:tries_again() then return false, why end
+      failed = true
+      report(s, UNCERTIFIED .. why)
+    end
   end
   local addresses: mut {Net.Address} = {}
   for i = 1, #spec.listeners + #clear do
@@ -1696,7 +1710,9 @@ local function serving(spec: Net.ServeSpec): boolean, string
     s.loading = certs:config() == nil
     s.renewer = Poll.spawn(function()
       if s.loading then
-        local loaded, why = certs:load()
+        local loaded, why = certs:begin(failed, function(trouble: string)
+          report(s, UNCERTIFIED .. trouble)
+        end, function(): boolean return s.stopping end)
         if not loaded then
           -- A stop or a signal during the load cut it short: no failure.
           if not s.stopping then
@@ -1752,7 +1768,7 @@ end
 --- [`Net.ServeSpec.on_stop`] spawned -- and nil and a Failure, having
 --- called nothing but [`Net.ServeSpec.on_start`], where that returns
 --- one, or a listener cannot listen or its signal guard cannot be
---- opened, or where the first load of `spec.tls` fails (`clear`
+--- opened, or where the first load of `spec.tls` fails for good (`clear`
 --- having served meanwhile), or, having served, where the guard cannot
 --- restore the dispositions it found. What
 --- [`Net.ServeSpec.on_ready`] or [`Net.ServeSpec.on_error`] raises, it raises,

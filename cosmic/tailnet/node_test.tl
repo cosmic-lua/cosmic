@@ -131,6 +131,8 @@ local record World
   --- Whether each map lists the node's name in its DNSConfig's
   --- CertDomains, as a tailnet with HTTPS certificates on does.
   mut certs: boolean
+  --- Whether set-dns times out.
+  mut no_dns: boolean
   --- The TXT records set-dns published, by name.
   txt: mut {string: string}
   --- Each c2n answer to `GET /vip-services`, its body, in order.
@@ -204,7 +206,7 @@ end
 local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, failed_connects = 0, unnamed = 0, hang = false,
-    limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, names = {}, vip_answers = {}, certs = false, txt = {},
+    limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
       '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[{"Dsts":["100.64.0.0/10"],' ..
@@ -510,6 +512,9 @@ local class FakeClient is Control.Client
     if known == nil or kind ~= "TXT" or name ~= "_acme-challenge." .. known.hostname .. ".example.ts.net" then
       return nil, Failure.new("tailnet.control: POST /machine/set-dns answered 403: not this node's name")
     end
+    if world.no_dns then
+      return nil, Failure.timeout("tailnet.control: POST /machine/set-dns: timed out")
+    end
     world.txt[name] = value
     return true
   end
@@ -752,6 +757,51 @@ local function test_a_serve_says_how_to_turn_https_certificates_on()
   -- A node not up says to bring it up first.
   local loaded, unloaded = Tailnet.new(options(world, "idle", 1)):certs({ dir = "/nowhere", ca_classical = true }):load()
   assert(not loaded and unloaded:find("node:up()", 1, true) ~= nil, unloaded)
+end
+
+--- A set-dns control fails may succeed later, so a server's first load is
+--- tried again; a node not up will not mend by asking.
+local function test_a_set_dns_that_fails_is_tried_again(tmp: string)
+  local world = new_world()
+  world.certs = true
+  local ca = acme_fixture.new_server()
+  ca.check = function(_domain: string, _token: string): string return "valid" end
+  local wiki = Tailnet.new(options(world, "wiki", 1))
+  local certs = wiki:certs({
+    dir = tmp .. "/certs", directory = acme_fixture.BASE .. "/directory", request = ca.request,
+    pause = acme_fixture.no_pause, settle_ns = 0, ca_classical = true,
+  })
+  Poll.run(function()
+    assert(not certs:load())
+    assert(not certs:tries_again(), "a node not up was asked again")
+    assert(wiki:up(WAIT))
+    world.no_dns = true
+    local loaded, why = certs:load()
+    assert(not loaded and why:find("set-dns", 1, true) ~= nil, why)
+    assert(certs:tries_again(), "a set-dns that failed was not asked again")
+    world.no_dns = false
+    assert(certs:load())
+    wiki:close()
+  end)
+end
+
+--- A name the map does not list yet, as a Service's before control
+--- names the node its host, is asked for again.
+local function test_a_name_not_yet_listed_is_tried_again(tmp: string)
+  local world = new_world()
+  world.certs = true
+  local wiki = Tailnet.new(options(world, "wiki", 1))
+  local certs = wiki:certs({
+    domain = "svc.example.ts.net", dir = tmp .. "/certs", directory = acme_fixture.BASE .. "/directory",
+    pause = acme_fixture.no_pause, settle_ns = 0, ca_classical = true,
+  })
+  Poll.run(function()
+    assert(wiki:up(WAIT))
+    local loaded, why = certs:load()
+    assert(not loaded and why:find("none of the node's names", 1, true) ~= nil, why)
+    assert(certs:tries_again(), "a name not yet listed was not asked again")
+    wiki:close()
+  end)
 end
 
 --- whois names a node by an address with a port or without, a tagged

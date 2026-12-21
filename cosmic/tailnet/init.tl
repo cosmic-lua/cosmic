@@ -1428,9 +1428,13 @@ local class Node is WebTailnet.Node
   --- Each load serves the one kept in `opts.dir` while it is valid, and
   --- otherwise has Let's Encrypt issue one by dns-01, whose TXT record
   --- control publishes for the node; the server that holds it renews
-  --- it. A load fails, saying what to do, where the node is not up, the
-  --- tailnet gives it no name to certify (HTTPS certificates off), or
-  --- there is no directory to keep it in.
+  --- it. A first load is tried again where control did not publish the
+  --- record, the CA did not answer or its check failed
+  --- ([`Acme.Auto.again`]), or `opts.domain` is not yet among the map's
+  --- names, as a Service's is until control lists the node as its host.
+  --- One fails for good, saying what to do, where the node is not up,
+  --- the tailnet gives it no name to certify (HTTPS certificates off),
+  --- or there is no directory to keep it in.
   -- TODO: a wildcard certificate (`*.<name>`), which tailscaled gets
   -- where the map grants the dns-subdomain-resolve capability; waits on
   -- a caller that serves a node's subdomains.
@@ -1447,7 +1451,19 @@ local class Node is WebTailnet.Node
     -- One issuer per name: a renamed node (another CertDomains) gets
     -- another, kept in its own directory.
     local issuers: mut {string: Acme.Auto} = {}
+    -- The issuer the last load asked; nil where it got to none.
+    local asked: Acme.Auto? = nil
+    -- Whether the last load found `opts.domain` not yet among the map's
+    -- names: a Service's name joins them once control lists the node
+    -- as its host, which a map after the first may do.
+    local unlisted = false
+    local function again(): boolean
+      local auto = asked
+      return unlisted or (auto ~= nil and auto.again())
+    end
     return Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
+      asked = nil
+      unlisted = false
       if self.map == nil then
         return nil, "tailnet: the node is not up: certs reads its name from the map, so bring it up first " ..
           "(node:up() in the app's lifespan)"
@@ -1463,6 +1479,7 @@ local class Node is WebTailnet.Node
         if d == domain then listed = true end
       end
       if not listed then
+        unlisted = true
         return nil, ("tailnet: %s is none of the node's names to certify: %s"):format(domain,
           table.concat(domains, ", "))
       end
@@ -1492,8 +1509,9 @@ local class Node is WebTailnet.Node
         })
         issuers[domain] = auto
       end
+      asked = auto
       return auto.source(min_validity_ns)
-    end, { alpn = o.alpn, classical = o.classical, clients = o.clients })
+    end, { again = again, alpn = o.alpn, classical = o.classical, clients = o.clients })
   end
 
   --- Datagrams this node dropped, unsent, to keep to the rate each DERP

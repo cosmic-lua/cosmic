@@ -10,6 +10,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local Test = require("cosmic.test")
 local Tailnet = require("cosmic.web.tailnet")
@@ -144,6 +145,76 @@ local function test_a_source_that_fails_fails_the_serve()
     on_ready = function(_: {Net.Address}, server: Net.Server) server:stop() end,
   }
   assert(not ok and tostring(why) == "no certificate yet", tostring(why))
+end
+
+--- A first load that a later one may mend is tried again: the server
+--- listens, tells `on_error`, and is ready once it has the pair, with a
+--- `clear` listener beside it or none, and at a `listening` acceptor.
+local function test_a_first_load_that_may_pass_later_is_tried_again(tmp: string)
+  local none: {Net.Address} = {}
+  local clears: {{Net.Address}} = { none, { Net.tcp("127.0.0.1", 0) }, none }
+  for i, clear in ipairs(clears) do
+    local given = i == 3
+    local calls = 0
+    local troubles: mut {string} = {}
+    local listened_at = 0
+    local said = ""
+    assert(Server.serve{
+      listeners = if given then none else { Net.tcp("127.0.0.1", 0) } end,
+      listening = if given then { assert(Net.listen(Net.tcp("127.0.0.1", 0))) } else nil end,
+      clear = clear,
+      tls = Tls.certs(function(_?: integer): {Tls.Pair}?, string
+        calls = calls + 1
+        if calls <= 2 then return nil, "the CA timed out" end
+        return { A }, ""
+      end, { retry_ns = Clock.ms(1), again = function(): boolean return true end }),
+      handle = settled,
+      on_error = function(trouble: string) troubles[#troubles + 1] = trouble end,
+      on_listen = function(_: {Net.Address}, _: Net.Server) listened_at = calls end,
+      on_ready = function(addresses: {Net.Address}, server: Net.Server)
+        said = fetched(tmp, assert(Array.at(addresses, 1).port), { "localhost" })
+        server:stop()
+      end,
+    })
+    assert(calls == 3 and listened_at < 3, tostring(calls) .. " " .. tostring(listened_at))
+    assert(#troubles == 2 and troubles[1] == "no certificate to serve yet, trying again: the CA timed out",
+      table.concat(troubles, "; "))
+    assert(said == "200 TLSv1.3 X25519MLKEM768 localhost", said)
+  end
+end
+
+--- A stop while the server waits to try again ends it cleanly, never
+--- ready; and a later failure for good fails the serve.
+local function test_a_stop_or_a_failure_for_good_ends_the_tries()
+  local ready = false
+  local on_ready = function(_: {Net.Address}, server: Net.Server)
+    ready = true
+    server:stop()
+  end
+  local began = Clock.monotonic_ns()
+  assert(Server.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    tls = Tls.certs(function(_?: integer): {Tls.Pair}?, string return nil, "not yet" end,
+      { again = function(): boolean return true end }),
+    handle = settled, on_error = function(_: string) end, on_ready = on_ready,
+    on_listen = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        local _, _ = Clock.sleep(Clock.ms(5))
+        server:stop()
+      end)
+    end,
+  })
+  assert(not ready and Clock.monotonic_ns() - began < Clock.seconds(30))
+  local calls = 0
+  local ok, why = Server.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    tls = Tls.certs(function(_?: integer): {Tls.Pair}?, string
+      calls = calls + 1
+      return nil, "try " .. tostring(calls)
+    end, { retry_ns = Clock.ms(1), again = function(): boolean return calls == 1 end }),
+    handle = settled, on_error = function(_: string) end, on_ready = on_ready,
+  }
+  assert(not ok and tostring(why) == "try 2" and not ready, tostring(why))
 end
 
 --- [`Web.serve`] with `tls` serves the app over HTTPS, and a request's
