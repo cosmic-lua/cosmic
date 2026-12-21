@@ -1402,7 +1402,7 @@ local class Node is WebTailnet.Node
           return true
         end
       end
-      local waited, why = self.ready:wait(math.max(until_ns - Clock.monotonic_ns(), 0))
+      local waited, why = self.ready:wait(Clock.left(until_ns))
       if waited == nil then
         if why.kind == "cancelled" then return nil, why end
         local sock_now, map_now = self.sock, self.map

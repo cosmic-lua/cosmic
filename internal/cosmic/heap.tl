@@ -1,5 +1,5 @@
---- A binary min-heap of timers, shared by [`cosmic.poll`]'s waits and [`cosmic.netstack`]'s connection timers. The
---- heap is a map by slot, 1 to a size its caller keeps, and `before(a, b)` says whether `a` comes out before `b`.
+--- A binary min-heap. The heap is a map by slot, 1 to a size its caller keeps, and `before(a, b)` says whether `a`
+--- comes out before `b`; items neither comes before come out in no set order.
 
 local record Heap
 end

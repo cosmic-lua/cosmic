@@ -372,7 +372,7 @@ local class Device
   mut depth: integer
   --- Internal: whether it is making the callbacks owed.
   mut flushing: boolean
-  --- Internal: what wakes [`run`] early.
+  --- Internal: the timer loop [`run`] runs, which a newly armed timer wakes.
   ticker: Tickers.Ticker
   --- Internal: whether [`close`] has run.
   mut closed: boolean
