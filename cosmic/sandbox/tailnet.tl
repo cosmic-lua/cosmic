@@ -12,6 +12,7 @@
 ---     -- { "100.64.0.3:5432", "[fd7a:115c:a1e0::3]:5432" }
 --- @public
 
+local Address = require("cosmic.relay.address")
 local Failure = require("cosmic.failure")
 local Grant = require("cosmic.relay.grant")
 local Ip = require("internal.cosmic.ip")
@@ -143,6 +144,105 @@ function tailnet.policy(merged: rules.Policy, source?: TsStatus.Source): (rules.
     end
   end
   return rules.with_connect(merged, tailnet.resolved(connect, assert(status)))
+end
+
+--- The targets of `connect` (a merged policy's, its tailnet targets
+--- resolved by [`tailnet.policy`]) that a tailnet node the start is given
+--- connects to, rather than the relay: each whose host is an address of a
+--- peer in `status` (the node's), or a peer's MagicDNS name
+--- (`db.tail1234.ts.net:5432`). The node's own name, an address outside
+--- Tailscale's ranges and a bare name (`db:5432`, a DNS name of the
+--- host's network) go through the relay as any target does.
+--- An address of Tailscale's ranges that is no peer's is
+--- [`tailnet.stray`]'s.
+--- @param connect {string} The targets
+--- @param status TsStatus.Status The node's status
+--- @return {string} The targets routed, in canonical text
+function tailnet.routed(connect: {string}, status: TsStatus.Status): {string}
+  local out: mut {string} = {}
+  for _, text in ipairs(connect) do
+    local parsed, _ = Grant.parse(text)
+    if parsed ~= nil and parsed.kind ~= "any" then
+      local port = if parsed.port == 0 then 1 else parsed.port end
+      local found = tailnet.peer_address(status, parsed.host)
+      if found ~= nil and tailnet_target(found, tostring(port)) ~= nil then
+        out[#out + 1] = parsed.text
+      end
+    end
+  end
+  return out
+end
+
+--- The targets of `connect` whose host is a numeric address of
+--- Tailscale's ranges (100.64.0.0/10, fd7a:115c:a1e0::/48) that no peer
+--- in `status` has now: the node's own, or one a peer had when a tag was
+--- resolved and has since left. A start given a node refuses them,
+--- rather than have the relay send them to the host's network, where
+--- that range may be a carrier's.
+--- @param connect {string} The targets
+--- @param status TsStatus.Status The node's status
+--- @return {string} The targets no peer has, in canonical text
+function tailnet.stray(connect: {string}, status: TsStatus.Status): {string}
+  local out: mut {string} = {}
+  for _, text in ipairs(connect) do
+    local parsed, _ = Grant.parse(text)
+    if parsed ~= nil and Address.parse(parsed.host) ~= nil and tailnet_target(parsed.host, "1") ~= nil and
+        tailnet.peer_address(status, parsed.host) == nil then
+      out[#out + 1] = parsed.text
+    end
+  end
+  return out
+end
+
+--- The address to connect to for `host` among the peers of `status`: a
+--- numeric `host` that is one of a peer's addresses, itself; a peer's
+--- MagicDNS name (lower case, no final dot), the peer's first address of
+--- Tailscale's ranges, IPv4 first. Nil for this node's own, and for any
+--- other.
+--- @param status TsStatus.Status The node's status
+--- @param host string A numeric address or a name
+--- @return string|nil The address
+function tailnet.peer_address(status: TsStatus.Status, host: string): string?
+  local bytes = Address.parse(host)
+  for _, peer in ipairs(status.peers) do
+    if bytes ~= nil then
+      for _, address in ipairs(peer.addresses) do
+        local theirs = Address.parse(address)
+        if theirs ~= nil and table.concat(theirs, ".") == table.concat(bytes, ".") then
+          return if tailnet_target(address, "1") ~= nil then host else nil end
+        end
+      end
+    elseif peer.dns_name:lower():gsub("%.$", "") == host:lower():gsub("%.$", "") then
+      local fallback: string? = nil
+      for _, address in ipairs(peer.addresses) do
+        if tailnet_target(address, "1") ~= nil then
+          if not address:find(":", 1, true) then return address end
+          fallback = fallback or address
+        end
+      end
+      return fallback
+    end
+  end
+  return nil
+end
+
+--- Whether `routed` ([`tailnet.routed`]'s) holds `host` at `port`, `host`
+--- as the relay asks for it: a numeric address, which a target names
+--- literally, or a name, in any case, with a final dot or not.
+--- @param routed {string} The routed targets
+--- @param host string The host asked for
+--- @param port integer The port asked for
+--- @return boolean Whether the target is routed
+function tailnet.routes(routed: {string}, host: string, port: integer): boolean
+  if Address.parse(host) ~= nil then return Address.granted(host, port, routed) end
+  local name = host:lower():gsub("%.$", "")
+  for _, text in ipairs(routed) do
+    local parsed, _ = Grant.parse(text)
+    if parsed ~= nil and parsed.kind == "name" and parsed.host == name and (parsed.port == 0 or parsed.port == port) then
+      return true
+    end
+  end
+  return false
 end
 
 --- `policy` with the `connect` of `merged`, the policy [`tailnet.policy`]

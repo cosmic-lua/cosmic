@@ -138,6 +138,8 @@ local cases: {string: function(at: integer, fd: integer)} = {
   connected = function(_: integer, fd: integer) local _, _ = socket.connected(fd) end,
   reset_on_close = function(_: integer, fd: integer) local _, _ = socket.reset_on_close(fd) end,
   shutdown = function(_: integer, fd: integer) local _, _ = socket.shutdown(fd, "both") end,
+  recv = function(_: integer, fd: integer) local _, _ = socket.recv(fd, 1) end,
+  unix_stream = function(_: integer, fd: integer) local _, _ = socket.unix_stream(fd) end,
   poll = function(_: integer, fd: integer) local _, _ = sys.poll({ fd }, { sys.POLLIN }, 0) end,
   restrict_self = function(_: integer, fd: integer)
     local _, _ = process.restrict_self({ grants = {}, promises = {}, rlimits = {} }, { fd })

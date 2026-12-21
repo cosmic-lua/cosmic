@@ -204,6 +204,14 @@ COSMIC_SYSCALL(accept, 1);
 COSMIC_SYSCALL(adopt, 1);
 
 /*
+ * --- Makes a pair of unix stream sockets connected to each other, each closed on exec and nonblocking, with no socket file: what one end writes the other reads. One end's descriptor passed to another process with `sendfds` connects that process to whoever keeps the other.
+ * ---@return {Socket}|nil pair the two ends, or nil on failure
+ * ---@return string error what went wrong, when pair is nil
+ * ---@return integer errno the error number, when pair is nil
+ */
+COSMIC_SYSCALL(pair, 0);
+
+/*
  * --- Starts connecting a new stream socket to an address, waiting for nothing: a caller waits until the socket is writable ([`Poll.writable`]) and then asks `connected`. It returns the socket once connected or while a TCP connection is being made. A unix one connects or fails at once: ECONNREFUSED where nothing listens at a socket file, ENOENT where there is no file, and, where its listener's backlog is full, EAGAIN on Linux and ECONNREFUSED on macOS, which cannot tell a busy listener from none; a caller that would wait for room asks again. Any other failure of the connect itself is returned at once, EAGAIN included (Linux's where it has no local port or other resource for the connection). A unix path too long to connect to whole is connected to from its directory, and raises where the process cannot return to its working directory after.
  * ---@param address Address where to connect
  * ---@return Socket|nil socket the socket, connected or connecting, closed on exec and nonblocking, or nil on failure
@@ -222,7 +230,7 @@ COSMIC_SYSCALL(start, 1);
 COSMIC_SYSCALL(connected, 1);
 
 /*
- * --- Sends what of `data` the socket takes now, from byte `from` through byte `to`, so a caller sending the rest after a partial send, or a span of a larger string, copies none of it. A peer that has gone fails with EPIPE rather than raising SIGPIPE.
+ * --- Sends what of `data` the socket takes now, from byte `from` through byte `to`, so a caller sending the rest after a partial send, or a span of a larger string, copies none of it. Never waits, even on a blocking socket (MSG_DONTWAIT). A peer that has gone fails with EPIPE rather than raising SIGPIPE.
  * ---@param fd integer the connected descriptor
  * ---@param data string the bytes to send
  * ---@param from? integer the first byte to send, from 1 (the default) to one past the last; any other raises
@@ -232,6 +240,25 @@ COSMIC_SYSCALL(connected, 1);
  * ---@return integer errno the error number, when sent is nil
  */
 COSMIC_SYSCALL(send, 4);
+
+/*
+ * --- Takes what has arrived on a connected stream socket, at most max_bytes bytes, without waiting even on a blocking socket (MSG_DONTWAIT): a socket another process handed over, which it may have left blocking, cannot hold this process's thread.
+ * ---@param fd integer the connected stream descriptor
+ * ---@param max_bytes integer the most bytes to take, from 1 to 65536
+ * ---@return string|nil data what arrived, "" once the peer has ended what it sends, or nil on failure: EAGAIN when nothing has arrived
+ * ---@return string error what went wrong, when data is nil
+ * ---@return integer errno the error number, when data is nil
+ */
+COSMIC_SYSCALL(recv, 2);
+
+/*
+ * --- Checks that a descriptor another process handed over is a Unix stream socket, and on macOS keeps a send to it from raising SIGPIPE (SO_NOSIGPIPE), which a socket made elsewhere need not have set. A non-Unix socket fails EAFNOSUPPORT, another socket kind EPROTOTYPE, and no socket ENOTSOCK.
+ * ---@param fd integer the handed-over descriptor
+ * ---@return boolean ok false when it is no Unix stream socket or the option cannot be set
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(unix_stream, 1);
 
 /*
  * --- Sends a batch of descriptor copies over a Unix stream socket. The caller retains ownership of its descriptors. The channel carries only batches sent with this call: one NUL marker byte and SCM_RIGHTS ancillary data per batch. A retained artifact descriptor or an alias of it raises. A closed descriptor fails EBADF; a non-Unix channel fails EAFNOSUPPORT, and another socket kind fails EPROTOTYPE. A peer gone fails EPIPE without SIGPIPE.

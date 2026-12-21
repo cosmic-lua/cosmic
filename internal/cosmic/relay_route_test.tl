@@ -1,0 +1,197 @@
+--- The route between a sandbox's relay and its starter
+--- (internal/cosmic/relay_route.tl), both ends in this process: the
+--- starter's `serve` on one end of a pair, the relay's `ask` on the
+--- other, and a server of the test's own as the target.
+
+local Clock = require("cosmic.clock")
+local Connection = require("internal.cosmic.connection")
+local Failure = require("cosmic.failure")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Route = require("internal.cosmic.relay_route")
+local type Stream = require("cosmic.stream")
+local Test = require("cosmic.test")
+local raw = require("internal.cosmic.socket")
+local sys = require("cosmic.sys")
+
+Test.policy{ loopback = { "127.0.0.1" } }
+
+--- An echo server on a port of 127.0.0.1, as a task of the run.
+local function echo_server(): Net.Listener, Poll.Task
+  local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local task = Poll.spawn(function()
+    while true do
+      local conn, _ = listener:accept()
+      if conn == nil then return end
+      Poll.spawn(function()
+        while true do
+          local data, _ = conn:read()
+          if data == nil or data == false then break end
+          local _, _ = conn:write(data)
+        end
+        local _, _ = conn:close()
+      end)
+    end
+  end)
+  return listener, task
+end
+
+--- A connection to `address`, as the route's dial gives it.
+local function connected(address: Net.Address, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+  local conn, failure = Net.connect(address, { timeout_ns = timeout_ns })
+  if conn == nil then return nil, failure end
+  local duplex: Stream.Duplex = conn
+  return duplex
+end
+
+--- Exactly `count` bytes of `conn`.
+local function exactly(conn: Net.Conn, count: integer): string
+  local got = ""
+  while #got < count do
+    local data, why = conn:read(count - #got)
+    assert(data is string, "the connection ended: " .. tostring(why))
+    got = got .. data
+  end
+  return got
+end
+
+--- A routed connection carries bytes both ways; a target the starter
+--- refuses is refused with its words; and the serving ends once the
+--- relay's end of the channel does.
+local function test_a_route_carries_what_the_starter_dials_and_refuses_the_rest()
+  Poll.run(function()
+    local listener, server = echo_server()
+    local pair = assert(raw.pair())
+    local starter, relay = assert(pair[1]), assert(pair[2])
+    local asked: mut {string} = {}
+    local serving = Poll.spawn(function()
+      Route.serve(starter:fd(), function(host: string, port: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+        local seen = host .. " " .. tostring(port)
+        asked[#asked + 1] = seen
+        assert(timeout_ns <= Clock.seconds(30), "the starter caps the wait")
+        if host ~= "db.tail1234.ts.net" then return nil, Failure.new("not routed: " .. host) end
+        return connected(listener.address, timeout_ns)
+      end)
+    end)
+    local socket, why = Route.ask(relay:fd(), "db.tail1234.ts.net", 5432, Clock.seconds(5))
+    assert(socket ~= nil, why)
+    local conn = Connection.new(socket, nil)
+    assert(conn:write("ping"))
+    assert(exactly(conn, 4) == "ping")
+    assert(conn:write("pong"))
+    assert(exactly(conn, 4) == "pong")
+    local _, _ = conn:close()
+    local none, refused = Route.ask(relay:fd(), "other.example", 22, Clock.seconds(5))
+    assert(none == nil and refused == "not routed: other.example", refused)
+    local spaced, spaced_why = Route.ask(relay:fd(), "a b", 1, Clock.seconds(5))
+    assert(spaced == nil and spaced_why:find("no single word", 1, true) ~= nil, spaced_why)
+    assert(table.concat(asked, ",") == "db.tail1234.ts.net 5432,other.example 22", table.concat(asked, ","))
+    assert(relay:close())
+    local joined, _ = serving:join()
+    assert(joined, "the serving ends with the relay's end")
+    assert(starter:close())
+    server:cancel()
+    assert(listener:close())
+  end)
+end
+
+--- A malformed request is answered `no`, and the end closed; the starter
+--- goes on serving.
+local function test_a_malformed_request_is_refused()
+  Poll.run(function()
+    local channel = assert(raw.pair())
+    local starter, relay = assert(channel[1]), assert(channel[2])
+    local serving = Poll.spawn(function()
+      Route.serve(starter:fd(), function(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
+        error("a malformed request is not dialled")
+      end)
+    end)
+    local ends = assert(raw.pair())
+    local mine, theirs = assert(ends[1]), assert(ends[2])
+    assert(raw.sendfds(relay:fd(), { theirs:fd() }))
+    assert(theirs:close())
+    local _, _ = require("cosmic.sys").write(mine:fd(), "db 99999 1\n")
+    assert(Poll.readable(mine:fd(), Clock.seconds(5)))
+    local answer = ""
+    while not answer:find("\n", 1, true) do
+      assert(Poll.readable(mine:fd(), Clock.seconds(5)))
+      local data = require("cosmic.sys").read(mine:fd(), 100)
+      if data == nil or data == "" then break end
+      answer = answer .. data
+    end
+    assert(answer == "no route: the request is malformed\n", answer)
+    assert(mine:close())
+    assert(relay:close())
+    assert(serving:join())
+    assert(starter:close())
+  end)
+end
+
+--- An end the relay left blocking, which sends nothing, holds no thread:
+--- the starter waits on it as on any, and answers the next request; a
+--- descriptor that is no Unix stream socket (a pipe's end) is closed
+--- unanswered. Once the channel ends, every connection carried is
+--- closed.
+local function test_a_blocking_or_foreign_end_holds_nothing()
+  Poll.run(function()
+    local listener, server = echo_server()
+    local channel = assert(raw.pair())
+    local starter, relay = assert(channel[1]), assert(channel[2])
+    local serving = Poll.spawn(function()
+      Route.serve(starter:fd(), function(_: string, _: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+        return connected(listener.address, timeout_ns)
+      end)
+    end)
+    local held = assert(raw.pair())
+    local silent, blocking = assert(held[1]), assert(held[2])
+    assert(sys.set_nonblocking(blocking:fd(), false))
+    assert(raw.sendfds(relay:fd(), { blocking:fd() }))
+    assert(blocking:close())
+    local pipe = assert(sys.pipe())
+    assert(sys.set_nonblocking(pipe.reader, true))
+    assert(raw.sendfds(relay:fd(), { pipe.writer }))
+    local conn = Connection.new(assert(Route.ask(relay:fd(), "db", 5432, Clock.seconds(5))), nil)
+    assert(conn:write("ping"))
+    assert(exactly(conn, 4) == "ping")
+    -- The pipe's end was closed: its reader sees the end.
+    assert(sys.close(pipe.writer))
+    assert(Poll.readable(pipe.reader, Clock.seconds(5)))
+    assert(sys.read(pipe.reader, 1) == "")
+    assert(sys.close(pipe.reader))
+    -- The relay ends: the carried connection is closed with the serving.
+    assert(relay:close())
+    assert(serving:join())
+    conn:set_timeout(Clock.seconds(5))
+    assert(conn:read(1) == false, "the starter closed what it carried")
+    local _, _ = conn:close()
+    assert(silent:close())
+    assert(starter:close())
+    server:cancel()
+    assert(listener:close())
+  end)
+end
+
+--- A routed connection outlives the dial's timeout: the time a dial was
+--- given holds the connecting alone, not each later read.
+local function test_a_routed_connection_idles_past_the_dial_timeout()
+  Poll.run(function()
+    local listener, server = echo_server()
+    local channel = assert(raw.pair())
+    local starter, relay = assert(channel[1]), assert(channel[2])
+    local serving = Poll.spawn(function()
+      Route.serve(starter:fd(), function(_: string, _: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+        return connected(listener.address, timeout_ns)
+      end)
+    end)
+    local conn = Connection.new(assert(Route.ask(relay:fd(), "db.tail1234.ts.net", 5432, Clock.ms(200))), nil)
+    assert(Clock.sleep(Clock.ms(600)))
+    assert(conn:write("late"))
+    assert(exactly(conn, 4) == "late")
+    local _, _ = conn:close()
+    assert(relay:close())
+    assert(serving:join())
+    assert(starter:close())
+    server:cancel()
+    assert(listener:close())
+  end)
+end

@@ -1739,3 +1739,37 @@ end
 local function test_a_key_expiry_passed_on_controls_clock_renews_the_key()
   renewed_while_running("ahead", "auth,auth,expired,auth")
 end
+
+--- A node reports its status as tailscaled's client does, from its map,
+--- so that what takes a status source (a sandbox's tailnet targets)
+--- takes the node: its peers with their tags and owners, and the
+--- MagicDNS suffix.
+local function test_a_node_reports_its_status_from_its_map()
+  local world = new_world()
+  Poll.run(function()
+    local a = Tailnet.new(options(world, "a", 1))
+    local before = assert(a:status())
+    assert(before.backend_state == "Starting" and #before.peers == 0, before.backend_state)
+    assert(a:up(WAIT))
+    local b = assert(Tailnet.start(options(world, "b", 2, { tags = { "tag:server" } }), WAIT))
+    local deadline = Clock.monotonic_ns() + WAIT
+    while a:lookup("b") == nil and Clock.monotonic_ns() < deadline do
+      local _, _ = Clock.sleep(Clock.ms(10))
+    end
+    local status = assert(a:status())
+    assert(status.backend_state == "Running" and status.magic_dns_suffix == "example.ts.net", status.magic_dns_suffix)
+    local own = assert(status.self)
+    assert(own.dns_name == "a.example.ts.net" and own.addresses[1] == "100.64.0.1", own.dns_name)
+    assert(#status.peers == 1, tostring(#status.peers))
+    local peer = assert(status.peers[1])
+    assert(peer.dns_name == "b.example.ts.net" and peer.tags[1] == "tag:server", peer.dns_name)
+    assert(table.concat(peer.addresses, ",") == "100.64.0.2,fd7a:115c:a1e0::2", table.concat(peer.addresses, ","))
+    local owner = assert(status.users[peer.user_id])
+    assert(owner.login_name == "bob@example.com", owner.login_name)
+    local resolved = require("cosmic.sandbox.tailnet").resolved({ "tag:server:80" }, status)
+    assert(table.concat(resolved, ",") == "100.64.0.2:80,[fd7a:115c:a1e0::2]:80", table.concat(resolved, ","))
+    b:close()
+    a:close()
+    assert(assert(a:status()).backend_state == "Stopped")
+  end)
+end
