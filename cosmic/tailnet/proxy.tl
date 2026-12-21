@@ -29,6 +29,8 @@
 --- tailnet. `GET /proxy.pac` asked of the proxy itself, not through it,
 --- gets [`Options.pac`]: a PAC file that sends the tailnet's names and
 --- addresses to the proxy and the rest direct.
+--- `GET /status` gets [`Options.status`]: how the tailnet is reached
+--- ([`Proxy.report`]).
 ---
 --- With [`Options.password`] every connection presents it before
 --- anything else: a CONNECT or plain request as the password of a Basic
@@ -55,6 +57,7 @@ local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local String = require("cosmic.string")
 local type Tailnet = require("cosmic.tailnet")
+local type TsNode = require("cosmic.tailscale.node")
 local Wire = require("internal.cosmic.relay_wire")
 
 local record Proxy
@@ -98,8 +101,29 @@ local record Proxy
     --- Where a line goes for each connection refused or failed, never
     --- holding a credential; nil for none.
     log?: function(line: string)
+    --- The status page served at `GET /status` ([`Proxy.report`]), behind
+    --- the password where there is one; nil for none.
+    status?: function(): string
+    --- What the proxy has done, counted across its connections: one
+    --- [`Stats`] given to each [`Proxy.serve`]; nil to count nothing.
+    stats?: Stats
     --- The waits' lengths.
     timeouts?: Timeouts
+  end
+
+  --- What a proxy has done, which [`Proxy.serve`] counts as it goes.
+  record Stats
+    --- Tunnels open now.
+    mut open: integer
+    --- Tunnels made in all.
+    mut served: integer
+    --- Requests refused, or whose target could not be reached, as the
+    --- log tells them: not a request yet to send its password.
+    mut refused: integer
+    --- Bytes carried from clients to targets.
+    mut up: integer
+    --- Bytes carried from targets back to clients.
+    mut down: integer
   end
 end
 
@@ -163,9 +187,12 @@ function Proxy.suffix(node: Tailnet.Node): string
 end
 
 --- A PAC file that sends to the proxy at `proxy` (`127.0.0.1:1080`) a
---- request to a name under `suffix` (`example.ts.net`; none where "")
---- or to an address of the tailnet, written as a number, and every
---- other request direct. It never resolves a name: a browser's
+--- request to a name under `suffix` (`example.ts.net`; none where ""),
+--- to a name of one label (`hub`, which the proxy looks up under the
+--- tailnet's suffix as it dials), or to an address of the tailnet,
+--- written as a number, and every other request direct. A name of one
+--- label the tailnet lacks, an intranet's, so reaches the proxy, which
+--- refuses it; `localhost` goes direct. It never resolves a name: a browser's
 --- `isInNet` would look up every host it is asked of.
 function Proxy.pac(proxy: string, suffix: string): string
   local lines: mut {string} = {
@@ -177,6 +204,9 @@ function Proxy.pac(proxy: string, suffix: string): string
     lines[#lines + 1] = ("  if (host === %q || dnsDomainIs(host, %q)) return %q;"):format(quoted, "." .. quoted,
       "PROXY " .. proxy)
   end
+  -- Neither `localhost` nor an IPv6 address, which has no dot either.
+  lines[#lines + 1] = ("  if (isPlainHostName(host) && host !== \"localhost\" && host.indexOf(\":\") < 0) return %q;")
+    :format("PROXY " .. proxy)
   lines[#lines + 1] = ("  if (/^100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.[0-9]+\\.[0-9]+$/.test(host)) return %q;")
     :format("PROXY " .. proxy)
   lines[#lines + 1] = ("  if (/^\\[?fd7a:115c:a1e0:/.test(host)) return %q;"):format("PROXY " .. proxy)
@@ -185,11 +215,93 @@ function Proxy.pac(proxy: string, suffix: string): string
   return table.concat(lines, "\n") .. "\n"
 end
 
+--- `n` bytes in words: `512 B`, `1.5 KB`, `20.0 MB`.
+local function bytes(n?: integer): string
+  if n == nil then return "-" end
+  if n < 1024 then return tostring(n) .. " B" end
+  if n < 1024 * 1024 then return ("%.1f KB"):format(n / 1024) end
+  if n < 1024 * 1024 * 1024 then return ("%.1f MB"):format(n / (1024 * 1024)) end
+  return ("%.1f GB"):format(n / (1024 * 1024 * 1024))
+end
+
+--- How long a status page waits for each peer's pong.
+local PING_NS <const> = Clock.seconds(2)
+
+--- The proxy's status page, as text: `node` itself (its name, addresses,
+--- home DERP region, state and health), what `stats` counted, and each
+--- peer, the peers WireGuard holds a session with first: the path its
+--- datagrams take (`direct ip:port`, or `derp <region>` through its
+--- home region; `idle, home derp <region>` with no session), a round
+--- trip measured now by a disco ping and the path its pong came by (of
+--- the peers with a session alone, all at once, each waiting at most
+--- 2 s: `-` where none came; a direct pong may move the peer's path
+--- there), the bytes received from it and sent to it, and its last
+--- handshake. Runs in a task of [`Poll.run`].
+function Proxy.report(node: Tailnet.Node, stats?: Proxy.Stats): string
+  local status = node:status()
+  if status == nil then return "no status\n" end
+  local lines: mut {string} = {}
+  local own = status.self
+  local name = if own ~= nil then own.dns_name else "?" end
+  local home = if own ~= nil and own.relay ~= "" then own.relay else "none yet" end
+  lines[#lines + 1] = ("%s %s, %s, home DERP region %s"):format(name, table.concat(status.addresses, " "),
+    status.backend_state, home)
+  lines[#lines + 1] = "health: " .. (if #status.health == 0 then "ok" else table.concat(status.health, "; ") end)
+  if stats ~= nil then
+    lines[#lines + 1] = ("proxy: tunnels open %d, made %d, refused or failed %d; up %s, down %s"):format(stats.open,
+      stats.served, stats.refused, bytes(stats.up), bytes(stats.down))
+  end
+  local peers: mut {TsNode.Peer} = {}
+  for _, p in ipairs(status.peers) do
+    peers[#peers + 1] = p
+  end
+  table.sort(peers, function(a: TsNode.Peer, b: TsNode.Peer): boolean
+    if a.active ~= b.active then return a.active end
+    return a.dns_name < b.dns_name
+  end)
+  -- Each peer with a session is pinged in a task of its own, so the page
+  -- waits for the slowest alone.
+  local rtt: mut {string: string} = {}
+  local pings: mut {Poll.Task} = {}
+  for _, p in ipairs(peers) do
+    local address = p.addresses[1]
+    if p.active and address ~= nil then
+      pings[#pings + 1] = Poll.spawn(function()
+        local pong, _ = node:ping(address, PING_NS)
+        if pong ~= nil then
+          local via = if pong.endpoint ~= nil then "direct" else "derp" end
+          rtt[p.id] = ("%d ms %s"):format(pong.latency_ns // Clock.ms(1), via)
+        end
+      end)
+    end
+  end
+  for _, task in ipairs(pings) do
+    local _, _ = task:join()
+  end
+  lines[#lines + 1] = ""
+  lines[#lines + 1] = ("%-40s %-6s %-26s %-14s %-10s %-10s %s"):format("peer", "online", "path", "rtt", "received",
+    "sent", "handshake")
+  for _, p in ipairs(peers) do
+    local path = "-"
+    if p.direct ~= "" then
+      path = "direct " .. p.direct
+    elseif p.relay ~= "" then
+      path = (if p.active then "derp " else "idle, home derp " end) .. p.relay
+    end
+    local ping = if p.active then rtt[p.id] or "-" else "" end
+    lines[#lines + 1] = ("%-40s %-6s %-26s %-14s %-10s %-10s %s"):format(p.dns_name, if p.online then "yes" else "no" end,
+      path, ping, bytes(p.rx_bytes), bytes(p.tx_bytes), p.last_handshake or "-")
+  end
+  return table.concat(lines, "\n") .. "\n"
+end
+
 --- One connection's settings, each chosen.
 local record Run
   dial: Proxy.Dial
   digest?: string
   pac?: function(): string
+  status?: function(): string
+  stats: Proxy.Stats
   log: function(line: string)
   head: integer
   connect: integer
@@ -244,7 +356,8 @@ end
 local function carry(run: Run, client: Net.Conn, far: Net.Conn, first: string, answer?: Wire.ResponseCloser)
   local stamp = Clock.monotonic_ns()
   local over = false
-  local function pump(from: Net.Conn, to: Net.Conn, rewrite?: Wire.ResponseCloser)
+  local stats = run.stats
+  local function pump(from: Net.Conn, to: Net.Conn, up: boolean, rewrite?: Wire.ResponseCloser)
     while not over do
       local left = run.idle - (Clock.monotonic_ns() - stamp)
       if left <= 0 then
@@ -278,24 +391,28 @@ local function carry(run: Run, client: Net.Conn, far: Net.Conn, first: string, a
           over = true
           return
         end
+        if up then stats.up = stats.up + #out else stats.down = stats.down + #out end
       end
     end
   end
   if first ~= "" and not send(far, first, run.idle) then return end
+  stats.up = stats.up + #first
+  stats.open, stats.served = stats.open + 1, stats.served + 1
   local down = Poll.spawn(function()
-    pump(far, client, answer)
+    pump(far, client, false, answer)
     -- One side failing ends the other's wait, a write to the far side too.
     if over then
       local _, _ = client:close()
       local _, _ = far:close()
     end
   end)
-  pump(client, far)
+  pump(client, far, true)
   if over then
     local _, _ = far:close()
     local _, _ = client:close()
   end
   local _, _ = down:join()
+  stats.open = stats.open - 1
 end
 
 --- Ends a refused connection after its reply: the client's side is shut
@@ -324,15 +441,53 @@ local function failed(why: Failure): integer, Wire.SocksReply
   return 502, "host_unreachable"
 end
 
---- The PAC file's reply.
-local function pac_reply(body: string): string
-  return ("HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\n" ..
-    "Content-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n%s"):format(#body, body)
+--- A reply of the proxy's own page, `body` of type `kind`.
+local function page_reply(kind: string, body: string): string
+  return ("HTTP/1.1 200 OK\r\nContent-Type: %s\r\n" ..
+    "Content-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n%s"):format(kind, #body, body)
 end
 
 --- The reply refusing a request with no (or a wrong) credential.
 local AUTH_REPLY <const> = "HTTP/1.1 407 Proxy Authentication Required\r\n" ..
   "Proxy-Authenticate: Basic realm=\"cosmic tailnet proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+
+--- The reply asking a browser for the password before the status page,
+--- which it asks of the proxy as of a server, not through it.
+local STATUS_AUTH_REPLY <const> = "HTTP/1.1 401 Unauthorized\r\n" ..
+  "WWW-Authenticate: Basic realm=\"cosmic tailnet proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+
+--- The whole head of a request whose first bytes, `seen`, are read: read
+--- on until its empty line, at most CHUNK bytes, before `deadline`; nil
+--- where it does not end so.
+local function read_head(conn: Net.Conn, seen: string, deadline: integer): string?
+  local head = seen
+  while head:find("\r\n\r\n", 1, true) == nil do
+    if #head > CHUNK then return nil end
+    local data, _ = read_before(conn, deadline)
+    if data == nil then return nil end
+    head = head .. data
+  end
+  return head
+end
+
+--- Whether `host`, a Host header, names this machine by number or as
+--- `localhost`: no name a page elsewhere could rebind.
+local function local_host(host?: string): boolean
+  if host == nil then return false end
+  local name = host:lower():match("^%[([%x:.]+)%]") or host:lower():gsub(":%d+$", "")
+  return name == "localhost" or Packet.address(name) ~= nil
+end
+
+--- The value of the header `name` (lower case) in `head`; nil where it
+--- has none.
+local function header_of(head: string, name: string): string?
+  for line in head:gmatch("([^\r\n]*)\r\n") do
+    if line == "" then break end
+    local key, value = line:match("^([^:]+):%s*(.-)%s*$")
+    if key ~= nil and Wire.lower(key) == name then return value end
+  end
+  return nil
+end
 
 --- Serves an HTTP connection whose first bytes are `first`.
 local function serve_http(run: Run, conn: Net.Conn, first: string)
@@ -362,9 +517,40 @@ local function serve_http(run: Run, conn: Net.Conn, first: string)
     if request.status ~= "more" then break end
   end
   if request.status == "refused" then
-    -- The proxy's own page: asked of it, not through it.
-    if run.pac ~= nil and all:find("^GET /proxy%.pac[ ?]") ~= nil then
-      local _ = send(conn, pac_reply(assert(run.pac)()), Clock.seconds(5))
+    -- The proxy's own pages: asked of it, not through it.
+    local page = all:match("^GET (/[%w._-]*)[ ?]")
+    if page == "/proxy.pac" and run.pac ~= nil then
+      local _ = send(conn, page_reply("application/x-ns-proxy-autoconfig", assert(run.pac)()), Clock.seconds(5))
+      close_refused(conn)
+      return
+    end
+    if page == "/status" and run.status ~= nil then
+      local head = read_head(conn, all, deadline)
+      if head == nil then
+        run.log("refused a status request whose head did not end in time or in 16 KB")
+        local _ = send(conn, Wire.connect_refusal(431, "the request's head did not end in time or in 16 KB"),
+          Clock.seconds(1))
+        close_refused(conn)
+        return
+      end
+      -- A page of another site that rebinds its name to this address must
+      -- not read the page: it is served to a numeric host or localhost alone.
+      if not local_host(header_of(head, "host")) then
+        run.log("refused a status request for another host")
+        local _ = send(conn, Wire.connect_refusal(421, "the status page is served at 127.0.0.1 alone"), Clock.seconds(1))
+        close_refused(conn)
+        return
+      end
+      if run.digest ~= nil then
+        local given = basic_password(header_of(head, "authorization"))
+        if given == nil or not is_password(run, given) then
+          if given ~= nil then run.log("refused the status page a wrong credential") end
+          local _ = send(conn, STATUS_AUTH_REPLY, Clock.seconds(1))
+          close_refused(conn)
+          return
+        end
+      end
+      local _ = send(conn, page_reply("text/plain; charset=utf-8", assert(run.status)()), Clock.seconds(5))
       close_refused(conn)
       return
     end
@@ -379,7 +565,8 @@ local function serve_http(run: Run, conn: Net.Conn, first: string)
   if run.digest ~= nil then
     local password = basic_password(request.authorization)
     if password == nil or not is_password(run, password) then
-      run.log("refused a request with no or a wrong credential")
+      -- A client sends its credential once asked: no news until it is wrong.
+      if password ~= nil then run.log("refused a request with a wrong credential") end
       local _ = send(conn, AUTH_REPLY, Clock.seconds(1))
       close_refused(conn)
       return
@@ -514,8 +701,15 @@ function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
     error("tailnet proxy: a password is 1 to 255 bytes", 2)
   end
   local t = opts.timeouts or {}
+  local stats: Proxy.Stats = opts.stats or { open = 0, served = 0, refused = 0, up = 0, down = 0 }
+  local log = opts.log
   local run: Run = {
-    dial = opts.dial, pac = opts.pac, log = opts.log or function(_: string) end,
+    dial = opts.dial, pac = opts.pac, status = opts.status, stats = stats,
+    -- Every line the proxy logs is of a refusal or a failure.
+    log = function(line: string)
+      stats.refused = stats.refused + 1
+      if log ~= nil then log(line) end
+    end,
     digest = if password ~= nil then Hash.sha256(password) else nil end,
     head = t.head or HEAD_NS, connect = t.connect or CONNECT_NS, idle = t.idle or IDLE_NS,
   }

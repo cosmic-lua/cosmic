@@ -649,6 +649,7 @@ local record Extra
   under_load?: integer
   followup_ns?: integer
   sock?: function(Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
+  log?: function(line: string)
 end
 
 local function options(world: World, hostname: string, user: integer, extra?: Extra): Tailnet.Options
@@ -659,7 +660,10 @@ local function options(world: World, hostname: string, user: integer, extra?: Ex
     hostname = hostname, auth_key = e.auth_key or GOOD_KEY, on_login_url = e.on_login_url,
     control_url = e.control_url or "https://control.test", state = state or Store.memory(), ephemeral = state == nil,
     under_load = e.under_load, followup_ns = e.followup_ns,
-    log = function(line: string) lines[#lines + 1] = line end,
+    log = function(line: string)
+      lines[#lines + 1] = line
+      if e.log ~= nil then e.log(line) end
+    end,
     control = function(o: Control.Options): (Control.Client) | (nil, Failure)
       if #world.registers > 0 and world.failed_connects > 0 then
         world.failed_connects = world.failed_connects - 1
@@ -803,6 +807,8 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
           got[#got + 1] = status
           local page = get(conn, "/", "wiki")
           got[#got + 1] = page
+          local report = Proxy.report(alice)
+          got[#got + 1] = report
           local out <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = WAIT }))
           assert(out:write("CONNECT 192.0.2.1:80 HTTP/1.1\r\n\r\n"))
           local refused, why = out:read()
@@ -818,7 +824,11 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
   }))
   assert(got[1] == "HTTP/1.1 200 Connection established", got[1])
   assert(got[2] == "alice@example.com alice-laptop.example.ts.net", got[2])
-  assert(got[3]!:find("^HTTP/1.1 403 ") ~= nil, got[3])
+  local report = got[3]!
+  assert(report:find("^alice%-laptop%.example%.ts%.net 100%.64%.0%.%d") ~= nil, report)
+  local line = report:match("\n(wiki%.example%.ts%.net [^\n]*)")
+  assert(line ~= nil and line:find(" derp one ", 1, true) ~= nil and line:find("%d ms ") ~= nil and line:find(" KB ", 1, true) ~= nil, line)
+  assert(got[4]!:find("^HTTP/1.1 403 ") ~= nil, got[4])
 end
 
 --- A node serves HTTPS at its ts.net name, as tsnet's ListenTLS: the
@@ -1111,15 +1121,18 @@ local function test_a_failed_followup_asks_again_with_the_same_key()
   local world = new_world()
   world.gone_followups = 1
   local urls: mut {string} = {}
+  local logged: mut {string} = {}
   Poll.run(function()
     local opts = options(world, "a", 1, {
       auth_key = "", on_login_url = function(url: string) urls[#urls + 1] = url end,
+      log = function(line: string) logged[#logged + 1] = line end,
     })
     local a = assert(Tailnet.start(opts, WAIT))
     assert(#a:addresses() == 2)
     a:close()
   end)
   assert(table.concat(urls, ",") == LOGIN_URL)
+  assert(not table.concat(logged, "\n"):find("410", 1, true), "the 410 of an approval is no news")
   assert(table.concat(world.registers, ",") == "none,followup,none", table.concat(world.registers, ","))
   assert(#world.known == 1)
 end
