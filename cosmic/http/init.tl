@@ -369,10 +369,11 @@ local record Http
   interface Options
     --- Request headers, name to value. A request sends `User-Agent: cosmic`
     --- unless a header here names its own `User-Agent`, in any case. An
-    --- empty or blank value is sent empty, but for a header the request
-    --- would add itself (`Accept`, `Accept-Encoding`, `Authorization`,
+    --- empty or blank value is sent empty, but a header the request may
+    --- add itself (`Accept`, `Accept-Encoding`, `Authorization`,
     --- `Content-Length`, `Content-Type`, `Expect`, `Proxy-Authorization`,
-    --- `Proxy-Connection`, `User-Agent`), where it sends none.
+    --- `Proxy-Connection`, `User-Agent`) is then not sent, and an empty
+    --- `Connection` neither.
     headers?: {string:string}
     --- Whether to follow redirects; true by default, false with `via`.
     follow?: boolean
