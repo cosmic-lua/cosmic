@@ -15,7 +15,8 @@
 # `logs` prints each container's log; `stop` removes them.
 #
 # The images are pinned by digest: a new headscale or tailscale is a
-# change of this file, tested by the run it starts.
+# change of this file, tested by a manual run of tailnet-interop.yml on its
+# branch (`gh workflow run tailnet-interop.yml --ref <branch>`).
 set -eu
 
 HEADSCALE=headscale/headscale@sha256:f549a444481d7ab0ad8b506a7ee43cadb00001a20fbaec34b56f8ccb136735e0 # v0.29.8
