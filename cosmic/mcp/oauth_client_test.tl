@@ -78,6 +78,8 @@ local record Seen
   mut root_resource?: string
   --- Whether the endpoint's own well-known URL serves the root metadata too.
   mut root_at_path?: boolean
+  --- The path a 401 names as `resource_metadata` in root mode (none where nil); the root metadata is served there.
+  mut named?: string
 end
 
 local function json_reply(status: integer, value: {string: Json.Value}): HttpServer.Reply
@@ -128,6 +130,9 @@ local function serving(base: string, seen: Seen): function(HttpServer.Request): 
     if root ~= nil and req.path == "/.well-known/oauth-protected-resource" then
       return json_reply(200, { resource = root, authorization_servers = { base } })
     end
+    if root ~= nil and req.path == seen.named then
+      return json_reply(200, { resource = root, authorization_servers = { base } })
+    end
     if root ~= nil and req.path == "/.well-known/oauth-protected-resource/mcp" then
       if seen.root_at_path == true then
         return json_reply(200, { resource = root, authorization_servers = { base } })
@@ -139,7 +144,9 @@ local function serving(base: string, seen: Seen): function(HttpServer.Request): 
       local headers = reply.headers
       local said = if headers ~= nil then headers["WWW-Authenticate"] else nil end
       if reply.status == 401 and said is string then
-        local bare = said:gsub('resource_metadata="[^"]*",?%s*', "")
+        local named = seen.named
+        local bare = if named ~= nil then said:gsub('resource_metadata="[^"]*"', 'resource_metadata="' .. base .. named .. '"')
+          else said:gsub('resource_metadata="[^"]*",?%s*', "") end
         return { status = 401, headers = { ["WWW-Authenticate"] = bare }, body = "" }
       end
       return reply
@@ -356,7 +363,7 @@ end
 
 --- Metadata at the origin's well-known URL names the origin: the client signs in and refreshes for that resource,
 --- as the metadata names it. A resource that is neither the endpoint nor its origin is refused, and so is the origin
---- named by metadata at the endpoint's own well-known URL.
+--- named by metadata at the endpoint's own well-known URL or at a URL a challenge names.
 local function test_a_client_takes_the_origin_as_the_resource_of_root_metadata()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
@@ -394,10 +401,15 @@ local function test_a_client_takes_the_origin_as_the_resource_of_root_metadata()
     local none, why = client(base .. "/mcp", { 0 }):call("read", {})
     assert(none == nil and why.message:find("is for", 1, true) ~= nil, "the endpoint's own metadata names the origin: " ..
         tostring(why))
+    seen.named = "/custom/metadata.json"
+    local named_none, named_why = client(base .. "/mcp", { 0 }):call("read", {})
+    assert(named_none == nil and named_why.message:find("is for", 1, true) ~= nil,
+      "metadata a challenge names elsewhere names the origin: " .. tostring(named_why))
   end))
 end
 
---- Metadata at the origin's well-known URL may name the origin with a trailing `/`.
+--- Metadata at the origin's well-known URL may name the origin with a trailing `/`, and a challenge may name that
+--- URL.
 local function test_a_client_takes_the_origin_with_a_slash_as_the_resource()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
@@ -407,6 +419,7 @@ local function test_a_client_takes_the_origin_with_a_slash_as_the_resource()
   }, function(address: Net.Address)
     local base = "http://127.0.0.1:" .. tostring(address.port)
     seen.root_resource = base .. "/"
+    seen.named = "/.well-known/oauth-protected-resource"
     handle = serving(base, seen)
     local said = assert(client(base .. "/mcp", { 0 }):call("read", {}))
     assert(assert(said.content[1]).text == "read for ada" and seen.signins == 1)
