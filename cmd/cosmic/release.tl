@@ -24,7 +24,7 @@
 --- been passed, or at its end, and fails rather than give part of it past
 --- 100 pages. A draft, a release not tagged `YYYYMMDD-<40 hex>`, and one
 --- missing any of the three assets or naming one twice, are passed over;
---- other assets a release holds are passed over, so a cosmic keeps
+--- other assets a release holds are ignored, so a cosmic keeps
 --- finding releases that hold more than it knows of.
 ---
 --- With no criterion the newest is picked. `--commit <hex>` keeps the
@@ -258,7 +258,7 @@ end
 
 --- The release `r` names, or nil when it is not a published release
 --- holding each required asset once, as ci/prerelease.tl publishes one;
---- other assets are passed over. It may be a prerelease or no longer one: promote.yml
+--- other assets are ignored. It may be a prerelease or no longer one: promote.yml
 --- makes the newest the latest release each week (ci/release_promote.tl).
 local function usable(r: Github.Release): verb.Release?
   local published = r.published_at

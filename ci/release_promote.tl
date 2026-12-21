@@ -10,7 +10,7 @@
 --- still being uploaded, or one a run gave up on), holding `cosmic`,
 --- `SHA256SUMS` and `source.json` once each, and every asset uploaded.
 --- Other assets (the host programs `cosmic-<system>`, or what a later
---- publish adds) are passed over, so a release from before them counts.
+--- publish adds) need not be there, so a release from before them counts.
 --- `publish` makes a release only from a ci run on main that tested all
 --- four legs and passed, so a candidate is a green one; a run still going
 --- has no release yet, and the newest published one is taken. The newest
