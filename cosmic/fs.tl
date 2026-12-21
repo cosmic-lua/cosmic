@@ -472,7 +472,13 @@ function Fs.positional_string(s: string): Fs.Positional
     size = #s,
     read_at = function(offset: integer, count: integer): (string) | (nil, Failure)
       if closed then return nil, shut() end
-      if offset >= #s or count <= 0 then return "" end
+      if offset < 0 then
+        local why = Failure.new("a read before the start")
+        if failure == nil then failure = why end
+        return nil, why
+      end
+      if count > #s - offset then count = #s - offset end
+      if count <= 0 then return "" end
       return s:sub(offset + 1, offset + count)
     end,
     sub = function(i: integer, j: integer): string
@@ -514,12 +520,12 @@ function Fs.positional(fd: integer, size: integer, what: string): Fs.Positional
   end
   local function read_at(offset: integer, count: integer): (string) | (nil, Failure)
     if closed then
-      local why = Failure.new(what .. ": the positional reader is closed", what)
+      local why = Failure.new("the positional reader is closed", what)
       fail(why)
       return nil, why
     end
     if offset < 0 then
-      local why = Failure.new(what .. ": a read before the start", what)
+      local why = Failure.new("a read before the start", what)
       fail(why)
       return nil, why
     end
@@ -1549,13 +1555,18 @@ end
 ---
 ---     local file = assert(Fs.open_read(path))
 ---     local magic = assert(Fs.take_at(file.fd, 4, 0, path))
+--- @param fd integer An open descriptor of the file
+--- @param count integer How many bytes to read
+--- @param offset integer Where to read from, 0 for the first byte
+--- @param what string What a failure names the file as: its path
+--- @return string The bytes
 function Fs.take_at(fd: integer, count: integer, offset: integer, what: string): (string) | (nil, Failure)
   local parts: mut {string} = {}
   local got = 0
   while got < count do
     local data, _, errno = sys.pread(fd, count - got, offset + got)
     if data == nil then return nil, Failure.system(errno, what) end
-    if #data == 0 then return nil, Failure.new(what .. ": the file ends early", what) end
+    if #data == 0 then return nil, Failure.new("the file ends early", what) end
     -- One read of all of it is that string, not a copy.
     if got == 0 and #data == count then return data end
     parts[#parts + 1] = data
