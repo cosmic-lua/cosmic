@@ -1397,3 +1397,53 @@ local function test_a_partial_ack_in_sack_recovery_sends_the_next_hole_before_th
   assert(again == #lost, tostring(again))
   assert(last - first < Clock.ms(200), tostring(last - first))
 end
+
+local function test_an_ack_that_reports_nothing_new_starts_no_sack_recovery()
+  local b, conn, _ = handshaken()
+  local tcb = only_tcb(b)
+  -- As though the peer had offered SACK.
+  tcb.sack_ok = true
+  assert(conn:write(payload(8000, 24)))
+  local _ = b:packets()
+  local una = tcb.snd_una
+  local function ack_with(ack: integer, left: integer, right: integer)
+    b:input(raw(A4, B4, 5000, 80, 1001, ack, tcp.ACK, 65535, "",
+      string.pack(">BBBBI4I4", 1, 1, 5, 10, left & 0xffffffff, right & 0xffffffff)))
+  end
+  ack_with(una + 1000, una, una + 500)
+  -- Answers to segments the peer already held (RFC 2883's D-SACK).
+  for _ = 1, 5 do
+    ack_with(una + 1000, una, una + 500)
+  end
+  assert(not tcb.recovering and tcb.dupacks == 0, "no loss was reported")
+  -- The same range reported over and over counts once.
+  for _ = 1, 5 do
+    ack_with(una + 1000, una + 2000, una + 2100)
+  end
+  assert(not tcb.recovering and tcb.dupacks == 1, tostring(tcb.dupacks))
+  -- Three reports of new data do start it.
+  ack_with(una + 1000, una + 2000, una + 2200)
+  ack_with(una + 1000, una + 2000, una + 2300)
+  assert(tcb.recovering, "three duplicate ACKs start recovery")
+end
+
+local function test_a_sack_of_the_fin_past_a_hole_counts_as_new()
+  local b, conn, _ = handshaken()
+  local tcb = only_tcb(b)
+  -- As though the peer had offered SACK.
+  tcb.sack_ok = true
+  local mss = tcb.snd_mss
+  assert(conn:write(payload(3 * mss, 25)))
+  assert(conn:shutdown("write"))
+  local _ = b:packets()
+  local una = tcb.snd_una
+  local function ack_with(right: integer)
+    b:input(raw(A4, B4, 5000, 80, 1001, una, tcp.ACK, 65535, "",
+      string.pack(">BBBBI4I4", 1, 1, 5, 10, (una + mss) & 0xffffffff, right & 0xffffffff)))
+  end
+  -- The first segment lost; the second, the third, then the FIN held.
+  ack_with(una + 2 * mss)
+  ack_with(una + 3 * mss)
+  ack_with(una + 3 * mss + 1)
+  assert(tcb.recovering, "the third report, of the FIN, starts recovery")
+end

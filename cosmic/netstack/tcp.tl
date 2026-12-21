@@ -526,14 +526,13 @@ local class Tcb
       -- ACKs lets one more segment go, so a small window still draws
       -- the three that start a fast retransmit.
       local extra = if self.recovering then 0 else math.min(self.dupacks, 2) * self.snd_mss end
-      local room = math.min(self.snd_wnd - flight, self.cwnd + extra - flight)
-      if sacking then
-        room = math.min(self.snd_wnd - flight, self.cwnd - self:pipe(self:lost_edge()))
-      end
-      local n = math.min(unsent, self.snd_mss, room, bound - at)
+      -- In SACK recovery the pipe, not the flight, holds cwnd.
+      local cwnd_room = if sacking then self.cwnd - self:pipe(self:lost_edge()) else self.cwnd + extra - flight end
+      local wnd_room = self.snd_wnd - flight
+      local n = math.min(unsent, self.snd_mss, cwnd_room, wnd_room, bound - at)
       if unsent > 0 then
-        if n < self.snd_mss and n < unsent then
-          if self.cwnd + extra <= self.snd_wnd then self.limited_at = self.snd_max end
+        if n < self.snd_mss and n < unsent and n < bound - at and cwnd_room <= wnd_room then
+          self.limited_at = self.snd_max
         end
         if n <= 0 then break end
         -- A segment shorter than an MSS waits while one is in flight,
@@ -641,7 +640,6 @@ local class Tcb
       local right = self.una_at + diff(sacks[i + 1]!, self.snd_una)
       if left < self.una_at then left = self.una_at end
       if right > top then right = top end
-      if right > self.written then right = self.written end
       if left < right then self:mark_sacked(left, right) end
     end
   end
@@ -804,6 +802,7 @@ local class Tcb
     self.cwnd = self.ssthresh
     self.recover = self.snd_max
     self.recovering = true
+    self.avoided = 0
     self.timing = false
     self.high_rxt = self.una_at
     self.lost_floor = 0
@@ -853,6 +852,7 @@ local class Tcb
       end
     end
     local mss = self.snd_mss
+    local duplicate = false
     if acked > 0 then
       local flight = diff(self.snd_max, self.snd_una)
       self.una_at = self.una_at + acked
@@ -914,7 +914,12 @@ local class Tcb
       -- A duplicate ACK (RFC 5681 2): one that moved the window is a
       -- window update, and counting those resends what was never lost
       -- and halves cwnd each time a reader catches up.
-      self.dupacks = self.dupacks + 1
+      if self.sack_ok then
+        -- Below: only one that says the peer holds more counts.
+        duplicate = true
+      else
+        self.dupacks = self.dupacks + 1
+      end
       if self.sack_ok then
         -- Below: the scoreboard decides.
       elseif self.dupacks == 3 and not self.recovering then
@@ -934,7 +939,17 @@ local class Tcb
       end
     end
     if self.sack_ok and acked >= 0 and self.una_at >= 0 then
+      local held = self.sacked_bytes
       if sacks ~= nil then self:take_sacks(sacks) end
+      -- A duplicate ACK counts only where it says the peer holds more
+      -- (RFC 6675 2): segments sent again that the peer had draw ones
+      -- that say nothing new, and three of those are no loss.
+      if duplicate and self.sacked_bytes > held then self.dupacks = self.dupacks + 1 end
+      -- `recover` follows a connection that loses nothing, so that it
+      -- is never 2 GiB behind, where `diff` turns.
+      if not self.recovering and diff(self.snd_una, self.recover) > 0 then
+        self.recover = self.snd_una
+      end
       -- Loss recovery starts on three duplicate ACKs or once the
       -- scoreboard says the first unacked byte is lost (RFC 6675 5),
       -- not again for what was sent before an earlier one began.
