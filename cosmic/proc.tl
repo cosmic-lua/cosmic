@@ -236,7 +236,6 @@ end
 --- leads with [`Proc.executable`], the environment is nil (the policy's
 --- `env` and `set_env` are the child's whole environment, so an `env`
 --- beside it raises), and the descriptors are a copy of `fds` alone.
---- [`Child.relaunch_command`] makes [`Child.Options`] of all this.
 ---
 --- Returns nil and a [`Failure`] of kind "system" where this program's
 --- executable or core cannot be reopened, as [`Proc.relaunch`] does.

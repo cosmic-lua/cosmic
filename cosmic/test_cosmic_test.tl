@@ -1,4 +1,4 @@
---- How a test starts this very program ([`Test.cosmic`], [`Child.relaunch_command`]) and what it hands it
+--- How a test starts this very program ([`Test.cosmic`], [`Proc.relaunch_command`]) and what it hands it
 --- ([`Test.environment`]).
 
 local Array = require("cosmic.array")
@@ -188,74 +188,67 @@ local function test_cosmic_under_a_policy_leaves_the_relaunch_to_the_start()
   end)
 end
 
---- [`Child.relaunch_command`] puts a source run's script between the
+--- [`Proc.relaunch_command`]'s answer, raising where it failed.
+local function relaunched(words: {string}, env?: {string:string}, fds?: {integer:integer | string}, script?: boolean,
+                          held?: boolean): {string}, {string:string}?, {integer:integer | string}, string?
+  local argv, found_env, found_fds, cwd = Proc.relaunch_command(words, env, fds, script, held)
+  if argv == nil then error(tostring(found_env), 2) end
+  return argv, found_env, found_fds, cwd
+end
+
+--- [`Proc.relaunch_command`] puts a source run's script between the
 --- relaunch's words and the caller's, and starts the child where the
---- program started unless the caller names a directory or leaves the
---- script out, as [`Test.cosmic`] does; a built
---- program's command line has no script and keeps the caller's
---- directory, nil included.
+--- program started unless the caller leaves the script out, as
+--- [`Test.cosmic`] does; a built program's command line has no script
+--- and names no directory.
 local function test_relaunch_command_runs_a_source_run_s_script_again()
   local relaunch: Proc.Relaunch = { argv = { "/cache/core-x", "--artifact", "/a" },
     env = { COSMIC_PORTABLE_ARTIFACT = "/a" }, fds = { [254] = 7 }, cwd = "/tree", script = "/tree/main.tl" }
   relaunching(relaunch, function()
-    local argv, opts = assert(Child.relaunch_command({ "serve", "--port", "1" }, { timeout_ns = -1 }))
+    local argv, env, fds, cwd = relaunched({ "serve", "--port", "1" }, {})
     assert(table.concat(argv, " ") == "/cache/core-x --artifact /a /tree/main.tl serve --port 1",
       table.concat(argv, " "))
-    assert(opts.cwd == "/tree" and assert(opts.env)["COSMIC_PORTABLE_ARTIFACT"] == "/a" and
-        assert(opts.fds)[254] == 7)
-    local _, elsewhere = assert(Child.relaunch_command({}, { timeout_ns = -1, cwd = "/w" }))
-    assert(elsewhere.cwd == "/w")
+    assert(cwd == "/tree" and assert(env)["COSMIC_PORTABLE_ARTIFACT"] == "/a" and fds[254] == 7)
     -- Without the script, the command starts cosmic itself: Test.cosmic's.
-    local bare, bare_opts = assert(Child.relaunch_command({ "x" }, { timeout_ns = -1 }, false))
-    assert(table.concat(bare, " ") == "/cache/core-x --artifact /a x" and bare_opts.cwd == nil, table.concat(bare, " "))
+    local bare, _, _, bare_cwd = relaunched({ "x" }, {}, nil, false)
+    assert(table.concat(bare, " ") == "/cache/core-x --artifact /a x" and bare_cwd == nil, table.concat(bare, " "))
     local tested = Test.cosmic({ "x" })
     assert(table.concat(tested.argv, " ") == "/cache/core-x --artifact /a x" and tested.options.cwd == nil,
       table.concat(tested.argv, " "))
     -- Held, the start relaunches the executable: the script still leads the words.
-    local held = assert(Child.relaunch_command({ "x" }, { timeout_ns = -1, layers = { {} } }))
+    local held = relaunched({ "x" }, nil, nil, nil, true)
     assert(#held == 3 and held[1] == assert(Proc.executable()) and held[2] == "/tree/main.tl" and held[3] == "x",
       table.concat(held, " "))
   end)
   local built: Proc.Relaunch = { argv = { "/cache/core-x", "--artifact", "/a" }, env = {}, fds = {}, cwd = "/tree" }
   relaunching(built, function()
-    local argv, opts = assert(Child.relaunch_command({ "x" }, { timeout_ns = -1 }))
-    assert(table.concat(argv, " ") == "/cache/core-x --artifact /a x" and opts.cwd == nil, table.concat(argv, " "))
+    local argv, _, _, cwd = relaunched({ "x" }, {})
+    assert(table.concat(argv, " ") == "/cache/core-x --artifact /a x" and cwd == nil, table.concat(argv, " "))
   end)
 end
 
---- [`Child.relaunch_command`] copies every other option as the caller
---- gave it and refuses a descriptor of the relaunch's; held, the
---- command is [`Proc.executable`]'s, with no environment, the caller's
---- descriptors alone and the script's directory.
-local function test_relaunch_command_copies_the_options_and_holds_a_policy_start()
+--- [`Proc.relaunch_command`] adds the relaunch's environment and
+--- descriptors to the caller's and refuses a descriptor of the
+--- relaunch's; held, the command is [`Proc.executable`]'s, with no
+--- environment, the caller's descriptors alone and the script's directory.
+local function test_relaunch_command_adds_the_relaunch_s_env_and_fds_and_holds_a_policy_start()
   local relaunch: Proc.Relaunch = { argv = { "/cache/core-x", "--artifact", "/a" },
     env = { COSMIC_PORTABLE_ARTIFACT = "/a" }, fds = { [254] = 7 }, cwd = "/tree", script = "/tree/main.tl" }
   relaunching(relaunch, function()
-    local sandbox: Child.Sandbox = { offline = true }
-    local credentials: Child.Credentials = { user = 1000 }
-    local given: Child.Options = { env = { A = "1" }, cwd = "/w", stdin = "stream", input = "bytes",
-      stdout = "capture", stderr = "stdout", fds = { [3] = 1 }, capture_limit = 9, process_group = false,
-      ends_with_parent = true, timeout_ns = Clock.ms(5), grace_ns = 3, sandbox = sandbox,
-      credentials = credentials, relay_log = 5 }
-    local _, opts = assert(Child.relaunch_command({}, given))
-    assert(opts.cwd == "/w" and opts.stdin == "stream" and opts.input == "bytes" and opts.stdout == "capture" and
-        opts.stderr == "stdout" and opts.capture_limit == 9 and opts.process_group == false and
-        opts.ends_with_parent == true and opts.timeout_ns == Clock.ms(5) and opts.grace_ns == 3 and
-        opts.sandbox == sandbox and opts.credentials == credentials and opts.relay_log == 5)
-    assert(assert(opts.env)["A"] == "1" and assert(opts.fds)[3] == 1 and assert(opts.fds)[254] == 7)
+    local _, env, fds = relaunched({}, { A = "1" }, { [3] = 1 })
+    assert(assert(env)["A"] == "1" and assert(env)["COSMIC_PORTABLE_ARTIFACT"] == "/a")
+    assert(fds[3] == 1 and fds[254] == 7)
     Test.raises(function()
-      local _, _ = Child.relaunch_command({}, { timeout_ns = -1, fds = { [254] = "capture" } })
+      local _, _ = Proc.relaunch_command({}, {}, { [254] = "capture" })
     end, "descriptor 254")
-    local policy: Sandbox.Policy = {}
-    local held, held_opts = assert(Child.relaunch_command({ "x" }, { timeout_ns = -1, policy = policy,
-      fds = { [254] = "capture" } }))
+    local held, held_env, held_fds, held_cwd = relaunched({ "x" }, nil, { [254] = "capture" }, nil, true)
     assert(table.concat(held, " ") == assert(Proc.executable()) .. " /tree/main.tl x", table.concat(held, " "))
-    assert(held_opts.env == nil and held_opts.cwd == "/tree" and held_opts.policy == policy)
-    assert(assert(held_opts.fds)[254] == "capture" and next(assert(held_opts.fds), 254) == nil)
-    local bare, bare_opts = assert(Child.relaunch_command({ "x" }, { timeout_ns = -1, policy = policy }, false))
-    assert(#bare == 2 and bare[2] == "x" and bare_opts.cwd == nil, table.concat(bare, " "))
+    assert(held_env == nil and held_cwd == "/tree")
+    assert(held_fds[254] == "capture" and next(held_fds, 254) == nil)
+    local bare, _, _, bare_cwd = relaunched({ "x" }, nil, nil, false, true)
+    assert(#bare == 2 and bare[2] == "x" and bare_cwd == nil, table.concat(bare, " "))
     Test.raises(function()
-      local _, _ = Child.relaunch_command({}, { timeout_ns = -1, policy = policy, env = {} })
+      local _, _ = Proc.relaunch_command({}, {}, nil, nil, true)
     end, "env beside a policy")
   end)
 end
@@ -265,32 +258,32 @@ end
 --- other failure of [`Proc.relaunch`] is returned.
 local function test_relaunch_command_falls_back_only_where_there_is_no_artifact()
   relaunching(nil, function()
-    local argv, opts = assert(Child.relaunch_command({ "-e", "" }, { timeout_ns = -1, env = { A = "1" } }))
+    local argv, env, fds = relaunched({ "-e", "" }, { A = "1" })
     assert(#argv == 3 and argv[1] == assert(Proc.executable()) and argv[2] == "-e", table.concat(argv, " "))
-    assert(assert(opts.env)["A"] == "1" and next(assert(opts.env), "A") == nil)
-    assert(next(assert(opts.fds)) == nil)
+    assert(assert(env)["A"] == "1" and next(assert(env), "A") == nil)
+    assert(next(fds) == nil)
   end)
   relaunching(nil, function()
-    local argv, trouble = Child.relaunch_command({}, { timeout_ns = -1 })
+    local argv, trouble = Proc.relaunch_command({})
     assert(argv == nil and trouble.errno == sys.ENOENT, tostring(trouble))
     Test.raises(function() Test.cosmic({}) end, "test: cosmic: ")
   end, Failure.system(sys.ENOENT))
 end
 
---- The command line and options [`Child.relaunch_command`] makes start
---- this same program, with the caller's environment and the relaunch's.
+--- The command line, environment and descriptors [`Proc.relaunch_command`]
+--- makes start this same program, with the caller's environment and the relaunch's.
 local function test_relaunch_command_starts_this_same_program(tmp: string)
   local _ = Test.relaunch()
-  local env: mut {string:string} = {}
+  local given: mut {string:string} = {}
   for name, value in pairs(Test.environment()) do
-    env[name] = value
+    given[name] = value
   end
-  env["RELAUNCH_WORD"] = "again"
+  given["RELAUNCH_WORD"] = "again"
   local chunk = 'local Proc = require("cosmic.proc") local Env = require("cosmic.env") ' ..
     'print(assert(Env.get("RELAUNCH_WORD")), (assert(Proc.executable())))'
-  local argv, options = assert(Child.relaunch_command({ "-e", chunk }, { env = env, cwd = tmp,
+  local argv, env, fds = relaunched({ "-e", chunk }, given)
+  local r = assert(Child.run(argv, { env = env, fds = fds, cwd = tmp,
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
-  local r = assert(Child.run(argv, options))
   assert(r.ok, tostring(r.stderr))
   assert(r.stdout == "again\t" .. assert(Proc.executable()) .. "\n", tostring(r.stdout))
 end
