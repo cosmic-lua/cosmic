@@ -24,6 +24,7 @@ local Magicsock = require("cosmic.tailnet.magicsock")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Proxy = require("cosmic.tailnet.proxy")
 local Store = require("cosmic.tailnet.store")
 local Stun = require("cosmic.tailnet.stun")
 local TailKey = require("cosmic.tailnet.key")
@@ -697,6 +698,63 @@ local function test_one_node_serves_the_other_and_knows_who_asked()
   assert(got[5] == "the switches", got[5])
   assert(got[6] == "alice@example.com alice-laptop.example.ts.net 100.64.0.2", got[6])
   assert(world.updates >= 1, "the socket's endpoints went to control")
+end
+
+--- A proxy into the tailnet ([`cosmic.tailnet.proxy`]) dials through
+--- its node: a client on the loopback asks for `wiki` by CONNECT and the
+--- page names the proxy's node as the one that asked, and an address
+--- outside the tailnet is refused without a packet sent.
+local function test_a_proxy_reaches_a_peer_as_its_node()
+  local world = new_world()
+  local alice = Tailnet.new(options(world, "alice-laptop", 1))
+  local wiki = Tailnet.new(options(world, "wiki", 2))
+  local app = Web.app{
+    middleware = { Web.tailnet{ node = wiki } },
+    routes = {
+      Web.get("/", function(req: Web.Request): Web.Response
+        local who = assert(Web.who(req).tailnet)
+        return Web.text(who.login_name .. " " .. assert(who.node).name)
+      end),
+    },
+  }
+  local got: mut {string} = {}
+  assert(Web.serve(app, {
+    listening = { assert(wiki:listen(80)) },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        assert(wiki:up(WAIT))
+        assert(alice:up(WAIT))
+        Net.with_loopback(function(conn: Net.Conn)
+          Proxy.serve(conn, { dial = Proxy.tailnet(alice) })
+        end, function(port: integer)
+          local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = WAIT }))
+          assert(conn:write("CONNECT wiki:80 HTTP/1.1\r\n\r\n"))
+          local head = ""
+          while not head:find("\r\n\r\n", 1, true) do
+            local chunk, why = conn:read(1)
+            assert(chunk ~= nil and chunk ~= false, tostring(why))
+            head = head .. chunk
+          end
+          local status = head:match("^[^\r]*")!
+          got[#got + 1] = status
+          local page = get(conn, "/", "wiki")
+          got[#got + 1] = page
+          local out <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = WAIT }))
+          assert(out:write("CONNECT 192.0.2.1:80 HTTP/1.1\r\n\r\n"))
+          local refused, why = out:read()
+          assert(refused ~= nil and refused ~= false, tostring(why))
+          local line = refused:match("^[^\r]*")!
+          got[#got + 1] = line
+        end)
+        server:stop()
+        alice:close()
+        wiki:close()
+      end)
+    end,
+  }))
+  assert(got[1] == "HTTP/1.1 200 Connection established", got[1])
+  assert(got[2] == "alice@example.com alice-laptop.example.ts.net", got[2])
+  assert(got[3]!:find("^HTTP/1.1 403 ") ~= nil, got[3])
 end
 
 --- A node serves HTTPS at its ts.net name, as tsnet's ListenTLS: the

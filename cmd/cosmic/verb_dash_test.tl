@@ -19,6 +19,7 @@ local no_dash <const>: {string:string} = {
   ["release get -o"] = "an executable, renamed into place once verified",
   ["release launcher -o"] = "an executable, renamed into place once verified",
   ["release pin -o"] = "an executable, renamed into place once verified",
+  ["tailnet proxy --password-file"] = "a secret, read with its mode checked, never from a pipe",
   ["sql --at"] = "a path into a JSON document, not a file",
   ["tailscale cert --socket"] = "the daemon's Unix socket",
   ["tailscale file get --socket"] = "the daemon's Unix socket",
