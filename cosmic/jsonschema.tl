@@ -34,7 +34,8 @@
 --- ECMAScript does not define (`\A`, `\z`), `(?` but for `(?:` and `(?<name>`, and `[:` in a class.
 --- So is a `$ref` anywhere else, or to a `$defs` or `definitions` entry or an `$anchor` the schema lacks, an
 --- `$anchor` that is not a name (a letter or `_`, then letters, digits, `-`, `.` and `_`), and a name anchored
---- twice anywhere in the schema, by `$anchor` or `$dynamicAnchor`, in data (a `default`) or a property's name too.
+--- twice anywhere in the schema, by `$anchor` or `$dynamicAnchor`: in data (a `default`), and in a schema under a
+--- property named for a keyword, too.
 ---
 --- A failure's `path` is the JSON Pointer of the value that broke the schema ("" for the whole value, "/n" above),
 --- and its message says what is wrong and which keyword says so. A value nested past 64 levels, or a `$ref` that
