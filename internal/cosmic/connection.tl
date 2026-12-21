@@ -122,6 +122,13 @@ local class SocketConn is Duplex
   --- The address of the listener that accepted it, as the listener
   --- was given it; nil for a connection [`Net.connect`] made.
   mut listener?: raw_socket.Address
+  --- Internal: on a connection another process handed over
+  --- ([`cosmic.net.passage`]), the peer and the address it reached
+  --- there, as that process named them: what [`peer`] and [`address`]
+  --- answer instead of the socket's own. Nil elsewhere.
+  named_peer?: raw_socket.Address
+  --- Internal: see `named_peer`.
+  named_at?: raw_socket.Address
 
   --- Internal: hands the session's records to the carrier, in order,
   --- waiting at most until `deadline`; at once where the connection is
@@ -505,6 +512,8 @@ local class SocketConn is Duplex
   --- to give: a peer that has reset the connection (ENOTCONN on Linux,
   --- EINVAL on macOS), or a connection already closed.
   function peer(self): raw_socket.Address?, string
+    local named = self.named_peer
+    if named ~= nil and self.open then return named, "" end
     local carrier = self.carrier
     if carrier ~= nil then return carrier:peer() end
     if not self.open then return nil, "net: the connection is closed" end
@@ -600,6 +609,8 @@ local class SocketConn is Duplex
   --- bind whole is named by its own name alone. Nil and why where it has
   --- none to give: a connection already closed.
   function address(self): raw_socket.Address?, string
+    local named = self.named_at
+    if named ~= nil and self.open then return named, "" end
     local carrier = self.carrier
     if carrier ~= nil then return carrier:address() end
     if not self.open then return nil, "net: the connection is closed" end
@@ -736,6 +747,12 @@ local record Connection
   --- The connection over `socket`, waiting `timeout_ns` on its reads and writes.
   new: function(socket: raw_socket.Socket, timeout_ns: integer?): Conn
 
+  --- The connection over `socket`, which another process handed over
+  --- ([`cosmic.net.passage`]), as [`new`]'s, its `peer` and `address`
+  --- the ones that process named (nil for the socket's own).
+  passed: function(socket: raw_socket.Socket, peer: raw_socket.Address?, at: raw_socket.Address?,
+    timeout_ns: integer?): Conn
+
   --- What carries a connection that is no socket's.
   type Carrier = Carrier
 
@@ -771,14 +788,24 @@ function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?): Socket
   local conn: SocketConn = {
     socket = socket, fd = socket:fd(), open = true, limit = timeout_ns,
     read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
-    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {} }
+    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {}, named_peer = nil, named_at = nil }
+  return conn
+end
+
+function Connection.passed(socket: raw_socket.Socket, peer: raw_socket.Address?, at: raw_socket.Address?,
+                           timeout_ns: integer?): SocketConn
+  local conn: SocketConn = {
+    socket = socket, fd = socket:fd(), open = true, limit = timeout_ns,
+    read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
+    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {}, named_peer = peer, named_at = at }
   return conn
 end
 
 function Connection.over(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer): SocketConn
   local conn: SocketConn = {
     socket = nil, fd = -1, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil,
-    listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {} }
+    listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {},
+    named_peer = nil, named_at = nil }
   return conn
 end
 

@@ -231,6 +231,15 @@ COSMIC_SYSCALL(accept, 1);
 COSMIC_SYSCALL(adopt, 1);
 
 /*
+ * --- Takes a copy of a Unix stream descriptor this process holds, as a socket of its own, closed on exec and nonblocking, and on macOS kept from raising SIGPIPE (SO_NOSIGPIPE): one inherited, such as a channel a starting process handed its child. The original stays its holder's to close; making the copy nonblocking makes the original so. It fails ENOTSOCK for a descriptor that is no socket, EAFNOSUPPORT for a socket that is no Unix one, and EPROTOTYPE for one that is no stream; the retained artifact descriptor itself raises.
+ * ---@param fd integer the Unix stream descriptor
+ * ---@return Socket|nil socket the copy, or nil on failure
+ * ---@return string error what went wrong, when socket is nil
+ * ---@return integer errno the error number, when socket is nil
+ */
+COSMIC_SYSCALL(adopt_unix, 1);
+
+/*
  * --- Makes a pair of unix stream sockets connected to each other, each closed on exec and nonblocking, with no socket file: what one end writes the other reads. One end's descriptor passed to another process with `sendfds` connects that process to whoever keeps the other.
  * ---@return {Socket}|nil pair the two ends, or nil on failure
  * ---@return string error what went wrong, when pair is nil

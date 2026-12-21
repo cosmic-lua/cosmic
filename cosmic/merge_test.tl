@@ -32,9 +32,9 @@ local function test_changes_in_different_places_both_land()
 end
 
 local function test_a_clash_is_written_as_diff3_does()
-  local merged = Merge.three("1\n2\n3\n", "1\ntwo\n3\n", "1\ndeux\n3\n", { theirs_name = "fr" })
+  local merged = Merge.three("1\n2\n3\n", "1\ntwo\n3\n", "1\ndeux\n3\n")
   assert(merged.conflicts == 1)
-  assert(merged.text == "1\n<<<<<<< ours\ntwo\n=======\ndeux\n>>>>>>> fr\n3\n", merged.text)
+  assert(merged.text == "1\n<<<<<<< ours\ntwo\n=======\ndeux\n>>>>>>> theirs\n3\n", merged.text)
 end
 
 local function test_a_missing_final_newline_gets_one_before_a_marker()
