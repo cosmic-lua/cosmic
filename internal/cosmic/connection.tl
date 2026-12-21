@@ -54,17 +54,9 @@ local function left(deadline: integer?): integer?
   return math.max(deadline - Clock.monotonic_ns(), 0)
 end
 
---- Which direction of a connection [`SocketConn.shutdown`] ends.
-local enum Shutdown
-  "read"
-  "write"
-  "both"
-end
+local type Shutdown = Stream.Shutdown
 
--- What a connection is to a caller that reads and writes it: a class implements
--- one interface, so the two are listed together here.
-local interface Duplex is Stream.Reader, Stream.Writer
-end
+local type Duplex = Stream.Duplex
 
 --- What carries a connection that is no socket of the system's (a
 --- [`cosmic.netstack`] stack's TCP connection): a [`SocketConn`] made by
@@ -76,13 +68,11 @@ end
 --- a session over memory, whose records the carrier's `read` and
 --- `write` carry.
 local interface Carrier is Duplex
-  set_timeout: function(Carrier, wait_ns: integer?)
   peer: function(Carrier): raw_socket.Address?, string
   peer_user: function(Carrier): (integer) | (nil, Failure)
   gone: function(Carrier): boolean
   wait_gone: function(Carrier, timeout_ns?: integer): (true) | (nil, Failure)
   address: function(Carrier): raw_socket.Address?, string
-  shutdown: function(Carrier, how: Shutdown): boolean, string
 end
 
 --- A connection, from `accept` and [`Net.connect`]: a

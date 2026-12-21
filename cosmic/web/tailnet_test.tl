@@ -5,10 +5,12 @@ local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
+local type Stream = require("cosmic.stream")
 local Server = require("cosmic.http.server")
 local Tailscale = require("cosmic.tailscale")
 local Tailnet = require("cosmic.web.tailnet")
 local Test = require("cosmic.test")
+local type TsStatus = require("cosmic.tailscale.node")
 local Web = require("cosmic.web")
 
 --- The last test serves a stand-in daemon on a socket file.
@@ -655,6 +657,14 @@ local class StandInNode is Tailnet.Node
 
   function owns(self, address: Net.Address): boolean
     return rawequal(address, self.listener)
+  end
+
+  function status(self): (TsStatus.Status) | (nil, Failure)
+    return nil, Failure.new("a stand-in has no status")
+  end
+
+  function dial_duplex(self, _host: string, _port: integer, _timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+    return nil, Failure.new("a stand-in dials nothing")
   end
 end
 

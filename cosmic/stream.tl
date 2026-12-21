@@ -61,6 +61,25 @@ local record Stream
     sync: function(FileWriter): (true) | (nil, Failure)
   end
 
+  --- Which direction of a [`Duplex`] its `shutdown` ends.
+  enum Shutdown
+    "read"
+    "write"
+    "both"
+  end
+
+  --- A connection read and written both ways, such as a [`Net.Conn`] or
+  --- a [`cosmic.netstack`] stack's: what a module that only carries
+  --- bytes between connections takes, without requiring the network.
+  interface Duplex is Reader, Writer
+    --- How long each later read and write waits, in nanoseconds; nil
+    --- for no limit.
+    set_timeout: function(Duplex, wait_ns: integer?)
+    --- Ends one direction of the connection, or both: true, or false
+    --- and why.
+    shutdown: function(Duplex, how: Shutdown): boolean, string
+  end
+
   --- How [`Stream.from_fd`] and [`Stream.to_fd`] wait for a descriptor
   --- that has nothing to read or no room to write. `timeout_ns` and
   --- `wait` need `nonblocking`: a blocking descriptor cannot be

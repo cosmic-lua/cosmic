@@ -109,6 +109,7 @@ local Origin = require("cosmic.web.origin")
 local Fs = require("cosmic.fs")
 local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
+local type TsStatus = require("cosmic.tailscale.node")
 local Identities = require("cosmic.web.identity")
 local Request = require("cosmic.web.request")
 local Response = require("cosmic.web.response")
@@ -145,8 +146,9 @@ local record Tailnet
   type Identity = Identities.Tailnet
 
   --- A tailnet node of this process ([`cosmic.tailnet.Node`]), as
-  --- [`cosmic.web.tailnet.Options.node`] takes it.
-  interface Node
+  --- [`cosmic.web.tailnet.Options.node`] takes it: one that also reports
+  --- its status and connects over the tailnet ([`TsStatus.Dialer`]).
+  interface Node is TsStatus.Dialer
     --- Who an address of the tailnet is, by the node's own map.
     whois: function(Node, address: string): (Tailscale.WhoIs | false) | (nil, Failure)
     --- Whether `address`, the listener a connection names, is one of the

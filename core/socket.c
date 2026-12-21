@@ -805,6 +805,33 @@ COSMIC_SYSCALL(adopt, 1) {
   return 1;
 }
 
+/* Both ends are owned before either descriptor exists, so a raise while
+ * the second is made leaks nothing. */
+COSMIC_SYSCALL(pair, 0) {
+  lua_createtable(L, 2, 0);
+  struct owned *first = owner_push(L, 0);
+  lua_rawseti(L, -2, 1);
+  struct owned *second = owner_push(L, 0);
+  lua_rawseti(L, -2, 2);
+  int fds[2];
+#if defined(SOCK_CLOEXEC)
+  int made_pair = socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, fds);
+#else
+  int made_pair = socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
+#endif
+  if (made_pair != 0) return cosmic_fail(L, errno);
+  first->fd = fds[0];
+  second->fd = fds[1];
+  int failure = made(fds[0]);
+  if (failure == 0) failure = made(fds[1]);
+  if (failure != 0) {
+    (void)released(first);
+    (void)released(second);
+    return cosmic_fail(L, failure);
+  }
+  return 1;
+}
+
 COSMIC_SYSCALL(start, 1) {
   struct target target;
   int failure = address_of(L, 1, &target);
@@ -1753,9 +1780,9 @@ COSMIC_SYSCALL(send, 4) {
   data += from - 1;
   size = (size_t)(to - (from - 1));
 #if defined(MSG_NOSIGNAL)
-  const int flags = MSG_NOSIGNAL;
+  const int flags = MSG_NOSIGNAL | MSG_DONTWAIT;
 #else
-  const int flags = 0;
+  const int flags = MSG_DONTWAIT;
 #endif
   ssize_t sent;
   do {
@@ -1820,6 +1847,35 @@ static int rights_channel (int fd) {
   length = sizeof kind;
   if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &kind, &length) != 0) return errno;
   return kind == SOCK_STREAM ? 0 : EPROTOTYPE;
+}
+
+COSMIC_SYSCALL(recv, 2) {
+  int fd = cosmic_checkfd(L, 1);
+  int maximum = cosmic_checkint(L, 2);
+  luaL_argcheck(L, maximum >= 1 && maximum <= 65536, 2, "max_bytes must be from 1 to 65536");
+  /* A fixed bounded stack buffer holds no heap resource across the Lua
+   * allocation that builds the result. */
+  char data[65536];
+  size_t want = (size_t)maximum < sizeof data ? (size_t)maximum : sizeof data;
+  ssize_t received;
+  do {
+    received = recv(fd, data, want, MSG_DONTWAIT);
+  } while (received < 0 && errno == EINTR);
+  if (received < 0) return cosmic_fail(L, errno);
+  lua_pushlstring(L, data, (size_t)received);
+  return 1;
+}
+
+COSMIC_SYSCALL(unix_stream, 1) {
+  int fd = cosmic_checkfd(L, 1);
+  int failure = rights_channel(fd);
+  if (failure != 0) return cosmic_fail_effect(L, failure);
+#if !defined(MSG_NOSIGNAL)
+  int on = 1;
+  if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on) != 0)
+    return cosmic_fail_effect(L, errno);
+#endif
+  return cosmic_ok(L);
 }
 
 COSMIC_SYSCALL(sendfds, 2) {
