@@ -2085,7 +2085,8 @@ static int http_adopt (lua_State *L) {
   (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
 #endif
 #if defined(__linux__)
-  int moved = dup3(fd, curl_fd, O_CLOEXEC);
+  int moved;
+  COSMIC_RETRY(moved, dup3(fd, curl_fd, O_CLOEXEC));
 #else
   int moved;
   COSMIC_RETRY(moved, dup2(fd, curl_fd));
