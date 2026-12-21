@@ -209,8 +209,8 @@ local record Admin
   --- A Tailscale Service: a name with its own tailnet addresses, which
   --- hosts serve (`tailscale serve --service=svc:wiki`) once approved.
   record Service
-    --- Its name, `svc:` and lower-case letters, digits and hyphens:
-    --- `svc:wiki`.
+    --- Its name, `svc:` and a DNS label: `svc:wiki`
+    --- ([`cosmic.tailscale.node.service_name_ok`]).
     name: string
     --- The ports it serves: `tcp:443`. TCP alone, as Tailscale has it.
     ports: {string}
