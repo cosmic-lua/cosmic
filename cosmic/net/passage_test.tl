@@ -68,6 +68,17 @@ local function test_a_sent_end_is_held_until_the_child_takes_it()
     assert(near:write("ok"))
     assert(exactly(far, 2) == "ok")
     assert(near:close() and far:close())
+    -- A word for an end never sent is a broken protocol too.
+    assert(raw.send(listener.socket:fd(), "+") == 1)
+    local third = assert(gate:dial())
+    assert(raw.send(listener.socket:fd(), "+") == 1)
+    while not gate.gone do assert(Clock.sleep(Clock.ms(5))) end
+    assert(third:close())
+  end)
+  Poll.run(function()
+    local gate <close> = assert(Passage.open())
+    local listener <close> = child_side(gate)
+    gate:started()
     -- Heard while an end is held: the next, which the child leaves.
     local second = assert(gate:dial())
     assert(raw.send(listener.socket:fd(), "?") == 1)
@@ -77,6 +88,22 @@ local function test_a_sent_end_is_held_until_the_child_takes_it()
     local none, why = gate:dial()
     assert(none == nil and tostring(why):find("gone", 1, true) ~= nil, tostring(why))
   end)
+end
+
+--- A run ends once its serving does, though the gate stays open past it:
+--- nothing hears the child then.
+local function test_a_run_ends_with_its_serving()
+  local gate <close> = assert(Passage.open())
+  local _listener <close> = child_side(gate)
+  gate:started()
+  Poll.run(function()
+    local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local serving = Poll.spawn(function() gate:serve(server) end)
+    assert(Clock.sleep(Clock.ms(20)))
+    serving:cancel()
+    assert(serving:join(Clock.seconds(5)))
+  end)
+  assert(gate.hearing == nil, "nothing hears past the run")
 end
 
 --- Serving passes what `accept` admits; one it refuses, or raises for,
