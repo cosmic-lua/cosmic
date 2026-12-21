@@ -806,7 +806,9 @@ function Connection.waited(fd: integer, writable: boolean, timeout_ns: integer?)
 end
 
 function Connection.plain_fd(conn: SocketConn): integer?
-  if conn.socket == nil or conn.carrier ~= nil or conn.session ~= nil or not conn.open then return nil end
+  if conn.socket == nil or conn.carrier ~= nil or conn.session ~= nil or not conn.open then
+    return nil
+  end
   if conn.read_failure ~= "" or conn.write_failure ~= "" then return nil end
   return conn.fd
 end
