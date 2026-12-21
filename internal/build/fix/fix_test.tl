@@ -516,6 +516,23 @@ local function test_a_link_into_a_module_the_build_refused_says_it_did_not_build
   assert(said:find("fine.three does not resolve (no declaration, symbol or file by that name)", 1, true), said)
 end
 
+--- A build that refused only a file apart from the tool (a root script, another app under `cmd/`) built all the same:
+--- a link into that file's module still says it did not build, not that it names nothing.
+local function test_a_link_into_a_refused_file_apart_from_the_tool_says_it_did_not_build(tmp: string)
+  local root = assert(Fs.absolute(tmp))
+  assert(Fs.write(root .. "/a.md", "[`scratch.one`] [`fine.three`]\n"))
+  local source = fix.link_context(root, false, true,
+    function(_: string): boolean, string return true, "" end,
+    function(): docs.Sources return { handles = {}, public = {}, opened = {} } end,
+    function(): {string} return { "scratch.tl" } end)
+  local found = fix.links(source.context, { root .. "/a.md" })
+  source.close()
+  local said = table.concat(found.broken, "\n")
+  assert(said:find("scratch.one does not resolve (scratch did not build, so its symbols are unknown; fix it first)", 1,
+    true), said)
+  assert(said:find("fine.three does not resolve (no declaration, symbol or file by that name)", 1, true), said)
+end
+
 --- A link into a module of the tree that built, where the build made for it failed, is not known yet: the symbols are
 --- the last build's, which may predate the module. Where that build succeeds the same link names nothing.
 local function test_a_link_checked_against_the_last_build_is_not_known_yet(tmp: string)

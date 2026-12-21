@@ -1100,9 +1100,10 @@ end
 --- has run (one that failed, or a `rebuild_here` that made none) has no
 --- symbols of its own yet, which the context says rather than failing
 --- links to them. `close` closes what was opened. A build that fails
---- leaves why in `unbuilt`, and the files it refused, which `refused`
+--- leaves why in `unbuilt`. The files it refused, which `refused`
 --- names once it has run ([`rebuild.refused`]), are the modules the
---- context says did not build ([`Context.refused`]).
+--- context says did not build ([`Context.refused`]), also where it
+--- refused only files apart from the tool and built all the same.
 function fix.link_context(root: string, whole: boolean, own: boolean,
                           rebuild_here: function(string): boolean, string,
                           databases: function(): docs.Sources,
@@ -1116,10 +1117,12 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
       if not rebuilt then
         -- Opened only once the context below is made and holds this source.
         leave_why(assert(source, "the link context opened before it was made"), rebuild_trouble)
-        if refused ~= nil then
-          for _, file in ipairs(refused()) do
-            not_built[file] = true
-          end
+      end
+      -- A build that refused only files apart from the tool built all the same ([`rebuild.apart`]): those files did
+      -- not build either.
+      if refused ~= nil then
+        for _, file in ipairs(refused()) do
+          not_built[file] = true
         end
       end
     end
