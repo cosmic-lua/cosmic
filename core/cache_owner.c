@@ -2,7 +2,12 @@
 
 #include "cache_owner.h"
 
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "read.h"
 
 enum cosmic_userns cosmic_userns_of_map (const char *map) {
   if (map == NULL) return COSMIC_USERNS_UNKNOWN;
@@ -13,6 +18,28 @@ enum cosmic_userns cosmic_userns_of_map (const char *map) {
   return (inside == 0 && outside == 0 && count == 4294967295UL)
              ? COSMIC_USERNS_NO
              : COSMIC_USERNS_YES;
+}
+
+/* The map is read whole: a map longer than a line is another
+ * namespace's, as is one cut at the buffer's end. */
+enum cosmic_userns cosmic_userns_here (void) {
+  char map[128];
+  return cosmic_userns_of_map(
+      cosmic_read_small("/proc/self/uid_map", 0, map, sizeof map) > 0 ? map : NULL);
+}
+
+uid_t cosmic_overflow_uid (void) {
+  char text[24];
+  if (cosmic_read_small("/proc/sys/kernel/overflowuid", 0, text, sizeof text) <= 0 ||
+      text[0] < '0' || text[0] > '9')
+    return 65534;
+  char *line_end = strchr(text, '\n');
+  if (line_end != NULL) *line_end = '\0';
+  errno = 0;
+  char *end = NULL;
+  unsigned long value = strtoul(text, &end, 10);
+  if (errno != 0 || *end != '\0' || value >= 0xffffffffUL) return 65534;
+  return (uid_t)value;
 }
 
 /* Linux alone reads a uid_map; Darwin has none. */
@@ -31,6 +58,14 @@ bool cosmic_overflow_is_system (const char *map, unsigned long overflow) {
     if (count > 0 && inside == 0) return false;
     if (overflow >= inside && overflow - inside < count) return false;
   }
+}
+
+uid_t cosmic_system_overflow (void) {
+  char map[4096];
+  ssize_t got = cosmic_read_small("/proc/self/uid_map", 0, map, sizeof map);
+  if (got < 0 || (size_t)got == sizeof map - 1) return (uid_t)-1;
+  uid_t overflow = cosmic_overflow_uid();
+  return cosmic_overflow_is_system(map, overflow) ? overflow : (uid_t)-1;
 }
 #endif
 

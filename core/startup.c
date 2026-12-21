@@ -299,35 +299,6 @@ static const char *entry_refusal (const char *directory, const char *stamp,
   return why;
 }
 
-/* The first line of the small file `path`, in `text`, or false. */
-static bool first_line (const char *path, char *text, size_t room) {
-  if (cosmic_read_small(path, 0, text, room) <= 0) return false;
-  char *end = strchr(text, '\n');
-  if (end != NULL) *end = '\0';
-  return true;
-}
-
-/* Whether this process is in a user namespace other than the first, by its
- * uid_map; unknown where a sandbox holds /proc from it. */
-static enum cosmic_userns namespaced (void) {
-  char map[128];
-  return cosmic_userns_of_map(
-      first_line("/proc/self/uid_map", map, sizeof map) ? map : NULL);
-}
-
-/* The uid a file of a user unmapped in this namespace shows: the kernel's
- * overflowuid, 65534 where the file is missing or does not hold one. */
-static uid_t overflow_uid (void) {
-  char text[24];
-  if (!first_line("/proc/sys/kernel/overflowuid", text, sizeof text) ||
-      text[0] < '0' || text[0] > '9')
-    return 65534;
-  errno = 0;
-  char *end = NULL;
-  unsigned long value = strtoul(text, &end, 10);
-  if (errno != 0 || *end != '\0' || value >= 0xffffffffUL) return 65534;
-  return (uid_t)value;
-}
 
 /* `*foreign` is set where the leaf is an unmapped user's, accepted only in
  * root's shared cores directory: its entry is hashed every start.
@@ -355,8 +326,8 @@ static const char *cache_refusal (const char *directory, const char *stamp,
   uid_t user = geteuid();
   *foreign = false;
   if (lstat(directory, &leaf) != 0 || !S_ISDIR(leaf.st_mode) ||
-      !cosmic_cache_leaf_trusted(leaf.st_uid, user, overflow_uid(),
-                                 namespaced(), foreign) ||
+      !cosmic_cache_leaf_trusted(leaf.st_uid, user, cosmic_overflow_uid(),
+                                 cosmic_userns_here(), foreign) ||
       (*foreign && strcmp(directory, SHARED_CORES_LEAF) != 0)) {
     snprintf(why, sizeof why,
              "cache leaf is not a directory this user owns: %s", directory);
@@ -387,7 +358,7 @@ static const char *cache_refusal (const char *directory, const char *stamp,
   if (mode != 0500 && !*foreign &&
       !(mode == 0555 &&
         cosmic_cache_roots_entry(core_stat->st_uid, leaf.st_uid, user,
-                                 overflow_uid(), namespaced()))) {
+                                 cosmic_overflow_uid(), cosmic_userns_here()))) {
     char reason[64];
     snprintf(reason, sizeof reason, "is not mode 0500 (mode %o)",
              (unsigned)mode);

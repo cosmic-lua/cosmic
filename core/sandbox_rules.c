@@ -746,23 +746,7 @@ static bool system_owner (uid_t uid) {
   static uid_t overflow = (uid_t)-1;
   if (!known) {
     known = 1;
-    char map[4096];
-    bool read_map = false;
-    FILE *file = fopen("/proc/self/uid_map", "re");
-    if (file != NULL) {
-      size_t got = fread(map, 1, sizeof map - 1, file);
-      read_map = ferror(file) == 0 && feof(file) != 0;
-      map[got] = '\0';
-      fclose(file);
-    }
-    unsigned long value = 65534;
-    file = read_map ? fopen("/proc/sys/kernel/overflowuid", "re") : NULL;
-    if (file != NULL) {
-      if (fscanf(file, "%lu", &value) != 1) value = 65534;
-      fclose(file);
-    }
-    if (read_map && value < (unsigned long)(uid_t)-1 && cosmic_overflow_is_system(map, value))
-      overflow = (uid_t)value;
+    overflow = cosmic_system_overflow();
   }
   return overflow != (uid_t)-1 && uid == overflow;
 }
@@ -2655,7 +2639,7 @@ COSMIC_SYSCALL(own_proc, 0) {
     if (mprotect(stack + each * (size_t)s, (size_t)page, PROT_NONE) != 0) failure = errno;
   }
   struct own_proc_probe probe = {
-    uid_map, gid_map, inner_user_namespace() && geteuid() == 0, stack + 2 * each,
+    uid_map, gid_map, cosmic_userns_here() == COSMIC_USERNS_YES && geteuid() == 0, stack + 2 * each,
   };
   sigset_t every, before;
   sigfillset(&every);

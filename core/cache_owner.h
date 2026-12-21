@@ -23,6 +23,14 @@ enum cosmic_userns {
  * line `0 0 4294967295`. */
 enum cosmic_userns cosmic_userns_of_map (const char *map);
 
+/* This process's state, by its /proc/self/uid_map: unknown where it
+ * cannot be read, as without /proc. */
+enum cosmic_userns cosmic_userns_here (void);
+
+/* The uid a file of a user unmapped in this namespace shows: the kernel's
+ * overflowuid, 65534 where the file is missing or does not hold one. */
+uid_t cosmic_overflow_uid (void);
+
 /* Whether a 0555 entry owned by `owner` in a leaf owned by `leaf_owner` is
  * root's copy, as `user` sees it: root's, in root's leaf; or, where this
  * user's leaf holds an entry of a root it cannot name (the user's own mount
@@ -42,6 +50,12 @@ enum cosmic_userns cosmic_userns_of_map (const char *map);
  * a map that could not be read. */
 #if defined(__linux__)
 bool cosmic_overflow_is_system (const char *map, unsigned long overflow);
+
+/* The overflow uid where this process's namespace shows the system's
+ * files as it (`cosmic_overflow_is_system` of its uid_map), or
+ * (uid_t)-1: there, where its uid_map cannot be read whole, and where
+ * /proc cannot tell. */
+uid_t cosmic_system_overflow (void);
 #endif
 
 bool cosmic_cache_roots_entry (uid_t owner, uid_t leaf_owner, uid_t user,
