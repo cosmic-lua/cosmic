@@ -206,6 +206,19 @@ local function test_services_are_defined_and_approved()
   assert(tostring(why):find("not a Service name", 1, true) ~= nil and #sent == 4, tostring(why))
 end
 
+--- The admin client checks a Service's name as the node does: a name
+--- the node takes is sent, and one it refuses is never.
+local function test_service_names_are_the_nodes()
+  local sent: mut {Sent} = {}
+  local client = fake({ { status = 200, body = '{"name": "svc:Hub-2"}' } }, sent)
+  local service = assert(Admin.service(client, "svc:Hub-2"))
+  assert(service.name == "svc:Hub-2" and sent[1]!.url == API .. "/tailnet/-/services/svc:Hub-2", sent[1]!.url)
+  for _, name in ipairs({ "svc:hub-", "svc:" .. string.rep("a", 64), "svc:a.b" }) do
+    local none, why = Admin.service(client, name)
+    assert(none == nil and tostring(why):find("not a Service name", 1, true) ~= nil and #sent == 1, name)
+  end
+end
+
 --- An OAuth client trades its credentials, in the form, for an access
 --- token; a refusal names neither.
 local function test_oauth_token_trades_client_credentials()

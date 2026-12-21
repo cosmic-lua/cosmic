@@ -121,6 +121,7 @@ local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local Store = require("cosmic.tailnet.store")
 local TailKey = require("cosmic.tailnet.key")
+local TsNode = require("cosmic.tailscale.node")
 local Time = require("cosmic.time")
 local type Tailscale = require("cosmic.tailscale")
 local type WebTailnet = require("cosmic.web.tailnet")
@@ -328,14 +329,6 @@ end
 --- An address of a prefix (`100.64.0.1/32` gives `100.64.0.1`).
 local function bare(prefix: string): string
   return (prefix:gsub("/%d+$", ""))
-end
-
---- Whether `name` names a Tailscale Service: `svc:` and a DNS label,
---- as Go's `ServiceName.Validate` has it.
-local function service_name(name: string): boolean
-  local label = name:match("^svc:(.+)$")
-  if label == nil or #label > 63 then return false end
-  return label:match("^[%w%-]+$") ~= nil and label:sub(1, 1) ~= "-" and label:sub(-1) ~= "-"
 end
 
 --- The services a node hosts as Go's `[]*tailcfg.VIPService` encodes,
@@ -1616,7 +1609,7 @@ local class Node is WebTailnet.Node
     if opts ~= nil and opts.addresses ~= nil then
       error("tailnet: a service's listener listens at the addresses control gives the service", 2)
     end
-    if not service_name(name) then
+    if not TsNode.service_name_ok(name) then
       return nil, Failure.new("tailnet: " .. name .. " is no Tailscale Service name: `svc:` and a DNS label, " ..
           "as svc:wiki")
     end
@@ -1656,7 +1649,7 @@ local class Node is WebTailnet.Node
   --- names it: `wiki.example.ts.net` for `svc:wiki`. Nil before the
   --- node's first map, or for a name that is no service's.
   function service_fqdn(self, name: string): string?
-    if not service_name(name) then return nil end
+    if not TsNode.service_name_ok(name) then return nil end
     local suffix = self:suffix()
     if suffix == "" then return nil end
     return name:sub(5) .. "." .. suffix
