@@ -976,6 +976,9 @@ local function test_cipher_leaves_nothing_whenever_an_allocation_fails()
     -- Past the stack buffer, the scratch is a userdata.
     local long = string.rep("l", 5000)
     assert(Cipher.open("chacha20-poly1305", key, nonce, Cipher.seal("chacha20-poly1305", key, nonce, long)) == long)
+    -- A message in two parts, joined in that userdata.
+    local parts = raw_cipher.seal("chacha20-poly1305", key, nonce, long:sub(1, 40), nil, "head", long:sub(41))
+    assert(Cipher.open("chacha20-poly1305", key, nonce, parts:sub(5)) == long)
   end)
   assert(ended > 0, "sealing is an allocation")
   assert_c_heap(bytes, blocks, "sealing under refusal")

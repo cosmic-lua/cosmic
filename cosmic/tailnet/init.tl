@@ -1118,12 +1118,16 @@ local class Node is WebTailnet.Node
     end)
   end
 
-  --- Internal: a packet the stack sends.
-  function outbound(self, packet: string)
-    local header = Packet.parse(packet)
-    if header ~= nil then NodeFilter.note_out(self.filter, header) end
+  --- Internal: a packet the stack sends, in two parts: its head, and the
+  --- rest WireGuard seals after it with no join (a TCP segment's data,
+  --- else ""). Only UDP flows are noted, and those come whole.
+  function outbound(self, packet: string, rest: string)
+    if rest == "" then
+      local header = Packet.parse(packet)
+      if header ~= nil then NodeFilter.note_out(self.filter, header) end
+    end
     local device = self.device
-    if device ~= nil then device:send(packet) end
+    if device ~= nil then device:send(packet, rest) end
   end
 
   --- Internal: how many more packets to `destination` the socket takes
@@ -1214,7 +1218,7 @@ local class Node is WebTailnet.Node
   function build(self, addresses: {string}): (true) | (nil, Failure)
     local stack, why = Netstack.new({
       addresses = addresses, keepalive_ns = self.options.keepalive_ns,
-      output = function(packet: string) self:outbound(packet) end,
+      output_parts = function(head: string, rest: string) self:outbound(head, rest) end,
       room = function(destination: string): integer return self:room(destination) end,
     })
     if stack == nil then return nil, why end

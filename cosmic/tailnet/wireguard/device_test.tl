@@ -156,6 +156,26 @@ local function test_two_devices_handshake_and_exchange_packets()
   assert(w.a.counts.unrouted == 1)
 end
 
+--- A packet sent in two parts, its head and the rest, arrives as the
+--- two joined: staged before the handshake and sent under a session,
+--- padded or not; one too long joined is refused though its head is short.
+local function test_a_packet_sent_in_two_parts_arrives_whole()
+  local w = wire()
+  local first = ipv4(A4, B4, "staged before a session")
+  assert(w.a:send(first:sub(1, 20), first:sub(21)))
+  pump(w)
+  assert(#w.at_b == 1 and w.at_b[1]!.packet == first)
+  local long = ipv4(A4, B4, string.rep("d", 1203))
+  assert(w.a:send(long:sub(1, 24), long:sub(25)))
+  local whole = ipv6(A6, B6, "whole")
+  assert(w.a:send(whole, ""))
+  pump(w)
+  assert(#w.at_b == 3 and w.at_b[2]!.packet == long and w.at_b[3]!.packet == whole)
+  local unrouted = w.a.counts.unrouted
+  assert(not w.a:send(first:sub(1, 20), string.rep("x", 65536)))
+  assert(w.a.counts.unrouted == unrouted + 1)
+end
+
 local function test_a_replayed_transport_message_is_refused()
   local w = wire()
   assert(w.a:send(ipv4(A4, B4, "once")))

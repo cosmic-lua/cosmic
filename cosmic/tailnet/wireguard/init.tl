@@ -270,6 +270,9 @@ local record Peer
   mut next?: Keypair
   --- Packets waiting for a session.
   mut staged: mut {string}
+  --- The rest of each packet of `staged`, by the same index: what
+  --- [`send`] was given apart from the packet's head, else "".
+  mut staged_rest: mut {string}
   --- When each timer is due, on the device's clock.
   mut timers: mut {Timer: integer}
   --- Initiations sent again since the last that was not a retry.
@@ -646,26 +649,31 @@ local class Device
     end
     local messages: mut {string} = {}
     local data = false
-    local staged = peer.staged
+    local staged, staged_rest = peer.staged, peer.staged_rest
     local exhausted = false
     local taken = 0
-    for _, packet in ipairs(staged) do
+    for i, packet in ipairs(staged) do
       local nonce = keypair.send_nonce
       if not below(nonce, REJECT_AFTER_MESSAGES) then
         exhausted = true
         break
       end
       keypair.send_nonce = nonce + 1
-      local padded = packet .. string.rep("\0", Noise.padding(#packet, self.mtu))
-      messages[#messages + 1] = Noise.transport(keypair.send_key, keypair.remote_index, nonce, padded)
-      if #packet > 0 then data = true end
+      local rest = staged_rest[i]!
+      local length = #packet + #rest
+      local pad = Noise.padding(length, self.mtu)
+      if pad > 0 then rest = rest .. string.rep("\0", pad) end
+      messages[#messages + 1] = Noise.transport(keypair.send_key, keypair.remote_index, nonce, packet, rest)
+      if length > 0 then data = true end
       taken = taken + 1
     end
-    local rest: mut {string} = {}
+    local left: mut {string} = {}
+    local left_rest: mut {string} = {}
     for i = taken + 1, #staged do
-      rest[#rest + 1] = staged[i]!
+      left[#left + 1] = staged[i]!
+      left_rest[#left_rest + 1] = staged_rest[i]!
     end
-    peer.staged = rest
+    peer.staged, peer.staged_rest = left, left_rest
     self:traversal(peer)
     self:any_sent(peer)
     for _, message in ipairs(messages) do
@@ -702,12 +710,16 @@ local class Device
     end
   end
 
-  --- Internal: puts `packet` in `peer`'s queue, dropping the oldest when
-  --- full.
-  function stage(self, peer: Peer, packet: string)
-    local staged = peer.staged
-    if #staged >= STAGED then table.remove(staged, 1) end
+  --- Internal: puts `packet`, then `rest` where given, in `peer`'s
+  --- queue, dropping the oldest when full.
+  function stage(self, peer: Peer, packet: string, rest?: string)
+    local staged, staged_rest = peer.staged, peer.staged_rest
+    if #staged >= STAGED then
+      table.remove(staged, 1)
+      table.remove(staged_rest, 1)
+    end
     staged[#staged + 1] = packet
+    staged_rest[#staged_rest + 1] = rest or ""
   end
 
   --- Internal: sends a keepalive, unless packets wait to go anyway.
@@ -726,7 +738,7 @@ local class Device
     self:drop_handshake_index(peer)
     peer.handshake = nil
     peer.state = "zeroed"
-    peer.staged = {}
+    peer.staged, peer.staged_rest = {}, {}
   end
 
   --- Internal: runs `timer` of `peer`, now due.
@@ -734,7 +746,7 @@ local class Device
     if timer == "retransmit_handshake" then
       if peer.attempts > MAX_TIMER_HANDSHAKES then
         peer.timers["send_keepalive"] = nil
-        peer.staged = {}
+        peer.staged, peer.staged_rest = {}, {}
         if peer.timers["zero_key_material"] == nil then
           self:arm(peer, "zero_key_material", self.clock() + REJECT_AFTER_TIME * 3)
         end
@@ -976,9 +988,11 @@ local class Device
 
   --- Sends `packet`, a whole IP packet, to the peer whose AllowedIPs
   --- hold its destination: at once under a session, or once a handshake
-  --- it begins completes. False where no peer's prefixes hold it, or it
-  --- is no IP packet or too long.
-  function send(self, packet: string): boolean
+  --- it begins completes. With `rest`, the packet is `packet` (which
+  --- holds at least its IP header) then `rest`, sealed with no join.
+  --- False where no peer's prefixes hold it, or it is no IP packet or
+  --- too long.
+  function send(self, packet: string, rest?: string): boolean
     if self.closed then return false end
     self.counts.sent = self.counts.sent + 1
     local version = (string.byte(packet, 1) or 0) >> 4
@@ -988,14 +1002,16 @@ local class Device
     elseif version == 6 and #packet >= 40 then
       destination = packet:sub(25, 40)
     end
-    local public = if destination ~= nil and #packet <= MAX_CONTENT then self.allowed:lookup(destination) else nil end
+    local length = #packet
+    if rest ~= nil then length = length + #rest end
+    local public = if destination ~= nil and length <= MAX_CONTENT then self.allowed:lookup(destination) else nil end
     local peer = if public ~= nil then self.peers[public] else nil end
     if peer == nil then
       self.counts.unrouted = self.counts.unrouted + 1
       return false
     end
     self:enter()
-    self:stage(peer, packet)
+    self:stage(peer, packet, rest)
     self:send_staged(peer)
     self:leave()
     return true
@@ -1033,7 +1049,7 @@ local class Device
       peer = {
         public = public, static_static = Noise.static_static(self.secret, public), psk = ZERO_KEY, hybrid = false,
         mac1_key = Noise.mac1_key(public), cookie_key = Noise.cookie_key(public), prefixes = {}, prefix_texts = {},
-        keepalive = 0, state = "zeroed", last_timestamp = ZERO_TIMESTAMP, staged = {}, timers = {}, attempts = 0,
+        keepalive = 0, state = "zeroed", last_timestamp = ZERO_TIMESTAMP, staged = {}, staged_rest = {}, timers = {}, attempts = 0,
         need_another_keepalive = false, sent_last_minute_handshake = false, received = 0, sent = 0,
       }
       self.peers[public] = peer

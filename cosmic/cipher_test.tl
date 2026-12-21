@@ -407,6 +407,26 @@ local function test_seal_and_open_on_both_sides_of_the_stack_buffer()
   end
 end
 
+--- The core's seal of a message given in two parts, `plaintext` and
+--- `rest`, is the seal of the two joined, with a prefix and aad too, on
+--- either side of the stack buffer: what WireGuard seals a TCP segment's
+--- head and data with.
+local function test_seal_of_a_message_in_two_parts_is_the_seal_of_it_joined()
+  local key = string.rep("k", 32)
+  for _, algorithm in ipairs({ "chacha20-poly1305", "xchacha20-poly1305", "xsalsa20-poly1305" }) do
+    local nonce = string.rep("n", if algorithm == "chacha20-poly1305" then 12 else 24 end)
+    local aad = if algorithm == "xsalsa20-poly1305" then nil else "aad" end
+    for _, size in ipairs({ 0, 1, 40, 1280, 4064, 4080, 4081, 65536 }) do
+      local plain = unhex(string.rep("0123456789abcdef", size // 8 + 1)):sub(1, size)
+      local joined = raw.seal(algorithm, key, nonce, plain, aad, "head")
+      for _, cut in ipairs({ 0, 1, size // 2, size }) do
+        local split = raw.seal(algorithm, key, nonce, plain:sub(1, cut), aad, "head", plain:sub(cut + 1))
+        assert(split == joined, algorithm .. " " .. tostring(size) .. " cut at " .. tostring(cut))
+      end
+    end
+  end
+end
+
 --- One WireGuard-sized message sealed, a 16-byte header before it.
 local function bench_seal_chacha20_1280_bytes(b: Bench.B)
   local plain = string.rep("p", 1280)
