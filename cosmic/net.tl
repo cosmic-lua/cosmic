@@ -1,6 +1,7 @@
 --- Stream sockets listen, accept and connect, then read and write as a
 --- [`cosmic.stream`] Reader and Writer. [`Net.resolve`] looks a host name
---- up, as the system's resolver would, and returns every address it has.
+--- up, as the system's resolver would, and returns every address it has;
+--- [`Net.lookup`] returns a name's records of one type, such as SRV or TXT.
 ---
 ---     local server <close> = assert(Net.listen(Net.unix(dir .. "/app.sock")))
 ---     local conn <close> = assert(server:accept())
@@ -72,6 +73,7 @@
 ---     assert(socket:set_multicast({ via = "192.0.2.7", hops = 1 }))
 
 local Clock = require("cosmic.clock")
+local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Ip = require("internal.cosmic.ip")
@@ -538,6 +540,16 @@ local record Net
     complete?: boolean
   end
 
+  --- How [`Net.lookup`] asks.
+  record LookupOptions
+    --- How long the lookup waits in all, in nanoseconds, from 0; nil for
+    --- no limit beyond the resolver's own retries.
+    timeout_ns?: integer
+    --- Name servers to ask in place of the system's, as
+    --- [`ResolveOptions.servers`] takes them.
+    mut servers?: {Endpoint}
+  end
+
   --- What [`Net.serve`] serves, and how. A value out of range (no
   --- listener, an address no listener can take, a limit under 1, a
   --- timeout out of range) raises, naming the field.
@@ -820,41 +832,44 @@ local function datagram_trouble(address: Net.Address): string
   return "a udp address, from Net.udp, whose host is a string and port an integer from 0 to 65535"
 end
 
+-- The server list c-ares takes for `listed`, nil for the system's; or
+-- nil and false where the resolver refuses a host. Raises at `level`
+-- (counted from the caller) for a list no lookup takes.
+local function servers_text(listed: {Net.Endpoint}?, level: integer): string?, boolean
+  if listed == nil then return nil, true end
+  if #listed == 0 then
+    error("net: servers must be a list of endpoints", level + 1)
+  end
+  local parts: mut {string} = {}
+  for _, endpoint in ipairs(listed) do
+    local host, port = endpoint.host, endpoint.port
+    if port < 1 or port > 65535 then
+      error("net: a server must be an endpoint with a port from 1 to 65535", level + 1)
+    end
+    -- Only a host that holds none of the list's own punctuation may
+    -- reach it, so one server cannot name another; the resolver
+    -- refuses what is not an address.
+    if host:find("[^%x:.]") then return nil, false end
+    local interface = endpoint.interface
+    local link_local = Resolv.link_local(host)
+    if interface ~= nil and not link_local then
+      error("net: only a link-local (fe80::/10) server is reached on an interface", level + 1)
+    end
+    if link_local and (interface == nil or not Resolv.interface_name(interface)) then
+      error("net: a link-local server needs its interface: 1 to 15 letters, digits, '.', '-' and '_'", level + 1)
+    end
+    parts[#parts + 1] = Resolv.server_entry({ host = host, port = port, interface = interface })
+  end
+  return table.concat(parts, ","), true
+end
+
 -- Net.resolve, its failure in words.
 local function resolve_text(name: string, opts?: Net.ResolveOptions): {Net.Resolved}?, string
   opts = opts or {}
   Poll.checked_ns(opts.timeout_ns, "net", "timeout_ns", 3)
-  local hosts_file = opts.hosts_file
-  local servers: string?
-  local opts_servers = opts.servers
-  if opts_servers ~= nil then
-    local listed = opts_servers
-    if #listed == 0 then
-      error("net: servers must be a list of endpoints", 3)
-    end
-    local parts: mut {string} = {}
-    for _, endpoint in ipairs(listed) do
-      local host, port = endpoint.host, endpoint.port
-      if port < 1 or port > 65535 then
-        error("net: a server must be an endpoint with a port from 1 to 65535", 3)
-      end
-      -- Only a host that holds none of the list's own punctuation may
-      -- reach it, so one server cannot name another; the resolver
-      -- refuses what is not an address.
-      if host:find("[^%x:.]") then return nil, "Invalid argument" end
-      local interface = endpoint.interface
-      local link_local = Resolv.link_local(host)
-      if interface ~= nil and not link_local then
-        error("net: only a link-local (fe80::/10) server is reached on an interface", 3)
-      end
-      if link_local and (interface == nil or not Resolv.interface_name(interface)) then
-        error("net: a link-local server needs its interface: 1 to 15 letters, digits, '.', '-' and '_'", 3)
-      end
-      parts[#parts + 1] = Resolv.server_entry({ host = host, port = port, interface = interface })
-    end
-    servers = table.concat(parts, ",")
-  end
-  return Resolv.lookup(name, { timeout_ns = opts.timeout_ns, servers = servers, hosts = hosts_file,
+  local servers, taken = servers_text(opts.servers, 3)
+  if not taken then return nil, "Invalid argument" end
+  return Resolv.lookup(name, { timeout_ns = opts.timeout_ns, servers = servers, hosts = opts.hosts_file,
     complete = opts.complete })
 end
 
@@ -901,6 +916,49 @@ function Net.resolve(name: string, opts?: Net.ResolveOptions): ({Net.Resolved}) 
   local value, why = resolve_text(name, opts)
   if value == nil then return nil, Failure.of_words(why) end
   return value
+end
+
+--- Looks up the records of type `record_type` that `name` has, as
+--- [`Net.resolve`] looks up its addresses: through the system's resolver
+--- configuration, or `servers`, in one query of the internet class.
+--- Returns the records of the answer that are of that type, decoded by
+--- [`cosmic.dns`]: each has the field of its type, as `srv`, `txt`, `mx`
+--- or `caa`, or its `rdata` alone for a type [`cosmic.dns`] does not read.
+--- [`Dns.ANY`] returns every record of the answer. Each record's `name`
+--- is the one that holds it, so where `name` is an alias it is the name
+--- the alias leads to. The records are in the order of the answer: an SRV
+--- or MX caller orders them by priority and weight, or preference,
+--- itself. The hosts file answers no lookup of records.
+---
+---     local found = assert(Net.lookup("_imaps._tcp.example.com", Dns.SRV))
+---     for _, record in ipairs(found) do print(record.srv.target, record.srv.port) end
+---
+--- Fails as [`Net.resolve`] does, with "name has no record of that type"
+--- where the name has no record of the type (or only an alias to a name
+--- with none) in place of "name has no address", and "name server failed"
+--- also where the response is not a DNS message [`Dns.decode`] reads. A
+--- `record_type` outside 1 to 65535 raises, as do options
+--- [`Net.resolve`] refuses.
+function Net.lookup(name: string, record_type: integer, opts?: Net.LookupOptions): ({Dns.Record}) | (nil, Failure)
+  if math.type(record_type) ~= "integer" or record_type < 1 or record_type > 65535 then
+    error("net: the record type must be an integer from 1 to 65535", 2)
+  end
+  opts = opts or {}
+  Poll.checked_ns(opts.timeout_ns, "net", "timeout_ns", 2)
+  local servers, taken = servers_text(opts.servers, 2)
+  if not taken then return nil, Failure.of_words("Invalid argument") end
+  local answer, why = Resolv.records(name, record_type, { timeout_ns = opts.timeout_ns, servers = servers })
+  if answer == nil then return nil, Failure.of_words(why) end
+  local message = Dns.decode(answer)
+  if message == nil then return nil, Failure.of_words("name server failed") end
+  local found: mut {Dns.Record} = {}
+  for _, record in ipairs(message.answers) do
+    if record.class == Dns.IN and (record.type == record_type or record_type == Dns.ANY) then
+      found[#found + 1] = record
+    end
+  end
+  if #found == 0 then return nil, Failure.of_words("name has no record of that type") end
+  return found
 end
 
 -- Net.nameservers, its failure in words.

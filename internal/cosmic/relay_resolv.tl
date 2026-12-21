@@ -138,31 +138,16 @@ local function said(trouble: string, errno: integer): string
   return trouble
 end
 
---- Runs the lookup of [`resolv.lookup`].
-local function run(name: string, request: resolv.Request): {raw_socket.Resolved}?, string
-  local timeout_ns = request.timeout_ns
+--- Runs `lookup` until it is done, up to `timeout_ns` from now: true, or
+--- nil and why it ended first.
+local function run(lookup: raw_socket.Lookup, timeout_ns?: integer): true?, string
   local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
-  local lookup, why, errno = raw.lookup(name, Poll.milliseconds(timeout_ns), request.servers, request.hosts,
-    request.complete)
-  if lookup == nil then return nil, said(why, errno) end
-  local _closing <close> = lookup
   local in_task = Poll.in_task()
   local ready_fds, ready_events: {integer}?, {integer}?
   while true do
     local done, fds, events, timer_ms = lookup:step(ready_fds, ready_events)
     ready_fds, ready_events = nil, nil
-    if done then
-      if request.complete == true then
-        local family, failed, failed_number = lookup:incomplete()
-        if family ~= nil then
-          return nil, "the " .. (if family == "ipv4" then "IPv4" else "IPv6" end) .. " lookup: " ..
-            said(failed, failed_number)
-        end
-      end
-      local found, trouble, number = lookup:result()
-      if found == nil then return nil, said(trouble, number) end
-      return found, ""
-    end
+    if done then return true, "" end
     local left = if deadline ~= nil then deadline - Clock.monotonic_ns() else nil end
     if left ~= nil and left <= 0 then return nil, Poll.TIMEOUT end
     local timer_ns = if timer_ms >= 0 then Clock.ms(timer_ms) else Clock.ms(100) end
@@ -205,7 +190,47 @@ end
 --- `complete` lookup that one family failed says which first: "the IPv6
 --- lookup: name server failed"
 function resolv.lookup(name: string, request: resolv.Request): {raw_socket.Resolved}?, string
-  return run(name, request)
+  local timeout_ns = request.timeout_ns
+  local lookup, why, errno = raw.lookup(name, Poll.milliseconds(timeout_ns), request.servers, request.hosts,
+    request.complete)
+  if lookup == nil then return nil, said(why, errno) end
+  local _closing <close> = lookup
+  local ran, because = run(lookup, timeout_ns)
+  if ran == nil then return nil, because end
+  if request.complete == true then
+    local family, failed, failed_number = lookup:incomplete()
+    if family ~= nil then
+      return nil, "the " .. (if family == "ipv4" then "IPv4" else "IPv6" end) .. " lookup: " ..
+        said(failed, failed_number)
+    end
+  end
+  local found, trouble, number = lookup:result()
+  if found == nil then return nil, said(trouble, number) end
+  return found, ""
+end
+
+--- Asks for the records of type `record_type` that `name` has, as
+--- [`resolv.lookup`] runs its lookup, and returns the whole response,
+--- the bytes of a DNS message. `request.hosts` and `request.complete` do
+--- not apply.
+--- @param name string The name
+--- @param record_type integer The type, 1 to 65535
+--- @param request resolv.Request What to ask
+--- @return string|nil The response
+--- @return string What went wrong, when there is none, as
+--- [`resolv.lookup`] says it; "name has no record of that type" in place
+--- of "name has no address"
+function resolv.records(name: string, record_type: integer, request: resolv.Request): string?, string
+  local timeout_ns = request.timeout_ns
+  local lookup, why, errno = raw.lookup(name, Poll.milliseconds(timeout_ns), request.servers, nil, nil,
+    record_type)
+  if lookup == nil then return nil, said(why, errno) end
+  local _closing <close> = lookup
+  local ran, because = run(lookup, timeout_ns)
+  if ran == nil then return nil, because end
+  local answer, trouble, number = lookup:answer()
+  if answer == nil then return nil, said(trouble, number) end
+  return answer, ""
 end
 
 return resolv
