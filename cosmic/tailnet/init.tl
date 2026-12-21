@@ -22,7 +22,8 @@
 --- moves WireGuard's datagrams (magicsock: direct UDP and DERP). It
 --- returns once the first network map has given the node its addresses
 --- and, waiting at most 5 seconds more, the node is on its home DERP
---- region and its map names it, so a peer dialing at once gets through.
+--- region and control has taken that region (or the node's map names
+--- it), so a peer dialing at once gets through.
 ---
 --- A server listens before the node is up: [`Node.listen`] returns an
 --- acceptor at once, which takes connections once the node is up, so a
@@ -137,8 +138,11 @@ local RETRY_FIRST_NS <const> = Clock.seconds(1)
 local RETRY_MOST_NS <const> = Clock.seconds(60)
 --- How long the map poll's login waits on control, before a person.
 local LOGIN_WAIT_NS <const> = Clock.seconds(30)
---- How long a set-dns request for a certificate may take.
-local SET_DNS_NS <const> = Clock.seconds(30)
+--- How long a set-dns request for a certificate may take. Control
+--- answers once the record is published, which on Tailscale's control
+--- takes about 30 s. Go gives the whole issuance 10
+--- minutes (issuanceTimeout in tailscale's feature/acme).
+local SET_DNS_NS <const> = Clock.minutes(5)
 --- The capability under which control gives a service host each of its
 --- services' addresses (Go's `tailcfg.NodeAttrServiceHost`).
 local SERVICE_HOST <const> = "service-host"
@@ -604,6 +608,9 @@ local class Node is WebTailnet.Node
   mut endpoints: {Control.Endpoint}
   --- Internal: the home DERP region the socket last reported, 0 for none.
   mut home_derp: integer
+  --- Internal: the home DERP region of the last report control took, 0
+  --- for none.
+  mut reported_home: integer
   --- Internal: whether a report to control is running.
   mut reporting: boolean
   --- Internal: whether another report is owed once it ends.
@@ -881,6 +888,7 @@ local class Node is WebTailnet.Node
     self:watch_expiry("")
     self.endpoints = {}
     self.home_derp = 0
+    self.reported_home = 0
     local ok, why = self:plane()
     if ok == nil then return nil, why end
     self.log("renewed the expired node key")
@@ -1012,9 +1020,13 @@ local class Node is WebTailnet.Node
         self.report_again = false
         local client = self.client
         if client ~= nil then
+          local home = self.home_derp
           local opts = self:map_options(Clock.seconds(30))
           local ok, why = client:update(opts)
-          if ok == nil and why.kind ~= "cancelled" then
+          if ok ~= nil then
+            self.reported_home = home
+            self.ready:wake()
+          elseif why.kind ~= "cancelled" then
             self.log("telling control the endpoints: " .. why.message)
           end
         end
@@ -1281,7 +1293,8 @@ local class Node is WebTailnet.Node
   --- Connects to control, registers, and runs the node's tasks in the
   --- caller's run, returning once the first network map has given the
   --- node its addresses and peers can reach it: the socket is on its
-  --- home DERP region and the node's map names that region. That last
+  --- home DERP region and control has taken that region, or the node's
+  --- map names it. That last
   --- wait ends after 5 seconds or at `timeout_ns`, logged, and `up` then
   --- returns true, since direct paths may serve where DERP cannot.
   ---
@@ -1336,8 +1349,11 @@ local class Node is WebTailnet.Node
 
   --- Internal: waits, at most REACHABLE_WAIT_NS and to `deadline`, until
   --- a peer can reach the node: the socket is on its home DERP region,
-  --- and the node's own map names that region, so control is handing
-  --- it to peers. A peer that sends before loses its first handshake.
+  --- and control has taken a report of that region, or the node's own
+  --- map names it. Tailscale's control names a node's home only in its
+  --- peers' maps; a peer may get its map with the home a little after
+  --- control takes it (see the TODO below). A peer that sends before
+  --- loses its first handshake.
   --- True once reached or past the wait (logged); nil and a [`Failure`]
   --- where the node closes or the task is cancelled meanwhile.
   function reachable(self, deadline?: integer): (true) | (nil, Failure)
@@ -1348,12 +1364,20 @@ local class Node is WebTailnet.Node
       local sock, map = self.sock, self.map
       if sock ~= nil and sock:home_up() then
         local home = sock:home_derp()
-        if home == 0 or (map ~= nil and map.self.home_derp == home) then return true end
+        if home == 0 or self.reported_home == home or (map ~= nil and map.self.home_derp == home) then
+          return true
+        end
       end
       local waited, why = self.ready:wait(math.max(until_ns - Clock.monotonic_ns(), 0))
       if waited == nil then
         if why.kind == "cancelled" then return nil, why end
-        self.log("up: going on before peers can reach the node through its home DERP region")
+        local sock_now, map_now = self.sock, self.map
+        local home = if sock_now ~= nil then sock_now:home_derp() else 0 end
+        local home_up = sock_now ~= nil and sock_now:home_up()
+        local named = if map_now ~= nil then map_now.self.home_derp else 0 end
+        self.log(("up: going on before peers can reach the node through its home DERP region " ..
+          "(the socket's home region %d, %s; control took region %d; the node's map names region %d)"):format(
+            home, if home_up then "connected" else "not connected" end, self.reported_home, named))
         return true
       end
     end
@@ -1459,7 +1483,11 @@ local class Node is WebTailnet.Node
               return nil, Failure.new("tailnet: the node has no connection to control to publish " .. name ..
                   " (it is reconnecting); the next try may")
             end
-            return client:set_dns(node.public, name, "TXT", value, SET_DNS_NS)
+            self.log("certs: publishing " .. name)
+            local set, why = client:set_dns(node.public, name, "TXT", value, SET_DNS_NS)
+            if set == nil then return nil, why end
+            self.log("certs: published " .. name)
+            return true
           end,
         })
         issuers[domain] = auto
@@ -1787,7 +1815,7 @@ function Tailnet.new(opts: Options): Node
     log = opts.log or to_stderr, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
     device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, by_address = {}, derp_text = "",
-    endpoints = {}, home_derp = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0,
+    endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0,
     expiry_task = nil, expiry_armed = 0, reporting = false, report_again = false, listeners = {}, services = {},
     services_changed = false, services_notifier = nil, tagged = false,
     owned = setmetatable({}, { __mode = "k" }), tasks = {},
