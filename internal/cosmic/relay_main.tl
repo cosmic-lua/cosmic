@@ -23,6 +23,9 @@
 --- reaches end of file: the starter holds the pipe's write end for as long
 --- as the program lives, and its death closes it.
 ---
+--- Where the config names `routed` targets, it is handed the channel to
+--- its starter at `route_fd`, and asks the starter for their connections.
+---
 --- It connects and resolves itself, as the policy it is held by allows:
 --- every connection is checked against the grants and the address
 --- classes by [`internal.cosmic.relay_server`] before it is made, and
@@ -30,11 +33,13 @@
 --- upstream proxy never: it is told the addresses its starter resolved.
 
 local Config = require("internal.cosmic.relay_config")
+local Connection = require("internal.cosmic.connection")
 local Log = require("cosmic.log")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Relay = require("internal.cosmic.relay_server")
 local Resolv = require("internal.cosmic.relay_resolv")
+local Route = require("internal.cosmic.relay_route")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
@@ -165,8 +170,20 @@ local function serve(config: Config.Config): integer
       local server = assert(Resolv.nameserver_of(entry))
       name_servers[i] = { host = server.host, port = server.port, interface = server.interface }
     end
+    -- A routed target's connection is its starter's to make
+    -- ([`internal.cosmic.relay_route`]), over the channel it handed.
+    local route: Relay.Route? = nil
+    local route_fd = config.route_fd
+    if route_fd ~= nil then
+      route = function(host: string, port: integer, timeout_ns: integer): Net.Conn?, string
+        local socket, why = Route.ask(route_fd, host, port, timeout_ns)
+        if socket == nil then return nil, why end
+        return Connection.new(socket, nil), ""
+      end
+    end
     local running, start_why = started({
       http = http, socks = socks, mixed = mixed, token = config.token, grants = config.grants, connect = connect,
+      routed = config.routed, route = route,
       own_addresses = config.own_addresses, upstream = config.upstream, log = log,
       resolve = { servers = name_servers },
     })

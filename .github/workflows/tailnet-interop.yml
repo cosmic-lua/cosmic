@@ -5,43 +5,11 @@
 
   # cosmic.tailnet against a real control server (headscale) and real Go
   # peers (tailscaled), where every other tailnet test meets stand-ins
-  # written from reading Go's code (cosmic/tailnet/interop_test.tl). It
-  # runs on the pull requests and pushes to main that change what the
-  # node speaks on the wire, daily for what changes outside this tree,
-  # and on demand. It is a workflow of its own, so no other pull request
-  # and no merge queue entry waits on it.
+  # written from reading Go's code (cosmic/tailnet/interop_test.tl). An
+  # integration test run by hand (Will, 2026-12-21: "run when we want
+  # to"): `gh workflow run tailnet-interop.yml --ref <branch>`, or the
+  # Actions tab. No pull request, push or schedule starts it.
   "on": {
-    pull_request: {
-      types: ["opened", "synchronize", "reopened", "ready_for_review"],
-      paths: [
-        "cosmic/tailnet/**",
-        "cosmic/netstack/**",
-        "cosmic/http/h2.tl",
-        "cosmic/http/hpack.tl",
-        "cosmic/tailscale/**",
-        "cosmic/key.tl",
-        "cosmic/cipher.tl",
-        ".github/workflows/tailnet-interop.yml",
-        ".github/scripts/tailnet-interop.sh",
-      ],
-    },
-    push: {
-      branches: ["main"],
-      paths: [
-        "cosmic/tailnet/**",
-        "cosmic/netstack/**",
-        "cosmic/http/h2.tl",
-        "cosmic/http/hpack.tl",
-        "cosmic/tailscale/**",
-        "cosmic/key.tl",
-        "cosmic/cipher.tl",
-        ".github/workflows/tailnet-interop.yml",
-        ".github/scripts/tailnet-interop.sh",
-      ],
-    },
-    schedule: [
-      {cron: "23 6 * * *"},
-    ],
     workflow_dispatch: {},
   },
 
@@ -49,9 +17,7 @@
 
   concurrency: {
     group: "tailnet-interop-${{ github.ref }}",
-    # A newer push to a pull request replaces its run; main's runs and
-    # the daily one each run to their end.
-    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    "cancel-in-progress": true,
   },
 
   jobs: {

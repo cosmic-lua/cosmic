@@ -13,17 +13,21 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local RelayConfig = require("internal.cosmic.relay_config")
 local Store = require("cosmic.store")
+local Tailscale = require("cosmic.tailscale")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local ChildPolicy = require("internal.build.child_policy_fixture")
 local fixture = require("internal.build.child_policy_database_fixture")
+local type Stream = require("cosmic.stream")
+local type TsStatus = require("cosmic.tailscale.node")
 
 --- [`Store.seal`] reads the rows of every module it carries through
 --- [`Store.databases()`], which a worker without the store is not given (the
@@ -134,6 +138,12 @@ return function(args)
   elseif args[1] == "dial" then
     local conn, why = Net.connect(Net.tcp(args[2], math.tointeger(tonumber(args[3]))), { timeout_ns = Clock.seconds(5) })
     say("dial", conn ~= nil and "connected" or why)
+  elseif args[1] == "targets" then
+    -- A CONNECT for each target named after it, `<target><TAB><status>`
+    -- and, where it succeeded, `<target>_echo<TAB>...` as `flows` says.
+    for i = 2, #args do
+      through_connect(args[i], args[i])
+    end
   elseif args[1] == "wait" then
     local _, _ = sys.nanosleep(Clock.seconds(120))
   elseif args[1] == "later" then
@@ -671,4 +681,108 @@ local function test_the_upstream_proxy_is_reached_by_the_relay(tmp: string)
   assert(fields_said["connect"] == "HTTP/1.1 200 Connection established" and fields_said["connect_echo"] == "echo:ping",
     tostring(fields_said["connect"]) .. " " .. tostring(fields_said["connect_echo"]))
   assert(#asked >= 1 and asked[1]:find("^CONNECT 127%.0%.0%.2:%d+ HTTP/1%.1$") ~= nil, table.concat(asked, " | "))
+end
+
+--- A tailnet of two: this node, and `db`, tagged `tag:db`.
+local function status(): Tailscale.Status
+  local function peer(id: string, user: integer, addresses: {string}, tags: {string}): Tailscale.Peer
+    return {
+      id = id, host_name = id, dns_name = id .. ".tail1234.ts.net", os = "linux", user_id = user,
+      addresses = addresses, tags = tags, online = true, active = false, exit_node = false,
+      exit_node_option = false, relay = "", direct = "",
+    }
+  end
+  return {
+    version = "cosmic", backend_state = "Running", addresses = { "100.64.0.1" }, health = {},
+    tailnet = "tail1234.ts.net", magic_dns_suffix = "tail1234.ts.net", magic_dns = true, cert_domains = {},
+    self = peer("box", 42, { "100.64.0.1" }, {}),
+    peers = { peer("db", 9, { "100.64.0.9" }, { "tag:db" }) },
+    users = { [42] = { id = 42, login_name = "will@example.com", display_name = "Will" },
+      [9] = { id = 9, login_name = "tagged-devices", display_name = "Tagged Devices" } },
+  }
+end
+
+--- A node that stands in for a cosmic.tailnet one: it dials `db`'s
+--- address by connecting to `port` of 127.0.0.2, and records every dial.
+local class StandInNode is TsStatus.Dialer
+  port: integer
+  dialled: mut {string}
+
+  function status(self): (Tailscale.Status) | (nil, Failure)
+    return status()
+  end
+
+  function dial_duplex(self, host: string, port: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+    local seen = host .. ":" .. tostring(port)
+    self.dialled[#self.dialled + 1] = seen
+    if host ~= "100.64.0.9" then
+      return nil, Failure.new("tailnet: no node of the tailnet is named " .. host)
+    end
+    local conn, failure = Net.connect(Net.tcp("127.0.0.2", self.port), { timeout_ns = timeout_ns })
+    if conn == nil then return nil, failure end
+    local duplex: Stream.Duplex = conn
+    return duplex
+  end
+end
+
+--- A tag target resolves through the node and its connections go
+--- through it; so does a MagicDNS name of the tailnet the policy grants.
+--- A port no grant names is refused by the relay, never dialled; and the
+--- echo server's own address, which the node reaches, is not the
+--- program's.
+local function test_a_tailnet_target_goes_through_the_node(tmp: string)
+  local database = sealed_client(tmp)
+  local said: {string: string}? = nil
+  local refusal: string? = nil
+  local dialled: {string} = {}
+  Poll.run(function()
+    local listener = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
+    local echo = echoing(listener)
+    local node: StandInNode = { port = assert(listener.address.port), dialled = {} }
+    local result, why = Child.run({ assert(Proc.executable()), "targets", "100.64.0.9:5432", "db.tail1234.ts.net:5432",
+      "100.64.0.9:5433", "127.0.0.2:" .. tostring(node.port) }, {
+        policy = { setup = { database = { path = database } },
+          grants = { { connect = "tag:db:5432" }, { connect = "db.tail1234.ts.net:5432" } } },
+        tailnet = node, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60),
+      })
+    echo:cancel()
+    assert(listener:close())
+    if result == nil then
+      assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
+      refusal = tostring(why)
+      return
+    end
+    assert(result.ok, "exit " .. tostring(result.code) .. ": " .. tostring(result.stderr))
+    said, dialled = fixture.fields(assert(result.stdout)), node.dialled
+  end)
+  local refusal_value = refusal
+  if refusal_value ~= nil then Test.skip(refusal_value) end
+  local fields = assert(said)
+  assert(fields["100.64.0.9:5432"] == "HTTP/1.1 200 Connection established", tostring(fields["100.64.0.9:5432"]))
+  assert(fields["100.64.0.9:5432_echo"] == "echo:ping", tostring(fields["100.64.0.9:5432_echo"]))
+  assert(fields["db.tail1234.ts.net:5432_echo"] == "echo:ping", tostring(fields["db.tail1234.ts.net:5432"]))
+  assert(assert(fields["100.64.0.9:5433"]):find(" 403 not granted", 1, true), tostring(fields["100.64.0.9:5433"]))
+  for name, value in pairs(fields) do
+    if name:find("^127%.0%.0%.2:%d+$") then assert(value:find(" 403 ", 1, true), value) end
+  end
+  -- A name is dialled at its peer's address in the node's map.
+  assert(table.concat(dialled, ",") == "100.64.0.9:5432,100.64.0.9:5432", table.concat(dialled, ","))
+end
+
+--- A start whose tailnet target the node routes runs in a task of
+--- Poll.run, which serves the relay: one outside a run is refused,
+--- naming the target, before anything starts.
+local function test_a_routed_start_outside_a_run_is_refused(tmp: string)
+  local node: StandInNode = { port = 1, dialled = {} }
+  local child, why = Child.start({ assert(Proc.executable()) }, {
+    policy = { setup = { database = { path = (sealed_client(tmp)) } }, grants = { { connect = "tag:db:5432" } } },
+    tailnet = node, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),
+  })
+  assert(child == nil, "a routed start outside a run started")
+  local message = tostring(why)
+  if ChildPolicy.unsandboxable(message) and not message:find("Poll.run", 1, true) then
+    Test.skip(message)
+  end
+  assert(message:find('connect "100.64.0.9:5432" goes through the tailnet node', 1, true) ~= nil, message)
+  assert(#node.dialled == 0)
 end

@@ -8,6 +8,7 @@
 
 local Acme = require("cosmic.acme")
 local Cipher = require("cosmic.cipher")
+local Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Control = require("cosmic.tailnet.control")
@@ -1596,9 +1597,11 @@ end
 --- Starts two nodes on the real magicsock and checks them, with control
 --- taking `home_delay_ns` to put a reported home in the maps (see
 --- [`World.home_delay_ns`]), and leaving it out of a node's own map
---- where `own_home_hidden`.
+--- where `own_home_hidden`; restarting b where `restart`. Then runs
+--- `body`, where given, with the two nodes once a's datagrams to b
+--- take their direct path.
 local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_home_hidden?: boolean,
-                                                 restart?: boolean)
+                                                 restart?: boolean, body?: function(a: Tailnet.Node, b: Tailnet.Node))
   local world = new_world()
   local socks: mut {string: Magicsock.Socket} = {}
   local function sock(o: Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
@@ -1740,6 +1743,7 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_hom
       -- WireGuard alone would wait 15 s; 5 s leaves room for a slow runner.
       assert(outage < up_ns + Clock.seconds(5), tostring(outage // 1000000) .. " ms to the first answer")
     end
+    if body ~= nil then body(a, b) end
     a:close()
     b:close()
     for _, task in ipairs(background) do
@@ -1774,6 +1778,82 @@ end
 --- the new disco key in its map as a restart, and handshakes anew.
 local function test_a_restarted_node_is_reached_again_at_once()
   two_nodes_over_the_real_magicsock(0, false, true)
+end
+
+local BLOCK <const> = string.rep("x", 64 * 1024)
+
+--- Times `b.n` sends of 1 MiB from node a to node b over their direct
+--- path on loopback UDP (WireGuard, both stacks and magicsock, in one
+--- process), each done when b has read it all and said so. 4 MiB go
+--- before the clock starts, so the window is past slow start.
+local function bench_bulk_1_mib_between_two_nodes(b: Bench.B)
+  local size = 1024 * 1024
+  b.bytes = size
+  two_nodes_over_the_real_magicsock(0, false, false, function(a: Tailnet.Node, node_b: Tailnet.Node)
+    local listener <close> = assert(node_b:listen(9))
+    local server = Poll.spawn(function()
+      local conn <close> = assert(listener:accept(WAIT))
+      local got = 0
+      while true do
+        local chunk = conn:read()!
+        if chunk == false then break end
+        if chunk is string then got = got + #chunk end
+        while got >= size do
+          got = got - size
+          conn:write("k")!
+        end
+      end
+    end)
+    local conn <close> = assert(a:dial("b", 9, { timeout_ns = WAIT }))
+    local function send()
+      local sent = 0
+      while sent < size do
+        conn:write(BLOCK)!
+        sent = sent + #BLOCK
+      end
+      assert(conn:read()! == "k", "the reader acknowledged each send")
+    end
+    for _ = 1, 4 do
+      send()
+    end
+    b.reset()
+    for _ = 1, b.n do
+      send()
+    end
+    conn:close()!
+    assert(server:join(WAIT))
+  end)
+end
+
+--- One 64-byte message from node a and the same bytes back from node b,
+--- on an open connection over their direct path.
+local function bench_round_trip_64_bytes_between_two_nodes(b: Bench.B)
+  two_nodes_over_the_real_magicsock(0, false, false, function(a: Tailnet.Node, node_b: Tailnet.Node)
+    local listener <close> = assert(node_b:listen(8))
+    local server = Poll.spawn(function()
+      local conn <close> = assert(listener:accept(WAIT))
+      while true do
+        local chunk = conn:read()!
+        if chunk == false then break end
+        if chunk is string then conn:write(chunk)! end
+      end
+    end)
+    local conn <close> = assert(a:dial("b", 8, { timeout_ns = WAIT }))
+    local message = string.rep("m", 64)
+    b.reset()
+    for _ = 1, b.n do
+      conn:write(message)!
+      local got = ""
+      while #got < #message do
+        local chunk = conn:read()!
+        assert(chunk is string, "the echo came back before the close")
+        got = got .. chunk
+      end
+      assert(got == message, "the echo is the message")
+    end
+    conn:close()!
+    assert(server:join(WAIT))
+  end)
 end
 
 --- How control tells a running node its key expired.
@@ -1902,4 +1982,38 @@ end
 --- renews the key.
 local function test_a_key_expiry_passed_on_controls_clock_renews_the_key()
   renewed_while_running("ahead", "auth,auth,expired,auth")
+end
+
+--- A node reports its status as tailscaled's client does, from its map,
+--- so that what takes a status source (a sandbox's tailnet targets)
+--- takes the node: its peers with their tags and owners, and the
+--- MagicDNS suffix.
+local function test_a_node_reports_its_status_from_its_map()
+  local world = new_world()
+  Poll.run(function()
+    local a = Tailnet.new(options(world, "a", 1))
+    local before = assert(a:status())
+    assert(before.backend_state == "Starting" and #before.peers == 0, before.backend_state)
+    assert(a:up(WAIT))
+    local b = assert(Tailnet.start(options(world, "b", 2, { tags = { "tag:server" } }), WAIT))
+    local deadline = Clock.monotonic_ns() + WAIT
+    while a:lookup("b") == nil and Clock.monotonic_ns() < deadline do
+      local _, _ = Clock.sleep(Clock.ms(10))
+    end
+    local status = assert(a:status())
+    assert(status.backend_state == "Running" and status.magic_dns_suffix == "example.ts.net", status.magic_dns_suffix)
+    local own = assert(status.self)
+    assert(own.dns_name == "a.example.ts.net" and own.addresses[1] == "100.64.0.1", own.dns_name)
+    assert(#status.peers == 1, tostring(#status.peers))
+    local peer = assert(status.peers[1])
+    assert(peer.dns_name == "b.example.ts.net" and peer.tags[1] == "tag:server", peer.dns_name)
+    assert(table.concat(peer.addresses, ",") == "100.64.0.2,fd7a:115c:a1e0::2", table.concat(peer.addresses, ","))
+    local owner = assert(status.users[peer.user_id])
+    assert(owner.login_name == "bob@example.com", owner.login_name)
+    local resolved = require("cosmic.sandbox.tailnet").resolved({ "tag:server:80" }, status)
+    assert(table.concat(resolved, ",") == "100.64.0.2:80,[fd7a:115c:a1e0::2]:80", table.concat(resolved, ","))
+    b:close()
+    a:close()
+    assert(assert(a:status()).backend_state == "Stopped")
+  end)
 end

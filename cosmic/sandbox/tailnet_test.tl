@@ -3,6 +3,10 @@
 --- node's status into the addresses the relay grants.
 
 local Child = require("cosmic.child")
+local Failure = require("cosmic.failure")
+local Net = require("cosmic.net")
+local type Stream = require("cosmic.stream")
+local type TsStatus = require("cosmic.tailscale.node")
 local Grant = require("cosmic.relay.grant")
 local Sandbox = require("cosmic.sandbox")
 local Tailscale = require("cosmic.tailscale")
@@ -131,7 +135,6 @@ end
 --- `run` asks it, at the socket path it is given.
 local function with_daemon(tmp: string, body: string, run: function(socket: string))
   local Array = require("cosmic.array")
-  local Net = require("cosmic.net")
   local Server = require("cosmic.http.server")
   assert(Server.serve{
     listeners = { Net.unix(tmp .. "/ts.sock") },
@@ -209,4 +212,51 @@ local function test_a_tailnet_target_with_no_client_fails_the_start()
     timeout_ns = Child.FOREVER, policy = { grants = { { connect = "tag:db:5432" } } },
   })
   assert(child == nil and refused.message:find("needs tailscale = a client", 1, true) ~= nil, refused)
+end
+
+--- A tailnet node routes the targets of its peers: an address a peer
+--- has, and a peer's MagicDNS name. Its own address and name, another
+--- address of 100.64.0.0/10, a bare name, `*` and any other host go
+--- through the relay.
+local function test_a_node_routes_the_targets_of_its_peers()
+  local got = tailnet.routed({ "example.com:443", "100.64.0.3:5432", "[fd7a:115c:a1e0::3]:5432", "100.64.0.2:*",
+    "db2.tail1234.ts.net:5432", "DB1.Tail1234.TS.net.:22", "db1:5432", "box.tail1234.ts.net:1", "100.64.0.1:1",
+    "100.64.0.99:1", "*:443", "10.0.0.1:22", "100.128.0.1:1", "evil.tail1234.ts.net:1" }, status())
+  assert(table.concat(got, " ") == "100.64.0.3:5432 [fd7a:115c:a1e0::3]:5432 100.64.0.2:* db2.tail1234.ts.net:5432 " ..
+      "db1.tail1234.ts.net:22", table.concat(got, " "))
+  -- An address of the tailnet's ranges no peer has now is the start's to refuse.
+  local stray = tailnet.stray({ "100.64.0.1:1", "100.64.0.99:1", "100.128.0.1:1", "100.64.0.3:22" }, status())
+  assert(table.concat(stray, " ") == "100.64.0.1:1 100.64.0.99:1", table.concat(stray, " "))
+  assert(tailnet.routes(got, "DB2.tail1234.ts.net.", 5432), "a name is met in any case, with a final dot or not")
+  assert(tailnet.routes(got, "100.64.0.3", 5432) and not tailnet.routes(got, "100.64.0.3", 5433))
+  assert(tailnet.routes(got, "fd7a:115c:a1e0::3", 5432) and tailnet.routes(got, "100.64.0.2", 1))
+  assert(tailnet.routes(got, "db2.tail1234.ts.net", 5432) and not tailnet.routes(got, "db2.tail1234.ts.net", 22))
+  assert(not tailnet.routes(got, "example.com", 443) and not tailnet.routes(got, "100.64.0.9", 5432))
+  -- A name is dialled at its peer's address of the tailnet, IPv4 first.
+  assert(tailnet.peer_address(status(), "db1.tail1234.ts.net") == "100.64.0.3")
+  assert(tailnet.peer_address(status(), "fd7a:115c:a1e0::3") == "fd7a:115c:a1e0::3")
+  assert(tailnet.peer_address(status(), "box.tail1234.ts.net") == nil, "the node's own name is no peer's")
+  assert(tailnet.peer_address(status(), "100.64.0.1") == nil, "the node's own address is no peer's")
+end
+
+--- A node that stands in for a cosmic.tailnet one: its status is the
+--- test's, and it dials nothing.
+local class StandInNode is TsStatus.Dialer
+  function status(self): (Tailscale.Status) | (nil, Failure)
+    return status()
+  end
+
+  function dial_duplex(self, _host: string, _port: integer, _timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+    return nil, Failure.new("a stand-in dials nothing")
+  end
+end
+
+--- A start given both a tailscaled client and a node is refused.
+local function test_a_start_takes_one_source_of_the_tailnet(tmp: string)
+  local gone = assert(Tailscale.connect({ socket = tmp .. "/none.sock" }))
+  local node: StandInNode = {}
+  local child, refused = Child.start({ "/bin/true" }, {
+    timeout_ns = Child.FOREVER, policy = { grants = { { connect = "tag:db:5432" } } }, tailscale = gone, tailnet = node,
+  })
+  assert(child == nil and refused!.message:find("tailscale and tailnet", 1, true) ~= nil, refused)
 end

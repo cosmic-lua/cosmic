@@ -7,6 +7,7 @@
 --- @public
 
 local type Failure = require("cosmic.failure")
+local type Stream = require("cosmic.stream")
 
 local record node
   --- A user of the tailnet, as the control server names them.
@@ -93,6 +94,18 @@ local record node
   interface Source
     --- The node's status, or nil and a Failure.
     status: function(Source): (Status) | (nil, Failure)
+  end
+
+  --- A node that also connects over the tailnet itself, with no
+  --- tailscaled: a [`cosmic.tailnet`] node. [`Child.start`] routes a
+  --- policy's tailnet `connect` targets through one.
+  interface Dialer is Source
+    --- Connects to `host` (a numeric address or a MagicDNS name) at
+    --- `port` over the tailnet, waiting at most `timeout_ns` to connect
+    --- and then for each read and write: the connection as a
+    --- [`Stream.Duplex`], so that this module and its takers require no
+    --- network. Nil and a Failure when it cannot.
+    dial_duplex: function(Dialer, host: string, port: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
   end
 end
 

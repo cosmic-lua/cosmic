@@ -13,6 +13,7 @@
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -20,11 +21,14 @@ local Proc = require("cosmic.proc")
 local RelayStart = require("internal.cosmic.relay_start")
 local Sandbox = require("cosmic.sandbox")
 local Store = require("cosmic.store")
+local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local SeatbeltFixture = require("internal.build.seatbelt_fixture")
 local fixture = require("internal.build.child_policy_database_fixture")
 local type raw_process = require("internal.cosmic.process")
+local type Stream = require("cosmic.stream")
+local type TsStatus = require("cosmic.tailscale.node")
 
 --- [`Store.seal`] reads the rows of every module it carries through
 --- [`Store.databases()`] (the grant of o/cosmic.db), as the start's own
@@ -659,4 +663,61 @@ local function test_the_relays_policy_grants_reads_alone(_tmp: string)
     assert(grant.letters == "r", grant.path .. " is granted " .. grant.letters)
   end
   assert(#Sandbox.connects(policy) == 0 and #Sandbox.calls(policy) == 0)
+end
+
+--- A node that stands in for a cosmic.tailnet one: its tailnet is it and
+--- `db`, tagged `tag:db` at 100.64.0.9, which it dials by connecting to
+--- `port` of 127.0.0.1.
+local class StandInNode is TsStatus.Dialer
+  port: integer
+
+  function status(self): (Tailscale.Status) | (nil, Failure)
+    local function peer(id: string, addresses: {string}, tags: {string}): Tailscale.Peer
+      return { id = id, host_name = id, dns_name = id .. ".tail1234.ts.net", os = "linux", user_id = 9,
+        addresses = addresses, tags = tags, online = true, active = false, exit_node = false,
+        exit_node_option = false, relay = "", direct = "" }
+    end
+    return {
+      version = "cosmic", backend_state = "Running", addresses = { "100.64.0.1" }, health = {},
+      tailnet = "tail1234.ts.net", magic_dns_suffix = "tail1234.ts.net", magic_dns = true, cert_domains = {},
+      self = peer("box", { "100.64.0.1" }, {}), peers = { peer("db", { "100.64.0.9" }, { "tag:db" }) },
+      users = { [9] = { id = 9, login_name = "tagged-devices", display_name = "Tagged Devices" } },
+    }
+  end
+
+  function dial_duplex(self, host: string, _port: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+    if host ~= "100.64.0.9" then
+      return nil, Failure.new("tailnet: no node of the tailnet is named " .. host)
+    end
+    local conn, failure = Net.connect(Net.tcp("127.0.0.1", self.port), { timeout_ns = timeout_ns })
+    if conn == nil then return nil, failure end
+    local duplex: Stream.Duplex = conn
+    return duplex
+  end
+end
+
+--- On macOS too, a tailnet target goes through the starter's node: the
+--- relay, held by its own profile, makes the route's socket pair and
+--- hands one end over (internal/cosmic/relay_route.tl).
+local function test_a_tailnet_target_goes_through_the_starters_node(tmp: string)
+  SeatbeltFixture.macos_only()
+  local database = sealed_client(tmp)
+  Poll.run(function()
+    local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local count: Tally = { connections = 0 }
+    local echo = echoing(listener, count)
+    local node: StandInNode = { port = assert(listener.address.port) }
+    local result, why = Child.run({ assert(Proc.executable()), "public", "100.64.0.9:5432" }, {
+      policy = { setup = { database = { path = database } }, grants = { { profile = "system" }, { connect = "tag:db:5432" } } },
+      tailnet = node, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(90),
+    })
+    echo:cancel()
+    assert(listener:close())
+    assert(result, explained(result == nil, tostring(why)))
+    local report = redacted("stdout: " .. tostring(result.stdout) .. "\nstderr: " .. tostring(result.stderr))
+    holds(result.ok, report)
+    local said = fixture.fields(result.stdout or "")
+    holds(said["public"] == "HTTP/1.1 200 Connection established" and said["public_echo"] == "echo:ping", report)
+    assert(count.connections == 1, report)
+  end)
 end

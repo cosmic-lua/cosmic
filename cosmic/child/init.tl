@@ -88,6 +88,8 @@ local Waits = require("internal.cosmic.waits")
 local Signal = require("cosmic.signal")
 local type Rules = require("cosmic.sandbox")
 local type TsStatus = require("cosmic.tailscale.node")
+local type RawSocket = require("internal.cosmic.socket")
+local type RelayRouteServe = require("internal.cosmic.relay_route")
 
 -- The sandbox and relay modules are required where a start holds a child to a policy or serves it a relay (or asks
 -- for a terminal on macOS), not here, so a program that starts children with no policy loads none of them.
@@ -695,6 +697,18 @@ local record Options
   --- daemon that cannot be asked, or a node that is not running fails the
   --- start.
   tailscale?: TsStatus.Source
+  --- A tailnet node of this process (a [`cosmic.tailnet`] node) a
+  --- policy's tailnet `connect` targets go through, in place of
+  --- `tailscale`: they are resolved by its map, and their connections
+  --- are made by it, not by the host's network, so they need no
+  --- tailscaled. The relay judges each connection against the grants as
+  --- ever, then asks this process for it, which connects only to a
+  --- target routed so ([`cosmic.sandbox.tailnet`]'s `routed`: a tailnet
+  --- address, or a name under the node's MagicDNS suffix). The node's
+  --- keys stay in this process. A start that routes a target runs in a
+  --- task of [`Poll.run`], whose task serves the relay until the relay
+  --- ends. Giving both `tailscale` and `tailnet` fails the start.
+  tailnet?: TsStatus.Dialer
 end
 
 --- What [`Handle.try_wait`] returns.
@@ -2698,7 +2712,15 @@ end
 local function tailnet_merged(joined: Rules.Policy, opts: Options): (Rules.Policy) | (nil, Failure)
   local reserved = reserved_by_relay(joined)
   if reserved ~= "" then return nil, Failure.new(reserved) end
-  local merged, unresolved = require("cosmic.sandbox.tailnet").policy(joined, opts.tailscale)
+  local source: TsStatus.Source? = opts.tailscale
+  local node = opts.tailnet
+  if node ~= nil then
+    if source ~= nil then
+      return nil, Failure.new("sandbox: tailscale and tailnet both name where the tailnet's nodes are found: give one")
+    end
+    source = node
+  end
+  local merged, unresolved = require("cosmic.sandbox.tailnet").policy(joined, source)
   if merged == nil then return nil, unresolved end
   return merged
 end
@@ -3522,6 +3544,28 @@ local record RelayPrep
   token?: string
   --- The port of the host's loopback such a relay listens at; nil for Linux's.
   port?: integer
+  --- The channel the relay asks this process for routed connections
+  --- over, where the start has a tailnet node that routes a target.
+  route?: RelayRoute
+end
+
+--- The descriptor the relay is handed its end of the route channel at:
+--- past its listener channel (3) on Linux, and past its two listeners (3
+--- and 4) on macOS.
+local ROUTE_FD <const> = 5
+
+--- The channel a relay asks this process for routed connections over
+--- ([`internal.cosmic.relay_route`]), and what makes them.
+local record RelayRoute
+  --- This process's end, which [`serve_route`] serves.
+  mine: RawSocket.Socket
+  --- The relay's end, handed at [`ROUTE_FD`] and closed here once the
+  --- relay holds it.
+  theirs: RawSocket.Socket
+  --- What makes each connection, refusing a target not routed.
+  dial: RelayRouteServe.Dial
+  --- Whether `mine` is served, and so closed by the task serving it.
+  mut serving: boolean
 end
 
 --- The database a relay runs on, in a directory of its own.
@@ -3575,6 +3619,61 @@ local function relay_token(): string?, string
   return (bytes:gsub(".", function(byte: string): string
     return ("%02x"):format(byte:byte()) -- checked: nil_not_allowed
   end)), ""
+end
+
+--- The route `connect` (the merged policy's targets) needs from the
+--- tailnet node `opts.tailnet`, bound into `handover` (its descriptor at
+--- [`ROUTE_FD`], its config's `routed` and `route_fd`, and its `close`,
+--- which closes both ends where the route is not yet served): nil and ""
+--- where there is no node or it routes no target, or nil and why.
+local function relay_route(connect: {string}, opts: Options, handover: RelayConfig.Handover): RelayRoute?, string
+  local node = opts.tailnet
+  if node == nil then return nil, "" end
+  local Tailnet = require("cosmic.sandbox.tailnet")
+  local status, status_trouble = node:status()
+  if status == nil then return nil, "the tailnet node's status: " .. tostring(status_trouble) end
+  local routed, stray = Tailnet.routed(connect, status), Tailnet.stray(connect, status)
+  if #stray > 0 then
+    return nil, "connect \"" .. stray[1]! .. "\" is an address of the tailnet that no peer of the node has now, " ..
+      "which the relay would otherwise send to the host's network: name the node by its tag or name, or drop the target"
+  end
+  if #routed == 0 then return nil, "" end
+  if not Poll.in_task() then
+    return nil, "connect \"" .. routed[1]! .. "\" goes through the tailnet node, which this process serves the " ..
+      "relay in a task of Poll.run: start the child in one"
+  end
+  local pair, pair_trouble = require("internal.cosmic.socket").pair()
+  if pair == nil then return nil, "the relay's route: " .. pair_trouble end
+  local mine, theirs = assert(pair[1]), assert(pair[2])
+  local route: RelayRoute = {
+    mine = mine, theirs = theirs, serving = false,
+    dial = function(host: string, port: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+      -- The relay's word is not taken: the target must be routed, and is
+      -- dialled at the address the node's map gives a peer now, never at
+      -- what a name might resolve to otherwise.
+      if not Tailnet.routes(routed, host, port) then
+        return nil, Failure.new("not routed: " .. host .. " port " .. tostring(port) .. " is no tailnet target of the policy")
+      end
+      local current, current_trouble = node:status()
+      if current == nil then
+        return nil, Failure.within(current_trouble, "the tailnet node's status")
+      end
+      local address = Tailnet.peer_address(current, host)
+      if address == nil then
+        return nil, Failure.new("tailnet: " .. host .. " is no peer of the tailnet now")
+      end
+      return node:dial_duplex(address, port, timeout_ns)
+    end,
+  }
+  handover.fds[ROUTE_FD] = theirs:fd()
+  handover.config.routed, handover.config.route_fd = routed, ROUTE_FD
+  local closing = handover.close
+  handover.close = function()
+    closing()
+    local _, _ = theirs:close()
+    if not route.serving then local _, _ = mine:close() end
+  end
+  return route, ""
 end
 
 --- What the relay of a policy with `connect` needs before a program is
@@ -3632,8 +3731,29 @@ local function prepare_relay(connect: {string}, opts: Options, seatbelt: boolean
   -- `program.digest` is the hex SHA-256 [`Store.seal`] hashed the file to,
   -- which is what `$.database.sha256` holds; [`Rules.union`] checks it anyway.
   local policy = RelayStarter.policy(program.path, program.digest, seatbelt)
+  local route, route_trouble = relay_route(connect, opts, handover)
+  if route_trouble ~= "" then
+    local _, _ = Fs.remove_tree(program.dir)
+    handover.close()
+    return nil, route_trouble
+  end
   return { dir = program.dir, policy = policy, config = Relay.encode(config), log = log,
-    handover = handover, seatbelt = seatbelt, token = token, port = port }, ""
+    handover = handover, seatbelt = seatbelt, token = token, port = port, route = route }, ""
+end
+
+--- Starts serving `prep`'s route, where it has one, once its relay holds
+--- the relay's end: this process's end is served in a task of the run
+--- until the relay ends, which closes its end.
+local function serve_route(prep: RelayPrep)
+  local route = prep.route
+  if route == nil then return end
+  route.serving = true
+  local _, _ = route.theirs:close()
+  local mine, dial = route.mine, route.dial
+  Poll.spawn(function()
+    require("internal.cosmic.relay_route").serve(mine:fd(), dial)
+    local _, _ = mine:close()
+  end)
 end
 
 --- Removes the database `prep` sealed, which the relay has opened or never
@@ -3857,6 +3977,7 @@ local function start_relay(held: Held, opts: Options,
     end
     early = launched
   end
+  if prep ~= nil then serve_route(prep) end
   return { prep = prep, channel = channel, early = early }, ""
 end
 

@@ -24,6 +24,7 @@ local Ip = require("internal.cosmic.ip")
 local Rand = require("cosmic.rand")
 
 local MAGIC <const> = "TS\xf0\x9f\x92\xac"
+local MAGIC_FIRST <const> = string.byte(MAGIC, 1)
 local KEY_BYTES <const> = 32
 local TX_ID_BYTES <const> = 12
 local PING <const> = 0x01
@@ -162,7 +163,8 @@ end
 --- magicsock tells one from a WireGuard packet: at least the magic and
 --- a key long, and beginning with the magic.
 function Disco.looks_like(packet: string): boolean
-  return #packet >= Disco.HEADER_BYTES and packet:sub(1, #MAGIC) == MAGIC
+  -- The first byte alone tells a WireGuard message (1 to 4) apart.
+  return #packet >= Disco.HEADER_BYTES and string.byte(packet, 1) == MAGIC_FIRST and packet:sub(1, #MAGIC) == MAGIC
 end
 
 --- The sender's 32-byte disco public key of `packet`, which
