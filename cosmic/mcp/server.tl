@@ -134,8 +134,9 @@ local record McpServer
     --- replies. A client that cannot be asked in that mode is a Failure
     --- of its own, for the handler to work around or return as it is:
     --- the server then refuses the request with
-    --- MissingRequiredClientCapability (-32021), naming the mode. The protocol is stateless, so the handler runs again
-    --- from its start on the retry: what it must carry over, it gives
+    --- MissingRequiredClientCapability (-32021), naming the mode. The
+    --- protocol is stateless, so the handler runs again from its start
+    --- on the retry: what it must carry over, it gives
     --- `keep`. The reply is the client's word, and a client may send
     --- one unasked: an `accept` of a `url` says the person says they are
     --- done there, so check at the far end (the sign-in, the payment)
@@ -835,10 +836,9 @@ local record Inputs
   mut kept?: string
   --- The failure `elicit` gives for a reply not yet given: a handler that passes it back has the server ask for input.
   needed: Failure
-  --- The failure `elicit` gave for a mode of elicitation the client does not declare, and that mode: a handler
-  --- that passes it back has the server refuse the request with -32021.
-  mut missing?: Failure
-  mut missing_mode?: Mcp.ElicitMode
+  --- Each failure `elicit` gave for a mode of elicitation the client does not declare, to that mode: a handler
+  --- that passes one back has the server refuse the request with -32021.
+  missing: mut {Failure: Mcp.ElicitMode}
   --- What the sealed state is bound to: the method, what it names, and who asks.
   context: string
 end
@@ -930,8 +930,7 @@ local function elicit(inputs: Inputs, declared: {string: Json.Value}, key: strin
   end
   if not elicits(declared, elicitation.mode) then
     local missing = Failure.new("mcp: the client cannot be asked for input in a " .. elicitation.mode)
-    inputs.missing = missing
-    inputs.missing_mode = elicitation.mode
+    inputs.missing[missing] = elicitation.mode
     return nil, missing
   end
   local raw = inputs.given[key]
@@ -970,11 +969,11 @@ end
 --- The refusal of a request whose handler passed back the failure `elicit` gave for a mode the client lacks, or nil
 --- where `failure` is another.
 local function lacking(inputs: Inputs, failure?: Failure): Refusal?
-  local missing = inputs.missing
-  local mode = inputs.missing_mode
-  if missing == nil or mode == nil or not rawequal(failure, missing) then return nil end
+  if failure == nil then return nil end
+  local mode = inputs.missing[failure]
+  if mode == nil then return nil end
   local none: {string: Json.Value} = {}
-  return refusal(Mcp.MISSING_CAPABILITY, missing.message, { requiredCapabilities = { elicitation = { [mode] = none } } })
+  return refusal(Mcp.MISSING_CAPABILITY, failure.message, { requiredCapabilities = { elicitation = { [mode] = none } } })
 end
 
 local function list_tools(self: State, params: any): (Json.Value) | (nil, Refusal)
@@ -1391,12 +1390,12 @@ end
 --- The response to the request of `method` with `params`.
 local function dispatch(self: State, method: string, params: any, flight: Flight, id: string,
                         http?: HttpServer.Request): (Json.Value) | (nil, Refusal)
-  -- Over HTTP a method the server does not implement is 404 with -32601, which a client that speaks both revisions
-  -- reads as a modern server; over stdio the code is the implementation's, and this one names the versions.
-  if method == "initialize" and http == nil then
+  -- Each refusal of initialize names the versions the server speaks. Over HTTP a method the server does not implement
+  -- is 404 with -32601; over stdio the code is the implementation's.
+  if method == "initialize" then
     local legacy, _ = LEGACY:into(params)
     local requested = if legacy ~= nil then legacy.protocolVersion or "" else "" end
-    return nil, refusal(Mcp.UNSUPPORTED_VERSION,
+    return nil, refusal(if http ~= nil then Mcp.METHOD_NOT_FOUND else Mcp.UNSUPPORTED_VERSION end,
       "this server speaks MCP " .. Mcp.VERSION .. " only, which has no initialize: send each request with its _meta",
       { supported = McpJson.strings({ Mcp.VERSION }), requested = requested })
   end
@@ -1452,7 +1451,7 @@ local function dispatch(self: State, method: string, params: any, flight: Flight
       state = opened
     end
   end
-  local inputs: Inputs = { given = given, asked = {}, count = 0, context = context,
+  local inputs: Inputs = { given = given, asked = {}, count = 0, context = context, missing = {},
     needed = Failure.new("mcp: the client is asked for input first") }
   local declared = meta.capabilities
   local call: McpServer.Call = { client = meta.client, capabilities = declared, http = http, grant = flight.grant,
@@ -2147,8 +2146,8 @@ local function handler(self: State, spec: McpServer.HttpSpec): function(HttpServ
         return { status = 400, headers = { ["Content-Type"] = "application/json" },
           body = wire.error(message.id, Mcp.HEADER_MISMATCH, "the request has no MCP-Protocol-Version header") }
       end
-      -- The headers are checked against any _meta, before its version is: a version the server does not speak
-      -- is refused as a mismatch where the header names another.
+      -- The headers are checked before the _meta's version is, so a version the server does not speak, named
+      -- otherwise in the header, is a mismatch.
       local p, _ = PARAMS:into(message.params)
       if p ~= nil and p._meta ~= nil then
         local wrong = mismatch(self, req, message)

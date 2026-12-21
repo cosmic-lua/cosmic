@@ -169,6 +169,7 @@ local function test_the_handler_refuses_what_the_transport_refuses()
     local init = post(url, '{"jsonrpc":"2.0","id":8,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}',
       { ["MCP-Protocol-Version"] = "2025-11-25", ["Mcp-Method"] = "initialize" })
     assert(init.status == 404 and init.body:find("-32601", 1, true) ~= nil, init.body)
+    assert(init.body:find('"supported":["' .. Mcp.VERSION .. '"]', 1, true) ~= nil, init.body)
     local note = post(url, '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{}}', {})
     assert(note.status == 202 and note.body == "")
     local text = assert(Http.request("POST", url, { timeout_ns = WAIT, headers = { ["Content-Type"] = "text/plain" }, body = list }))
