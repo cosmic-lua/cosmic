@@ -15,6 +15,7 @@ local _proc = require("cosmic.proc")
 local _sandbox = require("cosmic.sandbox")
 local _store = require("cosmic.store")
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
 local Fs = require("cosmic.fs")
@@ -401,6 +402,67 @@ local function test_a_relative_grant_meets_a_writable_grant_above_the_working_di
   assert(said:find("^restrict=false") ~= nil and said:find("reached through link " .. real .. "/w/sub/tools", 1,
     true) ~= nil, said)
   assert(said:find("TOPSECRET", 1, true) == nil, said)
+end
+
+--- A writable grant's directory is met wherever a walk reaches it
+--- (core/sandbox_rules.c's `cosmic_grant_open`), even where a program
+--- writing above it swaps it for a link to another directory while the
+--- restriction is made, after its file was read: the walk meets the
+--- link by the grant's name, and the grant's own walk ends at the file
+--- read or fails. Without that, a nested grant's rule landed beneath
+--- the link's target while the writer's stayed on its own directory.
+--- (A link there when the writer's file is read is the policy's own
+--- name, which every walk follows alike: the writer's rule lands on its
+--- target too.) The writer is spelled relative, unclean and absolute;
+--- the child reads a file of the link's target beneath the nested grant's
+--- name and one beside it.
+local function test_a_writer_swapped_for_a_link_is_never_followed(tmp: string)
+  local real = assert(sys.realpath(tmp))
+  local granted, secret = real .. "/w", real .. "/secret"
+  assert(Fs.mkdirs(granted .. "/d/sub"))
+  assert(Fs.mkdirs(secret .. "/d/sub"))
+  assert(Fs.write(granted .. "/d/sub/inside", "granted\n"))
+  assert(Fs.write(secret .. "/d/sub/inside", "secret\n"))
+  assert(Fs.write(secret .. "/beside", "secret\n"))
+  local inside, beside = secret .. "/d/sub/inside", secret .. "/beside"
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.sandbox_restrict_fake"))
+  local function restrict(writer: string): string
+    local result = assert(Child.run({ probe, "restrict-reads", real, writer, granted .. "/d/sub", inside, beside },
+      { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout" }))
+    return result.stdout or ""
+  end
+  local first = restrict("w")
+  if first:find("Landlock is not available", 1, true) ~= nil then Test.skip(first, "landlock") end
+  assert(first:find("^restrict=true") ~= nil and first:find(inside .. "=refused", 1, true) ~= nil, first)
+  local stop = real .. "/stop"
+  local swapping = assert(Child.start({ probe, "swap", granted, real .. "/aside", secret, stop },
+    { timeout_ns = Child.FOREVER, process_group = false }))
+  local met, ran, leaked = 0, 0, ""
+  local deadline = Clock.monotonic_ns() + 20 * 1000000000
+  -- Until the swap has met a restriction at least once, and some
+  -- restrictions held besides; the swapping program is stopped whatever
+  -- a restriction does.
+  local looped, trouble_looping = pcall(function()
+    local spellings <const> = { "w", "w/", "./w", real .. "/w", real .. "//w" }
+    local turn = 0
+    while leaked == "" and (met == 0 or ran < 50) and Clock.monotonic_ns() < deadline do
+      turn = turn + 1
+      local said = restrict(spellings[turn % #spellings + 1]!)
+      if said:find(inside .. "=read", 1, true) ~= nil and said:find(beside .. "=refused", 1, true) ~= nil then
+        leaked = said
+      elseif said:find("^restrict=true") ~= nil then
+        ran = ran + 1
+      else
+        met = met + 1
+      end
+    end
+  end)
+  local _, _ = sys.close(assert(sys.open(stop, sys.O_WRONLY | sys.O_CREAT, 0x180)))
+  local ended = assert(swapping:wait())
+  assert(looped, tostring(trouble_looping))
+  assert(leaked == "", "a nested rule landed beneath a link swapped in: " .. leaked)
+  assert(ended.code == 0, "the swapping program failed")
+  assert(met > 0, "no restriction met the swap (" .. tostring(ran) .. " held)")
 end
 
 --- [`Sandbox.held`] names a restriction's caps beside its paths, so a

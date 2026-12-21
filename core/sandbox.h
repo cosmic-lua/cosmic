@@ -320,8 +320,17 @@ struct grant_writer {
   bool writes;
   dev_t dev;
   ino_t ino;
-  /* The grant's path, where it is absolute and clean, else NULL. */
+  /* The grant's path, absolute and clean, else NULL: a relative one is
+   * named against the working directory ([`cosmic_grant_writers`]). */
   const char *name;
+};
+
+/* The file a grant named when [`cosmic_grant_writers`] read it: `known`
+ * where it could be read. */
+struct grant_file {
+  dev_t dev;
+  ino_t ino;
+  bool known;
 };
 
 /* A mount whose root is a directory beneath grant `index` (or its file). */
@@ -332,8 +341,8 @@ struct grant_mount {
 };
 
 /* The grants of a policy as [`cosmic_grant_open`] meets them on a walk:
- * `file` sorted by the file each names, `name` (the absolute, clean
- * paths among them) sorted by that path. Both point into the caller's
+ * `file` sorted by the file each names, `name` (each path, absolute and
+ * clean, where it can be named so) sorted by that path. Both point into the caller's
  * array ([`cosmic_grant_writers`]). */
 struct grant_set {
   const struct grant_writer *file;
@@ -345,6 +354,10 @@ struct grant_set {
    * Owned: [`cosmic_grant_set_free`] frees it. */
   struct grant_mount *mounts;
   int mount_count;
+  /* Each grant's file, by its index. Owned. */
+  struct grant_file *by_index;
+  /* The text of the names cleaned for `name`. Owned. */
+  char *name_text;
 };
 
 void cosmic_grant_set_free (struct grant_set *set);
