@@ -1327,7 +1327,10 @@ local function serve_conn(s: Serving, conn: Net.Conn)
   -- A client that chose HTTP/2 by ALPN speaks it from its first byte.
   if s.spec.tls ~= nil then
     conn:set_timeout(s.idle_ns)
+    -- Idle while it shakes hands: first to make room, closed on stopping.
+    s.idle[conn] = Clock.monotonic_ns()
     local shaken, _ = conn:handshake()
+    s.idle[conn] = nil
     if not shaken then return end
     local info = conn:tls()
     if info ~= nil and info.alpn == "h2" then
@@ -1477,7 +1480,8 @@ end
 --- do no work faster than the server allows ends (ENHANCE_YOUR_CALM).
 --- Stopping sends GOAWAY: requests in flight finish, and no new one starts.
 ---
---- Every handler runs in the task of its connection, and the server
+--- Every handler runs in the task of its connection (over HTTP/2, of its
+--- stream), and the server
 --- serves the next only while one waits on the run: a read of
 --- `req.body`, a [`cosmic.net`] wait, [`Http.get`] to another server,
 --- [`Clock.sleep`]. A handler that blocks the thread -- a
@@ -1580,6 +1584,12 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
       end
       if oldest == nil then
         s.wanted = true
+        -- An HTTP/2 connection busy with requests makes room once they
+        -- end: it is told GOAWAY now.
+        for _, stop in pairs(s.stops) do
+          stop()
+          break
+        end
         return
       end
       s.idle[oldest] = nil
