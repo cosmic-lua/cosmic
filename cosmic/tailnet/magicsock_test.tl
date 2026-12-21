@@ -9,6 +9,7 @@ local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Derp = require("cosmic.tailnet.derp")
+local Failure = require("cosmic.failure")
 local Disco = require("cosmic.tailnet.disco")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
@@ -878,6 +879,111 @@ local function test_room_counts_down_and_on_room_follows_the_write()
     eventually(function(): boolean return roomy > before end, "on_room as the writer takes the queue")
     eventually(function(): boolean return sock:room(carol) == 192 end, "the queue written")
     sock:close()
+    stop_background()
+  end)
+end
+
+--- One interface up with `address`, as [`Net.interfaces`] lists it.
+local function interface(address: string): {Net.Interface}
+  return { {
+    name = "eth0", index = 2, up = true, loopback = false, multicast = true,
+    addresses = { { family = "ipv4", address = address } },
+  } }
+end
+
+--- When the machine's addresses change, the socket rebinds: its UDP
+--- socket anew at the same port, its home DERP connection anew, and the
+--- peer's direct path pinged again before it is trusted; a read that
+--- shows no change, or fails, changes nothing.
+local function test_a_network_change_rebinds()
+  Poll.run(function()
+    local derp_port, server = start_derp()
+    local stun_port = start_stun()
+    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = region(900, derp_port, stun_port) } })!))
+    local alice_k, bob_k = keys(), keys()
+    local a_pub, b_pub = alice_k.node.public.bytes, bob_k.node.public.bytes
+    local listed: {Net.Interface}? = interface("192.0.2.10")
+    local why_rebound: mut {string} = {}
+    local got: mut {string} = {}
+    local alice = assert(Magicsock.new{
+      node = alice_k.node, disco = alice_k.disco, host = "127.0.0.1", derp_http = true, clock = clock, seed = 1,
+      receive = function(_: string, _: string, _?: string) end,
+      interfaces = function(): ({Net.Interface}) | (nil, Failure)
+        if listed == nil then return nil, Failure.new("not said") end
+        return listed!
+      end,
+      on_rebind = function(why: string) why_rebound[#why_rebound + 1] = why end,
+    })
+    local bob = assert(Magicsock.new{
+      node = bob_k.node, disco = bob_k.disco, host = "127.0.0.1", derp_http = true, clock = clock, seed = 2,
+      receive = function(data: string, _: string, _?: string) got[#got + 1] = data end,
+      interfaces = function(): ({Net.Interface}) | (nil, Failure) return interface("192.0.2.20") end,
+    })
+    for _, sock in ipairs({ alice, bob }) do
+      sock:set_derp_map(map)
+      spawn(function() sock:run() end)
+    end
+    eventually(function(): boolean
+      return server.clients[a_pub] ~= nil and server.clients[b_pub] ~= nil and #alice:endpoints() > 0 and
+        #bob:endpoints() > 0
+    end, "both on DERP with endpoints")
+    local a_ep, b_ep = alice:endpoints()[1]!.addr, bob:endpoints()[1]!.addr
+    alice:set_peers({ { public = b_pub, disco = bob_k.disco.public.bytes, endpoints = { b_ep }, home_derp = 900 } })
+    bob:set_peers({ { public = a_pub, disco = alice_k.disco.public.bytes, endpoints = { a_ep }, home_derp = 900 } })
+    eventually(function(): boolean
+      assert(alice:send("finding", b_pub))
+      return alice:path(b_pub) == b_ep
+    end, "a direct path")
+
+    -- No change, then a read that fails: no rebind.
+    now = now + Clock.seconds(6)
+    alice:tick()
+    listed = nil
+    now = now + Clock.seconds(6)
+    alice:tick()
+    assert(alice:rebinds() == 0 and #why_rebound == 0)
+
+    -- The address changes, while a pong is fresh: the socket rebinds,
+    -- and trusts the path no more.
+    eventually(function(): boolean
+      assert(alice:send("trusted", b_pub))
+      return alice.peers[b_pub]!.trust_until > now
+    end, "a fresh pong")
+    local old_udp = alice.udp[1]!
+    local old_derp = server.clients[a_pub]!
+    listed = interface("198.51.100.7")
+    now = alice.next_link
+    assert(alice:path(b_pub) == b_ep, "trusted still before the change")
+    alice:tick()
+    assert(alice.peers[b_pub]!.trust_until == 0)
+    assert(alice:rebinds() == 1 and why_rebound[1] == "the network changed", why_rebound[1])
+    local new_udp = alice.udp[1]!
+    assert(new_udp ~= old_udp and new_udp.port == old_udp.port, "the same port, bound anew")
+    assert(alice:path(b_pub) == nil, "the direct path is not trusted until a pong")
+    -- A container's bridge coming up is no change of network.
+    local with_bridge = interface("198.51.100.7")
+    local bridge: Net.Interface = { name = "docker0", index = 3, up = true, loopback = false, multicast = true,
+      addresses = { { family = "ipv4", address = "172.17.0.1" } } }
+    listed = { with_bridge[1]!, bridge }
+    eventually(function(): boolean
+      local c = server.clients[a_pub]
+      return c ~= nil and c ~= old_derp
+    end, "home DERP connected anew")
+    -- Traffic pings the path again and takes it once a pong comes.
+    eventually(function(): boolean
+      assert(alice:send("again", b_pub))
+      return alice:path(b_pub) == b_ep
+    end, "the direct path again")
+    eventually(function(): boolean return got[#got] == "again" end, "bob hears alice")
+    -- The same addresses again: no second rebind.
+    now = now + Clock.seconds(6)
+    alice:tick()
+    assert(alice:rebinds() == 1)
+    -- A caller's own reason.
+    alice:rebind("woke from sleep")
+    assert(alice:rebinds() == 2 and why_rebound[2] == "woke from sleep")
+    alice:close()
+    bob:close()
     stop_background()
   end)
 end

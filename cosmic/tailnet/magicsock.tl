@@ -33,18 +33,31 @@
 --- peer is named `udp:<ip:port>`, which [`Socket.send`] takes back as a
 --- destination, for a cookie reply.
 ---
+--- The socket follows the machine's network: every 5 seconds it reads
+--- the machine's interfaces ([`Net.interfaces`]), and where their
+--- addresses changed (a Wi-Fi network joined, a cable pulled, an address
+--- renewed) it rebinds ([`Socket.rebind`]): its UDP sockets anew at the
+--- same port where it is free, its DERP connections closed and its home
+--- region's made anew (others on demand), a STUN round for its new
+--- endpoints, and no peer's path trusted until a pong comes again, so
+--- that a peer's next datagram goes over DERP too and pings its paths,
+--- as Go's magicsock does on a major link change.
+---
 --- Callbacks run in the socket's tasks: `receive` in the task that read
---- the datagram, [`on_endpoints`] and [`on_home_derp`] in [`Socket.run`]'s,
+--- the datagram, [`on_endpoints`], [`on_home_derp`] and [`on_rebind`] in
+--- [`Socket.run`]'s (or the caller's of [`Socket.rebind`]),
 --- [`on_derp_up`] in the task that keeps that region's connection.
 --- They must not wait: a callback that talks to control hands the work
 --- to a task of its own.
 --- @public
 
 -- TODO: what Go's magicsock does beside finding paths: port mapping
--- (UPnP, NAT-PMP, PCP) for a "portmap" endpoint, a rebind and re-STUN
--- when the machine's interfaces change, path MTU probes, and the probes
--- of how long a NAT keeps a UDP mapping; waits on a facade that runs
--- the socket long enough to need them.
+-- (UPnP, NAT-PMP, PCP) for a "portmap" endpoint, path MTU probes, and
+-- the probes of how long a NAT keeps a UDP mapping; waits on a node that
+-- runs behind a NAT that needs them.
+-- TODO: a rebind when the machine wakes from sleep with its addresses
+-- unchanged (Go's time-jump check: the wall clock ran ahead of the
+-- monotonic one); waits on a node that runs on a machine that sleeps.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -86,6 +99,10 @@ local RESTUN_MIN_NS <const> = Clock.seconds(20)
 local RESTUN_MAX_NS <const> = Clock.seconds(26)
 --- How often [`Socket.run`] runs its timers.
 local TICK_NS <const> = Clock.ms(200)
+--- How often the socket reads the machine's interfaces for a change:
+--- Go's polling link monitor reads them every 10 seconds where the system
+--- gives no change events.
+local LINK_CHECK_NS <const> = Clock.seconds(5)
 --- The longest a DERP connection backs off before connecting again.
 local DERP_BACKOFF_MAX_NS <const> = Clock.seconds(5)
 local DERP_BACKOFF_MIN_NS <const> = Clock.ms(100)
@@ -151,9 +168,16 @@ local record Options
   on_home_derp?: function(region: integer)
   --- Called with a DERP region each time its connection comes up.
   on_derp_up?: function(region: integer)
+  --- Called each time the socket rebinds ([`Socket.rebind`]), with why:
+  --- the interfaces' addresses changed, or the caller's own reason.
+  on_rebind?: function(why: string)
+  --- Lists the machine's interfaces, which the socket reads for a
+  --- change: [`Net.interfaces`] where nil. A test gives a stand-in.
+  interfaces?: function(): ({Net.Interface}) | (nil, Failure)
   --- Called each time a DERP connection's writer takes what is queued,
   --- and when one closes: [`Socket.room`] has more to offer. It runs in
-  --- that writer's task, before the write, or in the task that closed it.
+  --- that writer's task, before the write, or in the task that closed it
+  --- (the caller's of [`Socket.rebind`] too).
   on_room?: function()
   --- The UDP port to bind: 0, the default, takes one the system picks.
   port?: integer
@@ -420,6 +444,63 @@ local function homes(region: Derp.Region): boolean
   return false
 end
 
+--- Whether the interface `name` comes and goes without the network
+--- changing: a tailscaled's own, a container bridge or veth.
+local function ignored(name: string): boolean
+  for _, prefix in ipairs({ "tailscale", "docker", "br-", "veth", "cni", "virbr" }) do
+    if name:sub(1, #prefix) == prefix then return true end
+  end
+  return false
+end
+
+--- The addresses of the machine's interfaces that are up, past loopback,
+--- IPv6 link-local ones and those [`ignored`], sorted and joined: what a
+--- change of network changes. Nil where `list` names no interfaces (the system did not say).
+local function link_of(list?: {Net.Interface}): string?
+  if list == nil then return nil end
+  local out: mut {string} = {}
+  for _, iface in ipairs(list) do
+    if iface.up and not iface.loopback and not ignored(iface.name) then
+      for _, a in ipairs(iface.addresses) do
+        if not Ip.loopback(a.address) and not (a.family == "ipv6" and link_local(a.address)) then
+          out[#out + 1] = iface.name .. " " .. a.address
+        end
+      end
+    end
+  end
+  table.sort(out)
+  return table.concat(out, ",")
+end
+
+--- Binds the UDP sockets of `opts` (see [`Magicsock.new`]) at `port`:
+--- them, or none and the last failure.
+local function bind_udp(opts: Options, port: integer): mut {Udp}, Failure?
+  local udp: mut {Udp} = {}
+  local last: Failure? = nil
+  local function bind(host: string, at: integer, family: string): boolean
+    local socket, why = Net.datagram(Net.udp(host, at), { timeout_ns = 0 })
+    if socket == nil then
+      last = why
+      return false
+    end
+    local made: Udp = { socket = socket, family = family, port = socket.address.port! }
+    udp[#udp + 1] = made
+    return true
+  end
+  local host = opts.host
+  if host ~= nil then
+    local _ = bind(host, port, if host:find(":", 1, true) then "ipv6" else "ipv4" end)
+  else
+    local v4 = bind("0.0.0.0", port, "ipv4")
+    -- One IPv4 socket at another port beats none: an IPv6 one takes
+    -- IPv4 only where the system leaves it dual-stack.
+    if not v4 and port ~= 0 then v4 = bind("0.0.0.0", 0, "ipv4") end
+    local at = if v4 then udp[1]!.port else port end
+    if not bind("::", at, "ipv6") and at ~= 0 then local _ = bind("::", 0, "ipv6") end
+  end
+  return udp, last
+end
+
 --- A socket, from [`Magicsock.new`]. A class, so a `<close>` local holds
 --- one.
 
@@ -436,7 +517,17 @@ local class Socket
   --- Internal: the jitter source.
   draw: Rand.Source
   --- Internal: the UDP sockets.
-  udp: mut {Udp}
+  mut udp: mut {Udp}
+  --- Internal: what lists the machine's interfaces.
+  interfaces: function(): ({Net.Interface}) | (nil, Failure)
+  --- Internal: the interfaces' addresses at the last check ([`link_of`]).
+  mut link: string
+  --- Internal: when the interfaces are next read.
+  mut next_link: integer
+  --- Internal: how many times the socket rebound.
+  mut rebound: integer
+  --- Internal: the port the UDP sockets were last bound at.
+  mut port: integer
   --- Internal: the DERP map.
   mut derp_map?: Derp.Map
   --- Internal: the home region.
@@ -479,8 +570,8 @@ local class Socket
   mut running: boolean
   --- Internal: whether it is closed.
   mut closed: boolean
-  --- Internal: the tasks `run` started.
-  tasks: mut {Poll.Task}
+  --- Internal: the tasks that read the UDP sockets.
+  mut tasks: mut {Poll.Task}
 
   --- Internal: the box key shared with the holder of `disco`, or nil
   --- for a key of low order.
@@ -1144,7 +1235,7 @@ local class Socket
     if bound ~= nil then return { bound } end
     local out: mut {string} = {}
     local loop: mut {string} = {}
-    local listed = Net.interfaces()
+    local listed = self.interfaces()
     for _, iface in ipairs(listed or {}) do
       if iface.up then
         for _, a in ipairs(iface.addresses) do
@@ -1304,8 +1395,9 @@ local class Socket
     end
   end
 
-  --- Internal: closes `c` and ends its tasks.
-  function close_conn(self, c: Conn)
+  --- Internal: closes `c` and ends its tasks; `quiet` leaves
+  --- [`on_room`] to the caller.
+  function close_conn(self, c: Conn, quiet?: boolean)
     c.closed = true
     if self.derps[c.region] == c then self.derps[c.region] = nil end
     self:forget_routes(c)
@@ -1315,7 +1407,7 @@ local class Socket
     if c.writer ~= nil then c.writer!:cancel() end
     -- Peers whose datagrams it carried go another way now.
     local on_room = self.opts.on_room
-    if on_room ~= nil and #c.queue > 0 then on_room() end
+    if on_room ~= nil and #c.queue > 0 and quiet ~= true then on_room() end
   end
 
   --- Internal: starts the tasks of connections that have none.
@@ -1330,12 +1422,12 @@ local class Socket
     end
   end
 
-  --- Internal: reads `u` until the socket closes.
+  --- Internal: reads `u` until the socket closes or rebinds.
   function read(self, u: Udp)
     while not self.closed do
       local packet, why = u.socket:receive(Poll.MOST_NS)
       if packet == nil then
-        if why.kind == "cancelled" or self.closed then return end
+        if why.kind == "cancelled" or self.closed or not self:holds(u) then return end
         if why.kind ~= "timeout" then
           local slept, _ = Clock.sleep(Clock.ms(100))
           if not slept then return end
@@ -1547,6 +1639,122 @@ local class Socket
     return udp
   end
 
+  --- Internal: whether `u` is one of the socket's UDP sockets still.
+  function holds(self, u: Udp): boolean
+    for _, held in ipairs(self.udp) do
+      if held == u then return true end
+    end
+    return false
+  end
+
+  --- Internal: starts a task reading each UDP socket.
+  function start_readers(self)
+    for _, u in ipairs(self.udp) do
+      local task = Poll.spawn(function() self:read(u) end)
+      self.tasks[#self.tasks + 1] = task
+    end
+  end
+
+  --- Internal: reads the machine's interfaces, and rebinds where their
+  --- addresses changed since the last read. A read that fails changes
+  --- nothing.
+  function check_link(self, now: integer)
+    self.next_link = now + LINK_CHECK_NS
+    if #self.udp == 0 then
+      local _ = self:bind_again()
+      if #self.udp > 0 then
+        self.endpoints_at = nil
+        self.round = nil
+        self.next_stun = now
+      end
+    end
+    local list, _ = self.interfaces()
+    local link = link_of(list)
+    if link == nil or link == self.link then return end
+    self.link = link
+    self:rebind("the network changed")
+  end
+
+  --- Starts over on the machine's network as it is now, as Go's
+  --- magicsock does on a major link change (`Rebind` and `ReSTUN`): binds
+  --- the UDP sockets anew, at the port they had where it is free; closes
+  --- every DERP connection (Go closes only those whose local address is
+  --- gone, which a connection here does not name), and connects again
+  --- to the home region; starts
+  --- a STUN round, which finds the new endpoints and calls
+  --- [`on_endpoints`]; and drops the trust in each peer's best path, so
+  --- that the next datagram to it goes over DERP too and pings every
+  --- path. The socket calls it itself when the interfaces' addresses
+  --- change; a program that knows the network changed another way (a
+  --- wake from sleep) calls it with `why`, which goes to
+  --- [`on_rebind`], with why no UDP socket bound where none did (DERP
+  --- alone carries the datagrams then). Nothing once closed.
+  function rebind(self, why?: string)
+    if self.closed then return end
+    local now = self.clock()
+    self.rebound = self.rebound + 1
+    local bound = self:bind_again()
+    for _, peer in pairs(self.peers) do
+      peer.trust_until = 0
+      peer.last_full_ping = nil
+      for tx in pairs(peer.sent) do
+        peer.sent[tx] = nil
+      end
+      for _, path in pairs(peer.paths) do
+        path.last_ping = nil
+      end
+    end
+    -- Closed over a snapshot, and quietly: `on_room` may send, which
+    -- may make a connection anew.
+    local queued = false
+    for _, region in ipairs(sorted_keys(self.derps)) do
+      local c = self.derps[region]!
+      if #c.queue > 0 then queued = true end
+      self:close_conn(c, true)
+    end
+    if self.home ~= 0 then self:conn(self.home).preferred = true end
+    self.endpoints_at = nil
+    self.round = nil
+    self.next_stun = now
+    local on = self.opts.on_rebind
+    local said = why or "asked"
+    if bound ~= nil then said = said .. " (" .. bound.message .. "; tried again every 5 s)" end
+    if on ~= nil then on(said) end
+    local on_room = self.opts.on_room
+    if on_room ~= nil and queued then on_room() end
+    self:poke()
+  end
+
+  --- Internal: closes the UDP sockets and binds them anew, at the port
+  --- they had where it is free, and starts their readers where the
+  --- socket runs. Nil, or why none bound: the socket then has none,
+  --- and [`tick`] tries again with each read of the interfaces.
+  function bind_again(self): Failure?
+    for _, u in ipairs(self.udp) do
+      local _, _ = u.socket:close()
+    end
+    local old_tasks = self.tasks
+    self.tasks = {}
+    local port = self.port
+    local udp, why = bind_udp(self.opts, port)
+    if #udp == 0 and port ~= 0 then udp, why = bind_udp(self.opts, 0) end
+    self.udp = udp
+    if #udp > 0 then self.port = udp[1]!.port end
+    -- A reader cancelled here may be the caller's own task, which ends
+    -- at its next wait: it reads a socket no longer held.
+    for _, t in ipairs(old_tasks) do
+      t:cancel()
+    end
+    if self.running then self:start_readers() end
+    if #udp == 0 then return Failure.within(why!, "magicsock: no UDP socket binds") end
+    return nil
+  end
+
+  --- How many times the socket rebound ([`rebind`]) since it was made.
+  function rebinds(self): integer
+    return self.rebound
+  end
+
   --- Runs the socket's timers once: heartbeats and timeouts of disco
   --- pings, STUN rounds, and closing idle DERP connections.
   --- [`Socket.run`] calls it every 200 ms; a test with its own clock
@@ -1554,6 +1762,7 @@ local class Socket
   function tick(self)
     if self.closed then return end
     local now = self.clock()
+    if now >= self.next_link then self:check_link(now) end
     for _, public in ipairs(sorted_keys(self.peers)) do
       local peer = self.peers[public]!
       for _, tx in ipairs(sorted_keys(peer.sent)) do
@@ -1598,10 +1807,7 @@ local class Socket
     self.running = true
     local wake = Poll.notifier()
     self.wake = wake
-    for _, u in ipairs(self.udp) do
-      local task = Poll.spawn(function() self:read(u) end)
-      self.tasks[#self.tasks + 1] = task
-    end
+    self:start_readers()
     while not self.closed do
       self:tick()
       self:start_conns()
@@ -1669,28 +1875,10 @@ function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
   if opts.node.alg ~= "x25519" or opts.disco.alg ~= "x25519" then
     error("magicsock: node and disco must be X25519 keys", 2)
   end
-  local udp: mut {Udp} = {}
-  local port = opts.port or 0
-  local last: Failure? = nil
-  local function bind(host: string, at: integer, family: string): boolean
-    local socket, why = Net.datagram(Net.udp(host, at), { timeout_ns = 0 })
-    if socket == nil then
-      last = why
-      return false
-    end
-    local made: Udp = { socket = socket, family = family, port = socket.address.port! }
-    udp[#udp + 1] = made
-    return true
-  end
-  local host = opts.host
-  if host ~= nil then
-    local _ = bind(host, port, if host:find(":", 1, true) then "ipv6" else "ipv4" end)
-  else
-    local v4 = bind("0.0.0.0", port, "ipv4")
-    local at = if v4 then udp[1]!.port else port end
-    if not bind("::", at, "ipv6") and at ~= 0 then local _ = bind("::", 0, "ipv6") end
-  end
+  local udp, last = bind_udp(opts, opts.port or 0)
   if #udp == 0 then return nil, Failure.within(last!, "magicsock: no UDP socket binds") end
+  local interfaces = opts.interfaces or Net.interfaces
+  local listed, _ = interfaces()
   local seed = opts.seed
   if seed == nil then seed = (string.unpack("<i8", assert(Rand.entropy(8)))) end
   local clock = opts.clock or Clock.monotonic_ns
@@ -1698,6 +1886,8 @@ function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
     opts = opts, node_public = opts.node.public.bytes, disco_public = opts.disco.public.bytes, clock = clock,
     draw = Rand.new(seed), udp = udp, home = 0, derps = {}, peers = {}, by_disco = {}, by_addr = {}, shared = {},
     derp_route = {}, derp_heard = {}, derp_dropped = {}, queue_dropped = 0, history = {}, current = {}, next_stun = clock(), next_clean = clock() + DERP_CLEAN_NS, call_waiting = {},
+    interfaces = interfaces, link = link_of(listed) or "", next_link = clock() + LINK_CHECK_NS, rebound = 0,
+    port = udp[1]!.port,
     running = false, closed = false, tasks = {}, derp_map = nil, endpoints_at = nil, round = nil, wake = nil,
   }
   return s
