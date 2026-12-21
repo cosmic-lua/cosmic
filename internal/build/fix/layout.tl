@@ -61,6 +61,7 @@ local Ast = require("lang.ast")
 local Blocks = require("internal.build.fix.blocks")
 local Breaks = require("internal.build.fix.breaks")
 local Continuation = require("internal.build.fix.continuation")
+local Equiv = require("internal.build.fix.equiv")
 local Lexer = require("lang.lexer")
 local Markers = require("internal.build.markers")
 local Parser = require("lang.parser")
@@ -252,33 +253,97 @@ local function with_commas(placed: {Placed}, plan: Continuation.Plan): {Placed}
   return out
 end
 
---- `placed` without the `;` that end statements, which the parser reads as no statement (a file it lays out parses, so a
---- `;` it holds ends one). The line break before one moves to what follows it on its line, and a statement that followed
---- one on its line begins a line ([`internal.build.fix.breaks`]), so no two statements become one.
-local function without_semicolons(placed: {Placed}): {Placed}
+--- `placed` without the `;` that end statements but those `kept` names (by place), and the places in the result where a
+--- `;` that began its line was deleted: the item after the run, or after the comment that took its line.
+local function semicolons_dropped(placed: {Placed}, kept: {integer: boolean}): {Placed}, {integer: integer}
   local out: mut {Placed} = {}
   local owed: Placed? = nil
-  for _, one in ipairs(placed) do
-    if one.item.kind == "token" and one.item.text == ";" then
-      local first = owed
-      if one.newlines > 0 and first == nil then
-        owed = one
-      elseif first ~= nil and one.blank then
+  local owed_at = 0
+  -- Whether any `;` of the run has a blank line before it.
+  local owed_blank = false
+  -- Each seam, by its place in `out`, to the place in `placed` of the `;` that began the run.
+  local seams: mut {integer: integer} = {}
+  -- Where a comment took the line of such a `;`, that `;`'s place: the next item on a line of its own is the seam.
+  local parting = 0
+  for i, one in ipairs(placed) do
+    if one.item.kind == "token" and one.item.text == ";" and kept[i] ~= true then
+      -- A `;` that is the file's first item begins its line too.
+      if (one.newlines > 0 or #out == 0) and owed == nil then
+        owed, owed_at, owed_blank = one, i, one.blank
+      elseif owed ~= nil and one.blank then
         -- A blank line before a later `;` of the run is the author's too: the run keeps one if any of it has one.
-        first.blank = true
+        owed_blank = true
       end
     else
+      if parting > 0 and one.newlines > 0 then
+        seams[#out + 1] = parting
+        parting = 0
+      end
+      -- The item is copied where it changes: `placed` is laid out again if a run is kept.
       if owed ~= nil and one.newlines == 0 then
-        one.newlines, one.blank, one.from = owed.newlines, owed.blank, owed.from
-      elseif owed ~= nil and owed.blank then
-        -- The run ends its line: the item after it has a break of its own, and keeps the run's blank line.
-        one.blank = true
+        one = { item = one.item, newlines = owed.newlines, blank = owed_blank, from = owed.from, comma = one.comma }
+        if one.item.kind == "comment" then parting = owed_at else seams[#out + 1] = owed_at end
+      elseif owed ~= nil then
+        if owed_blank then
+          -- The run ends its line: the item after it has a break of its own, and keeps the run's blank line.
+          one = { item = one.item, newlines = one.newlines, blank = true, from = one.from, comma = one.comma }
+        end
+        seams[#out + 1] = owed_at
       end
       owed = nil
       out[#out + 1] = one
     end
   end
-  return out
+  return out, seams
+end
+
+--- `placed` without the `;` that end statements, which the parser reads as no statement (a file it lays out parses, so a
+--- `;` it holds ends one). The line break before one moves to what follows it on its line, and a statement that followed
+--- one on its line begins a line ([`internal.build.fix.breaks`]), so no two statements become one.
+---
+--- A `;` that begins its line parts the comments before its line's end from a declaration after it: a doc comment is
+--- the run of comments on the lines just after the code before it ([`internal.build.fix.equiv`]), and the `;` is code.
+--- Where such comments would join the doc comment of the declaration once it is gone, the `;` and the rest of its run
+--- stay. `documented` gives the tokens that begin a declaration, asked only where a `;` parts comments.
+local function without_semicolons(placed: {Placed}, documented: function(): {integer: boolean}): {Placed}
+  local none: {integer: boolean} = {}
+  local out, seams = semicolons_dropped(placed, none)
+  local kept: mut {integer: boolean} = {}
+  local keeps = false
+  local starts: {integer: boolean}? = nil
+  for at, semicolon in pairs(seams) do
+    local before, seam = out[at - 1], out[at]
+    -- Only a comment on a line of its own can be part of a doc comment: one at the end of a line of code is none.
+    if before ~= nil and seam ~= nil and before.item.kind == "comment" and (before.newlines > 0 or at == 2) and
+        not seam.blank then
+      -- The comments after the seam join the run before it, up to the token they lead to, unless a blank line comes first.
+      local later = at
+      while true do
+        local item = out[later]
+        if item == nil or (later > at and item.blank) then break end
+        if item.item.kind ~= "comment" then
+          starts = starts or documented()
+          if assert(starts)[item.item.token] == true then
+            -- The run is kept from its last `;` that begins a line, the one that parts the comments.
+            local from, i = semicolon, semicolon + 1
+            while placed[i] ~= nil and assert(placed[i]).item.kind == "token" and assert(placed[i]).item.text == ";" do
+              if assert(placed[i]).newlines > 0 then from = i end
+              i = i + 1
+            end
+            for k = from, i - 1 do
+              kept[k] = true
+            end
+            keeps = true
+          end
+          break
+        end
+        later = later + 1
+      end
+    end
+  end
+  if not keeps then return out end
+  local again, _ = semicolons_dropped(placed, kept)
+  return again
 end
 
 --- The text of `placed`, the items of `source` in the order they are written, laid out by `roled` and `cursor`,
@@ -305,6 +370,15 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
       -- from the lines beside it: move the whole body by one delta (a body deeper than its declaration moves by
       -- less than the declaration), once such a body is met.
       return math.max(0, Lexer.x(tokens, t) - 1 + cursor.shift)
+    end
+    if Lexer.text(tokens, t) == ";" then
+      -- A `;` that begins its line stays only where it parts comments from a declaration ([`without_semicolons`]): it
+      -- lines up with what follows it.
+      local lined = t
+      while Lexer.text(tokens, lined) == ";" do
+        lined = lined + 1
+      end
+      return Continuation.column(cursor, lined)
     end
     return Continuation.column(cursor, t)
   end
@@ -456,7 +530,9 @@ function Layout.of(source: string, name: string, dialect?: Ast.Dialect): string?
   local roled = Roles.of(parsed.chunk)
   local levels = Blocks.of(parsed.chunk)
   local plan = Continuation.of(parsed.chunk)
-  local placed = without_semicolons(with_commas(with_operators(stream, plan), plan))
+  local placed = without_semicolons(with_commas(with_operators(stream, plan), plan), function(): {integer: boolean}
+    return Equiv.documented(parsed.chunk)
+  end)
   local breaks = Breaks.of(parsed.chunk)
   local held: mut {integer: boolean} = {}
   if Markers.mentions(source) then
