@@ -89,9 +89,13 @@ local TICK_NS <const> = Clock.ms(200)
 --- The longest a DERP connection backs off before connecting again.
 local DERP_BACKOFF_MAX_NS <const> = Clock.seconds(5)
 local DERP_BACKOFF_MIN_NS <const> = Clock.ms(100)
---- Datagrams held for a DERP connection not yet up (Go's write channel
---- holds 32).
-local DERP_QUEUE <const> = 32
+--- Datagrams held for a DERP connection, oldest dropped past it. Go's
+--- write channel holds 32, but its writer drains it while the stack
+--- sends; here the writer runs only after the stack has sent its whole
+--- window in one go, and a netstack connection's 256 KiB send buffer is
+--- about 212 datagrams. At 32, a burst lost datagrams on every round
+--- trip and held a connection over DERP to about 1 MB/s.
+local DERP_QUEUE <const> = 256
 --- The most paths a peer keeps from pings and the netmap: past it, a
 --- ping from a new address takes the place of the oldest path learned
 --- from a ping that no pong has answered, or is dropped unanswered where
@@ -239,7 +243,7 @@ local record Conn
   --- The client, while connected.
   mut client?: Derp.Client
   --- Datagrams to write: destination key, then packet.
-  queue: mut {{string}}
+  mut queue: mut {{string}}
   --- When a datagram was last queued.
   mut last_write: integer
   --- Whether it is closed for good.
@@ -1247,9 +1251,11 @@ local class Socket
           self:drop_client(c, client)
         end
       else
-        local item = table.remove(c.queue, 1)!
+        -- All that is queued goes in one write.
+        local items = c.queue
+        c.queue = {}
         local before = client:drops()
-        local ok, why = client:send(item[1]!, item[2]!)
+        local ok, why = client:send_all(items)
         local dropped = client:drops() - before
         if dropped > 0 then
           self.derp_dropped[c.region] = (self.derp_dropped[c.region] or 0) + dropped

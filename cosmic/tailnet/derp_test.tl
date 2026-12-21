@@ -225,6 +225,20 @@ local function test_rate_drops_past_the_burst()
   assert(client:drops() == 1)
 end
 
+--- `send_all` writes every packet's frame in one write, in order, and
+--- drops those past the server's rate as `send` does.
+local function test_send_all_is_one_write()
+  local client <close>, sent = client_over(GO_SERVER_INFO_RATE)
+  taken(sent)
+  assert(client:receive()!.rate == 1000)
+  local one, two = string.rep("a", 600), string.rep("b", 600)
+  assert(client:send_all({ { SERVER_PUBLIC, one }, { SERVER_PUBLIC, two }, { SERVER_PUBLIC, string.rep("c", 900) } }))
+  assert(#sent.parts == 1, tostring(#sent.parts))
+  assert(taken(sent) == Derp.frame(Derp.SEND_PACKET, SERVER_PUBLIC .. one) ..
+      Derp.frame(Derp.SEND_PACKET, SERVER_PUBLIC .. two))
+  assert(client:drops() == 1)
+end
+
 --- An app name cut short, past 32 bytes, or of a byte no client may
 --- give is left out of a peer_present, the rest of it read.
 local function test_peer_present_leaves_out_a_bad_app_name()
