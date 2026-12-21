@@ -2691,6 +2691,8 @@ static int child_guard_depth;
  * refuses while any is. */
 static int watches_open;
 
+_Atomic pid_t cosmic_own_pid;
+
 COSMIC_SYSCALL(fork, 1) {
   int scoped = lua_toboolean(L, 1);
 #if defined(__linux__) || defined(__APPLE__)
@@ -2746,6 +2748,8 @@ COSMIC_SYSCALL(fork, 1) {
   fflush(NULL);
   pid_t pid = fork();
   error = errno;
+  /* The child's id is not the one `getpid` kept. */
+  if (pid == 0) atomic_store(&cosmic_own_pid, 0);
   /* Before a Landlock ruleset holds it, which could refuse the file. */
   cosmic_profile_forked(pid);
 #if defined(__linux__)

@@ -18,8 +18,10 @@
 #ifndef COSMIC_PROCESS_H
 #define COSMIC_PROCESS_H
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include "lua.h"
 #include "promises.h"
@@ -78,6 +80,10 @@
  * back, unless it set RLIMIT_NOFILE itself (`setrlimit`). A refusal leaves the
  * limit as it was. `main` calls it before anything starts a child. */
 void cosmic_raise_descriptor_limit (void);
+
+/* This process's id as `getpid` last asked it, or 0 until it asks:
+ * `fork` sets it to 0 in the child, which has an id of its own. */
+extern _Atomic pid_t cosmic_own_pid;
 
 /* Opens the table as the raw [`internal.cosmic.process`] module. */
 int cosmic_open_process (lua_State *L);
