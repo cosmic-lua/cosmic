@@ -32,7 +32,7 @@ local record ReadMemo
 
   --- The read `text` holds, for the file whose text is `source`; nil where it does not decode. With `light`, what the
   --- links read is left out (its `settled` is empty), and only the rows before it are decoded: a run reads every file's
-  --- candidates, plurals and requires, but the links ask for a file's own read only when they check its links.
+  --- candidates, plurals, requires and returns, but the links ask for a file's own read only when they check its links.
   decode: function(text: string, source: string, light?: boolean): Read?
 
   --- The salt of a read in the tree at `root`: the sources of the code that reads a file and of this memo.

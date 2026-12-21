@@ -123,6 +123,9 @@ local record fix
     picked: Chosen
     checking: boolean
     own: boolean
+    --- Whether the run failed before the Teal: then its memos drop nothing they did not use, as a run that fails keeps
+    --- what a later run may still ask.
+    failed: boolean
   end
 
   --- What [`fix.read_teal`] found.
@@ -145,8 +148,9 @@ local record fix
     parsed: integer
   end
 
-  --- Reads and lays out the Teal files of a run, writing each not laid out unless it only checks. What it read off a
-  --- file laid out as it stands is kept in the read memo, so a run over a tree that has not changed parses none.
+  --- Reads and lays out the Teal files of a run, writing each not laid out unless it only checks. A run over the whole
+  --- tree keeps what it read off each file laid out as it stands in the read memo, so the next parses only the files
+  --- whose text moved and those that do not parse.
   read_teal: function(given: TealGiven): TealRead
   --- The files one invocation covers, and the named paths it will not
   --- take: one that is not there, and one that is not a source the verb
@@ -1548,11 +1552,8 @@ local function lay_out_c(ctx: Fix)
   for _, file in ipairs(c_files) do
     local source, read_trouble = Fs.read(root .. "/" .. file)
     local out, layout_trouble: string?, string
-    if source ~= nil and kept ~= nil and laid.known_c(kept, source) then
-      out, layout_trouble = source, ""
-    elseif source ~= nil then
-      out, layout_trouble = c_check.laid_out(source)
-      if kept ~= nil and out == source then laid.keep_c(kept, source) end
+    if source ~= nil then
+      out, layout_trouble = laid.lay_out_c(kept, source, c_check.laid_out)
       if out == nil then layout_failed = true end
     else
       layout_trouble = tostring(read_trouble)
@@ -1708,11 +1709,6 @@ end
 --- The kind of the check memo that keeps what was read off each Teal file ([`internal.build.fix.read_memo`]).
 local READS <const> = "read"
 
---- Lays out each Teal file ([`internal.build.fix.format`]), keeping what the parse of its text gives the later phases. A plain run
---- writes the layout of a file that is not laid out and lists it as changed. `--check` writes nothing and fails on the
---- files that are not laid out, naming them ([`internal.build.fix.laid`] holds what a file laid out costs a later run). A file the
---- formatter refuses is never written, and is told with the reason: a failure of a plain run and of a check.
---- A file the new parser does not read fails in the new parser's words, with its fix.
 function fix.read_teal(given: fix.TealGiven): fix.TealRead
   local files = given.files
   local failures: mut {string} = {}
@@ -1841,10 +1837,10 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     end
   end
   if reads_kept then
-    check_memo.finish(assert(memo), READS, nil, not (picked.whole == true and picked.every == nil and #failures == 0), true)
+    check_memo.finish(assert(memo), READS, nil, not (picked.whole == true and picked.every == nil and #failures == 0 and not given.failed), true)
   end
   if kept ~= nil then
-    laid.finish(kept, picked.whole == true and picked.every == nil and #failures == 0)
+    laid.finish(kept, picked.whole == true and picked.every == nil and #failures == 0 and not given.failed)
   end
   if memo ~= nil then
     local _, _ = memo:close()
@@ -1855,10 +1851,16 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
   }
 end
 
+--- Lays out each Teal file ([`internal.build.fix.format`]), keeping what the parse of its text gives the later phases. A plain run
+--- writes the layout of a file that is not laid out and lists it as changed. `--check` writes nothing and fails on the
+--- files that are not laid out, naming them ([`internal.build.fix.laid`] holds what a file laid out costs a later run). A file the
+--- formatter refuses is never written, and is told with the reason: a failure of a plain run and of a check.
+--- A file the new parser does not read fails in the new parser's words, with its fix.
+--- What it read joins the run's failures and changes ([`fix.read_teal`]).
 local function lay_out_teal(ctx: Fix)
   local read = fix.read_teal({
     root = assert(ctx.root), files = assert(ctx.files), picked = assert(ctx.picked), checking = ctx.checking == true,
-    own = ctx.standing ~= nil and assert(ctx.standing).own,
+    own = ctx.standing ~= nil and assert(ctx.standing).own, failed = #assert(ctx.failures) > 0,
   })
   local failures = copied(assert(ctx.failures))
   for _, line in ipairs(read.failures) do

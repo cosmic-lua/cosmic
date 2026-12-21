@@ -1001,7 +1001,7 @@ local function test_a_whole_run_parses_again_only_what_the_read_memo_does_not_ho
       every = every }
   end
   local function read(run: fix.Chosen): fix.TealRead
-    return fix.read_teal({ root = root, files = run.files, picked = run, checking = true, own = false })
+    return fix.read_teal({ root = root, files = run.files, picked = run, checking = true, own = false, failed = false })
   end
   local first = read(picked(files))
   assert(first.parsed == 3 and #first.failures == 1 and #first.unlaid == 0, tostring(first.parsed))

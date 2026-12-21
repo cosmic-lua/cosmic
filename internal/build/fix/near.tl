@@ -231,8 +231,9 @@ function near.notes(module: string, candidates: {near.Candidate},
     if my_count >= MIN_WORDS then
       -- A function documented in nearly the same words shares at least `need` of these words, so it shares one of
       -- any `my_count - need + 1` of them: only the rarest that many are looked up, and the words of each function
-      -- met that way are counted whole.
-      local need = math.ceil(SIMILAR * my_count)
+      -- met that way are counted whole. `need` is one fewer than the share asks, so that a share rounded up in floating
+      -- point drops no pair at the threshold.
+      local need = math.max(1, math.ceil(SIMILAR * my_count) - 1)
       local mine_words: mut {string} = {}
       for word in pairs(my_words) do
         mine_words[#mine_words + 1] = word
