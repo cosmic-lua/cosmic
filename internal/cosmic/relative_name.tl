@@ -1,7 +1,7 @@
 --- One check of a name that must stay under a root: an archive entry, a
 --- patch's file, a git index path. [`RelativeName.parts`] refuses what no
---- caller takes; [`RelativeName.is_git`] is the `.git` rule patch and git
---- add, in every spelling a case-folding, HFS+ or NTFS file system reads
+--- caller takes; [`RelativeName.is_git`] is the `.git` rule that patch and
+--- git add, in every spelling a case-folding, HFS+ or NTFS file system reads
 --- as `.git`.
 ---
 ---     local RelativeName = require("internal.cosmic.relative_name")
@@ -44,7 +44,7 @@ end
 --- no name under a root: empty, absolute, [`RelativeName.foreign`], or
 --- with a `..` part. A name of only `.` parts gives no parts.
 --- @param path string The name
---- @return {string} The parts, in order
+--- @return {string} The parts, in order; nil and a [`RelativeName.Trouble`] for a refused name
 function RelativeName.parts(path: string): ({string}) | (nil, RelativeName.Trouble)
   if path == "" then return nil, "empty" end
   if path:byte(1) == 47 then return nil, "absolute" end -- '/'
