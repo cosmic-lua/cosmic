@@ -105,6 +105,12 @@ local record World
   mut failed_asks: integer
   --- Followups control refuses outright.
   mut refused_followups: integer
+  --- Followups that find their login URL expired before the person
+  --- opened it: control answers 410 "auth path not found", registers
+  --- nothing, and hands out a new login URL to the next register.
+  mut expired_links: integer
+  --- The login URL control hands out now.
+  mut login_url: string
   --- Connections after the first register that fail to reach control.
   mut failed_connects: integer
   --- How far control's clock, as each map's ControlTime gives it, is
@@ -212,7 +218,7 @@ end
 
 local function new_world(): World
   return {
-    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, failed_connects = 0, unnamed = 0, hang = false,
+    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, login_url = LOGIN_URL, failed_connects = 0, unnamed = 0, hang = false,
     limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
@@ -420,7 +426,12 @@ local class FakeClient is Control.Client
     end
     if opts.followup ~= nil then
       world.registers[#world.registers + 1] = "followup"
-      assert(opts.followup == LOGIN_URL)
+      assert(opts.followup == world.login_url)
+      if world.expired_links > 0 then
+        world.expired_links = world.expired_links - 1
+        world.login_url = LOGIN_URL .. "/" .. tostring(world.expired_links + 1)
+        return nil, Failure.coded("tailnet.control: POST /machine/register answered 410: auth path not found", 410)
+      end
       if world.lost_followups > 0 then
         -- The long wait meets a dropped connection.
         world.lost_followups = world.lost_followups - 1
@@ -433,7 +444,7 @@ local class FakeClient is Control.Client
       end
       if world.repeated_followups > 0 then
         world.repeated_followups = world.repeated_followups - 1
-        return { auth_url = LOGIN_URL, machine_authorized = false, node_key_expired = false, user_id = 0,
+        return { auth_url = world.login_url, machine_authorized = false, node_key_expired = false, user_id = 0,
           login_name = "", display_name = "" }
       end
     elseif opts.auth_key ~= nil then
@@ -448,7 +459,7 @@ local class FakeClient is Control.Client
         return nil, Failure.coded("tailnet.control: POST /machine/register answered 502: busy", 502)
       end
       if n == nil then
-        return { auth_url = LOGIN_URL, machine_authorized = false, node_key_expired = false, user_id = 0,
+        return { auth_url = world.login_url, machine_authorized = false, node_key_expired = false, user_id = 0,
           login_name = "", display_name = "" }
       end
     end
@@ -965,6 +976,30 @@ local function test_a_failed_followup_asks_again_with_the_same_key()
   end)
   assert(table.concat(urls, ",") == LOGIN_URL)
   assert(table.concat(world.registers, ",") == "none,followup,none", table.concat(world.registers, ","))
+  assert(#world.known == 1)
+end
+
+--- A login URL that expires before the person opens it (control
+--- answers the followup 410 "auth path not found" and registers
+--- nothing) is no failure: the node asks again with the same key, tells
+--- the fresh login URL control answers, and comes up once the person
+--- approves that one.
+local function test_an_expired_login_url_tells_a_fresh_one()
+  local world = new_world()
+  world.expired_links = 2
+  local urls: mut {string} = {}
+  Poll.run(function()
+    local opts = options(world, "a", 1, {
+      auth_key = "", on_login_url = function(url: string) urls[#urls + 1] = url end,
+    })
+    local a = assert(Tailnet.start(opts, WAIT))
+    assert(#a:addresses() == 2)
+    a:close()
+  end)
+  local want = { LOGIN_URL, LOGIN_URL .. "/2", LOGIN_URL .. "/1" }
+  assert(table.concat(urls, ",") == table.concat(want, ","), table.concat(urls, ","))
+  assert(table.concat(world.registers, ",") == "none,followup,none,followup,none,followup",
+    table.concat(world.registers, ","))
   assert(#world.known == 1)
 end
 
