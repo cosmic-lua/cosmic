@@ -572,8 +572,8 @@ local function test_an_ordinary_header_is_sent()
   assert(sent:find("\r\nX-Fine: a normal value\r\n", 1, true) ~= nil, sent)
 end
 
--- A header whose value is empty, or only spaces and tabs, is sent with an empty value; one curl adds itself is
--- sent with none, curl's own value removed.
+-- A header whose value is empty, or only spaces and tabs, is sent with an empty value; one the request adds
+-- itself is sent with none, its own removed.
 local function test_a_header_with_an_empty_value_is_sent()
   for _, value in ipairs({ "", " ", "\t " }) do
     local _, _, sent = fetch({ reply("200 OK", "") }, { timeout_ns = Clock.seconds(60),
@@ -585,6 +585,13 @@ local function test_a_header_with_an_empty_value_is_sent()
   local _, _, posted = fetch({ reply("200 OK", "") }, { timeout_ns = Clock.seconds(60), method = "POST",
     body = string.rep("A", 2000000), headers = { Expect = "", ["Content-Type"] = "" } })
   assert(posted:find("Expect", 1, true) == nil and posted:find("Content-Type", 1, true) == nil, posted)
+  local signed = url:gsub("^(%a+://)", "%1u:p@")
+  local response = assert(Http.open(signed, { timeout_ns = Clock.seconds(60), headers = { Authorization = " " },
+    script = { reply("200 OK", "") } }))
+  local _ = response:read()
+  local unsigned = response:sent()
+  local _, _ = response:close()
+  assert(unsigned:find("Authorization", 1, true) == nil, unsigned)
 end
 
 local function test_a_request_without_a_user_agent_sends_cosmic()
