@@ -1282,80 +1282,6 @@ local function apply_delta(base: string, delta: string): (string) | (nil, Failur
   return table.concat(out)
 end
 
---- Reads `count` bytes at `offset` of the descriptor, all of them.
-local function pread_all(fd: integer, count: integer, offset: integer, path: string): (string) | (nil, Failure)
-  local parts: mut {string} = {}
-  local got = 0
-  while got < count do
-    local data, _, errno = sys.pread(fd, count - got, offset + got)
-    if data == nil then return nil, Failure.system(errno, path) end
-    if #data == 0 then return refuse("file ends early", path) end
-    -- One read of all of it is that string, not a copy.
-    if got == 0 and #data == count then return data end
-    parts[#parts + 1] = data
-    got = got + #data
-  end
-  return table.concat(parts)
-end
-
---- Bytes read by position, as `string.sub` and `string.byte` read
---- them: a string, or a file read a window at a time, so a pack in a
---- file is never held whole. A read of the file that fails reads as no
---- bytes, and `failed` gives the first such failure, so the caller
---- checks it once.
-local record Bytes
-  size: integer
-  sub: function(integer, integer): string
-  failed: function(): Failure?
-end
-
-local function bytes_of_string(s: string): Bytes
-  return {
-    size = #s,
-    sub = function(i: integer, j: integer): string return s:sub(i, j) end,
-    failed = function(): Failure? return nil end,
-  }
-end
-
---- The most bytes a file's [`Bytes`] holds at once, but for one read
---- longer than it.
-local BYTES_WINDOW <const> = 1 << 20
-
---- The first `size` bytes of the file `fd`, which stays open while they
---- are read; `what` names it in a failure. A read that goes on from the
---- last one reads a window ahead; one elsewhere reads what it asks for
---- alone, so reads that jump about cost no more than they take.
-local function bytes_of_file(fd: integer, size: integer, what: string): Bytes
-  local window = ""
-  local start = 1
-  -- Where the last read ended.
-  local last = 0
-  local failure: Failure? = nil
-  local function sub(i: integer, j: integer): string
-    if j > size then j = size end
-    if i < 1 then i = 1 end
-    if j < i then return "" end
-    if i >= start and j < start + #window then
-      last = j
-      return window:sub(i - start + 1, j - start + 1)
-    end
-    local n = j - i + 1
-    local onward = i == last + 1 or (i >= start and i < start + #window)
-    last = j
-    local want = if onward then math.max(n, math.min(BYTES_WINDOW, size - i + 1)) else n end
-    local got, trouble = pread_all(fd, want, i - 1, what)
-    if got == nil then
-      if failure == nil then failure = trouble end
-      return ""
-    end
-    window, start = got, i
-    -- A read of just the bytes asked for is that read, not a copy.
-    if #got == n then return got end
-    return window:sub(1, n)
-  end
-  return { size = size, sub = sub, failed = function(): Failure? return failure end }
-end
-
 ------------------------------------------------------------------
 -- packs
 ------------------------------------------------------------------
@@ -2121,7 +2047,7 @@ local KEEP_INFLATED <const> = 1 << 26
 --- to `out`, or dropped where `out` is nil, so a caller that only needs
 --- the stream's end holds none of it. Positions in messages count from
 --- `first`, the pack's byte 0.
-local function inflate_at(data: Bytes, at: integer, size: integer, limit: integer, first: integer,
+local function inflate_at(data: Fs.Positional, at: integer, size: integer, limit: integer, first: integer,
                           out: mut {string}?): (integer) | (nil, Failure)
   local decoder, dtrouble = Compress.decoder("zlib")
   if decoder == nil then return nil, dtrouble end
@@ -2346,7 +2272,7 @@ local class Repository is Git.Repo
     local raw, rtrouble: string?, Failure?
     do
       local file <close> = opened
-      raw, rtrouble = pread_all(file.fd, stop - offset, offset, p.path)
+      raw, rtrouble = Fs.take_at(file.fd, stop - offset, offset, p.path)
     end
     if raw == nil then return nil, rtrouble! end
     local c = raw:byte(1)!
@@ -2463,7 +2389,7 @@ local class Repository is Git.Repo
           if stop == nil then return nil, strouble end
           if stop <= at_offset then return refuse("pack entry has no end", pack.path) end
           -- A header is at most 10 bytes of size and 20 of base.
-          local head, htrouble = pread_all(fd, math.min(stop - at_offset, 32), at_offset, pack.path)
+          local head, htrouble = Fs.take_at(fd, math.min(stop - at_offset, 32), at_offset, pack.path)
           if head == nil then return nil, htrouble end
           local c = head:byte(1)!
           local code = (c >> 4) & 7
@@ -4348,13 +4274,13 @@ local class Repository is Git.Repo
   --- KEEP_INFLATED of entries kept from the first pass, and one chain's
   --- bases: an entry past that is inflated again when it is resolved.
   function keep_pack(self, bytes: string, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
-    return self:keep_pack_bytes(bytes_of_string(bytes), first, limits)
+    return self:keep_pack_bytes(Fs.positional_string(bytes), first, limits)
   end
 
   --- What [`keep_pack`] does with the pack in `pack` from byte `first`
   --- on, read a window at a time where `pack` is a file: what it holds
   --- of the pack is a window, not the whole.
-  function keep_pack_bytes(self, pack: Bytes, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
+  function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
     local kept, trouble = self:keep_pack_from(pack, first, limits)
     local failed = pack.failed()
     if failed ~= nil then return nil, failed end
@@ -4362,7 +4288,7 @@ local class Repository is Git.Repo
     return kept
   end
 
-  function keep_pack_from(self, pack: Bytes, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
+  function keep_pack_from(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
     local given: Git.PackLimits = limits or {}
     local max_objects = math.min(MAX_PACK_OBJECTS, given.objects or MAX_PACK_OBJECTS)
     local max_inflated = math.min(MAX_INFLATED, given.inflated or MAX_INFLATED)
@@ -5000,9 +4926,9 @@ local class Repository is Git.Repo
       local unshallowed: mut {string} = {}
       -- Read from the staged file a window at a time: the pack is kept
       -- from it with no copy of it held.
-      local body = bytes_of_string(sent.body)
+      local body = Fs.positional_string(sent.body)
       local staged_fd = sent.file
-      if staged_fd ~= nil then body = bytes_of_file(staged_fd, sent.size, "a fetch's reply") end
+      if staged_fd ~= nil then body = Fs.positional(staged_fd, sent.size, "a fetch's reply") end
       local at = 1
       while body.sub(at, at + 3) ~= "PACK" do
         local failed = body.failed()
