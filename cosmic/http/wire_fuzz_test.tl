@@ -12,6 +12,7 @@ local Fuzz = require("cosmic.fuzz")
 local Stream = require("cosmic.stream")
 local wire = require("cosmic.http.wire")
 local type Failure = require("cosmic.failure")
+local text_raw = require("internal.cosmic.text")
 
 local LIMITS <const>: wire.Limits = { head_bytes = 512, body_bytes = 256, line_bytes = 128, max_headers = 8 }
 
@@ -205,7 +206,7 @@ local function transcript(data: string, sizes: {integer}): string
     if head == nil then
       assert(read.status == 0 or REFUSALS[read.status] == true, "status " .. tostring(read.status))
       if read.status ~= 0 then Fuzz.label("refused") end
-      out[#out + 1] = "end " .. tostring(read.status)
+      out[#out + 1] = "end " .. tostring(read.status) .. " " .. read.why
       return table.concat(out, "\n")
     end
     Fuzz.label("head")
@@ -301,6 +302,69 @@ local function fuzz_any_chunking_reads_the_same(): Fuzz.Target
       return true, ""
     end,
     requires = { "head", "second pipelined request" },
+  })
+end
+
+--- Header names and values a request's head may hold, among them what
+--- the C read of whole header lines leaves to the lines read in Lua: a
+--- name repeated in another case, a folded line (a name starting with a
+--- space), a name that is no token, a value holding a control byte or a
+--- CR, one padded with spaces and tabs, and one long enough to pass a
+--- line's limit.
+local EDGE_NAMES <const> = { "Accept", "X-A", "x-a", "Host", "Cookie", " Folded", "\tFolded", "Bad Name", "X:Y",
+  "X-\xc3\xa9", "", string.rep("n", 70) }
+local EDGE_VALUES <const> = { "a", "", " \tpadded\t ", "a\127", "a\0b", "a\rb", "\t", "x\ty", "h.test",
+  string.rep("v", 60), string.rep("w", 110) }
+
+--- A head of header lines drawn from the names and values above, some
+--- ended by a bare LF, sometimes edited, and where to cut it.
+local function gen_edge_head(src: Fuzz.Source): string
+  local lines: mut {string} = { "GET / HTTP/1.1", "Host: h.test" }
+  local count = 0
+  while Fuzz.more(src, count, 12) do
+    count = count + 1
+    -- Mostly lines a head may hold, so that most heads are read whole.
+    if src:int(0, 4) == 0 then
+      lines[#lines + 1] = Fuzz.pick(src, EDGE_NAMES) .. Fuzz.pick(src, { ": ", ":", " : " }) .. Fuzz.pick(src, EDGE_VALUES)
+    else
+      lines[#lines + 1] = Fuzz.pick(src, NAMES) .. ": " .. Fuzz.pick(src, { "a", "", " \tpadded\t ", "x\ty" })
+    end
+  end
+  local out: mut {string} = {}
+  for _, line in ipairs(lines) do
+    out[#out + 1] = line .. (if src:int(0, 15) == 0 then "\n" else "\r\n" end)
+  end
+  out[#out + 1] = "\r\n"
+  local data = table.concat(out)
+  if src:int(0, 3) == 0 then data = Fuzz.mutate(src, data, 3) end
+  local packed: mut {string} = { data }
+  while Fuzz.more(src, #packed - 1, 6) do packed[#packed + 1] = tostring(src:int(1, 40)) end
+  return Fuzz.pack(packed)
+end
+
+-- Header lines whole in a read go through C, and those a byte at a time
+-- through Lua: a head of edge cases reads the same either way, with the
+-- same refusal and its reason.
+local function fuzz_header_lines_read_the_same_in_c_and_lua(): Fuzz.Target
+  return Fuzz.target({
+    name = "http wire header lines",
+    gen = gen_edge_head,
+    check = function(input: string): boolean, string
+      local data, sizes = bytes_and_sizes(input)
+      local whole = transcript(data, {})
+      local bytewise: mut {integer} = {}
+      for i = 1, #data do
+        bytewise[i] = 1
+      end
+      local single = transcript(data, bytewise)
+      if whole ~= single then
+        return false, "whole:\n" .. whole .. "\na byte at a time:\n" .. single
+      end
+      local cut = transcript(data, sizes)
+      if whole ~= cut then return false, "whole:\n" .. whole .. "\ncut:\n" .. cut end
+      return true, ""
+    end,
+    requires = { "head", "refused" },
   })
 end
 
@@ -546,5 +610,75 @@ local function fuzz_a_reply_is_framed_as_its_status_and_method_say(): Fuzz.Targe
     end,
     requires = { "bodiless", "head", "content-length", "chunked", "until close", "given length",
       "refused length", "set-cookie" },
+  })
+end
+
+--- Header names and values a reply may give, and ones its checks refuse:
+--- names that are no token, ones the server writes itself, Content-Length
+--- in other cases, values holding a control byte.
+local REPLY_NAMES <const> = { "Content-Type", "X-A", "x-a", "Set-Cookie", "Vary", "content-length",
+  "Content-Length", "Date", "CONNECTION", "Transfer-Encoding", "Bad Name", "", "X\0", "a" }
+local REPLY_VALUES <const> = { "text/plain", "1", "", " spaced ", "x\ty", "a\r\nX-Evil: 1", "a\127",
+  "\xc3\xa9", "007", "99999999999999999999", "-1" }
+
+-- The header lines a reply's head holds are written in C where the
+-- checks pass them: the C text, and its Content-Length, are what the
+-- checks in Lua and their lines would give, and the C pass leaves to
+-- Lua every set of headers those checks refuse.
+local function fuzz_reply_header_lines_in_c_are_the_checked_lines(): Fuzz.Target
+  return Fuzz.target({
+    name = "http wire reply header lines",
+    gen = function(src: Fuzz.Source): string
+      local fields: mut {string} = {}
+      local count = 0
+      while Fuzz.more(src, count, 6) do
+        count = count + 1
+        local value = if src:int(0, 4) == 0 then Fuzz.bytes(src, 6) else Fuzz.pick(src, REPLY_VALUES) end
+        fields[#fields + 1] = (if src:int(0, 4) == 0 then "l" else "s" end) .. Fuzz.pick(src, REPLY_NAMES) .. "\0" .. value
+      end
+      return Fuzz.pack(fields)
+    end,
+    check = function(input: string): boolean, string
+      local headers: mut {string: string | {string}} = {}
+      local lists: mut {string: mut {string}} = {}
+      for _, f in ipairs(Fuzz.unpack(input)) do
+        local kind, rest = f:sub(1, 1), f:sub(2)
+        local zero = rest:find("\0", 1, true) or #rest + 1
+        local name, value = rest:sub(1, zero - 1), rest:sub(zero + 1)
+        if kind == "l" then
+          local list = lists[name] or {}
+          list[#list + 1] = value
+          lists[name], headers[name] = list, list
+        else
+          lists[name], headers[name] = nil, value
+        end
+      end
+      local reply: wire.Reply = { status = 200, headers = headers, date = "" }
+      local checked = trouble_of(reply)
+      local text, length = text_raw.http_field_lines(headers)
+      if text == nil then
+        Fuzz.label("left to lua")
+        return true, ""
+      end
+      if checked ~= "" and not checked:find("is not digits", 1, true) and not checked:find("too large", 1, true) and
+          not checked:find("Content-Length is", 1, true) and not checked:find("no body goes", 1, true) then
+        return false, "C wrote headers the checks refuse: " .. checked
+      end
+      local lines: mut {string} = {}
+      wire.write_lines(lines, wire.lines(headers, "content-length"))
+      local want = table.concat(lines, "\r\n") .. (if #lines > 0 then "\r\n" else "" end)
+      if text ~= want then return false, ("C lines %q, Lua lines %q"):format(text, want) end
+      local named: string | false = false
+      for name, v in pairs(headers) do
+        if name:lower() == "content-length" and v is string then named = v end
+      end
+      if length ~= named then
+        return false, ("C Content-Length %s, Lua %s"):format(tostring(length), tostring(named))
+      end
+      Fuzz.label("written in c")
+      if length ~= false then Fuzz.label("content-length") end
+      return true, ""
+    end,
+    requires = { "left to lua", "written in c", "content-length" },
   })
 end

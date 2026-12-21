@@ -3,13 +3,16 @@
 --- framework all read:
 --- a token, optional whitespace and a weight. Each is written once here,
 --- so a fix to one is made once, and each runs in time linear in its
---- text, whatever a client sends. It requires nothing.
+--- text, whatever a client sends. It requires only the core's text
+--- bindings, which test a token and a value's bytes in C.
 ---
 ---     local Fields = require("cosmic.http.fields")
 ---     assert(Fields.token("gzip") and not Fields.token("a b"))
 ---     assert(Fields.trim(" \tvalue \t") == "value")
 ---     assert(Fields.qvalue("0.5") == 500)
 --- @public
+
+local raw = require("internal.cosmic.text")
 
 local record Fields
   --- A Lua pattern for one token, unanchored, to build longer patterns
@@ -34,8 +37,6 @@ end
 
 Fields.TOKEN = "[%w!#$%%&'*+.^_`|~-]+"
 
-local WHOLE_TOKEN <const> = "^" .. Fields.TOKEN .. "$"
-
 --- The values of a field `name` (lowercase) given more than once, as one
 --- value: a list (", "), but cookie pairs with "; " (RFC 6265 5.4, RFC
 --- 9113 8.2.3).
@@ -56,16 +57,13 @@ end
 --- Whether `text` is a token (RFC 9110 5.6.2): a method, a header's name,
 --- a coding. False for anything that is not a string.
 function Fields.token(text: any): boolean
-  return text is string and text:find(WHOLE_TOKEN) ~= nil
+  return text is string and raw.http_token(text)
 end
-
---- A byte no header value holds: a control other than HTAB, or DEL.
-local VALUE_CONTROL <const> = "[%z\1-\8\10-\31\127]"
 
 --- Whether `text` holds a byte no header value holds: a control byte
 --- other than a tab (CR, LF and NUL among them), or DEL.
 function Fields.controls(text: string): boolean
-  return text:find(VALUE_CONTROL) ~= nil
+  return raw.http_controls(text)
 end
 
 --- True, or nil and why the header line `name: value` cannot be written:
