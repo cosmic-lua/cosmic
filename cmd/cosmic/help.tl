@@ -391,7 +391,8 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
         for name in pairs(level) do
           names[#names + 1] = name
         end
-        log:complain("help: " .. named .. " has no command " .. word .. meant(word, names) .. help_usage)
+        local what = if word == "" then "named by an empty word" else word .. meant(word, names) end
+        log:complain("help: " .. named .. " has no command " .. what .. help_usage)
         return 2
       end
       -- A subcommand typed by no word is called as its parent alone.
