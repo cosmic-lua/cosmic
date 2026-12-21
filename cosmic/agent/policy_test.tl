@@ -542,6 +542,32 @@ local function test_a_killed_runs_repositories_are_taken_aside_at_the_next_start
   end
   local refused, why = Policy.hold_git(odd, locks)
   assert(refused == nil and why:find("not a whole snapshot", 1, true) ~= nil, why)
+  -- So does one of an older format, one cut short, or one whose fields are not the snapshot's.
+  local v2 <const> = '{"format":"cosmic agent git snapshot 2",'
+  for _, text in ipairs({ "cosmic agent git snapshot 1\nd\ta%25b\tdir 1:2\n", v2,
+      v2 .. '"git_dirs":{"61":1},"closed":[]}\n', v2 .. '"git_dirs":{"zz":"6469"},"closed":[]}\n',
+      v2 .. '"git_dirs":{"61":"dir 1:2"},"closed":[]}\n', v2 .. '"git_dirs":{"6A":"6469"},"closed":[]}\n',
+      v2 .. '"git_dirs":{"61":null},"closed":[]}\n', v2 .. '"git_dirs":{},"closed":["61",null,"62"]}\n',
+      v2 .. '"git_dirs":{},"closed":[1]}\n', v2 .. '"git_dirs":[],"closed":[]}\n' }) do
+    for _, name in ipairs(assert(Fs.list(locks))) do
+      if name:find("%.dirs$") ~= nil then assert(Fs.write(locks .. "/" .. name, text)) end
+    end
+    refused, why = Policy.hold_git(odd, locks)
+    assert(refused == nil and why:find("not a whole snapshot", 1, true) ~= nil, text .. ": " .. why)
+  end
+  -- A repository whose path is not UTF-8 is kept as any other: a killed run's snapshot of it reads back, so the next
+  -- run takes it for one that was there, not one a command made.
+  local bytes, away = scratch(), scratch()
+  assert(Fs.mkdirs(bytes .. "/a\xff\n%/.git"))
+  -- So is a `.git` link whose target, part of its identity, is not UTF-8.
+  assert(Fs.mkdirs(bytes .. "/linked"))
+  assert(Fs.mkdirs(away .. "/repo\xff/hooks"))
+  assert(sys.symlink(away .. "/repo\xff", bytes .. "/linked/.git"))
+  assert(sys.close(assert(Policy.hold_git(bytes, locks)).lock))
+  local again = assert(Policy.hold_git(bytes, locks))
+  assert(#again.left == 0, table.concat(again.left, "\n"))
+  assert(Fs.status(bytes .. "/a\xff\n%/.git")!.is_dir)
+  assert(#Policy.release_git(again) == 0)
 end
 
 --- git reads config and hooks from the common dir a `commondir` names, which needs objects and refs but no HEAD,

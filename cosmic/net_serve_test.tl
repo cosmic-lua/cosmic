@@ -10,14 +10,6 @@ local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
---- The next line of `lines`: raises where they ended or failed.
-local function line_of(lines: Stream.Lines): string
-  local line, why = lines:read()
-  if line == nil then error(tostring(why), 2) end
-  if line == false then error("the lines ended", 2) end
-  return line
-end
-
 -- Each case gives [`Net.serve`] its listeners, and `on_ready` gets one address per
 -- listener, so `Array.at(addresses, n)` reads the nth listener the case named.
 
@@ -84,7 +76,7 @@ local function test_several_connections_are_served_at_once()
       local third <close> = client(Array.at(addresses, 1))
       for i, c in ipairs({ third, second, first }) do
         assert(c.conn:write("line " .. tostring(i) .. "\n"))
-        local appended = line_of(c.lines)
+        local appended = Test.line(c.lines)
         answers[#answers + 1] = appended
       end
       server:stop()
@@ -116,10 +108,10 @@ local function test_an_error_in_one_connection_leaves_the_others_served()
       local gone, why = failing.lines:read()
       assert(gone == false, why)
       assert(steady.conn:write("still\n"))
-      assert(line_of(steady.lines) == "still")
+      assert(Test.line(steady.lines) == "still")
       local fresh <close> = client(Array.at(addresses, 1))
       assert(fresh.conn:write("after\n"))
-      later = line_of(fresh.lines)
+      later = Test.line(fresh.lines)
       server:stop()
     end,
   })
@@ -148,7 +140,7 @@ local function test_at_the_connection_limit_accepting_waits()
       do
         local first <close> = client(Array.at(addresses, 1))
         assert(first.conn:write("one\n"))
-        assert(line_of(first.lines) == "one")
+        assert(Test.line(first.lines) == "one")
         second = client(Array.at(addresses, 1))
         assert(second.conn:write("two\n"))
         second.conn:set_timeout(Clock.ms(100))
@@ -158,7 +150,7 @@ local function test_at_the_connection_limit_accepting_waits()
         assert(accepted == 1, tostring(accepted))
         second.conn:set_timeout(Clock.seconds(5))
       end
-      answer = line_of(second.lines)
+      answer = Test.line(second.lines)
       local _, _ = second.conn:close()
       server:stop()
     end,
@@ -225,7 +217,7 @@ local function stop_drains_then_kills_after_grace_ns_at(path: string?)
       assert(released(Array.at(addresses, 1)), "the listener was left")
       local refused, why = Net.connect(Array.at(addresses, 1))
       assert(refused == nil and tostring(why):find(if path ~= nil then "No such file" else "Connection refused" end, 1, true) ~= nil, why)
-      answer = line_of(slow.lines)
+      answer = Test.line(slow.lines)
     end,
   })
   returned_at = Clock.monotonic_ns()
@@ -431,7 +423,7 @@ local function test_the_connection_limit_is_shared_by_every_listener()
       do
         local first <close> = client(Array.at(addresses, 1))
         assert(first.conn:write("one\n"))
-        assert(line_of(first.lines) == "one")
+        assert(Test.line(first.lines) == "one")
         second = client(Array.at(addresses, 2))
         assert(second.conn:write("two\n"))
         second.conn:set_timeout(Clock.ms(100))
@@ -440,7 +432,7 @@ local function test_the_connection_limit_is_shared_by_every_listener()
         waiting_why = waited.message
         second.conn:set_timeout(Clock.seconds(5))
       end
-      answer = line_of(second.lines)
+      answer = Test.line(second.lines)
       local _, _ = second.conn:close()
       server:stop()
     end,
@@ -458,7 +450,7 @@ local function a_protocol_stops_its_server_at(path: string?)
   assert(Net.serve{
     listeners = { listener_at(path) },
     serve = function(conn: Net.Conn)
-      if line_of(Stream.lines(conn)) == "stop" then
+      if Test.line(Stream.lines(conn)) == "stop" then
         assert(serving, "the server was ready"):stop()
       end
       assert(conn:write("bye\n"))
@@ -468,7 +460,7 @@ local function a_protocol_stops_its_server_at(path: string?)
       bound = Array.at(addresses, 1)
       local c <close> = client(Array.at(addresses, 1))
       assert(c.conn:write("stop\n"))
-      answer = line_of(c.lines)
+      answer = Test.line(c.lines)
     end,
   })
   assert(answer == "bye", answer)
@@ -537,7 +529,7 @@ local function sigterm_stops_the_server_and_it_drains_at(path: string?)
   local ok, why = Net.serve{
     listeners = { listener_at(path) },
     serve = function(conn: Net.Conn)
-      local line = line_of(Stream.lines(conn))
+      local line = Test.line(Stream.lines(conn))
       started = true
       assert(Clock.sleep(Clock.ms(50)))
       assert(conn:write(line .. "\n"))
@@ -548,7 +540,7 @@ local function sigterm_stops_the_server_and_it_drains_at(path: string?)
       while not started do assert(Clock.sleep(Clock.ms(1))) end
       assert(sys.kill(sys.getpid(), sys.SIGTERM))
       until_released(Array.at(addresses, 1))
-      answer = line_of(c.lines)
+      answer = Test.line(c.lines)
     end,
   }
   assert(ok and why == nil, why)
@@ -621,7 +613,7 @@ local function test_the_longest_grace_drains_the_connections_open()
     listeners = { Net.tcp("127.0.0.1", 0) },
     grace_ns = Poll.MOST_NS,
     serve = function(conn: Net.Conn)
-      local line = line_of(Stream.lines(conn))
+      local line = Test.line(Stream.lines(conn))
       assert(Clock.sleep(Clock.ms(50)))
       assert(conn:write(line .. "\n"))
     end,
@@ -630,7 +622,7 @@ local function test_the_longest_grace_drains_the_connections_open()
       assert(c.conn:write("slow\n"))
       assert(Clock.sleep(Clock.ms(10)))
       server:stop()
-      answer = line_of(c.lines)
+      answer = Test.line(c.lines)
     end,
   }
   assert(ok and why == nil, why)
@@ -649,7 +641,7 @@ local function on_stop_runs_once_at_stop_at(path: string?)
   assert(Net.serve{
     listeners = { listener_at(path) },
     serve = function(conn: Net.Conn)
-      local line = line_of(Stream.lines(conn))
+      local line = Test.line(Stream.lines(conn))
       assert(serving, "the server was ready"):stop()
       assert(Clock.sleep(Clock.ms(50)))
       assert(conn:write(line .. "\n"))
@@ -667,7 +659,7 @@ local function on_stop_runs_once_at_stop_at(path: string?)
       bound = Array.at(addresses, 1)
       local c <close> = client(Array.at(addresses, 1))
       assert(c.conn:write("slow\n"))
-      assert(line_of(c.lines) == "slow")
+      assert(Test.line(c.lines) == "slow")
       server:stop()
     end,
   })
@@ -742,7 +734,7 @@ local function stopped_with_an_idle_client(closing: boolean, grace_ns: integer):
       local made = client(Array.at(addresses, 1))
       idle_client = made
       assert(made.conn:write("hello\n"))
-      assert(line_of(made.lines) == "hello")
+      assert(Test.line(made.lines) == "hello")
       stopped_at = Clock.monotonic_ns()
       server:stop()
     end,
@@ -851,7 +843,7 @@ local function test_on_stop_runs_when_stopped_from_a_coroutine()
   assert(Net.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
     serve = function(conn: Net.Conn)
-      local _ = line_of(Stream.lines(conn))
+      local _ = Test.line(Stream.lines(conn))
       local ok, why: boolean, any = pcall(coroutine.wrap(function()
         assert(serving, "the server was ready"):stop()
       end))
@@ -880,7 +872,7 @@ local function test_the_grace_begins_once_on_stop_returns()
     listeners = { Net.tcp("127.0.0.1", 0) },
     grace_ns = Clock.ms(400),
     serve = function(conn: Net.Conn)
-      local line = line_of(Stream.lines(conn))
+      local line = Test.line(Stream.lines(conn))
       assert(Clock.sleep(Clock.ms(500)))
       assert(conn:write(line .. "\n"))
     end,
@@ -891,7 +883,7 @@ local function test_the_grace_begins_once_on_stop_returns()
         assert(c.conn:write("slow\n"))
         assert(Clock.sleep(Clock.ms(10)))
         server:stop()
-        answer = line_of(c.lines)
+        answer = Test.line(c.lines)
       end)
     end,
   })

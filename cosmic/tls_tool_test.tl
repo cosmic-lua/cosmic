@@ -20,15 +20,6 @@ local Web = require("cosmic.web")
 local _ = require("internal.build.standalone")
 --- What the client script requires, as in cosmic/http_tool_test.tl.
 local type _ = require("cosmic.http")
-local type Stream = require("cosmic.stream")
-
---- The next chunk of `reader`: raises where it ended or failed.
-local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
-  local chunk, why = reader:read(max_bytes)
-  if chunk == nil then error(tostring(why), 2) end
-  if chunk == false then error("the stream ended", 2) end
-  return chunk
-end
 
 Test.policy{
   profiles = { "cosmic" }, loopback = { "127.0.0.1" },
@@ -362,7 +353,7 @@ local function test_a_protocol_handshakes_first_and_reads_what_it_settled(tmp: s
       local info = assert(conn:tls())
       local body = info.version .. " " .. (info.alpn or "-") .. " " .. (info.server_name or "-")
       local head = ""
-      while not head:find("\r\n\r\n", 1, true) do head = head .. chunk_of(conn) end
+      while not head:find("\r\n\r\n", 1, true) do head = head .. Test.chunk(conn) end
       assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: " .. tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body))
     end,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)

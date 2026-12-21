@@ -7,6 +7,7 @@
 --- cmd/cosmic/codec_tool_test.tl starts the program for what a process alone
 --- shows.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Fs = require("cosmic.fs")
 local Stream = require("cosmic.stream")
 local Codec = require("cosmic.codec")
@@ -16,29 +17,17 @@ local String = require("cosmic.string")
 local bare = require("internal.build.bare")
 local type Failure = require("cosmic.failure")
 
-local record Ran
-  mut code: integer
-  mut out: string
-  mut err: string
-end
-
 --- One run: `words` after `cosmic codec`, and `stdin` standing in for
 --- standard input.
-local function run(words: {string}, stdin?: string): Ran
-  local argv: mut {string} = { "codec" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local ran: Ran = { code = -1, out = "", err = "" }
-  ran.code = codec.run(argv, {
-    out = function(text: string): boolean, string
-      ran.out = ran.out .. text
-      return true, ""
-    end,
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    stdin = bare.stdin_of(stdin),
-  })
-  return ran
+local function run(words: {string}, stdin?: string): bare_fixture.Ran
+  local argv = bare_fixture.argv("codec", words)
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return codec.run(argv, {
+      out = io.out,
+      err = io.err,
+      stdin = bare.stdin_of(stdin),
+    })
+  end)
 end
 
 local PLAIN <const>: {string} = { "", "f", "fo", "foo", "foob", "fooba", "foobar" }
@@ -173,18 +162,11 @@ end
 
 local function test_a_failed_write_exits_5_and_says_so()
   for _, words in ipairs({ { "hex" }, { "base64", "-d" } } as {{string}}) do -- checked: cast_refused
-    local complaints = ""
-    local argv: mut {string} = { "codec" }
-    for _, word in ipairs(words) do
-      argv[#argv + 1] = word
-    end
-    local code = codec.run(argv, {
-      out = function(_: string): boolean, string return false, "No space left on device" end,
-      err = function(line: string) complaints = complaints .. line .. "\n" end,
-      stdin = bare.stdin_of("Zm9v"),
-    })
-    assert(code == 5, code)
-    assert(complaints == "cosmic: codec: standard output: No space left on device\n", complaints)
+    local ran = bare_fixture.capture(function(io: bare_fixture.Writers): integer
+      return codec.run(bare_fixture.argv("codec", words), { out = io.out, err = io.err, stdin = bare.stdin_of("Zm9v") })
+    end, { out_fails = "No space left on device" })
+    assert(ran.code == 5, ran.code)
+    assert(ran.err == "cosmic: codec: standard output: No space left on device\n", ran.err)
   end
 end
 
@@ -216,10 +198,7 @@ local function stream(words: {string}, chunk: string, rounds: integer, expect: s
   local late = 0.0
   local same = true
   local repeated = expect:rep(2)
-  local argv: mut {string} = { "codec" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
+  local argv = bare_fixture.argv("codec", words)
   local code = codec.run(argv, {
     stdin = function(): Stream.Reader?, string return input, "" end,
     out = function(text: string): boolean, string
@@ -297,21 +276,14 @@ local function trickle(text: string): Stream.Reader
   return reader
 end
 
-local function run_trickled(words: {string}, text: string): Ran
-  local argv: mut {string} = { "codec" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local ran: Ran = { code = -1, out = "", err = "" }
-  ran.code = codec.run(argv, {
-    stdin = function(): Stream.Reader?, string return trickle(text), "" end,
-    out = function(text_out: string): boolean, string
-      ran.out = ran.out .. text_out
-      return true, ""
-    end,
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-  })
-  return ran
+local function run_trickled(words: {string}, text: string): bare_fixture.Ran
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return codec.run(bare_fixture.argv("codec", words), {
+      stdin = function(): Stream.Reader?, string return trickle(text), "" end,
+      out = io.out,
+      err = io.err,
+    })
+  end)
 end
 
 local function test_short_reads_do_not_release_what_a_refusal_would_take_back()

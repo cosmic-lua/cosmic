@@ -67,6 +67,9 @@ local record acme_fixture
     mut finalize_slowly: boolean
     --- The Retry-After a processing authorization sends.
     mut retry_after: string
+    --- Downloads of the certificate to answer 404 before it is found,
+    --- as Let's Encrypt may just after an order is valid.
+    mut cert_missing: integer
     --- The certificate body; "" for a leaf made from the CSR, which
     --- certifies its key for its names (its signature is not one).
     mut chain: string
@@ -296,6 +299,7 @@ local function new_server(): Server
     refuse_nonces = 0,
     rate_limited = 0,
     rate_retry_after = "",
+    cert_missing = 0,
     polls_left = 1,
     settle = "valid",
     authorizations = {},
@@ -563,6 +567,10 @@ local function new_server(): Server
       return reply(200, order_json(), fresh)
     end
     if url == BASE .. "/cert/1" then
+      if server.cert_missing > 0 then
+        server.cert_missing = server.cert_missing - 1
+        return problem(404, "malformed", "Certificate not found")
+      end
       local chain = server.chain
       if chain == "" then
         local csr = read_csr(server.csr)

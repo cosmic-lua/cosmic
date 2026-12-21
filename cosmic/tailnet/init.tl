@@ -122,6 +122,7 @@ local Poll = require("cosmic.poll")
 local Store = require("cosmic.tailnet.store")
 local type Stream = require("cosmic.stream")
 local TailKey = require("cosmic.tailnet.key")
+local TsNode = require("cosmic.tailscale.node")
 local Time = require("cosmic.time")
 local type Tailscale = require("cosmic.tailscale")
 local type TsStatus = require("cosmic.tailscale.node")
@@ -332,14 +333,6 @@ local function bare(prefix: string): string
   return (prefix:gsub("/%d+$", ""))
 end
 
---- Whether `name` names a Tailscale Service: `svc:` and a DNS label,
---- as Go's `ServiceName.Validate` has it.
-local function service_name(name: string): boolean
-  local label = name:match("^svc:(.+)$")
-  if label == nil or #label > 63 then return false end
-  return label:match("^[%w%-]+$") ~= nil and label:sub(1, 1) ~= "-" and label:sub(-1) ~= "-"
-end
-
 --- The services a node hosts as Go's `[]*tailcfg.VIPService` encodes,
 --- sorted by name, each with its ports in ranges, active; and the hex
 --- SHA-256 of that JSON and a newline, Go's `ServicesHash`, which
@@ -396,12 +389,6 @@ local function routable(p: ControlMap.Node): {string}
     end
   end
   return out
-end
-
---- What is left of a wait ending at `deadline` (nil for none), from 0.
-local function left(deadline?: integer): integer?
-  if deadline == nil then return nil end
-  return math.max(deadline - Clock.monotonic_ns(), 0)
 end
 
 --- Whether a login's register failed in a way worth asking again:
@@ -514,7 +501,7 @@ local class Listener is Net.Acceptor
       if not self.open then return nil, Failure.new("tailnet: the listener is closed") end
       local inner = self.inner
       if inner ~= nil then
-        local conn, why = inner:accept(left(deadline))
+        local conn, why = inner:accept(Clock.left(deadline))
         if conn ~= nil then return conn end
         -- A service's listener moved to new addresses: the wait goes on there.
         if not self.open then return nil, Failure.new("tailnet: the listener is closed") end
@@ -523,7 +510,7 @@ local class Listener is Net.Acceptor
         local failure = self.failure
         if failure ~= nil then return nil, failure end
         if self.gone() then return nil, Failure.new("tailnet: the node is closed") end
-        local ok, why = self.ready:wait(left(deadline))
+        local ok, why = self.ready:wait(Clock.left(deadline))
         if ok == nil then return nil, why end
       end
     end
@@ -771,7 +758,7 @@ local class Node is WebTailnet.Node
   --- again with backoff, on a new connection, while its answers lapse.
   function login(self, deadline?: integer, person_deadline?: integer): (true) | (nil, Failure)
     local client, why = self.connect({ url = self.control_url, machine = self.machine!,
-      control_key = self.options.control_key, timeout_ns = left(deadline) })
+      control_key = self.options.control_key, timeout_ns = Clock.left(deadline) })
     if client == nil then return nil, why end
     local conn: Control.Client = client
     local function register(followup?: string, limit_ns?: integer): (Control.Registration) | (nil, Failure)
@@ -779,7 +766,7 @@ local class Node is WebTailnet.Node
         node = self.node_key!, old_node = self.renew_from, hostname = self.hostname, hostinfo = self:hostinfo(),
         followup = followup, ephemeral = self.options.ephemeral,
         auth_key = if self.enrolled then nil else self.auth_key end,
-        timeout_ns = limit_ns or (if followup ~= nil then left(person_deadline) else left(deadline) end),
+        timeout_ns = limit_ns or (if followup ~= nil then Clock.left(person_deadline) else Clock.left(deadline) end),
       })
     end
     local reg, why2 = register()
@@ -821,7 +808,7 @@ local class Node is WebTailnet.Node
       else
         reg, why2 = nil, why3 or Failure.new("tailnet: control answered the login's wait with its login URL")
         while reg == nil and lapsed(why2!) and not self.closed do
-          local person_left = left(person_deadline)
+          local person_left = Clock.left(person_deadline)
           if person_left ~= nil and person_left <= wait then
             why2 = Failure.timeout("tailnet: the login's wait for a person ran out (" .. tostring(why2) .. ")")
             break
@@ -836,7 +823,7 @@ local class Node is WebTailnet.Node
           -- Its own limit: `deadline` may have passed while the person
           -- took their time.
           local limit = LOGIN_WAIT_NS
-          person_left = left(person_deadline)
+          person_left = Clock.left(person_deadline)
           if person_left ~= nil and person_left < limit then limit = person_left end
           local fresh, why5 = self.connect({ url = self.control_url, machine = self.machine!,
             control_key = self.options.control_key, timeout_ns = limit })
@@ -1216,6 +1203,9 @@ local class Node is WebTailnet.Node
       on_derp_up = function(_region: integer)
         self.ready:wake()
       end,
+      on_rebind = function(why: string)
+        self.log("the socket rebinds: " .. why)
+      end,
       on_room = function()
         local stack = self.stack
         if stack ~= nil then stack:writable() end
@@ -1368,7 +1358,7 @@ local class Node is WebTailnet.Node
     self:spawn(function() self:polling() end)
     while self.stack == nil do
       if self.closed then return nil, self.failure or Failure.new("tailnet: the node is closed") end
-      local waited, why3 = self.ready:wait(left(deadline))
+      local waited, why3 = self.ready:wait(Clock.left(deadline))
       if waited == nil then
         -- Half up is no state to leave: the map poll would go on.
         self:close()
@@ -1410,7 +1400,7 @@ local class Node is WebTailnet.Node
           return true
         end
       end
-      local waited, why = self.ready:wait(math.max(until_ns - Clock.monotonic_ns(), 0))
+      local waited, why = self.ready:wait(Clock.left(until_ns))
       if waited == nil then
         if why.kind == "cancelled" then return nil, why end
         local sock_now, map_now = self.sock, self.map
@@ -1661,7 +1651,7 @@ local class Node is WebTailnet.Node
     if opts ~= nil and opts.addresses ~= nil then
       error("tailnet: a service's listener listens at the addresses control gives the service", 2)
     end
-    if not service_name(name) then
+    if not TsNode.service_name_ok(name) then
       return nil, Failure.new("tailnet: " .. name .. " is no Tailscale Service name: `svc:` and a DNS label, " ..
           "as svc:wiki")
     end
@@ -1701,7 +1691,7 @@ local class Node is WebTailnet.Node
   --- names it: `wiki.example.ts.net` for `svc:wiki`. Nil before the
   --- node's first map, or for a name that is no service's.
   function service_fqdn(self, name: string): string?
-    if not service_name(name) then return nil end
+    if not TsNode.service_name_ok(name) then return nil end
     local suffix = self:suffix()
     if suffix == "" then return nil end
     return name:sub(5) .. "." .. suffix
@@ -1793,10 +1783,16 @@ local class Node is WebTailnet.Node
   --- Who `address` is on the tailnet (`100.101.102.103`, with a port or
   --- not, IPv6 in brackets with one), by the node's own map: the node,
   --- its user (`tagged-devices` for a tagged node), and the capabilities
-  --- the policy grants it on this node. False where no node of the map
-  --- has it; nil and a [`Failure`] where the map has no profile of the
-  --- user of a node that is not tagged, as Go's WhoIs fails.
-  function whois(self, address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+  --- the policy grants it on this node. With `at`, the address here
+  --- the peer reached (a connection's `listener`, as a Tailscale
+  --- Service's address), the capabilities are those granted at that
+  --- address, as Go's `PeerCapsForIP`: a grant whose `dst` is the
+  --- Service (`svc:wiki`) gives them there, and one whose `dst` names the
+  --- node or its tag does not. An `at` that is no address of the peer's
+  --- family has no capabilities. False where no node of the map has it;
+  --- nil and a [`Failure`] where the map has no profile of the user of
+  --- a node that is not tagged, as Go's WhoIs fails.
+  function whois(self, address: string, at?: string): (Tailscale.WhoIs | false) | (nil, Failure)
     local host = host_of(address)
     local map = self.map
     if host == nil or map == nil then return false end
@@ -1808,9 +1804,17 @@ local class Node is WebTailnet.Node
     for _, prefix in ipairs(n.addresses) do
       addresses[#addresses + 1] = bare(prefix)
     end
-    for _, prefix in ipairs(map.self.addresses) do
-      local own = Packet.address(bare(prefix))
-      if own ~= nil and #own == #bytes then here = own end
+    if at ~= nil then
+      -- No address, or one of the other family, reaches nothing here:
+      -- no grants, never the node's in place of a Service's.
+      local reached = host_of(at)
+      local reached_bytes = if reached ~= nil then Packet.address(reached) else nil end
+      if reached_bytes ~= nil and #reached_bytes == #bytes then here = reached_bytes end
+    else
+      for _, prefix in ipairs(map.self.addresses) do
+        local own = Packet.address(bare(prefix))
+        if own ~= nil and #own == #bytes then here = own end
+      end
     end
     local os = n.hostinfo["OS"]
     local tagged = #n.tags > 0

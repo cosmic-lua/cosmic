@@ -219,22 +219,11 @@ function Packet.ipv4(source: string, destination: string, protocol: integer, pay
   return Packet.header(source, destination, protocol, #payload, hops) .. payload
 end
 
---- An IPv6 packet of `payload` from `source` to `destination` (16 bytes
---- each), its next header `protocol` and hop limit `hops` (64 by
---- default). Raises for a payload past 65535 bytes.
-function Packet.ipv6(source: string, destination: string, protocol: integer, payload: string,
-                     hops?: integer): string
-  if #payload > 0xffff then
-    error("packet: an IPv6 packet holds at most 65535 bytes of payload", 2)
-  end
-  return Packet.header(source, destination, protocol, #payload, hops) .. payload
-end
-
 --- The IP header of a packet of `length` bytes of payload from `source`
 --- to `destination`, IPv4 or IPv6 by the length of the addresses, as
---- [`Packet.ipv4`] and [`Packet.ipv6`] write it: what goes before a
---- payload sent in pieces, joined in one concatenation. Raises for a
---- `length` past what one packet holds.
+--- [`Packet.ip`] writes it: what goes before a payload sent in pieces,
+--- joined in one concatenation. Raises for a `length` past what one
+--- packet holds.
 function Packet.header(source: string, destination: string, protocol: integer, length: integer,
                        hops?: integer): string
   if #source == 4 then
@@ -252,11 +241,16 @@ function Packet.header(source: string, destination: string, protocol: integer, l
 end
 
 --- A packet of `payload` from `source` to `destination`, IPv4 or IPv6 by
---- the length of the addresses, as [`Packet.ipv4`] and [`Packet.ipv6`]
---- write one.
+--- the length of the addresses (4 or 16 bytes each), its protocol or
+--- next header `protocol` and hop limit `hops` (64 by default). Raises
+--- for a payload past what one packet holds: 65515 bytes for IPv4, 65535
+--- for IPv6.
 function Packet.ip(source: string, destination: string, protocol: integer, payload: string, hops?: integer): string
   if #source == 4 then return Packet.ipv4(source, destination, protocol, payload, hops) end
-  return Packet.ipv6(source, destination, protocol, payload, hops)
+  if #payload > 0xffff then
+    error("packet: an IPv6 packet holds at most 65535 bytes of payload", 2)
+  end
+  return Packet.header(source, destination, protocol, #payload, hops) .. payload
 end
 
 return Packet

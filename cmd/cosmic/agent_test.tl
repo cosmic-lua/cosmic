@@ -5,6 +5,7 @@
 --- needs the whole system in the test's key, and
 --- cosmic/agent/policy_test.tl holds the tools to one already.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Clock = require("cosmic.clock")
@@ -32,13 +33,6 @@ local said = agent_fixture.said
 local scratch = agent_fixture.scratch
 local sent = agent_fixture.sent
 local text_reply = agent_fixture.text_reply
-
---- What a run printed, and its exit status.
-local record Ran
-  code: integer
-  out: string
-  err: string
-end
 
 -- The directory that stands in for HOME, and holds the data and cache
 -- directories under it: each test's own, made as it starts.
@@ -68,15 +62,13 @@ end
 --- `meanwhile` typed while the model works (standard input a terminal
 --- where it is given).
 local function cli(argv: {string}, env: {string: string}, replies: {Json.Value}, typed?: {string},
-                   meanwhile?: {string}, waited?: Waited): Ran, Api
+                   meanwhile?: {string}, waited?: Waited): bare_fixture.Ran, Api
   if home == "" then home = scratch() end
   local a = agent_fixture.api(replies)
   local early: mut {string} = {}
   for _, line in ipairs(meanwhile or {}) do
     early[#early + 1] = line
   end
-  local out: mut {string} = {}
-  local err: mut {string} = {}
   local at = 0
   local full: mut {string} = { "agent" }
   local named = false
@@ -86,42 +78,41 @@ local function cli(argv: {string}, env: {string: string}, replies: {Json.Value},
   end
   local runs = { ask = true, chat = true, resume = true, rpc = true }
   if not named and runs[argv[1] or ""] == true then full[#full + 1] = "--sandbox=off" end
-  local code = agent.run(full, {
-    out = function(text: string): boolean, string
-      local line = text:gsub("\n$", "")
-      out[#out + 1] = line
-      return true, ""
-    end,
-    err = function(line: string) err[#err + 1] = line end,
-    read_line = function(_: string): string?
-      at = at + 1
-      return (typed or {})[at]
-    end,
-    read_all = function(): string?, string return "from stdin", "" end,
-    typed = function(): string? return table.remove(early, 1) end,
-    hold = function(): agent.Hold
-      return { caught = function(): integer return 0 end, release = function() end }
-    end,
-    tty = function(): boolean return meanwhile ~= nil end,
-    wait = if waited == nil then nil else function(ns: integer): boolean
-      waited.asked = waited.asked + 1
-      local came = waited.answers[waited.asked]
-      if came ~= true then waited.now = waited.now + ns end
-      return came == true
-    end end,
-    now = if waited == nil then nil else function(): integer return waited.now end end,
-    env = function(name: string): string?
-      if name == "HOME" then return home end
-      return env[name]
-    end,
-    send = a.send,
-    -- `cosmic agent worker` of this program, as a test starts it: the core run on, its artifact handed it.
-    worker = function(): Worker.Set
-      local started = Test.cosmic({ "agent", "worker" }, { env = Test.environment(), timeout_ns = -1 })
-      return Worker.new(started.argv, started.options)
-    end,
-  })
-  return { code = code, out = table.concat(out, "\n"), err = table.concat(err, "\n") }, a
+  local got = bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return agent.run(full, {
+      out = io.out,
+      err = io.err,
+      read_line = function(_: string): string?
+        at = at + 1
+        return (typed or {})[at]
+      end,
+      read_all = function(): string?, string return "from stdin", "" end,
+      typed = function(): string? return table.remove(early, 1) end,
+      hold = function(): agent.Hold
+        return { caught = function(): integer return 0 end, release = function() end }
+      end,
+      tty = function(): boolean return meanwhile ~= nil end,
+      wait = if waited == nil then nil else function(ns: integer): boolean
+        waited.asked = waited.asked + 1
+        local came = waited.answers[waited.asked]
+        if came ~= true then waited.now = waited.now + ns end
+        return came == true
+      end end,
+      now = if waited == nil then nil else function(): integer return waited.now end end,
+      env = function(name: string): string?
+        if name == "HOME" then return home end
+        return env[name]
+      end,
+      send = a.send,
+      -- `cosmic agent worker` of this program, as a test starts it: the core run on, its artifact handed it.
+      worker = function(): Worker.Set
+        local started = Test.cosmic({ "agent", "worker" }, { env = Test.environment(), timeout_ns = -1 })
+        return Worker.new(started.argv, started.options)
+      end,
+    })
+  end)
+  -- Lines as the tests read them: the last without its newline.
+  return { code = got.code, out = (got.out:gsub("\n$", "")), err = (got.err:gsub("\n$", "")) }, a
 end
 
 --- While chat waits for a line, a warm request goes out every 4.5

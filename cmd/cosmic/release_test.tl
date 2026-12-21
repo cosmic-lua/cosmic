@@ -7,6 +7,7 @@
 --- prefix, the tags of the commits it starts and each one's release -- then SHA256SUMS,
 --- source.json and, when it keeps or pins it, the binary.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -116,31 +117,24 @@ local function source(commit: string, d?: string): string
 end
 
 local function run(words: {string}, script: {string}, env?: {string:string}, api?: string, classical?: boolean): Ran
-  local argv: mut {string} = { "release" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
   local scripts: mut {{string}} = {}
-  for i, one in ipairs(script) do
-    scripts[i] = { one }
+  for _, one in ipairs(script) do
+    scripts[#scripts + 1] = { one }
   end
-  local out: mut {string} = {}
-  local err: mut {string} = {}
   local asked: mut {string} = {}
-  local code = release.run(argv, {
-    requested = function(url: string) asked[#asked + 1] = url end,
-    script = scripts,
-    classical = classical,
-    api = api or "http://cosmic.test",
-    downloads = "http://cosmic.test/download/",
-    env = env or {},
-    out = function(text: string): boolean, string
-      out[#out + 1] = text
-      return true, ""
-    end,
-    err = function(line: string) err[#err + 1] = line .. "\n" end,
-  })
-  return { code = code, out = table.concat(out), err = table.concat(err), asked = asked }
+  local got = bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return release.run(bare_fixture.argv("release", words), {
+      requested = function(url: string) asked[#asked + 1] = url end,
+      script = scripts,
+      classical = classical,
+      api = api or "http://cosmic.test",
+      downloads = "http://cosmic.test/download/",
+      env = env or {},
+      out = io.out,
+      err = io.err,
+    })
+  end)
+  return { code = got.code, out = got.out, err = got.err, asked = asked }
 end
 
 --- Asserts `ran` failed with exit 1 saying `says`, and printed nothing.
@@ -663,16 +657,13 @@ end
 --- choice: the scripted TLS 1.2 flight gets as far as the certificate.
 local function test_a_run_against_github_takes_a_classical_key_exchange()
   local function against(classical?: boolean): string
-    local err: mut {string} = {}
-    local code = release.run({ "release" }, {
-      script = { { presenting("ISRG Root X1") } },
-      classical = classical,
-      env = {},
-      out = function(_: string): boolean, string return true, "" end,
-      err = function(line: string) err[#err + 1] = line .. "\n" end,
-    })
-    assert(code == 1, tostring(code))
-    return table.concat(err)
+    local ran = bare_fixture.capture(function(io: bare_fixture.Writers): integer
+      return release.run({ "release" }, {
+        script = { { presenting("ISRG Root X1") } }, classical = classical, env = {}, out = io.out, err = io.err,
+      })
+    end)
+    assert(ran.code == 1, tostring(ran.code))
+    return ran.err
   end
   local taken = against(nil)
   assert(taken:find("unsupported certificate purpose", 1, true) ~= nil, taken)

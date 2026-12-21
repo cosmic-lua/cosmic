@@ -1,5 +1,6 @@
 --- `cosmic mcp`'s command line, and what it prints from a [`cosmic.mcp.server`] served on the worker's loopback.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local HttpServer = require("cosmic.http.server")
@@ -15,31 +16,19 @@ Test.policy{ loopback = { "127.0.0.1" } }
 local TOKEN <const> = "0123456789abcdef-token"
 
 --- What one run wrote.
-local record Ran
-  code: integer
-  out: string
-  err: string
-end
 
 --- Runs `cosmic mcp` with `words`, `MCP_TOKEN` set to `token` where given.
-local function run(words: {string}, token?: string): Ran
-  local out, err: mut {string}, mut {string} = {}, {}
-  local argv: mut {string} = { "mcp" }
-  for _, w in ipairs(words) do
-    argv[#argv + 1] = w
-  end
-  local code = verb.run(argv, {
-    out = function(text: string): boolean, string
-      out[#out + 1] = text
-      return true, ""
-    end,
-    err = function(line: string) err[#err + 1] = line end,
-    env = function(name: string): string?
-      if name == "MCP_TOKEN" then return token end
-      return nil
-    end,
-  })
-  return { code = code, out = table.concat(out), err = table.concat(err, "\n") }
+local function run(words: {string}, token?: string): bare_fixture.Ran
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return verb.run(bare_fixture.argv("mcp", words), {
+      out = io.out,
+      err = io.err,
+      env = function(name: string): string?
+        if name == "MCP_TOKEN" then return token end
+        return nil
+      end,
+    })
+  end)
 end
 
 local function test_a_command_line_it_cannot_read_is_refused()
@@ -94,7 +83,7 @@ local function test_it_prints_what_a_server_over_http_answers()
     handle = server():handler{ authorize = McpServer.bearer(TOKEN) },
   }, function(address: Net.Address)
     local url = "http://127.0.0.1:" .. tostring(address.port) .. "/mcp"
-    local function asked(words: {string}, token?: string): Ran
+    local function asked(words: {string}, token?: string): bare_fixture.Ran
       local all: mut {string} = {}
       for _, w in ipairs(words) do
         all[#all + 1] = w

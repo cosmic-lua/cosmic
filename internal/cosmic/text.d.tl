@@ -55,13 +55,17 @@ local record text
     headers: mut {string:string}): integer, integer, integer
   -- The lines of a reply's `headers` (a name to a value or a list of
   -- them) as `Name: value\r\n` text in name order, one for each value of
-  -- a list, Content-Length left out; and the Content-Length's value, or
-  -- false for none. Nil where a name is no token, a value holds a byte
-  -- [`http_controls`] finds, a name is one the server writes itself
-  -- (Date, Transfer-Encoding, Connection, in any case), Content-Length
-  -- is given twice or as a list, or past 64 names or 256 lines: the
-  -- caller's slower checks then say why, or write them.
-  http_field_lines: function(headers: {string: string | {string}}): (string, string | false) | (nil)
+  -- a list, Content-Length left out; the Content-Length's value, or
+  -- false for none; and its name as given ("" for none). Where a reply
+  -- may not send them: nil, what is wrong and the name it is wrong of,
+  -- tried in this order and within each by names in byte order --
+  -- "unsendable" (a name that is no token, a value holding a byte
+  -- [`http_controls`] finds), "owned" (Date, Transfer-Encoding,
+  -- Connection, in any case), "twice" (Content-Length under more than
+  -- one name; all of them, joined by " and "), "list" (a Content-Length
+  -- list). Raises for a value of a token's name that is not a string or
+  -- a list of strings.
+  http_field_lines: function(headers: {string: string | {string}}): (string, string | false, string) | (nil, string, string)
   -- `bytes` as lowercase hexadecimal, two digits per byte.
   hex: function(bytes: string): string
   -- The bytes hexadecimal `text` spells, reading either case. Else nil and

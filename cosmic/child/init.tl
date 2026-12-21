@@ -4745,38 +4745,4 @@ function Child.run(argv: {string}, opts: Options): (Result) | (nil, Failure)
   return run_checked(argv, opts)
 end
 
---- How to start this same program again with `words` after it, as
---- [`Child.start`] and [`Child.run`] take it: the command line, and a
---- copy of `opts` whose `env`, `fds` and `cwd` are what
---- [`Proc.relaunch_command`] answers, held where `opts.policy` or
---- `opts.layers` is set, so the child skips the launcher and runs on the
---- core, artifact or database this process runs. Its other tables are the
---- caller's own. Under a source run the script leads `words`, and the
---- child starts in the directory this program started in where
---- `opts.cwd` is nil, unless `script` is false; under a policy that
---- directory is also where its relative grants resolve.
----
----     local argv, options = assert(Child.relaunch_command({ "serve" }, { timeout_ns = Child.FOREVER }))
----     local handle = assert(Child.start(argv, options))
---- @param words the words after the program (and a source run's script)
---- @param opts the options to start it with
---- @param script false to leave a source run's script and its directory out
---- @return the command line and options to hand [`Child.start`] or [`Child.run`]
-function Child.relaunch_command(words: {string}, opts: Options, script?: boolean): ({string}, Options) | (nil, Failure)
-  local held = opts.policy ~= nil or opts.layers ~= nil
-  local argv, env, fds, cwd = Proc.relaunch_command(words, opts.env, opts.fds, script, held)
-  if argv == nil then return nil, env end
-  -- Field by field: a record has no copy that keeps its type. A field
-  -- [`Child.Options`] gains is copied here too.
-  local options: Options = {
-    env = env, fds = fds, cwd = opts.cwd or cwd, stdin = opts.stdin, input = opts.input,
-    stdout = opts.stdout, stderr = opts.stderr, capture_limit = opts.capture_limit,
-    process_group = opts.process_group, ends_with_parent = opts.ends_with_parent, timeout_ns = opts.timeout_ns,
-    grace_ns = opts.grace_ns,
-    sandbox = opts.sandbox, credentials = opts.credentials, policy = opts.policy, layers = opts.layers,
-    relay_log = opts.relay_log, tailscale = opts.tailscale,
-  }
-  return argv, options
-end
-
 return Child

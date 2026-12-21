@@ -8,14 +8,6 @@ local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
 
---- The next line of `lines`: raises where they ended or failed.
-local function line_of(lines: Stream.Lines): string
-  local line, why = lines:read()
-  if line == nil then error(tostring(why), 2) end
-  if line == false then error("the lines ended", 2) end
-  return line
-end
-
 Test.policy{ profiles = { "cosmic" } }
 
 local function start(script: string): Child.Handle
@@ -38,7 +30,7 @@ local _, _ = Fs.take(Fs.stdin, 1)
 local _, _ = Clock.sleep(%d)
 assert(db:close())
 ]]):format(path, hold_ns or 0))
-  assert(line_of(Stream.lines(assert(child.stdout_stream))) == "held")
+  assert(Test.line(Stream.lines(assert(child.stdout_stream))) == "held")
   return child
 end
 
@@ -60,7 +52,7 @@ local _, _ = Fs.take(Fs.stdin, 1)
 local _, _ = Clock.sleep(%d)
 assert(sys.kill(%d, sys.SIGTERM))
 ]]):format(Clock.ms(100), sys.getpid()))
-  assert(line_of(Stream.lines(assert(child.stdout_stream))) == "ready")
+  assert(Test.line(Stream.lines(assert(child.stdout_stream))) == "ready")
   return child
 end
 

@@ -10,14 +10,6 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Failure = require("cosmic.failure")
 
---- The next chunk of `reader`: raises where it ended or failed.
-local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
-  local chunk, why = reader:read(max_bytes)
-  if chunk == nil then error(tostring(why), 2) end
-  if chunk == false then error("the stream ended", 2) end
-  return chunk
-end
-
 --- The two ends of a named pipe in `dir`, neither waiting: the reading
 --- end open first, as a pipe with no reader refuses a nonblocking writer.
 local function fifo(dir: string, name: string): integer, integer
@@ -52,7 +44,7 @@ local function test_a_read_with_a_timeout_fails_with_the_timeout_word(tmp: strin
   assert(elapsed >= Clock.ms(79) and elapsed < Clock.seconds(5),
     "timed out after " .. tostring(elapsed // Clock.ms(1)) .. " ms")
   assert(sys.write(writer, "late") == 4)
-  assert(chunk_of(r) == "late")
+  assert(Test.chunk(r) == "late")
   assert(sys.close(writer))
   local ended, ended_why = r:read()
   assert(ended == false, tostring(ended_why))
@@ -67,7 +59,7 @@ local function test_a_reader_over_a_pipe_has_no_skip(tmp: string)
   assert(r.skip == nil)
   assert(sys.write(writer, "abcdef") == 6)
   assert(Stream.skip(r, 4))
-  assert(chunk_of(r) == "ef")
+  assert(Test.chunk(r) == "ef")
   assert(sys.close(writer))
   assert(sys.close(reader))
 end

@@ -1,6 +1,7 @@
 --- `cosmic profile` (cmd/cosmic/profile.tl), run in this process on profiles held in memory: what each list adds up, the
 --- spans' tree, folded stacks, and what it refuses. cmd/cosmic/profile_tool_test.tl profiles a real run and reads it.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local lua_tail = require("internal.build.lua_tail")
 local profile = require("cmd.cosmic.profile")
 
@@ -20,39 +21,27 @@ local A <const> = file(10, {
 })
 local B <const> = file(20, { "span [outer] 1 1000000 1000000 1024", "sample main@x:1 x:1 500" })
 
-local record Ran
-  mut code: integer
-  mut out: string
-  mut err: string
-end
-
 --- Runs `cosmic profile` on `words`, with `files` as the files there are, and `dirs` the directories (each named
 --- by its path, holding the names listed), and `chunk` what holds a module's bytecode.
 local function run(words: {string}, files: {string: string}, dirs?: {string: {string}},
-                   chunk?: function(name: string): string?): Ran
-  local argv: mut {string} = { "profile" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local ran: Ran = { code = -1, out = "", err = "" }
-  ran.code = profile.run(argv, {
-    out = function(text: string): boolean, string
-      ran.out = ran.out .. text
-      return true, ""
-    end,
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    read = function(path: string): string?, string
-      local text = files[path]
-      if text == nil then return nil, path .. ": no such file" end
-      return text, ""
-    end,
-    list = function(path: string): {string}?
-      if dirs == nil then return nil end
-      return dirs[path]
-    end,
-    chunk = chunk or function(_: string): string? return nil end,
-  })
-  return ran
+                   chunk?: function(name: string): string?): bare_fixture.Ran
+  local argv = bare_fixture.argv("profile", words)
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return profile.run(argv, {
+      out = io.out,
+      err = io.err,
+      read = function(path: string): string?, string
+        local text = files[path]
+        if text == nil then return nil, path .. ": no such file" end
+        return text, ""
+      end,
+      list = function(path: string): {string}?
+        if dirs == nil then return nil end
+        return dirs[path]
+      end,
+      chunk = chunk or function(_: string): string? return nil end,
+    })
+  end)
 end
 
 local function test_it_reads_a_profile_file()

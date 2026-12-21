@@ -70,12 +70,12 @@ local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Key = require("cosmic.key")
-local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local AllowedIps = require("cosmic.tailnet.wireguard.allowedips")
 local Noise = require("cosmic.tailnet.wireguard.noise")
 local Replay = require("cosmic.tailnet.wireguard.replay")
 local Ip = require("internal.cosmic.ip")
+local Tickers = require("internal.cosmic.ticker")
 
 local SECOND <const> = 1000000000
 --- The constants of the WireGuard paper, section 6.1, and wireguard-go.
@@ -372,10 +372,8 @@ local class Device
   mut depth: integer
   --- Internal: whether it is making the callbacks owed.
   mut flushing: boolean
-  --- Internal: what wakes [`run`] early.
-  mut timer?: Poll.Notifier
-  --- Internal: when [`run`] waits for.
-  mut planned?: integer
+  --- Internal: the timer loop [`run`] runs, which a newly armed timer wakes.
+  ticker: Tickers.Ticker
   --- Internal: whether [`close`] has run.
   mut closed: boolean
 
@@ -427,9 +425,7 @@ local class Device
   --- plans to wait longer.
   function arm(self, peer: Peer, timer: Timer, at: integer)
     peer.timers[timer] = at
-    local notifier = self.timer
-    local planned = self.planned
-    if notifier ~= nil and (planned == nil or at < planned) then notifier:notify_all() end
+    self.ticker:armed(at)
   end
 
   --- Internal: a new index, unused.
@@ -1125,17 +1121,9 @@ local class Device
   --- device is closed or the task cancelled: [`tick`] at each
   --- [`deadline`].
   function run(self)
-    while not self.closed do
-      local at = self:deadline()
-      local wait: integer? = nil
-      if at ~= nil then wait = math.max(at - self.clock(), 0) end
-      local notifier = Poll.notifier()
-      self.timer, self.planned = notifier, at
-      local _, why = notifier:wait(wait)
-      self.timer, self.planned = nil, nil
-      if why ~= nil and why.kind == "cancelled" then return end
+    self.ticker:run(self.clock, function(): integer? return self:deadline() end, function()
       self:tick()
-    end
+    end)
   end
 
   --- Closes the device: every session and handshake is forgotten, and
@@ -1147,8 +1135,7 @@ local class Device
       self:zero(peer)
       peer.timers = {}
     end
-    local timer = self.timer
-    if timer ~= nil then timer:notify_all() end
+    self.ticker:stop()
   end
 end
 
@@ -1193,7 +1180,7 @@ function Wireguard.new(opts: Options): Device
     deliver_out = opts.deliver, draw = Rand.new(seed), index_draw = index_draw, load_limit = opts.under_load or 128, peers = {},
     allowed = AllowedIps.new(), indices = {}, load_start = clock(), load_count = 0, load_until = 0, out = {},
     out_first = 1, out_last = 0,
-    depth = 0, flushing = false, cookie_secret = nil, cookie_secret_set = nil, timer = nil, planned = nil,
+    depth = 0, flushing = false, cookie_secret = nil, cookie_secret_set = nil, ticker = Tickers.new(),
     closed = false,
   }
 end

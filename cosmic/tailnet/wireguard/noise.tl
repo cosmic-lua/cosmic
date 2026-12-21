@@ -151,16 +151,16 @@ local HYBRID_HASH <const> = mix_hash(HYBRID_CHAINING_KEY, IDENTIFIER)
 
 --- The 12-byte ChaCha20-Poly1305 nonce of `counter`: four zero bytes and
 --- the counter, little-endian, as WireGuard numbers its messages.
-function Noise.nonce(counter: integer): string
+local function nonce_of(counter: integer): string
   return string.pack("<I4i8", 0, counter)
 end
 
 local function seal(key: string, counter: integer, plaintext: string, aad: string): string
-  return Cipher.seal("chacha20-poly1305", key, Noise.nonce(counter), plaintext, aad)
+  return Cipher.seal("chacha20-poly1305", key, nonce_of(counter), plaintext, aad)
 end
 
 local function open(key: string, counter: integer, sealed: string, aad: string): string?
-  local plain = Cipher.open("chacha20-poly1305", key, Noise.nonce(counter), sealed, aad)
+  local plain = Cipher.open("chacha20-poly1305", key, nonce_of(counter), sealed, aad)
   return plain
 end
 
@@ -492,7 +492,7 @@ end
 --- with `counter`, to the peer's `receiver` index.
 function Noise.transport(key: string, receiver: integer, counter: integer, plaintext: string): string
   local header = string.pack("<I4I4i8", Noise.TRANSPORT, receiver, counter)
-  return raw.seal("chacha20-poly1305", key, Noise.nonce(counter), plaintext, nil, header)
+  return raw.seal("chacha20-poly1305", key, nonce_of(counter), plaintext, nil, header)
 end
 
 --- The plaintext of the transport message `message` under `key`, and its
@@ -500,7 +500,7 @@ end
 function Noise.open_transport(key: string, message: string): (string, integer) | (nil)
   if #message < Noise.KEEPALIVE_SIZE then return nil end
   local counter = string.unpack("<i8", message, 9)
-  local plain = raw.open("chacha20-poly1305", key, Noise.nonce(counter), message, nil, 17)
+  local plain = raw.open("chacha20-poly1305", key, nonce_of(counter), message, nil, 17)
   if plain == nil then return nil end
   return plain, counter
 end

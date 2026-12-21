@@ -40,6 +40,7 @@ local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local errors = require("internal.cosmic.errors")
 local Failure = require("cosmic.failure")
+local Heap = require("internal.cosmic.heap")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Waits = require("internal.cosmic.waits")
@@ -282,31 +283,6 @@ local function earlier(a: Wait, b: Wait): boolean
   return assert(a.seq) < assert(b.seq)
 end
 
---- Puts `w` in the heap `heap` of `size` waits, `w` the last of them. The heap is a map by slot, 1 to `size`: a swap
---- of two slots is then no write that could leave a hole.
-local function heap_push(heap: mut {integer: Wait}, size: integer, w: Wait)
-  heap[size] = w
-  local i = size
-  while i > 1 do
-    local parent = i // 2
-    local child, above = wait_at(heap, i), wait_at(heap, parent)
-    if not earlier(child, above) then break end
-    heap[i], heap[parent] = above, child
-    i = parent
-  end
-end
-
-local function sift_down(heap: mut {integer: Wait}, size: integer, i: integer)
-  while true do
-    local l, r, least = 2 * i, 2 * i + 1, i
-    if l <= size and earlier(wait_at(heap, l), wait_at(heap, least)) then least = l end
-    if r <= size and earlier(wait_at(heap, r), wait_at(heap, least)) then least = r end
-    if least == i then return end
-    heap[i], heap[least] = wait_at(heap, least), wait_at(heap, i)
-    i = least
-  end
-end
-
 --- Rebuilds the run's timers from the waits not done. `at` then `seq`
 --- orders every pair of waits, so the rebuilt heap pops them in the same
 --- order the old one would have.
@@ -328,9 +304,7 @@ local function compact_timers()
   end
   loop.timer_count = kept
   loop.stale = 0
-  for i = kept // 2, 1, -1 do
-    sift_down(heap, kept, i)
-  end
+  Heap.make(heap, kept, earlier)
 end
 
 --- Takes `fd`, whose last wait left, out of the run's epoll set at once, while the number still names the file
@@ -531,7 +505,7 @@ local function park(task: State, w: Wait, timeout_ns: integer?): boolean, string
       w.at, w.in_heap = Clock.monotonic_ns() + timeout_ns, true
       local count = loop.timer_count + 1
       loop.timer_count = count
-      heap_push(loop.timers, count, w)
+      Heap.push(loop.timers, count, w, earlier)
     end
   end
   task.waiting = true
@@ -727,17 +701,8 @@ end
 --- Takes the nearest wait from the run's timers.
 local function pop_timer(): Wait
   local loop = running()
-  local heap = loop.timers
-  local size = loop.timer_count
-  local top = wait_at(heap, 1)
-  local last = wait_at(heap, size)
-  heap[size] = nil
-  size = size - 1
-  loop.timer_count = size
-  if size > 0 then
-    heap[1] = last
-    sift_down(heap, size, 1)
-  end
+  local top = Heap.pop(loop.timers, loop.timer_count, earlier)
+  loop.timer_count = loop.timer_count - 1
   top.in_heap = false
   if top.done == true then loop.stale = loop.stale - 1 end
   return top
@@ -839,7 +804,7 @@ local function wait_on(fd: integer, events: integer, timeout_ns: integer?,
   while true do
     if process.child_signal_caught() then return false, Poll.INTERRUPTED end
     local wake_fd = if sliced then -1 else process.child_signal_fd() end
-    local left = if deadline ~= nil then math.max(deadline - Clock.monotonic_ns(), 0) else nil end
+    local left = Clock.left(deadline)
     local ms = Poll.milliseconds(left)
     if sliced and process.child_signal_fd() >= 0 and (ms < 0 or ms > SIGNAL_SLICE_MS) then
       ms = SIGNAL_SLICE_MS
@@ -919,7 +884,7 @@ end
 local function held_ready(fds: {integer}, events: {integer}, timeout_ns: integer?): ({integer}) | (nil, Failure)
   local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
   while true do
-    local left = if deadline ~= nil then math.max(deadline - Clock.monotonic_ns(), 0) else nil end
+    local left = Clock.left(deadline)
     local revents, trouble = sys.poll(fds, events, Poll.milliseconds(left))
     if revents == nil then return nil, Failure.new(trouble) end
     for _, happened in ipairs(revents) do

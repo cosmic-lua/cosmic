@@ -1249,16 +1249,15 @@ end
 --- tell it says the findings.
 Zig.refused_status = 5
 
---- The mark internal/build/boot.tl's `--stage` leaves in the build directory `output` where the tree's checker
---- refused the tree and said why: what zig's build, which exits 1 for any step that failed, does not tell.
-function Zig.refused_mark(output: string): string
-  return output .. "/carried.db.refused"
-end
+--- The mark internal/build/boot.tl's `--stage` leaves in the build directory where the tree's checker refused the
+--- tree, by its name there (internal/build/paths.tl's [`Layout.refused`], which internal/build/zig_test.tl holds this
+--- to).
+local refused_name <const> = "/carried.db.refused"
 
---- Whether a boot into the build directory `output` ended where its stage refused the tree ([`Zig.refused_mark`]):
+--- Whether a boot into the build directory `output` ended where its stage refused the tree, having left its mark:
 --- bin/zig then exits [`Zig.refused_status`], as a seeded boot's refusal does.
 function Zig.stage_refused(output: string): boolean
-  local status, _ = Fs.status(Zig.refused_mark(output))
+  local status, _ = Fs.status(output .. refused_name)
   return status ~= nil and status.exists
 end
 
@@ -1437,7 +1436,7 @@ function Zig.enter(argv: {string}, script: string): integer
     if Zig.boots(given) then
       local booted = Zig.with_lock(output, environment, function(env: {string:string}): integer
         -- A mark left by an earlier boot's stage would say this one's refused the tree when it never ran.
-        local _, _ = Fs.remove(Zig.refused_mark(output))
+        local _, _ = Fs.remove(output .. refused_name)
         return build(env)
       end)
       if booted ~= 0 and Zig.stage_refused(output) then return Zig.refused_status end

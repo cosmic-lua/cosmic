@@ -4,6 +4,7 @@
 --- and that every field of a policy has a flag.
 --- cmd/cosmic/sandbox_tool_test.tl starts programs in a sandbox.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local bare = require("internal.build.bare")
 local Child = require("cosmic.child")
 local Verb = require("cmd.cosmic.help.sandbox")
@@ -48,28 +49,24 @@ end
 --- Runs the verb on `words`, its start returning `answer` (the program
 --- exits 0 when none is given), and says what it asked to start.
 local function run(words: {string}, answer?: Answer): Ran
-  local argv: mut {string} = { "sandbox" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
   local ran: Ran = { code = -1, err = "", out = "", opts = { timeout_ns = Child.FOREVER } }
   local given = answer or { result = finished(0) }
-  ran.code = sandbox.run(argv, {
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    out = function(text: string): boolean, string
-      ran.out = ran.out .. text
-      return true, ""
-    end,
-    run = function(command: {string}, opts: Child.Options): Child.Result?, string
-      ran.argv, ran.opts = command, opts
-      local result = given.result
-      if result == nil then
-        return nil, (assert(given.why, "a run that gives no result says why"))
-      end
-      return result, ""
-    end,
-    stdin = bare.stdin_of(given.stdin),
-  })
+  local got = bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return sandbox.run(bare_fixture.argv("sandbox", words), {
+      err = io.err,
+      out = io.out,
+      run = function(command: {string}, opts: Child.Options): Child.Result?, string
+        ran.argv, ran.opts = command, opts
+        local result = given.result
+        if result == nil then
+          return nil, (assert(given.why, "a run that gives no result says why"))
+        end
+        return result, ""
+      end,
+      stdin = bare.stdin_of(given.stdin),
+    })
+  end)
+  ran.code, ran.out, ran.err = got.code, got.out, got.err
   return ran
 end
 
@@ -158,11 +155,7 @@ end
 
 local function test_the_program_is_the_first_word_no_option_claims()
   local function slot(words: {string}): integer?
-    local argv: mut {string} = { "sandbox" }
-    for _, word in ipairs(words) do
-      argv[#argv + 1] = word
-    end
-    return sandbox.program_slot(argv)
+    return sandbox.program_slot(bare_fixture.argv("sandbox", words))
   end
   assert(slot({ "ls", "-l" }) == 2)
   assert(slot({ "--grant", "/a", "--tmp", "ls", "--help" }) == 5)
@@ -263,10 +256,7 @@ end
 --- Runs the verb on `words` with the relay's client stood in for: the words
 --- it was given, or nil when it was not run, and the verb's status.
 local function client_of(words: {string}): {string}?, integer
-  local argv: mut {string} = { "sandbox" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
+  local argv = bare_fixture.argv("sandbox", words)
   local given: support.Cell<{string}> = {}
   local started: support.Cell<boolean> = { value = false }
   local code = sandbox.run(argv, {

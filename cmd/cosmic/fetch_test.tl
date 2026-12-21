@@ -5,6 +5,7 @@
 --- cosmic/http_test.tl it declares only loopback (and reads the TLS
 --- fixtures), so it is keyed and runs offline. The program run as a process is cmd/cosmic/fetch_tool_test.tl's.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Array = require("cosmic.array")
 local Signal = require("cosmic.signal")
 local Codec = require("cosmic.codec")
@@ -29,12 +30,6 @@ end
 
 local url = "http://cosmic.test/data"
 
-local record Ran
-  code: integer
-  out: string
-  err: string
-end
-
 --- What `fetch head --json` prints.
 local record Head
   status: integer
@@ -51,23 +46,10 @@ end
 
 --- Runs `fetch` with `words` after the verb, over `script`; `fail_out`
 --- makes every write to standard output fail.
-local function run(words: {string}, script?: {string}, fail_out?: string): Ran
-  local argv: mut {string} = { "fetch" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local out: mut {string} = {}
-  local err: mut {string} = {}
-  local code = fetch.run(argv, {
-    script = script,
-    out = function(text: string): boolean, string
-      if fail_out ~= nil then return false, fail_out end
-      out[#out + 1] = text
-      return true, ""
-    end,
-    err = function(line: string) err[#err + 1] = line .. "\n" end,
-  })
-  return { code = code, out = table.concat(out), err = table.concat(err) }
+local function run(words: {string}, script?: {string}, fail_out?: string): bare_fixture.Ran
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return fetch.run(bare_fixture.argv("fetch", words), { script = script, out = io.out, err = io.err })
+  end, { out_fails = fail_out })
 end
 
 local function test_the_body_goes_to_standard_output()
@@ -314,7 +296,7 @@ end
 --- and one to https is followed.
 local function test_a_real_https_start_refuses_a_redirect_to_http_and_follows_one_to_https()
   local trust = { "--roots", "none", "--cacert", "testdata/tls/ca.pem" }
-  local function fetched(words: {string}): Ran
+  local function fetched(words: {string}): bare_fixture.Ran
     local all: mut {string} = {}
     for _, word in ipairs(trust) do
       all[#all + 1] = word

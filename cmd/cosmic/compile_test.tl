@@ -3,6 +3,7 @@
 --- file of several gets its own output. cmd/cosmic/compile_tool_test.tl starts the program for what a process alone shows, and
 --- cmd/cosmic/compile_grammar_test.tl holds the pipeline it runs.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
@@ -14,40 +15,32 @@ local bare = require("internal.build.bare")
 -- the tool's database ("cosmic") has.
 Test.policy{ profiles = { "cosmic" } }
 
-local record Ran
-  mut code: integer
-  mut out: string
-  mut err: string
-end
-
 --- The directory of the test's files, which a run takes as `--root`
 --- unless it names another: the working directory is not the test's.
 local where: mut {string} = {}
 
 --- One run: `words` after `cosmic compile`, its output collected; `input` is standard input.
-local function run(words: {string}, input?: string): Ran
+local function run(words: {string}, input?: string): bare_fixture.Ran
   local argv: mut {string} = { "compile" }
   local rooted = false
   for _, word in ipairs(words) do
     rooted = rooted or word == "--root"
   end
   if not rooted then
+    local root = Array.at(where, 1) -- `file` records the directory before a test runs `compile`
     argv[#argv + 1] = "--root"
-    argv[#argv + 1] = Array.at(where, 1) -- `file` records the directory before a test runs `compile`
+    argv[#argv + 1] = root
   end
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
   end
-  local ran: Ran = { code = -1, out = "", err = "" }
-  ran.code = compile.run(argv, {
-    out = function(text: string): boolean, string
-      ran.out = ran.out .. text
-      return true, ""
-    end,
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    stdin = bare.stdin_of(input),
-  })
-  return ran
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return compile.run(argv, {
+      out = io.out,
+      err = io.err,
+      stdin = bare.stdin_of(input),
+    })
+  end)
 end
 
 local function file(tmp: string, name: string, text: string): string

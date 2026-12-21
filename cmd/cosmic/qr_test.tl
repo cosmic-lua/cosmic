@@ -3,6 +3,7 @@
 --- option draws, and what it refuses. cmd/cosmic/qr_tool_test.tl starts the
 --- program for what a process alone shows.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Qr = require("cosmic.qr")
 local qr = require("cmd.cosmic.qr")
 local bare = require("internal.build.bare")
@@ -15,30 +16,26 @@ local record Ran
 end
 
 local function run(words: {string}, stdin?: string, write_fails?: boolean): Ran
-  local argv: mut {string} = { "qr" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
+  local argv = bare_fixture.argv("qr", words)
   local written: mut {string: string} = {}
-  local ran: Ran = { code = -1, out = "", err = "", written = written }
-  ran.code = qr.run(argv, {
-    out = function(text: string): boolean, string
-      ran.out = ran.out .. text
-      return true, ""
-    end,
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    stdin = bare.stdin_of(stdin),
-    write = function(path: string, data: string): boolean, string
-      if write_fails == true then return false, path .. ": no room" end
-      written[path] = data
-      return true, ""
-    end,
-    read = function(path: string): string?, string
-      local data = written[path]
-      if data == nil then return nil, path .. ": no such file" end
-      return data, ""
-    end,
-  })
+  local got = bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return qr.run(argv, {
+      out = io.out,
+      err = io.err,
+      stdin = bare.stdin_of(stdin),
+      write = function(path: string, data: string): boolean, string
+        if write_fails == true then return false, path .. ": no room" end
+        written[path] = data
+        return true, ""
+      end,
+      read = function(path: string): string?, string
+        local data = written[path]
+        if data == nil then return nil, path .. ": no such file" end
+        return data, ""
+      end,
+    })
+  end)
+  local ran: Ran = { code = got.code, out = got.out, err = got.err, written = written }
   return ran
 end
 

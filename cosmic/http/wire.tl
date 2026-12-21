@@ -335,13 +335,6 @@ local REASONS <const>: {integer:string} = {
   [503] = "Service Unavailable", [504] = "Gateway Timeout", [505] = "HTTP Version Not Supported",
 }
 
---- The headers the server writes itself, by lowercased name. It writes
---- Content-Length too, but a reply may give one, which [`wire.check`]
---- holds to the body.
-local OWNED <const>: {string:boolean} = {
-  date = true, ["transfer-encoding"] = true, connection = true,
-}
-
 --- `status`'s reason phrase, "" for one this server does not name.
 function wire.reason(status: integer): string
   return REASONS[status] or ""
@@ -762,81 +755,44 @@ function wire.length_of(value: string | {string}): integer?
   return Fields.length(value)
 end
 
---- True, or nil and why the server cannot send `headers` as given: a
---- line [`wire.lines_trouble`] refuses, or a header the server writes
---- itself.
-local function headers_trouble(headers: {string: string | {string}}): (true) | (nil, Failure)
-  local lines = wire.lines(headers)
-  local fine, why = wire.lines_trouble(lines)
-  if not fine then return nil, why end
-  for _, line in ipairs(lines) do
-    if OWNED[line.name:lower()] == true then
-      return nil, Failure.new(("header %s: the server writes it itself"):format(line.name))
-    end
-  end
-  return true
-end
-
 --- Whether a reply of `status` carries no body: a 1xx, 204 or 304.
 local function bodiless(status: integer): boolean
   return status < 200 or status == 204 or status == 304
 end
 
---- The size a reply's Content-Length header gives, under any case of
---- its name, false for none; or nil and a Failure saying why it cannot
---- be sent: no digits,
---- a size past 18 of them, or the name given twice in different cases.
-local function given_length(headers: {string: string | {string}}): (integer | false) | (nil, Failure)
-  local names: mut {string} = {}
-  for name in pairs(headers) do
-    if name:lower() == "content-length" then names[#names + 1] = name end
-  end
-  if #names == 0 then return false end
-  if #names > 1 then
-    table.sort(names)
-    return nil, Failure.new(("headers %s: Content-Length is given twice"):format(table.concat(names, " and ")))
-  end
-  local name, value = names[1], headers[names[1]]
-  if value is {string} then -- checked: is_on_record
+--- The lines of `headers` as the head writes them, and the size their
+--- Content-Length, under any case of its name, gives, false for none; or
+--- nil and a Failure saying why a reply cannot send them: a line
+--- [`Fields.sendable`] refuses, a header the server writes itself (Date,
+--- Transfer-Encoding, Connection), or a Content-Length given twice, as a
+--- list, as no digits, or past 18 of them. Those are tried in that
+--- order, and within one, names in byte order: the first refused is said.
+local function fields_of(headers: {string: string | {string}}): (string, integer | false) | (nil, Failure)
+  local text, length, name = text_raw.http_field_lines(headers)
+  if text == nil then
+    if length == "unsendable" then
+      local _, why = Fields.sendable(name, assert(headers[name]))
+      return nil, Failure.new(why!)
+    elseif length == "owned" then
+      return nil, Failure.new(("header %s: the server writes it itself"):format(name))
+    elseif length == "twice" then
+      return nil, Failure.new(("headers %s: Content-Length is given twice"):format(name))
+    end
     return nil, Failure.new(("header %s: Content-Length is one value, not a list"):format(name))
   end
-  assert(value, "wire: a name collected from the headers holds a value")
-  local size = decimal(value)
-  if size == nil then
-    return nil, Failure.new(("header %s: %q is not digits"):format(name, value))
-  end
-  if size == math.maxinteger then
-    return nil, Failure.new(("header %s: %s is too large"):format(name, value))
-  end
-  return size
-end
-
---- Where `headers` are all a reply may send and their Content-Length,
---- if any, is a size: their lines as the head writes them, and what
---- [`given_length`] returns, both made in C, in one pass, as most
---- replies' are. Nil where a check refuses them, for the slower checks
---- to say why, or past the most the C pass writes.
-local function fields_of(headers: {string: string | {string}}): (string, integer | false) | (nil)
-  local text, length = text_raw.http_field_lines(headers)
-  if text == nil then return nil end
   if length == false then return text, false end
   local size = decimal(length)
-  if size == nil or size == math.maxinteger then return nil end
+  if size == nil then
+    return nil, Failure.new(("header %s: %q is not digits"):format(name, length))
+  end
+  if size == math.maxinteger then
+    return nil, Failure.new(("header %s: %s is too large"):format(name, length))
+  end
   return text, size
 end
 
---- The size `reply`, which [`wire.check`] passed, declares: its
---- Content-Length header's or its `length`, nil for neither. `settled`
---- is what [`fields_of`] found of its headers, nil where it found none.
-local function declared(reply: wire.Reply, settled: (integer | false)?): integer?
-  local size = settled
-  if size == nil then size = given_length(reply.headers or {}) end
-  if size == nil or size == false then return reply.length end
-  return size
-end
-
 --- True, or nil and a Failure saying why `reply` cannot be sent: a status outside 100 to 999, a
---- header [`headers_trouble`] refuses, a body given to a 1xx, 204 or
+--- header [`fields_of`] refuses, a body given to a 1xx, 204 or
 --- 304, or a size it declares, by Content-Length or `length`, that is
 --- below 0, that the two give differently, that a 1xx or 204 is given
 --- (RFC 9110 8.6), or that is not the body's: a string's own length, or
@@ -848,15 +804,8 @@ function wire.check(reply: wire.Reply): (true) | (nil, Failure)
   if status < 100 or status > 999 then
     return nil, Failure.new("the status is not from 100 to 999")
   end
-  local headers = reply.headers or {}
-  local _, given = fields_of(headers)
-  if given == nil then
-    local fine, trouble = headers_trouble(headers)
-    if not fine then return nil, trouble end
-    local slow, why = given_length(headers)
-    if slow == nil then return nil, why end
-    given = slow
-  end
+  local fields, given = fields_of(reply.headers or {})
+  if fields == nil then return nil, given end
   local length = reply.length
   if length ~= nil and length < 0 then return nil, Failure.new("the length is below 0") end
   if given ~= false and length ~= nil and given ~= length then
@@ -888,9 +837,9 @@ end
 
 --- How a reply is framed: the Content-Length to write (nil for none),
 --- whether it goes chunked, and whether the connection closes after it.
-local function framing(reply: wire.Reply, settled: (integer | false)?): integer?, boolean, boolean
+local function framing(reply: wire.Reply, settled: integer | false): integer?, boolean, boolean
   local close = reply.close == true
-  local size = declared(reply, settled)
+  local size = if settled == false then reply.length else settled end
   if bodiless(reply.status) then return reply.status == 304 and size or nil, false, close end -- checked: and_ternary
   local body = reply.body
   if body == nil or body == "" then return size or 0, false, close end
@@ -903,17 +852,9 @@ local function framing(reply: wire.Reply, settled: (integer | false)?): integer?
 end
 
 --- The head of `reply`, framed by `length` and `chunked`, its header
---- lines `fields` where [`fields_of`] wrote them.
-local function head_text(reply: wire.Reply, fields: string?, length: integer?, chunked: boolean,
+--- lines `fields` as [`fields_of`] wrote them.
+local function head_text(reply: wire.Reply, fields: string, length: integer?, chunked: boolean,
                          close: boolean): string
-  if fields == nil then
-    -- Headers the C pass leaves to this one: too many of them, as the
-    -- reply's checks passed them.
-    local lines: mut {string} = {}
-    wire.write_lines(lines, wire.lines(reply.headers, "content-length"))
-    lines[#lines + 1] = ""
-    fields = table.concat(lines, "\r\n")
-  end
   local out: mut {string} = {
     "HTTP/1.1 ", ("%d"):format(reply.status), " ", wire.reason(reply.status), "\r\nDate: ", reply.date, "\r\n",
     fields,
@@ -974,6 +915,7 @@ end
 function wire.send(w: Stream.Writer, reply: wire.Reply,
                    span?: function(data: string, from: integer, to: integer): (true) | (nil, Failure)): wire.Sent
   local fields, settled = fields_of(reply.headers or {})
+  assert(fields, "wire: send: the reply's headers are ones wire.check refuses")
   local length, chunked, close = framing(reply, settled)
   local head = head_text(reply, fields, length, chunked, close)
   local body = reply.body

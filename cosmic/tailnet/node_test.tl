@@ -105,6 +105,19 @@ local record World
   mut failed_asks: integer
   --- Followups control refuses outright.
   mut refused_followups: integer
+  --- Followups that find their login URL expired before the person
+  --- opened it: control answers 410 "auth path not found", registers
+  --- nothing, and hands out a new login URL to the next register.
+  mut expired_links: integer
+  --- Followups that find their login URL expired and answer a new one
+  --- at once, registering nothing.
+  mut fresh_followups: integer
+  --- The login URL control hands out now.
+  mut login_url: string
+  --- How many new login URLs control has handed out since the first.
+  mut links_handed: integer
+  --- The node key of each register, in order.
+  register_keys: mut {string}
   --- Connections after the first register that fail to reach control.
   mut failed_connects: integer
   --- How far control's clock, as each map's ControlTime gives it, is
@@ -212,7 +225,7 @@ end
 
 local function new_world(): World
   return {
-    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, failed_connects = 0, unnamed = 0, hang = false,
+    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false,
     limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
@@ -397,6 +410,7 @@ local class FakeClient is Control.Client
       return nil, why
     end
     local key = opts.node.public.bytes
+    world.register_keys[#world.register_keys + 1] = key
     local n = known_by_key(world, key)
     if world.expired[key] == true then
       world.registers[#world.registers + 1] = "expired"
@@ -420,7 +434,22 @@ local class FakeClient is Control.Client
     end
     if opts.followup ~= nil then
       world.registers[#world.registers + 1] = "followup"
-      assert(opts.followup == LOGIN_URL)
+      assert(opts.followup == world.login_url)
+      -- No test renews a key whose login URL expires, so the renewal
+      -- above may already have moved a known node to the new key.
+      if world.expired_links > 0 then
+        world.expired_links = world.expired_links - 1
+        world.links_handed = world.links_handed + 1
+        world.login_url = LOGIN_URL .. "/" .. tostring(world.links_handed)
+        return nil, Failure.coded("tailnet.control: POST /machine/register answered 410: auth path not found", 410)
+      end
+      if world.fresh_followups > 0 then
+        world.fresh_followups = world.fresh_followups - 1
+        world.links_handed = world.links_handed + 1
+        world.login_url = LOGIN_URL .. "/" .. tostring(world.links_handed)
+        return { auth_url = world.login_url, machine_authorized = false, node_key_expired = false, user_id = 0,
+          login_name = "", display_name = "" }
+      end
       if world.lost_followups > 0 then
         -- The long wait meets a dropped connection.
         world.lost_followups = world.lost_followups - 1
@@ -433,7 +462,7 @@ local class FakeClient is Control.Client
       end
       if world.repeated_followups > 0 then
         world.repeated_followups = world.repeated_followups - 1
-        return { auth_url = LOGIN_URL, machine_authorized = false, node_key_expired = false, user_id = 0,
+        return { auth_url = world.login_url, machine_authorized = false, node_key_expired = false, user_id = 0,
           login_name = "", display_name = "" }
       end
     elseif opts.auth_key ~= nil then
@@ -448,7 +477,7 @@ local class FakeClient is Control.Client
         return nil, Failure.coded("tailnet.control: POST /machine/register answered 502: busy", 502)
       end
       if n == nil then
-        return { auth_url = LOGIN_URL, machine_authorized = false, node_key_expired = false, user_id = 0,
+        return { auth_url = world.login_url, machine_authorized = false, node_key_expired = false, user_id = 0,
           login_name = "", display_name = "" }
       end
     end
@@ -968,6 +997,59 @@ local function test_a_failed_followup_asks_again_with_the_same_key()
   assert(#world.known == 1)
 end
 
+--- Whether every register of `world` named one node key.
+local function one_key(world: World): boolean
+  for _, k in ipairs(world.register_keys) do
+    if k ~= world.register_keys[1] then return false end
+  end
+  return #world.register_keys > 0
+end
+
+--- A login URL that expires before the person opens it (control
+--- answers the followup 410 "auth path not found" and registers
+--- nothing) is no failure: the node asks again with the same key, tells
+--- the fresh login URL control answers, and comes up once the person
+--- approves that one.
+local function test_an_expired_login_url_tells_a_fresh_one()
+  local world = new_world()
+  world.expired_links = 2
+  local urls: mut {string} = {}
+  Poll.run(function()
+    local opts = options(world, "a", 1, {
+      auth_key = "", on_login_url = function(url: string) urls[#urls + 1] = url end,
+    })
+    local a = assert(Tailnet.start(opts, WAIT))
+    assert(#a:addresses() == 2)
+    a:close()
+  end)
+  local want = { LOGIN_URL, LOGIN_URL .. "/1", LOGIN_URL .. "/2" }
+  assert(table.concat(urls, ",") == table.concat(want, ","), table.concat(urls, ","))
+  assert(table.concat(world.registers, ",") == "none,followup,none,followup,none,followup",
+    table.concat(world.registers, ","))
+  assert(one_key(world), "the node registered more than one key")
+  assert(#world.known == 1)
+end
+
+--- A followup that answers a fresh login URL at once, the last having
+--- expired, is waited on as the first was: the node tells the new URL
+--- and follows it up, with the same key.
+local function test_a_followup_answering_a_fresh_login_url_tells_it()
+  local world = new_world()
+  world.fresh_followups = 1
+  local urls: mut {string} = {}
+  Poll.run(function()
+    local opts = options(world, "a", 1, {
+      auth_key = "", on_login_url = function(url: string) urls[#urls + 1] = url end,
+    })
+    local a = assert(Tailnet.start(opts, WAIT))
+    a:close()
+  end)
+  assert(table.concat(urls, ",") == LOGIN_URL .. "," .. LOGIN_URL .. "/1", table.concat(urls, ","))
+  assert(table.concat(world.registers, ",") == "none,followup,followup", table.concat(world.registers, ","))
+  assert(one_key(world), "the node registered more than one key")
+  assert(#world.known == 1)
+end
+
 --- A followup whose connection drops before the person approves is
 --- asked again on a new connection, after one that fails to connect:
 --- control answers the login URL anew, told once, and waited on again.
@@ -1092,6 +1174,12 @@ end
 --- node that is not tagged is refused.
 local function test_a_tagged_node_hosts_a_service()
   local world = new_world()
+  -- Grants at the host node and at the service apart, as control sends
+  -- a grant whose dst is a Service (svc:wiki) to the Service's addresses.
+  world.filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
+    '{"SrcIPs":["100.64.0.0/10","fd7a:115c:a1e0::/48"],"CapGrant":[' ..
+    '{"Dsts":["100.64.0.1/32","fd7a:115c:a1e0::1/128"],"CapMap":{"example.com/cap/admin":[{}]}},' ..
+    '{"Dsts":["100.100.0.0/16","fd7a:115c:a1e0:ab12::/64"],"CapMap":{"example.com/cap/wiki":[{"pages":"all"}]}}]}]'
   local host = Tailnet.new(options(world, "wiki-1", 2, { tags = { "tag:wiki" } }))
   -- A listener made before the node is up waits for the service's addresses.
   local listener <close> = assert(host:listen_service("svc:wiki", 80))
@@ -1116,6 +1204,14 @@ local function test_a_tagged_node_hosts_a_service()
         assert(host:owns(here), here.host)
         local who, why = host:whois(assert(conn:peer()).host!)
         assert(who ~= nil and who ~= false and who.node.host_name == "alice-laptop", tostring(why))
+        -- Asked at the node, the node's grants; at the service's address, the service's.
+        assert(who.caps["example.com/cap/admin"] ~= nil and who.caps["example.com/cap/wiki"] == nil)
+        local there = host:whois(assert(conn:peer()).host!, here.host)
+        assert(there ~= nil and there ~= false and there.caps["example.com/cap/admin"] == nil)
+        assert(there.caps["example.com/cap/wiki"] ~= nil, here.host)
+        -- An `at` that is no address of the peer's family has no grants, never the node's.
+        local nowhere = host:whois(assert(conn:peer()).host!, "svc:wiki")
+        assert(nowhere ~= nil and nowhere ~= false and next(nowhere.caps) == nil)
         assert(conn:write("wiki at " .. here.host!))
       end)
       local conn <close> = assert(alice:dial(target, 80, { timeout_ns = WAIT }))

@@ -15,8 +15,8 @@
 --- where it answers one of the 512 flows this node sent last
 --- ([`NodeFilter.note_out`]) or a rule allows it, and another protocol
 --- passes where a rule names it and opens every port. A rule's `CapGrant`s are
---- read by [`NodeFilter.caps`]: what the policy grants a peer on this node,
---- which [`cosmic.tailnet.Node.whois`] reports.
+--- read by [`NodeFilter.caps`]: what the policy grants a peer at an address
+--- of this node or of a Service it hosts, which [`cosmic.tailnet.Node.whois`] reports.
 ---
 --- A source or destination is `*`, an address, a prefix or a range
 --- `a-b` of one family; a name control resolves itself (`autogroup:`)

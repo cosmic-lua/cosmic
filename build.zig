@@ -2237,12 +2237,27 @@ fn vendorLibraries(
     // vm.max_map_count; a guard that cannot be made is skipped, not
     // fatal. A macOS core keeps the system's malloc, which returns
     // memory already; the archive is compiled for it and never linked.
+    //
+    // Secure mode seals mimalloc's process data read-only in pages of
+    // MI_OS_PROBABLE_PAGE_SIZE, and aborts at startup on a kernel whose
+    // pages are larger. Linux on aarch64 defaults it to 4 KiB, but a
+    // Raspberry Pi 5's kernel uses 16 KiB pages, so the aarch64 core
+    // takes 16 KiB, as mimalloc's macOS build does; it divides by 4 KiB,
+    // so a 4 KiB kernel still seals. With MI_SECURE=5 it also doubles
+    // the aarch64 core's arena slices and small pages to 128 KiB (medium
+    // pages 1 MiB), so a 16 KiB guard stays within a quarter of a page
+    // on any kernel. A 64 KiB-page kernel still aborts, which is right:
+    // its guards would be half a slice, past what mimalloc allows
+    // (_mi_os_guard_page_size, its issue #1166).
+    // TODO: a test that starts a core under 16 KiB pages, once CI has an
+    // aarch64 runner whose kernel uses them.
     const mimalloc_flags = [_][]const u8{ "-std=c11", debug_dir, "-DNDEBUG", "-DMI_SECURE=5" };
     const linux_mimalloc_flags = mimalloc_flags ++ [_][]const u8{ "-DMI_MALLOC_OVERRIDE", "-DMI_LIBC_MUSL=1", "-fno-builtin-malloc" };
+    const linux_aarch64_mimalloc_flags = linux_mimalloc_flags ++ [_][]const u8{"-DMI_OS_PROBABLE_PAGE_SIZE=16384"};
     vendorPart(b, &libraries, configuration, target, "mimalloc", &.{sources.mimalloc.path(b, "include")}).addCSourceFiles(.{
         .root = sources.mimalloc.path(b, "src"),
         .files = &.{"static.c"},
-        .flags = if (target.result.os.tag == .linux) &linux_mimalloc_flags else &mimalloc_flags,
+        .flags = if (target.result.os.tag != .linux) &mimalloc_flags else if (target.result.cpu.arch == .aarch64) &linux_aarch64_mimalloc_flags else &linux_mimalloc_flags,
     });
     if (libraries.items.len != vendor_library_names.len) {
         std.debug.print("build.zig: vendor_library_names and vendorLibraries name a different number of libraries\n", .{});

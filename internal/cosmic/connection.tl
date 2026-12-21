@@ -48,12 +48,6 @@ local function deadline_of(limit: integer?): integer?
   return Clock.monotonic_ns() + limit
 end
 
---- What is left of a wait that ends at `deadline`, from 0; nil for none.
-local function left(deadline: integer?): integer?
-  if deadline == nil then return nil end
-  return math.max(deadline - Clock.monotonic_ns(), 0)
-end
-
 local type Shutdown = Stream.Shutdown
 
 local type Duplex = Stream.Duplex
@@ -157,7 +151,7 @@ local class SocketConn is Duplex
         self.outgoing = {}
         -- Each of the carrier's calls takes its limit as it starts, so
         -- this one is the call's alone.
-        carrier:set_timeout(left(deadline))
+        carrier:set_timeout(Clock.left(deadline))
         local ok, why = carrier:write(chunk)
         self.flushing = false
         if ok == nil then
@@ -176,7 +170,7 @@ local class SocketConn is Duplex
         end
         local notifier = Poll.notifier()
         self.flushed[notifier] = true
-        local ok, why = notifier:wait(left(deadline))
+        local ok, why = notifier:wait(Clock.left(deadline))
         self.flushed[notifier] = nil
         if ok == nil then
           if whole then self.write_failure = why.message end
@@ -209,12 +203,12 @@ local class SocketConn is Duplex
   function pumped(self, stop: integer, deadline: integer?): boolean, string
     local carrier, session = self.carrier, self.session
     if carrier == nil or session == nil then
-      return waited(self.fd, stop == tls.WRITE, left(deadline))
+      return waited(self.fd, stop == tls.WRITE, Clock.left(deadline))
     end
     local flushed, why = self:flush(deadline, false)
     if not flushed then return false, why end
     if stop ~= tls.READ then return true, "" end
-    carrier:set_timeout(left(deadline))
+    carrier:set_timeout(Clock.left(deadline))
     local data, failure = carrier:read()
     if data == nil then return false, failure.message end
     if not self.open then return false, "net: the connection is closed" end
@@ -383,7 +377,7 @@ local class SocketConn is Duplex
         self.write_failure = why
         return nil, Failure.of_words(why)
       else
-        local ready, waiting = waited(fd, true, left(deadline))
+        local ready, waiting = waited(fd, true, Clock.left(deadline))
         if not ready then
           self.write_failure = waiting
           return nil, Failure.of_words(waiting)
@@ -572,7 +566,7 @@ local class SocketConn is Duplex
     while true do
       if not self.open then return nil, Failure.new("net: the connection is closed") end
       if raw.peer_gone(self.fd) then return true end
-      local rest = left(deadline)
+      local rest = Clock.left(deadline)
       if rest == 0 then return nil, Failure.timeout(Poll.TIMEOUT) end
       if sys.POLLRDHUP ~= 0 then
         -- Only the end, a hang-up or an error wakes it: bytes the peer

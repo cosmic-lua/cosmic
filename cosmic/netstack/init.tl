@@ -73,6 +73,8 @@ local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
 local Connection = require("internal.cosmic.connection")
+local Heap = require("internal.cosmic.heap")
+local Tickers = require("internal.cosmic.ticker")
 local tcp = require("cosmic.netstack.tcp")
 
 --- The longest read a connection gives by default.
@@ -144,12 +146,6 @@ end
 local function destination_of(packet: string): string
   if (string.byte(packet, 1) or 0) >> 4 == 6 then return packet:sub(25, 40) end
   return packet:sub(17, 20)
-end
-
---- What is left of a wait ending at `deadline` (nil for none), from 0.
-local function left(deadline: integer?): integer?
-  if deadline == nil then return nil end
-  return math.max(deadline - Clock.monotonic_ns(), 0)
 end
 
 --- What [`Netstack.new`] takes.
@@ -305,7 +301,7 @@ local class Conn is Connection.Carrier
       if tcb.read_shut or tcb.fin_received then return false end
       if tcb.failure ~= "" then return nil, Failure.of_words(tcb.failure) end
       if tcb.state == "CLOSED" then return false end
-      local ok, why = tcb_wait(tcb, left(deadline))
+      local ok, why = tcb_wait(tcb, Clock.left(deadline))
       if ok == nil then return nil, why end
     end
   end
@@ -341,7 +337,7 @@ local class Conn is Connection.Carrier
       -- answers at once, as a stack joined back to back does), and
       -- their wake with them: wait only where there is still no room.
       if at <= #data and (tcb:room() <= 0 or tcb.state == "SYN-SENT" or tcb.state == "SYN-RECEIVED") then
-        local ok, why = tcb_wait(tcb, left(deadline))
+        local ok, why = tcb_wait(tcb, Clock.left(deadline))
         if ok == nil then return nil, why end
       end
     end
@@ -629,38 +625,9 @@ local function due_at(heap: {integer: Due}, i: integer): Due
   return (assert(heap[i], "netstack: the timer heap holds an entry in every slot to its size"))
 end
 
---- Puts `entry` in the min-heap `heap`, ordered by `at`, as its
---- `size`th entry.
-local function heap_push(heap: mut {integer: Due}, size: integer, entry: Due)
-  local i = size
-  while i > 1 do
-    local parent = i // 2
-    local above = due_at(heap, parent)
-    if above.at <= entry.at then break end
-    heap[i] = above
-    i = parent
-  end
-  heap[i] = entry
-end
-
---- Takes the top entry off the min-heap `heap` of `size` entries, one
---- or more.
-local function heap_pop(heap: mut {integer: Due}, size: integer)
-  local last = due_at(heap, size)
-  heap[size] = nil
-  local n = size - 1
-  if n == 0 then return end
-  local i = 1
-  while true do
-    local child = 2 * i
-    if child > n then break end
-    if child < n and due_at(heap, child + 1).at < due_at(heap, child).at then child = child + 1 end
-    local below = due_at(heap, child)
-    if last.at <= below.at then break end
-    heap[i] = below
-    i = child
-  end
-  heap[i] = last
+--- Whether timer `a` is due before `b`: the order of a stack's heap.
+local function sooner(a: Due, b: Due): boolean
+  return a.at < b.at
 end
 
 --- A userspace TCP/IP stack, from [`Netstack.new`].
@@ -734,10 +701,8 @@ local class Stack
   mut timers_size: integer
   --- Internal: see `timers_size`.
   mut timers_kept: integer
-  --- Internal: what wakes [`run`] early while it waits, and the time it waits for.
-  mut timer?: Poll.Notifier
-  --- Internal: see `timer`.
-  mut planned?: integer
+  --- Internal: the timer loop [`run`] runs, which a newly armed timer wakes.
+  ticker: Tickers.Ticker
   --- Internal: whether [`close`] has run.
   mut closed: boolean
   --- Internal: what its connections call it by.
@@ -1029,7 +994,8 @@ local class Stack
   --- comes before that push.
   function due(self, key: string, at: integer)
     if self.timers_size >= 2 * self.timers_kept + 64 then
-      local kept: mut {Due} = {}
+      local heap: mut {integer: Due} = {}
+      local kept = 0
       local held: mut {string: boolean} = {}
       for n = 1, self.timers_size do
         local entry = due_at(self.timers, n)
@@ -1037,19 +1003,15 @@ local class Stack
         local id = entry.key .. string.pack("<i8", entry.at)
         if tcb ~= nil and tcb:runs(entry.at) and held[id] == nil then
           held[id] = true
-          kept[#kept + 1] = entry
+          kept = kept + 1
+          heap[kept] = entry
         end
       end
-      -- A sorted array is a heap.
-      table.sort(kept, function(x: Due, y: Due): boolean return x.at < y.at end)
-      local heap: mut {integer: Due} = {}
-      for i, entry in ipairs(kept) do
-        heap[i] = entry
-      end
-      self.timers, self.timers_size, self.timers_kept = heap, #kept, #kept
+      Heap.make(heap, kept, sooner)
+      self.timers, self.timers_size, self.timers_kept = heap, kept, kept
     end
     self.timers_size = self.timers_size + 1
-    heap_push(self.timers, self.timers_size, { at = at, key = key })
+    Heap.push(self.timers, self.timers_size, { at = at, key = key }, sooner)
   end
 
   --- Internal: the earliest entry of `timers` still running, with the
@@ -1068,7 +1030,7 @@ local class Stack
 
   --- Internal: takes the top entry off `timers`, which holds one.
   function drop_earliest(self)
-    heap_pop(self.timers, self.timers_size)
+    local _ = Heap.pop(self.timers, self.timers_size, sooner)
     self.timers_size = self.timers_size - 1
   end
 
@@ -1104,17 +1066,9 @@ local class Stack
   --- Runs the stack's timers, in a task of [`Poll.run`], until the stack
   --- is closed or the task cancelled: [`tick`] at each [`deadline`].
   function run(self)
-    while not self.closed do
-      local at = self:deadline()
-      local wait: integer? = nil
-      if at ~= nil then wait = math.max(at - self.clock(), 0) end
-      local notifier = Poll.notifier()
-      self.timer, self.planned = notifier, at
-      local _, why = notifier:wait(wait)
-      self.timer, self.planned = nil, nil
-      if why ~= nil and why.kind == "cancelled" then return end
+    self.ticker:run(self.clock, function(): integer? return self:deadline() end, function()
       self:tick()
-    end
+    end)
   end
 
   -- TODO: TCP timestamps (RFC 7323) and RFC 6191's TIME-WAIT reuse by
@@ -1293,7 +1247,7 @@ local class Stack
     local limit = conn.limit
     if limit ~= nil then deadline = Clock.monotonic_ns() + limit end
     while tcb.state == "SYN-SENT" or tcb.state == "SYN-RECEIVED" do
-      local ok, waiting = tcb_wait(tcb, left(deadline))
+      local ok, waiting = tcb_wait(tcb, Clock.left(deadline))
       if ok == nil then
         local _, _ = conn:abort()
         return nil, waiting
@@ -1311,6 +1265,7 @@ local class Stack
   function close(self)
     if self.closed then return end
     self.closed = true
+    self.ticker:stop()
     self.depth = self.depth + 1
     for _, tcb in pairs(self.tcbs) do
       tcb:reset("netstack: the stack is closed")
@@ -1330,8 +1285,6 @@ local class Stack
       local _, _ = socket:close()
     end
     self.out_waiters:wake()
-    local timer = self.timer
-    if timer ~= nil then timer:notify_all() end
   end
 end
 
@@ -1362,9 +1315,7 @@ local function link_of(stack: Stack): tcp.Link
     stalled = function(key: string) stack:stall(key) end,
     armed = function(key: string, at: integer)
       stack:due(key, at)
-      local timer = stack.timer
-      local planned = stack.planned
-      if timer ~= nil and (planned == nil or at < planned) then timer:notify_all() end
+      stack.ticker:armed(at)
     end,
     established = function(key: string)
       local tcb = stack.tcbs[key]
@@ -1461,7 +1412,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
       delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40), keepalive_ns = keepalive_ns, sack = opts.sack ~= false,
     },
     draw = draw, secret = secret, out = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
-    listeners = {}, bound = {}, held = {}, sockets = {}, timers = {}, timers_size = 0, timers_kept = 0, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = { set = {} }, timer = nil, planned = nil, closed = false,
+    listeners = {}, bound = {}, held = {}, sockets = {}, timers = {}, timers_size = 0, timers_kept = 0, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = { set = {} }, ticker = Tickers.new(), closed = false,
     link = UNLINKED,
   }
   stack.link = link_of(stack)

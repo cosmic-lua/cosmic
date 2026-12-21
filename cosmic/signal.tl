@@ -170,8 +170,7 @@ local class Guard is Innermost.Held
       local signal = self:take()
       if signal ~= 0 then return signal end
       if self.state.closed then return nil, Failure.new("signal: the guard is closed") end
-      local left: integer?
-      if deadline ~= nil then left = math.max(deadline - Clock.monotonic_ns(), 0) end
+      local left = Clock.left(deadline)
       local woken, why = Poll.readable(raw.child_signal_fd(), left)
       if not woken then return nil, why end
       -- The last close wakes this wait having closed the pipe.
@@ -232,8 +231,7 @@ local class Watch
       -- pipe's bytes: another task waiting on it may have drained it.
       local came = self:take()
       if came > 0 then return came end
-      local left: integer?
-      if deadline ~= nil then left = math.max(deadline - Clock.monotonic_ns(), 0) end
+      local left = Clock.left(deadline)
       local woken, why = Poll.readable(raw.watch_signal_fd(), left)
       if not woken then return nil, why end
     end

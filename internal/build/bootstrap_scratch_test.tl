@@ -8,14 +8,6 @@ local Test = require("cosmic.test")
 local Patch = require("internal.build.patch")
 local ZigFetch = require("internal.build.zig_fetch")
 
---- The next line of `lines`: raises where they ended or failed.
-local function line_of(lines: Stream.Lines): string
-  local line, why = lines:read()
-  if line == nil then error(tostring(why), 2) end
-  if line == false then error("the lines ended", 2) end
-  return line
-end
-
 Test.policy{ profiles = { "cosmic" } }
 
 local function holder(path: string): Child.Handle
@@ -30,7 +22,7 @@ local _, _ = Fs.take(Fs.stdin, 1)
   local command = Test.cosmic({ "-e", script:format(path) },
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream", stderr = "capture" })
   local child = assert(Child.start(command.argv, command.options))
-  assert(line_of(Stream.lines(assert(child.stdout_stream))) == "held")
+  assert(Test.line(Stream.lines(assert(child.stdout_stream))) == "held")
   return child
 end
 
@@ -101,7 +93,7 @@ require("internal.build.zig_fetch").install(cache, cache .. "/install", "v", "ho
     local command = Test.cosmic({ "-e", body }, { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "capture" })
     local child = assert(Child.start(command.argv, command.options))
     local lines = Stream.lines(assert(child.stdout_stream))
-    assert(line_of(lines) == "started")
+    assert(Test.line(lines) == "started")
     local result, _ = Child.wait_any({ child }, Clock.ms(100))
     assert(result == nil, "creation bypassed the held gate")
     -- Patch.prepare dates its tree's use before it looks for it: the stamp is no scratch.
@@ -109,7 +101,7 @@ require("internal.build.zig_fetch").install(cache, cache .. "/install", "v", "ho
     local expected = if patch then "^%.scratch%-gate lib%-%x+%.used$" else "^%.scratch%-gate$" end
     assert(held:match(expected) ~= nil, held)
     release(gate)
-    assert(line_of(lines) == "finished")
+    assert(Test.line(lines) == "finished")
     assert(assert(child:wait(finish_ns)).ok)
     for _, name in ipairs((assert(Fs.list(cache)))) do
       assert(not name:match("^%.scratch%."), "a completed install retained scratch")

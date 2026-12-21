@@ -666,9 +666,9 @@ local function test_a_large_string_body_goes_out_in_spans_of_itself()
   assert(calls == 1 and sent.close and sent.write_failure == "the peer left", sent.write_failure)
 end
 
--- Past 64 names, or 256 lines, a reply's header lines are written by
--- the Lua path the C pass leaves them to, in the same order and form.
-local function test_a_reply_with_more_headers_than_the_c_pass_writes()
+-- A reply with many header names, or a list of many values, has every
+-- line written, in name order and in the form [`wire.write_lines`] gives.
+local function test_a_reply_with_many_headers_writes_them_all()
   local many: mut {string: string | {string}} = {}
   for i = 1, 70 do
     many[("X-%03d"):format(i)] = tostring(i)

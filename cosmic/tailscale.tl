@@ -578,15 +578,6 @@ local function file_name_ok(name: string): boolean
   return name:find("[%c/\\\127]") == nil
 end
 
---- Whether `name` is a Tailscale Service's name: `svc:` and a DNS label
---- (letters, digits and inner hyphens, 63 at most), as the daemon takes it.
-local function service_name_ok(name: string): boolean
-  if type(name) ~= "string" then return false end
-  local label = name:match("^svc:(.*)$")
-  if label == nil or #label < 1 or #label > 63 then return false end
-  return label:find("^[%w-]+$") ~= nil and label:sub(1, 1) ~= "-" and label:sub(-1) ~= "-"
-end
-
 --- Whether a daemon of `version` (`1.100.0`, `1.102.0-t1234`) scopes a
 --- whois's capabilities to a Service (`svc_name`, 1.100 and later). A
 --- version that cannot be read does not.
@@ -741,10 +732,6 @@ local function sent(endpoint: Endpoint, default_ns: integer, method: string, pat
                     timeout_ns?: integer, extra?: {string: string}): Http.Body?, string
   local limit = timeout_ns or default_ns
   local deadline = if limit == 0 then nil else Clock.monotonic_ns() + limit end
-  local function left(): integer?
-    if deadline == nil then return nil end
-    return math.max(deadline - Clock.monotonic_ns(), 0)
-  end
   local headers: mut {string: string} = {
     ["Host"] = HOST,
     ["Tailscale-Cap"] = CAPABILITY,
@@ -761,14 +748,14 @@ local function sent(endpoint: Endpoint, default_ns: integer, method: string, pat
   local sending = body or (if method == "GET" then nil else "" end)
   local request, bad = Message.format_request({ method = method, target = path, headers = headers, body = sending })
   if request == nil then return nil, "tailscale: " .. tostring(bad) end
-  local conn <close>, why = dialed(endpoint, left())
+  local conn <close>, why = dialed(endpoint, Clock.left(deadline))
   if conn == nil then return nil, why end
-  conn:set_timeout(left())
+  conn:set_timeout(Clock.left(deadline))
   local wrote, refused = conn:write(request)
   if not wrote then return nil, "tailscale: " .. tostring(refused) end
   local reader = Message.response_reader({ body_bytes = REPLY_BYTES })
   while true do
-    conn:set_timeout(left())
+    conn:set_timeout(Clock.left(deadline))
     local chunk, trouble = conn:read()
     local read = if chunk == false then reader:finish() elseif chunk ~= nil then reader:feed(chunk) else nil end
     if read == nil then return nil, "tailscale: " .. tostring(trouble) end
@@ -1366,7 +1353,7 @@ local class Client is Types.Source
   function whois(self, address: string, service?: string): (WhoIs | false) | (nil, Failure)
     local target = "/localapi/v0/whois?addr=" .. Url.escape(address)
     if service ~= nil then
-      if not service_name_ok(service) then
+      if not Types.service_name_ok(service) then
         error("tailscale: whois: service must be svc: and a DNS label (svc:hub)", 2)
       end
       target = target .. "&svc_name=" .. Url.escape(service)
@@ -1823,12 +1810,6 @@ end
 --- any other, as [`Client.waiting_files`] does one the daemon lists.
 function Tailscale.file_name_ok(name: string): boolean
   return file_name_ok(name)
-end
-
---- Whether `name` is a Tailscale Service's name, as [`Client.whois`]
---- takes it: `svc:` and a DNS label (`svc:hub`).
-function Tailscale.service_name_ok(name: string): boolean
-  return service_name_ok(name)
 end
 
 --- A proof's endpoint, and whether the app's user holds its port.

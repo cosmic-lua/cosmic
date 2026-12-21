@@ -27,13 +27,6 @@ local function is_running(pid: integer): boolean
   local alive, _ = sys.kill(pid, 0)
   return alive
 end
-local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
-  local chunk, why = reader:read(max_bytes)
-  if chunk == nil then error(tostring(why), 2) end
-  if chunk == false then error("the stream ended", 2) end
-  return chunk
-end
-
 --- What the tests read: /proc, where a test finds a child's processes;
 --- and the program itself, started past its launcher so that no host
 --- program is read, only to run Lua (`lua`).
@@ -364,7 +357,7 @@ local function test_streams_are_read_and_written_while_the_child_runs()
   local stdout = assert(h.stdout_stream)
   local stdin = assert(h.stdin_stream)
   assert(h.stderr_stream == nil)
-  assert(chunk_of(stdout) == "first")
+  assert(Test.chunk(stdout) == "first")
   assert(stdin:write("go\n"))
   assert(stdin:close())
   assert(read_all(stdout) == "second-go")
@@ -468,7 +461,7 @@ local function test_closing_a_streamed_output_ends_a_writer()
   local h = assert(Child.start(lua(FS .. 'while true do local put, _ = Fs.put(1, "0123456789") if not put then break end end return 1', nil,
     { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "null" })))
   local stdout = assert(h.stdout_stream)
-  chunk_of(stdout, 10)
+  Test.chunk(stdout, 10)
   assert(stdout:close())
   local chunk, _ = stdout:read()
   assert(chunk == nil)
@@ -536,7 +529,7 @@ local function test_a_wait_holds_a_streamed_output_to_its_limit(tmp: string)
     queued = queued + stream.size
   end
   assert(queued <= 1024, "the wait queued " .. tostring(queued) .. " bytes")
-  local chunk = chunk_of(assert(h.stdout_stream))
+  local chunk = Test.chunk(assert(h.stdout_stream))
   assert(#chunk > 0)
   assert(h:close())
   -- The reader reads what was queued, then ends with the pipe closed.
