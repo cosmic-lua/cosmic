@@ -5,7 +5,22 @@
 -- success and `nil, err` on failure.
 --- @kind binding
 
+local type raw_socket = require("internal.cosmic.socket")
+
 local record http
+  -- One connection of a `dial` transfer, for its caller to carry.
+  record Dialed
+    -- The far end of the socketpair curl holds the other end of, as
+    -- its connection: what curl sends is read from it, and what is
+    -- written to it is the server's reply.
+    socket: raw_socket.Socket
+    -- The host of the URL the connection is for (a redirect's, once
+    -- followed), as the URL names it; an IPv6 one without brackets.
+    host: string
+    -- Its port, the scheme's default where the URL names none.
+    port: integer
+  end
+
   -- Closed by `close`, by `__close` (a `<close>` variable) or by the
   -- collector; any method but `close` on a closed handle raises.
   record Handle
@@ -46,6 +61,10 @@ local record http
     -- the transfer not over. A paused transfer is resumed first, as
     -- `read` resumes it.
     waiting: function(Handle): boolean
+    -- The connections a `dial` transfer opened since the last call,
+    -- each now the caller's to carry; an empty list for any other, and
+    -- for a closed handle, which this alone takes without raising.
+    dials: function(Handle): {Dialed}
     close: function(Handle)
   end
 
@@ -89,6 +108,11 @@ local record http
     -- Tests only: canned replies, one per connection, in place of the
     -- network. Every entry must be a string.
     script?: {string}
+    -- Whether each connection is one end of a socketpair, whose other
+    -- end `dials` hands to the caller to carry, in place of the network:
+    -- curl resolves no name, uses no proxy and reuses no connection.
+    -- Not with `unix_socket` or `script`, which fails the request.
+    dial?: boolean
     -- PEM certificates to verify the server, and an https proxy, against
     -- in place of the trust store. curl keys connection reuse and TLS
     -- session resumption on them, so no connection verified otherwise is

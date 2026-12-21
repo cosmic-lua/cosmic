@@ -56,6 +56,7 @@
 #include "memory.h"
 #include "meta.h"
 #include "process.h"
+#include "socket.h"
 #include "tls.h"
 
 #define HANDLE_TYPE "cosmic.http.handle"
@@ -185,6 +186,21 @@ struct script {
   int sent_lost; /* recording what curl sent ran out of memory */
 };
 
+/* The most connections of a `dial` transfer opened and not yet handed
+ * over by `dials`: cosmic.http takes them after every pump, so one is
+ * the most a transfer holds; past these curl's connection fails. */
+#define MAX_DIALS 8
+
+/* One connection of a `dial` transfer: the far end of the socketpair
+ * curl holds the other end of, nonblocking and closed on exec (-1 once
+ * handed over), and the host (allocated, as the URL names it, an IPv6
+ * one without brackets) and port it is for. */
+struct dialed {
+  int fd;
+  char *host;
+  long port;
+};
+
 struct transfer {
   CURL *easy;
   struct curl_slist *request_headers;
@@ -195,6 +211,13 @@ struct transfer {
   int stripped;    /* the hops from here on go with `redirect_headers` */
   struct curl_slist *connect_to;
   struct script *script;
+  /* `dial`: each connection curl opens is one end of a socketpair
+   * ([`dial_socket`]), whose other end waits here, with the host and
+   * port the connection is for, until `dials` hands it to cosmic.http
+   * to carry over a connection of the caller's. */
+  int dialing;
+  struct dialed dials[MAX_DIALS];
+  size_t dial_count;
   char errbuf[CURL_ERROR_SIZE];
 
   char *body;
@@ -599,6 +622,74 @@ static int script_sockopt (void *clientp, curl_socket_t fd,
   return CURL_SOCKOPT_ALREADY_CONNECTED;
 }
 
+/* The host of the URL `t` connects for now, the one a followed
+ * redirect named included (curl sets its effective URL before it
+ * connects again), allocated, an IPv6 literal without its brackets; NULL
+ * where it cannot be read or memory runs out. */
+static char *dial_host (struct transfer *t) {
+  const char *url = NULL;
+  if (curl_easy_getinfo(t->easy, CURLINFO_EFFECTIVE_URL, &url) != CURLE_OK ||
+      url == NULL) {
+    return NULL;
+  }
+  CURLU *u = curl_url();
+  if (u == NULL) return NULL;
+  char *host = NULL;
+  char *copy = NULL;
+  if (curl_url_set(u, CURLUPART_URL, url, 0) == CURLUE_OK &&
+      curl_url_get(u, CURLUPART_HOST, &host, 0) == CURLUE_OK) {
+    size_t len = strlen(host);
+    const char *from = host;
+    if (len >= 2 && host[0] == '[' && host[len - 1] == ']') {
+      from = host + 1;
+      len -= 2;
+    }
+    copy = cosmic_malloc(len + 1);
+    if (copy != NULL) {
+      memcpy(copy, from, len);
+      copy[len] = '\0';
+    }
+  }
+  curl_free(host);
+  curl_url_cleanup(u);
+  return copy;
+}
+
+/* The CURLOPT_OPENSOCKETFUNCTION of a `dial` transfer: hands curl one end
+ * of a new socketpair and keeps the other, with the host and port curl
+ * connects for, for `dials` to hand to cosmic.http. CURLOPT_CONNECT_TO
+ * points every connection at 127.0.0.1, so curl resolves no name; the
+ * port is the URL's, which that keeps. */
+static curl_socket_t dial_socket (void *clientp, curlsocktype purpose,
+                                  struct curl_sockaddr *address) {
+  (void)purpose;
+  struct transfer *t = clientp;
+  if (t->dial_count == MAX_DIALS || address->family != AF_INET) {
+    return CURL_SOCKET_BAD;
+  }
+  struct sockaddr_in in;
+  memcpy(&in, &address->addr, sizeof in);
+  char *host = dial_host(t);
+  if (host == NULL) return CURL_SOCKET_BAD;
+  int fds[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
+    cosmic_free(host);
+    return CURL_SOCKET_BAD;
+  }
+  fcntl(fds[1], F_SETFL, fcntl(fds[1], F_GETFL) | O_NONBLOCK);
+  fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+  fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+  int on = 1;
+  setsockopt(fds[1], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
+  struct dialed *d = &t->dials[t->dial_count++];
+  d->fd = fds[1];
+  d->host = host;
+  d->port = ntohs(in.sin_port);
+  return fds[0];
+}
+
 static void script_free (struct script *s);
 
 /* Raises unless opts.script, on the stack top, is a list of strings. */
@@ -1001,6 +1092,11 @@ static void transfer_release (struct transfer *t) {
     script_free(t->script);
     t->script = NULL;
   }
+  for (size_t i = 0; i < t->dial_count; i++) {
+    if (t->dials[i].fd >= 0) close(t->dials[i].fd);
+    cosmic_free(t->dials[i].host);
+  }
+  t->dial_count = 0;
   cosmic_free(t->body);
   t->body = NULL;
   t->body_cap = 0;
@@ -1140,6 +1236,36 @@ static int handle_sent (lua_State *L) {
 static int handle_connections (lua_State *L) {
   struct transfer *t = checked(L);
   lua_pushinteger(L, t->script != NULL ? (lua_Integer)t->script->opened : 0);
+  return 1;
+}
+
+/* The connections a `dial` transfer opened since the last call: a list
+ * of {socket, host, port}, each socket the far end of the socketpair
+ * curl holds the other end of, now the caller's to carry; an empty list
+ * for any other transfer, and for a closed one. */
+static int handle_dials (lua_State *L) {
+  /* Not `checked`: a closed handle has none, and cosmic.http asks every
+   * handle it carries for after each pump, closed or not. */
+  struct transfer *t = luaL_checkudata(L, 1, HANDLE_TYPE);
+  lua_createtable(L, (int)t->dial_count, 0);
+  lua_Integer n = 0;
+  for (size_t i = 0; i < t->dial_count; i++) {
+    struct dialed *d = &t->dials[i];
+    if (d->fd < 0) continue;
+    lua_createtable(L, 0, 3);
+    lua_pushstring(L, d->host);
+    lua_setfield(L, -2, "host");
+    lua_pushinteger(L, d->port);
+    lua_setfield(L, -2, "port");
+    /* The socket owns the descriptor once pushed; a raise before leaves
+     * it the transfer's to close. */
+    cosmic_socket_push(L, d->fd);
+    d->fd = -1;
+    lua_setfield(L, -2, "socket");
+    lua_rawseti(L, -2, ++n);
+  }
+  for (size_t i = 0; i < t->dial_count; i++) cosmic_free(t->dials[i].host);
+  t->dial_count = 0;
   return 1;
 }
 
@@ -1385,6 +1511,22 @@ static CURLcode configure_script (struct transfer *t, const char **which) {
   return CURLE_OK;
 }
 
+/* Routes every connection through a socketpair whose far end `dials`
+ * hands over, for cosmic.http to carry over the caller's connection. A
+ * connection is never reused: its far end lives only as long as the
+ * transfer that opened it. */
+static CURLcode configure_dial (struct transfer *t, const char **which) {
+  CURL *easy = t->easy;
+  SET(CURLOPT_OPENSOCKETFUNCTION, dial_socket);
+  SET(CURLOPT_OPENSOCKETDATA, (void *)t);
+  SET(CURLOPT_SOCKOPTFUNCTION, script_sockopt);
+  SET(CURLOPT_CONNECT_TO, t->connect_to);
+  SET(CURLOPT_PROXY, "");
+  SET(CURLOPT_FRESH_CONNECT, 1L);
+  SET(CURLOPT_FORBID_REUSE, 1L);
+  return CURLE_OK;
+}
+
 #undef SET
 
 /* Releases `t` and returns `nil, err` for an option curl refused. Never
@@ -1525,6 +1667,7 @@ static int http_open (lua_State *L) {
   r.pin = opt_string(L, "pin", &pin_len); /* index 9 */
   r.follow = opt_boolean(L, "follow", 1);
   int wait = opt_boolean(L, "wait", 1);
+  int dial = opt_boolean(L, "dial", 0);
   r.classical = opt_boolean(L, "classical", 0);
   r.redirect_protocols = opt_redirect_protocols(L, r.url);
   r.max_redirects = opt_integer(L, "max_redirects", 10, MAX_REDIRECTS);
@@ -1553,6 +1696,9 @@ static int http_open (lua_State *L) {
     if (memchr(r.unix_socket, '\0', unix_socket_len) != NULL) {
       return failed(L, "invalid unix_socket: contains a NUL byte");
     }
+  }
+  if (dial && (r.unix_socket != NULL || has_script)) {
+    return failed(L, "invalid dial: not with unix_socket or script");
   }
   if (r.ca_blob != NULL && r.ca_blob_len == 0) {
     return failed(L, "invalid ca_blob: empty");
@@ -1631,6 +1777,18 @@ static int http_open (lua_State *L) {
       return failed(L, "curl_slist_append failed for the script");
     }
     rc = configure_script(t, &which);
+    if (rc != CURLE_OK) return setopt_failed(L, t, which, rc);
+  }
+  if (dial) {
+    t->dialing = 1;
+    t->connect_to = COSMIC_FAULT("curl_slist_append")
+                        ? NULL
+                        : curl_slist_append(NULL, "::127.0.0.1:");
+    if (t->connect_to == NULL) {
+      transfer_release(t);
+      return failed(L, "curl_slist_append failed for dial");
+    }
+    rc = configure_dial(t, &which);
     if (rc != CURLE_OK) return setopt_failed(L, t, which, rc);
   }
 
@@ -1773,6 +1931,7 @@ static const luaL_Reg handle_methods[] = {
   {"sent", handle_sent},     {"connections", handle_connections},
   {"close", handle_close},   {"ready", handle_ready},
   {"settled", handle_settled}, {"waiting", handle_waiting},
+  {"dials", handle_dials},
   {NULL, NULL},
 };
 
