@@ -5,6 +5,7 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local wire = require("cosmic.http.wire")
 local type Failure = require("cosmic.failure")
+local Failures = require("cosmic.failure")
 
 local DATE <const> = "Thu, 01 Jan 1970 00:00:00 GMT"
 
@@ -624,20 +625,43 @@ local function test_a_line_end_split_across_reads_is_held_to_crlf()
   assert(refusal("GET / HTTP/1.1\r\nHost: h\n\r\n") == 400)
 end
 
--- A string body past one slice goes out through `span` a slice at a
--- time, after the head alone, as the same bytes a plain write sends.
+-- A string body that does not fit in one slice with its head goes out
+-- through `span` after the head alone, a slice at a time, as the same bytes a plain write
+-- sends, at every size around a slice; a span that fails ends the
+-- reply, which closes, and no span follows it.
 local function test_a_large_string_body_goes_out_in_spans_of_itself()
-  local body = string.rep("0123456789", 20000)
-  local plain = Stream.collect()
-  local _ = wire.send(plain, { status = 200, body = body, date = DATE, version = "HTTP/1.1" })
-  local spanned = Stream.collect()
-  local spans: mut {integer} = {}
-  local _ = wire.send(spanned, { status = 200, body = body, date = DATE, version = "HTTP/1.1" },
-    function(data: string, from: integer, to: integer): (true) | (nil, Failure)
-      assert(rawequal(data, body))
-      spans[#spans + 1] = to - from + 1
-      return spanned:write(data:sub(from, to))
+  local chunk = 64 * 1024
+  local bare = Stream.collect()
+  local _ = wire.send(bare, { status = 200, body = "", date = DATE, version = "HTTP/1.1" })
+  -- The head of a body's reply: "0" in its Content-Length is one digit.
+  local head = #bare:result() - 1
+  local first = chunk - head
+  -- A body near a slice names a 5-digit length, 4 bytes past "0"'s.
+  for _, size in ipairs({ first - 5, first - 4, first - 3, first, chunk, chunk + 1, first + chunk - 4, first + chunk - 3, 200000 }) do
+    local body = string.rep("0123456789", size // 10 + 1):sub(1, size)
+    local plain = Stream.collect()
+    local _ = wire.send(plain, { status = 200, body = body, date = DATE, version = "HTTP/1.1" })
+    local spanned = Stream.collect()
+    local spans: mut {integer} = {}
+    local _ = wire.send(spanned, { status = 200, body = body, date = DATE, version = "HTTP/1.1" },
+      function(data: string, from: integer, to: integer): (true) | (nil, Failure)
+        assert(from >= 1 and to <= #data and to - from + 1 <= chunk, ("%d %d"):format(from, to))
+        spans[#spans + 1] = to - from + 1
+        return spanned:write(data:sub(from, to))
+      end)
+    assert(spanned:result() == plain:result(), tostring(size))
+    -- A body that fits in one slice with its head goes with it; a
+    -- larger one goes after the head alone, in spans.
+    local with_head = chunk - (#plain:result() - size)
+    local want = if size <= with_head then 0 else (size + chunk - 1) // chunk end
+    assert(#spans == want, ("%d: %d spans, not %d"):format(size, #spans, want))
+  end
+  local body = string.rep("x", 300000)
+  local calls = 0
+  local sent = wire.send(Stream.collect(), { status = 200, body = body, date = DATE, version = "HTTP/1.1" },
+    function(_data: string, _from: integer, _to: integer): (true) | (nil, Failure)
+      calls = calls + 1
+      return nil, Failures.new("the peer left")
     end)
-  assert(spanned:result() == plain:result())
-  assert(#spans == 4 and spans[1] == 64 * 1024 and spans[4] == #body - 3 * 64 * 1024, tostring(#spans))
+  assert(calls == 1 and sent.close and sent.write_failure == "the peer left", sent.write_failure)
 end

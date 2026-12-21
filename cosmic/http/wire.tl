@@ -922,9 +922,10 @@ end
 --- A reply cut short, by the writer or the Reader body failing, closes
 --- the connection.
 --- `span`, where given, writes bytes `from` through `to` of a string
---- to what `w` writes to, as `w:write` writes them: a string body past
---- one slice goes out through it, a slice at a time, with no slice of
---- it copied out ([`Net.Conn`]'s `write_span`).
+--- to what `w` writes to, as `w:write` writes them: a string body that
+--- does not fit in one slice with the head goes out through it after
+--- the head alone, a slice at a time, with no slice of it copied out
+--- ([`Net.Conn`]'s `write_span`).
 function wire.send(w: Stream.Writer, reply: wire.Reply,
                    span?: function(data: string, from: integer, to: integer): (true) | (nil, Failure)): wire.Sent
   local length, chunked, close = framing(reply)
@@ -947,7 +948,10 @@ function wire.send(w: Stream.Writer, reply: wire.Reply,
     if #text <= first then
       ok, why = w:write(head .. text)
     elseif span ~= nil then
-      -- The head alone, then the body in spans of the string itself.
+      -- The head alone, then the body in spans of the string itself: a
+      -- head joined to a first slice is a fresh 64 KiB string each
+      -- reply, which cost about 20 page faults a reply for a 200 KB
+      -- body, more than the head's own packet.
       first = 0
       ok, why = w:write(head)
     else
