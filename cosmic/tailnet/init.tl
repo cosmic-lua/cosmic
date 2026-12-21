@@ -71,6 +71,11 @@
 ---       end,
 ---     }
 ---     assert(Web.serve(app, { listening = { assert(node:listen_service("svc:wiki", 80)) } }))
+---
+--- One node hosts several: a listener for each goes in `listening`, one
+--- [`Node.certs`] with `domains` certifies each name, and
+--- [`Web.tailnet`] with the node gives a caller the capabilities granted
+--- at the service it reached.
 --- @public
 
 -- TODO: a self address that changes under a running node (control
@@ -282,10 +287,15 @@ local record CertOptions
   --- Which of the node's ts.net names ([`Node.cert_domains`]) the
   --- certificate is for: the first where nil.
   domain?: string
+  --- Several of the node's names, each with a certificate of its own,
+  --- served by the name a client asks for: a node hosting more than one
+  --- Service. In place of `domain`; raises with both.
+  domains?: {string}
   --- Where the account key and the certificate are kept, so a restart
   --- asks the CA for nothing while it is valid: `certs/<domain>` in the
   --- node's `state` directory where nil, which a node whose state is
-  --- no directory needs.
+  --- no directory needs. With `domains`, each name's, an account of its
+  --- own among them, are kept in `<dir>/<domain>`.
   dir?: string
   --- True to reach a CA that offers no hybrid ML-KEM key exchange, as
   --- [`Acme.AutoOptions.classical`] says. Let's Encrypt, the CA of
@@ -1560,8 +1570,14 @@ local class Node is WebTailnet.Node
   --- record, the CA did not answer or its check failed
   --- ([`Acme.Auto.again`]), or `opts.domain` is not yet among the map's
   --- names, as a Service's is until control lists the node as its host.
-  --- One fails for good, saying what to do, where the node is not up,
-  --- the tailnet gives it no name to certify (HTTPS certificates off),
+  --- With `opts.domains`, a load gets each name's in turn (an issue
+  --- waits about a minute on control and the CA), and serves the names it
+  --- got: one that fails keeps the certificate last served for it until
+  --- that expires, and is reported and asked for again as
+  --- [`Tls.CertsOptions.lacking`] says, while the others are served and
+  --- renewed. A load that gets none fails.
+  --- A first load fails for good, saying what to do, where the node is
+  --- not up, the tailnet gives it no name to certify (HTTPS certificates off),
   --- or there is no directory to keep it in.
   -- TODO: a wildcard certificate (`*.<name>`), which tailscaled gets
   -- where the map grants the dns-subdomain-resolve capability; waits on
@@ -1569,6 +1585,18 @@ local class Node is WebTailnet.Node
   function certs(self, opts?: CertOptions): Tls.Certs
     local o: CertOptions = opts or {}
     Poll.checked_ns(o.settle_ns, "tailnet", "opts.settle_ns", 2)
+    local many = o.domains
+    if many ~= nil then
+      if o.domain ~= nil then
+        error("tailnet: certs takes opts.domain or opts.domains, not both", 2)
+      end
+      if #many == 0 then error("tailnet: opts.domains names no name", 2) end
+      local seen: mut {string: boolean} = {}
+      for _, name in ipairs(many) do
+        if seen[name] == true then error("tailnet: opts.domains names " .. name .. " twice", 2) end
+        seen[name] = true
+      end
+    end
     local lets_encrypt = o.directory == nil or o.directory == Acme.LETS_ENCRYPT or
       o.directory == Acme.LETS_ENCRYPT_STAGING
     if lets_encrypt and o.ca_classical ~= true then
@@ -1579,19 +1607,15 @@ local class Node is WebTailnet.Node
     -- One issuer per name: a renamed node (another CertDomains) gets
     -- another, kept in its own directory.
     local issuers: mut {string: Acme.Auto} = {}
-    -- The issuer the last load asked; nil where it got to none.
-    local asked: Acme.Auto? = nil
-    -- Whether the last load found `opts.domain` not yet among the map's
-    -- names: a Service's name joins them once control lists the node
-    -- as its host, which a map after the first may do.
-    local unlisted = false
-    local function again(): boolean
-      local auto = asked
-      return unlisted or (auto ~= nil and auto.again())
-    end
-    return Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
-      asked = nil
-      unlisted = false
+    -- Whether a name the last load failed to get may come at a later one:
+    -- its issuer says so ([`Acme.Auto.again`]), or it is not yet among
+    -- the map's names, as a Service's is until control lists the node as
+    -- its host, which a map after the first may do.
+    local passing = false
+    local function again(): boolean return passing end
+    -- The pairs of `wanted` (the first of the node's names where nil),
+    -- kept in `kept` (the node's state's certs/<domain> where nil).
+    local function pairs_of(wanted: string?, kept: string?, min_validity_ns?: integer): {Tls.Pair}?, string
       if self.map == nil then
         return nil, "tailnet: the node is not up: certs reads its name from the map, so bring it up first " ..
           "(node:up() in the app's lifespan)"
@@ -1601,19 +1625,19 @@ local class Node is WebTailnet.Node
         return nil, "tailnet: control gives this node no name to certify: turn on MagicDNS and " ..
           "HTTPS Certificates in the tailnet's DNS settings"
       end
-      local domain = o.domain or domains[1]!
+      local domain = wanted or domains[1]!
       local listed = false
       for _, d in ipairs(domains) do
         if d == domain then listed = true end
       end
       if not listed then
-        unlisted = true
+        passing = true
         return nil, ("tailnet: %s is none of the node's names to certify: %s"):format(domain,
           table.concat(domains, ", "))
       end
       local auto = issuers[domain]
       if auto == nil then
-        local dir = o.dir
+        local dir = kept
         local state = self.options.state
         if dir == nil and state is string then dir = state .. "/certs/" .. domain end
         if dir == nil then
@@ -1637,9 +1661,52 @@ local class Node is WebTailnet.Node
         })
         issuers[domain] = auto
       end
-      asked = auto
-      return auto.source(min_validity_ns)
-    end, { again = again, alpn = o.alpn, classical = o.classical, clients = o.clients })
+      local got, why = auto.source(min_validity_ns)
+      if got ~= nil then return got, "" end
+      if auto.again() then passing = true end
+      return nil, why
+    end
+    -- The pairs each name of `many` was last given.
+    local last: mut {string: {Tls.Pair}} = {}
+    -- Why the last load lacks a new certificate for some of `many`.
+    local lacks: string? = nil
+    return Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
+      passing = false
+      if many == nil then return pairs_of(o.domain, o.dir, min_validity_ns) end
+      -- One name after another, as tailscaled issues them.
+      local all: mut {Tls.Pair} = {}
+      local given: mut {string: {Tls.Pair}} = {}
+      local lacking: mut {string} = {}
+      for _, name in ipairs(many) do
+        local dir = o.dir
+        -- Loaded on its own first, so a name whose issuer raises or
+        -- whose pair is refused fails alone.
+        local ok, why = Tls.certs(function(least?: integer): {Tls.Pair}?, string
+          local pairs_got, trouble = pairs_of(name, if dir ~= nil then dir .. "/" .. name else nil end, least)
+          if pairs_got == nil then return nil, trouble end
+          given[name] = pairs_got
+          return pairs_got, ""
+        end):load(min_validity_ns)
+        local pairs_given = given[name]
+        if ok and pairs_given ~= nil then
+          last[name] = pairs_given
+        else
+          lacking[#lacking + 1] = name .. ": " .. why
+        end
+      end
+      for _, name in ipairs(many) do
+        local held = last[name]
+        -- One kept past its expiry would fail the load of the others.
+        if held ~= nil then
+          local usable, _ = Tls.certs(Tls.static(held)):load()
+          if usable then table.move(held, 1, #held, #all + 1, all) end
+        end
+      end
+      local why = table.concat(lacking, "; ")
+      if #all == 0 then return nil, why end
+      lacks = if #lacking > 0 then why else nil end
+      return all, ""
+    end, { again = again, lacking = function(): string? return lacks end, alpn = o.alpn, classical = o.classical, clients = o.clients })
   end
 
   --- Internal: the code of DERP region `id`; "" for 0.
