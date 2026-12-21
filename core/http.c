@@ -1428,12 +1428,12 @@ static bool crosses_origin (const char *name, size_t len) {
   return false;
 }
 
-/* Whether curl adds the header `name` (`len` bytes) on its own: a blank
- * value for one of these removes curl's. */
-static bool curl_adds (const char *name, size_t len) {
+/* Whether a blank value for the header `name` (`len` bytes) removes the
+ * one curl, or `decompress`, would add for the request. */
+static bool blank_removes (const char *name, size_t len) {
   static const char *const added[] = {
-    "Accept", "Accept-Encoding", "Connection", "Content-Length", "Content-Type",
-    "Expect", "Host", "Transfer-Encoding", "User-Agent",
+    "Accept", "Accept-Encoding", "Authorization", "Content-Length", "Content-Type",
+    "Expect", "Proxy-Authorization", "Proxy-Connection", "User-Agent",
   };
   for (size_t k = 0; k < sizeof added / sizeof added[0]; k++) {
     if (strlen(added[k]) == len && strncasecmp(name, added[k], len) == 0) return true;
@@ -1442,9 +1442,10 @@ static bool curl_adds (const char *name, size_t len) {
 }
 
 /* Appends each header in the table on the stack top to the request's
- * list as a "Name: value" line (a blank value as "Name;", which curl sends
- * empty, or as "Name:", which removes curl's own where [`curl_adds`] it), and each [`crosses_origin`] takes to the
- * list for a redirect that leaves the origin. Returns NULL, or why not when
+ * list as a "Name: value" line, and each [`crosses_origin`] takes to the
+ * list for a redirect that leaves the origin. A blank value goes as
+ * "Name:", which curl takes as removing the header, where
+ * [`blank_removes`]; otherwise as "Name;", which curl sends empty. Returns NULL, or why not when
  * memory runs out. */
 static const char *headers_build (lua_State *L, struct transfer *t) {
   lua_pushnil(L);
@@ -1452,9 +1453,10 @@ static const char *headers_build (lua_State *L, struct transfer *t) {
     size_t name_len, value_len;
     const char *name = lua_tolstring(L, -2, &name_len);
     const char *value = lua_tolstring(L, -1, &value_len);
-    bool blank = !curl_adds(name, name_len);
+    bool blank = true;
     for (size_t i = 0; i < value_len && blank; i++)
       blank = value[i] == ' ' || value[i] == '\t';
+    bool removes = blank && blank_removes(name, name_len);
     char *line = cosmic_malloc(name_len + 2 + value_len + 1);
     struct curl_slist *more = NULL;
     struct curl_slist *kept = NULL;
@@ -1463,7 +1465,7 @@ static const char *headers_build (lua_State *L, struct transfer *t) {
     if (line != NULL) {
       memcpy(line, name, name_len);
       if (blank) {
-        line[name_len] = ';';
+        line[name_len] = removes ? ':' : ';';
         line[name_len + 1] = '\0';
       } else {
         memcpy(line + name_len, ": ", 2);
