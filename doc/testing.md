@@ -703,7 +703,8 @@ A fake that only answers by its first argument needs no module of its
 own: [`Fake.reply`] places the reply fake ([`Fake.REPLY`]) with a
 table of answers. A main that does more is made of the steps of
 [`cosmic.fake.steps`], one case per first argument, as the tree's own
-fakes are.
+fakes are; the few steps only those fakes take are in
+internal/build/steps_fixture.tl.
 
 ### a command line
 

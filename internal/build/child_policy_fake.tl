@@ -9,7 +9,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Steps = require("cosmic.fake.steps")
-local own_steps = require("internal.build.own_steps")
+local steps_fixture = require("internal.build.steps_fixture")
 
 --- Each case, handed the words past its name.
 local cases: {string:function({string}): integer} = {
@@ -33,7 +33,7 @@ local cases: {string:function({string}): integer} = {
   -- Each field of /proc/self/status named.
   ["status-field"] = function(names: {string}): integer
     for _, name in ipairs(names) do
-      local stopped = own_steps.status_field(name)
+      local stopped = steps_fixture.status_field(name)
       if stopped ~= nil then return stopped end
     end
     return 0
@@ -105,18 +105,18 @@ local cases: {string:function({string}): integer} = {
   end,
   -- Its Uid, Gid and user map, then makes file `made`.
   ["ids-and-create"] = function(_: {string}): integer
-    return own_steps.status_field("Uid") or own_steps.status_field("Gid") or
+    return steps_fixture.status_field("Uid") or steps_fixture.status_field("Gid") or
       Steps.cat("/proc/self/uid_map") or Steps.create("made", "x") or 0
   end,
   -- Its Uid, directory `words[1]`'s `inside`, and `words[2]` appended to its `made`.
   ["uid-read-append"] = function(words: {string}): integer
     local dir = words[1]!
-    return own_steps.status_field("Uid") or Steps.cat(dir .. "/inside") or
+    return steps_fixture.status_field("Uid") or Steps.cat(dir .. "/inside") or
       Steps.append(dir .. "/made", words[2]!) or 0
   end,
   -- Its Uid, then sleeps `words[1]` milliseconds.
   ["uid-then-sleep"] = function(words: {string}): integer
-    return own_steps.status_field("Uid") or Steps.sleep(Steps.int(words[1]!)) or 0
+    return steps_fixture.status_field("Uid") or Steps.sleep(Steps.int(words[1]!)) or 0
   end,
   -- In directory `words[1]`: reads inside, appends more to open, reads
   -- open and third.

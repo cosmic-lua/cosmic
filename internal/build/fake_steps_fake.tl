@@ -1,9 +1,10 @@
 --- The fake of cosmic/fake/steps_test.tl, a [`cosmic.fake`] main whose
---- cases are the steps of cosmic/fake/steps.tl, one each, for the test
---- to check what each says and ends with.
+--- cases are the steps of cosmic/fake/steps.tl, and one of
+--- internal/build/steps_fixture.tl, one each, for the test to check what
+--- each says and ends with.
 
 local Steps = require("cosmic.fake.steps")
-local own_steps = require("internal.build.own_steps")
+local steps_fixture = require("internal.build.steps_fixture")
 
 local int = Steps.int
 
@@ -21,7 +22,7 @@ local cases: {string:function({string}): integer} = {
     return Steps.write_fd(int(words[1]!), words[2]!) or 0
   end,
   ["status-field"] = function(words: {string}): integer
-    return own_steps.status_field(words[1]!) or 0
+    return steps_fixture.status_field(words[1]!) or 0
   end,
   connect = function(words: {string}): integer return Steps.connect(words[1]!) or 0 end,
   ["find-writable"] = function(words: {string}): integer

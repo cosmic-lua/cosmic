@@ -3,7 +3,7 @@
 --- names the case and the rest are that case's words.
 
 local Steps = require("cosmic.fake.steps")
-local own_steps = require("internal.build.own_steps")
+local steps_fixture = require("internal.build.steps_fixture")
 local process = require("internal.cosmic.process")
 
 local int = Steps.int
@@ -21,7 +21,7 @@ local cases: {string:function({string}): integer} = {
     return Steps.print("hello") or Steps.write(dir .. "/f", "world") or
       Steps.append(dir .. "/f", "again") or Steps.cat(dir .. "/f") or Steps.mkdirs(dir .. "/d/e") or
       Steps.mkfifo(dir .. "/fifo") or Steps.mode(dir .. "/f") or Steps.list(dir .. "/d") or
-      own_steps.status_field("Seccomp") or own_steps.status_field("NoNewPrivs") or 0
+      steps_fixture.status_field("Seccomp") or steps_fixture.status_field("NoNewPrivs") or 0
   end,
   -- Sends signal `words[1]` to pid `words[2]`, or to itself.
   signal = function(words: {string}): integer
@@ -45,7 +45,7 @@ local cases: {string:function({string}): integer} = {
   end,
   rlimit = function(words: {string}): integer return Steps.rlimit(words[1]!) or 0 end,
   ["status-field"] = function(words: {string}): integer
-    return own_steps.status_field(words[1]!) or 0
+    return steps_fixture.status_field(words[1]!) or 0
   end,
   -- Prints the memory-deny-write-execute setting it is held to.
   mdwe = function(_: {string}): integer

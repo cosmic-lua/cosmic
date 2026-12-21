@@ -7,11 +7,11 @@ local Steps = require("cosmic.fake.steps")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
-local record own_steps
+local record steps_fixture
 end
 
 --- The line of /proc/self/status that field `name` starts, to stdout.
-function own_steps.status_field(name: string): integer?
+function steps_fixture.status_field(name: string): integer?
   local status, trouble = Fs.read("/proc/self/status")
   if status == nil then return Steps.fail("/proc/self/status", tostring(trouble)) end
   for line in status:gmatch("[^\n]+") do
@@ -21,7 +21,7 @@ function own_steps.status_field(name: string): integer?
 end
 
 --- `sockets <n>`, the descriptors 3 to 1023 open on a socket, to stdout.
-function own_steps.sockets_open(): integer?
+function steps_fixture.sockets_open(): integer?
   local count = 0
   for fd = 3, 1023 do
     -- fstat raises for the retained artifact descriptor, which is no socket.
@@ -35,7 +35,7 @@ function own_steps.sockets_open(): integer?
 end
 
 --- Swaps the names of `a` and `b` with each other, without end.
-function own_steps.flip(a: string, b: string): integer
+function steps_fixture.flip(a: string, b: string): integer
   while true do
     local _, _ = sys.rename(a, a .. ".t")
     local _, _ = sys.rename(b, a)
@@ -43,4 +43,4 @@ function own_steps.flip(a: string, b: string): integer
   end
 end
 
-return own_steps
+return steps_fixture

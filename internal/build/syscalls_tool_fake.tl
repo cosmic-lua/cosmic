@@ -4,7 +4,7 @@
 
 local Fs = require("cosmic.fs")
 local Steps = require("cosmic.fake.steps")
-local own_steps = require("internal.build.own_steps")
+local steps_fixture = require("internal.build.steps_fixture")
 local sys = require("cosmic.sys")
 
 local int = Steps.int
@@ -39,7 +39,7 @@ local cases: {string:function({string}): integer} = {
       either(function(): integer? return Steps.present("out/f") end, "outside-seen", "outside-absent") or
       Steps.cat(real .. "/f") or Steps.print("") or
       unless(function(): integer? return Steps.write("link/g", "x") end, "read-only") or
-      Steps.write("w/f", "w") or Steps.cat("w/f") or own_steps.status_field("CapEff") or
+      Steps.write("w/f", "w") or Steps.cat("w/f") or steps_fixture.status_field("CapEff") or
       unless(function(): integer?
         return Steps.present("/proc/self/net/dev") or Steps.grep_count("/proc/self/net/dev", ":")
       end, "1") or 0
@@ -56,13 +56,13 @@ local cases: {string:function({string}): integer} = {
   -- Its ids, capabilities, user map and mounts, each section named, and
   -- the Uid that program `words[1]`, a setuid copy of this fake, runs as.
   ids = function(words: {string}): integer
-    return own_steps.status_field("Uid") or own_steps.status_field("Gid") or own_steps.status_field("Groups") or
-      own_steps.status_field("CapEff") or Steps.print("uid_map") or Steps.cat("/proc/self/uid_map") or
+    return steps_fixture.status_field("Uid") or steps_fixture.status_field("Gid") or steps_fixture.status_field("Groups") or
+      steps_fixture.status_field("CapEff") or Steps.print("uid_map") or Steps.cat("/proc/self/uid_map") or
       Steps.print("mountinfo") or Steps.cat("/proc/self/mountinfo") or Steps.print("setuid") or
       Steps.run({ words[1]!, "status-field", "Uid" }) or 0
   end,
   ["status-field"] = function(words: {string}): integer
-    return own_steps.status_field(words[1]!) or 0
+    return steps_fixture.status_field(words[1]!) or 0
   end,
   -- Says `first` where `words[1]` is there, then `last` where `words[2]` is.
   ["first-and-last"] = function(words: {string}): integer
@@ -79,13 +79,13 @@ local cases: {string:function({string}): integer} = {
   end,
   -- Its pid, as its /proc says, and that /proc's mounts.
   ["pid-and-mounts"] = function(_: {string}): integer
-    return own_steps.status_field("Pid") or Steps.cat("/proc/self/mountinfo") or 0
+    return steps_fixture.status_field("Pid") or Steps.cat("/proc/self/mountinfo") or 0
   end,
   -- Its pid; whether it killed pid `words[1]`, outside it, and sees it;
   -- its init's name and what its /proc lists.
   outside = function(words: {string}): integer
     local pid = words[1]!
-    return own_steps.status_field("Pid") or
+    return steps_fixture.status_field("Pid") or
       either(function(): integer? return Steps.signal("KILL", int(pid)) end, "killed", "spared") or
       either(function(): integer? return Steps.present("/proc/" .. pid) end, "seen", "unseen") or
       Steps.cat("/proc/1/comm") or Steps.list("/proc") or 0
