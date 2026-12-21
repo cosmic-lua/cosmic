@@ -135,6 +135,8 @@ local record Options
   --- Serve both protocols at one listener, as a relay on the host's
   --- loopback does: `http` and `socks` are then its one address.
   mixed?: boolean
+  routed?: {string}
+  route?: Relay.Route
 end
 
 --- A running relay and what a test needs of it.
@@ -172,7 +174,7 @@ local function start(tmp: string, opts: Options): Rig
   local spec: Relay.Spec = {
     http = http, socks = socks, mixed = if mixed ~= nil then { mixed } else nil end, grants = opts.grants, upstream = opts.upstream,
     timeouts = opts.timeouts, limits = opts.limits, tls_ports = opts.tls_ports,
-    resolve = resolve, own_addresses = opts.own_addresses, token = opts.token,
+    resolve = resolve, own_addresses = opts.own_addresses, token = opts.token, routed = opts.routed, route = opts.route,
     log = function(line: string)
       rig.log[#rig.log + 1] = line
     end,
@@ -1932,5 +1934,60 @@ local function test_authenticating_has_its_own_short_wait_and_the_request_its_ow
     assert(Fixture.read_exact(late, 10):byte(2) == 0, "the request has the head wait")
     local _, _ = late:close()
     finish(rig, server)
+  end)
+end
+
+--- A routed target is handed to `route` once a grant allows it, as the
+--- request named it: never resolved, never given to `connect`. One no
+--- grant allows is refused, routed or not, and a route's failure is the
+--- program's.
+local function test_a_routed_target_goes_to_the_route_once_granted(tmp: string)
+  Poll.run(function()
+    local server = origin(echo)
+    local asked: mut {string} = {}
+    local rig = start(tmp, {
+      grants = { "db.tail1234.ts.net:5432", "100.64.0.9:5432", "down.tail1234.ts.net:5432" },
+      routed = { "db.tail1234.ts.net:5432", "100.64.0.9:*", "nope.tail1234.ts.net:5432", "down.tail1234.ts.net:5432" },
+      route = function(host: string, port: integer, timeout_ns: integer): Net.Conn?, string
+        local seen = host .. " " .. tostring(port)
+        asked[#asked + 1] = seen
+        assert(timeout_ns == Clock.seconds(10), "the connect timeout is the route's")
+        if host == "down.tail1234.ts.net" then return nil, "Connection refused" end
+        local conn, why = Net.connect(server.address, { timeout_ns = timeout_ns })
+        if conn == nil then return nil, tostring(why) end
+        return conn, ""
+      end,
+    })
+    local conn, head = connect_to(rig, "db.tail1234.ts.net:5432")
+    assert(status_line(head) == "HTTP/1.1 200 Connection established", head)
+    assert(conn:write("hi"))
+    assert(Fixture.read_exact(conn, 2) == "hi")
+    local _, _ = conn:close()
+    local literal, literal_head = connect_to(rig, "100.64.0.9:5432")
+    assert(status_line(literal_head) == "HTTP/1.1 200 Connection established", literal_head)
+    local _, _ = literal:close()
+    local _, refused = connect_to(rig, "nope.tail1234.ts.net:5432")
+    assert(status_line(refused):find("403 not granted", 1, true), refused)
+    local _, down = connect_to(rig, "down.tail1234.ts.net:5432")
+    assert(status_line(down):find("502", 1, true) and down:find("routed by the sandbox's starter", 1, true), down)
+    assert(table.concat(asked, ",") == "db.tail1234.ts.net 5432,100.64.0.9 5432,down.tail1234.ts.net 5432",
+      table.concat(asked, ","))
+    assert(#rig.asked == 0, "connect was asked for " .. table.concat(rig.asked, ","))
+    assert(#lines_with(rig, "allowed routed by the sandbox's starter") == 2, table.concat(rig.log, "\n"))
+    finish(rig, server)
+  end)
+end
+
+--- `routed` with no `route` is no spec.
+local function test_routed_needs_a_route()
+  Poll.run(function()
+    local listener = listen_here()
+    Test.raises(function()
+      local _ = Relay.start({ http = listener, grants = {}, routed = { "a.test:1" },
+        connect = function(_: string, _: integer, _: integer): Net.Conn?, string
+          return nil, "no"
+        end })
+    end, "spec.routed needs spec.route")
+    local _, _ = listener:close()
   end)
 end

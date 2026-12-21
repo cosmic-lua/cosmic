@@ -84,6 +84,14 @@ local record relay_config
     --- listener on the host's loopback is one every user of the host can
     --- reach.
     mut token?: string
+    --- The targets the relay's starter connects to for it, among
+    --- `grants` ([`internal.cosmic.relay_server`]'s `routed`), asked over
+    --- the channel at `route_fd` ([`internal.cosmic.relay_route`]); nil
+    --- for none.
+    mut routed?: {string}
+    --- The descriptor of the relay's end of that channel, from 3; given
+    --- with `routed` and only with it.
+    mut route_fd?: integer
   end
 
   --- What the relay's starter, [`Child.start`], makes for it before the
@@ -349,6 +357,7 @@ end
 --- given more than once (a list).
 local FIELDS <const>: {string: boolean} = {
   grants = true, own_addresses = true, name_servers = true, log = false, listeners = false, token = false,
+  routed = true, route_fd = false,
   ["upstream.host"] = false, ["upstream.port"] = false, ["upstream.authorization"] = false,
   ["upstream.no_proxy"] = true, ["upstream.addresses"] = true,
 }
@@ -390,6 +399,9 @@ function relay_config.encode(config: relay_config.Config): string
   if listeners ~= nil then add_one(out, "listeners", tostring(listeners)) end
   local token = config.token
   if token ~= nil then add_one(out, "token", token) end
+  local routed, route_fd = config.routed, config.route_fd
+  if routed ~= nil then add_list(out, "routed", routed) end
+  if route_fd ~= nil then add_one(out, "route_fd", tostring(route_fd)) end
   local up = config.upstream
   if up ~= nil then
     add_one(out, "upstream.host", up.host)
@@ -533,6 +545,17 @@ function relay_config.decode(text: string): relay_config.Config?, string
     local listeners = integer_of(listeners_text, 1, 2)
     if listeners == nil then return nil, "listeners is not 1 or 2" end
     config.listeners = listeners
+  end
+  local routed, routed_why = list_of(query, "routed", false)
+  if routed == nil and routed_why ~= "" then return nil, routed_why end
+  local route_fd_text = one_of(query, "route_fd")
+  if (routed == nil) ~= (route_fd_text == nil) then
+    return nil, "routed and route_fd are given together or not at all"
+  end
+  if route_fd_text ~= nil then
+    local route_fd = integer_of(route_fd_text, 3, 64)
+    if route_fd == nil then return nil, "route_fd is not a descriptor from 3 to 64" end
+    config.routed, config.route_fd = routed, route_fd
   end
   return config, ""
 end

@@ -21,7 +21,10 @@
 ---    A host that is an IP address is refused unless a grant names that
 ---    address and port literally ([`cosmic.relay.address`]'s `granted`),
 ---    whatever the address is. Nothing is resolved before this passes.
---- 3. A name is resolved once, right now, with no cache, within the
+--- 3. A target the spec's `routed` matches is handed to its `route`, which
+---    the sandbox's starter answers ([`internal.cosmic.relay_route`]): no
+---    lookup, no upstream, and steps 3 and 4 are its. Any other
+---    name is resolved once, right now, with no cache, within the
 ---    `resolve` timeout, as written: the sandbox's relay asks the name
 ---    servers its starter read, under no `search` domain, so a grant
 ---    names the fully qualified host. The addresses
@@ -136,6 +139,12 @@ local record Relay
   --- [`Net.connect`] of the address.
   type Connect = function(address: string, port: integer, timeout_ns: integer): Net.Conn?, string
 
+  --- Connects to a routed target the relay has checked, `host` as the
+  --- request named it (a name, or a numeric address without brackets),
+  --- waiting at most `timeout_ns`: the connection, or nil and why. The
+  --- sandbox's asks its starter ([`internal.cosmic.relay_route`]).
+  type Route = function(host: string, port: integer, timeout_ns: integer): Net.Conn?, string
+
   --- How long each wait may last, in nanoseconds; a nil field takes its
   --- default.
   record Timeouts
@@ -189,6 +198,14 @@ local record Relay
     grants: {string}
     --- How a connection is made.
     connect: Connect
+    --- The targets whose connections `route` makes, not `connect`: a
+    --- request one of them matches, as a grant matches it, is handed to
+    --- `route` once `grants` allow it, and is neither resolved nor sent
+    --- through the upstream. A target here that no grant allows is never
+    --- reached. Nil or empty for none.
+    routed?: {string}
+    --- What makes a routed target's connection; needed with `routed`.
+    route?: Route
     --- The resolver's options ([`Net.ResolveOptions`]): `servers` and
     --- `hosts_file`, which are the trusted caller's own; nil for the
     --- system's. Its `timeout_ns` is [`Timeouts.resolve`]'s.
@@ -358,6 +375,8 @@ end
 local record Running
   spec: Relay.Spec
   names: {NameGrant}
+  --- The routed targets that match names.
+  routed_names: {NameGrant}
   own: {{integer}}
   timeouts: HeldTimeouts
   limits: HeldLimits
@@ -1163,7 +1182,20 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
   local far: Net.Conn
   local first = ""
   local how: string
-  if through == nil then
+  local route = run.spec.route
+  local routed = route ~= nil and (if req.kind == "name" then name_granted(run.routed_names, req.host, req.port)
+    else Address.granted(req.host, req.port, run.spec.routed or {}) end)
+  if routed and route ~= nil then
+    -- The starter connects: no lookup and no upstream, which know nothing
+    -- of what it routes to (a tailnet peer, another sandbox).
+    local conn, trouble = route(req.host, req.port, run.timeouts.connect)
+    if conn == nil then
+      reject(connect_failure(shown .. " (routed by the sandbox's starter)", trouble), true)
+      return
+    end
+    run.live[id] = { client, conn }
+    far, how = conn, "routed by the sandbox's starter"
+  elseif through == nil then
     local found = address_of(run, req.host, req.kind, req.port)
     local refused = found.refused
     if refused ~= nil then
@@ -1346,9 +1378,12 @@ function Relay.start(spec: Relay.Spec): Relay.Serving
   end
   local logger = Log.new("relay")
   local names, notes = name_grants(spec.grants)
+  local routed = spec.routed or {}
+  if #routed > 0 and spec.route == nil then error("relay: spec.routed needs spec.route", 2) end
+  local routed_names, _ = name_grants(routed)
   local spec_token = spec.token
   local run: Running = {
-    spec = spec, names = names, own = Address.own_addresses(spec.own_addresses or {}), timeouts = timeouts,
+    spec = spec, names = names, routed_names = routed_names, own = Address.own_addresses(spec.own_addresses or {}), timeouts = timeouts,
     limits = limits, tls_ports = tls, token_digest = if spec_token ~= nil then Hash.sha256(spec_token) else nil end,
     log = function(line: string)
       -- A line carries what the program chose (a refused version, a resolver's
