@@ -152,6 +152,9 @@ local function test_what_it_will_not_assert_is_refused()
   refused('{"$defs":{"a":{"$anchor":"x"}},"allOf":[{"properties":{"default":{"$anchor":"x"}}}]}', "is anchored at")
   refused('{"$defs":{"a":{"$anchor":"x"}},"allOf":[{"properties":{"$anchor":{"$anchor":"x"}}}]}', "is anchored at")
   holds('{"$defs":{"default":{"$anchor":"x","type":"string"}},"$ref":"#x"}', { '"s"' }, { "1" })
+  holds('{"$defs":{"a":{"type":"integer"}},"definitions":{"a":{"$anchor":"x","type":"string"}},"$ref":"#x"}',
+    { '"s"' }, { "1" })
+  holds('{"$defs":{"a/b~":{"$anchor":"x","type":"string"}},"$ref":"#x"}', { '"s"' }, { "1" })
   refused("1", "must be an object, true or false")
   assert(JsonSchema.compile(decoded('{"title":"t","description":"d","format":"email","x-mcp-header":"H",' ..
       '"default":1,"examples":[1],"$id":"https://example.com/s","$schema":"https://json-schema.org/draft/2020-12/schema"}')))
