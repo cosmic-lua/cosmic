@@ -449,6 +449,16 @@ static int config_new (lua_State *L, bool client, int pairs_arg, int count,
    * handshake CPU with a P-256 certificate. */
   SSL_CTX_set_options(c->ctx, SSL_OP_NO_TICKET);
   SSL_CTX_set_session_cache_mode(c->ctx, SSL_SESS_CACHE_OFF);
+  /* Each read of the transport (the socket, or what a memory session
+   * was fed) takes what has come, up to a buffer of 16704 bytes, not a
+   * record's 5-byte header and then its body: one recv for the records
+   * a flight or a request brings, where there were two for each. The
+   * buffer is allocated for a read and goes once it is read through, so
+   * an idle session holds none. The library answers WANT_READ only once
+   * the transport is empty, and internal/cosmic/connection.tl waits on
+   * the socket only after such an answer, so no record it holds is left
+   * waiting. */
+  SSL_CTX_set_read_ahead(c->ctx, 1);
   /* A write takes what one record holds, and is called again with the
    * same bytes, which may have moved, where it waited. */
   SSL_CTX_set_mode(c->ctx, SSL_MODE_ENABLE_PARTIAL_WRITE |
@@ -742,7 +752,8 @@ static struct session *checked_session (lua_State *L) {
   }
   s->failure = 0;
   /* A memory session's peer is gone once what was fed before
-   * `feed_end` is read, as a socket's is at recv's 0. */
+   * `feed_end` is taken from its BIO (into the library's read-ahead
+   * buffer, perhaps unread), as a socket's is at recv's 0. */
   s->peer_gone = s->ended && BIO_pending(s->in) == 0;
   ERR_clear_error();
   return s;
@@ -1014,8 +1025,16 @@ static int session_read (lua_State *L) {
   unsigned char data[16384];
   int want = max < (lua_Integer)sizeof data ? (int)max : (int)sizeof data;
   int got = SSL_read(s->ssl, data, want);
-  if (got <= 0 && s->peer_gone &&
-      SSL_get_error(s->ssl, got) != SSL_ERROR_ZERO_RETURN) {
+  int error = got <= 0 ? SSL_get_error(s->ssl, got) : SSL_ERROR_NONE;
+  uint32_t code = ERR_peek_last_error();
+  /* A record the library held whole, read ahead before the end, that
+   * fails on its own (a bad record, a fatal alert) says why itself. */
+  bool own_failure = error == SSL_ERROR_SSL &&
+                     !(ERR_GET_LIB(code) == ERR_LIB_SSL &&
+                       ERR_GET_REASON(code) ==
+                           SSL_R_UNEXPECTED_EOF_WHILE_READING);
+  if (got <= 0 && s->peer_gone && error != SSL_ERROR_ZERO_RETURN &&
+      !own_failure) {
     /* A TCP end alone is no TLS end: an attacker can cut the socket
      * where a close_notify cannot be forged, so what came may be cut
      * short. Failed, not ended, so a caller cannot take it for one. */
