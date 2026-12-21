@@ -1,4 +1,5 @@
 local Array = require("cosmic.array")
+local Bench = require("cosmic.bench")
 local Defer = require("cosmic.defer")
 local support = require("internal.build.test_support_fixture")
 local Poll = require("cosmic.poll")
@@ -1944,4 +1945,26 @@ local function test_clock_sleep_in_a_task_takes_a_span_longer_than_a_delay_does(
     local _, _ = task:join()
   end)
   assert(why_ended == "cancelled", why_ended)
+end
+
+--- 2,000 tasks each wait on one notifier with its own timeout, which the run keeps in its timer heap, and are
+--- woken by a notify: the heap takes every push, then drops the waits woken.
+local function bench_timer_heap_2000_waits(b: Bench.B)
+  local TASKS <const> = 2000
+  for _ = 1, b.n do
+    Poll.run(function()
+      local n = Poll.notifier()
+      local tasks: mut {Poll.Task} = {}
+      for i = 1, TASKS do
+        tasks[i] = Poll.spawn(function()
+          local _, _ = n:wait(Clock.seconds(10) + (i * 7919) % TASKS)
+        end)
+      end
+      local _, _ = Poll.notifier():wait(Clock.ms(1))
+      n:notify_all()
+      for _, task in ipairs(tasks) do
+        assert(task:join())
+      end
+    end)
+  end
 end
