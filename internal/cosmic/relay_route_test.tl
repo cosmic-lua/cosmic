@@ -108,8 +108,9 @@ local function test_a_malformed_request_is_refused()
     end)
     local ends = assert(raw.pair())
     local mine, theirs = assert(ends[1]), assert(ends[2])
+    -- Held until answered, as Route.ask holds its own (macOS shuts a
+    -- socket in flight that no process holds).
     assert(raw.sendfds(relay:fd(), { theirs:fd() }))
-    assert(theirs:close())
     local _, _ = require("cosmic.sys").write(mine:fd(), "db 99999 1\n")
     assert(Poll.readable(mine:fd(), Clock.seconds(5)))
     local answer = ""
@@ -120,6 +121,7 @@ local function test_a_malformed_request_is_refused()
       answer = answer .. data
     end
     assert(answer == "no route: the request is malformed\n", answer)
+    assert(theirs:close())
     assert(mine:close())
     assert(relay:close())
     assert(serving:join())
@@ -146,13 +148,14 @@ local function test_a_blocking_or_foreign_end_holds_nothing()
     local silent, blocking = assert(held[1]), assert(held[2])
     assert(sys.set_nonblocking(blocking:fd(), false))
     assert(raw.sendfds(relay:fd(), { blocking:fd() }))
-    assert(blocking:close())
     local pipe = assert(sys.pipe())
     assert(sys.set_nonblocking(pipe.reader, true))
     assert(raw.sendfds(relay:fd(), { pipe.writer }))
     local conn = Connection.new(assert(Route.ask(relay:fd(), "db", 5432, Clock.seconds(5))), nil)
     assert(conn:write("ping"))
     assert(exactly(conn, 4) == "ping")
+    -- The starter took the blocking end before the request after it.
+    assert(blocking:close())
     -- The pipe's end was closed: its reader sees the end.
     assert(sys.close(pipe.writer))
     assert(Poll.readable(pipe.reader, Clock.seconds(5)))
@@ -187,6 +190,48 @@ local function test_a_routed_connection_idles_past_the_dial_timeout()
     assert(Clock.sleep(Clock.ms(600)))
     assert(conn:write("late"))
     assert(exactly(conn, 4) == "late")
+    local _, _ = conn:close()
+    assert(relay:close())
+    assert(serving:join())
+    assert(starter:close())
+    server:cancel()
+    assert(listener:close())
+  end)
+end
+
+--- An end in flight outlives the kernel's sweep of descriptors in
+--- flight: the relay holds it until the starter answers. macOS shuts a
+--- socket that a message carries and no process holds, once any closed
+--- unix socket starts that sweep; here the starter takes the end only
+--- after many sockets were closed.
+local function test_an_end_in_flight_outlives_a_sweep()
+  Poll.run(function()
+    local listener, server = echo_server()
+    local channel = assert(raw.pair())
+    local starter, relay = assert(channel[1]), assert(channel[2])
+    local asked: raw.Socket? = nil
+    local asked_why = ""
+    local asking = Poll.spawn(function()
+      asked, asked_why = Route.ask(relay:fd(), "db", 5432, Clock.seconds(5))
+    end)
+    -- The request is sent before the starter serves: churn closes.
+    assert(Clock.sleep(Clock.ms(20)))
+    for _ = 1, 32 do
+      local churn = assert(raw.pair())
+      assert(assert(churn[1]):close())
+      assert(assert(churn[2]):close())
+    end
+    assert(Clock.sleep(Clock.ms(100)))
+    local serving = Poll.spawn(function()
+      Route.serve(starter:fd(), function(_: string, _: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+        return connected(listener.address, timeout_ns)
+      end)
+    end)
+    assert(asking:join())
+    assert(asked ~= nil, asked_why)
+    local conn = Connection.new(asked!, nil)
+    assert(conn:write("swept"))
+    assert(exactly(conn, 5) == "swept")
     local _, _ = conn:close()
     assert(relay:close())
     assert(serving:join())
