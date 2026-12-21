@@ -27,6 +27,12 @@
 /* Opens the table as the raw [`internal.cosmic.socket`] module. */
 int cosmic_open_socket (lua_State *L);
 
+/* Pushes a Socket that owns `fd`, a connected stream socket another part
+ * of the core made (core/http.c's `dial` ends): the collector, `close`
+ * or `<close>` closes it from then on. Raises when memory runs out,
+ * leaving `fd` the caller's to close. */
+void cosmic_socket_push (lua_State *L, int fd);
+
 #endif
 
 /* Entries, as core/syscalls.h's are: X-macros core/socket.c expands
@@ -204,6 +210,14 @@ COSMIC_SYSCALL(accept, 1);
 COSMIC_SYSCALL(adopt, 1);
 
 /*
+ * --- Makes a pair of unix stream sockets connected to each other, each closed on exec and nonblocking, with no socket file: what one end writes the other reads. One end's descriptor passed to another process with `sendfds` connects that process to whoever keeps the other.
+ * ---@return {Socket}|nil pair the two ends, or nil on failure
+ * ---@return string error what went wrong, when pair is nil
+ * ---@return integer errno the error number, when pair is nil
+ */
+COSMIC_SYSCALL(pair, 0);
+
+/*
  * --- Starts connecting a new stream socket to an address, waiting for nothing: a caller waits until the socket is writable ([`Poll.writable`]) and then asks `connected`. It returns the socket once connected or while a TCP connection is being made. A unix one connects or fails at once: ECONNREFUSED where nothing listens at a socket file, ENOENT where there is no file, and, where its listener's backlog is full, EAGAIN on Linux and ECONNREFUSED on macOS, which cannot tell a busy listener from none; a caller that would wait for room asks again. Any other failure of the connect itself is returned at once, EAGAIN included (Linux's where it has no local port or other resource for the connection). A unix path too long to connect to whole is connected to from its directory, and raises where the process cannot return to its working directory after.
  * ---@param address Address where to connect
  * ---@return Socket|nil socket the socket, connected or connecting, closed on exec and nonblocking, or nil on failure
@@ -222,7 +236,7 @@ COSMIC_SYSCALL(start, 1);
 COSMIC_SYSCALL(connected, 1);
 
 /*
- * --- Sends what of `data` the socket takes now, from byte `from` through byte `to`, so a caller sending the rest after a partial send, or a span of a larger string, copies none of it. A peer that has gone fails with EPIPE rather than raising SIGPIPE.
+ * --- Sends what of `data` the socket takes now, from byte `from` through byte `to`, so a caller sending the rest after a partial send, or a span of a larger string, copies none of it. Never waits, even on a blocking socket (MSG_DONTWAIT). A peer that has gone fails with EPIPE rather than raising SIGPIPE.
  * ---@param fd integer the connected descriptor
  * ---@param data string the bytes to send
  * ---@param from? integer the first byte to send, from 1 (the default) to one past the last; any other raises
@@ -232,6 +246,25 @@ COSMIC_SYSCALL(connected, 1);
  * ---@return integer errno the error number, when sent is nil
  */
 COSMIC_SYSCALL(send, 4);
+
+/*
+ * --- Takes what has arrived on a connected stream socket, at most max_bytes bytes, without waiting even on a blocking socket (MSG_DONTWAIT): a socket another process handed over, which it may have left blocking, cannot hold this process's thread.
+ * ---@param fd integer the connected stream descriptor
+ * ---@param max_bytes integer the most bytes to take, from 1 to 65536
+ * ---@return string|nil data what arrived, "" once the peer has ended what it sends, or nil on failure: EAGAIN when nothing has arrived
+ * ---@return string error what went wrong, when data is nil
+ * ---@return integer errno the error number, when data is nil
+ */
+COSMIC_SYSCALL(recv, 2);
+
+/*
+ * --- Checks that a descriptor another process handed over is a Unix stream socket, and on macOS keeps a send to it from raising SIGPIPE (SO_NOSIGPIPE), which a socket made elsewhere need not have set. A non-Unix socket fails EAFNOSUPPORT, another socket kind EPROTOTYPE, and no socket ENOTSOCK.
+ * ---@param fd integer the handed-over descriptor
+ * ---@return boolean ok false when it is no Unix stream socket or the option cannot be set
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(unix_stream, 1);
 
 /*
  * --- Sends a batch of descriptor copies over a Unix stream socket. The caller retains ownership of its descriptors. The channel carries only batches sent with this call: one NUL marker byte and SCM_RIGHTS ancillary data per batch. A retained artifact descriptor or an alias of it raises. A closed descriptor fails EBADF; a non-Unix channel fails EAFNOSUPPORT, and another socket kind fails EPROTOTYPE. A peer gone fails EPIPE without SIGPIPE.
@@ -318,7 +351,8 @@ COSMIC_SYSCALL(shutdown, 2);
  * ---@class Lookup: userdata
  * ---@field step fun(self:Lookup,fds:{integer}|nil,events:{integer}|nil):boolean,{integer},{integer},integer hands c-ares what the caller found (`fds` and `events` pair, each event word poll's bits, a hang-up or an error reading as readable), runs its timers, and returns whether the lookup is done, the descriptors c-ares watches, the events it wants of each (poll's `POLLIN` and `POLLOUT` bits), how many milliseconds it may wait before it needs a call again (-1 for no timer, and once done). Raises for fds and events that do not pair.
  * ---@field wait fun(self:Lookup,timeout_ms:integer):boolean,string,integer waits at most `timeout_ms` (-1 for no limit beyond a tenth of a second) for a descriptor c-ares watches or its timer, then hands it what happened: true, or false, what went wrong and the error number: EINTR where a `Signal.guard` caught a signal. It returns after one slice, done or not, and listing nothing; `step` reports where the lookup is
- * ---@field result fun(self:Lookup):{Resolved}|nil,string,integer what the lookup found once a step said it is done, as `lookup` lists the errors; a lookup not done is ETIMEDOUT
+ * ---@field result fun(self:Lookup):{Resolved}|nil,string,integer what a lookup of addresses found once a step said it is done, as `lookup` lists the errors; a lookup not done is ETIMEDOUT. Raises for a lookup of records
+ * ---@field answer fun(self:Lookup):string|nil,string,integer the response a lookup of records ended with once a step said it is done, a whole DNS message as c-ares writes it again from what it read, or nil, why and the error number as `result` lists them: "name has no record of that type" (RESOLVE_NODATA) where the name has none, "name server failed" (RESOLVE_FAILED) for a response c-ares could not read; a lookup not done is ETIMEDOUT. Raises for a lookup of addresses
  * ---@field incomplete fun(self:Lookup):string|nil,string,integer the family, "ipv4" or "ipv6", whose query failed (other than by having no such name or no address) while the other's did not, then why and the error number as `result` lists them; nil where none or both did, for a lookup not `complete`, a name the hosts file holds, a numeric address, or before the lookup is done
  * ---@field close fun(self:Lookup) ends the lookup; nothing once closed
  * ---@field __close fun(self:Lookup) ends it as `close` does
@@ -331,11 +365,12 @@ COSMIC_SYSCALL(shutdown, 2);
  * ---@param servers? string name servers to ask in place of the system's, as c-ares writes them: `host[:port]`, an IPv6 host in brackets before its port, comma-separated; a malformed list fails EINVAL
  * ---@param hosts? string a hosts file to read in place of the system's
  * ---@param complete? boolean ask each family in a query of its own, so that `incomplete` can name one that failed, and the name as written, under no search domain (each family would walk them on its own, and could answer under another); its addresses are listed IPv4 first
+ * ---@param record_type? integer ask the name's records of this type, 1 to 65535, of the internet class, in one query, in place of its addresses: the lookup has an `answer`, not a `result`. Its name is asked under the search domains as an address's is; the hosts file, `complete` and a numeric address's shortcut do not apply. A type out of range raises
  * ---@return Lookup|nil lookup the lookup, or nil on failure
  * ---@return string error what went wrong, when lookup is nil
  * ---@return integer errno the error number, when lookup is nil: `RESOLVE_` codes and errnos as `Lookup.result` lists them, ENOMEM, or EINVAL for a name or server list c-ares refuses
  */
-COSMIC_SYSCALL(lookup, 5);
+COSMIC_SYSCALL(lookup, 6);
 
 /*
  * --- The name servers the system's configuration names, as c-ares reads it for `resolve` (resolv.conf; on macOS, the system's DNS configuration first), in its order: c-ares's own list, `host:port` comma-separated, an IPv6 host in brackets, a link-local one followed by `%` and its interface, and a server whose TCP port differs from its UDP one written as a `dns://` URI with a `tcpport` query. With none configured, c-ares's default, 127.0.0.1:53.

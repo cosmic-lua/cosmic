@@ -1,0 +1,245 @@
+--- [`Http.Options.dial`]: requests whose connections are a
+--- [`cosmic.netstack`] stack's, to cosmic's HTTP server on another stack
+--- joined back to back with it, in plain HTTP and over TLS. The TLS
+--- fixtures are testdata/tls's; its README says how they were made.
+
+local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Http = require("cosmic.http")
+local Net = require("cosmic.net")
+local Netstack = require("cosmic.netstack")
+local Poll = require("cosmic.poll")
+local Server = require("cosmic.http.server")
+local Stream = require("cosmic.stream")
+local Test = require("cosmic.test")
+local Tls = require("cosmic.tls")
+
+Test.policy{ grants = { { path = "testdata/tls", letters = "r" } } }
+
+--- The fixture `name` of testdata/tls.
+local function fixture(name: string): string
+  return (assert(Fs.read("testdata/tls/" .. name)))
+end
+
+--- Two stacks, each sending to the other, at addresses of their own.
+local function pair(): Netstack.Stack, Netstack.Stack
+  local a, b: Netstack.Stack?, Netstack.Stack? = nil, nil
+  local made_a = assert(Netstack.new({
+    addresses = { "100.64.1.1" },
+    output = function(packet: string) assert(b):input(packet) end,
+  }))
+  local made_b = assert(Netstack.new({
+    addresses = { "100.64.1.2" },
+    output = function(packet: string) assert(a):input(packet) end,
+  }))
+  a, b = made_a, made_b
+  return made_a, made_b
+end
+
+--- What a test asks of the server and the client.
+local record Setup
+  --- The ports of b to serve at.
+  ports: {integer}
+  --- Serves HTTPS with A's pair (localhost, *.a.test) when set.
+  tls?: boolean
+  handle: function(req: Server.Request): Server.Reply
+  --- Runs in a task once the server is up, with a's stack.
+  client: function(a: Netstack.Stack)
+end
+
+--- Serves `setup.handle` at each of `setup.ports` of b, and runs
+--- `setup.client` in a task of the same run; stops all once it returns.
+local function served(setup: Setup)
+  local a, b = pair()
+  local listening: mut {Netstack.Listener} = {}
+  for _, port in ipairs(setup.ports) do
+    listening[#listening + 1] = assert(b:listen(port))
+  end
+  local certs: Tls.Certs? = nil
+  if setup.tls == true then
+    local made = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+    assert(made:load())
+    certs = made
+  end
+  local said: mut {string} = {}
+  assert(Server.serve({
+    listening = listening,
+    tls = certs,
+    handle = setup.handle,
+    on_error = function(trouble: string) said[#said + 1] = trouble end,
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function() a:run() end)
+      Poll.spawn(function() b:run() end)
+      Poll.spawn(function()
+        setup.client(a)
+        server:stop()
+        a:close()
+        b:close()
+      end)
+    end,
+  }))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+--- A `dial` that reaches b through `a`, for any host, noting each
+--- host and port it was asked for in `asked`.
+local function to_b(a: Netstack.Stack, asked: mut {string}): function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+  return function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+    local line = host .. ":" .. tostring(port)
+    asked[#asked + 1] = line
+    return a:dial("100.64.1.2", port, { timeout_ns = Clock.seconds(10) })
+  end
+end
+
+local function test_a_request_goes_over_a_dialed_stack_connection()
+  local asked: mut {string} = {}
+  local seen: mut {string} = {}
+  local big = string.rep("0123456789abcdef", 64 * 1024)
+  served({
+    ports = { 80 },
+    handle = function(req: Server.Request): Server.Reply
+      local line = req.method .. " " .. req.path .. " " .. tostring(req.headers["host"]) .. " " .. assert(req.peer).host!
+      seen[#seen + 1] = line
+      if req.path == "/big" then return { status = 200, body = big } end
+      local body = assert(Stream.read_all(req.body))
+      return { status = 200, headers = { ["Content-Type"] = "text/plain" }, body = "got " .. tostring(#body) }
+    end,
+    client = function(a: Netstack.Stack)
+      local got = assert(Http.request("POST", "http://peer.test/echo",
+        { timeout_ns = Clock.seconds(20), body = big, dial = to_b(a, asked) }))
+      assert(got.status == 200 and got.body == "got " .. tostring(#big), got.body)
+      local whole = assert(Http.get("http://peer.test/big", { timeout_ns = Clock.seconds(20), dial = to_b(a, asked) }))
+      assert(whole.status == 200 and whole.body == big, tostring(#whole.body))
+    end,
+  })
+  assert(table.concat(asked, ",") == "peer.test:80,peer.test:80", table.concat(asked, ","))
+  assert(table.concat(seen, ",") == "POST /echo peer.test 100.64.1.1,GET /big peer.test 100.64.1.1",
+    table.concat(seen, ","))
+end
+
+local function test_a_followed_redirect_dials_the_host_and_port_it_names()
+  local asked: mut {string} = {}
+  served({
+    ports = { 80, 8080 },
+    handle = function(req: Server.Request): Server.Reply
+      if req.path == "/old" then
+        return { status = 302, headers = { Location = "http://[fd7a:115c:a1e0::9]:8080/new" } }
+      end
+      return { status = 200, body = "new at " .. tostring(req.headers["host"]) }
+    end,
+    client = function(a: Netstack.Stack)
+      local got = assert(Http.get("http://first.test/old", { timeout_ns = Clock.seconds(20), dial = to_b(a, asked) }))
+      assert(got.status == 200 and got.body == "new at [fd7a:115c:a1e0::9]:8080", got.body)
+    end,
+  })
+  assert(table.concat(asked, ",") == "first.test:80,fd7a:115c:a1e0::9:8080", table.concat(asked, ","))
+end
+
+local function test_https_over_a_dialed_connection_verifies_the_url_host()
+  local asked: mut {string} = {}
+  local ca = fixture("ca.pem")
+  served({
+    ports = { 443 },
+    tls = true,
+    handle = function(req: Server.Request): Server.Reply
+      local info = assert(req.tls)
+      return { status = 200, body = "secure " .. tostring(info.server_name) }
+    end,
+    client = function(a: Netstack.Stack)
+      local got = assert(Http.get("https://node.a.test/",
+        { timeout_ns = Clock.seconds(20), roots = "none", ca = ca, dial = to_b(a, asked) }))
+      assert(got.status == 200 and got.body == "secure node.a.test", got.body)
+      -- A name the certificate does not hold fails, as over the network.
+      local _, why = Http.get("https://other.test/",
+        { timeout_ns = Clock.seconds(20), roots = "none", ca = ca, dial = to_b(a, asked) })
+      assert(why ~= nil and why.message:find("Hostname mismatch", 1, true) ~= nil, tostring(why))
+    end,
+  })
+  assert(table.concat(asked, ",") == "node.a.test:443,other.test:443", table.concat(asked, ","))
+end
+
+local function test_a_failed_dial_fails_the_request_with_its_failure()
+  Poll.run(function()
+    local _, why = Http.get("http://nowhere.test:81/", {
+      timeout_ns = Clock.seconds(10),
+      dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+        return nil, Failure.timeout("no route to " .. host .. ":" .. tostring(port))
+      end,
+    })
+    assert(why ~= nil, "the request succeeded")
+    assert(why.message == "http: cannot dial nowhere.test port 81: no route to nowhere.test:81", why.message)
+    assert(why.kind == "timeout", why.kind)
+  end)
+end
+
+local function test_dial_is_refused_outside_a_task_and_beside_via()
+  local dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+    return nil, Failure.new("unused")
+  end
+  local ok, why = pcall(function()
+    local _, _ = Http.get("http://x.test/", { timeout_ns = Clock.seconds(1), dial = dial })
+  end)
+  assert(not ok and tostring(why):find("needs a task of Poll.run", 1, true) ~= nil, tostring(why))
+  Poll.run(function()
+    local beside, trouble = pcall(function()
+      local _, _ = Http.get("http://x.test/",
+        { timeout_ns = Clock.seconds(1), dial = dial, via = Net.unix("/nonexistent") })
+    end)
+    assert(not beside and tostring(trouble):find("no opts.via", 1, true) ~= nil, tostring(trouble))
+  end)
+end
+
+local function test_the_run_ends_once_an_https_response_is_closed()
+  -- curl waits for the server's close_notify after a TLS transfer, so
+  -- its end stays open until a later pump: closing the response ends
+  -- the connection's tasks, and the run, all the same.
+  local ca = fixture("ca.pem")
+  local asked: mut {string} = {}
+  local began = Clock.monotonic_ns()
+  served({
+    ports = { 443 },
+    tls = true,
+    handle = function(_: Server.Request): Server.Reply return { status = 200, body = "once" } end,
+    client = function(a: Netstack.Stack)
+      local got = assert(Http.get("https://node.a.test/",
+        { timeout_ns = Clock.seconds(20), roots = "none", ca = ca, dial = to_b(a, asked) }))
+      assert(got.body == "once", got.body)
+      local _, _ = Clock.sleep(Clock.ms(300))
+    end,
+  })
+  local took = Clock.monotonic_ns() - began
+  assert(took < Clock.seconds(10), tostring(took))
+end
+
+local function test_a_dial_still_running_ends_with_its_request()
+  local began = Clock.monotonic_ns()
+  local ended = "no"
+  Poll.run(function()
+    local _, why = Http.get("http://slow.test/", {
+      timeout_ns = Clock.ms(300),
+      dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+        local slept, cut = Clock.sleep(Clock.seconds(20))
+        ended = if slept then "slept" else cut.kind end
+        return nil, Failure.new("too late")
+      end,
+    })
+    assert(why ~= nil and why.kind == "timeout", tostring(why))
+  end)
+  local took = Clock.monotonic_ns() - began
+  assert(took < Clock.seconds(10), tostring(took))
+  assert(ended == "cancelled", ended)
+end
+
+local function test_a_dial_that_raises_fails_its_request_alone()
+  Poll.run(function()
+    local other = Poll.spawn(function() local _, _ = Clock.sleep(Clock.ms(50)) end)
+    local _, why = Http.get("http://raises.test/", {
+      timeout_ns = Clock.seconds(10),
+      dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure) error("boom") end,
+    })
+    assert(why ~= nil and why.message:find("http: cannot dial raises.test port 80: the dial raised: ", 1, true) ~= nil,
+      tostring(why))
+    assert(other:join(Clock.seconds(5)))
+  end)
+end

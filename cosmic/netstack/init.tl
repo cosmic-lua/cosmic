@@ -38,8 +38,8 @@
 --- and a fragment that comes is dropped. TCP takes RFC 9293 with MSS and
 --- window scaling, NewReno, and a TIME-WAIT of [`Netstack.Options.time_wait_ns`].
 ---
---- [`cosmic.http`]'s client dials its own sockets, so a request over a
---- stack connection is written and read with [`cosmic.http.message`].
+--- [`cosmic.http`]'s client sends a request over a stack connection
+--- when [`Http.Options.dial`] is the stack's `dial`.
 ---
 --- A packet's source is what a connection's `peer` says, so the layer
 --- beneath must vouch for it: WireGuard is to drop a packet whose source
@@ -53,8 +53,6 @@
 -- TODO: reassemble IPv4 and IPv6 fragments (RFC 791, RFC 8200 4.5), as
 -- gVisor does for tsnet, for a peer whose MTU is past this stack's;
 -- waits on a peer that sends one (Tailscale's own clients keep to 1280).
--- TODO: send a request with cosmic.http's client over a stack connection
--- once it can take a Net.Conn it did not dial (curl dials its own).
 -- TODO: SYN cookies (RFC 4987), or a backlog counted per source, so one
 -- peer sending SYNs it never completes cannot keep a listener's backlog
 -- full; waits on tsnet's port, where the WireGuard layer names the peer

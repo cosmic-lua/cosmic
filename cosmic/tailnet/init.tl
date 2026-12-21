@@ -120,10 +120,12 @@ local NodeFilter = require("cosmic.tailnet.node_filter")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local Store = require("cosmic.tailnet.store")
+local type Stream = require("cosmic.stream")
 local TailKey = require("cosmic.tailnet.key")
 local TsNode = require("cosmic.tailscale.node")
 local Time = require("cosmic.time")
 local type Tailscale = require("cosmic.tailscale")
+local type TsStatus = require("cosmic.tailscale.node")
 local type WebTailnet = require("cosmic.web.tailnet")
 local Wireguard = require("cosmic.tailnet.wireguard")
 
@@ -591,6 +593,9 @@ local class Node is WebTailnet.Node
   mut filter: NodeFilter.Filter
   --- Internal: the WireGuard configuration of each peer set, by node key.
   configured: mut {string: string}
+  --- Internal: the disco key of each peer set, by node key: a new one
+  --- means the peer restarted.
+  discos: mut {string: string}
   --- Internal: the nodes by the bytes of each address, self included.
   mut by_address: {string: ControlMap.Node}
   --- Internal: the DERP map last given the socket, as JSON.
@@ -1201,6 +1206,9 @@ local class Node is WebTailnet.Node
       on_derp_up = function(_region: integer)
         self.ready:wake()
       end,
+      on_rebind = function(why: string)
+        self.log("the socket rebinds: " .. why)
+      end,
       on_room = function()
         local stack = self.stack
         if stack ~= nil then stack:writable() end
@@ -1296,6 +1304,21 @@ local class Node is WebTailnet.Node
         local allowed = routable(p)
         local signature = table.concat(allowed, ",") .. (if hybrid then " hybrid" else "" end)
         wanted[p.key] = true
+        -- A peer whose disco key changed has restarted, and forgotten its
+        -- WireGuard sessions: as Go's wgengine does, drop this side's, so
+        -- that the next packet to it handshakes at once, not after
+        -- WireGuard's 15 s of sending into a session no one holds. As in
+        -- Go, a session the restarted peer made before this map came is
+        -- dropped too; the peer then waits on its own timer, unless this
+        -- side sends first.
+        local was = self.discos[p.key]
+        if was ~= nil and was ~= p.disco_key and p.disco_key ~= "" and self.configured[p.key] ~= nil then
+          device:remove_peer(p.key)
+          self.configured[p.key] = nil
+        end
+        -- A map that leaves the key out keeps the last: a peer that comes
+        -- back with another restarted all the same.
+        if p.disco_key ~= "" then self.discos[p.key] = p.disco_key end
         if self.configured[p.key] ~= signature then
           local ok, why = device:set_peer(p.key, { allowed_ips = allowed, hybrid = hybrid })
           if ok ~= nil then
@@ -1312,6 +1335,9 @@ local class Node is WebTailnet.Node
         device:remove_peer(public)
         self.configured[public] = nil
       end
+    end
+    for public in pairs(self.discos) do
+      if wanted[public] == nil then self.discos[public] = nil end
     end
     sock:set_peers(peers)
     self.ready:wake()
@@ -1425,6 +1451,49 @@ local class Node is WebTailnet.Node
   --- The last network map control sent; nil before the first.
   function netmap(self): ControlMap.NetMap?
     return self.map
+  end
+
+  --- The node's status as [`cosmic.tailscale`]'s client reports
+  --- tailscaled's, read from the last map, so that what takes a
+  --- [`TsStatus.Source`] takes the node: `backend_state` is "Running"
+  --- once a map has come and the node is not closed, else "Starting" or
+  --- "Stopped", with no peers. `relay`, `direct` and the exit-node fields
+  --- are not kept by the node, and are "" and false. Never fails.
+  function status(self): (TsStatus.Status) | (nil, Failure)
+    local map = self.map
+    if map == nil or self.closed then
+      return {
+        version = "cosmic", backend_state = if self.closed then "Stopped" else "Starting" end, addresses = {},
+        health = {}, tailnet = "", magic_dns_suffix = "", magic_dns = false, cert_domains = {}, peers = {}, users = {},
+      }
+    end
+    local function peer_of(n: ControlMap.Node): TsStatus.Peer
+      local addresses: mut {string} = {}
+      for i, prefix in ipairs(n.addresses) do
+        addresses[i] = bare(prefix)
+      end
+      return {
+        id = n.stable_id, host_name = n.hostname, dns_name = (n.name:gsub("%.$", "")), os = "",
+        user_id = n.user, addresses = addresses, tags = n.tags, online = n.online == true, active = false,
+        exit_node = false, exit_node_option = false, relay = "", direct = "",
+      }
+    end
+    local own = peer_of(map.self)
+    local peers: mut {TsStatus.Peer} = {}
+    for i, n in ipairs(map.peers) do
+      peers[i] = peer_of(n)
+    end
+    local users: mut {integer: TsStatus.User} = {}
+    for id, user in pairs(map.user_profiles) do
+      users[id] = { id = user.id, login_name = user.login_name, display_name = user.display_name,
+        picture_url = if user.profile_pic_url ~= "" then user.profile_pic_url else nil end }
+    end
+    local suffix = (map.domain:gsub("%.$", ""))
+    return {
+      version = "cosmic", backend_state = "Running", self = own, addresses = own.addresses, health = {},
+      tailnet = suffix, magic_dns_suffix = suffix, magic_dns = map.dns ~= nil, cert_domains = Cert.domains(map.dns),
+      peers = peers, users = users,
+    }
   end
 
   --- The ts.net names control lets this node get certificates for (the
@@ -1714,6 +1783,15 @@ local class Node is WebTailnet.Node
     return stack:dial(address, port, opts)
   end
 
+  --- [`dial`] with a plain timeout, for a sandbox's relay: the
+  --- connection as a [`Stream.Duplex`] ([`TsStatus.Dialer`]).
+  function dial_duplex(self, host: string, port: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+    local conn, failure = self:dial(host, port, { timeout_ns = timeout_ns })
+    if conn == nil then return nil, failure end
+    local duplex: Stream.Duplex = conn
+    return duplex
+  end
+
   --- Binds a UDP socket at `port` (0 for one the stack chooses) on the
   --- node's addresses. Nil and a [`Failure`] where the node is not up or
   --- the port is taken.
@@ -1873,7 +1951,7 @@ function Tailnet.new(opts: Options): Node
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
     log = opts.log or to_stderr, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
-    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, by_address = {}, derp_text = "",
+    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, discos = {}, by_address = {}, derp_text = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0,
     expiry_task = nil, expiry_armed = 0, reporting = false, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     services_changed = false, services_notifier = nil, tagged = false,

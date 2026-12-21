@@ -18,8 +18,8 @@ end
 
 --- A message holding one answer record of the internet class, with this type and data, about the root.
 local function answering(rtype: integer, rdata: string): string
-  return header(0, 1) .. "\x00\x00" .. string.char(rtype) .. "\x00\x01\x00\x00\x00\x00\x00" .. string.char(#rdata) ..
-    rdata
+  return header(0, 1) .. "\x00" .. string.char(rtype >> 8, rtype & 0xff) .. "\x00\x01\x00\x00\x00\x00\x00" ..
+    string.char(#rdata) .. rdata
 end
 
 local function refused(data: string)
@@ -483,6 +483,19 @@ local function test_reply_repeats_what_a_response_repeats()
   assert(reply.questions ~= query.questions and reply.questions[1] == query.questions[1])
 end
 
+local function test_a_caa_record_is_its_flags_tag_and_value()
+  local data = "\x80\x05issueletsencrypt.org"
+  local caa = assert(answer_of(answering(Dns.CAA, data)).caa)
+  assert(caa.flags == 128 and caa.tag == "issue" and caa.value == "letsencrypt.org")
+  -- A value may be empty, and holds any bytes.
+  local bare = assert(answer_of(answering(Dns.CAA, "\x00\x05iodef")).caa)
+  assert(bare.flags == 0 and bare.tag == "iodef" and bare.value == "")
+  local record: Dns.Record = { name = "a", type = Dns.CAA, class = Dns.IN, cache_flush = false, ttl = 0,
+    caa = { flags = 128, tag = "issue", value = "letsencrypt.org" } }
+  local back = assert(Dns.decode(assert(Dns.encode({ ...empty(), answers = { record } }))))
+  assert(assert(back.answers[1]).rdata == data)
+end
+
 local function test_encode_refuses_what_does_not_fit()
   local function record(fields: Dns.Record): Dns.Message
     return { ...empty(), additionals = { fields } }
@@ -511,6 +524,9 @@ local function test_encode_refuses_what_does_not_fit()
           soa = { mname = "a", rname = "b", serial = 4294967296, refresh = 0, retry = 0, expire = 0, minimum = 0 } },
       { ...base, type = Dns.SOA,
           soa = { mname = "a", rname = "b\\9", serial = 0, refresh = 0, retry = 0, expire = 0, minimum = 0 } },
+      { ...base, type = Dns.CAA, caa = { flags = 256, tag = "issue", value = "" } },
+      { ...base, type = Dns.CAA, caa = { flags = 0, tag = "", value = "" } },
+      { ...base, type = Dns.CAA, caa = { flags = 0, tag = ("t"):rep(256), value = "" } },
   }) do
     unwritable(record(fields))
   end
@@ -613,6 +629,11 @@ local function test_a_malformed_message_is_refused()
   refused(answering(Dns.SRV, "\x00\x00\x00\x00\x00\x50\x01a"))
   refused(answering(Dns.SOA, "\x00\x00" .. ("\x00"):rep(19)))
   refused(answering(Dns.SOA, "\x00\x00" .. ("\x00"):rep(21)))
+  refused(answering(Dns.CAA, ""))
+  refused(answering(Dns.CAA, "\x00"))
+  -- A tag of no bytes, and one that runs past the data.
+  refused(answering(Dns.CAA, "\x00\x00"))
+  refused(answering(Dns.CAA, "\x00\x05issu"))
   assert(answer_of(answering(Dns.SOA, "\x00\x00" .. ("\x00"):rep(20))).soa)
   -- A name in a record's data that ends in the record after it.
   refused(header(0, 2) .. "\x00\x00\x0c\x00\x01\x00\x00\x00\x00\x00\x02\x01a" ..

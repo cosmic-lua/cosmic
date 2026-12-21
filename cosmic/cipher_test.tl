@@ -385,3 +385,44 @@ local function test_seal_with_a_prefix_and_open_from_an_offset()
     Test.raises(function() local _ = raw.open(algorithm, key, nonce, whole, nil, #whole + 2) end, "starts past")
   end
 end
+
+--- A packet's seal and open are made on the C stack, a longer one's in
+--- the heap: guards that a result at either side of that line, or one a
+--- prefix pushes past it, is neither cut short nor written past.
+local function test_seal_and_open_on_both_sides_of_the_stack_buffer()
+  local key = string.rep("k", 32)
+  for _, algorithm in ipairs({ "chacha20-poly1305", "xchacha20-poly1305", "xsalsa20-poly1305" }) do
+    local nonce = string.rep("n", if algorithm == "chacha20-poly1305" then 12 else 24 end)
+    for _, size in ipairs({ 0, 4064, 4079, 4080, 4081, 4096, 4097, 65536 }) do
+      local plain = string.rep("p", size)
+      local sealed = raw.seal(algorithm, key, nonce, plain)
+      assert(#sealed == size + 16, algorithm)
+      assert(raw.open(algorithm, key, nonce, sealed) == plain, algorithm)
+      local headed = raw.seal(algorithm, key, nonce, plain, nil, string.rep("h", 16))
+      assert(headed == string.rep("h", 16) .. sealed, algorithm)
+      assert(raw.open(algorithm, key, nonce, headed, nil, 17) == plain, algorithm)
+      local bad = sealed:sub(1, -2) .. string.char(sealed:byte(-1)! ~ 1)
+      assert(raw.open(algorithm, key, nonce, bad) == nil, algorithm)
+    end
+  end
+end
+
+--- One WireGuard-sized message sealed, a 16-byte header before it.
+local function bench_seal_chacha20_1280_bytes(b: Bench.B)
+  local plain = string.rep("p", 1280)
+  b.bytes = #plain
+  b.reset()
+  for _ = 1, b.n do
+    local _ = raw.seal("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, plain, nil, string.rep("h", 16))
+  end
+end
+
+--- One WireGuard-sized message opened from past its 16-byte header.
+local function bench_open_chacha20_1280_bytes(b: Bench.B)
+  local sealed = raw.seal("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, string.rep("p", 1280), nil, string.rep("h", 16))
+  b.bytes = 1280
+  b.reset()
+  for _ = 1, b.n do
+    local _ = raw.open("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, sealed, nil, 17)!
+  end
+end

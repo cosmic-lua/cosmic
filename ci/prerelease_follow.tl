@@ -145,12 +145,14 @@ local full_events <const>: {string:boolean} = { schedule = true, workflow_dispat
 local default_window <const> = 6 * 3600
 
 --- Whether `run` keeps another full run from starting: any but one that
---- can publish nothing any more, which failed again, was cancelled or
---- timed out. A first attempt that failed is tried once more.
+--- was cancelled or timed out. A failed one counts too, after its failed
+--- jobs ran again: only a full run tests macOS's product, regressions and
+--- portable suite (no push or queue entry does), so a break there leaves
+--- every push green, and a run started after each would fail the same way
+--- on the few macOS runners.
 local function counts(run: RunItem): boolean
   if run.status ~= "completed" then return true end
   local conclusion = run.conclusion or ""
-  if conclusion == "failure" then return run.run_attempt == 1 end
   return conclusion ~= "cancelled" and conclusion ~= "timed_out"
 end
 

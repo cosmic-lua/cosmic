@@ -1,0 +1,136 @@
+#!/bin/sh
+# Starts what cosmic/tailnet/interop_test.tl meets: headscale (control
+# and its embedded DERP, over plain HTTP at 127.0.0.1:8080) and two
+# tailscaled nodes in userspace mode, `gopeer` and `derppeer`, all in
+# the network namespace of the leg's container (`cosmic-leg`), so the
+# test, run in that container, finds them on its own loopback.
+#
+#     sh .github/scripts/tailnet-interop.sh start
+#     sh .github/scripts/tailnet-interop.sh logs
+#     sh .github/scripts/tailnet-interop.sh stop
+#
+# `start`, on the host, writes COSMIC_TAILNET_INTEROP (the control URL,
+# a reusable auth key and gopeer's SOCKS5 port) to $GITHUB_ENV, which
+# leg-shell passes to the container as it passes every COSMIC_* name.
+# `logs` prints each container's log; `stop` removes them.
+#
+# The images are pinned by digest: a new headscale or tailscale is a
+# change of this file, tested by a manual run of tailnet-interop.yml on its
+# branch (`gh workflow run tailnet-interop.yml --ref <branch>`).
+set -eu
+
+HEADSCALE=headscale/headscale@sha256:f549a444481d7ab0ad8b506a7ee43cadb00001a20fbaec34b56f8ccb136735e0 # v0.29.8
+TAILSCALE=tailscale/tailscale@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4 # v1.104.7
+NET=container:cosmic-leg
+URL=http://127.0.0.1:8080
+SOCKS=1055
+NAMES="interop-headscale interop-gopeer interop-derppeer"
+
+# Runs `$@` until it succeeds, at most `tries` times a second apart; once
+# it gives up, runs it once more to show its error.
+retry() {
+  tries=$1
+  shift
+  n=0
+  until "$@" >/dev/null 2>&1; do
+    n=$((n + 1))
+    if [ "$n" -ge "$tries" ]; then
+      echo "tailnet-interop: gave up after $tries tries: $*" >&2
+      "$@" || :
+      return 1
+    fi
+    sleep 1
+  done
+}
+
+# Starts a tailscaled node named `$1` on UDP port `$2`, with the extra
+# `-e` options after them, and waits until it runs.
+peer() {
+  name=$1
+  port=$2
+  shift 2
+  docker run -d --name "interop-$name" --network "$NET" \
+    -e TS_USERSPACE=true -e TS_STATE_DIR=/var/lib/tailscale -e TS_SOCKET=/tmp/tailscaled.sock \
+    -e TS_AUTHKEY="$key" -e TS_HOSTNAME="$name" -e TS_EXTRA_ARGS="--login-server=$URL" \
+    -e TS_TAILSCALED_EXTRA_ARGS="--port=$port" -e TS_DEBUG_USE_DERP_HTTP=1 "$@" "$TAILSCALE" >/dev/null
+  retry 60 sh -c "docker exec interop-$name tailscale --socket /tmp/tailscaled.sock status --json | grep -q '\"BackendState\": \"Running\"'"
+  docker exec "interop-$name" tailscale --socket /tmp/tailscaled.sock serve --bg --http 80 "text:hello from $name" >/dev/null
+}
+
+case ${1:-} in
+start)
+  dir=${RUNNER_TEMP:?run under GitHub Actions}/tailnet-interop
+  mkdir -p "$dir"
+  cat >"$dir/config.yaml" <<EOF
+server_url: $URL
+listen_addr: 127.0.0.1:8080
+metrics_listen_addr: 127.0.0.1:9090
+grpc_listen_addr: 127.0.0.1:50443
+noise:
+  private_key_path: /var/lib/headscale/noise_private.key
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+derp:
+  server:
+    enabled: true
+    region_id: 999
+    region_code: headscale
+    region_name: Headscale Embedded DERP
+    stun_listen_addr: 127.0.0.1:3478
+    private_key_path: /var/lib/headscale/derp_server_private.key
+    automatically_add_embedded_derp_region: true
+    ipv4: 127.0.0.1
+  urls: []
+  paths: []
+  auto_update_enabled: false
+disable_check_updates: true
+database:
+  type: sqlite
+  sqlite:
+    path: /var/lib/headscale/db.sqlite
+log:
+  level: debug
+policy:
+  mode: database
+dns:
+  magic_dns: true
+  base_domain: tailnet.test
+  override_local_dns: false
+  nameservers:
+    global: []
+unix_socket: /var/run/headscale/headscale.sock
+unix_socket_permission: "0770"
+EOF
+  docker run -d --name interop-headscale --network "$NET" \
+    -v "$dir/config.yaml:/etc/headscale/config.yaml:ro" "$HEADSCALE" serve >/dev/null
+  retry 60 docker exec interop-headscale headscale health
+  docker exec interop-headscale headscale users create ci >/dev/null
+  key=$(docker exec interop-headscale headscale preauthkeys create --user 1 --reusable --expiration 1h -o json |
+    sed -n 's/.*"key": *"\([^"]*\)".*/\1/p')
+  if [ -z "$key" ]; then
+    echo "tailnet-interop: headscale made no auth key" >&2
+    exit 1
+  fi
+  echo "::add-mask::$key"
+  peer gopeer 41641 -e TS_SOCKS5_SERVER="127.0.0.1:$SOCKS"
+  # Sends only over DERP, so a path through headscale's DERP is tested.
+  peer derppeer 41642 -e TS_DEBUG_ALWAYS_USE_DERP=1
+  echo "COSMIC_TAILNET_INTEROP=$URL $key $SOCKS" >>"$GITHUB_ENV"
+  ;;
+logs)
+  for name in $NAMES; do
+    echo "::group::$name"
+    docker logs "$name" 2>&1 || :
+    echo "::endgroup::"
+  done
+  ;;
+stop)
+  # shellcheck disable=SC2086 # NAMES is a list of words.
+  docker rm -f $NAMES >/dev/null 2>&1 || :
+  ;;
+*)
+  echo "usage: tailnet-interop.sh start|logs|stop" >&2
+  exit 2
+  ;;
+esac

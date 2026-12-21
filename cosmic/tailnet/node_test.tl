@@ -8,6 +8,7 @@
 
 local Acme = require("cosmic.acme")
 local Cipher = require("cosmic.cipher")
+local Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Control = require("cosmic.tailnet.control")
@@ -17,13 +18,14 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local H2 = require("cosmic.http.h2")
-local type Http = require("cosmic.http")
+local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Magicsock = require("cosmic.tailnet.magicsock")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Proxy = require("cosmic.tailnet.proxy")
 local Store = require("cosmic.tailnet.store")
 local Stun = require("cosmic.tailnet.stun")
 local TailKey = require("cosmic.tailnet.key")
@@ -105,6 +107,19 @@ local record World
   mut failed_asks: integer
   --- Followups control refuses outright.
   mut refused_followups: integer
+  --- Followups that find their login URL expired before the person
+  --- opened it: control answers 410 "auth path not found", registers
+  --- nothing, and hands out a new login URL to the next register.
+  mut expired_links: integer
+  --- Followups that find their login URL expired and answer a new one
+  --- at once, registering nothing.
+  mut fresh_followups: integer
+  --- The login URL control hands out now.
+  mut login_url: string
+  --- How many new login URLs control has handed out since the first.
+  mut links_handed: integer
+  --- The node key of each register, in order.
+  register_keys: mut {string}
   --- Connections after the first register that fail to reach control.
   mut failed_connects: integer
   --- How far control's clock, as each map's ControlTime gives it, is
@@ -212,7 +227,7 @@ end
 
 local function new_world(): World
   return {
-    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, failed_connects = 0, unnamed = 0, hang = false,
+    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false,
     limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
@@ -397,6 +412,7 @@ local class FakeClient is Control.Client
       return nil, why
     end
     local key = opts.node.public.bytes
+    world.register_keys[#world.register_keys + 1] = key
     local n = known_by_key(world, key)
     if world.expired[key] == true then
       world.registers[#world.registers + 1] = "expired"
@@ -420,7 +436,22 @@ local class FakeClient is Control.Client
     end
     if opts.followup ~= nil then
       world.registers[#world.registers + 1] = "followup"
-      assert(opts.followup == LOGIN_URL)
+      assert(opts.followup == world.login_url)
+      -- No test renews a key whose login URL expires, so the renewal
+      -- above may already have moved a known node to the new key.
+      if world.expired_links > 0 then
+        world.expired_links = world.expired_links - 1
+        world.links_handed = world.links_handed + 1
+        world.login_url = LOGIN_URL .. "/" .. tostring(world.links_handed)
+        return nil, Failure.coded("tailnet.control: POST /machine/register answered 410: auth path not found", 410)
+      end
+      if world.fresh_followups > 0 then
+        world.fresh_followups = world.fresh_followups - 1
+        world.links_handed = world.links_handed + 1
+        world.login_url = LOGIN_URL .. "/" .. tostring(world.links_handed)
+        return { auth_url = world.login_url, machine_authorized = false, node_key_expired = false, user_id = 0,
+          login_name = "", display_name = "" }
+      end
       if world.lost_followups > 0 then
         -- The long wait meets a dropped connection.
         world.lost_followups = world.lost_followups - 1
@@ -433,7 +464,7 @@ local class FakeClient is Control.Client
       end
       if world.repeated_followups > 0 then
         world.repeated_followups = world.repeated_followups - 1
-        return { auth_url = LOGIN_URL, machine_authorized = false, node_key_expired = false, user_id = 0,
+        return { auth_url = world.login_url, machine_authorized = false, node_key_expired = false, user_id = 0,
           login_name = "", display_name = "" }
       end
     elseif opts.auth_key ~= nil then
@@ -448,7 +479,7 @@ local class FakeClient is Control.Client
         return nil, Failure.coded("tailnet.control: POST /machine/register answered 502: busy", 502)
       end
       if n == nil then
-        return { auth_url = LOGIN_URL, machine_authorized = false, node_key_expired = false, user_id = 0,
+        return { auth_url = world.login_url, machine_authorized = false, node_key_expired = false, user_id = 0,
           login_name = "", display_name = "" }
       end
     end
@@ -641,13 +672,18 @@ local function test_one_node_serves_the_other_and_knows_who_asked()
         got[#got + 1] = alice_at
         local wiki_at = table.concat(wiki:addresses(), " ")
         got[#got + 1] = wiki_at
-        local conn <close> = assert(alice:dial("wiki", 80, { timeout_ns = WAIT }))
-        local home = get(conn, "/", "wiki")
+        -- cosmic.http's client, its connections the node's.
+        local over_alice: Http.GetOptions = {
+          timeout_ns = WAIT,
+          dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+            return alice:dial(host, port, { timeout_ns = WAIT })
+          end,
+        }
+        local home = assert(Http.get("http://wiki/", over_alice)).body
         got[#got + 1] = home
-        local admin = get(conn, "/admin", "wiki")
+        local admin = assert(Http.get("http://wiki/admin", over_alice)).body
         got[#got + 1] = admin
-        local by_ip <close> = assert(alice:dial("fd7a:115c:a1e0::1", 80, { timeout_ns = WAIT }))
-        local six = get(by_ip, "/", "wiki.example.ts.net")
+        local six = assert(Http.get("http://[fd7a:115c:a1e0::1]/", over_alice)).body
         got[#got + 1] = six
         server:stop()
         alice:close()
@@ -663,6 +699,63 @@ local function test_one_node_serves_the_other_and_knows_who_asked()
   assert(got[5] == "the switches", got[5])
   assert(got[6] == "alice@example.com alice-laptop.example.ts.net 100.64.0.2", got[6])
   assert(world.updates >= 1, "the socket's endpoints went to control")
+end
+
+--- A proxy into the tailnet ([`cosmic.tailnet.proxy`]) dials through
+--- its node: a client on the loopback asks for `wiki` by CONNECT and the
+--- page names the proxy's node as the one that asked, and an address
+--- outside the tailnet is refused without a packet sent.
+local function test_a_proxy_reaches_a_peer_as_its_node()
+  local world = new_world()
+  local alice = Tailnet.new(options(world, "alice-laptop", 1))
+  local wiki = Tailnet.new(options(world, "wiki", 2))
+  local app = Web.app{
+    middleware = { Web.tailnet{ node = wiki } },
+    routes = {
+      Web.get("/", function(req: Web.Request): Web.Response
+        local who = assert(Web.who(req).tailnet)
+        return Web.text(who.login_name .. " " .. assert(who.node).name)
+      end),
+    },
+  }
+  local got: mut {string} = {}
+  assert(Web.serve(app, {
+    listening = { assert(wiki:listen(80)) },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        assert(wiki:up(WAIT))
+        assert(alice:up(WAIT))
+        Net.with_loopback(function(conn: Net.Conn)
+          Proxy.serve(conn, { dial = Proxy.tailnet(alice) })
+        end, function(port: integer)
+          local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = WAIT }))
+          assert(conn:write("CONNECT wiki:80 HTTP/1.1\r\n\r\n"))
+          local head = ""
+          while not head:find("\r\n\r\n", 1, true) do
+            local chunk, why = conn:read(1)
+            assert(chunk ~= nil and chunk ~= false, tostring(why))
+            head = head .. chunk
+          end
+          local status = head:match("^[^\r]*")!
+          got[#got + 1] = status
+          local page = get(conn, "/", "wiki")
+          got[#got + 1] = page
+          local out <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = WAIT }))
+          assert(out:write("CONNECT 192.0.2.1:80 HTTP/1.1\r\n\r\n"))
+          local refused, why = out:read()
+          assert(refused ~= nil and refused ~= false, tostring(why))
+          local line = refused:match("^[^\r]*")!
+          got[#got + 1] = line
+        end)
+        server:stop()
+        alice:close()
+        wiki:close()
+      end)
+    end,
+  }))
+  assert(got[1] == "HTTP/1.1 200 Connection established", got[1])
+  assert(got[2] == "alice@example.com alice-laptop.example.ts.net", got[2])
+  assert(got[3]!:find("^HTTP/1.1 403 ") ~= nil, got[3])
 end
 
 --- A node serves HTTPS at its ts.net name, as tsnet's ListenTLS: the
@@ -965,6 +1058,59 @@ local function test_a_failed_followup_asks_again_with_the_same_key()
   end)
   assert(table.concat(urls, ",") == LOGIN_URL)
   assert(table.concat(world.registers, ",") == "none,followup,none", table.concat(world.registers, ","))
+  assert(#world.known == 1)
+end
+
+--- Whether every register of `world` named one node key.
+local function one_key(world: World): boolean
+  for _, k in ipairs(world.register_keys) do
+    if k ~= world.register_keys[1] then return false end
+  end
+  return #world.register_keys > 0
+end
+
+--- A login URL that expires before the person opens it (control
+--- answers the followup 410 "auth path not found" and registers
+--- nothing) is no failure: the node asks again with the same key, tells
+--- the fresh login URL control answers, and comes up once the person
+--- approves that one.
+local function test_an_expired_login_url_tells_a_fresh_one()
+  local world = new_world()
+  world.expired_links = 2
+  local urls: mut {string} = {}
+  Poll.run(function()
+    local opts = options(world, "a", 1, {
+      auth_key = "", on_login_url = function(url: string) urls[#urls + 1] = url end,
+    })
+    local a = assert(Tailnet.start(opts, WAIT))
+    assert(#a:addresses() == 2)
+    a:close()
+  end)
+  local want = { LOGIN_URL, LOGIN_URL .. "/1", LOGIN_URL .. "/2" }
+  assert(table.concat(urls, ",") == table.concat(want, ","), table.concat(urls, ","))
+  assert(table.concat(world.registers, ",") == "none,followup,none,followup,none,followup",
+    table.concat(world.registers, ","))
+  assert(one_key(world), "the node registered more than one key")
+  assert(#world.known == 1)
+end
+
+--- A followup that answers a fresh login URL at once, the last having
+--- expired, is waited on as the first was: the node tells the new URL
+--- and follows it up, with the same key.
+local function test_a_followup_answering_a_fresh_login_url_tells_it()
+  local world = new_world()
+  world.fresh_followups = 1
+  local urls: mut {string} = {}
+  Poll.run(function()
+    local opts = options(world, "a", 1, {
+      auth_key = "", on_login_url = function(url: string) urls[#urls + 1] = url end,
+    })
+    local a = assert(Tailnet.start(opts, WAIT))
+    a:close()
+  end)
+  assert(table.concat(urls, ",") == LOGIN_URL .. "," .. LOGIN_URL .. "/1", table.concat(urls, ","))
+  assert(table.concat(world.registers, ",") == "none,followup,followup", table.concat(world.registers, ","))
+  assert(one_key(world), "the node registered more than one key")
   assert(#world.known == 1)
 end
 
@@ -1407,8 +1553,11 @@ end
 --- Starts two nodes on the real magicsock and checks them, with control
 --- taking `home_delay_ns` to put a reported home in the maps (see
 --- [`World.home_delay_ns`]), and leaving it out of a node's own map
---- where `own_home_hidden`.
-local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_home_hidden?: boolean)
+--- where `own_home_hidden`; restarting b where `restart`. Then runs
+--- `body`, where given, with the two nodes once a's datagrams to b
+--- take their direct path.
+local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_home_hidden?: boolean,
+                                                 restart?: boolean, body?: function(a: Tailnet.Node, b: Tailnet.Node))
   local world = new_world()
   local socks: mut {string: Magicsock.Socket} = {}
   local function sock(o: Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
@@ -1461,28 +1610,34 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_hom
     world.home_delay_ns = home_delay_ns
     world.own_home_hidden = own_home_hidden == true
     local started = Clock.monotonic_ns()
+    local b_state = Store.memory()
     local a = assert(Tailnet.start(options(world, "a", 1, { sock = sock }), WAIT))
-    local b = assert(Tailnet.start(options(world, "b", 2, { sock = sock }), WAIT))
+    local b = assert(Tailnet.start(options(world, "b", 2, { sock = sock, state = b_state }), WAIT))
     -- Up waits for DERP and for control to take the home, not its 5 s cap.
     local starting = Clock.monotonic_ns() - started
     assert(starting < 2 * home_delay_ns + Clock.seconds(3), tostring(starting // 1000000) .. " ms to start both")
     assert(assert(b:netmap()).self.home_derp == (if own_home_hidden == true then 0 else 1 end))
     eventually(function(): boolean return a:lookup("b") ~= nil end, "b in a's map")
-    local listener <close> = assert(b:listen(7))
-    bg(function()
-      while true do
-        local conn = listener:accept()
-        if conn == nil then return end
-        bg(function()
-          local c <close> = conn
-          while true do
-            local line = c:read()
-            if line == nil or line == false then return end
-            if not c:write("echo " .. line) then return end
-          end
-        end)
-      end
-    end)
+    -- Echoes each line at port 7 of `node`.
+    local function echo(node: Tailnet.Node)
+      local listener = assert(node:listen(7))
+      bg(function()
+        local l <close> = listener
+        while true do
+          local conn = l:accept()
+          if conn == nil then return end
+          bg(function()
+            local c <close> = conn
+            while true do
+              local line = c:read()
+              if line == nil or line == false then return end
+              if not c:write("echo " .. line) then return end
+            end
+          end)
+        end
+      end)
+    end
+    echo(b)
     -- Up means reachable: a dial at once needs no WireGuard handshake
     -- retry (5 s).
     local dialed = Clock.monotonic_ns()
@@ -1501,6 +1656,33 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_hom
     end, "a direct path from a to b")
     assert(a_sock:path(b_key)!:find("^127%.0%.0%.1:") ~= nil)
     assert(server.relayed >= 1, "the first datagrams went over DERP")
+    if restart == true then
+      -- b restarts with its state: a, whose WireGuard session is b's
+      -- old one, reaches it again as soon as b is up.
+      local a_device = assert(a.device)
+      assert(assert(a_device:peer(b_key)).established, "a holds a session with b")
+      local restarted = Clock.monotonic_ns()
+      b:close()
+      b = assert(Tailnet.start(options(world, "b", 2, { sock = sock, state = b_state }), WAIT))
+      local up_ns = Clock.monotonic_ns() - restarted
+      echo(b)
+      local answered = false
+      while not answered do
+        assert(Clock.monotonic_ns() - restarted < Clock.seconds(25), "b never answered after its restart")
+        local again = a:dial("b", 7, { timeout_ns = Clock.ms(500) })
+        if again ~= nil then
+          local c <close> = again
+          assert(c:write("back"))
+          answered = c:read() == "echo back"
+        else
+          local _, _ = Clock.sleep(Clock.ms(10))
+        end
+      end
+      local outage = Clock.monotonic_ns() - restarted
+      -- WireGuard alone would wait 15 s; 5 s leaves room for a slow runner.
+      assert(outage < up_ns + Clock.seconds(5), tostring(outage // 1000000) .. " ms to the first answer")
+    end
+    if body ~= nil then body(a, b) end
     a:close()
     b:close()
     for _, task in ipairs(background) do
@@ -1528,6 +1710,89 @@ end
 --- report, not for its own map.
 local function test_two_nodes_when_control_hides_their_own_homes()
   two_nodes_over_the_real_magicsock(Clock.seconds(1), true)
+end
+
+--- A node that restarts with its state is reached again at once by a
+--- peer that held a WireGuard session with it before: the peer takes
+--- the new disco key in its map as a restart, and handshakes anew.
+local function test_a_restarted_node_is_reached_again_at_once()
+  two_nodes_over_the_real_magicsock(0, false, true)
+end
+
+local BLOCK <const> = string.rep("x", 64 * 1024)
+
+--- Times `b.n` sends of 1 MiB from node a to node b over their direct
+--- path on loopback UDP (WireGuard, both stacks and magicsock, in one
+--- process), each done when b has read it all and said so. 4 MiB go
+--- before the clock starts, so the window is past slow start.
+local function bench_bulk_1_mib_between_two_nodes(b: Bench.B)
+  local size = 1024 * 1024
+  b.bytes = size
+  two_nodes_over_the_real_magicsock(0, false, false, function(a: Tailnet.Node, node_b: Tailnet.Node)
+    local listener <close> = assert(node_b:listen(9))
+    local server = Poll.spawn(function()
+      local conn <close> = assert(listener:accept(WAIT))
+      local got = 0
+      while true do
+        local chunk = conn:read()!
+        if chunk == false then break end
+        if chunk is string then got = got + #chunk end
+        while got >= size do
+          got = got - size
+          conn:write("k")!
+        end
+      end
+    end)
+    local conn <close> = assert(a:dial("b", 9, { timeout_ns = WAIT }))
+    local function send()
+      local sent = 0
+      while sent < size do
+        conn:write(BLOCK)!
+        sent = sent + #BLOCK
+      end
+      assert(conn:read()! == "k", "the reader acknowledged each send")
+    end
+    for _ = 1, 4 do
+      send()
+    end
+    b.reset()
+    for _ = 1, b.n do
+      send()
+    end
+    conn:close()!
+    assert(server:join(WAIT))
+  end)
+end
+
+--- One 64-byte message from node a and the same bytes back from node b,
+--- on an open connection over their direct path.
+local function bench_round_trip_64_bytes_between_two_nodes(b: Bench.B)
+  two_nodes_over_the_real_magicsock(0, false, false, function(a: Tailnet.Node, node_b: Tailnet.Node)
+    local listener <close> = assert(node_b:listen(8))
+    local server = Poll.spawn(function()
+      local conn <close> = assert(listener:accept(WAIT))
+      while true do
+        local chunk = conn:read()!
+        if chunk == false then break end
+        if chunk is string then conn:write(chunk)! end
+      end
+    end)
+    local conn <close> = assert(a:dial("b", 8, { timeout_ns = WAIT }))
+    local message = string.rep("m", 64)
+    b.reset()
+    for _ = 1, b.n do
+      conn:write(message)!
+      local got = ""
+      while #got < #message do
+        local chunk = conn:read()!
+        assert(chunk is string, "the echo came back before the close")
+        got = got .. chunk
+      end
+      assert(got == message, "the echo is the message")
+    end
+    conn:close()!
+    assert(server:join(WAIT))
+  end)
 end
 
 --- How control tells a running node its key expired.
@@ -1656,4 +1921,38 @@ end
 --- renews the key.
 local function test_a_key_expiry_passed_on_controls_clock_renews_the_key()
   renewed_while_running("ahead", "auth,auth,expired,auth")
+end
+
+--- A node reports its status as tailscaled's client does, from its map,
+--- so that what takes a status source (a sandbox's tailnet targets)
+--- takes the node: its peers with their tags and owners, and the
+--- MagicDNS suffix.
+local function test_a_node_reports_its_status_from_its_map()
+  local world = new_world()
+  Poll.run(function()
+    local a = Tailnet.new(options(world, "a", 1))
+    local before = assert(a:status())
+    assert(before.backend_state == "Starting" and #before.peers == 0, before.backend_state)
+    assert(a:up(WAIT))
+    local b = assert(Tailnet.start(options(world, "b", 2, { tags = { "tag:server" } }), WAIT))
+    local deadline = Clock.monotonic_ns() + WAIT
+    while a:lookup("b") == nil and Clock.monotonic_ns() < deadline do
+      local _, _ = Clock.sleep(Clock.ms(10))
+    end
+    local status = assert(a:status())
+    assert(status.backend_state == "Running" and status.magic_dns_suffix == "example.ts.net", status.magic_dns_suffix)
+    local own = assert(status.self)
+    assert(own.dns_name == "a.example.ts.net" and own.addresses[1] == "100.64.0.1", own.dns_name)
+    assert(#status.peers == 1, tostring(#status.peers))
+    local peer = assert(status.peers[1])
+    assert(peer.dns_name == "b.example.ts.net" and peer.tags[1] == "tag:server", peer.dns_name)
+    assert(table.concat(peer.addresses, ",") == "100.64.0.2,fd7a:115c:a1e0::2", table.concat(peer.addresses, ","))
+    local owner = assert(status.users[peer.user_id])
+    assert(owner.login_name == "bob@example.com", owner.login_name)
+    local resolved = require("cosmic.sandbox.tailnet").resolved({ "tag:server:80" }, status)
+    assert(table.concat(resolved, ",") == "100.64.0.2:80,[fd7a:115c:a1e0::2]:80", table.concat(resolved, ","))
+    b:close()
+    a:close()
+    assert(assert(a:status()).backend_state == "Stopped")
+  end)
 end

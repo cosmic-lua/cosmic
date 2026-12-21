@@ -68,6 +68,10 @@ local record text
   http_field_lines: function(headers: {string: string | {string}}): (string, string | false, string) | (nil, string, string)
   -- `bytes` as lowercase hexadecimal, two digits per byte.
   hex: function(bytes: string): string
+  -- `data` with each byte XORed with the byte of the four-byte `key` at
+  -- its place modulo 4, as a WebSocket frame's payload is masked and
+  -- unmasked. A key of any other length raises.
+  mask: function(data: string, key: string): string
   -- The bytes hexadecimal `text` spells, reading either case. Else nil and
   -- the 1-based place of the first byte that is not a hex digit, or 0
   -- where `text` has an odd length.

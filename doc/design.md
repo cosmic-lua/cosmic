@@ -158,7 +158,7 @@ lane, not another executable format writer.
 kernel                               Linux; macOS
   libc                               musl, static, from the zig pin (Linux)
                                      libSystem (macOS)
-    malloc                           mimalloc, vendored pristine (Linux)
+    malloc                           mimalloc, vendored, patched (Linux)
     lua 5.5                          vendored, patched (patch/)
     sqlite3, its ext/misc functions  vendored, patched (patch/)
     miniz, curl, yyjson              vendored, patched (patch/)

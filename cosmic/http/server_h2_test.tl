@@ -124,6 +124,19 @@ local function test_a_handler_that_raises_gets_500_and_is_reported()
   assert(#said == 1 and said[1]:find("broken", 1, true) ~= nil, table.concat(said, "\n"))
 end
 
+local function test_an_upgrade_over_http2_gets_500_and_is_reported()
+  local ran = { upgrade = false }
+  local said = with_client({ handle = function(_: Server.Request): Server.Reply
+    return { status = 101, headers = { ["Upgrade"] = "websocket" },
+      upgrade = function(_: Server.Upgraded) ran.upgrade = true end }
+  end }, function(client: H2.Client)
+    local response <close> = get(client, "/")
+    assert(response.status == 500, tostring(response.status))
+  end)
+  assert(not ran.upgrade)
+  assert(#said == 1 and said[1]:find("cannot be upgraded", 1, true) ~= nil, table.concat(said, "\n"))
+end
+
 local function test_head_gets_the_size_and_no_body()
   local said = with_client({ handle = function(_: Server.Request): Server.Reply
     return { status = 200, body = "twelve bytes" }
