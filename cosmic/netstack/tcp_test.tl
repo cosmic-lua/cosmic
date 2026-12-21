@@ -48,6 +48,8 @@ local record Sizes
   --- Whether A offers SACK, and B where `sack_b` is not nil.
   sack?: boolean
   sack_b?: boolean
+  --- A's way out takes this many more packets, where given.
+  room?: function(destination: string): integer
 end
 
 local record Wire
@@ -69,7 +71,7 @@ local function wire(faults?: Faults, opts?: Sizes): Wire
     return assert(Netstack.new({
       addresses = { v4, v6 }, seed = seed, clock = function(): integer return clock[1]! end,
       receive_bytes = o.receive_bytes, send_bytes = o.send_bytes, time_wait_limit = o.time_wait_limit,
-      keepalive_ns = o.keepalive_ns, sack = sack,
+      keepalive_ns = o.keepalive_ns, sack = sack, room = if seed == 1 then o.room else nil end,
     }))
   end
   local w: Wire = {
@@ -435,6 +437,96 @@ local function test_three_duplicate_acks_retransmit_before_the_timer()
   -- Recovered by three duplicate ACKs, not the RTO (200 ms at least):
   -- only delayed ACKs move the clock.
   assert(start[1]! - began < 200000000, tostring(start[1]! - began))
+end
+
+--- Faults that drop nothing but note each data segment A sends: how
+--- many, and whether any went twice.
+local record Seen
+  mut data: integer
+  mut twice: boolean
+  seqs: mut {integer: boolean}
+end
+
+local function watching(): (Faults, Seen)
+  local seen: Seen = { data = 0, twice = false, seqs = {} }
+  local faults: Faults = { drop = function(from_a: boolean, bytes: string): boolean
+    if from_a and #bytes > 40 + 20 then
+      local seq: integer = string.unpack(">I4", bytes, 25)
+      if seen.seqs[seq] ~= nil then seen.twice = true end
+      seen.seqs[seq] = true
+      seen.data = seen.data + 1
+    end
+    return false
+  end }
+  return faults, seen
+end
+
+--- Reads `server` until A's FIN: what came.
+local function read_to_fin(w: Wire, server: Net.Conn): string
+  local got: mut {string} = {}
+  assert(pump(w, function(): boolean
+    while true do
+      local chunk = server:read()
+      if chunk == nil or chunk == false then return chunk == false end
+      got[#got + 1] = chunk
+    end
+  end), "the transfer ends")
+  return table.concat(got)
+end
+
+--- A way out with no room holds a connection's data unsent, not lost:
+--- the segments go once the stack is told there is room, and none is
+--- sent twice.
+local function test_a_full_way_out_holds_data_until_writable()
+  local room: mut {integer} = { math.maxinteger }
+  local asked: mut {string} = {}
+  local faults, seen = watching()
+  local w = wire(faults, { room = function(destination: string): integer
+    asked[#asked + 1] = destination
+    return room[1]!
+  end })
+  local client, server = connected(w, B4, 80)
+  room[1] = 3
+  local data = payload(64 * 1024, 11)
+  assert(client:write(data))
+  local tcb = only_tcb(w.a)
+  collect(w)
+  -- Three of the ten segments the window allows, then nothing.
+  assert(seen.data == 3, tostring(seen.data))
+  assert(asked[#asked] == Packet.address(B4), "it asks for the peer's address")
+  assert(tcb.stalled_at ~= nil, "a timer looks again")
+  room[1] = 0
+  w.a:writable()
+  collect(w)
+  assert(seen.data == 3, "still no room")
+  room[1] = math.maxinteger
+  w.a:writable()
+  collect(w)
+  assert(seen.data == 10, "the rest of the window: " .. tostring(seen.data))
+  assert(client:shutdown("write"))
+  assert(read_to_fin(w, server) == data)
+  assert(not seen.twice, "no segment went twice")
+end
+
+--- Where the stack is never told there is room again, the connection
+--- looks again on its own timer.
+local function test_a_held_connection_looks_again_on_its_timer()
+  local room: mut {integer} = { math.maxinteger }
+  local faults, seen = watching()
+  local w = wire(faults, { room = function(_destination: string): integer return room[1]! end })
+  local client, server = connected(w, B4, 80)
+  room[1] = 0
+  local data = payload(100000, 12)
+  local began = w.clock[1]!
+  assert(client:write(data))
+  assert(client:shutdown("write"))
+  collect(w)
+  assert(seen.data == 0)
+  local stalled_at = assert(only_tcb(w.a).stalled_at)
+  assert(stalled_at - began == 100000000, tostring(stalled_at - began))
+  room[1] = math.maxinteger
+  assert(read_to_fin(w, server) == data)
+  assert(not seen.twice, "no segment went twice")
 end
 
 local function test_a_shut_window_opens_again()

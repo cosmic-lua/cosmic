@@ -1068,6 +1068,15 @@ local class Device
     self.peers[public] = nil
   end
 
+  --- The public key of the peer whose AllowedIPs hold `destination`, an
+  --- address's 4 or 16 bytes: where [`send`] sends a packet to it.
+  --- Nil where no peer's do.
+  function route(self, destination: string): string?
+    local public = self.allowed:lookup(destination)
+    if public == nil or self.peers[public] == nil then return nil end
+    return public
+  end
+
   --- What the device knows of the peer `public`; nil where it has none.
   function peer(self, public: string): Status?
     local peer = self.peers[public]

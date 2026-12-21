@@ -95,6 +95,10 @@ local DERP_BACKOFF_MIN_NS <const> = Clock.ms(100)
 --- window in one go, and a netstack connection's 256 KiB send buffer is
 --- about 212 datagrams; past the queue, every round trip loses some.
 local DERP_QUEUE <const> = 256
+--- How many of them [`Socket.room`] offers: past it a netstack holds
+--- its data unsent, and what is left of the queue takes ACKs, disco and
+--- what else goes regardless.
+local DERP_ROOM <const> = 192
 --- The most paths a peer keeps from pings and the netmap: past it, a
 --- ping from a new address takes the place of the oldest path learned
 --- from a ping that no pong has answered, or is dropped unanswered where
@@ -147,6 +151,10 @@ local record Options
   on_home_derp?: function(region: integer)
   --- Called with a DERP region each time its connection comes up.
   on_derp_up?: function(region: integer)
+  --- Called each time a DERP connection's writer takes what is queued,
+  --- and when one closes: [`Socket.room`] has more to offer. It runs in
+  --- that writer's task, before the write, or in the task that closed it.
+  on_room?: function()
   --- The UDP port to bind: 0, the default, takes one the system picks.
   port?: integer
   --- A numeric address to bind alone, in place of every address of
@@ -449,6 +457,8 @@ local class Socket
   derp_heard: mut {integer: integer}
   --- How many datagrams each region's server rate dropped.
   derp_dropped: mut {integer: integer}
+  --- Internal: datagrams dropped, the oldest, from a full DERP queue.
+  mut queue_dropped: integer
   --- The latencies of the STUN rounds of the last 5 minutes.
   mut history: mut {Report}
   --- Internal: the endpoints.
@@ -532,7 +542,10 @@ local class Socket
     if self.closed or map == nil or (map.regions or {})[region] == nil then return false end
     local c = self:conn(region)
     c.last_write = self.clock()
-    if #c.queue >= DERP_QUEUE then table.remove(c.queue, 1) end
+    if #c.queue >= DERP_QUEUE then
+      table.remove(c.queue, 1)
+      self.queue_dropped = self.queue_dropped + 1
+    end
     c.queue[#c.queue + 1] = { dst, data }
     local n = c.notifier
     if n ~= nil then n:notify_all() end
@@ -1274,6 +1287,8 @@ local class Socket
       else
         local items = c.queue
         c.queue = {}
+        local on_room = self.opts.on_room
+        if on_room ~= nil then on_room() end
         local before = client:drops()
         local ok, why = client:send_all(items)
         local dropped = client:drops() - before
@@ -1298,6 +1313,9 @@ local class Socket
     if client ~= nil then local _, _ = client:close() end
     if c.task ~= nil then c.task!:cancel() end
     if c.writer ~= nil then c.writer!:cancel() end
+    -- Peers whose datagrams it carried go another way now.
+    local on_room = self.opts.on_room
+    if on_room ~= nil and #c.queue > 0 then on_room() end
   end
 
   --- Internal: starts the tasks of connections that have none.
@@ -1366,6 +1384,26 @@ local class Socket
     if udp ~= nil then sent = self:send_udp(udp, datagram) end
     if region ~= 0 then sent = self:send_derp(region, peer.public, datagram) or sent end
     return sent
+  end
+
+  --- How many more datagrams to the peer whose node key is `public`
+  --- [`send`] takes now without dropping one: what is left of
+  --- [`DERP_ROOM`] in the queue of the DERP connection its datagrams
+  --- go over, short of the whole queue, so that ACKs and disco still go
+  --- where data waits; `math.maxinteger` where they go over UDP alone,
+  --- or nowhere. [`Options.on_room`] says when it has more.
+  function room(self, public: string): integer
+    local peer = self.peers[public]
+    if self.closed or peer == nil then return math.maxinteger end
+    local region = self:derp_for_send(peer, self.clock())
+    if peer.best == nil and region == 0 then
+      local route = self.derp_route[public]
+      if route ~= nil and not route.closed then region = route.region end
+    end
+    if region == 0 then return math.maxinteger end
+    local c = self.derps[region]
+    if c == nil then return DERP_ROOM end
+    return math.max(DERP_ROOM - #c.queue, 0)
   end
 
   --- Takes the DERP map control sent ([`Derp.map`]). As in a netmap
@@ -1476,6 +1514,14 @@ local class Socket
     end
     local c = self.derps[self.home]
     return c ~= nil and c.client ~= nil
+  end
+
+  --- How many datagrams this socket dropped, the oldest, from a full
+  --- DERP queue since it was made: a sender that kept on past
+  --- [`room`] (one with no netstack to hold its data), or ACKs and disco
+  --- past the room [`room`] keeps for them.
+  function queue_drops(self): integer
+    return self.queue_dropped
   end
 
   --- How many datagrams this socket dropped, unsent, to keep to the rate
@@ -1651,7 +1697,7 @@ function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
   local s: Socket = {
     opts = opts, node_public = opts.node.public.bytes, disco_public = opts.disco.public.bytes, clock = clock,
     draw = Rand.new(seed), udp = udp, home = 0, derps = {}, peers = {}, by_disco = {}, by_addr = {}, shared = {},
-    derp_route = {}, derp_heard = {}, derp_dropped = {}, history = {}, current = {}, next_stun = clock(), next_clean = clock() + DERP_CLEAN_NS, call_waiting = {},
+    derp_route = {}, derp_heard = {}, derp_dropped = {}, queue_dropped = 0, history = {}, current = {}, next_stun = clock(), next_clean = clock() + DERP_CLEAN_NS, call_waiting = {},
     running = false, closed = false, tasks = {}, derp_map = nil, endpoints_at = nil, round = nil, wake = nil,
   }
   return s

@@ -193,6 +193,11 @@ local class FakeSock is Tailnet.Sock
     return { [900] = 3 }
   end
 
+  function room(self, _public: string): integer
+    local _ = self
+    return math.maxinteger
+  end
+
   function run(self)
     while not self.closed do
       local _, _ = Clock.sleep(Clock.ms(50))

@@ -13,8 +13,9 @@
 --- their loss recovery (RFC 6675) where the peer takes them,
 --- out-of-order segments held until the gap fills, every
 --- close order (a simultaneous one included) and a short TIME_WAIT,
---- resets checked as RFC 5961 says, and keepalive probes (RFC 9293
---- 3.8.4) that end a connection whose peer went silent.
+--- resets checked as RFC 5961 says, keepalive probes (RFC 9293
+--- 3.8.4) that end a connection whose peer went silent, and data held
+--- unsent while the way out is full ([`Link.ready`]), not lost to it.
 
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
@@ -52,6 +53,10 @@ local MAX_WINDOW <const> = 0xffff
 --- KiB window of 1240-byte segments is 212 of them. A peer sending tiny
 --- ones meets this before the window.
 local MAX_HELD <const> = 1024
+--- How long a connection held for want of room on the way out
+--- ([`Link.ready`]) waits before it looks again, where the stack has not
+--- woken it sooner.
+local STALL_RETRY <const> = 100 * MS
 --- How many keepalive probes go unanswered before a connection fails
 --- "timed out", as Go's and Linux's.
 local KEEPALIVE_PROBES <const> = 9
@@ -124,6 +129,14 @@ local record Link
   --- `data`, from `source` to `destination`: apart, so that the packet
   --- is made in one concatenation.
   emit: function(source: string, destination: string, head: string, data: string)
+  --- Whether the way out to `destination` takes another data segment
+  --- now. Where it does not, the segment stays unsent, not lost, and the
+  --- Tcb tells `stalled`; ACKs, resets and retransmissions on duplicate
+  --- ACKs go out all the same.
+  ready: function(destination: string): boolean
+  --- The Tcb of `key` holds data for want of room on the way out: the
+  --- stack calls its `output` once there is some.
+  stalled: function(key: string)
   --- The Tcb of `key` has a timer due at `at`, which may be earlier than
   --- any the stack knew of.
   armed: function(key: string, at: integer)
@@ -315,6 +328,9 @@ local class Tcb
   mut wait_at?: integer
   --- When the keepalive timer looks at the connection next.
   mut keep_at?: integer
+  --- When a connection held for want of room on the way out looks
+  --- again, where the stack has not called `output` sooner.
+  mut stalled_at?: integer
   --- When the peer last sent an acceptable segment.
   mut heard_at: integer
   --- Keepalive probes sent since the peer was last heard.
@@ -347,7 +363,7 @@ local class Tcb
   --- Arms a timer at `at`, telling the stack. Every write of a time to
   --- `rto_at`, `persist_at`, `delack_at`, `wait_at` or `keep_at` calls it: the
   --- stack's timer heap holds only what was armed, and a timer it does
-  --- not hold never fires.
+  --- not hold never fires. `stalled_at` too.
   function arm(self, at: integer)
     self.link.armed(self.key, at)
   end
@@ -491,8 +507,24 @@ local class Tcb
     end
   end
 
-  --- Sends what the windows allow, then an ACK where one is due and no
-  --- segment carried it.
+  --- Holds what is left to send for want of room on the way out: the
+  --- stack calls `output` once there is some, and a timer looks again
+  --- where it does not.
+  function stall(self, now: integer)
+    self.link.stalled(self.key)
+    -- What is in flight still times out, so that a way out that never
+    -- drains (a relay gone) ends the connection after MAX_RETRIES, as
+    -- Linux keeps its retransmit timer at a full device queue.
+    if self.snd_una ~= self.snd_max then self:start_rto(now) end
+    if self.stalled_at == nil then
+      local at = now + STALL_RETRY
+      self.stalled_at = at
+      self:arm(at)
+    end
+  end
+
+  --- Sends what the windows and the way out allow, then an ACK where one
+  --- is due and no segment carried it.
   function output(self, now: integer)
     local state = self.state
     if state == "SYN-SENT" or state == "SYN-RECEIVED" then
@@ -544,6 +576,10 @@ local class Tcb
       elseif not self.fin_queued then
         break
       end
+      if n > 0 and not self.link.ready(self.destination) then
+        self:stall(now)
+        break
+      end
       local fin = self.fin_queued and at + n == self.written
       self:transmit(at, n)
       local before_max = self.snd_max
@@ -581,6 +617,7 @@ local class Tcb
     self.state = "CLOSED"
     if self.failure == "" then self.failure = why end
     self.rto_at, self.persist_at, self.delack_at, self.wait_at, self.keep_at = nil, nil, nil, nil, nil
+    self.stalled_at = nil
     self.link.closed(self.key)
     self:wake()
   end
@@ -1299,7 +1336,7 @@ local class Tcb
   function deadline(self): integer?
     local best: integer? = nil
     for _, at in ipairs({ self.rto_at or -1, self.persist_at or -1, self.delack_at or -1, self.wait_at or -1,
-        self.keep_at or -1 }) do
+        self.keep_at or -1, self.stalled_at or -1 }) do
       if at >= 0 and (best == nil or at < best) then best = at end
     end
     return best
@@ -1308,7 +1345,7 @@ local class Tcb
   --- Whether one of the timers runs to `at`.
   function runs(self, at: integer): boolean
     return self.rto_at == at or self.persist_at == at or self.delack_at == at or self.wait_at == at or
-      self.keep_at == at
+      self.keep_at == at or self.stalled_at == at
   end
 
   --- Starts the keepalive timer, where the stack runs one.
@@ -1418,6 +1455,11 @@ local class Tcb
     if keep_at ~= nil and keep_at <= now then
       self.keep_at = nil
       self:keep(now)
+    end
+    local stalled_at = self.stalled_at
+    if stalled_at ~= nil and stalled_at <= now then
+      self.stalled_at = nil
+      if self.state ~= "CLOSED" then self:output(now) end
     end
   end
 
@@ -1567,7 +1609,7 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     irs = 0, rcv_nxt = 0, rcv_adv = 0, rcv_at = 0, recv = {}, recv_first = 1, recv_last = 0, recv_skip = 0,
     recv_len = 0, receive_bytes = opts.receive_bytes, ooo_at = {}, ooo_data = {}, ooo_bytes = 0, ooo_fin = nil, ooo_last = -1,
     fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
-    rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, keep_at = nil, heard_at = 0, probes = 0,
+    rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, keep_at = nil, stalled_at = nil, heard_at = 0, probes = 0,
     keepalive = opts.keepalive_ns, wait_since = 0, persist_backoff = 0,
     time_wait = opts.time_wait_ns, delayed_ack = opts.delayed_ack_ns, failure = "", waiters = {}, queued = false,
   }
