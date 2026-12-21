@@ -1739,10 +1739,16 @@ local class Node is WebTailnet.Node
   --- Who `address` is on the tailnet (`100.101.102.103`, with a port or
   --- not, IPv6 in brackets with one), by the node's own map: the node,
   --- its user (`tagged-devices` for a tagged node), and the capabilities
-  --- the policy grants it on this node. False where no node of the map
-  --- has it; nil and a [`Failure`] where the map has no profile of the
-  --- user of a node that is not tagged, as Go's WhoIs fails.
-  function whois(self, address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+  --- the policy grants it on this node. With `at`, the address here
+  --- the peer reached (a connection's `listener`, as a Tailscale
+  --- Service's address), the capabilities are those granted at that
+  --- address, as Go's `PeerCapsForIP`: a grant whose `dst` is the
+  --- Service (`svc:wiki`) gives them there, and one whose `dst` names the
+  --- node or its tag does not. An `at` that is no address of the peer's
+  --- family has no capabilities. False where no node of the map has it;
+  --- nil and a [`Failure`] where the map has no profile of the user of
+  --- a node that is not tagged, as Go's WhoIs fails.
+  function whois(self, address: string, at?: string): (Tailscale.WhoIs | false) | (nil, Failure)
     local host = host_of(address)
     local map = self.map
     if host == nil or map == nil then return false end
@@ -1754,9 +1760,17 @@ local class Node is WebTailnet.Node
     for _, prefix in ipairs(n.addresses) do
       addresses[#addresses + 1] = bare(prefix)
     end
-    for _, prefix in ipairs(map.self.addresses) do
-      local own = Packet.address(bare(prefix))
-      if own ~= nil and #own == #bytes then here = own end
+    if at ~= nil then
+      -- No address, or one of the other family, reaches nothing here:
+      -- no grants, never the node's in place of a Service's.
+      local reached = host_of(at)
+      local reached_bytes = if reached ~= nil then Packet.address(reached) else nil end
+      if reached_bytes ~= nil and #reached_bytes == #bytes then here = reached_bytes end
+    else
+      for _, prefix in ipairs(map.self.addresses) do
+        local own = Packet.address(bare(prefix))
+        if own ~= nil and #own == #bytes then here = own end
+      end
     end
     local os = n.hostinfo["OS"]
     local tagged = #n.tags > 0

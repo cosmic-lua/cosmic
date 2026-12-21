@@ -1092,6 +1092,12 @@ end
 --- node that is not tagged is refused.
 local function test_a_tagged_node_hosts_a_service()
   local world = new_world()
+  -- Grants at the host node and at the service apart, as control sends
+  -- a grant whose dst is a Service (svc:wiki) to the Service's addresses.
+  world.filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
+    '{"SrcIPs":["100.64.0.0/10","fd7a:115c:a1e0::/48"],"CapGrant":[' ..
+    '{"Dsts":["100.64.0.1/32","fd7a:115c:a1e0::1/128"],"CapMap":{"example.com/cap/admin":[{}]}},' ..
+    '{"Dsts":["100.100.0.0/16","fd7a:115c:a1e0:ab12::/64"],"CapMap":{"example.com/cap/wiki":[{"pages":"all"}]}}]}]'
   local host = Tailnet.new(options(world, "wiki-1", 2, { tags = { "tag:wiki" } }))
   -- A listener made before the node is up waits for the service's addresses.
   local listener <close> = assert(host:listen_service("svc:wiki", 80))
@@ -1116,6 +1122,14 @@ local function test_a_tagged_node_hosts_a_service()
         assert(host:owns(here), here.host)
         local who, why = host:whois(assert(conn:peer()).host!)
         assert(who ~= nil and who ~= false and who.node.host_name == "alice-laptop", tostring(why))
+        -- Asked at the node, the node's grants; at the service's address, the service's.
+        assert(who.caps["example.com/cap/admin"] ~= nil and who.caps["example.com/cap/wiki"] == nil)
+        local there = host:whois(assert(conn:peer()).host!, here.host)
+        assert(there ~= nil and there ~= false and there.caps["example.com/cap/admin"] == nil)
+        assert(there.caps["example.com/cap/wiki"] ~= nil, here.host)
+        -- An `at` that is no address of the peer's family has no grants, never the node's.
+        local nowhere = host:whois(assert(conn:peer()).host!, "svc:wiki")
+        assert(nowhere ~= nil and nowhere ~= false and next(nowhere.caps) == nil)
         assert(conn:write("wiki at " .. here.host!))
       end)
       local conn <close> = assert(alice:dial(target, 80, { timeout_ns = WAIT }))

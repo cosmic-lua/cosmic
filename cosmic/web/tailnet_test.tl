@@ -647,8 +647,9 @@ local class StandInNode is Tailnet.Node
   --- The address its listener names each connection by.
   listener: Net.Address
 
-  function whois(self, address: string): (Tailscale.WhoIs | false) | (nil, Failure)
-    self.seen.asked[#self.seen.asked + 1] = address
+  function whois(self, address: string, at?: string): (Tailscale.WhoIs | false) | (nil, Failure)
+    local asked = address .. "@" .. tostring(at)
+    self.seen.asked[#self.seen.asked + 1] = asked
     if address == "100.64.0.2" then return WILL end
     return false
   end
@@ -677,7 +678,9 @@ local function test_a_node_names_who_came_in_at_its_own_listeners()
   -- Nothing is kept: the map is at hand, and a peer it drops is gone at once.
   local again = client:get("/", { peer = will, listener = own })
   assert(again.status == 200)
-  assert(table.concat(seen.asked, ",") == "100.64.0.2,100.64.0.2", table.concat(seen.asked, ","))
+  -- The node is asked at the address the connection came in at.
+  local asked = table.concat(seen.asked, ",")
+  assert(asked == "100.64.0.2@100.64.0.1,100.64.0.2@100.64.0.1", asked)
   local ok, raised = pcall(Web.tailnet, { node = node, whois = stand_in(seen) })
   assert(not ok and tostring(raised):find("one of node, whois and client", 1, true) ~= nil, tostring(raised))
 end
