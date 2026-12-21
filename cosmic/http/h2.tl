@@ -44,6 +44,7 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Hpack = require("cosmic.http.hpack")
+local h2_rules = require("cosmic.http.h2_rules")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
@@ -281,51 +282,22 @@ H2.ENHANCE_YOUR_CALM = 0xb
 H2.INADEQUATE_SECURITY = 0xc
 H2.HTTP_1_1_REQUIRED = 0xd
 
---- RFC 9113's error codes by name, from 0 up.
-local ERROR_LIST <const> = {
-  "NO_ERROR", "PROTOCOL_ERROR", "INTERNAL_ERROR", "FLOW_CONTROL_ERROR", "SETTINGS_TIMEOUT", "STREAM_CLOSED",
-  "FRAME_SIZE_ERROR", "REFUSED_STREAM", "CANCEL", "COMPRESSION_ERROR", "CONNECT_ERROR", "ENHANCE_YOUR_CALM",
-  "INADEQUATE_SECURITY", "HTTP_1_1_REQUIRED",
-}
-local ERROR_NAMES <const>: mut {integer: string} = {}
-for i, name in ipairs(ERROR_LIST) do
-  ERROR_NAMES[i - 1] = name
-end
+local error_name <const> = h2_rules.error_name
+local shown <const> = h2_rules.shown
 
---- The name of an error code, or its number for one RFC 9113 does not name.
-local function error_name(code: integer): string
-  return ERROR_NAMES[code] or ("error 0x%x"):format(code)
-end
+local SETTINGS_HEADER_TABLE_SIZE <const> = h2_rules.HEADER_TABLE_SIZE
+local SETTINGS_ENABLE_PUSH <const> = h2_rules.ENABLE_PUSH
+local SETTINGS_MAX_CONCURRENT_STREAMS <const> = h2_rules.MAX_CONCURRENT_STREAMS
+local SETTINGS_INITIAL_WINDOW_SIZE <const> = h2_rules.INITIAL_WINDOW_SIZE
+local SETTINGS_MAX_FRAME_SIZE <const> = h2_rules.MAX_FRAME_SIZE
+local SETTINGS_MAX_HEADER_LIST_SIZE <const> = h2_rules.MAX_HEADER_LIST_SIZE
 
-local SHOWN_MOST <const> = 200
-
---- The server's own bytes as a failure may carry them: control bytes,
---- bytes past ASCII (UTF-8 C1 controls and bidi overrides among them) and
---- the backslash written as `\xHH`, so that none moves a terminal, starts
---- a forged log line or reads as an escape; cut to SHOWN_MOST bytes.
-local function shown(text: string): string
-  local cut = text:sub(1, SHOWN_MOST)
-  local escaped = cut:gsub("[%c\\\128-\255]", function(c: string): string
-    return ("\\x%02x"):format(c:byte()!)
-  end)
-  if #text > SHOWN_MOST then escaped = escaped .. "..." end
-  return escaped
-end
-
-local SETTINGS_HEADER_TABLE_SIZE <const> = 0x1
-local SETTINGS_ENABLE_PUSH <const> = 0x2
-local SETTINGS_MAX_CONCURRENT_STREAMS <const> = 0x3
-local SETTINGS_INITIAL_WINDOW_SIZE <const> = 0x4
-local SETTINGS_MAX_FRAME_SIZE <const> = 0x5
-local SETTINGS_MAX_HEADER_LIST_SIZE <const> = 0x6
-
---- The window and frame size every connection starts with.
-local START_WINDOW <const> = 65535
-local START_FRAME_SIZE <const> = 16384
-local MOST_FRAME_SIZE <const> = 16777215
-local MOST_WINDOW <const> = 0x7fffffff
-local MOST_STREAM <const> = 0x7fffffff
-local HEAD_BYTES <const> = 9
+local START_WINDOW <const> = h2_rules.START_WINDOW
+local START_FRAME_SIZE <const> = h2_rules.START_FRAME_SIZE
+local MOST_FRAME_SIZE <const> = h2_rules.MOST_FRAME_SIZE
+local MOST_WINDOW <const> = h2_rules.MOST_WINDOW
+local MOST_STREAM <const> = h2_rules.MOST_STREAM
+local HEAD_BYTES <const> = h2_rules.HEAD_BYTES
 
 local DEFAULT_WINDOW <const> = 1024 * 1024
 --- The window of the connection, all streams together: given back as
@@ -730,52 +702,12 @@ local function fault(code: integer, words: string): Fault
   return { code = code, words = words }
 end
 
---- Fields only HTTP/1.1 has: refused in a request, malformed in a
---- response (RFC 9113 8.2.2).
-local CONNECTION_FIELDS <const>: {string: boolean} = {
-  connection = true, ["keep-alive"] = true, ["proxy-connection"] = true, ["transfer-encoding"] = true,
-  upgrade = true,
-}
+local CONNECTION_FIELDS <const> = h2_rules.CONNECTION_FIELDS
 
---- The fields of a header list as a map by name, or nil and why it is
---- malformed (RFC 9113 8.2): a pseudo-header, a name that is no token or
---- holds an uppercase letter, a value holding a control byte (CR, LF
---- and NUL among them), or a field only HTTP/1.1 has.
+--- The fields of a response's header list from `from` on, as
+--- [`h2_rules.field_map`] reads them.
 local function field_map(fields: {Hpack.Field}, from: integer): ({string: string}) | (nil, string)
-  local out: mut {string: string} = {}
-  -- A repeated name's values are joined once all are read: joined as
-  -- each came, a name repeated through a list would cost its square.
-  local repeated: mut {string: mut {string}} = {}
-  for i = from, #fields do
-    local field = fields[i]!
-    local name, value = field.name, field.value
-    if name:sub(1, 1) == ":" then
-      return nil, "a pseudo-header follows a field, or is not :status"
-    end
-    if not Fields.token(name) then
-      return nil, "a field's name, " .. shown(name) .. ", is no token"
-    end
-    if name:find("[A-Z]") then return nil, "a field's name holds an uppercase letter" end
-    -- Go's transport refuses the same bytes (httpguts.ValidHeaderFieldValue).
-    if Fields.controls(value) then
-      return nil, "field " .. name .. "'s value holds a control byte"
-    end
-    if CONNECTION_FIELDS[name] == true then
-      return nil, "a response holds " .. name .. ", which HTTP/2 does not send"
-    end
-    local was = out[name]
-    if was == nil then
-      out[name] = value
-    else
-      local list = repeated[name] or { was }
-      list[#list + 1] = value
-      repeated[name] = list
-    end
-  end
-  for name, list in pairs(repeated) do
-    out[name] = Fields.join(name, list)
-  end
-  return out
+  return h2_rules.field_map(fields, from, "a response", "a pseudo-header follows a field, or is not :status")
 end
 
 --- The server's side of `x` is over: its body is all there.

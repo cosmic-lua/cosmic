@@ -1,4 +1,4 @@
---- An HTTP/1.1 server, over [`Net.serve`]: [`Server.serve`] calls a handler
+--- An HTTP/1.1 and HTTP/2 server, over [`Net.serve`]: [`Server.serve`] calls a handler
 --- with each [`Request`], its body a Reader, and writes the [`Reply`] it
 --- returns. [`Server.range`] and [`Server.none_match`] read a request's
 --- Range and If-None-Match for it, [`Server.encoding`] its Accept-Encoding,
@@ -30,6 +30,8 @@ local Stream = require("cosmic.stream")
 local Time = require("cosmic.time")
 local type Tls = require("cosmic.tls")
 local errors = require("internal.cosmic.errors")
+local H2 = require("cosmic.http.h2")
+local h2_server = require("cosmic.http.h2_server")
 local wire = require("cosmic.http.wire")
 
 local record Server
@@ -51,7 +53,7 @@ local record Server
     path: string
     --- What follows the target's first "?", still escaped; "" when none.
     query: string
-    --- "HTTP/1.1" or "HTTP/1.0".
+    --- "HTTP/1.1", "HTTP/1.0" or "HTTP/2".
     version: string
     --- The headers, by lowercased name; a name sent more than once has
     --- its values joined with ", ", but `cookie`'s with "; " (RFC
@@ -202,6 +204,12 @@ local record Server
       --- The most bytes of a request's body (1 MiB); past it, 413. See
       --- [`Server.ServeSpec.body_limit`] for a route's own.
       body_bytes?: integer
+      --- The most requests an HTTP/2 connection has in flight at once
+      --- (100): a handler running, or its reply being sent. A stream
+      --- the client resets counts until its handler returns. Past it,
+      --- a new stream is refused (REFUSED_STREAM), which a client sends
+      --- again.
+      streams?: integer
     end
     --- Bounds on what the server takes on; nil for every default.
     limits?: Limits
@@ -222,7 +230,10 @@ local record Server
     --- nothing else until it returns.
     body_limit?: function(req: Request): integer?
     --- Serves HTTPS, presenting these certificates: see
-    --- [`Net.ServeSpec.tls`]. Nil to serve in the clear.
+    --- [`Net.ServeSpec.tls`]. Nil to serve in the clear. A client is
+    --- served HTTP/2 where it chooses `h2` by ALPN, which it can only
+    --- where these offer it: `Tls.certs(source, { alpn = { "h2",
+    --- "http/1.1" } })`.
     tls?: Tls.Certs
     --- Where to serve plain HTTP beside `listeners`, which `tls`
     --- serves: see [`Net.ServeSpec.clear`]. A request that came this way
@@ -354,7 +365,7 @@ local SPEC_FIELDS <const>: {string:boolean} = {
 }
 
 local LIMIT_FIELDS <const>: {string:boolean} = {
-  connections = true, head_bytes = true, body_bytes = true, line_bytes = true, max_headers = true,
+  connections = true, head_bytes = true, body_bytes = true, line_bytes = true, max_headers = true, streams = true,
 }
 
 local REPLY_FIELDS <const>: {string:boolean} = {
@@ -473,6 +484,11 @@ local record Serving
   --- idle: the next reply sent says it closes, or the next connection
   --- to go idle closes, unless a connection opens first.
   mut wanted: boolean
+  --- What ends each HTTP/2 connection gracefully: a GOAWAY, then its
+  --- streams finishing.
+  stops: mut {Net.Conn: function()}
+  --- The most streams of an HTTP/2 connection in flight at once.
+  max_streams: integer
 end
 
 --- The second [`now_date`] last formatted, and its Date.
@@ -853,7 +869,10 @@ end
 --- gives `request`, its body not yet given it: true where the request
 --- may go on; false where the server answered it (413, or 500 for a
 --- limit it could not take) and the connection closes.
-local function limited(s: Serving, conn: Net.Conn, head: wire.Head, request: Server.Request): boolean
+--- The most bytes of the body of `request` (its body not yet given it):
+--- what [`Server.ServeSpec.body_limit`] gives, or the server's own where
+--- it gives nil; or nil and why it gave no limit, which is reported.
+local function chosen_limit(s: Serving, request: Server.Request): (integer) | (nil, string)
   local choose = assert(s.spec.body_limit)
   local ok, chosen = xpcall(choose, traced, request)
   local trouble = ""
@@ -863,12 +882,19 @@ local function limited(s: Serving, conn: Net.Conn, head: wire.Head, request: Ser
     trouble = "body_limit returned " .. tostring(chosen) .. ", not nil or an integer from 0"
   end
   if trouble ~= "" then
-    report(s, head.method .. " " .. head.target .. ": " .. trouble)
+    report(s, request.method .. " " .. request.target .. ": " .. trouble)
+    return nil, trouble
+  end
+  return if chosen is integer then chosen else s.limits.body_bytes end
+end
+
+local function limited(s: Serving, conn: Net.Conn, head: wire.Head, request: Server.Request): boolean
+  local bytes = chosen_limit(s, request)
+  if bytes == nil then
     answer(s, conn, head, 500, "")
     linger(conn)
     return false
   end
-  local bytes: integer = if chosen is integer then chosen else s.limits.body_bytes end
   local refused = head.parser:limit_body(bytes)
   if refused ~= nil then
     answer(s, conn, head, refused.code, refused.reason)
@@ -876,6 +902,50 @@ local function limited(s: Serving, conn: Net.Conn, head: wire.Head, request: Ser
     return false
   end
   return true
+end
+
+--- A handler's reply as the server sends it: checked, and compressed
+--- where [`Server.ServeSpec.compress`] asks; and the body the handler
+--- gave, which `until_gone` closes once the client goes.
+local record Settled
+  reply: Server.Reply
+  handed?: string | Stream.Reader
+end
+
+--- What the server sends for `reply`, what a handler returned for the
+--- request `where` names, of `method` with the Accept-Encoding
+--- `accepts`; nil where it cannot be sent: why is reported, and the
+--- reply's Reader closed, and the server answers 500 in its place.
+local function settled(s: Serving, where: string, reply: Server.Reply?, method: string, accepts: string?): Settled?
+  -- A handler is a Reply only by its declaration: it may return nothing.
+  local fine: true?
+  local trouble: Failure?
+  if reply == nil then
+    fine, trouble = reply_trouble(reply)
+  else
+    fine, trouble = Server.check(reply, method)
+  end
+  if not fine or reply == nil then
+    drop_body(reply)
+    report(s, "http: " .. where .. ": " .. tostring(trouble))
+    return nil
+  end
+  local given: Server.Reply = reply
+  -- The handler's own Reader, which the server closes once the client
+  -- goes (`until_gone`): not the encoder compression wraps it in, whose
+  -- read is the one waiting.
+  local handed = reply.body
+  if s.compress_from ~= nil then
+    local compressing, result = xpcall(compressed, traced, s.compress_from, accepts, given)
+    if not compressing then
+      -- The encoder raised: the handler's Reader is still the server's to close.
+      drop_body(given)
+      report(s, "http: " .. where .. ": compressing the reply: " .. tostring(result))
+      return nil
+    end
+    given = result
+  end
+  return { reply = given, handed = handed }
 end
 
 --- Serves the request `head` read from `input`: calls the handler and
@@ -933,38 +1003,14 @@ local function exchange(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
     if body.state == "open" then linger(conn) end
     return false
   end
-  -- A handler is a Reply only by its declaration: it may return nothing.
-  local fine: true?
-  local trouble: Failure?
-  if reply == nil then -- checked: compare_disjoint
-    fine, trouble = reply_trouble(reply)
-  else
-    fine, trouble = Server.check(reply, head.method)
-  end
-  if not fine or reply == nil then -- checked: compare_disjoint
-    drop_body(reply)
-    report(s, "http: " .. where .. ": " .. tostring(trouble))
+  local done = settled(s, where, reply, head.method, head.headers["accept-encoding"])
+  if done == nil then
     answer(s, conn, head, 500, "")
     if body.state == "open" then linger(conn) end
     return false
   end
-  local given: Server.Reply = reply
-  -- The handler's own Reader, which the server closes once the client
-  -- goes (`until_gone`): not the encoder compression wraps it in, whose
-  -- read is the one waiting.
-  local handed = reply.body
-  if s.compress_from ~= nil then
-    local compressing, result = xpcall(compressed, traced, s.compress_from, head.headers["accept-encoding"], given)
-    if not compressing then
-      -- The encoder raised: the handler's Reader is still the server's to close.
-      drop_body(given)
-      report(s, "http: " .. where .. ": compressing the reply: " .. tostring(result))
-      answer(s, conn, head, 500, "")
-      if body.state == "open" then linger(conn) end
-      return false
-    end
-    given = result
-  end
+  local given = done.reply
+  local handed = done.handed
   local close = given.close == true or head.close or s.stopping
   -- A client still waiting for `100 Continue` sends its body only once
   -- told to, or not at all. A Reader reply may read the request's body
@@ -1075,6 +1121,95 @@ local function exchange(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
   return true
 end
 
+--- The reply to the HTTP/2 request `call` on `conn`: the handler's, or
+--- the server's own as an HTTP/1 request's would be; nil where the
+--- stream is gone and nothing is sent.
+local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2_server.Call): h2_server.Reply?
+  local head = call.head
+  local where = head.method .. " " .. head.target
+  local unread: Unread = { skip = nil }
+  local request: Server.Request = {
+    method = head.method, target = head.target, path = head.path, query = head.query, version = "HTTP/2",
+    headers = head.headers, body = unread, length = head.length, peer = peer, listener = conn.listener,
+    tls = conn:tls(), gone = call.gone, wait_gone = call.wait_gone,
+  }
+  local body = call.body
+  local bytes = s.limits.body_bytes
+  if s.spec.body_limit ~= nil then
+    local chosen = chosen_limit(s, request)
+    if chosen == nil then return h2_server.own(500, "") end
+    bytes = chosen
+  end
+  if not body:limit(bytes) then return h2_server.own(413, (body.failure:gsub("^http: ", ""))) end
+  request.body = body
+  local ok, reply = xpcall(s.spec.handle, traced, request)
+  local state = body.state
+  if state == "over" or state == "bad" or state == "failed" then
+    if ok then drop_body(reply) end
+    if state ~= "failed" then
+      return h2_server.own(if state == "over" then 413 else 400 end, (body.failure:gsub("^http: ", "")))
+    elseif body.failure == Poll.TIMEOUT then
+      return h2_server.own(408, "the body came slower than body_ns or timeout_ns")
+    end
+    return nil
+  end
+  if not ok then
+    report(s, "http: " .. where .. ": " .. tostring(reply))
+    return h2_server.own(500, "")
+  end
+  local done = settled(s, where, reply, head.method, head.headers["accept-encoding"])
+  if done == nil then return h2_server.own(500, "") end
+  local given = done.reply
+  local handed = done.handed
+  local watched: Stream.Reader? = nil
+  if given.until_gone == true and handed ~= nil and not handed is string then watched = handed end
+  return { status = given.status, headers = given.headers, body = given.body, length = given.length,
+    watched = watched }
+end
+
+--- Serves HTTP/2 on `conn`, `first` the bytes of it read already.
+local function serve_h2(s: Serving, conn: Net.Conn, first: string, peer: Net.Address?)
+  conn:set_timeout(s.timeout_ns)
+  h2_server.serve(conn, conn, first, {
+    handle = function(call: h2_server.Call): h2_server.Reply?
+      return h2_reply(s, conn, peer, call)
+    end,
+    report = function(trouble: string) report(s, trouble) end,
+    date = now_date,
+    idle = function(idle: boolean)
+      if idle then
+        s.idle[conn] = Clock.monotonic_ns()
+      else
+        s.idle[conn] = nil
+      end
+    end,
+    started = function(stop: function())
+      s.stops[conn] = stop
+      if s.stopping then stop() end
+    end,
+    max_streams = s.max_streams, head_bytes = s.limits.head_bytes, max_headers = s.limits.max_headers,
+    timeout_ns = s.timeout_ns, idle_ns = s.idle_ns, body_ns = s.body_ns,
+  })
+  s.stops[conn] = nil
+  s.idle[conn] = nil
+end
+
+--- Whether `input` begins with HTTP/2's preface: true once it holds
+--- all of it, false once it holds a byte that differs, nil where the
+--- connection ended or failed first. Reads until it can say.
+local function prior_knowledge(input: wire.Input): boolean?
+  local preface = H2.PREFACE
+  while true do
+    local held = input.buf:sub(input.at)
+    local n = math.min(#held, #preface)
+    if held:sub(1, n) ~= preface:sub(1, n) then return false end
+    if n == #preface then return true end
+    local chunk, _ = input.source:read()
+    if chunk == nil or chunk == false then return nil end
+    input.buf, input.at = held .. chunk, 1
+  end
+end
+
 --- Serves `conn`, one request after another, until it closes, fails,
 --- or idles past `idle_ns`.
 local function serve_conn(s: Serving, conn: Net.Conn)
@@ -1084,6 +1219,18 @@ local function serve_conn(s: Serving, conn: Net.Conn)
   local input = wire.input(timed)
   -- Nil where the connection has none (its peer reset it); the request then has no peer.
   local peer, _ = conn:peer()
+  -- A client that chose HTTP/2 by ALPN speaks it from its first byte.
+  if s.spec.tls ~= nil then
+    conn:set_timeout(s.idle_ns)
+    local shaken, _ = conn:handshake()
+    if not shaken then return end
+    local info = conn:tls()
+    if info ~= nil and info.alpn == "h2" then
+      serve_h2(s, conn, "", peer)
+      return
+    end
+  end
+  local first = true
   while true do
     if not wire.buffered(input) then
       if s.stopping then return end
@@ -1100,6 +1247,19 @@ local function serve_conn(s: Serving, conn: Net.Conn)
       local ok, _ = wire.fill(input)
       s.idle[conn] = nil
       if ok ~= true then return end
+    end
+    -- In the clear, a client that knows the server speaks HTTP/2 sends
+    -- its preface first (RFC 9113 3.3).
+    if first then
+      first = false
+      if conn:tls() == nil then
+        local h2c = prior_knowledge(input)
+        if h2c == nil then return end
+        if h2c then
+          serve_h2(s, conn, input.buf:sub(input.at), peer)
+          return
+        end
+      end
     end
     timed.deadline = Clock.monotonic_ns() + s.head_ns
     local read = wire.read_head(input, s.head_limits)
@@ -1197,6 +1357,21 @@ end
 --- `Cache-Control: no-transform`. A 304 carries the `Vary` and weak
 --- `ETag` the 200 it stands for would, where a coding would be chosen.
 ---
+--- HTTP/2 (RFC 9113) is served to a client that chooses `h2` by ALPN
+--- over [`Server.ServeSpec.tls`], and in the clear to one that sends HTTP/2's
+--- preface first (prior knowledge; the `Upgrade: h2c` of HTTP/1.1 is
+--- not taken). Its handler, its [`Request`] (`version` "HTTP/2", `host`
+--- the `:authority`) and its [`Reply`] are HTTP/1.1's, and so are the
+--- limits, timeouts, [`body_limit`], compression and replies the server
+--- makes for the handler; `close` does nothing, and the fields only
+--- HTTP/1.1 has (Keep-Alive, Upgrade, Proxy-Connection) are left out of
+--- a reply. Each request runs in a task of its own, up to
+--- `limits.streams` at once on a connection; a malformed request is
+--- reset (PROTOCOL_ERROR) rather than answered. A connection with no
+--- request in flight closes after `idle_ns`, and one sending frames that
+--- do no work faster than the server allows ends (ENHANCE_YOUR_CALM).
+--- Stopping sends GOAWAY: requests in flight finish, and no new one starts.
+---
 --- Every handler runs in the task of its connection, and the server
 --- serves the next only while one waits on the run: a read of
 --- `req.body`, a [`cosmic.net`] wait, [`Http.get`] to another server,
@@ -1236,6 +1411,8 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
     compress_from = compress_from,
     idle = {},
     wanted = false,
+    stops = {},
+    max_streams = limits.streams or 100,
   }
   local served, why = Net.serve{
     listeners = listeners,
@@ -1253,9 +1430,17 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
     on_listen = spec.on_listen,
     on_stop = function(server: Net.Server)
       s.stopping = true
+      -- An HTTP/2 connection says GOAWAY, and ends once its streams do.
+      local stops: mut {function()} = {}
+      for _, stop in pairs(s.stops) do
+        stops[#stops + 1] = stop
+      end
+      for _, stop in ipairs(stops) do
+        stop()
+      end
       local idle: mut {Net.Conn} = {}
       for conn in pairs(s.idle) do
-        idle[#idle + 1] = conn
+        if s.stops[conn] == nil then idle[#idle + 1] = conn end
       end
       for _, conn in ipairs(idle) do
         local _, _ = conn:close()
@@ -1278,7 +1463,12 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
         return
       end
       s.idle[oldest] = nil
-      local _, _ = oldest:close()
+      local stop = s.stops[oldest]
+      if stop ~= nil then
+        stop()
+      else
+        local _, _ = oldest:close()
+      end
     end,
     on_error = spec.on_error,
   }

@@ -500,6 +500,26 @@ local function target_parts(method: string, target: string): (Target) | (nil, Fa
   return { path = target:sub(1, mark - 1), query = target:sub(mark + 1) }
 end
 
+--- Whether `value` is a Host value, as a request's Host header and an
+--- HTTP/2 request's `:authority` are held to: see [`valid_host`].
+function wire.host(value: string): boolean
+  return valid_host(value)
+end
+
+--- The path and query of an HTTP/2 request's `:path` for `method`: a
+--- path from `/` with the query after its first `?`, or `*` for
+--- OPTIONS, as a request line's target is read; nil and a Failure for
+--- any other, an absolute URL among them, which `:path` never is (RFC
+--- 9113 8.3.1).
+function wire.origin_target(method: string, target: string): (string, string) | (nil, Failure)
+  if target ~= "*" and target:sub(1, 1) ~= "/" then
+    return nil, Failure.new("the path is neither from / nor * for OPTIONS")
+  end
+  local parts, why = target_parts(method, target)
+  if parts == nil then return nil, why end
+  return parts.path, parts.query
+end
+
 --- The versions a server reads.
 local SERVED <const>: {string:boolean} = { ["HTTP/1.1"] = true, ["HTTP/1.0"] = true }
 
@@ -849,6 +869,17 @@ local function framing(reply: wire.Reply, settled: integer | false): integer?, b
   -- An HTTP/1.0 client reads no chunks: the body ends where the
   -- connection does.
   return nil, false, true
+end
+
+--- The size `reply`, which [`wire.check`] passed, is sent with where no
+--- chunks frame it, as over HTTP/2: what its Content-Length line
+--- carries, nil for none. A 1xx and a 204 have none, and a 304 the one
+--- it gives; a reply with no body has 0 but where it gives a size (to
+--- HEAD); a string body its length; and a Reader its declared size, or
+--- none.
+function wire.sent_length(reply: wire.Reply): integer?
+  local length, _, _ = framing(reply, nil)
+  return length
 end
 
 --- The head of `reply`, framed by `length` and `chunked`, its header
