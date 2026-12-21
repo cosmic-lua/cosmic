@@ -10,14 +10,6 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 
---- The next chunk of `reader`: raises where it ended or failed.
-local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
-  local chunk, why = reader:read(max_bytes)
-  if chunk == nil then error(tostring(why), 2) end
-  if chunk == false then error("the stream ended", 2) end
-  return chunk
-end
-
 --- Each child only runs a chunk through this program's core.
 Test.policy{ profiles = { "cosmic" } }
 
@@ -69,7 +61,7 @@ end
 
 local function test_prefix_reader_and_repeated_drain_do_not_replay()
   local h <close> = start('assert(require("cosmic.fs").put(1, "abcdefghij"))')
-  assert(chunk_of(assert(h.stdout_stream), 3) == "abc")
+  assert(Test.chunk(assert(h.stdout_stream), 3) == "abc")
   local out = Stream.collect()
   assert(finish(h, options(out, 2)) == 7)
   assert(out:result() == "defghij")
@@ -133,7 +125,7 @@ while guard:cancelled() == 0 do local _, _ = Clock.sleep(Clock.ms(1)) end
 assert(Fs.put(1, "last"))
 local released, _ = guard:release()
 assert(released ~= 0)]])
-  assert(chunk_of(assert(h.stdout_stream)) == "ready")
+  assert(Test.chunk(assert(h.stdout_stream)) == "ready")
   local guard = assert(Signal.guard())
   assert(sys.kill(sys.getpid(), sys.SIGTERM))
   local reader = assert(h.stdout_stream)

@@ -7,14 +7,6 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Failure = require("cosmic.failure")
 
---- The next chunk of `reader`: raises where it ended or failed.
-local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
-  local chunk, why = reader:read(max_bytes)
-  if chunk == nil then error(tostring(why), 2) end
-  if chunk == false then error("the stream ended", 2) end
-  return chunk
-end
-
 local B <const> = "----WebKitFormBoundary7MA4YWxkTrZu0gW"
 
 --- One part as a browser writes it.
@@ -260,7 +252,7 @@ local function test_an_unread_part_is_skipped_and_a_passed_one_is_dead()
   local reader = assert(Multipart.reader(Stream.from_string(text, 100), { boundary = B }))
   local first = part_of(reader)
   assert(first.name == "big")
-  local head = chunk_of(first.body, 10)
+  local head = Test.chunk(first.body, 10)
   assert(head == "0123456789")
   local second = part_of(reader)
   assert(second.name == "next")

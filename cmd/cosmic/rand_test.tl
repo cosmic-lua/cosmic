@@ -4,6 +4,7 @@
 --- seeded and not. cmd/cosmic/rand_tool_test.tl starts the program for what
 --- a process alone shows.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Failure = require("cosmic.failure")
 local RandCommand = require("cmd.cosmic.help.rand")
 local Flags = require("cosmic.flags")
@@ -13,37 +14,26 @@ local rand = require("cmd.cosmic.rand")
 local support = require("internal.build.test_support_fixture")
 local bare = require("internal.build.bare")
 
-local record Ran
-  mut code: integer
-  mut out: string
-  mut err: string
-end
-
 local record Stand
   mut stdin?: string
   entropy?: function(count: integer): (string) | (nil, Failure)
   now_ns?: function(): integer
-  out?: function(text: string): boolean, string
+  --- Why each write to standard output fails; nil where every write goes.
+  out_fails?: string
 end
 
-local function run(words: {string}, stand?: Stand): Ran
-  local argv: mut {string} = { "rand" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
+local function run(words: {string}, stand?: Stand): bare_fixture.Ran
+  local argv = bare_fixture.argv("rand", words)
   local given: Stand = stand or {}
-  local ran: Ran = { code = -1, out = "", err = "" }
-  ran.code = rand.run(argv, {
-    out = given.out or function(text: string): boolean, string
-      ran.out = ran.out .. text
-      return true, ""
-    end,
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    stdin = bare.stdin_of(given.stdin),
-    entropy = given.entropy or Rand.entropy,
-    now_ns = given.now_ns or function(): integer return 1700000000123456789 end,
-  })
-  return ran
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return rand.run(argv, {
+      out = io.out,
+      err = io.err,
+      stdin = bare.stdin_of(given.stdin),
+      entropy = given.entropy or Rand.entropy,
+      now_ns = given.now_ns or function(): integer return 1700000000123456789 end,
+    })
+  end, { out_fails = given.out_fails })
 end
 
 local function lines(text: string): {string}
@@ -352,9 +342,7 @@ end
 
 local function test_a_failed_write_to_standard_output_is_exit_5()
   local function refuse(): Stand
-    return { out = function(_text: string): boolean, string
-      return false, "No space left on device"
-    end }
+    return { out_fails = "No space left on device" }
   end
   local cases: {{string}} = {
     { "uuid" }, { "token" }, { "int", "1", "9" }, { "uuid", "--v7", "-n", "20000" },
@@ -618,7 +606,7 @@ local function test_normal_and_gamma_count_is_bounded_like_int()
   end
   -- The most is allowed to parse; a failed write ends the run early.
   local stopped = run({ "normal", "-n", tostring(rand.MAX_COUNT) }, { entropy = entropy_of(1),
-    out = function(_text: string): boolean, string return false, "closed" end })
+    out_fails = "closed" })
   assert(stopped.code == 5, stopped.err)
   assert(stopped.err:find("standard output: closed", 1, true), stopped.err)
 end
@@ -632,9 +620,7 @@ local function test_normal_and_gamma_report_an_entropy_failure_and_a_failed_writ
     local ran = run(words, { entropy = broken })
     assert(ran.code == 5 and ran.out == "", table.concat(words, " "))
     assert(ran.err:find("entropy source failed: rand: entropy: no source", 1, true), ran.err)
-    local refused = run(words, { out = function(_text: string): boolean, string
-      return false, "No space left on device"
-    end })
+    local refused = run(words, { out_fails = "No space left on device" })
     assert(refused.code == 5, table.concat(words, " "))
     assert(refused.err == "cosmic: rand: standard output: No space left on device\n", refused.err)
   end

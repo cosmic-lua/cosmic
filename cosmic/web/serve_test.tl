@@ -13,14 +13,6 @@ local sys = require("cosmic.sys")
 local unix_socket = require("internal.build.unix_socket")
 local type Failure = require("cosmic.failure")
 
---- The next chunk of `reader`: raises where it ended or failed.
-local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
-  local chunk, why = reader:read(max_bytes)
-  if chunk == nil then error(tostring(why), 2) end
-  if chunk == false then error("the stream ended", 2) end
-  return chunk
-end
-
 Test.policy{ loopback = { "127.0.0.1" } }
 
 --- A sink that keeps its lines.
@@ -193,7 +185,7 @@ local function test_stopping_ends_a_stream_and_runs_the_stop_functions_in_order(
       local conn <close> = assert(Net.connect(addresses_1, { timeout_ns = Clock.seconds(5) }))
       assert(conn:write("GET /events HTTP/1.1\r\nHost: x\r\n\r\n"))
       local got = ""
-      while not got:find("data: hello", 1, true) do got = got .. chunk_of(conn) end
+      while not got:find("data: hello", 1, true) do got = got .. Test.chunk(conn) end
       assert(not app:stopping())
       server:stop()
     end,
@@ -272,7 +264,7 @@ local function test_a_handler_that_ignores_stopping_is_cut_off_at_the_grace()
       local addresses_1 = assert(addresses[1], "expected addresses[1]")
       local conn <close> = assert(Net.connect(addresses_1, { timeout_ns = Clock.seconds(5) }))
       assert(conn:write("GET /forever HTTP/1.1\r\nHost: x\r\n\r\n"))
-      chunk_of(conn)
+      Test.chunk(conn)
       server:stop()
     end,
   })

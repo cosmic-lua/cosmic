@@ -12,14 +12,6 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 
---- The next chunk of `reader`: raises where it ended or failed.
-local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
-  local chunk, why = reader:read(max_bytes)
-  if chunk == nil then error(tostring(why), 2) end
-  if chunk == false then error("the stream ended", 2) end
-  return chunk
-end
-
 Test.policy{ loopback = { "127.0.0.1" } }
 
 --- A reply as a client read it.
@@ -802,7 +794,7 @@ end
 local function test_a_body_left_unread_is_dropped_before_the_next_request()
   serving(function(req: Server.Request): Server.Reply
     if req.path == "/part" then
-      local piece = chunk_of(req.body, 3)
+      local piece = Test.chunk(req.body, 3)
       return { status = 200, body = piece }
     end
     if req.path == "/none" then return { status = 200, body = "none" } end

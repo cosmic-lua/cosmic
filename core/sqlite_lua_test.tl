@@ -6,14 +6,6 @@ local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 
---- The next line of `lines`: raises where they ended or failed.
-local function line_of(lines: Stream.Lines): string
-  local line, why = lines:read()
-  if line == nil then error(tostring(why), 2) end
-  if line == false then error("the lines ended", 2) end
-  return line
-end
-
 Test.policy{ profiles = { "cosmic" } }
 
 local function test_exec_result_reports_busy_then_acquires_after_the_holder_exits(tmp: string)
@@ -30,7 +22,7 @@ assert(db:close())
   local command = Test.cosmic({ "-e", script:format(path) },
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream", stderr = "capture" })
   local child <close> = assert(Child.start(command.argv, command.options))
-  assert(line_of(Stream.lines(assert(child.stdout_stream))) == "held")
+  assert(Test.line(Stream.lines(assert(child.stdout_stream))) == "held")
   local db = assert(Sqlite.open(path, { writable = true }))
   assert(db:exec("PRAGMA busy_timeout = 0"))
   local busy = db.connection:exec_result("BEGIN IMMEDIATE")

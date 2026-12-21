@@ -18,14 +18,6 @@ local Test = require("cosmic.test")
 local _ = require("internal.build.relay_children_test")
 local test_child = require("internal.build.test_child")
 
---- The next line of `lines`: raises where they ended or failed.
-local function line_of(lines: Stream.Lines): string
-  local line, why = lines:read()
-  if line == nil then error(tostring(why), 2) end
-  if line == false then error("the lines ended", 2) end
-  return line
-end
-
 --- The program itself, which runs the relay; its servers and its listener
 --- are on the loopback.
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" } }
@@ -71,8 +63,8 @@ local function test_a_loopback_relay_without_a_token_does_not_start(tmp: string)
     local feed, lines = assert(relay.stdin_stream), Stream.lines(assert(relay.stdout_stream))
     assert(feed:write(RelayConfig.encode({ grants = {}, own_addresses = {}, name_servers = { "127.0.0.1:53" }, log = "null",
       listeners = #loopback.sockets }) .. "\n"))
-    assert(line_of(lines) == "opened")
-    local said = line_of(lines)
+    assert(Test.line(lines) == "opened")
+    local said = Test.line(lines)
     assert(said:find("^error: a relay on the host's loopback needs its token"), said)
     local result = assert(relay:wait(Clock.seconds(20)))
     assert(result.code == 1, tostring(result.code))
@@ -107,8 +99,8 @@ local function test_a_loopback_relay_listens_itself_and_serves_both_protocols_be
     local feed, lines = assert(relay.stdin_stream), Stream.lines(assert(relay.stdout_stream))
     assert(feed:write(RelayConfig.encode({ grants = { "127.0.0.1:" .. tostring(granted) }, own_addresses = {},
       name_servers = { "127.0.0.1:53" }, log = "null", token = TOKEN, listeners = #loopback.sockets }) .. "\n"))
-    assert(line_of(lines) == "opened")
-    assert(line_of(lines) == "ready")
+    assert(Test.line(lines) == "opened")
+    assert(Test.line(lines) == "ready")
     local auth = "Proxy-Authorization: Basic " .. Codec.base64("cosmic:" .. TOKEN) .. "\r\n"
     local function connect(target: string, header: string, host?: string): string, string
       local conn = dial(port, host)

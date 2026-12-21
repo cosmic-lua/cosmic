@@ -5,6 +5,7 @@
 --- duration does. cmd/cosmic/time_tool_test.tl starts the program for what a
 --- process alone shows.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
@@ -17,32 +18,19 @@ local NS <const> = 1000000000
 --- The fixed clock: 2026-03-08T12:00:00.123456789Z.
 local NOW <const> = 1772971200 * NS + 123456789
 
-local record Ran
-  mut code: integer
-  mut out: string
-  mut err: string
-end
-
 --- One run of `cosmic time` with `words`, the clock at NOW and Tokyo the host's zone.
-local function run(words: {string}, writes?: boolean): Ran
-  local argv: mut {string} = { "time" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local ran: Ran = { code = -1, out = "", err = "" }
-  ran.code = time_verb.run(argv, {
-    out = function(text: string): boolean, string
-      if writes == false then return false, "No space left on device" end
-      ran.out = ran.out .. text
-      return true, ""
-    end,
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    now = function(): integer return NOW end,
-    local_zone = function(): (Time.Zone) | (nil, Failure)
-      return Time.zone("Asia/Tokyo")
-    end,
-  })
-  return ran
+local function run(words: {string}, writes?: boolean): bare_fixture.Ran
+  local argv = bare_fixture.argv("time", words)
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return time_verb.run(argv, {
+      out = io.out,
+      err = io.err,
+      now = function(): integer return NOW end,
+      local_zone = function(): (Time.Zone) | (nil, Failure)
+        return Time.zone("Asia/Tokyo")
+      end,
+    })
+  end, { out_fails = if writes == false then "No space left on device" else nil end })
 end
 
 local function said(words: {string}): string

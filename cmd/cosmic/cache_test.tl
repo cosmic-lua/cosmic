@@ -1,4 +1,5 @@
 --- Real SQLite caches exercise retention, save identities and conservative failures.
+local bare_fixture = require("internal.build.bare_fixture")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
@@ -283,21 +284,18 @@ local function test_digest_ignores_stamps_pages_and_locations_but_keeps_cell_kin
 end
 
 local function test_cli_usage_and_json_empty_arrays(tmp: string)
-  local output = { value = "" }
-  local trouble = { value = "" }
-  local io: cache.Io = {
-    out = function(text: string): boolean, string
-      output.value = output.value .. text
-      return true, ""
-    end,
-    err = function(text: string) trouble.value = trouble.value .. text end,
-  }
   local argv: mut {string} = { "cache", "trim", "compiles", tmp .. "/missing", "--since-ns", "0", "--json" }
-  assert(cache.run(argv, io) == 0 and trouble.value == "", trouble.value)
-  assert(assert(Json.check(output.value)) and output.value:find('"warnings":[]', 1, true) ~= nil, output.value)
+  local ran = bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return cache.run(argv, { out = io.out, err = io.err })
+  end)
+  assert(ran.code == 0 and ran.err == "", ran.err)
+  assert(assert(Json.check(ran.out)) and ran.out:find('"warnings":[]', 1, true) ~= nil, ran.out)
   table.remove(argv, 6)
   table.insert(argv, 6, "-1")
-  assert(cache.run(argv, io) == 2)
+  local refused = bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return cache.run(argv, { out = io.out, err = io.err })
+  end)
+  assert(refused.code == 2, refused.err)
 end
 
 local function test_failed_delete_rolls_back_earlier_tables(tmp: string)

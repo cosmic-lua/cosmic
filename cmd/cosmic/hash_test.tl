@@ -7,6 +7,7 @@
 --- shows. The sums-file parser's fuzz properties are in
 --- cmd/cosmic/hash_sums_fuzz_test.tl.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -18,12 +19,6 @@ local Test = require("cosmic.test")
 local type Failure = require("cosmic.failure")
 
 Test.policy{ cpu_features = true }
-
-local record Ran
-  mut code: integer
-  mut out: string
-  mut err: string
-end
 
 --- One member of `--json`'s array.
 local record Row
@@ -41,27 +36,20 @@ local function rows_of(text: string): {Row}
 end
 
 --- One run: `words` after `cosmic hash`, and `stdin` standing in for
---- standard input; `out` replaces the write to standard output.
-local function run(words: {string}, stdin?: string | Stream.Reader,
-                   out?: function(text: string): boolean, string): Ran
-  local argv: mut {string} = { "hash" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local ran: Ran = { code = -1, out = "", err = "" }
-  ran.code = hash.run(argv, {
-    out = out or function(text: string): boolean, string
-      ran.out = ran.out .. text
-      return true, ""
-    end,
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    stdin = function(): Stream.Reader?, string
-      if stdin == nil then return nil, "no standard input in this test" end
-      if stdin is string then return Stream.from_string(stdin), "" end
-      return stdin, ""
-    end,
-  })
-  return ran
+--- standard input; `out_fails` says why each write to standard output fails.
+local function run(words: {string}, stdin?: string | Stream.Reader, out_fails?: string): bare_fixture.Ran
+  local argv = bare_fixture.argv("hash", words)
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return hash.run(argv, {
+      out = io.out,
+      err = io.err,
+      stdin = function(): Stream.Reader?, string
+        if stdin == nil then return nil, "no standard input in this test" end
+        if stdin is string then return Stream.from_string(stdin), "" end
+        return stdin, ""
+      end,
+    })
+  end, { out_fails = out_fails })
 end
 
 local function file(tmp: string, name: string, text: string): string
@@ -411,7 +399,7 @@ end
 local function test_a_failed_write_exits_5_in_every_mode(tmp: string)
   local a = file(tmp, "a", "abc")
   local sums = file(tmp, "sums", abc("sha256") .. "  " .. a .. "\n")
-  local function full(_: string): boolean, string return false, "No space left on device" end
+  local full = "No space left on device"
   for _, words in ipairs({ { a }, { "--json", a }, { "check", sums }, { "check", "-" } } as {{string}}) do -- checked: cast_refused
     local ran = run(words, abc("sha256") .. "  " .. a .. "\n", full)
     assert(ran.code == 5, table.concat(words, " ") .. ": " .. tostring(ran.code))

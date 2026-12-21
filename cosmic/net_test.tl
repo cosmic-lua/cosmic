@@ -10,22 +10,6 @@ local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
---- The next chunk of `reader`: raises where it ended or failed.
-local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
-  local chunk, why = reader:read(max_bytes)
-  if chunk == nil then error(tostring(why), 2) end
-  if chunk == false then error("the stream ended", 2) end
-  return chunk
-end
-
---- The next line of `lines`: raises where they ended or failed.
-local function line_of(lines: Stream.Lines): string
-  local line, why = lines:read()
-  if line == nil then error(tostring(why), 2) end
-  if line == false then error("the lines ended", 2) end
-  return line
-end
-
 --- The tests on TCP listen on the worker's own loopback; those of a unix
 --- socket make their own file.
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -59,8 +43,8 @@ local function test_a_connection_carries_bytes_both_ways_to_the_end()
   assert(client:write("hello\nworld\n"))
   assert(client:shutdown("write"))
   local lines = Stream.lines(accepted)
-  assert(line_of(lines) == "hello")
-  assert(line_of(lines) == "world")
+  assert(Test.line(lines) == "hello")
+  assert(Test.line(lines) == "world")
   local last, why = lines:read()
   assert(last == false, why)
   assert(accepted:write("answered"))
@@ -98,7 +82,7 @@ local function test_a_write_waits_while_the_peer_does_not_read()
   assert(not ok and tostring(why) == Poll.TIMEOUT, why)
   local again, sticky = client:write("more")
   assert(not again and tostring(sticky) == Poll.TIMEOUT, sticky)
-  local got = chunk_of(accepted, 10)
+  local got = Test.chunk(accepted, 10)
   assert(got == string.rep("x", #got) and #got <= 10)
 end
 
@@ -112,9 +96,9 @@ local function test_a_read_that_times_out_leaves_the_connection_usable()
   local data, why = accepted:read()
   assert(data == nil and why.kind == "timeout", why)
   assert(accepted:write("still here"))
-  assert(chunk_of(client) == "still here")
+  assert(Test.chunk(client) == "still here")
   assert(client:write("late"))
-  assert(chunk_of(accepted) == "late")
+  assert(Test.chunk(accepted) == "late")
 end
 
 --- A timeout no wait can last is refused where it is set, naming the
@@ -598,7 +582,7 @@ local function test_a_long_path_is_reached_from_its_directory(tmp: string)
     local client <close> = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
     local accepted <close> = assert(server:accept())
     assert(client:write("far"))
-    assert(chunk_of(accepted) == "far")
+    assert(Test.chunk(accepted) == "far")
     assert(sys.getcwd() == was)
   end
   assert(not assert(Fs.status(path)).exists, "the socket file was left")
@@ -679,7 +663,7 @@ local function test_a_listener_past_path_max_serves_and_removes_its_file(tmp: st
     assert(client ~= nil, connect_trouble)
     local accepted = assert(server:accept())
     assert(client:write("deep"))
-    assert(chunk_of(accepted) == "deep")
+    assert(Test.chunk(accepted) == "deep")
     assert(accepted:close())
     assert(client:close())
     assert(server:close())
@@ -706,7 +690,7 @@ local function test_in_a_run_a_server_serves_connections_at_once()
       for _ = 1, 3 do
         local conn = assert(server:accept())
         Poll.spawn(function()
-          local line = line_of(Stream.lines(conn))
+          local line = Test.line(Stream.lines(conn))
           assert(conn:write("re " .. line .. "\n"))
           assert(conn:close())
         end)
@@ -720,7 +704,7 @@ local function test_in_a_run_a_server_serves_connections_at_once()
       -- The loop above filled `clients` 1 to 3.
       local client = Array.at(clients, i)
       assert(client:write("c" .. tostring(i) .. "\n"))
-      local appended = line_of(Stream.lines(client))
+      local appended = Test.line(Stream.lines(client))
       answered[#answered + 1] = appended
       assert(client:close())
     end
@@ -749,7 +733,7 @@ local function test_in_a_run_a_waiting_read_ends_when_its_task_is_cancelled()
   end)
   assert(others == 3 and answer == Poll.CANCELLED, answer)
   assert(p.client:write("after"))
-  assert(chunk_of(p.accepted) == "after", "the connection is usable after the run")
+  assert(Test.chunk(p.accepted) == "after", "the connection is usable after the run")
 end
 
 --- A read waiting in a task whose connection another task closes ends
@@ -773,7 +757,7 @@ local function test_in_a_run_a_read_on_a_connection_closed_under_it_ends()
     local second = assert(server:accept())
     assert(second_client:write("second's"))
     assert(reader:join(Clock.seconds(5)))
-    later = chunk_of(second)
+    later = Test.chunk(second)
     assert(second:close())
   end)
   assert(answer == "net: the connection is closed", answer)
