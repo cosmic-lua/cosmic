@@ -1,0 +1,128 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "tailnet-interop",
+
+  # cosmic.tailnet against a real control server (headscale) and real Go
+  # peers (tailscaled), where every other tailnet test meets stand-ins
+  # written from reading Go's code (cosmic/tailnet/interop_test.tl). It
+  # runs on the pull requests and pushes to main that change what the
+  # node speaks on the wire, daily for what changes outside this tree,
+  # and on demand. It is a workflow of its own, so no other pull request
+  # and no merge queue entry waits on it.
+  "on": {
+    pull_request: {
+      types: ["opened", "synchronize", "reopened", "ready_for_review"],
+      paths: [
+        "cosmic/tailnet/**",
+        "cosmic/netstack/**",
+        "cosmic/http/h2.tl",
+        "cosmic/http/hpack.tl",
+        "cosmic/tailscale/**",
+        "cosmic/key.tl",
+        "cosmic/cipher.tl",
+        ".github/workflows/tailnet-interop.yml",
+        ".github/scripts/tailnet-interop.sh",
+      ],
+    },
+    push: {
+      branches: ["main"],
+      paths: [
+        "cosmic/tailnet/**",
+        "cosmic/netstack/**",
+        "cosmic/http/h2.tl",
+        "cosmic/http/hpack.tl",
+        "cosmic/tailscale/**",
+        "cosmic/key.tl",
+        "cosmic/cipher.tl",
+        ".github/workflows/tailnet-interop.yml",
+        ".github/scripts/tailnet-interop.sh",
+      ],
+    },
+    schedule: [
+      {cron: "23 6 * * *"},
+    ],
+    workflow_dispatch: {},
+  },
+
+  permissions: {contents: "read"},
+
+  concurrency: {
+    group: "tailnet-interop-${{ github.ref }}",
+    "cancel-in-progress": true,
+  },
+
+  jobs: {
+    interop: {
+      if: "github.repository == 'cosmic-lua/cosmic'",
+      "runs-on": "ubuntu-24.04",
+      # The leg's container (as fuzz.yml's: linux-x86_64's image, through
+      # leg-setup), where the tool boots and the test runs; headscale and
+      # the Go peers join its network namespace.
+      permissions: {
+        contents: "read",
+        packages: "read",
+      },
+      "timeout-minutes": 30,
+      defaults: {
+        run: {"working-directory": "ci", shell: "leg-shell {0}"},
+      },
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+        },
+        {
+          name: "set up the leg",
+          id: "setup",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "linux-x86_64", image: "ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a", shell: "leg-shell {0}"},
+        },
+        # As fuzz.yml's build: the restored zig outputs read as unchanged
+        # (ci/zig_restat.tl), used in place.
+        {
+          name: "boot the tool",
+          run: "cosmic-ci zig-restat && cd .. && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build boot",
+        },
+        {
+          name: "start headscale and the Go peers",
+          "working-directory": ".",
+          shell: "sh",
+          run: "sh .github/scripts/tailnet-interop.sh start",
+        },
+        # Unsandboxed: a sandboxed worker's loopback is its own, and
+        # headscale and the peers listen on the container's. --all: the
+        # verdict stands on nothing outside this tree, which is what this
+        # run is for. An unsandboxed run is not held, so it would count
+        # the test n/a, and pass, were COSMIC_TAILNET_INTEROP lost on the
+        # way (this job is ci/capabilities.json's leg tailnet-interop):
+        # the step fails unless the test ran.
+        {
+          name: "run the interop test",
+          "working-directory": ".",
+          run: "if ! COSMIC_TEST_SANDBOX=0 bin/cosmic test --all --show-output cosmic/tailnet/interop_test.tl >\"$RUNNER_TEMP/interop.log\" 2>&1; then cat \"$RUNNER_TEMP/interop.log\"; exit 1; fi; cat \"$RUNNER_TEMP/interop.log\"; grep -q ' 1 ran' \"$RUNNER_TEMP/interop.log\"",
+        },
+        {
+          name: "show headscale's and the peers' logs",
+          if: "failure()",
+          "working-directory": ".",
+          shell: "sh",
+          run: "sh .github/scripts/tailnet-interop.sh logs",
+        },
+        {
+          name: "remove headscale and the peers",
+          if: "always()",
+          "working-directory": ".",
+          shell: "sh",
+          run: "sh .github/scripts/tailnet-interop.sh stop",
+        },
+        {
+          name: "remove the leg's container",
+          if: "always()",
+          "working-directory": "/",
+          shell: "sh",
+          run: "docker rm -f cosmic-leg || :",
+        },
+      ],
+    },
+  },
+}
