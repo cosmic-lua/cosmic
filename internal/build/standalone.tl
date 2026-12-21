@@ -236,6 +236,8 @@ local function checked(file: string, source: string, own: boolean, strict: boole
   -- A run is no review: an unused name is let pass, as an agent's snippet lets it pass. `--check`, `cosmic fix`
   -- and a tree's tests still refuse it.
   options.lax = not strict
+  -- A chunk of `-e` runs once and is kept nowhere: a `c and x or y` in it is let pass too.
+  options.throwaway = own and not strict
   -- A file's entry point is held to a declaration, as `cosmic fix` holds it in a tree; a chunk's exit code is not.
   local entry = not own
   if held.seen[key] == nil then
@@ -374,6 +376,7 @@ function standalone.compile_nearby(file: string, source: string, outcome?: impor
       return carried(module) or near(module)
     end }
   options.lax = true
+  options.throwaway = true
   local made = Pipeline.checked_alone(file, source, options, nil, false, false)
   local code = made.code
   if code == nil then

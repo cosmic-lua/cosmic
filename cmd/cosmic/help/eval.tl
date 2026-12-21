@@ -3,7 +3,7 @@
 --- around it -- nothing staged or built, no build directory written,
 --- and no staleness check. The chunk is checked as strictly as a file
 --- run `--standalone` is (a warning is refused with an error, but an
---- unused name is let pass), and one
+--- unused name and a `c and x or y` are let pass), and one
 --- the checker refuses does not run: its messages are printed and it
 --- exits 4, as a file that does not compile does. It reaches the
 --- library as a file does, `require("cosmic.json")`, by a literal

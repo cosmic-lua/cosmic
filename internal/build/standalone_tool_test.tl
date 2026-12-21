@@ -185,6 +185,22 @@ local function test_a_run_lets_an_unused_name_pass(tmp: string)
   assert(checked.code == 4 and tostring(checked.stderr):find("unused_variable", 1, true) ~= nil, tostring(checked.stderr))
 end
 
+--- A chunk of `-e` is a throwaway, so a `c and x or y` runs in it; a file run alone, which a tree may keep, still
+--- refuses it (and_ternary).
+local function test_a_chunk_lets_an_and_or_ternary_pass(tmp: string)
+  local chunk = 'local c = #arg > 0\nlocal y = c and "x" or "y"\nprint(y)\n'
+  local started = Test.cosmic({ "-e", chunk, "one" }, { cwd = tmp, env = { XDG_CACHE_HOME = tmp .. "/cache" },
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
+  local ran = assert(Child.run(started.argv, started.options))
+  assert(ran.code == 0 and ran.stdout == "x\n", tostring(ran.stderr))
+  local file = tmp .. "/ternary.tl"
+  assert(Fs.write(file, chunk))
+  local run = Test.cosmic({ "--standalone", file }, { cwd = tmp, env = { XDG_CACHE_HOME = tmp .. "/cache" },
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
+  local refused = assert(Child.run(run.argv, run.options))
+  assert(refused.code == 4 and tostring(refused.stderr):find("and_ternary", 1, true) ~= nil, tostring(refused.stderr))
+end
+
 --- A file's top level finds its words in `arg`, as `lua file a b` gives
 --- them, where `...` is what `require` handed it.
 local function test_a_file_finds_its_words_in_arg_at_its_top_level(tmp: string)
