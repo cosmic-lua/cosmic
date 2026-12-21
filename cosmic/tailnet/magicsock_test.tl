@@ -556,6 +556,48 @@ local function test_a_window_burst_over_derp_is_held_whole()
   end)
 end
 
+--- The DERP writer sends a whole burst, and a write that failed leaves
+--- its datagrams queued before newer ones, the oldest dropped past the
+--- queue's size.
+local function test_derp_writer_sends_a_burst_and_keeps_a_failed_one()
+  Poll.run(function()
+    local derp_port, server = start_derp()
+    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = region(900, derp_port, 9) } })!))
+    local k = keys()
+    local sock = assert(Magicsock.new{
+      node = k.node, disco = k.disco, host = "127.0.0.1", derp_http = true, clock = clock, seed = 1,
+      receive = function(_: string, _: string, _?: string) end,
+    })
+    sock:set_derp_map(map)
+    local b_pub = keys().node.public.bytes
+    sock:set_peers({ { public = b_pub, disco = "", endpoints = {}, home_derp = 900 } })
+    local c = sock:conn(900)
+    spawn(function() sock:run() end)
+    eventually(function(): boolean return c.client ~= nil end, "a DERP client")
+    for i = 1, 212 do
+      assert(sock:send("datagram " .. tostring(i), b_pub))
+    end
+    eventually(function(): boolean return server.sent == 212 end, "the whole burst at the server")
+
+    local failed: mut {{string}} = {}
+    for i = 1, 200 do
+      failed[i] = { b_pub, "failed " .. tostring(i) }
+    end
+    local newer: mut {{string}} = {}
+    for i = 1, 100 do
+      newer[i] = { b_pub, "newer " .. tostring(i) }
+    end
+    c.queue = newer
+    sock:requeue(c, failed)
+    assert(#c.queue == 256, tostring(#c.queue))
+    assert(c.queue[1]![2] == "failed 45", c.queue[1]![2])
+    assert(c.queue[156]![2] == "failed 200" and c.queue[157]![2] == "newer 1")
+    assert(c.queue[256]![2] == "newer 100")
+    sock:close()
+    stop_background()
+  end)
+end
+
 --- The home is picked from the best latency of recent rounds, weighted by
 --- scores above 0; a region that missed a round stays home while DERP
 --- frames come from it.

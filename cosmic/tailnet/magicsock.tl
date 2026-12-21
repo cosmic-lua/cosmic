@@ -93,8 +93,7 @@ local DERP_BACKOFF_MIN_NS <const> = Clock.ms(100)
 --- write channel holds 32, but its writer drains it while the stack
 --- sends; here the writer runs only after the stack has sent its whole
 --- window in one go, and a netstack connection's 256 KiB send buffer is
---- about 212 datagrams. At 32, a burst lost datagrams on every round
---- trip and held a connection over DERP to about 1 MB/s.
+--- about 212 datagrams; past the queue, every round trip loses some.
 local DERP_QUEUE <const> = 256
 --- The most paths a peer keeps from pings and the netmap: past it, a
 --- ping from a new address takes the place of the oldest path learned
@@ -1223,6 +1222,28 @@ local class Socket
     end
   end
 
+  --- Internal: puts `items`, taken from `c` for a write that failed,
+  --- back before what was queued since, keeping the newest
+  --- [`DERP_QUEUE`] of them.
+  function requeue(self, c: Conn, items: {{string}})
+    local queue: mut {{string}} = {}
+    for _, item in ipairs(items) do
+      queue[#queue + 1] = item
+    end
+    for _, item in ipairs(c.queue) do
+      queue[#queue + 1] = item
+    end
+    local extra = #queue - DERP_QUEUE
+    if extra > 0 then
+      local kept: mut {{string}} = {}
+      for i = extra + 1, #queue do
+        kept[#kept + 1] = queue[i]!
+      end
+      queue = kept
+    end
+    c.queue = queue
+  end
+
   --- Internal: closes `client` of `c` after a write failed, which ends
   --- the reader's wait and has `keep` connect again; the writer waits
   --- for that, so that what is queued goes to the next client and is not
@@ -1251,7 +1272,6 @@ local class Socket
           self:drop_client(c, client)
         end
       else
-        -- All that is queued goes in one write.
         local items = c.queue
         c.queue = {}
         local before = client:drops()
@@ -1261,6 +1281,7 @@ local class Socket
           self.derp_dropped[c.region] = (self.derp_dropped[c.region] or 0) + dropped
         end
         if not ok then
+          self:requeue(c, items)
           if why.kind == "cancelled" then return end
           self:drop_client(c, client)
         end
