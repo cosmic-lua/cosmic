@@ -1083,6 +1083,7 @@ local function test_write_refuses_to_replace_a_fifo_or_a_link_to_a_device(tmp: s
       ": a FIFO, which writing a file here would replace with a regular file", tostring(trouble))
   local made, made_trouble = Fs.create(pipe)
   assert(made == nil and tostring(made_trouble) == tostring(trouble), tostring(made_trouble))
+  assert(tostring(Fs.create_refusal(pipe)) == tostring(trouble) and Fs.create_refusal(tmp .. "/none") == nil)
   assert(assert(sys.lstat(pipe)).kind == "fifo", "the FIFO was replaced")
   local link = tmp .. "/null"
   assert(sys.symlink("/dev/null", link))
