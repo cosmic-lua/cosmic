@@ -42,3 +42,24 @@ local function test_a_lookup_not_done_has_no_answer_and_a_closed_one_raises(tmp:
   lookup:close()
   assert(not pcall(lookup.step, lookup, nil, nil)) -- checked: overload_none
 end
+
+--- A lookup of records pending against a server that never answers: no
+--- answer yet, the wrong kind's call raises, and closing it while its
+--- query is pending ends it once.
+local function test_a_lookup_of_records_answers_only_once_done()
+  local silent <close> = assert(socket.datagram({ kind = "udp", host = "127.0.0.1", port = 0 }))
+  local port = assert(assert(socket.bound(silent:fd())).port)
+  local lookup = assert(socket.lookup("pending.example.test", 1000, "127.0.0.1:" .. tostring(port), nil, nil, 16))
+  local done = lookup:step(nil, nil)
+  assert(not done)
+  local none, _, errno = lookup:answer()
+  assert(none == nil and errno == socket.ETIMEDOUT)
+  Test.raises(function() local _, _, _ = lookup:result() end, "not addresses")
+  local addresses <close> = assert(socket.lookup("localhost", 1000, nil, nil))
+  Test.raises(function() local _, _, _ = addresses:answer() end, "not an answer")
+  lookup:close()
+  lookup:close()
+  Test.raises(function() local _, _, _ = lookup:answer() end, "closed")
+  Test.raises(function() local _, _, _ = socket.lookup("a.test", 1000, nil, nil, nil, 0) end, "1 to 65535")
+  Test.raises(function() local _, _, _ = socket.lookup("a.test", 1000, nil, nil, nil, 65536) end, "1 to 65535")
+end
