@@ -399,6 +399,28 @@ local function test_udp_raw_calls_keep_packet_boundaries_and_refuse_stream_descr
   assert(received == nil and receive_why == "Protocol wrong type for socket", receive_why)
 end
 
+--- recvfrom fills a table it is given in place of a new one: the packet,
+--- its address table and their fields are reused, and hops left from an
+--- earlier packet are written over with what a new table would hold.
+local function test_udp_raw_recvfrom_fills_the_packet_it_is_given()
+  local sender <close> = assert(raw.datagram({ kind = "udp", host = "127.0.0.1", port = 0 }))
+  local receiver <close> = assert(raw.datagram({ kind = "udp", host = "127.0.0.1", port = 0 }))
+  local destination = assert(raw.bound(receiver:fd()))
+  assert(raw.sendto(sender:fd(), "first", destination))
+  assert(socket_fixture.wait(receiver:fd(), false, 5000))
+  local fresh = assert(raw.recvfrom(receiver:fd(), 16))
+  local into: raw.Packet = { data = "old", hops = 300, address = { kind = "udp", host = "::1", port = 1 } }
+  local address = into.address
+  assert(raw.sendto(sender:fd(), "two", destination))
+  assert(socket_fixture.wait(receiver:fd(), false, 5000))
+  local packet = assert(raw.recvfrom(receiver:fd(), 16, into))
+  assert(rawequal(packet, into) and rawequal(packet.address, address))
+  assert(packet.data == "two" and packet.hops == fresh.hops)
+  assert(address.host == "127.0.0.1" and address.port == fresh.address.port)
+  local empty, _, nothing = raw.recvfrom(receiver:fd(), 16, into)
+  assert(empty == nil and nothing == raw.EAGAIN and into.data == "two")
+end
+
 --- The multicast calls are a datagram socket's: a stream descriptor is
 --- refused before any option is set, and an interface named in the form
 --- of the other family is an argument no correct caller passes.

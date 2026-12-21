@@ -1492,8 +1492,11 @@ local class Socket
 
   --- Internal: reads `u` until the socket closes or rebinds.
   function read(self, u: Udp)
+    -- One packet table, filled by each receive: only its strings and
+    -- port leave this loop.
+    local into: Net.Packet? = nil
     while not self.closed do
-      local packet, why = u.socket:receive(Poll.MOST_NS)
+      local packet, why = u.socket:receive(Poll.MOST_NS, into)
       if packet == nil then
         if why.kind == "cancelled" or self.closed or not self:holds(u) then return end
         if why.kind ~= "timeout" then
@@ -1501,6 +1504,7 @@ local class Socket
           if not slept then return end
         end
       else
+        into = packet
         local address = packet.address
         local host, port = address.host, address.port
         if host ~= nil and port ~= nil then self:on_udp(packet.data, host, port) end

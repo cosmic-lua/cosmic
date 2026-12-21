@@ -858,25 +858,34 @@ COSMIC_SYSCALL(connected, 1) {
   return cosmic_ok(L);
 }
 
+/* Writes the numeric host of `address`, an IPv4 or IPv6 one, to `host`
+ * and its port to `*port`: 0, or EAFNOSUPPORT for another family, or
+ * inet_ntop's errno. */
+static int address_named (const struct sockaddr_storage *address,
+                          char host[INET6_ADDRSTRLEN], int *port) {
+  const char *named = NULL;
+  if (address->ss_family == AF_INET) {
+    const struct sockaddr_in *v4 = (const struct sockaddr_in *)address;
+    named = inet_ntop(AF_INET, &v4->sin_addr, host, INET6_ADDRSTRLEN);
+    *port = ntohs(v4->sin_port);
+  } else if (address->ss_family == AF_INET6) {
+    const struct sockaddr_in6 *v6 = (const struct sockaddr_in6 *)address;
+    named = inet_ntop(AF_INET6, &v6->sin6_addr, host, INET6_ADDRSTRLEN);
+    *port = ntohs(v6->sin6_port);
+  } else {
+    return EAFNOSUPPORT;
+  }
+  return named == NULL ? errno : 0;
+}
+
 /* Pushes the "tcp" address `address` holds: 1, or what `cosmic_fail`
  * pushes for one of another family, EAFNOSUPPORT. */
 static int tcp_pushed (lua_State *L, const struct sockaddr_storage *address,
                        const char *kind) {
   char host[INET6_ADDRSTRLEN];
   int port = 0;
-  const char *named = NULL;
-  if (address->ss_family == AF_INET) {
-    const struct sockaddr_in *v4 = (const struct sockaddr_in *)address;
-    named = inet_ntop(AF_INET, &v4->sin_addr, host, sizeof host);
-    port = ntohs(v4->sin_port);
-  } else if (address->ss_family == AF_INET6) {
-    const struct sockaddr_in6 *v6 = (const struct sockaddr_in6 *)address;
-    named = inet_ntop(AF_INET6, &v6->sin6_addr, host, sizeof host);
-    port = ntohs(v6->sin6_port);
-  } else {
-    return cosmic_fail(L, EAFNOSUPPORT);
-  }
-  if (named == NULL) return cosmic_fail(L, errno);
+  int failure = address_named(address, host, &port);
+  if (failure != 0) return cosmic_fail(L, failure);
   lua_createtable(L, 0, 3);
   lua_pushstring(L, kind);
   lua_setfield(L, -2, "kind");
@@ -1432,9 +1441,50 @@ COSMIC_SYSCALL(sendto, 3) {
   return cosmic_ok(L);
 }
 
-COSMIC_SYSCALL(recvfrom, 2) {
+/* Fills the plain Packet table at index `at` with a datagram, its hops
+ * and its sender, reusing its address table where it holds one, so a
+ * reader of many datagrams makes no table for each. Every string and
+ * table is made before the first field is written, so a refused
+ * allocation leaves the packet as it was. */
+static int packet_filled (lua_State *L, int at, const char *data, size_t length, int hops,
+                          const struct sockaddr_storage *address) {
+  char host[INET6_ADDRSTRLEN];
+  int port = 0;
+  int failure = address_named(address, host, &port);
+  if (failure != 0) return cosmic_fail(L, failure);
+  lua_pushlstring(L, data, length);
+  lua_pushstring(L, host);
+  bool fresh = lua_getfield(L, at, "address") != LUA_TTABLE;
+  if (fresh) {
+    lua_pop(L, 1);
+    lua_createtable(L, 0, 3);
+  }
+  /* Stack: data, host, address. */
+  lua_pushliteral(L, "udp");
+  lua_setfield(L, -2, "kind");
+  lua_pushvalue(L, -2);
+  lua_setfield(L, -2, "host");
+  lua_pushinteger(L, port);
+  lua_setfield(L, -2, "port");
+  if (fresh) lua_setfield(L, at, "address");
+  else lua_pop(L, 1);
+  lua_pop(L, 1);
+  lua_setfield(L, at, "data");
+  if (hops >= 0) {
+    lua_pushinteger(L, hops);
+  } else {
+    lua_pushnil(L);
+  }
+  lua_setfield(L, at, "hops");
+  lua_pushvalue(L, at);
+  return 1;
+}
+
+COSMIC_SYSCALL(recvfrom, 3) {
   int fd = cosmic_checkfd(L, 1);
   int maximum = cosmic_checkint(L, 2);
+  bool reused = !lua_isnoneornil(L, 3);
+  if (reused) luaL_checktype(L, 3, LUA_TTABLE);
   luaL_argcheck(L, maximum >= 1 && maximum <= 65535, 2, "max_bytes must be from 1 to 65535");
   int failure = datagram_type(fd);
   if (failure != 0) return cosmic_fail(L, failure);
@@ -1464,6 +1514,7 @@ COSMIC_SYSCALL(recvfrom, 2) {
   if (received < 0) return cosmic_fail(L, errno);
   if ((message.msg_flags & MSG_TRUNC) != 0 || received > maximum) return cosmic_fail(L, EMSGSIZE);
   int hops = hops_received(&message, (const unsigned char *)control.bytes, sizeof control.bytes);
+  if (reused) return packet_filled(L, 3, data, (size_t)received, hops, &address);
   lua_createtable(L, 0, 3);
   lua_pushlstring(L, data, (size_t)received);
   lua_setfield(L, -2, "data");
