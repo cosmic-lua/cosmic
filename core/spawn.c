@@ -2361,17 +2361,22 @@ COSMIC_SYSCALL(spawn, 1) {
      * One that outlasts reap_init's second is left, as there is no room
      * to record it. The checked core's fault point "spawn_pair_room"
      * stands for the lack of room. */
-    bool room = !COSMIC_FAULT("spawn_pair_room") && (pair_count < pair_room || sandbox_room());
-    if (init > 0 && room) {
+    bool room = init > 0 && !COSMIC_FAULT("spawn_pair_room") &&
+                (pair_count < pair_room || sandbox_room());
+    if (room) {
       pairs[pair_count++] = (struct sandbox_pair){ init, program };
       if (program < 0) end_sandbox_init(pair_count - 1);
     } else if (init > 0) {
       kill(init, SIGKILL);
       if (program > 0) cosmic_reap(program);
       (void)reap_init(init);
-      close(status_read);
-      if (root_dir[0] != '\0') rmdir(root_dir);
-      return cosmic_fail(L, ENOMEM);
+      /* A program that never started has said why, which spawn_answer
+       * reports. */
+      if (program > 0) {
+        close(status_read);
+        if (root_dir[0] != '\0') rmdir(root_dir);
+        return cosmic_fail(L, ENOMEM);
+      }
     }
 #endif
   }

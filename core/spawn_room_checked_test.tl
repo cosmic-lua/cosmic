@@ -50,7 +50,8 @@ local function test_a_start_with_no_room_for_its_init_fails_and_leaves_no_child(
   local pid, trouble, errno = process.spawn({ path = probe, argv = { probe, "sleep", "30000" }, cwd = "/",
     sandbox = { unveil = { reads = reads }, offline = true } })
   local unfired = testing.fail_at()
-  if unfired then Test.skip("the kernel refused the unveiled start: " .. tostring(trouble)) end
+  if unfired and pid == nil then Test.skip("the kernel refused the unveiled start: " .. tostring(trouble)) end
+  assert(not unfired, "an unveiled start never reached the room for its init")
   -- ENOMEM is 12 on every system cosmic runs on; sys names no constant for it.
   assert(pid == nil and errno == 12, "a start with no room for its init: " .. tostring(pid) ..
     " " .. tostring(trouble))

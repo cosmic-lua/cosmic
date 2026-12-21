@@ -52,7 +52,7 @@ uid_t cosmic_overflow_uid (void);
 bool cosmic_overflow_is_system (const char *map, unsigned long overflow);
 
 /* The overflow uid where this process's namespace shows the system's
- * files as it (`cosmic_overflow_is_system` of its uid_map), or
+ * files as it ([`cosmic_overflow_is_system`] of its uid_map), or
  * (uid_t)-1: there, where its uid_map cannot be read whole, and where
  * /proc cannot tell. */
 uid_t cosmic_system_overflow (void);

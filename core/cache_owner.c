@@ -20,8 +20,8 @@ enum cosmic_userns cosmic_userns_of_map (const char *map) {
              : COSMIC_USERNS_YES;
 }
 
-/* The map is read whole: a map longer than a line is another
- * namespace's, as is one cut at the buffer's end. */
+/* The first namespace's map is one short line; a map cut at the
+ * buffer's end is longer than that, so another namespace's either way. */
 enum cosmic_userns cosmic_userns_here (void) {
   char map[128];
   return cosmic_userns_of_map(

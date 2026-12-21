@@ -299,7 +299,6 @@ static const char *entry_refusal (const char *directory, const char *stamp,
   return why;
 }
 
-
 /* `*foreign` is set where the leaf is an unmapped user's, accepted only in
  * root's shared cores directory: its entry is hashed every start.
  * Why the cache entry this core runs from, in the leaf `directory`, may not
