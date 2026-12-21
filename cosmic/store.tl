@@ -229,6 +229,12 @@ function Store.holds(name: string): (boolean) | (nil, Failure)
   return #rows > 0
 end
 
+--- Whether no database this store reads records a `boot_hash`: true in a boot, whose code is the tree's own, and in a
+--- test's closure store or any program whose database a build did not write as a tool's.
+function Store.booting(): boolean
+  return Store.meta("boot_hash") == nil
+end
+
 --- Whether the binary's database carries stamps of its own rows: its `stamp_of` row is the digest of the rows its
 --- stamps are functions of. False where it carries none, or no database (a boot).
 ---
