@@ -634,7 +634,9 @@ local function hash_of(db: Database, names: {string}, extra: string): string?, s
     slots[#slots + 1] = "?" .. tostring(index + 1)
     values[#values + 1] = text(name)
   end
-  local rows, trouble = db:rows("SELECT i.path, i.file, i.source_hash, coalesce(c.code_hash, '') FROM inputs i " ..
+  -- A source is read only where no code hash is kept for it.
+  local rows, trouble = db:rows("SELECT i.path, i.file, i.source_hash, coalesce(c.code_hash, ''), " ..
+      "CASE WHEN c.code_hash IS NULL AND i.file NOT GLOB '*.d.tl' THEN i.source END FROM inputs i " ..
       "LEFT JOIN code_hashes c ON c.source_hash = i.source_hash AND c.by = ?1 WHERE i.path IN (" ..
       table.concat(slots, ", ") .. ") ORDER BY i.path, i.file", values)
   if rows == nil then
@@ -655,10 +657,7 @@ local function hash_of(db: Database, names: {string}, extra: string): string?, s
       -- Its hash is its source's, and no row of `code_hashes`, which holds the code hashes of modules alone.
       code_hash = Hash.hex_sha256("source\n" .. source_hash)
     elseif code_hash == "" then
-      local sources = assert(db:rows("SELECT source FROM inputs WHERE source_hash = ?1 LIMIT 1",
-        { text(source_hash) }))
-      local source = assert(sources[1], "an input's source_hash names its source"):text(1)
-      code_hash = CodeHash.text_hash(source, file)
+      code_hash = CodeHash.text_hash(row:text(5), file)
       found[source_hash] = code_hash
       missed = true
     end
@@ -881,14 +880,15 @@ end
 
 --- The code that finds the links of the files as the tree holds it, recorded nowhere: [`CodeHash.identity`] of each
 --- module `require` reaches from [`internal.build.link_files`] ([`internal.build.code_walk`]'s `links`) over the
---- `requires` the working database holds now, by its Teal source there (a native module, whose input is a declaration
---- or a C header, has none, as in a binary). A tool names that code the same way by what it
+--- `requires` the working database holds now, by its source there, as [`CodeHash.staged`] reads it: as the binary
+--- carries it ([`CodeHash.carried`]). A tool names that code the same way by what it
 --- carries ([`internal.build.work`]'s `links_finder`), so a boot, which runs the tree's own code, names it by this: an
 --- edit elsewhere, to the core's C or another module, reads no file's links again, nor does the next tool the tree's
 --- code is the same in. Where a module the walk reaches has a source not yet parsed, it names the tree's whole hash
 --- instead (`unparsed`), since the walk may have stopped there.
 function identity.links_code(db: Database): string?, string
-  local names, trouble = CodeWalk.reach(CodeWalk.links, requires_in(db))
+  local staged = CodeHash.staged(db)
+  local names, trouble = CodeWalk.reach(CodeWalk.links, staged.requires)
   if names == nil then
     return nil, tostring(trouble)
   end
@@ -912,14 +912,7 @@ function identity.links_code(db: Database): string?, string
     if whole == nil then return nil, whole_trouble end
     return "unparsed " .. whole, ""
   end
-  return CodeHash.identity({ names = names, source = function(name: string): string?, string
-    local rows, rows_trouble = db:rows("SELECT source FROM inputs WHERE path = ?1 AND file GLOB '*.tl' AND file NOT GLOB '*.d.tl' LIMIT 1",
-      { text(name) })
-    if rows == nil then return nil, tostring(rows_trouble) end
-    local row = rows[1]
-    if row == nil then return nil, "" end
-    return row:text(1), ""
-  end })
+  return CodeHash.identity({ names = names, source = staged.source })
 end
 
 --- What `writer_left_out` names, for internal/build/importer_test.tl to hold

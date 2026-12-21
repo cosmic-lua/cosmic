@@ -25,7 +25,8 @@
 
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
-local Failure = require("cosmic.failure")
+local type Failure = require("cosmic.failure")
+local type CodeHash = require("internal.build.code_hash")
 local code_identity = require("internal.build.code_identity")
 local Stamp = require("internal.build.stamp")
 local importer = require("internal.build.importer")
@@ -117,20 +118,19 @@ end
 local function worked(db: Sqlite.Handle): mut {string:string}
   local out: mut {string:string} = {}
   local reading: Reading = { withheld = false }
-  local function source(name: string): string? return source_of(db, reading, name) end
-  local function requires(name: string): {string} return requires_of(db, name) end
-  out["stamp_coded"] = code_identity.code_of(source, requires)
+  -- A source held without its text is marked in `reading` and read as none, so neither identity refuses it.
+  local read: CodeHash.Reader = {
+    source = function(name: string): string?, string return source_of(db, reading, name), "" end,
+    requires = function(name: string): ({string}) | (nil, Failure) return requires_of(db, name) end,
+  }
+  local coded, _ = code_identity.code_of(read)
+  if coded ~= nil then out["stamp_coded"] = coded end
   local basis_rows, _ = db:rows("SELECT value FROM meta WHERE key = 'runtime_basis'")
   local basis_row = if basis_rows ~= nil then basis_rows[1] else nil end
   -- Given the code, it raises for nothing: a source held without its text is marked in `reading`.
   local analyzer = importer.analyzer_identity({
     basis = if basis_row ~= nil then basis_row:as_text(1) or "" else "" end,
-    requires = requires,
-    source = function(name: string): (string) | (nil, Failure)
-      local text = source(name)
-      if text == nil then return nil, Failure.new("no source of " .. name) end
-      return text
-    end,
+    read = read,
   })
   -- A binary that carries no source of an analyzer module names its
   -- analyzer by its whole boot hash, which is no function of these rows.
