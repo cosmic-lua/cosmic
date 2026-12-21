@@ -2238,8 +2238,9 @@ end
 
 --- Says the notes the links and the heuristics found. A note is a
 --- heuristic's, and names what to look at; only one on the standard
---- library, in a run over the whole tree, is a failure: the library as
---- it stands earns no note against itself. The notes compare with every
+--- library, in a run of cosmic's own tree, is a failure: the library as
+--- it stands earns no note against itself, and a run over some paths
+--- fails on it as the whole tree's check does. The notes compare with every
 --- database the binary sees ([`Store.databases()`]).
 local function say_notes(ctx: Fix)
   local files = assert(ctx.files)
@@ -2248,6 +2249,8 @@ local function say_notes(ctx: Fix)
   local root = assert(ctx.root)
   local picked = assert(ctx.picked)
   local findings = assert(ctx.findings)
+  -- A note on the standard library fails a run of cosmic's own tree over some paths as it fails the whole tree's check.
+  local own = ctx.standing ~= nil and assert(ctx.standing).own
   for _, line in ipairs(linked_out.notes) do
     log:say("fix: note  " .. line)
   end
@@ -2260,7 +2263,7 @@ local function say_notes(ctx: Fix)
       local within, _ = Fs.relative(absolute, root)
       relative = within
     end
-    if picked.whole and relative ~= nil and tree_checks.standard(relative) then
+    if own and relative ~= nil and tree_checks.standard(relative) then
       findings[#findings + 1] = "near: " .. line -- checked: view_written
     else
       log:say("fix: note  " .. line)

@@ -607,16 +607,18 @@ end
 function tree_docs.plurals(db: Build, extra?: {{string}}, excused?: {string: string},
                            read?: {string: tree_docs.Plurals}): {string}
   excused = excused or plural_exempt
+  -- The files are those a run of some paths holds to the plurals too ([`PluralSites.read_by_check`]), so the two agree.
   local rows, trouble = db:rows(
     "SELECT file, CAST(inflate(source) AS TEXT) FROM modules WHERE kind <> 'test' " ..
       "AND file GLOB '*.tl' AND file NOT GLOB '*.d.tl' AND (file GLOB 'internal/build/*' " ..
-      "OR file GLOB 'cmd/*' OR file GLOB 'cosmic/*' OR file GLOB 'internal/cosmic/*') ORDER BY file")
+      "OR file GLOB 'cmd/*' OR file GLOB 'cosmic/*' OR file GLOB 'internal/cosmic/*' OR file GLOB 'ci/*') ORDER BY file")
   if rows == nil then
     return { "reading the sources: " .. tostring(trouble) }
   end
   local sources: mut {{string}} = {}
   for _, row in ipairs(rows) do
-    sources[#sources + 1] = { row:text(1), row:text(2) }
+    local file = row:text(1)
+    if PluralSites.read_by_check(file) then sources[#sources + 1] = { file, row:text(2) } end
   end
   for _, row in ipairs(extra or {}) do
     sources[#sources + 1] = row
