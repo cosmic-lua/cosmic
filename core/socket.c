@@ -2052,7 +2052,7 @@ struct family_query {
  * sockets it has open. A `Lookup` userdata owns it, so a raise while
  * the result is built leaves it to the collector; the channel goes
  * first at release, as destroying it ends a query still pending, which
- * calls `resolved` once more, with ARES_EDESTRUCTION, while this struct
+ * calls `resolved` (or `answered`) once more, with ARES_EDESTRUCTION, while this struct
  * is still whole. `done` once every query is. */
 struct resolution {
   ares_channel_t *channel;
@@ -2431,7 +2431,7 @@ static struct lookup *lookup_push (lua_State *L) {
 
 /* Starts the lookup of records `resolution` holds on its channel: one
  * query of the type it asks, under the search domains as an address's
- * is. 0 or the failure the lookup ends with, as `lookup_begin` says. */
+ * is. 0 or the failure the lookup ends with, as [`lookup_begin`] says. */
 static int records_begin (const char *name, struct resolution *resolution) {
   struct family_query *query = &resolution->queries[0];
   query->resolution = resolution;
@@ -2444,6 +2444,13 @@ static int records_begin (const char *name, struct resolution *resolution) {
   ares_status_t status = ares_dns_record_create(&question, 0, ARES_FLAG_RD, ARES_OPCODE_QUERY, ARES_RCODE_NOERROR);
   if (status != ARES_SUCCESS) return (int)status;
   status = ares_dns_record_query_add(question, name, (ares_dns_rec_type_t)resolution->record_type, ARES_CLASS_IN);
+  /* A name no query can hold (a label past 63 bytes, a name past 255)
+   * fails as an address lookup's does, before any is sent: c-ares
+   * would end the search with a failure of its own words. */
+  unsigned char *written = NULL;
+  size_t written_size = 0;
+  if (status == ARES_SUCCESS) status = ares_dns_write(question, &written, &written_size);
+  if (written != NULL) ares_free_string(written);
   /* The search keeps a copy of the question; it may end within the
    * call, having called `answered`. */
   if (status == ARES_SUCCESS) status = ares_search_dnsrec(resolution->channel, question, answered, query);
@@ -2481,6 +2488,11 @@ static int lookup_begin (const char *name, int timeout, const char *servers, con
   }
   options.sock_state_cb = socket_state;
   options.sock_state_cb_data = resolution;
+  /* A channel serves one lookup, so its query cache would never answer;
+   * off, a query's cache key is never built, whose failure c-ares
+   * reports as ENOMEM (a name under a search domain past 255 bytes). */
+  mask |= ARES_OPT_QUERY_CACHE;
+  options.qcache_max_ttl = 0;
   if (timeout >= 0) {
     mask |= ARES_OPT_TIMEOUTMS;
     options.timeout = timeout < 2 ? 1 : timeout / 2;

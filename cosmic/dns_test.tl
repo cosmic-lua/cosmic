@@ -18,8 +18,8 @@ end
 
 --- A message holding one answer record of the internet class, with this type and data, about the root.
 local function answering(rtype: integer, rdata: string): string
-  return header(0, 1) .. "\x00" .. string.char(rtype >> 8, rtype & 0xff) .. "\x00\x01\x00\x00\x00\x00\x00" .. string.char(#rdata) ..
-    rdata
+  return header(0, 1) .. "\x00" .. string.char(rtype >> 8, rtype & 0xff) .. "\x00\x01\x00\x00\x00\x00\x00" ..
+    string.char(#rdata) .. rdata
 end
 
 local function refused(data: string)

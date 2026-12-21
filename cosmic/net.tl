@@ -546,7 +546,8 @@ local record Net
     --- no limit beyond the resolver's own retries.
     timeout_ns?: integer
     --- Name servers to ask in place of the system's, as
-    --- [`ResolveOptions.servers`] takes them.
+    --- [`ResolveOptions.servers`] takes them: for tests and trusted
+    --- callers, never for values a sandboxed program chose.
     mut servers?: {Endpoint}
   end
 

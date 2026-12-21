@@ -152,3 +152,12 @@ local function test_a_name_the_resolver_refuses_fails_invalid_argument()
   local none, why = Net.lookup("", Dns.TXT, { timeout_ns = Clock.seconds(1) })
   assert(none == nil and why.message == "Invalid argument", tostring(why))
 end
+
+local function test_a_name_no_query_can_hold_and_a_server_list_out_of_its_grammar_fail_invalid_argument()
+  local none, why = Net.lookup(("a"):rep(64) .. ".test", Dns.TXT, { servers = { { host = "127.0.0.1", port = 53 } },
+    timeout_ns = Clock.seconds(1) })
+  assert(none == nil and why.message == "Invalid argument", tostring(why))
+  local listed, listed_why = Net.lookup("example.test", Dns.TXT,
+    { servers = { { host = "127.0.0.1,127.0.0.2", port = 53 } } })
+  assert(listed == nil and listed_why.message == "Invalid argument", tostring(listed_why))
+end

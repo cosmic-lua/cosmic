@@ -1,6 +1,7 @@
 --- The name servers the system's resolver configuration names, as
 --- numeric endpoints ([`Net.nameservers`]); and the loop that runs a
---- lookup, which [`Net.resolve`] and the relay's starter share.
+--- lookup, which [`Net.resolve`], [`Net.lookup`] and the relay's starter
+--- share.
 
 local Clock = require("cosmic.clock")
 local Poll = require("cosmic.poll")
