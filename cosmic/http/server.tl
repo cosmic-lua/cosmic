@@ -112,6 +112,29 @@ local record Server
     tls?: Tls.Info
   end
 
+  --- A connection a 101 reply handed to another protocol: see
+  --- [`Server.Reply.upgrade`].
+  record Upgraded
+    --- The connection, past the 101's head. Its timeout is the server's
+    --- `timeout_ns`; the server closes it once `upgrade` returns.
+    conn: Net.Conn
+    --- The bytes the client sent after its request that the server
+    --- read with it: the new protocol's first, read before any from
+    --- `conn`. Often "".
+    buffered: string
+    --- The request that asked for the upgrade.
+    request: Request
+    --- Set by the protocol: called once, in a task of its own, as the
+    --- server begins to stop, so that the protocol tells its peer it
+    --- goes away (a WebSocket's close 1001) and `upgrade` returns
+    --- within [`Server.ServeSpec.grace_ns`]. What it raises goes to
+    --- `on_error`. A protocol that sets it once `stopped` is true calls
+    --- it itself: the server began to stop before it was set.
+    mut on_stop?: function()
+    --- Whether the server has begun to stop.
+    mut stopped: boolean
+  end
+
   --- What a handler returns. The server writes `Date`,
   --- `Content-Length` (or `Transfer-Encoding: chunked`) and
   --- `Connection` itself. A handler may give `Content-Length` too, as
@@ -126,7 +149,7 @@ local record Server
   --- [`Server.ServeSpec.on_error`].
   record Reply
     --- The status, from 200 to 999: the server sends `100 Continue`
-    --- itself, and no other 1xx.
+    --- itself, and no other 1xx but a 101 with `upgrade`.
     mut status: integer
     --- Headers, name to value, written as given, but for a
     --- `Content-Length` (any case of the name), which is the body's size
@@ -166,6 +189,18 @@ local record Server
     --- response a constructor returns (`res.until_gone = true`), as
     --- [`Sse.EventStream`] does.
     mut until_gone?: boolean
+    --- Switches the connection to another protocol (RFC 9110 7.8), as
+    --- [`cosmic.http.websocket`]'s `accept` does: the reply is a 101
+    --- that names the protocol in an `Upgrade` header, with no body
+    --- and no length, and the server writes `Connection: Upgrade`
+    --- itself. Once the head is sent, `upgrade` runs in the
+    --- connection's task, and the connection is its own until it
+    --- returns, when the server closes it; what it raises goes to
+    --- `on_error`. Only a GET (or other method but HEAD) of HTTP/1.1
+    --- with no body is upgraded: another, and a request that comes as
+    --- the server stops, gets 500 or 503 in place of the 101. The
+    --- connection counts against `limits.connections` while it lasts.
+    mut upgrade?: function(Upgraded)
   end
 
   --- What [`Server.serve`] serves, and how. A field of the wrong shape, or
@@ -359,6 +394,7 @@ local LIMIT_FIELDS <const>: {string:boolean} = {
 
 local REPLY_FIELDS <const>: {string:boolean} = {
   status = true, headers = true, body = true, length = true, close = true, until_gone = true,
+  upgrade = true,
 }
 
 --- Raises for the spec's `field`, at the caller of [`Server.serve`].
@@ -469,6 +505,8 @@ local record Serving
   --- since when: stopping closes them at once, and a full server the
   --- one idle longest.
   idle: mut {Net.Conn: integer}
+  --- Each connection a 101 handed to another protocol, while it lasts.
+  upgraded: mut {Net.Conn: Server.Upgraded}
   --- Set where the server was full, a connection waiting, and none was
   --- idle: the next reply sent says it closes, or the next connection
   --- to go idle closes, unless a connection opens first.
@@ -550,8 +588,8 @@ local function reply_trouble(reply: any): (true) | (nil, Failure)
     end
   end
   local status = reply.status -- checked: any_use
-  if not (status is integer and status >= 200 and status <= 999) then
-    return nil, Failure.new("the reply's status must be an integer from 200 to 999")
+  if not (status is integer and (status == 101 or status >= 200) and status <= 999) then
+    return nil, Failure.new("the reply's status must be an integer from 200 to 999, or 101 with upgrade")
   end
   local headers = reply.headers -- checked: any_use
   if headers ~= nil then
@@ -625,6 +663,21 @@ end
 function Server.check(reply: Server.Reply, method?: string): (true) | (nil, Failure)
   local fine, trouble = reply_trouble(reply)
   if not fine then return nil, trouble end
+  if reply.upgrade ~= nil or reply.status == 101 then
+    if reply.upgrade == nil then
+      return nil, Failure.new("the reply's status must be from 200 to 999, or 101 with upgrade")
+    end
+    if reply.status ~= 101 then
+      return nil, Failure.new("a reply with upgrade is a 101, not " .. tostring(reply.status))
+    end
+    local named = false
+    for name in pairs(reply.headers or {}) do
+      if name:lower() == "upgrade" then named = true end
+    end
+    if not named then
+      return nil, Failure.new("a 101 names the protocol it switches to in an Upgrade header")
+    end
+  end
   -- `check` reads no date: the one sent is made as the reply goes out.
   return wire.check({ status = reply.status, headers = reply.headers, body = reply.body,
     length = reply.length, method = method, date = "" })
@@ -878,6 +931,50 @@ local function limited(s: Serving, conn: Net.Conn, head: wire.Head, request: Ser
   return true
 end
 
+--- Sends `reply`, a 101 that [`Server.check`] passed, and hands the
+--- connection to `upgrade` until it returns: false, as the connection
+--- then closes. A request that cannot be upgraded gets 500 (one of
+--- HTTP/1.0, a HEAD, one with a body) or 503 (as the server stops)
+--- instead.
+local function upgraded(s: Serving, conn: Net.Conn, input: wire.Input, head: wire.Head,
+                        request: Server.Request, reply: Server.Reply, upgrade: function(Server.Upgraded)): boolean
+  local where = head.method .. " " .. head.target
+  local why = ""
+  if head.version ~= "HTTP/1.1" then
+    why = "an HTTP/1.0 request cannot be upgraded"
+  elseif head.method == "HEAD" then
+    why = "a HEAD cannot be upgraded"
+  elseif head.chunked or head.length ~= 0 then
+    why = "a request with a body cannot be upgraded"
+  end
+  if why ~= "" then
+    report(s, "http: " .. where .. ": " .. why)
+    answer(s, conn, head, 500, "")
+    linger(conn)
+    return false
+  end
+  if s.stopping then
+    answer(s, conn, head, 503, "the server is stopping")
+    return false
+  end
+  -- Known to a stop from before the 101 is written, which may wait.
+  local handed: Server.Upgraded = {
+    conn = conn, buffered = input.buf:sub(input.at), request = request, on_stop = nil, stopped = false,
+  }
+  input.buf, input.at = "", 1
+  s.upgraded[conn] = handed
+  local _forget <close> = Defer.new(function() s.upgraded[conn] = nil end)
+  conn:set_timeout(s.timeout_ns)
+  local sent = wire.send(conn, {
+    status = 101, headers = reply.headers, method = head.method, version = head.version,
+    date = now_date(), upgrade = true,
+  })
+  if sent.write_failure ~= "" then return false end
+  local ok, raised = xpcall(upgrade, traced, handed)
+  if not ok then report(s, "http: " .. where .. ": the upgrade raised: " .. tostring(raised)) end
+  return false
+end
+
 --- Serves the request `head` read from `input`: calls the handler and
 --- writes its reply, or the server's own. True where the connection
 --- stays open for the next request.
@@ -949,6 +1046,8 @@ local function exchange(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
     return false
   end
   local given: Server.Reply = reply
+  local upgrade = given.upgrade
+  if upgrade ~= nil then return upgraded(s, conn, input, head, request, given, upgrade) end
   -- The handler's own Reader, which the server closes once the client
   -- goes (`until_gone`): not the encoder compression wraps it in, whose
   -- read is the one waiting.
@@ -1235,6 +1334,7 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
     stopping = false,
     compress_from = compress_from,
     idle = {},
+    upgraded = {},
     wanted = false,
   }
   local served, why = Net.serve{
@@ -1259,6 +1359,20 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
       end
       for _, conn in ipairs(idle) do
         local _, _ = conn:close()
+      end
+      -- Each upgraded connection's protocol tells its peer it goes, in a
+      -- task of its own, so that one that waits holds back no other.
+      for _, handed in pairs(s.upgraded) do
+        handed.stopped = true
+        local going = handed.on_stop
+        if going ~= nil then
+          Poll.spawn(function()
+            local ok, raised = xpcall(going, traced)
+            if not ok then
+              report(s, "http: an upgraded connection's on_stop raised: " .. tostring(raised))
+            end
+          end)
+        end
       end
       local on_stop = spec.on_stop
       if on_stop ~= nil then on_stop(server) end

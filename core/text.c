@@ -1032,6 +1032,30 @@ static int text_http_field_lines (lua_State *L) {
   return 3;
 }
 
+/* `mask(data, key)`: `data` with each byte XORed with the byte of the
+ * four-byte `key` at its place modulo 4, as a WebSocket frame's payload is
+ * masked and unmasked (RFC 6455 5.3). A key of any other length raises. */
+static int text_mask (lua_State *L) {
+  size_t len = 0, key_len = 0;
+  const unsigned char *in = (const unsigned char *)luaL_checklstring(L, 1, &len);
+  const unsigned char *key = (const unsigned char *)luaL_checklstring(L, 2, &key_len);
+  if (key_len != 4) return luaL_error(L, "mask: the key is %I bytes, not 4", (lua_Integer)key_len);
+  luaL_Buffer b;
+  unsigned char *out = (unsigned char *)luaL_buffinitsize(L, &b, len);
+  uint32_t word = 0;
+  memcpy(&word, key, 4);
+  size_t i = 0;
+  for (; i + 4 <= len; i += 4) {
+    uint32_t piece = 0;
+    memcpy(&piece, in + i, 4);
+    piece ^= word;
+    memcpy(out + i, &piece, 4);
+  }
+  for (; i < len; i++) out[i] = in[i] ^ key[i % 4];
+  luaL_pushresultsize(&b, len);
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"base64", text_base64},
   {"hex", text_hex},
@@ -1041,6 +1065,7 @@ static const luaL_Reg module[] = {
   {"http_token", text_http_token},
   {"line_set", text_line_set},
   {"lines", text_lines},
+  {"mask", text_mask},
   {"newlines", text_newlines},
   {"packed", text_packed},
   {"runs", text_runs},

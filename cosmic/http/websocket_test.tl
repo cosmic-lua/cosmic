@@ -1,0 +1,398 @@
+--- [`WebSocket`] over [`Server.serve`] on the worker's loopback: the
+--- client's and the server's ends against each other, and the server's
+--- end against frames written by hand, as a peer that breaks RFC 6455
+--- would send them.
+
+local Clock = require("cosmic.clock")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Server = require("cosmic.http.server")
+local Stream = require("cosmic.stream")
+local Test = require("cosmic.test")
+local WebSocket = require("cosmic.http.websocket")
+local text_raw = require("internal.cosmic.text")
+
+Test.policy{ loopback = { "127.0.0.1" } }
+
+--- The URL of `path` at `address`.
+local function url(address: Net.Address, path: string): string
+  return ("ws://127.0.0.1:%d%s"):format(assert(address.port), path)
+end
+
+--- A handler that accepts a socket at any path and echoes each message.
+local function echo(opts?: WebSocket.AcceptOptions): function(Server.Request): Server.Reply
+  return function(req: Server.Request): Server.Reply
+    return WebSocket.accept(req, function(ws: WebSocket.Socket)
+      while true do
+        local message = ws:receive()
+        if message == nil or message.kind == "close" then return end
+        assert(ws:send(message.data, message.kind))
+      end
+    end, opts)
+  end
+end
+
+local function test_echoes_text_and_binary_of_each_length_form()
+  assert(Server.serving({ handle = echo() }, function(address: Net.Address)
+    local ws = assert(WebSocket.connect(url(address, "/echo")))
+    assert(ws.protocol == "")
+    -- One length in the first byte, one in two more, one in eight more.
+    for _, data in ipairs({ "hi", string.rep("a", 300), string.rep("b", 70000) }) do
+      assert(ws:send(data))
+      local got = assert(ws:receive())
+      assert(got.kind == "text" and got.data == data, "text of " .. tostring(#data))
+    end
+    local bytes = "\0\255\1\128"
+    assert(ws:send(bytes, "binary"))
+    local got = assert(ws:receive())
+    assert(got.kind == "binary" and got.data == bytes)
+    assert(ws:close())
+    local after, _ = ws:send("late")
+    assert(after == nil)
+  end))
+end
+
+local function test_agrees_on_the_first_offered_protocol_the_server_speaks()
+  assert(Server.serving({ handle = echo({ protocols = { "v2", "v1" } }) }, function(address: Net.Address)
+    local ws = assert(WebSocket.connect(url(address, "/"), { protocols = { "v1", "v2" } }))
+    assert(ws.protocol == "v2", ws.protocol)
+    assert(ws:close())
+    local none = assert(WebSocket.connect(url(address, "/"), { protocols = { "v9" } }))
+    assert(none.protocol == "")
+    assert(none:close())
+  end))
+end
+
+local function test_close_from_the_client_reaches_the_server_with_its_code()
+  local seen: mut {integer} = {}
+  local handle = function(req: Server.Request): Server.Reply
+    return WebSocket.accept(req, function(ws: WebSocket.Socket)
+      local message = assert(ws:receive())
+      assert(message.kind == "close")
+      seen[#seen + 1] = message.code or -1
+    end)
+  end
+  assert(Server.serving({ handle = handle }, function(address: Net.Address)
+    local ws = assert(WebSocket.connect(url(address, "/")))
+    assert(ws:close(4000, "done"))
+  end))
+  assert(seen[1] == 4000, tostring(seen[1]))
+end
+
+local function test_a_server_that_returns_closes_and_the_client_reads_its_last_message()
+  local handle = function(req: Server.Request): Server.Reply
+    return WebSocket.accept(req, function(ws: WebSocket.Socket)
+      assert(ws:send("bye"))
+    end)
+  end
+  assert(Server.serving({ handle = handle }, function(address: Net.Address)
+    local ws = assert(WebSocket.connect(url(address, "/")))
+    local last = assert(ws:receive())
+    assert(last.kind == "text" and last.data == "bye")
+    local closing = assert(ws:receive())
+    assert(closing.kind == "close" and closing.code == 1000, tostring(closing.code))
+    local after, _ = ws:receive()
+    assert(after == nil)
+    assert(ws:close())
+  end))
+end
+
+local function test_a_ping_is_answered_and_its_pong_dropped()
+  assert(Server.serving({ handle = echo() }, function(address: Net.Address)
+    local ws = assert(WebSocket.connect(url(address, "/")))
+    assert(ws:ping("are you there"))
+    assert(ws:send("after the ping"))
+    local got = assert(ws:receive())
+    assert(got.kind == "text" and got.data == "after the ping")
+    assert(ws:close())
+  end))
+end
+
+local function test_a_raise_in_serve_closes_with_1011()
+  local handle = function(req: Server.Request): Server.Reply
+    return WebSocket.accept(req, function(_: WebSocket.Socket)
+      error("the handler broke")
+    end)
+  end
+  assert(Server.serving({ handle = handle }, function(address: Net.Address)
+    local ws = assert(WebSocket.connect(url(address, "/")))
+    local closing = assert(ws:receive())
+    assert(closing.kind == "close" and closing.code == 1011, tostring(closing.code))
+  end))
+end
+
+local function test_the_server_stopping_sends_going_away()
+  local code: integer? = nil
+  assert(Server.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    handle = echo(),
+    grace_ns = Clock.seconds(10),
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        local ws = assert(WebSocket.connect(url(assert(addresses[1]), "/")))
+        assert(ws:send("one"))
+        assert(assert(ws:receive()).data == "one")
+        server:stop()
+        local closing = assert(ws:receive())
+        assert(closing.kind == "close")
+        code = closing.code
+      end)
+    end,
+  })
+  assert(code == 1001, tostring(code))
+end
+
+--- A request's bytes for a handshake to `path`, with `extra` header lines.
+local function handshake(path: string, extra?: string): string
+  return "GET " .. path .. " HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" ..
+    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n" .. (extra or "") .. "\r\n"
+end
+
+--- A peer that writes bytes as given, and what it has read.
+local class Raw
+  conn: Net.Conn
+  mut buf: string
+
+  function __close(self)
+    local _, _ = self.conn:close()
+  end
+
+  --- Reads until `buf` holds `n` bytes, or the connection ends: false then.
+  function fill(self, n: integer): boolean
+    while #self.buf < n do
+      local piece, why = self.conn:read()
+      if piece == nil then error("reading: " .. tostring(why)) end
+      if piece == false then return false end
+      self.buf = self.buf .. piece
+    end
+    return true
+  end
+
+  --- The response head, its status.
+  function head(self): integer
+    while self.buf:find("\r\n\r\n", 1, true) == nil do
+      assert(self:fill(#self.buf + 1), "the connection ended within the head")
+    end
+    local at = assert(self.buf:find("\r\n\r\n", 1, true))
+    local status = assert(math.tointeger(tonumber(self.buf:match("^HTTP/1%.1 (%d+)"))))
+    self.buf = self.buf:sub(at + 4)
+    return status
+  end
+
+  --- The next frame from the server, which never masks: its opcode and payload.
+  function frame(self): (integer, string)
+    assert(self:fill(2), "the connection ended before a frame")
+    local b1, b2 = string.unpack("BB", self.buf)
+    local size = b2 & 0x7F
+    local at = 3
+    if size == 126 then
+      assert(self:fill(4))
+      size = string.unpack(">I2", self.buf, 3)
+      at = 5
+    end
+    assert(self:fill(at - 1 + size))
+    local payload = self.buf:sub(at, at - 1 + size)
+    self.buf = self.buf:sub(at + size)
+    return b1 & 0x0F, payload
+  end
+end
+
+local function raw_peer(address: Net.Address, request: string): Raw
+  local conn = assert(Net.connect(address, { timeout_ns = Clock.seconds(5) }))
+  assert(conn:write(request))
+  local made: Raw = { conn = conn, buf = "" }
+  return made
+end
+
+--- A frame as a client writes it: masked with a fixed key unless `bare`.
+local function frame(opcode: integer, payload: string, fin?: boolean, bare?: boolean): string
+  local b1 = (if fin == false then 0 else 0x80 end) | opcode
+  local key = "\1\2\3\4"
+  local masked: mut {string} = {}
+  for i = 1, #payload do
+    masked[i] = string.char(payload:byte(i)! ~ key:byte((i - 1) % 4 + 1)!)
+  end
+  local size = #payload
+  local head = if size < 126 then string.pack("BB", b1, size | (if bare == true then 0 else 0x80 end))
+    else string.pack(">BBI2", b1, 126 | (if bare == true then 0 else 0x80 end), size) end
+  if bare == true then return head .. payload end
+  return head .. key .. table.concat(masked)
+end
+
+--- The close code the server answers `frames` with, after the handshake.
+local function closed_with(frames: string, opts?: WebSocket.AcceptOptions): integer
+  local code = -1
+  assert(Server.serving({ handle = echo(opts) }, function(address: Net.Address)
+    local p <close> = raw_peer(address, handshake("/") .. frames)
+    assert(p:head() == 101)
+    local opcode, payload = p:frame()
+    assert(opcode == 0x8, "the server sent opcode " .. tostring(opcode) .. ", not a close")
+    code = string.unpack(">I2", payload)
+  end))
+  return code
+end
+
+local function test_frames_rfc_6455_refuses_close_the_connection_with_their_code()
+  assert(closed_with(frame(0x1, "hi", true, true)) == 1002, "an unmasked client frame")
+  assert(closed_with(string.char(0xC1, 0x80) .. "\1\2\3\4") == 1002, "a reserved bit")
+  assert(closed_with(frame(0x3, "")) == 1002, "an unknown opcode")
+  assert(closed_with(frame(0x0, "x")) == 1002, "a continuation with no message")
+  assert(closed_with(frame(0x9, "x", false)) == 1002, "a fragmented ping")
+  assert(closed_with(frame(0x1, "\255")) == 1007, "text that is not UTF-8")
+  assert(closed_with(frame(0x1, "a", false) .. frame(0x1, "b")) == 1002, "a message inside another")
+  assert(closed_with(frame(0x8, "\3\237")) == 1002, "a close code no peer sends (1005)")
+  assert(closed_with(frame(0x2, string.rep("x", 11)), { max_message_bytes = 10 }) == 1009, "past the limit")
+  assert(closed_with(frame(0x2, "x", false) .. frame(0x0, string.rep("x", 10)), { max_message_bytes = 10 }) == 1009,
+    "fragments past the limit")
+end
+
+local function test_fragments_are_joined_and_a_ping_between_them_answered()
+  assert(Server.serving({ handle = echo() }, function(address: Net.Address)
+    local p <close> = raw_peer(address, handshake("/") ..
+        frame(0x1, "hel", false) .. frame(0x9, "beat") .. frame(0x0, "lo ", false) .. frame(0x0, "there"))
+    assert(p:head() == 101)
+    local opcode, payload = p:frame()
+    assert(opcode == 0xA and payload == "beat", "the pong comes first")
+    opcode, payload = p:frame()
+    assert(opcode == 0x1 and payload == "hello there", payload)
+  end))
+end
+
+local function test_bytes_sent_with_the_handshake_are_the_first_frame()
+  -- A client that writes its first frame before the 101 arrives: the
+  -- server read it with the request, and hands it to the socket.
+  assert(Server.serving({ handle = echo() }, function(address: Net.Address)
+    local p <close> = raw_peer(address, handshake("/") .. frame(0x1, "early"))
+    assert(p:head() == 101)
+    local opcode, payload = p:frame()
+    assert(opcode == 0x1 and payload == "early")
+  end))
+end
+
+local function test_handshakes_that_are_no_websocket_are_refused()
+  assert(Server.serving({ handle = echo({ origins = { "https://app.example" } }) }, function(address: Net.Address)
+    local plain <close> = raw_peer(address, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    assert(plain:head() == 400)
+    local version <close> = raw_peer(address, (handshake("/"):gsub("Version: 13", "Version: 8")))
+    assert(version:head() == 426)
+    local foreign <close> = raw_peer(address, handshake("/", "Origin: https://evil.example\r\n"))
+    assert(foreign:head() == 403)
+    local listed <close> = raw_peer(address, handshake("/", "Origin: https://app.example\r\n"))
+    assert(listed:head() == 101)
+    local own <close> = raw_peer(address, handshake("/", "Origin: http://127.0.0.1\r\n"))
+    assert(own:head() == 101)
+    local other_port <close> = raw_peer(address, handshake("/", "Origin: http://127.0.0.1:9\r\n"))
+    assert(other_port:head() == 403)
+    local refused, why = WebSocket.connect(url(address, "/"), { origin = "https://evil.example" })
+    assert(refused == nil and why.code == 403, tostring(why))
+  end))
+end
+
+local function test_the_client_refuses_a_101_with_the_wrong_accept()
+  local handle = function(_: Server.Request): Server.Reply
+    return { status = 101, headers = { Upgrade = "websocket", ["Sec-WebSocket-Accept"] = "wrong" },
+      upgrade = function(_: Server.Upgraded) end }
+  end
+  assert(Server.serving({ handle = handle }, function(address: Net.Address)
+    local ws, why = WebSocket.connect(url(address, "/"))
+    assert(ws == nil and tostring(why):find("Sec-WebSocket-Accept", 1, true) ~= nil, tostring(why))
+  end))
+end
+
+local function test_the_server_checks_an_upgrade_reply()
+  local hand = function(_: Server.Upgraded) end
+  assert(Server.check({ status = 101, headers = { Upgrade = "x" }, upgrade = hand }))
+  local _, no_header = Server.check({ status = 101, upgrade = hand })
+  assert(tostring(no_header):find("Upgrade header", 1, true) ~= nil, tostring(no_header))
+  local _, no_upgrade = Server.check({ status = 101, headers = { Upgrade = "x" } })
+  assert(no_upgrade ~= nil)
+  local _, not_101 = Server.check({ status = 200, headers = { Upgrade = "x" }, upgrade = hand })
+  assert(tostring(not_101):find("101", 1, true) ~= nil)
+  local _, bodied = Server.check({ status = 101, headers = { Upgrade = "x" }, body = "x", upgrade = hand })
+  assert(bodied ~= nil)
+end
+
+local function test_a_request_with_a_body_is_not_upgraded()
+  assert(Server.serving({ handle = echo() }, function(address: Net.Address)
+    local p <close> = raw_peer(address, (handshake("/", "Content-Length: 2\r\n") .. "hi"))
+    assert(p:head() == 500)
+  end))
+end
+
+local function test_send_refuses_text_that_is_not_utf8()
+  assert(Server.serving({ handle = echo() }, function(address: Net.Address)
+    local ws = assert(WebSocket.connect(url(address, "/")))
+    local ok, why = pcall(function() local _, _ = ws:send("\255") end)
+    assert(not ok and tostring(why):find("UTF-8", 1, true) ~= nil)
+    assert(ws:close())
+  end))
+end
+
+local function test_connect_refuses_other_schemes()
+  local ws, why = WebSocket.connect("http://127.0.0.1/")
+  assert(ws == nil and tostring(why):find("ws://", 1, true) ~= nil)
+end
+
+local function test_a_flood_of_empty_fragments_is_refused()
+  local flood: mut {string} = { frame(0x1, "", false) }
+  for _ = 2, 5000 do
+    flood[#flood + 1] = frame(0x0, "", false)
+  end
+  assert(closed_with(table.concat(flood)) == 1009)
+end
+
+local function test_a_peer_that_never_answers_going_away_holds_the_stop_no_longer()
+  local started = Clock.monotonic_ns()
+  local status = 0
+  assert(Server.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    handle = echo({ timeout_ns = Clock.ms(300) }),
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        local p <close> = raw_peer(assert(addresses[1]), handshake("/"))
+        status = p:head()
+        server:stop()
+        local opcode, payload = p:frame()
+        assert(opcode == 0x8 and string.unpack(">I2", payload) == 1001)
+        -- Never answers; the server closes it once timeout_ns passes.
+        assert(not p:fill(#p.buf + 1))
+      end)
+    end,
+  })
+  assert(status == 101)
+  assert(Clock.monotonic_ns() - started < Clock.seconds(5))
+end
+
+local function test_any_origin_is_taken_where_listed_as_a_star()
+  assert(Server.serving({ handle = echo({ origins = { "*" } }) }, function(address: Net.Address)
+    local p <close> = raw_peer(address, handshake("/", "Origin: https://elsewhere.example\r\n"))
+    assert(p:head() == 101)
+  end))
+end
+
+local function test_mask_xors_each_byte_with_the_key_at_its_place()
+  local key = "\1\2\4\8"
+  for size = 0, 9 do
+    local data = string.rep("\170", size)
+    local want: mut {string} = {}
+    for i = 1, size do
+      want[i] = string.char(0xAA ~ key:byte((i - 1) % 4 + 1)!)
+    end
+    assert(text_raw.mask(data, key) == table.concat(want), tostring(size))
+  end
+  Test.raises(function() local _ = text_raw.mask("x", "abc") end, "4")
+end
+
+local function test_options_of_the_wrong_shape_raise()
+  local req: Server.Request = {
+    method = "GET", target = "/", path = "/", query = "", version = "HTTP/1.1", headers = {},
+    body = Stream.from_string(""), gone = function(): boolean return false end,
+    wait_gone = function(_?: integer): boolean return false end,
+  }
+  Test.raises(function()
+    local _ = WebSocket.accept(req, function(_: WebSocket.Socket) end, { max_message_bytes = 0 })
+  end, "max_message_bytes")
+  Test.raises(function()
+    local _ = WebSocket.accept(req, function(_: WebSocket.Socket) end, { headers = { ["Sec-WebSocket-Accept"] = "x" } })
+  end, "itself")
+end

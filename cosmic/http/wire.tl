@@ -311,6 +311,9 @@ local record wire
     mut version?: string
     --- The Date header's value.
     mut date: string
+    --- A 101 that switches the connection to another protocol: the
+    --- head says `Connection: Upgrade`.
+    upgrade?: boolean
   end
 end
 
@@ -861,7 +864,11 @@ local function head_text(reply: wire.Reply, fields: string, length: integer?, ch
   }
   if length ~= nil then out[#out + 1] = "Content-Length: " .. tostring(length) .. "\r\n" end
   if chunked then out[#out + 1] = "Transfer-Encoding: chunked\r\n" end
-  if close then out[#out + 1] = "Connection: close\r\n" end
+  if reply.upgrade == true then
+    out[#out + 1] = "Connection: Upgrade\r\n"
+  elseif close then
+    out[#out + 1] = "Connection: close\r\n"
+  end
   out[#out + 1] = "\r\n"
   return table.concat(out)
 end
