@@ -386,9 +386,184 @@ local function test_stopping_sends_goaway_and_lets_a_request_in_flight_finish()
       end)
       while not started.yes do assert(Clock.sleep(Clock.ms(5))) end
       server:stop()
+      -- GOAWAY came: the client sends no new request on the connection.
+      local deadline = Clock.monotonic_ns() + TIMEOUT
+      while client:usable() and Clock.monotonic_ns() < deadline do
+        assert(Clock.sleep(Clock.ms(5)))
+      end
+      assert(not client:usable(), "the server's GOAWAY reached the client")
       release.go = true
       assert(task:join(TIMEOUT))
     end,
   })
   assert(got[1] == 200, tostring(got[1]))
+end
+
+--- A Reader of `left` bytes of "x", in pieces of 16 KiB, with no size given.
+local class Unsized is Stream.Reader
+  mut left: integer
+  skip?: function(Unsized, integer): (true) | (nil, Failure)
+
+  function read(self, _?: integer): (string | false) | (nil, Failure)
+    if self.left == 0 then return false end
+    local piece = math.min(self.left, 16384)
+    self.left = self.left - piece
+    return ("x"):rep(piece)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+local function unsized(n: integer): Stream.Reader
+  local r: Unsized = { left = n, skip = nil }
+  return r
+end
+
+local function test_a_body_that_passes_the_limit_as_it_comes_gets_413_and_frees_the_window()
+  local said = with_client({ limits = { body_bytes = 1000 }, handle = function(req: Server.Request): Server.Reply
+    local _, _ = Stream.read_all(req.body)
+    return { status = 200 }
+  end }, function(client: H2.Client)
+    -- No content-length: the limit is found as the DATA comes. Past the
+    -- connection's whole window in all, so a window not given back for
+    -- what was dropped would stall the last of them.
+    for _ = 1, 6 do
+      local response <close> = assert(client:request({ method = "POST", path = "/", authority = "a",
+        body = unsized(256 * 1024), timeout_ns = TIMEOUT }))
+      assert(response.status == 413, tostring(response.status))
+    end
+    local again <close> = get(client, "/")
+    assert(again.status == 200)
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_request_with_no_authority_or_host_gets_400()
+  local said = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
+    return { status = 200 }
+  end }, function(address: Net.Address)
+    local r = raw(address)
+    local block = r.encoder:encode({
+      { name = ":method", value = "GET" }, { name = ":scheme", value = "http" }, { name = ":path", value = "/" },
+    })
+    send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, block)
+    local head = assert(until_frame(r, H2.HEADERS, 1))
+    local fields = assert(Hpack.decoder():decode(head.payload))
+    assert(fields[1]!.value == "400", fields[1]!.value)
+    local _, _ = r.conn:close()
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_client_waiting_for_100_continue_is_told_to_send_once_the_body_is_read()
+  local said = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    local body = assert(Stream.read_all(req.body))
+    return { status = 200, body = body }
+  end }, function(address: Net.Address)
+    local r = raw(address)
+    local block = r.encoder:encode({
+      { name = ":method", value = "POST" }, { name = ":scheme", value = "http" }, { name = ":authority", value = "a" },
+      { name = ":path", value = "/" }, { name = "expect", value = "100-continue" },
+    })
+    send(r, H2.HEADERS, H2.END_HEADERS, 1, block)
+    local decoder = Hpack.decoder()
+    local interim = assert(until_frame(r, H2.HEADERS, 1))
+    assert(assert(decoder:decode(interim.payload))[1]!.value == "100")
+    send(r, H2.DATA, H2.END_STREAM, 1, "late")
+    local final = assert(until_frame(r, H2.HEADERS, 1))
+    assert(assert(decoder:decode(final.payload))[1]!.value == "200")
+    local data = assert(until_frame(r, H2.DATA, 1))
+    assert(data.payload == "late", data.payload)
+    local _, _ = r.conn:close()
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_an_idle_connection_gets_goaway_after_idle_ns()
+  local said = assert(Server.serving({ idle_ns = Clock.ms(100), handle = function(_: Server.Request): Server.Reply
+    return { status = 200 }
+  end }, function(address: Net.Address)
+    local r = raw(address)
+    local away = assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
+    local _, code = string.unpack(">I4I4", away.payload)
+    assert(code == H2.NO_ERROR)
+    local f, _ = r.frames:next()
+    assert(f == false or f == nil, "the connection ends after it")
+    local _, _ = r.conn:close()
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_preface_sent_slowly_is_closed_after_idle_ns()
+  local pair: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
+  local said = assert(Server.serving({
+    idle_ns = Clock.ms(200), timeout_ns = Clock.ms(50),
+    tls = Tls.certs(Tls.static({ pair }), { alpn = { "h2", "http/1.1" } }),
+    handle = function(_: Server.Request): Server.Reply return { status = 200 } end,
+  }, function(address: Net.Address)
+    local tls = assert(Tls.client({ roots = "none", ca = fixture("ca.pem"), alpn = { "h2" } }))
+    local conn <close> = assert(Net.connect(address, { tls = tls, server_name = "localhost", timeout_ns = TIMEOUT }))
+    local started = Clock.monotonic_ns()
+    -- A byte of the preface at a time, each within the server's timeout_ns.
+    local ended = false
+    for i = 1, #H2.PREFACE do
+      local ok, _ = conn:write(H2.PREFACE:sub(i, i))
+      if not ok then
+        ended = true
+        break
+      end
+      assert(Clock.sleep(Clock.ms(30)))
+      if Clock.monotonic_ns() - started > Clock.seconds(2) then break end
+    end
+    if not ended then
+      local text, _ = Stream.read_all(conn)
+      ended = text ~= nil
+    end
+    assert(ended, "the server closed the connection")
+    assert(Clock.monotonic_ns() - started < Clock.seconds(2), "within idle_ns, not each byte's timeout")
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_reply_the_client_gives_no_window_is_reset_after_timeout_ns_despite_traffic()
+  local said = assert(Server.serving({ timeout_ns = Clock.ms(300), handle = function(_: Server.Request): Server.Reply
+    return { status = 200, body = ("x"):rep(1000) }
+  end }, function(address: Net.Address)
+    local conn = assert(Net.connect(address, { timeout_ns = TIMEOUT }))
+    -- A window of 0 for every stream.
+    assert(conn:write(H2.PREFACE .. H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0,
+      payload = string.pack(">I2I4", 0x4, 0) })))
+    local r: Raw = { conn = conn, frames = H2.frames(conn), encoder = Hpack.encoder() }
+    send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/"))
+    assert(until_frame(r, H2.HEADERS, 1))
+    -- PINGs keep the connection busy, which must not keep the reply waiting.
+    local pinging = Poll.spawn(function()
+      while true do
+        local ok, _ = Clock.sleep(Clock.ms(50))
+        if not ok then return end
+        send(r, H2.PING, 0, 0, "12345678")
+      end
+    end)
+    local rst = assert(until_frame(r, H2.RST_STREAM, 1), "the stalled stream is reset")
+    assert(string.unpack(">I4", rst.payload) == H2.CANCEL)
+    pinging:cancel()
+    local _, _ = r.conn:close()
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_settings_frame_of_endless_entries_ends_the_connection()
+  local said = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
+    return { status = 200 }
+  end }, function(address: Net.Address)
+    local r = raw(address)
+    send(r, H2.SETTINGS, 0, 0, string.pack(">I2I4", 0x4, 65535):rep(2000))
+    local away = assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
+    local _, code = string.unpack(">I4I4", away.payload)
+    assert(code == H2.ENHANCE_YOUR_CALM, tostring(code))
+    local _, _ = r.conn:close()
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
 end
