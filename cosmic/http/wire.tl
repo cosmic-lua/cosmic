@@ -18,6 +18,7 @@ local Number = require("cosmic.number")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
+local text_raw = require("internal.cosmic.text")
 
 local record wire
   --- The bounds one request is read under.
@@ -506,13 +507,26 @@ local function target_parts(method: string, target: string): (Target) | (nil, Fa
   return { path = target:sub(1, mark - 1), query = target:sub(mark + 1) }
 end
 
+--- The versions a server reads.
+local SERVED <const>: {string:boolean} = { ["HTTP/1.1"] = true, ["HTTP/1.0"] = true }
+
+--- The last limits [`grammar_of`] was given, and its grammar: a server
+--- reads every request under the same limits, so one is made for them
+--- once, not for each request.
+local last_limits: wire.Limits? = nil
+local last_grammar: wire.Grammar? = nil
+
 --- The [`wire.Grammar`] a server reads requests under.
 local function grammar_of(limits: wire.Limits): wire.Grammar
-  return {
-    accepted = { ["HTTP/1.1"] = true, ["HTTP/1.0"] = true }, head_bytes = limits.head_bytes,
+  local kept = last_grammar
+  if limits == last_limits and kept ~= nil then return kept end
+  local g: wire.Grammar = {
+    accepted = SERVED, head_bytes = limits.head_bytes,
     line_bytes = limits.line_bytes, max_headers = limits.max_headers, body_bytes = limits.body_bytes,
     head_only = false, kind = "request",
   }
+  last_limits, last_grammar = limits, g
+  return g
 end
 
 --- Reads one request's head from `input` with a [`wire.parser`],
@@ -554,8 +568,11 @@ function wire.read_head(input: wire.Input, limits: wire.Limits): wire.Read
     return refused(400, "the Host is no host and port")
   end
   local close = version == "HTTP/1.0"
-  for _, option in ipairs(members((headers["connection"] or ""):lower())) do
-    if option == "close" then close = true end
+  local connection = headers["connection"]
+  if connection ~= nil then
+    for _, option in ipairs(members(connection:lower())) do
+      if option == "close" then close = true end
+    end
   end
   local expects_continue = false
   local expect = headers["expect"]
@@ -792,10 +809,25 @@ local function given_length(headers: {string: string | {string}}): (integer | fa
   return size
 end
 
+--- What [`given_length`] returns where `headers` are all a reply may
+--- send and their Content-Length, if any, is a size: read in C, in one
+--- pass, as most replies are. Nil where a check refuses them, for the
+--- slower checks to say why.
+local function settled_length(headers: {string: string | {string}}): (integer | false)?
+  local text, length = text_raw.http_field_lines(headers)
+  if text == nil then return nil end
+  if length == false then return false end
+  local size = decimal(length)
+  if size == nil or size == math.maxinteger then return nil end
+  return size
+end
+
 --- The size `reply`, which [`wire.check`] passed, declares: its
 --- Content-Length header's or its `length`, nil for neither.
 local function declared(reply: wire.Reply): integer?
-  local size, _ = given_length(reply.headers or {})
+  local headers = reply.headers or {}
+  local size: (integer | false)? = settled_length(headers)
+  if size == nil then size = given_length(headers) end
   if size == nil or size == false then return reply.length end
   return size
 end
@@ -814,10 +846,14 @@ function wire.check(reply: wire.Reply): (true) | (nil, Failure)
     return nil, Failure.new("the status is not from 100 to 999")
   end
   local headers = reply.headers or {}
-  local fine, trouble = headers_trouble(headers)
-  if not fine then return nil, trouble end
-  local given, why = given_length(headers)
-  if given == nil then return nil, why end
+  local given: (integer | false)? = settled_length(headers)
+  if given == nil then
+    local fine, trouble = headers_trouble(headers)
+    if not fine then return nil, trouble end
+    local slow, why = given_length(headers)
+    if slow == nil then return nil, why end
+    given = slow
+  end
   local length = reply.length
   if length ~= nil and length < 0 then return nil, Failure.new("the length is below 0") end
   if given ~= false and length ~= nil and given ~= length then
@@ -866,18 +902,24 @@ end
 --- The head of `reply`, framed by `length` and `chunked`.
 local function head_text(reply: wire.Reply, length: integer?, chunked: boolean,
                          close: boolean): string
-  local lines: mut {string} = {
-    ("HTTP/1.1 %d %s"):format(reply.status, wire.reason(reply.status)),
-    "Date: " .. reply.date,
-  }
-  wire.write_lines(lines, wire.lines(reply.headers, "content-length"))
-  if length ~= nil then
-    local line = "Content-Length: " .. tostring(length)
-    lines[#lines + 1] = line
+  local fields = text_raw.http_field_lines(reply.headers or {})
+  if fields == nil then
+    -- Headers the C pass leaves to this one: too many of them, as the
+    -- reply's checks passed them.
+    local lines: mut {string} = {}
+    wire.write_lines(lines, wire.lines(reply.headers, "content-length"))
+    lines[#lines + 1] = ""
+    fields = table.concat(lines, "\r\n")
   end
-  if chunked then lines[#lines + 1] = "Transfer-Encoding: chunked" end
-  if close then lines[#lines + 1] = "Connection: close" end
-  return table.concat(lines, "\r\n") .. "\r\n\r\n"
+  local out: mut {string} = {
+    "HTTP/1.1 ", tostring(reply.status), " ", wire.reason(reply.status), "\r\nDate: ", reply.date, "\r\n",
+    fields,
+  }
+  if length ~= nil then out[#out + 1] = "Content-Length: " .. tostring(length) .. "\r\n" end
+  if chunked then out[#out + 1] = "Transfer-Encoding: chunked\r\n" end
+  if close then out[#out + 1] = "Connection: close\r\n" end
+  out[#out + 1] = "\r\n"
+  return table.concat(out)
 end
 
 --- Copies a Reader body to `w` as `length` bytes, as chunks, or until
@@ -1334,6 +1376,18 @@ local class StepParser is wire.Parser
     if self.phase == "complete" then return done(self, pos) end
     while pos <= size do
       local phase = self.phase
+      if phase == "headers" and #self.pieces == 0 then
+        -- Header lines whole in this chunk, as most are, read in C up to
+        -- the first it would not take as it is: the blank line, a name
+        -- repeated, or one the lines below refuse.
+        local after, taken, bytes = text_raw.http_fields(chunk, pos, self.g.line_bytes,
+          self.g.head_bytes - self.used, self.g.max_headers - self.count, self.headers)
+        if taken > 0 then
+          pos, self.count, self.used = after, self.count + taken, self.used + bytes
+          head_line(self)
+          if pos > size then return { step = "more", next = pos, code = 0, reason = "" } end
+        end
+      end
       if LINE_PHASE[phase] == true then
         local lf = chunk:find("\n", pos, true)
         local stop = lf or size + 1

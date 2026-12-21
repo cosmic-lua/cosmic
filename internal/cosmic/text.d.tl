@@ -36,6 +36,32 @@ local record text
   -- standard one, with `=` padding to a multiple of four characters where
   -- `padded`. No line breaks.
   base64: function(bytes: string, url: boolean, padded: boolean): string
+  -- Whether `text` is an HTTP token (RFC 9110 5.6.2): one byte or more,
+  -- each a letter, a digit or one of ``!#$%&'*+-.^_`|~``.
+  http_token: function(text: string): boolean
+  -- Whether `text` holds a byte no HTTP header value holds: a control
+  -- byte other than a tab, or DEL.
+  http_controls: function(text: string): boolean
+  -- Reads the header lines of `chunk` from `at` (from 1) into `headers`,
+  -- by lowercased name, while each is one an HTTP/1 head's parser takes
+  -- as it is: a whole line ending in CRLF within its budget (`line_bytes`,
+  -- or what is left of `head_left` where that is less), with no other
+  -- CR, not folded, a token, a `:`, and a value, trimmed of spaces and
+  -- tabs at either end, that [`http_controls`] finds nothing in, of a
+  -- name not in `headers` yet; at most `count_left` lines. Stops before
+  -- any other line, the blank one that ends the head among them. Returns
+  -- where it stopped, how many lines it took, and their bytes.
+  http_fields: function(chunk: string, at: integer, line_bytes: integer, head_left: integer, count_left: integer,
+    headers: mut {string:string}): integer, integer, integer
+  -- The lines of a reply's `headers` (a name to a value or a list of
+  -- them) as `Name: value\r\n` text in name order, one for each value of
+  -- a list, Content-Length left out; and the Content-Length's value, or
+  -- false for none. Nil where a name is no token, a value holds a byte
+  -- [`http_controls`] finds, a name is one the server writes itself
+  -- (Date, Transfer-Encoding, Connection, in any case), Content-Length
+  -- is given twice or as a list, or past 64 names or 256 lines: the
+  -- caller's slower checks then say why, or write them.
+  http_field_lines: function(headers: {string: string | {string}}): (string, string | false) | (nil)
   -- `bytes` as lowercase hexadecimal, two digits per byte.
   hex: function(bytes: string): string
   -- The bytes hexadecimal `text` spells, reading either case. Else nil and

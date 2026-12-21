@@ -721,9 +721,271 @@ static int text_packed (lua_State *L) {
   return 1;
 }
 
+
+/* The bytes of an HTTP token (RFC 9110 5.6.2): a method, a header's name,
+ * a coding. */
+static const unsigned char http_tchar[256] = {
+  ['!'] = 1, ['#'] = 1, ['$'] = 1, ['%'] = 1, ['&'] = 1, ['\''] = 1,
+  ['*'] = 1, ['+'] = 1, ['-'] = 1, ['.'] = 1, ['^'] = 1, ['_'] = 1,
+  ['`'] = 1, ['|'] = 1, ['~'] = 1,
+  ['0'] = 1, ['1'] = 1, ['2'] = 1, ['3'] = 1, ['4'] = 1, ['5'] = 1,
+  ['6'] = 1, ['7'] = 1, ['8'] = 1, ['9'] = 1,
+  ['A'] = 1, ['B'] = 1, ['C'] = 1, ['D'] = 1, ['E'] = 1, ['F'] = 1,
+  ['G'] = 1, ['H'] = 1, ['I'] = 1, ['J'] = 1, ['K'] = 1, ['L'] = 1,
+  ['M'] = 1, ['N'] = 1, ['O'] = 1, ['P'] = 1, ['Q'] = 1, ['R'] = 1,
+  ['S'] = 1, ['T'] = 1, ['U'] = 1, ['V'] = 1, ['W'] = 1, ['X'] = 1,
+  ['Y'] = 1, ['Z'] = 1,
+  ['a'] = 1, ['b'] = 1, ['c'] = 1, ['d'] = 1, ['e'] = 1, ['f'] = 1,
+  ['g'] = 1, ['h'] = 1, ['i'] = 1, ['j'] = 1, ['k'] = 1, ['l'] = 1,
+  ['m'] = 1, ['n'] = 1, ['o'] = 1, ['p'] = 1, ['q'] = 1, ['r'] = 1,
+  ['s'] = 1, ['t'] = 1, ['u'] = 1, ['v'] = 1, ['w'] = 1, ['x'] = 1,
+  ['y'] = 1, ['z'] = 1,
+};
+
+/* Whether the `n` bytes at `s` are a token: one byte or more, each a
+ * tchar. */
+static int http_is_token (const char *s, size_t n) {
+  if (n == 0) return 0;
+  for (size_t i = 0; i < n; i++) {
+    if (!http_tchar[(unsigned char)s[i]]) return 0;
+  }
+  return 1;
+}
+
+/* Whether byte `c` is one no header value holds: a control other than
+ * HTAB, or DEL. */
+static inline int http_control (unsigned char c) {
+  return (c < 32 && c != '\t') || c == 127;
+}
+
+/* `http_token(text)`: whether `text` is a token. */
+static int text_http_token (lua_State *L) {
+  size_t n = 0;
+  const char *s = luaL_checklstring(L, 1, &n);
+  lua_pushboolean(L, http_is_token(s, n));
+  return 1;
+}
+
+/* `http_controls(text)`: whether `text` holds a control byte other than
+ * HTAB, or DEL. */
+static int text_http_controls (lua_State *L) {
+  size_t n = 0;
+  const unsigned char *s = (const unsigned char *)luaL_checklstring(L, 1, &n);
+  int found = 0;
+  for (size_t i = 0; i < n && !found; i++) found = http_control(s[i]);
+  lua_pushboolean(L, found);
+  return 1;
+}
+
+/* `http_fields(chunk, at, line_bytes, head_left, count_left, headers)`:
+ * reads the header lines of `chunk` from `at` (from 1) into `headers`, by
+ * lowercased name, while each is one the head's parser would take as it
+ * is: a whole line ending in CRLF within its budget (`line_bytes`, or
+ * what is left of `head_left` where that is less), holding no other CR,
+ * not folded, a token and a `:`, a value with no control byte but HTAB
+ * once its spaces and tabs at either end are trimmed, of a name not met
+ * before, and no more than `count_left` of them. Stops before any other
+ * line, the blank one that ends the head included, for the parser to
+ * read. Returns where it stopped, how many lines it took, and their
+ * bytes. */
+static int text_http_fields (lua_State *L) {
+  size_t len = 0;
+  const char *s = luaL_checklstring(L, 1, &len);
+  lua_Integer from = luaL_checkinteger(L, 2);
+  lua_Integer line_bytes = luaL_checkinteger(L, 3);
+  lua_Integer head_left = luaL_checkinteger(L, 4);
+  lua_Integer count_left = luaL_checkinteger(L, 5);
+  luaL_checktype(L, 6, LUA_TTABLE);
+  size_t at = from < 1 ? 0 : (size_t)from - 1;
+  if (at > len) at = len;
+  lua_Integer taken = 0, used = 0;
+  char lower[256];
+  while (at < len && taken < count_left) {
+    const char *lf = cosmic_find_byte(s + at, '\n', len - at);
+    if (lf == NULL) break;
+    size_t end = (size_t)(lf - s);
+    lua_Integer got = (lua_Integer)(end - at) + 1;
+    lua_Integer budget = head_left - used < line_bytes ? head_left - used : line_bytes;
+    if (got > budget) break;
+    if (end == at || s[end - 1] != '\r') break;
+    size_t stop = end - 1;
+    if (stop == at) break; /* the blank line */
+    if (memchr(s + at, '\r', stop - at) != NULL) break;
+    if (s[at] == ' ' || s[at] == '\t') break;
+    const char *colon = memchr(s + at, ':', stop - at);
+    if (colon == NULL) break;
+    size_t name_len = (size_t)(colon - (s + at));
+    if (name_len > sizeof lower || !http_is_token(s + at, name_len)) break;
+    size_t v = (size_t)(colon - s) + 1, w = stop;
+    while (v < w && (s[v] == ' ' || s[v] == '\t')) v++;
+    while (w > v && (s[w - 1] == ' ' || s[w - 1] == '\t')) w--;
+    int bad = 0;
+    for (size_t i = v; i < w && !bad; i++) bad = http_control((unsigned char)s[i]);
+    if (bad) break;
+    for (size_t i = 0; i < name_len; i++) {
+      unsigned char c = (unsigned char)s[at + i];
+      lower[i] = (char)(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    }
+    lua_pushlstring(L, lower, name_len);
+    lua_pushvalue(L, -1);
+    if (lua_rawget(L, 6) != LUA_TNIL) {
+      lua_pop(L, 2);
+      break; /* a name repeated: the parser joins it */
+    }
+    lua_pop(L, 1);
+    lua_pushlstring(L, s + v, w - v);
+    lua_rawset(L, 6);
+    taken++;
+    used += got;
+    at = end + 1;
+  }
+  lua_pushinteger(L, (lua_Integer)at + 1);
+  lua_pushinteger(L, taken);
+  lua_pushinteger(L, used);
+  return 3;
+}
+
+/* How many names, and lines, [`text_http_field_lines`] writes at most;
+ * past them it leaves the headers to the slower path. */
+#define FIELD_NAMES_MOST 64
+#define FIELD_LINES_MOST 256
+
+typedef struct {
+  const char *name;
+  size_t name_len;
+  int first; /* its first line in the lines array */
+  int count;
+} field_name;
+
+/* Whether the `n` bytes at `s` are `lower` in any case. */
+static int http_name_is (const char *s, size_t n, const char *lower) {
+  size_t m = strlen(lower);
+  if (n != m) return 0;
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != (unsigned char)lower[i]) return 0;
+  }
+  return 1;
+}
+
+/* Whether name `a` sorts before name `b`, by bytes as Lua's `<` orders
+ * strings in the C locale. */
+static int field_before (const field_name *a, const field_name *b) {
+  size_t n = a->name_len < b->name_len ? a->name_len : b->name_len;
+  int c = memcmp(a->name, b->name, n);
+  return c < 0 || (c == 0 && a->name_len < b->name_len);
+}
+
+/* `http_field_lines(headers)`: the lines of a reply's `headers` (name to
+ * a value or a list of them) as "Name: value\r\n" text, in name order,
+ * one for each value of a list, leaving Content-Length out; and the
+ * Content-Length's value, or false for none. Nil where the headers are
+ * any the reply's checks refuse or this does not write -- a name that is
+ * no token, a value holding a control byte, a header the server writes
+ * itself (Date, Transfer-Encoding, Connection), Content-Length twice or
+ * as a list -- or past FIELD_NAMES_MOST names or FIELD_LINES_MOST
+ * lines: the caller's own checks then say why, or write them. */
+static int text_http_field_lines (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  field_name names[FIELD_NAMES_MOST];
+  const char *line_ptr[FIELD_LINES_MOST];
+  size_t line_len[FIELD_LINES_MOST];
+  int nnames = 0, nlines = 0;
+  const char *length = NULL;
+  size_t length_len = 0;
+  size_t total = 0;
+  lua_pushnil(L);
+  while (lua_next(L, 1) != 0) {
+    if (lua_type(L, -2) != LUA_TSTRING || nnames == FIELD_NAMES_MOST) goto slow;
+    field_name *f = &names[nnames];
+    f->name = lua_tolstring(L, -2, &f->name_len);
+    if (!http_is_token(f->name, f->name_len)) goto slow;
+    if (http_name_is(f->name, f->name_len, "date") ||
+        http_name_is(f->name, f->name_len, "transfer-encoding") ||
+        http_name_is(f->name, f->name_len, "connection"))
+      goto slow;
+    int cl = http_name_is(f->name, f->name_len, "content-length");
+    f->first = nlines;
+    f->count = 0;
+    if (lua_type(L, -1) == LUA_TSTRING) {
+      if (nlines == FIELD_LINES_MOST) goto slow;
+      line_ptr[nlines] = lua_tolstring(L, -1, &line_len[nlines]);
+      f->count = 1;
+      nlines++;
+    } else if (lua_type(L, -1) == LUA_TTABLE && !cl) {
+      lua_Integer n = (lua_Integer)lua_rawlen(L, -1);
+      for (lua_Integer i = 1; i <= n; i++) {
+        if (nlines == FIELD_LINES_MOST) goto slow;
+        if (lua_rawgeti(L, -1, i) != LUA_TSTRING) goto slow;
+        /* The string stays referenced by the list, which the headers hold. */
+        line_ptr[nlines] = lua_tolstring(L, -1, &line_len[nlines]);
+        lua_pop(L, 1);
+        f->count++;
+        nlines++;
+      }
+    } else {
+      goto slow;
+    }
+    for (int i = f->first; i < f->first + f->count; i++) {
+      const unsigned char *v = (const unsigned char *)line_ptr[i];
+      for (size_t j = 0; j < line_len[i]; j++) {
+        if (http_control(v[j])) goto slow;
+      }
+    }
+    if (cl) {
+      if (length != NULL) goto slow;
+      length = line_ptr[f->first];
+      length_len = line_len[f->first];
+      nlines = f->first; /* not written */
+    } else {
+      for (int i = f->first; i < f->first + f->count; i++) total += f->name_len + 4 + line_len[i];
+      nnames++;
+    }
+    lua_pop(L, 1);
+  }
+  /* An insertion sort: a reply has a handful of names. */
+  for (int i = 1; i < nnames; i++) {
+    field_name f = names[i];
+    int j = i - 1;
+    while (j >= 0 && field_before(&f, &names[j])) {
+      names[j + 1] = names[j];
+      j--;
+    }
+    names[j + 1] = f;
+  }
+  luaL_Buffer b;
+  char *out = luaL_buffinitsize(L, &b, total);
+  size_t at = 0;
+  for (int i = 0; i < nnames; i++) {
+    const field_name *f = &names[i];
+    for (int k = f->first; k < f->first + f->count; k++) {
+      memcpy(out + at, f->name, f->name_len);
+      at += f->name_len;
+      out[at++] = ':';
+      out[at++] = ' ';
+      memcpy(out + at, line_ptr[k], line_len[k]);
+      at += line_len[k];
+      out[at++] = '\r';
+      out[at++] = '\n';
+    }
+  }
+  luaL_pushresultsize(&b, at);
+  if (length != NULL) lua_pushlstring(L, length, length_len);
+  else lua_pushboolean(L, 0);
+  return 2;
+  slow:
+  lua_settop(L, 1);
+  lua_pushnil(L);
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"base64", text_base64},
   {"hex", text_hex},
+  {"http_controls", text_http_controls},
+  {"http_field_lines", text_http_field_lines},
+  {"http_fields", text_http_fields},
+  {"http_token", text_http_token},
   {"line_set", text_line_set},
   {"lines", text_lines},
   {"newlines", text_newlines},
