@@ -1438,6 +1438,11 @@ static const char *headers_build (lua_State *L, struct transfer *t) {
     size_t name_len, value_len;
     const char *name = lua_tolstring(L, -2, &name_len);
     const char *value = lua_tolstring(L, -1, &value_len);
+    /* curl drops a header whose value is empty or blank ("Name:"), and
+       sends "Name;" as one with an empty value. */
+    bool blank = true;
+    for (size_t i = 0; i < value_len && blank; i++)
+      blank = value[i] == ' ' || value[i] == '\t';
     char *line = cosmic_malloc(name_len + 2 + value_len + 1);
     struct curl_slist *more = NULL;
     struct curl_slist *kept = NULL;
@@ -1445,9 +1450,14 @@ static const char *headers_build (lua_State *L, struct transfer *t) {
     const char *why = "no memory for the request headers";
     if (line != NULL) {
       memcpy(line, name, name_len);
-      memcpy(line + name_len, ": ", 2);
-      memcpy(line + name_len + 2, value, value_len);
-      line[name_len + 2 + value_len] = '\0';
+      if (blank) {
+        line[name_len] = ';';
+        line[name_len + 1] = '\0';
+      } else {
+        memcpy(line + name_len, ": ", 2);
+        memcpy(line + name_len + 2, value, value_len);
+        line[name_len + 2 + value_len] = '\0';
+      }
       more = COSMIC_FAULT("curl_slist_append")
                  ? NULL
                  : curl_slist_append(t->request_headers, line);
