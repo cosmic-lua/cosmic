@@ -319,18 +319,33 @@ local class Gate
       local data, _, errno = raw.recv(self.mine:fd(), 256)
       if data == nil and errno == raw.EAGAIN then
         local ready, _ = Poll.readable(self.mine:fd())
-        if not ready then break end
+        -- Cancelled by `quiet` or `close`, which have let it go already
+        -- (a new one may hear by now).
+        if not ready then return end
       elseif data == nil or data == "" or data:find("[^+]") ~= nil then
+        self:went()
+      elseif #data > #self.held then
+        -- More words than ends sent: no honest child says that, and
+        -- reading on would let one keep this loop from yielding.
         self:went()
       else
         for _ = 1, #data do
-          local oldest = table.remove(self.held, 1)
-          if oldest ~= nil then local _, _ = oldest:close() end
+          local oldest = table.remove(self.held, 1)!
+          local _, _ = oldest:close()
         end
         if #self.held == 0 and next(self.serving) == nil then break end
       end
     end
     self.hearing = nil
+  end
+
+  --- Internal: stops hearing where nothing is held and nothing served.
+  function quiet(self)
+    local hearing = self.hearing
+    if hearing ~= nil and #self.held == 0 and next(self.serving) == nil then
+      self.hearing = nil
+      hearing:cancel()
+    end
   end
 
   --- Internal: the child is gone: let go of what is held, end each serving.
@@ -358,9 +373,16 @@ local class Gate
   function handed(self, peer: Net.Address?, at: Net.Address?): (Net.Conn) | (nil, Failure)
     if self.closed then return nil, Failure.new("passage: the gate is closed") end
     if self.gone then return nil, Failure.new("passage: the child's end is gone") end
-    if #self.held >= MOST_HELD then
-      return nil, Failure.new("passage: the child has taken none of " .. String.counted(MOST_HELD, "end") .. " sent")
+    -- A child slow to accept is waited on, as a full channel is.
+    local waited = Clock.monotonic_ns() + LINE_NS
+    while #self.held >= MOST_HELD and not self.closed and not self.gone do
+      if Clock.monotonic_ns() >= waited then
+        return nil, Failure.new("passage: the child has taken none of " .. String.counted(MOST_HELD, "end") .. " sent")
+      end
+      local slept, failure = Clock.sleep(Clock.ms(20))
+      if not slept then return nil, failure end
     end
+    if self.closed or self.gone then return nil, Failure.new("passage: the child's end is gone") end
     local pair, why = raw.pair()
     if pair == nil then return nil, Failure.new("passage: a socket pair: " .. why) end
     local near, far = pair[1]!, pair[2]!
@@ -375,6 +397,7 @@ local class Gate
     if not sent or self.closed or self.gone then
       local _, _ = far:close()
       local _, _ = near:close()
+      if sent then return nil, Failure.new("passage: the child's end is gone") end
       return nil, Failure.new("passage: the child's end: " .. tostring(sent_why))
     end
     -- Held until the child says it took it (see the module's note).
@@ -417,7 +440,8 @@ local class Gate
 
   --- Accepts connections at `listener` and passes each to the child, in a
   --- task of its own, until the child ends (its end of the channel closes,
-  --- once [`started`]), [`close`] is called, or this task is cancelled;
+  --- once [`started`], or it writes anything but one `+` per end sent),
+  --- [`close`] is called, or this task is cancelled;
   --- then every connection this call carries, or is still admitting, is
   --- closed. `opts.accept` is asked of each connection first, before any
   --- byte reaches the child: one it answers false for, or raises for, is
@@ -475,6 +499,7 @@ local class Gate
     local _, _ = accepting:join()
     self:ended(serving)
     accepting:cancel()
+    self:quiet()
   end
 
   --- Internal: ends `serving`: what it admits from now is closed, and what
@@ -498,7 +523,9 @@ local class Gate
   --- is told it came from; nil names none, and the child's connection
   --- then answers its socket's own. It waits for no read or write (set
   --- one with `set_timeout`). Nil and a [`Failure`] where the gate is
-  --- closed or the child's end is gone.
+  --- closed, the child's end is gone, or 64 ends wait for the child to
+  --- take them for ten seconds. Until the child takes the end, the gate
+  --- reads its channel in a task of the run: close the gate in the run.
   function dial(self, peer?: Net.Address): (Net.Conn) | (nil, Failure)
     local conn, failure = self:handed(peer, nil)
     if conn == nil then return nil, failure end
