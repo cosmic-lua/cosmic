@@ -751,6 +751,12 @@ local record Connection
 
   --- Waits for `fd` to be readable, or writable, at most `timeout_ns`.
   waited: function(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
+
+  --- The descriptor of `conn` where it is an open socket's connection in
+  --- the clear, neither direction failed: all it reads and writes is
+  --- what the descriptor does, with no TLS session or carrier between.
+  --- Nil for any other.
+  plain_fd: function(conn: Conn): integer?
 end
 
 function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?): SocketConn
@@ -789,6 +795,12 @@ end
 
 function Connection.waited(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
   return waited(fd, writable, timeout_ns)
+end
+
+function Connection.plain_fd(conn: SocketConn): integer?
+  if conn.socket == nil or conn.carrier ~= nil or conn.session ~= nil or not conn.open then return nil end
+  if conn.read_failure ~= "" or conn.write_failure ~= "" then return nil end
+  return conn.fd
 end
 
 return Connection

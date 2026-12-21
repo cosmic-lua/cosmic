@@ -176,6 +176,14 @@ local record http
   -- what carried each may close too.
   dials_closed: function(): {integer}
 
+  -- Puts the connected stream socket `fd` in place of curl's end of the
+  -- `dial` connection curl's `id` names, under curl's descriptor number,
+  -- so curl reads and writes it itself. The caller first moves on to
+  -- `fd` all curl wrote to its end, and calls this before the next
+  -- pump. `fd` stays the caller's to close. False and why where curl
+  -- has closed its end (EBADF) or `fd` cannot take its place.
+  adopt: function(id: integer, fd: integer): boolean, string, integer
+
   -- The trust store `open` verifies a server against when given no
   -- `ca_blob`, made the first time it is wanted, and "", or `nil, err`
   -- when it cannot be made, as `open` would fail.
