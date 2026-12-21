@@ -148,8 +148,10 @@ local function test_what_it_will_not_assert_is_refused()
   refused('{"$defs":{"a":{"$anchor":"x","type":"string"}},"properties":{"p":{"$ref":"#x"},' ..
       '"q":{"$defs":{"z":{"$anchor":"x","type":"integer"}}}}}', "is anchored at /$defs/a too", "/properties/q/$defs/z/$anchor")
   refused('{"$defs":{"a":{"$anchor":"x"},"b":{"definitions":{"z":{"$dynamicAnchor":"x"}}}}}', "is anchored at")
-  -- Data is not schema: an anchor's name in a default or an x- keyword anchors nothing.
-  assert(JsonSchema.compile(decoded('{"$anchor":"x","default":{"$anchor":"x"},"x-note":{"$anchor":"x"}}')))
+  -- A property's name is no keyword: one named for data, or for $anchor, may hold a schema that anchors.
+  refused('{"$defs":{"a":{"$anchor":"x"}},"allOf":[{"properties":{"default":{"$anchor":"x"}}}]}', "is anchored at")
+  refused('{"$defs":{"a":{"$anchor":"x"}},"allOf":[{"properties":{"$anchor":{"$anchor":"x"}}}]}', "is anchored at")
+  holds('{"$defs":{"default":{"$anchor":"x","type":"string"}},"$ref":"#x"}', { '"s"' }, { "1" })
   refused("1", "must be an object, true or false")
   assert(JsonSchema.compile(decoded('{"title":"t","description":"d","format":"email","x-mcp-header":"H",' ..
       '"default":1,"examples":[1],"$id":"https://example.com/s","$schema":"https://json-schema.org/draft/2020-12/schema"}')))

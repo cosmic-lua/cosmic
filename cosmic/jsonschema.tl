@@ -34,7 +34,7 @@
 --- ECMAScript does not define (`\A`, `\z`), `(?` but for `(?:` and `(?<name>`, and `[:` in a class.
 --- So is a `$ref` anywhere else, or to a `$defs` or `definitions` entry or an `$anchor` the schema lacks, an
 --- `$anchor` that is not a name (a letter or `_`, then letters, digits, `-`, `.` and `_`), and a name anchored
---- twice anywhere in the schema, by `$anchor` or `$dynamicAnchor`.
+--- twice anywhere in the schema, by `$anchor` or `$dynamicAnchor`, in data (a `default`) or a property's name too.
 ---
 --- A failure's `path` is the JSON Pointer of the value that broke the schema ("" for the whole value, "/n" above),
 --- and its message says what is wrong and which keyword says so. A value nested past 64 levels, or a `$ref` that
@@ -962,11 +962,10 @@ local class Compiled is JsonSchema.Schema
   end
 end
 
---- The keywords whose values are data, not schemas: what is in them anchors nothing.
-local DATA_KEYWORDS <const>: {string: boolean} = { const = true, enum = true, default = true, examples = true }
-
---- Adds to `found` the place of each `$anchor` and `$dynamicAnchor` in `value`, at `pointer`, by name; a failure
---- where a name is anchored twice, or the schema is nested past what is read.
+--- Adds to `found` the place of each `$anchor` and `$dynamicAnchor` key in `value`, at `pointer`, by name; a
+--- failure where a name is anchored twice, or the schema is nested past what is read. Every key is read, a
+--- property's name or data (a `default`, an `enum`) too: which of those are schemas depends on where they are,
+--- and taking one for data that is a schema would let a second anchor of a name go unseen.
 local function anchors_in(value: Json.Value, pointer: string, found: mut {string: string}, depth: integer): Failure?
   if depth > MAX_DEPTH * 4 then return fail(pointer, "the schema is nested past what is read") end
   if kind_of(value) == "array" then
@@ -985,19 +984,16 @@ local function anchors_in(value: Json.Value, pointer: string, found: mut {string
   table.sort(keys)
   for _, key in ipairs(keys) do
     local each = o[key]!
-    if key == "$anchor" or key == "$dynamicAnchor" then
-      if each is string then
-        local before = found[each]
-        if before ~= nil then
-          return fail(pointer .. "/" .. key, key .. " " .. Json.quote(each) .. " is anchored at " ..
-              (if before == "" then "the root" else before end) .. " too")
-        end
-        found[each] = pointer
+    if (key == "$anchor" or key == "$dynamicAnchor") and each is string then
+      local before = found[each]
+      if before ~= nil then
+        return fail(pointer .. "/" .. key, key .. " " .. Json.quote(each) .. " is anchored at " ..
+            (if before == "" then "the root" else before end) .. " too")
       end
-    elseif DATA_KEYWORDS[key] ~= true and key:sub(1, 2) ~= "x-" then
-      local why = anchors_in(each, pointer .. "/" .. token(key), found, depth + 1)
-      if why ~= nil then return why end
+      found[each] = pointer
     end
+    local why = anchors_in(each, pointer .. "/" .. token(key), found, depth + 1)
+    if why ~= nil then return why end
   end
   return nil
 end
@@ -1025,8 +1021,7 @@ function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Fai
       end
     end
   end
-  -- Every anchor of the schema, wherever it is, so no name is anchored twice: a $ref to a name follows only the
-  -- root's or a definition's, and a real validator would find any other place that holds it too.
+  -- No name is anchored twice anywhere, so the one a $ref follows, the root's or a definition's, is the only one.
   local found: mut {string: string} = {}
   local doubled = anchors_in(schema, "", found, 0)
   if doubled ~= nil then return nil, doubled end
