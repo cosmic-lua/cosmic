@@ -182,8 +182,9 @@ keys, and runs Tailscale's protocols in cosmic.
 - control (ts2021): Noise_IK_25519_ChaChaPoly_BLAKE2s
   ([`cosmic.tailnet.noise`]) to the control server, X25519 alone, so
   not quantum-safe. for an `https` URL it runs inside TLS, strict by
-  default, which is; the fallback to port 80 in the clear, which an
-  attacker who blocks port 443 can force, is not.
+  default, which is quantum-safe. Go's fallback to port 80 in the clear, which an
+  attacker who blocks port 443 can force, is off unless
+  [`Control.Options.cleartext_fallback`] asks for it.
 - WireGuard ([`cosmic.tailnet.wireguard`]): Tailscale's hybrid
   handshake, Noise_IKpsk2 over X25519 with ML-KEM-768 added, which is
   quantum-safe. a peer takes it where both nodes send capability
@@ -222,6 +223,7 @@ simulations and tests.
 [`Cipher.Algorithm`]: ../cosmic/cipher.tl
 [`Cipher.box_key`]: ../cosmic/cipher.tl
 [`Control.CAPABILITY_VERSION`]: ../cosmic/tailnet/control.tl
+[`Control.Options.cleartext_fallback`]: ../cosmic/tailnet/control.tl
 [`core/http.h`]: ../core/http.h
 [`core/tls.c`]: ../core/tls.c
 [`cosmic.acme`]: ../cosmic/acme.tl
