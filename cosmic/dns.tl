@@ -14,7 +14,7 @@
 --- the case of ASCII letters are the same name to DNS, and comparing them is the caller's.
 ---
 --- A record of the internet class holds the data of its type in a field: `address` for A and AAAA, `target` for
---- NS, CNAME and PTR, and `mx`, `txt`, `srv` and `soa`. A record of another type or class has `rdata` alone, the
+--- NS, CNAME and PTR, and `mx`, `txt`, `srv`, `soa` and `caa`. A record of another type or class has `rdata` alone, the
 --- bytes of its data. [`Dns.attributes`] reads the strings of a TXT record as the keys and values of DNS-SD.
 ---
 --- [`Dns.decode`] takes bytes from anywhere. It never raises and reads no byte outside the message. A compression
@@ -70,6 +70,18 @@ local record Dns
     minimum: integer
   end
 
+  --- The data of a CAA record (RFC 8659): one property of the certificate authorities that may issue for a
+  --- name.
+  record Caa
+    --- The flags, from 0 to 255. Bit 128 is the issuer critical flag: an authority that does not know the tag
+    --- must not issue.
+    flags: integer
+    --- The property's tag, 1 to 255 bytes, such as `issue`, `issuewild` or `iodef`.
+    tag: string
+    --- The property's value: the bytes after the tag, to the end of the data.
+    value: string
+  end
+
   --- One question of a message.
   record Question
     --- The name asked about.
@@ -119,6 +131,8 @@ local record Dns
     srv?: Dns.Srv
     --- The data of an SOA record.
     soa?: Dns.Soa
+    --- The data of a CAA record.
+    caa?: Dns.Caa
   end
 
   --- A whole message. The header's reserved bit is read as nothing and written as 0.
@@ -174,6 +188,8 @@ local record Dns
   SRV: integer
   --- The type a question asks every record with.
   ANY: integer
+  --- The type of a property of the certificate authorities that may issue for a name (RFC 8659).
+  CAA: integer
   --- The class of the internet.
   IN: integer
 end
@@ -188,6 +204,7 @@ Dns.TXT = 16
 Dns.AAAA = 28
 Dns.SRV = 33
 Dns.ANY = 255
+Dns.CAA = 257
 Dns.IN = 1
 
 --- The bytes RFC 1035 allows a whole name on the wire, the length byte of each label and of the root counted.
@@ -497,6 +514,7 @@ local record Typed
   txt?: {string}
   srv?: Dns.Srv
   soa?: Dns.Soa
+  caa?: Dns.Caa
 end
 
 --- `typed` where the cursor stands at `stop`, the end of the record's data, or nil and why.
@@ -585,6 +603,20 @@ local function read_typed(cursor: Cursor, rtype: integer, length: integer): (Typ
       },
     }
   end
+  if rtype == Dns.CAA then
+    local size = if length >= 2 then String.byte_at(data, start + 1) else 0 end
+    if size == 0 or 2 + size > length then
+      return nil, Failure.new("dns: a CAA record is not its flags, a tag of 1 or more bytes and a value")
+    end
+    cursor.pos = stop
+    return {
+      caa = {
+        flags = String.byte_at(data, start),
+        tag = data:sub(start + 2, start + 1 + size),
+        value = data:sub(start + 2 + size, stop - 1),
+      },
+    }
+  end
   cursor.pos = stop
   return {}
 end
@@ -630,6 +662,7 @@ local function read_records(cursor: Cursor, count: integer): ({Dns.Record}) | (n
       txt = typed.txt,
       srv = typed.srv,
       soa = typed.soa,
+      caa = typed.caa,
     }
     out[#out + 1] = record
   end
@@ -728,8 +761,8 @@ end
 --- the field, else its `rdata`; or nil and why.
 local function rdata_of(record: Dns.Record): (string) | (nil, Failure)
   local rtype = record.type
-  local address, target, mx, txt, srv, soa = record.address, record.target, record.mx, record.txt, record.srv,
-    record.soa
+  local address, target, mx, txt, srv, soa, caa = record.address, record.target, record.mx, record.txt, record.srv,
+    record.soa, record.caa
   -- Another class gives a type's data another shape, so only `rdata` is written for it.
   if record.class ~= Dns.IN then return raw_rdata(record) end
   if (rtype == Dns.A or rtype == Dns.AAAA) and address ~= nil then
@@ -776,6 +809,15 @@ local function rdata_of(record: Dns.Record): (string) | (nil, Failure)
     if rname == nil then return nil, rname_why end
     return mname .. rname .. b32(soa.serial) .. b32(soa.refresh) .. b32(soa.retry) .. b32(soa.expire) ..
       b32(soa.minimum)
+  elseif rtype == Dns.CAA and caa ~= nil then
+    if not fits(caa.flags, 8) then
+      return nil, Failure.new("dns: the flags of a CAA record are not 0 to 255")
+    end
+    if #caa.tag < 1 or #caa.tag > 255 then
+      return nil, Failure.new(("dns: the tag of a CAA record is %s, and a tag holds 1 to 255"):format(
+        String.counted(#caa.tag, "byte")))
+    end
+    return string.char(caa.flags, #caa.tag) .. caa.tag .. caa.value
   end
   return raw_rdata(record)
 end

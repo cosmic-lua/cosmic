@@ -2064,6 +2064,12 @@ struct resolution {
    * bytes. */
   int literal_family;
   unsigned char literal[sizeof(struct in6_addr)];
+  /* A lookup of records asks one type of the name, in the first query
+   * alone (0 for addresses), and keeps the response its query ended
+   * with, as c-ares writes it, NULL where it ended with none. */
+  int record_type;
+  unsigned char *answer;
+  size_t answer_size;
 };
 
 static void resolution_release (void *resource) {
@@ -2072,6 +2078,7 @@ static void resolution_release (void *resource) {
   for (int at = 0; at < RESOLVE_FAMILIES; at++) {
     if (resolution->queries[at].found != NULL) ares_freeaddrinfo(resolution->queries[at].found);
   }
+  if (resolution->answer != NULL) ares_free_string(resolution->answer);
   cosmic_free(resolution);
 }
 
@@ -2089,6 +2096,23 @@ static void resolved (void *arg, int status, int timeouts, struct ares_addrinfo 
   bool every = true;
   for (int at = 0; at < RESOLVE_FAMILIES; at++) every = every && resolution->queries[at].done;
   resolution->done = every;
+}
+
+/* The end of a lookup of records: its status, and the response as
+ * c-ares writes it, kept for `answer`. A response that cannot be
+ * written ends it with that failure. */
+static void answered (void *arg, ares_status_t status, size_t timeouts, const ares_dns_record_t *response) {
+  struct family_query *query = arg;
+  (void)timeouts;
+  if (query->done) return;
+  query->done = true;
+  struct resolution *resolution = query->resolution;
+  if (status == ARES_SUCCESS && response != NULL) {
+    status = ares_dns_write(response, &resolution->answer, &resolution->answer_size);
+    if (status != ARES_SUCCESS) resolution->answer = NULL;
+  }
+  query->status = (int)status;
+  resolution->done = true;
 }
 
 /* c-ares's report that it opened, wants or closed a socket, kept as the
@@ -2118,8 +2142,9 @@ static void resolution_process (struct resolution *resolution, ares_socket_t fd,
   ares_process_fd(resolution->channel, readable ? fd : ARES_SOCKET_BAD, writable ? fd : ARES_SOCKET_BAD);
 }
 
-/* Returns the failure of a lookup c-ares ended with `status`. */
-static int resolve_failed (lua_State *L, int status) {
+/* Returns the failure of a lookup c-ares ended with `status`; `records`
+ * for a lookup of records, whose name may have none of its type. */
+static int resolve_failed_of (lua_State *L, int status, bool records) {
   int code;
   const char *why;
   switch (status) {
@@ -2129,7 +2154,7 @@ static int resolve_failed (lua_State *L, int status) {
     break;
     case ARES_ENODATA:
     code = RESOLVE_NODATA;
-    why = "name has no address";
+    why = records ? "name has no record of that type" : "name has no address";
     break;
     case ARES_ETIMEOUT:
     return cosmic_fail(L, ETIMEDOUT);
@@ -2150,6 +2175,12 @@ static int resolve_failed (lua_State *L, int status) {
   lua_pushstring(L, why);
   lua_pushinteger(L, code);
   return 3;
+}
+
+/* Returns the failure of a lookup of addresses c-ares ended with
+ * `status`. */
+static int resolve_failed (lua_State *L, int status) {
+  return resolve_failed_of(L, status, false);
 }
 
 /* Whether a family's query ended by a failure rather than an answer:
@@ -2282,6 +2313,7 @@ static int lookup_wait (lua_State *L) {
 
 static int lookup_result (lua_State *L) {
   struct resolution *resolution = lookup_open(L);
+  luaL_argcheck(L, resolution->record_type == 0, 1, "a lookup of records has an answer, not addresses");
   if (resolution->literal_family != 0) {
     lua_createtable(L, 1, 0);
     resolved_pushed(L, resolution->literal_family, resolution->literal, 1);
@@ -2315,6 +2347,18 @@ static int lookup_result (lua_State *L) {
    * and that before "no address". */
   if (failed != NULL) return resolve_failed (L, failed->status);
   return resolve_failed(L, not_found ? ARES_ENOTFOUND : ARES_ENODATA);
+}
+
+/* answer: the response a lookup of records ended with, as bytes. */
+static int lookup_answer (lua_State *L) {
+  struct resolution *resolution = lookup_open(L);
+  luaL_argcheck(L, resolution->record_type != 0, 1, "a lookup of addresses has addresses, not an answer");
+  if (!resolution->done) return cosmic_fail (L, ETIMEDOUT);
+  int status = resolution->queries[0].status;
+  if (status != ARES_SUCCESS) return resolve_failed_of (L, status, true);
+  if (resolution->answer == NULL) return resolve_failed_of (L, ARES_EBADRESP, true);
+  lua_pushlstring(L, (const char *)resolution->answer, resolution->answer_size);
+  return 1;
 }
 
 /* incomplete: the family, "ipv4" or "ipv6", whose query failed (other
@@ -2367,10 +2411,10 @@ static struct lookup *lookup_push (lua_State *L) {
   lookup->resolution = NULL;
   if (luaL_getmetatable(L, LOOKUP_TYPE) == LUA_TNIL) {
     lua_pop(L, 1);
-    lua_createtable(L, 0, 10);
+    lua_createtable(L, 0, 11);
     static const luaL_Reg methods[] = {
       { "step", lookup_step }, { "wait", lookup_wait },
-      { "result", lookup_result }, { "incomplete", lookup_incomplete }, { "close", lookup_release }, { "__close", lookup_release },
+      { "result", lookup_result }, { "answer", lookup_answer }, { "incomplete", lookup_incomplete }, { "close", lookup_release }, { "__close", lookup_release },
       { "__gc", lookup_release }, { NULL, NULL },
     };
     luaL_setfuncs(L, methods, 0);
@@ -2383,6 +2427,29 @@ static struct lookup *lookup_push (lua_State *L) {
   }
   lua_setmetatable(L, -2);
   return lookup;
+}
+
+/* Starts the lookup of records `resolution` holds on its channel: one
+ * query of the type it asks, under the search domains as an address's
+ * is. 0 or the failure the lookup ends with, as `lookup_begin` says. */
+static int records_begin (const char *name, struct resolution *resolution) {
+  struct family_query *query = &resolution->queries[0];
+  query->resolution = resolution;
+  query->family = AF_UNSPEC;
+  resolution->queries[1].resolution = resolution;
+  resolution->queries[1].family = AF_UNSPEC;
+  resolution->queries[1].done = true;
+  resolution->queries[1].status = ARES_ENODATA;
+  ares_dns_record_t *question = NULL;
+  ares_status_t status = ares_dns_record_create(&question, 0, ARES_FLAG_RD, ARES_OPCODE_QUERY, ARES_RCODE_NOERROR);
+  if (status != ARES_SUCCESS) return (int)status;
+  status = ares_dns_record_query_add(question, name, (ares_dns_rec_type_t)resolution->record_type, ARES_CLASS_IN);
+  /* The search keeps a copy of the question; it may end within the
+   * call, having called `answered`. */
+  if (status == ARES_SUCCESS) status = ares_search_dnsrec(resolution->channel, question, answered, query);
+  ares_dns_record_destroy(question);
+  if (status != ARES_SUCCESS && !query->done) return (int)status;
+  return 0;
 }
 
 /* Starts the lookup `resolution` holds: the channel and the query.
@@ -2428,6 +2495,7 @@ static int lookup_begin (const char *name, int timeout, const char *servers, con
     return status;
   }
   if (servers != NULL && ares_set_servers_ports_csv(resolution->channel, servers) != ARES_SUCCESS) return -EINVAL;
+  if (resolution->record_type != 0) return records_begin(name, resolution);
   /* A complete lookup asks each family in a query of its own, as
    * ares_getaddrinfo with AF_UNSPEC folds one family's failure into the
    * other's success; any other asks both in one. A name the hosts file
@@ -2467,7 +2535,7 @@ static int lookup_begin (const char *name, int timeout, const char *servers, con
  * legs run cosmic/net_resolve_test.tl (ci/darwin-tests.txt), which looks
  * up a name that way and checks the servers listed are those configd
  * gives. */
-COSMIC_SYSCALL(lookup, 5) {
+COSMIC_SYSCALL(lookup, 6) {
   size_t size = 0;
   const char *name = luaL_checklstring(L, 1, &size);
   int timeout = cosmic_checkint(L, 2);
@@ -2477,6 +2545,11 @@ COSMIC_SYSCALL(lookup, 5) {
    * stack is the lookup's. */
   bool hosts_given = !lua_isnoneornil(L, 4);
   bool complete = lua_toboolean(L, 5);
+  int record_type = 0;
+  if (!lua_isnoneornil(L, 6)) {
+    record_type = cosmic_checkint(L, 6);
+    luaL_argcheck(L, record_type >= 1 && record_type <= 65535, 6, "the record type is not 1 to 65535");
+  }
   const char *hosts = hosts_given ? cosmic_path(L, 4) : NULL;
   if (resolve_refused(name, size) || (hosts_given && hosts == NULL)) return cosmic_fail (L, EINVAL);
   struct lookup *lookup = lookup_push(L);
@@ -2484,7 +2557,8 @@ COSMIC_SYSCALL(lookup, 5) {
   struct resolution *resolution = cosmic_calloc(1, sizeof *resolution);
   if (resolution == NULL) return cosmic_fail (L, ENOMEM);
   lookup->resolution = resolution;
-  if (numeric_literal(name, size, &resolution->literal_family, resolution->literal)) {
+  resolution->record_type = record_type;
+  if (record_type == 0 && numeric_literal(name, size, &resolution->literal_family, resolution->literal)) {
     resolution->done = true;
     lua_pushvalue(L, owner);
     return 1;
