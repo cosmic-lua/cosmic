@@ -368,8 +368,11 @@ local record Http
   --- [`Http.DownloadOptions`], each with the fields only it reads.
   interface Options
     --- Request headers, name to value. A request sends `User-Agent: cosmic`
-    --- unless a header here names its own `User-Agent`, in any case; an
-    --- empty one sends none.
+    --- unless a header here names its own `User-Agent`, in any case. An
+    --- empty or blank value is sent empty, but for a header curl adds
+    --- itself (`Accept`, `Accept-Encoding`, `Connection`, `Content-Length`,
+    --- `Content-Type`, `Expect`, `Host`, `Transfer-Encoding`, `User-Agent`),
+    --- where it sends none.
     headers?: {string:string}
     --- Whether to follow redirects; true by default, false with `via`.
     follow?: boolean

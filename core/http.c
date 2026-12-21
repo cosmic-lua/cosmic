@@ -1428,8 +1428,22 @@ static bool crosses_origin (const char *name, size_t len) {
   return false;
 }
 
+/* Whether curl adds the header `name` (`len` bytes) on its own: a blank
+ * value for one of these removes curl's. */
+static bool curl_adds (const char *name, size_t len) {
+  static const char *const added[] = {
+    "Accept", "Accept-Encoding", "Connection", "Content-Length", "Content-Type",
+    "Expect", "Host", "Transfer-Encoding", "User-Agent",
+  };
+  for (size_t k = 0; k < sizeof added / sizeof added[0]; k++) {
+    if (strlen(added[k]) == len && strncasecmp(name, added[k], len) == 0) return true;
+  }
+  return false;
+}
+
 /* Appends each header in the table on the stack top to the request's
- * list as a "Name: value" line, and each [`crosses_origin`] takes to the
+ * list as a "Name: value" line (a blank value as "Name;", which curl sends
+ * empty, or as "Name:", which removes curl's own where [`curl_adds`] it), and each [`crosses_origin`] takes to the
  * list for a redirect that leaves the origin. Returns NULL, or why not when
  * memory runs out. */
 static const char *headers_build (lua_State *L, struct transfer *t) {
@@ -1438,9 +1452,7 @@ static const char *headers_build (lua_State *L, struct transfer *t) {
     size_t name_len, value_len;
     const char *name = lua_tolstring(L, -2, &name_len);
     const char *value = lua_tolstring(L, -1, &value_len);
-    /* curl drops a header whose value is empty or blank ("Name:"), and
-       sends "Name;" as one with an empty value. */
-    bool blank = true;
+    bool blank = !curl_adds(name, name_len);
     for (size_t i = 0; i < value_len && blank; i++)
       blank = value[i] == ' ' || value[i] == '\t';
     char *line = cosmic_malloc(name_len + 2 + value_len + 1);
