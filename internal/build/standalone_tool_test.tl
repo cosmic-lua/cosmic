@@ -199,6 +199,15 @@ local function test_a_chunk_lets_an_and_or_ternary_pass(tmp: string)
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
   local refused = assert(Child.run(run.argv, run.options))
   assert(refused.code == 4 and tostring(refused.stderr):find("and_ternary", 1, true) ~= nil, tostring(refused.stderr))
+  -- A chunk that requires a module of the working directory's tree lets it pass too.
+  local tree = tmp .. "/tree"
+  assert(Fs.mkdirs(tree))
+  assert(Fs.write(tree .. "/util.tl", 'local record util end\nfunction util.word(): string return "w" end\nreturn util\n'))
+  local near = Test.cosmic({ "-e", 'local util = require("util")\nlocal c = true\nprint(c and util.word() or "n")\n' },
+    { cwd = tree, env = { XDG_CACHE_HOME = tmp .. "/cache" }, stdout = "capture", stderr = "capture",
+      timeout_ns = Clock.seconds(30) })
+  local reached = assert(Child.run(near.argv, near.options))
+  assert(reached.code == 0 and reached.stdout == "w\n", tostring(reached.stderr))
 end
 
 --- A file's top level finds its words in `arg`, as `lua file a b` gives

@@ -1146,7 +1146,6 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
   else
     -- What a chunk of `cosmic -e` returns is its exit code, which nothing requires and so no declaration needs to
     -- describe: the one error it is allowed, at every `return`, whatever it returns. A file is held as its tree holds it.
-    -- A throwaway chunk lets a `c and x or y` pass too.
     local allowed: {string} = if declared_return == true then {}
       elseif options.throwaway == true then { "export_not_declared", "and_ternary" }
       else { "export_not_declared" } end
