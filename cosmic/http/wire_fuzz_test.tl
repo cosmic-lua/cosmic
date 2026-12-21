@@ -362,9 +362,13 @@ local function fuzz_header_lines_read_the_same_in_c_and_lua(): Fuzz.Target
       end
       local cut = transcript(data, sizes)
       if whole ~= cut then return false, "whole:\n" .. whole .. "\ncut:\n" .. cut end
+      -- A head read whole with a header beside Host had its lines read
+      -- in C, which a reader a byte at a time never reaches.
+      local _, fields = (whole:match("^[^\n]*") or ""):gsub("|[^|]*=", "")
+      if fields > 1 then Fuzz.label("lines read in c") end
       return true, ""
     end,
-    requires = { "head", "refused" },
+    requires = { "head", "refused", "lines read in c" },
   })
 end
 
@@ -634,7 +638,7 @@ local function fuzz_reply_header_lines_in_c_are_the_checked_lines(): Fuzz.Target
       while Fuzz.more(src, count, 6) do
         count = count + 1
         local value = if src:int(0, 4) == 0 then Fuzz.bytes(src, 6) else Fuzz.pick(src, REPLY_VALUES) end
-        fields[#fields + 1] = (if src:int(0, 4) == 0 then "l" else "s" end) .. Fuzz.pick(src, REPLY_NAMES) .. "\0" .. value
+        fields[#fields + 1] = Fuzz.pick(src, { "s", "s", "s", "l", "e" }) .. Fuzz.pick(src, REPLY_NAMES) .. "\0" .. value
       end
       return Fuzz.pack(fields)
     end,
@@ -645,7 +649,10 @@ local function fuzz_reply_header_lines_in_c_are_the_checked_lines(): Fuzz.Target
         local kind, rest = f:sub(1, 1), f:sub(2)
         local zero = rest:find("\0", 1, true) or #rest + 1
         local name, value = rest:sub(1, zero - 1), rest:sub(zero + 1)
-        if kind == "l" then
+        if kind == "e" then
+          local empty: mut {string} = {}
+          lists[name], headers[name] = empty, empty
+        elseif kind == "l" then
           local list = lists[name] or {}
           list[#list + 1] = value
           lists[name], headers[name] = list, list
