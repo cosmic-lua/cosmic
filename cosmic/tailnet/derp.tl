@@ -410,28 +410,30 @@ local class Client
 
   --- Sends each `{dst, packet}` of `packets`, as [`Client.send`] does,
   --- in one write: what a busy sender has queued goes out together, as
-  --- Go's buffered writer flushes it. A packet past [`Derp.MAX_PACKET`]
-  --- is left out. True once written; nil and a [`Failure`] for a failed
-  --- write. A `dst` that is not 32 bytes raises.
+  --- Go's buffered writer flushes it. A packet past [`Derp.MAX_PACKET`],
+  --- or past the server's rate, is dropped and counted in
+  --- [`Client.drops`]. True unless the write failed; nil and a
+  --- [`Failure`] then. A `dst` that is not 32 bytes raises before any
+  --- packet is counted against the rate.
   function send_all(self, packets: {{string}}): (true) | (nil, Failure)
+    for _, item in ipairs(packets) do
+      if #item[1]! ~= KEY_BYTES then error("derp: dst must be a 32-byte public key", 2) end
+    end
     local frames: mut {string} = {}
     for _, item in ipairs(packets) do
       local dst, packet = item[1]!, item[2]!
-      if #dst ~= KEY_BYTES then error("derp: dst must be a 32-byte public key", 2) end
-      if #packet <= MAX_PACKET then
-        if self:allowed(HEAD_BYTES + KEY_BYTES + #packet) then
-          frames[#frames + 1] = frame_of(SEND_PACKET, dst .. packet)
-        else
-          self.dropped = self.dropped + 1
-        end
+      if #packet <= MAX_PACKET and self:allowed(HEAD_BYTES + KEY_BYTES + #packet) then
+        frames[#frames + 1] = frame_of(SEND_PACKET, dst .. packet)
+      else
+        self.dropped = self.dropped + 1
       end
     end
     if #frames == 0 then return true end
     return self:write(table.concat(frames))
   end
 
-  --- How many packets [`Client.send`] has dropped for the server's rate:
-  --- a server that sets a rate too low to carry anything shows here.
+  --- How many packets [`Client.send`] and [`Client.send_all`] have
+  --- dropped, too long or past the server's rate: a server that sets a rate too low to carry anything shows here.
   function drops(self): integer
     return self.dropped
   end
