@@ -902,8 +902,21 @@ local function test_one_child_reaches_another_through_a_route(tmp: string)
       routes = { ["b:*"] = gate:route() }, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),
     })
     assert(wide == nil and tostring(wide_why):find("names no single host and port", 1, true) ~= nil, tostring(wide_why))
-    local a, a_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
+    local twice, twice_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
       policy = { setup = { database = { path = database } }, grants = { { connect = "b:8080" } } },
+      routes = { ["b:8080"] = gate:route(), ["B.:8080"] = gate:route() }, stdout = "null", stderr = "null",
+      timeout_ns = Clock.seconds(60),
+    })
+    assert(twice == nil and tostring(twice_why):find("name one target", 1, true) ~= nil, tostring(twice_why))
+    local bare, bare_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
+      policy = { setup = { database = { path = database } } },
+      routes = { ["b:8080"] = gate:route() }, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),
+    })
+    assert(bare == nil and tostring(bare_why):find("grants no connect", 1, true) ~= nil, tostring(bare_why))
+    -- A name in another case, with a final dot, is the routed target; a
+    -- granted port no route names is not routed, and never reaches B.
+    local a, a_why = Child.run({ assert(Proc.executable()), "targets", "b:9090", "B.:8080" }, {
+      policy = { setup = { database = { path = database } }, grants = { { connect = "b:8080" }, { connect = "b:9090" } } },
       routes = { ["b:8080"] = gate:route(Net.tcp("a", 0)) },
       stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60),
     })
@@ -917,7 +930,8 @@ local function test_one_child_reaches_another_through_a_route(tmp: string)
   local refusal_value = refusal
   if refusal_value ~= nil then Test.skip(refusal_value) end
   local fields_a, fields_b = assert(said_a), assert(said_b)
-  assert(fields_a["b:8080"] == "HTTP/1.1 200 Connection established", tostring(fields_a["b:8080"]))
-  assert(fields_a["b:8080_echo"] == "child:pin", tostring(fields_a["b:8080_echo"]))
+  assert(fields_a["B.:8080"] == "HTTP/1.1 200 Connection established", tostring(fields_a["B.:8080"]))
+  assert(fields_a["B.:8080_echo"] == "child:pin", tostring(fields_a["B.:8080_echo"]))
+  assert(fields_a["b:9090"] ~= "HTTP/1.1 200 Connection established", "an unrouted port was connected")
   assert(fields_b["peer"] == "a:0", tostring(fields_b["peer"]))
 end

@@ -538,7 +538,8 @@ local class Gate
   --- child's start routes a target ([`Child.Options.routes`]): each is a
   --- [`dial`], this child told it came from `peer` (nil names none), so
   --- that sandboxes reach each other with no network of the host's
-  --- between them. The target's host and port are not passed on.
+  --- between them. The target's host and port are not passed on, and
+  --- its timeout is not: a dial waits as [`dial`] does.
   ---
   ---     local b = assert(Passage.open())
   ---     -- child b listens at descriptor 3: Passage.listen(3)
