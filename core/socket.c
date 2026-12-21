@@ -1984,7 +1984,6 @@ COSMIC_SYSCALL(unix_stream, 1) {
 }
 
 int cosmic_send_rights (int channel, const int *fds, size_t count) {
-  if (count < 1 || count > COSMIC_RIGHTS_MOST) return EINVAL;
   union {
     struct cmsghdr alignment;
     unsigned char bytes[CMSG_SPACE(COSMIC_RIGHTS_MOST * sizeof(int))];
