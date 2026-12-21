@@ -1296,6 +1296,10 @@ struct request {
   const char *ca_blob; /* NULL: the trust store; else the PEM to trust */
   size_t ca_blob_len;
   const char *pin; /* NULL: none; else CURLOPT_PINNEDPUBLICKEY's value */
+  const char *cert_blob; /* NULL: no identity; else its PEM chain */
+  size_t cert_blob_len;
+  const char *key_blob; /* its PEM private key, with `cert_blob` */
+  size_t key_blob_len;
   int classical; /* takes a classical key exchange ([`cosmic_tls_policy`]) */
   const char *redirect_protocols; /* a static CURLOPT_REDIR_PROTOCOLS_STR */
   long max_redirects;
@@ -1498,6 +1502,23 @@ static CURLcode configure (struct transfer *t, const struct request *r,
   /* Only the origin's key: curl keys connection reuse and TLS session
    * resumption on the pin too. */
   if (r->pin != NULL) SET(CURLOPT_PINNEDPUBLICKEY, r->pin);
+  if (r->cert_blob != NULL) {
+    /* The client's identity, presented to the origin alone (a proxy
+     * gets none). curl keys connection reuse and TLS session resumption
+     * on both blobs, so a request presenting no identity, or another,
+     * never takes over a connection or a session this one authenticated.
+     * The blobs are the handle's third and fourth uservalues, alive for
+     * as long as curl may read them, so curl takes them without a copy;
+     * a new connection keeps a copy of its own. */
+    struct curl_blob cert = {(void *)r->cert_blob, r->cert_blob_len,
+      CURL_BLOB_NOCOPY};
+    struct curl_blob key = {(void *)r->key_blob, r->key_blob_len,
+      CURL_BLOB_NOCOPY};
+    SET(CURLOPT_SSLCERTTYPE, "PEM");
+    SET(CURLOPT_SSLCERT_BLOB, &cert);
+    SET(CURLOPT_SSLKEYTYPE, "PEM");
+    SET(CURLOPT_SSLKEY_BLOB, &key);
+  }
   /* curl sends every redirect it follows through the same socket. */
   if (r->unix_socket != NULL) SET(CURLOPT_UNIX_SOCKET_PATH, r->unix_socket);
   return set_method(t, r, which);
@@ -1673,6 +1694,8 @@ static int http_open (lua_State *L) {
   r.ca_blob = opt_string(L, "ca_blob", &r.ca_blob_len); /* index 8 */
   size_t pin_len = 0;
   r.pin = opt_string(L, "pin", &pin_len); /* index 9 */
+  r.cert_blob = opt_string(L, "cert_blob", &r.cert_blob_len); /* index 10 */
+  r.key_blob = opt_string(L, "key_blob", &r.key_blob_len); /* index 11 */
   r.follow = opt_boolean(L, "follow", 1);
   int wait = opt_boolean(L, "wait", 1);
   int dial = opt_boolean(L, "dial", 0);
@@ -1714,13 +1737,30 @@ static int http_open (lua_State *L) {
   if (r.pin != NULL && (pin_len == 0 || memchr(r.pin, '\0', pin_len) != NULL)) {
     return failed(L, "invalid pin: empty or contains a NUL byte");
   }
+  if ((r.cert_blob == NULL) != (r.key_blob == NULL)) {
+    return failed(L, "invalid identity: needs both cert_blob and key_blob");
+  }
+  if (r.cert_blob != NULL) {
+    /* Read as Tls.client reads one, here rather than at the handshake,
+     * where curl's words would name neither; curl is given the chain
+     * written again, so the leaf it presents is the one checked. */
+    if (!cosmic_tls_identity_chain(L, r.cert_blob, r.cert_blob_len,
+                                   r.key_blob, r.key_blob_len)) {
+      lua_pushfstring(L, "invalid identity: %s", lua_tostring(L, -1));
+      lua_pushnil(L);
+      lua_replace(L, -3);
+      return 2;
+    }
+    lua_replace(L, 10);
+    r.cert_blob = lua_tolstring(L, 10, &r.cert_blob_len);
+  }
   const char *trouble = http_ready(L);
   if (trouble != NULL) return failed(L, trouble);
 
-  /* The two uservalues, the body and the CA blob, keep them alive for
-   * as long as curl may still read them, which is well past `open`'s
-   * return. */
-  struct transfer *t = lua_newuserdatauv(L, sizeof *t, 2); /* index 10 */
+  /* The four uservalues, the body, the CA blob and the identity's two
+   * blobs, keep them alive for as long as curl may still read them,
+   * which is well past `open`'s return. */
+  struct transfer *t = lua_newuserdatauv(L, sizeof *t, 4); /* index 12 */
   memset(t, 0, sizeof *t);
 #ifdef COSMIC_CHECKED
   cosmic_http_live_transfers++;
@@ -1728,11 +1768,17 @@ static int http_open (lua_State *L) {
   luaL_setmetatable(L, HANDLE_TYPE);
   if (r.body != NULL) {
     lua_pushvalue(L, 4);
-    lua_setiuservalue(L, 10, 1);
+    lua_setiuservalue(L, 12, 1);
   }
   if (r.ca_blob != NULL) {
     lua_pushvalue(L, 8);
-    lua_setiuservalue(L, 10, 2);
+    lua_setiuservalue(L, 12, 2);
+  }
+  if (r.cert_blob != NULL) {
+    lua_pushvalue(L, 10);
+    lua_setiuservalue(L, 12, 3);
+    lua_pushvalue(L, 11);
+    lua_setiuservalue(L, 12, 4);
   }
 
   t->easy = COSMIC_FAULT("curl_easy_init") ? NULL : curl_easy_init();
@@ -1809,7 +1855,7 @@ static int http_open (lua_State *L) {
   /* With `wait = false` the caller waits: it pumps (`pump_fds`, `pump`)
    * until `ready`, then asks `settled`. */
   if (!wait) {
-    lua_settop(L, 10);
+    lua_settop(L, 12);
     return cosmic_succeeded(L);
   }
   while (!t->ready) {
@@ -1831,7 +1877,7 @@ static int http_open (lua_State *L) {
     transfer_release(t);
     return 3;
   }
-  lua_settop(L, 10);
+  lua_settop(L, 12);
   return cosmic_succeeded(L);
 }
 

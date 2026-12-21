@@ -288,6 +288,37 @@ static bool chain_read (const char *pem, size_t size, struct pair *p) {
   return ok;
 }
 
+/* Reads `cert`, a PEM chain with the leaf first, and `key`, the leaf's
+ * private key, PEM, into `p`. NULL, or what of them the library refused,
+ * its error left. */
+static const char *pair_parse (const char *cert, size_t cert_size,
+                               const char *key, size_t key_size,
+                               struct pair *p) {
+  if (!chain_read(cert, cert_size, p)) return "certificate";
+  BIO *in = BIO_new_mem_buf(key, (ossl_ssize_t)key_size);
+  if (in != NULL) {
+    p->key = PEM_read_bio_PrivateKey(in, NULL, no_password, NULL);
+    BIO_free(in);
+  }
+  if (p->key == NULL) return "key";
+  if (X509_check_private_key(p->leaf, p->key) != 1) {
+    return "key, which is not the certificate's";
+  }
+  /* Refused here, not at a handshake: the library serves only these
+   * key types, and a pair of another would fail every handshake
+   * offered it. */
+  switch (EVP_PKEY_id(p->key)) {
+    case EVP_PKEY_RSA:
+    case EVP_PKEY_EC:
+    case EVP_PKEY_ED25519:
+    case EVP_PKEY_PQDSA:
+    return NULL;
+    default:
+    TLS_PUT_ERROR(SSL, SSL_R_UNKNOWN_CERTIFICATE_TYPE);
+    return "key";
+  }
+}
+
 /* Reads pair `index` of the table at argument `arg` into `p`: its `cert`,
  * a PEM chain with the leaf first, and its `key`, the leaf's private
  * key, PEM. NULL, or what of it the library refused, its error left. */
@@ -307,38 +338,62 @@ static const char *pair_read (lua_State *L, int arg, int index,
     luaL_error(L, "tls: pair %d needs a cert and a key, each a string", index);
   }
   /* No Lua call from here to the pop: the strings stay on the stack. */
-  const char *what = NULL;
-  if (!chain_read(cert, cert_size, p)) {
-    what = "certificate";
-  } else {
-    BIO *in = BIO_new_mem_buf(key, (ossl_ssize_t)key_size);
-    if (in != NULL) {
-      p->key = PEM_read_bio_PrivateKey(in, NULL, no_password, NULL);
-      BIO_free(in);
-    }
-    if (p->key == NULL) {
-      what = "key";
-    } else if (X509_check_private_key(p->leaf, p->key) != 1) {
-      what = "key, which is not the certificate's";
-    } else {
-      /* Refused here, not at a handshake: the library serves only these
-       * key types, and a pair of another would fail every handshake
-       * offered it. */
-      switch (EVP_PKEY_id(p->key)) {
-        case EVP_PKEY_RSA:
-        case EVP_PKEY_EC:
-        case EVP_PKEY_ED25519:
-        case EVP_PKEY_PQDSA:
-        break;
-        default:
-        TLS_PUT_ERROR(SSL, SSL_R_UNKNOWN_CERTIFICATE_TYPE);
-        what = "key";
-        break;
-      }
-    }
-  }
+  const char *what = pair_parse(cert, cert_size, key, key_size, p);
   lua_pop(L, 3);
   return what;
+}
+
+/* The most bytes an identity's cert, or its key, may take. */
+enum { identity_most = 1 << 20 };
+
+/* Frees what [`pair_parse`] read into `p`. */
+static void pair_free (struct pair *p) {
+  X509_free(p->leaf);
+  sk_X509_pop_free(p->chain, X509_free);
+  EVP_PKEY_free(p->key);
+  memset(p, 0, sizeof *p);
+}
+
+bool cosmic_tls_identity_chain (lua_State *L, const char *cert,
+                                size_t cert_size, const char *key,
+                                size_t key_size) {
+  if (cert_size > identity_most || key_size > identity_most) {
+    lua_pushstring(L, "too large: past 1 MiB");
+    return false;
+  }
+  /* The room the chain written again takes is made first, while nothing
+   * of the library's is held, since making it may raise: each
+   * certificate's PEM is about its PEM as given, and never past twice
+   * it and a header. */
+  size_t room_size = 2 * cert_size + 256;
+  luaL_Buffer b;
+  char *room = luaL_buffinitsize(L, &b, room_size);
+  struct pair p = {0};
+  const char *what = pair_parse(cert, cert_size, key, key_size, &p);
+  BIO *out = what == NULL ? BIO_new(BIO_s_mem()) : NULL;
+  bool written = out != NULL && PEM_write_bio_X509(out, p.leaf) == 1;
+  for (size_t i = 0; written && p.chain != NULL && i < sk_X509_num(p.chain); i++) {
+    written = PEM_write_bio_X509(out, sk_X509_value(p.chain, i)) == 1;
+  }
+  const uint8_t *pem = NULL;
+  size_t pem_size = 0;
+  if (written) {
+    written = BIO_mem_contents(out, &pem, &pem_size) == 1 && pem_size <= room_size;
+  }
+  if (written) memcpy(room, pem, pem_size);
+  pair_free(&p);
+  BIO_free(out);
+  if (!written) {
+    lua_pop(L, 1);
+    char where[64];
+    snprintf(where, sizeof where, "the identity's %s",
+             what != NULL ? what : "certificate chain");
+    push_error(L, where);
+    return false;
+  }
+  cosmic_aws_drain(NULL);
+  luaL_pushresultsize(&b, pem_size);
+  return true;
 }
 
 /* The number of ALPN protocols the table at `arg` lists, at most 8;

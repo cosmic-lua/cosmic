@@ -123,6 +123,14 @@ local record http
     -- `;`, one of which the server's public key must hash to. An empty
     -- one, or one holding NUL, fails the request.
     pin?: string
+    -- The client's identity, presented to the origin (not a proxy) that
+    -- asks for one: `cert_blob` its PEM chain, leaf first, and
+    -- `key_blob` the leaf's PEM private key. curl keys connection reuse
+    -- and TLS session resumption on both. One without the other, or a
+    -- pair Tls.client refuses (cosmic_tls_identity_chain), fails the
+    -- request; curl is given the chain as the TLS stack writes it again.
+    cert_blob?: string
+    key_blob?: string
   end
 
   -- The trust store's certificates, as DER.
