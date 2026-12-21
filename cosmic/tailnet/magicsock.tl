@@ -234,6 +234,9 @@ end
 local record PeerState
   --- Its node key.
   public: string
+  --- `peer:` and its node key in hex: the endpoint `receive` is given
+  --- for its datagrams.
+  endpoint: string
   --- Its disco key; "" for none.
   mut disco: string
   --- Its home region; 0 for none.
@@ -335,20 +338,81 @@ local record Udp
   port: integer
 end
 
+--- How many entries each memo below holds before it is emptied. A
+--- datagram from a new source adds one to `key_memo`, so a flood of
+--- sources costs a bounded table and parsing again, for every socket of
+--- the process, never a wrong key.
+local MEMO_MOST <const> = 4096
+
+--- Each datagram in names its source by host and port, and each one out
+--- its target by key: the memos keep each parse and text, so a datagram
+--- of a known path makes neither. `key_memo` holds [`key_of`]'s answers,
+--- false for a host that is no address.
+local key_memo: mut {string: mut {integer: string | false}} = {}
+local key_memo_count = 0
+
+--- What [`split`] reads of a key: its host, canonical, and port.
+local record Split
+  host: string
+  port: integer
+  --- Whether `host` is IPv6.
+  v6: boolean
+  --- Where a datagram to it goes from a socket of its own family.
+  address: Net.Address
+  --- Where one goes from an IPv6 socket, for an IPv4 host: mapped.
+  mut mapped?: Net.Address
+end
+--- [`split_of`]'s answers, false for text that is no endpoint.
+local splits: mut {string: Split | false} = {}
+local splits_count = 0
+
 --- The canonical `ip:port` of a host and port: IPv4 (an IPv4-mapped
 --- address too) dotted, IPv6 in RFC 5952 form in brackets.
 local function key_of(host: string, port: integer): string?
+  local ports = key_memo[host]
+  if ports ~= nil then
+    local known = ports[port]
+    if known is string then return known end
+    if known == false then return nil end
+  end
+  if key_memo_count >= MEMO_MOST then
+    key_memo, key_memo_count = {}, 0
+  end
   local bytes = Ip.address(host)
-  if bytes == nil then return nil end
-  return Ip.endpoint_text(bytes, port)
+  local key: string | false = if bytes == nil then false else Ip.endpoint_text(bytes, port) end
+  local into: mut {integer: string | false} = key_memo[host] or {}
+  key_memo[host] = into
+  into[port] = key
+  key_memo_count = key_memo_count + 1
+  return if key is string then key else nil end
+end
+
+--- What [`split`] reads of `text`; nil where it is no endpoint.
+local function split_of(text: string): Split?
+  local known = splits[text]
+  if known == nil then
+    if splits_count >= MEMO_MOST then
+      splits, splits_count = {}, 0
+    end
+    local bytes, port = Ip.endpoint(text)
+    if bytes == nil then
+      known = false
+    else
+      local host = Ip.text(bytes)
+      known = { host = host, port = port!, v6 = host:find(":", 1, true) ~= nil, address = Net.udp(host, port!) }
+    end
+    splits[text] = known
+    splits_count = splits_count + 1
+  end
+  return if known == false then nil else known end
 end
 
 --- The host and port of `text`, `ip:port` or `[ip]:port`, canonical;
 --- nil where it is neither.
 local function split(text: string): (string, integer) | (nil)
-  local bytes, port = Ip.endpoint(text)
-  if bytes == nil then return nil end
-  return Ip.text(bytes), port
+  local known = split_of(text)
+  if known == nil then return nil end
+  return known.host, known.port
 end
 
 --- The bytes of numeric `host`, IPv4-mapped unmapped.
@@ -591,18 +655,22 @@ local class Socket
 
   --- Internal: sends `data` to the UDP `key`: whether a socket took it.
   function send_udp(self, key: string, data: string): boolean
-    local host, port = split(key)
-    if host == nil then return false end
-    local v6 = host:find(":", 1, true) ~= nil
+    local target = split_of(key)
+    if target == nil then return false end
+    local v6 = target.v6
     for _, u in ipairs(self.udp) do
-      local target: string? = nil
+      local to: Net.Address? = nil
       if u.family == (if v6 then "ipv6" else "ipv4" end) then
-        target = host
+        to = target.address
       elseif u.family == "ipv6" and not v6 and #self.udp == 1 then
-        target = "::ffff:" .. host
+        to = target.mapped
+        if to == nil then
+          to = Net.udp("::ffff:" .. target.host, target.port)
+          target.mapped = to
+        end
       end
-      if target ~= nil then
-        local ok, _ = u.socket:send(data, Net.udp(target, port))
+      if to ~= nil then
+        local ok, _ = u.socket:send(data, to)
         return ok == true
       end
     end
@@ -975,7 +1043,7 @@ local class Socket
     end
     local peer = self.by_addr[key]
     if peer ~= nil then
-      self.opts.receive(data, "peer:" .. Codec.hex(peer.public), peer.public)
+      self.opts.receive(data, peer.endpoint, peer.public)
     else
       self.opts.receive(data, "udp:" .. key)
     end
@@ -1531,8 +1599,8 @@ local class Socket
       local state = self.peers[p.public]
       if state == nil or state.disco ~= p.disco then
         state = {
-          public = p.public, disco = p.disco, home_derp = p.home_derp, paths = {}, best_latency = 0, trust_until = 0,
-          sent = {}, called = {}, count = 0,
+          public = p.public, endpoint = "peer:" .. Codec.hex(p.public), disco = p.disco, home_derp = p.home_derp,
+          paths = {}, best_latency = 0, trust_until = 0, sent = {}, called = {}, count = 0,
         }
       end
       state.home_derp = p.home_derp
