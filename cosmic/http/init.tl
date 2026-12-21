@@ -75,13 +75,54 @@ local type Net = require("cosmic.net")
 --- before they are pumped again, as the core's own wait does.
 local PUMP_MOST_NS <const> = 1000000000
 
+--- The function of [`Http.Options.dial`].
+local type Dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+
+local type Connection = require("internal.cosmic.connection")
+
+--- A [`Http.Options.dial`] function, and the id curl knows it by: curl
+--- reuses a connection only for a request with the id of the request
+--- that opened it, so none goes to another dial's network.
+local record DialSlot
+  dial: Dial
+  id: integer
+end
+
 --- What a request with [`Http.Options.dial`] carries its connections
---- over, the tasks carrying them, and why a dial failed, for the failure
---- of the request.
+--- over, the kept connections it has carried, and why a dial failed,
+--- for the failure of the request.
 local record Dialing
-  dial: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
-  tasks: mut {Poll.Task}
-  troubles: mut {Failure}
+  slot: DialSlot
+  carried: mut {Kept}
+  --- Why each connection that failed failed, by curl's id for it.
+  troubles: mut {integer: Failure}
+  --- The id of the connection that failed last.
+  mut last_trouble?: integer
+end
+
+--- One connection curl opened for a `dial` request, kept as long as
+--- curl keeps it, so that a later request with the same `dial` that
+--- curl sends over it again goes over the same dialed connection.
+local record Kept
+  --- curl's id for the connection.
+  id: integer
+  --- The far end of the socketpair curl holds the other end of.
+  near: Connection.Conn
+  slot: DialSlot
+  host: string
+  port: integer
+  --- The dialed connection, once the first request over it dialed it.
+  mut far?: Net.Conn
+  --- The request the connection carries for now, whose failure a
+  --- failed dial or connection is.
+  mut user?: Dialing
+  --- The tasks that carry it now, and how many times carrying began:
+  --- a task of an earlier time that ends late changes nothing.
+  mut tasks: mut {Poll.Task}
+  mut running: boolean
+  mut turn: integer
+  --- Its dial failed, or a side ended: it carries nothing more.
+  mut dead: boolean
 end
 
 --- The open handles of requests with `dial`, each with its [`Dialing`].
@@ -89,29 +130,98 @@ end
 --- closed.
 local dialing: mut {raw_http.Handle: Dialing} = setmetatable({}, { __mode = "k" })
 
---- Closes `handle`, first ending the tasks that carry its connections,
---- if it has any: a connection's task would otherwise wait on, for as
---- long as curl keeps its end open, which is past the transfer's end
---- over TLS (curl waits for the server's close_notify, and only a later
---- pump reads it), and a dial still running would outlive the request.
+--- Every `dial` connection curl keeps, by its id.
+local kept: mut {integer: Kept} = {}
+
+--- The slot of each `dial` function, by the function's name, which
+--- names it alone while it lives (a slot holds its function). Weak, so a
+--- slot goes once no request or kept connection holds it.
+local dial_slots: mut {string: DialSlot} = setmetatable({}, { __mode = "v" })
+local last_dial_id = 0
+
+local function dial_slot(dial: Dial): DialSlot
+  local name = tostring(dial)
+  local slot = dial_slots[name]
+  if slot == nil or slot.dial ~= dial then
+    -- 1 to 2^24 - 1, the ids curl takes, and around again: a kept
+    -- connection whose slot is another goes unused ([`take`]).
+    last_dial_id = last_dial_id % 0xFFFFFF + 1
+    slot = { dial = dial, id = last_dial_id }
+    dial_slots[name] = slot
+  end
+  return slot
+end
+
+--- Ends the tasks that carry `k`: each is cancelled where it waits,
+--- and finds its turn over, so that it reads nothing more, and no task
+--- of an earlier request takes what the next one sends. (Not killed: a
+--- dial or a connection's read keeps what it waits on in its own
+--- tables, which a killed task would leave behind.)
+local function stop(k: Kept)
+  k.turn = k.turn + 1
+  k.running = false
+  k.user = nil
+  local tasks = k.tasks
+  k.tasks = {}
+  for _, task in ipairs(tasks) do
+    task:cancel()
+  end
+end
+
+--- Closes what carried `k`, which curl closed or never may use again.
+local function drop(k: Kept)
+  kept[k.id] = nil
+  k.dead = true
+  stop(k)
+  local _, _ = k.near:close()
+  local far = k.far
+  if far ~= nil then local _, _ = far:close() end
+end
+
+--- Keeps each connection curl opened for an open `dial` request since
+--- the last time, then drops each curl closed: in that order, so that
+--- one opened and closed since is dropped too.
+local function keep_dials()
+  for handle, state in pairs(dialing) do
+    for _, dialed in ipairs(handle:dials()) do
+      -- Loaded here, so that a program that only fetches over the
+      -- network does not load the networking stack.
+      local Connections = require("internal.cosmic.connection")
+      kept[dialed.id] = {
+        id = dialed.id, near = Connections.new(dialed.socket, nil), slot = state.slot,
+        host = dialed.host, port = dialed.port, tasks = {}, running = false, turn = 0, dead = false }
+    end
+  end
+  for _, id in ipairs(http.dials_closed()) do
+    local k = kept[id]
+    if k ~= nil then drop(k) end
+  end
+end
+
+--- Closes `handle`, first ending the tasks that carry the connections it
+--- uses, if it has any: a connection's task would otherwise wait on,
+--- for as long as curl keeps the connection, and a dial still running
+--- would outlive the request. curl keeps a connection it can use again,
+--- for the next request with the same `dial` to carry anew.
 local function close_handle(handle: raw_http.Handle)
   local state = dialing[handle]
   if state ~= nil then
     dialing[handle] = nil
-    for _, task in ipairs(state.tasks) do
-      task:cancel()
+    for _, k in ipairs(state.carried) do
+      if k.user == state then stop(k) end
     end
   end
   handle:close()
+  if state ~= nil then keep_dials() end
 end
 
---- Calls `state.dial`, a raise included as its failure: the dial runs
---- in a task the caller never made, whose raise would end the whole run.
-local function dial_through(state: Dialing, host: string, port: integer): Net.Conn?, Failure?
+--- Calls `dial`, a raise included as its failure: the dial runs in a
+--- task the caller never made, whose raise would end the whole run.
+local function dial_through(dial: Dial, host: string, port: integer): Net.Conn?, Failure?
   local far: Net.Conn? = nil
   local why: Failure? = nil
   local ran, raised = pcall(function()
-    local conn, trouble = state.dial(host, port)
+    local conn, trouble = dial(host, port)
     far, why = conn, trouble
   end)
   if not ran then return nil, Failure.new("the dial raised: " .. tostring(raised)) end
@@ -123,63 +233,144 @@ local function dial_through(state: Dialing, host: string, port: integer): Net.Co
   return far, nil
 end
 
---- Carries one connection curl opened for a `dial` request: what curl
---- sends goes over the connection `state.dial` makes to its host and
---- port, and what comes back goes to curl. It ends when curl closes its
---- end, or when [`close_handle`] cancels it; the dialed connection's end of
---- what it sends is passed on to curl, which reads it as the server's.
---- A dial that fails closes curl's end, so the request fails, and says
---- why in `state.troubles`.
-local function carry(dialed: raw_http.Dialed, state: Dialing)
-  -- Loaded here, so that a program that only fetches over the network
-  -- does not load the networking stack.
-  local Connection = require("internal.cosmic.connection")
-  local near <close> = Connection.new(dialed.socket, nil)
-  local far, why = dial_through(state, dialed.host, dialed.port)
-  if far == nil then
-    local trouble = Failure.within(why!, ("http: cannot dial %s port %d"):format(dialed.host, dialed.port))
-    state.troubles[#state.troubles + 1] = trouble
-    return
+--- Adds `trouble` to the failures of the request `k` carries for now.
+local function trouble_of(k: Kept, trouble: Failure)
+  local user = k.user
+  if user ~= nil then
+    user.troubles[k.id] = trouble
+    user.last_trouble = k.id
   end
-  local remote <close> = far
-  local down = Poll.spawn(function()
-    local _, failed = Stream.copy(remote, near)
-    -- A failed connection is no clean end, which curl would take a body
-    -- read to its close for: the read of the body says why instead.
-    if failed ~= nil and failed.kind ~= "cancelled" then
-      local trouble = Failure.within(failed,
-        ("http: the connection to %s port %d failed"):format(dialed.host, dialed.port))
-      state.troubles[#state.troubles + 1] = trouble
+end
+
+--- Marks `k` no longer carried, as its task ends, unless [`stop`] has
+--- already: a run that fails closes its tasks where they wait.
+local class Ending
+  k: Kept
+  turn: integer
+
+  function __close(self)
+    if self.k.turn == self.turn then self.k.running = false end
+  end
+end
+
+--- Calls `fn`, which carries `k`, a raise included as the failure of
+--- the connection: the dial's connection runs code the caller never
+--- ran in this task (and one kept from an earlier run may raise there),
+--- whose raise would end the whole run.
+local function guarded(k: Kept, turn: integer, fn: function())
+  local ran, raised = pcall(fn)
+  if ran or k.turn ~= turn then return end
+  trouble_of(k, Failure.new(("http: the connection to %s port %d raised: %s"):format(
+    k.host, k.port, tostring(raised))))
+  k.dead = true
+  local _, _ = k.near:close()
+end
+
+--- Carries the connection `k` for the request using it: what curl
+--- sends goes over the connection its dial made to its host and port,
+--- dialed by the first request, and what comes back goes to curl. It ends
+--- when curl closes its end, or when [`stop`] ends it, as the request's
+--- response closes; the dialed connection's end of what it sends is
+--- passed on to curl, which reads it as the server's. A dial that fails
+--- closes curl's end, so the request fails, and says why in its
+--- troubles.
+local function carry_turn(k: Kept, turn: integer)
+  local near = k.near
+  local remote = k.far
+  if remote == nil then
+    local far, why = dial_through(k.slot.dial, k.host, k.port)
+    if k.turn ~= turn then
+      -- Stopped while it dialed: the request is gone.
+      if far ~= nil then local _, _ = far:close() end
+      return
     end
-    local _, _ = near:shutdown("write")
+    if far == nil then
+      trouble_of(k, Failure.within(why!, ("http: cannot dial %s port %d"):format(k.host, k.port)))
+      k.dead = true
+      local _, _ = near:close()
+      return
+    end
+    k.far = far
+    remote = far
+  end
+  -- What comes back, until the dialed connection ends. Each wait may
+  -- end in [`stop`], after which the task touches nothing: what it read
+  -- then came past the request's response.
+  local down = Poll.spawn(function()
+    guarded(k, turn, function()
+      while true do
+        local chunk, failed = remote:read()
+        if k.turn ~= turn then return end
+        if chunk == false then break end
+        if chunk == nil then
+          -- A failed connection is no clean end, which curl would take a
+          -- body read to its close for: the read of the body says why.
+          if failed.kind ~= "cancelled" then
+            trouble_of(k, Failure.within(failed,
+              ("http: the connection to %s port %d failed"):format(k.host, k.port)))
+          end
+          break
+        end
+        local wrote, _ = near:write(chunk)
+        if k.turn ~= turn then return end
+        if wrote == nil then break end
+      end
+      k.dead = true
+      local _, _ = near:shutdown("write")
+    end)
   end)
-  -- Cancelled with the rest by [`close_handle`], wherever this one waits.
-  state.tasks[#state.tasks + 1] = down
+  k.tasks[#k.tasks + 1] = down
   -- What curl sends, until curl closes its end. A write the server
   -- refused leaves the reply on its way back to curl (a 413 before the
   -- whole body), so then `down` runs on to its end.
   local curl_ended = false
   while true do
     local chunk, _ = near:read()
+    if k.turn ~= turn then return end
     if chunk == nil or chunk == false then
       curl_ended = true
       break
     end
     local wrote, _ = remote:write(chunk)
+    if k.turn ~= turn then return end
     if wrote == nil then break end
   end
   if curl_ended then down:cancel() end
   local _, _ = down:join()
 end
 
---- Hands each connection curl opened for a `dial` request since the
---- last pump to a task of its own that carries it.
+local function carry(k: Kept, turn: integer)
+  local _ending <close>: Ending = { k = k, turn = turn }
+  guarded(k, turn, function() carry_turn(k, turn) end)
+end
+
+--- Has `k` carried for `state`, the request curl sends over it now,
+--- starting its task where none runs.
+local function take(k: Kept, state: Dialing)
+  if k.slot ~= state.slot then
+    -- Another dial's connection, whose id this one's came around to:
+    -- it goes nowhere this request may, so curl finds it closed, and
+    -- connects again.
+    drop(k)
+    return
+  end
+  k.user = state
+  state.carried[#state.carried + 1] = k
+  if k.running or k.dead then return end
+  local turn = k.turn + 1
+  k.turn, k.running = turn, true
+  local task = Poll.spawn(function() carry(k, turn) end)
+  k.tasks[#k.tasks + 1] = task
+end
+
+--- Keeps the `dial` connections curl opened and drops those it closed,
+--- since the last pump, and has each open request's connection carried
+--- for it.
 local function carry_dials()
+  keep_dials()
   for handle, state in pairs(dialing) do
-    for _, dialed in ipairs(handle:dials()) do
-      local task = Poll.spawn(function() carry(dialed, state) end)
-      state.tasks[#state.tasks + 1] = task
-    end
+    local k = kept[handle:connection_id()]
+    if k ~= nil and k.user ~= state then take(k, state) end
   end
 end
 
@@ -236,7 +427,14 @@ local class HandleReader is Stream.Reader
     local chunk, why, code = self.handle:read(max_bytes)
     if chunk == nil then
       local state = dialing[self.handle]
-      if state ~= nil and #state.troubles > 0 then return nil, state.troubles[#state.troubles] end
+      if state ~= nil then
+        -- A clean end is the failure of the connection the response came
+        -- over, if it failed, and not of one curl gave up on and
+        -- connected again; any failure is the last connection's.
+        local id = if why == "" then self.handle:connection_id() else state.last_trouble end
+        local trouble = if id ~= nil then state.troubles[id] else nil end
+        if trouble ~= nil then return nil, trouble end
+      end
       if why == "" then return false end
       return nil, transfer_failure(why, code)
     end
@@ -414,8 +612,13 @@ local record Http
   --- a socket of its own, so the rest of these options hold as they do
   --- over the network: the server's certificate is verified against
   --- the URL's host, and a followed redirect calls `dial` again for the
-  --- host and port it names, whatever they are. No proxy is used, no
-  --- name is resolved, and no connection is kept for another request.
+  --- host and port it names, whatever they are. No proxy is used, and
+  --- no name is resolved. A connection is kept, as curl keeps its own,
+  --- for a later request with the same `dial` function to the same host
+  --- and port, which then dials nothing: so make the function once, and
+  --- pass it to each request, rather than a new one per request. No
+  --- request without `dial`, or with another function, takes it. A URL
+  --- with port 0 fails to dial.
   --- The connections are carried by tasks of [`Poll.run`], so a request
   --- with `dial` is made in a task: anywhere else it raises, as it does
   --- with `via` or `script` beside it, or a `dial` that is no function.
@@ -1140,7 +1343,7 @@ local function raw_options(given: Http.Options, sent?: Sent,
     low_speed_seconds = counted(opts.low_speed_ns, SECOND, 65535 * SECOND, "low_speed_ns"),
     classical = opts.classical,
     script = script,
-    dial = dial ~= nil,
+    dial = if dial ~= nil then dial_slot(dial).id else nil end,
     pin = pin_of(opts),
     ca_blob = blob,
     -- In a task the run waits for the headers ([`opened`]), not curl.
@@ -1336,6 +1539,8 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
     return nil, Failure.of_words(refused)
   end
   url = escaped
+  -- Held through every attempt, so that each has the id `raw` carries.
+  local slot = if opts.dial ~= nil then dial_slot(opts.dial) else nil end
   local raw, unmade = raw_options(opts, sent, true)
   if raw == nil then
     return nil, Failure.of_words(unmade)
@@ -1354,8 +1559,8 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
     end
     local handle, trouble, code = http.open(url, raw)
     local state: Dialing? = nil
-    if handle ~= nil and opts.dial ~= nil then
-      state = { dial = opts.dial, tasks = {}, troubles = {} }
+    if handle ~= nil and slot ~= nil then
+      state = { slot = slot, carried = {}, troubles = {} }
       dialing[handle] = state
     end
     if handle ~= nil and raw.wait == false then
@@ -1375,9 +1580,9 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
     end
     if handle == nil then
       -- The dial's words, not curl's, which saw only its end closed.
-      if state ~= nil and #state.troubles > 0 then
-        return nil, state.troubles[#state.troubles]
-      end
+      local last = if state ~= nil then state.last_trouble else nil end
+      local failed = if state ~= nil and last ~= nil then state.troubles[last] else nil end
+      if failed ~= nil then return nil, failed end
       if opts.via ~= nil then
         return nil, transfer_failure(socket_trouble(opts.via, trouble, code), code)
       end

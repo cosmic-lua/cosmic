@@ -15,7 +15,7 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
 
-Test.policy{ grants = { { path = "testdata/tls", letters = "r" } } }
+Test.policy{ grants = { { path = "testdata/tls", letters = "r" } }, loopback = { "127.0.0.1" } }
 
 --- The fixture `name` of testdata/tls.
 local function fixture(name: string): string
@@ -44,6 +44,8 @@ local record Setup
   --- Serves HTTPS with A's pair (localhost, *.a.test) when set.
   tls?: boolean
   handle: function(req: Server.Request): Server.Reply
+  --- The server's `idle_ns`, its own default when nil.
+  idle_ns?: integer
   --- Runs in a task once the server is up, with a's stack.
   client: function(a: Netstack.Stack)
 end
@@ -66,6 +68,7 @@ local function served(setup: Setup)
   assert(Server.serve({
     listening = listening,
     tls = certs,
+    idle_ns = setup.idle_ns,
     handle = setup.handle,
     on_error = function(trouble: string) said[#said + 1] = trouble end,
     on_ready = function(_: {Net.Address}, server: Net.Server)
@@ -242,4 +245,157 @@ local function test_a_dial_that_raises_fails_its_request_alone()
       tostring(why))
     assert(other:join(Clock.seconds(5)))
   end)
+end
+
+--- The server's peer port for each request, which names the connection
+--- the request came over.
+local function noting_ports(ports: mut {integer}, body: string): function(req: Server.Request): Server.Reply
+  return function(req: Server.Request): Server.Reply
+    local port = assert(assert(req.peer).port)
+    ports[#ports + 1] = port
+    return { status = 200, body = body }
+  end
+end
+
+local function test_a_later_request_with_the_same_dial_reuses_its_connection()
+  local asked: mut {string} = {}
+  local other_asked: mut {string} = {}
+  local ports: mut {integer} = {}
+  served({
+    ports = { 80 },
+    handle = noting_ports(ports, "same"),
+    client = function(a: Netstack.Stack)
+      local dial = to_b(a, asked)
+      for _ = 1, 3 do
+        local got = assert(Http.get("http://peer.test/", { timeout_ns = Clock.seconds(20), dial = dial }))
+        assert(got.body == "same", got.body)
+      end
+      -- Another dial never takes a connection of this one's, though its
+      -- host and port are the same.
+      local got = assert(Http.get("http://peer.test/", { timeout_ns = Clock.seconds(20), dial = to_b(a, other_asked) }))
+      assert(got.body == "same", got.body)
+    end,
+  })
+  assert(#asked == 1, table.concat(asked, ","))
+  assert(#other_asked == 1, table.concat(other_asked, ","))
+  assert(#ports == 4, tostring(#ports))
+  assert(ports[1] == ports[2] and ports[2] == ports[3], ("%d %d %d"):format(ports[1], ports[2], ports[3]))
+  assert(ports[4] ~= ports[1], tostring(ports[4]))
+end
+
+local function test_a_later_https_request_reuses_its_connection()
+  local ca = fixture("ca.pem")
+  local asked: mut {string} = {}
+  local ports: mut {integer} = {}
+  served({
+    ports = { 443 },
+    tls = true,
+    handle = noting_ports(ports, "secure"),
+    client = function(a: Netstack.Stack)
+      local dial = to_b(a, asked)
+      for _ = 1, 2 do
+        local got = assert(Http.get("https://node.a.test/",
+          { timeout_ns = Clock.seconds(20), roots = "none", ca = ca, dial = dial }))
+        assert(got.body == "secure", got.body)
+      end
+    end,
+  })
+  assert(#asked == 1, table.concat(asked, ","))
+  assert(#ports == 2 and ports[1] == ports[2], tostring(ports[1]) .. " " .. tostring(ports[2]))
+end
+
+local function test_a_kept_connection_the_server_closed_is_dialed_again()
+  -- The server closes the idle connection while no task carries it, so
+  -- curl learns of it only as it sends the next request, and connects
+  -- again.
+  local asked: mut {string} = {}
+  local ports: mut {integer} = {}
+  served({
+    ports = { 80 },
+    idle_ns = Clock.ms(50),
+    handle = noting_ports(ports, "again"),
+    client = function(a: Netstack.Stack)
+      local dial = to_b(a, asked)
+      for _ = 1, 2 do
+        local got = assert(Http.get("http://peer.test/", { timeout_ns = Clock.seconds(20), dial = dial }))
+        assert(got.body == "again", got.body)
+        local _, _ = Clock.sleep(Clock.ms(300))
+      end
+    end,
+  })
+  assert(#asked == 2, table.concat(asked, ","))
+  assert(#ports == 2 and ports[1] ~= ports[2], tostring(ports[1]) .. " " .. tostring(ports[2]))
+end
+
+local function test_a_response_with_connection_close_keeps_nothing()
+  local asked: mut {string} = {}
+  served({
+    ports = { 80 },
+    handle = function(_: Server.Request): Server.Reply
+      return { status = 200, close = true, body = "bye" }
+    end,
+    client = function(a: Netstack.Stack)
+      local dial = to_b(a, asked)
+      for _ = 1, 2 do
+        local got = assert(Http.get("http://peer.test/", { timeout_ns = Clock.seconds(20), dial = dial }))
+        assert(got.body == "bye", got.body)
+      end
+    end,
+  })
+  assert(#asked == 2, table.concat(asked, ","))
+end
+
+local function test_a_dial_to_a_loopback_url_shares_no_connection_with_other_requests()
+  -- The URL's host is the address curl is pointed at for the first
+  -- dial of a run, which curl would take for no redirection at all, so
+  -- that a request without `dial` could take the dial's connection.
+  local tcp = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local port = assert(tcp.address.port)
+  local dialed = 0
+  local dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+    dialed = dialed + 1
+    return Net.connect(Net.tcp("127.0.0.1", port))
+  end
+  local ports: mut {integer} = {}
+  assert(Server.serve({
+    listening = { tcp },
+    handle = noting_ports(ports, "loop"),
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        local url = "http://127.0.0.1:" .. tostring(port) .. "/"
+        for _, over in ipairs({ "dial", "plain", "dial" }) do
+          local got, why = Http.get(url, { timeout_ns = Clock.seconds(5), dial = if over == "dial" then dial else nil end })
+          assert(got ~= nil and got.body == "loop", over .. ": " .. tostring(why))
+        end
+        server:stop()
+      end)
+    end,
+  }))
+  assert(dialed == 1, tostring(dialed))
+  assert(#ports == 3 and ports[1] == ports[3] and ports[2] ~= ports[1],
+    ("%s %s %s"):format(tostring(ports[1]), tostring(ports[2]), tostring(ports[3])))
+end
+
+local function test_a_connection_kept_from_an_earlier_run_gives_way_to_a_new_one()
+  -- The first run's stacks are gone by the second, and with them what
+  -- its kept connection went over: curl finds that connection broken
+  -- and connects again, through the same dial, now to the new stacks.
+  local current: Netstack.Stack? = nil
+  local asked = 0
+  local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
+    asked = asked + 1
+    return assert(current):dial("100.64.1.2", port, { timeout_ns = Clock.seconds(10) })
+  end
+  for round = 1, 2 do
+    served({
+      ports = { 80 },
+      handle = function(_: Server.Request): Server.Reply return { status = 200, body = "round" } end,
+      client = function(a: Netstack.Stack)
+        current = a
+        local got, why = Http.get("http://peer.test/", { timeout_ns = Clock.seconds(10), dial = dial })
+        assert(got ~= nil and got.body == "round", tostring(round) .. ": " .. tostring(why) .. " asked " .. tostring(asked))
+      end,
+    })
+  end
+  assert(asked == 2, tostring(asked))
 end

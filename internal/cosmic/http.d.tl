@@ -20,6 +20,9 @@ local record http
     host: string
     -- Its port, the scheme's default where the URL names none.
     port: integer
+    -- curl's id for the connection, as [`connection_id`] and
+    -- [`dials_closed`] name it.
+    id: integer
   end
 
   -- Closed by `close`, by `__close` (a `<close>` variable) or by the
@@ -66,6 +69,9 @@ local record http
     -- each now the caller's to carry; an empty list for any other, and
     -- for a closed handle, which this alone takes without raising.
     dials: function(Handle): {Dialed}
+    -- curl's id for the connection the transfer uses now, or used
+    -- last; -1 before it has one.
+    connection_id: function(Handle): integer
     close: function(Handle)
   end
 
@@ -109,11 +115,13 @@ local record http
     -- Tests only: canned replies, one per connection, in place of the
     -- network. Every entry must be a string.
     script?: {string}
-    -- Whether each connection is one end of a socketpair, whose other
-    -- end `dials` hands to the caller to carry, in place of the network:
-    -- curl resolves no name, uses no proxy and reuses no connection.
-    -- Not with `unix_socket` or `script`, which fails the request.
-    dial?: boolean
+    -- An id, 1 to 2^24 - 1, for the function that opens the request's
+    -- connections: each is one end of a socketpair, whose other end
+    -- `dials` hands to the caller to carry, in place of the network.
+    -- curl resolves no name, uses no proxy, and reuses a connection only
+    -- for a later request with the same id, until [`dials_closed`] names
+    -- it. Not with `unix_socket` or `script`, which fails the request.
+    dial?: integer
     -- PEM certificates to verify the server, and an https proxy, against
     -- in place of the trust store. curl keys connection reuse and TLS
     -- session resumption on them, so no connection verified otherwise is
@@ -162,6 +170,10 @@ local record http
   -- Does what the shared transfers have to do now, without waiting:
   -- true and "", or nil and the failure of curl's multi handle.
   pump: function(): boolean?, string
+
+  -- The ids of the `dial` connections curl closed since the last call:
+  -- what carried each may close too.
+  dials_closed: function(): {integer}
 
   -- The trust store `open` verifies a server against when given no
   -- `ca_blob`, made the first time it is wanted, and "", or `nil, err`
