@@ -157,8 +157,9 @@ local record Sandbox
     --- Where the start is a script whose `#!` interpreter is a shim, named
     --- or found by /usr/bin/env: what the tool's argv starts with, ahead
     --- of the script's arguments, as the kernel and env would have run the
-    --- shim -- the tool, the `#!` line's words, the script as given. Nil
-    --- for the shim itself, whose argv is kept.
+    --- shim -- the interpreter as the `#!` line names it (the name, for
+    --- env), the line's words, the script as given. Nil for the shim
+    --- itself, whose argv is kept.
     argv?: {string}
   end
 
@@ -1050,6 +1051,9 @@ function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}):
   -- on an absolute PATH, each with the script.
   local found = Sandbox.interpreter(real)
   if found == nil or not rules.on_macos() or found.path:sub(1, 1) ~= "/" then return nil end
+  -- As the kernel's exec, which refuses a script no one may execute.
+  local script, _ = sys.stat(real)
+  if script == nil or script.mode & 73 == 0 then return nil end
   local interpreter_real, _ = sys.realpath(found.path)
   if interpreter_real == nil then return nil end
   local words: mut {string} = {}
@@ -1066,14 +1070,14 @@ function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}):
     if real_path == nil then return nil end
     shim = real_path
   else
-    for word in found.rest:gmatch("%S+") do
+    for word in found.rest:gmatch("[^ \t]+") do
       words[#words + 1] = word
     end
   end
   if not xcrun_shim(shim) then return nil end
   local start = shim_start(shim, env)
   if start == nil then return nil end
-  local argv: mut {string} = { start.tool }
+  local argv: mut {string} = { if name ~= nil and interpreter_real == "/usr/bin/env" then name else found.path end }
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
   end
