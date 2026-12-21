@@ -736,9 +736,46 @@ local function test_a_tool_asks_the_person_and_the_client_answers()
   assert(assert(said.content[1]).text == "hello Ada, round 3", assert(said.content[1]).text)
   assert(#asked == 2 and asked[1] == "form: Who are you?", table.concat(asked, "; "))
   local plain = piped(greeter(rounds))
-  local refused = assert(plain:call("greet"))
-  local text = assert(assert(refused.content[1]).text)
-  assert(text:find("cannot be asked", 1, true) ~= nil and refused.isError == true, text)
+  local refused, why = plain:call("greet")
+  assert(refused == nil and why.code == Mcp.MISSING_CAPABILITY, tostring(why))
+  assert(why.message:find("cannot be asked", 1, true) ~= nil, why.message)
+  local answered = greeter(rounds):answer(request(9, "tools/call", '"name":"greet"'))
+  assert(answered.status == 400, tostring(answered.status))
+  local err = object(decoded(answered.body)["error"])
+  assert(err["code"] == Mcp.MISSING_CAPABILITY)
+  local lacks = object(object(object(err["data"])["requiredCapabilities"])["elicitation"])
+  assert(lacks["form"] ~= nil, assert(answered.body))
+end
+
+--- A prompt's get and a resource's read that pass back the failure of asking a client that declares no such
+--- input are refused with -32021 too, whichever of two such asks the handler passes back.
+local function test_a_get_or_read_that_needs_an_undeclared_capability_is_refused()
+  local form = Mcp.elicit_form("Who?", Mcp.object_schema({ name = { type = "string" } }))
+  local link = Mcp.elicit_url("Sign in", "https://example.com/in")
+  local server = Server.new{
+    info = { name = "asker", version = "1" },
+    prompts = { {
+      prompt = { name = "p" },
+      get = function(_: {string: string}, call: Server.Call): (Mcp.PromptResult) | (nil, Failure)
+        local _, first = call.elicit("a", link)
+        local _, _ = call.elicit("b", form)
+        return nil, first!
+      end,
+    } },
+    read = function(_: string, call: Server.Call): ({Mcp.ResourceContents} | false) | (nil, Failure)
+      local _, why = call.elicit("a", form)
+      return nil, why!
+    end,
+  }
+  local function lacking(text: string): {string: Json.Value}
+    local said = server:answer(text)
+    assert(said.status == 400, tostring(said.body))
+    local err = object(decoded(said.body)["error"])
+    assert(err["code"] == Mcp.MISSING_CAPABILITY, tostring(said.body))
+    return object(object(object(err["data"])["requiredCapabilities"])["elicitation"])
+  end
+  assert(lacking(request(1, "prompts/get", '"name":"p"'))["url"] ~= nil, "the first ask's mode is named, though a second was asked after")
+  assert(lacking(request(2, "resources/read", '"uri":"a://b"'))["form"] ~= nil)
 end
 
 --- The state a handler keeps is sealed: changed, or sent for another tool, it is refused.

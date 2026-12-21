@@ -157,6 +157,19 @@ local function test_the_handler_refuses_what_the_transport_refuses()
     local missing = post(url, '{"jsonrpc":"2.0","id":3,"method":"no/such","params":{' .. META .. "}}",
       { ["MCP-Protocol-Version"] = Mcp.VERSION, ["Mcp-Method"] = "no/such" })
     assert(missing.status == 404 and missing.body:find("-32601", 1, true) ~= nil)
+    -- A header that names another version than the body is a mismatch, though the server speaks neither.
+    local other = post(url, '{"jsonrpc":"2.0","id":6,"method":"tools/list","params":{"_meta":{' ..
+        '"io.modelcontextprotocol/protocolVersion":"v999","io.modelcontextprotocol/clientCapabilities":{}}}}', good)
+    assert(other.status == 400 and other.body:find("-32020", 1, true) ~= nil, other.body)
+    local unspoken = post(url, '{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{"_meta":{' ..
+        '"io.modelcontextprotocol/protocolVersion":"v999","io.modelcontextprotocol/clientCapabilities":{}}}}',
+      { ["MCP-Protocol-Version"] = "v999", ["Mcp-Method"] = "tools/list" })
+    assert(unspoken.status == 400 and unspoken.body:find("-32022", 1, true) ~= nil, unspoken.body)
+    -- Over HTTP the legacy handshake is a method this server does not implement.
+    local init = post(url, '{"jsonrpc":"2.0","id":8,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}',
+      { ["MCP-Protocol-Version"] = "2025-11-25", ["Mcp-Method"] = "initialize" })
+    assert(init.status == 404 and init.body:find("-32601", 1, true) ~= nil, init.body)
+    assert(init.body:find('"supported":["' .. Mcp.VERSION .. '"]', 1, true) ~= nil, init.body)
     local note = post(url, '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{}}', {})
     assert(note.status == 202 and note.body == "")
     local text = assert(Http.request("POST", url, { timeout_ns = WAIT, headers = { ["Content-Type"] = "text/plain" }, body = list }))

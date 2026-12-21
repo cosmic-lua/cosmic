@@ -665,3 +665,27 @@ local function test_a_large_string_body_goes_out_in_spans_of_itself()
     end)
   assert(calls == 1 and sent.close and sent.write_failure == "the peer left", sent.write_failure)
 end
+
+-- Past 64 names, or 256 lines, a reply's header lines are written by
+-- the Lua path the C pass leaves them to, in the same order and form.
+local function test_a_reply_with_more_headers_than_the_c_pass_writes()
+  local many: mut {string: string | {string}} = {}
+  for i = 1, 70 do
+    many[("X-%03d"):format(i)] = tostring(i)
+  end
+  local values: mut {string} = {}
+  for i = 1, 300 do
+    values[i] = ("c%d=v"):format(i)
+  end
+  for _, headers in ipairs({ many, { ["Set-Cookie"] = values, ["Content-Length"] = "2" } }) do
+    local reply: wire.Reply = { status = 200, headers = headers, body = "hi", date = "Thu, 01 Jan 1970 00:00:00 GMT" }
+    assert(wire.check(reply))
+    local sink = Stream.collect()
+    local _ = wire.send(sink, reply)
+    local lines: mut {string} = { "HTTP/1.1 200 OK", "Date: Thu, 01 Jan 1970 00:00:00 GMT" }
+    wire.write_lines(lines, wire.lines(headers, "content-length"))
+    lines[#lines + 1] = "Content-Length: 2"
+    local want = table.concat(lines, "\r\n") .. "\r\n\r\nhi"
+    assert(sink:result() == want, sink:result())
+  end
+end

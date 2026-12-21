@@ -160,9 +160,15 @@ local function same(a: Outcome, b: Outcome): boolean, string
     if p.name ~= q.name or p.filename ~= q.filename or p.content_type ~= q.content_type then
       return false, "part " .. tostring(i) .. " differs in a header"
     end
-    -- A body cut by a failure may be cut anywhere, but never differently once complete.
+    -- A body cut by a failure may be cut anywhere, but never differently once complete;
+    -- cut, the shorter is where the longer starts, as no byte handed out is taken back.
     if a.failure == "" and p.body ~= q.body then
       return false, "part " .. tostring(i) .. " differs in its body"
+    end
+    local short, long = p.body, q.body
+    if #short > #long then short, long = long, short end
+    if long:sub(1, #short) ~= short then
+      return false, "part " .. tostring(i) .. ": one body cut short is not where the other starts"
     end
   end
   return true, ""

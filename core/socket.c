@@ -42,6 +42,12 @@
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
 #include <netpacket/packet.h>
+#include <sys/syscall.h>
+/* fchmodat2 (Linux 6.6), whose number is the same on every target
+ * here, as core/syscalls_fs.c has it. */
+#ifndef SYS_fchmodat2
+#define SYS_fchmodat2 452
+#endif
 #endif
 
 #include <ares.h>
@@ -487,11 +493,112 @@ static int pending (int fd) {
   return failure;
 }
 
-COSMIC_SYSCALL(listen, 2) {
+/* Binds `fd` to `target`, or connects it there, as a listener's socket
+ * is bound: a long path from the directory `owned` holds, a short one
+ * whole. */
+static int reached (int fd, const struct owned *owned, const struct target *target, bool binding,
+                    int *stranded) {
+  return target->directory[0] != '\0'
+    ? reach_from(fd, owned->directory, target, binding, stranded)
+    : reach(fd, target, binding, stranded);
+}
+
+/* Removes the socket file a listener's bind found at its name, where no
+ * server answers there: 0 once it is gone (gone already included), or
+ * why not: ENOTSOCK for a file that is no socket file, a symlink
+ * included, which is never followed; EADDRINUSE where a server answers,
+ * or where the name was another file once asked; the connect's own
+ * errno where it fails otherwise (EACCES for a file whose bits refuse
+ * this user). A connect is the only question a socket file answers: it
+ * is refused (ECONNREFUSED) where nothing listens, and a server that
+ * listens takes it (or, with a full backlog, fails it EAGAIN on Linux),
+ * and sees it end at once. On macOS a full backlog is refused too, so a
+ * server too busy to take one more connection reads as none; so does a
+ * socket bound by a listener that has not listened yet, on either
+ * system: two processes that replace one name at once can take it from
+ * each other. The connect is made by the name alone from the directory
+ * the listener holds, so it asks the file the reads see. Between the
+ * second read and the unlink another process may put its own socket
+ * file at the name, and have it removed: only one that may write the
+ * directory can, and it could remove this one's too. */
+static int stale_removed (const struct owned *owned, const struct target *target, int *stranded) {
+  struct stat before;
+  if (fstatat(owned->directory, owned->name, &before, AT_SYMLINK_NOFOLLOW) != 0) {
+    return errno == ENOENT ? 0 : errno;
+  }
+  if (!S_ISSOCK(before.st_mode)) return ENOTSOCK;
+  struct target named = *target;
+  struct sockaddr_un *address = (struct sockaddr_un *)&named.address;
+  size_t name_size = strlen(owned->name);
+  memset(address->sun_path, 0, sizeof address->sun_path);
+  memcpy(address->sun_path, owned->name, name_size);
+  named.length = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + name_size + 1);
+  int probe = new_socket(AF_UNIX, SOCK_STREAM);
+  if (probe < 0) return errno;
+  int answer = reach_from(probe, owned->directory, &named, false, stranded);
+  close(probe);
+  /* A process left elsewhere raises; nothing is removed, and nothing is
+   * the listener's. */
+  if (*stranded != 0) return EADDRINUSE;
+  if (answer == ENOENT) return 0;
+  if (answer == 0 || answer == EAGAIN || answer == EINPROGRESS) return EADDRINUSE;
+  if (answer != ECONNREFUSED) return answer;
+  struct stat after;
+  if (fstatat(owned->directory, owned->name, &after, AT_SYMLINK_NOFOLLOW) != 0) {
+    return errno == ENOENT ? 0 : errno;
+  }
+  if (after.st_dev != before.st_dev || after.st_ino != before.st_ino) return EADDRINUSE;
+  if (unlinkat(owned->directory, owned->name, 0) != 0 && errno != ENOENT) return errno;
+  return 0;
+}
+
+/* Sets the permission bits of the socket file `owned` made to `mode`,
+ * on that file alone: 0, or why not; EEXIST where its name is another
+ * file by then. On Linux the file is opened by its name with no link
+ * followed and changed through that descriptor (fchmodat2, or, on a
+ * kernel before 6.6 or under a filter that knows no fchmodat2, its
+ * /proc name), as core/syscalls_fs.c changes a file's. On macOS it is
+ * changed by its name, with no link followed, between two reads that
+ * must find the same file: one that may write the directory could swap
+ * in a hard link to another file of this user's between a read and the
+ * change, and have that file changed, so the second read fails it,
+ * though only once it is changed. */
+static int moded (const struct owned *owned, mode_t mode) {
+  struct stat st;
+#if defined(__linux__)
+  int fd = openat(owned->directory, owned->name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return errno;
+  int failure = fstat(fd, &st) != 0 ? errno : 0;
+  if (failure == 0 && (st.st_dev != owned->device || st.st_ino != owned->inode)) failure = EEXIST;
+  if (failure == 0 && syscall(SYS_fchmodat2, fd, "", mode, AT_EMPTY_PATH) != 0) {
+    failure = errno;
+    char name[32];
+    if ((failure == ENOSYS || failure == EPERM) &&
+        snprintf(name, sizeof name, "/proc/self/fd/%d", fd) < (int)sizeof name) {
+      if (chmod(name, mode) == 0) failure = 0;
+      else if (errno != ENOENT) failure = errno;
+    }
+  }
+  close(fd);
+  return failure;
+#else
+  if (fstatat(owned->directory, owned->name, &st, AT_SYMLINK_NOFOLLOW) != 0) return errno;
+  if (st.st_dev != owned->device || st.st_ino != owned->inode) return EEXIST;
+  if (fchmodat(owned->directory, owned->name, mode, AT_SYMLINK_NOFOLLOW) != 0) return errno;
+  if (fstatat(owned->directory, owned->name, &st, AT_SYMLINK_NOFOLLOW) != 0) return errno;
+  if (st.st_dev != owned->device || st.st_ino != owned->inode) return EEXIST;
+  return 0;
+#endif
+}
+
+COSMIC_SYSCALL(listen, 4) {
   struct target target;
   int failure = address_of(L, 1, &target);
   int backlog = cosmic_checkint(L, 2);
   luaL_argcheck(L, backlog >= 1, 2, "backlog must be at least 1");
+  lua_Integer mode = luaL_optinteger(L, 3, -1);
+  luaL_argcheck(L, mode >= -1 && mode <= 0777, 3, "mode must be from 0 to 0777");
+  bool replace = lua_toboolean(L, 4);
   if (failure != 0) return cosmic_fail(L, failure);
   bool unix_socket = target.address.ss_family == AF_UNIX;
   struct owned *owned = NULL;
@@ -525,9 +632,13 @@ COSMIC_SYSCALL(listen, 2) {
    * peer's `getpeername`, which a name alone, bound from the
    * directory, would not give them. */
   int stranded = 0;
-  failure = unix_socket && target.directory[0] != '\0'
-    ? reach_from(owned->fd, owned->directory, &target, true, &stranded)
-    : reach(owned->fd, &target, true, &stranded);
+  failure = reached(owned->fd, owned, &target, true, &stranded);
+  /* A stale socket file is removed, where asked, and the name bound
+   * once more: a failed bind leaves the socket unbound. */
+  if (failure == EADDRINUSE && unix_socket && replace && stranded == 0) {
+    failure = stale_removed(owned, &target, &stranded);
+    if (failure == 0 && stranded == 0) failure = reached(owned->fd, owned, &target, true, &stranded);
+  }
   /* The file the bind made, read back at once: a file of another kind
    * has taken its name already, and is not the socket's to remove. A
    * process that replaced it with a socket file in that moment would
@@ -563,7 +674,23 @@ COSMIC_SYSCALL(listen, 2) {
     released(owned);
     return STRANDED_ERROR(L, stranded);
   }
+  /* The mode is set before the socket listens, so no connection is
+   * made before it holds. */
+  if (failure == 0 && unix_socket && mode >= 0) failure = moded(owned, (mode_t)mode);
   if (failure == 0 && listen(owned->fd, backlog) != 0) failure = errno;
+  /* A listener that replaced a stale file reads its own back once it
+   * listens: another that replaced the name meanwhile, taking this one's
+   * file for stale before it listened, would leave it listening at no
+   * name, which fails here rather than serve nobody. */
+  if (failure == 0 && unix_socket && replace) {
+    struct stat now;
+    if (fstatat(owned->directory, owned->name, &now, AT_SYMLINK_NOFOLLOW) != 0) {
+      failure = errno == ENOENT ? EADDRINUSE : errno;
+    } else if (now.st_dev != owned->device || now.st_ino != owned->inode) {
+      owned->made = false;
+      failure = EADDRINUSE;
+    }
+  }
   if (failure != 0) {
     released(owned);
     return cosmic_fail(L, failure);

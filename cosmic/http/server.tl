@@ -177,6 +177,10 @@ local record Server
     --- [`cosmic.netstack`] stack's, to serve over a tunnel. One or the
     --- other of `listeners` and this names at least one.
     listening?: {Net.Acceptor}
+    --- How each of `listeners` and `clear` is listened at, as
+    --- [`Net.ServeSpec.listen`]: a private socket file is
+    --- `{ mode = 0x180, stale = "replace" }`.
+    listen?: Net.ListenOptions
     --- Handles one request, in the connection's task: see [`Server.serve`].
     handle: function(Request): Reply
     --- What a server takes on at most; a field left nil has its default.
@@ -344,7 +348,7 @@ local LINGER_NS <const> = Clock.seconds(1)
 local LINGER_BYTES <const> = 256 * KIB
 
 local SPEC_FIELDS <const>: {string:boolean} = {
-  listeners = true, listening = true, handle = true, limits = true, tls = true, clear = true, compress = true, timeout_ns = true, grace_ns = true,
+  listeners = true, listening = true, listen = true, handle = true, limits = true, tls = true, clear = true, compress = true, timeout_ns = true, grace_ns = true,
   idle_ns = true, head_ns = true, body_ns = true, on_ready = true, on_listen = true, on_start = true, on_end = true, on_stop = true,
   on_error = true, body_limit = true,
 }
@@ -1236,6 +1240,7 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
   local served, why = Net.serve{
     listeners = listeners,
     listening = spec.listening,
+    listen = spec.listen,
     serve = function(conn: Net.Conn) serve_conn(s, conn) end,
     limits = { connections = limits.connections or 256 },
     tls = spec.tls,

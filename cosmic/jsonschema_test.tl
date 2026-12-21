@@ -138,7 +138,23 @@ local function test_what_it_will_not_assert_is_refused()
   refused('{"multipleOf":0}', "above 0")
   refused('{"allOf":[]}', "at least one")
   refused('{"properties":{"a":{"$id":"https://example.com/a"}}}', "only at the schema's root", "/properties/a/$id")
-  refused('{"$anchor":"a"}', '"$anchor"')
+  refused('{"$anchor":"1a"}', "$anchor must be a name", "/$anchor")
+  refused('{"$ref":"#nowhere"}', "names no $anchor")
+  refused('{"$defs":{"a":{"$anchor":"x"},"b":{"$anchor":"x"}}}', 'is anchored at /$defs/a too', "/$defs/b/$anchor")
+  -- An anchor deeper than a definition is let through, and a $ref to it is refused.
+  refused('{"properties":{"p":{"$anchor":"deep"}},"$ref":"#deep"}', "names no $anchor")
+  refused('{"$anchor":"x","properties":{"p":{"$anchor":"x"}}}', 'is anchored at the root too', "/properties/p/$anchor")
+  -- A name anchored in a nested $defs would be what a validator's $ref finds too.
+  refused('{"$defs":{"a":{"$anchor":"x","type":"string"}},"properties":{"p":{"$ref":"#x"},' ..
+      '"q":{"$defs":{"z":{"$anchor":"x","type":"integer"}}}}}', "is anchored at /$defs/a too", "/properties/q/$defs/z/$anchor")
+  refused('{"$defs":{"a":{"$anchor":"x"},"b":{"definitions":{"z":{"$dynamicAnchor":"x"}}}}}', "is anchored at")
+  -- A property's name is no keyword: one named for data, or for $anchor, may hold a schema that anchors.
+  refused('{"$defs":{"a":{"$anchor":"x"}},"allOf":[{"properties":{"default":{"$anchor":"x"}}}]}', "is anchored at")
+  refused('{"$defs":{"a":{"$anchor":"x"}},"allOf":[{"properties":{"$anchor":{"$anchor":"x"}}}]}', "is anchored at")
+  holds('{"$defs":{"default":{"$anchor":"x","type":"string"}},"$ref":"#x"}', { '"s"' }, { "1" })
+  holds('{"$defs":{"a":{"type":"integer"}},"definitions":{"a":{"$anchor":"x","type":"string"}},"$ref":"#x"}',
+    { '"s"' }, { "1" })
+  holds('{"$defs":{"a/b~":{"$anchor":"x","type":"string"}},"$ref":"#x"}', { '"s"' }, { "1" })
   refused("1", "must be an object, true or false")
   assert(JsonSchema.compile(decoded('{"title":"t","description":"d","format":"email","x-mcp-header":"H",' ..
       '"default":1,"examples":[1],"$id":"https://example.com/s","$schema":"https://json-schema.org/draft/2020-12/schema"}')))
@@ -214,6 +230,11 @@ local function test_definitions_and_defs_are_apart()
   local _, escaped = JsonSchema.compile(decoded('{"definitions":{"a/b~":{"type":"thing"}}}'))
   assert(escaped ~= nil and escaped.path == "/definitions/a~1b~0/type", tostring(escaped and escaped.path))
   holds('{"definitions":{"a/b":{"type":"string"}},"$ref":"#/definitions/a~1b"}', { '"s"' }, { '1' })
+  -- A $ref to an anchor follows it, as a $ref to the definition or the root that holds it does.
+  holds('{"$defs":{"s":{"$anchor":"str","type":"string"}},"properties":{"a":{"$ref":"#str"}}}',
+    { '{"a":"x"}', '{}' }, { '{"a":1}' })
+  holds('{"$anchor":"top","type":"array","items":{"$ref":"#top"}}', { "[]", "[[]]" }, { "[1]" })
+  holds('{"$defs":{"s":{"$anchor":"unused","type":"string"}},"properties":{"p":{"$anchor":"deep"}}}', { "{}" }, {})
 end
 
 --- A schema whose branches double at each level ends with a failure, and so does one that leads back to itself

@@ -441,6 +441,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   end
   local ran, raised = pcall(function()
     local ok, why = Server.serve({
+      listen = opts.listen,
       listeners = listeners, listening = if opts.listening ~= nil then listening else nil end, clear = clear, limits = opts.limits, tls = tls, timeout_ns = opts.timeout_ns,
       idle_ns = opts.idle_ns, head_ns = opts.head_ns, body_ns = opts.body_ns, compress = opts.compress,
       grace_ns = opts.grace_ns or GRACE_NS, on_start = start, on_ready = ready, on_listen = opts.on_listen,

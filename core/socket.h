@@ -177,11 +177,13 @@ COSMIC_SYSCALL(interfaces, 0);
  * --- Makes a stream socket listening at an address. A unix one is a new socket file, the socket's to remove: a path already there, a stale socket file included, fails with EADDRINUSE and is left alone, and one whose name another file has taken before it could be read back fails with EEXIST and is left to that file. A TCP one fails with EADDRINUSE on a port a listener holds; on Linux it takes one left in TIME_WAIT (SO_REUSEADDR), where macOS refuses it until TIME_WAIT ends. A unix path too long to bind whole is bound from its directory, and raises where the process cannot return to its working directory after.
  * ---@param address Address where to listen
  * ---@param backlog integer how many connections may wait to be accepted, from 1
+ * ---@param mode? integer a unix socket file's permission bits, from 0 to 0777, set between the bind and the listen, so no connection is made before they hold; nil leaves the umask's. Linux checks them at each connect (write permission); POSIX leaves that to the system, so a directory others cannot search is the guard that holds everywhere. A sandbox needs the `fattr` calls for it. A TCP one ignores it
+ * ---@param replace? boolean whether a unix one takes the name of a stale socket file: where the bind finds a socket file at which nothing listens (a connect, made by its name from the directory the listener holds, is refused), it removes that file and binds once more, and reads its own file back once it listens. It fails with EADDRINUSE where the connect is not refused (a live server, which sees it end at once; on macOS one whose backlog is full is refused, and so reads as none, as a socket bound but not yet listening does everywhere), where the name became another file while it was asked, or where another took the name before this one listened; ENOTSOCK where the file is no socket file, a symlink included, which is never followed; and the connect's own errno otherwise (EACCES for a file whose bits refuse this user). Each file is left alone. A TCP one ignores it
  * ---@return Socket|nil socket the listening socket, or nil on failure
  * ---@return string error what went wrong, when socket is nil
  * ---@return integer errno the error number, when socket is nil
  */
-COSMIC_SYSCALL(listen, 2);
+COSMIC_SYSCALL(listen, 4);
 
 /*
  * --- Takes the next connection waiting on a listening descriptor, as a socket of its own, closed on exec and nonblocking.
@@ -352,6 +354,7 @@ COSMIC_SYSCALL(nameservers, 1);
  * ---@field ETIMEDOUT integer a `Lookup`'s `result` was asked before the lookup finished
  * ---@field EADDRINUSE integer an address taken: a socket file or port another has
  * ---@field ECONNREFUSED integer nothing listens at an address
+ * ---@field ENOTSOCK integer `listen` with `replace`: the file at a unix path is no socket file
  * ---@field EPROTO integer a descriptor batch was malformed, truncated, or held a different count
  * ---@field EPROTOTYPE integer a descriptor channel was not a stream socket
  * ---@field ENOTCONN integer `peer`: the socket is connected to nothing, as one its far side reset is on Linux (macOS fails with EINVAL for that)
@@ -367,6 +370,7 @@ COSMIC_CONSTANT(EINTR)
 COSMIC_CONSTANT(ETIMEDOUT)
 COSMIC_CONSTANT(EADDRINUSE)
 COSMIC_CONSTANT(ECONNREFUSED)
+COSMIC_CONSTANT(ENOTSOCK)
 COSMIC_CONSTANT(EPROTO)
 COSMIC_CONSTANT(EPROTOTYPE)
 COSMIC_CONSTANT(ENOTCONN)
