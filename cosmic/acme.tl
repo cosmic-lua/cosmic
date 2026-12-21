@@ -178,7 +178,8 @@ local record Acme
     cleanup?: function(challenge: Challenge)
   end
 
-  --- How [`Acme.Client.wait`] waits.
+  --- How [`Acme.Client.wait`] polls, and how long
+  --- [`Acme.Client.certificate`] asks again for a certificate not found.
   record WaitOptions
     --- The longest wait in all, in nanoseconds: 2 minutes when nil.
     timeout_ns?: integer
@@ -331,8 +332,12 @@ local record Acme
     --- Sends the DER certificate signing request `csr` to the order's
     --- `finalize` URL, and returns the order as it stands after.
     finalize: function(self: Client, order: Order, csr: string): (Order) | (nil, Failure)
-    --- The certificate chain at `url`, as PEM.
-    certificate: function(self: Client, url: string): (string) | (nil, Failure)
+    --- The certificate chain at `url`, as PEM. After a 404 problem the
+    --- URL is asked again, as [`wait`] polls, until the wait's time runs
+    --- out: just after an order is valid, a CA may not have its
+    --- certificate in every place yet (Let's Encrypt answers 404
+    --- "Certificate not found").
+    certificate: function(self: Client, url: string, opts?: WaitOptions): (string) | (nil, Failure)
     --- A certificate for the DNS names `names` under `opts.key`: the
     --- whole flow, as the module's doc says. Returns the chain as PEM,
     --- once its leaf is found to certify `opts.key` for exactly `names`.
@@ -820,6 +825,20 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     return got
   end
 
+  --- Pauses before a poll asks again, as `w` and `body`'s Retry-After
+  --- say: true, false once the wait that began at `started` is spent,
+  --- or nil and why the pause was cut short.
+  local function paused(w: Acme.WaitOptions, started: integer, body: Http.Body, doing: string):
+      (boolean) | (nil, Failure)
+    local left = (w.timeout_ns or Clock.minutes(2)) - (Clock.monotonic_ns() - started)
+    if left <= 0 then return false end
+    -- A Retry-After of 0 would poll without a pause.
+    local pause = math.min(math.max(retry_after(body) or w.interval_ns or Clock.seconds(2), Clock.ms(100)), left)
+    local slept, trouble = pause_for(pause)
+    if not slept then return nil, Failure.within(trouble, "acme: " .. doing) end
+    return true
+  end
+
   --- Sends `payload` (nil for POST-as-GET) to `url` as a JWS signed by
   --- the account key, under its account URL or, with `with_jwk`, its
   --- JWK. A badNonce refusal is sent again once, and a 429 again after
@@ -966,8 +985,6 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
 
     wait = function(_self: Acme.Client, url: string, wait_opts?: Acme.WaitOptions): (string) | (nil, Failure)
       local w = wait_opts or opts.wait or {}
-      local timeout = w.timeout_ns or Clock.minutes(2)
-      local interval = w.interval_ns or Clock.seconds(2)
       local started = Clock.monotonic_ns()
       while true do
         local object, body, why = post_object(url, nil, "poll")
@@ -977,14 +994,11 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
         end
         local status = field(object, "status")
         if status ~= "pending" and status ~= "processing" then return status end
-        local left = timeout - (Clock.monotonic_ns() - started)
-        if left <= 0 then
+        local again, trouble = paused(w, started, body, "poll")
+        if again == nil then return nil, trouble end
+        if not again then
           return nil, Failure.new(("acme: %s is still %s after the wait"):format(url, status))
         end
-        -- A Retry-After of 0 would poll without a pause.
-        local pause = math.min(math.max(retry_after(body) or interval, Clock.ms(100)), left)
-        local slept, trouble = pause_for(pause)
-        if not slept then return nil, Failure.within(trouble, "acme: poll") end
       end
     end,
 
@@ -994,9 +1008,24 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
       return read_order(order.url, object)
     end,
 
-    certificate = function(_self: Acme.Client, url: string): (string) | (nil, Failure)
-      local body, why = post(url, nil, "certificate")
-      if body == nil then return nil, why end
+    certificate = function(_self: Acme.Client, url: string, wait_opts?: Acme.WaitOptions): (string) | (nil, Failure)
+      local w = wait_opts or opts.wait or {}
+      local started = Clock.monotonic_ns()
+      local body: Http.Body
+      while true do
+        local got, why = post(url, nil, "certificate")
+        if got == nil then return nil, why end
+        body = got
+        -- Only the CA's own problem document: a proxy's page, or a URL
+        -- that is not the CA's, is no certificate on its way.
+        local kind = (body.headers["content-type"] or ""):lower()
+        if body.status ~= 404 or kind:find("application/problem+json", 1, true) == nil then
+          break
+        end
+        local again, trouble = paused(w, started, body, "certificate")
+        if again == nil then return nil, trouble end
+        if not again then break end
+      end
       if body.status // 100 ~= 2 then return nil, problem(body, "certificate") end
       if body.body:find("-----BEGIN CERTIFICATE-----", 1, true) == nil then
         return nil, Failure.new("acme: certificate: the server sent no PEM certificate")
@@ -1286,6 +1315,10 @@ function Acme.auto(opts: Acme.AutoOptions): Acme.Auto
     end
     local account, refused = session:account({ contact = opts.contact, terms_agreed = opts.terms_agreed })
     if account == nil then return nil, refused end
+    -- TODO: keep a valid order's URL (and its key) across a failed
+    -- certificate download, so a retry fetches that certificate instead
+    -- of ordering a duplicate (Let's Encrypt allows 5 a week); waits on a
+    -- 404 that outlasts Client.certificate's wait seen live.
     local key = opts.key or Key.generate("p256")
     local chain, why = session:issue(names, {
       key = key,
