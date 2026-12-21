@@ -34,6 +34,7 @@ local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Oauth = require("cosmic.oauth")
+local TsNode = require("cosmic.tailscale.node")
 local Url = require("cosmic.url")
 
 local record Admin
@@ -642,8 +643,8 @@ local function service_of(value: Json.Value): Admin.Service?
 end
 
 local function service_name(name: string): (string) | (nil, Failure)
-  if name:find("^svc:[a-z0-9][a-z0-9%-]*$") == nil then
-    return refuse("not a Service name, svc: and lower-case letters, digits and hyphens: " .. Oauth.clip(name, 80))
+  if not TsNode.service_name_ok(name) then
+    return refuse("not a Service name, svc: and a DNS label (svc:wiki): " .. Oauth.clip(name, 80))
   end
   return name
 end

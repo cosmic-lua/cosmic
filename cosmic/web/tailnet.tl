@@ -113,6 +113,7 @@ local Identities = require("cosmic.web.identity")
 local Request = require("cosmic.web.request")
 local Response = require("cosmic.web.response")
 local Tailscale = require("cosmic.tailscale")
+local TsNode = require("cosmic.tailscale.node")
 local sys = require("cosmic.sys")
 local type Tls = require("cosmic.tls")
 local Types = require("cosmic.web.types")
@@ -358,7 +359,7 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
   local service = o.service
   if service ~= nil then
     if named == nil then error("web: tailnet: service needs socket", 2) end
-    if not Tailscale.service_name_ok(service) then
+    if not TsNode.service_name_ok(service) then
       error("web: tailnet: service must be a Service's name (svc:hub)", 2)
     end
   end

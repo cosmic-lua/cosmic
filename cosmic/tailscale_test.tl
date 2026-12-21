@@ -262,17 +262,6 @@ local function test_whois_at_a_service_asks_for_its_capabilities(tmp: string)
   assert(new == "db.tail1234.ts.net hub=true\nfalse true\n", new)
 end
 
---- A Service's name is `svc:` and one DNS label.
-local function test_service_names_are_svc_and_a_label()
-  for _, name in ipairs({ "svc:hub", "svc:a", "svc:web-2", "svc:" .. string.rep("a", 63) }) do
-    assert(Tailscale.service_name_ok(name), name)
-  end
-  for _, name in ipairs({ "hub", "svc:", "svc:-hub", "svc:hub-", "svc:a.b", "svc:a b", "svc:a/b",
-      "svc:" .. string.rep("a", 64), "SVC:hub", "tag:hub" }) do
-    assert(not Tailscale.service_name_ok(name), name)
-  end
-end
-
 --- The status lists this node and its peers in order of name, with the
 --- users by id, Go's zero time read as none and a null list as empty.
 local function test_status_answers_the_node_and_its_peers_in_order(tmp: string)
