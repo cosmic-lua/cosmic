@@ -155,11 +155,7 @@ end
 
 local function test_the_program_is_the_first_word_no_option_claims()
   local function slot(words: {string}): integer?
-    local argv: mut {string} = { "sandbox" }
-    for _, word in ipairs(words) do
-      argv[#argv + 1] = word
-    end
-    return sandbox.program_slot(argv)
+    return sandbox.program_slot(bare_fixture.argv("sandbox", words))
   end
   assert(slot({ "ls", "-l" }) == 2)
   assert(slot({ "--grant", "/a", "--tmp", "ls", "--help" }) == 5)
@@ -260,10 +256,7 @@ end
 --- Runs the verb on `words` with the relay's client stood in for: the words
 --- it was given, or nil when it was not run, and the verb's status.
 local function client_of(words: {string}): {string}?, integer
-  local argv: mut {string} = { "sandbox" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
+  local argv = bare_fixture.argv("sandbox", words)
   local given: support.Cell<{string}> = {}
   local started: support.Cell<boolean> = { value = false }
   local code = sandbox.run(argv, {

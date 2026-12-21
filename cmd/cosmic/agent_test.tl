@@ -34,7 +34,6 @@ local scratch = agent_fixture.scratch
 local sent = agent_fixture.sent
 local text_reply = agent_fixture.text_reply
 
---- What a run printed, and its exit status.
 -- The directory that stands in for HOME, and holds the data and cache
 -- directories under it: each test's own, made as it starts.
 local home = ""
