@@ -572,13 +572,19 @@ local function test_an_ordinary_header_is_sent()
   assert(sent:find("\r\nX-Fine: a normal value\r\n", 1, true) ~= nil, sent)
 end
 
--- A header whose value is empty, or only spaces and tabs, is sent with an empty value: curl takes "Name:" as
--- dropping the header, so it goes as "Name;".
+-- A header whose value is empty, or only spaces and tabs, is sent with an empty value; one curl adds itself is
+-- sent with none, curl's own value removed.
 local function test_a_header_with_an_empty_value_is_sent()
   for _, value in ipairs({ "", " ", "\t " }) do
-    local _, _, sent = fetch({ reply("200 OK", "") }, { timeout_ns = Clock.seconds(60), headers = { ["X-Empty"] = value } })
-    assert(sent:find("\r\nX%-Empty:%s*\r\n") ~= nil, string.format("%q: %s", value, sent))
+    local _, _, sent = fetch({ reply("200 OK", "") }, { timeout_ns = Clock.seconds(60),
+      headers = { ["X-Empty"] = value, ["user-agent"] = value, Accept = value } })
+    assert(sent:find("\r\nX%-Empty:\r\n") ~= nil, string.format("%q: %s", value, sent))
+    assert(sent:lower():find("user-agent", 1, true) == nil and sent:find("Accept", 1, true) == nil,
+      string.format("%q: %s", value, sent))
   end
+  local _, _, posted = fetch({ reply("200 OK", "") }, { timeout_ns = Clock.seconds(60), method = "POST",
+    body = string.rep("A", 2000000), headers = { Expect = "", ["Content-Type"] = "" } })
+  assert(posted:find("Expect", 1, true) == nil and posted:find("Content-Type", 1, true) == nil, posted)
 end
 
 local function test_a_request_without_a_user_agent_sends_cosmic()
