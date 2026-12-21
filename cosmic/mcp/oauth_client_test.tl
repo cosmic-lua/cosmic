@@ -73,6 +73,9 @@ local record Seen
   mut forbid?: boolean
   --- The status the authorization server metadata comes with in place of 200.
   mut metadata_status?: integer
+  --- The `resource` of protected resource metadata served at the origin's well-known URL alone, in place of the
+  --- endpoint's own; a challenge then names no metadata, and the client is to ask for tokens for this resource.
+  mut root_resource?: string
 end
 
 local function json_reply(status: integer, value: {string: Json.Value}): HttpServer.Reply
@@ -119,13 +122,30 @@ local function serving(base: string, seen: Seen): function(HttpServer.Request): 
       end
       return json_reply(200, doc)
     end
+    local root = seen.root_resource
+    if root ~= nil and req.path == "/.well-known/oauth-protected-resource" then
+      return json_reply(200, { resource = root, authorization_servers = { base } })
+    end
+    if root ~= nil and req.path == "/.well-known/oauth-protected-resource/mcp" then
+      return json_reply(404, { error = "none" })
+    end
+    if root ~= nil and req.path == "/mcp" then
+      local reply = mcp(req)
+      local headers = reply.headers
+      local said = if headers ~= nil then headers["WWW-Authenticate"] else nil end
+      if reply.status == 401 and said is string then
+        local bare = said:gsub('resource_metadata="[^"]*",?%s*', "")
+        return { status = 401, headers = { ["WWW-Authenticate"] = bare }, body = "" }
+      end
+      return reply
+    end
     if req.path == "/mcp" and seen.forbid == true then
       return { status = 403, headers = { ["WWW-Authenticate"] = 'Bearer error="invalid_token"' }, body = "" }
     end
     if req.path == "/authorize" then
       local q = assert(Url.decode_query(req.query))
       assert(Url.query_first(q, "code_challenge_method") == "S256" and Url.query_first(q, "client_id") == "test-client")
-      assert(Url.query_first(q, "resource") == resource, "the client asks for this endpoint's tokens")
+      assert(Url.query_first(q, "resource") == (seen.root_resource or resource), "the client asks for this endpoint's tokens")
       local redirect = assert(Url.query_first(q, "redirect_uri"))
       assert(redirect:find("^http://127%.0%.0%.1:%d+/callback$") ~= nil, redirect)
       local code = "code-" .. tostring(seen.signins)
@@ -141,7 +161,7 @@ local function serving(base: string, seen: Seen): function(HttpServer.Request): 
       local body = assert(Stream.read_up_to(req.body, 65536))
       local form = assert(Url.decode_query(body))
       local kind = Url.query_first(form, "grant_type")
-      assert(Url.query_first(form, "resource") == resource)
+      assert(Url.query_first(form, "resource") == (seen.root_resource or resource))
       if kind == "authorization_code" then
         local grant = codes[Url.query_first(form, "code") or ""]
         if grant == nil then return json_reply(400, { error = "invalid_grant" }) end
@@ -332,6 +352,36 @@ end
 --- Metadata that sends the client to an endpoint that is not https off this machine, or to one with a user or a
 --- fragment, is refused before the person is shown anything; so is a 403 that does not ask for more scope, where a
 --- sign-in would not help.
+--- Metadata at the origin's well-known URL names the origin: the client signs in and refreshes for that resource,
+--- as the metadata names it. A resource that is not the endpoint, nor a part of it ending at a `/`, is refused.
+local function test_a_client_takes_the_origin_as_the_resource_of_root_metadata()
+  local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
+  local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
+    no_s256 = false, refuse_refreshed = false }
+  assert(HttpServer.serving({
+    handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    seen.root_resource = base
+    handle = serving(base, seen)
+    local opened: mut {integer} = { 0 }
+    local session = client(base .. "/mcp", opened)
+    local said = assert(session:call("read", {}))
+    assert(assert(said.content[1]).text == "read for ada")
+    assert(opened[1] == 1 and seen.signins == 1)
+    for _, token in ipairs(seen.issued) do
+      seen.revoked[token] = true
+    end
+    local _ = assert(session:call("read", {}))
+    assert(seen.refreshes == 1 and opened[1] == 1, "the refresh asks for the metadata's resource too")
+    for _, other in ipairs({ base .. "/m", base .. "/mcp/x", "http://127.0.0.1:1", base .. "/mc" }) do
+      seen.root_resource = other
+      local none, why = client(base .. "/mcp", { 0 }):call("read", {})
+      assert(none == nil and why.message:find("is for", 1, true) ~= nil, other .. ": " .. tostring(why))
+    end
+  end))
+end
+
 local function test_a_client_refuses_unsafe_endpoints_and_a_plain_403()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
