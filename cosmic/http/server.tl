@@ -991,12 +991,15 @@ local function exchange(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
   conn:set_timeout(s.timeout_ns)
   -- The reply is built inside the protected call, as its date is read there.
   local function send_reply(to: Net.Conn): wire.Sent
+    local function span(data: string, from: integer, last: integer): (true) | (nil, Failure)
+      return to:write_span(data, from, last)
+    end
     return wire.send(to, {
       status = given.status, headers = given.headers, body = given.body,
       length = given.length,
       close = close, method = head.method, version = head.version,
       date = now_date(),
-    })
+    }, span)
   end
   -- While a stream that lasts as long as its client is sent, a task waits
   -- for the client to go and closes the Reader then, which ends a read

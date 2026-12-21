@@ -292,3 +292,20 @@ local function test_a_server_names_what_it_bound_and_serves_two_tcp_listeners()
   assert(bound[1].port ~= bound[2].port)
   assert(table.concat(answers, ",") == "TCP,TCP", table.concat(answers, ","))
 end
+
+--- `write_span` sends bytes `from` through `to` of a string, the empty
+--- span included, and raises at a span outside it.
+local function test_write_span_sends_a_span_of_a_string()
+  local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local client <close> = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
+  local accepted <close> = assert(server:accept())
+  assert(client:write_span("abcdef", 2, 4))
+  assert(client:write_span("abcdef", 4, 3))
+  assert(client:write_span("abcdef", 6, 6))
+  Test.raises(function() local _, _ = client:write_span("abcdef", 0, 2) end, "span")
+  Test.raises(function() local _, _ = client:write_span("abcdef", 3, 7) end, "span")
+  Test.raises(function() local _, _ = client:write_span("abcdef", 4, 2) end, "span")
+  assert(client:shutdown("write"))
+  local got = assert(Stream.read_all(accepted))
+  assert(got == "bcdf", got)
+end
