@@ -1060,9 +1060,16 @@ end
 --- A connection to `t`, secured where it is https, or nil and why.
 local function dialed(t: Target, opts: Derp.Options, timeout_ns: integer): (Net.Conn) | (nil, Failure)
   local deadline = Clock.monotonic_ns() + timeout_ns
+  if t.port < 1 or t.port > 65535 then
+    return nil, Failure.new("derp: the server's port " .. tostring(t.port) .. " is not from 1 to 65535")
+  end
   local addresses: {string}
-  if opts.address ~= nil then
-    addresses = { opts.address }
+  local given = opts.address
+  if given ~= nil then
+    if Ip.address(given) == nil then
+      return nil, Failure.new("derp: opts.address " .. given .. " is not a numeric IPv4 or IPv6 address")
+    end
+    addresses = { given }
   else
     local listed, why = addresses_of(t, timeout_ns)
     if listed == nil then return nil, why end
@@ -1074,12 +1081,12 @@ local function dialed(t: Target, opts: Derp.Options, timeout_ns: integer): (Net.
     local made, why = tls_for(t, opts.tls)
     if made == nil then return nil, why end
     tls = made
-    -- An IP address as the host is verified against the certificate's
-    -- own addresses, where no cert name is given.
-    name = t.cert_name or (if Ip.address(t.host) == nil then t.host else nil end)
+    -- Nil verifies the host: an IP address against the certificate's
+    -- own addresses.
+    name = t.cert_name
   end
   local conn, why = Net.dial(t.host, t.port,
-    { addresses = addresses, tls = tls, server_name = name, timeout_ns = left(deadline) })
+    { addresses = addresses, tls = tls, server_name = name, timeout_ns = timeout_ns, connect_ns = left(deadline) })
   if conn == nil then return nil, Failure.within(why, "derp") end
   local hash = t.cert_sha256
   if hash ~= nil then

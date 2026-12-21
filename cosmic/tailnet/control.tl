@@ -309,6 +309,9 @@ end
 --- A connection to `host` at `attempt`, over TLS for https: its
 --- addresses raced as [`Net.dial`] does, all within the timeout.
 local function dial(host: string, attempt: Attempt, opts: Control.Options): (Net.Conn) | (nil, Failure)
+  if attempt.port < 1 or attempt.port > 65535 then
+    return nil, refuse("the server's port " .. tostring(attempt.port) .. " is not from 1 to 65535")
+  end
   local client: Tls.Client? = nil
   if attempt.scheme == "https" then
     local given = opts.tls
@@ -319,7 +322,9 @@ local function dial(host: string, attempt: Attempt, opts: Control.Options): (Net
     end
     client = given
   end
-  return Net.dial(host, attempt.port, { timeout_ns = opts.timeout_ns or Clock.seconds(30), tls = client })
+  local conn, why = Net.dial(host, attempt.port, { timeout_ns = opts.timeout_ns or Clock.seconds(30), tls = client })
+  if conn == nil then return nil, Failure.within(why, "tailnet.control") end
+  return conn
 end
 
 --- What a one-off HTTP/1.1 exchange returns: the response and the

@@ -14,6 +14,13 @@ local sys = require("cosmic.sys")
 --- second address of it, at the same port as one at 127.0.0.1.
 Test.policy{ loopback = { "127.0.0.1", "127.0.0.2" } }
 
+--- Closes what `held` holds.
+local function close_all(held: {function()})
+  for _, close in ipairs(held) do
+    close()
+  end
+end
+
 --- A listener at 127.0.0.1 whose backlog is full, no one accepting, so
 --- that a connection to it gets no reply, as Linux leaves one; `held`
 --- gets the closers of what it opened. Skips where the kernel resets
@@ -27,19 +34,14 @@ local function silent_or_skip(held: mut {function()}): Net.Address
   for _ = 1, 16 do
     local conn, why = Net.connect(server.address, { timeout_ns = Clock.ms(50) })
     if conn == nil then
-      assert(why.message:find(Poll.TIMEOUT, 1, true) ~= nil, why.message)
-      return server.address
+      if why.message:find(Poll.TIMEOUT, 1, true) ~= nil then return server.address end
+      break
     end
     held[#held + 1] = function() local _, _ = conn:close() end
   end
-  error("a backlog of 1 took 16 connections")
-end
-
---- Closes what `held` holds.
-local function close_all(held: {function()})
-  for _, close in ipairs(held) do
-    close()
-  end
+  close_all(held)
+  Test.skip("this kernel answers a connection past a full backlog (tcp_abort_on_overflow, say)")
+  return server.address
 end
 
 --- An address that does not answer costs one attempt delay, not the
@@ -54,6 +56,7 @@ local function test_an_address_that_does_not_answer_costs_one_attempt_delay()
     addresses = { "127.0.0.1", "127.0.0.2" }, attempt_delay_ns = Clock.ms(50), timeout_ns = Clock.seconds(20) }))
   local took = Clock.monotonic_ns() - began
   assert(took < Clock.seconds(5), "the dial waited " .. tostring(took // Clock.ms(1)) .. " ms")
+  assert(took >= Clock.ms(50), "the second address was started before the attempt delay")
   local accepted <close> = assert(live:accept())
   assert(conn:write("ping"))
   assert(conn:shutdown("write"))
@@ -196,4 +199,32 @@ local function test_the_families_are_tried_in_turn()
   local p = tostring(port)
   local first, second, third = why.message:match("^dial%.example%.test:" .. p .. ": ([^:]+): [^;]+; (::1): [^;]+; ([^:]+): ")
   assert(first == "127.0.0.2" and second == "::1" and third == "127.0.0.1", why.message)
+end
+
+--- With no timeout, the attempt delay running out is no failure: the
+--- next address is started and wins.
+local function test_with_no_timeout_the_next_address_still_wins()
+  local held: mut {function()} = {}
+  local silent = silent_or_skip(held)
+  local port = assert(silent.port)
+  local live <close> = assert(Net.listen(Net.tcp("127.0.0.2", port), { timeout_ns = Clock.seconds(5) }))
+  local conn, why = Net.dial("dial.example.test", port,
+    { addresses = { "127.0.0.1", "127.0.0.2" }, attempt_delay_ns = Clock.ms(20) })
+  assert(conn ~= nil, tostring(why))
+  assert(conn:close())
+  local accepted <close> = assert(live:accept())
+  assert(accepted:close())
+  close_all(held)
+end
+
+--- `connect_ns` bounds the lookup and the race in place of `timeout_ns`.
+local function test_connect_ns_bounds_the_race()
+  local held: mut {function()} = {}
+  local silent = silent_or_skip(held)
+  local port = assert(silent.port)
+  local began = Clock.monotonic_ns()
+  local conn, why = Net.dial("127.0.0.1", port, { timeout_ns = Clock.seconds(30), connect_ns = Clock.ms(100) })
+  assert(conn == nil and why.kind == "timeout", tostring(why))
+  assert(Clock.monotonic_ns() - began < Clock.seconds(10), "connect_ns did not bound the race")
+  close_all(held)
 end
