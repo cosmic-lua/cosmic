@@ -157,9 +157,11 @@ function agent_fixture.api(replies: {Json.Value}): Api
   local headers: mut {{string: string}} = {}
   local function send(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
     assert(opts.method == "POST" and url == "https://api.test/v1/messages", url)
-    local body = assert(Json.decode_object(opts.body or ""))
+    local given = opts.body
+    local text = if given is string then given else "" end
+    local body = assert(Json.decode_object(text))
     sent[#sent + 1] = body
-    bodies[#bodies + 1] = opts.body or ""
+    bodies[#bodies + 1] = text
     headers[#headers + 1] = opts.headers or {}
     local reply = texts[#sent]
     if reply == nil then return nil, Failure.new("no more replies") end
