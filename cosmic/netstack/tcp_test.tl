@@ -607,8 +607,8 @@ end
 --- A hand-made peer's connection from A, port 5000, to stack B's
 --- listener at 80, window scaling on: B, the Net.Conn B accepted, and
 --- the sequence number at the start of the peer's data.
-local function handshaken(receive_bytes?: integer): Netstack.Stack, Net.Conn, integer
-  local b = assert(Netstack.new({ addresses = { B4, B6 }, seed = 2, receive_bytes = receive_bytes }))
+local function handshaken(receive_bytes?: integer, clock?: function(): integer): Netstack.Stack, Net.Conn, integer
+  local b = assert(Netstack.new({ addresses = { B4, B6 }, seed = 2, receive_bytes = receive_bytes, clock = clock }))
   local listener = assert(b:listen(80))
   local options = string.pack(">BBI2BBBB", 2, 4, 1460, 1, 3, 3, 7)
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, "", options))
@@ -1115,6 +1115,85 @@ local function test_a_reset_inside_the_window_in_syn_received_draws_an_ack()
   b:input(raw(A4, B4, 5000, 80, 1001, 0, tcp.RST, 0, ""))
   assert(count(b) == 0 and listener.pending == 0)
   local _, _ = listener:close()
+end
+
+--- RFC 5961 7: resets flooded inside the window draw one challenge
+--- ACK each half second, not one each.
+local function test_challenge_acks_are_rate_limited()
+  local now: mut {integer} = { 1000000000 }
+  local b = assert(Netstack.new({
+    addresses = { B4 }, seed = 2, clock = function(): integer return now[1]! end,
+  }))
+  local listener = assert(b:listen(80))
+  b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
+  assert(#segments(b:packets()) == 1)
+  -- The peer's SYN sent again draws its SYN-ACK once a half second.
+  now[1] = now[1]! + 500000000
+  for _ = 1, 1000 do
+    b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
+  end
+  local synacks = segments(b:packets())
+  assert(#synacks == 1 and synacks[1]!.flags == tcp.SYN | tcp.ACK, tostring(#synacks))
+  now[1] = now[1]! + 500000000
+  for _ = 1, 1000 do
+    b:input(raw(A4, B4, 5000, 80, 1011, 0, tcp.RST, 0, ""))
+  end
+  local answers = segments(b:packets())
+  assert(#answers == 1 and answers[1]!.flags == tcp.ACK, tostring(#answers))
+  now[1] = now[1]! + 500000000
+  b:input(raw(A4, B4, 5000, 80, 1011, 0, tcp.RST, 0, ""))
+  b:input(raw(A4, B4, 5000, 80, 1011, 0, tcp.RST, 0, ""))
+  assert(#segments(b:packets()) == 1)
+  assert(only_tcb(b).state == "SYN-RECEIVED")
+  local _, _ = listener:close()
+end
+
+--- Floods of SYNs in and outside the window, ACKs too old, ACKs of what
+--- was never sent and bare ACKs outside the window each draw one ACK a
+--- half second from a connection; data or a FIN sent again draws one
+--- each time.
+local function test_acks_no_data_drew_are_rate_limited()
+  local now: mut {integer} = { 1000000000 }
+  local b, _conn, first = handshaken(nil, function(): integer return now[1]! end)
+  local tcb = only_tcb(b)
+  local una = tcb.snd_una
+  local floods: {string: function(i: integer): string} = {
+    syn = function(i: integer): string
+      return raw(A4, B4, 5000, 80, 900000 + i, 0, tcp.SYN, 65535, "")
+    end,
+    syn_in = function(i: integer): string
+      return raw(A4, B4, 5000, 80, first + i, 0, tcp.SYN, 65535, "")
+    end,
+    old_ack = function(_i: integer): string
+      return raw(A4, B4, 5000, 80, first, una - tcb.max_snd_wnd - 10, tcp.ACK, 65535, "x")
+    end,
+    unsent_ack = function(_i: integer): string
+      return raw(A4, B4, 5000, 80, first, una + 100000, tcp.ACK, 65535, "x")
+    end,
+    stale_ack = function(_i: integer): string
+      return raw(A4, B4, 5000, 80, first - 5000, una, tcp.ACK, 65535, "")
+    end,
+  }
+  for _, name in ipairs({ "syn", "syn_in", "old_ack", "unsent_ack", "stale_ack" }) do
+    now[1] = now[1]! + 500000000
+    for i = 1, 1000 do
+      b:input(floods[name]!(i))
+    end
+    local answers = segments(b:packets())
+    assert(#answers == 1 and answers[1]!.flags == tcp.ACK, name .. ": " .. tostring(#answers))
+  end
+  assert(only_tcb(b).state == "ESTABLISHED")
+  -- Data before the window, its ACK lost, is answered every time.
+  b:input(raw(A4, B4, 5000, 80, first, una, tcp.ACK, 65535, "data"))
+  local _ = b:packets()
+  for _ = 1, 3 do
+    b:input(raw(A4, B4, 5000, 80, first, una, tcp.ACK, 65535, "data"))
+  end
+  assert(#segments(b:packets()) == 3)
+  for _ = 1, 3 do
+    b:input(raw(A4, B4, 5000, 80, first, una, tcp.ACK | tcp.FIN, 65535, ""))
+  end
+  assert(#segments(b:packets()) == 3)
 end
 
 --- TIME-WAITs entered 10 ms apart each end one TIME-WAIT after it began,
