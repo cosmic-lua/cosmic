@@ -613,8 +613,11 @@ local class Node is WebTailnet.Node
   mut reported_home: integer
   --- Internal: whether a report to control is running.
   mut reporting: boolean
-  --- Internal: whether another report is owed once it ends.
-  mut report_again: boolean
+  --- Internal: whether control has yet to take a report of what the
+  --- node now is.
+  mut report_owed: boolean
+  --- Internal: what wakes a report that waits to try again.
+  mut report_notifier?: Poll.Notifier
   --- Internal: whether the last map says the node is tagged.
   mut tagged: boolean
   --- Internal: whether the services changed since control was told.
@@ -988,6 +991,7 @@ local class Node is WebTailnet.Node
         client = self.client
       end
       if client ~= nil then
+        if self.report_owed then self:report() end
         local opts = self:map_options(nil, function(map: ControlMap.NetMap)
           if not map.self.expired and not self:expiry_passed(map) then wait = RETRY_FIRST_NS end
           self:apply(map)
@@ -1007,30 +1011,47 @@ local class Node is WebTailnet.Node
     end
   end
 
-  --- Internal: tells control the endpoints and home region, once at a
-  --- time, again where they changed meanwhile.
+  --- Internal: tells control the endpoints, home region and services,
+  --- one update at a time, again where they change meanwhile. One that
+  --- fails is tried again with backoff. With no connection to control,
+  --- the report stays owed, and [`polling`] sends it once it has
+  --- connected. Control reads none of these from the poll itself.
   function report(self)
+    self.report_owed = true
     if self.reporting then
-      self.report_again = true
+      local notifier = self.report_notifier
+      if notifier ~= nil then notifier:notify_all() end
       return
     end
+    if self.client == nil then return end
     self.reporting = true
     self:spawn(function()
-      repeat
-        self.report_again = false
+      local notifier = Poll.notifier()
+      self.report_notifier = notifier
+      local wait = RETRY_FIRST_NS
+      while self.report_owed and not self.closed do
         local client = self.client
-        if client ~= nil then
-          local home = self.home_derp
-          local opts = self:map_options(Clock.seconds(30))
-          local ok, why = client:update(opts)
-          if ok ~= nil then
+        if client == nil then break end
+        self.report_owed = false
+        local home = self.home_derp
+        local ok, why = client:update(self:map_options(Clock.seconds(30)))
+        if ok ~= nil then
+          wait = RETRY_FIRST_NS
+          -- A client replaced meanwhile spoke for an old key or session.
+          if self.client == client then
             self.reported_home = home
             self.ready:wake()
-          elseif why.kind ~= "cancelled" then
-            self.log("telling control the endpoints: " .. why.message)
           end
+        else
+          self.report_owed = true
+          if why.kind == "cancelled" then break end
+          self.log("telling control the endpoints: " .. why.message)
+          local slept, why2 = notifier:wait(wait)
+          if slept == nil and why2.kind == "cancelled" then break end
+          wait = math.min(wait * 2, RETRY_MOST_NS)
         end
-      until not self.report_again or self.closed
+      end
+      self.report_notifier = nil
       self.reporting = false
     end)
   end
@@ -1106,8 +1127,8 @@ local class Node is WebTailnet.Node
   end
 
   --- Internal: notes that a listener of `name` at `port` opened (or,
-  --- with `open` false, closed), for control to be told: by the map
-  --- poll's request before the node is up, by [`telling_services`] after.
+  --- with `open` false, closed), for control to be told, once the
+  --- node is up, by [`telling_services`].
   function advertise(self, name: string, port: integer, open: boolean)
     local ports: mut {integer: boolean} = self.services[name] or {}
     if open then ports[port] = true else ports[port] = nil end
@@ -1816,7 +1837,7 @@ function Tailnet.new(opts: Options): Node
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
     device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, by_address = {}, derp_text = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0,
-    expiry_task = nil, expiry_armed = 0, reporting = false, report_again = false, listeners = {}, services = {},
+    expiry_task = nil, expiry_armed = 0, reporting = false, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     services_changed = false, services_notifier = nil, tagged = false,
     owned = setmetatable({}, { __mode = "k" }), tasks = {},
     ready = { set = {} }, failure = nil, closed = false, started = false,
