@@ -243,6 +243,15 @@ local function test_only_what_may_mend_is_tried_again(tmp: string)
     return { status = body.status, headers = body.headers, body = (body.body:gsub("http%-01", "other-01")) }, ""
   end
   assert(not again("offer", other, "offers no http-01 challenge"))
+  -- The same for a second name, once the first's challenge is presented.
+  local second = answering("/none", 500)
+  local asked = second.request
+  second.request = function(m: string, url: string, o: Http.RequestOptions): Http.Body?, string
+    local body, why = asked(m, url, o)
+    if body == nil or body.body:find('"other.test"', 1, true) == nil then return body, why end
+    return { status = body.status, headers = body.headers, body = (body.body:gsub("http%-01", "other-01")) }, ""
+  end
+  assert(not again("second", second, "offers no http-01 challenge for other.test", { "localhost", "other.test" }))
 
   local function hooked(present: function(c: Acme.Challenge): (true) | (nil, Failure)): boolean
     local auto = Acme.auto({
@@ -256,6 +265,9 @@ local function test_only_what_may_mend_is_tried_again(tmp: string)
     return nil, Failure.new("the zone is busy")
   end))
   assert(not hooked(function(_: Acme.Challenge): (true) | (nil, Failure) error("a bug") end))
+  assert(not hooked(function(_: Acme.Challenge): (true) | (nil, Failure)
+    return nil, Failure.coded("not this node's name", 403)
+  end))
 end
 
 --- A request as a server hands it over, for the handler alone.

@@ -280,9 +280,10 @@ local record Acme
     --- one Certs loads from it.
     source: Tls.Source
     --- `certs`' [`Tls.CertsOptions.again`]: true where the last load of
-    --- `source` failed as a later one may not: the CA did not answer, or
+    --- `source` failed in a way a later one may not: the CA did not answer, or
     --- answered 429 or a server error, a check of a name failed or did
-    --- not end in time, or `dns.present` returned why. False for what the
+    --- not end in time, or `dns.present` failed other than by a 4xx
+    --- refusal. False for what the
     --- CA refused outright, and what failed here, such as an account key
     --- in `dir` that cannot be read.
     again: function(): boolean
@@ -1164,15 +1165,28 @@ end
 --- Whether an issue that ended at the CA's response `body` may succeed
 --- later: a 429, a server error or a nonce it did not take; or an order
 --- or authorization that will not become valid, or has not yet, a
---- `pending` one only where a check was asked for (`presented`).
-local function may_pass(body: Http.Body, presented: boolean): boolean
+--- `pending` authorization only where one of its challenges, by token,
+--- is in `presented`.
+local function may_pass(body: Http.Body, presented: {string: boolean}): boolean
   if body.status == 429 or body.status >= 500 or is_bad_nonce(body) then return true end
   if body.status // 100 ~= 2 then return false end
   local object, _ = Json.decode_object(body.body)
   if object == nil then return false end
   local status = field(object, "status")
-  return status == "invalid" or status == "expired" or status == "deactivated" or status == "processing" or
-    (status == "pending" and presented)
+  if status == "pending" then
+    for _, challenge in ipairs(objects_at(object, "challenges")) do
+      if presented[field(challenge, "token")] == true then return true end
+    end
+    return false
+  end
+  return status == "invalid" or status == "expired" or status == "deactivated" or status == "processing"
+end
+
+--- Whether a `dns.present` that failed for `why` may succeed later: any
+--- failure but a refusal coded 4xx, other than 408 and 429.
+local function may_publish(why: Failure): boolean
+  local code = why.code
+  return code == nil or code < 400 or code >= 500 or code == 408 or code == 429
 end
 
 --- The host of a Host header, its port and an IPv6 address's brackets
@@ -1200,10 +1214,10 @@ end
 ---
 --- The server listens before it first loads the certificate, and its
 --- `clear` listener serves the check while the CA makes it, so a first
---- start with an empty `dir` issues one in place. Where that fails as a
---- later try may not ([`Acme.Auto.again`]), `on_error` is told and the
---- server tries again, a minute later and then ever less often. A certificate is
---- renewed a third of its life before it expires, as [`cosmic.tls`]
+--- start with an empty `dir` issues one in place. Where that fails in a
+--- way a later try may not ([`Acme.Auto.again`]), `on_error` is told
+--- and the server tries again, a minute later and then less often, at
+--- most an hour apart. A certificate is renewed a third of its life before it expires, as [`cosmic.tls`]
 --- says. A restart takes the certificate in `dir` where it names
 --- every one of `names`; a change of `names` issues another. One
 --- process at a time uses a `dir`. Raises on options out of shape, among
@@ -1240,8 +1254,8 @@ function Acme.auto(opts: Acme.AutoOptions): Acme.Auto
   -- What `again` says: set by the last thing asked outside this process,
   -- so what fails here after a plain answer is not tried again.
   local passing = false
-  -- Whether this issue has presented a challenge.
-  local presented = false
+  -- The tokens of the challenges this issue has presented.
+  local presented: mut {string: boolean} = {}
   local send: Acme.Request = opts.request or default_request
   local function request(method: string, url: string, o: Http.RequestOptions): Http.Body?, string
     passing = false
@@ -1256,7 +1270,7 @@ function Acme.auto(opts: Acme.AutoOptions): Acme.Auto
 
   local function issued(): (Tls.Pair) | (nil, Failure)
     passing = false
-    presented = false
+    presented = {}
     local made, unmade = Fs.mkdirs(dir, OWNER_DIR)
     if not made then return nil, Failure.new("acme: " .. tostring(unmade)) end
     local session = client
@@ -1282,13 +1296,13 @@ function Acme.auto(opts: Acme.AutoOptions): Acme.Auto
           passing = false
           local published, unpublished = dns.present(c)
           if not published then
-            passing = true
+            passing = may_publish(unpublished)
             return nil, unpublished
           end
-          presented = true
+          presented[c.token] = true
           return true
         end
-        presented = true
+        presented[c.token] = true
         pending[c.path] = c.key_authorization
         return true
       end,
