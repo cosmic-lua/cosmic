@@ -306,21 +306,9 @@ local function authority(host: string, port: integer, scheme: string): string
   return name .. ":" .. tostring(port)
 end
 
---- A connection to `host` at `attempt`, over TLS for https.
+--- A connection to `host` at `attempt`, over TLS for https: its
+--- addresses raced as [`Net.dial`] does, all within the timeout.
 local function dial(host: string, attempt: Attempt, opts: Control.Options): (Net.Conn) | (nil, Failure)
-  local timeout = opts.timeout_ns or Clock.seconds(30)
-  local addresses: {string}
-  if host:match("^[%d.]+$") ~= nil or host:find(":", 1, true) ~= nil then
-    addresses = { host }
-  else
-    local found, why = Net.resolve(host, { timeout_ns = timeout })
-    if found == nil then return nil, why end
-    local list: mut {string} = {}
-    for _, r in ipairs(found) do
-      list[#list + 1] = r.address
-    end
-    addresses = list
-  end
   local client: Tls.Client? = nil
   if attempt.scheme == "https" then
     local given = opts.tls
@@ -331,14 +319,7 @@ local function dial(host: string, attempt: Attempt, opts: Control.Options): (Net
     end
     client = given
   end
-  local last: Failure = refuse("no address of " .. host)
-  for _, address in ipairs(addresses) do
-    local conn, why = Net.connect(Net.tcp(address, attempt.port),
-      { timeout_ns = timeout, tls = client, server_name = if client ~= nil then host else nil end })
-    if conn ~= nil then return conn end
-    last = why
-  end
-  return nil, last
+  return Net.dial(host, attempt.port, { timeout_ns = opts.timeout_ns or Clock.seconds(30), tls = client })
 end
 
 --- What a one-off HTTP/1.1 exchange returns: the response and the

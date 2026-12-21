@@ -777,44 +777,52 @@ function Poll.milliseconds(timeout_ns: integer?): integer
   return Clock.ceil(timeout_ns, MS)
 end
 
---- Waits for `fd` to have `events` through the run's task, or, for a
---- caller that is none, by holding the thread in [`sys.poll`] until a
---- signal the innermost guard caught and has not read ends it. A signal
---- that ends [`sys.poll`] early with nothing ready and is not the
---- guard's leaves it waiting.
-local function wait_on(fd: integer, events: integer, timeout_ns: integer?,
-                       what: string): boolean, string
-  Poll.checked_ns(timeout_ns, "poll", "timeout_ns", 3)
-  checked_fd(fd, "fd", 3)
-  checked_events(events, "events", 3)
-  local task = waiting_task(what, 3)
-  if task ~= nil then
-    return park(task, { task = task, fd = fd, events = events }, timeout_ns)
-  end
+--- Holds the thread in [`sys.poll`] until one of `fds` has its mask of
+--- `masks`, `timeout_ns` passes, or a signal the innermost guard caught
+--- and has not read ends the wait: the events each descriptor had, by
+--- its place, or nil and why ([`Poll.TIMEOUT`], [`Poll.INTERRUPTED`],
+--- or why the poll failed). A signal that ends [`sys.poll`] early with
+--- nothing ready and is not the guard's leaves it waiting.
+local function held_wait(fds: {integer}, masks: {integer}, timeout_ns: integer?): {integer}?, string
   local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
-  -- Outside a task, the wait also ends at a signal the innermost guard
-  -- caught, as the core's own waits do: the guards' wake pipe wakes it.
+  -- The wait also ends at a signal the innermost guard caught, as the
+  -- core's own waits do: the guards' wake pipe wakes it.
   -- While a run is going -- a task that cannot yield, a coroutine of its
   -- own inside one, a run closing its tasks -- this must not drain that
   -- pipe: a task waiting on it (`g:wait`) would lose its wake. Where
   -- bytes are left in it that tell of no new signal, it then polls the
-  -- descriptor alone in slices and asks between them.
+  -- descriptors alone in slices and asks between them.
   local drains = ongoing.loop == nil
   local sliced = false
+  local count = #fds
   while true do
-    if process.child_signal_caught() then return false, Poll.INTERRUPTED end
+    if process.child_signal_caught() then return nil, Poll.INTERRUPTED end
     local wake_fd = if sliced then -1 else process.child_signal_fd() end
     local left = Clock.left(deadline)
     local ms = Poll.milliseconds(left)
     if sliced and process.child_signal_fd() >= 0 and (ms < 0 or ms > SIGNAL_SLICE_MS) then
       ms = SIGNAL_SLICE_MS
     end
-    local fds, masks: {integer}, {integer} = { fd }, { events }
-    if wake_fd >= 0 then fds, masks = { fd, wake_fd }, { events, sys.POLLIN } end
-    local revents, trouble = sys.poll(fds, masks, ms)
-    if revents == nil then return false, trouble end
-    if revents[1] ~= 0 then return true, "" end
-    if wake_fd >= 0 and (revents[2] or 0) ~= 0 and not process.child_signal_caught() then
+    local polled, polled_masks = fds, masks
+    if wake_fd >= 0 then
+      local with, with_masks: mut {integer}, mut {integer} = {}, {}
+      for place, fd in ipairs(fds) do
+        with[#with + 1], with_masks[#with_masks + 1] = fd, Array.at(masks, place)
+      end
+      with[#with + 1], with_masks[#with_masks + 1] = wake_fd, sys.POLLIN
+      polled, polled_masks = with, with_masks
+    end
+    local revents, trouble = sys.poll(polled, polled_masks, ms)
+    if revents == nil then return nil, trouble end
+    local had: mut {integer} = {}
+    local any = false
+    for place = 1, count do
+      local happened = revents[place] or 0
+      had[place] = happened
+      if happened ~= 0 then any = true end
+    end
+    if any then return had, "" end
+    if wake_fd >= 0 and (revents[count + 1] or 0) ~= 0 and not process.child_signal_caught() then
       -- Bytes of a signal already read: emptied where no task can be
       -- waiting on them, and otherwise left, waiting in slices.
       if drains then
@@ -826,8 +834,24 @@ local function wait_on(fd: integer, events: integer, timeout_ns: integer?,
         sliced = true
       end
     end
-    if deadline ~= nil and Clock.monotonic_ns() >= deadline then return false, Poll.TIMEOUT end
+    if deadline ~= nil and Clock.monotonic_ns() >= deadline then return nil, Poll.TIMEOUT end
   end
+end
+
+--- Waits for `fd` to have `events` through the run's task, or, for a
+--- caller that is none, by [`held_wait`].
+local function wait_on(fd: integer, events: integer, timeout_ns: integer?,
+                       what: string): boolean, string
+  Poll.checked_ns(timeout_ns, "poll", "timeout_ns", 3)
+  checked_fd(fd, "fd", 3)
+  checked_events(events, "events", 3)
+  local task = waiting_task(what, 3)
+  if task ~= nil then
+    return park(task, { task = task, fd = fd, events = events }, timeout_ns)
+  end
+  local had, why = held_wait({ fd }, { events }, timeout_ns)
+  if had == nil then return false, why end
+  return true, ""
 end
 
 --- Waits until `fd` has any of `events` ([`sys.POLLIN`], [`sys.POLLOUT`])
@@ -938,6 +962,50 @@ function Poll.ready(fds: {integer}, events: {integer}, timeout_ns?: integer): ({
   for place = 1, #watched do
     local answer = answers[place] or 0
     had[#had + 1] = answer
+  end
+  return had
+end
+
+--- [`Poll.wait`] on several descriptors: waits until any of `fds` is
+--- ready for its mask of `events` ([`sys.POLLIN`], [`sys.POLLOUT`]), at
+--- most `timeout_ns` nanoseconds (no limit when nil), and returns the
+--- events each descriptor had, by its place, as [`Poll.ready`] does.
+--- It fails as [`Poll.wait`] does: of kind "timeout" once `timeout_ns`
+--- passes, "cancelled" once the task is cancelled, and, for a caller
+--- that is no task, "cancelled" with [`Poll.INTERRUPTED`] once the
+--- innermost open [`Signal.guard`] has caught a signal it has not read.
+--- So a caller racing several sockets -- [`Net.dial`] -- stops at a
+--- signal as one waiting on a single socket does. In a `<close>` handler
+--- of a task the run is ending it raises, as [`Poll.wait`] does; a
+--- cleanup that must wait there calls [`Poll.ready`].
+---
+---     local had = assert(Poll.wait_any({ a, b }, { sys.POLLIN, sys.POLLIN }, Clock.seconds(1)))
+---     if had[2] ~= 0 then print("b is ready") end
+function Poll.wait_any(fds: {integer}, events: {integer}, timeout_ns?: integer): ({integer}) | (nil, Failure)
+  Poll.checked_ns(timeout_ns, "poll", "timeout_ns", 2)
+  if #fds == 0 or #events ~= #fds then
+    error("poll: Poll.wait_any takes one or more descriptors, and events for each", 2)
+  end
+  local watched, masks: mut {integer}, mut {integer} = {}, {}
+  for i, fd in ipairs(fds) do
+    local mask = events[i]
+    checked_fd(fd, "fds[" .. tostring(i) .. "]", 2)
+    checked_events(mask, "events[" .. tostring(i) .. "]", 2)
+    watched[#watched + 1], masks[#masks + 1] = fd, assert(mask)
+  end
+  local task = waiting_task("Poll.wait_any", 2)
+  if task == nil then
+    local had, why = held_wait(watched, masks, timeout_ns)
+    if had == nil then return nil, Failure.of_words(why) end
+    return had
+  end
+  local answers: mut {integer: integer} = {}
+  local ok, why = park(task,
+    { task = task, fds = watched, masks = masks, answers = answers }, timeout_ns)
+  if not ok then return nil, Failure.of_words(why) end
+  local had: mut {integer} = {}
+  for place = 1, #watched do
+    had[#had + 1] = answers[place] or 0
   end
   return had
 end
