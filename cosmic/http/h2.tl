@@ -294,6 +294,10 @@ local SETTINGS_MAX_HEADER_LIST_SIZE <const> = h2_rules.MAX_HEADER_LIST_SIZE
 
 local START_WINDOW <const> = h2_rules.START_WINDOW
 local START_FRAME_SIZE <const> = h2_rules.START_FRAME_SIZE
+--- The largest frame this client takes (SETTINGS_MAX_FRAME_SIZE): a
+--- server sends a body in fewer frames, each costing less than its
+--- bytes, so a bulk read runs several times faster than at the 16 KiB
+--- every peer starts with.
 local READ_FRAME_SIZE <const> = 256 * 1024
 local MOST_FRAME_SIZE <const> = h2_rules.MOST_FRAME_SIZE
 local MOST_WINDOW <const> = h2_rules.MOST_WINDOW
@@ -1020,6 +1024,11 @@ local function on_headers_frame(c: Connection, f: H2.Frame): Fault?
   c.block_parts = { payload:sub(from, #payload - pad) }
   c.block_size = HEAD_BYTES + #payload
   c.block_ends = f.flags & H2.END_STREAM ~= 0
+  -- The same bound as a CONTINUATION's: frames may be as large as
+  -- READ_FRAME_SIZE, past what a small header list allows.
+  if c.block_size > 2 * c.max_list + START_FRAME_SIZE then
+    return fault(H2.ENHANCE_YOUR_CALM, "a header block is past " .. String.counted(2 * c.max_list + START_FRAME_SIZE, "byte"))
+  end
   if f.flags & H2.END_HEADERS ~= 0 then return end_block(c) end
   return nil
 end

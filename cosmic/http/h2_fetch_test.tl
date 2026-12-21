@@ -124,3 +124,68 @@ local function test_open_outside_a_run_says_where_it_runs()
   assert(why.message:find("in a task of Poll.run", 1, true) ~= nil, why.message)
   assert(not Poll.in_task())
 end
+
+local function test_a_redirect_to_another_origin_drops_credentials_and_refuses_a_body()
+  local seen: mut {string} = {}
+  local said = serving(function(req: Server.Request): Server.Reply
+    local line = req.path .. " " .. tostring(req.headers["host"]) .. " " .. tostring(req.headers["authorization"]) ..
+      " " .. tostring(req.headers["accept"])
+    seen[#seen + 1] = line
+    if req.path == "/same" then return { status = 302, headers = { ["Location"] = "/end" } } end
+    if req.path == "/away" or req.path == "/keep" then
+      local port = (assert(req.headers["host"]):match(":(%d+)$"))
+      return { status = if req.path == "/away" then 302 else 307 end,
+        headers = { ["Location"] = "http://localhost:" .. tostring(port) .. "/end" } }
+    end
+    return { status = 200 }
+  end, function(base: string)
+    local headers = { Authorization = "Bearer x", Accept = "text/plain" }
+    assert(Http.get(base .. "/same", { timeout_ns = TIMEOUT, version = "2", headers = headers }))
+    assert(Http.get(base .. "/away", { timeout_ns = TIMEOUT, version = "2", headers = headers }))
+    local got, why = Http.request("PUT", base .. "/keep", { timeout_ns = TIMEOUT, version = "2", body = "secret" })
+    assert(got == nil)
+    assert(why.message:find("would send the body again", 1, true) ~= nil, why.message)
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+  local host = (assert(seen[1]):match("^/same (%S+)"))
+  assert(seen[2] == "/end " .. host! .. " Bearer x text/plain", seen[2])
+  assert(seen[4] == "/end " .. host!:gsub("127%.0%.0%.1", "localhost") .. " nil text/plain", seen[4])
+  assert(#seen == 5, table.concat(seen, "\n"))
+end
+
+local function test_decompress_asks_for_a_compressed_body()
+  local asked = ""
+  local said = serving(function(req: Server.Request): Server.Reply
+    asked = tostring(req.headers["accept-encoding"])
+    return { status = 200, body = "plain" }
+  end, function(base: string)
+    local got = assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", decompress = true }))
+    assert(got.body == "plain", got.body)
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+  assert(asked == "zstd, gzip, deflate", asked)
+end
+
+local function test_a_short_connect_limit_does_not_limit_the_wait_for_the_response()
+  local said = serving(function(_: Server.Request): Server.Reply
+    assert(Clock.sleep(Clock.ms(300)))
+    return { status = 200, body = "late" }
+  end, function(base: string)
+    local got = assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", connect_timeout_ns = Clock.ms(50) }))
+    assert(got.body == "late", got.body)
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_body_read_to_its_end_unclosed_holds_no_task()
+  local began = Clock.monotonic_ns()
+  local said = serving(function(_: Server.Request): Server.Reply
+    return { status = 200, body = "all" }
+  end, function(base: string)
+    -- Never closed: the run ends only once no task of the client is left.
+    local response = assert(Http.open(base .. "/", { timeout_ns = Clock.seconds(30), version = "2" }))
+    assert(assert(Stream.read_all(response)) == "all")
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+  assert(Clock.monotonic_ns() - began < Clock.seconds(10), "the run waited for the response's timer")
+end

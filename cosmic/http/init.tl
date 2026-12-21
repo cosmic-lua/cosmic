@@ -449,11 +449,13 @@ local record Http
     --- through [`cosmic.http.h2`] with no curl: TLS that must choose
     --- `h2` by ALPN for https, and HTTP/2 from the first byte (h2c, prior
     --- knowledge) for http. Version 2 opens one connection per request,
-    --- sends through no proxy (a set proxy variable fails a request off
-    --- this machine), and refuses `via`, `script`, `retry`, `pace`,
-    --- `low_speed_bytes` and `low_speed_ns`. [`Http.open`] with it runs
-    --- in a task of [`Poll.run`]; [`Http.get`] and [`Http.request`]
-    --- start a run where they are called outside one.
+    --- and closes it at the body's end. It sends through no proxy: a set
+    --- proxy variable (`no_proxy` is not read) fails a request to a host
+    --- off this machine, a loopback relay's too. It refuses `via`,
+    --- `script`, `retry`, `pace`, `low_speed_bytes`, `low_speed_ns` and
+    --- user info in the URL. [`Http.open`] and [`Http.download`] with
+    --- it run in a task of [`Poll.run`]; [`Http.get`] and
+    --- [`Http.request`] start a run where they are called outside one.
     version?: Version
   end
 
@@ -1171,6 +1173,18 @@ local function stated(opts: Http.Options)
   if absent(opts) then
     error("http: opts is required, with timeout_ns: how long the whole request may take", 3)
   end
+  -- core/http.c checks these for curl; version 2 never reaches it.
+  local protocols = opts.redirect_protocols
+  if opts.version == "2" and protocols ~= nil then
+    if #protocols == 0 then
+      error("http: opts.redirect_protocols is empty; follow = false takes no redirect", 3)
+    end
+    for _, scheme in ipairs(protocols) do
+      if scheme ~= "http" and scheme ~= "https" then
+        error(("http: opts.redirect_protocols takes \"http\" and \"https\", not %q"):format(scheme), 3)
+      end
+    end
+  end
 end
 
 --- The failure of a response whose status is 400 or more, for
@@ -1204,6 +1218,7 @@ local function opened_h2(url: string, opts: Http.Options, sent: Sent?): (Respons
     headers = opts.headers, follow = opts.follow, max_redirects = opts.max_redirects,
     redirect_protocols = opts.redirect_protocols, connect_timeout_ns = opts.connect_timeout_ns,
     timeout_ns = opts.timeout_ns, classical = opts.classical, roots = opts.roots, ca = opts.ca, pin = opts.pin,
+    decompress = opts.decompress,
   })
   if got == nil then return nil, why end
   local response: Response = {

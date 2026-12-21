@@ -45,6 +45,8 @@ local record H2Fetch
     ca?: string
     --- As [`Http.Options.pin`].
     pin?: string | {string}
+    --- As [`Http.Options.decompress`]: asks for a compressed body.
+    decompress?: boolean
   end
 
   --- What [`H2Fetch.open`] returns: the final response's status,
@@ -68,6 +70,16 @@ local OWN <const>: {string: boolean} = {
   ["content-type"] = true, ["expect"] = true, ["proxy-authorization"] = true, ["proxy-connection"] = true,
   ["user-agent"] = true,
 }
+
+--- The fields a hop to another origin keeps (`if-*` too): any other
+--- might be a credential, as [`Http.Options`] says.
+local CROSS_ORIGIN_KEPT <const>: {string: boolean} = {
+  ["accept"] = true, ["accept-encoding"] = true, ["accept-language"] = true, ["cache-control"] = true,
+  ["content-length"] = true, ["content-type"] = true, ["range"] = true, ["user-agent"] = true,
+}
+
+--- What `decompress` asks for, as the curl path does.
+local ACCEPTED <const> = "zstd, gzip, deflate"
 
 --- Fields that are HTTP/1.1's alone, which HTTP/2 refuses (RFC 9113 8.2.2).
 local CONNECTION_SPECIFIC <const>: {string: boolean} = {
@@ -99,16 +111,25 @@ local class Body is Stream.Reader
       end
       return nil, why
     end
+    -- At the end the connection and the timer go, so a caller that does
+    -- not close holds no task of the run open.
+    if chunk == false then self:release() end
     return chunk
+  end
+
+  --- Ends the timer and the connection; the body read so far stays.
+  function release(self)
+    local timer = self.timer
+    self.timer = nil
+    if timer ~= nil then timer:cancel() end
+    local _, _ = self.client:close()
   end
 
   function close(self): (true) | (nil, Failure)
     if self.closed then return true end
     self.closed = true
-    local timer = self.timer
-    if timer ~= nil then timer:cancel() end
     local _, _ = self.response:close()
-    local _, _ = self.client:close()
+    self:release()
     return true
   end
 end
@@ -132,6 +153,11 @@ local function path_of(parts: Url.Parts): string
   return path
 end
 
+--- The origin of `parts`: scheme, host and port.
+local function origin_of(parts: Url.Parts): string
+  return parts.scheme .. "://" .. authority_of(parts)
+end
+
 --- `parts` as a URL again, without user info or fragment.
 local function shown(parts: Url.Parts): string
   return parts.scheme .. "://" .. authority_of(parts) .. path_of(parts)
@@ -147,7 +173,7 @@ local function proxied(): string?
 end
 
 --- The addresses to try for `host`: itself where it is numeric.
-local function addresses_of(host: string, deadline: integer): ({string}) | (nil, Failure)
+local function addresses_of(host: string, deadline: integer?): ({string}) | (nil, Failure)
   if host:match("^[%d.]+$") ~= nil or host:find(":", 1, true) ~= nil then return { host } end
   local found, why = Net.resolve(host, { timeout_ns = Clock.left(deadline) })
   if found == nil then return nil, why end
@@ -163,7 +189,7 @@ end
 --- done. Fails where the server's ALPN chose anything but h2.
 -- TODO: race the addresses (Happy Eyeballs) once Net.dial lands; one at
 -- a time, each with the whole connect limit, waits out a dead first one.
-local function connect(parts: Url.Parts, opts: H2Fetch.Options, deadline: integer): (Net.Conn) | (nil, Failure)
+local function connect(parts: Url.Parts, opts: H2Fetch.Options, deadline: integer?): (Net.Conn) | (nil, Failure)
   local addresses, why = addresses_of(parts.host, deadline)
   if addresses == nil then return nil, why end
   local client: Tls.Client? = nil
@@ -182,6 +208,9 @@ local function connect(parts: Url.Parts, opts: H2Fetch.Options, deadline: intege
       server_name = if client ~= nil then parts.host else nil end,
     })
     if conn ~= nil then
+      -- The connect limit given above is also the connection's read
+      -- limit; the request's own deadline bounds the reads instead.
+      conn:set_timeout(nil)
       if client ~= nil then
         local info = conn:tls()
         if info == nil or info.alpn ~= "h2" then
@@ -200,14 +229,20 @@ end
 --- The request's header fields: lowercase, the connection-specific
 --- dropped, an empty one the request adds itself dropped, a User-Agent
 --- and a body's Content-Type added as curl adds them.
-local function fields_of(given: {string:string}?, body: string?): (mut {string:string}) | (nil, Failure)
+local function fields_of(given: {string:string}?, body: string?, decompress: boolean): (mut {string:string}) | (nil, Failure)
   local out: mut {string:string} = {}
   local named: mut {string: boolean} = {}
   for name, value in pairs(given or {}) do
     local lower = name:lower()
     local ok, why = Fields.sendable(name, value)
     if not ok then return nil, Failure.new(why) end
+    if named[lower] ~= nil then
+      return nil, Failure.new(("http: opts.headers names %s twice, in two cases"):format(lower))
+    end
     named[lower] = true
+    if lower == "te" and value:lower() ~= "trailers" then
+      return nil, Failure.new("http: HTTP/2 sends a TE of \"trailers\" alone")
+    end
     if CONNECTION_SPECIFIC[lower] == true then
       if lower ~= "connection" or value ~= "" then
         return nil, Failure.new(("http: %s is HTTP/1.1's alone and HTTP/2 does not send it"):format(name))
@@ -217,6 +252,7 @@ local function fields_of(given: {string:string}?, body: string?): (mut {string:s
     end
   end
   if named["user-agent"] == nil then out["user-agent"] = "cosmic" end
+  if decompress and named["accept-encoding"] == nil then out["accept-encoding"] = ACCEPTED end
   if body ~= nil and named["content-type"] == nil then
     out["content-type"] = "application/x-www-form-urlencoded"
   end
@@ -241,8 +277,13 @@ end
 --- One exchange on a fresh connection.
 local function exchange(parts: Url.Parts, method: string, body: string?, fields: {string:string},
                         opts: H2Fetch.Options, deadline: integer?): (Exchanged) | (nil, Failure)
-  local connect_deadline = Clock.monotonic_ns() + (opts.connect_timeout_ns or CONNECT_NS)
-  if deadline ~= nil and deadline < connect_deadline then connect_deadline = deadline end
+  local limit = opts.connect_timeout_ns or CONNECT_NS
+  -- 0 turns the connect limit off, as on the curl path: the request's
+  -- deadline alone bounds it.
+  local connect_deadline: integer? = if limit > 0 then Clock.monotonic_ns() + limit else nil end
+  if deadline ~= nil and (connect_deadline == nil or deadline < connect_deadline) then
+    connect_deadline = deadline
+  end
   local conn, why = connect(parts, opts, connect_deadline)
   if conn == nil then return nil, why end
   local client = H2.client(conn, conn)
@@ -263,21 +304,25 @@ end
 function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.Options): (H2Fetch.Opened) | (nil, Failure)
   if not Poll.in_task() then
     return nil, Failure.new("http: opts.version \"2\" opens a response in a task of Poll.run; " ..
-        "Http.get and Http.request run one of their own")
+        "Http.get and Http.request run one of their own; Http.open and Http.download do not")
   end
   local parts, bad = Url.parse(url)
   if parts == nil then return nil, bad end
   if parts.scheme ~= "https" and parts.scheme ~= "http" then
     return nil, Failure.new("http: opts.version \"2\" takes http and https URLs, not " .. parts.scheme)
   end
+  if parts.userinfo ~= nil then
+    return nil, Failure.new("http: opts.version \"2\" sends no user info from the URL yet; send an Authorization header")
+  end
   local deadline: integer? = if opts.timeout_ns >= 0 then Clock.monotonic_ns() + opts.timeout_ns else nil end
   local follow = opts.follow ~= false
   local most = opts.max_redirects or 10
   local allowed: mut {string: boolean} = {}
+  -- [`cosmic.http`] checked the list's entries at its caller.
   for _, scheme in ipairs(opts.redirect_protocols or (if parts.scheme == "https" then { "https" } else { "http", "https" } end)) do
-    allowed[scheme:lower()] = true
+    allowed[scheme] = true
   end
-  local fields, unsendable = fields_of(opts.headers, body)
+  local fields, unsendable = fields_of(opts.headers, body, opts.decompress == true)
   if fields == nil then return nil, unsendable end
   local hops = 0
   while true do
@@ -306,9 +351,23 @@ function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.
         return nil, Failure.new(("http: a redirect to %s, a scheme opts.redirect_protocols does not allow")
             :format(next_parts.scheme))
       end
+      local before = parts
       parts = next_parts
+      local had = body
       method, body = redirected(status, method, body)
-      if body == nil then fields["content-type"] = nil end
+      if had ~= nil and body == nil then
+        fields["content-type"] = nil
+        fields["content-length"] = nil
+      end
+      if origin_of(before) ~= origin_of(parts) then
+        if body ~= nil then
+          return nil, Failure.new(("http: a %d to another origin, %s, would send the body again; " ..
+            "follow = false and follow Location yourself"):format(status, origin_of(parts)))
+        end
+        for name in pairs(fields) do
+          if CROSS_ORIGIN_KEPT[name] ~= true and name:sub(1, 3) ~= "if-" then fields[name] = nil end
+        end
+      end
     else
       local reader: Body = { response = r, client = client, timer = nil, timed_out = false, closed = false, skip = nil }
       if deadline ~= nil then
