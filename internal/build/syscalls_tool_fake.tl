@@ -119,7 +119,9 @@ local cases: {string:function({string}): integer} = {
     end
     return 0
   end,
-  swap = function(words: {string}): integer return Steps.swap(words[1]!, words[2]!, words[3]!, words[4]!) end,
+  swap = function(words: {string}): integer
+    return Steps.swap(words[1]!, words[2]!, words[3]!, words[4]!)
+  end,
   -- Until file `words[3]` is there: moves directory `words[1]` aside to
   -- `words[2]` and back, as a program writing beneath a grant may while
   -- a sandbox starts.

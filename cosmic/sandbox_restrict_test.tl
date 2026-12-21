@@ -409,13 +409,13 @@ end
 --- writing above it swaps it for a link to another directory while the
 --- restriction is made, after its file was read: the walk meets the
 --- link by the grant's name, and the grant's own walk ends at the file
---- read or fails. Without that, a nested grant's rule landed beneath
---- the link's target while the writer's stayed on its own directory.
---- (A link there when the writer's file is read is the policy's own
---- name, which every walk follows alike: the writer's rule lands on its
---- target too.) The writer is spelled relative, unclean and absolute;
---- the child reads a file of the link's target beneath the nested grant's
---- name and one beside it.
+--- read or fails, so a nested grant's rule never lands beneath the
+--- link's target while the writer's stays on its own directory. (A link
+--- there when the writer's file is read is the policy's own name, which
+--- every walk follows alike: the writer's rule lands on its target too.)
+--- The writer is spelled relative, unclean, absolute and through a link
+--- above it; the child reads a file of the link's target beneath the
+--- nested grant's name and one beside it.
 local function test_a_writer_swapped_for_a_link_is_never_followed(tmp: string)
   local real = assert(sys.realpath(tmp))
   local granted, secret = real .. "/w", real .. "/secret"
@@ -425,6 +425,7 @@ local function test_a_writer_swapped_for_a_link_is_never_followed(tmp: string)
   assert(Fs.write(secret .. "/d/sub/inside", "secret\n"))
   assert(Fs.write(secret .. "/beside", "secret\n"))
   local inside, beside = secret .. "/d/sub/inside", secret .. "/beside"
+  assert(sys.symlink(real, real .. "/via"))
   local probe = assert(Fake.build(tmp .. "/fake", "internal.build.sandbox_restrict_fake"))
   local function restrict(writer: string): string
     local result = assert(Child.run({ probe, "restrict-reads", real, writer, granted .. "/d/sub", inside, beside },
@@ -443,7 +444,7 @@ local function test_a_writer_swapped_for_a_link_is_never_followed(tmp: string)
   -- restrictions held besides; the swapping program is stopped whatever
   -- a restriction does.
   local looped, trouble_looping = pcall(function()
-    local spellings <const> = { "w", "w/", "./w", real .. "/w", real .. "//w" }
+    local spellings <const> = { "w", "w/", "./w", real .. "/w", real .. "//w", real .. "/via/w" }
     local turn = 0
     while leaked == "" and (met == 0 or ran < 50) and Clock.monotonic_ns() < deadline do
       turn = turn + 1
@@ -462,7 +463,7 @@ local function test_a_writer_swapped_for_a_link_is_never_followed(tmp: string)
   assert(looped, tostring(trouble_looping))
   assert(leaked == "", "a nested rule landed beneath a link swapped in: " .. leaked)
   assert(ended.code == 0, "the swapping program failed")
-  assert(met > 0, "no restriction met the swap (" .. tostring(ran) .. " held)")
+  assert(met > 0 and ran > 0, "the swap met " .. tostring(met) .. " restrictions and " .. tostring(ran) .. " held")
 end
 
 --- [`Sandbox.held`] names a restriction's caps beside its paths, so a

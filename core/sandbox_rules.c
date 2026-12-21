@@ -1059,6 +1059,8 @@ int cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsig
   const char *cwd = NULL;
   size_t text_room = 0;
   for (int j = 0; j < count; j++) {
+    /* A writer's is named again through its parent's real path. */
+    if ((flags[j] & mask) != 0) text_room += PATH_MAX + strlen(paths[j]) + 2;
     if (clean_absolute(paths[j])) continue;
     if (paths[j][0] != '/' && cwd == NULL) cwd = getcwd(cwd_text, sizeof cwd_text);
     text_room += (paths[j][0] != '/' && cwd != NULL ? strlen(cwd) : 0) + strlen(paths[j]) + 2;
@@ -1079,6 +1081,23 @@ int cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsig
     } else if (clean_name(paths[j], cwd, text + text_used, text_room - text_used)) {
       name = text + text_used;
       text_used += strlen(name) + 1;
+    }
+    const char *base = name != NULL ? strrchr(name, '/') : NULL;
+    if (writes && base != NULL && base[1] != '\0') {
+      /* A writer's last name is where a link may be swapped in for it,
+       * and a walk reaches that name by the real path of its parent:
+       * named so, a link above it (/home to /var/home) spells it alike. */
+      char parent[PATH_MAX], real[PATH_MAX];
+      size_t length = (size_t)(base - name);
+      memcpy(parent, name, length);
+      parent[length] = '\0';
+      if (realpath(length == 0 ? "/" : parent, real) != NULL &&
+          strlen(real) + strlen(base) < text_room - text_used) {
+        char *spelled = text + text_used;
+        snprintf(spelled, text_room - text_used, "%s%s", strcmp(real, "/") == 0 ? "" : real, base);
+        text_used += strlen(spelled) + 1;
+        name = spelled;
+      }
     }
     if (name != NULL)
       named[names++] = (struct grant_writer){ .index = j, .writes = writes, .name = name };
@@ -1269,11 +1288,19 @@ static bool system_link (int dir, const struct stat *st) {
  *   walk leaves only through links, each checked again; a second such
  *   absolute link before the first's grant is reached is refused.
  *
+ * A link at the name of another grant that writes, beneath no writer, is
+ * beneath that grant: that grant's directory was swapped for it since its
+ * file was read, or the grant names a link. Its target has no `..` and,
+ * relative or absolute, passes through the file read for that grant.
+ *
  * Any other fails with ELOOP; `refused` (room for PATH_MAX, or NULL)
  * names the link, and `*above` the grant it is beneath. A grant is
  * met at its root's file or path, or as the walk enters a mount that
  * shows a directory beneath it ([`grant_mounts`]). A `..` in the
- * path itself fails so too: a policy's clean paths never hold one.
+ * path itself fails so too: a policy's clean paths never hold one. A
+ * walk that ends at a file other than the one read for the grant
+ * ([`cosmic_grant_writers`]) fails with ESTALE: the path was replaced
+ * since, and the rule would land on another file.
  * Grants in one directory share their walk to it: `cache`, where not
  * NULL, keeps the directory of the last absolute path walked with no
  * link, and the next grant in that same directory starts there.
@@ -1466,36 +1493,6 @@ int cosmic_grant_open (const char *const *paths, const struct grant_set *set, in
       errno = number;
       return -1;
     }
-    if (S_ISLNK(st.st_mode) && !way.held) {
-      /* A link at the name of a grant that writes: that grant's directory
-       * was swapped for it since [`cosmic_grant_writers`] read its file,
-       * or the grant names a link. Either way the walk is beneath that
-       * grant only where the link leads to the file read, followed whole
-       * and held by its descriptor; else the link is refused, as one
-       * planted beneath it would be. */
-      char link_name[PATH_MAX];
-      snprintf(link_name, sizeof link_name, "%s/%s", walked_length == 0 ? "" : walked, name);
-      int writer = named_writer(set, i, link_name);
-      if (writer >= 0) {
-        close(next);
-        const struct grant_file *file = &set->by_index[writer];
-        int through = openat(dir, name, O_PATH | O_CLOEXEC);
-        struct stat reached;
-        number = through < 0 ? (errno != 0 ? errno : EIO) : fstat(through, &reached) != 0 ? errno : 0;
-        if (number == 0 && (!file->known || reached.st_dev != file->dev || reached.st_ino != file->ino))
-          number = ELOOP;
-        if (number != 0) {
-          if (through >= 0) close(through);
-          if (refused != NULL) memcpy(refused, link_name, strlen(link_name) + 1);
-          *above = writer;
-          close(dir);
-          errno = number;
-          return -1;
-        }
-        next = through;
-        st = reached;
-      }
-    }
     if (S_ISLNK(st.st_mode)) {
       char target[PATH_MAX];
       ssize_t got = readlinkat(next, "", target, sizeof target - 1);
@@ -1508,14 +1505,31 @@ int cosmic_grant_open (const char *const *paths, const struct grant_set *set, in
       }
       target[got] = '\0';
       bool absolute = target[0] == '/';
+      char link_name[PATH_MAX];
+      if (snprintf(link_name, sizeof link_name, "%s/%s", walked_length == 0 ? "" : walked, name) >=
+          (int)sizeof link_name) {
+        close(dir);
+        errno = ENAMETOOLONG;
+        return -1;
+      }
+      /* A link at the name of a grant that writes, beneath no other: that
+       * grant's directory was swapped for it since [`cosmic_grant_writers`]
+       * read its file, or the grant names a link. The walk is beneath
+       * that grant, and its target is to lead to the file read for it. */
+      int writer = way.held ? -1 : named_writer(set, i, link_name);
+      if (writer >= 0) {
+        way.held = true;
+        way.granted = true;
+        way.index = writer;
+        way.dev = set->by_index[writer].known ? set->by_index[writer].dev : 0;
+        way.ino = set->by_index[writer].known ? set->by_index[writer].ino : 0;
+      }
       /* Loose: a link on the way to the grants, beneath none, or the
        * system's beneath a grant that writes nothing. */
       bool loose = !way.held && (!way.granted || system_link(dir, &st));
       bool inside = loose || !climbs(target);
-      char link_name[PATH_MAX];
-      snprintf(link_name, sizeof link_name, "%s/%s", walked_length == 0 ? "" : walked, name);
       bool second = false;
-      if (inside && absolute && !loose) {
+      if (inside && (absolute || writer >= 0) && !loose) {
         /* Its target is to lie beneath the grant the link is beneath:
          * met by the file it is, not by its name, which another link on
          * the way may spell otherwise. One such link at a time: a second
@@ -1775,6 +1789,11 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
                  "(root's, in a directory only root writes), so a program an earlier sandbox held may have "
                  "put it there; grant the real path",
                  paths[i], refused, paths[above]);
+      else if (number == ESTALE)
+        snprintf(message, room,
+                 "grant %s: replaced while the restriction was made (%s), so its rule would land on "
+                 "another file; restrict again once nothing renames it",
+                 paths[i], cosmic_errno_describe(number, NULL));
       else
         snprintf(message, room, "grant %s: %s", paths[i], cosmic_errno_describe(number, NULL));
       return -1;
@@ -1897,10 +1916,10 @@ int cosmic_boot_layer_apply (const char *text, char *message, size_t room) {
     int number = 0;
     if (fd < 0 || fstat(fd, &st) != 0) {
       number = errno;
-      /* A grant the child cannot open (gone since the start, or beneath a
+      /* A grant the child cannot open (gone or replaced since the start, or beneath a
        * directory its user cannot search) gives it nothing to reach, and a
        * rule left out only narrows, so it is skipped. */
-      if (number == ENOENT || number == EACCES || number == ELOOP || number == ENOTDIR) number = 0;
+      if (number == ENOENT || number == EACCES || number == ELOOP || number == ENOTDIR || number == ESTALE) number = 0;
     } else {
       uint64_t rights = grant_rights(letters[i], abi);
       if (!S_ISDIR(st.st_mode)) rights &= LANDLOCK_FILE_ACCESS | LANDLOCK_ACCESS_FS_RESOLVE_UNIX;
