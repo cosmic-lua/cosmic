@@ -1141,3 +1141,26 @@ local function test_a_body_on_a_bodiless_response_resets_the_stream()
     end
   end)
 end
+
+--- The client takes frames up to the 256 KiB it advertises, and holds
+--- one HEADERS frame, with no CONTINUATION, to a small header list's
+--- bound as it holds a block of many.
+local function test_frames_up_to_256_kib_are_read_and_a_large_header_frame_is_refused()
+  local big = ("0123456789abcdef"):rep(200 * 1024 // 16)
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    assert(p.settings[0x5] == 256 * 1024, tostring(p.settings[0x5]))
+    local _, f = read_request(p)
+    respond(p, f.stream, { { ":status", "200" } }, false)
+    send(p, H2.DATA, H2.END_STREAM, f.stream, big)
+    local _, g = read_request(p)
+    -- Past 2 * 1024 + 16384, the bound of a 1 KiB header list.
+    send(p, H2.HEADERS, H2.END_HEADERS, g.stream, ("\0"):rep(20000))
+    assert(goaway_code(p) == H2.ENHANCE_YOUR_CALM)
+  end, function(client: H2.Client)
+    local response <close> = assert(client:request({ method = "GET", path = "/big", authority = "a" }))
+    assert(body_of(response) == big)
+    local second, why = client:request({ method = "GET", path = "/head", authority = "a" })
+    assert(second == nil and why.message:find("past", 1, true) ~= nil, tostring(why))
+  end, { max_header_list_bytes = 1024 })
+end
