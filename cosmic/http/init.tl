@@ -70,6 +70,7 @@ local String = require("cosmic.string")
 -- socket needs it, so a program that only fetches over the network does
 -- not load it.
 local type Net = require("cosmic.net")
+local type Tls = require("cosmic.tls")
 
 --- The longest one wait through a run for the shared transfers lasts
 --- before they are pumped again, as the core's own wait does.
@@ -696,6 +697,16 @@ local record Http
   --- request fails. A `ca` the TLS stack cannot read, or a choice that
   --- leaves nothing to trust, returns `nil, err`.
   ---
+  --- `identity`, a [`Tls.Pair`], is the certificate an https server that
+  --- asks for one (mutual TLS) is shown: `cert` the PEM chain, leaf
+  --- first, and `key` the leaf's PEM private key, read as [`Tls.client`]
+  --- reads one. Only the URL's origin is shown it, a redirect back to it
+  --- included: not a proxy, nor a redirect to another origin. A request
+  --- presenting no identity, or another, never reuses a connection or
+  --- a TLS session one presenting it made; a session made with one is
+  --- not resumed at all. A pair [`Tls.client`] would refuse returns
+  --- `nil, err` before anything is sent.
+  ---
   --- `retry` sends the request again when the response's status is one
   --- of `retry.statuses` (429 and 503 by default) and attempts are left:
   --- the response is closed unread and the whole request goes again,
@@ -825,6 +836,9 @@ local record Http
     --- Public key pins, `sha256//<base64>`, one of which the server's
     --- key must match.
     pin?: string | {string}
+    --- A certificate and its key to present to an https server that asks
+    --- for one (mutual TLS), as [`Tls.ClientOptions.identity`]: see above.
+    identity?: Tls.Pair
   end
 
   --- What [`Http.open`] takes: [`Http.Options`], a method and a body.
@@ -1319,6 +1333,11 @@ local function raw_options(given: Http.Options, sent?: Sent,
   -- the policy it uses.
   local _ = retry_of(opts, CALLER)
   local _ = pace_of(opts, CALLER)
+  local identity = opts.identity
+  if identity ~= nil and (type(identity) ~= "table" or type(identity.cert) ~= "string" or
+      type(identity.key) ~= "string") then
+    error("http: opts.identity must be a table of cert and key, PEM strings, as Tls.Pair", CALLER - 1)
+  end
   local trust, untold = Trust.chosen(opts.roots, opts.ca, "http", CALLER - 1)
   if untold ~= "" then
     return nil, untold
@@ -1379,6 +1398,8 @@ local function raw_options(given: Http.Options, sent?: Sent,
     dial = if dial ~= nil then dial_slot(dial).id else nil end,
     pin = pin_of(opts),
     ca_blob = blob,
+    cert_blob = identity and identity.cert,
+    key_blob = identity and identity.key,
     -- In a task the run waits for the headers ([`opened`]), not curl.
     wait = not Poll.in_task(),
   }

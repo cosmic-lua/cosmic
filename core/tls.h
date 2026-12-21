@@ -31,4 +31,14 @@ void cosmic_tls_dn_words (const X509_NAME *dn, char *out, size_t room);
 bool cosmic_tls_push_certificate (lua_State *L, X509 *crt);
 bool cosmic_tls_push_public_key (lua_State *L, X509_PUBKEY *key);
 
+/* Reads a client's identity as [`Tls.client`] reads one: `cert`, a PEM
+ * chain with the leaf first, and `key`, the leaf's private key, PEM, of
+ * a type the library serves. True with the chain pushed as the library
+ * writes it again (only CERTIFICATE blocks, the leaf first), so that
+ * what another reader takes is what was checked; false with why pushed,
+ * as "tls: the identity's <what>: <words>", or "too large: ...". */
+bool cosmic_tls_identity_chain (lua_State *L, const char *cert,
+                                size_t cert_size, const char *key,
+                                size_t key_size);
+
 #endif
