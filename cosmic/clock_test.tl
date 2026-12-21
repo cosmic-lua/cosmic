@@ -213,3 +213,11 @@ local function test_a_phase_with_no_profile_does_nothing()
   end
   assert(assert(spans["inner"]).count == 1)
 end
+
+local function test_left_is_nil_for_no_deadline_and_never_below_zero()
+  assert(Clock.left(nil) == nil)
+  assert(Clock.left(Clock.monotonic_ns() - Clock.seconds(1)) == 0)
+  local limit = Clock.seconds(60)
+  local left = assert(Clock.left(Clock.monotonic_ns() + limit))
+  assert(left > 0 and left <= limit, tostring(left))
+end

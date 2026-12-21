@@ -499,10 +499,7 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
     over = function(): boolean
       return (deadline ~= nil and Clock.monotonic_ns() >= deadline) or (stopped ~= nil and stopped())
     end,
-    left = function(): integer?
-      if deadline == nil then return nil end
-      return math.max(deadline - Clock.monotonic_ns(), 0)
-    end,
+    left = function(): integer? return Clock.left(deadline) end,
   }
   Poll.within(function()
     local reading = Poll.spawn(function()

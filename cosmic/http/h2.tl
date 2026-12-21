@@ -421,12 +421,6 @@ function H2.frames(reader: Stream.Reader, max_size?: integer): H2.Frames
   return f
 end
 
---- What is left of a wait that ends at `deadline`, from 0; nil for none.
-local function left(deadline?: integer): integer?
-  if deadline == nil then return nil end
-  return math.max(deadline - Clock.monotonic_ns(), 0)
-end
-
 local function goaway_bytes(last: integer, code: integer, debug: string): string
   return frame_bytes(H2.GOAWAY, 0, 0, string.pack(">I4I4", last, code) .. debug)
 end
@@ -526,7 +520,7 @@ local class Connection
         self.answered[payload] = nil
         return nil, gone
       end
-      local ok, why = self.pongs:wait(left(deadline))
+      local ok, why = self.pongs:wait(Clock.left(deadline))
       if not ok then
         self.answered[payload] = nil
         return nil, why
@@ -1336,7 +1330,7 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
     local failed = c.failed
     if failed ~= nil then return nil, failed end
     if c.active < c.peer_streams then break end
-    local ok, waited = c.room:wait(left(deadline))
+    local ok, waited = c.room:wait(Clock.left(deadline))
     if not ok then return nil, waited end
   end
   if c.next_id > MOST_STREAM then
@@ -1373,7 +1367,7 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
   while not x.got_headers do
     local failure = x.failure
     if failure ~= nil then return nil, failure end
-    local ok, waited = x.notifier:wait(left(deadline))
+    local ok, waited = x.notifier:wait(Clock.left(deadline))
     if not ok then
       Steps.reset(c, x, H2.CANCEL, waited)
       return nil, waited
