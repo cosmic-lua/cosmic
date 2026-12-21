@@ -1,9 +1,9 @@
---- The task that runs the timers of a [`cosmic.netstack`] stack or a WireGuard device in a [`Poll.run`]: it waits
---- for the owner's next deadline, or for an earlier timer armed meanwhile, and then ticks.
+--- A timer loop for a task of [`Poll.run`]: it waits for its owner's next deadline, or for an earlier timer armed
+--- meanwhile, and then ticks, until it is stopped.
 
 local Poll = require("cosmic.poll")
 
---- What wakes a timer task early, from [`Tickers.new`].
+--- A timer loop, from [`Tickers.new`]: [`run`] runs it, [`armed`] wakes it early, [`stop`] ends it.
 local class Ticker
   --- Internal: what wakes [`run`] early while it waits.
   mut notifier?: Poll.Notifier

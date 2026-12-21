@@ -701,7 +701,7 @@ local class Stack
   mut timers_size: integer
   --- Internal: see `timers_size`.
   mut timers_kept: integer
-  --- Internal: what wakes [`run`] early while it waits.
+  --- Internal: the timer loop [`run`] runs, which a newly armed timer wakes.
   ticker: Tickers.Ticker
   --- Internal: whether [`close`] has run.
   mut closed: boolean
@@ -994,7 +994,8 @@ local class Stack
   --- comes before that push.
   function due(self, key: string, at: integer)
     if self.timers_size >= 2 * self.timers_kept + 64 then
-      local kept: mut {Due} = {}
+      local heap: mut {integer: Due} = {}
+      local kept = 0
       local held: mut {string: boolean} = {}
       for n = 1, self.timers_size do
         local entry = due_at(self.timers, n)
@@ -1002,16 +1003,12 @@ local class Stack
         local id = entry.key .. string.pack("<i8", entry.at)
         if tcb ~= nil and tcb:runs(entry.at) and held[id] == nil then
           held[id] = true
-          kept[#kept + 1] = entry
+          kept = kept + 1
+          heap[kept] = entry
         end
       end
-      -- A sorted array is a heap.
-      table.sort(kept, sooner)
-      local heap: mut {integer: Due} = {}
-      for i, entry in ipairs(kept) do
-        heap[i] = entry
-      end
-      self.timers, self.timers_size, self.timers_kept = heap, #kept, #kept
+      Heap.make(heap, kept, sooner)
+      self.timers, self.timers_size, self.timers_kept = heap, kept, kept
     end
     self.timers_size = self.timers_size + 1
     Heap.push(self.timers, self.timers_size, { at = at, key = key }, sooner)
@@ -1268,6 +1265,7 @@ local class Stack
   function close(self)
     if self.closed then return end
     self.closed = true
+    self.ticker:stop()
     self.depth = self.depth + 1
     for _, tcb in pairs(self.tcbs) do
       tcb:reset("netstack: the stack is closed")
@@ -1287,7 +1285,6 @@ local class Stack
       local _, _ = socket:close()
     end
     self.out_waiters:wake()
-    self.ticker:stop()
   end
 end
 

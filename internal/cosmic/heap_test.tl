@@ -69,8 +69,6 @@ local function test_pushes_between_pops_keep_the_order()
     Heap.push(heap, size, item, less)
   end
   assert(Heap.pop(heap, size, less) == 3)
-  size = size - 1
-  size = size + 1
   Heap.push(heap, size, 1, less)
   assert(same(drained(heap, size), { 1, 5, 8 }))
 end

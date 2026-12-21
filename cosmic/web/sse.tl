@@ -413,10 +413,7 @@ function Body.read(self: Body, max_bytes?: integer): (string | false) | (nil, Fa
   end
   local beat_at = if self.heartbeat_ns > 0 then Clock.monotonic_ns() + self.heartbeat_ns else nil end
   while self.pending == "" do
-    local timeout: integer? = nil
-    if beat_at ~= nil then
-      timeout = math.max(beat_at - Clock.monotonic_ns(), 0)
-    end
+    local timeout = Clock.left(beat_at)
     local self_deadline = self.deadline
     if self_deadline ~= nil then
       local left = self_deadline - Clock.monotonic_ns()
