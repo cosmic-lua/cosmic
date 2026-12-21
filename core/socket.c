@@ -345,7 +345,8 @@ static void undelayed (int fd) {
  * `seconds` more, and after COSMIC_KEEPALIVE_PROBES unanswered the
  * connection fails ETIMEDOUT, so one whose peer vanished without a FIN
  * or RST ends; 0 turns probes off. A listener's settings pass to each
- * connection it accepts, on Linux and macOS alike. 0, or why not. */
+ * connection it accepts: on Linux by the kernel, on macOS partly, and
+ * [`keepalive_inherited`] gives the rest. 0, or why not. */
 static int kept_alive (int fd, int seconds) {
   int on = seconds > 0;
   if (setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on) != 0) return errno;
@@ -357,6 +358,22 @@ static int kept_alive (int fd, int seconds) {
     return errno;
   return 0;
 }
+
+#if defined(__APPLE__)
+/* Gives the connection `fd` that `listener` accepted the listener's
+ * keepalive: XNU copies SO_KEEPALIVE, the interval and the count to it,
+ * but not the quiet time (TCP_KEEPALIVE), which stays the system's two
+ * hours. Linux copies all four, so needs none. A refusal is passed over,
+ * as the listener's own was. */
+static void keepalive_inherited (int listener, int fd) {
+  int on = 0, idle = 0;
+  socklen_t size = sizeof on;
+  if (getsockopt(listener, SOL_SOCKET, SO_KEEPALIVE, &on, &size) != 0 || !on) return;
+  size = sizeof idle;
+  if (getsockopt(listener, IPPROTO_TCP, TCP_KEEPIDLE, &idle, &size) != 0 || idle <= 0) return;
+  (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
+}
+#endif
 
 /* A new socket of `family` and `type`, made as `made` says, or -1 with
  * errno set. A TCP one is [`undelayed`] and [`kept_alive`] at
@@ -376,12 +393,9 @@ static int new_socket (int family, int type) {
   }
   if (type == SOCK_STREAM && (family == AF_INET || family == AF_INET6)) {
     undelayed(fd);
-    failure = kept_alive(fd, COSMIC_KEEPALIVE_SECONDS);
-    if (failure != 0) {
-      close(fd);
-      errno = failure;
-      return -1;
-    }
+    /* Passed over where refused, as Nagle's is: a system that has no
+     * keepalive spans (an emulation layer) still connects. */
+    (void)kept_alive(fd, COSMIC_KEEPALIVE_SECONDS);
   }
   return fd;
 }
@@ -780,6 +794,9 @@ COSMIC_SYSCALL(accept, 1) {
    * TCP_NODELAY, which an accepted socket inherits; a unix connection
    * refuses it, which is passed over. */
   undelayed(owned->fd);
+#if defined(__APPLE__)
+  keepalive_inherited(listener, owned->fd);
+#endif
   return 1;
 }
 
@@ -832,8 +849,9 @@ COSMIC_SYSCALL(adopt, 1) {
     if (flags < 0 || fcntl(owned->fd, F_SETFL, flags | O_NONBLOCK) != 0) failure = errno;
   }
   /* Its connections are kept alive as a listener this table made has
-   * them, set on the socket the original shares. */
-  if (failure == 0) failure = kept_alive(owned->fd, COSMIC_KEEPALIVE_SECONDS);
+   * them, set on the socket the original shares; passed over where
+   * refused, as [`new_socket`]'s is. */
+  if (failure == 0) (void)kept_alive(owned->fd, COSMIC_KEEPALIVE_SECONDS);
   if (failure != 0) {
     released(owned);
     return cosmic_fail(L, failure);

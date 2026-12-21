@@ -454,9 +454,11 @@ local record Net
     stale?: Stale
     --- Each accepted TCP connection's keepalive, as
     --- [`ConnectOptions.keepalive_ns`] says: 60 seconds by default, 0
-    --- for none. Set on the listener, whose connections take it from
-    --- the kernel; on one [`Net.listener_from`] adopts, it is set on the
-    --- socket it shares with `fd`'s holder. A unix listener ignores it.
+    --- for none. Set on the listener, whose connections take it. A
+    --- listener [`Net.listener_from`] or [`Net.receive_listeners`] adopts
+    --- shares its socket with `fd`'s holder, so the setting, the default
+    --- included, is that holder's too, and every other process's that
+    --- holds it (an inherited systemd socket). A unix listener ignores it.
     keepalive_ns?: integer
   end
 
@@ -1273,6 +1275,7 @@ local function receive_listeners_text(channel: integer, opts?: Net.ListenOptions
     error("net: channel must be an integer from 0", 3)
   end
   Poll.checked_ns(if opts ~= nil then opts.timeout_ns else nil end, "net", "timeout_ns", 3)
+  local _ = keepalive_seconds(if opts ~= nil then opts.keepalive_ns else nil end, "keepalive_ns", 3)
   local received, why = raw.recvfds(channel, 2)
   if received == nil then return nil, "net: descriptor " .. tostring(channel) .. ": " .. why end
   local listeners: mut {Net.Listener} = {}
