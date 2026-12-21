@@ -6,7 +6,7 @@
 --- header from moving the terminal, and the URL with its password taken
 --- out, and the [`Io`] every verb writes through. A verb keeps the rest:
 --- the fields its own [`Io`] adds, which a test stands in for, and what it
---- prints.
+--- prints. A test runs a verb with [`bare_fixture.capture`] (internal/build/bare_fixture.tl).
 
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
