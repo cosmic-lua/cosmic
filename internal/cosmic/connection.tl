@@ -325,24 +325,39 @@ local class SocketConn is Duplex
   --- "interrupted" or a task of [`Poll.run`] cancelled) may leave part of it sent,
   --- so it is every write's after; reading is left be.
   function write(self, data: string): (true) | (nil, Failure)
+    return self:write_span(data, 1, #data)
+  end
+
+  --- Sends bytes `from` through `to` of `data` as [`write`] sends a
+  --- string, copying none of them out of it where the connection is a
+  --- socket's, in the clear or over TLS: a large body goes out a span at
+  --- a time, each under its own timeout, with no slice made of it. A
+  --- span past the string raises.
+  function write_span(self, data: string, from: integer, to: integer): (true) | (nil, Failure)
+    if from < 1 or to < from - 1 or to > #data then
+      error("net: write_span's span is not within the data", 2)
+    end
     local carrier = self:carried()
-    if carrier ~= nil then return carrier:write(data) end
+    if carrier ~= nil then
+      return carrier:write(if from == 1 and to == #data then data else data:sub(from, to) end)
+    end
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
     local fd = self.fd
-    local from = 1
     local session = self.session
     if session ~= nil then
       local deadline = deadline_of(self.limit)
       -- Over a carrier a slice at a time, each handed over before the
       -- next is encrypted, so a large write is never held whole in
       -- records.
-      local most: integer? = if self.carrier ~= nil then WRITE_SLICE else nil end
-      while from <= #data do
+      local slice: integer? = if self.carrier ~= nil then WRITE_SLICE else nil end
+      while from <= to do
+        local most = to - from + 1
+        if slice ~= nil and slice < most then most = slice end
         local took, why, stop = session:write(data, from, most)
         if took ~= nil then
           from = from + took
-          if most ~= nil then
+          if slice ~= nil then
             local flushed, failure = self:flush(deadline, true)
             if not flushed then return nil, Failure.of_words(failure) end
           end
@@ -367,8 +382,8 @@ local class SocketConn is Duplex
     -- One deadline for the call, as over TLS: a peer that takes a byte
     -- each wait would hold the write for ever.
     local deadline = deadline_of(self.limit)
-    while from <= #data do
-      local sent, why, errno = raw.send(fd, data, from)
+    while from <= to do
+      local sent, why, errno = raw.send(fd, data, from, to)
       if sent ~= nil then
         from = from + sent
       elseif errno ~= raw.EAGAIN then
