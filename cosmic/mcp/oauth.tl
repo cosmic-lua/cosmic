@@ -6,7 +6,9 @@
 ---
 --- 1. The server's protected resource metadata (RFC 9728), from the
 ---    `resource_metadata` its challenge names, or its well-known URL.
----    Its `resource` must be the endpoint's URL, as the client uses it.
+---    Its `resource` must be the endpoint's URL, as the client uses it,
+---    or a part of it that ends at a `/`: the server's origin, as
+---    metadata at the origin's well-known URL names it.
 --- 2. The metadata of its first authorization server (RFC 8414, or
 ---    OpenID Connect discovery), whose `issuer` must be the one named,
 ---    and which must take PKCE's S256: a server that does not say so is
@@ -15,8 +17,9 @@
 ---    to a listener of this client on 127.0.0.1: [`Options.open`] shows
 ---    the person the authorization URL. The redirect's `state` must be
 ---    the one sent, and its `iss` (RFC 9207) the issuer's.
---- 4. Tokens for that code, asked for with the endpoint as `resource`
----    (RFC 8707), so they are good at this server and no other.
+--- 4. Tokens for that code, asked for with that `resource`, exactly as
+---    the metadata names it (RFC 8707), so they are good at this server
+---    and no other.
 ---
 --- A 401 that says the token is refused (`invalid_token`) refreshes it
 --- first, where there is a refresh token; a refresh that fails drops
@@ -75,6 +78,9 @@ local record McpOAuth
     scopes: {string}
     --- The authorization server that issued them.
     issuer: string
+    --- The `resource` they were asked for, as the server's metadata
+    --- names it; nil for the endpoint's URL.
+    resource?: string
     --- Its token endpoint, where `refresh_token` goes.
     token_endpoint: string
   end
@@ -196,6 +202,14 @@ local record Resource
 end
 
 --- The protected resource metadata of the endpoint `url`: at `named`, or at its well-known URLs.
+--- Whether the protected resource `resource` holds the endpoint `url`: it is `url`, or `url` begins with it and
+--- goes on past a `/`. A metadata document at an origin's well-known URL names the origin.
+local function holds(resource: string, url: string): boolean
+  if resource == url then return true end
+  if #resource >= #url or url:sub(1, #resource) ~= resource then return false end
+  return resource:sub(-1) == "/" or url:sub(#resource + 1, #resource + 1) == "/"
+end
+
 local function resource_of(url: string, named: string?, timeout_ns: integer, local_ok: boolean):
     (Resource) | (nil, Failure)
   local parts, why = secure(url, "the endpoint", local_ok)
@@ -219,7 +233,7 @@ local function resource_of(url: string, named: string?, timeout_ns: integer, loc
     local doc = fetched.doc
     if doc ~= nil then
       local resource = doc["resource"]
-      if resource ~= url then
+      if not (resource is string and holds(resource, url)) then
         return nil, Failure.new("mcp: oauth: the protected resource metadata at " .. each .. " is for " ..
             clip(tostring(resource), 200) .. ", not " .. Json.quote(url))
       end
@@ -227,7 +241,7 @@ local function resource_of(url: string, named: string?, timeout_ns: integer, loc
       if servers == nil or #servers < 1 then
         return nil, Failure.new("mcp: oauth: the protected resource metadata at " .. each .. " names no authorization server")
       end
-      return { resource = url, authorization_servers = servers, scopes = strings_of(doc["scopes_supported"]) }
+      return { resource = resource, authorization_servers = servers, scopes = strings_of(doc["scopes_supported"]) }
     end
   end
   return nil, Failure.new("mcp: oauth: no protected resource metadata for " .. url)
@@ -387,7 +401,8 @@ end
 
 --- The tokens a token endpoint's response `got` holds, asked for with `scopes`: a reply that gives no refresh token
 --- keeps `refresh`.
-local function tokens_of(got: Http.Body, scopes: {string}, server: Issuer, refresh?: string): (McpOAuth.Tokens) | (nil, Failure)
+local function tokens_of(got: Http.Body, scopes: {string}, server: Issuer, resource?: string, refresh?: string):
+    (McpOAuth.Tokens) | (nil, Failure)
   local made, why = Oauth.tokens(got)
   if made == nil then return nil, Failure.within(why, "mcp") end
   if made.token_type == nil then
@@ -396,7 +411,7 @@ local function tokens_of(got: Http.Body, scopes: {string}, server: Issuer, refre
   local life = made.expires_in
   return { access_token = made.access_token, refresh_token = made.refresh_token or refresh,
     expires = if life ~= nil then Clock.now_ns() // 1000000000 + life else nil end, scopes = made.scopes or scopes,
-    issuer = server.issuer, token_endpoint = server.token_endpoint }
+    issuer = server.issuer, token_endpoint = server.token_endpoint, resource = resource }
 end
 
 --- Posts the form `pairs_` to the token endpoint of `server`, as the client `client_id`.
@@ -409,7 +424,8 @@ local function token_request(server: Issuer, pairs_: {Url.Pair}, client_id: stri
 end
 
 --- Signs in at `server` for `resource` with `scopes`: the person consents, and the code is traded for tokens.
-local function sign_in(opts: McpOAuth.Options, resource: string, server: Issuer, scopes: {string}):
+--- `endpoint` is the endpoint's URL, which tokens for it name no `resource` of their own.
+local function sign_in(opts: McpOAuth.Options, endpoint: string, resource: string, server: Issuer, scopes: {string}):
     (McpOAuth.Tokens) | (nil, Failure)
   local timeout_ns = opts.timeout_ns or TIMEOUT_NS
   local pkce, vwhy = Oauth.pkce()
@@ -449,7 +465,7 @@ local function sign_in(opts: McpOAuth.Options, resource: string, server: Issuer,
     { name = "resource", value = resource },
   }, opts.client_id, timeout_ns)
   if got == nil then return nil, twhy end
-  return tokens_of(got, scopes, server)
+  return tokens_of(got, scopes, server, if resource ~= endpoint then resource else nil end)
 end
 
 --- The sign-in state of the endpoint `resource` (its URL, as the client uses it), signing in as `opts` says.
@@ -489,17 +505,17 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     local got, _ = token_request(server, {
       { name = "grant_type", value = "refresh_token" },
       { name = "refresh_token", value = refresh },
-      { name = "resource", value = resource },
+      { name = "resource", value = held.resource or resource },
     }, opts.client_id, timeout_ns)
     local fresh: McpOAuth.Tokens? = nil
     if got ~= nil then
-      local made, _ = tokens_of(got, held.scopes, server, refresh)
+      local made, _ = tokens_of(got, held.scopes, server, held.resource, refresh)
       fresh = made
     end
     if fresh == nil then
       -- Not tried again on every request: the next challenge signs in.
       tokens = { access_token = held.access_token, refresh_token = nil, expires = held.expires, scopes = held.scopes,
-        issuer = held.issuer, token_endpoint = held.token_endpoint }
+        issuer = held.issuer, token_endpoint = held.token_endpoint, resource = held.resource }
       return false
     end
     keep(fresh)
@@ -537,7 +553,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     -- With the scopes already granted, so a new token does not lose them.
     local held = tokens
     if held ~= nil then wanted = union(held.scopes, wanted) end
-    local got, gwhy = sign_in(opts, resource, server, wanted)
+    local got, gwhy = sign_in(opts, resource, found.resource, server, wanted)
     if got == nil then return nil, gwhy end
     keep(got)
     return "signed_in"
