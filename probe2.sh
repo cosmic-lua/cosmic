@@ -2,7 +2,7 @@
 # Can an unsandboxed process find, by a marker rule, every process under one profile, setsid escapees too?
 set -u
 mkdir -p /tmp/x; clang -O1 -o /tmp/check probe2.c || exit 1
-D=$(realpath $(mktemp -d)); A=$D/mark-A; B=$D/mark-B; touch $A $B
+D=$(realpath $(mktemp -d)); A=$D/mark-A; B=$D/mark-B; touch $A $B $A-not $B-not
 mkdir -p $D/w
 for m in A B; do
   M=$([ $m = A ] && echo $A || echo $B)
