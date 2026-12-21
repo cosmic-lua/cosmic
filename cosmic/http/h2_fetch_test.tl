@@ -1,0 +1,305 @@
+--- [`Http`] with `version = "2"`: requests over [`cosmic.http.h2`] to
+--- [`Server.serve`], in the clear (prior knowledge) and over TLS that
+--- chose `h2` by ALPN.
+
+local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
+local Fs = require("cosmic.fs")
+local H2 = require("cosmic.http.h2")
+local H2Fetch = require("cosmic.http.h2_fetch")
+local Http = require("cosmic.http")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Server = require("cosmic.http.server")
+local Stream = require("cosmic.stream")
+local Test = require("cosmic.test")
+local Tls = require("cosmic.tls")
+
+Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
+
+local TIMEOUT <const> = Clock.seconds(10)
+
+--- The fixture `name` of testdata/tls.
+local function fixture(name: string): string
+  return (assert(Fs.read("testdata/tls/" .. name)))
+end
+
+--- Serves `handle` on the loopback, over TLS with ALPN `alpn` where it
+--- is given, while `fn` runs with the server's base URL; what went to
+--- on_error.
+local function serving(handle: function(Server.Request): Server.Reply, fn: function(base: string), alpn?: {string}): {string}
+  local tls: Tls.Certs? = nil
+  if alpn ~= nil then
+    tls = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }), { alpn = alpn })
+  end
+  return assert(Server.serving({ handle = handle, tls = tls }, function(address: Net.Address)
+    local scheme = if alpn ~= nil then "https" else "http" end
+    local host = if alpn ~= nil then "localhost" else "127.0.0.1" end
+    fn(("%s://%s:%d"):format(scheme, host, address.port!))
+  end))
+end
+
+local function test_a_get_in_the_clear_goes_as_http2_with_prior_knowledge()
+  local seen = ""
+  local said = serving(function(req: Server.Request): Server.Reply
+    seen = req.version .. " " .. req.method .. " " .. req.path .. "?" .. req.query .. " " .. tostring(req.headers["user-agent"]) ..
+      " " .. tostring(req.headers["x-one"])
+    return { status = 200, headers = { ["X-Kind"] = "h2" }, body = "hello\n" }
+  end, function(base: string)
+    local got = assert(Http.get(base .. "/a?b=1", { timeout_ns = TIMEOUT, version = "2", headers = { ["X-One"] = "1" } }))
+    assert(got.status == 200, tostring(got.status))
+    assert(got.body == "hello\n", got.body)
+    assert(got.headers["x-kind"] == "h2")
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+  assert(seen == "HTTP/2 GET /a?b=1 cosmic 1", seen)
+end
+
+local function test_a_post_over_tls_that_chose_h2_streams_its_response()
+  local said = serving(function(req: Server.Request): Server.Reply
+    return { status = 201, body = req.version .. " " .. tostring(req.headers["content-type"]) .. " " .. assert(Stream.read_all(req.body)) }
+  end, function(base: string)
+    local response <close> = assert(Http.open(base .. "/echo", {
+      timeout_ns = TIMEOUT, version = "2", method = "POST", body = "x=1", roots = "none", ca = fixture("ca.pem"),
+    }))
+    assert(response.status == 201, tostring(response.status))
+    assert(response.url == base .. "/echo", response.url)
+    local body = assert(Stream.read_all(response))
+    assert(body == "HTTP/2 application/x-www-form-urlencoded x=1", body)
+  end, { "h2", "http/1.1" })
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_server_whose_alpn_chose_http1_fails_naming_alpn()
+  local said = serving(function(_: Server.Request): Server.Reply
+    return { status = 200 }
+  end, function(base: string)
+    local got, why = Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem") })
+    assert(got == nil)
+    assert(why.message:find("did not choose h2 by ALPN", 1, true) ~= nil, why.message)
+  end, { "http/1.1" })
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_redirect_is_followed_and_a_303_turns_post_to_get()
+  local said = serving(function(req: Server.Request): Server.Reply
+    if req.path == "/from" then return { status = 303, headers = { ["Location"] = "/to" } } end
+    return { status = 200, body = req.method .. " " .. req.path }
+  end, function(base: string)
+    local got = assert(Http.request("POST", base .. "/from", { timeout_ns = TIMEOUT, version = "2", body = "x" }))
+    assert(got.status == 200, tostring(got.status))
+    assert(got.body == "GET /to", got.body)
+    local kept = assert(Http.request("POST", base .. "/from", { timeout_ns = TIMEOUT, version = "2", body = "x", follow = false }))
+    assert(kept.status == 303, tostring(kept.status))
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_slow_response_fails_as_a_timeout()
+  local said = serving(function(_: Server.Request): Server.Reply
+    assert(Clock.sleep(Clock.ms(300)))
+    return { status = 200 }
+  end, function(base: string)
+    local got, why = Http.get(base .. "/", { timeout_ns = Clock.ms(100), version = "2" })
+    assert(got == nil)
+    assert(why.kind == "timeout", why.kind .. ": " .. why.message)
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_fail_status_and_unsupported_options_fail_with_a_reason()
+  local said = serving(function(_: Server.Request): Server.Reply
+    return { status = 410, body = "gone" }
+  end, function(base: string)
+    local got, why = Http.get(base .. "/x", { timeout_ns = TIMEOUT, version = "2", fail_status = true })
+    assert(got == nil)
+    assert(why.code == 410, tostring(why.code))
+    local retried, refused = Http.get(base .. "/x", { timeout_ns = TIMEOUT, version = "2", retry = { attempts = 2 } })
+    assert(retried == nil)
+    assert(refused.message:find("opts.retry", 1, true) ~= nil, refused.message)
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_open_outside_a_run_says_where_it_runs()
+  local got, why = Http.open("http://127.0.0.1:9/", { timeout_ns = TIMEOUT, version = "2" })
+  assert(got == nil)
+  assert(why.message:find("in a task of Poll.run", 1, true) ~= nil, why.message)
+  assert(not Poll.in_task())
+end
+
+local function test_a_redirect_to_another_origin_drops_credentials_and_refuses_a_body()
+  -- What each path's request carried: its Host, Authorization and Accept.
+  local seen: mut {string: mut {string}} = {}
+  local said = serving(function(req: Server.Request): Server.Reply
+    local line = tostring(req.headers["host"]) .. " " .. tostring(req.headers["authorization"]) .. " " ..
+      tostring(req.headers["accept"])
+    local list = seen[req.path] or {}
+    list[#list + 1] = line
+    seen[req.path] = list
+    if req.path == "/same" then return { status = 302, headers = { ["Location"] = "/end" } } end
+    if req.path == "/away" or req.path == "/keep" then
+      local port = (assert(req.headers["host"]):match(":(%d+)$"))
+      return { status = if req.path == "/away" then 302 else 307 end,
+        headers = { ["Location"] = "http://localhost:" .. tostring(port) .. "/end" } }
+    end
+    return { status = 200 }
+  end, function(base: string)
+    local headers = { Authorization = "Bearer x", Accept = "text/plain" }
+    assert(Http.get(base .. "/same", { timeout_ns = TIMEOUT, version = "2", headers = headers }))
+    assert(Http.get(base .. "/away", { timeout_ns = TIMEOUT, version = "2", headers = headers }))
+    local got, why = Http.request("PUT", base .. "/keep", { timeout_ns = TIMEOUT, version = "2", body = "secret" })
+    assert(got == nil)
+    assert(why.message:find("would send the body again", 1, true) ~= nil, why.message)
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+  local host = (assert(seen["/same"])[1]!:match("^(%S+)"))!
+  local ends = assert(seen["/end"])
+  assert(#ends == 2, table.concat(ends, "\n"))
+  -- The same origin keeps the credential; another keeps only the safe list.
+  assert(ends[1] == host .. " Bearer x text/plain", ends[1])
+  assert(ends[2] == host:gsub("127%.0%.0%.1", "localhost") .. " nil text/plain", ends[2])
+  assert(seen["/keep"] ~= nil and #assert(seen["/keep"]) == 1)
+end
+
+local function test_decompress_asks_for_a_compressed_body()
+  local asked = ""
+  local said = serving(function(req: Server.Request): Server.Reply
+    asked = tostring(req.headers["accept-encoding"])
+    return { status = 200, body = "plain" }
+  end, function(base: string)
+    local got = assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", decompress = true }))
+    assert(got.body == "plain", got.body)
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+  assert(asked == "zstd, gzip, deflate", asked)
+end
+
+local function test_a_short_connect_limit_does_not_limit_the_wait_for_the_response()
+  local said = serving(function(_: Server.Request): Server.Reply
+    assert(Clock.sleep(Clock.ms(300)))
+    return { status = 200, body = "late" }
+  end, function(base: string)
+    local got = assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", connect_timeout_ns = Clock.ms(50) }))
+    assert(got.body == "late", got.body)
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_body_read_to_its_end_unclosed_holds_no_task()
+  local began = Clock.monotonic_ns()
+  local said = serving(function(_: Server.Request): Server.Reply
+    return { status = 200, body = "all" }
+  end, function(base: string)
+    -- Never closed: the run ends only once no task of the client is left.
+    local response = assert(Http.open(base .. "/", { timeout_ns = Clock.seconds(30), version = "2" }))
+    assert(assert(Stream.read_all(response)) == "all")
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+  assert(Clock.monotonic_ns() - began < Clock.seconds(10), "the run waited for the response's timer")
+end
+
+local function test_blank_header_values_are_sent_empty_or_not_at_all_and_values_are_trimmed()
+  local got = ""
+  local said = serving(function(req: Server.Request): Server.Reply
+    got = tostring(req.headers["x-blank"]) .. "|" .. tostring(req.headers["authorization"]) .. "|" ..
+      tostring(req.headers["x-pad"]) .. "|" .. tostring(req.headers["user-agent"])
+    return { status = 200 }
+  end, function(base: string)
+    assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2",
+      headers = { ["X-Blank"] = " \t", Authorization = " ", ["X-Pad"] = "  v  ", ["User-Agent"] = "" } }))
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+  assert(got == "|nil|v|nil", got)
+end
+
+local function test_redirect_limits_hold()
+  local said = serving(function(req: Server.Request): Server.Reply
+    if req.path == "/down" then
+      return { status = 302, headers = { ["Location"] = "http://127.0.0.1:1/" } }
+    end
+    return { status = 302, headers = { ["Location"] = "/loop" } }
+  end, function(base: string)
+    local looped, why = Http.get(base .. "/loop", { timeout_ns = TIMEOUT, version = "2", max_redirects = 3 })
+    assert(looped == nil and why.message:find("max_redirects, 3", 1, true) ~= nil, tostring(why))
+    local down, refused = Http.get(base .. "/down", { timeout_ns = TIMEOUT, version = "2", redirect_protocols = { "https" } })
+    assert(down == nil and refused.message:find("scheme opts.redirect_protocols", 1, true) ~= nil, tostring(refused))
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_certificate_no_root_signs_fails()
+  local said = serving(function(_: Server.Request): Server.Reply
+    return { status = 200 }
+  end, function(base: string)
+    local got, why = Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2" })
+    assert(got == nil, "a certificate of the test CA verified with the default roots")
+    assert(why.message ~= "", "no reason")
+  end, { "h2" })
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_a_set_proxy_variable_refuses_a_host_off_this_machine()
+  assert(Env.with("https_proxy", "http://127.0.0.1:1", function()
+    Poll.run(function()
+      local got, why = Http.get("https://example.invalid/", { timeout_ns = TIMEOUT, version = "2" })
+      assert(got == nil and why.message:find("https_proxy is set", 1, true) ~= nil, tostring(why))
+    end)
+  end))
+end
+
+local function test_options_are_refused_at_the_callers_line()
+  local ok, why = pcall(function()
+    local _, _ = Http.get("http://127.0.0.1:1/", { timeout_ns = -5, version = "2" })
+  end)
+  assert(not ok and tostring(why):find("h2_fetch_test", 1, true) ~= nil, tostring(why))
+end
+
+--- With no deadline, a server that goes silent after its SETTINGS is
+--- found by the stall guard: a PING, then a failure of kind "timeout".
+local function test_a_silent_server_fails_by_the_stall_guard_with_no_deadline()
+  Poll.run(function()
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = TIMEOUT }))
+    local server = Poll.spawn(function()
+      local conn <close> = assert(listener:accept())
+      assert(conn:write(H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" })))
+      -- Read, and answer nothing, until the client gives up.
+      while true do
+        local chunk, _ = conn:read(65536)
+        if chunk == nil or chunk == false then break end
+      end
+    end)
+    local port = listener.address.port!
+    local got, why = H2Fetch.open(("http://127.0.0.1:%d/"):format(port), "GET", nil, {
+      timeout_ns = Http.FOREVER, stall_ns = Clock.ms(100),
+      escape = function(url: string): (string?, string) return url, "" end,
+    })
+    assert(got == nil and why.kind == "timeout", tostring(why))
+    assert(server:join(TIMEOUT))
+  end)
+end
+
+--- Spaces and tabs inside a value stay; only its ends are trimmed.
+local function test_a_long_inner_run_of_spaces_is_kept_and_the_ends_trimmed()
+  local inner = "a" .. (" "):rep(40000) .. "b"
+  local seen: string? = nil
+  serving(function(req: Server.Request): Server.Reply
+    seen = req.headers["x-long"]
+    return { status = 200, body = "ok" }
+  end, function(base: string)
+    local got = assert(Http.get(base, { timeout_ns = TIMEOUT, version = "2", headers = { ["X-Long"] = " \t" .. inner .. " " } }))
+    assert(got.status == 200)
+  end)
+  assert(seen == inner)
+end
+
+--- Options core/http.c checks for curl are checked on version 2 too.
+local function test_redirect_options_out_of_range_raise_at_the_caller()
+  for _, most in ipairs({ -1, 40000 }) do
+    local ok, why = pcall(function()
+      local _, _ = Http.get("http://127.0.0.1:1/", { timeout_ns = TIMEOUT, version = "2", max_redirects = most })
+    end)
+    assert(not ok and tostring(why):find("max_redirects", 1, true) ~= nil and
+        tostring(why):find("h2_fetch_test", 1, true) ~= nil, tostring(why))
+  end
+end
