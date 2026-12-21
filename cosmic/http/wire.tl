@@ -510,22 +510,24 @@ end
 --- The versions a server reads.
 local SERVED <const>: {string:boolean} = { ["HTTP/1.1"] = true, ["HTTP/1.0"] = true }
 
---- The last limits [`grammar_of`] was given, and its grammar: a server
---- reads every request under the same limits, so one is made for them
---- once, not for each request.
-local last_limits: wire.Limits? = nil
+--- The last grammar [`grammar_of`] made: a server reads every request
+--- under the same limits, so one is made for them once, not for each
+--- request. Kept by the limits' values, not the table's identity.
 local last_grammar: wire.Grammar? = nil
 
 --- The [`wire.Grammar`] a server reads requests under.
 local function grammar_of(limits: wire.Limits): wire.Grammar
   local kept = last_grammar
-  if limits == last_limits and kept ~= nil then return kept end
+  if kept ~= nil and kept.head_bytes == limits.head_bytes and kept.line_bytes == limits.line_bytes and
+      kept.max_headers == limits.max_headers and kept.body_bytes == limits.body_bytes then
+    return kept
+  end
   local g: wire.Grammar = {
     accepted = SERVED, head_bytes = limits.head_bytes,
     line_bytes = limits.line_bytes, max_headers = limits.max_headers, body_bytes = limits.body_bytes,
     head_only = false, kind = "request",
   }
-  last_limits, last_grammar = limits, g
+  last_grammar = g
   return g
 end
 
@@ -809,25 +811,26 @@ local function given_length(headers: {string: string | {string}}): (integer | fa
   return size
 end
 
---- What [`given_length`] returns where `headers` are all a reply may
---- send and their Content-Length, if any, is a size: read in C, in one
---- pass, as most replies are. Nil where a check refuses them, for the
---- slower checks to say why.
-local function settled_length(headers: {string: string | {string}}): (integer | false)?
+--- Where `headers` are all a reply may send and their Content-Length,
+--- if any, is a size: their lines as the head writes them, and what
+--- [`given_length`] returns, both made in C, in one pass, as most
+--- replies' are. Nil where a check refuses them, for the slower checks
+--- to say why, or past the most the C pass writes.
+local function fields_of(headers: {string: string | {string}}): (string, integer | false) | (nil)
   local text, length = text_raw.http_field_lines(headers)
   if text == nil then return nil end
-  if length == false then return false end
+  if length == false then return text, false end
   local size = decimal(length)
   if size == nil or size == math.maxinteger then return nil end
-  return size
+  return text, size
 end
 
 --- The size `reply`, which [`wire.check`] passed, declares: its
---- Content-Length header's or its `length`, nil for neither.
-local function declared(reply: wire.Reply): integer?
-  local headers = reply.headers or {}
-  local size: (integer | false)? = settled_length(headers)
-  if size == nil then size = given_length(headers) end
+--- Content-Length header's or its `length`, nil for neither. `settled`
+--- is what [`fields_of`] found of its headers, nil where it found none.
+local function declared(reply: wire.Reply, settled: (integer | false)?): integer?
+  local size = settled
+  if size == nil then size = given_length(reply.headers or {}) end
   if size == nil or size == false then return reply.length end
   return size
 end
@@ -846,7 +849,7 @@ function wire.check(reply: wire.Reply): (true) | (nil, Failure)
     return nil, Failure.new("the status is not from 100 to 999")
   end
   local headers = reply.headers or {}
-  local given: (integer | false)? = settled_length(headers)
+  local _, given = fields_of(headers)
   if given == nil then
     local fine, trouble = headers_trouble(headers)
     if not fine then return nil, trouble end
@@ -885,9 +888,9 @@ end
 
 --- How a reply is framed: the Content-Length to write (nil for none),
 --- whether it goes chunked, and whether the connection closes after it.
-local function framing(reply: wire.Reply): integer?, boolean, boolean
+local function framing(reply: wire.Reply, settled: (integer | false)?): integer?, boolean, boolean
   local close = reply.close == true
-  local size = declared(reply)
+  local size = declared(reply, settled)
   if bodiless(reply.status) then return reply.status == 304 and size or nil, false, close end -- checked: and_ternary
   local body = reply.body
   if body == nil or body == "" then return size or 0, false, close end
@@ -899,10 +902,10 @@ local function framing(reply: wire.Reply): integer?, boolean, boolean
   return nil, false, true
 end
 
---- The head of `reply`, framed by `length` and `chunked`.
-local function head_text(reply: wire.Reply, length: integer?, chunked: boolean,
+--- The head of `reply`, framed by `length` and `chunked`, its header
+--- lines `fields` where [`fields_of`] wrote them.
+local function head_text(reply: wire.Reply, fields: string?, length: integer?, chunked: boolean,
                          close: boolean): string
-  local fields = text_raw.http_field_lines(reply.headers or {})
   if fields == nil then
     -- Headers the C pass leaves to this one: too many of them, as the
     -- reply's checks passed them.
@@ -912,7 +915,7 @@ local function head_text(reply: wire.Reply, length: integer?, chunked: boolean,
     fields = table.concat(lines, "\r\n")
   end
   local out: mut {string} = {
-    "HTTP/1.1 ", tostring(reply.status), " ", wire.reason(reply.status), "\r\nDate: ", reply.date, "\r\n",
+    "HTTP/1.1 ", ("%d"):format(reply.status), " ", wire.reason(reply.status), "\r\nDate: ", reply.date, "\r\n",
     fields,
   }
   if length ~= nil then out[#out + 1] = "Content-Length: " .. tostring(length) .. "\r\n" end
@@ -964,8 +967,9 @@ end
 --- A reply cut short, by the writer or the Reader body failing, closes
 --- the connection.
 function wire.send(w: Stream.Writer, reply: wire.Reply): wire.Sent
-  local length, chunked, close = framing(reply)
-  local head = head_text(reply, length, chunked, close)
+  local fields, settled = fields_of(reply.headers or {})
+  local length, chunked, close = framing(reply, settled)
+  local head = head_text(reply, fields, length, chunked, close)
   local body = reply.body
   local reader: Stream.Reader? = nil
   if body ~= nil and not body is string then reader = body end
