@@ -114,6 +114,10 @@ local record fix
   --- [`internal.build.fix.format`]'s `format`, as [`format_text`], the way in for what is not inside `internal/build/fix/`, such as the language server's
   --- formatting ([`internal.build.lsp.session`]).
   format_text: function(source: string, name: string): Format.Result
+  --- Whether `line`, a note of [`fix.notes`] in the tree at `root`, fails the run: a note on the standard library
+  --- does in cosmic's own tree (`own`), whatever paths the run covers, as the whole tree's check fails on it; any
+  --- other note is told and passes.
+  note_fails: function(root: string, line: string, own: boolean): boolean
   --- The files one invocation covers, and the named paths it will not
   --- take: one that is not there, and one that is not a source the verb
   --- handles. A refused path is carried here rather than ending the verb,
@@ -1266,6 +1270,15 @@ function fix.notes(root: string, files: {string}, databases: {Sqlite.Handle},
   return out
 end
 
+function fix.note_fails(root: string, line: string, own: boolean): boolean
+  if not own then return false end
+  local named = line:match("^([^:]*):") or ""
+  local absolute, _ = Fs.absolute(named)
+  if absolute == nil then return false end
+  local relative, _ = Fs.relative(absolute, root)
+  return relative ~= nil and tree_checks.standard(relative)
+end
+
 --- What the phases of [`fix_verb`] pass on to each other.
 local record Fix
   argv: {string}
@@ -2249,21 +2262,13 @@ local function say_notes(ctx: Fix)
   local root = assert(ctx.root)
   local picked = assert(ctx.picked)
   local findings = assert(ctx.findings)
-  -- A note on the standard library fails a run of cosmic's own tree over some paths as it fails the whole tree's check.
   local own = ctx.standing ~= nil and assert(ctx.standing).own
   for _, line in ipairs(linked_out.notes) do
     log:say("fix: note  " .. line)
   end
 
   for _, line in ipairs(fix.notes(root, picked.noted or files, Store.databases(), ready)) do
-    local named = line:match("^([^:]*):") or ""
-    local absolute, _ = Fs.absolute(named)
-    local relative: string? = nil
-    if absolute ~= nil then
-      local within, _ = Fs.relative(absolute, root)
-      relative = within
-    end
-    if own and relative ~= nil and tree_checks.standard(relative) then
+    if fix.note_fails(root, line, own) then
       findings[#findings + 1] = "near: " .. line -- checked: view_written
     else
       log:say("fix: note  " .. line)

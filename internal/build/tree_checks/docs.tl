@@ -584,8 +584,8 @@ local function plural_lines(sources: {{string}}, excused: {string: string}, read
   return out, found
 end
 
---- Every place in the Teal sources under `internal/build/`, `cmd/` and
---- `cosmic/` of `db` (a test's excepted), and in `extra` (`{file,
+--- Every place in the Teal sources of `db` that a run over some paths
+--- reads too ([`PluralSites.read_by_check`]), and in `extra` (`{file,
 --- source}` pairs), that puts a literal plural noun
 --- after a number, as `<file>:<line>: ...` with the fix, and then each
 --- name in `excused` (by default `plural_exempt`) that nothing matches
@@ -609,9 +609,7 @@ function tree_docs.plurals(db: Build, extra?: {{string}}, excused?: {string: str
   excused = excused or plural_exempt
   -- The files are those a run of some paths holds to the plurals too ([`PluralSites.read_by_check`]), so the two agree.
   local rows, trouble = db:rows(
-    "SELECT file, CAST(inflate(source) AS TEXT) FROM modules WHERE kind <> 'test' " ..
-      "AND file GLOB '*.tl' AND file NOT GLOB '*.d.tl' AND (file GLOB 'internal/build/*' " ..
-      "OR file GLOB 'cmd/*' OR file GLOB 'cosmic/*' OR file GLOB 'internal/cosmic/*' OR file GLOB 'ci/*') ORDER BY file")
+    "SELECT file, CAST(inflate(source) AS TEXT) FROM modules WHERE kind <> 'test' AND file GLOB '*.tl' ORDER BY file")
   if rows == nil then
     return { "reading the sources: " .. tostring(trouble) }
   end

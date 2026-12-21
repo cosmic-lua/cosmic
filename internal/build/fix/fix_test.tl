@@ -979,3 +979,16 @@ local function test_the_cores_teal_is_left_unlaid_in_the_own_tree_alone(tmp: str
     assert(file:sub(1, 5) ~= "core/", "the whole tree lays out " .. file)
   end
 end
+
+--- A note on the standard library fails a run of cosmic's own tree, whatever paths it covers; a note elsewhere, or in
+--- a project that is not cosmic's own, is told and passes.
+local function test_a_note_on_the_standard_library_fails_only_cosmics_own_tree(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/cosmic") and Fs.mkdirs(tmp .. "/internal/build"))
+  local root = assert(Fs.absolute(tmp))
+  assert(Fs.write(root .. "/cosmic/s.tl", "return {}\n") and Fs.write(root .. "/internal/build/x.tl", "return {}\n"))
+  local on_library = root .. "/cosmic/s.tl:5: S.a: S.b (cosmic.s) is documented in nearly the same words"
+  local elsewhere = root .. "/internal/build/x.tl:5: X.a: S.b (cosmic.s) is documented in nearly the same words"
+  assert(fix.note_fails(root, on_library, true))
+  assert(not fix.note_fails(root, on_library, false), "a project's own cosmic/ failed")
+  assert(not fix.note_fails(root, elsewhere, true), "a note outside the standard library failed")
+end
