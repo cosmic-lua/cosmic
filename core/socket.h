@@ -220,15 +220,16 @@ COSMIC_SYSCALL(start, 1);
 COSMIC_SYSCALL(connected, 1);
 
 /*
- * --- Sends what of `data` the socket takes now, from byte `from` on, so a caller sending the rest after a partial send copies none of it. A peer that has gone fails with EPIPE rather than raising SIGPIPE.
+ * --- Sends what of `data` the socket takes now, from byte `from` through byte `to`, so a caller sending the rest after a partial send, or a span of a larger string, copies none of it. A peer that has gone fails with EPIPE rather than raising SIGPIPE.
  * ---@param fd integer the connected descriptor
  * ---@param data string the bytes to send
  * ---@param from? integer the first byte to send, from 1 (the default) to one past the last; any other raises
+ * ---@param to? integer the last byte to send, from `from` - 1 to the last (the default); any other raises
  * ---@return integer|nil sent how many bytes were sent, from `from`, or nil on failure: EAGAIN when the socket takes none now
  * ---@return string error what went wrong, when sent is nil
  * ---@return integer errno the error number, when sent is nil
  */
-COSMIC_SYSCALL(send, 3);
+COSMIC_SYSCALL(send, 4);
 
 /*
  * --- Sends a batch of descriptor copies over a Unix stream socket. The caller retains ownership of its descriptors. The channel carries only batches sent with this call: one NUL marker byte and SCM_RIGHTS ancillary data per batch. A retained artifact descriptor or an alias of it raises. A closed descriptor fails EBADF; a non-Unix channel fails EAFNOSUPPORT, and another socket kind fails EPROTOTYPE. A peer gone fails EPIPE without SIGPIPE.

@@ -623,3 +623,21 @@ local function test_a_line_end_split_across_reads_is_held_to_crlf()
   assert(event.step == "refused" and event.reason == "a line ends in a bare LF", event.reason)
   assert(refusal("GET / HTTP/1.1\r\nHost: h\n\r\n") == 400)
 end
+
+-- A string body past one slice goes out through `span` a slice at a
+-- time, after the head alone, as the same bytes a plain write sends.
+local function test_a_large_string_body_goes_out_in_spans_of_itself()
+  local body = string.rep("0123456789", 20000)
+  local plain = Stream.collect()
+  local _ = wire.send(plain, { status = 200, body = body, date = DATE, version = "HTTP/1.1" })
+  local spanned = Stream.collect()
+  local spans: mut {integer} = {}
+  local _ = wire.send(spanned, { status = 200, body = body, date = DATE, version = "HTTP/1.1" },
+    function(data: string, from: integer, to: integer): (true) | (nil, Failure)
+      assert(rawequal(data, body))
+      spans[#spans + 1] = to - from + 1
+      return spanned:write(data:sub(from, to))
+    end)
+  assert(spanned:result() == plain:result())
+  assert(#spans == 4 and spans[1] == 64 * 1024 and spans[4] == #body - 3 * 64 * 1024, tostring(#spans))
+end

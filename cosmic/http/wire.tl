@@ -921,7 +921,12 @@ end
 --- where a 304 gives one.
 --- A reply cut short, by the writer or the Reader body failing, closes
 --- the connection.
-function wire.send(w: Stream.Writer, reply: wire.Reply): wire.Sent
+--- `span`, where given, writes bytes `from` through `to` of a string
+--- to what `w` writes to, as `w:write` writes them: a string body past
+--- one slice goes out through it, a slice at a time, with no slice of
+--- it copied out ([`Net.Conn`]'s `write_span`).
+function wire.send(w: Stream.Writer, reply: wire.Reply,
+                   span?: function(data: string, from: integer, to: integer): (true) | (nil, Failure)): wire.Sent
   local length, chunked, close = framing(reply)
   local head = head_text(reply, length, chunked, close)
   local body = reply.body
@@ -937,14 +942,31 @@ function wire.send(w: Stream.Writer, reply: wire.Reply): wire.Sent
     -- The head goes with the body's first slice, in one write.
     local text = if body is string then body else "" end
     local first = math.max(CHUNK - #head, 0)
-    local ok, why = w:write(if #text <= first then head .. text else head .. text:sub(1, first) end)
+    local ok: true?
+    local why: Failure?
+    if #text <= first then
+      ok, why = w:write(head .. text)
+    elseif span ~= nil then
+      -- The head alone, then the body in spans of the string itself.
+      first = 0
+      ok, why = w:write(head)
+    else
+      ok, why = w:write(head .. text:sub(1, first))
+    end
     if not ok then write_why = tostring(why) end
     local from = first + 1
     while ok == true and from <= #text do
-      local wrote, trouble = w:write(text:sub(from, from + CHUNK - 1))
+      local last = math.min(from + CHUNK - 1, #text)
+      local wrote: true?
+      local trouble: Failure?
+      if span ~= nil then
+        wrote, trouble = span(text, from, last)
+      else
+        wrote, trouble = w:write(text:sub(from, last))
+      end
       ok = wrote
-      if not wrote then write_why = tostring(trouble) end
-      from = from + CHUNK
+      if not ok then write_why = tostring(trouble) end
+      from = last + 1
     end
   else
     local ok, why = w:write(head)
