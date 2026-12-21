@@ -2244,16 +2244,18 @@ fn vendorLibraries(
     // Raspberry Pi 5's kernel uses 16 KiB pages, and some arm64 servers'
     // kernels (Ampere, NVIDIA Grace, RHEL's and Ubuntu's -64k) use 64
     // KiB, so the aarch64 core takes 64 KiB; it divides by 4 and 16 KiB,
-    // so those kernels still seal. With MI_SECURE=5 it also makes the
+    // so those kernels still seal. In secure mode it also makes the
     // aarch64 core's arena slices and small pages 256 KiB (medium pages
-    // 2 MiB, large 16 MiB), so a guard page stays within a quarter of a
-    // slice on any of these kernels (_mi_os_guard_page_size, mimalloc's
-    // issue #1166). That costs a small program about 1 MiB more resident
-    // memory than 64 KiB slices, and a large one none measurable.
+    // 2 MiB), so a guard page stays within a quarter of a slice on any
+    // of these kernels (_mi_os_guard_page_size, mimalloc's issue #1166).
+    // Measured on x86-64 cores built both ways, a small program holds
+    // about 1 MiB more than with 64 KiB slices, a large one no more.
     // mimalloc refuses to compile this layout without
     // patch/mimalloc/01-block-offsets-fit-untagged.txt.
-    // TODO: a test that starts the aarch64 core under 4, 16 and 64 KiB
-    // pages (qemu-aarch64 -p), once CI has qemu-user or such runners.
+    // TODO: a test that starts the aarch64 core on a 64 KiB-page kernel,
+    // once CI boots one (qemu-system-aarch64 with Ubuntu's -64k kernel
+    // runs it in about 2 minutes). qemu-user's -p does not do: it reports
+    // 64 KiB pages but still accepts a 4 KiB-aligned mprotect.
     const mimalloc_flags = [_][]const u8{ "-std=c11", debug_dir, "-DNDEBUG", "-DMI_SECURE=5" };
     const linux_mimalloc_flags = mimalloc_flags ++ [_][]const u8{ "-DMI_MALLOC_OVERRIDE", "-DMI_LIBC_MUSL=1", "-fno-builtin-malloc" };
     const linux_aarch64_mimalloc_flags = linux_mimalloc_flags ++ [_][]const u8{"-DMI_OS_PROBABLE_PAGE_SIZE=65536"};
