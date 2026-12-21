@@ -845,16 +845,10 @@ static int text_http_fields (lua_State *L) {
   return 3;
 }
 
-/* How many names, and lines, [`text_http_field_lines`] writes at most;
- * past them it leaves the headers to the slower path. */
-#define FIELD_NAMES_MOST 64
-#define FIELD_LINES_MOST 256
-
 typedef struct {
   const char *name;
   size_t name_len;
-  int first; /* its first line in the lines array */
-  int count;
+  int index; /* the name's value: a string, or a list of them */
 } field_name;
 
 /* Whether the `n` bytes at `s` are `lower` in any case. */
@@ -868,115 +862,174 @@ static int http_name_is (const char *s, size_t n, const char *lower) {
   return 1;
 }
 
-/* Whether name `a` sorts before name `b`, by bytes as Lua's `<` orders
- * strings in the C locale. */
-static int field_before (const field_name *a, const field_name *b) {
+/* Orders names by bytes, as Lua's `<` orders strings in the C locale. */
+static int field_order (const void *pa, const void *pb) {
+  const field_name *a = pa, *b = pb;
   size_t n = a->name_len < b->name_len ? a->name_len : b->name_len;
   int c = memcmp(a->name, b->name, n);
-  return c < 0 || (c == 0 && a->name_len < b->name_len);
+  if (c != 0) return c;
+  return (a->name_len > b->name_len) - (a->name_len < b->name_len);
+}
+
+/* Whether the value at `index`, a string or a list of them, holds a
+ * control byte; raises for any other value. */
+static int http_value_controls (lua_State *L, int index, const field_name *f) {
+  int found = 0;
+  lua_Integer n = 1;
+  int list = lua_type(L, index) == LUA_TTABLE;
+  if (list) n = (lua_Integer)lua_rawlen(L, index);
+  for (lua_Integer i = 1; i <= n && !found; i++) {
+    if (list) lua_rawgeti(L, index, i);
+    else lua_pushvalue(L, index);
+    if (lua_type(L, -1) != LUA_TSTRING)
+      luaL_error(L, "header %s: a value is a string or a list of strings", f->name);
+    size_t len = 0;
+    const unsigned char *v = (const unsigned char *)lua_tolstring(L, -1, &len);
+    for (size_t j = 0; j < len && !found; j++) found = http_control(v[j]);
+    lua_pop(L, 1);
+  }
+  return found;
 }
 
 /* `http_field_lines(headers)`: the lines of a reply's `headers` (name to
  * a value or a list of them) as "Name: value\r\n" text, in name order,
- * one for each value of a list, leaving Content-Length out; and the
- * Content-Length's value, or false for none. Nil where the headers are
- * any the reply's checks refuse or this does not write -- a name that is
- * no token, a value holding a control byte, a header the server writes
- * itself (Date, Transfer-Encoding, Connection), Content-Length twice or
- * as a list -- or past FIELD_NAMES_MOST names or FIELD_LINES_MOST
- * lines: the caller's own checks then say why, or write them. */
+ * one for each value of a list, leaving Content-Length out; the
+ * Content-Length's value, or false for none; and its name as given, ""
+ * for none. Where the headers are any a reply may not send: nil, what is
+ * wrong and the name it is wrong of, tried in this order and within each
+ * by names in byte order: "unsendable" for a name that is no token or a
+ * value holding a control byte, "owned" for a header the server writes
+ * itself (Date, Transfer-Encoding, Connection), "twice" for Content-Length
+ * under more than one name (all of them, joined by " and "), and "list"
+ * for a Content-Length given as a list. Raises for a name that is not a
+ * string, and for a token's value that is not a string or a list of
+ * strings. */
 static int text_http_field_lines (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
-  field_name names[FIELD_NAMES_MOST];
-  const char *line_ptr[FIELD_LINES_MOST];
-  size_t line_len[FIELD_LINES_MOST];
-  int nnames = 0, nlines = 0;
-  const char *length = NULL;
-  size_t length_len = 0;
-  size_t total = 0;
+  lua_settop(L, 1);
+  int count = 0;
   lua_pushnil(L);
   while (lua_next(L, 1) != 0) {
-    if (lua_type(L, -2) != LUA_TSTRING || nnames == FIELD_NAMES_MOST) goto slow;
-    field_name *f = &names[nnames];
-    f->name = lua_tolstring(L, -2, &f->name_len);
-    if (!http_is_token(f->name, f->name_len)) goto slow;
-    if (http_name_is(f->name, f->name_len, "date") ||
-        http_name_is(f->name, f->name_len, "transfer-encoding") ||
-        http_name_is(f->name, f->name_len, "connection"))
-      goto slow;
-    int cl = http_name_is(f->name, f->name_len, "content-length");
-    f->first = nlines;
-    f->count = 0;
-    if (lua_type(L, -1) == LUA_TSTRING) {
-      if (nlines == FIELD_LINES_MOST) goto slow;
-      line_ptr[nlines] = lua_tolstring(L, -1, &line_len[nlines]);
-      f->count = 1;
-      nlines++;
-    } else if (lua_type(L, -1) == LUA_TTABLE && !cl) {
-      lua_Integer n = (lua_Integer)lua_rawlen(L, -1);
-      for (lua_Integer i = 1; i <= n; i++) {
-        if (nlines == FIELD_LINES_MOST) goto slow;
-        if (lua_rawgeti(L, -1, i) != LUA_TSTRING) goto slow;
-        /* The string stays referenced by the list, which the headers hold. */
-        line_ptr[nlines] = lua_tolstring(L, -1, &line_len[nlines]);
-        lua_pop(L, 1);
-        f->count++;
-        nlines++;
-      }
-    } else {
-      goto slow;
-    }
-    for (int i = f->first; i < f->first + f->count; i++) {
-      const unsigned char *v = (const unsigned char *)line_ptr[i];
-      for (size_t j = 0; j < line_len[i]; j++) {
-        if (http_control(v[j])) goto slow;
-      }
-    }
-    if (cl) {
-      if (length != NULL) goto slow;
-      length = line_ptr[f->first];
-      length_len = line_len[f->first];
-      nlines = f->first; /* not written */
-    } else {
-      for (int i = f->first; i < f->first + f->count; i++) total += f->name_len + 4 + line_len[i];
-      nnames++;
-    }
+    if (lua_type(L, -2) != LUA_TSTRING) luaL_error(L, "a header's name is a string");
+    count++;
     lua_pop(L, 1);
   }
-  /* An insertion sort: a reply has a handful of names. */
-  for (int i = 1; i < nnames; i++) {
-    field_name f = names[i];
-    int j = i - 1;
-    while (j >= 0 && field_before(&f, &names[j])) {
-      names[j + 1] = names[j];
-      j--;
+  /* Each name and its value stay on the stack, where the names array finds the value. */
+  luaL_checkstack(L, 2 * count + 8, "too many headers");
+  /* A reply has a handful of names: past that many, a userdata holds them. */
+  field_name few[32];
+  field_name *names = count <= 32 ? few : lua_newuserdatauv(L, (size_t)count * sizeof *names, 0);
+  int n = 0;
+  lua_pushnil(L);
+  while (n < count && lua_next(L, 1) != 0) {
+    field_name *f = &names[n++];
+    f->name = lua_tolstring(L, -2, &f->name_len);
+    f->index = lua_gettop(L);
+    lua_pushvalue(L, -2); /* the key again, for the next lua_next */
+  }
+  qsort(names, (size_t)n, sizeof *names, field_order);
+  for (int i = 0; i < n; i++) {
+    const field_name *f = &names[i];
+    int t = lua_type(L, f->index);
+    if (http_is_token(f->name, f->name_len) && t != LUA_TSTRING && t != LUA_TTABLE)
+      luaL_error(L, "header %s: a value is a string or a list of strings", f->name);
+    if (!http_is_token(f->name, f->name_len) || http_value_controls(L, f->index, f)) {
+      lua_pushnil(L);
+      lua_pushliteral(L, "unsendable");
+      lua_pushlstring(L, f->name, f->name_len);
+      return 3;
     }
-    names[j + 1] = f;
+  }
+  for (int i = 0; i < n; i++) {
+    const field_name *f = &names[i];
+    if (http_name_is(f->name, f->name_len, "date") ||
+        http_name_is(f->name, f->name_len, "transfer-encoding") ||
+        http_name_is(f->name, f->name_len, "connection")) {
+      lua_pushnil(L);
+      lua_pushliteral(L, "owned");
+      lua_pushlstring(L, f->name, f->name_len);
+      return 3;
+    }
+  }
+  const field_name *length = NULL;
+  int lengths = 0;
+  size_t total = 0;
+  for (int i = 0; i < n; i++) {
+    const field_name *f = &names[i];
+    if (http_name_is(f->name, f->name_len, "content-length")) {
+      if (lengths++ == 0) length = f;
+      continue;
+    }
+    lua_Integer k = lua_type(L, f->index) == LUA_TTABLE ? (lua_Integer)lua_rawlen(L, f->index) : 1;
+    for (lua_Integer j = 1; j <= k; j++) {
+      size_t len = 0;
+      if (lua_type(L, f->index) == LUA_TTABLE) {
+        lua_rawgeti(L, f->index, j);
+        len = lua_rawlen(L, -1);
+        lua_pop(L, 1);
+      } else {
+        len = lua_rawlen(L, f->index);
+      }
+      total += f->name_len + 4 + len;
+    }
+  }
+  if (lengths > 1) {
+    luaL_Buffer b;
+    lua_pushnil(L);
+    lua_pushliteral(L, "twice");
+    luaL_buffinit(L, &b);
+    int said = 0;
+    for (int i = 0; i < n; i++) {
+      const field_name *f = &names[i];
+      if (!http_name_is(f->name, f->name_len, "content-length")) continue;
+      if (said++ > 0) luaL_addstring(&b, " and ");
+      luaL_addlstring(&b, f->name, f->name_len);
+    }
+    luaL_pushresult(&b);
+    return 3;
+  }
+  if (length != NULL && lua_type(L, length->index) == LUA_TTABLE) {
+    lua_pushnil(L);
+    lua_pushliteral(L, "list");
+    lua_pushlstring(L, length->name, length->name_len);
+    return 3;
   }
   luaL_Buffer b;
   char *out = luaL_buffinitsize(L, &b, total);
   size_t at = 0;
-  for (int i = 0; i < nnames; i++) {
+  for (int i = 0; i < n; i++) {
     const field_name *f = &names[i];
-    for (int k = f->first; k < f->first + f->count; k++) {
+    if (f == length) continue;
+    int list = lua_type(L, f->index) == LUA_TTABLE;
+    lua_Integer k = list ? (lua_Integer)lua_rawlen(L, f->index) : 1;
+    for (lua_Integer j = 1; j <= k; j++) {
+      size_t len = 0;
+      const char *v = NULL;
+      if (list) lua_rawgeti(L, f->index, j);
+      else lua_pushvalue(L, f->index);
+      v = lua_tolstring(L, -1, &len);
+      if (v == NULL || f->name_len + 4 + len > total - at)
+        return luaL_error(L, "header %s: its values changed while they were written", f->name);
       memcpy(out + at, f->name, f->name_len);
       at += f->name_len;
       out[at++] = ':';
       out[at++] = ' ';
-      memcpy(out + at, line_ptr[k], line_len[k]);
-      at += line_len[k];
+      memcpy(out + at, v, len);
+      at += len;
       out[at++] = '\r';
       out[at++] = '\n';
+      lua_pop(L, 1);
     }
   }
   luaL_pushresultsize(&b, at);
-  if (length != NULL) lua_pushlstring(L, length, length_len);
-  else lua_pushboolean(L, 0);
-  return 2;
-  slow:
-  lua_settop(L, 1);
-  lua_pushnil(L);
-  return 1;
+  if (length == NULL) {
+    lua_pushboolean(L, 0);
+    lua_pushliteral(L, "");
+    return 3;
+  }
+  lua_pushvalue(L, length->index);
+  lua_pushlstring(L, length->name, length->name_len);
+  return 3;
 }
 
 static const luaL_Reg module[] = {
