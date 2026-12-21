@@ -170,6 +170,10 @@ local record test_state
     --- The SHA-256 of the program's own database, in hex: what a kept sealed database holds of it
     --- ([`internal.build.test_key`]'s `sealed_key`).
     program_digest: string
+    --- What `fstat` said of the artifact the program's database was read from ([`declared_key.said`]): with
+    --- `program_digest`, what a worker is given as COSMIC_TEST_SEALING ([`internal.build.test_key`]'s
+    --- `launcher_env`), so a `cosmic test` it starts takes the digest rather than hash the database again.
+    artifact_said: string
     --- What each projection a sealed database was written beside holds that one is made of, by its path: the
     --- SHA-256 of its modules' paths, in order. Taken once a run for each.
     wholes: mut {string:string}
