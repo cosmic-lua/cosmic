@@ -121,8 +121,10 @@
 --- and in a root of its own nothing outlives it.
 
 local type Failure = require("cosmic.failure")
+local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Json = require("cosmic.json")
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
 
@@ -1146,22 +1148,8 @@ end
 -- How long a run waits for another run in the same directory to let its .git go, in ms.
 local GIT_WAIT_MS <const> = 10000
 
---- The first line of the file a run keeps what git took for a repository's own in ([`Policy.hold_git`]).
-local SNAPSHOT <const> = "cosmic agent git snapshot 1"
-
---- `text` with `%`, tab, newline and carriage return written `%XX`, so it fits one field of a line.
-local function field(text: string): string
-  return (text:gsub("[%%\t\n\r]", function(c: string): string
-    return string.format("%%%02X", c:byte()!)
-  end))
-end
-
---- What [`field`] wrote of `text`.
-local function unfield(text: string): string
-  return (text:gsub("%%(%x%x)", function(hex: string): string
-    return string.char(math.tointeger(tonumber(hex, 16))!)
-  end))
-end
+--- The `format` of the JSON file a run keeps what git took for a repository's own in ([`Policy.hold_git`]).
+local SNAPSHOT <const> = "cosmic agent git snapshot 2"
 
 --- What git took for a repository's own below a directory, and the
 --- directories this process could not list there, as a snapshot file
@@ -1172,33 +1160,38 @@ local record Snapshot
 end
 
 --- The snapshot file at `path`: nil and "" where there is none, nil and
---- why where it cannot be read or is not one.
+--- why where it cannot be read or is not one. Paths and identities are
+--- held as lowercase hex, so bytes that are not UTF-8 fit JSON.
 local function read_snapshot(path: string): Snapshot?, string
   local text, why = Fs.read(path)
   if text == nil then
     if why.errno == sys.ENOENT then return nil, "" end
     return nil, tostring(why)
   end
-  local lines: mut {string} = {}
-  for line in text:gmatch("([^\n]*)\n") do
-    lines[#lines + 1] = line
+  local function refused(): nil, string
+    return nil, path .. ": not a whole snapshot of " .. SNAPSHOT .. " (another cosmic's, or one cut short or changed)"
   end
-  if lines[1] ~= SNAPSHOT or text:sub(-1) ~= "\n" then
-    return nil, path .. ": not a whole snapshot of " .. SNAPSHOT
+  local function bytes(hex: Json.Value): string?
+    if not hex is string then return nil end
+    local got, _ = Codec.unhex(hex)
+    if got == nil or Codec.hex(got) ~= hex then return nil end
+    return got
   end
+  local top, _ = Json.decode_object(text, { null_value = Json.null })
+  if top == nil or top["format"] ~= SNAPSHOT then return refused() end
+  local found, list = Json.object_of(top["git_dirs"]), Json.array_of(top["closed"])
+  if found == nil or list == nil then return refused() end
   local dirs: mut {string: string} = {}
+  for hex, id in pairs(found) do
+    local dir, identity = bytes(hex), bytes(id)
+    if dir == nil or identity == nil then return refused() end
+    dirs[dir] = identity
+  end
   local closed: mut {string: boolean} = {}
-  for i = 2, #lines do
-    local line = lines[i]!
-    local path_field, id = line:match("^d\t([^\t]*)\t([^\t]*)$")
-    local closed_field = line:match("^c\t([^\t]*)$")
-    if path_field ~= nil and id ~= nil then
-      dirs[unfield(path_field)] = unfield(id)
-    elseif closed_field ~= nil then
-      closed[unfield(closed_field)] = true
-    else
-      return nil, path .. ": line " .. tostring(i) .. " is not a snapshot's"
-    end
+  for _, hex in ipairs(list) do
+    local dir = bytes(hex)
+    if dir == nil then return refused() end
+    closed[dir] = true
   end
   return { git_dirs = dirs, closed = closed }, ""
 end
@@ -1206,24 +1199,18 @@ end
 --- Writes `snapshot` to a new file at `path`, whole or not at all: nil and
 --- a [`Failure`] with errno EEXIST where one is there.
 local function write_snapshot(path: string, snapshot: Snapshot): (true) | (nil, Failure)
-  local lines: mut {string} = { SNAPSHOT }
-  local names: mut {string} = {}
-  for name, _ in pairs(snapshot.git_dirs) do
-    names[#names + 1] = name
+  local dirs: mut {string: string} = {}
+  for dir, id in pairs(snapshot.git_dirs) do
+    dirs[Codec.hex(dir)] = Codec.hex(id)
   end
-  table.sort(names)
-  for _, name in ipairs(names) do
-    lines[#lines + 1] = "d\t" .. field(name) .. "\t" .. field(snapshot.git_dirs[name]!)
+  local closed: mut {string} = {}
+  for dir, _ in pairs(snapshot.closed) do
+    closed[#closed + 1] = Codec.hex(dir)
   end
-  names = {}
-  for name, _ in pairs(snapshot.closed) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  for _, name in ipairs(names) do
-    lines[#lines + 1] = "c\t" .. field(name)
-  end
-  return Fs.write_new(path, table.concat(lines, "\n") .. "\n", 0x180)
+  table.sort(closed)
+  local text, why = Json.encode({ format = SNAPSHOT, git_dirs = dirs, closed = Json.array(closed) })
+  if text == nil then return nil, why end
+  return Fs.write_new(path, text .. "\n", 0x180)
 end
 
 --- What git takes for a repository's own below `root` now ([`Policy.git_dirs`]), as a snapshot.
