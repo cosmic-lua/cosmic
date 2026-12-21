@@ -4,7 +4,7 @@
 --- ci/prerelease.tl publishes for a commit on main,
 --- holding the assets `cosmic`, `SHA256SUMS` (`<sha256>  cosmic`, then a
 --- line for each host program) and `source.json` (the commit, the digest
---- and the run that made it), and since 2026-12-21 the host programs
+--- and the run that made it), and in the newer ones the host programs
 --- `cosmic-<system>`: the same tool with its launcher taken out
 --- (`cosmic pack --without launcher --arch <system>`).
 ---

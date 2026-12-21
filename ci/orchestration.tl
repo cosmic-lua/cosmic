@@ -2603,6 +2603,9 @@ end
 --- taken out (`cosmic pack --without launcher`), which the kernel runs with no shell or cache, and which keeps the
 --- other cores. Each lane writes and runs its own system's after `attest`, so no host program is released that nothing
 --- ran, and names its bytes in `executed-host.sha256` ([`ci.prerelease`]'s stage holds the lanes to them).
+--- How long writing or running a host program may take: each is a second or two.
+local host_timeout_ns <const> = Clock.seconds(120)
+
 local function phase_host(p: PlatformContext): integer
   local c = p.operation
   local product = p.product
@@ -2618,10 +2621,10 @@ local function phase_host(p: PlatformContext): integer
   assert(hash(released) == attested, "the released tool is not the attested bytes")
   local host = product .. "/" .. name
   local s = checked(c, "write " .. name,
-    { released, "pack", released, "-o", host, "--without", "launcher", "--arch", system })
+    { released, "pack", released, "-o", host, "--without", "launcher", "--arch", system }, host_timeout_ns)
   if s ~= 0 then return s end
   local digest = hash(host)
-  s = checked(c, "run " .. name, { host, "help" })
+  s = checked(c, "run " .. name, { host, "help" }, host_timeout_ns)
   if s ~= 0 then return s end
   assert(hash(host) == digest, name .. " changed as it ran")
   write(product .. "/executed-host.sha256", digest .. "  " .. name .. "\n")
@@ -2686,6 +2689,7 @@ local function provenance_impl(c: Context, products: string, expected: integer):
   local entries = assert(Fs.list(products))
   local count = 0
   local baseline: string? = nil
+  local hosts: mut {string:string} = {}
   for _, name in ipairs(entries) do
     if name:match("^portable%-product%-.+") then
       local p = products .. "/" .. name
@@ -2699,6 +2703,16 @@ local function provenance_impl(c: Context, products: string, expected: integer):
         assert(baseline == digest, "worker artifact hashes differ")
       else
         baseline = digest
+      end
+      -- The host program a leg wrote and ran (`host`), where it did: legs of one system must write the same bytes,
+      -- as prerelease-stage requires later of a full run's.
+      local host_att = p .. "/executed-host.sha256"
+      if assert(Fs.status(host_att)).exists then
+        local host_digest, host = read(host_att):match("^(%x+)  (cosmic%-[%w_%-]+)\n$")
+        assert(host_digest ~= nil and host ~= nil and #host_digest == 64, "invalid host attestation: " .. host_att)
+        assert(hash(p .. "/" .. host) == host_digest, "changed host program: " .. p .. "/" .. host)
+        assert(hosts[host] == nil or hosts[host] == host_digest, "worker host programs differ: " .. host)
+        hosts[host] = host_digest
       end
       count = count + 1
     end

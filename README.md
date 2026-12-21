@@ -67,14 +67,17 @@ for example, with `<tag>` as `20261018-0123456789abcdef0123456789abcdef01234567`
 tag=20261018-0123456789abcdef0123456789abcdef01234567
 base=https://github.com/cosmic-lua/cosmic/releases/download/$tag
 curl -fsSLO "$base/cosmic" -O "$base/SHA256SUMS"
-sha256sum -c --ignore-missing SHA256SUMS   # shasum -a 256 -c --ignore-missing SHA256SUMS on macOS
+grep '  cosmic$' SHA256SUMS | sha256sum -c   # shasum -a 256 -c on macOS
 chmod +x cosmic
 ./cosmic help
 ```
 
 Check the download against `SHA256SUMS` before you run it. Its line
 for the executable is `<sha256>  cosmic`. To get the host program
-instead, download `cosmic-<system>` in place of `cosmic`. From a checkout,
+instead, download `cosmic-<system>` in place of `cosmic`, and check its
+own line. On macOS, a host program downloaded by a browser is
+quarantined: `xattr -d com.apple.quarantine cosmic-macos-arm64` lets
+it run. From a checkout,
 `bin/cosmic release get -o cosmic` does these steps for you: it picks a
 release, downloads it, and checks it against `SHA256SUMS` and
 `source.json` (`bin/cosmic help release`).

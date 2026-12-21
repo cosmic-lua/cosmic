@@ -280,8 +280,17 @@ end
 local lane_systems <const>: {string:string} = { ["alpine-x86_64"] = "linux-x86_64", ["linux-aarch64"] = "linux-aarch64",
   ["linux-x86_64"] = "linux-x86_64", ["macos-aarch64"] = "macos-arm64" }
 
---- The bytes standing in for the host program of `system`: stage reads them as data alone.
-local function host_bytes(system: string): string return "host program of " .. system end
+--- The bytes standing in for the host program of `system` packed from `released`: its head marked with the system,
+--- and a host trailer over its database. Stage reads them as data alone.
+local function host_bytes(system: string, released: string): string
+  local mark = "host program of " .. system
+  return mark .. released:sub(#mark + 1, -49) .. "CosmicH1" .. released:sub(-40)
+end
+
+--- The released tool of the products under `p`: linux-x86_64's without its checkout row.
+local function released_of(p: string): string
+  return without_row(p .. "/released", read(p .. "/portable-product-linux-x86_64/cosmic"))
+end
 
 --- Writes `bytes` as the host program `lane` wrote and ran into `product`, with its manifest.
 local function write_host(product: string, lane: string, bytes: string)
@@ -298,8 +307,9 @@ local function products(dir: string, bytes: string): string
     assert(Fs.mkdirs(product))
     local built = ArtifactRow.with(bytes, product .. "/lane.db", "/runners/" .. lane .. "/work/cosmic")
     write(product .. "/cosmic", built)
-    write(product .. "/executed-cosmic.sha256", Hash.hex_sha256(without_row(product, bytes)) .. "  cosmic\n")
-    write_host(product, lane, host_bytes(assert(lane_systems[lane])))
+    local released = without_row(product, bytes)
+    write(product .. "/executed-cosmic.sha256", Hash.hex_sha256(released) .. "  cosmic\n")
+    write_host(product, lane, host_bytes(assert(lane_systems[lane]), released))
   end
   return dir
 end
@@ -325,8 +335,8 @@ local function test_stage_writes_the_release(tmp: string)
   local digest = Hash.hex_sha256(released)
   local hosts: mut {string:string} = {}
   for _, system in ipairs({ "linux-aarch64", "linux-x86_64", "macos-arm64" }) do
-    assert(read(s.release .. "/cosmic-" .. system) == host_bytes(system), system)
-    hosts["cosmic-" .. system] = Hash.hex_sha256(host_bytes(system))
+    assert(read(s.release .. "/cosmic-" .. system) == host_bytes(system, released), system)
+    hosts["cosmic-" .. system] = Hash.hex_sha256(host_bytes(system, released))
   end
   assert(read(s.release .. "/SHA256SUMS") == Prerelease.sums(digest, hosts))
   assert(read(s.release .. "/SHA256SUMS"):sub(1, 73) == digest .. "  cosmic\n")
@@ -393,7 +403,7 @@ local function test_stage_refuses_what_the_lanes_disagree_on(tmp: string)
       write(p .. "/portable-product-linux-aarch64/executed-host.sha256", string.rep("0", 64) .. "  cosmic\n")
     end,
     ["not its own system's"] = function(p: string)
-      write_host(p .. "/portable-product-linux-aarch64", "linux-x86_64", host_bytes("linux-x86_64"))
+      write_host(p .. "/portable-product-linux-aarch64", "linux-x86_64", host_bytes("linux-x86_64", released_of(p)))
     end,
     ["no file cosmic-macos-arm64"] = function(p: string)
       assert(Fs.remove(p .. "/portable-product-macos-aarch64/cosmic-macos-arm64"))
@@ -402,7 +412,11 @@ local function test_stage_refuses_what_the_lanes_disagree_on(tmp: string)
       write(p .. "/portable-product-linux-aarch64/cosmic-linux-aarch64", "other")
     end,
     ["cosmic-linux-x86_64 differs from another lane's"] = function(p: string)
-      write_host(p .. "/portable-product-alpine-x86_64", "alpine-x86_64", "other")
+      write_host(p .. "/portable-product-alpine-x86_64", "alpine-x86_64", host_bytes("alpine", released_of(p)))
+    end,
+    ["cosmic-macos-arm64 is no host program of the released tool"] = function(p: string)
+      -- The portable tool itself, under a host program's name.
+      write_host(p .. "/portable-product-macos-aarch64", "macos-aarch64", released_of(p))
     end,
   }
   local n = 0

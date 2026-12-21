@@ -418,6 +418,7 @@ function Prerelease.stage(s: Prerelease.Stage)
   end
   local sha = assert(digest)
   -- Each lane's host program: the bytes it ran, and the same bytes as every other lane of its system wrote.
+  local released_database = ArtifactRow.apart(baseline).database
   local hosts: mut {string:string} = {}
   local host_bytes: mut {string:string} = {}
   for _, lane in ipairs(LANES) do
@@ -430,6 +431,10 @@ function Prerelease.stage(s: Prerelease.Stage)
     assert(is_file(product .. "/" .. name), product .. ": no file " .. name)
     local bytes = read(product .. "/" .. name)
     assert(Hash.hex_sha256(bytes) == host_sha, product .. ": " .. name .. " is not the bytes it executed")
+    -- A host program is the released tool with its launcher out: a host trailer over the same database. Read as data.
+    local apart = ArtifactRow.apart(bytes)
+    assert(apart.magic == "CosmicH1" and apart.database == released_database,
+      product .. ": " .. name .. " is no host program of the released tool")
     if hosts[name] == nil then
       hosts[name], host_bytes[name] = host_sha, bytes
     else

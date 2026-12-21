@@ -180,6 +180,9 @@ local function test_provenance_failures_are_durable(tmp: string)
     assert(Fs.write(product .. "/cosmic", Fixture.synthetic(tmp .. "/lane.db", "/runner-" .. name .. "/cosmic")))
     local digest = Hash.hex_sha256(Fixture.stripped(product .. "/cosmic", tmp .. "/lane.db"))
     assert(Fs.write(product .. "/executed-cosmic.sha256", digest .. "  cosmic\n"))
+    -- Both legs wrote the host program of one system.
+    assert(Fs.write(product .. "/cosmic-linux-x86_64", "host program"))
+    assert(Fs.write(product .. "/executed-host.sha256", Hash.hex_sha256("host program") .. "  cosmic-linux-x86_64\n"))
   end
 
   -- Each scenario gets its own RUNNER_TEMP: the operations database and
@@ -240,6 +243,22 @@ local function test_provenance_failures_are_durable(tmp: string)
     tmp .. "/logs", context(candidate, seeded_runner_temp("unnamed")))
   assert(not unnamed.result.ok and assert(Fs.read(unnamed.err)):find("COSMIC_CI_PRODUCTS", 1, true) ~= nil,
     "a join told no count of products answered " .. Fixture.read(unnamed.err))
+
+  -- Legs of one system that wrote other host programs fail; so does one whose host program is not what it ran.
+  local hosts_runner_temp = seeded_runner_temp("hosts")
+  local host_b = hosts_runner_temp .. "/cosmic-ci/products/portable-product-b"
+  assert(Fs.write(host_b .. "/cosmic-linux-x86_64", "other host program"))
+  assert(Fs.write(host_b .. "/executed-host.sha256", Hash.hex_sha256("other host program") .. "  cosmic-linux-x86_64\n"))
+  local hosts = Fixture.call("host-provenance", append(base, { "provenance" }), project,
+    tmp .. "/logs", context(candidate, hosts_runner_temp, two))
+  assert(not hosts.result.ok and assert(Fs.read(hosts.err)):find("worker host programs differ", 1, true) ~= nil,
+    Fixture.read(hosts.err))
+  local changed_runner_temp = seeded_runner_temp("changed-host")
+  assert(Fs.write(changed_runner_temp .. "/cosmic-ci/products/portable-product-b/cosmic-linux-x86_64", "changed"))
+  local changed = Fixture.call("changed-host-provenance", append(base, { "provenance" }), project,
+    tmp .. "/logs", context(candidate, changed_runner_temp, two))
+  assert(not changed.result.ok and assert(Fs.read(changed.err)):find("changed host program", 1, true) ~= nil,
+    Fixture.read(changed.err))
 
   local missing_runner_temp = seeded_runner_temp("missing")
   assert(Fs.remove(

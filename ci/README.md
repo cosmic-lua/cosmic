@@ -390,9 +390,11 @@ same bytes, and writes the release under `RELEASE`: `cosmic`, the host
 programs `cosmic-linux-aarch64`, `cosmic-linux-x86_64` and
 `cosmic-macos-arm64`, `SHA256SUMS`, `source.json` and `notes.md`. A host
 program is the attested tool with its launcher taken out (`cosmic pack
---without launcher --arch <system>`); each lane's `attest` phase writes
-and runs its own system's, and names it in `executed-host.sha256`, and
-the two x86_64 Linux lanes must write the same bytes. `prerelease-publish` reads
+--without launcher --arch <system>`); each lane's `host` phase, after
+`attest`, writes and runs its own system's and names it in
+`executed-host.sha256`. Stage holds each to its lane's digest and to a
+host trailer over the released tool's database, and the two x86_64
+Linux lanes must write the same bytes. `prerelease-publish` reads
 `GH_TOKEN` (else `GITHUB_TOKEN`), `REPOSITORY`, `RELEASE`, `SOURCE_COMMIT`,
 `SOURCE_RUN_PREFIX` and `RUNNER_TEMP` (and `GITHUB_API_URL`, if set), and makes the staged release the
 immutable `<YYYYMMDD>-<commit>` prerelease, or verifies the one already there
@@ -408,8 +410,8 @@ is made, so a rerun of the same commit gives the same tag; it is not the
 day of the run or of the publication. There is no semver and no alias
 that moves, and nothing here marks a release as the latest: `release-promote`
 does, each Monday. The releases tagged `next-<commit>` from before this
-naming were deleted on 2026-12-21: `bin/cosmic-bootstrap` and `cosmic
-release` take the dated form alone. Nothing prunes old prereleases.
+naming are deleted: `bin/cosmic-bootstrap` and `cosmic release` take the
+dated form alone. Nothing prunes old prereleases.
 [`ci/prerelease_test.tl`] drives it against a fake transport, and
 [`ci/github_api_test.tl`] drives the client's uploads and asset
 downloads over `cosmic.http`'s scripted replies; neither reaches the
@@ -476,7 +478,9 @@ add or drop; [`ci/zig_mirrors_test.tl`] drives it against a fake fetch.
 at 15:17 UTC (07:17 in Los Angeles in winter, 08:17 in summer) and on a
 manual run of main. Of the first page of 100 releases, it takes those
 `publish` made and finished: a `<YYYYMMDD>-<commit>` tag, published, and
-the three assets, each uploaded (a draft is one still being uploaded).
+the assets `publish` uploads (`cosmic`, the three host programs,
+`SHA256SUMS` and `source.json`), each uploaded (a draft is one still
+being uploaded). A release from before the host programs is passed over.
 The newest, by the tag's day and then by when it was published, is made
 no prerelease and the latest release (`PATCH .../releases/<id>` with
 `prerelease: false` and `make_latest: "true"`), and `releases/latest` is

@@ -3,9 +3,10 @@
 --- are the `YYYYMMDD-<commit>` prereleases of cosmic-lua/cosmic on GitHub,
 --- and those promoted from them: each Monday the newest becomes the latest
 --- release. Each holds `cosmic`, which starts on every system through its
---- launcher, and, since 2026-12-21, a host program `cosmic-<system>` for
---- each system (`cosmic pack --without launcher`). `get` and `pin` take
---- `cosmic`.
+--- launcher, and the newer ones a host program `cosmic-<system>` for each
+--- system (`cosmic pack --without launcher`). `get` and `pin` take
+--- `cosmic`. A cosmic built before the host programs passes over every
+--- release that holds them: download a newer cosmic by its URL first.
 ---
 --- Finding a release:
 ---
