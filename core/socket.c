@@ -1983,6 +1983,30 @@ COSMIC_SYSCALL(unix_stream, 1) {
   return cosmic_ok(L);
 }
 
+COSMIC_SYSCALL(adopt_unix, 1) {
+  int fd = cosmic_checkfd(L, 1);
+  struct owned *owned = owner_push(L, 0);
+  /* The copy is what is checked, as in adopt. */
+  owned->fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+  if (owned->fd < 0) return cosmic_fail(L, errno);
+  int failure = rights_channel(owned->fd);
+  if (failure == 0) {
+    int flags = fcntl(owned->fd, F_GETFL);
+    if (flags < 0 || fcntl(owned->fd, F_SETFL, flags | O_NONBLOCK) != 0) failure = errno;
+  }
+#if !defined(MSG_NOSIGNAL)
+  if (failure == 0) {
+    int on = 1;
+    if (setsockopt(owned->fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on) != 0) failure = errno;
+  }
+#endif
+  if (failure != 0) {
+    released(owned);
+    return cosmic_fail(L, failure);
+  }
+  return 1;
+}
+
 COSMIC_SYSCALL(sendfds, 2) {
   int fd = cosmic_checkfd(L, 1);
   luaL_checktype(L, 2, LUA_TTABLE);
