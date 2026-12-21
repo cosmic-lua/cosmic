@@ -10,14 +10,6 @@
 local Diff = require("cosmic.diff")
 
 local record Merge
-  --- What [`Merge.three`] takes.
-  record Options
-    --- The name after `<<<<<<<` on a conflict, `ours` unless given.
-    ours_name?: string
-    --- The name after `>>>>>>>` on a conflict, `theirs` unless given.
-    theirs_name?: string
-  end
-
   --- What [`Merge.three`] returns.
   record Merged
     --- The merged text. A conflict is written between `<<<<<<<`, `=======` and `>>>>>>>` lines, as `diff3 -m` does.
@@ -176,18 +168,16 @@ end
 --- the same way is made once; a place both change in different ways is a conflict, written out as `diff3 -m`
 --- does. Two changes that only touch (one ends on the line where the other starts) are not a conflict.
 ---
----     local merged = Merge.three("1\n2\n3\n", "1\ntwo\n3\n", "1\ndeux\n3\n", { theirs_name = "fr" })
----     -- "1\n<<<<<<< ours\ntwo\n=======\ndeux\n>>>>>>> fr\n3\n", with one conflict
+---     local merged = Merge.three("1\n2\n3\n", "1\ntwo\n3\n", "1\ndeux\n3\n")
+---     -- "1\n<<<<<<< ours\ntwo\n=======\ndeux\n>>>>>>> theirs\n3\n", with one conflict
 --- @param base string The text both sides began as
 --- @param ours string The first side
 --- @param theirs string The second side
---- @param opts? Merge.Options The names written on a conflict
 --- @return Merge.Merged The text and the number of conflicts
-function Merge.three(base: string, ours: string, theirs: string, opts?: Merge.Options): Merge.Merged
+function Merge.three(base: string, ours: string, theirs: string): Merge.Merged
   local lines = split(base)
   local mine, yours = changes(base, ours), changes(base, theirs)
-  local open = "<<<<<<< " .. ((opts and opts.ours_name) or "ours") .. "\n"
-  local close = ">>>>>>> " .. ((opts and opts.theirs_name) or "theirs") .. "\n"
+  local open, close = "<<<<<<< ours\n", ">>>>>>> theirs\n"
   local out: mut {string} = {}
   local at, i, j, conflicts = 1, 1, 1, 0
   while i <= #mine or j <= #yours do
