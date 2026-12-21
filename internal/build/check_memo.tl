@@ -83,7 +83,7 @@ local record check_memo
   --- The running tool as [`check_memo.Reads`] reads it, its `core` "": a caller that names the core sets its own.
   tool: Reads
 
-  --- How [`check_memo.code_of`] and [`check_memo.salt`] read a tool: `requires`, `bytecode`, `holds` and `source` as [`cosmic.store`]'s functions of
+  --- How [`check_memo.code_of`] and [`check_memo.salt_of`] read a tool: `requires`, `bytecode`, `holds` and `source` as [`cosmic.store`]'s functions of
   --- those names return, and `core`, what names every byte of the tool that is no module.
   record Reads
     requires: function(name: string): ({string}) | (nil, Failure)
@@ -111,8 +111,11 @@ local record check_memo
   --- holds them; any other file (a declaration, a C header, a module the tool does not hold) by its bytes under
   --- `root`, where one that cannot be read counts as empty. Where the tool cannot name the code, the salt is one no
   --- other is, so no row is taken. Every salt holds the running core too, whose bindings the code calls, as
-  --- [`check_memo.core_name`] names it. `reads` reads another tool, for a test ([`check_memo.Reads`]).
-  salt: function(root: string, files: {string}, version: string, reads?: Reads): string
+  --- [`check_memo.core_name`] names it. The digest of each list of modules is kept for the process once read:
+  --- the running tool does not change.
+  salt: function(root: string, files: {string}, version: string): string
+  --- [`check_memo.salt`] over the tool `reads` reads ([`check_memo.Reads`]) and its `core`; it keeps no digest.
+  salt_of: function(root: string, files: {string}, version: string, reads: Reads): string
   --- The SHA-256 of the sources of `modules` and of every module they require, however far, as the projection `db`
   --- holds them (its `imports` and each module's `source_hash`), and of `version`: the code that makes a result, by
   --- its import closure rather than by a list of files, which falls short of what the code loads. A module the
@@ -578,8 +581,10 @@ local coded: mut {string: string} = {}
 --- How many salts could not name their code, so each is unlike every other.
 local unnamed = 0
 
-function check_memo.salt(root: string, files: {string}, version: string, reads?: check_memo.Reads): string
-  local tool = reads or TOOL
+--- The salt over the tool `tool` reads, with `core` naming its core (nil: one that cannot be named); `memo` keeps the
+--- digest of each list of modules, where given.
+local function salted(root: string, files: {string}, version: string, tool: check_memo.Reads, core: string?,
+                      memo?: mut {string: string}): string
   local parts: mut {string} = {}
   local modules: mut {string} = {}
   for _, file in ipairs(files) do
@@ -599,12 +604,12 @@ function check_memo.salt(root: string, files: {string}, version: string, reads?:
   table.sort(modules)
   if #modules > 0 then
     local joined = table.concat(modules, " ")
-    local digest = if reads == nil then coded[joined] else nil end
+    local digest = if memo ~= nil then memo[joined] else nil end
     if digest == nil then
       local code, _ = closure_parts(tool, modules)
       if code ~= nil then
         digest = Hash.hex_sha256(table.concat(code, "\n"))
-        if reads == nil then coded[joined] = digest end
+        if memo ~= nil then memo[joined] = digest end
       else
         unnamed = unnamed + 1
         digest = "unnamed " .. tostring(Clock.now_ns()) .. " " .. tostring(unnamed)
@@ -614,7 +619,6 @@ function check_memo.salt(root: string, files: {string}, version: string, reads?:
   end
   -- Every check's code calls the core's bindings, so the core names the code as the bytecode does
   -- ([`check_memo.core_name`]).
-  local core = if reads ~= nil then reads.core else check_memo.core_name(tool_core) end
   if core == nil then
     unnamed = unnamed + 1
     core = "unnamed " .. tostring(Clock.now_ns()) .. " " .. tostring(unnamed)
@@ -622,6 +626,14 @@ function check_memo.salt(root: string, files: {string}, version: string, reads?:
   parts[#parts + 1] = "core " .. core
   parts[#parts + 1] = version
   return Hash.hex_sha256(table.concat(parts, "\0"))
+end
+
+function check_memo.salt(root: string, files: {string}, version: string): string
+  return salted(root, files, version, TOOL, check_memo.core_name(tool_core), coded)
+end
+
+function check_memo.salt_of(root: string, files: {string}, version: string, reads: check_memo.Reads): string
+  return salted(root, files, version, reads, reads.core)
 end
 
 function check_memo.closure_salt(db: Sqlite.Handle, modules: {string}, version: string): string?, string
