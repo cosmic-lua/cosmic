@@ -121,6 +121,9 @@ local record World
   mut homes_reported: boolean
   --- How long control takes to put a reported home in the maps.
   mut home_delay_ns: integer
+  --- Whether a node's own map leaves out its home region (0), as
+  --- Tailscale's control does, naming it only to peers.
+  mut own_home_hidden: boolean
   --- The DERP map each map carries, as JSON.
   mut derp_json: string
   --- The MagicDNS names hostnames are given, where not the default.
@@ -201,7 +204,7 @@ end
 local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, failed_connects = 0, unnamed = 0, hang = false,
-    limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, names = {}, vip_answers = {}, certs = false, txt = {},
+    limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, names = {}, vip_answers = {}, certs = false, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
       '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[{"Dsts":["100.64.0.0/10"],' ..
@@ -209,7 +212,7 @@ local function new_world(): World
   }
 end
 
-local function node_json(n: Known): string
+local function node_json(n: Known, hide_home?: boolean): string
   local tags: mut {Json.Value} = {}
   for _, t in ipairs(n.tags) do
     tags[#tags + 1] = t
@@ -220,7 +223,7 @@ local function node_json(n: Known): string
     Machine = TailKey.public_text("machine", n.machine),
     Addresses = { ("100.64.0.%d/32"):format(n.id), ("fd7a:115c:a1e0::%d/128"):format(n.id) },
     Hostinfo = { Hostname = n.hostname, OS = "cosmic" }, MachineAuthorized = true, Cap = 130,
-    HomeDERP = n.home,
+    HomeDERP = if hide_home == true then 0 else n.home end,
   }
   if #tags > 0 then fields["Tags"] = tags end
   if n.expired then fields["Expired"] = true end
@@ -290,7 +293,7 @@ local function map_of(world: World, key: string): string
   local peers: mut {string} = {}
   for _, n in ipairs(world.known) do
     if n.key == key then
-      self_json = node_json(n)
+      self_json = node_json(n, world.own_home_hidden)
       if world.certs then cert_domains = '"' .. n.hostname .. '.example.ts.net"' end
     else
       peers[#peers + 1] = node_json(n)
@@ -1295,8 +1298,9 @@ end
 
 --- Starts two nodes on the real magicsock and checks them, with control
 --- taking `home_delay_ns` to put a reported home in the maps (see
---- [`World.home_delay_ns`]).
-local function two_nodes_over_the_real_magicsock(home_delay_ns: integer)
+--- [`World.home_delay_ns`]), and leaving it out of a node's own map
+--- where `own_home_hidden`.
+local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_home_hidden?: boolean)
   local world = new_world()
   local socks: mut {string: Magicsock.Socket} = {}
   local function sock(o: Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
@@ -1347,13 +1351,14 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer)
     -- peer that dials before its map names b's home has nowhere to send.
     world.homes_reported = true
     world.home_delay_ns = home_delay_ns
+    world.own_home_hidden = own_home_hidden == true
     local started = Clock.monotonic_ns()
     local a = assert(Tailnet.start(options(world, "a", 1, { sock = sock }), WAIT))
     local b = assert(Tailnet.start(options(world, "b", 2, { sock = sock }), WAIT))
-    -- Up waits for DERP and for the map to give the home, not its 5 s cap.
+    -- Up waits for DERP and for control to take the home, not its 5 s cap.
     local starting = Clock.monotonic_ns() - started
     assert(starting < 2 * home_delay_ns + Clock.seconds(3), tostring(starting // 1000000) .. " ms to start both")
-    assert(assert(b:netmap()).self.home_derp == 1)
+    assert(assert(b:netmap()).self.home_derp == (if own_home_hidden == true then 0 else 1 end))
     eventually(function(): boolean return a:lookup("b") ~= nil end, "b in a's map")
     local listener <close> = assert(b:listen(7))
     bg(function()
@@ -1405,9 +1410,16 @@ local function test_two_nodes_over_the_real_magicsock()
 end
 
 --- As above, with control slow to put each reported home in the maps:
---- up waits for its own map to name the home.
+--- up waits for control to take the home.
 local function test_two_nodes_with_control_slow_to_name_homes()
   two_nodes_over_the_real_magicsock(Clock.seconds(1))
+end
+
+--- As above, with control slow to take each reported home and never
+--- naming it in a node's own map: up waits for control to take its
+--- report, not for its own map.
+local function test_two_nodes_when_control_hides_their_own_homes()
+  two_nodes_over_the_real_magicsock(Clock.seconds(1), true)
 end
 
 --- How control tells a running node its key expired.
