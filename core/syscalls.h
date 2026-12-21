@@ -65,6 +65,10 @@ int cosmic_open_syscalls (lua_State *L);
  * locks (`flock_kind`). A line that does not parse is passed over. */
 bool cosmic_mountinfo_local_flock (const char *text, size_t used, const char *device);
 
+/* Removes `name` in the directory `parent` and, for a directory, all of
+ * it, as [`remove_tree`] does: 0 or an errno. Calls nothing of Lua's. */
+int cosmic_remove_entry (int parent, const char *name);
+
 #endif
 
 /*

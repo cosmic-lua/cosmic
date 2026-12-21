@@ -558,6 +558,11 @@ static pid_t start_child (struct spawn_plan *plan, int *error) {
 struct sandbox_pair {
   pid_t init;
   pid_t program;
+  /* The directory an unmapped child's root is built on, which holds its
+   * root's mount points and what it wrote to its /tmp, or NULL: removed
+   * once the init is reaped, when no process of the child's namespace
+   * is left to use it. libc's, as the table is. */
+  char *root;
 };
 
 /* Every such pair this process has not seen the end of, in `pairs`,
@@ -622,13 +627,24 @@ static bool reap_init (pid_t init) {
   return reaped;
 }
 
+/* Forgets the pair at `at`, whose init is reaped, removing its root's
+ * directory. A directory that will not go (one the child made that this
+ * process may not open) is left. */
+static void forget_pair (size_t at) {
+  if (pairs[at].root != NULL) {
+    (void)cosmic_remove_entry(AT_FDCWD, pairs[at].root);
+    free(pairs[at].root);
+  }
+  pairs[at] = pairs[--pair_count];
+}
+
 /* Reaps the init of the pair at `at`, whose program is gone
  * ([`reap_init`]). A pair whose init is reaped is forgotten; one whose
  * init outlasts the second is kept, for [`end_sandbox_inits`] to reap
  * later. */
 static void end_sandbox_init (size_t at) {
   pairs[at].program = -1;
-  if (reap_init(pairs[at].init)) pairs[at] = pairs[--pair_count];
+  if (reap_init(pairs[at].init)) forget_pair(at);
 }
 
 /* Reaps, without waiting, every init whose program is gone and that a
@@ -637,7 +653,7 @@ static void end_sandbox_inits (void) {
   for (size_t at = 0; at < pair_count;) {
     int ignored;
     if (pairs[at].program < 0 && waitpid(pairs[at].init, &ignored, WNOHANG) != 0) {
-      pairs[at] = pairs[--pair_count];
+      forget_pair(at);
     } else {
       at++;
     }
@@ -653,7 +669,7 @@ static void sandbox_reaped (pid_t pid) {
       return;
     }
     if (pairs[at].init == pid) {
-      pairs[at] = pairs[--pair_count];
+      forget_pair(at);
       return;
     }
   }
@@ -2364,7 +2380,14 @@ COSMIC_SYSCALL(spawn, 1) {
     bool room = init > 0 && !COSMIC_FAULT("spawn_pair_room") &&
                 (pair_count < pair_room || sandbox_room());
     if (room) {
-      pairs[pair_count++] = (struct sandbox_pair){ init, program };
+      /* A mapped child's root is a tmpfs of its own namespace, so the
+       * directory under it is empty here and goes now; an unmapped
+       * one's is the directory itself, kept until its init is reaped. A
+       * copy refused for lack of memory leaves it behind. */
+      char *kept = NULL;
+      if (root_dir[0] != '\0' && rmdir(root_dir) != 0) kept = strdup(root_dir);
+      root_dir[0] = '\0';
+      pairs[pair_count++] = (struct sandbox_pair){ init, program, kept };
       if (program < 0) end_sandbox_init(pair_count - 1);
     } else if (init > 0) {
       kill(init, SIGKILL);

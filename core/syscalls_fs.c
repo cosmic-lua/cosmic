@@ -1359,12 +1359,16 @@ COSMIC_SYSCALL(remove_tree, 1) {
   memcpy(room, path, length + 1);
   while (length > 1 && room[length - 1] == '/') room[--length] = '\0';
   if (strcmp(room, "/") == 0) return cosmic_fail_effect(L, EINVAL);
-  int number = remove_entry(AT_FDCWD, room, 0);
+  int number = cosmic_remove_entry(AT_FDCWD, room);
   /* A part of the path that is no directory leaves nothing there to
    * remove, as a name that is not there. */
   if (number == ENOTDIR) number = 0;
   if (number != 0) return cosmic_fail_effect(L, number);
   return cosmic_ok(L);
+}
+
+int cosmic_remove_entry (int parent, const char *name) {
+  return remove_entry(parent, name, 0);
 }
 
 static void release_dir (void *dir) { closedir(dir); }

@@ -510,7 +510,11 @@ int map_ids (int unmap_root, const char *uid_map, const char *gid_map, int *mapp
    * ([`map_from_outside`]), which confines at any depth, as any mapped
    * child does; `cosmic test` runs root's sandboxed workers so. */
   *mapped = 1;
-  if ((number = write_whole("/proc/self/uid_map", uid_map)) != 0) {
+  /* The checked core's fault point "map_root" stands for the kernel's
+   * refusal, which needs a root that gave CAP_SETFCAP up to see. */
+  if (unmap_root && COSMIC_FAULT("map_root")) number = EPERM;
+  else number = write_whole("/proc/self/uid_map", uid_map);
+  if (number != 0) {
     if (number != EPERM || !unmap_root) return number;
     *mapped = 0;
   }
@@ -607,13 +611,10 @@ static int place_proc (const char *target, int *own, int strict, int host_proc) 
  * `checked`, it must still be the file `spawn` resolved (device and
  * inode), or the start fails (ESTALE), so the root shows that file, at
  * the name it was given, or nothing.
- * TODO: remove the directory an unmapped child's root is built on once
- * the child ends: its root and its /tmp are that directory, in its
- * parent's TMPDIR, which `spawn`, returning at the child's exec, leaves
- * behind with what the child wrote to its /tmp. Removing it sooner
- * would take the child's mounts from under it, so this waits on the
- * process table's `waitpid` removing a directory its `spawn` handed the
- * reaped child's pid.
+ * An unmapped child's root and its /tmp are that directory, in its
+ * parent's TMPDIR: core/spawn.c removes it once the child's init is
+ * reaped, not sooner, which would take what the child wrote from under
+ * it.
  *
  * A UTS namespace would change nothing a child sees: its host's name
  * and kernel stay what `uname` returns, which no key holds. */
