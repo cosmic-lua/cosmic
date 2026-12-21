@@ -127,7 +127,7 @@ end
 local function test_an_upgrade_over_http2_gets_500_and_is_reported()
   local ran = { upgrade = false }
   local said = with_client({ handle = function(_: Server.Request): Server.Reply
-    return { status = 101, headers = { ["Upgrade"] = "websocket", ["Connection"] = "Upgrade" },
+    return { status = 101, headers = { ["Upgrade"] = "websocket" },
       upgrade = function(_: Server.Upgraded) ran.upgrade = true end }
   end }, function(client: H2.Client)
     local response <close> = get(client, "/")
