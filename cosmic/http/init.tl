@@ -89,15 +89,13 @@ local record DialSlot
 end
 
 --- What a request with [`Http.Options.dial`] carries its connections
---- over, the kept connections it has carried, and why a dial failed,
---- for the failure of the request.
+--- over, the kept connection its transfer uses now, and why each of its
+--- connections that failed failed, by curl's id for it, for the failure
+--- of the request.
 local record Dialing
   slot: DialSlot
-  carried: mut {Kept}
-  --- Why each connection that failed failed, by curl's id for it.
+  mut current?: Kept
   troubles: mut {integer: Failure}
-  --- The id of the connection that failed last.
-  mut last_trouble?: integer
 end
 
 --- One connection curl opened for a `dial` request, kept as long as
@@ -207,9 +205,8 @@ local function close_handle(handle: raw_http.Handle)
   local state = dialing[handle]
   if state ~= nil then
     dialing[handle] = nil
-    for _, k in ipairs(state.carried) do
-      if k.user == state then stop(k) end
-    end
+    local k = state.current
+    if k ~= nil and k.user == state then stop(k) end
   end
   handle:close()
   if state ~= nil then keep_dials() end
@@ -238,7 +235,6 @@ local function trouble_of(k: Kept, trouble: Failure)
   local user = k.user
   if user ~= nil then
     user.troubles[k.id] = trouble
-    user.last_trouble = k.id
   end
 end
 
@@ -251,6 +247,15 @@ local class Ending
   function __close(self)
     if self.k.turn == self.turn then self.k.running = false end
   end
+end
+
+--- Closes curl's end of `k`, whose bytes a stopped task lost in the
+--- middle (a chunk read, or a write that failed as it was cancelled):
+--- curl finds it closed, and connects again, rather than send over a
+--- connection whose bytes went missing.
+local function poison(k: Kept)
+  k.dead = true
+  local _, _ = k.near:close()
 end
 
 --- Calls `fn`, which carries `k`, a raise included as the failure of
@@ -300,7 +305,10 @@ local function carry_turn(k: Kept, turn: integer)
     guarded(k, turn, function()
       while true do
         local chunk, failed = remote:read()
-        if k.turn ~= turn then return end
+        if k.turn ~= turn then
+          if chunk is string then poison(k) end
+          return
+        end
         if chunk == false then break end
         if chunk == nil then
           -- A failed connection is no clean end, which curl would take a
@@ -312,7 +320,10 @@ local function carry_turn(k: Kept, turn: integer)
           break
         end
         local wrote, _ = near:write(chunk)
-        if k.turn ~= turn then return end
+        if k.turn ~= turn then
+          if wrote == nil then poison(k) end
+          return
+        end
         if wrote == nil then break end
       end
       k.dead = true
@@ -326,13 +337,19 @@ local function carry_turn(k: Kept, turn: integer)
   local curl_ended = false
   while true do
     local chunk, _ = near:read()
-    if k.turn ~= turn then return end
+    if k.turn ~= turn then
+      if chunk is string then poison(k) end
+      return
+    end
     if chunk == nil or chunk == false then
       curl_ended = true
       break
     end
     local wrote, _ = remote:write(chunk)
-    if k.turn ~= turn then return end
+    if k.turn ~= turn then
+      if wrote == nil then poison(k) end
+      return
+    end
     if wrote == nil then break end
   end
   if curl_ended then down:cancel() end
@@ -355,7 +372,6 @@ local function take(k: Kept, state: Dialing)
     return
   end
   k.user = state
-  state.carried[#state.carried + 1] = k
   if k.running or k.dead then return end
   local turn = k.turn + 1
   k.turn, k.running = turn, true
@@ -369,9 +385,33 @@ end
 local function carry_dials()
   keep_dials()
   for handle, state in pairs(dialing) do
-    local k = kept[handle:connection_id()]
-    if k ~= nil and k.user ~= state then take(k, state) end
+    local id, going = handle:connection_id()
+    local k = if going then kept[id] else nil end
+    local before = state.current
+    if before ~= nil and before ~= k then
+      -- The transfer is over, or went on over another connection (a
+      -- redirect): it needs nothing more of this one, which curl may give
+      -- to another request, so its tasks end here, whether or not the
+      -- response is closed yet.
+      state.current = nil
+      if before.user == state then stop(before) end
+    end
+    if k ~= nil then
+      state.current = k
+      if k.user ~= state then take(k, state) end
+    end
   end
+end
+
+--- Why the connection `handle`'s transfer used last failed, where it
+--- was a `dial` connection that failed: the dial's words, not curl's,
+--- which saw only its end closed. Not a connection curl gave up on and
+--- connected again, whose failure is no longer the request's.
+local function dial_trouble(handle: raw_http.Handle): Failure?
+  local state = dialing[handle]
+  if state == nil then return nil end
+  local id, _ = handle:connection_id()
+  return state.troubles[id]
 end
 
 --- In a task of [`Poll.run`]: waits through the run, the other tasks
@@ -426,15 +466,8 @@ local class HandleReader is Stream.Reader
     end
     local chunk, why, code = self.handle:read(max_bytes)
     if chunk == nil then
-      local state = dialing[self.handle]
-      if state ~= nil then
-        -- A clean end is the failure of the connection the response came
-        -- over, if it failed, and not of one curl gave up on and
-        -- connected again; any failure is the last connection's.
-        local id = if why == "" then self.handle:connection_id() else state.last_trouble end
-        local trouble = if id ~= nil then state.troubles[id] else nil end
-        if trouble ~= nil then return nil, trouble end
-      end
+      local trouble = dial_trouble(self.handle)
+      if trouble ~= nil then return nil, trouble end
       if why == "" then return false end
       return nil, transfer_failure(why, code)
     end
@@ -1559,8 +1592,9 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
     end
     local handle, trouble, code = http.open(url, raw)
     local state: Dialing? = nil
+    local dialed_trouble: Failure? = nil
     if handle ~= nil and slot ~= nil then
-      state = { slot = slot, carried = {}, troubles = {} }
+      state = { slot = slot, troubles = {} }
       dialing[handle] = state
     end
     if handle ~= nil and raw.wait == false then
@@ -1568,11 +1602,13 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
       local waited, why = true, ""
       while waited and not handle:ready() do waited, why = pump() end
       if not waited then
+        dialed_trouble = dial_trouble(handle)
         close_handle(handle)
         handle, trouble, code = nil, why, nil
       else
         local settled, failure, failed = handle:settled()
         if settled == nil then
+          dialed_trouble = dial_trouble(handle)
           close_handle(handle)
           handle, trouble, code = nil, failure, failed
         end
@@ -1580,9 +1616,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
     end
     if handle == nil then
       -- The dial's words, not curl's, which saw only its end closed.
-      local last = if state ~= nil then state.last_trouble else nil end
-      local failed = if state ~= nil and last ~= nil then state.troubles[last] else nil end
-      if failed ~= nil then return nil, failed end
+      if dialed_trouble ~= nil then return nil, dialed_trouble end
       if opts.via ~= nil then
         return nil, transfer_failure(socket_trouble(opts.via, trouble, code), code)
       end
