@@ -24,9 +24,9 @@ NET=container:cosmic-leg
 URL=http://127.0.0.1:8080
 SOCKS=1055
 NAMES="interop-headscale interop-gopeer interop-derppeer"
-dir=$RUNNER_TEMP/tailnet-interop
 
-# Runs `$@` until it succeeds, at most `tries` times a second apart.
+# Runs `$@` until it succeeds, at most `tries` times a second apart; once
+# it gives up, runs it once more to show its error.
 retry() {
   tries=$1
   shift
@@ -58,6 +58,7 @@ peer() {
 
 case ${1:-} in
 start)
+  dir=${RUNNER_TEMP:?run under GitHub Actions}/tailnet-interop
   mkdir -p "$dir"
   cat >"$dir/config.yaml" <<EOF
 server_url: $URL

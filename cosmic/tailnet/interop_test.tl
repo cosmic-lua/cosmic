@@ -36,7 +36,6 @@ Test.policy{
 
 local WAIT <const> = Clock.seconds(30)
 
---- The control URL and auth key the variable names.
 --- The control URL, auth key and SOCKS5 port the variable names.
 local function setup(): string, string, integer
   local text = Env.get("COSMIC_TAILNET_INTEROP") or ""
@@ -63,11 +62,13 @@ end
 local function socks_dial(socks: integer, host: string, port: integer): Net.Conn
   local conn = assert(Net.connect(Net.tcp("127.0.0.1", socks), { timeout_ns = WAIT }))
   assert(conn:write("\5\1\0"))
-  assert(read_n(conn, 2) == "\5\0", "the SOCKS5 server wants a login")
+  assert(read_n(conn, 2) == "\5\0", "the SOCKS5 server is no SOCKS5 server, or wants a login")
   assert(conn:write("\5\1\0\3" .. string.char(#host) .. host .. string.pack(">I2", port)))
   local head = read_n(conn, 4)
+  assert(head:byte(1) == 5, "the SOCKS5 reply has version " .. tostring(head:byte(1)))
   assert(head:byte(2) == 0, "SOCKS5 CONNECT answered " .. tostring(head:byte(2)))
   local kind = head:byte(4)
+  assert(kind == 1 or kind == 3 or kind == 4, "the SOCKS5 reply has address type " .. tostring(kind))
   local rest = if kind == 1 then 6 elseif kind == 4 then 18 else read_n(conn, 1):byte(1)! + 2 end
   local _ = read_n(conn, rest)
   return conn
@@ -95,18 +96,20 @@ local function get(node: Tailnet.Node, host: string): string
 end
 
 --- A node registers with headscale by auth key, takes addresses in its
---- ranges and names its Go peers by the map; it dials a Go peer
---- directly and one that sends only over DERP; and a Go peer dials it
---- back, whom whois names by headscale's user.
+--- ranges and names its Go peers by the map; it fetches from a Go peer,
+--- and from one that sends only over DERP, so the node takes what it
+--- reads from headscale's DERP (what the node sends may still go
+--- direct); and a Go peer dials it back, whom whois names by headscale's
+--- user. The node's log lines are printed as they come, so a failure
+--- shows them.
 local function test_a_node_meets_headscale_and_go_peers()
   local url, key, socks = setup()
-  local lines: mut {string} = {}
   Poll.run(function()
     local node = Tailnet.new{
       hostname = "cosmicnode", state = Store.memory(), auth_key = key, control_url = url, ephemeral = true,
       -- headscale's embedded DERP at an http server_url speaks plain HTTP.
       derp_http = true,
-      log = function(line: string) lines[#lines + 1] = line end,
+      log = function(line: string) print("node: " .. line) end,
     }
     local listener = assert(node:listen(7000))
     assert(node:up(Clock.seconds(60)))
@@ -121,23 +124,30 @@ local function test_a_node_meets_headscale_and_go_peers()
 
     -- Go dials this node's port 7000 from gopeer's own address: by
     -- the node's address, since headscale names a node that registers
-    -- again while an earlier one holds its name `cosmicnode-1`.
+    -- again while an earlier one holds its name `cosmicnode-1`. What
+    -- the listener's side found is checked once it ends, so a failure
+    -- there names itself rather than a closed connection.
+    local caller = ""
+    local user = ""
+    local heard = ""
     local served = Poll.spawn(function()
       local conn <close> = assert(listener:accept(WAIT))
       local who, why = node:whois(assert(conn:peer()).host!)
-      assert(who ~= nil and who ~= false, tostring(why))
-      assert(who.node.host_name == "gopeer", who.node.host_name)
-      assert(who.user.login_name ~= "", "whois names no user")
-      local line, why2 = conn:read()
-      assert(line is string, tostring(why2))
-      assert(conn:write("echo " .. line))
+      if who == nil or who == false then
+        caller = "no one: " .. tostring(why)
+        return
+      end
+      caller, user = who.node.host_name, who.user.login_name
+      heard = read_n(conn, 2)
+      assert(conn:write("echo " .. heard))
     end)
     local conn <close> = socks_dial(socks, addresses[1]!, 7000)
     assert(conn:write("hi"))
-    local echoed = conn:read()
-    assert(echoed == "echo hi", tostring(echoed))
     assert(served:join(WAIT))
+    assert(caller == "gopeer", "whois names the caller " .. caller)
+    assert(user ~= "", "whois names no user")
+    assert(heard == "hi", heard)
+    assert(read_n(conn, 7) == "echo hi")
     node:close()
   end)
-  print(table.concat(lines, "\n"))
 end
