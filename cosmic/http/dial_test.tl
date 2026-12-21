@@ -399,3 +399,89 @@ local function test_a_connection_kept_from_an_earlier_run_gives_way_to_a_new_one
   end
   assert(asked == 2, tostring(asked))
 end
+
+local function test_closing_a_finished_response_leaves_the_next_request_on_its_connection_be()
+  -- Each held response is read to its end and still open while the
+  -- download goes over the connection it used; closing them meanwhile
+  -- must not end the download's carrying.
+  local asked: mut {string} = {}
+  local big = string.rep("0123456789abcdef", 256 * 1024) -- 4 MiB
+  served({
+    ports = { 80 },
+    handle = function(req: Server.Request): Server.Reply
+      if req.path == "/down" then return { status = 200, body = big } end
+      return { status = 200, body = "h" }
+    end,
+    client = function(a: Netstack.Stack)
+      local dial = to_b(a, asked)
+      for round = 1, 4 do
+        local helds: mut {Http.Response} = {}
+        for _ = 1, 4 do
+          local held = assert(Http.open("http://peer.test/held", { timeout_ns = Clock.seconds(20), dial = dial }))
+          assert(Stream.read_all(held))
+          helds[#helds + 1] = held
+        end
+        local closer = Poll.spawn(function()
+          local _, _ = Clock.sleep(Clock.ms(round))
+          for _, held in ipairs(helds) do
+            local _, _ = held:close()
+          end
+        end)
+        local got, why = Http.get("http://peer.test/down", { timeout_ns = Clock.seconds(10), dial = dial })
+        assert(got ~= nil and got.body == big, tostring(round) .. ": " .. tostring(why))
+        assert(closer:join())
+      end
+    end,
+  })
+  assert(#asked == 1, table.concat(asked, ","))
+end
+
+local function test_a_finished_response_left_open_lets_the_run_end()
+  local tcp = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local port = assert(tcp.address.port)
+  local dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+    return Net.connect(Net.tcp("127.0.0.1", port))
+  end
+  local began = Clock.monotonic_ns()
+  local left: Http.Response? = nil
+  assert(Server.serve({
+    listening = { tcp },
+    handle = function(_: Server.Request): Server.Reply return { status = 200, body = "x" } end,
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        local response = assert(Http.open("http://h.test:" .. tostring(port) .. "/", { timeout_ns = Clock.seconds(5), dial = dial }))
+        assert(Stream.read_all(response))
+        left = response -- read to its end, never closed
+        server:stop()
+      end)
+    end,
+  }))
+  assert(left ~= nil)
+  local took = Clock.monotonic_ns() - began
+  assert(took < Clock.seconds(3), tostring(took))
+end
+
+local function test_a_timeout_is_not_hidden_by_a_connection_curl_gave_up_on()
+  local current: Netstack.Stack? = nil
+  local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
+    return assert(current):dial("100.64.1.2", port, { timeout_ns = Clock.seconds(10) })
+  end
+  for round = 1, 2 do
+    served({
+      ports = { 80 },
+      handle = function(_: Server.Request): Server.Reply
+        if round == 2 then local _, _ = Clock.sleep(Clock.seconds(2)) end
+        return { status = 200, body = "round" }
+      end,
+      client = function(a: Netstack.Stack)
+        current = a
+        local got, why = Http.get("http://peer.test/", { timeout_ns = Clock.ms(500), dial = dial })
+        if round == 1 then
+          assert(got ~= nil, tostring(why))
+        else
+          assert(why ~= nil and why.kind == "timeout", tostring(why))
+        end
+      end,
+    })
+  end
+end

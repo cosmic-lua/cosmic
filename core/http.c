@@ -1349,14 +1349,16 @@ static int handle_dials (lua_State *L) {
   return 1;
 }
 
-/* curl's id for the connection the transfer uses now, or last used; -1
- * before it has one. */
+/* curl's id for the connection the transfer uses now, or used last
+ * (-1 before it has one), and whether the transfer goes on: once it is
+ * over, curl may give that connection to another transfer. */
 static int handle_connection_id (lua_State *L) {
   struct transfer *t = checked(L);
   curl_off_t id = -1;
   if (curl_easy_getinfo(t->easy, CURLINFO_CONN_ID, &id) != CURLE_OK) id = -1;
   lua_pushinteger(L, (lua_Integer)id);
-  return 1;
+  lua_pushboolean(L, !t->done);
+  return 2;
 }
 
 /* dials_closed(): the ids of the `dial` connections curl closed since

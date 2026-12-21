@@ -70,8 +70,9 @@ local record http
     -- for a closed handle, which this alone takes without raising.
     dials: function(Handle): {Dialed}
     -- curl's id for the connection the transfer uses now, or used
-    -- last; -1 before it has one.
-    connection_id: function(Handle): integer
+    -- last (-1 before it has one), and whether the transfer goes on:
+    -- once it is over, curl may give the connection to another.
+    connection_id: function(Handle): integer, boolean
     close: function(Handle)
   end
 
