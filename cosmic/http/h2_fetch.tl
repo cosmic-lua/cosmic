@@ -13,7 +13,6 @@
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
-local Fields = require("cosmic.http.fields")
 local H2 = require("cosmic.http.h2")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -22,10 +21,12 @@ local Tls = require("cosmic.tls")
 local Url = require("cosmic.url")
 
 local record H2Fetch
-  --- What [`H2Fetch.open`] reads of [`Http.Options`]; [`cosmic.http`]
-  --- refuses the options this path does not take before it calls.
+  --- What [`H2Fetch.open`] reads of [`Http.Options`], which
+  --- [`cosmic.http`] checked; it refuses the options this path does not
+  --- take before it calls.
   record Options
-    --- Request headers, name to value, as [`Http.Options.headers`].
+    --- The request headers [`cosmic.http`] sends: the caller's, with
+    --- the Accept-Encoding that `decompress` adds.
     headers?: {string:string}
     --- Whether to follow redirects.
     follow?: boolean
@@ -33,7 +34,7 @@ local record H2Fetch
     max_redirects?: integer
     --- The schemes a redirect may lead to.
     redirect_protocols?: {string}
-    --- How long connecting may take, in nanoseconds.
+    --- How long connecting may take, in nanoseconds; 0 for no limit.
     connect_timeout_ns?: integer
     --- How long the whole request may take, in nanoseconds; -1 for no limit.
     timeout_ns: integer
@@ -45,8 +46,9 @@ local record H2Fetch
     ca?: string
     --- As [`Http.Options.pin`].
     pin?: string | {string}
-    --- As [`Http.Options.decompress`]: asks for a compressed body.
-    decompress?: boolean
+    --- Escapes a URL as [`Http.open`] escapes one: a redirect's
+    --- Location goes through it.
+    escape: function(url: string): string?, string
   end
 
   --- What [`H2Fetch.open`] returns: the final response's status,
@@ -61,36 +63,23 @@ local record H2Fetch
 end
 
 --- How long connecting may take when `connect_timeout_ns` is nil, as curl's.
-local CONNECT_NS <const> = 30 * 1000000000
+local CONNECT_NS <const> = Clock.seconds(30)
 
---- The header names a request may add itself: an empty value given for
---- one drops it, as [`Http.Options.headers`] says.
+--- The header names a request may add itself, for which a blank value
+--- sends none: core/http.c's `blank_removes`, which this list follows.
 local OWN <const>: {string: boolean} = {
   ["accept"] = true, ["accept-encoding"] = true, ["authorization"] = true, ["content-length"] = true,
   ["content-type"] = true, ["expect"] = true, ["proxy-authorization"] = true, ["proxy-connection"] = true,
   ["user-agent"] = true,
 }
 
---- The fields a hop to another origin keeps (`if-*` too): any other
---- might be a credential, as [`Http.Options`] says.
+--- The fields a hop to another origin keeps (`if-*` too), as
+--- [`Http.Options`] says: core/http.c's `crosses_origin`, which this
+--- list follows. Any other might be a credential.
 local CROSS_ORIGIN_KEPT <const>: {string: boolean} = {
   ["accept"] = true, ["accept-encoding"] = true, ["accept-language"] = true, ["cache-control"] = true,
   ["content-length"] = true, ["content-type"] = true, ["range"] = true, ["user-agent"] = true,
 }
-
---- What `decompress` asks for, as the curl path does.
-local ACCEPTED <const> = "zstd, gzip, deflate"
-
---- Fields that are HTTP/1.1's alone, which HTTP/2 refuses (RFC 9113 8.2.2).
-local CONNECTION_SPECIFIC <const>: {string: boolean} = {
-  ["connection"] = true, ["keep-alive"] = true, ["proxy-connection"] = true, ["transfer-encoding"] = true,
-  ["upgrade"] = true, ["host"] = true,
-}
-
---- The proxy variables curl reads; a request to a host off this machine
---- is refused where one is set, since this path sends no request
---- through a proxy.
-local PROXY_VARIABLES <const> = { "http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY" }
 
 --- The body of an opened response: reads the stream, and closes the
 --- response, the client and its connection together.
@@ -163,9 +152,13 @@ local function shown(parts: Url.Parts): string
   return parts.scheme .. "://" .. authority_of(parts) .. path_of(parts)
 end
 
---- Whether a proxy variable is set, which this path cannot honor.
-local function proxied(): string?
-  for _, name in ipairs(PROXY_VARIABLES) do
+--- The proxy variable curl would read for `scheme`, where one is set:
+--- core/http.c's `env_proxy`. This path sends through no proxy, so a
+--- request one would carry is refused, not sent direct.
+local function proxied(scheme: string): string?
+  local names = if scheme == "https" then { "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" }
+    else { "http_proxy", "all_proxy", "ALL_PROXY" } end
+  for _, name in ipairs(names) do
     local value = Env.get(name)
     if value ~= nil and value ~= "" then return name end
   end
@@ -186,9 +179,12 @@ local function addresses_of(host: string, deadline: integer?): ({string}) | (nil
 end
 
 --- A connection to `parts`, TLS with ALPN "h2" for https, its handshake
---- done. Fails where the server's ALPN chose anything but h2.
--- TODO: race the addresses (Happy Eyeballs) once Net.dial lands; one at
--- a time, each with the whole connect limit, waits out a dead first one.
+--- done. Fails where the server's ALPN chose anything but h2. Where
+--- every address fails, the failure is the first that is not of an
+--- address family this machine lacks: an IPv6 address refused on a host
+--- without IPv6 says less than the IPv4 one after it.
+-- TODO: race the addresses (Happy Eyeballs) once Net.dial lands: tried
+-- one at a time under one deadline, a silent first address spends it all.
 local function connect(parts: Url.Parts, opts: H2Fetch.Options, deadline: integer?): (Net.Conn) | (nil, Failure)
   local addresses, why = addresses_of(parts.host, deadline)
   if addresses == nil then return nil, why end
@@ -201,7 +197,7 @@ local function connect(parts: Url.Parts, opts: H2Fetch.Options, deadline: intege
     client = made
   end
   local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
-  local last: Failure = Failure.new("http: no address of " .. parts.host)
+  local told: Failure? = nil
   for _, address in ipairs(addresses) do
     local conn, refused = Net.connect(Net.tcp(address, port), {
       timeout_ns = Clock.left(deadline), tls = client,
@@ -211,48 +207,40 @@ local function connect(parts: Url.Parts, opts: H2Fetch.Options, deadline: intege
       -- The connect limit given above is also the connection's read
       -- limit; the request's own deadline bounds the reads instead.
       conn:set_timeout(nil)
-      if client ~= nil then
-        local info = conn:tls()
-        if info == nil or info.alpn ~= "h2" then
-          local _, _ = conn:close()
-          return nil, Failure.new(("http: %s did not choose h2 by ALPN (chose %s); opts.version \"2\" needs it")
-              :format(authority_of(parts), if info ~= nil and info.alpn ~= nil then info.alpn else "none" end))
-        end
+      local info = conn:tls()
+      if client ~= nil and (info == nil or info.alpn ~= "h2") then
+        local _, _ = conn:close()
+        return nil, Failure.new(("http: %s did not choose h2 by ALPN (chose %s); opts.version \"2\" needs it")
+            :format(authority_of(parts), if info ~= nil and info.alpn ~= nil then info.alpn else "none" end))
       end
       return conn
     end
-    last = refused
+    if told == nil or told.message:find("Address family not supported", 1, true) ~= nil then
+      told = refused
+    end
   end
-  return nil, last
+  return nil, told or Failure.new("http: no address of " .. parts.host)
 end
 
---- The request's header fields: lowercase, the connection-specific
---- dropped, an empty one the request adds itself dropped, a User-Agent
---- and a body's Content-Type added as curl adds them.
-local function fields_of(given: {string:string}?, body: string?, decompress: boolean): (mut {string:string}) | (nil, Failure)
+--- The request's header fields, lowercase. A blank value is sent empty,
+--- but one for a field the request adds itself sends none, and an empty
+--- Connection none either, as [`Http.Options.headers`] says; HTTP/2 holds
+--- no whitespace at a value's ends (RFC 9113 8.2.1), so it is trimmed.
+--- A User-Agent and a body's Content-Type are added as curl adds them.
+--- [`H2.client`] refuses the fields HTTP/2 does not send.
+local function fields_of(given: {string:string}?, body: string?): (mut {string:string}) | (nil, Failure)
   local out: mut {string:string} = {}
   local named: mut {string: boolean} = {}
   for name, value in pairs(given or {}) do
     local lower = name:lower()
-    local ok, why = Fields.sendable(name, value)
-    if not ok then return nil, Failure.new(why) end
     if named[lower] ~= nil then
       return nil, Failure.new(("http: opts.headers names %s twice, in two cases"):format(lower))
     end
     named[lower] = true
-    if lower == "te" and value:lower() ~= "trailers" then
-      return nil, Failure.new("http: HTTP/2 sends a TE of \"trailers\" alone")
-    end
-    if CONNECTION_SPECIFIC[lower] == true then
-      if lower ~= "connection" or value ~= "" then
-        return nil, Failure.new(("http: %s is HTTP/1.1's alone and HTTP/2 does not send it"):format(name))
-      end
-    elseif value ~= "" or OWN[lower] ~= true then
-      out[lower] = value
-    end
+    local trimmed = value:match("^[ \t]*(.-)[ \t]*$")!
+    if trimmed ~= "" or (OWN[lower] ~= true and lower ~= "connection") then out[lower] = trimmed end
   end
   if named["user-agent"] == nil then out["user-agent"] = "cosmic" end
-  if decompress and named["accept-encoding"] == nil then out["accept-encoding"] = ACCEPTED end
   if body ~= nil and named["content-type"] == nil then
     out["content-type"] = "application/x-www-form-urlencoded"
   end
@@ -274,13 +262,20 @@ local record Exchanged
   response: H2.Response
 end
 
+--- `now` plus `ns`, or nil for no limit: where `ns` is below 0 or past
+--- [`Poll.MOST_NS`] (24.8 days), the longest wait a task takes.
+local function deadline_of(ns: integer, now: integer): integer?
+  if ns < 0 or ns > Poll.MOST_NS then return nil end
+  return now + ns
+end
+
 --- One exchange on a fresh connection.
 local function exchange(parts: Url.Parts, method: string, body: string?, fields: {string:string},
                         opts: H2Fetch.Options, deadline: integer?): (Exchanged) | (nil, Failure)
   local limit = opts.connect_timeout_ns or CONNECT_NS
   -- 0 turns the connect limit off, as on the curl path: the request's
   -- deadline alone bounds it.
-  local connect_deadline: integer? = if limit > 0 then Clock.monotonic_ns() + limit else nil end
+  local connect_deadline = if limit > 0 then deadline_of(limit, Clock.monotonic_ns()) else nil end
   if deadline ~= nil and (connect_deadline == nil or deadline < connect_deadline) then
     connect_deadline = deadline
   end
@@ -304,30 +299,27 @@ end
 function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.Options): (H2Fetch.Opened) | (nil, Failure)
   if not Poll.in_task() then
     return nil, Failure.new("http: opts.version \"2\" opens a response in a task of Poll.run; " ..
-        "Http.get and Http.request run one of their own; Http.open and Http.download do not")
+        "Http.get, Http.request and Http.download start one where they are called outside one")
   end
   local parts, bad = Url.parse(url)
   if parts == nil then return nil, bad end
-  if parts.scheme ~= "https" and parts.scheme ~= "http" then
-    return nil, Failure.new("http: opts.version \"2\" takes http and https URLs, not " .. parts.scheme)
-  end
   if parts.userinfo ~= nil then
     return nil, Failure.new("http: opts.version \"2\" sends no user info from the URL yet; send an Authorization header")
   end
-  local deadline: integer? = if opts.timeout_ns >= 0 then Clock.monotonic_ns() + opts.timeout_ns else nil end
+  local deadline = deadline_of(opts.timeout_ns, Clock.monotonic_ns())
   local follow = opts.follow ~= false
   local most = opts.max_redirects or 10
   local allowed: mut {string: boolean} = {}
-  -- [`cosmic.http`] checked the list's entries at its caller.
   for _, scheme in ipairs(opts.redirect_protocols or (if parts.scheme == "https" then { "https" } else { "http", "https" } end)) do
     allowed[scheme] = true
   end
-  local fields, unsendable = fields_of(opts.headers, body, opts.decompress == true)
+  local fields, unsendable = fields_of(opts.headers, body)
   if fields == nil then return nil, unsendable end
   local hops = 0
   while true do
+    -- Each hop: a redirect from this machine may lead off it.
     if not Url.loopback(parts.host, true) then
-      local variable = proxied()
+      local variable = proxied(parts.scheme)
       if variable ~= nil then
         return nil, Failure.new(("http: opts.version \"2\" sends through no proxy, and %s is set; " ..
           "unset it or drop opts.version"):format(variable))
@@ -338,37 +330,8 @@ function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.
     local client, r = got.client, got.response
     local status = r.status
     local location = r.headers["location"]
-    if follow and location ~= nil and (status == 301 or status == 302 or status == 303 or status == 307 or status == 308) then
-      local _, _ = r:close()
-      local _, _ = client:close()
-      hops = hops + 1
-      if hops > most then
-        return nil, Failure.new(("http: the redirects went past opts.max_redirects, %d"):format(most))
-      end
-      local next_parts, unparsed = Url.parse(Url.resolve(shown(parts), location))
-      if next_parts == nil then return nil, unparsed end
-      if allowed[next_parts.scheme] ~= true then
-        return nil, Failure.new(("http: a redirect to %s, a scheme opts.redirect_protocols does not allow")
-            :format(next_parts.scheme))
-      end
-      local before = parts
-      parts = next_parts
-      local had = body
-      method, body = redirected(status, method, body)
-      if had ~= nil and body == nil then
-        fields["content-type"] = nil
-        fields["content-length"] = nil
-      end
-      if origin_of(before) ~= origin_of(parts) then
-        if body ~= nil then
-          return nil, Failure.new(("http: a %d to another origin, %s, would send the body again; " ..
-            "follow = false and follow Location yourself"):format(status, origin_of(parts)))
-        end
-        for name in pairs(fields) do
-          if CROSS_ORIGIN_KEPT[name] ~= true and name:sub(1, 3) ~= "if-" then fields[name] = nil end
-        end
-      end
-    else
+    local redirect = status == 301 or status == 302 or status == 303 or status == 307 or status == 308
+    if not (follow and redirect and location ~= nil) then
       local reader: Body = { response = r, client = client, timer = nil, timed_out = false, closed = false, skip = nil }
       if deadline ~= nil then
         local left = Clock.left(deadline) or 0
@@ -381,6 +344,37 @@ function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.
         end)
       end
       return { status = status, headers = r.headers, url = shown(parts), body = reader }
+    end
+    local _, _ = r:close()
+    local _, _ = client:close()
+    hops = hops + 1
+    if hops > most then
+      return nil, Failure.new(("http: the redirects went past opts.max_redirects, %d"):format(most))
+    end
+    local escaped, unescaped = opts.escape(Url.resolve(shown(parts), location!))
+    if escaped == nil then return nil, Failure.new(unescaped) end
+    local next_parts, unparsed = Url.parse(escaped)
+    if next_parts == nil then return nil, unparsed end
+    if allowed[next_parts.scheme] ~= true then
+      return nil, Failure.new(("http: a redirect to %s, a scheme opts.redirect_protocols does not allow")
+          :format(next_parts.scheme))
+    end
+    local crossed = origin_of(parts) ~= origin_of(next_parts)
+    parts = next_parts
+    local had = body
+    method, body = redirected(status, method, body)
+    if had ~= nil and body == nil then
+      fields["content-type"] = nil
+      fields["content-length"] = nil
+    end
+    if crossed then
+      if body ~= nil then
+        return nil, Failure.new(("http: a %d to another origin, %s, would send the body again; " ..
+          "follow = false and follow Location yourself"):format(status, origin_of(parts)))
+      end
+      for name in pairs(fields) do
+        if CROSS_ORIGIN_KEPT[name] ~= true and name:sub(1, 3) ~= "if-" then fields[name] = nil end
+      end
     end
   end
 end

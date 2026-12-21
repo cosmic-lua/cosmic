@@ -448,14 +448,17 @@ local record Http
     --- The HTTP version: "1.1", the default, through curl; or "2",
     --- through [`cosmic.http.h2`] with no curl: TLS that must choose
     --- `h2` by ALPN for https, and HTTP/2 from the first byte (h2c, prior
-    --- knowledge) for http. Version 2 opens one connection per request,
-    --- and closes it at the body's end. It sends through no proxy: a set
-    --- proxy variable (`no_proxy` is not read) fails a request to a host
-    --- off this machine, a loopback relay's too. It refuses `via`,
-    --- `script`, `retry`, `pace`, `low_speed_bytes`, `low_speed_ns` and
-    --- user info in the URL. [`Http.open`] and [`Http.download`] with
-    --- it run in a task of [`Poll.run`]; [`Http.get`] and
-    --- [`Http.request`] start a run where they are called outside one.
+    --- knowledge) for http. Version 2 opens one connection per request
+    --- and closes it at the body's end or at `close`: an [`Http.open`]
+    --- response not read to its end holds its run's tasks until it is
+    --- closed. It sends through no proxy: where the proxy variable curl
+    --- would read for the URL's scheme is set (`no_proxy` is not read), a
+    --- request to a host off this machine fails, a loopback relay's too.
+    --- It refuses `via`, `script`, `retry`, `pace`, `low_speed_bytes`,
+    --- `low_speed_ns`, user info in the URL and a Host header (the URL
+    --- names the host). [`Http.open`] with it runs in a task of
+    --- [`Poll.run`]; [`Http.get`], [`Http.request`] and [`Http.download`]
+    --- start a run where they are called outside one.
     version?: Version
   end
 
@@ -1169,9 +1172,18 @@ end
 --- Raises, blaming the caller of a public entry point, where `opts` is
 --- missing: a Lua caller is not type-checked. [`raw_options`] holds its
 --- `timeout_ns`.
+--- Whether `value` is an [`Http.Version`], or nil.
+local function known_version(value: any): boolean
+  return value == nil or value == "1.1" or value == "2"
+end
+
 local function stated(opts: Http.Options)
   if absent(opts) then
     error("http: opts is required, with timeout_ns: how long the whole request may take", 3)
+  end
+  -- Data the checker never saw may name another.
+  if not known_version(opts.version) then
+    error(("http: opts.version is \"1.1\" or \"2\", not %s"):format(tostring(opts.version)), 3)
   end
   -- core/http.c checks these for curl; version 2 never reaches it.
   local protocols = opts.redirect_protocols
@@ -1200,10 +1212,9 @@ local function refused_status(response: Response, method: string, url: string): 
   return Failure.coded(message, response.status)
 end
 
---- [`Http.open`]'s work, which each public entry point that opens
---- calls itself (`CALLER`), sending `sent`'s method and body.
---- [`opened`] over HTTP/2: `url` already escaped, `opts` already checked.
-local function opened_h2(url: string, opts: Http.Options, sent: Sent?): (Response) | (nil, Failure)
+--- [`opened`] over HTTP/2: `url` escaped, `opts` checked, and `headers`
+--- what [`raw_options`] makes of them.
+local function opened_h2(url: string, opts: Http.Options, sent: Sent?, headers: {string:string}?): (Response) | (nil, Failure)
   local refused: string? = if opts.via ~= nil then "via" elseif opts.script ~= nil then "script"
     elseif opts.retry ~= nil then "retry" elseif opts.pace ~= nil then "pace"
     elseif opts.low_speed_bytes ~= nil then "low_speed_bytes" elseif opts.low_speed_ns ~= nil then "low_speed_ns"
@@ -1215,10 +1226,10 @@ local function opened_h2(url: string, opts: Http.Options, sent: Sent?): (Respons
   local method = "GET"
   if sent ~= nil then method = sent.method or (if sent.body ~= nil then "POST" else "GET" end) end
   local got, why = H2Fetch.open(url, method, sent and sent.body, {
-    headers = opts.headers, follow = opts.follow, max_redirects = opts.max_redirects,
+    headers = headers, follow = opts.follow, max_redirects = opts.max_redirects,
     redirect_protocols = opts.redirect_protocols, connect_timeout_ns = opts.connect_timeout_ns,
     timeout_ns = opts.timeout_ns, classical = opts.classical, roots = opts.roots, ca = opts.ca, pin = opts.pin,
-    decompress = opts.decompress,
+    escape = sendable,
   })
   if got == nil then return nil, why end
   local response: Response = {
@@ -1235,6 +1246,8 @@ local function opened_h2(url: string, opts: Http.Options, sent: Sent?): (Respons
   return response
 end
 
+--- [`Http.open`]'s work, which each public entry point that opens
+--- calls itself (`CALLER`), sending `sent`'s method and body.
 local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) | (nil, Failure)
   local escaped, refused = sendable(url)
   if escaped == nil then
@@ -1245,7 +1258,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
   if raw == nil then
     return nil, Failure.of_words(unmade)
   end
-  if opts.version == "2" then return opened_h2(url, opts, sent) end
+  if opts.version == "2" then return opened_h2(url, opts, sent, raw.headers) end
   local policy = retry_of(opts, CALLER - 1)
   local pacer = pace_of(opts, CALLER - 1)
   local attempt = 1
@@ -1376,13 +1389,21 @@ local function whole(response: Response, limit: integer, encoded: boolean, metho
   return { status = response.status, body = table.concat(parts), headers = response.headers }
 end
 
---- `fetch()`, in a run of its own where `opts.version` is "2" and the
---- caller is in none: the HTTP/2 client's tasks need one.
-local function in_run(opts: Http.Options, fetch: function(): (Http.Body) | (nil, Failure)): (Http.Body) | (nil, Failure)
-  if opts.version ~= "2" or Poll.in_task() then return fetch() end
+--- Raises a refusal of `opts` at the public entry point's caller, as
+--- [`opened`] would: a version 2 request checks its options here, before
+--- the run it opens in, since a level counted inside the run would not
+--- reach the caller. A level of its own for [`raw_options`], as
+--- [`opened`] is.
+local function checked(opts: Http.Options)
+  local _, _ = raw_options(opts)
+end
+
+--- `fetch()` in a task of [`Poll.run`]: where it is called, in a task or
+--- a run's coroutine, else in a run of its own ([`Poll.within`]).
+local function within(fetch: function(): (Http.Body) | (nil, Failure)): (Http.Body) | (nil, Failure)
   local body: Http.Body? = nil
   local failure: Failure? = nil
-  Poll.run(function()
+  Poll.within(function()
     body, failure = fetch()
   end)
   local got = body
@@ -1430,15 +1451,21 @@ end
 function Http.get(url: string, opts: Http.GetOptions): (Http.Body) | (nil, Failure)
   stated(opts)
   local limit = body_limit(opts.max_bytes)
-  return in_run(opts, function(): (Http.Body) | (nil, Failure)
-    local response, trouble = opened(url, opts, nil)
-    if response == nil then
-      return nil, trouble
-    end
-    local body, why = whole(response, limit, opts.decompress == true, "GET")
-    if body == nil then return nil, why end
-    return body
-  end)
+  if opts.version == "2" then
+    checked(opts)
+    return within(function(): (Http.Body) | (nil, Failure)
+      local response, trouble = opened(url, opts, nil)
+      if response == nil then return nil, trouble end
+      return whole(response, limit, opts.decompress == true, "GET")
+    end)
+  end
+  local response, trouble = opened(url, opts, nil)
+  if response == nil then
+    return nil, trouble
+  end
+  local body, why = whole(response, limit, opts.decompress == true, "GET")
+  if body == nil then return nil, why end
+  return body
 end
 
 --- Sends `method` to `url`, with `opts.body` when given, and reads the
@@ -1469,15 +1496,21 @@ function Http.request(method: string, url: string, opts: Http.RequestOptions): (
     error(("http: Http.request sends no body with %s"):format(method), 2)
   end
   local limit = body_limit(opts.max_bytes)
-  return in_run(opts, function(): (Http.Body) | (nil, Failure)
-    local response, trouble = opened(url, opts, { method = method, body = opts.body })
-    if response == nil then
-      return nil, trouble
-    end
-    local body, why = whole(response, limit, opts.decompress == true, method)
-    if body == nil then return nil, why end
-    return body
-  end)
+  if opts.version == "2" then
+    checked(opts)
+    return within(function(): (Http.Body) | (nil, Failure)
+      local response, trouble = opened(url, opts, { method = method, body = opts.body })
+      if response == nil then return nil, trouble end
+      return whole(response, limit, opts.decompress == true, method)
+    end)
+  end
+  local response, trouble = opened(url, opts, { method = method, body = opts.body })
+  if response == nil then
+    return nil, trouble
+  end
+  local body, why = whole(response, limit, opts.decompress == true, method)
+  if body == nil then return nil, why end
+  return body
 end
 
 -- Own both resources while a writer or a hasher may raise: a failed
@@ -1633,6 +1666,13 @@ local function downloading(url: string, path: string,
   return { kind = "downloaded", reason = "" }
 end
 
+--- Raises on `opts.digests` at the public entry point's caller, as
+--- [`downloading`] would, for a version 2 download that reads them in a
+--- run.
+local function digests_checked(opts: Http.DownloadOptions)
+  local _ = wanted_digests(opts)
+end
+
 --- Downloads `url` to `path` as `curl -fLo` or `wget` would.
 ---
 --- It streams to a fresh temporary file beside `path`
@@ -1654,7 +1694,16 @@ end
 --- "timeout" where a limit ran out, as [`Http.open`] gives them.
 function Http.download(url: string, path: string, opts: Http.DownloadOptions): (true) | (nil, Failure)
   stated(opts)
-  local result = downloading(url, path, opts)
+  local result: DownloadResult
+  if opts.version == "2" then
+    checked(opts)
+    digests_checked(opts)
+    local got: DownloadResult? = nil
+    Poll.within(function() got = downloading(url, path, opts) end)
+    result = got or { kind = "failed", reason = "http: the download ended with no result" }
+  else
+    result = downloading(url, path, opts)
+  end
   if result.kind == "downloaded" then return true end
   local status = result.status
   if result.kind == "http_status" and status ~= nil then
