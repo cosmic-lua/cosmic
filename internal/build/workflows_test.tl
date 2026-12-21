@@ -23,14 +23,6 @@ Test.policy{
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "ci", letters = "r" },
     { path = "ci/images", letters = "r" },
-    -- What tailnet-interop.yml's path filters name.
-    { path = "cosmic/tailnet", letters = "r" },
-    { path = "cosmic/netstack", letters = "r" },
-    { path = "cosmic/tailscale", letters = "r" },
-    { path = "cosmic/http/h2.tl", letters = "r" },
-    { path = "cosmic/http/hpack.tl", letters = "r" },
-    { path = "cosmic/key.tl", letters = "r" },
-    { path = "cosmic/cipher.tl", letters = "r" },
   },
 }
 
