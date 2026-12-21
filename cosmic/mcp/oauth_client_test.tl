@@ -349,11 +349,9 @@ local function test_a_client_of_an_endpoint_that_is_not_secure_raises()
   end
 end
 
---- Metadata that sends the client to an endpoint that is not https off this machine, or to one with a user or a
---- fragment, is refused before the person is shown anything; so is a 403 that does not ask for more scope, where a
---- sign-in would not help.
 --- Metadata at the origin's well-known URL names the origin: the client signs in and refreshes for that resource,
---- as the metadata names it. A resource that is not the endpoint, nor a part of it ending at a `/`, is refused.
+--- as the metadata names it, with or without a trailing `/`. A resource that is neither the endpoint nor its origin is
+--- refused.
 local function test_a_client_takes_the_origin_as_the_resource_of_root_metadata()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
@@ -374,7 +372,9 @@ local function test_a_client_takes_the_origin_as_the_resource_of_root_metadata()
     end
     local _ = assert(session:call("read", {}))
     assert(seen.refreshes == 1 and opened[1] == 1, "the refresh asks for the metadata's resource too")
-    for _, other in ipairs({ base .. "/m", base .. "/mcp/x", "http://127.0.0.1:1", base .. "/mc" }) do
+    local other_port = "http://127.0.0.1:" .. tostring(address.port! + 1)
+    for _, other in ipairs({ base .. "/m", base .. "/mcp/x", other_port, base .. "/mc", "http:", "http://",
+        "http://127.0.0.1" }) do
       seen.root_resource = other
       local none, why = client(base .. "/mcp", { 0 }):call("read", {})
       assert(none == nil and why.message:find("is for", 1, true) ~= nil, other .. ": " .. tostring(why))
@@ -382,6 +382,25 @@ local function test_a_client_takes_the_origin_as_the_resource_of_root_metadata()
   end))
 end
 
+--- Metadata at the origin's well-known URL may name the origin with a trailing `/`.
+local function test_a_client_takes_the_origin_with_a_slash_as_the_resource()
+  local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
+  local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
+    no_s256 = false, refuse_refreshed = false }
+  assert(HttpServer.serving({
+    handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    seen.root_resource = base .. "/"
+    handle = serving(base, seen)
+    local said = assert(client(base .. "/mcp", { 0 }):call("read", {}))
+    assert(assert(said.content[1]).text == "read for ada" and seen.signins == 1)
+  end))
+end
+
+--- Metadata that sends the client to an endpoint that is not https off this machine, or to one with a user or a
+--- fragment, is refused before the person is shown anything; so is a 403 that does not ask for more scope, where a
+--- sign-in would not help.
 local function test_a_client_refuses_unsafe_endpoints_and_a_plain_403()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
@@ -450,5 +469,29 @@ local function test_a_remote_endpoint_cannot_aim_the_client_at_this_machine()
       save = function(_: string, _: McpOAuth.Tokens) end,
     } })
     assert(held.authorization() == nil and asked == 0, tostring(asked))
+  end))
+end
+
+--- Stored tokens for another resource are not refreshed: the refresh token goes to no server for a token elsewhere.
+local function test_stored_tokens_for_another_resource_are_not_refreshed()
+  local function never(_: string): (true) | (nil, Failure) return nil, Failure.new("not shown") end
+  local asked = 0
+  assert(HttpServer.serving({
+    handle = function(_: HttpServer.Request): HttpServer.Reply
+      asked = asked + 1
+      return json_reply(400, { error = "invalid_grant" })
+    end,
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    for resource, refreshes in pairs({ ["https://other.example.com"] = 0, [base .. "/"] = 1, [base .. "/mcp"] = 1 }) do
+      local kept: McpOAuth.Tokens = { access_token = "a", refresh_token = "r", expires = 0, scopes = {},
+        issuer = base, token_endpoint = base .. "/token", resource = resource }
+      asked = 0
+      local held = McpOAuth.new(base .. "/mcp", { client_id = "test-client", open = never, store = {
+        load = function(_: string): McpOAuth.Tokens? return kept end,
+        save = function(_: string, _: McpOAuth.Tokens) end,
+      } })
+      assert(held.authorization() == nil and asked == refreshes, resource .. ": " .. tostring(asked))
+    end
   end))
 end

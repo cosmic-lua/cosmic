@@ -7,8 +7,8 @@
 --- 1. The server's protected resource metadata (RFC 9728), from the
 ---    `resource_metadata` its challenge names, or its well-known URL.
 ---    Its `resource` must be the endpoint's URL, as the client uses it,
----    or a part of it that ends at a `/`: the server's origin, as
----    metadata at the origin's well-known URL names it.
+---    or the endpoint's origin, which metadata at the origin's
+---    well-known URL names.
 --- 2. The metadata of its first authorization server (RFC 8414, or
 ---    OpenID Connect discovery), whose `issuer` must be the one named,
 ---    and which must take PKCE's S256: a server that does not say so is
@@ -201,15 +201,17 @@ local record Resource
   scopes?: {string}
 end
 
---- The protected resource metadata of the endpoint `url`: at `named`, or at its well-known URLs.
---- Whether the protected resource `resource` holds the endpoint `url`: it is `url`, or `url` begins with it and
---- goes on past a `/`. A metadata document at an origin's well-known URL names the origin.
+--- Whether the protected resource `resource` holds the endpoint `url`: it is `url`, or `url`'s origin, with or
+--- without a trailing `/`, as metadata at the origin's well-known URL names it.
 local function holds(resource: string, url: string): boolean
   if resource == url then return true end
-  if #resource >= #url or url:sub(1, #resource) ~= resource then return false end
-  return resource:sub(-1) == "/" or url:sub(#resource + 1, #resource + 1) == "/"
+  local parts, _ = Url.parse(url)
+  if parts == nil then return false end
+  local origin = Url.origin(parts.scheme, parts.host, parts.port)
+  return resource == origin or resource == origin .. "/"
 end
 
+--- The protected resource metadata of the endpoint `url`: at `named`, or at its well-known URLs.
 local function resource_of(url: string, named: string?, timeout_ns: integer, local_ok: boolean):
     (Resource) | (nil, Failure)
   local parts, why = secure(url, "the endpoint", local_ok)
@@ -424,7 +426,7 @@ local function token_request(server: Issuer, pairs_: {Url.Pair}, client_id: stri
 end
 
 --- Signs in at `server` for `resource` with `scopes`: the person consents, and the code is traded for tokens.
---- `endpoint` is the endpoint's URL, which tokens for it name no `resource` of their own.
+--- `endpoint` is the endpoint's URL: tokens whose `resource` is the endpoint itself keep none.
 local function sign_in(opts: McpOAuth.Options, endpoint: string, resource: string, server: Issuer, scopes: {string}):
     (McpOAuth.Tokens) | (nil, Failure)
   local timeout_ns = opts.timeout_ns or TIMEOUT_NS
@@ -497,6 +499,8 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     if held == nil then return false end
     local refresh = held.refresh_token
     if refresh == nil then return false end
+    -- A stored resource is checked as discovery checked it: a refresh asks for no token of another server.
+    if held.resource ~= nil and not holds(held.resource!, resource) then return false end
     -- What the store gave is checked as discovery would have: the refresh token goes nowhere else.
     local at, _ = secure(held.token_endpoint, "token_endpoint", local_ok)
     if at == nil then return false end
