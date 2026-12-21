@@ -184,14 +184,16 @@ keys, and runs Tailscale's protocols in cosmic.
   not quantum-safe. for an `https` URL it runs inside TLS, strict by
   default, which is; the fallback to port 80 in the clear, which an
   attacker who blocks port 443 can force, is not.
-- WireGuard ([`cosmic.tailnet.wireguard`]): Noise_IKpsk2 over X25519,
-  not quantum-safe. Tailscale's hybrid handshake adds ML-KEM-768, which
-  is, but a peer takes it only where both nodes send capability version
-  152 or past and control's map does not give the peer
-  `disable-hybrid-handshakes`. cosmic sends 130
-  ([`Control.CAPABILITY_VERSION`]), so its tunnels are classical. a
-  peer cannot turn a hybrid peer classical: an initiation of the other
-  kind is refused.
+- WireGuard ([`cosmic.tailnet.wireguard`]): Tailscale's hybrid
+  handshake, Noise_IKpsk2 over X25519 with ML-KEM-768 added, which is
+  quantum-safe. a peer takes it where both nodes send capability
+  version 152 or past and control's map does not give the peer
+  `disable-hybrid-handshakes`. cosmic sends 152
+  ([`Control.CAPABILITY_VERSION`]), so its tunnels to current
+  Tailscale clients and to other cosmic nodes are hybrid; to an older
+  client, or where control turns it off, they are classical X25519,
+  not quantum-safe. a peer cannot turn a hybrid peer classical: an
+  initiation of the other kind is refused.
 - DERP relays: TLS with `classical = true`, against the strict default.
   it adds no quantum safety to what it carries, WireGuard and NaCl box,
   which have none of their own.

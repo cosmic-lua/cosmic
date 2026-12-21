@@ -524,12 +524,16 @@ local class Device
   end
 
   --- Internal: sends a handshake initiation to `peer`, at most one each
-  --- REKEY_TIMEOUT.
+  --- REKEY_TIMEOUT. A hybrid one sets the retry bit where `retry`, or,
+  --- as wireguard-go does, where a handshake went out in the last
+  --- REKEY_AFTER_TIME: then it may race the retry timer's, and the bit
+  --- has the socket send it over DERP too.
   function send_initiation(self, peer: Peer, retry: boolean)
     if not retry then peer.attempts = 0 end
     local now = self.clock()
     local last = peer.last_sent_handshake
     if last ~= nil and now - last < REKEY_TIMEOUT then return end
+    local marked = retry or (last ~= nil and now - last < REKEY_AFTER_TIME)
     peer.last_sent_handshake = now
     local static_static = peer.static_static
     if static_static == nil then return end
@@ -540,7 +544,7 @@ local class Device
     local message, state = Noise.initiation({
       static = self.secret, remote_static = peer.public, static_static = static_static,
       ephemeral = Key.generate("x25519"), index = index, timestamp = Noise.tai64n(self.wall_clock()),
-      kem = kem, retry = retry,
+      kem = kem, retry = marked,
     })
     if message == nil then
       self.indices[index] = nil

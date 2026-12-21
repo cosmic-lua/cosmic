@@ -18,6 +18,7 @@ local Noise = require("cosmic.tailnet.noise")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local TailKey = require("cosmic.tailnet.key")
+local Time = require("cosmic.time")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -54,6 +55,16 @@ end
 local function message(json: string): string
   local packed = assert(Compress.encode("zstd", json))
   return string.pack("<I4", #packed) .. packed
+end
+
+--- Answers `stream` with `status`, header fields `fields` and `body`.
+local function respond_with(p: Peer, stream: integer, status: integer, fields: {Hpack.Field}, body: string)
+  local all: mut {Hpack.Field} = { { name = ":status", value = tostring(status) } }
+  for _, f in ipairs(fields) do
+    all[#all + 1] = f
+  end
+  send(p, H2.HEADERS, H2.END_HEADERS, stream, p.encoder:encode(all))
+  send(p, H2.DATA, H2.END_STREAM, stream, body)
 end
 
 --- Serves HTTP/2 on `noise` until the client goes, passing each whole
@@ -117,7 +128,7 @@ local function serve_conn(conn: Net.Conn, control: Key.Secret, on_noise: functio
   until read.status ~= "more"
   local request = assert(read.request, read.reason)
   if request.method == "GET" then
-    assert(request.target == "/key?v=130", request.target)
+    assert(request.target == "/key?v=152", request.target)
     local body = ('{"legacyPublicKey":"mkey:%s","publicKey":"%s"}'):format(string.rep("0", 64),
       TailKey.public_text("machine", control.public))
     assert(conn:write(assert(Message.format_response({ status = 200, reason = "OK", body = body,
@@ -179,7 +190,7 @@ local function test_register_and_poll_the_map()
       h[":authority"])
     assert(h["content-type"] == "application/json" and h["ts-lb"] == node_text)
     local body = json_of(r.body)
-    assert(body["Version"] == 130 and body["NodeKey"] == node_text)
+    assert(body["Version"] == 152 and body["NodeKey"] == node_text)
     local hostinfo = assert(Json.object_of(body["Hostinfo"]))
     assert(hostinfo["Hostname"] == "cosmic" and hostinfo["OS"] == "linux")
     if h[":path"] == "/machine/register" then
@@ -317,6 +328,54 @@ local function test_refusals()
   end)
 end
 
+--- A 429, or a 503 with a Retry-After, says how long to wait, as Go's
+--- client reads it: delta-seconds or an HTTP date, at most 5 minutes,
+--- and 5 to 10 seconds where the header gives no wait it takes. Any
+--- other answer, and a 503 with an empty Retry-After, sets no wait.
+local function test_a_rate_limited_answer_says_how_long_to_wait()
+  local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
+  local date = Time.format_http(Clock.now_ns() + Clock.seconds(60))
+  local statuses: {integer} = { 429, 429, 429, 503, 503, 500, 200, 429, 503, 503 }
+  local afters: {string} = { "120", "600", "99999", "soon", "", "120", "", date, "7", "" }
+  local next_answer = 0
+  local handle = function(p: Peer, r: Request)
+    next_answer = next_answer + 1
+    local status, after = statuses[next_answer]!, afters[next_answer]!
+    if status == 200 then
+      respond(p, r.stream, 200, '{"MachineAuthorized":true,"User":{"ID":4}}')
+      return
+    end
+    local fields: {Hpack.Field} = if next_answer ~= 5 then { { name = "retry-after", value = after } } else {} end
+    respond_with(p, r.stream, status, fields, "slow down")
+  end
+  with_server(control, 1, handle, "", function(url: string)
+    local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+    local waits: mut {integer} = {}
+    for _ = 1, 8 do
+      local _, why = client:register({ node = node, hostname = "x" })
+      local wait = if why ~= nil then Control.retry_after(why) else 0 end
+      if wait ~= 0 then
+        assert(why!.code == 429 or why!.code == 503, tostring(why!.code))
+        assert(why!.message:find("rate limited: ask again in", 1, true) ~= nil, why!.message)
+      end
+      waits[#waits + 1] = wait
+    end
+    assert(waits[1] == Clock.seconds(120) and waits[2] == Clock.seconds(300), tostring(waits[2]))
+    for _, i in ipairs({ 3, 4 }) do
+      assert(waits[i]! >= Clock.seconds(5) and waits[i]! < Clock.seconds(10), tostring(waits[i]))
+    end
+    assert(waits[5] == 0 and waits[6] == 0 and waits[7] == 0)
+    assert(waits[8]! > Clock.seconds(50) and waits[8]! <= Clock.seconds(60), tostring(waits[8]))
+    -- The map poll and the update read it too; an empty field is none.
+    local ok, why = client:poll({ node = node, disco = disco.public, hostname = "x",
+      on_netmap = function(_: ControlMap.NetMap) error("no map") end })
+    assert(ok == nil and why.code == 503 and Control.retry_after(why) == Clock.seconds(7), why!.message)
+    local ok2, why2 = client:update({ node = node, disco = disco.public, hostname = "x" })
+    assert(ok2 == nil and why2.code == 503 and Control.retry_after(why2) == 0, why2!.message)
+    assert(client:close())
+  end)
+end
+
 --- set-dns posts the record for the node, as Go's SetDNSRequest, and
 --- a refusal says control's words.
 local function test_set_dns_asks_control_for_the_record()
@@ -326,7 +385,7 @@ local function test_set_dns_asks_control_for_the_record()
   local handle = function(p: Peer, r: Request)
     assert(r.headers[":path"] == "/machine/set-dns" and r.headers["ts-lb"] == node_text)
     local body = json_of(r.body)
-    assert(body["Version"] == 130 and body["NodeKey"] == node_text and body["Type"] == "TXT")
+    assert(body["Version"] == 152 and body["NodeKey"] == node_text and body["Type"] == "TXT")
     local line = tostring(body["Name"]) .. "=" .. tostring(body["Value"])
     seen[#seen + 1] = line
     if body["Name"] == "_acme-challenge.wiki.example.ts.net" then

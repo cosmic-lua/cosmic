@@ -764,13 +764,29 @@ local class Node is WebTailnet.Node
       control_key = self.options.control_key, timeout_ns = Clock.left(deadline) })
     if client == nil then return nil, why end
     local conn: Control.Client = client
+    -- A rate-limited answer is asked again once its wait is out, as Go
+    -- does, while the wait ends before the call's own limit.
     local function register(followup?: string, limit_ns?: integer): (Control.Registration) | (nil, Failure)
-      return conn:register({
-        node = self.node_key!, old_node = self.renew_from, hostname = self.hostname, hostinfo = self:hostinfo(),
-        followup = followup, ephemeral = self.options.ephemeral,
-        auth_key = if self.enrolled then nil else self.auth_key end,
-        timeout_ns = limit_ns or (if followup ~= nil then Clock.left(person_deadline) else Clock.left(deadline) end),
-      })
+      local until_ns: integer? = nil
+      local limit = limit_ns or (if followup ~= nil then Clock.left(person_deadline) else Clock.left(deadline) end)
+      if limit ~= nil then until_ns = Clock.monotonic_ns() + limit end
+      while true do
+        local reg, refused = conn:register({
+          node = self.node_key!, old_node = self.renew_from, hostname = self.hostname, hostinfo = self:hostinfo(),
+          followup = followup, ephemeral = self.options.ephemeral,
+          auth_key = if self.enrolled then nil else self.auth_key end,
+          timeout_ns = if until_ns ~= nil then math.max(until_ns - Clock.monotonic_ns(), 1) else nil end,
+        })
+        if reg ~= nil then return reg end
+        -- A wait past the limit goes back with the failure, for the
+        -- caller to wait out.
+        local wait = Control.retry_after(refused)
+        if wait == 0 or self.closed or (until_ns ~= nil and Clock.monotonic_ns() + wait >= until_ns) then
+          return nil, refused
+        end
+        self.log(refused.message)
+        if not self:pause(wait) then return nil, Failure.cancelled("tailnet: the node closed") end
+      end
     end
     local reg, why2 = register()
     if reg ~= nil and reg.node_key_expired then
@@ -812,17 +828,17 @@ local class Node is WebTailnet.Node
         reg, why2 = nil, why3 or Failure.new("tailnet: control answered the login's wait with its login URL")
         while reg == nil and lapsed(why2!) and not self.closed do
           local person_left = Clock.left(person_deadline)
-          if person_left ~= nil and person_left <= wait then
+          local pause = math.max(wait, Control.retry_after(why2!))
+          if person_left ~= nil and person_left <= pause then
             why2 = Failure.timeout("tailnet: the login's wait for a person ran out (" .. tostring(why2) .. ")")
             break
           end
           self.log("the login's wait ended (" .. tostring(why2) .. "); asking control again")
-          local slept, why4 = Clock.sleep(wait)
-          if slept == nil then
-            why2 = why4
+          if not self:pause(pause) then
+            why2 = Failure.cancelled("tailnet: the node closed")
             break
           end
-          wait = math.min(wait * 2, RETRY_MOST_NS)
+          if pause == wait then wait = math.min(wait * 2, RETRY_MOST_NS) end
           -- Its own limit: `deadline` may have passed while the person
           -- took their time.
           local limit = LOGIN_WAIT_NS
@@ -970,12 +986,28 @@ local class Node is WebTailnet.Node
     end)
   end
 
+  --- Internal: waits `ns`, unless the node closes or the wait is
+  --- cancelled first: then false.
+  function pause(self, ns: integer): boolean
+    local until_ns = Clock.monotonic_ns() + ns
+    while not self.closed do
+      local left_ns = until_ns - Clock.monotonic_ns()
+      if left_ns <= 0 then return true end
+      local ok, why = self.ready:wait(left_ns)
+      if ok == nil and why.kind ~= "timeout" then return false end
+    end
+    return false
+  end
+
   --- Internal: polls the map until the node closes, connecting again
   --- after each failure.
   function polling(self)
     local wait = RETRY_FIRST_NS
     while not self.closed do
       local client = self.client
+      -- The wait a rate-limited answer asked for, which the backoff
+      -- leaves alone, as Go's.
+      local limited = 0
       if client == nil then
         -- Control that never answers is left at LOGIN_WAIT_NS, and tried
         -- again; a person who must visit a login URL is waited for.
@@ -983,6 +1015,7 @@ local class Node is WebTailnet.Node
         if ok == nil then
           if why.kind == "cancelled" or self.closed then return end
           self.log("connecting to control: " .. why.message)
+          limited = Control.retry_after(why)
         end
         client = self.client
       end
@@ -999,11 +1032,16 @@ local class Node is WebTailnet.Node
         if ok == nil then
           if why.kind == "cancelled" then return end
           self.log("the map poll ended: " .. why.message)
+          limited = Control.retry_after(why)
         end
       end
-      local slept, _ = Clock.sleep(wait)
-      if slept == nil then return end
-      wait = math.min(wait * 2, RETRY_MOST_NS)
+      if limited > 0 then
+        if not self:pause(limited) then return end
+      else
+        local slept, _ = Clock.sleep(wait)
+        if slept == nil then return end
+        wait = math.min(wait * 2, RETRY_MOST_NS)
+      end
     end
   end
 
@@ -1042,9 +1080,15 @@ local class Node is WebTailnet.Node
           self.report_owed = true
           if why.kind == "cancelled" then break end
           self.log("telling control the endpoints: " .. why.message)
-          local slept, why2 = notifier:wait(wait)
-          if slept == nil and why2.kind == "cancelled" then break end
-          wait = math.min(wait * 2, RETRY_MOST_NS)
+          -- A rate-limited answer's wait holds against a change, as Go's.
+          local limited = Control.retry_after(why)
+          if limited > 0 then
+            if not self:pause(limited) then break end
+          else
+            local slept, why2 = notifier:wait(wait)
+            if slept == nil and why2.kind == "cancelled" then break end
+            wait = math.min(wait * 2, RETRY_MOST_NS)
+          end
         end
       end
       self.report_notifier = nil
