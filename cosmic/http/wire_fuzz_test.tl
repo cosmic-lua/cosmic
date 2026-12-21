@@ -625,10 +625,44 @@ local REPLY_NAMES <const> = { "Content-Type", "X-A", "x-a", "Set-Cookie", "Vary"
 local REPLY_VALUES <const> = { "text/plain", "1", "", " spaced ", "x\ty", "a\r\nX-Evil: 1", "a\127",
   "\xc3\xa9", "007", "99999999999999999999", "-1" }
 
--- The header lines a reply's head holds are written in C where the
--- checks pass them: the C text, and its Content-Length, are what the
--- checks in Lua and their lines would give, and the C pass leaves to
--- Lua every set of headers those checks refuse.
+--- Why a reply may not send `headers`, "" where it may, worked out line
+--- by line from [`wire.lines`]: the first line, in name
+--- order, that is no token or holds a control byte; then the first header the
+--- server writes itself; then a Content-Length given twice, as a list, as
+--- no digits or past 18 of them.
+local function header_refusal(headers: {string: string | {string}}): string
+  local lines = wire.lines(headers)
+  local fine, why = wire.lines_trouble(lines)
+  if not fine then return tostring(why) end
+  local owned: {string:boolean} = { date = true, ["transfer-encoding"] = true, connection = true }
+  local lengths: mut {string} = {}
+  for _, line in ipairs(lines) do
+    local lower = line.name:lower()
+    if owned[lower] == true then
+      return ("header %s: the server writes it itself"):format(line.name)
+    end
+    if lower == "content-length" then lengths[#lengths + 1] = line.name end
+  end
+  if #lengths > 1 then
+    return ("headers %s: Content-Length is given twice"):format(table.concat(lengths, " and "))
+  end
+  if #lengths == 0 then return "" end
+  local name = lengths[1]!
+  local value = headers[name]
+  if not value is string then
+    return ("header %s: Content-Length is one value, not a list"):format(name)
+  end
+  if not value:find("^%d+$") then return ("header %s: %q is not digits"):format(name, value) end
+  if #(value:gsub("^0+", "")) > 18 then
+    return ("header %s: %s is too large"):format(name, value)
+  end
+  return ""
+end
+
+-- The header lines a reply's head holds are written in C, which checks
+-- them too: the C text, and its Content-Length, are what the lines Lua
+-- writes would give, and where a reply may not send the headers, the
+-- check says why as [`header_refusal`] does.
 local function fuzz_reply_header_lines_in_c_are_the_checked_lines(): Fuzz.Target
   return Fuzz.target({
     name = "http wire reply header lines",
@@ -662,14 +696,17 @@ local function fuzz_reply_header_lines_in_c_are_the_checked_lines(): Fuzz.Target
       end
       local reply: wire.Reply = { status = 200, headers = headers, date = "" }
       local checked = trouble_of(reply)
-      local text, length = text_raw.http_field_lines(headers)
-      if text == nil then
-        Fuzz.label("left to lua")
+      local refusal = header_refusal(headers)
+      if refusal ~= "" then
+        if checked ~= refusal then
+          return false, ("checked %q, refused %q"):format(checked, refusal)
+        end
+        Fuzz.label("refused")
         return true, ""
       end
-      if checked ~= "" and not checked:find("is not digits", 1, true) and not checked:find("too large", 1, true) and
-          not checked:find("Content-Length is", 1, true) and not checked:find("no body goes", 1, true) then
-        return false, "C wrote headers the checks refuse: " .. checked
+      local text, length = text_raw.http_field_lines(headers)
+      if text == nil then
+        return false, "C refused headers the checks pass: " .. tostring(length)
       end
       local lines: mut {string} = {}
       wire.write_lines(lines, wire.lines(headers, "content-length"))
@@ -686,6 +723,6 @@ local function fuzz_reply_header_lines_in_c_are_the_checked_lines(): Fuzz.Target
       if length ~= false then Fuzz.label("content-length") end
       return true, ""
     end,
-    requires = { "left to lua", "written in c", "content-length" },
+    requires = { "refused", "written in c", "content-length" },
   })
 end
