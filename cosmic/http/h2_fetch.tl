@@ -13,7 +13,9 @@
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local H2 = require("cosmic.http.h2")
+local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
@@ -49,6 +51,8 @@ local record H2Fetch
     --- Escapes a URL as [`Http.open`] escapes one: a redirect's
     --- Location goes through it.
     escape: function(url: string): string?, string
+    --- The stall guard, in nanoseconds: nil for 60 s. For tests.
+    stall_ns?: integer
   end
 
   --- What [`H2Fetch.open`] returns: the final response's status,
@@ -64,6 +68,11 @@ end
 
 --- How long connecting may take when `connect_timeout_ns` is nil, as curl's.
 local CONNECT_NS <const> = Clock.seconds(30)
+
+--- The connection's read limit: a server silent this long is sent a
+--- PING, and one silent for twice it fails, as curl's default stall
+--- guard (1 byte in 60 s) does, under any request deadline or none.
+local STALL_NS <const> = Clock.seconds(60)
 
 --- The header names a request may add itself, for which a blank value
 --- sends none: core/http.c's `blank_removes`, which this list follows.
@@ -126,12 +135,11 @@ end
 --- The Host of `parts` as HTTP/2's :authority sends it: the port only
 --- where it is not the scheme's own.
 local function authority_of(parts: Url.Parts): string
-  local host = if parts.host:find(":", 1, true) ~= nil then "[" .. parts.host .. "]" else parts.host end
   local port = parts.port
-  if port == nil or (parts.scheme == "https" and port == 443) or (parts.scheme == "http" and port == 80) then
-    return host
+  if (parts.scheme == "https" and port == 443) or (parts.scheme == "http" and port == 80) then
+    port = nil
   end
-  return host .. ":" .. tostring(port)
+  return Url.origin(parts.scheme, parts.host, port):sub(#parts.scheme + 4)
 end
 
 --- The path and query of `parts`, from "/".
@@ -165,14 +173,18 @@ local function proxied(scheme: string): string?
   return nil
 end
 
---- The addresses to try for `host`: itself where it is numeric.
+--- The addresses to try for `host`: itself where it is numeric. A name
+--- [`Url.loopback`] counts as this machine (`localhost`, `*.localhost`)
+--- keeps only loopback addresses: the proxy check passed it as one, so a
+--- DNS answer must not lead it off the machine.
 local function addresses_of(host: string, deadline: integer?): ({string}) | (nil, Failure)
-  if host:match("^[%d.]+$") ~= nil or host:find(":", 1, true) ~= nil then return { host } end
+  if Ip.address(host) ~= nil then return { host } end
   local found, why = Net.resolve(host, { timeout_ns = Clock.left(deadline) })
   if found == nil then return nil, why end
+  local local_only = Url.loopback(host, true)
   local list: mut {string} = {}
   for _, r in ipairs(found) do
-    list[#list + 1] = r.address
+    if not local_only or Ip.loopback(r.address) then list[#list + 1] = r.address end
   end
   if #list == 0 then return nil, Failure.new("http: no address of " .. host) end
   return list
@@ -205,8 +217,9 @@ local function connect(parts: Url.Parts, opts: H2Fetch.Options, deadline: intege
     })
     if conn ~= nil then
       -- The connect limit given above is also the connection's read
-      -- limit; the request's own deadline bounds the reads instead.
-      conn:set_timeout(nil)
+      -- limit; the stall guard takes its place, the request's own
+      -- deadline bounding the whole.
+      conn:set_timeout(opts.stall_ns or STALL_NS)
       local info = conn:tls()
       if client ~= nil and (info == nil or info.alpn ~= "h2") then
         local _, _ = conn:close()
@@ -237,7 +250,7 @@ local function fields_of(given: {string:string}?, body: string?): (mut {string:s
       return nil, Failure.new(("http: opts.headers names %s twice, in two cases"):format(lower))
     end
     named[lower] = true
-    local trimmed = value:match("^[ \t]*(.-)[ \t]*$")!
+    local trimmed = Fields.trim(value)
     if trimmed ~= "" or (OWN[lower] ~= true and lower ~= "connection") then out[lower] = trimmed end
   end
   if named["user-agent"] == nil then out["user-agent"] = "cosmic" end
@@ -262,11 +275,17 @@ local record Exchanged
   response: H2.Response
 end
 
---- `now` plus `ns`, or nil for no limit: where `ns` is below 0 or past
+--- `now` plus `ns`, or nil for no limit where `ns` is below 0. Held to
 --- [`Poll.MOST_NS`] (24.8 days), the longest wait a task takes.
 local function deadline_of(ns: integer, now: integer): integer?
-  if ns < 0 or ns > Poll.MOST_NS then return nil end
-  return now + ns
+  if ns < 0 then return nil end
+  return now + math.min(ns, Poll.MOST_NS)
+end
+
+--- The earlier of two deadlines, nil being none.
+local function earlier(a: integer?, b: integer?): integer?
+  if a == nil or (b ~= nil and b < a) then return b end
+  return a
 end
 
 --- One exchange on a fresh connection.
@@ -275,11 +294,8 @@ local function exchange(parts: Url.Parts, method: string, body: string?, fields:
   local limit = opts.connect_timeout_ns or CONNECT_NS
   -- 0 turns the connect limit off, as on the curl path: the request's
   -- deadline alone bounds it.
-  local connect_deadline = if limit > 0 then deadline_of(limit, Clock.monotonic_ns()) else nil end
-  if deadline ~= nil and (connect_deadline == nil or deadline < connect_deadline) then
-    connect_deadline = deadline
-  end
-  local conn, why = connect(parts, opts, connect_deadline)
+  local own = if limit > 0 then deadline_of(limit, Clock.monotonic_ns()) else nil end
+  local conn, why = connect(parts, opts, earlier(own, deadline))
   if conn == nil then return nil, why end
   local client = H2.client(conn, conn)
   local response, refused = client:request({

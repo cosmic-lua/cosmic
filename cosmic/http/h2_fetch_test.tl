@@ -5,6 +5,8 @@
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local H2 = require("cosmic.http.h2")
+local H2Fetch = require("cosmic.http.h2_fetch")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -251,4 +253,53 @@ local function test_options_are_refused_at_the_callers_line()
     local _, _ = Http.get("http://127.0.0.1:1/", { timeout_ns = -5, version = "2" })
   end)
   assert(not ok and tostring(why):find("h2_fetch_test", 1, true) ~= nil, tostring(why))
+end
+
+--- With no deadline, a server that goes silent after its SETTINGS is
+--- found by the stall guard: a PING, then a failure of kind "timeout".
+local function test_a_silent_server_fails_by_the_stall_guard_with_no_deadline()
+  Poll.run(function()
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = TIMEOUT }))
+    local server = Poll.spawn(function()
+      local conn <close> = assert(listener:accept())
+      assert(conn:write(H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" })))
+      -- Read, and answer nothing, until the client gives up.
+      while true do
+        local chunk, _ = conn:read(65536)
+        if chunk == nil or chunk == false then break end
+      end
+    end)
+    local port = listener.address.port!
+    local got, why = H2Fetch.open(("http://127.0.0.1:%d/"):format(port), "GET", nil, {
+      timeout_ns = Http.FOREVER, stall_ns = Clock.ms(100),
+      escape = function(url: string): (string?, string) return url, "" end,
+    })
+    assert(got == nil and why.kind == "timeout", tostring(why))
+    assert(server:join(TIMEOUT))
+  end)
+end
+
+--- Spaces and tabs inside a value stay; only its ends are trimmed.
+local function test_a_long_inner_run_of_spaces_is_kept_and_the_ends_trimmed()
+  local inner = "a" .. (" "):rep(40000) .. "b"
+  local seen: string? = nil
+  serving(function(req: Server.Request): Server.Reply
+    seen = req.headers["x-long"]
+    return { status = 200, body = "ok" }
+  end, function(base: string)
+    local got = assert(Http.get(base, { timeout_ns = TIMEOUT, version = "2", headers = { ["X-Long"] = " \t" .. inner .. " " } }))
+    assert(got.status == 200)
+  end)
+  assert(seen == inner)
+end
+
+--- Options core/http.c checks for curl are checked on version 2 too.
+local function test_redirect_options_out_of_range_raise_at_the_caller()
+  for _, most in ipairs({ -1, 40000 }) do
+    local ok, why = pcall(function()
+      local _, _ = Http.get("http://127.0.0.1:1/", { timeout_ns = TIMEOUT, version = "2", max_redirects = most })
+    end)
+    assert(not ok and tostring(why):find("max_redirects", 1, true) ~= nil and
+        tostring(why):find("h2_fetch_test", 1, true) ~= nil, tostring(why))
+  end
 end

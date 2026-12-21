@@ -1171,23 +1171,37 @@ end
 
 --- Raises, blaming the caller of a public entry point, where `opts` is
 --- missing: a Lua caller is not type-checked. [`raw_options`] holds its
---- `timeout_ns`.
---- Whether `value` is an [`Http.Version`], or nil.
-local function known_version(value: any): boolean
-  return value == nil or value == "1.1" or value == "2"
-end
-
+--- `timeout_ns`. Raises on the options core/http.c checks for curl
+--- where version 2 sends without it.
 local function stated(opts: Http.Options)
   if absent(opts) then
     error("http: opts is required, with timeout_ns: how long the whole request may take", 3)
   end
-  -- Data the checker never saw may name another.
-  if not known_version(opts.version) then
-    error(("http: opts.version is \"1.1\" or \"2\", not %s"):format(tostring(opts.version)), 3)
+  -- Data the checker never saw may hold other types.
+  local version, follow, most, headers = opts.version, opts.follow, opts.max_redirects, opts.headers
+  if version ~= nil and version ~= "1.1" and version ~= "2" then
+    error(("http: opts.version is \"1.1\" or \"2\", not %s"):format(tostring(version)), 3)
   end
-  -- core/http.c checks these for curl; version 2 never reaches it.
+  if version ~= "2" then return end
+  if follow ~= nil and type(follow) ~= "boolean" then
+    error(("http: opts.follow is a boolean, not a %s"):format(type(follow)), 3)
+  end
+  -- core/http.c's MAX_REDIRECTS.
+  if most ~= nil and (math.type(most) ~= "integer" or most < 0 or most > 0x7fff) then
+    error(("http: opts.max_redirects is a whole number from 0 to 32767, not %s"):format(tostring(most)), 3)
+  end
+  if headers ~= nil then
+    if type(headers) ~= "table" then
+      error(("http: opts.headers is a table of names to values, not a %s"):format(type(headers)), 3)
+    end
+    for name, value in pairs(headers) do
+      if type(name) ~= "string" or type(value) ~= "string" then
+        error(("http: opts.headers maps names to values, both strings, not %s to %s"):format(type(name), type(value)), 3)
+      end
+    end
+  end
   local protocols = opts.redirect_protocols
-  if opts.version == "2" and protocols ~= nil then
+  if protocols ~= nil then
     if #protocols == 0 then
       error("http: opts.redirect_protocols is empty; follow = false takes no redirect", 3)
     end
