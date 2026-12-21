@@ -1,8 +1,11 @@
 --- `cosmic release [list | get | pin <file> | launcher <file>] [--commit hex] [--until time] [options]`:
 --- finds cosmic's own releases, picks one and verifies it. The releases
---- are the `YYYYMMDD-<commit>` prereleases of cosmic-lua/cosmic on GitHub
---- (older ones are `next-<commit>`), and those promoted from them: each
---- Monday the newest becomes the latest release.
+--- are the `YYYYMMDD-<commit>` prereleases of cosmic-lua/cosmic on GitHub,
+--- and those promoted from them: each Monday the newest becomes the latest
+--- release. Each holds `cosmic`, which starts on every system through its
+--- launcher, and, since 2026-12-21, a host program `cosmic-<system>` for
+--- each system (`cosmic pack --without launcher`). `get` and `pin` take
+--- `cosmic`.
 ---
 --- Finding a release:
 ---

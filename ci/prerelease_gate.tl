@@ -89,7 +89,7 @@ local RELEASES <const> = Shape.list(Shape.record_of("ReleaseItem").spec)
 --- releases list (which lists the newest first), by its tag's day and
 --- then the time it was published; nil where there is none. Only a tag
 --- `<YYYYMMDD>-<commit>` names a release `publish` made (not
---- vendor-libs-*, nor next-*).
+--- vendor-libs-*).
 local function newest_published(c: PrereleaseGate.Context, repo: string): string?
   local releases = assert(Shape.decode_into(assert(GithubApi.get(c.client, repo .. "/releases?per_page=100")), RELEASES))
   local best_commit, best_day, best_at: string?, string, string = nil, "", ""

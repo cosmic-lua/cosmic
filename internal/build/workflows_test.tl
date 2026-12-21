@@ -2311,8 +2311,8 @@ local function test_the_merge_queue_runs_what_mains_push_runs()
   }
   local want <const>: {string: string} = {
     suite = "boot local-suite local-boundary darwin-suite sandbox",
-    product = "boot assemble fixtures portable attest",
-    portable = "boot assemble portable attest",
+    product = "boot assemble fixtures portable attest host",
+    portable = "boot assemble portable attest host",
     regressions = "boot assemble fixtures",
     rebuild = "boot assemble fixtures",
     format = "boot format",

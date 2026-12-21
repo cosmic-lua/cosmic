@@ -543,6 +543,14 @@
           if: "github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'product' || matrix.part == 'portable')",
           run: "cosmic-ci platform attest",
         },
+        # The host program of this leg's system (`cosmic pack --without
+        # launcher`), written from the attested bytes and run, which the
+        # prerelease holds beside them (ci/prerelease.tl).
+        {
+          name: "write and run the host program",
+          if: "github.event_name != 'pull_request' && (matrix.part == 'all' || matrix.part == 'product' || matrix.part == 'portable')",
+          run: "cosmic-ci platform host",
+        },
         # Read by the `ci` join, and by prerelease.yml as main's run ends.
         {
           name: "upload the attested product",

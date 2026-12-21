@@ -2,7 +2,7 @@
 --- transport ([`cmd.cosmic.release.Io.script`]: a canned reply per request, in
 --- order, so no test reaches the network; [`cmd.cosmic.release.Io.api`] points
 --- it at http, since a canned reply cannot speak TLS). A run asks the
---- API for the release tags (`YYYYMMDD-<commit>` and the earlier `next-<commit>`), main's history and the release of each
+--- API for the release tags (`YYYYMMDD-<commit>`), main's history and the release of each
 --- tagged commit in it until enough are found -- or, for a `--commit`
 --- prefix, the tags of the commits it starts and each one's release -- then SHA256SUMS,
 --- source.json and, when it keeps or pins it, the binary.
@@ -59,11 +59,11 @@ end
 
 local function ok(body: string): string return reply("200 OK", body) end
 
---- The tag of a release: the earlier form `next-<commit>`, or what
---- has a `-` in it as it is (`YYYYMMDD-<commit>`).
+--- The tag of a release: `20261017-<commit>` for a commit, or what
+--- has a `-` in it as it is.
 local function tag_for(commit_or_tag: string): string
   if commit_or_tag:find("-", 1, true) ~= nil then return commit_or_tag end
-  return "next-" .. commit_or_tag
+  return "20261017-" .. commit_or_tag
 end
 
 --- The tag of `commit`'s release in the form since YYYYMMDD-<commit>.
@@ -147,9 +147,9 @@ end
 local function test_the_newest_published_release_prints_as_a_pin()
   local ran = run({}, newest_then(sums(), source(newest)))
   assert(ran.code == 0, ran.err)
-  assert(ran.out == newest .. "\nhttps://github.com/cosmic-lua/cosmic/releases/download/next-" ..
-      newest .. "/cosmic\n" .. digest .. "\n", ran.out)
-  assert(ran.out == release.pin_text("next-" .. newest, newest, digest), ran.out)
+  assert(ran.out == newest .. "\nhttps://github.com/cosmic-lua/cosmic/releases/download/" ..
+      tag_for(newest) .. "/cosmic\n" .. digest .. "\n", ran.out)
+  assert(ran.out == release.pin_text(tag_for(newest), newest, digest), ran.out)
 end
 
 --- A release tagged YYYYMMDD-<commit> is the pin's, URL and all.
@@ -175,12 +175,12 @@ local function test_a_promoted_release_is_found()
   assert(ran.out == release.pin_text(dated(newest), newest, digest), ran.out)
 end
 
---- Both forms are listed together, newest first, and a commit tagged in
---- both is asked for under each. Tags of neither form are not releases.
-local function test_both_tag_forms_are_found_and_other_tags_are_not()
+--- Dated tags are listed newest first. Tags of another form, the `next-<commit>` of the earliest releases among them,
+--- are not releases.
+local function test_dated_tags_are_found_and_other_tags_are_not()
   local ran = run({ "list" }, {
     refs(dated(newest), "latest-" .. newest, "v1.0", "2026101-" .. older, "20261018-" .. older:upper(),
-      "next-" .. older, oldest),
+      "next-" .. newest, older, oldest),
     history(newest, older, oldest),
     ok(entry(dated(newest), "2026-10-18T10:00:00Z")),
     ok(entry(older, "2026-10-17T10:00:00Z")),
@@ -190,12 +190,6 @@ local function test_both_tag_forms_are_found_and_other_tags_are_not()
   assert(ran.out == "2026-10-18T10:00:00Z  " .. newest .. "\n" ..
       "2026-10-17T10:00:00Z  " .. older .. "\n" ..
       "2026-10-16T10:00:00Z  " .. oldest .. "\n", ran.out)
-  local both = run({ "list", "--json" }, {
-    refs(dated(newest), "next-" .. newest), history(newest),
-    ok(entry(dated(newest), "2026-10-18T10:00:00Z")), ok(entry(newest, "2026-10-18T09:00:00Z")) })
-  assert(both.code == 0, both.err)
-  assert(both.out:find("20261018-" .. newest, 1, true) ~= nil and both.out:find("next-" .. newest, 1, true) ~= nil,
-    both.out)
 end
 
 --- A prefix finds a dated tag though the date comes first.
@@ -305,6 +299,26 @@ local function test_history_passes_over_commits_without_a_usable_release()
   })
   assert(ran.code == 0, ran.err)
   assert(ran.out:sub(1, 41) == older .. "\n", ran.out)
+end
+
+--- A release that holds the host programs too, each once, is one, and its SHA256SUMS names them after `cosmic`; a
+--- host program named twice is no release.
+local function test_a_release_with_host_programs_is_used()
+  local hosts = all_assets:sub(1, -2) .. "," .. asset(4, "cosmic-linux-aarch64") .. "," ..
+    asset(5, "cosmic-linux-x86_64") .. "," .. asset(6, "cosmic-macos-arm64") .. "]"
+  local twice = all_assets:sub(1, -2) .. "," .. asset(4, "cosmic-linux-x86_64") .. "," ..
+    asset(5, "cosmic-linux-x86_64") .. "]"
+  local other = string.rep("b", 64)
+  local ran = run({}, {
+    refs(newest, older), history(newest, older),
+    ok(entry(newest, "2026-10-18T10:00:00Z", false, twice)),
+    ok(entry(older, "2026-10-17T10:00:00Z", false, hosts)),
+    ok(digest .. "  cosmic\n" .. other .. "  cosmic-linux-aarch64\n" .. other .. "  cosmic-linux-x86_64\n" ..
+        other .. "  cosmic-macos-arm64\n"),
+    source(older),
+  })
+  assert(ran.code == 0, ran.err)
+  assert(ran.out == release.pin_text(tag_for(older), older, digest), ran.out)
 end
 
 --- A full page of history leads to the next, even one with no tagged
@@ -453,7 +467,7 @@ local function test_pin_writes_the_pin_once_the_bytes_check(tmp: string)
   local ran = run({ "pin", pin }, newest_then(sums(), source(newest), ok(binary)))
   assert(ran.code == 0, ran.err)
   assert(ran.out == "", ran.out)
-  assert(assert(Fs.read(pin)) == release.pin_text("next-" .. newest, newest, digest))
+  assert(assert(Fs.read(pin)) == release.pin_text(tag_for(newest), newest, digest))
   assert(#assert(Fs.list(tmp)) == 1, "only the pin is kept")
   local path = tmp .. "/bin"
   local both = run({ "pin", "-o", path, pin }, newest_then(sums(), source(newest), ok(binary)))
@@ -465,7 +479,7 @@ end
 local function test_pin_to_a_dash_prints_it(tmp: string)
   local ran = run({ "pin", "-" }, newest_then(sums(), source(newest), ok(binary)))
   assert(ran.code == 0, ran.err)
-  assert(ran.out == release.pin_text("next-" .. newest, newest, digest), ran.out)
+  assert(ran.out == release.pin_text(tag_for(newest), newest, digest), ran.out)
   assert(#assert(Fs.list(tmp)) == 0, "no file is written")
 end
 
@@ -480,7 +494,7 @@ local function test_launcher_writes_the_script_and_its_pin(tmp: string)
   assert(ran.out == "", ran.out)
   assert(assert(Fs.read(launcher)) == assert(pinned_launcher.script("cosmic")))
   assert(assert(Fs.stat(launcher)).mode & 0x1ff == 0x1ed, "the launcher is not executable")
-  assert(assert(Fs.read(launcher .. ".pin")) == release.pin_text("next-" .. newest, newest, digest))
+  assert(assert(Fs.read(launcher .. ".pin")) == release.pin_text(tag_for(newest), newest, digest))
   assert(#assert(Fs.list(tmp .. "/bin")) == 2, "only the launcher and its pin are kept")
   local other = tmp .. "/bin/next"
   failed(run({ "launcher", other }, newest_then(sums(), source(newest), ok("other bytes"))), "sha256 mismatch")
@@ -537,7 +551,7 @@ local function test_list_prints_the_matches_newest_first()
   assert(decoded ~= nil, why)
   assert(#decoded == 1, json.out)
   local first = assert(decoded[1])
-  assert(first.commit == newest and first.tag == "next-" .. newest, json.out)
+  assert(first.commit == newest and first.tag == tag_for(newest), json.out)
 end
 
 local function test_json_prints_the_verified_release()

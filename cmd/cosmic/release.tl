@@ -1,11 +1,12 @@
 --- `cosmic release`: finds cosmic's own releases, picks one, and
 --- downloads and verifies it. A release is the `YYYYMMDD-<commit>`
 --- prerelease (the UTC day of the commit, then the commit) that
---- ci/prerelease.tl publishes for a commit on main; the
---- earlier ones are tagged `next-<commit>`, and both are found,
---- the tag of each kept as it is,
---- holding three assets: `cosmic`, `SHA256SUMS` (`<sha256>  cosmic`) and
---- `source.json` (the commit, the digest and the run that made it).
+--- ci/prerelease.tl publishes for a commit on main,
+--- holding the assets `cosmic`, `SHA256SUMS` (`<sha256>  cosmic`, then a
+--- line for each host program) and `source.json` (the commit, the digest
+--- and the run that made it), and since 2026-12-21 the host programs
+--- `cosmic-<system>`: the same tool with its launcher taken out
+--- (`cosmic pack --without launcher --arch <system>`).
 ---
 --- The releases are found through their tags and main's history. The
 --- API's list of releases is no use: it serves only the first 1000, page
@@ -21,9 +22,9 @@
 --- the newest release is that of the latest commit on main that has one,
 --- three requests. The history read ends once every tagged commit has
 --- been passed, or at its end, and fails rather than give part of it past
---- 100 pages. A draft, a release tagged neither `YYYYMMDD-<40 hex>` nor
---- `next-<40 hex>` and one
---- missing any of the three assets, or with others, are passed over.
+--- 100 pages. A draft, a release not tagged `YYYYMMDD-<40 hex>`, and one
+--- missing any of the three assets, or with others than the host
+--- programs, are passed over.
 ---
 --- With no criterion the newest is picked. `--commit <hex>` keeps the
 --- release whose commit starts with the hex (7 to 40 digits), and
@@ -207,6 +208,10 @@ local SOURCE <const>: Shape.Typed<Source> = Shape.record_of("Source")
 
 local required_assets <const> = { "cosmic", "SHA256SUMS", "source.json" }
 
+--- The host programs a release may hold beside the required assets (ci/prerelease.tl's HOSTS).
+local host_assets <const>: {string:boolean} = { ["cosmic-linux-aarch64"] = true, ["cosmic-linux-x86_64"] = true,
+  ["cosmic-macos-arm64"] = true }
+
 --- The release's binary URL, as bin/cosmic-bootstrap requires the pin to
 --- name it.
 local function binary_url(tag: string): string
@@ -214,10 +219,9 @@ local function binary_url(tag: string): string
 end
 
 --- The commit a release tag names, or nil for a tag that is not one:
---- `YYYYMMDD-<40 hex>`, or `next-<40 hex>` as the earlier releases are.
+--- `YYYYMMDD-<40 hex>`.
 local function tag_commit(tag: string): string?
-  local commit = tag:match("^next%-(%x+)$")
-  if commit == nil then commit = tag:match("^%d%d%d%d%d%d%d%d%-(%x+)$") end
+  local commit = tag:match("^%d%d%d%d%d%d%d%d%-(%x+)$")
   if commit == nil or #commit ~= 40 or commit:find("[A-F]") ~= nil then return nil end
   return commit
 end
@@ -254,20 +258,24 @@ function verb.pin_text(tag: string, commit: string, digest: string): string
 end
 
 --- The release `r` names, or nil when it is not a published release
---- holding the three assets and no others, as ci/prerelease.tl
---- publishes one. It may be a prerelease or no longer one: promote.yml
+--- holding the three required assets and no others but host programs,
+--- each once, as ci/prerelease.tl publishes one. It may be a prerelease or no longer one: promote.yml
 --- makes the newest the latest release each week (ci/release_promote.tl).
 local function usable(r: Github.Release): verb.Release?
   local published = r.published_at
-  if r.draft or published == nil or #r.assets ~= #required_assets then
+  if r.draft or published == nil then
     return nil
   end
   local commit = tag_commit(r.tag)
   if commit == nil then return nil end
   local names: mut {string:boolean} = {}
+  local hosts = 0
   for _, asset in ipairs(r.assets) do
+    if names[asset.name] == true then return nil end
     names[asset.name] = true
+    if host_assets[asset.name] == true then hosts = hosts + 1 end
   end
+  if #r.assets ~= #required_assets + hosts then return nil end
   for _, name in ipairs(required_assets) do
     if names[name] ~= true then return nil end
   end

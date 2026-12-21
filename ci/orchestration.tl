@@ -1640,6 +1640,11 @@ end
 local targets: {string:boolean} = {
   ["x86_64-linux-musl"] = true, ["aarch64-linux-musl"] = true, ["aarch64-macos"] = true }
 
+--- The system each target's host program runs on, as `cosmic pack --arch` names it: the release asset
+--- `cosmic-<system>` ([`ci.prerelease`]).
+local host_systems <const>: {string:string} = {
+  ["x86_64-linux-musl"] = "linux-x86_64", ["aarch64-linux-musl"] = "linux-aarch64", ["aarch64-macos"] = "macos-arm64" }
+
 local record PlatformContext
   trailing?: string
   operation: Context
@@ -2594,6 +2599,35 @@ local function phase_attest(p: PlatformContext): integer
   return 0
 end
 
+--- The release carries, beside the portable tool, a host program for each system: the attested tool with its launcher
+--- taken out (`cosmic pack --without launcher`), which the kernel runs with no shell or cache, and which keeps the
+--- other cores. Each lane writes and runs its own system's after `attest`, so no host program is released that nothing
+--- ran, and names its bytes in `executed-host.sha256` ([`ci.prerelease`]'s stage holds the lanes to them).
+local function phase_host(p: PlatformContext): integer
+  local c = p.operation
+  local product = p.product
+  local scratch = p.work .. "/host"
+  mkdir(scratch)
+  local system = assert(host_systems[p.target], "no host program system for " .. p.target)
+  local name = "cosmic-" .. system
+  local attested = read(product .. "/executed-cosmic.sha256"):match("^(%x+)  cosmic\n$")
+  assert(attested ~= nil, "attest wrote no digest to pack from")
+  -- The bytes the release holds: the tool without the row that names the checkout it was built in.
+  local released = scratch .. "/cosmic"
+  assert(Fs.write(released, ArtifactRow.with(read(product .. "/cosmic"), scratch .. "/without.db", nil), 0x1ed))
+  assert(hash(released) == attested, "the released tool is not the attested bytes")
+  local host = product .. "/" .. name
+  local s = checked(c, "write " .. name,
+    { released, "pack", released, "-o", host, "--without", "launcher", "--arch", system })
+  if s ~= 0 then return s end
+  local digest = hash(host)
+  s = checked(c, "run " .. name, { host, "help" })
+  if s ~= 0 then return s end
+  assert(hash(host) == digest, name .. " changed as it ran")
+  write(product .. "/executed-host.sha256", digest .. "  " .. name .. "\n")
+  return 0
+end
+
 local function platform_impl(phase: string, p: PlatformContext): integer
   assert(targets[p.target] == true, "unsupported target")
   mkdir(p.work)
@@ -2637,6 +2671,8 @@ local function platform_impl(phase: string, p: PlatformContext): integer
     return phase_performance(p)
   elseif phase == "attest" then
     return phase_attest(p)
+  elseif phase == "host" then
+    return phase_host(p)
   elseif phase == "vendor-libs" then
     return phase_vendor_libs(p)
   end

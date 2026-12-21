@@ -149,7 +149,8 @@
       },
       if: "!cancelled() && needs.gate.result == 'success' && needs.gate.outputs.run_id != ''",
       "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 10,
+      # Four executables of 40 MB or more to upload, then download twice to verify.
+      "timeout-minutes": 20,
       concurrency: {
         group: "prerelease-${{ needs.gate.outputs.head_sha }}",
         "cancel-in-progress": false,
@@ -295,7 +296,7 @@
       ],
     },
 
-    # A signed build provenance attestation of the published cosmic
+    # A signed build provenance attestation of the published cosmic and host programs
     # (GitHub's artifact attestations, Sigstore-signed with this run's
     # OIDC identity). It says this workflow on main vouched for the digest,
     # not which commit built it (ci.yml built it; source.json names the
