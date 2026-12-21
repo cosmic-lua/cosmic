@@ -2241,19 +2241,22 @@ fn vendorLibraries(
     // Secure mode seals mimalloc's process data read-only in pages of
     // MI_OS_PROBABLE_PAGE_SIZE, and aborts at startup on a kernel whose
     // pages are larger. Linux on aarch64 defaults it to 4 KiB, but a
-    // Raspberry Pi 5's kernel uses 16 KiB pages, so the aarch64 core
-    // takes 16 KiB, as mimalloc's macOS build does; it divides by 4 KiB,
-    // so a 4 KiB kernel still seals. With MI_SECURE=5 it also doubles
-    // the aarch64 core's arena slices and small pages to 128 KiB (medium
-    // pages 1 MiB), so a 16 KiB guard stays within a quarter of a page
-    // on any kernel. A 64 KiB-page kernel still aborts, which is right:
-    // its guards would be half a slice, past what mimalloc allows
-    // (_mi_os_guard_page_size, its issue #1166).
-    // TODO: a test that starts a core under 16 KiB pages, once CI has an
-    // aarch64 runner whose kernel uses them.
+    // Raspberry Pi 5's kernel uses 16 KiB pages, and some arm64 servers'
+    // kernels (Ampere, NVIDIA Grace, RHEL's and Ubuntu's -64k) use 64
+    // KiB, so the aarch64 core takes 64 KiB; it divides by 4 and 16 KiB,
+    // so those kernels still seal. With MI_SECURE=5 it also makes the
+    // aarch64 core's arena slices and small pages 256 KiB (medium pages
+    // 2 MiB, large 16 MiB), so a guard page stays within a quarter of a
+    // slice on any of these kernels (_mi_os_guard_page_size, mimalloc's
+    // issue #1166). That costs a small program about 1 MiB more resident
+    // memory than 64 KiB slices, and a large one none measurable.
+    // mimalloc refuses to compile this layout without
+    // patch/mimalloc/01-block-offsets-fit-untagged.txt.
+    // TODO: a test that starts the aarch64 core under 4, 16 and 64 KiB
+    // pages (qemu-aarch64 -p), once CI has qemu-user or such runners.
     const mimalloc_flags = [_][]const u8{ "-std=c11", debug_dir, "-DNDEBUG", "-DMI_SECURE=5" };
     const linux_mimalloc_flags = mimalloc_flags ++ [_][]const u8{ "-DMI_MALLOC_OVERRIDE", "-DMI_LIBC_MUSL=1", "-fno-builtin-malloc" };
-    const linux_aarch64_mimalloc_flags = linux_mimalloc_flags ++ [_][]const u8{"-DMI_OS_PROBABLE_PAGE_SIZE=16384"};
+    const linux_aarch64_mimalloc_flags = linux_mimalloc_flags ++ [_][]const u8{"-DMI_OS_PROBABLE_PAGE_SIZE=65536"};
     vendorPart(b, &libraries, configuration, target, "mimalloc", &.{sources.mimalloc.path(b, "include")}).addCSourceFiles(.{
         .root = sources.mimalloc.path(b, "src"),
         .files = &.{"static.c"},
