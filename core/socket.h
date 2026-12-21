@@ -277,6 +277,14 @@ COSMIC_SYSCALL(recv, 2);
  */
 COSMIC_SYSCALL(unix_stream, 1);
 
+/* Sends copies of the `count` descriptors `fds`, 1 to COSMIC_RIGHTS_MOST,
+ * over the Unix stream socket `channel`, as one NUL marker byte with
+ * SCM_RIGHTS: 0, or the errno that refused it, EPROTO where the marker
+ * was not sent whole. A peer gone fails EPIPE without SIGPIPE. Calls
+ * nothing of Lua's, and only what a child between clone and exec may. */
+#define COSMIC_RIGHTS_MOST 253
+int cosmic_send_rights (int channel, const int *fds, size_t count);
+
 /*
  * --- Sends a batch of descriptor copies over a Unix stream socket. The caller retains ownership of its descriptors. The channel carries only batches sent with this call: one NUL marker byte and SCM_RIGHTS ancillary data per batch. A retained artifact descriptor or an alias of it raises. A closed descriptor fails EBADF; a non-Unix channel fails EAFNOSUPPORT, and another socket kind fails EPROTOTYPE. A peer gone fails EPIPE without SIGPIPE.
  * ---@param fd integer the connected Unix stream descriptor
