@@ -572,6 +572,15 @@ local function test_an_ordinary_header_is_sent()
   assert(sent:find("\r\nX-Fine: a normal value\r\n", 1, true) ~= nil, sent)
 end
 
+-- A header whose value is empty, or only spaces and tabs, is sent with an empty value: curl takes "Name:" as
+-- dropping the header, so it goes as "Name;".
+local function test_a_header_with_an_empty_value_is_sent()
+  for _, value in ipairs({ "", " ", "\t " }) do
+    local _, _, sent = fetch({ reply("200 OK", "") }, { timeout_ns = Clock.seconds(60), headers = { ["X-Empty"] = value } })
+    assert(sent:find("\r\nX%-Empty:%s*\r\n") ~= nil, string.format("%q: %s", value, sent))
+  end
+end
+
 local function test_a_request_without_a_user_agent_sends_cosmic()
   local _, _, sent = fetch({ reply("200 OK", "") })
   assert(count(sent:lower(), "\r\nuser-agent:") == 1, sent)
