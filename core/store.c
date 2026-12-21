@@ -379,7 +379,6 @@ static void push_source_only (lua_State *L, const char *name) {
                   name);
 }
 
-#define STORE_STATEMENTS "cosmic.store.statements"
 #define STATEMENT_TYPE "cosmic.store.statement"
 
 static int finalize_statement (lua_State *L) {
@@ -421,11 +420,11 @@ static int prepare_by_name (sqlite3 *db, unsigned flags, sqlite3_stmt **stmt) {
  * prepare. */
 static sqlite3_stmt *by_name_statement (lua_State *L, sqlite3 *db, int *rc, bool *owned) {
   *owned = false;
-  if (lua_getfield(L, LUA_REGISTRYINDEX, STORE_STATEMENTS) != LUA_TTABLE) {
+  if (lua_getfield(L, LUA_REGISTRYINDEX, COSMIC_STORE_STATEMENTS) != LUA_TTABLE) {
     lua_pop(L, 1);
     lua_newtable(L);
     lua_pushvalue(L, -1);
-    lua_setfield(L, LUA_REGISTRYINDEX, STORE_STATEMENTS);
+    lua_setfield(L, LUA_REGISTRYINDEX, COSMIC_STORE_STATEMENTS);
   }
   if (lua_rawgetp(L, -1, db) == LUA_TUSERDATA) {
     sqlite3_stmt *kept = *(sqlite3_stmt **)lua_touserdata(L, -1);
@@ -1755,18 +1754,6 @@ int cosmic_checkfd (lua_State *L, int arg) {
   int fd = cosmic_checkint(L, arg);
   cosmic_argfd(L, arg, fd);
   return fd;
-}
-
-bool cosmic_store_kept_statement (lua_State *L, sqlite3_stmt *stmt) {
-  if (lua_getfield(L, LUA_REGISTRYINDEX, STORE_STATEMENTS) != LUA_TTABLE) {
-    lua_pop(L, 1);
-    return false;
-  }
-  bool kept = false;
-  if (lua_rawgetp(L, -1, sqlite3_db_handle(stmt)) == LUA_TUSERDATA)
-    kept = *(sqlite3_stmt **)lua_touserdata(L, -1) == stmt;
-  lua_pop(L, 2);
-  return kept;
 }
 
 sqlite3 *cosmic_store_database (lua_State *L, int index) {
