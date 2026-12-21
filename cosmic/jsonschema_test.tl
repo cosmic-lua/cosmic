@@ -144,6 +144,12 @@ local function test_what_it_will_not_assert_is_refused()
   -- An anchor deeper than a definition is let through, and a $ref to it is refused.
   refused('{"properties":{"p":{"$anchor":"deep"}},"$ref":"#deep"}', "names no $anchor")
   refused('{"$anchor":"x","properties":{"p":{"$anchor":"x"}}}', 'is anchored at the root too', "/properties/p/$anchor")
+  -- A name anchored in a nested $defs would be what a validator's $ref finds too.
+  refused('{"$defs":{"a":{"$anchor":"x","type":"string"}},"properties":{"p":{"$ref":"#x"},' ..
+      '"q":{"$defs":{"z":{"$anchor":"x","type":"integer"}}}}}', "is anchored at /$defs/a too", "/properties/q/$defs/z/$anchor")
+  refused('{"$defs":{"a":{"$anchor":"x"},"b":{"definitions":{"z":{"$dynamicAnchor":"x"}}}}}', "is anchored at")
+  -- Data is not schema: an anchor's name in a default or an x- keyword anchors nothing.
+  assert(JsonSchema.compile(decoded('{"$anchor":"x","default":{"$anchor":"x"},"x-note":{"$anchor":"x"}}')))
   refused("1", "must be an object, true or false")
   assert(JsonSchema.compile(decoded('{"title":"t","description":"d","format":"email","x-mcp-header":"H",' ..
       '"default":1,"examples":[1],"$id":"https://example.com/s","$schema":"https://json-schema.org/draft/2020-12/schema"}')))
