@@ -1632,7 +1632,18 @@ the TLS client under [`cosmic.http`] (TLS 1.3, and 1.2 with
 `classical`) is curl's OpenSSL
 backend over AWS-LC, with c-ares for DNS. [`cosmic.net`]'s TLS client
 and server use libssl directly ([`core/tls.c`]), with session tickets
-and the session cache off, so no session resumes. curl keeps its own
+and the session cache off, so no session resumes. this is chosen, not
+left over. measured with a P-256 certificate and X25519MLKEM768, a
+resumed TLS 1.3 handshake costs the server about 5% less than a full
+one: it skips the certificate and one signature, opens a ticket, and
+still agrees on a fresh key. tickets would add a ticket key, sealed
+with AES-128 by default, below the 256-bit suites taken, whose theft
+lets an attacker forge any client's resumption, pose as the server to
+a client that resumes, and, in TLS 1.2, read recorded sessions until
+the key rotates. a client certificate would not be checked again for
+up to 7 days, since each resumption renews the ticket. 0-RTT would add
+replayable requests. an RSA certificate, slow to sign, or an ML-DSA
+one, large to send, is the case to measure again. curl keeps its own
 TLS session cache, shared by the transfers of one handle.
 
 in the checked core, AWS-LC allocates on the counted heap
