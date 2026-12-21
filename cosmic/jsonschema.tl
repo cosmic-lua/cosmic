@@ -17,8 +17,10 @@
 --- `propertyNames`, `minProperties`, `maxProperties`, `dependentRequired`; `items`, `prefixItems`, `minItems`,
 --- `maxItems`, `uniqueItems`, `contains`, `minContains`, `maxContains`; `minLength`, `maxLength`, `pattern`;
 --- `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`; `allOf`, `anyOf`, `oneOf`, `not`,
---- `if`, `then`, `else`; and `$ref` to the schema's root (`#`), to one of its `$defs` (`#/$defs/name`), or to one
---- of its `definitions`, the older name for them (`#/definitions/name`); the two are kept apart.
+--- `if`, `then`, `else`; and `$ref` to the schema's root (`#`), to one of its `$defs` (`#/$defs/name`), to one
+--- of its `definitions`, the older name for them (`#/definitions/name`; the two are kept apart), or to the
+--- `$anchor` of the root or of one of those definitions (`#name`). An `$anchor` elsewhere names a place no `$ref`
+--- here can follow, and so asserts nothing.
 --- `true` and `false` are schemas too. Words for a reader are let through and assert nothing: `$schema`, `$id`
 --- (at the root only), `$comment`, `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`,
 --- `format` (an annotation in 2020-12), `contentMediaType`, `contentEncoding`, and any keyword that starts with
@@ -31,7 +33,9 @@
 --- `u` flag, so `.` matches one emoji, and an escape of half a UTF-16 pair is refused. What reads otherwise in the two, or does not run without backtracking, is
 --- refused when the schema compiles, never read another way: backreferences, lookaround, `\cX`, `\p{...}`, an escape
 --- ECMAScript does not define (`\A`, `\z`), `(?` but for `(?:` and `(?<name>`, and `[:` in a class.
---- So is a `$ref` anywhere else, or to a `$defs` or `definitions` entry the schema lacks, and `$anchor`.
+--- So is a `$ref` anywhere else, or to a `$defs` or `definitions` entry or an `$anchor` the schema lacks, an
+--- `$anchor` that is not a name (a letter or `_`, then letters, digits, `-`, `.` and `_`), and a name anchored
+--- twice where one of the two is the root's or a definition's.
 ---
 --- A failure's `path` is the JSON Pointer of the value that broke the schema ("" for the whole value, "/n" above),
 --- and its message says what is wrong and which keyword says so. A value nested past 64 levels, or a `$ref` that
@@ -135,6 +139,8 @@ end
 --- What a compile is building: the definitions a `$ref` may name, each by its JSON Pointer.
 local record Build
   defs: {string: Json.Value}
+  --- The JSON Pointer each `$anchor` of the root or of a definition names ("" for the root).
+  anchors: {string: string}
   compiled: mut {string: Node}
   mut root?: Node
   --- The schemas read so far.
@@ -420,6 +426,16 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
   end
   if ANNOTATIONS[key] == true or key:sub(1, 2) == "x-" then
     return nil
+  elseif key == "$anchor" then
+    if not value is string or value:find("^[%a_][%w%-%._]*$") == nil then
+      return fail(here, "$anchor must be a name: a letter or _, then letters, digits, -, . and _")
+    end
+    local named = build.anchors[value]
+    if named ~= nil and named ~= at then
+      return fail(here, "$anchor " .. Json.quote(value) .. " is anchored at " ..
+          (if named == "" then "the root" else named end) .. " too")
+    end
+    return nil
   elseif key == "$id" then
     -- A nested $id moves the base a $ref is read against, which this checker does not follow.
     if at ~= "" then
@@ -586,8 +602,15 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
   elseif key == "$ref" then
     if not value is string then return fail(here, "$ref must be a string") end
     local name: string?
+    local anchor = value:match("^#([%a_][%w%-%._]*)$")
     if value == "#" then
       name = ""
+    elseif anchor ~= nil then
+      name = build.anchors[anchor]
+      if name == nil then
+        return fail(here, "$ref " .. Json.quote(value) .. " names no $anchor of the schema's root or of one of " ..
+            "its definitions")
+      end
     else
       local under, escaped = value:match("^#/(%$defs)/([^/]+)$")
       if under == nil then under, escaped = value:match("^#/(definitions)/([^/]+)$") end
@@ -596,8 +619,8 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
       end
     end
     if name == nil then
-      return fail(here, "$ref " .. Json.quote(value) .. " is not #, #/$defs/<name> or " ..
-          "#/definitions/<name>: only a schema's own definitions are followed")
+      return fail(here, "$ref " .. Json.quote(value) .. " is not #, #/$defs/<name>, " ..
+          "#/definitions/<name> or #<anchor>: only a schema's own definitions are followed")
     end
     if name ~= "" and build.defs[name] == nil then
       return fail(here, "$ref " .. Json.quote(value) .. " names a definition the schema does not hold")
@@ -952,6 +975,7 @@ end
 --- `#/definitions/x` are two schemas.
 function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Failure)
   local defs: mut {string: Json.Value} = {}
+  local anchors: mut {string: string} = {}
   local top = if kind_of(schema) == "object" then Json.object_of(schema) else nil end
   if top ~= nil then
     for _, key in ipairs({ "$defs", "definitions" }) do
@@ -967,7 +991,26 @@ function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Fai
       end
     end
   end
-  local build: Build = { defs = defs, compiled = {}, nodes = 0, steps = 0 }
+  -- An anchor a $ref may follow: the root's, and each definition's.
+  local places: mut {string} = { "" }
+  for pointer in pairs(defs) do
+    places[#places + 1] = pointer
+  end
+  table.sort(places)
+  for _, pointer in ipairs(places) do
+    local at = if pointer == "" then schema else defs[pointer]! end
+    local o = if kind_of(at) == "object" then Json.object_of(at) else nil end
+    local anchor = if o ~= nil then o["$anchor"] else nil end
+    if anchor is string then
+      local before = anchors[anchor]
+      if before ~= nil then
+        return nil, fail(pointer .. "/$anchor", "$anchor " .. Json.quote(anchor) .. " is anchored at " ..
+            (if before == "" then "the root" else before end) .. " too")
+      end
+      anchors[anchor] = pointer
+    end
+  end
+  local build: Build = { defs = defs, anchors = anchors, compiled = {}, nodes = 0, steps = 0 }
   local root, why = S.compile(build, schema, "", 0)
   if root == nil then return nil, why end
   build.root = root
