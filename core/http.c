@@ -1551,6 +1551,12 @@ static CURLcode configure (struct transfer *t, const struct request *r,
   SET(CURLOPT_PROTOCOLS_STR, "http,https");
   SET(CURLOPT_REDIR_PROTOCOLS_STR, r->redirect_protocols);
   SET(CURLOPT_NOSIGNAL, 1L);
+  /* As every TCP socket of cosmic.net's: a connection whose peer
+   * vanished, a long download or a kept one, fails in 10 minutes. */
+  SET(CURLOPT_TCP_KEEPALIVE, 1L);
+  SET(CURLOPT_TCP_KEEPIDLE, (long)COSMIC_KEEPALIVE_SECONDS);
+  SET(CURLOPT_TCP_KEEPINTVL, (long)COSMIC_KEEPALIVE_SECONDS);
+  SET(CURLOPT_TCP_KEEPCNT, (long)COSMIC_KEEPALIVE_PROBES);
   SET(CURLOPT_FOLLOWLOCATION, r->follow ? CURLFOLLOW_OBEYCODE : 0L);
   SET(CURLOPT_MAXREDIRS, r->max_redirects);
   SET(CURLOPT_WRITEFUNCTION, write_cb);

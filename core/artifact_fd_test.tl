@@ -137,6 +137,8 @@ local cases: {string: function(at: integer, fd: integer)} = {
   peer_user = function(_: integer, fd: integer) local _, _ = socket.peer_user(fd) end,
   connected = function(_: integer, fd: integer) local _, _ = socket.connected(fd) end,
   reset_on_close = function(_: integer, fd: integer) local _, _ = socket.reset_on_close(fd) end,
+  keepalive = function(_: integer, fd: integer) local _, _ = socket.keepalive(fd, 60) end,
+  keepalive_settings = function(_: integer, fd: integer) local _, _ = socket.keepalive_settings(fd) end,
   shutdown = function(_: integer, fd: integer) local _, _ = socket.shutdown(fd, "both") end,
   recv = function(_: integer, fd: integer) local _, _ = socket.recv(fd, 1) end,
   unix_stream = function(_: integer, fd: integer) local _, _ = socket.unix_stream(fd) end,

@@ -454,6 +454,12 @@ local record Net
     --- (see [`Stale`]): "refuse", the default, or "replace". A TCP
     --- listener ignores it.
     stale?: Stale
+    --- Each accepted TCP connection's keepalive, as
+    --- [`ConnectOptions.keepalive_ns`] says: 60 seconds by default, 0
+    --- for none. Set on the listener, whose connections take it from
+    --- the kernel; on one [`Net.listener_from`] adopts, it is set on the
+    --- socket it shares with `fd`'s holder. A unix listener ignores it.
+    keepalive_ns?: integer
   end
 
   --- What a unix listener does with a file already at its path.
@@ -750,6 +756,11 @@ end
 
 local DEFAULT_BACKLOG <const> = 64
 
+-- A second, and the longest keepalive span the kernel takes (Linux's
+-- MAX_TCP_KEEPIDLE, as core/socket.h's COSMIC_KEEPALIVE_SECONDS_MAX).
+local SECOND_NS <const> = Clock.seconds(1)
+local KEEPALIVE_MAX_NS <const> = Clock.seconds(32767)
+
 --- The address of the socket file at `path`.
 function Net.unix(path: string): Net.Address
   return { kind = "unix", path = path }
@@ -1026,15 +1037,30 @@ function Net.nameservers(): ({Net.Endpoint}) | (nil, Failure)
   return value
 end
 
+--- The seconds of keepalive `ns` asks for, rounded up; nil for nil.
+--- Raises at `level` where it is no integer from 0 to 32767 seconds,
+--- naming `field`.
+local function keepalive_seconds(ns: integer?, field: string, level: integer): integer?
+  if ns == nil then return nil end
+  if math.type(ns) ~= "integer" or ns < 0 or ns > KEEPALIVE_MAX_NS then
+    error("net: " .. field .. " must be nil or an integer from 0 to Clock.seconds(32767)", level + 1)
+  end
+  return (ns + SECOND_NS - 1) // SECOND_NS
+end
+
 --- A socket connected to `address`, waiting at most `timeout_ns` through
 --- [`Poll.writable`]: in a task of [`Poll.run`], through the run; anywhere
 --- else, holding the thread until a signal the innermost
 --- [`Signal.guard`] caught ends it.
-local function connection(address: Net.Address, timeout_ns: integer?): Attempt
+local function connection(address: Net.Address, timeout_ns: integer?, keepalive: integer?): Attempt
   Poll.checked_ns(timeout_ns, "net", "timeout_ns", 3)
   local socket, trouble, errno = raw.start(address)
   if socket == nil then return { trouble = trouble, errno = errno } end
   local held <close>: Connecting = { socket = socket }
+  if keepalive ~= nil and address.kind == "tcp" then
+    local set, why, number = raw.keepalive(socket:fd(), keepalive)
+    if not set then return { trouble = why, errno = number } end
+  end
   local ready, why = Poll.writable(socket:fd(), timeout_ns)
   if not ready then return { trouble = why.message, errno = 0 } end
   local made, refused, number = raw.connected(socket:fd())
@@ -1080,6 +1106,7 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
   Poll.checked_ns(opts.timeout_ns, "net", "timeout_ns", level + 1)
   local field, wanted = listen_trouble(opts)
   if field ~= "" then error("net: " .. field .. " must be " .. wanted, level + 1) end
+  local keepalive = keepalive_seconds(opts.keepalive_ns, "keepalive_ns", level + 1)
   local replace = opts.stale == "replace"
   local socket, trouble, errno = raw.listen(address, backlog, opts.mode, replace)
   if socket == nil then
@@ -1098,6 +1125,13 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
   end
   if address.kind ~= "tcp" then
     return new_listener(socket, Net.unix(assert(address.path)), opts.timeout_ns)
+  end
+  if keepalive ~= nil then
+    local set, refused, number = raw.keepalive(socket:fd(), keepalive)
+    if not set then
+      local _, _ = socket:close()
+      return nil, Failure.within(Failure.system(number, nil, refused), named(address))
+    end
   end
   local bound, why = raw.bound(socket:fd())
   if bound == nil then
@@ -1209,11 +1243,19 @@ local function listener_from_text(fd: integer, opts?: Net.ListenOptions): Net.Li
     error("net: fd must be an integer from 0", 3)
   end
   Poll.checked_ns(if opts ~= nil then opts.timeout_ns else nil end, "net", "timeout_ns", 3)
+  local keepalive = keepalive_seconds(if opts ~= nil then opts.keepalive_ns else nil end, "keepalive_ns", 3)
   local socket, why, errno = raw.adopt(fd)
   if socket == nil then
     local reason = why
     if errno == raw.EINVAL then reason = "it is not listening" end
     return nil, "net: descriptor " .. tostring(fd) .. " is no listening TCP socket: " .. reason
+  end
+  if keepalive ~= nil then
+    local set, refused = raw.keepalive(socket:fd(), keepalive)
+    if not set then
+      local _, _ = socket:close()
+      return nil, "net: descriptor " .. tostring(fd) .. ": " .. refused
+    end
   end
   local bound, trouble = raw.bound(socket:fd())
   if bound == nil then
@@ -1307,7 +1349,8 @@ local function connect_text(address: Net.Address, opts?: Net.ConnectOptions): Ne
   if opts ~= nil and opts.server_name ~= nil and opts.tls == nil then
     error("net: opts.server_name is what opts.tls asks for, and there is no opts.tls", 3)
   end
-  local attempt = connection(address, timeout_ns)
+  local keepalive = keepalive_seconds(if opts ~= nil then opts.keepalive_ns else nil end, "opts.keepalive_ns", 3)
+  local attempt = connection(address, timeout_ns, keepalive)
   local socket = attempt.socket
   if socket == nil then
     return nil, named(address) .. ": " .. said(assert(attempt.trouble), assert(attempt.errno), address)
@@ -1641,6 +1684,7 @@ local function checked_spec(spec: Net.ServeSpec)
       spec_error("listen.backlog", "nil or an integer from 1")
     end
     Poll.checked_ns(listen.timeout_ns, "net", "spec.listen.timeout_ns", 3)
+    local _ = keepalive_seconds(listen.keepalive_ns, "spec.listen.keepalive_ns", 3)
   end
   local limits = spec.limits
   if limits ~= nil then

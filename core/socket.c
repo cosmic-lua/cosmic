@@ -334,8 +334,33 @@ static void undelayed (int fd) {
   (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
 }
 
+/* Where the system names the quiet time before the first keepalive probe
+ * TCP_KEEPALIVE (macOS) rather than TCP_KEEPIDLE (Linux). */
+#if !defined(TCP_KEEPIDLE) && defined(TCP_KEEPALIVE)
+#define TCP_KEEPIDLE TCP_KEEPALIVE
+#endif
+
+/* Sets keepalive on the TCP socket `fd`: with `seconds` above 0, once the
+ * connection is quiet that long the kernel sends a probe, then one each
+ * `seconds` more, and after COSMIC_KEEPALIVE_PROBES unanswered the
+ * connection fails ETIMEDOUT, so one whose peer vanished without a FIN
+ * or RST ends; 0 turns probes off. A listener's settings pass to each
+ * connection it accepts, on Linux and macOS alike. 0, or why not. */
+static int kept_alive (int fd, int seconds) {
+  int on = seconds > 0;
+  if (setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on) != 0) return errno;
+  if (!on) return 0;
+  int probes = COSMIC_KEEPALIVE_PROBES;
+  if (setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &seconds, sizeof seconds) != 0 ||
+      setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &seconds, sizeof seconds) != 0 ||
+      setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &probes, sizeof probes) != 0)
+    return errno;
+  return 0;
+}
+
 /* A new socket of `family` and `type`, made as `made` says, or -1 with
- * errno set. A TCP one is [`undelayed`]. */
+ * errno set. A TCP one is [`undelayed`] and [`kept_alive`] at
+ * COSMIC_KEEPALIVE_SECONDS. */
 static int new_socket (int family, int type) {
 #if defined(SOCK_CLOEXEC)
   int fd = socket(family, type | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
@@ -349,7 +374,15 @@ static int new_socket (int family, int type) {
     errno = failure;
     return -1;
   }
-  if (type == SOCK_STREAM && (family == AF_INET || family == AF_INET6)) undelayed(fd);
+  if (type == SOCK_STREAM && (family == AF_INET || family == AF_INET6)) {
+    undelayed(fd);
+    failure = kept_alive(fd, COSMIC_KEEPALIVE_SECONDS);
+    if (failure != 0) {
+      close(fd);
+      errno = failure;
+      return -1;
+    }
+  }
   return fd;
 }
 
@@ -798,6 +831,9 @@ COSMIC_SYSCALL(adopt, 1) {
     int flags = fcntl(owned->fd, F_GETFL);
     if (flags < 0 || fcntl(owned->fd, F_SETFL, flags | O_NONBLOCK) != 0) failure = errno;
   }
+  /* Its connections are kept alive as a listener this table made has
+   * them, set on the socket the original shares. */
+  if (failure == 0) failure = kept_alive(owned->fd, COSMIC_KEEPALIVE_SECONDS);
   if (failure != 0) {
     released(owned);
     return cosmic_fail(L, failure);
@@ -2056,6 +2092,39 @@ COSMIC_SYSCALL(reset_on_close, 1) {
   if (setsockopt(fd, SOL_SOCKET, SO_LINGER, &abort_close, sizeof abort_close) != 0)
     return cosmic_fail_effect(L, errno);
   return cosmic_ok(L);
+}
+
+COSMIC_SYSCALL(keepalive, 2) {
+  int fd = cosmic_checkfd(L, 1);
+  lua_Integer seconds = luaL_checkinteger(L, 2);
+  luaL_argcheck(L, seconds >= 0 && seconds <= COSMIC_KEEPALIVE_SECONDS_MAX, 2,
+    "seconds must be from 0 to 32767");
+  int failure = kept_alive(fd, (int)seconds);
+  if (failure != 0) return cosmic_fail_effect(L, failure);
+  return cosmic_ok(L);
+}
+
+COSMIC_SYSCALL(keepalive_settings, 1) {
+  int fd = cosmic_checkfd(L, 1);
+  int on = 0, idle = 0, interval = 0, probes = 0;
+  socklen_t size = sizeof on;
+  if (getsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, &size) != 0) return cosmic_fail(L, errno);
+  size = sizeof idle;
+  if (getsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, &size) != 0) return cosmic_fail(L, errno);
+  size = sizeof interval;
+  if (getsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, &size) != 0) return cosmic_fail(L, errno);
+  size = sizeof probes;
+  if (getsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &probes, &size) != 0) return cosmic_fail(L, errno);
+  lua_createtable(L, 0, 4);
+  lua_pushboolean(L, on != 0);
+  lua_setfield(L, -2, "on");
+  lua_pushinteger(L, idle);
+  lua_setfield(L, -2, "idle");
+  lua_pushinteger(L, interval);
+  lua_setfield(L, -2, "interval");
+  lua_pushinteger(L, probes);
+  lua_setfield(L, -2, "probes");
+  return 1;
 }
 
 COSMIC_SYSCALL(shutdown, 2) {

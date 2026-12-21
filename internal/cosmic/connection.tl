@@ -715,6 +715,14 @@ local record Connection
     --- which is then verified against the certificate's own. A
     --- connection to a unix socket that verifies needs one.
     server_name?: string
+    --- How long a TCP connection is quiet before the kernel sends a
+    --- keepalive probe, and how long between probes, from 0, rounded up
+    --- to whole seconds, at most 32767 seconds; past 9 unanswered the
+    --- connection fails "Operation timed out" (ETIMEDOUT), so one whose
+    --- peer vanished without a FIN or RST ends. 60 seconds by default, so
+    --- a dead peer's connection ends in 10 minutes and an idle one sends a
+    --- probe a minute; 0 for none. A unix connection ignores it.
+    keepalive_ns?: integer
   end
 
   --- Which direction of a connection [`SocketConn.shutdown`] ends.

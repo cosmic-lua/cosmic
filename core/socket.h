@@ -24,6 +24,16 @@
 #include "lua.h"
 #include "syscalls.h"
 
+/* How long a TCP connection is quiet before its first keepalive probe,
+ * and how long between probes, in seconds, and how many go unanswered
+ * before it fails: every TCP socket the table makes, and curl's, start
+ * with these, so a connection whose peer vanished without a FIN or RST
+ * ends in 10 minutes, as a [`cosmic.netstack`] one does. */
+#define COSMIC_KEEPALIVE_SECONDS 60
+#define COSMIC_KEEPALIVE_PROBES 9
+/* The longest either span may be: Linux's bound (MAX_TCP_KEEPIDLE). */
+#define COSMIC_KEEPALIVE_SECONDS_MAX 32767
+
 /* Opens the table as the raw [`internal.cosmic.socket`] module. */
 int cosmic_open_socket (lua_State *L);
 
@@ -328,6 +338,34 @@ COSMIC_SYSCALL(bound, 1);
  * ---@return integer errno the error number, when ok is false
  */
 COSMIC_SYSCALL(reset_on_close, 1);
+
+/*
+ * --- Sets keepalive on the TCP socket `fd`, a listener's passing to each connection it accepts: with `seconds` above 0 the kernel probes a connection quiet that long, then each `seconds` more, and after 9 unanswered fails it ETIMEDOUT (SO_KEEPALIVE, TCP_KEEPIDLE or macOS's TCP_KEEPALIVE, TCP_KEEPINTVL, TCP_KEEPCNT); 0 turns probes off. Every TCP socket this table makes, and every listener it adopts, starts with 60 seconds.
+ * ---@param fd integer the TCP descriptor
+ * ---@param seconds integer from 0 to 32767
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(keepalive, 2);
+
+/*
+ * --- A TCP socket's keepalive, as the system holds it.
+ * ---@class KeepaliveSettings
+ * ---@field on boolean whether probes are sent (SO_KEEPALIVE)
+ * ---@field idle integer seconds a connection is quiet before the first probe
+ * ---@field interval integer seconds between probes
+ * ---@field probes integer probes unanswered before the connection fails
+ */
+
+/*
+ * --- Reads back what `keepalive` set (getsockopt of the same options).
+ * ---@param fd integer the TCP descriptor
+ * ---@return KeepaliveSettings|nil settings the settings, or nil on failure
+ * ---@return string error what went wrong, when settings is nil
+ * ---@return integer errno the error number, when settings is nil
+ */
+COSMIC_SYSCALL(keepalive_settings, 1);
 
 /*
  * --- Ends one direction of a connection, or both: after "write" the peer reads the end of what was sent.
