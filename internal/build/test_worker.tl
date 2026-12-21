@@ -65,6 +65,10 @@ local record worker
     --- ([`internal.build.test`]'s `take_hits`). Shared as the hits are, so never changed.
     mut load_runs?: mut {string:string}
     mut test_runs?: mut {string:string}
+    --- The largest line of each module of `load_hits` and of `test_hits`, as the report was read
+    --- ([`internal.build.test`]'s `place_hits`). Shared as the hits are, so never changed.
+    mut load_largest?: mut {string:integer}
+    mut test_largest?: mut {string:integer}
     --- The name of every module in the worker's `package.loaded` once
     --- its test has run, sorted: what it ran, which `judge` holds to
     --- what a key holds of it (`loads`).
@@ -1117,7 +1121,7 @@ end
 --- then the directory. A file cut short by a process killed mid-write
 --- yields the whole lines it holds. What each told of the modules it read
 --- (a `*.loads.*` file) is returned, nil where none told.
-local function child_hits(directory: string, into: Coverage.Hits): worker.ChildLoads?
+local function child_hits(directory: string, into: Coverage.Tally): worker.ChildLoads?
   local spelled = load_lines
   if spelled ~= nil and spelled.hits == into then load_lines = nil end
   local loads: worker.ChildLoads? = nil
@@ -1137,13 +1141,10 @@ local function child_hits(directory: string, into: Coverage.Hits): worker.ChildL
         child_loads(text, told, seen)
       elseif text ~= nil then
         for path, line in text:gmatch("([^\t\n]+)\t(%d+)\n") do
-          local here = into[path]
-          if here == nil then
-            here = {}
-            into[path] = here -- checked: view_written
-          end
+          local here = into[path] or {}
+          into[path] = here
           local number = math.tointeger(tonumber(line))
-          if number ~= nil then here[number] = true end -- checked: view_written
+          if number ~= nil then here[number] = true end
         end
       end
       local _, _ = Fs.remove(file)
@@ -1224,6 +1225,7 @@ local record DecodedHit
   --- The text of the lines, where it wrote them as a row of hits writes them: ascending, and no run that could be
   --- joined to the one before it ([`worker.Report`]'s `test_runs`). Nil where it wrote them otherwise.
   runs?: string
+  largest: integer
 end
 local decoded_hits: mut {string:DecodedHit} = {}
 
@@ -1236,9 +1238,10 @@ local function decoded_hit(rest: string): DecodedHit?
   local decoded = if path ~= nil then unhex(path) else nil end
   if decoded == nil or numbers == nil then return nil end
   -- Every item a line or a run, none empty, and none a run longer than the instructions of a chunk can be.
-  local per_line, _, canonical = line_set(numbers, longest_run)
+  local per_line, largest, canonical = line_set(numbers, longest_run)
   if per_line == nil then return nil end
-  local made: DecodedHit = { path = decoded, lines = per_line, runs = if canonical then numbers else nil end }
+  local made: DecodedHit = { path = decoded, lines = per_line, runs = if canonical then numbers else nil end,
+    largest = largest }
   decoded_hits[rest] = made
   return made
 end
@@ -1250,6 +1253,7 @@ local record DecodedLoad
   text: string
   hits: Coverage.Hits
   runs: mut {string:string}
+  largest: mut {string:integer}
 end
 local decoded_loads: mut {DecodedLoad} = {}
 
@@ -1268,15 +1272,17 @@ local function decoded_load(block: string): DecodedLoad?
   end
   local hits: mut {string:{integer:boolean}} = {}
   local runs: mut {string:string} = {}
+  local largest: mut {string:integer} = {}
   for line in block:gmatch("[^\n]+") do
     if line:sub(1, #load_hit - 1) ~= load_hit:sub(2) then return nil end
     local known = decoded_hit(line:sub(#load_hit))
     if known == nil then return nil end
     hits[known.path] = known.lines
+    largest[known.path] = known.largest
     local spelled = known.runs
     if spelled ~= nil then runs[known.path] = spelled else runs[known.path] = nil end
   end
-  local made: DecodedLoad = { text = block, hits = hits, runs = runs }
+  local made: DecodedLoad = { text = block, hits = hits, runs = runs, largest = largest }
   if #decoded_loads >= loads_kept then table.remove(decoded_loads, 1) end
   decoded_loads[#decoded_loads + 1] = made
   return made
@@ -1289,7 +1295,7 @@ local module_names: mut {string:string} = {}
 --- Reads a report back; nil and why when it is not a whole one. The
 --- tables of its `load_hits` and `test_hits`, and of their runs, are
 --- shared with every other report read, so a caller does not change them:
---- `load_hits` and `load_runs` are the one table each for every report
+--- `load_hits`, `load_runs` and `load_largest` are the one table each for every report
 --- whose load's lines are the same text ([`decoded_load`]).
 function worker.decode(text: string): worker.Report?, string
   if text == nil or text == "" then return nil, "no report" end -- checked: compare_disjoint
@@ -1309,7 +1315,7 @@ function worker.decode(text: string): worker.Report?, string
     local past = text:find("\n[^l]", from + 1) or #text
     local block = decoded_load(text:sub(from, past - 1))
     if block ~= nil then
-      report.load_hits, report.load_runs, shared = block.hits, block.runs, true
+      report.load_hits, report.load_runs, report.load_largest, shared = block.hits, block.runs, block.largest, true
       text = text:sub(1, from) .. text:sub(past + 1)
     end
   end
@@ -1344,7 +1350,11 @@ function worker.decode(text: string): worker.Report?, string
           for path, runs in pairs(report.load_runs or {}) do
             own_runs[path] = runs
           end
-          report.load_hits, report.load_runs, shared = own, own_runs, false
+          local own_largest: mut {string:integer} = {}
+          for path, largest in pairs(report.load_largest or {}) do
+            own_largest[path] = largest
+          end
+          report.load_hits, report.load_runs, report.load_largest, shared = own, own_runs, own_largest, false
         end
         local into = tag == "load-hit" and report.load_hits or report.test_hits -- checked: and_ternary
         local known = decoded_hit(rest)
@@ -1352,13 +1362,15 @@ function worker.decode(text: string): worker.Report?, string
         into[known.path] = known.lines
         -- A module's text is that of its last line, as its lines are: none where that line wrote none.
         local runs: mut {string:string} = {}
+        local largest: mut {string:integer} = {}
         if tag == "load-hit" then
-          runs = report.load_runs or runs
-          report.load_runs = runs
+          runs, largest = report.load_runs or runs, report.load_largest or largest
+          report.load_runs, report.load_largest = runs, largest
         else
-          runs = report.test_runs or runs
-          report.test_runs = runs
+          runs, largest = report.test_runs or runs, report.test_largest or largest
+          report.test_runs, report.test_largest = runs, largest
         end
+        largest[known.path] = known.largest
         local spelled = known.runs
         if spelled ~= nil then runs[known.path] = spelled else runs[known.path] = nil end
       elseif tag == "module" then
@@ -2811,7 +2823,7 @@ function worker.run(argv: {string}): integer
   }
   -- Where the C hits of the processes the test starts are folded: the
   -- test's coverage once it ran, else the load's, else nowhere.
-  local child_into: Coverage.Hits? = nil
+  local child_into: Coverage.Tally? = nil
   Assertions.install()
   if env_get("COSMIC_TEST_TYPES") == "1" then worker.install_checks() end
   -- Processes the test starts report the core's C they ran here, so it
