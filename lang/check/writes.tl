@@ -15,7 +15,7 @@ local type Grow = Context.Grow
 local type Privacy = Context.Privacy
 local type Span = Context.Span
 local nilable = Context.nilable
-local peel = Context.peel
+local peel = Ast.peel
 local report = Naming.report
 local show = Context.show
 local subject = Context.subject
@@ -1060,10 +1060,8 @@ function Writes.view_rewrite(ctx: Ctx, object: Ast.Node): Codes.Rewrite?
   if declared == nil or not (declared.kind == "TypeArray" or declared.kind == "TypeMap") then
     return nil
   end
-  local tokens = ctx.tokens
-  local first = declared.first
-  return { before = "mut ", after = "", place = { y = Lexer.y(tokens, first), x = Lexer.x(tokens, first),
-    offset = Lexer.offset(tokens, first), length = 0 } }
+  local place = Lexer.place(ctx.tokens, declared.first)
+  return { before = "mut ", after = "", place = { y = place.y, x = place.x, offset = place.offset, length = 0 } }
 end
 
 return Writes

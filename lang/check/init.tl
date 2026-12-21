@@ -104,7 +104,7 @@ local id_key = Context.id_key
 local members_of = Context.members_of
 local nilable = Context.nilable
 local path_key = Context.path_key
-local peel = Context.peel
+local peel = Ast.peel
 local quoted = Context.quoted
 local report = Naming.report
 local show = Context.show
@@ -588,9 +588,7 @@ local function read_name(ctx: Ctx, e: Ast.Name, expected: Type?): Type
     local name = quoted(e.text)
     report(ctx, "not_assigned", e, name .. " is read before every path assigns it: `local " .. e.text .. "` was given no value",
       assign_fix(ctx, e.text, t, false), { show(ctx, t) },
-      if v ~= nil then
-        { y = Lexer.y(tokens, v.declared), x = Lexer.x(tokens, v.declared), offset = Lexer.offset(tokens, v.declared),
-          length = Lexer.length(tokens, v.declared) } else nil end)
+      if v ~= nil then Lexer.place(tokens, v.declared) else nil end)
     ctx.flow = Flow.assigned(ctx.flow, id)
   end
   if Flow.has_facts(ctx.flow) then
@@ -1609,9 +1607,7 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
       local fact = Flow.fact(ctx.flow, id_key(ctx, id))
       local told = (fact ~= nil and not nilable(fact.type)) or ctx.flow.paths > 0 or next(ctx.flow.lens) ~= nil
       local tokens, at = ctx.tokens, base_of(target).first
-      ctx.flow = Flow.assign(ctx.flow, id, if told then
-        { y = Lexer.y(tokens, at), x = Lexer.x(tokens, at), offset = Lexer.offset(tokens, at),
-          length = Lexer.length(tokens, at) } else nil end)
+      ctx.flow = Flow.assign(ctx.flow, id, if told then Lexer.place(tokens, at) else nil end)
       local v = ctx.scoped.vars[id]
       local declared = ctx.vars[id]
       local t = vals ~= nil and value_at(ctx, vals, i) or nil -- checked: and_ternary

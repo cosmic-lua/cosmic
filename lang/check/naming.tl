@@ -123,9 +123,9 @@ function Naming.report(ctx: Ctx, code: Code, node: Ast.Node, msg: string, fix: s
       " == nil then " .. Naming.on_nil(ctx, name) .. " end`), or read the value into a new local that nothing assigns (`local v = " ..
       name .. "`) and test that"
   end
+  local place = Lexer.span(tokens, first, last)
   table.insert(ctx.errors, {
-    filename = ctx.filename, code = code, msg = msg, fix = fix, y = Lexer.y(tokens, first), x = Lexer.x(tokens, first),
-    offset = Lexer.offset(tokens, first), length = math.max(0, Lexer.stop(tokens, last) - Lexer.offset(tokens, first)),
+    filename = ctx.filename, code = code, msg = msg, fix = fix, y = place.y, x = place.x, offset = place.offset, length = place.length,
     other = other, types = shown or {}, argument = ctx.argument, rewrite = rewrite,
   })
 end
