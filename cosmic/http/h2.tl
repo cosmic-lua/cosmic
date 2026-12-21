@@ -294,6 +294,7 @@ local SETTINGS_MAX_HEADER_LIST_SIZE <const> = h2_rules.MAX_HEADER_LIST_SIZE
 
 local START_WINDOW <const> = h2_rules.START_WINDOW
 local START_FRAME_SIZE <const> = h2_rules.START_FRAME_SIZE
+local READ_FRAME_SIZE <const> = 256 * 1024
 local MOST_FRAME_SIZE <const> = h2_rules.MOST_FRAME_SIZE
 local MOST_WINDOW <const> = h2_rules.MOST_WINDOW
 local MOST_STREAM <const> = h2_rules.MOST_STREAM
@@ -1068,7 +1069,7 @@ end
 --- times out (the Reader's own limit) sends a PING, and a second in a
 --- row with nothing read ends the connection.
 local function run_reader(c: Connection)
-  local frames = H2.frames(c.reader, START_FRAME_SIZE)
+  local frames = H2.frames(c.reader, READ_FRAME_SIZE)
   local first, idle = true, false
   while c.failed == nil do
     -- The writer notifies `room` as each write ends; cancelled with the
@@ -1334,8 +1335,8 @@ function H2.client(reader: Stream.Reader, writer: Stream.Writer, opts?: H2.Clien
     answered = {}, pings_sent = 0, goaway = false, finishing = false, max_list = max_list, block_stream = 0,
     block_parts = {}, block_size = 0, block_ends = false, failed = nil, reader_task = nil, writer_task = nil,
   }
-  local settings = string.pack(">I2I4I2I4I2I4", SETTINGS_ENABLE_PUSH, 0, SETTINGS_INITIAL_WINDOW_SIZE, window,
-    SETTINGS_MAX_HEADER_LIST_SIZE, max_list)
+  local settings = string.pack(">I2I4I2I4I2I4I2I4", SETTINGS_ENABLE_PUSH, 0, SETTINGS_INITIAL_WINDOW_SIZE, window,
+    SETTINGS_MAX_HEADER_LIST_SIZE, max_list, SETTINGS_MAX_FRAME_SIZE, READ_FRAME_SIZE)
   Steps.enqueue(c, H2.PREFACE .. frame_bytes(H2.SETTINGS, 0, 0, settings))
   Steps.enqueue(c, frame_bytes(H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", CONNECTION_WINDOW - START_WINDOW)))
   c.writer_task = Poll.spawn(function() run_writer(c) end)

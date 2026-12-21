@@ -281,7 +281,7 @@ function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.
   if fields == nil then return nil, unsendable end
   local hops = 0
   while true do
-    if not Net.is_loopback(parts.host) then
+    if not Url.loopback(parts.host, true) then
       local variable = proxied()
       if variable ~= nil then
         return nil, Failure.new(("http: opts.version \"2\" sends through no proxy, and %s is set; " ..
@@ -298,7 +298,7 @@ function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.
       local _, _ = client:close()
       hops = hops + 1
       if hops > most then
-        return nil, Failure.new(("http: more than %d redirects"):format(most))
+        return nil, Failure.new(("http: the redirects went past opts.max_redirects, %d"):format(most))
       end
       local next_parts, unparsed = Url.parse(Url.resolve(shown(parts), location))
       if next_parts == nil then return nil, unparsed end
