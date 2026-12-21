@@ -394,6 +394,20 @@ local function left(deadline?: integer): integer?
   return math.max(deadline - Clock.monotonic_ns(), 0)
 end
 
+--- Whether a login's register failed in a way worth asking again:
+--- anything but a cancel or control's refusal. A refusal is a status
+--- of 400 to 499 other than 408, 410 and 429 (kind "library", the
+--- status its code), or control refusing the registration in its
+--- answer.
+local function lapsed(why: Failure): boolean
+  if why.kind == "cancelled" then return false end
+  local code = why.code
+  if why.kind == "library" and code ~= nil and code >= 400 and code < 500 then
+    return code == 408 or code == 410 or code == 429
+  end
+  return why.message:find("control refused the registration", 1, true) == nil
+end
+
 --- The numeric host of `address`: `ip`, `ip:port` or `[ip]:port`, an
 --- IPv4-mapped IPv6 address as IPv4; nil where it is none.
 local function host_of(address: string): string?
@@ -736,18 +750,20 @@ local class Node is WebTailnet.Node
   end
 
   --- Internal: connects to control and registers the node key, by
-  --- `deadline` (nil for none); the register that waits for a person to
-  --- visit a login URL waits until `person_deadline`.
+  --- `deadline` (nil for none). Where a person must visit a login URL,
+  --- the login waits on them until `person_deadline`, asking control
+  --- again with backoff, on a new connection, while its answers lapse.
   function login(self, deadline?: integer, person_deadline?: integer): (true) | (nil, Failure)
     local client, why = self.connect({ url = self.control_url, machine = self.machine!,
       control_key = self.options.control_key, timeout_ns = left(deadline) })
     if client == nil then return nil, why end
-    local function register(followup?: string): (Control.Registration) | (nil, Failure)
-      return client:register({
+    local conn: Control.Client = client
+    local function register(followup?: string, limit_ns?: integer): (Control.Registration) | (nil, Failure)
+      return conn:register({
         node = self.node_key!, old_node = self.renew_from, hostname = self.hostname, hostinfo = self:hostinfo(),
         followup = followup, ephemeral = self.options.ephemeral,
         auth_key = if self.enrolled then nil else self.auth_key end,
-        timeout_ns = if followup ~= nil then left(person_deadline) else left(deadline) end,
+        timeout_ns = limit_ns or (if followup ~= nil then left(person_deadline) else left(deadline) end),
       })
     end
     local reg, why2 = register()
@@ -760,29 +776,78 @@ local class Node is WebTailnet.Node
       self.enrolled = false
       reg, why2 = register()
     end
-    if reg ~= nil and reg.auth_url ~= "" then
+    -- Tailscale's control can end a followup's wait with an error as
+    -- the person approves (410 "auth path not found"), or answer it
+    -- with the same login URL. While its answers lapse so, the login
+    -- asks again with a plain register and the same key, on a new
+    -- connection, backing off as the map poll does: control answers the
+    -- node registered once the person has approved, or with a login URL
+    -- to wait on. A refusal, a cancel, a close or `person_deadline`
+    -- ends it; with no `person_deadline` (the map poll's login), only
+    -- the others do.
+    local told = ""
+    local wait = RETRY_FIRST_NS
+    while reg ~= nil and reg.auth_url ~= "" do
       local url = reg.auth_url
-      local tell = self.options.on_login_url
-      if tell ~= nil then
-        tell(url)
-      else
-        self.log("to add this node to the tailnet, visit " .. url)
+      if url ~= told then
+        told = url
+        wait = RETRY_FIRST_NS
+        local tell = self.options.on_login_url
+        if tell ~= nil then
+          tell(url)
+        else
+          self.log("to add this node to the tailnet, visit " .. url)
+        end
       end
-      reg, why2 = register(url)
+      local followed, why3 = register(url)
+      if followed ~= nil and followed.auth_url ~= url then
+        reg = followed
+      else
+        reg, why2 = nil, why3 or Failure.new("tailnet: control answered the login's wait with its login URL")
+        while reg == nil and lapsed(why2!) and not self.closed do
+          local person_left = left(person_deadline)
+          if person_left ~= nil and person_left <= wait then
+            why2 = Failure.timeout("tailnet: the login's wait for a person ran out (" .. tostring(why2) .. ")")
+            break
+          end
+          self.log("the login's wait ended (" .. tostring(why2) .. "); asking control again")
+          local slept, why4 = Clock.sleep(wait)
+          if slept == nil then
+            why2 = why4
+            break
+          end
+          wait = math.min(wait * 2, RETRY_MOST_NS)
+          -- Its own limit: `deadline` may have passed while the person
+          -- took their time.
+          local limit = LOGIN_WAIT_NS
+          person_left = left(person_deadline)
+          if person_left ~= nil and person_left < limit then limit = person_left end
+          local fresh, why5 = self.connect({ url = self.control_url, machine = self.machine!,
+            control_key = self.options.control_key, timeout_ns = limit })
+          if fresh == nil then
+            why2 = why5
+          else
+            local _, _ = conn:close()
+            conn = fresh
+            local asked, why6 = register(nil, limit)
+            if asked ~= nil then reg, why2 = asked, nil else why2 = why6 end
+          end
+        end
+      end
     end
     if reg == nil then
-      local _, _ = client:close()
+      local _, _ = conn:close()
       return nil, why2!
     end
     if reg.node_key_expired then
-      local _, _ = client:close()
+      local _, _ = conn:close()
       return nil, Failure.new("tailnet: control says the node key has expired")
     end
     if not self.enrolled and self.options.ephemeral ~= true then
       local ok, why3 = self.store:write(NODE, TailKey.private_text(self.node_key!))
       if ok ~= nil then ok, why3 = self.store:write(CONTROL_URL, self.control_url) end
       if ok == nil then
-        local _, _ = client:close()
+        local _, _ = conn:close()
         return nil, why3!
       end
     end
@@ -791,11 +856,11 @@ local class Node is WebTailnet.Node
     if self.stack ~= nil and self.plane_key ~= self.node_key!.public.bytes then
       local ok, why3 = self:rekey()
       if ok == nil then
-        local _, _ = client:close()
+        local _, _ = conn:close()
         return nil, why3
       end
     end
-    self.client = client
+    self.client = conn
     return true
   end
 
