@@ -88,6 +88,8 @@ local record World
   socks: mut {string: FakeSock}
   --- Updates of endpoints control was sent.
   mut updates: integer
+  --- Updates control answers with a failure, before it takes one.
+  mut failed_updates: integer
   --- Node keys control holds expired.
   expired: mut {string: boolean}
   --- Registers naming an old key control refuses before it takes one.
@@ -203,7 +205,7 @@ end
 
 local function new_world(): World
   return {
-    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, failed_connects = 0, unnamed = 0, hang = false,
+    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, failed_connects = 0, unnamed = 0, hang = false,
     limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, names = {}, vip_answers = {}, certs = false, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
@@ -463,13 +465,13 @@ local class FakeClient is Control.Client
     local key = opts.node.public.bytes
     local n = assert(known_by_key(world, key), "a poll of a node never registered")
     n.disco = opts.disco.bytes
-    local _ = take_home(world, n, opts.hostinfo or {})
     local p: Poller = { key = key, session = ControlMap.session(key, self.machine), queue = {},
       notifier = Poll.notifier(), closed = false }
     world.pollers[#world.pollers + 1] = p
     self.open[#self.open + 1] = p
+    -- Since capability version 68, Tailscale's control reads no Hostinfo
+    -- or endpoints from a poll, only from an update.
     changed(world)
-    read_services(world, n, opts)
     while not p.closed do
       while #p.queue > 0 and not world.silent do
         local text = table.remove(p.queue, 1)!
@@ -488,6 +490,10 @@ local class FakeClient is Control.Client
     assert(#(opts.endpoints or {}) > 0)
     local world = self.world
     world.updates = world.updates + 1
+    if world.failed_updates > 0 then
+      world.failed_updates = world.failed_updates - 1
+      return nil, Failure.new("tailnet.control: POST /machine/map answered 502: busy")
+    end
     local n = known_by_key(world, opts.node.public.bytes)
     if n ~= nil then
       local endpoints: mut {string} = {}
@@ -1101,6 +1107,39 @@ local function test_a_tagged_node_hosts_a_service()
     assert(next(world.known[2]!.vips) == nil)
     alice:close()
     host:close()
+  end)
+end
+
+--- A service opened on a tagged node that is up, where `before` runs
+--- first, reaches control.
+local function a_service_reaches_control(before: function(World))
+  local world = new_world()
+  Poll.run(function()
+    local host = assert(Tailnet.start(options(world, "wiki-1", 2, { tags = { "tag:wiki" } }), WAIT))
+    eventually(function(): boolean return world.updates > 0 and #world.known[1]!.endpoints > 0 end, "the first report")
+    before(world)
+    local _listener <close> = assert(host:listen_service("svc:wiki", 80))
+    eventually(function(): boolean return #world.vip_answers > 0 end, "control asked for the services")
+    host:close()
+  end)
+end
+
+--- A report control fails to take is sent again.
+local function test_a_failed_report_is_sent_again()
+  a_service_reaches_control(function(world: World) world.failed_updates = 1 end)
+end
+
+--- What changes while the node has no connection to control is told to
+--- it once the node has connected again.
+local function test_a_change_while_disconnected_reaches_control()
+  a_service_reaches_control(function(world: World)
+    for _, p in ipairs(world.pollers) do
+      p.closed = true
+      p.notifier:notify_all()
+    end
+    -- The node drops its client, and waits before it connects again.
+    local _, _ = Clock.sleep(Clock.ms(200))
+    assert(#world.registers == 1, "the node is still disconnected")
   end)
 end
 
