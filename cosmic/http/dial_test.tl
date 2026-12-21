@@ -22,15 +22,15 @@ local function fixture(name: string): string
   return (assert(Fs.read("testdata/tls/" .. name)))
 end
 
---- Two stacks, each sending to the other.
+--- Two stacks, each sending to the other, at addresses of their own.
 local function pair(): Netstack.Stack, Netstack.Stack
   local a, b: Netstack.Stack?, Netstack.Stack? = nil, nil
   local made_a = assert(Netstack.new({
-    addresses = { "100.64.0.1", "fd7a:115c:a1e0::1" },
+    addresses = { "100.64.1.1" },
     output = function(packet: string) assert(b):input(packet) end,
   }))
   local made_b = assert(Netstack.new({
-    addresses = { "100.64.0.2", "fd7a:115c:a1e0::2" },
+    addresses = { "100.64.1.2" },
     output = function(packet: string) assert(a):input(packet) end,
   }))
   a, b = made_a, made_b
@@ -88,7 +88,7 @@ local function to_b(a: Netstack.Stack, asked: mut {string}): function(host: stri
   return function(host: string, port: integer): (Net.Conn) | (nil, Failure)
     local line = host .. ":" .. tostring(port)
     asked[#asked + 1] = line
-    return a:dial("100.64.0.2", port, { timeout_ns = Clock.seconds(10) })
+    return a:dial("100.64.1.2", port, { timeout_ns = Clock.seconds(10) })
   end
 end
 
@@ -114,7 +114,7 @@ local function test_a_request_goes_over_a_dialed_stack_connection()
     end,
   })
   assert(table.concat(asked, ",") == "peer.test:80,peer.test:80", table.concat(asked, ","))
-  assert(table.concat(seen, ",") == "POST /echo peer.test 100.64.0.1,GET /big peer.test 100.64.0.1",
+  assert(table.concat(seen, ",") == "POST /echo peer.test 100.64.1.1,GET /big peer.test 100.64.1.1",
     table.concat(seen, ","))
 end
 
@@ -187,5 +187,59 @@ local function test_dial_is_refused_outside_a_task_and_beside_via()
         { timeout_ns = Clock.seconds(1), dial = dial, via = Net.unix("/nonexistent") })
     end)
     assert(not beside and tostring(trouble):find("no opts.via", 1, true) ~= nil, tostring(trouble))
+  end)
+end
+
+local function test_the_run_ends_once_an_https_response_is_closed()
+  -- curl waits for the server's close_notify after a TLS transfer, so
+  -- its end stays open until a later pump: closing the response ends
+  -- the connection's tasks, and the run, all the same.
+  local ca = fixture("ca.pem")
+  local asked: mut {string} = {}
+  local began = Clock.monotonic_ns()
+  served({
+    ports = { 443 },
+    tls = true,
+    handle = function(_: Server.Request): Server.Reply return { status = 200, body = "once" } end,
+    client = function(a: Netstack.Stack)
+      local got = assert(Http.get("https://node.a.test/",
+        { timeout_ns = Clock.seconds(20), roots = "none", ca = ca, dial = to_b(a, asked) }))
+      assert(got.body == "once", got.body)
+      local _, _ = Clock.sleep(Clock.ms(300))
+    end,
+  })
+  local took = Clock.monotonic_ns() - began
+  assert(took < Clock.seconds(10), tostring(took))
+end
+
+local function test_a_dial_still_running_ends_with_its_request()
+  local began = Clock.monotonic_ns()
+  local ended = "no"
+  Poll.run(function()
+    local _, why = Http.get("http://slow.test/", {
+      timeout_ns = Clock.ms(300),
+      dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+        local slept, cut = Clock.sleep(Clock.seconds(20))
+        ended = if slept then "slept" else cut.kind end
+        return nil, Failure.new("too late")
+      end,
+    })
+    assert(why ~= nil and why.kind == "timeout", tostring(why))
+  end)
+  local took = Clock.monotonic_ns() - began
+  assert(took < Clock.seconds(10), tostring(took))
+  assert(ended == "cancelled", ended)
+end
+
+local function test_a_dial_that_raises_fails_its_request_alone()
+  Poll.run(function()
+    local other = Poll.spawn(function() local _, _ = Clock.sleep(Clock.ms(50)) end)
+    local _, why = Http.get("http://raises.test/", {
+      timeout_ns = Clock.seconds(10),
+      dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure) error("boom") end,
+    })
+    assert(why ~= nil and why.message:find("http: cannot dial raises.test port 80: the dial raised: ", 1, true) ~= nil,
+      tostring(why))
+    assert(other:join(Clock.seconds(5)))
   end)
 end

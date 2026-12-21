@@ -215,7 +215,6 @@ struct transfer {
    * ([`dial_socket`]), whose other end waits here, with the host and
    * port the connection is for, until `dials` hands it to cosmic.http
    * to carry over a connection of the caller's. */
-  int dialing;
   struct dialed dials[MAX_DIALS];
   size_t dial_count;
   char errbuf[CURL_ERROR_SIZE];
@@ -624,8 +623,9 @@ static int script_sockopt (void *clientp, curl_socket_t fd,
 
 /* The host of the URL `t` connects for now, the one a followed
  * redirect named included (curl sets its effective URL before it
- * connects again), allocated, an IPv6 literal without its brackets; NULL
- * where it cannot be read or memory runs out. */
+ * connects again), allocated, an IPv6 literal without its brackets and
+ * with its zone after a `%`; NULL where it cannot be read or memory runs
+ * out. */
 static char *dial_host (struct transfer *t) {
   const char *url = NULL;
   if (curl_easy_getinfo(t->easy, CURLINFO_EFFECTIVE_URL, &url) != CURLE_OK ||
@@ -635,6 +635,7 @@ static char *dial_host (struct transfer *t) {
   CURLU *u = curl_url();
   if (u == NULL) return NULL;
   char *host = NULL;
+  char *zone = NULL;
   char *copy = NULL;
   if (curl_url_set(u, CURLUPART_URL, url, 0) == CURLUE_OK &&
       curl_url_get(u, CURLUPART_HOST, &host, 0) == CURLUE_OK) {
@@ -644,12 +645,19 @@ static char *dial_host (struct transfer *t) {
       from = host + 1;
       len -= 2;
     }
-    copy = cosmic_malloc(len + 1);
+    (void)curl_url_get(u, CURLUPART_ZONEID, &zone, 0);
+    size_t zone_len = zone != NULL ? strlen(zone) + 1 : 0;
+    copy = cosmic_malloc(len + zone_len + 1);
     if (copy != NULL) {
       memcpy(copy, from, len);
-      copy[len] = '\0';
+      if (zone != NULL) {
+        copy[len] = '%';
+        memcpy(copy + len + 1, zone, zone_len - 1);
+      }
+      copy[len + zone_len] = '\0';
     }
   }
+  curl_free(zone);
   curl_free(host);
   curl_url_cleanup(u);
   return copy;
@@ -1780,7 +1788,6 @@ static int http_open (lua_State *L) {
     if (rc != CURLE_OK) return setopt_failed(L, t, which, rc);
   }
   if (dial) {
-    t->dialing = 1;
     t->connect_to = COSMIC_FAULT("curl_slist_append")
                         ? NULL
                         : curl_slist_append(NULL, "::127.0.0.1:");
