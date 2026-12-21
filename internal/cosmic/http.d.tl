@@ -15,8 +15,8 @@ local record http
     -- written to it is the server's reply.
     socket: raw_socket.Socket
     -- The host of the URL the connection is for (a redirect's, once
-    -- followed), as the URL names it; an IPv6 one without brackets,
-    -- its zone, if any, after a `%`.
+    -- followed), as curl reads it; an IPv6 address normalised, without
+    -- brackets, its zone, if any, after a `%`.
     host: string
     -- Its port, the scheme's default where the URL names none.
     port: integer
