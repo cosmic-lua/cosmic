@@ -228,6 +228,11 @@ local record Options
   --- `http` control URL to a host that is not loopback needs it (headscale
   --- run in the clear): a key fetched in the clear could be anyone's.
   control_key?: Key.Public
+  --- Whether control at an `https` URL with no port is tried in the
+  --- clear at port 80 where the upgrade at 443 fails
+  --- ([`Control.Options.cleartext_fallback`]), which drops the
+  --- post-quantum TLS around it: false where nil.
+  control_cleartext_fallback?: boolean
   --- Where the node keeps its keys: a directory ([`Store.dir`]) or a
   --- [`Store.State`]. Nil only for an ephemeral node, which then keeps
   --- them in memory; otherwise it raises.
@@ -801,13 +806,19 @@ local class Node is WebTailnet.Node
     return true
   end
 
+  --- Internal: what [`Control.connect`] takes for this node, each
+  --- attempt limited to `timeout_ns` (nil for the default).
+  function control_options(self, timeout_ns?: integer): Control.Options
+    return { url = self.control_url, machine = self.machine!, control_key = self.options.control_key,
+      cleartext_fallback = self.options.control_cleartext_fallback, timeout_ns = timeout_ns }
+  end
+
   --- Internal: connects to control and registers the node key, by
   --- `deadline` (nil for none). Where a person must visit a login URL,
   --- the login waits on them until `person_deadline`, asking control
   --- again with backoff, on a new connection, while its answers lapse.
   function login(self, deadline?: integer, person_deadline?: integer): (true) | (nil, Failure)
-    local client, why = self.connect({ url = self.control_url, machine = self.machine!,
-      control_key = self.options.control_key, timeout_ns = Clock.left(deadline) })
+    local client, why = self.connect(self:control_options(Clock.left(deadline)))
     if client == nil then return nil, why end
     local conn: Control.Client = client
     -- A rate-limited answer is asked again once its wait is out, as Go
@@ -878,8 +889,7 @@ local class Node is WebTailnet.Node
       if followed == nil and why3.kind == "timeout" and (left_now == nil or left_now > each) then
         -- The wait's own limit, no failure: the same followup again at
         -- once, on a new connection, the person perhaps mid-approval.
-        local fresh, _ = self.connect({ url = self.control_url, machine = self.machine!,
-          control_key = self.options.control_key, timeout_ns = LOGIN_WAIT_NS })
+        local fresh, _ = self.connect(self:control_options(LOGIN_WAIT_NS))
         if fresh ~= nil then
           local _, _ = conn:close()
           conn = fresh
@@ -910,8 +920,7 @@ local class Node is WebTailnet.Node
           local limit = LOGIN_WAIT_NS
           person_left = Clock.left(person_deadline)
           if person_left ~= nil and person_left < limit then limit = person_left end
-          local fresh, why5 = self.connect({ url = self.control_url, machine = self.machine!,
-            control_key = self.options.control_key, timeout_ns = limit })
+          local fresh, why5 = self.connect(self:control_options(limit))
           if fresh == nil then
             why2 = why5
           else

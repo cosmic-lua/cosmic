@@ -652,6 +652,10 @@ local record Extra
   under_load?: integer
   followup_ns?: integer
   sock?: function(Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
+  control_key?: Key.Public
+  control_cleartext_fallback?: boolean
+  --- What the control stand-in was given, each connect.
+  connects?: mut {Control.Options}
 end
 
 local function options(world: World, hostname: string, user: integer, extra?: Extra): Tailnet.Options
@@ -661,9 +665,12 @@ local function options(world: World, hostname: string, user: integer, extra?: Ex
   return {
     hostname = hostname, auth_key = e.auth_key or GOOD_KEY, on_login_url = e.on_login_url,
     control_url = e.control_url or "https://control.test", state = state or Store.memory(), ephemeral = state == nil,
-    under_load = e.under_load, followup_ns = e.followup_ns,
+    under_load = e.under_load, followup_ns = e.followup_ns, control_key = e.control_key,
+    control_cleartext_fallback = e.control_cleartext_fallback,
     log = function(line: string) lines[#lines + 1] = line end,
     control = function(o: Control.Options): (Control.Client) | (nil, Failure)
+      local connects = e.connects
+      if connects ~= nil then connects[#connects + 1] = o end
       if #world.registers > 0 and world.failed_connects > 0 then
         world.failed_connects = world.failed_connects - 1
         return nil, Failure.new("tailnet.control: no attempt reached the server")
@@ -971,6 +978,32 @@ local function test_a_name_not_yet_listed_is_tried_again(tmp: string)
     assert(not loaded and why:find("none of the node's names", 1, true) ~= nil, why)
     assert(certs:tries_again(), "a name not yet listed was not asked again")
     wiki:close()
+  end)
+end
+
+--- The node hands control the key and the cleartext choice it was given.
+local function test_control_key_and_fallback_reach_control()
+  local world = new_world()
+  local given = TailKey.generate().public
+  local connects: mut {Control.Options} = {}
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1, { control_key = given, connects = connects }), WAIT))
+    local b = assert(Tailnet.start(options(world, "b", 2, { control_cleartext_fallback = true, connects = connects }),
+      WAIT))
+    local keyed, fallen = 0, 0
+    for _, o in ipairs(connects) do
+      if o.control_key ~= nil then
+        assert(o.control_key.bytes == given.bytes, "a's connect carries another key")
+        assert(o.cleartext_fallback == nil, "a's connect asks for the cleartext fallback")
+        keyed = keyed + 1
+      else
+        assert(o.cleartext_fallback == true, "b's connect lost the cleartext fallback")
+        fallen = fallen + 1
+      end
+    end
+    assert(keyed >= 1 and fallen >= 1, ("%d keyed, %d with the fallback"):format(keyed, fallen))
+    a:close()
+    b:close()
   end)
 end
 
