@@ -85,7 +85,7 @@ local record Dialing
 end
 
 --- The open handles of requests with `dial`, each with its [`Dialing`].
---- Weak, so a handle dropped unclosed goes; [`closed`] takes out one
+--- Weak, so a handle dropped unclosed goes; [`close_handle`] takes out one
 --- closed.
 local dialing: mut {raw_http.Handle: Dialing} = setmetatable({}, { __mode = "k" })
 
@@ -94,7 +94,7 @@ local dialing: mut {raw_http.Handle: Dialing} = setmetatable({}, { __mode = "k" 
 --- long as curl keeps its end open, which is past the transfer's end
 --- over TLS (curl waits for the server's close_notify, and only a later
 --- pump reads it), and a dial still running would outlive the request.
-local function closed(handle: raw_http.Handle)
+local function close_handle(handle: raw_http.Handle)
   local state = dialing[handle]
   if state ~= nil then
     dialing[handle] = nil
@@ -115,14 +115,18 @@ local function dial_through(state: Dialing, host: string, port: integer): Net.Co
     far, why = conn, trouble
   end)
   if not ran then return nil, Failure.new("the dial raised: " .. tostring(raised)) end
-  if far == nil and why == nil then return nil, Failure.new("the dial returned no connection") end
-  return far, why
+  -- A Lua caller is not type-checked: anything but a connection would
+  -- raise in this task, and end the run.
+  local kind = type(far)
+  if far ~= nil and kind ~= "table" and kind ~= "userdata" then far = nil end
+  if far == nil then return nil, why or Failure.new("the dial returned no connection") end
+  return far, nil
 end
 
 --- Carries one connection curl opened for a `dial` request: what curl
 --- sends goes over the connection `state.dial` makes to its host and
 --- port, and what comes back goes to curl. It ends when curl closes its
---- end, or when [`closed`] cancels it; the dialed connection's end of
+--- end, or when [`close_handle`] cancels it; the dialed connection's end of
 --- what it sends is passed on to curl, which reads it as the server's.
 --- A dial that fails closes curl's end, so the request fails, and says
 --- why in `state.troubles`.
@@ -139,9 +143,18 @@ local function carry(dialed: raw_http.Dialed, state: Dialing)
   end
   local remote <close> = far
   local down = Poll.spawn(function()
-    local _, _ = Stream.copy(remote, near)
+    local _, failed = Stream.copy(remote, near)
+    -- A failed connection is no clean end, which curl would take a body
+    -- read to its close for: the read of the body says why instead.
+    if failed ~= nil and failed.kind ~= "cancelled" then
+      local trouble = Failure.within(failed,
+        ("http: the connection to %s port %d failed"):format(dialed.host, dialed.port))
+      state.troubles[#state.troubles + 1] = trouble
+    end
     local _, _ = near:shutdown("write")
   end)
+  -- Cancelled with the rest by [`close_handle`], wherever this one waits.
+  state.tasks[#state.tasks + 1] = down
   -- What curl sends, until curl closes its end. A write the server
   -- refused leaves the reply on its way back to curl (a 413 before the
   -- whole body), so then `down` runs on to its end.
@@ -222,6 +235,8 @@ local class HandleReader is Stream.Reader
     end
     local chunk, why, code = self.handle:read(max_bytes)
     if chunk == nil then
+      local state = dialing[self.handle]
+      if state ~= nil and #state.troubles > 0 then return nil, state.troubles[#state.troubles] end
       if why == "" then return false end
       return nil, transfer_failure(why, code)
     end
@@ -230,7 +245,7 @@ local class HandleReader is Stream.Reader
 
   function close(self): (true) | (nil, Failure)
     self.closed = true
-    closed(self.handle)
+    close_handle(self.handle)
     return true
   end
 end
@@ -389,8 +404,9 @@ local record Http
   --- one through the same socket, wherever its URL points.
   ---
   --- `dial` opens each of the request's connections in place of the
-  --- network: it is called with the URL's host, as the URL names it (an
-  --- IPv6 one without brackets, its zone after a `%`) and never resolved, and its port (the
+  --- network: it is called with the URL's host as curl reads it (an
+  --- IPv6 address normalised, without brackets, its zone after a `%`),
+  --- never resolved, and its port (the
   --- scheme's default where the URL names none), and returns a
   --- [`Net.Conn`] that reaches them, or nil and why: a tailnet node's
   --- `dial`, a [`cosmic.netstack`] stack's, or a connection through a
@@ -411,8 +427,11 @@ local record Http
   --- the request as one that fails does. The tasks that carry a
   --- request's connections, a dial still running included, end when its
   --- response is closed, so close each response from [`Http.open`]
-  --- ([`Http.get`] and the rest close their own), and read its body in a
-  --- task: anywhere else a read fails.
+  --- ([`Http.get`] and the rest close their own): one left open can keep
+  --- [`Poll.run`] from ending. Read its body in a task: anywhere else a
+  --- read fails. A dialed connection that fails while the response
+  --- comes fails the body's read with its [`Failure`], after
+  --- `http: the connection to <host> port <port> failed`.
   ---
   --- `script` is for tests: instead of connecting anywhere, the Nth
   --- connection curl opens (one request each) reads `script[N]` as the
@@ -1344,12 +1363,12 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
       local waited, why = true, ""
       while waited and not handle:ready() do waited, why = pump() end
       if not waited then
-        closed(handle)
+        close_handle(handle)
         handle, trouble, code = nil, why, nil
       else
         local settled, failure, failed = handle:settled()
         if settled == nil then
-          closed(handle)
+          close_handle(handle)
           handle, trouble, code = nil, failure, failed
         end
       end
@@ -1369,7 +1388,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
       local wait = retry_wait(handle:headers(), attempt, policy)
       if wait <= policy.max_wait_ns then
         first = first + handle:connections()
-        closed(handle)
+        close_handle(handle)
         if wait > 0 then
           local waited, why = pause(wait)
           if not waited then return nil, Failure.of_words(why) end
