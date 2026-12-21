@@ -2033,7 +2033,11 @@ COSMIC_SYSCALL(recvfds, 2) {
   }
   if (got != 1 || marker != '\0' || malformed ||
       (message.msg_flags & (MSG_CTRUNC | MSG_TRUNC)) != 0 ||
-      received->count != (size_t)count) return cosmic_fail(L, EPROTO);
+      received->count != (size_t)count) {
+    fprintf(stderr, "PROBE C recvfds got %zd marker %d malformed %d controllen %u flags 0x%x count %zu errno %d\n",
+            got, (int)marker, (int)malformed, (unsigned)message.msg_controllen, (unsigned)message.msg_flags, received->count, errno);
+    return cosmic_fail(L, EPROTO);
+  }
   for (int i = 0; i < count; i++) {
     int descriptor = received->descriptors[i];
     failure = rights_checked(L, 1, descriptor);
