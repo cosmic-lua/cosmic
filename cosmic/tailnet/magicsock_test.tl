@@ -987,3 +987,70 @@ local function test_a_network_change_rebinds()
     stop_background()
   end)
 end
+
+--- A ping of a peer answers over DERP while no path is known, and from
+--- the direct path once one is; a peer not known, or with no disco key,
+--- cannot be pinged.
+local function test_ping_says_how_the_peer_answered()
+  Poll.run(function()
+    local derp_port, server = start_derp()
+    local stun_port = start_stun()
+    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = region(900, derp_port, stun_port) } })!))
+    local alice_k, bob_k = keys(), keys()
+    local a_pub, b_pub = alice_k.node.public.bytes, bob_k.node.public.bytes
+    local socks: mut {Magicsock.Socket} = {}
+    for _, k in ipairs({ alice_k, bob_k }) do
+      local sock = assert(Magicsock.new{
+        node = k.node, disco = k.disco, host = "127.0.0.1", derp_http = true, clock = clock,
+        receive = function(_: string, _: string, _?: string) end,
+      })
+      sock:set_derp_map(map)
+      spawn(function() sock:run() end)
+      socks[#socks + 1] = sock
+    end
+    local alice, bob = socks[1]!, socks[2]!
+    eventually(function(): boolean
+      return server.clients[a_pub] ~= nil and server.clients[b_pub] ~= nil and #bob:endpoints() > 0
+    end, "both on DERP")
+    local none, why = alice:ping(b_pub)
+    assert(none == nil and why.message:find("no such peer", 1, true) ~= nil)
+    alice:set_peers({ { public = b_pub, disco = "", endpoints = {}, home_derp = 900 } })
+    local none2, why2 = alice:ping(b_pub)
+    assert(none2 == nil and why2.message:find("no disco key", 1, true) ~= nil)
+    bob:set_peers({ { public = a_pub, disco = alice_k.disco.public.bytes, endpoints = {}, home_derp = 900 } })
+    alice:set_peers({ { public = b_pub, disco = bob_k.disco.public.bytes, endpoints = {}, home_derp = 900 } })
+    local pong = assert(alice:ping(b_pub))
+    assert(pong.derp_region == 900 and pong.endpoint == nil)
+    local b_ep = bob:endpoints()[1]!.addr
+    alice:set_peers({ { public = b_pub, disco = bob_k.disco.public.bytes, endpoints = { b_ep }, home_derp = 900 } })
+    eventually(function(): boolean
+      local p = assert(alice:ping(b_pub, Clock.ms(500)))
+      return p.endpoint == b_ep
+    end, "a direct pong")
+    assert(alice:path(b_pub) == b_ep, "the direct pong made the path the one")
+    -- Bob gone, a pong of his for the direct ping that comes over DERP
+    -- does not answer it; a cancelled ping leaves nothing behind.
+    bob:close()
+    local result: string? = nil
+    local pinging = Poll.spawn(function()
+      local p, why3 = alice:ping(b_pub, Clock.seconds(5))
+      result = if p ~= nil then "pong" else why3.message end
+    end)
+    local direct_tx: string? = nil
+    eventually(function(): boolean
+      for tx, asked in pairs(alice.asked) do
+        if asked.to ~= nil then direct_tx = tx end
+      end
+      return direct_tx ~= nil
+    end, "the direct ping out")
+    alice:on_disco(sealed(bob_k, alice, { kind = "pong", tx_id = direct_tx!, source = b_ep }), nil, 900, b_pub)
+    assert(Clock.sleep(Clock.ms(50)))
+    assert(result == nil, "a pong from elsewhere answered the ping")
+    pinging:cancel()
+    assert(Clock.sleep(Clock.ms(10)))
+    assert(next(alice.asked) == nil, "the cancelled ping left its entries")
+    alice:close()
+    bob:close()
+    stop_background()
+  end)
+end

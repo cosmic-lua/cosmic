@@ -292,6 +292,32 @@ local record Conn
   mut server_key?: string
 end
 
+--- What a ping of [`Socket.ping`] found: the first pong.
+local record Pong
+  --- The round trip, in nanoseconds.
+  latency_ns: integer
+  --- The `ip:port` the pong came from, where it came directly.
+  endpoint?: string
+  --- The DERP region that carried it, where one did.
+  derp_region?: integer
+end
+
+--- A ping of [`Socket.ping`] out, by transaction id.
+local record Asked
+  --- The node key of the peer pinged.
+  public: string
+  --- When it went, on the monotonic clock.
+  at: integer
+  --- The `ip:port` it went to, or nil over DERP.
+  to?: string
+  --- The DERP region it went over, or 0.
+  region: integer
+  --- Wakes the caller.
+  notifier: Poll.Notifier
+  --- The pong, once it came.
+  mut pong?: Pong
+end
+
 --- A STUN request out.
 local record Probe
   --- The region asked.
@@ -570,6 +596,8 @@ local class Socket
   mut running: boolean
   --- Internal: whether it is closed.
   mut closed: boolean
+  --- Internal: the pings of [`ping`] out, by transaction id.
+  asked: mut {string: Asked}
   --- Internal: the tasks that read the UDP sockets.
   mut tasks: mut {Poll.Task}
 
@@ -686,7 +714,7 @@ local class Socket
   end
 
   --- Internal: pings `key` of `peer`.
-  function ping(self, peer: PeerState, key: string, now: integer)
+  function ping_path(self, peer: PeerState, key: string, now: integer)
     local path = peer.paths[key]
     if path == nil or peer.disco == "" then return end
     path.last_ping = now
@@ -726,7 +754,7 @@ local class Socket
         self:drop_path(peer, key)
       elseif path.last_ping == nil or now - path.last_ping! >= DISCO_PING_INTERVAL_NS then
         sent = true
-        self:ping(peer, key, now)
+        self:ping_path(peer, key, now)
       end
     end
     if not call or peer.home_derp == 0 then return end
@@ -757,7 +785,7 @@ local class Socket
     local last = peer.last_send
     if last == nil or now - last > SESSION_ACTIVE_NS then return end
     local udp = peer.best
-    if udp ~= nil then self:ping(peer, udp, now) end
+    if udp ~= nil then self:ping_path(peer, udp, now) end
     if self:want_full_ping(peer, now) then self:ping_all(peer, now, true) end
     peer.heartbeat_at = now + HEARTBEAT_NS
   end
@@ -937,6 +965,19 @@ local class Socket
     if m.kind == "ping" then
       self:on_ping(m, sender, source, region, node)
     elseif m.kind == "pong" then
+      local asked = self.asked[m.tx_id!]
+      if asked ~= nil and asked.pong == nil then
+        local peer = self.peers[asked.public]
+        -- Only from the peer pinged, and from where the ping went.
+        if peer ~= nil and peer.disco == sender and
+            (if asked.to ~= nil then source == asked.to else region == asked.region end) then
+          asked.pong = {
+            latency_ns = Clock.monotonic_ns() - asked.at, endpoint = source,
+            derp_region = if source == nil then region else nil end,
+          }
+          asked.notifier:notify_all()
+        end
+      end
       for _, peer in ipairs(of_disco) do
         if self:pong(peer, m.tx_id!, source) then break end
       end
@@ -1629,6 +1670,92 @@ local class Socket
     return copy
   end
 
+  --- Pings the peer whose node key is `public` by disco, as `tailscale
+  --- ping` does: over DERP (its home region, or the one it last sent
+  --- from) and to each of its direct paths at once, waiting at most
+  --- `timeout_ns` (5 s where nil) for the first pong, which says how the
+  --- peer was reached. A pong over a path also counts as the socket's own
+  --- ping of it: a direct path it answers is taken. Nil and a [`Failure`]
+  --- for a peer not known or with no disco key, with no way to send, or
+  --- where no pong came in time. Runs in a task of [`Poll.run`].
+  function ping(self, public: string, timeout_ns?: integer): (Pong) | (nil, Failure)
+    if self.closed then return nil, Failure.new("magicsock: the socket is closed") end
+    local peer = self.peers[public]
+    if peer == nil then return nil, Failure.new("magicsock: ping: no such peer") end
+    if peer.disco == "" then
+      return nil, Failure.new("magicsock: ping: the peer has no disco key")
+    end
+    if not self.running then return nil, Failure.new("magicsock: ping: the socket does not run") end
+    local now = self.clock()
+    local region = peer.home_derp
+    if region == 0 then
+      local route = self.derp_route[public]
+      if route ~= nil and not route.closed then region = route.region end
+    end
+    -- Only paths the netmap or a call-me-maybe named, or a pong answered:
+    -- not those a ping alone made, which anyone may have replayed from
+    -- an address of their choice.
+    local targets: mut {string} = {}
+    for _, key in ipairs(sorted_keys(peer.paths)) do
+      local path = peer.paths[key]!
+      if not self:stale(path, now) and (path.listed or path.call_me_maybe_at ~= nil or path.latency ~= nil) then
+        targets[#targets + 1] = key
+      end
+    end
+    local count = #targets + (if region ~= 0 then 1 else 0 end)
+    if count == 0 then return nil, Failure.new("magicsock: ping: no way to reach the peer") end
+    local ids = assert(Rand.entropy(Stun.TX_ID_BYTES * count))
+    local notifier = Poll.notifier()
+    local started = Clock.monotonic_ns()
+    local mine: mut {string} = {}
+    local function ask(i: integer, to?: string)
+      local tx = ids:sub((i - 1) * Stun.TX_ID_BYTES + 1, i * Stun.TX_ID_BYTES)
+      local sent: boolean
+      local message: Disco.Message = { kind = "ping", tx_id = tx, node_key = self.node_public }
+      if to ~= nil then
+        peer.sent[tx] = { to = to, at = now }
+        peer.paths[to]!.last_ping = now
+        sent = self:send_disco(peer.disco, message, to)
+        if not sent then peer.sent[tx] = nil end
+      else
+        sent = self:send_disco(peer.disco, message, nil, region, public)
+      end
+      if sent then
+        self.asked[tx] = { public = public, at = started, to = to, region = if to == nil then region else 0 end,
+          notifier = notifier }
+        mine[#mine + 1] = tx
+      end
+    end
+    if region ~= 0 then ask(count) end
+    for i, key in ipairs(targets) do
+      ask(i, key)
+    end
+    if #mine == 0 then return nil, Failure.new("magicsock: ping: no way to reach the peer") end
+    local deadline = Clock.monotonic_ns() + (timeout_ns or PING_TIMEOUT_NS)
+    local pong: Pong? = nil
+    while pong == nil do
+      for _, tx in ipairs(mine) do
+        local got = self.asked[tx]!.pong
+        if got ~= nil and (pong == nil or got.latency_ns < pong!.latency_ns) then pong = got end
+      end
+      if pong ~= nil then break end
+      local left = deadline - Clock.monotonic_ns()
+      if left <= 0 or self.closed then break end
+      local ok, why = notifier:wait(left)
+      if ok == nil and why.kind == "cancelled" then
+        for _, tx in ipairs(mine) do
+          self.asked[tx] = nil
+        end
+        return nil, why
+      end
+    end
+    for _, tx in ipairs(mine) do
+      self.asked[tx] = nil
+    end
+    if pong == nil then return nil, Failure.timeout("magicsock: ping: no pong") end
+    return pong
+  end
+
   --- The UDP path `public`'s datagrams take alone now, `ip:port`; nil
   --- while they go over DERP.
   function path(self, public: string): string?
@@ -1822,6 +1949,9 @@ local class Socket
   function close(self)
     if self.closed then return end
     self.closed = true
+    for _, asked in pairs(self.asked) do
+      asked.notifier:notify_all()
+    end
     for _, u in ipairs(self.udp) do
       local _, _ = u.socket:close()
     end
@@ -1856,6 +1986,10 @@ local record Magicsock
   type PeerState = PeerState
   --- Internal: a DERP connection a socket keeps.
   type Conn = Conn
+  --- What [`Socket.ping`] found.
+  type Pong = Pong
+  --- Internal: a ping of [`Socket.ping`] out.
+  type Asked = Asked
   --- Internal: a STUN request out.
   type Probe = Probe
   --- Internal: a round of STUN requests.
@@ -1888,7 +2022,7 @@ function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
     derp_route = {}, derp_heard = {}, derp_dropped = {}, queue_dropped = 0, history = {}, current = {}, next_stun = clock(), next_clean = clock() + DERP_CLEAN_NS, call_waiting = {},
     interfaces = interfaces, link = link_of(listed) or "", next_link = clock() + LINK_CHECK_NS, rebound = 0,
     port = udp[1]!.port,
-    running = false, closed = false, tasks = {}, derp_map = nil, endpoints_at = nil, round = nil, wake = nil,
+    running = false, closed = false, tasks = {}, asked = {}, derp_map = nil, endpoints_at = nil, round = nil, wake = nil,
   }
   return s
 end

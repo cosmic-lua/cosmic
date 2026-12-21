@@ -121,6 +121,7 @@ local record WirePeer
   CurAddr: string
   LastSeen?: string
   KeyExpiry?: string
+  LastHandshake?: string
 end
 
 --- The part of the status [`Client.whois`] reads: which node
@@ -623,6 +624,7 @@ local function peer_of(wire: WirePeer): Peer
     direct = wire.CurAddr,
     last_seen = if wire.LastSeen == ZERO_TIME then nil else nonempty(wire.LastSeen) end,
     key_expiry = nonempty(wire.KeyExpiry),
+    last_handshake = if wire.LastHandshake == ZERO_TIME then nil else nonempty(wire.LastHandshake) end,
   }
 end
 
