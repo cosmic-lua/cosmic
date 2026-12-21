@@ -532,10 +532,12 @@ local function test_a_socket_file_left_behind_is_refused_and_kept(tmp: string)
   assert(assert(Fs.status(moved)).exists, "the moved socket file was removed")
   local conn, why = Net.connect(Net.unix(moved))
   assert(conn == nil and tostring(why) == moved .. ": Connection refused", why)
+  local in_use = ": Address in use (a file is there: stale = \"replace\" takes the name of a socket file no " ..
+    "server listens at)"
   local again, taken = Net.listen(Net.unix(moved))
-  assert(again == nil and tostring(taken) == moved .. ": Address in use", taken)
+  assert(again == nil and tostring(taken) == moved .. in_use, taken)
   local over, file = Net.listen(Net.unix(path))
-  assert(over == nil and tostring(file) == path .. ": Address in use", file)
+  assert(over == nil and tostring(file) == path .. in_use, file)
   assert(assert(Fs.read(path)) == "someone else's")
 end
 

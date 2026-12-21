@@ -9,6 +9,8 @@ local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Web = require("cosmic.web")
+local sys = require("cosmic.sys")
+local unix_socket = require("internal.build.unix_socket")
 local type Failure = require("cosmic.failure")
 
 --- The next chunk of `reader`: raises where it ended or failed.
@@ -502,4 +504,25 @@ local function test_header_blanks_in_a_reply_cost_time_linear_in_their_run()
     assert(res.status == 200 and res.headers["x-pad-40"] == "a" .. (" "):rep(6000) .. "y" and res.headers["x-plain"] == "v")
     assert(took < Clock.seconds(1), "took " .. tostring(took // 1000000) .. " ms")
   end)
+end
+
+--- `listen` reaches each listener: a socket file only its owner may
+--- reach, made over a stale one a server of its own left.
+local function test_serve_listens_as_listen_says(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local path = tmp .. "/app.sock"
+  local aside = tmp .. "/aside.sock"
+  do
+    local _server <close> = assert(Net.listen(Net.unix(path)))
+    assert(sys.rename(path, aside))
+  end
+  assert(sys.rename(aside, path))
+  local bits = -1
+  local app = Web.app{ routes = {} }
+  assert(Web.serve(app, { listeners = { Net.unix(path) }, listen = { mode = 0x180, stale = "replace" },
+    on_ready = function(_addresses: {Net.Address}, server: Net.Server)
+      bits = assert(sys.lstat(path)).mode & 0x1ff
+      server:stop()
+    end }))
+  assert(bits == 0x180, ("%o"):format(bits))
 end
