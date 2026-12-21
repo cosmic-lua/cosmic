@@ -60,8 +60,9 @@ reuse, the selected manifest range's stored digest, the raw core it decodes to,
 and both applications; on the macOS host it also sends the raw core and the
 stub to strict `codesign` verification (a compressed range is no Mach-O). Normal CI runs these checks in independent x86
 Linux, ARM Linux, ARM macOS, and Alpine x86 Linux producers. The provenance
-join, in ci.yml's `ci` job, compares the exact `cosmic` bytes all four attest
-they ran.
+join, in ci.yml's `ci` job, compares the exact `cosmic` bytes each producer
+of the run attests it ran: the three Linux ones, and macOS's in the daily or a
+manual run of main.
 
 The driver's `runtime_setup.tl` assembles the runtime fixture
 directory (`COSMIC_FIXTURE_RUNTIME`) from a booted checkout's prebuilt cores,
