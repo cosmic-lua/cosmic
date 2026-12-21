@@ -41,6 +41,8 @@
 #include <string.h>
 #include <strings.h>
 #include <arpa/inet.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -50,12 +52,14 @@
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 
+#include "check.h"
 #include "crypto.h"
 #include "fail.h"
 #include "fault.h"
 #include "memory.h"
 #include "meta.h"
 #include "process.h"
+#include "retry.h"
 #include "socket.h"
 #include "tls.h"
 
@@ -765,6 +769,9 @@ static int dial_close (void *clientp, curl_socket_t fd) {
     open_dials[i] = open_dials[--open_dial_count];
     break;
   }
+  /* A run's epoll set may watch the number, which the next file opened
+   * can take. */
+  cosmic_fd_closed(fd);
   return close(fd);
 }
 
@@ -2043,6 +2050,54 @@ static int http_pump_fds (lua_State *L) {
   return 3;
 }
 
+/* adopt(id, fd): puts the connected stream socket `fd` in place of
+ * curl's end of the `dial` connection curl's `id` names, under curl's own
+ * descriptor number, so that curl reads and writes the socket itself
+ * and nothing carries its bytes. The caller first moves on to `fd` what
+ * curl wrote to its end, and calls this before curl can write again
+ * (before the next pump): what is left in the old pair is lost. `fd`
+ * stays the caller's to close; the socket lives on under curl's
+ * number. False where curl has closed its end, or `fd` cannot take its
+ * place. */
+static int http_adopt (lua_State *L) {
+  lua_Integer id = luaL_checkinteger(L, 1);
+  int fd = cosmic_checkfd(L, 2);
+  curl_socket_t curl_fd = CURL_SOCKET_BAD;
+  for (size_t i = 0; i < open_dial_count; i++) {
+    if (open_dials[i].id == (curl_off_t)id) {
+      curl_fd = open_dials[i].fd;
+      break;
+    }
+  }
+  if (curl_fd < 0) return cosmic_fail_effect(L, EBADF);
+  /* curl waits on its descriptor and never blocks on it; the flag is
+   * the open file's, which `fd`'s other holder shares. */
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
+    return cosmic_fail_effect(L, errno);
+  }
+  /* What curl sets on a socket it opens, which its end of the pair could
+   * not take: small writes go at once, and a write to a closed peer
+   * fails rather than raising SIGPIPE. */
+  int on = 1;
+  (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+#ifdef SO_NOSIGPIPE
+  (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
+#if defined(__linux__)
+  int moved = dup3(fd, curl_fd, O_CLOEXEC);
+#else
+  int moved;
+  COSMIC_RETRY(moved, dup2(fd, curl_fd));
+  if (moved >= 0 && fcntl(curl_fd, F_SETFD, FD_CLOEXEC) != 0) moved = -1;
+#endif
+  if (moved < 0) return cosmic_fail_effect(L, errno);
+  /* The number names another file now: a run's epoll set that watched
+   * the old one watches this one from its next wait. */
+  cosmic_fd_closed(curl_fd);
+  return cosmic_ok(L);
+}
+
 /* pump(): does what the shared multi handle has to do now, without
  * waiting, as pump_once does after its wait: true and "", or nil and
  * the multi handle's failure. */
@@ -2107,6 +2162,7 @@ static const luaL_Reg module[] = {
   {"verify_signature", cosmic_trust_verify_signature},
   {"pump_fds", http_pump_fds},
   {"pump", http_pump},
+  {"adopt", http_adopt},
   {"dials_closed", http_dials_closed},
   {NULL, NULL},
 };

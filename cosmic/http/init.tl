@@ -66,6 +66,7 @@ local http = require("internal.cosmic.http")
 local Trust = require("internal.cosmic.trust")
 
 local Stream = require("cosmic.stream")
+local sys = require("cosmic.sys")
 local String = require("cosmic.string")
 -- Only the type here: the networking stack loads where a failure over a
 -- socket needs it, so a program that only fetches over the network does
@@ -76,6 +77,9 @@ local type Tls = require("cosmic.tls")
 --- The longest one wait through a run for the shared transfers lasts
 --- before they are pumped again, as the core's own wait does.
 local PUMP_MOST_NS <const> = 1000000000
+
+--- The most bytes [`adopted`] reads of what curl wrote at once.
+local ADOPT_READ <const> = 65536
 
 --- The function of [`Http.Options.dial`].
 local type Dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
@@ -123,6 +127,9 @@ local record Kept
   mut turn: integer
   --- Its dial failed, or a side ended: it carries nothing more.
   mut dead: boolean
+  --- The dialed socket is curl's own now ([`adopted`]): no task
+  --- carries it, this request's or a later one's.
+  mut adopted: boolean
 end
 
 --- The open handles of requests with `dial`, each with its [`Dialing`].
@@ -189,7 +196,8 @@ local function keep_dials()
       local Connections = require("internal.cosmic.connection")
       kept[dialed.id] = {
         id = dialed.id, near = Connections.new(dialed.socket, nil), slot = state.slot,
-        host = dialed.host, port = dialed.port, tasks = {}, running = false, turn = 0, dead = false }
+        host = dialed.host, port = dialed.port, tasks = {}, running = false, turn = 0, dead = false,
+        adopted = false }
     end
   end
   for _, id in ipairs(http.dials_closed()) do
@@ -273,6 +281,47 @@ local function guarded(k: Kept, turn: integer, fn: function())
   local _, _ = k.near:close()
 end
 
+--- Moves on to `fd`, the socket under `remote`, what curl wrote to its
+--- end of `k`, then puts the socket in place of curl's end
+--- ([`http.adopt`]), so curl reads and writes it itself, for this
+--- request and any later one over it, and no task carries its bytes.
+--- No wait comes between the read that finds curl's end empty and the
+--- adoption, so curl, which writes only in a pump, cannot write in
+--- between. True where nothing is left to carry: the socket is curl's,
+--- curl closed its end, the turn is over, or a write to the socket
+--- failed (the request's trouble). False where the socket cannot take
+--- curl's end's place: what is left is carried as any connection is.
+local function adopted(k: Kept, turn: integer, remote: Net.Conn, fd: integer): boolean
+  local pair = k.near.fd
+  while true do
+    local data, _, errno = sys.read(pair, ADOPT_READ)
+    if data == nil then
+      if errno ~= sys.EAGAIN then return true end
+      local ok, _, failed = http.adopt(k.id, fd)
+      if ok then
+        k.adopted = true
+        -- Its number only: the socket lives on under curl's.
+        local _, _ = remote:close()
+      end
+      -- EBADF: curl closed its end, though another holder kept it open.
+      return ok or failed == sys.EBADF
+    end
+    -- curl closed its end before the dial was made.
+    if data == "" then return true end
+    local wrote, failed = remote:write(data)
+    if k.turn ~= turn then
+      if wrote == nil then poison(k) end
+      return true
+    end
+    if wrote == nil then
+      trouble_of(k, Failure.within(failed!, ("http: the connection to %s port %d failed"):format(k.host, k.port)))
+      k.dead = true
+      local _, _ = k.near:close()
+      return true
+    end
+  end
+end
+
 --- Carries the connection `k` for the request using it: what curl
 --- sends goes over the connection its dial made to its host and port,
 --- dialed by the first request, and what comes back goes to curl. It ends
@@ -299,6 +348,8 @@ local function carry_turn(k: Kept, turn: integer)
     end
     k.far = far
     remote = far
+    local fd = require("internal.cosmic.connection").plain_fd(far)
+    if fd ~= nil and adopted(k, turn, far, fd) then return end
   end
   -- What comes back, until the dialed connection ends. Each wait may
   -- end in [`stop`], after which the task touches nothing: what it read
@@ -374,7 +425,7 @@ local function take(k: Kept, state: Dialing)
     return
   end
   k.user = state
-  if k.running or k.dead then return end
+  if k.running or k.dead or k.adopted then return end
   local turn = k.turn + 1
   k.turn, k.running = turn, true
   local task = Poll.spawn(function() carry(k, turn) end)
@@ -672,7 +723,13 @@ local record Http
   --- [`Poll.run`] from ending. Read its body in a task: anywhere else a
   --- read fails. A dialed connection that fails while the response
   --- comes fails the body's read with its [`Failure`], after
-  --- `http: the connection to <host> port <port> failed`.
+  --- `http: the connection to <host> port <port> failed`. A dialed
+  --- connection that is a socket's, in the clear (as [`Net.connect`]
+  --- makes one), is handed to curl once it is made: curl reads and
+  --- writes the socket itself, with no task between, as fast as over a
+  --- socket of its own, and keeps it for later requests as it would.
+  --- The [`Net.Conn`] is closed then, its timeout no longer counts, and
+  --- a failure of the socket is curl's, as over the network.
   ---
   --- `script` is for tests: instead of connecting anywhere, the Nth
   --- connection curl opens (one request each) reads `script[N]` as the

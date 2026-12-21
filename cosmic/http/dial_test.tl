@@ -14,6 +14,8 @@ local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local raw_http = require("internal.cosmic.http")
+local sys = require("cosmic.sys")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } }, loopback = { "127.0.0.1" } }
 
@@ -484,4 +486,84 @@ local function test_a_timeout_is_not_hidden_by_a_connection_curl_gave_up_on()
       end,
     })
   end
+end
+
+--- Serves `handle` at a loopback TCP port, over TLS with A's pair
+--- when `tls` is set, and runs `client` with the port in a task of the
+--- same run; stops the server once it returns.
+local function served_at_loopback(tls: boolean, handle: function(req: Server.Request): Server.Reply,
+                                  client: function(port: integer))
+  local tcp = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local port = assert(tcp.address.port)
+  local certs: Tls.Certs? = nil
+  if tls then
+    local made = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+    assert(made:load())
+    certs = made
+  end
+  local said: mut {string} = {}
+  assert(Server.serve({
+    listening = { tcp },
+    tls = certs,
+    handle = handle,
+    on_error = function(trouble: string) said[#said + 1] = trouble end,
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        local ok, failed = pcall(client, port)
+        server:stop()
+        assert(ok, tostring(failed))
+      end)
+    end,
+  }))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+--- A dial whose connection is a socket's, in the clear, hands the
+--- socket to curl: the dialed connection is closed while its request is
+--- still served, curl carries the bytes, over TLS too, a body larger
+--- than a socket pair's buffer included, and a later request goes over
+--- the same socket, dialed once.
+local function test_a_dialed_socket_is_handed_to_curl()
+  local big = string.rep("0123456789abcdef", 256 * 1024)
+  -- Past a socket pair's buffer, under the server's 1 MiB limit.
+  local sent = string.rep("0123456789abcdef", 48 * 1024)
+  local T = Clock.seconds(20)
+  local dialed: mut {Net.Conn} = {}
+  local held: mut {string} = {}
+  local function dial(_: string, to: integer): (Net.Conn) | (nil, Failure)
+    local conn, why = Net.connect(Net.tcp("127.0.0.1", to), { timeout_ns = Clock.seconds(10) })
+    if conn == nil then return nil, why end
+    dialed[#dialed + 1] = conn
+    return conn
+  end
+  local function handle(req: Server.Request): Server.Reply
+    -- The dialed connection, closed once its socket was curl's.
+    local _, why = dialed[#dialed]!:peer()
+    held[#held + 1] = why
+    if req.path == "/big" then return { status = 200, body = big } end
+    local body = assert(Stream.read_all(req.body))
+    return { status = 200, body = "got " .. tostring(#body) }
+  end
+  served_at_loopback(true, handle, function(port: integer)
+    local got = assert(Http.get("https://node.a.test:" .. tostring(port) .. "/big",
+      { timeout_ns = T, roots = "none", ca = fixture("ca.pem"), dial = dial, max_bytes = #big }))
+    assert(got.status == 200 and got.body == big, tostring(#got.body))
+  end)
+  served_at_loopback(false, handle, function(port: integer)
+    local posted = assert(Http.request("POST", "http://peer.test:" .. tostring(port) .. "/echo",
+      { timeout_ns = T, body = sent, dial = dial }))
+    assert(posted.status == 200 and posted.body == "got " .. tostring(#sent), posted.body)
+    local got = assert(Http.get("http://peer.test:" .. tostring(port) .. "/big",
+      { timeout_ns = T, dial = dial, max_bytes = #big }))
+    assert(got.status == 200 and got.body == big, tostring(#got.body))
+  end)
+  assert(#dialed == 2, tostring(#dialed))
+  -- An id curl never gave names no connection to put a socket in.
+  local spare = assert(sys.pipe())
+  local ok, _, failed = raw_http.adopt(-1, spare.writer)
+  local _, _, _ = sys.close(spare.reader)
+  local _, _, _ = sys.close(spare.writer)
+  assert(not ok and failed == sys.EBADF, tostring(failed))
+  local closed = "net: the connection is closed"
+  assert(table.concat(held, ",") == closed .. "," .. closed .. "," .. closed, table.concat(held, ","))
 end
