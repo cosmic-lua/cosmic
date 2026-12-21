@@ -70,6 +70,10 @@ local record Github
     --- classical key exchange. This holds for every call of this module.
     --- False fails at api.github.com until it offers one.
     classical?: boolean
+    --- The most bytes of an API reply read, past which the call fails:
+    --- 8 MiB when nil. A page of 100 long comments or check runs, or a
+    --- large blob, may need more. An asset's bytes take their own.
+    max_bytes?: integer
   end
 
   --- A repository on github.com or a GitHub Enterprise host.
@@ -303,7 +307,7 @@ end
 local function on_host(opts: Github.Options, repo: Github.Repository): Github.Options
   if opts.api ~= nil or repo.api == API then return opts end
   return { timeout_ns = opts.timeout_ns, api = repo.api, request = opts.request, download = opts.download,
-    classical = opts.classical }
+    classical = opts.classical, max_bytes = opts.max_bytes }
 end
 
 --- The headers a git push to github.com sends with `token`.
@@ -396,6 +400,9 @@ local function refused(label: string, response: Http.Body): (nil, Failure)
   return nil, Failure.coded("github: " .. label .. ": " .. said(response), response.status)
 end
 
+--- The most bytes of an API reply read where `Options.max_bytes` is nil.
+local API_MOST <const> = 8 * 1024 * 1024
+
 -- TODO: take strict post-quantum TLS with GitHub by default once api.github.com and its asset hosts offer a hybrid
 -- ML-KEM key exchange.
 --- How GitHub answered `method` on `url`, with `text` as the body of
@@ -407,7 +414,7 @@ local function send_bytes(method: string, url: string, label: string, authorizat
   local headers: mut {string:string} = api_headers(authorization, "application/vnd.github+json")
   if text ~= nil then headers["Content-Type"] = content_type end
   local how: Http.RequestOptions = { headers = headers, timeout_ns = opts.timeout_ns, body = text, follow = false,
-    classical = opts.classical ~= false }
+    classical = opts.classical ~= false, max_bytes = opts.max_bytes or API_MOST }
   local response, trouble = request(method, url, how)
   if response == nil then
     return refuse(method .. " " .. label .. ": " .. scrubbed(assert(trouble), authorization))
@@ -445,6 +452,12 @@ end
 
 local function call(method: string, path: string, authorization: string?, body: Json.Value?, want: integer,
                     opts: Github.Options): ({string: Json.Value}) | (nil, Failure)
+  if want == 204 then
+    local response, trouble = send(method, path, authorization, body, opts)
+    if response == nil then return nil, trouble end
+    if response.status ~= 204 then return refused(method .. " " .. path, response) end
+    return {}
+  end
   local value, trouble = call_value(method, path, authorization, body, want, opts)
   if value == nil then return nil, trouble end
   local object = Json.object_of(value)
@@ -452,6 +465,29 @@ local function call(method: string, path: string, authorization: string?, body: 
     return refuse(method .. " " .. path .. ": the reply is not a JSON object")
   end
   return object
+end
+
+--- Whether `path` has a `.` or `..` segment before its query, which
+--- curl takes out, so that it would reach another path than it names.
+local function dotted(path: string): boolean
+  local before_query = path:match("^[^?#]*") or ""
+  for segment in (before_query .. "/"):gmatch("([^/]*)/") do
+    local plain = segment:lower():gsub("%%2e", ".")
+    if plain == "." or plain == ".." then return true end
+  end
+  return false
+end
+
+--- Sends `method` to `path` under the API's root (`/user`) with `token`
+--- (none for `""`): the reply's JSON object, `{}` where `want` is 204.
+--- A status but `want` (200) fails, the failure's `code` the status. A
+--- path that does not start with `/`, or has a `.` or `..` segment, fails.
+function Github.api(method: string, path: string, token: string, opts: Github.Options,
+                    want?: integer): ({string: Json.Value}) | (nil, Failure)
+  if path:sub(1, 1) ~= "/" or dotted(path) then
+    return refuse("a path under the API's root, not " .. path)
+  end
+  return call(method, path, bearer(token), nil, want or 200, opts)
 end
 
 --- An installation token of `app` for `repo` alone, with `permissions`
@@ -591,18 +627,13 @@ end
 
 --- What GitHub answered for a GET of `path` of `repo` (relative to it:
 --- `git/matching-refs/tags`, `commits?sha=main`), with `token`: any
---- JSON value. A status but 200 fails, the failure's `code` the status.
+--- JSON value. A status but 200 fails, the failure's `code` the status,
+--- and so does a reply past `max_bytes` (8 MiB): a large blob needs more.
 function Github.get(token: string, repo: Github.Repository, path: string,
                     given: Github.Options): (Json.Value) | (nil, Failure)
-  -- curl takes `.` and `..` out of a path, so either would leave the repository's.
-  local before_query = path:match("^[^?#]*") or ""
-  for segment in (before_query .. "/"):gmatch("([^/]*)/") do
-    local plain = segment:lower():gsub("%%2e", ".")
-    if plain == "." or plain == ".." then
-      return refuse("a path under the repository, not " .. path)
-    end
+  if path:sub(1, 1) == "/" or dotted(path) then
+    return refuse("a path under the repository, not " .. path)
   end
-  if path:sub(1, 1) == "/" then return refuse("a path under the repository, not " .. path) end
   return call_value("GET", repo_path(repo) .. "/" .. path, bearer(token), nil, 200, on_host(given, repo))
 end
 
