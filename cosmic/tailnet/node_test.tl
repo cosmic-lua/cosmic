@@ -1993,7 +1993,7 @@ local function test_a_node_reports_its_status_from_its_map()
   Poll.run(function()
     local a = Tailnet.new(options(world, "a", 1))
     local before = assert(a:status())
-    assert(before.backend_state == "Starting" and #before.peers == 0, before.backend_state)
+    assert(before.backend_state == "NoState" and #before.peers == 0, before.backend_state)
     assert(a:up(WAIT))
     local b = assert(Tailnet.start(options(world, "b", 2, { tags = { "tag:server" } }), WAIT))
     local deadline = Clock.monotonic_ns() + WAIT
