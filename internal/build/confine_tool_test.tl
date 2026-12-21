@@ -128,16 +128,9 @@ end
 local function test_a_confined_process_has_somewhere_to_write(tmp: string)
   local probe = probe_in(tmp)
   local own = tmp .. "/own"
-  assert(Fs.mkdirs(own .. "/hidden"))
-  -- TODO: probe a directory outside `own`, as the test below does, once
-  -- the third case passes so: `own`'s `hidden` is the process's own to
-  -- see, so this always skips, and with the probe outside `own` the third
-  -- case sees TMPDIR=<tmp>/inherited kept, not replaced by `own`, though
-  -- `inherited` lies outside `own` (internal/build/confine.tl's TMPDIR rule). The
-  -- start itself writes in TMPDIR, so `inherited` cannot simply be the root.
-  if sees(probe, own, own .. "/hidden") then
-    Test.skip("the probe sees own's hidden directory, which is the process's own: see the TODO above")
-  end
+  assert(Fs.mkdirs(own))
+  assert(Fs.mkdirs(tmp .. "/hidden"))
+  if sees(probe, own, tmp .. "/hidden") then Test.skip("the kernel confines none") end
   local chosen = own .. "/chosen"
   local inherited = tmp .. "/inherited"
   assert(Fs.mkdirs(inherited))
