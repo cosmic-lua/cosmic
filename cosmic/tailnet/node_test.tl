@@ -92,6 +92,19 @@ local record World
   expired: mut {string: boolean}
   --- Registers naming an old key control refuses before it takes one.
   mut refuse_renewals: integer
+  --- Followups that register the node yet answer a failure, as
+  --- Tailscale's control can answer 410 "auth path not found".
+  mut gone_followups: integer
+  --- Followups that fail before the person approves, registering nothing.
+  mut lost_followups: integer
+  --- Followups answered with the login URL again, registering nothing.
+  mut repeated_followups: integer
+  --- Registers with no key after the first that fail.
+  mut failed_asks: integer
+  --- Followups control refuses outright.
+  mut refused_followups: integer
+  --- Connections after the first register that fail to reach control.
+  mut failed_connects: integer
   --- How far control's clock, as each map's ControlTime gives it, is
   --- ahead of the node's; nil for maps with no ControlTime.
   mut control_skew_ns?: integer
@@ -187,7 +200,7 @@ end
 
 local function new_world(): World
   return {
-    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, expired = {}, refuse_renewals = 0, unnamed = 0, hang = false,
+    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, failed_connects = 0, unnamed = 0, hang = false,
     limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, names = {}, vip_answers = {}, certs = false, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
@@ -346,6 +359,9 @@ local class FakeClient is Control.Client
   mut user: integer
   mut tags: {string}
   mut open: mut {Poller}
+  --- Whether its connection has failed, as after a GOAWAY: every
+  --- register on it fails.
+  mut dead: boolean
 
   function challenge(self): string
     local _ = self
@@ -355,6 +371,10 @@ local class FakeClient is Control.Client
   function register(self, opts: Control.RegisterOptions): (Control.Registration) | (nil, Failure)
     local world = self.world
     world.limits[#world.limits + 1] = opts.timeout_ns ~= nil
+    if self.dead then
+      world.registers[#world.registers + 1] = "dead"
+      return nil, Failure.coded("h2: the server ended the connection with GOAWAY", 0)
+    end
     if world.hang then
       -- Control that never answers: only the register's own limit ends it.
       if opts.timeout_ns == nil and opts.followup == nil then
@@ -389,6 +409,21 @@ local class FakeClient is Control.Client
     if opts.followup ~= nil then
       world.registers[#world.registers + 1] = "followup"
       assert(opts.followup == LOGIN_URL)
+      if world.lost_followups > 0 then
+        -- The long wait meets a dropped connection.
+        world.lost_followups = world.lost_followups - 1
+        self.dead = true
+        return nil, Failure.new("h2: the connection is closed")
+      end
+      if world.refused_followups > 0 then
+        world.refused_followups = world.refused_followups - 1
+        return nil, Failure.coded("tailnet.control: POST /machine/register answered 403: no", 403)
+      end
+      if world.repeated_followups > 0 then
+        world.repeated_followups = world.repeated_followups - 1
+        return { auth_url = LOGIN_URL, machine_authorized = false, node_key_expired = false, user_id = 0,
+          login_name = "", display_name = "" }
+      end
     elseif opts.auth_key ~= nil then
       world.registers[#world.registers + 1] = "auth"
       if opts.auth_key ~= GOOD_KEY then
@@ -396,6 +431,10 @@ local class FakeClient is Control.Client
       end
     else
       world.registers[#world.registers + 1] = "none"
+      if #world.registers > 1 and world.failed_asks > 0 then
+        world.failed_asks = world.failed_asks - 1
+        return nil, Failure.coded("tailnet.control: POST /machine/register answered 502: busy", 502)
+      end
       if n == nil then
         return { auth_url = LOGIN_URL, machine_authorized = false, node_key_expired = false, user_id = 0,
           login_name = "", display_name = "" }
@@ -407,6 +446,10 @@ local class FakeClient is Control.Client
         services_hash = "", vips = {}, home = if world.homes_reported then 0 else 1 end }
       world.known[#world.known + 1] = n
       changed(world)
+    end
+    if opts.followup ~= nil and world.gone_followups > 0 then
+      world.gone_followups = world.gone_followups - 1
+      return nil, Failure.coded("tailnet.control: POST /machine/register answered 410: auth path not found", 410)
     end
     return { auth_url = "", machine_authorized = true, node_key_expired = false, user_id = n.user,
       login_name = "", display_name = "" }
@@ -505,9 +548,13 @@ local function options(world: World, hostname: string, user: integer, extra?: Ex
     under_load = e.under_load,
     log = function(line: string) lines[#lines + 1] = line end,
     control = function(o: Control.Options): (Control.Client) | (nil, Failure)
+      if #world.registers > 0 and world.failed_connects > 0 then
+        world.failed_connects = world.failed_connects - 1
+        return nil, Failure.new("tailnet.control: no attempt reached the server")
+      end
       local client: FakeClient = {
         host = "control.test", version = Control.CAPABILITY_VERSION, control_key = TailKey.generate().public,
-        world = world, machine = o.machine.public.bytes, user = user, tags = tags or {}, open = {},
+        world = world, machine = o.machine.public.bytes, user = user, tags = tags or {}, open = {}, dead = false,
       }
       return client
     end,
@@ -834,6 +881,92 @@ local function test_a_login_url_goes_to_the_program()
     a:close()
   end)
   assert(table.concat(urls, ",") == LOGIN_URL)
+  assert(table.concat(world.registers, ",") == "none,followup", table.concat(world.registers, ","))
+end
+
+--- A followup that fails as the person approves (Tailscale's control
+--- answers 410) is asked again with the same key, which control now
+--- holds registered: the node comes up, with no second login URL.
+local function test_a_failed_followup_asks_again_with_the_same_key()
+  local world = new_world()
+  world.gone_followups = 1
+  local urls: mut {string} = {}
+  Poll.run(function()
+    local opts = options(world, "a", 1, {
+      auth_key = "", on_login_url = function(url: string) urls[#urls + 1] = url end,
+    })
+    local a = assert(Tailnet.start(opts, WAIT))
+    assert(#a:addresses() == 2)
+    a:close()
+  end)
+  assert(table.concat(urls, ",") == LOGIN_URL)
+  assert(table.concat(world.registers, ",") == "none,followup,none", table.concat(world.registers, ","))
+  assert(#world.known == 1)
+end
+
+--- A followup whose connection drops before the person approves is
+--- asked again on a new connection, after one that fails to connect:
+--- control answers the login URL anew, told once, and waited on again.
+local function test_a_followup_lost_before_approval_waits_again()
+  local world = new_world()
+  world.lost_followups = 1
+  world.failed_connects = 1
+  local urls: mut {string} = {}
+  Poll.run(function()
+    local opts = options(world, "a", 1, {
+      auth_key = "", on_login_url = function(url: string) urls[#urls + 1] = url end,
+    })
+    local a = assert(Tailnet.start(opts, WAIT))
+    a:close()
+  end)
+  assert(table.concat(urls, ",") == LOGIN_URL)
+  assert(table.concat(world.registers, ",") == "none,followup,none,followup", table.concat(world.registers, ","))
+end
+
+--- A followup answered with the login URL again, and an ask after it
+--- that fails, are asked again after a wait: the node comes up once the
+--- person approves, told the URL once.
+local function test_a_repeated_followup_and_a_failed_ask_are_asked_again()
+  local world = new_world()
+  world.repeated_followups = 1
+  world.failed_asks = 1
+  local urls: mut {string} = {}
+  Poll.run(function()
+    local opts = options(world, "a", 1, {
+      auth_key = "", on_login_url = function(url: string) urls[#urls + 1] = url end,
+    })
+    local a = assert(Tailnet.start(opts, WAIT))
+    a:close()
+  end)
+  assert(table.concat(urls, ",") == LOGIN_URL)
+  assert(table.concat(world.registers, ",") == "none,followup,none,none,followup", table.concat(world.registers, ","))
+end
+
+--- Followups that keep failing are asked again with waits that grow, and
+--- `start` fails once its limit passes, saying why.
+local function test_failing_followups_back_off_until_the_limit()
+  local world = new_world()
+  world.lost_followups = 1000
+  Poll.run(function()
+    local opts = options(world, "a", 1, { auth_key = "", on_login_url = function(_: string) end })
+    local node, why = Tailnet.start(opts, Clock.seconds(4))
+    assert(node == nil and why.message:find("connection is closed", 1, true) ~= nil, tostring(why))
+  end)
+  -- Waits of 1 s then 2 s: two asks, each followed by a followup.
+  assert(table.concat(world.registers, ",") == "none,followup,none,followup,none,followup",
+    table.concat(world.registers, ","))
+end
+
+--- A followup control refuses ends the login at once: it is not asked
+--- again.
+local function test_a_refused_followup_is_not_asked_again()
+  local world = new_world()
+  world.refused_followups = 1
+  Poll.run(function()
+    local opts = options(world, "a", 1, { auth_key = "", on_login_url = function(_: string) end })
+    local node, why = Tailnet.start(opts, WAIT)
+    assert(node == nil and why.message:find("403", 1, true) ~= nil, tostring(why))
+  end)
   assert(table.concat(world.registers, ",") == "none,followup", table.concat(world.registers, ","))
 end
 

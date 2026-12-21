@@ -549,13 +549,15 @@ local function body_of(response: H2.Response, most: integer): (string) | (nil, F
   return table.concat(parts)
 end
 
---- The refusal of a response whose status is not 200.
+--- The failure of a request control answered with `response`'s status,
+--- other than 200: of kind "library", its `code` the status.
 local function status_refusal(what: string, response: H2.Response): Failure
   local body = body_of(response, BODY_MOST) or ""
   local _, _ = response:close()
   local words = String.trim(body):sub(1, 200)
   local removed = if response.status == 404 then " (control no longer knows the node)" else "" end
-  return refuse(("%s answered %d%s: %s"):format(what, response.status, removed, words))
+  return Failure.coded(("tailnet.control: %s answered %d%s: %s"):format(what, response.status, removed, words),
+    response.status)
 end
 
 --- The Hostinfo of `hostname` and `extra`.
