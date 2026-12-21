@@ -194,6 +194,11 @@ local record Options
   --- connection ends in 10 minutes and an idle one sends a probe a
   --- minute; 0 for none. Raises for less than 0.
   keepalive_ns?: integer
+  --- Whether TCP offers and takes selective acknowledgments (RFC 2018),
+  --- which recover several segments lost from a window in one round
+  --- trip: true by default; false for a stack whose peers see none, as
+  --- one without them.
+  sack?: boolean
 end
 
 --- What [`Stack.listen`] takes.
@@ -1364,7 +1369,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
     options = {
       receive_bytes = receive_bytes, send_bytes = send_bytes, mss = mtu - 40,
       time_wait_ns = opts.time_wait_ns or Clock.seconds(1), min_rto_ns = opts.min_rto_ns or Clock.ms(200),
-      delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40), keepalive_ns = keepalive_ns,
+      delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40), keepalive_ns = keepalive_ns, sack = opts.sack ~= false,
     },
     draw = draw, secret = secret, out = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
     listeners = {}, bound = {}, held = {}, sockets = {}, timers = {}, timers_size = 0, timers_kept = 0, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = { set = {} }, timer = nil, planned = nil, closed = false,

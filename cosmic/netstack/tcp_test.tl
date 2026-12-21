@@ -1,7 +1,7 @@
 --- Two stacks wired back to back through a [`Wire`] that carries their
---- packets one at a time, loses, repeats and reorders them as a seeded
---- source says, and moves a clock of its own only when nothing is in
---- flight: TCP's handshake, transfer, closes, resets, recovery from loss
+--- packets one at a time, delays, loses, repeats and reorders them as a
+--- seeded source says, and moves a clock of its own only when nothing
+--- is due: TCP's handshake, transfer, closes, resets, recovery from loss
 --- and from a shut window, all on a clock the test controls.
 
 local Bench = require("cosmic.bench")
@@ -23,6 +23,8 @@ local B6 <const> = "fd7a:115c:a1e0::2"
 local record Flight
   to: Netstack.Stack
   bytes: string
+  --- When it arrives.
+  at: integer
 end
 
 --- What a wire does to the packets it carries, each a chance from 0 to 1.
@@ -30,6 +32,8 @@ local record Faults
   loss?: number
   duplicate?: number
   reorder?: number
+  --- How long each packet takes, one way; none by default.
+  delay_ns?: integer
   --- Drops a packet where it returns true, before any chance.
   mut drop?: function(from_a: boolean, bytes: string): boolean
 end
@@ -41,6 +45,9 @@ local record Sizes
   send_bytes?: integer
   time_wait_limit?: integer
   keepalive_ns?: integer
+  --- Whether A offers SACK, and B where `sack_b` is not nil.
+  sack?: boolean
+  sack_b?: boolean
 end
 
 local record Wire
@@ -58,15 +65,15 @@ end
 local function wire(faults?: Faults, opts?: Sizes): Wire
   local clock: mut {integer} = { 1000000000 }
   local o = opts or {}
-  local function made(v4: string, v6: string, seed: integer): Netstack.Stack
+  local function made(v4: string, v6: string, seed: integer, sack?: boolean): Netstack.Stack
     return assert(Netstack.new({
       addresses = { v4, v6 }, seed = seed, clock = function(): integer return clock[1]! end,
       receive_bytes = o.receive_bytes, send_bytes = o.send_bytes, time_wait_limit = o.time_wait_limit,
-      keepalive_ns = o.keepalive_ns,
+      keepalive_ns = o.keepalive_ns, sack = sack,
     }))
   end
   local w: Wire = {
-    a = made(A4, A6, 1), b = made(B4, B6, 2), clock = clock, flight = {}, draw = Rand.new(7),
+    a = made(A4, A6, 1, o.sack), b = made(B4, B6, 2, if o.sack_b ~= nil then o.sack_b else o.sack end), clock = clock, flight = {}, draw = Rand.new(7),
     faults = faults or {}, delivered = 0,
   }
   return w
@@ -91,22 +98,24 @@ local function collect(w: Wire)
       elseif f.loss ~= nil and w.draw:float() < f.loss then
         -- lost
       else
-        w.flight[#w.flight + 1] = { to = to, bytes = bytes }
+        local at = w.clock[1]! + (f.delay_ns or 0)
+        w.flight[#w.flight + 1] = { to = to, bytes = bytes, at = at }
         if f.duplicate ~= nil and w.draw:float() < f.duplicate then
-          w.flight[#w.flight + 1] = { to = to, bytes = bytes }
+          w.flight[#w.flight + 1] = { to = to, bytes = bytes, at = at }
         end
       end
     end
   end
 end
 
---- Carries packets, and moves the clock to the next timer when none is
---- in flight, until `done` holds or `steps` run out: whether it held.
+--- Carries packets, and moves the clock to the next arrival or timer
+--- when none is due, until `done` holds or `steps` run out: whether it held.
 local function pump(w: Wire, done: function(): boolean, steps?: integer): boolean
   for _ = 1, steps or 2000000 do
     if done() then return true end
     collect(w)
-    if #w.flight > 0 then
+    -- Every packet takes the same time, so the first is due first.
+    if #w.flight > 0 and w.flight[1]!.at <= w.clock[1]! then
       local at = 1
       local reorder = w.faults.reorder
       if reorder ~= nil and #w.flight > 1 and w.draw:float() < reorder then
@@ -119,6 +128,8 @@ local function pump(w: Wire, done: function(): boolean, steps?: integer): boolea
       local da, db = w.a:deadline(), w.b:deadline()
       local next_at: integer? = da
       if db ~= nil and (next_at == nil or db < next_at) then next_at = db end
+      local first = w.flight[1]
+      if first ~= nil and (next_at == nil or first.at < next_at) then next_at = first.at end
       if next_at == nil then return done() end
       advance(w, next_at)
       w.a:tick()
@@ -369,8 +380,8 @@ end
 local function test_a_lost_syn_is_sent_again()
   local dropped = 0
   local w = wire({ drop = function(from_a: boolean, bytes: string): boolean
-    -- The first two SYNs from A.
-    if from_a and dropped < 2 and #bytes == 20 + 20 + 8 then
+    -- The first two SYNs from A: MSS, window scale and SACK-permitted.
+    if from_a and dropped < 2 and #bytes == 20 + 20 + 12 then
       dropped = dropped + 1
       return true
     end
@@ -1222,4 +1233,167 @@ local function test_no_keepalive_leaves_a_quiet_connection_without_timers()
   assert(pump(w, function(): boolean return false end, 100) == false)
   assert(w.a:deadline() == nil and w.b:deadline() == nil)
   assert(only_tcb(w.a).state == "ESTABLISHED")
+end
+
+--- The SACK option's blocks of segment `s`, as pairs of offsets from
+--- `base`.
+local function blocks(s: tcp.Segment, base: integer): {{integer}}
+  local all: mut {{integer}} = {}
+  local edges = s.sacks or {}
+  for i = 1, #edges - 1, 2 do
+    all[#all + 1] = { (edges[i]! - base) & 0xffffffff, (edges[i + 1]! - base) & 0xffffffff }
+  end
+  return all
+end
+
+local function test_a_receiver_reports_what_it_holds_past_a_gap()
+  local b = assert(Netstack.new({ addresses = { B4 }, seed = 2 }))
+  local listener = assert(b:listen(80))
+  b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, "", string.pack(">BBI2BBBB", 2, 4, 1460, 1, 1, 4, 2)))
+  local synack = segments(b:packets())[1]!
+  assert(synack.sack_permitted == true, "a SYN-ACK answers SACK-permitted with its own")
+  b:input(raw(A4, B4, 5000, 80, 1001, synack.seq + 1, tcp.ACK, 65535, ""))
+  local _ = assert(listener:accept(0))
+  local ack = synack.seq + 1
+  local data = payload(6000, 20)
+  -- Three pieces past gaps, the middle one last.
+  for _, from in ipairs({ 1000, 5000, 3000 }) do
+    b:input(raw(A4, B4, 5000, 80, 1001 + from, ack, tcp.ACK, 65535, data:sub(from + 1, from + 1000)))
+  end
+  local acks = segments(b:packets())
+  local last = acks[#acks]!
+  assert(last.ack == 1001, "the gap holds the cumulative ACK")
+  local got = blocks(last, 1001)
+  assert(#got == 3, tostring(#got))
+  -- The block of the segment that came last first, then the highest.
+  assert(got[1]![1] == 3000 and got[1]![2] == 4000)
+  assert(got[2]![1] == 5000 and got[2]![2] == 6000)
+  assert(got[3]![1] == 1000 and got[3]![2] == 2000)
+  -- A piece that joins two ranges makes them one block.
+  b:input(raw(A4, B4, 5000, 80, 1001 + 2000, ack, tcp.ACK, 65535, data:sub(2001, 3000)))
+  local joined = blocks(segments(b:packets())[1]!, 1001)
+  assert(#joined == 2 and joined[1]![1] == 1000 and joined[1]![2] == 4000, "the run the piece joined comes first")
+  -- The first gap fills: the range past the second is left.
+  b:input(raw(A4, B4, 5000, 80, 1001, ack, tcp.ACK, 65535, data:sub(1, 1000)))
+  local filled = segments(b:packets())
+  local left = blocks(filled[#filled]!, 1001)
+  assert(filled[#filled]!.ack == 1001 + 4000 and #left == 1 and left[1]![1] == 5000 and left[1]![2] == 6000)
+  -- The second fills: no block is left to report.
+  b:input(raw(A4, B4, 5000, 80, 1001 + 4000, ack, tcp.ACK, 65535, data:sub(4001, 5000)))
+  local whole = segments(b:packets())
+  assert(whole[#whole]!.ack == 1001 + 6000 and whole[#whole]!.sacks == nil)
+end
+
+local function test_no_sack_is_sent_to_a_peer_that_did_not_offer_it()
+  local b, _, seq = handshaken()
+  local tcb = only_tcb(b)
+  assert(not tcb.sack_ok)
+  b:input(raw(A4, B4, 5000, 80, seq + 2000, tcb.snd_nxt, tcp.ACK, 65535, payload(1000, 21)))
+  local acks = segments(b:packets())
+  assert(#acks == 1 and acks[1]!.sacks == nil)
+end
+
+local function test_sack_is_off_where_either_end_turns_it_off()
+  for _, sides in ipairs({ { true, true }, { false, true }, { true, false } }) do
+    local a_offers, b_offers = sides[1] == true, sides[2] == true
+    local w = wire(nil, { sack = a_offers, sack_b = b_offers })
+    local _, _ = connected(w, B4, 80)
+    local both = a_offers and b_offers
+    assert(only_tcb(w.a).sack_ok == both and only_tcb(w.b).sack_ok == both)
+  end
+end
+
+local function test_a_sender_takes_only_blocks_inside_what_it_sent()
+  local b, conn, _ = handshaken()
+  local tcb = only_tcb(b)
+  -- As though the peer had offered SACK.
+  tcb.sack_ok = true
+  assert(conn:write(payload(5000, 22)))
+  local sent = segments(b:packets())
+  assert(#sent >= 4)
+  local una = tcb.snd_una
+  local function ack_with(edges: {integer})
+    local opt = string.pack(">BBBB", 1, 1, 5, 2 + 4 * #edges)
+    for _, e in ipairs(edges) do
+      opt = opt .. string.pack(">I4", e & 0xffffffff)
+    end
+    b:input(raw(A4, B4, 5000, 80, 1001, una, tcp.ACK, 65535, "", opt))
+  end
+  -- Past what was sent, before what is acked, and backwards: none taken.
+  ack_with({ una + 9000, una + 10000, una - 500, una, una + 3000, una + 2000 })
+  assert(tcb.sacked_bytes == 0 and #tcb.sacked_at == 0)
+  -- Ranges that touch merge, and one that reaches past the top is cut.
+  ack_with({ una + 1000, una + 2000, una + 2000, una + 2500, una + 4000, una + 7000 })
+  assert(#tcb.sacked_at == 2 and tcb.sacked_at[1] == 1000 and tcb.sacked_end[1] == 2500)
+  assert(tcb.sacked_at[2] == 4000 and tcb.sacked_end[2] == 5000)
+  assert(tcb.sacked_bytes == 2500)
+  -- A cumulative ACK drops what it covers.
+  b:input(raw(A4, B4, 5000, 80, 1001, una + 1500, tcp.ACK, 65535, ""))
+  assert(#tcb.sacked_at == 2 and tcb.sacked_at[1] == 1500 and tcb.sacked_bytes == 2000)
+end
+
+--- When A, sending 300 KB to B over a wire of `delay_ns` each way, sent
+--- again each of the segments dropped once: the first's time, the
+--- last's, and how many were sent again in all.
+local function resends(sack: boolean, delay_ns: integer, lost: {integer}, twice?: {integer}): (integer, integer, integer)
+  local w = wire({ delay_ns = delay_ns }, { sack = sack })
+  local seen: mut {integer: integer} = {}
+  local first, last, again = 0, 0, 0
+  w.faults.drop = function(from_a: boolean, bytes: string): boolean
+    if not from_a or #bytes < 1000 then return false end
+    local tcb = only_tcb(w.a)
+    local index = ((string.unpack(">I4", bytes, 25) - tcb.iss - 1) & 0xffffffff) // tcb.snd_mss
+    local times = seen[index] or 0
+    seen[index] = times + 1
+    if times > 0 then
+      again = again + 1
+      if first == 0 then first = w.clock[1]! end
+      last = w.clock[1]!
+    end
+    for _, i in ipairs(lost) do
+      if i == index and times == 0 then return true end
+    end
+    for _, i in ipairs(twice or {}) do
+      if i == index and times <= 1 then return true end
+    end
+    return false
+  end
+  local client, server = connected(w, B4, 80)
+  local data = payload(300000, 23)
+  assert(transfer(w, client, w.a, server, data) == data)
+  return first, last, again
+end
+
+local function test_sack_sends_several_holes_of_a_window_again_in_one_round_trip()
+  local rtt = Clock.ms(40)
+  local lost = { 40, 44, 48, 52, 56 }
+  local first, last, again = resends(true, rtt // 2, lost)
+  assert(again == #lost, "each lost segment is sent again once: " .. tostring(again))
+  assert(last - first <= rtt, "within a round trip: " .. tostring(last - first))
+  -- Without SACK, NewReno sends one again a round trip.
+  first, last, again = resends(false, rtt // 2, lost)
+  assert(again == #lost and last - first >= 4 * rtt, tostring(last - first))
+end
+
+local function test_after_a_timeout_what_the_peer_holds_is_not_sent_again()
+  -- Three holes, the first two lost again when sent again: the timer
+  -- fires, and what the peer holds between the holes is skipped.
+  local _, _, again = resends(true, Clock.ms(20), { 80 }, { 40, 60 })
+  -- 40 and 60 three times, 80 twice, and nothing else.
+  assert(again == 2 + 2 + 1, tostring(again))
+end
+
+local function test_a_partial_ack_in_sack_recovery_sends_the_next_hole_before_the_timer()
+  -- A hole, three segments the peer holds, then a tail of holes past
+  -- which nothing draws SACKs: the partial ACK of the first hole sent
+  -- again says the tail is lost too, and it goes at once, not after
+  -- the timer (200 ms at least).
+  local segs = 300000 // 1240
+  local lost: mut {integer} = { segs - 12 }
+  for i = segs - 8, segs do
+    lost[#lost + 1] = i
+  end
+  local first, last, again = resends(true, Clock.ms(5), lost)
+  assert(again == #lost, tostring(again))
+  assert(last - first < Clock.ms(200), tostring(last - first))
 end

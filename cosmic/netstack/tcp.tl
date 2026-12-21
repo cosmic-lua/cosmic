@@ -9,7 +9,9 @@
 --- open, MSS and window scale options, a sliding window both ways with
 --- flow control and zero-window probes, retransmission on a timer
 --- (RFC 6298) and on three duplicate ACKs, NewReno's congestion control
---- (RFC 6582), out-of-order segments held until the gap fills, every
+--- (RFC 6582), selective acknowledgments both ways (RFC 2018) with
+--- their loss recovery (RFC 6675) where the peer takes them,
+--- out-of-order segments held until the gap fills, every
 --- close order (a simultaneous one included) and a short TIME_WAIT,
 --- resets checked as RFC 5961 says, and keepalive probes (RFC 9293
 --- 3.8.4) that end a connection whose peer went silent.
@@ -17,10 +19,6 @@
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 
--- TODO: selective acknowledgments (RFC 2018, RFC 6675), which recover
--- several losses in a window in one round trip where NewReno takes one
--- round trip a loss, and a timeout where the window is small; waits on
--- measuring a lossy tailnet path that needs it.
 local FIN <const> = 0x01
 local SYN <const> = 0x02
 local RST <const> = 0x04
@@ -64,6 +62,9 @@ local KEEPALIVE_PROBES <const> = 9
 --- keeps its window shut would otherwise hold it, and what it has left
 --- to send, for good.
 local MAX_ORPHAN_PROBES <const> = 8
+--- The most SACK blocks a segment carries: four fill 34 of a header's
+--- 40 bytes of options (RFC 2018 3).
+local MAX_SACK_BLOCKS <const> = 4
 --- The largest window scale (RFC 7323 2.3).
 local MAX_SCALE <const> = 14
 --- A peer's MSS where its SYN gives none (RFC 9293 3.7.1), by family.
@@ -110,6 +111,11 @@ local record Segment
   mss?: integer
   --- The window scale option, on a SYN that has one.
   scale?: integer
+  --- Whether a SYN has the SACK-permitted option.
+  sack_permitted?: boolean
+  --- The SACK option's blocks, left and right edges in turn, on a
+  --- segment that has one.
+  sacks?: {integer}
 end
 
 --- What a Tcb needs of its stack.
@@ -150,6 +156,8 @@ local record Options
   --- How long a connection is quiet before a keepalive probe, and
   --- between probes; 0 for none.
   keepalive_ns: integer
+  --- Whether a connection offers and takes selective acknowledgments.
+  sack: boolean
 end
 
 --- The segment's header and options, `data` not in it but beside it, from `source_port`
@@ -223,6 +231,22 @@ local class Tcb
   mut rcv_scale: integer
   --- Whether both ends sent the window scale option.
   mut scaling: boolean
+  --- Whether this end offers selective acknowledgments, and whether
+  --- both ends do.
+  sack_offered: boolean
+  mut sack_ok: boolean
+  --- The sender's scoreboard (RFC 6675 3): the ranges past `una_at`
+  --- the peer said it holds, as stream offsets, sorted and apart, and
+  --- the bytes in them all.
+  mut sacked_at: mut {integer}
+  mut sacked_end: mut {integer}
+  mut sacked_bytes: integer
+  --- In SACK recovery, the stream offset below which every hole was
+  --- sent again (RFC 6675's HighRxt).
+  mut high_rxt: integer
+  --- In SACK recovery, once a partial ACK came, the stream offset
+  --- below which every byte the peer does not hold is lost.
+  mut lost_floor: integer
   --- Congestion control.
   mut cwnd: integer
   mut ssthresh: integer
@@ -269,6 +293,9 @@ local class Tcb
   mut ooo_data: mut {string}
   mut ooo_bytes: integer
   mut ooo_fin?: integer
+  --- Where the out-of-order segment that came last starts: its SACK
+  --- block goes first (RFC 2018 4).
+  mut ooo_last: integer
   --- Set once the peer's FIN is in order: a read past the data ends.
   mut fin_received: boolean
   --- Set once the reader has shut reading: what comes is dropped.
@@ -357,13 +384,56 @@ local class Tcb
       field = math.min(self.receive_bytes, MAX_WINDOW)
     end
     local o = options or ""
+    if flags & ACK ~= 0 and flags & (SYN | RST) == 0 and self.sack_ok and #self.ooo_at > 0 then
+      o = self:sack_option(#data)
+    end
     self.link.emit(self.source, self.destination, header(self.source, self.destination, self.source_port,
       self.destination_port, seq, ack, flags, field, o, data), data)
   end
 
-  --- The SYN's options: MSS, and the window scale this end takes.
+  --- The SYN's options: MSS, the window scale this end takes, and
+  --- SACK-permitted where this end offers it, and on a SYN-ACK only
+  --- where the peer's SYN did (RFC 2018 2).
   function syn_options(self): string
-    return string.pack(">BBI2BBBB", 2, 4, self.rcv_mss, 1, 3, 3, self.rcv_scale)
+    local o = string.pack(">BBI2BBBB", 2, 4, self.rcv_mss, 1, 3, 3, self.rcv_scale)
+    if self.sack_offered and (self.state == "SYN-SENT" or self.sack_ok) then o = o .. "\1\1\4\2" end
+    return o
+  end
+
+  --- The SACK option for the out-of-order data held (RFC 2018 4): the
+  --- block of the segment that came last first, then the rest from the
+  --- highest down, as many as fit beside `data_bytes` of data in an MSS.
+  function sack_option(self, data_bytes: integer): string
+    local most = MAX_SACK_BLOCKS
+    if data_bytes > 0 then most = math.min(most, (self.snd_mss - data_bytes - 4) // 8) end
+    if most <= 0 then return "" end
+    -- The held segments' runs, each a block.
+    local starts, held = self.ooo_at, self.ooo_data
+    local run_at: mut {integer} = {}
+    local run_end: mut {integer} = {}
+    local first = 0
+    for i = 1, #starts do
+      local at = starts[i]!
+      local n = #run_end
+      if n >= 1 and n <= #run_end and run_end[n]! == at then
+        run_end[n] = at + #held[i]!
+      else
+        run_at[#run_at + 1] = at
+        run_end[#run_end + 1] = at + #held[i]!
+      end
+      if at == self.ooo_last then first = #run_end end
+    end
+    local order: mut {integer} = {}
+    if first > 0 then order[1] = first end
+    for i = #run_at, 1, -1 do
+      if i ~= first and #order < most then order[#order + 1] = i end
+    end
+    local parts: mut {string} = { string.pack(">BBBB", 1, 1, 5, 2 + 8 * #order) }
+    for _, i in ipairs(order) do
+      parts[#parts + 1] = string.pack(">I4I4", add(self.rcv_nxt, run_at[i]! - self.rcv_at),
+        add(self.rcv_nxt, run_end[i]! - self.rcv_at))
+    end
+    return table.concat(parts)
   end
 
   --- The stream offset `snd_nxt` is at.
@@ -439,8 +509,16 @@ local class Tcb
       if self.ack_now and state == "TIME-WAIT" then self:emit(self.snd_nxt, ACK, "") end
       return
     end
+    local sacking = self.sack_ok and self.recovering
+    if sacking then self:sack_output(now, false) end
     while true do
       local at = self:nxt_at()
+      -- What the peer holds is not sent again, after a timeout.
+      local skip, bound = self:sacked_from(at)
+      if skip > 0 then
+        self.snd_nxt = add(self.snd_nxt, skip)
+        at = at + skip
+      end
       local unsent = self.written - at
       if unsent < 0 then break end
       local flight = diff(self.snd_nxt, self.snd_una)
@@ -448,8 +526,11 @@ local class Tcb
       -- ACKs lets one more segment go, so a small window still draws
       -- the three that start a fast retransmit.
       local extra = if self.recovering then 0 else math.min(self.dupacks, 2) * self.snd_mss end
-      local wnd = math.min(self.snd_wnd, self.cwnd + extra)
-      local n = math.min(unsent, self.snd_mss, wnd - flight)
+      local room = math.min(self.snd_wnd - flight, self.cwnd + extra - flight)
+      if sacking then
+        room = math.min(self.snd_wnd - flight, self.cwnd - self:pipe(self:lost_edge()))
+      end
+      local n = math.min(unsent, self.snd_mss, room, bound - at)
       if unsent > 0 then
         if n < self.snd_mss and n < unsent then
           if self.cwnd + extra <= self.snd_wnd then self.limited_at = self.snd_max end
@@ -458,7 +539,7 @@ local class Tcb
         -- A segment shorter than an MSS waits while one is in flight,
         -- unless it ends what was written or the peer's window is that
         -- small (sender-side silly window avoidance).
-        if n < self.snd_mss and n < unsent and flight > 0 and n < self.max_snd_wnd // 2 then
+        if n < self.snd_mss and n < unsent and n < bound - at and flight > 0 and n < self.max_snd_wnd // 2 then
           break
         end
       elseif not self.fin_queued then
@@ -546,6 +627,189 @@ local class Tcb
     self.rto = math.min(math.max(self.srtt + math.max(GRANULARITY, 4 * self.rttvar), self.min_rto), MAX_RTO)
   end
 
+  --- The stream offset `snd_max` is at.
+  function max_at(self): integer
+    return self.una_at + diff(self.snd_max, self.snd_una)
+  end
+
+  --- Takes the SACK blocks `sacks` into the scoreboard: those inside
+  --- what was sent and past what is acked, merged with what it holds.
+  function take_sacks(self, sacks: {integer})
+    local top = self:max_at()
+    for i = 1, #sacks - 1, 2 do
+      local left = self.una_at + diff(sacks[i]!, self.snd_una)
+      local right = self.una_at + diff(sacks[i + 1]!, self.snd_una)
+      if left < self.una_at then left = self.una_at end
+      if right > top then right = top end
+      if right > self.written then right = self.written end
+      if left < right then self:mark_sacked(left, right) end
+    end
+  end
+
+  --- Adds the range from `left` to `right` to the scoreboard.
+  function mark_sacked(self, left: integer, right: integer)
+    local at, ends = self.sacked_at, self.sacked_end
+    -- The first range that ends at `left` or past it.
+    local i = 1
+    while i <= #at and ends[i]! < left do i = i + 1 end
+    -- Those it touches merge into it.
+    local j = i
+    while j <= #at and at[j]! <= right do
+      if at[j]! < left then left = at[j]! end
+      if ends[j]! > right then right = ends[j]! end
+      j = j + 1
+    end
+    -- No more ranges than the send buffer has segments: a peer that
+    -- reports more scattered ones is lying, and what is past them is
+    -- dropped, for a later ACK or the timer.
+    if j == i and #at >= self.send_bytes // self.snd_mss + 1 then return end
+    for _ = i, j - 1 do
+      self.sacked_bytes = self.sacked_bytes - (ends[i]! - at[i]!)
+      table.remove(at, i)
+      table.remove(ends, i)
+    end
+    table.insert(at, i, left)
+    table.insert(ends, i, right)
+    self.sacked_bytes = self.sacked_bytes + right - left
+  end
+
+  --- Drops from the scoreboard what is acked now, below `una_at`.
+  function prune_sacked(self)
+    local at, ends = self.sacked_at, self.sacked_end
+    local una = self.una_at
+    local gone = 0
+    while gone < #at and ends[gone + 1]! <= una do
+      gone = gone + 1
+      self.sacked_bytes = self.sacked_bytes - (ends[gone]! - at[gone]!)
+    end
+    if gone > 0 then
+      local keep_at: mut {integer} = {}
+      local keep_end: mut {integer} = {}
+      for k = gone + 1, #at do
+        keep_at[#keep_at + 1] = at[k]!
+        keep_end[#keep_end + 1] = ends[k]!
+      end
+      self.sacked_at, self.sacked_end = keep_at, keep_end
+      at = keep_at
+    end
+    if #at > 0 and at[1]! < una then
+      self.sacked_bytes = self.sacked_bytes - (una - at[1]!)
+      at[1] = una
+    end
+  end
+
+  --- How far past `at` the scoreboard's range that holds it reaches (0
+  --- where none does), and where the next range past that starts.
+  function sacked_from(self, at: integer): (integer, integer)
+    local starts, ends = self.sacked_at, self.sacked_end
+    local skip = 0
+    for i = 1, #starts do
+      local a, e = starts[i]!, ends[i]!
+      if a > at + skip then return skip, a end
+      if e > at + skip then skip = e - at end
+    end
+    return skip, math.maxinteger
+  end
+
+  --- Forgets the scoreboard, as a timeout does (RFC 2018 8): the peer
+  --- may have dropped what it said it held.
+  function clear_sacked(self)
+    self.sacked_at, self.sacked_end, self.sacked_bytes = {}, {}, 0
+  end
+
+  --- The bytes from `left` to `right` the peer has not said it holds.
+  function unsacked(self, left: integer, right: integer): integer
+    if left >= right then return 0 end
+    local n = right - left
+    local at, ends = self.sacked_at, self.sacked_end
+    for i = 1, #at do
+      local a, e = at[i]!, ends[i]!
+      if a >= right then break end
+      if e > left then n = n - (math.min(e, right) - math.max(a, left)) end
+    end
+    return n
+  end
+
+  --- The offset below which what the peer has not said it holds is
+  --- lost (RFC 6675 IsLost): more than two segments' bytes, or three
+  --- ranges, held past it. In recovery the first unacked byte is lost
+  --- too, as a partial ACK says.
+  function lost_edge(self): integer
+    local at, ends = self.sacked_at, self.sacked_end
+    local edge = self.una_at
+    local bytes = 0
+    for i = #at, 1, -1 do
+      bytes = bytes + ends[i]! - at[i]!
+      if bytes > 2 * self.snd_mss or #at - i + 1 >= 3 then
+        edge = at[i]!
+        break
+      end
+    end
+    if self.recovering then edge = math.max(edge, self.una_at + 1, self.lost_floor) end
+    return edge
+  end
+
+  --- The bytes in flight in SACK recovery (RFC 6675 SetPipe): those
+  --- not held by the peer and not lost, and again those sent again.
+  function pipe(self, edge: integer): integer
+    local top = self:max_at()
+    local lo = math.max(edge, self.una_at)
+    return self:unsacked(lo, top) + self:unsacked(self.una_at, math.min(self.high_rxt, top))
+  end
+
+  --- The next hole to send again in SACK recovery (RFC 6675 NextSeg
+  --- (1)): its offset and length, the length 0 for none.
+  function next_hole(self, edge: integer): (integer, integer)
+    local at, ends = self.sacked_at, self.sacked_end
+    local x = math.max(self.high_rxt, self.una_at)
+    for i = 1, #at + 1 do
+      if x >= edge or x >= self.written then return x, 0 end
+      local a = at[i] or self:max_at()
+      if x < a then
+        -- A hole shorter than a quarter segment goes with what the
+        -- peer holds after it, so that scattered SACKs draw no flood
+        -- of tiny segments.
+        local whole = math.min(self.snd_mss, self.written - x)
+        if a - x >= whole // 4 then whole = math.min(whole, a - x) end
+        return x, whole
+      end
+      if ends[i]! > x then x = ends[i]! end
+    end
+    return x, 0
+  end
+
+  --- Sends holes again, then new data, while the congestion window
+  --- holds more than the pipe (RFC 6675 5 (C)); the first hole goes
+  --- whatever the window where `first`, as entering recovery sends it.
+  function sack_output(self, now: integer, first: boolean)
+    if self.snd_wnd == 0 then return end
+    local mss = self.snd_mss
+    local edge = self:lost_edge()
+    local forced = first
+    while forced or self.cwnd - self:pipe(edge) >= mss do
+      local x, n = self:next_hole(edge)
+      if n <= 0 then break end
+      self:transmit(x, n)
+      self.high_rxt = x + n
+      self:start_rto(now)
+      forced = false
+    end
+  end
+
+  --- Enters SACK loss recovery (RFC 6675 5): halves the window and
+  --- sends the first hole again.
+  function enter_sack_recovery(self, now: integer)
+    local flight = diff(self.snd_max, self.snd_una)
+    self.ssthresh = math.max(flight // 2, 2 * self.snd_mss)
+    self.cwnd = self.ssthresh
+    self.recover = self.snd_max
+    self.recovering = true
+    self.timing = false
+    self.high_rxt = self.una_at
+    self.lost_floor = 0
+    self:sack_output(now, true)
+  end
+
   --- Drops the chunks of `send` the peer has acked, up to `una_at`.
   function drop_acked(self)
     local upto = math.min(self.una_at, self.written)
@@ -562,7 +826,8 @@ local class Tcb
   --- Takes an ACK of `ack` with `window` (the field, unscaled), from a
   --- segment at `seq` carrying `length` sequence numbers. False where
   --- the segment is to be dropped.
-  function take_ack(self, seq: integer, ack: integer, field: integer, length: integer, now: integer): boolean
+  function take_ack(self, seq: integer, ack: integer, field: integer, length: integer, now: integer,
+                    sacks?: {integer}): boolean
     if diff(ack, self.snd_max) > 0 then
       -- An ACK of what was never sent.
       self.ack_now = true
@@ -594,6 +859,7 @@ local class Tcb
       self.snd_una = ack
       if diff(self.snd_nxt, ack) < 0 then self.snd_nxt = ack end
       self:drop_acked()
+      self:prune_sacked()
       if self.timing and diff(ack, self.rtt_seq) >= 0 then
         self.timing = false
         self:sample(now - self.rtt_at)
@@ -601,9 +867,21 @@ local class Tcb
       self.retries = 0
       if self.recovering then
         if diff(ack, self.recover) >= 0 then
-          -- A full ACK ends recovery (RFC 6582 3.2 step 3).
+          -- A full ACK ends recovery (RFC 6582 3.2 step 3, RFC 6675 5).
           self.recovering = false
-          self.cwnd = math.min(self.ssthresh, math.max(flight - acked, 0) + mss)
+          if self.sack_ok then
+            self.cwnd = self.ssthresh
+          else
+            self.cwnd = math.min(self.ssthresh, math.max(flight - acked, 0) + mss)
+          end
+        elseif self.sack_ok then
+          -- A partial ACK in SACK recovery: a segment sent again came,
+          -- so what was sent before it, before recovery began, and has
+          -- not come is lost, as RACK reasons (RFC 8985 3.2). A tail
+          -- of holes past which nothing came draws no SACK to say so,
+          -- and would wait for the timer. The window stays.
+          self.lost_floor = self.una_at + diff(self.recover, self.snd_una)
+          if self.high_rxt < self.una_at then self.high_rxt = self.una_at end
         else
           -- A partial ACK: the next hole is lost too.
           local at = self.una_at
@@ -637,7 +915,9 @@ local class Tcb
       -- window update, and counting those resends what was never lost
       -- and halves cwnd each time a reader catches up.
       self.dupacks = self.dupacks + 1
-      if self.dupacks == 3 and not self.recovering then
+      if self.sack_ok then
+        -- Below: the scoreboard decides.
+      elseif self.dupacks == 3 and not self.recovering then
         -- Fast retransmit (RFC 5681 3.2, RFC 6582 3.2).
         local flight = diff(self.snd_max, self.snd_una)
         self.ssthresh = math.max(flight // 2, 2 * mss)
@@ -651,6 +931,16 @@ local class Tcb
         self.cwnd = self.ssthresh + 3 * mss
       elseif self.dupacks > 3 and self.recovering then
         self.cwnd = self.cwnd + mss
+      end
+    end
+    if self.sack_ok and acked >= 0 and self.una_at >= 0 then
+      if sacks ~= nil then self:take_sacks(sacks) end
+      -- Loss recovery starts on three duplicate ACKs or once the
+      -- scoreboard says the first unacked byte is lost (RFC 6675 5),
+      -- not again for what was sent before an earlier one began.
+      if not self.recovering and self.snd_una ~= self.snd_max and diff(self.snd_una, self.recover) >= 0 and
+          (self.dupacks >= 3 or self:lost_edge() > self.una_at) then
+        self:enter_sack_recovery(now)
       end
     end
     return true
@@ -744,6 +1034,7 @@ local class Tcb
     table.insert(starts, i, at)
     table.insert(held, i, data)
     self.ooo_bytes = self.ooo_bytes + #data
+    self.ooo_last = at
   end
 
   --- Moves the held segments the in-order data now reaches.
@@ -883,7 +1174,7 @@ local class Tcb
       state = "ESTABLISHED"
       self:start_keepalive(now)
     end
-    if not self:take_ack(s.seq, s.ack, s.window, length, now) then
+    if not self:take_ack(s.seq, s.ack, s.window, length, now, s.sacks) then
       self:output(now)
       return
     end
@@ -986,6 +1277,7 @@ local class Tcb
       self.snd_scale = 0
     end
     self.cwnd = 10 * self.snd_mss
+    self.sack_ok = self.sack_offered and s.sack_permitted == true
   end
 
   --- The earliest timer running, or nil.
@@ -1077,6 +1369,7 @@ local class Tcb
         self.recover = self.snd_max
         self.dupacks = 0
         self.timing = false
+        self:clear_sacked()
         self.rto = math.min(self.rto * 2, MAX_RTO)
         self.snd_nxt = self.snd_una
         if self.una_at < 0 then self.snd_nxt = self.iss end
@@ -1251,11 +1544,13 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     max_snd_wnd = 0, una_at = -1, written = 0, send = {}, send_at = {}, send_first = 1, send_last = 0,
     send_cursor = 1, send_bytes = opts.send_bytes, fin_queued = false, snd_mss = default,
     rcv_mss = opts.mss - (if #source == 16 then 20 else 0 end),
-    snd_scale = 0, rcv_scale = scale, scaling = false, cwnd = 10 * default, ssthresh = math.maxinteger, limited_at = iss, avoided = 0,
+    snd_scale = 0, rcv_scale = scale, scaling = false, sack_offered = opts.sack, sack_ok = false, sacked_at = {},
+    sacked_end = {}, sacked_bytes = 0, high_rxt = 0, lost_floor = 0, cwnd = 10 * default, ssthresh = math.maxinteger,
+    limited_at = iss, avoided = 0,
     dupacks = 0, recovering = false, recover = iss, srtt = 0, rttvar = 0, rto = INITIAL_RTO,
     min_rto = opts.min_rto_ns, retries = 0, timing = false, rtt_seq = 0, rtt_at = 0,
     irs = 0, rcv_nxt = 0, rcv_adv = 0, rcv_at = 0, recv = {}, recv_first = 1, recv_last = 0, recv_skip = 0,
-    recv_len = 0, receive_bytes = opts.receive_bytes, ooo_at = {}, ooo_data = {}, ooo_bytes = 0, ooo_fin = nil,
+    recv_len = 0, receive_bytes = opts.receive_bytes, ooo_at = {}, ooo_data = {}, ooo_bytes = 0, ooo_fin = nil, ooo_last = -1,
     fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
     rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, keep_at = nil, heard_at = 0, probes = 0,
     keepalive = opts.keepalive_ns, wait_since = 0, persist_backoff = 0,
@@ -1303,6 +1598,8 @@ function tcp.parse(bytes: string, first?: integer, last?: integer): (Segment) | 
   if hlen < 20 or hlen > n then return nil, "a TCP header length that does not fit" end
   local mss: integer? = nil
   local scale: integer? = nil
+  local sack_permitted = false
+  local sacks: {integer}? = nil
   local at = base + 21
   local head_end = base + hlen
   while at <= head_end do
@@ -1318,6 +1615,14 @@ function tcp.parse(bytes: string, first?: integer, last?: integer): (Segment) | 
         mss = string.unpack(">I2", bytes, at + 2)
       elseif kind == 3 and len == 3 then
         scale = string.byte(bytes, at + 2)!
+      elseif kind == 4 and len == 2 then
+        sack_permitted = true
+      elseif kind == 5 and len >= 10 and (len - 2) % 8 == 0 then
+        local edges: mut {integer} = {}
+        for b = at + 2, at + len - 1, 4 do
+          edges[#edges + 1] = string.unpack(">I4", bytes, b)
+        end
+        sacks = edges
       end
       at = at + len
     end
@@ -1325,6 +1630,7 @@ function tcp.parse(bytes: string, first?: integer, last?: integer): (Segment) | 
   return {
     source_port = source_port, destination_port = destination_port, seq = seq, ack = ack, flags = flags,
     window = window, data = bytes:sub(head_end + 1, stop), mss = mss, scale = scale,
+    sack_permitted = sack_permitted, sacks = sacks,
   }
 end
 
