@@ -444,7 +444,9 @@ static int config_new (lua_State *L, bool client, int pairs_arg, int count,
     push_error(L, "configuring");
     return 2;
   }
-  /* No resumption, as before: a session is made whole each time. */
+  /* No resumption, by choice: each session runs the full handshake.
+   * doc/design.md says why, and what it costs: ~5% of the server's
+   * handshake CPU with a P-256 certificate. */
   SSL_CTX_set_options(c->ctx, SSL_OP_NO_TICKET);
   SSL_CTX_set_session_cache_mode(c->ctx, SSL_SESS_CACHE_OFF);
   /* A write takes what one record holds, and is called again with the
