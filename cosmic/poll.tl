@@ -149,6 +149,9 @@ Poll.INTERRUPTED = "interrupted"
 --- pipe cannot tell it of a signal, as the core's own waits do.
 local SIGNAL_SLICE_MS <const> = 100
 
+--- How many emptied descriptor entries a run keeps to take again.
+local SPARE_MOST <const> = 64
+
 --- `ok` and `why` from a wait in words, as a wait returns them.
 local function answered(ok: boolean, why: string): (true) | (nil, Failure)
   if ok then return true end
@@ -308,8 +311,9 @@ end
 --- orders every pair of waits, so the rebuilt heap pops them in the same
 --- order the old one would have.
 local function compact_timers()
-  local heap, kept = running().timers, 0
-  local size = running().timer_count
+  local loop = running()
+  local heap, kept = loop.timers, 0
+  local size = loop.timer_count
   for i = 1, size do
     local w = wait_at(heap, i)
     if w.done == true then
@@ -322,8 +326,8 @@ local function compact_timers()
   for i = size, kept + 1, -1 do
     heap[i] = nil
   end
-  running().timer_count = kept
-  running().stale = 0
+  loop.timer_count = kept
+  loop.stale = 0
   for i = kept // 2, 1, -1 do
     sift_down(heap, kept, i)
   end
@@ -351,10 +355,16 @@ local function enter(w: Wait, fd: integer, mask: integer, place: integer)
   local entry = loop.watched[fd]
   if entry == nil then
     local slot = loop.slots + 1
-    entry = { slot = slot, watches = {}, count = 0, masks = {} }
+    local made = table.remove(loop.spare)
+    if made ~= nil then
+      made.slot = slot
+    else
+      made = { slot = slot, watches = {}, count = 0, masks = {} }
+    end
     loop.slots = slot
     loop.fds[slot], loop.events[slot] = fd, 0
-    loop.watched[fd] = entry
+    loop.watched[fd] = made
+    entry = made
   end
   local index = entry.count + 1
   local watch: Watch = { wait = w, fd = fd, mask = mask, place = place, index = index }
@@ -391,6 +401,12 @@ local function leave(watch: Watch)
     loop.fds[top], loop.events[top] = nil, nil
     loop.slots = top - 1
     loop.watched[fd] = nil
+    -- Emptied whole, so an enter cut short (memory refused) leaves no
+    -- mask to the descriptor that takes it next.
+    for mask in pairs(entry.masks) do
+      entry.masks[mask] = nil
+    end
+    if #loop.spare < SPARE_MOST then loop.spare[#loop.spare + 1] = entry end
     return
   end
   local left = assert(entry.masks[watch.mask], "poll: a watch's mask is counted while it is entered") - 1
@@ -451,8 +467,10 @@ local function finish(w: Wait)
     w.watches = nil
   end
   if w.in_heap == true then
-    running().stale = running().stale + 1
-    if running().stale > STALE_FLOOR and running().stale * 2 > running().timer_count then
+    local loop = running()
+    local stale = loop.stale + 1
+    loop.stale = stale
+    if stale > STALE_FLOOR and stale * 2 > loop.timer_count then
       compact_timers()
     end
   end
@@ -490,8 +508,10 @@ end
 --- waits in a loop lets the others run.
 local function park(task: State, w: Wait, timeout_ns: integer?): boolean, string
   task.parked = w
-  running().seq = running().seq + 1
-  w.seq = running().seq
+  local loop = running()
+  local seq = loop.seq + 1
+  loop.seq = seq
+  w.seq = seq
   if task.cancelled and task.shields == 0 then
     wake(w, false, Poll.CANCELLED)
   else
@@ -509,8 +529,9 @@ local function park(task: State, w: Wait, timeout_ns: integer?): boolean, string
     end
     if timeout_ns ~= nil then
       w.at, w.in_heap = Clock.monotonic_ns() + timeout_ns, true
-      running().timer_count = running().timer_count + 1
-      heap_push(running().timers, running().timer_count, w)
+      local count = loop.timer_count + 1
+      loop.timer_count = count
+      heap_push(loop.timers, count, w)
     end
   end
   task.waiting = true
@@ -662,6 +683,10 @@ local record Loop
   events: mut {integer: integer}
   mut slots: integer
   watched: mut {integer:Watched}
+  --- Entries of `watched` whose last wait left, kept to be taken again,
+  --- empty, by the next descriptor watched: a wait on a descriptor
+  --- alone, the common one, then makes no tables for it.
+  spare: mut {Watched}
   --- Time waits, a binary heap on `at` then `seq`.
   timers: mut {integer: Wait}
   --- How many slots of `timers`, from 1, hold a wait.
@@ -701,19 +726,20 @@ end
 
 --- Takes the nearest wait from the run's timers.
 local function pop_timer(): Wait
-  local heap = running().timers
-  local size = running().timer_count
+  local loop = running()
+  local heap = loop.timers
+  local size = loop.timer_count
   local top = wait_at(heap, 1)
   local last = wait_at(heap, size)
   heap[size] = nil
   size = size - 1
-  running().timer_count = size
+  loop.timer_count = size
   if size > 0 then
     heap[1] = last
     sift_down(heap, size, 1)
   end
   top.in_heap = false
-  if top.done == true then running().stale = running().stale - 1 end
+  if top.done == true then loop.stale = loop.stale - 1 end
   return top
 end
 
@@ -1077,10 +1103,11 @@ end
 --- counts, rounded up so a wait with time left never polls for none: 0
 --- while a task is ready, until the nearest time wait, or -1 for no limit.
 local function next_timeout(): integer
-  if #running().ready > 0 then return 0 end
-  while running().timer_count > 0 and wait_at(running().timers, 1).done == true do pop_timer() end
-  if running().timer_count == 0 then return -1 end
-  local left = assert(wait_at(running().timers, 1).at) - Clock.monotonic_ns()
+  local loop = running()
+  if #loop.ready > 0 then return 0 end
+  while loop.timer_count > 0 and wait_at(loop.timers, 1).done == true do pop_timer() end
+  if loop.timer_count == 0 then return -1 end
+  local left = assert(wait_at(loop.timers, 1).at) - Clock.monotonic_ns()
   if left <= 0 then return 0 end
   return math.min(Clock.ceil(left, MS), Clock.ceil(Poll.MOST_NS, MS))
 end
@@ -1259,8 +1286,10 @@ end
 
 --- Wakes every time wait whose time has come.
 local function expire()
+  local loop = running()
+  if loop.timer_count == 0 then return end
   local t = Clock.monotonic_ns()
-  while running().timer_count > 0 and (wait_at(running().timers, 1).done == true or assert(wait_at(running().timers, 1).at) <= t) do
+  while loop.timer_count > 0 and (wait_at(loop.timers, 1).done == true or assert(wait_at(loop.timers, 1).at) <= t) do
     local w = pop_timer()
     if w.done ~= true then
       if w.expiry_ok == true then wake(w, true, "") else wake(w, false, Poll.TIMEOUT) end
@@ -1269,12 +1298,13 @@ local function expire()
 end
 
 local function turn()
-  while running().live > 0 do
+  local loop = running()
+  while loop.live > 0 do
     -- One batch a turn, then the poll and the clock, so tasks woken
     -- at once -- a cancelled one waiting in a loop -- cannot hold back
     -- those waiting on a descriptor or on time.
-    local batch = running().ready
-    running().ready = {}
+    local batch = loop.ready
+    loop.ready = {}
     for _, wakened in ipairs(batch) do
       local wakened_notice = wakened.notice
       -- One killed by a task earlier in the batch is passed by.
@@ -1284,7 +1314,7 @@ local function turn()
         wakened_notice:notify_one()
       end
     end
-    if running().live == 0 then break end
+    if loop.live == 0 then break end
     poll_once(next_timeout())
     expire()
   end
@@ -1386,7 +1416,7 @@ end
 --- cannot be called from within a task.
 function Poll.run(main: function())
   if ongoing.loop ~= nil then error("poll: Poll.run is already running", 2) end
-  local loop: Loop = { tasks = {}, live = 0, ready = {}, fds = {}, events = {}, slots = 0, watched = {}, timers = {},
+  local loop: Loop = { tasks = {}, live = 0, ready = {}, fds = {}, events = {}, slots = 0, watched = {}, spare = {}, timers = {},
     timer_count = 0, stale = 0, seq = 0, tags = 0, registered = {}, tagged = {}, dirty = {}, unadded = {} }
   ongoing.loop = loop
   -- Nothing may allocate between setting `loop` and the pcall, or a
