@@ -87,7 +87,8 @@ local record McpOAuth
 
   --- Where a client keeps tokens between runs.
   record Store
-    --- The tokens kept for the endpoint `resource`, or nil.
+    --- The tokens kept for the endpoint `resource`, or nil. Tokens whose
+    --- `resource` is neither the endpoint nor its origin are not used.
     load: function(resource: string): Tokens?
     --- Keeps `tokens` for the endpoint `resource`, in place of any.
     save: function(resource: string, tokens: Tokens)
