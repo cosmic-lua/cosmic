@@ -167,57 +167,34 @@ local DENY <const>: {Deny} = {
 }
 
 local record Prefix
-  bytes: {integer}
-  bits: integer
+  prefix: Ip.Prefix
   class: string
 end
 
 local PREFIXES <const>: {Prefix} = (function(): {Prefix}
   local out: mut {Prefix} = {}
   for _, entry in ipairs(DENY) do
-    local address, bits_text = entry.cidr:match("^(.-)/(%d+)$")
-    if address == nil or bits_text == nil then
-      error("relay: the refused prefix " .. entry.cidr .. " is not address/bits")
+    local prefix = Ip.prefix(entry.cidr, { strict = true })
+    if prefix == nil or not entry.cidr:find("/", 1, true) then
+      error("relay: the refused prefix " .. entry.cidr .. " is no address/bits with none set past its bits")
     end
-    local bits = math.tointeger(tonumber(bits_text))
-    if bits == nil then
-      error("relay: the refused prefix " .. entry.cidr .. " has no whole number of bits")
-    end
-    out[#out + 1] = { bytes = assert(relay_address.parse(address)), bits = bits, class = entry.class }
+    out[#out + 1] = { prefix = prefix, class = entry.class }
   end
   return out
 end)()
 
---- Whether `b` is in `prefix`.
-local function within(b: {integer}, prefix: Prefix): boolean
-  if #b ~= #prefix.bytes then return false end
-  local whole = prefix.bits // 8
-  for i = 1, whole do
-    if b[i] ~= prefix.bytes[i] then return false end
-  end
-  local rest = prefix.bits % 8
-  if rest == 0 then return true end
-  local mask = (0xff << (8 - rest)) & 0xff
-  -- The lengths are equal and a prefix with bits left over is shorter than its
-  -- address, so both hold the byte. A refusal that missed it would allow the address.
-  local mine, theirs = b[whole + 1], prefix.bytes[whole + 1]
-  if mine == nil or theirs == nil then
-    error("relay: the refused prefix of " .. prefix.class .. " runs past the end of its address")
-  end
-  return mine & mask == theirs & mask
-end
-
 --- The class an address is refused as, or nil. `own` holds the host's
 --- addresses as bytes.
 local function classify(b: {integer}, own: {{integer}}): string?
+  local bytes = string.char(table.unpack(b))
   for _, prefix in ipairs(PREFIXES) do
-    if prefix.class == "metadata" and within(b, prefix) then return "metadata" end
+    if prefix.class == "metadata" and Ip.contains(prefix.prefix, bytes) then return "metadata" end
   end
   for _, o in ipairs(own) do
     if same(b, o) then return "own" end
   end
   for _, prefix in ipairs(PREFIXES) do
-    if prefix.class ~= "metadata" and within(b, prefix) then return prefix.class end
+    if prefix.class ~= "metadata" and Ip.contains(prefix.prefix, bytes) then return prefix.class end
   end
   if #b == 16 and b[1] & 0xe0 ~= 0x20 then return "nonglobal" end
   return nil

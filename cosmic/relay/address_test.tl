@@ -303,6 +303,17 @@ local function test_the_hosts_own_addresses_are_refused_as_their_own()
   assert(relay_address.check("8.8.4.4", 443, { "8.8.4.4:443" }, own))
 end
 
+--- The metadata class comes before the host's own addresses, and those
+--- before the other refused ranges.
+local function test_classes_keep_their_order()
+  local _, why = relay_address.check("169.254.169.254", 80, NONE, relay_address.own_addresses({ "169.254.169.254" }))
+  assert(why:find("a metadata address", 1, true), why)
+  _, why = relay_address.check("10.0.0.5", 80, NONE, relay_address.own_addresses({ "10.0.0.5" }))
+  assert(why:find("own addresses", 1, true), why)
+  _, why = relay_address.check("10.0.0.6", 80, NONE, relay_address.own_addresses({ "10.0.0.5" }))
+  assert(not why:find("own addresses", 1, true), why)
+end
+
 local function test_an_ipv4_mapped_own_address_is_the_ipv4_address()
   local own = relay_address.own_addresses({ "::ffff:1.2.3.4", "::ffff:a00:1" })
   local first = assert(own[1], "expected the first own address")
