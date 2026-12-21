@@ -8,6 +8,7 @@
 
 local Acme = require("cosmic.acme")
 local Cipher = require("cosmic.cipher")
+local Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Control = require("cosmic.tailnet.control")
@@ -1552,9 +1553,11 @@ end
 --- Starts two nodes on the real magicsock and checks them, with control
 --- taking `home_delay_ns` to put a reported home in the maps (see
 --- [`World.home_delay_ns`]), and leaving it out of a node's own map
---- where `own_home_hidden`.
+--- where `own_home_hidden`; restarting b where `restart`. Then runs
+--- `body`, where given, with the two nodes once a's datagrams to b
+--- take their direct path.
 local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_home_hidden?: boolean,
-                                                 restart?: boolean)
+                                                 restart?: boolean, body?: function(a: Tailnet.Node, b: Tailnet.Node))
   local world = new_world()
   local socks: mut {string: Magicsock.Socket} = {}
   local function sock(o: Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
@@ -1679,6 +1682,7 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_hom
       -- WireGuard alone would wait 15 s; 5 s leaves room for a slow runner.
       assert(outage < up_ns + Clock.seconds(5), tostring(outage // 1000000) .. " ms to the first answer")
     end
+    if body ~= nil then body(a, b) end
     a:close()
     b:close()
     for _, task in ipairs(background) do
@@ -1713,6 +1717,82 @@ end
 --- the new disco key in its map as a restart, and handshakes anew.
 local function test_a_restarted_node_is_reached_again_at_once()
   two_nodes_over_the_real_magicsock(0, false, true)
+end
+
+local BLOCK <const> = string.rep("x", 64 * 1024)
+
+--- Times `b.n` sends of 1 MiB from node a to node b over their direct
+--- path on loopback UDP (WireGuard, both stacks and magicsock, in one
+--- process), each done when b has read it all and said so. 4 MiB go
+--- before the clock starts, so the window is past slow start.
+local function bench_bulk_1_mib_between_two_nodes(b: Bench.B)
+  local size = 1024 * 1024
+  b.bytes = size
+  two_nodes_over_the_real_magicsock(0, false, false, function(a: Tailnet.Node, node_b: Tailnet.Node)
+    local listener <close> = assert(node_b:listen(9))
+    local server = Poll.spawn(function()
+      local conn <close> = assert(listener:accept(WAIT))
+      local got = 0
+      while true do
+        local chunk = conn:read()!
+        if chunk == false then break end
+        if chunk is string then got = got + #chunk end
+        while got >= size do
+          got = got - size
+          conn:write("k")!
+        end
+      end
+    end)
+    local conn <close> = assert(a:dial("b", 9, { timeout_ns = WAIT }))
+    local function send()
+      local sent = 0
+      while sent < size do
+        conn:write(BLOCK)!
+        sent = sent + #BLOCK
+      end
+      assert(conn:read()! == "k", "the reader acknowledged each send")
+    end
+    for _ = 1, 4 do
+      send()
+    end
+    b.reset()
+    for _ = 1, b.n do
+      send()
+    end
+    conn:close()!
+    assert(server:join(WAIT))
+  end)
+end
+
+--- One 64-byte message from node a and the same bytes back from node b,
+--- on an open connection over their direct path.
+local function bench_round_trip_64_bytes_between_two_nodes(b: Bench.B)
+  two_nodes_over_the_real_magicsock(0, false, false, function(a: Tailnet.Node, node_b: Tailnet.Node)
+    local listener <close> = assert(node_b:listen(8))
+    local server = Poll.spawn(function()
+      local conn <close> = assert(listener:accept(WAIT))
+      while true do
+        local chunk = conn:read()!
+        if chunk == false then break end
+        if chunk is string then conn:write(chunk)! end
+      end
+    end)
+    local conn <close> = assert(a:dial("b", 8, { timeout_ns = WAIT }))
+    local message = string.rep("m", 64)
+    b.reset()
+    for _ = 1, b.n do
+      conn:write(message)!
+      local got = ""
+      while #got < #message do
+        local chunk = conn:read()!
+        assert(chunk is string, "the echo came back before the close")
+        got = got .. chunk
+      end
+      assert(got == message, "the echo is the message")
+    end
+    conn:close()!
+    assert(server:join(WAIT))
+  end)
 end
 
 --- How control tells a running node its key expired.
