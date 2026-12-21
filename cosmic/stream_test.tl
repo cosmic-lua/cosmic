@@ -12,22 +12,6 @@ local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
 local Rand = require("cosmic.rand")
 
---- The next chunk of `reader`: raises where it ended or failed.
-local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
-  local chunk, why = reader:read(max_bytes)
-  if chunk == nil then error(tostring(why), 2) end
-  if chunk == false then error("the stream ended", 2) end
-  return chunk
-end
-
---- The next line of `lines`: raises where they ended or failed.
-local function line_of(lines: Stream.Lines): string
-  local line, why = lines:read()
-  if line == nil then error(tostring(why), 2) end
-  if line == false then error("the lines ended", 2) end
-  return line
-end
-
 --- A plain-table stand-in for a [`cosmic.compress`] codec.
 local record Fake is Stream.Transform
   pending: function(Fake): boolean
@@ -68,9 +52,9 @@ end
 
 local function test_from_string_honors_max_bytes()
   local r = Stream.from_string("abcdefgh")
-  assert(chunk_of(r, 3) == "abc")
-  assert(chunk_of(r, 3) == "def")
-  assert(chunk_of(r, 3) == "gh")
+  assert(Test.chunk(r, 3) == "abc")
+  assert(Test.chunk(r, 3) == "def")
+  assert(Test.chunk(r, 3) == "gh")
   local chunk, _ = r:read(3)
   assert(chunk == false)
 end
@@ -80,9 +64,9 @@ end
 --- bytes as it does with none, and a chunk below 1 raises.
 local function test_from_string_with_a_chunk_reads_at_most_the_chunk()
   local r = Stream.from_string("abcdefgh", 3)
-  assert(chunk_of(r) == "abc")
-  assert(chunk_of(r, 100) == "def")
-  assert(chunk_of(r, 1) == "g")
+  assert(Test.chunk(r) == "abc")
+  assert(Test.chunk(r, 100) == "def")
+  assert(Test.chunk(r, 1) == "g")
   assert(Stream.skip(r, 1))
   local chunk, _ = r:read()
   assert(chunk == false)
@@ -97,7 +81,7 @@ end
 
 local function test_from_string_refuses_a_skip_so_large_it_would_wrap()
   local r = Stream.from_string("abcdefgh")
-  assert(chunk_of(r, 2) == "ab")
+  assert(Test.chunk(r, 2) == "ab")
   assert(r.skip ~= nil)
   local skipped, why = r:skip(math.maxinteger)
   assert(skipped == nil and tostring(why) ~= "", why)
@@ -107,7 +91,7 @@ end
 
 local function test_from_string_reads_the_rest_for_a_read_so_large_it_would_wrap()
   local r = Stream.from_string("abcdefgh")
-  assert(chunk_of(r, 2) == "ab")
+  assert(Test.chunk(r, 2) == "ab")
   local rest, trouble = r:read(math.maxinteger)
   assert(rest == "cdefgh", tostring(rest) .. " " .. tostring(trouble))
   local after, _ = r:read()
@@ -116,11 +100,11 @@ end
 
 local function test_from_string_refuses_a_negative_skip()
   local r = Stream.from_string("abcdefgh")
-  assert(chunk_of(r, 4) == "abcd")
+  assert(Test.chunk(r, 4) == "abcd")
   assert(r.skip ~= nil)
   local skipped, why = r:skip(-2)
   assert(skipped == nil and tostring(why) ~= "", why)
-  assert(chunk_of(r, 1) == "e")
+  assert(Test.chunk(r, 1) == "e")
 end
 
 local function test_open_reads_a_file_and_closes_at_eof(tmp: string)
@@ -168,7 +152,7 @@ local function test_read_exact_reads_precisely_that_many_bytes()
   local r = Stream.from_string("abcdefgh")
   local chunk, trouble = Stream.read_exact(r, 5)
   assert(chunk == "abcde" and trouble == nil)
-  assert(chunk_of(r) == "fgh")
+  assert(Test.chunk(r) == "fgh")
 end
 
 local function test_read_exact_fails_short_of_the_target()
@@ -412,9 +396,9 @@ local function test_a_file_reader_skips_by_seeking_and_refuses_to_pass_the_end(t
   local r = assert(Stream.open(path))
   assert(r.skip ~= nil)
   assert(r:skip(3))
-  assert(chunk_of(r, 2) == "34")
+  assert(Test.chunk(r, 2) == "34")
   assert(Stream.skip(r, 2))
-  assert(chunk_of(r) == "789")
+  assert(Test.chunk(r) == "789")
   local skipped, trouble = r:skip(1)
   assert(not skipped and tostring(trouble):find("end", 1, true) ~= nil, trouble)
   assert(r:close())
@@ -422,10 +406,10 @@ end
 
 local function test_prepend_yields_the_prefix_then_the_reader()
   local r = Stream.prepend("abc", Stream.from_string("defg"))
-  assert(chunk_of(r, 2) == "ab")
-  assert(chunk_of(r) == "c")
-  assert(chunk_of(r, 3) == "def")
-  assert(chunk_of(r) == "g")
+  assert(Test.chunk(r, 2) == "ab")
+  assert(Test.chunk(r) == "c")
+  assert(Test.chunk(r, 3) == "def")
+  assert(Test.chunk(r) == "g")
   local done, trouble = r:read()
   assert(done == false, trouble)
   assert(r:close())
@@ -448,7 +432,7 @@ local function test_every_reader_raises_on_a_max_bytes_below_one(tmp: string)
     finish = function(_self: Fake): (string) | (nil, Failure) return "" end,
   }
   local lines = Stream.lines(Stream.from_string("a\nbc"))
-  assert(line_of(lines) == "a")
+  assert(Test.line(lines) == "a")
   local readers: {string:Stream.Reader} = {
     from_string = Stream.from_string("abc"),
     prepend = Stream.prepend("ab", Stream.from_string("c")),
@@ -463,7 +447,7 @@ local function test_every_reader_raises_on_a_max_bytes_below_one(tmp: string)
         "stream: read's max_bytes must be at least 1, got " .. tostring(count))
       assert(message:find("stream_test", 1, true) ~= nil, name .. ": " .. message)
     end
-    assert(chunk_of(reader, 1) ~= "", name)
+    assert(Test.chunk(reader, 1) ~= "", name)
   end
   assert(Fs.close(fd))
 end
@@ -481,7 +465,7 @@ local function test_skip_falls_back_to_reading_for_a_reader_that_cannot_seek()
   local r = Stream.limit(Stream.from_string("abcdef"), 6)
   assert(r.skip == nil)
   assert(Stream.skip(r, 4))
-  assert(chunk_of(r) == "ef")
+  assert(Test.chunk(r) == "ef")
   local skipped, _ = Stream.skip(Stream.limit(Stream.from_string("ab"), 2), 3)
   assert(not skipped)
 end
@@ -1013,7 +997,7 @@ local function test_lines_hold_a_line_to_the_limit()
   end
   for _, text in ipairs({ "ok\n123456\nafter", "ok\n123456" }) do
     local lines = Stream.lines(trickle(text), 5)
-    assert(line_of(lines) == "ok")
+    assert(Test.line(lines) == "ok")
     local line, why = lines:read()
     assert(line == nil and tostring(why):find("longer than 5 bytes", 1, true) ~= nil, why)
     local again, again_why = lines:read()
@@ -1113,9 +1097,9 @@ local function test_lines_survive_a_timeout_or_a_cancel()
     local line, trouble = lines:read()
     assert(line == nil and tostring(trouble) == why, trouble)
     assert(lines:failure() == why, "a loop that stops here is not taken for the end")
-    assert(line_of(lines) == "partial")
+    assert(Test.line(lines) == "partial")
     assert(lines:failure() == "", lines:failure())
-    assert(line_of(lines) == "next")
+    assert(Test.line(lines) == "next")
     local last, _ = lines:read()
     assert(last == false)
   end
@@ -1161,7 +1145,7 @@ local function test_each_gives_the_lines_read_gives()
     assert(long:failure():find("longer than 5 bytes", 1, true) ~= nil, long:failure())
     local mixed = Stream.lines(make("a\nb\nc\nd\ne\n"))
     local next_line = mixed:each()
-    assert(next_line() == "a" and line_of(mixed) == "b" and next_line() == "c")
+    assert(next_line() == "a" and Test.line(mixed) == "b" and next_line() == "c")
     local after, _ = Stream.read_all(mixed:rest())
     assert(after == "d\ne\n", after)
   end
@@ -1186,7 +1170,7 @@ local function test_rest_gives_the_bytes_after_the_last_line()
     for _, reader in ipairs({ Stream.from_string(text), trickle(text) }) do
       local lines = Stream.lines(reader)
       for _ = 1, count do
-        local _ = line_of(lines)
+        local _ = Test.line(lines)
       end
       local rest = lines:rest()
       local got = assert(Stream.read_all(rest))
@@ -1227,7 +1211,7 @@ end
 --- and gives none of the bytes past it.
 local function test_rest_after_a_failure_answers_the_failure()
   local lines = Stream.lines(trickle("ok\n123456\nafter"), 5)
-  assert(line_of(lines) == "ok")
+  assert(Test.line(lines) == "ok")
   local _, why = lines:read()
   assert(tostring(why):find("longer than 5 bytes", 1, true) ~= nil, why)
   local rest = lines:rest()
@@ -1253,7 +1237,7 @@ local function test_rest_after_a_raise_keeps_the_start_of_a_line()
     close = function(_self: Stream.Reader): (true) | (nil, Failure) return true end,
   }
   local lines = Stream.lines(r)
-  assert(line_of(lines) == "a")
+  assert(Test.line(lines) == "a")
   Test.raises(function() local _, _ = lines:read() end)
   local got = assert(Stream.read_all(lines:rest()))
   assert(got == "partial\nbody", got)
@@ -1275,7 +1259,7 @@ local function test_rest_ends_the_lines_and_closes_the_reader()
     end,
   }
   local lines = Stream.lines(r)
-  assert(line_of(lines) == "a")
+  assert(Test.line(lines) == "a")
   local rest = lines:rest()
   for _, call in ipairs({
       function() local _, _ = lines:read() end,

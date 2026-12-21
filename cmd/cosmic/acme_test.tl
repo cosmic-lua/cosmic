@@ -3,6 +3,7 @@
 --- output stood in for: the keys it writes, the challenges it completes
 --- and what it refuses.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Key = require("cosmic.key")
@@ -11,12 +12,6 @@ local acme = require("cmd.cosmic.acme")
 local acme_fixture = require("internal.build.acme_fixture")
 
 local DIRECTORY <const> = acme_fixture.BASE .. "/directory"
-
-local record Ran
-  mut code: integer
-  mut out: string
-  mut err: string
-end
 
 --- A stand-in for the files, hooks and network a run reaches.
 local record World
@@ -38,52 +33,48 @@ local function new_world(): World
     write_fails = {}, server = acme_fixture.new_server() }
 end
 
-local function run(world: World, words: {string}): Ran
-  local argv: mut {string} = { "acme" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local ran: Ran = { code = -1, out = "", err = "" }
-  ran.code = acme.run(argv, {
-    out = function(text: string): boolean, string
-      ran.out = ran.out .. text
-      return true, ""
-    end,
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    read = function(path: string): string?, string
-      local data = world.files[path]
-      if data == nil then return nil, path .. ": no such file" end
-      return data, ""
-    end,
-    write = function(path: string, data: string, mode: integer): boolean, string
-      if world.write_fails[path] == true then return false, path .. ": read-only file system" end
-      world.files[path] = data
-      world.modes[path] = mode
-      table.insert(world.written, path)
-      return true, ""
-    end,
-    create = function(path: string, data: string, mode: integer): boolean, string
-      if world.files[path] ~= nil then return false, path .. ": there already; name a new file" end
-      world.files[path] = data
-      world.modes[path] = mode
-      table.insert(world.written, path)
-      return true, ""
-    end,
-    mkdirs = function(_path: string): boolean, string return true, "" end,
-    remove = function(path: string): boolean, string
-      world.files[path] = nil
-      table.insert(world.removed, path)
-      return true, ""
-    end,
-    run = function(hook: {string}): boolean, string
-      table.insert(world.hooks, table.concat(hook, " "))
-      if world.hook_fails then return false, (hook[1] or "") .. " exited 1" end
-      return true, ""
-    end,
-    request = world.server.request,
-    pause = acme_fixture.no_pause,
-  })
-  return ran
+local function run(world: World, words: {string}): bare_fixture.Ran
+  local argv = bare_fixture.argv("acme", words)
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return acme.run(argv, {
+      out = io.out,
+      err = io.err,
+      read = function(path: string): string?, string
+        local data = world.files[path]
+        if data == nil then return nil, path .. ": no such file" end
+        return data, ""
+      end,
+      write = function(path: string, data: string, mode: integer): boolean, string
+        if world.write_fails[path] == true then return false, path .. ": read-only file system" end
+        world.files[path] = data
+        world.modes[path] = mode
+        table.insert(world.written, path)
+        return true, ""
+      end,
+      create = function(path: string, data: string, mode: integer): boolean, string
+        if world.files[path] ~= nil then
+          return false, path .. ": there already; name a new file"
+        end
+        world.files[path] = data
+        world.modes[path] = mode
+        table.insert(world.written, path)
+        return true, ""
+      end,
+      mkdirs = function(_path: string): boolean, string return true, "" end,
+      remove = function(path: string): boolean, string
+        world.files[path] = nil
+        table.insert(world.removed, path)
+        return true, ""
+      end,
+      run = function(hook: {string}): boolean, string
+        table.insert(world.hooks, table.concat(hook, " "))
+        if world.hook_fails then return false, (hook[1] or "") .. " exited 1" end
+        return true, ""
+      end,
+      request = world.server.request,
+      pause = acme_fixture.no_pause,
+    })
+  end)
 end
 
 --- A world with an account key and a certificate key in files.

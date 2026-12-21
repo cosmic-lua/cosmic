@@ -2,6 +2,7 @@
 --- grammar are lexed, parsed, scoped, lowered, checked and written as Lua, and the Lua is written despite type
 --- errors, as for Teal. The grammar is named, never guessed.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Driver = require("internal.build.driver")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
@@ -10,12 +11,6 @@ local Grammar = require("internal.build.compile_grammar")
 
 Test.policy{ profiles = { "cosmic" } }
 
-local record Ran
-  mut code: integer
-  mut out: string
-  mut err: string
-end
-
 local type IsColor = function(string): boolean
 local type Kinder = function(any): string
 
@@ -23,20 +18,17 @@ local type Kinder = function(any): string
 local where: mut {string} = {}
 
 --- One run of `cosmic compile` with `words`.
-local function run(words: {string}): Ran
+local function run(words: {string}): bare_fixture.Ran
   local argv: mut {string} = { "compile", "--root", where[1] or "" }
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
   end
-  local ran: Ran = { code = -1, out = "", err = "" }
-  ran.code = compile.run(argv, {
-    out = function(text: string): boolean, string
-      ran.out = ran.out .. text
-      return true, ""
-    end,
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-  })
-  return ran
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return compile.run(argv, {
+      out = io.out,
+      err = io.err,
+    })
+  end)
 end
 
 local function file(tmp: string, name: string, text: string): string

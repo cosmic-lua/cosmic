@@ -5,6 +5,7 @@
 --- [`cosmic.tailscale`] waits as one, with its output and files stood in
 --- for.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Array = require("cosmic.array")
 local type Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
@@ -225,48 +226,48 @@ local function run(tmp: string, words: {string}, status?: string, no_socket?: bo
         argv[#argv + 1] = "--socket"
         argv[#argv + 1] = path
       end
-      ran.code = tailscale.run(argv, {
-        out = function(text: string): boolean, string
-          ran.out = ran.out .. text
-          return true, ""
-        end,
-        err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-        write = function(file: string, data: string, mode: integer): boolean, string
-          if file:match("^/ro/") ~= nil then return false, file .. ": read-only file system" end
-          ran.files[file] = data
-          ran.modes[file] = mode
-          return true, ""
-        end,
-        rename = function(from: string, into: string): boolean, string
-          local data = ran.files[from]
-          if data == nil then return false, from .. ": no such file" end
-          ran.files[into], ran.modes[into] = data, assert(ran.modes[from])
-          ran.files[from], ran.modes[from] = nil, nil
-          ran.renamed[#ran.renamed + 1] = into
-          return true, ""
-        end,
-        open = function(file: string): tailscale.Opened?, string
-          local data = ran.files[file]
-          if data == nil then return nil, file .. ": No such file or directory" end
-          return { reader = Stream.from_string(data), size = #data }, ""
-        end,
-        -- Read when the run reads it: a test sets `ran.stdin` after the stand-in is made.
-        stdin = function(): Stream.Reader?, string return bare.stdin_of(ran.stdin)() end,
-        create = function(file: string): Stream.Writer?, string
-          if file:match("^/ro/") ~= nil then return nil, file .. ": read-only file system" end
-          local sink: Sink = { ran = ran, path = file, parts = {} }
-          return sink, ""
-        end,
-        exists = function(file: string): boolean?, string return ran.files[file] ~= nil, "" end,
-        is_dir = function(file: string): boolean
-          return file == "/in" or file == "/" or file:match("^/ro") ~= nil
-        end,
-        connect = function(opts: Tailscale.Daemon): Tailscale.Client?, string
-          local client, why = Tailscale.connect({ socket = opts.socket or path })
-          if client == nil then return nil, tostring(why) end
-          return client, ""
-        end,
-      })
+      local got = bare_fixture.capture(function(io: bare_fixture.Writers): integer
+        return tailscale.run(argv, {
+          out = io.out,
+          err = io.err,
+          write = function(file: string, data: string, mode: integer): boolean, string
+            if file:match("^/ro/") ~= nil then return false, file .. ": read-only file system" end
+            ran.files[file] = data
+            ran.modes[file] = mode
+            return true, ""
+          end,
+          rename = function(from: string, into: string): boolean, string
+            local data = ran.files[from]
+            if data == nil then return false, from .. ": no such file" end
+            ran.files[into], ran.modes[into] = data, assert(ran.modes[from])
+            ran.files[from], ran.modes[from] = nil, nil
+            ran.renamed[#ran.renamed + 1] = into
+            return true, ""
+          end,
+          open = function(file: string): tailscale.Opened?, string
+            local data = ran.files[file]
+            if data == nil then return nil, file .. ": No such file or directory" end
+            return { reader = Stream.from_string(data), size = #data }, ""
+          end,
+          -- Read when the run reads it: a test sets `ran.stdin` after the stand-in is made.
+          stdin = function(): Stream.Reader?, string return bare.stdin_of(ran.stdin)() end,
+          create = function(file: string): Stream.Writer?, string
+            if file:match("^/ro/") ~= nil then return nil, file .. ": read-only file system" end
+            local sink: Sink = { ran = ran, path = file, parts = {} }
+            return sink, ""
+          end,
+          exists = function(file: string): boolean?, string return ran.files[file] ~= nil, "" end,
+          is_dir = function(file: string): boolean
+            return file == "/in" or file == "/" or file:match("^/ro") ~= nil
+          end,
+          connect = function(opts: Tailscale.Daemon): Tailscale.Client?, string
+            local client, why = Tailscale.connect({ socket = opts.socket or path })
+            if client == nil then return nil, tostring(why) end
+            return client, ""
+          end,
+        })
+      end)
+      ran.code, ran.out, ran.err = got.code, got.out, got.err
       server:stop()
     end,
   })

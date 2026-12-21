@@ -6,6 +6,7 @@
 --- statuses and the absence of a summary, which only a process of
 --- its own shows, are in cmd/cosmic/archive_tool_test.tl.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -17,12 +18,6 @@ local Zip = require("cosmic.zip")
 local sys = require("cosmic.sys")
 local archive = require("cmd.cosmic.archive")
 local support = require("internal.build.test_support_fixture")
-
-local record Ran
-  mut code: integer
-  mut out: string
-  mut err: string
-end
 
 --- One member of `list --json`'s array. `mtime` is a `number`, which
 --- keeps an integer and a float apart where `integer` would read 5.0 as 5.
@@ -46,26 +41,18 @@ end
 --- One run: `words` after `cosmic archive`, `stdin` standing in for
 --- standard input (bytes, or a Reader for input that is not to be held
 --- whole), and `out_ok` false for a standard output that fails.
-local function run(words: {string}, stdin?: string | Stream.Reader, out_ok?: boolean): Ran
-  local argv: mut {string} = { "archive" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local ran: Ran = { code = -1, out = "", err = "" }
-  ran.code = archive.run(argv, {
-    out = function(text: string): boolean, string
-      if out_ok == false then return false, "no space left" end
-      ran.out = ran.out .. text
-      return true, ""
-    end,
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    stdin = function(): Stream.Reader?, string
-      if stdin == nil then return nil, "no standard input in this test" end
-      if stdin is string then return Stream.from_string(stdin), "" end
-      return stdin as Stream.Reader, "" -- checked: cast_refused
-    end,
-  })
-  return ran
+local function run(words: {string}, stdin?: string | Stream.Reader, out_ok?: boolean): bare_fixture.Ran
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return archive.run(bare_fixture.argv("archive", words), {
+      out = io.out,
+      err = io.err,
+      stdin = function(): Stream.Reader?, string
+        if stdin == nil then return nil, "no standard input in this test" end
+        if stdin is string then return Stream.from_string(stdin), "" end
+        return stdin as Stream.Reader, "" -- checked: cast_refused
+      end,
+    })
+  end, { out_fails = if out_ok == false then "no space left" else nil end })
 end
 
 local record Member
@@ -481,13 +468,13 @@ local function make_tree(tmp: string): string
 end
 
 --- `words` run in `dir`, which `archive` resolves paths against.
-local function in_dir(dir: string, words: {string}): Ran
+local function in_dir(dir: string, words: {string}): bare_fixture.Ran
   local here = assert(Fs.absolute("."))
   assert(sys.chdir(dir))
   local ok, ran = pcall(run, words)
   assert(sys.chdir(here))
   assert(ok, ran)
-  return ran as Ran -- checked: cast_refused
+  return ran as bare_fixture.Ran -- checked: cast_refused
 end
 
 local function names(path: string): {string}
@@ -561,7 +548,7 @@ local function test_create_streams_a_large_file_into_a_zip_in_bounded_memory(tmp
   local ok, ran = pcall(in_dir, src, { "create", tmp .. "/out.zip", "big.txt" })
   patched.open = real_open
   assert(ok, ran)
-  local made = ran as Ran -- checked: cast_refused
+  local made = ran as bare_fixture.Ran -- checked: cast_refused
   assert(made.code == 0 and made.err == "", made.err)
   assert(reads >= rounds // 2, "the file was read " .. tostring(reads) .. " times")
   -- Reading the file whole would hold all of it, and its deflated copy.
@@ -588,7 +575,7 @@ end
 --- ".txt" file counted, and each read past the end given `extra` more
 --- bytes when it is not "" (a file that grows as it is read). Returns
 --- the run, the opens and the closes the archive made.
-local function create_counting(src: string, out: string, extra: string): Ran, integer, integer
+local function create_counting(src: string, out: string, extra: string): bare_fixture.Ran, integer, integer
   local real_open = Stream.open
   local opens = 0
   local closes = 0
@@ -620,7 +607,7 @@ local function create_counting(src: string, out: string, extra: string): Ran, in
   local ok, ran = pcall(in_dir, src, { "create", out, "tree" })
   patched.open = real_open
   assert(ok, ran)
-  return ran as Ran, opens, closes -- checked: cast_refused
+  return ran as bare_fixture.Ran, opens, closes -- checked: cast_refused
 end
 
 local function test_create_closes_every_file_it_opens(tmp: string)
@@ -953,10 +940,10 @@ end
 --- with `words` after, each into a destination `prepare` readies: the
 --- two runs, then what each run's directory holds after.
 local function both_ways(tmp: string, name: string, bytes: string, words: {string},
-                         prepare: function(string)): Ran, Ran, {string}, {string}
+                         prepare: function(string)): bare_fixture.Ran, bare_fixture.Ran, {string}, {string}
   assert(Fs.mkdirs(tmp))
   assert(Fs.write(tmp .. "/" .. name, bytes))
-  local results: mut {Ran} = {}
+  local results: mut {bare_fixture.Ran} = {}
   local trees: mut {{string}} = {}
   for slot, from in ipairs({ "file", "stdin" }) do
     local dest = tmp .. "/" .. from .. "/dest"
@@ -1116,7 +1103,7 @@ local function test_a_move_that_fails_partway_is_undone(tmp: string)
   local ok, ran = pcall(run, { "extract", "--force", "-", "-C", dest }, bytes)
   patched.rename = real
   assert(ok, ran)
-  local result = ran as Ran -- checked: cast_refused
+  local result = ran as bare_fixture.Ran -- checked: cast_refused
   assert(result.code == 2 and result.err:find("injected failure", 1, true), result.err)
   -- The complaint names the destination, not the staging directory the
   -- rename moved from.

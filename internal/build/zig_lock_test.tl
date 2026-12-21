@@ -15,14 +15,6 @@ local build_paths = require("internal.build.paths")
 local support = require("internal.build.test_support_fixture")
 local type _ = require("internal.build.standalone")
 
---- The next line of `lines`: raises where they ended or failed.
-local function line_of(lines: Stream.Lines): string
-  local line, why = lines:read()
-  if line == nil then error(tostring(why), 2) end
-  if line == false then error("the lines ended", 2) end
-  return line
-end
-
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "internal/build/paths.tl", letters = "r" } } }
 
 --- An older tool takes only SQLite's transaction. A negative wait keeps
@@ -62,7 +54,7 @@ local function start(root: string, wait_ns: integer, flock?: boolean): Child.Han
   local started = Test.cosmic({ "-e", (if flock == true then flock_tool else sql_tool end):format(support.build_dir(root), wait_ns) },
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream", stderr = "capture" })
   local child = assert(Child.start(started.argv, started.options))
-  local line = line_of(Stream.lines(assert(child.stdout_stream)))
+  local line = Test.line(Stream.lines(assert(child.stdout_stream)))
   return child, line
 end
 

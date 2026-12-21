@@ -8,14 +8,6 @@ local Store = require("cosmic.store")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 
---- The next line of `lines`: raises where they ended or failed.
-local function line_of(lines: Stream.Lines): string
-  local line, why = lines:read()
-  if line == nil then error(tostring(why), 2) end
-  if line == false then error("the lines ended", 2) end
-  return line
-end
-
 Test.policy{ profiles = { "cosmic" } }
 
 --- A process that holds `path` locked against readers until its stdin
@@ -35,7 +27,7 @@ assert(db:exec("COMMIT"))
 assert(db:close())
 ]]):format(path, hold_ns) }, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream", stderr = "capture" })
   local child = assert(Child.start(command.argv, command.options))
-  assert(line_of(Stream.lines(assert(child.stdout_stream))) == "held")
+  assert(Test.line(Stream.lines(assert(child.stdout_stream))) == "held")
   return child
 end
 

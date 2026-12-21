@@ -4,14 +4,6 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 
---- The next line of `lines`: raises where they ended or failed.
-local function line_of(lines: Stream.Lines): string
-  local line, why = lines:read()
-  if line == nil then error(tostring(why), 2) end
-  if line == false then error("the lines ended", 2) end
-  return line
-end
-
 Test.policy{ loopback = { "127.0.0.1" } }
 
 --- How long a client here waits for what the server never fails to do.
@@ -32,7 +24,7 @@ end
 --- Sends `line` and reads the line that comes back.
 local function asked(conn: Net.Conn, line: string): string
   assert(conn:write(line .. "\n"))
-  local answer = line_of(Stream.lines(conn))
+  local answer = Test.line(Stream.lines(conn))
   return answer
 end
 
@@ -75,7 +67,7 @@ local function test_the_server_ends_with_the_body()
     local client = dial(port)
     -- Read from the handler, so the connection is one the server holds,
     -- not one left in the backlog.
-    assert(line_of(Stream.lines(client)) == "held")
+    assert(Test.line(Stream.lines(client)) == "held")
     kept = client
   end)
   local client = assert(kept)
@@ -201,7 +193,7 @@ local function test_what_a_killed_handlers_close_raises_is_raised()
   local why = Test.raises(function()
     Net.with_loopback(holding(held), function(port: integer)
       local client = dial(port)
-      assert(line_of(Stream.lines(client)) == "held")
+      assert(Test.line(Stream.lines(client)) == "held")
       kept = client
     end)
   end, "the handler's close failed")
@@ -222,7 +214,7 @@ local function test_a_caller_killed_in_its_body_still_ends_the_server()
       Net.with_loopback(holding(held), function(port: integer)
         port_given = port
         local client <close> = dial(port)
-        assert(line_of(Stream.lines(client)) == "held")
+        assert(Test.line(Stream.lines(client)) == "held")
         reached = true
         local _, _ = Clock.sleep(Poll.MOST_NS)
         returned = true

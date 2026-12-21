@@ -69,6 +69,7 @@ local TestPolicy = require("internal.cosmic.test_policy")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local type Child = require("cosmic.child")
+local type Stream = require("cosmic.stream")
 
 local record Test
   --- What the tests of one module read beyond their default inputs, as
@@ -716,6 +717,28 @@ function Test.raises(fn: function(), says?: string): string
   assert(says == nil or message:find(says, 1, true) ~= nil,
     "test: expected a raise" .. wanted .. ", but it raised: " .. message)
   return message
+end
+
+--- The next chunk of `reader`: raises, naming why, where it ended or failed. A test reads with it where an end
+--- or a failure is not what it checks.
+---
+---     assert(Test.chunk(accepted, 10) == "hello")
+--- @param max_bytes the most bytes to read, as [`Stream.Reader`]'s `read` takes it
+function Test.chunk(reader: Stream.Reader, max_bytes?: integer): string
+  local chunk, why = reader:read(max_bytes)
+  if chunk == nil then error(tostring(why), 2) end
+  if chunk == false then error("the stream ended", 2) end
+  return chunk
+end
+
+--- The next line of `lines`: raises, naming why, where they ended or failed.
+---
+---     assert(Test.line(Stream.lines(accepted)) == "hello")
+function Test.line(lines: Stream.Lines): string
+  local line, why = lines:read()
+  if line == nil then error(tostring(why), 2) end
+  if line == false then error("the lines ended", 2) end
+  return line
 end
 
 Test.runtime_environment = {

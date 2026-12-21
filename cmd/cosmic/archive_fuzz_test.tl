@@ -5,6 +5,7 @@
 --- same destination: the same exit status and, where both wrote, the same tree. A staged extraction that is
 --- refused leaves the destination as it was. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Fuzz = require("cosmic.fuzz")
@@ -13,27 +14,19 @@ local archive = require("cmd.cosmic.archive")
 local fixture = require("internal.build.archive_fuzz_fixture")
 
 --- What a run of the verb said.
-local record Ran
-  mut code: integer
-  mut err: string
-end
 
 --- `cosmic archive` with `words` after it, with `stdin` standing in for standard input.
-local function run(words: {string}, stdin?: string): Ran
-  local argv: mut {string} = { "archive" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local ran: Ran = { code = -1, err = "" }
-  ran.code = archive.run(argv, {
-    out = function(_: string): boolean, string return true, "" end,
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    stdin = function(): Stream.Reader?, string
-      if stdin == nil then return nil, "no standard input in this test" end
-      return Stream.from_string(stdin), ""
-    end,
-  })
-  return ran
+local function run(words: {string}, stdin?: string): bare_fixture.Ran
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return archive.run(bare_fixture.argv("archive", words), {
+      out = io.out,
+      err = io.err,
+      stdin = function(): Stream.Reader?, string
+        if stdin == nil then return nil, "no standard input in this test" end
+        return Stream.from_string(stdin), ""
+      end,
+    })
+  end)
 end
 
 --- Paths and link targets of what the destination holds before the extraction: names the archive's safe entries

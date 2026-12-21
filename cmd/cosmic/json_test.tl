@@ -2,6 +2,7 @@
 --- output stood in for. cmd/cosmic/json_tool_test.tl starts the program for
 --- what a process alone shows: real standard input, and no summary.
 
+local bare_fixture = require("internal.build.bare_fixture")
 local Fs = require("cosmic.fs")
 local json = require("cmd.cosmic.json")
 local support = require("internal.build.test_support_fixture")
@@ -12,34 +13,16 @@ local DOC <const> = [[
  "a key": {"x y": true}, "users": [{"name": "ann", "id": 1}, {"name": "bo", "id": 2}], "empty": {}, "none": []}
 ]]
 
-local record Ran
-  mut code: integer
-  mut out: string
-  mut err: string
-end
-
-local function argv_of(words: {string}): {string}
-  local argv: mut {string} = { "json" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  return argv
-end
-
 --- One run: `words` after `cosmic json`, and `stdin` standing in for
 --- standard input.
-local function run(words: {string}, stdin?: string): Ran
-  local argv = argv_of(words)
-  local ran: Ran = { code = -1, out = "", err = "" }
-  ran.code = json.run(argv, {
-    out = function(text: string): boolean, string
-      ran.out = ran.out .. text
-      return true, ""
-    end,
-    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
-    stdin = bare.stdin_of(stdin),
-  })
-  return ran
+local function run(words: {string}, stdin?: string): bare_fixture.Ran
+  return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+    return json.run(bare_fixture.argv("json", words), {
+      out = io.out,
+      err = io.err,
+      stdin = bare.stdin_of(stdin),
+    })
+  end)
 end
 
 local function file(tmp: string, text?: string): string
@@ -344,21 +327,16 @@ local function test_usage_names_the_escapes_for_a_file_that_reads_as_a_path()
 end
 
 local function test_a_failed_write_exits_5_and_says_so(tmp: string)
-  local complaints = { value = "" }
-  local code = json.run(argv_of({ file(tmp) }), {
-    out = function(_: string): boolean, string return false, "No space left on device" end,
-    err = function(line: string) complaints.value = complaints.value .. line .. "\n" end,
-    stdin = bare.stdin_of(nil),
-  })
-  assert(code == 5, code)
-  assert(complaints.value == "cosmic: json: standard output: No space left on device\n", complaints.value)
+  local function failing(words: {string}, why: string): bare_fixture.Ran
+    return bare_fixture.capture(function(io: bare_fixture.Writers): integer
+      return json.run(bare_fixture.argv("json", words), { out = io.out, err = io.err, stdin = bare.stdin_of(nil) })
+    end, { out_fails = why })
+  end
+  local ran = failing({ file(tmp) }, "No space left on device")
+  assert(ran.code == 5, ran.code)
+  assert(ran.err == "cosmic: json: standard output: No space left on device\n", ran.err)
   for _, mode in ipairs({ "--keys", "--type" }) do
-    local again = json.run(argv_of({ mode, file(tmp) }), {
-      out = function(_: string): boolean, string return false, "closed" end,
-      err = function(_: string) end,
-      stdin = bare.stdin_of(nil),
-    })
-    assert(again == 5, mode)
+    assert(failing({ mode, file(tmp) }, "closed").code == 5, mode)
   end
 end
 
@@ -690,7 +668,7 @@ local function test_lines_reports_a_failed_write(tmp: string)
   for _, fail_at in ipairs({ 1, 3 }) do
     local writes = 0
     local err = ""
-    local code = json.run(argv_of({ "--lines", "$.n", path }), {
+    local code = json.run(bare_fixture.argv("json", { "--lines", "$.n", path }), {
       out = function(_: string): boolean, string
         writes = writes + 1
         if writes == fail_at then return false, "disk full" end

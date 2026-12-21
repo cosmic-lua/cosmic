@@ -13,14 +13,6 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
 
---- The next chunk of `reader`: raises where it ended or failed.
-local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
-  local chunk, why = reader:read(max_bytes)
-  if chunk == nil then error(tostring(why), 2) end
-  if chunk == false then error("the stream ended", 2) end
-  return chunk
-end
-
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" }, { calls = "fork" } } }
 
 --- The fixture `name` of testdata/tls.
@@ -184,7 +176,7 @@ local function test_starttls_secures_a_connection_from_both_sides()
         assert(conn:write("STARTTLS\n"))
         assert(assert(Stream.read_exact(conn, 3)) == "GO\n")
         assert(conn:start_tls(trusting(), "localhost"))
-        local said = chunk_of(conn)
+        local said = Test.chunk(conn)
         assert(said == "secured TLSv1.3 localhost\n", said)
         assert(assert(assert(conn:tls()).peer).verified)
         Test.raises(function() local _, _ = conn:start_tls(trusting(), "localhost") end, "already over TLS")
@@ -298,7 +290,7 @@ local function test_a_tls_client_that_closes_is_gone()
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local conn = assert(Net.connect(Net.tcp("127.0.0.1", assert(Array.at(addresses, 1).port)),
         { tls = trusting(), server_name = "localhost" }))
-      assert(chunk_of(conn) == "hi\n")
+      assert(Test.chunk(conn) == "hi\n")
       assert(Clock.sleep(Clock.ms(200)))
       closed_ns = Clock.monotonic_ns()
       assert(conn:close())

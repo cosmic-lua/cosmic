@@ -15,14 +15,6 @@ local _ = require("internal.build.standalone")
 local sys = require("cosmic.sys")
 local Clock = require("cosmic.clock")
 
---- The next line of `lines`: raises where they ended or failed.
-local function line_of(lines: Stream.Lines): string
-  local line, why = lines:read()
-  if line == nil then error(tostring(why), 2) end
-  if line == false then error("the lines ended", 2) end
-  return line
-end
-
 --- The program itself, which the test starts, running a file `--standalone`
 --- ([`internal.build.standalone`]).
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" } }
@@ -78,7 +70,7 @@ local function test_a_protocol_runs_a_child_under_the_server_s_guard()
     end,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local conn <close> = assert(Net.connect(Array.at(addresses, 1), { timeout_ns = Clock.seconds(30) }))
-      answer = line_of(Stream.lines(conn))
+      answer = Test.line(Stream.lines(conn))
       server:stop()
     end,
   })

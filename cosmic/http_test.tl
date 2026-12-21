@@ -18,14 +18,6 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Url = require("cosmic.url")
 
---- The next chunk of `reader`: raises where it ended or failed.
-local function chunk_of(reader: Stream.Reader, max_bytes?: integer): string
-  local chunk, why = reader:read(max_bytes)
-  if chunk == nil then error(tostring(why), 2) end
-  if chunk == false then error("the stream ended", 2) end
-  return chunk
-end
-
 --- Requests to a closed local port, which a loopback alone reaches:
 --- the worker runs offline, and is keyed. The tests that start the
 --- program, or read the roots its own database carries, are
@@ -381,7 +373,7 @@ local function test_a_post_body_outlives_the_options_that_held_it()
   for i = 1, 4 do
     churn[i] = string.rep(string.char(65 + i), size)
   end
-  assert(chunk_of(response) == "ok")
+  assert(Test.chunk(response) == "ok")
   local after, trouble = response:read()
   assert(after == false, trouble)
   local sent = response:sent()
@@ -1300,7 +1292,7 @@ local function test_a_close_variable_closes_a_decoded_response()
     local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
       script = { reply("200 OK", "Content-Encoding: gzip\r\n", encoded("gzip", "x")) } }))
     kept = response
-    assert(chunk_of(response) == "x")
+    assert(Test.chunk(response) == "x")
   end
   local chunk, trouble = kept:read()
   assert(chunk == nil and tostring(trouble) == "http: the response is closed", trouble)
