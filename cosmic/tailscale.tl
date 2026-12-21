@@ -741,10 +741,6 @@ local function sent(endpoint: Endpoint, default_ns: integer, method: string, pat
                     timeout_ns?: integer, extra?: {string: string}): Http.Body?, string
   local limit = timeout_ns or default_ns
   local deadline = if limit == 0 then nil else Clock.monotonic_ns() + limit end
-  local function left(): integer?
-    if deadline == nil then return nil end
-    return math.max(deadline - Clock.monotonic_ns(), 0)
-  end
   local headers: mut {string: string} = {
     ["Host"] = HOST,
     ["Tailscale-Cap"] = CAPABILITY,
@@ -761,14 +757,14 @@ local function sent(endpoint: Endpoint, default_ns: integer, method: string, pat
   local sending = body or (if method == "GET" then nil else "" end)
   local request, bad = Message.format_request({ method = method, target = path, headers = headers, body = sending })
   if request == nil then return nil, "tailscale: " .. tostring(bad) end
-  local conn <close>, why = dialed(endpoint, left())
+  local conn <close>, why = dialed(endpoint, Clock.left(deadline))
   if conn == nil then return nil, why end
-  conn:set_timeout(left())
+  conn:set_timeout(Clock.left(deadline))
   local wrote, refused = conn:write(request)
   if not wrote then return nil, "tailscale: " .. tostring(refused) end
   local reader = Message.response_reader({ body_bytes = REPLY_BYTES })
   while true do
-    conn:set_timeout(left())
+    conn:set_timeout(Clock.left(deadline))
     local chunk, trouble = conn:read()
     local read = if chunk == false then reader:finish() elseif chunk ~= nil then reader:feed(chunk) else nil end
     if read == nil then return nil, "tailscale: " .. tostring(trouble) end

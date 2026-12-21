@@ -1568,9 +1568,7 @@ local function drain(s: Serving)
       while true do
         local task = next(s.conns)
         if task == nil then return end
-        local left: integer? = nil
-        if deadline ~= nil then left = math.max(deadline - Clock.monotonic_ns(), 0) end
-        local ended, _ = task:join(left)
+        local ended, _ = task:join(Clock.left(deadline))
         if not ended then return end
       end
     end)

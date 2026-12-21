@@ -244,6 +244,14 @@ function Clock.ceil(ns: integer, unit: integer): integer
   return ns // unit + (if ns % unit ~= 0 then 1 else 0 end)
 end
 
+--- What is left of a wait that ends at `deadline` on [`monotonic_ns`], from 0: `nil` for a wait with no end, as a
+--- timeout of `nil` means. `Clock.left(Clock.monotonic_ns() + limit)` is the timeout of a wait that must end within
+--- `limit` of now, however many waits it takes.
+function Clock.left(deadline?: integer): integer?
+  if deadline == nil then return nil end
+  return math.max(deadline - Clock.monotonic_ns(), 0)
+end
+
 --- Times the code from here to the end of the block, by name: hold the
 --- result in a `<close>` variable (`local _t <close> = Clock.span(spans,
 --- "parse")`). When the block ends (at its `end`, a `return`, a `break`

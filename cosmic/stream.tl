@@ -467,8 +467,7 @@ end
 --- through the caller's `wait` or [`Poll.wait`].
 local function wait_for(fd: integer, events: integer, opts: Stream.FdOptions,
                         deadline: integer?): (true) | (nil, Failure)
-  local left: integer? = nil
-  if deadline ~= nil then left = math.max(deadline - Clock.monotonic_ns(), 0) end
+  local left = Clock.left(deadline)
   local wait = opts.wait
   if wait ~= nil then return wait(fd, events, left) end
   return Poll.wait(fd, events, left)

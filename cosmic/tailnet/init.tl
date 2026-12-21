@@ -396,12 +396,6 @@ local function routable(p: ControlMap.Node): {string}
   return out
 end
 
---- What is left of a wait ending at `deadline` (nil for none), from 0.
-local function left(deadline?: integer): integer?
-  if deadline == nil then return nil end
-  return math.max(deadline - Clock.monotonic_ns(), 0)
-end
-
 --- Whether a login's register failed in a way worth asking again:
 --- anything but a cancel or control's refusal. A refusal is a status
 --- of 400 to 499 other than 408, 410 and 429 (kind "library", the
@@ -512,7 +506,7 @@ local class Listener is Net.Acceptor
       if not self.open then return nil, Failure.new("tailnet: the listener is closed") end
       local inner = self.inner
       if inner ~= nil then
-        local conn, why = inner:accept(left(deadline))
+        local conn, why = inner:accept(Clock.left(deadline))
         if conn ~= nil then return conn end
         -- A service's listener moved to new addresses: the wait goes on there.
         if not self.open then return nil, Failure.new("tailnet: the listener is closed") end
@@ -521,7 +515,7 @@ local class Listener is Net.Acceptor
         local failure = self.failure
         if failure ~= nil then return nil, failure end
         if self.gone() then return nil, Failure.new("tailnet: the node is closed") end
-        local ok, why = self.ready:wait(left(deadline))
+        local ok, why = self.ready:wait(Clock.left(deadline))
         if ok == nil then return nil, why end
       end
     end
@@ -769,7 +763,7 @@ local class Node is WebTailnet.Node
   --- again with backoff, on a new connection, while its answers lapse.
   function login(self, deadline?: integer, person_deadline?: integer): (true) | (nil, Failure)
     local client, why = self.connect({ url = self.control_url, machine = self.machine!,
-      control_key = self.options.control_key, timeout_ns = left(deadline) })
+      control_key = self.options.control_key, timeout_ns = Clock.left(deadline) })
     if client == nil then return nil, why end
     local conn: Control.Client = client
     local function register(followup?: string, limit_ns?: integer): (Control.Registration) | (nil, Failure)
@@ -777,7 +771,7 @@ local class Node is WebTailnet.Node
         node = self.node_key!, old_node = self.renew_from, hostname = self.hostname, hostinfo = self:hostinfo(),
         followup = followup, ephemeral = self.options.ephemeral,
         auth_key = if self.enrolled then nil else self.auth_key end,
-        timeout_ns = limit_ns or (if followup ~= nil then left(person_deadline) else left(deadline) end),
+        timeout_ns = limit_ns or (if followup ~= nil then Clock.left(person_deadline) else Clock.left(deadline) end),
       })
     end
     local reg, why2 = register()
@@ -819,7 +813,7 @@ local class Node is WebTailnet.Node
       else
         reg, why2 = nil, why3 or Failure.new("tailnet: control answered the login's wait with its login URL")
         while reg == nil and lapsed(why2!) and not self.closed do
-          local person_left = left(person_deadline)
+          local person_left = Clock.left(person_deadline)
           if person_left ~= nil and person_left <= wait then
             why2 = Failure.timeout("tailnet: the login's wait for a person ran out (" .. tostring(why2) .. ")")
             break
@@ -834,7 +828,7 @@ local class Node is WebTailnet.Node
           -- Its own limit: `deadline` may have passed while the person
           -- took their time.
           local limit = LOGIN_WAIT_NS
-          person_left = left(person_deadline)
+          person_left = Clock.left(person_deadline)
           if person_left ~= nil and person_left < limit then limit = person_left end
           local fresh, why5 = self.connect({ url = self.control_url, machine = self.machine!,
             control_key = self.options.control_key, timeout_ns = limit })
@@ -1366,7 +1360,7 @@ local class Node is WebTailnet.Node
     self:spawn(function() self:polling() end)
     while self.stack == nil do
       if self.closed then return nil, self.failure or Failure.new("tailnet: the node is closed") end
-      local waited, why3 = self.ready:wait(left(deadline))
+      local waited, why3 = self.ready:wait(Clock.left(deadline))
       if waited == nil then
         -- Half up is no state to leave: the map poll would go on.
         self:close()
