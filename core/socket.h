@@ -27,6 +27,12 @@
 /* Opens the table as the raw [`internal.cosmic.socket`] module. */
 int cosmic_open_socket (lua_State *L);
 
+/* Pushes a Socket that owns `fd`, a connected stream socket another part
+ * of the core made (core/http.c's `dial` ends): the collector, `close`
+ * or `<close>` closes it from then on. Raises when memory runs out,
+ * leaving `fd` the caller's to close. */
+void cosmic_socket_push (lua_State *L, int fd);
+
 #endif
 
 /* Entries, as core/syscalls.h's are: X-macros core/socket.c expands

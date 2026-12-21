@@ -17,7 +17,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local H2 = require("cosmic.http.h2")
-local type Http = require("cosmic.http")
+local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Magicsock = require("cosmic.tailnet.magicsock")
@@ -670,13 +670,18 @@ local function test_one_node_serves_the_other_and_knows_who_asked()
         got[#got + 1] = alice_at
         local wiki_at = table.concat(wiki:addresses(), " ")
         got[#got + 1] = wiki_at
-        local conn <close> = assert(alice:dial("wiki", 80, { timeout_ns = WAIT }))
-        local home = get(conn, "/", "wiki")
+        -- cosmic.http's client, its connections the node's.
+        local over_alice: Http.GetOptions = {
+          timeout_ns = WAIT,
+          dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+            return alice:dial(host, port, { timeout_ns = WAIT })
+          end,
+        }
+        local home = assert(Http.get("http://wiki/", over_alice)).body
         got[#got + 1] = home
-        local admin = get(conn, "/admin", "wiki")
+        local admin = assert(Http.get("http://wiki/admin", over_alice)).body
         got[#got + 1] = admin
-        local by_ip <close> = assert(alice:dial("fd7a:115c:a1e0::1", 80, { timeout_ns = WAIT }))
-        local six = get(by_ip, "/", "wiki.example.ts.net")
+        local six = assert(Http.get("http://[fd7a:115c:a1e0::1]/", over_alice)).body
         got[#got + 1] = six
         server:stop()
         alice:close()

@@ -75,6 +75,56 @@ local type Net = require("cosmic.net")
 --- before they are pumped again, as the core's own wait does.
 local PUMP_MOST_NS <const> = 1000000000
 
+--- What a request with [`Http.Options.dial`] carries its connections
+--- over, and why a dial failed, for the failure of the request.
+local record Dialing
+  dial: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+  troubles: mut {Failure}
+end
+
+--- The open handles of requests with `dial`, each with its [`Dialing`].
+--- Weak, so a handle dropped unclosed goes; a closed one has nothing
+--- left to carry.
+local dialing: mut {raw_http.Handle: Dialing} = setmetatable({}, { __mode = "k" })
+
+--- Carries one connection curl opened for a `dial` request: what curl
+--- sends goes over the connection `state.dial` makes to its host and
+--- port, and what comes back goes to curl. It ends when curl closes its
+--- end, as it does once the transfer is over or closed; the dialed
+--- connection's end of what it sends is passed on to curl, which reads
+--- it as the server's. A dial that fails closes curl's end, so the
+--- request fails, and says why in `state.troubles`.
+local function carry(dialed: raw_http.Dialed, state: Dialing)
+  -- Loaded here, so that a program that only fetches over the network
+  -- does not load the networking stack.
+  local Connection = require("internal.cosmic.connection")
+  local near <close> = Connection.new(dialed.socket, nil)
+  local far, why = state.dial(dialed.host, dialed.port)
+  if far == nil then
+    local trouble = Failure.within(why, ("http: cannot dial %s port %d"):format(dialed.host, dialed.port))
+    state.troubles[#state.troubles + 1] = trouble
+    return
+  end
+  local remote <close> = far
+  local down = Poll.spawn(function()
+    local _, _ = Stream.copy(remote, near)
+    local _, _ = near:shutdown("write")
+  end)
+  local _, _ = Stream.copy(near, remote)
+  down:cancel()
+  local _, _ = down:join()
+end
+
+--- Hands each connection curl opened for a `dial` request since the
+--- last pump to a task of its own that carries it.
+local function carry_dials()
+  for handle, state in pairs(dialing) do
+    for _, dialed in ipairs(handle:dials()) do
+      Poll.spawn(function() carry(dialed, state) end)
+    end
+  end
+end
+
 --- In a task of [`Poll.run`]: waits through the run, the other tasks
 --- going on, until a shared transfer has something to do or curl's
 --- timers come due, and then does it. False and [`Poll.CANCELLED`]
@@ -93,6 +143,7 @@ local function pump(): boolean, string
   end
   local pumped, why = http.pump()
   if pumped == nil then return false, why end
+  carry_dials()
   return true, ""
 end
 
@@ -288,6 +339,27 @@ local record Http
   --- host the socket may not serve; `follow = true` follows redirects, each
   --- one through the same socket, wherever its URL points.
   ---
+  --- `dial` opens each of the request's connections in place of the
+  --- network: it is called with the URL's host, as the URL names it (an
+  --- IPv6 one without brackets) and never resolved, and its port (the
+  --- scheme's default where the URL names none), and returns a
+  --- [`Net.Conn`] that reaches them, or nil and why: a tailnet node's
+  --- `dial`, a [`cosmic.netstack`] stack's, or a connection through a
+  --- relay. curl speaks HTTP, and TLS for an https URL, over it as over
+  --- a socket of its own, so the rest of these options hold as they do
+  --- over the network: the server's certificate is verified against
+  --- the URL's host, and a followed redirect calls `dial` again for the
+  --- host and port it names, whatever they are. No proxy is used, no
+  --- name is resolved, and no connection is kept for another request.
+  --- The connections are carried by tasks of [`Poll.run`], so a request
+  --- with `dial` is made in a task: anywhere else it raises, as it does
+  --- with `via` or `script` beside it, or a `dial` that is no function.
+  --- A dial that fails fails the request with its [`Failure`], its
+  --- message after `http: cannot dial <host> port <port>`.
+  --- `connect_timeout_ns` does not bound the dial; `timeout_ns`,
+  --- the low-speed check and the dial's own limits do. Close each
+  --- response: its connection's tasks end when curl closes it.
+  ---
   --- `script` is for tests: instead of connecting anywhere, the Nth
   --- connection curl opens (one request each) reads `script[N]` as the
   --- server's whole reply, and the `sent` of a [`Http.Response`] returns what curl wrote.
@@ -391,6 +463,9 @@ local record Http
     redirect_protocols?: {string}
     --- A unix address to send the request over in place of the network.
     via?: Net.Address
+    --- Opens each of the request's connections in place of the
+    --- network, from its host and port: see above.
+    dial?: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
     --- How long connecting may take, in nanoseconds; 30 seconds by default.
     connect_timeout_ns?: integer
     --- How long the whole request may take, in nanoseconds, above 0;
@@ -918,6 +993,19 @@ local function raw_options(given: Http.Options, sent?: Sent,
     -- A redirect's Location names a host the socket may not serve.
     if follow == nil then follow = false end
   end
+  local dial = opts.dial
+  if dial ~= nil then
+    if type(dial) ~= "function" then
+      error("http: opts.dial must be a function(host, port) that returns a Net.Conn", CALLER - 1)
+    end
+    if via ~= nil or opts.script ~= nil then
+      error("http: opts.dial takes no opts.via or opts.script: each says where the request goes", CALLER - 1)
+    end
+    if not Poll.in_task() then
+      error("http: opts.dial needs a task of Poll.run, whose tasks carry the request's connections",
+        CALLER - 1)
+    end
+  end
   -- Only to raise at `CALLER`, which no deeper call can; [`opened`] reads
   -- the policy it uses.
   local _ = retry_of(opts, CALLER)
@@ -979,6 +1067,7 @@ local function raw_options(given: Http.Options, sent?: Sent,
     low_speed_seconds = counted(opts.low_speed_ns, SECOND, 65535 * SECOND, "low_speed_ns"),
     classical = opts.classical,
     script = script,
+    dial = dial ~= nil,
     pin = pin_of(opts),
     ca_blob = blob,
     -- In a task the run waits for the headers ([`opened`]), not curl.
@@ -1191,6 +1280,11 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
       if not turned then return nil, Failure.of_words(why) end
     end
     local handle, trouble, code = http.open(url, raw)
+    local state: Dialing? = nil
+    if handle ~= nil and opts.dial ~= nil then
+      state = { dial = opts.dial, troubles = {} }
+      dialing[handle] = state
+    end
     if handle ~= nil and raw.wait == false then
       -- Opened with `wait = false`: the run waits for the final headers.
       local waited, why = true, ""
@@ -1207,6 +1301,10 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
       end
     end
     if handle == nil then
+      -- The dial's words, not curl's, which saw only its end closed.
+      if state ~= nil and #state.troubles > 0 then
+        return nil, state.troubles[#state.troubles]
+      end
       if opts.via ~= nil then
         return nil, transfer_failure(socket_trouble(opts.via, trouble, code), code)
       end
