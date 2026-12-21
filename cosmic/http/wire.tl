@@ -878,7 +878,9 @@ end
 --- HEAD); a string body its length; and a Reader its declared size, or
 --- none.
 function wire.sent_length(reply: wire.Reply): integer?
-  local length, _, _ = framing(reply, nil)
+  local fields, settled = fields_of(reply.headers or {})
+  assert(fields, "wire: sent_length: the reply's headers are ones wire.check refuses")
+  local length, _, _ = framing(reply, settled)
   return length
 end
 
