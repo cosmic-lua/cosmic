@@ -267,7 +267,8 @@ local function semicolons_dropped(placed: {Placed}, kept: {integer: boolean}): {
   local parting = 0
   for i, one in ipairs(placed) do
     if one.item.kind == "token" and one.item.text == ";" and kept[i] ~= true then
-      if one.newlines > 0 and owed == nil then
+      -- A `;` that is the file's first item begins its line too.
+      if (one.newlines > 0 or #out == 0) and owed == nil then
         owed, owed_at, owed_blank = one, i, one.blank
       elseif owed ~= nil and one.blank then
         -- A blank line before a later `;` of the run is the author's too: the run keeps one if any of it has one.
@@ -312,7 +313,9 @@ local function without_semicolons(placed: {Placed}, documented: function(): {int
   local starts: {integer: boolean}? = nil
   for at, semicolon in pairs(seams) do
     local before, seam = out[at - 1], out[at]
-    if before ~= nil and seam ~= nil and before.item.kind == "comment" and not seam.blank then
+    -- Only a comment on a line of its own can be part of a doc comment: one at the end of a line of code is none.
+    if before ~= nil and seam ~= nil and before.item.kind == "comment" and (before.newlines > 0 or at == 2) and
+        not seam.blank then
       -- The comments after the seam join the run before it, up to the token they lead to, unless a blank line comes first.
       local later = at
       while true do
@@ -321,10 +324,14 @@ local function without_semicolons(placed: {Placed}, documented: function(): {int
         if item.item.kind ~= "comment" then
           starts = starts or documented()
           if assert(starts)[item.item.token] == true then
-            local i = semicolon
+            -- The run is kept from its last `;` that begins a line, the one that parts the comments.
+            local from, i = semicolon, semicolon + 1
             while placed[i] ~= nil and assert(placed[i]).item.kind == "token" and assert(placed[i]).item.text == ";" do
-              kept[i] = true
+              if assert(placed[i]).newlines > 0 then from = i end
               i = i + 1
+            end
+            for k = from, i - 1 do
+              kept[k] = true
             end
             keeps = true
           end
@@ -365,7 +372,8 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
       return math.max(0, Lexer.x(tokens, t) - 1 + cursor.shift)
     end
     if Lexer.text(tokens, t) == ";" then
-      -- A `;` that begins its line stays only before a declaration ([`without_semicolons`]): it lines up with it.
+      -- A `;` that begins its line stays only where it parts comments from a declaration ([`without_semicolons`]): it
+      -- lines up with what follows it.
       local lined = t
       while Lexer.text(tokens, lined) == ";" do
         lined = lined + 1

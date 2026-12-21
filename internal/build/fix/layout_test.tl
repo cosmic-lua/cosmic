@@ -223,6 +223,11 @@ local function test_a_deleted_semicolon_joins_no_comment_to_a_doc_comment()
   lays("do\n  x = 1\n  ; -- c\n  local y = 2\nend\n", "do\n  x = 1\n  ; -- c\n  local y = 2\nend\n")
   -- A comment after the `;`'s line is the declaration's doc comment already, and stays one.
   lays("x = 1\n;\n-- c\nlocal y = 2\n", "x = 1\n-- c\nlocal y = 2\n")
+  -- At the start of the file too; and only the `;` that parts them stays.
+  lays("; -- c\nlocal y = 2\n", "; -- c\nlocal y = 2\n")
+  lays("x = 1\n;\n; -- c\nlocal y = 2\n", "x = 1\n; -- c\nlocal y = 2\n")
+  -- A comment at the end of a line of code is no doc comment.
+  lays("x = 1 -- a\n;\nlocal y = 2\n", "x = 1 -- a\nlocal y = 2\n")
   -- A blank line parts them already.
   lays("x = 1\n; -- c\n\nlocal y = 2\n", "x = 1\n-- c\n\nlocal y = 2\n")
   -- Before a statement that is no declaration, nothing is a doc comment.
