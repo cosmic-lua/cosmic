@@ -6,7 +6,6 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
@@ -60,15 +59,6 @@ function launcher_cache_fixture.stamps(cache: string): integer
     if name:sub(1, 10) == ".verified-" then count = count + 1 end
   end
   return count
-end
-
---- Skips the test where this program has no artifact to relaunch, as a
---- native start has not.
-function launcher_cache_fixture.relaunch_or_skip()
-  local relaunched, _ = Proc.relaunch()
-  if relaunched == nil then
-    Test.skip("a native start has no artifact to launch from a cache")
-  end
 end
 
 --- The entry of `cache`: its one core.
