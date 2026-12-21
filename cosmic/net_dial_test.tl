@@ -10,7 +10,9 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 
---- Each listener here is on the worker's own loopback; 127.0.0.2 is a
+--- Each listener here is on the worker's own loopback; ::1 fails at
+--- once wherever nothing listens there (refused, or no IPv6 at all),
+--- where 127.0.0.2 would go unanswered on macOS, which lacks it. 127.0.0.2 is a
 --- second address of it, at the same port as one at 127.0.0.1.
 Test.policy{ loopback = { "127.0.0.1", "127.0.0.2" } }
 
@@ -71,7 +73,7 @@ local function test_a_refused_address_starts_the_next_at_once()
   local port = assert(live.address.port)
   local began = Clock.monotonic_ns()
   local conn <close> = assert(Net.dial("dial.example.test", port, {
-    addresses = { "127.0.0.2", "127.0.0.1" }, attempt_delay_ns = Clock.seconds(2), timeout_ns = Clock.seconds(20) }))
+    addresses = { "::1", "127.0.0.1" }, attempt_delay_ns = Clock.seconds(2), timeout_ns = Clock.seconds(20) }))
   assert(conn:close())
   local took = Clock.monotonic_ns() - began
   assert(took < Clock.seconds(1), "the dial waited " .. tostring(took // Clock.ms(1)) .. " ms")
@@ -106,11 +108,12 @@ local function test_every_address_failing_names_each_in_the_order_tried()
   local port = assert(closed.address.port)
   assert(closed:close())
   local conn, why = Net.dial("dial.example.test", port,
-    { addresses = { "127.0.0.2", "127.0.0.1" }, timeout_ns = Clock.seconds(20) })
+    { addresses = { "::1", "127.0.0.1" }, timeout_ns = Clock.seconds(20) })
   assert(conn == nil and why.kind == "other", tostring(why))
   local p = tostring(port)
-  assert(why.message == "dial.example.test:" .. p .. ": 127.0.0.2: Connection refused; " ..
-      "127.0.0.1: Connection refused", why.message)
+  local prefix = "dial.example.test:" .. p .. ": ::1: "
+  local suffix = "; 127.0.0.1: Connection refused"
+  assert(why.message:sub(1, #prefix) == prefix and why.message:sub(-#suffix) == suffix, why.message)
 end
 
 --- A dial that runs out of time fails "timeout", and outside a task one
@@ -194,11 +197,11 @@ local function test_the_families_are_tried_in_turn()
   local port = assert(closed.address.port)
   assert(closed:close())
   local conn, why = Net.dial("dial.example.test", port,
-    { addresses = { "127.0.0.2", "127.0.0.1", "::1" }, timeout_ns = Clock.seconds(20) })
+    { addresses = { "127.0.0.1", "127.0.0.1", "::1" }, timeout_ns = Clock.seconds(20) })
   assert(conn == nil, "a connection was made")
   local p = tostring(port)
   local first, second, third = why.message:match("^dial%.example%.test:" .. p .. ": ([^:]+): [^;]+; (::1): [^;]+; ([^:]+): ")
-  assert(first == "127.0.0.2" and second == "::1" and third == "127.0.0.1", why.message)
+  assert(first == "127.0.0.1" and second == "::1" and third == "127.0.0.1", why.message)
 end
 
 --- With no timeout, the attempt delay running out is no failure: the
