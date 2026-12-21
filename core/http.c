@@ -1428,15 +1428,18 @@ static bool crosses_origin (const char *name, size_t len) {
   return false;
 }
 
-/* Whether a blank value for the header `name` (`len` bytes) removes the
- * one curl, or `decompress`, would add for the request. */
+/* Whether a blank value for the header `name` (`len` bytes) goes as
+ * "Name:": curl, or `decompress`, may add the header itself, and a blank
+ * value removes its own or sends none. */
 static bool blank_removes (const char *name, size_t len) {
   static const char *const added[] = {
-    "Accept", "Accept-Encoding", "Authorization", "Content-Length", "Content-Type",
-    "Expect", "Proxy-Authorization", "Proxy-Connection", "User-Agent",
+    "Accept", "Accept-Encoding", "Authorization", "Content-Length",
+    "Content-Type", "Expect", "Proxy-Authorization", "Proxy-Connection",
+    "User-Agent",
   };
   for (size_t k = 0; k < sizeof added / sizeof added[0]; k++) {
-    if (strlen(added[k]) == len && strncasecmp(name, added[k], len) == 0) return true;
+    if (strlen(added[k]) == len && strncasecmp(name, added[k], len) == 0)
+      return true;
   }
   return false;
 }
@@ -1445,8 +1448,8 @@ static bool blank_removes (const char *name, size_t len) {
  * list as a "Name: value" line, and each [`crosses_origin`] takes to the
  * list for a redirect that leaves the origin. A blank value goes as
  * "Name:", which curl takes as removing the header, where
- * [`blank_removes`]; otherwise as "Name;", which curl sends empty. Returns NULL, or why not when
- * memory runs out. */
+ * [`blank_removes`]; otherwise as "Name;", which curl sends empty.
+ * Returns NULL, or why not when memory runs out. */
 static const char *headers_build (lua_State *L, struct transfer *t) {
   lua_pushnil(L);
   while (lua_next(L, -2) != 0) {
