@@ -226,6 +226,12 @@ local class Tcb
   --- Congestion control.
   mut cwnd: integer
   mut ssthresh: integer
+  --- `snd_max` when [`output`] last stopped, with more to send, at
+  --- `cwnd`; never behind `snd_una`. Only an ACK of data before it grows
+  --- `cwnd`: others say nothing of whether a larger one would be used.
+  mut limited_at: integer
+  --- Bytes acked in congestion avoidance since `cwnd` last grew.
+  mut avoided: integer
   mut dupacks: integer
   mut recovering: boolean
   mut recover: integer
@@ -445,6 +451,9 @@ local class Tcb
       local wnd = math.min(self.snd_wnd, self.cwnd + extra)
       local n = math.min(unsent, self.snd_mss, wnd - flight)
       if unsent > 0 then
+        if n < self.snd_mss and n < unsent then
+          if self.cwnd + extra <= self.snd_wnd then self.limited_at = self.snd_max end
+        end
         if n <= 0 then break end
         -- A segment shorter than an MSS waits while one is in flight,
         -- unless it ends what was written or the peer's window is that
@@ -602,11 +611,23 @@ local class Tcb
           if n >= 0 then self:transmit(at, math.max(n, 0)) end
           self.cwnd = math.max(self.cwnd - acked + mss, mss)
         end
+      elseif diff(self.limited_at, ack) + acked <= 0 then
+        -- What this acks was sent with no more to send, or up to the
+        -- peer's window: nothing says the path carries more.
       elseif self.cwnd < self.ssthresh then
         self.cwnd = self.cwnd + math.min(acked, mss)
       else
-        self.cwnd = self.cwnd + math.max(mss * mss // self.cwnd, 1)
+        -- A segment a window acked, however many ACKs say so (RFC 3465
+        -- 2.1): a peer that acks many segments at once, as one with
+        -- receive offload does, holds growth counted by ACKs to a
+        -- fraction of that.
+        self.avoided = self.avoided + acked
+        if self.avoided >= self.cwnd then
+          self.avoided = self.avoided - self.cwnd
+          self.cwnd = self.cwnd + mss
+        end
       end
+      if diff(self.limited_at, ack) < 0 then self.limited_at = ack end
       self.dupacks = 0
       self.rto_at = nil
       if self.snd_una ~= self.snd_max then self:start_rto(now) end
@@ -622,6 +643,7 @@ local class Tcb
         self.ssthresh = math.max(flight // 2, 2 * mss)
         self.recover = self.snd_max
         self.recovering = true
+        self.avoided = 0
         self.timing = false
         local at = self.una_at
         local n = math.min(mss, self:nxt_at() - at, self.written - at)
@@ -927,6 +949,7 @@ local class Tcb
     self:take_syn_options(s)
     if flags & ACK ~= 0 then
       self.snd_una = s.ack
+      self.limited_at = s.ack
       self.una_at = 0
       self.snd_wnd = s.window << (if self.scaling then self.snd_scale else 0 end)
       self.max_snd_wnd = self.snd_wnd
@@ -1049,6 +1072,7 @@ local class Tcb
         local flight = diff(self.snd_max, self.snd_una)
         self.ssthresh = math.max(flight // 2, 2 * self.snd_mss)
         self.cwnd = self.snd_mss
+        self.avoided = 0
         self.recovering = false
         self.recover = self.snd_max
         self.dupacks = 0
@@ -1227,7 +1251,7 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     max_snd_wnd = 0, una_at = -1, written = 0, send = {}, send_at = {}, send_first = 1, send_last = 0,
     send_cursor = 1, send_bytes = opts.send_bytes, fin_queued = false, snd_mss = default,
     rcv_mss = opts.mss - (if #source == 16 then 20 else 0 end),
-    snd_scale = 0, rcv_scale = scale, scaling = false, cwnd = 10 * default, ssthresh = math.maxinteger,
+    snd_scale = 0, rcv_scale = scale, scaling = false, cwnd = 10 * default, ssthresh = math.maxinteger, limited_at = iss, avoided = 0,
     dupacks = 0, recovering = false, recover = iss, srtt = 0, rttvar = 0, rto = INITIAL_RTO,
     min_rto = opts.min_rto_ns, retries = 0, timing = false, rtt_seq = 0, rtt_at = 0,
     irs = 0, rcv_nxt = 0, rcv_adv = 0, rcv_at = 0, recv = {}, recv_first = 1, recv_last = 0, recv_skip = 0,

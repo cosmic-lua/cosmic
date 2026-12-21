@@ -682,6 +682,105 @@ local function test_window_updates_are_no_duplicate_acks()
   assert(tcb.recovering and #again >= 1 and again[1]!.seq == una, tostring(#again))
 end
 
+--- In congestion avoidance cwnd grows a segment for each window acked,
+--- whether one ACK says it for all of a window or eight do.
+local function test_congestion_avoidance_counts_bytes_not_acks()
+  for _, per_window in ipairs({ 1, 2, 8 }) do
+    local b, conn, seq = handshaken()
+    local tcb = only_tcb(b)
+    tcb.ssthresh = tcb.cwnd
+    assert(conn:write(payload(200000, 16)))
+    local mss, began = tcb.snd_mss, tcb.cwnd
+    for _ = 1, 10 do
+      local una, cwnd = tcb.snd_una, tcb.cwnd
+      local flight = (tcb.snd_max - una) & 0xffffffff
+      assert(flight > cwnd - mss, "the window is full")
+      for i = 1, per_window do
+        b:input(raw(A4, B4, 5000, 80, seq, una + flight * i // per_window, tcp.ACK, 65535, ""))
+      end
+      local _ = b:packets()
+    end
+    local grew = (tcb.cwnd - began) // mss
+    assert(grew >= 9 and grew <= 10, ("%d ACKs a window: %d segments in 10 windows"):format(per_window, grew))
+  end
+end
+
+--- An ACK of a sender that had no more to send, or was held by the
+--- peer's window, leaves cwnd as it is, in slow start too.
+local function test_cwnd_grows_only_where_it_is_the_limit()
+  local b, conn, seq = handshaken()
+  local tcb = only_tcb(b)
+  local began = tcb.cwnd
+  for _ = 1, 50 do
+    assert(conn:write(payload(1000, 17)))
+    b:input(raw(A4, B4, 5000, 80, seq, tcb.snd_max, tcp.ACK, 65535, ""))
+    local _ = b:packets()
+  end
+  assert(tcb.snd_una == tcb.snd_max and tcb.cwnd == began, tostring(tcb.cwnd) .. " of " .. tostring(began))
+  -- More to send than cwnd, in slow start: it grows.
+  assert(conn:write(payload(100000, 18)))
+  b:input(raw(A4, B4, 5000, 80, seq, tcb.snd_max, tcp.ACK, 65535, ""))
+  assert(tcb.cwnd > began, tostring(tcb.cwnd))
+
+  -- The peer's window, 40 << 7 bytes, holds it well short of cwnd.
+  local held, held_conn, held_seq = handshaken()
+  tcb = only_tcb(held)
+  began = tcb.cwnd
+  held:input(raw(A4, B4, 5000, 80, held_seq, tcb.snd_max, tcp.ACK, 40, ""))
+  assert(held_conn:write(payload(100000, 19)))
+  for _ = 1, 10 do
+    assert(tcb.snd_una ~= tcb.snd_max)
+    held:input(raw(A4, B4, 5000, 80, held_seq, tcb.snd_max, tcp.ACK, 40, ""))
+    local _ = held:packets()
+  end
+  assert(tcb.cwnd == began, tostring(tcb.cwnd) .. " of " .. tostring(began))
+end
+
+--- The ACKs of a window sent up to cwnd all count, though the first of
+--- them let the last of what was written go.
+local function test_a_window_sent_up_to_cwnd_counts_to_its_end()
+  local b, conn, seq = handshaken()
+  local tcb = only_tcb(b)
+  tcb.ssthresh = tcb.cwnd
+  local mss, began, una = tcb.snd_mss, tcb.cwnd, tcb.snd_una
+  assert(conn:write(payload(began + mss, 20)))
+  assert(tcb.snd_max == (una + began) & 0xffffffff, "a window is sent")
+  for i = 1, began // mss do
+    b:input(raw(A4, B4, 5000, 80, seq, una + i * mss, tcp.ACK, 65535, ""))
+  end
+  assert(tcb.cwnd == began + mss, tostring(tcb.cwnd) .. " after " .. tostring(began))
+  -- The last segment was sent with no more behind it.
+  tcb.avoided = tcb.cwnd - 1
+  b:input(raw(A4, B4, 5000, 80, seq, tcb.snd_max, tcp.ACK, 65535, ""))
+  assert(tcb.snd_una == tcb.snd_max and tcb.cwnd == began + mss, tostring(tcb.cwnd))
+end
+
+--- What was acked toward the next segment of growth before a loss is
+--- not spent after it.
+local function test_a_loss_forgets_what_congestion_avoidance_counted()
+  local b, conn, seq = handshaken()
+  local tcb = only_tcb(b)
+  assert(conn:write(payload(100000, 21)))
+  tcb.avoided = tcb.cwnd - 1
+  for _ = 1, 3 do
+    b:input(raw(A4, B4, 5000, 80, seq, tcb.snd_una, tcp.ACK, 65535, ""))
+  end
+  assert(tcb.recovering and tcb.avoided == 0, tostring(tcb.avoided))
+
+  -- The same where the timer finds the loss.
+  local w = wire()
+  local client, _ = connected(w, B4, 80)
+  tcb = only_tcb(w.a)
+  assert(client:write(payload(100000, 22)))
+  local _ = w.a:packets()
+  tcb.avoided = tcb.cwnd - 1
+  while tcb.retries == 0 do
+    advance(w, assert(w.a:deadline()))
+    w.a:tick()
+  end
+  assert(tcb.cwnd == tcb.snd_mss and tcb.avoided == 0, tostring(tcb.avoided))
+end
+
 local function test_time_wait_takes_only_a_later_syn_and_no_reset()
   local w = wire()
   local client, server = connected(w, B4, 80)
