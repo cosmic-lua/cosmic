@@ -213,7 +213,7 @@ void close_child_descriptors (int from, long limit) {
  * of this process's memory, and returns an exec's failure as
  * posix_spawn's own, so the status pipe is never written -- but for a
  * start that needs a step posix_spawn has none for: limits, a Seatbelt
- * profile, or a terminal to acquire. That one starts this program as
+ * profile, a terminal to acquire, or an end with this process. That one starts this program as
  * a trampoline instead (core/sandbox_rules.c's `cosmic_trampoline`), handed the status pipe,
  * which executes the program last and reports there what stopped it; a
  * profile's or a terminal's start leads a session, which replaces the process group. The child's
@@ -262,7 +262,7 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
   /* A terminal is acquired by the session leader that opens it, so its
    * start leads a session whatever the profile. */
   bool leads_session = plan->seatbelt_profile != NULL || terminal;
-  bool trampolined = plan->rlimit_count > 0 || leads_session;
+  bool trampolined = plan->rlimit_count > 0 || leads_session || plan->ends_with_parent;
   /* A profile is applied by the system's own call, found before the child
    * starts so that a system without it fails the start here, ENOSYS. */
   if (plan->seatbelt_profile != NULL && seatbelt_init() == NULL) {
@@ -315,7 +315,7 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
   char *const *launch_argv = plan->argv;
   char **words = NULL;
   char core[PATH_MAX];
-  char numbers[5 + 2 * SPAWN_RLIMIT_MAX][24];
+  char numbers[6 + 2 * SPAWN_RLIMIT_MAX][24];
   /* The profile and its parameters go over a pipe of their own, the
    * descriptor above the status pipe's in the child, both ends of it above
    * `top` + 2 here so no dup2 of the start's overwrites one; the parent
@@ -373,6 +373,7 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
         snprintf(numbers[1], sizeof numbers[1], "%llu", (unsigned long long)restored.rlim_cur);
       snprintf(numbers[2], sizeof numbers[2], "%d", plan->rlimit_count);
       snprintf(numbers[3], sizeof numbers[3], "%d", top + 2);
+      snprintf(numbers[4], sizeof numbers[4], "%ld", (long)getpid());
       size_t at = 0;
       words[at++] = (char *)COSMIC_TRAMPOLINE;
       words[at++] = numbers[0];
@@ -382,8 +383,9 @@ static pid_t spawn_program (const struct spawn_plan *plan, int *error) {
       words[at++] = profiled ? numbers[3] : (char *)"-";
       words[at++] = (char *)(plan->seatbelt_boot ? "1" : "0");
       words[at++] = (char *)(terminal ? plan->terminal_path : "");
+      words[at++] = plan->ends_with_parent ? numbers[4] : (char *)"-";
       for (int i = 0; i < plan->rlimit_count; i++) {
-        char *resource = numbers[4 + 2 * i], *value = numbers[5 + 2 * i];
+        char *resource = numbers[5 + 2 * i], *value = numbers[6 + 2 * i];
         snprintf(resource, sizeof numbers[0], "%d", plan->rlimits[i].resource);
         snprintf(value, sizeof numbers[0], "%llu", (unsigned long long)plan->rlimits[i].value);
         words[at++] = resource;

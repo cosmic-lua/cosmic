@@ -334,11 +334,13 @@ local record Options
   --- supervisor), which a parent that is killed would leave running. The
   --- child alone: what it starts is not ended with it, unless it is under
   --- `isolate` "file", whose processes end with it. A parent gone before
-  --- the start completes fails the start. Linux (PR_SET_PDEATHSIG, which a
+  --- the start completes fails the start. Linux sets PR_SET_PDEATHSIG, which a
   --- program that gains privilege at exec clears -- set-user-ID,
   --- set-group-ID or file capabilities -- unless `credentials` holds
-  --- no_new_privs); on macOS the child outlives this process,
-  --- as without it.
+  --- no_new_privs. macOS has none: the start leaves a watcher process,
+  --- outside the child's group and session, that ends the child once this
+  --- process ends, unless the child gained privilege this process's user
+  --- may not signal. A macOS start with a relay always asks for it.
   ends_with_parent?: boolean
   --- How long the child may run, from its start, before it is ended as an
   --- expired [`Handle.wait`] ends it -- SIGTERM, a grace period, then
@@ -3942,10 +3944,10 @@ local function start_relay(held: Held, opts: Options,
     -- This process keeps its own hold of the listeners (the handover's
     -- descriptors) until the program is settled, so the port its profile
     -- reaches stays bound after the relay dies ([`relay_lost`]).
-    -- TODO: end the program when this process dies, as `ends_with_parent`
-    -- does on Linux: on macOS it outlives this process, and once the relay
-    -- ends too (its standard input closes) the port is free for another
-    -- process to listen at, which the program's profile still reaches.
+    -- The program ends with this process (`ends_with_parent`), as one in
+    -- a Linux pid namespace does: else it would outlive it, and once the
+    -- relay ends too (its standard input closes) the port is free for
+    -- another process to listen at, which its profile still reaches.
     early = launched
   elseif held_relay ~= nil then
     -- The relay starts first and opens its database before the program
@@ -4200,7 +4202,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     terminal = if pty.name ~= nil then pty.name else true end
   end
   local called, pid, trouble, errno = pcall(raw.spawn, { path = path, argv = run_argv, environment = env, cwd = cwd, -- checked: overload_none -- untyped: call
-    stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true })
+    stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or early ~= nil })
   if not called then
     unwire(wiring, false)
     if channel ~= nil then local _, _ = sys.close(channel[1]) end -- checked: index_may_be_nil
