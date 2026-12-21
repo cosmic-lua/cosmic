@@ -17,6 +17,10 @@
 
 /* The tag every algorithm here appends to its ciphertext, in bytes. */
 #define TAG_LENGTH 16
+/* The longest result seal (prefix and sealed message) or open
+ * (plaintext) makes on the C stack: a WireGuard transport message's,
+ * with room to spare. */
+#define ON_STACK 4096
 
 /* An X25519 private key, public key and shared secret alike, in bytes. */
 #define X25519_LENGTH 32
@@ -231,14 +235,15 @@ static void end_aead (EVP_AEAD_CTX *ctx) {
 
 /* A key lives in a context on the C stack for exactly one computation:
  * started, used, cleaned up, and all of it between two calls into Lua,
- * so that no raise finds a context live. The output is a userdata made
- * before the key is loaded, for the same reason.
+ * so that no raise finds a context live. The output is made in a buffer
+ * on the C stack, or past ON_STACK bytes in a userdata made before the
+ * key is loaded, for the same reason.
  *
- * What is wiped: a userdata that held plaintext or a shared secret, once
+ * What is wiped: a buffer that held plaintext or a shared secret, once
  * its bytes are a Lua string or the computation failed. What is not: the
- * Lua string, which is the caller's, and that userdata when the push of
- * the string raises for want of memory, where the collector frees it as
- * it is. */
+ * Lua string, which is the caller's, and that buffer when the push of
+ * the string raises for want of memory: a stack frame the raise left, or
+ * a userdata the collector frees as it is. */
 
 static int cipher_seal (lua_State *L) {
   const unsigned char *key;
@@ -257,9 +262,14 @@ static int cipher_seal (lua_State *L) {
   }
   size_t size = length + TAG_LENGTH;
   luaL_argcheck(L, size <= SIZE_MAX - prefix_length, 6, "the prefix and message are too long");
-  /* The prefix goes first in the same userdata, so that the caller
-   * joins no header to the message. */
-  unsigned char *out = lua_newuserdatauv(L, prefix_length + size, 0);
+  /* The prefix goes first in the same buffer, so that the caller joins
+   * no header to the message. A result that fits (a packet's) is made
+   * on the C stack, which holds only the prefix and ciphertext, so the
+   * one allocation is the string's; a longer one in a userdata. Either
+   * is made before the key is loaded. */
+  unsigned char small[ON_STACK];
+  unsigned char *out = small;
+  if (prefix_length + size > sizeof small) out = lua_newuserdatauv(L, prefix_length + size, 0);
   memcpy(out, prefix, prefix_length);
   unsigned char *sealed = out + prefix_length;
   if (aead->algorithm == NULL) {
@@ -305,7 +315,12 @@ static int cipher_open (lua_State *L) {
   size_t length = whole - (size_t)(from - 1);
   if (length < TAG_LENGTH) return cosmic_failure(L, "cipher: the sealed message is shorter than its tag");
   size_t size = length - TAG_LENGTH;
-  unsigned char *plaintext = lua_newuserdatauv(L, size, 0);
+  /* As in cipher_seal, a packet's plaintext is made on the C stack and
+   * a longer one in a userdata; either is wiped as the comment above
+   * says. */
+  unsigned char small[ON_STACK];
+  unsigned char *plaintext = small;
+  if (size > sizeof small) plaintext = lua_newuserdatauv(L, size, 0);
   if (aead->algorithm == NULL) {
     if (!secretbox_open(plaintext, sealed, length, key, nonce)) {
       return cosmic_failure(L, "cipher: the sealed message does not authenticate");
