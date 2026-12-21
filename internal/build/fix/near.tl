@@ -61,6 +61,8 @@ local record near
     their_counts: {integer: integer}
     --- The functions that use each word, in order.
     using: {string: {integer}}
+    --- Each function's words.
+    sets: {integer: {string: boolean}}
     --- The patterns that find a function's name in a doc comment:
     --- qualified, and as code.
     qualified: {integer: string}
@@ -170,6 +172,7 @@ function near.index(known: {near.Known}): near.Index
   local named_in: mut {string: mut {string: integer}} = {}
   local their_counts: mut {integer: integer} = {}
   local using: mut {string: mut {integer}} = {}
+  local sets: mut {integer: {string: boolean}} = {}
   local qualified: mut {integer: string} = {}
   local coded: mut {integer: string} = {}
   local comparable: mut {integer: boolean} = {}
@@ -188,6 +191,7 @@ function near.index(known: {near.Known}): near.Index
     if comparable[index] == true then
       local set, count = words(other.text)
       their_counts[index] = count
+      sets[index] = set
       for word in pairs(set) do
         local list = using[word] or {}
         using[word] = list
@@ -198,7 +202,7 @@ function near.index(known: {near.Known}): near.Index
     end
   end
   return { named = named, named_in = named_in, their_counts = their_counts,
-    using = using, qualified = qualified, coded = coded, comparable = comparable }
+    using = using, sets = sets, qualified = qualified, coded = coded, comparable = comparable }
 end
 
 --- The notes for `candidates`, declared in `module`, against `known`.
@@ -206,16 +210,16 @@ end
 ---
 --- Each library function's words and patterns are made once, not once
 --- per candidate, each candidate's lowercased text once, and the words
---- two doc comments share
---- are counted through an index of which functions use each word, so a
---- pair that shares none costs nothing. A caller comparing many modules
+--- two doc comments share are counted only for the functions an index
+--- of which functions use each word finds by a candidate's rarest words,
+--- so a pair that cannot be similar costs nothing. A caller comparing many modules
 --- with one `known` makes the index once ([`near.index`]) and passes it
 --- as `prepared`.
 function near.notes(module: string, candidates: {near.Candidate},
                     known: {near.Known}, prepared?: near.Index): {string}
   local made = prepared or near.index(known)
   local named_all, named_in = made.named, made.named_in[module]
-  local their_counts, using = made.their_counts, made.using
+  local their_counts, using, sets = made.their_counts, made.using, made.sets
   local qualified, coded, comparable = made.qualified, made.coded, made.comparable
   local out: mut {string} = {}
   for _, mine in ipairs(candidates) do
@@ -225,11 +229,30 @@ function near.notes(module: string, candidates: {near.Candidate},
     local shared: mut {integer: integer} = {}
     local order: mut {integer} = {}
     if my_count >= MIN_WORDS then
+      -- A function documented in nearly the same words shares at least `need` of these words, so it shares one of
+      -- any `my_count - need + 1` of them: only the rarest that many are looked up, and the words of each function
+      -- met that way are counted whole.
+      local need = math.ceil(SIMILAR * my_count)
+      local mine_words: mut {string} = {}
       for word in pairs(my_words) do
-        for _, index in ipairs(using[word] or {}) do
-          local seen = shared[index]
-          if seen == nil then order[#order + 1] = index end
-          shared[index] = (seen or 0) + 1
+        mine_words[#mine_words + 1] = word
+      end
+      table.sort(mine_words, function(a: string, b: string): boolean
+        local x, y = #(using[a] or {}), #(using[b] or {})
+        if x ~= y then return x < y end
+        return a < b
+      end)
+      for i = 1, my_count - need + 1 do
+        for _, index in ipairs(using[mine_words[i] or ""] or {}) do
+          if shared[index] == nil then
+            local theirs = assert(sets[index], "every function that uses a word has its words")
+            local together = 0
+            for word in pairs(my_words) do
+              if theirs[word] == true then together = together + 1 end
+            end
+            shared[index] = together
+            order[#order + 1] = index
+          end
         end
       end
     end

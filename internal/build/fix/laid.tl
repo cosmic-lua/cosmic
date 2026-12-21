@@ -8,6 +8,9 @@
 --- misses and the formatter runs. A file the formatter changes or refuses is not kept: it is formatted again each
 --- run, and a run that writes it keeps what it wrote as the next run's text.
 ---
+--- A C file's layout ([`internal.build.c.layout`]) is kept the same way, under a kind and a salt of its own: the C
+--- layout and what it loads ([`laid.begin_c`]).
+---
 --- A memo is an optimization and never required: where it cannot be opened, or the code that made a result cannot
 --- be named, a file is formatted.
 local Format = require("internal.build.fix.format")
@@ -24,6 +27,8 @@ local record laid
   record Kept
     memo: Sqlite.Handle
     salt: string
+    --- The memo's kind: Teal's layouts or C's.
+    kind: string
   end
 
   --- Begins a run over the memo in `db`, nil where it cannot or where the code cannot be named. A test gives the `salt`
@@ -38,6 +43,13 @@ local record laid
   --- Whether `kept` holds that `source`, the contents of the file `name`, is laid out as it stands: a look-up, which
   --- formats nothing.
   known: function(kept: laid.Kept, source: string, name: string): boolean
+  --- Begins a run over the memo of C layouts in `db`, as [`laid.begin`] does for Teal: the salt is the C layout's
+  --- ([`internal.build.c.layout`]) and what it loads, or the `salt` a test gives.
+  begin_c: function(db: Sqlite.Handle, salt?: string): laid.Kept?
+  --- Whether `kept`, a run of [`laid.begin_c`], holds that the C `source` is laid out as it stands.
+  known_c: function(kept: laid.Kept, source: string): boolean
+  --- Keeps, in a run of [`laid.begin_c`], that the C `source` is laid out as it stands.
+  keep_c: function(kept: laid.Kept, source: string)
   --- Ends the run: with `whole`, a run over every file, the results it did not use are dropped.
   finish: function(kept: laid.Kept, whole: boolean)
   --- Formats, in copies of this process ([`internal.build.compile_fanout`]), each of `files` whose result `kept` does not
@@ -50,18 +62,21 @@ local record laid
 end
 
 local KIND <const> = "laid"
+local KIND_C <const> = "laid-c"
 
---- The modules whose closure is the code that lays out a file.
+--- The modules whose closure is the code that lays out a file: a Teal file, and a C file.
 local MODULES <const>: {string} = { "internal.build.fix.format" }
+local MODULES_C <const>: {string} = { "internal.build.c.layout" }
 
 --- Changes when what is kept would mean something else.
 local VERSION <const> = "laid 4"
+local VERSION_C <const> = "laid-c 1"
 
 --- The salt of the formatter: the version, the core's identity (the lexer and what the modules do run on it: its image
 --- on CI, its declarations elsewhere, as [`check_memo.core_name`] names it) and the bytecode of [`MODULES`] and of
 --- everything they load. Nil where any of it cannot be named.
-local function salt(): string?
-  local parts: mut {string} = { VERSION }
+local function salt(version: string, modules: {string}): string?
+  local parts: mut {string} = { version }
   local identity = check_memo.core_name(function(): string?
     return Store.meta("host_image")
   end)
@@ -71,7 +86,7 @@ local function salt(): string?
   parts[#parts + 1] = identity
   local every: mut {string} = {}
   local listed, _ = pcall(function(): string
-    for _, name in ipairs(Store.closure(MODULES)) do
+    for _, name in ipairs(Store.closure(modules)) do
       every[#every + 1] = name
     end
     return ""
@@ -89,16 +104,32 @@ local function salt(): string?
   return Hash.hex_sha256(table.concat(parts, "\0"))
 end
 
-function laid.begin(db: Sqlite.Handle, given?: string): laid.Kept?
-  local keyed = given or salt()
+--- A run over the memo of `kind` in `db`, keyed by `keyed`; nil where there is no salt or the memo cannot be prepared.
+local function begun(db: Sqlite.Handle, keyed: string?, kind: string): laid.Kept?
   if keyed == nil then
     return nil
   end
-  local prepared, _ = check_memo.prepare(db, KIND)
+  local prepared, _ = check_memo.prepare(db, kind)
   if not prepared then
     return nil
   end
-  return { memo = db, salt = keyed }
+  return { memo = db, salt = keyed, kind = kind }
+end
+
+function laid.begin(db: Sqlite.Handle, given?: string): laid.Kept?
+  return begun(db, given or salt(VERSION, MODULES), KIND)
+end
+
+function laid.begin_c(db: Sqlite.Handle, given?: string): laid.Kept?
+  return begun(db, given or salt(VERSION_C, MODULES_C), KIND_C)
+end
+
+function laid.known_c(kept: laid.Kept, source: string): boolean
+  return check_memo.get(kept.memo, kept.kind, check_memo.key(kept.salt, "c", source)) == "U"
+end
+
+function laid.keep_c(kept: laid.Kept, source: string)
+  check_memo.put(kept.memo, kept.kind, check_memo.key(kept.salt, "c", source), "U")
 end
 
 function laid.known(kept: laid.Kept, source: string, name: string): boolean
@@ -161,7 +192,7 @@ function laid.fan(kept: laid.Kept, files: {{string}}): integer
 end
 
 function laid.finish(kept: laid.Kept, whole: boolean)
-  check_memo.finish(kept.memo, KIND, nil, not whole)
+  check_memo.finish(kept.memo, kept.kind, nil, not whole)
 end
 
 return laid

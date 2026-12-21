@@ -30,8 +30,10 @@ local record ReadMemo
   --- The rows `read` is kept as.
   encode: function(read: Read): string
 
-  --- The read `text` holds, for the file whose text is `source`; nil where it does not decode.
-  decode: function(text: string, source: string): Read?
+  --- The read `text` holds, for the file whose text is `source`; nil where it does not decode. With `light`, what the
+  --- links read is left out (its `settled` is empty), and only the rows before it are decoded: a run reads every file's
+  --- candidates, plurals and requires, but the links ask for a file's own read only when they check its links.
+  decode: function(text: string, source: string, light?: boolean): Read?
 
   --- The salt of a read in the tree at `root`: the sources of the code that reads a file and of this memo.
   salt: function(root: string): string
@@ -39,7 +41,7 @@ end
 
 function ReadMemo.salt(root: string): string
   -- The code a read runs is the closure of internal.build.fix.read, which loads this memo too.
-  return check_memo.salt(root, { "internal/build/fix/read.tl" }, "read 4")
+  return check_memo.salt(root, { "internal/build/fix/read.tl" }, "read 5")
 end
 
 local function bit(value: boolean): string
@@ -47,7 +49,46 @@ local function bit(value: boolean): string
 end
 
 function ReadMemo.encode(read: ReadMemo.Read): string
-  local rows: mut {{string}} = { { "read 1" } }
+  local rows: mut {{string}} = { { "read 2" } }
+  local candidates = read.candidates
+  if candidates ~= nil then
+    rows[#rows + 1] = { "compared" }
+    for _, c in ipairs(candidates) do
+      rows[#rows + 1] = { "candidate", c.source_symbol, c.text, tostring(c.line), bit(c.method == true) }
+    end
+  end
+  local plurals = read.plurals
+  if plurals ~= nil then
+    rows[#rows + 1] = { "plurals" }
+    for _, site in ipairs(plurals.sites) do
+      local row: mut {string} = { "site" }
+      for _, part in ipairs(site) do
+        row[#row + 1] = part
+      end
+      rows[#rows + 1] = row
+    end
+  end
+  local requires = read.requires
+  if requires ~= nil then
+    local row: mut {string} = { "requires" }
+    for _, name in ipairs(requires) do
+      row[#row + 1] = name
+    end
+    rows[#rows + 1] = row
+  end
+  local returns = read.returns
+  if returns ~= nil then
+    rows[#rows + 1] = { "returns" }
+    for _, one in ipairs(returns) do
+      local row: mut {string} = { "return" }
+      for _, part in ipairs(one) do
+        row[#row + 1] = part
+      end
+      rows[#rows + 1] = row
+    end
+  end
+  -- What the links read comes last, after a row of its own, so a light decode stops before it.
+  rows[#rows + 1] = { "settled" }
   local settled = read.settled
   for _, block in ipairs(settled.blocks) do
     local starts: mut {string} = {}
@@ -93,50 +134,18 @@ function ReadMemo.encode(read: ReadMemo.Read): string
     end
     rows[#rows + 1] = { "line", tostring(line), tostring(id) }
   end
-  local candidates = read.candidates
-  if candidates ~= nil then
-    rows[#rows + 1] = { "compared" }
-    for _, c in ipairs(candidates) do
-      rows[#rows + 1] = { "candidate", c.source_symbol, c.text, tostring(c.line), bit(c.method == true) }
-    end
-  end
-  local plurals = read.plurals
-  if plurals ~= nil then
-    rows[#rows + 1] = { "plurals" }
-    for _, site in ipairs(plurals.sites) do
-      local row: mut {string} = { "site" }
-      for _, part in ipairs(site) do
-        row[#row + 1] = part
-      end
-      rows[#rows + 1] = row
-    end
-  end
-  local requires = read.requires
-  if requires ~= nil then
-    local row: mut {string} = { "requires" }
-    for _, name in ipairs(requires) do
-      row[#row + 1] = name
-    end
-    rows[#rows + 1] = row
-  end
-  local returns = read.returns
-  if returns ~= nil then
-    rows[#rows + 1] = { "returns" }
-    for _, one in ipairs(returns) do
-      local row: mut {string} = { "return" }
-      for _, part in ipairs(one) do
-        row[#row + 1] = part
-      end
-      rows[#rows + 1] = row
-    end
-  end
   return check_memo.encode(rows)
 end
 
-function ReadMemo.decode(text: string, source: string): ReadMemo.Read?
+function ReadMemo.decode(text: string, source: string, light?: boolean): ReadMemo.Read?
+  if light == true then
+    local stop = text:find("\nsettled\n", 1, true) or text:find("\nsettled$")
+    if stop == nil then return nil end
+    text = text:sub(1, stop - 1)
+  end
   local rows = check_memo.decode(text)
   local head = rows[1]
-  if head == nil or head[1] ~= "read 1" then return nil end
+  if head == nil or head[1] ~= "read 2" then return nil end
   local blocks: mut {LinkText.Block} = {}
   local module_level: mut {string: boolean} = {}
   local everywhere: mut {string: boolean} = {}
@@ -206,6 +215,8 @@ function ReadMemo.decode(text: string, source: string): ReadMemo.Read?
         names[#names + 1] = row[j]
       end
       requires = names
+    elseif kind == "settled" then
+      -- What follows is what the links read.
     elseif kind == "returns" then
       returns = {}
     elseif kind == "return" then
