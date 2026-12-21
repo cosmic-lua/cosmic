@@ -23,6 +23,14 @@ Test.policy{
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "ci", letters = "r" },
     { path = "ci/images", letters = "r" },
+    -- What tailnet-interop.yml's path filters name.
+    { path = "cosmic/tailnet", letters = "r" },
+    { path = "cosmic/netstack", letters = "r" },
+    { path = "cosmic/tailscale", letters = "r" },
+    { path = "cosmic/http/h2.tl", letters = "r" },
+    { path = "cosmic/http/hpack.tl", letters = "r" },
+    { path = "cosmic/key.tl", letters = "r" },
+    { path = "cosmic/cipher.tl", letters = "r" },
   },
 }
 
@@ -2008,8 +2016,9 @@ local function test_the_credential_proof_takes_the_build_steps_directory_and_its
 end
 
 --- Each leg that runs a suite (the platform legs of a light and a full run,
---- and the checked job) has an entry in ci/capabilities.json, and
---- each entry is such a leg: a renamed or mistyped leg would promise
+--- the checked job, and tailnet-interop.yml's job, which runs
+--- cosmic/tailnet/interop_test.tl) has an entry in ci/capabilities.json,
+--- and each entry is such a leg: a renamed or mistyped leg would promise
 --- nothing, silently.
 local function test_every_leg_has_its_promises_and_no_other_does()
   local record Capabilities
@@ -2036,6 +2045,9 @@ local function test_every_leg_has_its_promises_and_no_other_does()
       ran[assert(entry["worker"])] = true
     end
   end
+  local interop = job_of(assert(decoded_workflows()[DIR .. "/tailnet-interop.yml"]).jobs, "interop")
+  local _ = step_named(interop.steps, "run the interop test", "tailnet-interop.yml: ")
+  ran["tailnet-interop"] = true
   for name in pairs(ran) do
     assert(promised[name] == true, name .. ": a leg with no entry in capabilities.json")
   end
