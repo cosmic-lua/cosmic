@@ -33,6 +33,7 @@
 --- connection of the socket [`Route.ask`] returns.
 
 local Clock = require("cosmic.clock")
+local function dbg(t: string) local _, _ = require("cosmic.fs").put(require("cosmic.fs").stderr, "PROBE " .. t .. "\n") end
 local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
@@ -155,6 +156,7 @@ local function line_of(conn: Stream.Duplex, deadline: integer): string?, string
     if left <= 0 then return nil, "no answer in time" end
     conn:set_timeout(left)
     local byte, why = conn:read(1)
+    if byte == nil or byte == false then dbg("line_of read " .. tostring(byte) .. " " .. tostring(why) .. " got " .. table.concat(got)) end
     if byte == nil then return nil, tostring(why) end
     if byte == false then return nil, "the other side closed before its line" end
     if byte == "\n" then return table.concat(got), "" end
@@ -249,7 +251,8 @@ end
 --- connection once `ok` is written, or nil once a refusal is (both ends
 --- then closed).
 local function answered(conn: Stream.Duplex, dial: Route.Dial): Stream.Duplex?
-  local line, _ = line_of(conn, Clock.monotonic_ns() + MOST_WAIT_NS)
+  local line, line_why = line_of(conn, Clock.monotonic_ns() + MOST_WAIT_NS)
+  dbg("starter line " .. tostring(line) .. " / " .. tostring(line_why))
   if line == nil then
     local _, _ = conn:close()
     return nil
@@ -296,7 +299,8 @@ function Route.serve(channel: integer, dial: Route.Dial)
   local busy = 0
   local live: mut {Stream.Duplex: boolean} = {}
   local function take(socket: raw.Socket)
-    local checked, _ = raw.unix_stream(socket:fd())
+    local checked, check_why = raw.unix_stream(socket:fd())
+    dbg("take fd " .. tostring(socket:fd()) .. " checked " .. tostring(checked) .. " " .. tostring(check_why))
     if not checked then
       local _, _ = socket:close()
       return
@@ -306,6 +310,7 @@ function Route.serve(channel: integer, dial: Route.Dial)
     live[conn] = true
     Poll.spawn(function()
       local made, far = pcall(answered, conn, dial)
+      dbg("answered " .. tostring(made) .. " " .. tostring(far))
       busy = busy - 1
       if not made or far == nil then
         local _, _ = conn:close()
@@ -340,9 +345,9 @@ function Route.serve(channel: integer, dial: Route.Dial)
         errno = number or 0
         return got
       end)
-      if not taken then break end
+      if not taken then dbg("recvfds raised " .. tostring(received)) break end
       if received == nil then
-        if errno ~= raw.EAGAIN then break end
+        if errno ~= raw.EAGAIN then dbg("recvfds errno " .. tostring(errno)) break end
       else
         for _, socket in ipairs(received) do
           take(socket)
@@ -350,6 +355,7 @@ function Route.serve(channel: integer, dial: Route.Dial)
       end
     end
   end
+  dbg("serve ends errno " .. tostring(raw))
   -- The relay is gone: nothing it carried may hold the run.
   for conn in pairs(live) do
     local _, _ = conn:close()
