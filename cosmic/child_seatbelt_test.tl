@@ -501,6 +501,30 @@ local function test_an_xcrun_shim_starts_the_tool_it_runs(tmp: string)
   expect(result.ok and (result.stdout or ""):find("^git version") ~= nil, result)
 end
 
+--- A script whose `#!` line names a shim (/usr/bin/python3), or names
+--- /usr/bin/env and python3, starts the tool the shim runs with the script
+--- and its arguments, as the kernel and env would have run the shim.
+local function test_a_script_of_an_xcrun_shim_starts_the_tool_it_runs(tmp: string)
+  if not Sandbox.on_macos() then Test.skip("xcrun shims are macOS's alone") end
+  if sys.stat("/usr/bin/python3") == nil then Test.skip("this host has no /usr/bin/python3") end
+  if Sandbox.xcrun_start("/usr/bin/python3") == nil then
+    Test.skip("this host's developer directory holds no python3")
+  end
+  local chosen, _ = sys.realpath("/var/db/xcode_select_link")
+  local developer_root = chosen or "/Library/Developer/CommandLineTools"
+  local scripts = tmp .. "/scripts"
+  assert(Fs.mkdirs(scripts))
+  local body = "import sys\nprint('args', sys.argv[1:])\n"
+  assert(Fs.write(scripts .. "/direct.py", "#!/usr/bin/python3\n" .. body, 493))
+  assert(Fs.write(scripts .. "/through-env.py", "#!/usr/bin/env python3\n" .. body, 493))
+  local grants: {Sandbox.Grant} = { { profile = "system" }, { path = developer_root, letters = "rx" },
+    { path = scripts, letters = "r" } }
+  for _, name in ipairs({ "direct.py", "through-env.py" }) do
+    local result = run({ scripts .. "/" .. name, "one", "two" }, { grants = grants })
+    expect(result.ok and result.stdout == "args ['one', 'two']\n", result)
+  end
+end
+
 --- A profile is macOS's: where Landlock and seccomp hold a child there is
 --- none to give, and a call that does is wrong rather than refused.
 local function test_a_seatbelt_profile_is_no_argument_where_there_is_no_seatbelt()
