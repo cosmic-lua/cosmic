@@ -2114,8 +2114,8 @@ local function test_a_gating_download_is_tried_twice()
 end
 
 --- A pull request runs linux-x86_64's leg and macOS's suite, a light gate; the merge
---- queue every leg but macOS, and macOS's suite; a push to main, the daily scheduled
---- run and a manual run of main all four. A leg has the same values whatever the
+--- queue every leg but macOS, and macOS's suite; a push to main the three Linux legs
+--- whole and macOS's suite; the daily scheduled run and a manual run of main all four. A leg has the same values whatever the
 --- run, every entry sets the same values, and alpine-x86_64,
 --- linux-x86_64's runner and target in the alpine image, is the only leg in
 --- that image.
@@ -2124,7 +2124,7 @@ local function test_each_kind_of_run_has_its_legs()
   assert(names_of(pr) == "linux-x86_64 macos-aarch64", "a pull request's legs: " .. names_of(pr))
   local pr_mac = assert(pr["macos-aarch64"])
   -- The queue runs a push's legs, each as its suite and its product at once, linux-x86_64's format check beside, and
-  -- macOS's suite, which a push does not run: only the daily run met its failures, and they held up the prerelease.
+  -- macOS's suite: only the daily run met its failures, and they held up the prerelease.
   assert(names_of(queue) == "alpine-x86_64 alpine-x86_64-portable alpine-x86_64-rebuild alpine-x86_64-regressions " ..
       "linux-aarch64 linux-aarch64-product linux-aarch64-rebuild linux-x86_64 linux-x86_64-format linux-x86_64-product " ..
       "linux-x86_64-rebuild macos-aarch64",
@@ -2165,13 +2165,13 @@ local function test_each_kind_of_run_has_its_legs()
   for _, key in ipairs({ "runner", "target", "image" }) do
     assert(format[key] == assert(push["linux-x86_64"])[key], "the queue's format job runs on another host: " .. key)
   end
-  -- A push runs all four legs whole, macOS among them, so every commit that lands is tested on each platform within a
-  -- run (the queue runs macOS's suite alone). macOS's job stands on the queue's verdicts and saves macOS's caches for
-  -- the queue's next runs, which otherwise only the daily run saved (the queue's macOS job booted cold, 7.3 of its
-  -- 18.2 min on 45475769968).
+  -- A push runs the three Linux legs whole and macOS's suite alone, as the queue does: macOS's whole leg (20 to 33 min)
+  -- would hold one of the five macOS runners the queue's entries wait for. macOS's job stands on
+  -- the queue's verdicts and saves macOS's caches for the queue's next runs, which otherwise only the daily run saved
+  -- (the queue's macOS job booted cold, 7.3 of its 18.2 min on 45475769968).
   assert(names_of(push) == "alpine-x86_64 linux-aarch64 linux-x86_64 macos-aarch64", "a push's legs: " .. names_of(push))
   local push_mac = assert(push["macos-aarch64"])
-  assert(push_mac["part"] == "all", "a push runs part of macOS's leg: " .. tostring(push_mac["part"]))
+  assert(push_mac["part"] == "suite", "a push runs other than macOS's suite: " .. tostring(push_mac["part"]))
   for _, key in ipairs({ "runner", "target", "image" }) do
     assert(push_mac[key] == mac[key], "a push runs macOS otherwise than the queue: " .. key)
   end
@@ -2969,7 +2969,7 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   local compare = step_named(gate.steps, "compare the Cosmic bytes executed on every native host")
   assert(compare["if"] == PR_SKIPS and
       map_of(compare.env)["COSMIC_CI_PRODUCTS"] ==
-      "${{ (github.event_name == 'schedule' || github.event_name == 'push' || github.event_name == 'workflow_dispatch' && " ..
+      "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && " ..
       "(github.ref == 'refs/heads/main' || inputs.macos)) && '4' || '3' }}",
     "the join compares other than main's products: " .. tostring(map_of(compare.env)["COSMIC_CI_PRODUCTS"]))
   local function count(legs: {string: {string: string}}): integer
@@ -2979,7 +2979,12 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
     end
     return n
   end
-  assert(count(platform_legs("push")) == 4 and count(platform_legs("full")) == 4, "the runs' legs")
+  -- A push's products are its three Linux legs': its macOS job runs the suite alone.
+  local pushed = 0
+  for _, leg in pairs(platform_legs("push")) do
+    if leg["part"] == "all" then pushed = pushed + 1 end
+  end
+  assert(pushed == 3 and count(platform_legs("push")) == 4 and count(platform_legs("full")) == 4, "the runs' legs")
   -- The queue's three products, one a leg's product job (alpine-x86_64's `portable`).
   local queued = 0
   for _, leg in pairs(platform_legs("queue")) do

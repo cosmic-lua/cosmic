@@ -196,18 +196,20 @@ local function test_a_refused_issue_fails_the_command()
   assert(calls[3] == 'POST /actions/workflows/ci.yml/dispatches {"ref":"refs/heads/main"}', table.concat(calls, "|"))
 end
 
---- A recent full run that cannot publish any more, one that failed again,
---- was cancelled or timed out, keeps no push from starting another; one
---- that failed once, still to be tried again, does.
+--- A recent full run that was cancelled or timed out keeps no push from
+--- starting another; one that failed, once or again, does: a break only a
+--- full run meets leaves every push green.
 local function test_a_full_run_that_cannot_publish_keeps_nothing_back()
-  for _, ended in ipairs({ '"failure","run_attempt":2', '"cancelled","run_attempt":1', '"timed_out","run_attempt":1' }) do
+  for _, ended in ipairs({ '"cancelled","run_attempt":1', '"timed_out","run_attempt":1' }) do
     local client = fake(runs_text('{"event":"schedule","created_at":"2026-11-23T11:00:00Z","status":"completed","conclusion":' ..
         ended .. "}"))
     local said = PrereleaseFollow.follow(context(client, "push", "success"))
     assert(said:find("no full run of main in the last", 1, true) == 1, ended .. ": " .. said)
   end
-  local client = fake(runs_text('{"event":"schedule","created_at":"2026-11-23T11:00:00Z","status":"completed",' ..
-      '"conclusion":"failure","run_attempt":1}'))
-  local said = PrereleaseFollow.follow(context(client, "push", "success"))
-  assert(said:find("none is started", 1, true), said)
+  for attempt = 1, 2 do
+    local client = fake(runs_text('{"event":"schedule","created_at":"2026-11-23T11:00:00Z","status":"completed",' ..
+        '"conclusion":"failure","run_attempt":' .. tostring(attempt) .. '}'))
+    local said = PrereleaseFollow.follow(context(client, "push", "success"))
+    assert(said:find("none is started", 1, true), tostring(attempt) .. ": " .. said)
+  end
 end

@@ -130,8 +130,9 @@
           "restore-keys": "zig-build-${{ inputs.leg }}-\n",
         },
       },
-      # What main's push wrote over that very entry for this core, where
-      # the entry is of another core: a core change saves no whole entry
+      # What a saving run whose leg assembled (main's push of a Linux leg,
+      # the daily run) wrote over that very entry for this core, where the
+      # entry is of another core: a core change saves no whole entry
       # (ci.yml's "save zig build outputs"), so without it every run
       # compiles and links the core again (.github/scripts/zig-core-delta.sh).
       {
