@@ -1301,7 +1301,8 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
       local value = s.values[at]
       if ctx.quiet == 0 and want.tag ~= "any" and (value == nil or not literal_kind(value)) then
         ctx.boundaries[target.id] = { id = s.id, role = "field", name = Types.decl_name(base.decl) .. "." .. target.name,
-          param = at, owner = "", type = want, optional = false, at = Lexer.offset(ctx.tokens, s.first) }
+          param = at, owner = "", type = want, optional = false, at = Lexer.offset(ctx.tokens, s.first),
+          y = Lexer.y(ctx.tokens, s.first) }
       end
       return want, false
     end
@@ -1311,7 +1312,8 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
         local value = s.values[at]
         if ctx.quiet == 0 and want.tag ~= "any" and (value == nil or not literal_kind(value)) then
           ctx.boundaries[target.id] = { id = s.id, role = "field", name = "(" .. show(ctx, base) .. ")." .. target.name,
-            param = at, owner = "", type = want, optional = false, at = Lexer.offset(ctx.tokens, s.first) }
+            param = at, owner = "", type = want, optional = false, at = Lexer.offset(ctx.tokens, s.first),
+            y = Lexer.y(ctx.tokens, s.first) }
         end
         return want, false
       end
@@ -1664,12 +1666,12 @@ local function returned_boundaries(ctx: Ctx, s: Ast.Return, wants: {integer: Typ
   if last ~= nil and (last.kind == "Call" or last.kind == "MethodCall" or last.kind == "Vararg") then
     n = n - 1
   end
-  local at = Lexer.offset(ctx.tokens, s.first)
+  local at, y = Lexer.offset(ctx.tokens, s.first), Lexer.y(ctx.tokens, s.first)
   for i = 1, n do
     local e, want = s.values[i], wants[i]
     if e ~= nil and want ~= nil and want.tag ~= "any" and not literal_kind(e) then
       ctx.boundaries[e.id] = { id = s.id, role = "return", name = "", param = i, owner = owner, type = want,
-        optional = false, at = at }
+        optional = false, at = at, y = y }
     end
   end
 end

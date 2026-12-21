@@ -38,9 +38,9 @@ local record FactWraps
   --- The arguments after the value of the call of `__fact` that wraps the read `n`, which is at `at`.
   arguments: function(n: Check.Narrowed, at: string): string
 
-  --- The arguments of every read of `narrowed` (the reads of a module whose text is `source`, named `file`), by the id
-  --- of the node of the read: the `wraps` of [`lang.codegen`]'s `generate`.
-  of: function(narrowed: {Check.Narrowed}, source: string, file: string, chunk?: Ast.Chunk): {integer: string}
+  --- The arguments of every read of `narrowed` (the reads of a module named `file`), by the id of the node of the read:
+  --- the `wraps` of [`lang.codegen`]'s `generate`.
+  of: function(narrowed: {Check.Narrowed}, file: string, chunk?: Ast.Chunk): {integer: string}
 
   --- The reads of `narrowed` (the reads of the module `chunk`) that a run checks: the first read of a narrowing, where
   --- nothing since the last read of it can have changed what it holds, in place of every read of it.
@@ -363,25 +363,13 @@ function FactWraps.arguments(n: Check.Narrowed, at: string): string
   }, ", ")
 end
 
-function FactWraps.of(narrowed: {Check.Narrowed}, source: string, file: string, chunk?: Ast.Chunk): {integer: string}
+function FactWraps.of(narrowed: {Check.Narrowed}, file: string, chunk?: Ast.Chunk): {integer: string}
   local wraps: mut {integer: string} = {}
   if chunk ~= nil then
     narrowed = FactWraps.once(narrowed, chunk)
   end
-  -- The reads are in source order: the line and the start of the line are carried from one to the next.
-  local line, line_start, scanned = 1, 1, 1
   for _, n in ipairs(narrowed) do
-    if n.offset < scanned then
-      line, line_start, scanned = 1, 1, 1
-    end
-    while true do
-      local newline = source:find("\n", scanned, true)
-      if newline == nil or newline >= n.offset then
-        break
-      end
-      line, line_start, scanned = line + 1, newline + 1, newline + 1
-    end
-    wraps[n.id] = FactWraps.arguments(n, file .. ":" .. tostring(line) .. ":" .. tostring(n.offset - line_start + 1))
+    wraps[n.id] = FactWraps.arguments(n, file .. ":" .. tostring(n.y) .. ":" .. tostring(n.x))
   end
   return wraps
 end

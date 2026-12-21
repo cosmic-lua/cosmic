@@ -141,7 +141,8 @@ function Narrowing.note_narrowed(ctx: Ctx, node: Ast.Node, declared: Type, narro
   local first, last = b.first, math.max(b.first, b.last)
   local start = Lexer.offset(tokens, first)
   ctx.narrowed[b.id] = {
-    id = b.id, offset = start, length = math.max(0, Lexer.stop(tokens, last) - start), text = text_of(ctx, node),
+    id = b.id, offset = start, y = Lexer.y(tokens, first), x = Lexer.x(tokens, first),
+    length = math.max(0, Lexer.stop(tokens, last) - start), text = text_of(ctx, node),
     taken = taken, strings = strings, classes = classes, tag = tag, tags = tags,
   }
 end
