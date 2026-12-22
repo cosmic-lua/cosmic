@@ -857,7 +857,7 @@ local function read_request(buf: string): relay_wire.SocksRequest
     end
     local g: mut {string} = {}
     for i = 0, 7 do
-      g[#g + 1] = ("%x"):format(String.byte_at(buf, 5 + 2 * i) * 256 + String.byte_at(buf, 6 + 2 * i))
+      g[#g + 1] = ("%x"):format((string.unpack(">I2", buf, 5 + 2 * i)))
     end
     local text, why = ipv6(table.concat(g, ":"))
     if text == nil then
@@ -886,7 +886,7 @@ local function read_request(buf: string): relay_wire.SocksRequest
   if size < at + 1 then
     return { status = "more", consumed = 0 }
   end
-  local port = String.byte_at(buf, at) * 256 + String.byte_at(buf, at + 1)
+  local port = string.unpack(">I2", buf, at)
   if port == 0 then
     return socks_refused("failure", "port 0")
   end
@@ -1176,10 +1176,6 @@ function relay_wire.socks_reply_meaning(code: integer): string
   return meanings[code] or ("unknown reply code %d"):format(code)
 end
 
-local function u16(text: string, at: integer): integer
-  return String.byte_at(text, at) * 256 + String.byte_at(text, at + 1)
-end
-
 --- What a ClientHello says of its server: the name, or "" for none, and
 --- whether an extension encrypts it.
 local record ServerName
@@ -1207,7 +1203,7 @@ local function hello_name(body: string): (ServerName) | (nil, Failure)
   if at + 1 > size then
     return nil, Failure.new("ClientHello cipher suites past its end")
   end
-  local suites = u16(body, at)
+  local suites = string.unpack(">I2", body, at)
   if suites < 2 or suites % 2 == 1 or at + 1 + suites > size then
     return nil, Failure.new("ClientHello cipher suites past its end or odd")
   end
@@ -1226,7 +1222,7 @@ local function hello_name(body: string): (ServerName) | (nil, Failure)
   if at + 1 > size then
     return nil, Failure.new("ClientHello extensions length cut short")
   end
-  if u16(body, at) ~= size - at - 1 then
+  if string.unpack(">I2", body, at) ~= size - at - 1 then
     return nil, Failure.new("ClientHello extensions length does not reach the end of the hello")
   end
   at = at + 2
@@ -1237,8 +1233,8 @@ local function hello_name(body: string): (ServerName) | (nil, Failure)
     if at + 3 > size then
       return nil, Failure.new("ClientHello extension header past its end")
     end
-    local kind = u16(body, at)
-    local length = u16(body, at + 2)
+    local kind = string.unpack(">I2", body, at)
+    local length = string.unpack(">I2", body, at + 2)
     if at + 3 + length > size then
       return nil, Failure.new("ClientHello extension past its end")
     end
@@ -1251,7 +1247,7 @@ local function hello_name(body: string): (ServerName) | (nil, Failure)
     end
     if kind == 0 then
       local list = body:sub(at + 4, at + 3 + length)
-      if #list < 2 or u16(list, 1) ~= #list - 2 or #list == 2 then
+      if #list < 2 or string.unpack(">I2", list, 1) ~= #list - 2 or #list == 2 then
         return nil, Failure.new("server_name extension whose list length does not match")
       end
       local entry = 3
@@ -1259,7 +1255,7 @@ local function hello_name(body: string): (ServerName) | (nil, Failure)
         if entry + 2 > #list then
           return nil, Failure.new("server_name entry past its end")
         end
-        local entry_length = u16(list, entry + 1)
+        local entry_length = string.unpack(">I2", list, entry + 1)
         if entry + 2 + entry_length > #list then
           return nil, Failure.new("server_name entry past its end")
         end
@@ -1329,7 +1325,7 @@ local function record_follows(data: string, at: integer): boolean?
   end
   if kind == 22 then
     if have < 5 then return nil end
-    if data:byte(at + 1) == 3 and u16(data, at + 3) == 0 then return true end
+    if data:byte(at + 1) == 3 and string.unpack(">I2", data, at + 3) == 0 then return true end
     if have < 6 then return nil end
     return String.byte_at(data, at + 5) <= 1
   end
@@ -1363,7 +1359,7 @@ local function other_record(data: string, pos: integer, kind: integer): Header
     if not warning then return not_tls end
   end
   if have < 5 then return more end
-  local length = u16(data, pos + 3)
+  local length = string.unpack(">I2", data, pos + 3)
   if length > MAX_RECORD then return not_tls end
   if have < 5 + length then return { length = 0, need = 5 + length + 1 } end
   local follows = record_follows(data, pos + 5 + length)
@@ -1439,7 +1435,7 @@ local function record_header(data: string, pos: integer, first: boolean): Header
   if have < 5 then
     return { length = 0 }
   end
-  local length = u16(data, pos + 3)
+  local length = string.unpack(">I2", data, pos + 3)
   if length == 0 or length > 16384 then
     return { refusal = malformed("a handshake record of length " .. tostring(length)), length = 0 }
   end
@@ -1496,7 +1492,7 @@ function relay_wire.hello_reader(): relay_wire.HelloReader
       if message:byte(1) ~= 1 then
         return finish(malformed(("handshake message type %d is not a ClientHello"):format(String.byte_at(message, 1))))
       end
-      local announced = String.byte_at(message, 2) * 65536 + String.byte_at(message, 3) * 256 + String.byte_at(message, 4)
+      local announced = string.unpack(">I3", message, 2)
       st.total = announced
       if announced > MAX_HELLO then
         return finish(malformed(("a ClientHello of %s (at most %d)"):format(String.counted(announced, "byte"), MAX_HELLO)))
