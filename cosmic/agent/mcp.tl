@@ -61,6 +61,9 @@ local record AgentMcp
     names: {string}
     --- Where a server's program starts: the session's working directory.
     cwd: string
+    --- On macOS, the run's mark ([`Sandbox.mark`]), granted to each server started under a policy, so that the run's
+    --- end finds a process one left behind. Nil where there is none.
+    mark?: Sandbox.Mark
     --- The session to each server started, by name.
     sessions: mut {string: McpClient.Session}
     --- The process of each server started over stdio, by name.
@@ -205,15 +208,42 @@ function AgentMcp.load(path: string): ({AgentMcp.Server}) | (nil, Failure)
   return servers
 end
 
---- A set of `servers`, none started, whose programs start in `cwd`.
-function AgentMcp.new(servers: {AgentMcp.Server}, cwd: string): AgentMcp.Set
+--- Whether a path grant of `policy`, by its real name, reads `path`, a real one.
+local function reads(policy: Sandbox.Policy, path: string): boolean
+  for _, grant in ipairs(Sandbox.paths(policy)) do
+    local real, _ = Fs.absolute(grant.path)
+    if grant.letters:find("r", 1, true) ~= nil and Fs.within(path, real or grant.path) then
+      return true
+    end
+  end
+  return false
+end
+
+--- The names of those of `servers` whose processes `mark` would not find: a policy that reads the mark's directory (a
+--- grant of the home, say) hides them ([`Sandbox.mark`]), as one with the sandbox off does.
+-- TODO: mark a process by a right no path grant can give (a Mach service of the run's own name, say), once
+-- Sandbox.end_marked asks for one, so that no policy hides it.
+function AgentMcp.unmarked(servers: {AgentMcp.Server}, mark: Sandbox.Mark): {string}
+  local names: mut {string} = {}
+  for _, server in ipairs(servers) do
+    local policy = server.policy
+    if server.command ~= nil and (policy == nil or reads(policy, mark.unmarked)) then
+      names[#names + 1] = server.name
+    end
+  end
+  return names
+end
+
+--- A set of `servers`, none started, whose programs start in `cwd`, each held to its policy and granted `mark`, where
+--- the run has one.
+function AgentMcp.new(servers: {AgentMcp.Server}, cwd: string, mark?: Sandbox.Mark): AgentMcp.Set
   local by_name: mut {string: AgentMcp.Server} = {}
   local names: mut {string} = {}
   for _, server in ipairs(servers) do
     by_name[server.name] = server
     names[#names + 1] = server.name
   end
-  return { servers = by_name, names = names, cwd = cwd, sessions = {}, handles = {}, busy = {}, drained = {},
+  return { servers = by_name, names = names, cwd = cwd, mark = mark, sessions = {}, handles = {}, busy = {}, drained = {},
     tails = {} }
 end
 
@@ -239,10 +269,18 @@ local function session_of(set: AgentMcp.Set, name: string): (McpClient.Session) 
     return nil, Failure.new("the MCP server " .. name .. "'s program " .. program .. " lies in the working directory, " ..
         "which the tools write: it is not run")
   end
+  local policy, mark = server.policy, set.mark
+  if policy ~= nil and mark ~= nil then
+    local marked, marked_why = Sandbox.union(policy, { grants = { mark.grant } })
+    if marked == nil then
+      return nil, Failure.within(marked_why, "the MCP server " .. name .. "'s policy")
+    end
+    policy = marked
+  end
   -- Its standard error is read while a call to it is out ([`draining`]), and the child queues it while its stdout is
   -- read; between calls the pipe holds what the server writes, and a server that fills it waits.
   local handle, why = Child.start(argv, { cwd = set.cwd, stdin = "stream", stdout = "stream", stderr = "stream",
-    policy = server.policy, timeout_ns = Child.FOREVER, ends_with_parent = true })
+    policy = policy, timeout_ns = Child.FOREVER, ends_with_parent = true })
   if handle == nil then
     return nil, Failure.within(why, "starting the MCP server " .. name)
   end

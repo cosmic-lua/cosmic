@@ -2061,19 +2061,15 @@ COSMIC_SYSCALL(adopt_unix, 1) {
   return 1;
 }
 
-int cosmic_send_rights (int channel, const int *fds, size_t count) {
-  union {
-    struct cmsghdr alignment;
-    unsigned char bytes[CMSG_SPACE(COSMIC_RIGHTS_MOST * sizeof(int))];
-  } control;
-  memset(&control, 0, sizeof control);
+int cosmic_send_rights (int channel, const int *fds, size_t count, void *room) {
+  memset(room, 0, CMSG_SPACE(count * sizeof(int)));
   char marker = '\0';
   struct iovec payload = { &marker, 1 };
   struct msghdr message;
   memset(&message, 0, sizeof message);
   message.msg_iov = &payload;
   message.msg_iovlen = 1;
-  message.msg_control = control.bytes;
+  message.msg_control = room;
   message.msg_controllen = (socklen_t)CMSG_SPACE(count * sizeof(int));
   struct cmsghdr *rights = CMSG_FIRSTHDR(&message);
   rights->cmsg_level = SOL_SOCKET;
@@ -2111,7 +2107,8 @@ COSMIC_SYSCALL(sendfds, 2) {
     if (failure != 0) return cosmic_fail_effect(L, failure);
   }
   int failure = rights_channel(fd);
-  if (failure == 0) failure = cosmic_send_rights(fd, descriptors, count);
+  COSMIC_RIGHTS_ROOM(RIGHTS_MAX) room;
+  if (failure == 0) failure = cosmic_send_rights(fd, descriptors, count, &room);
   if (failure != 0) return cosmic_fail_effect(L, failure);
   return cosmic_ok(L);
 }

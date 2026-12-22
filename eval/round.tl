@@ -16,6 +16,7 @@
 --- replaces with a fake.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Json = require("cosmic.json")
@@ -93,83 +94,43 @@ Round.all_tasks = { "jobs", "kv", "ledger", "mirror", "notes", "pack", "relay" }
 local USAGE <const> = "usage: eval/round <task,...|all> --model M [--tool PATH] [--out DIR] " ..
   "[--run N] [--jobs N] [--max-turns N] [--timeout S]"
 
-local function positive(text: string): integer?
-  if not text:match("^[1-9]%d*$") then return nil end
-  return math.tointeger(tonumber(text))
-end
+local SPEC <const>: {string: Flags.Option} = {
+  ["--model"] = { value = "M", required = true },
+  ["--tool"] = { value = "PATH" },
+  ["--out"] = { value = "DIR" },
+  ["--run"] = { value = "N", integer = { min = 1 }, default = "1" },
+  ["--jobs"] = { value = "N", integer = { min = 1 }, default = "3" },
+  -- eval/solve's own defaults, stated so result.json records them.
+  ["--max-turns"] = { value = "N", integer = { min = 1 }, default = "150" },
+  ["--timeout"] = { value = "S", integer = { min = 1 }, default = "600" },
+}
 
---- Reads the command line: the tasks, then the options; `--run` is 1,
---- `--jobs` 3, `--max-turns` 150 and `--timeout` 600 (eval/solve's own
---- defaults, stated so result.json records them) unless given.
+--- Reads the command line: one list of tasks, and the options of `SPEC`.
 function Round.parse(argv: {string}): Round.Options?, string
-  local tasks: mut {string}? = nil
-  local model: string? = nil
-  local tool: string? = nil
-  local out: string? = nil
-  local run, jobs, max_turns, timeout = 1, 3, 150, 600
-  local i = 1
-  while true do
-    local word = argv[i]
-    if word == nil then break end
-    if word:sub(1, 2) == "--" then
-      local value = argv[i + 1]
-      if value == nil then return nil, word .. " needs a value" end
-      if word == "--model" then
-        model = value
-      elseif word == "--tool" then
-        tool = value
-      elseif word == "--out" then
-        out = value
-      elseif word == "--run" or word == "--jobs" or word == "--max-turns" or word == "--timeout" then
-        local n = positive(value)
-        if n == nil then return nil, word .. " takes a positive integer: " .. value end
-        if word == "--run" then
-          run = n
-        elseif word == "--jobs" then
-          jobs = n
-        elseif word == "--max-turns" then
-          max_turns = n
-        else
-          timeout = n
-        end
-      else
-        return nil, "unknown option " .. word
-      end
-      i = i + 2
-    elseif tasks ~= nil then
-      return nil, "one list of tasks only: " .. word
-    else
-      local picked: mut {string} = {}
-      tasks = picked
-      local seen: mut {string: boolean} = {}
-      local names: mut {string} = {}
-      if word == "all" then
-        for _, each in ipairs(Round.all_tasks) do
-          names[#names + 1] = each
-        end
-      else
-        for name in word:gmatch("[^,]+") do
-          names[#names + 1] = name
-        end
-      end
-      for _, name in ipairs(names) do
-        local known = false
-        for _, each in ipairs(Round.all_tasks) do
-          known = known or each == name
-        end
-        if not known then return nil, "no task " .. name end
-        if seen[name] ~= true then
-          seen[name] = true
-          picked[#picked + 1] = name
-        end
-      end
-      i = i + 1
+  local got, why = Flags.parse(argv, 1, SPEC)
+  if got == nil then return nil, why end
+  local list = got.words[1]
+  if list == nil then return nil, "tasks are required" end
+  if #got.words > 1 then return nil, "one list of tasks only: " .. got.words[2]! end
+  local model = got.values["--model"]!
+  if model == "" then return nil, "--model is required" end
+  local known: mut {string: boolean} = {}
+  for _, each in ipairs(Round.all_tasks) do
+    known[each] = true
+  end
+  local tasks: mut {string} = {}
+  local seen: mut {string: boolean} = {}
+  for name in (if list == "all" then table.concat(Round.all_tasks, ",") else list end):gmatch("[^,]+") do
+    if known[name] ~= true then return nil, "no task " .. name end
+    if seen[name] ~= true then
+      seen[name] = true
+      tasks[#tasks + 1] = name
     end
   end
-  if tasks == nil or #tasks == 0 then return nil, "tasks are required" end
-  if model == nil or model == "" then return nil, "--model is required" end
-  return { tasks = tasks, model = model, tool = tool, out = out, run = run, jobs = jobs,
-    max_turns = max_turns, timeout = timeout }, ""
+  if #tasks == 0 then return nil, "tasks are required" end
+  return { tasks = tasks, model = model, tool = got.values["--tool"], out = got.values["--out"],
+    run = got.integers["--run"]!, jobs = got.integers["--jobs"]!, max_turns = got.integers["--max-turns"]!,
+    timeout = got.integers["--timeout"]! }, ""
 end
 
 --- The default `--out`: <model>-<commit> in this user's

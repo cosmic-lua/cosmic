@@ -21,7 +21,9 @@ status=0
 timeout 900 "$tool" test cosmic/child_policy_cosmic_test.tl cosmic/child_policy_user_test.tl \
   cosmic/child_policy_root_user_test.tl cosmic/child_policy_isolate_test.tl \
   cosmic/child_policy_grants_test.tl cosmic/child_policy_overflow_link_test.tl \
-  cmd/cosmic/sandbox_seal_tool_test.tl cmd/cosmic/sandbox_nest_tool_test.tl || status=$?
+  cmd/cosmic/sandbox_seal_tool_test.tl cmd/cosmic/sandbox_nest_tool_test.tl \
+  ci/bootstrap_test.tl:test_a_stamp_another_user_owns_is_not_taken \
+  internal/build/entrypoint_test.tl:test_a_kept_answer_another_user_owns_is_not_taken || status=$?
 if [ "$status" -ne 0 ]; then
   echo "root-tests.sh: the root caller's tests failed as root (status $status; 124 is the 15 minute limit):" >&2
   echo "reproduce with: COSMIC_TEST_SANDBOX=0 bin/cosmic test the modules this script names, as root" >&2

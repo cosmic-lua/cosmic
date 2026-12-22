@@ -134,7 +134,6 @@ local MAX_CANDIDATE_PINGS <const> = 5
 --- port: Go's tailcfg.DerpMagicIP.
 local DERP_MAGIC_IP <const> = "127.3.3.40"
 local STUN_PORT <const> = 3478
-local DERP_HTTP_PORT <const> = 3340
 
 --- One endpoint the socket may be reached at, as control takes it.
 local record Endpoint
@@ -1413,23 +1412,16 @@ local class Socket
     local last: Failure = Failure.new("magicsock: DERP region " .. tostring(c.region) .. " has no node")
     for _, node in ipairs(region.nodes) do
       if not node.stun_only then
-        local o: Derp.Options = { preferred = c.region == self.home, server_key = c.server_keys[node.name] }
-        local client: Derp.Client?
-        local why: Failure?
-        if self.opts.derp_http == true then
-          local host = if node.ipv4 ~= nil and Ip.ipv4(node.ipv4!) ~= nil then node.ipv4! else node.host_name end
-          local port = if node.derp_port ~= 0 then node.derp_port else DERP_HTTP_PORT end
-          client, why = Derp.connect(("http://%s:%d/derp"):format(host, port), self.opts.node, o)
-        else
-          client, why = Derp.connect(node, self.opts.node, o)
-        end
+        local client, why = Derp.connect(node, self.opts.node, {
+          preferred = c.region == self.home, server_key = c.server_keys[node.name], http = self.opts.derp_http == true,
+        })
         if client ~= nil then
           c.server_keys[node.name] = client.server_key
           return client
         end
         -- The key may be what failed: the next dial asks for it.
         c.server_keys[node.name] = nil
-        last = why!
+        last = why
       end
     end
     return nil, last

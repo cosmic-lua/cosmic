@@ -15,6 +15,14 @@
 #define SAFE_URL_PART_TYPE "cosmic.html.SafeUrlPart"
 #define SAFE_RESOURCE_URL_TYPE "cosmic.html.SafeResourceUrl"
 #define SAFE_JSON_TYPE "cosmic.html.SafeJson"
+#define SAFE_SELECTOR_TYPE "cosmic.html.SafeSelector"
+#define SAFE_TRIGGER_TYPE "cosmic.html.SafeTrigger"
+
+/* Every type of safe value, for what is asked of them all. */
+static const char *const safe_types[] = {
+  SAFE_HTML_TYPE, SAFE_ATTR_TYPE, SAFE_URL_TYPE, SAFE_URL_PART_TYPE,
+  SAFE_RESOURCE_URL_TYPE, SAFE_JSON_TYPE, SAFE_SELECTOR_TYPE, SAFE_TRIGGER_TYPE,
+};
 
 /* A safe value is a userdata with no memory of its own whose one user
  * value is the string: the string is Lua's, so `raw` hands it back
@@ -98,29 +106,35 @@ static size_t first_escaped (const char *s, size_t n, bool attr) {
   return n;
 }
 
-/* `escape`: the five characters that can end or open markup in text or
- * in a quoted attribute value. Nothing else changes, so any byte of
- * UTF-8 passes through as it came. A string with none of them is its own
- * escape and is wrapped as it is. */
-static int html_escape (lua_State *L) {
+/* Pushes the string at the absolute `index` escaped as `escape` does: the
+ * five characters that can end or open markup in text or in a quoted
+ * attribute value. Nothing else changes, so any byte of UTF-8 passes
+ * through as it came. A string with none of them is its own escape. */
+static void push_text_escaped (lua_State *L, int index) {
   size_t len;
-  const char *s = luaL_checklstring(L, 1, &len);
+  const char *s = lua_tolstring(L, index, &len);
   size_t i = first_escaped(s, len, false);
   if (i == len) {
-    lua_pushvalue(L, 1);
-  } else {
-    luaL_Buffer b;
-    luaL_buffinit(L, &b);
-    size_t kept = 0;
-    while (i < len) {
-      luaL_addlstring(&b, s + kept, i - kept);
-      luaL_addstring(&b, text_entity((unsigned char)s[i]));
-      kept = i + 1;
-      i = kept + first_escaped(s + kept, len - kept, false);
-    }
-    luaL_addlstring(&b, s + kept, len - kept);
-    luaL_pushresult(&b);
+    lua_pushvalue(L, index);
+    return;
   }
+  luaL_Buffer b;
+  luaL_buffinit(L, &b);
+  size_t kept = 0;
+  while (i < len) {
+    luaL_addlstring(&b, s + kept, i - kept);
+    luaL_addstring(&b, text_entity((unsigned char)s[i]));
+    kept = i + 1;
+    i = kept + first_escaped(s + kept, len - kept, false);
+  }
+  luaL_addlstring(&b, s + kept, len - kept);
+  luaL_pushresult(&b);
+}
+
+/* `escape`: see [`push_text_escaped`]. */
+static int html_escape (lua_State *L) {
+  luaL_checkstring(L, 1);
+  push_text_escaped(L, 1);
   wrap(L, SAFE_HTML_TYPE);
   return 1;
 }
@@ -130,7 +144,8 @@ static bool is_ascii_alphanumeric (unsigned char c) {
          (c >= 'a' && c <= 'z');
 }
 
-/* `escape_attr`: the string with each byte [`attr_escaped`] names as a
+/* Pushes the string at the absolute `index` escaped as `escape_attr` does:
+ * each byte [`attr_escaped`] names as a
  * reference, `&amp;`, `&quot;`, `&#39;`, `&lt;` and `&gt;` for the five
  * `escape` writes and a decimal one (`&#96;`, `&#9;`) for the rest. Every
  * other byte passes: a space, `/`, `:`, `=` and `?` mean nothing in a
@@ -151,48 +166,54 @@ static bool is_ascii_alphanumeric (unsigned char c) {
  * page read as UTF-7 or HZ could find a `<` in them, as it could in
  * `escape`'s text: a page here is UTF-8, and the HTML standard forbids
  * UTF-7 to a browser. */
-static int html_escape_attr (lua_State *L) {
+static void push_attr_escaped (lua_State *L, int index) {
   size_t len;
-  const char *s = luaL_checklstring(L, 1, &len);
+  const char *s = lua_tolstring(L, index, &len);
   size_t first = first_escaped(s, len, true);
   if (first == len) {
-    lua_pushvalue(L, 1);
-  } else {
-    luaL_Buffer b;
-    luaL_buffinit(L, &b);
-    size_t kept = 0;
-    for (size_t i = first; i < len; i = kept + first_escaped(s + kept, len - kept, true)) {
-      unsigned char c = (unsigned char)s[i];
-      luaL_addlstring(&b, s + kept, i - kept);
-      const char *entity = text_entity(c);
-      if (entity != NULL) {
-        luaL_addstring(&b, entity);
-      } else {
-        /* "&#" and up to three digits and ";": the longest, "&#127;",
-         * is six bytes. */
-        char *at = luaL_prepbuffsize(&b, 8);
-        char digits[3];
-        int count = 0;
-        for (unsigned v = c; v > 0; v /= 10) {
-          digits[count++] = (char)('0' + v % 10);
-        }
-        size_t n = 0;
-        at[n++] = '&';
-        at[n++] = '#';
-        if (count == 0) {
-          at[n++] = '0';
-        }
-        while (count > 0) {
-          at[n++] = digits[--count];
-        }
-        at[n++] = ';';
-        luaL_addsize(&b, n);
-      }
-      kept = i + 1;
-    }
-    luaL_addlstring(&b, s + kept, len - kept);
-    luaL_pushresult(&b);
+    lua_pushvalue(L, index);
+    return;
   }
+  luaL_Buffer b;
+  luaL_buffinit(L, &b);
+  size_t kept = 0;
+  for (size_t i = first; i < len; i = kept + first_escaped(s + kept, len - kept, true)) {
+    unsigned char c = (unsigned char)s[i];
+    luaL_addlstring(&b, s + kept, i - kept);
+    const char *entity = text_entity(c);
+    if (entity != NULL) {
+      luaL_addstring(&b, entity);
+    } else {
+      /* "&#" and up to three digits and ";": the longest, "&#127;",
+       * is six bytes. */
+      char *at = luaL_prepbuffsize(&b, 8);
+      char digits[3];
+      int count = 0;
+      for (unsigned v = c; v > 0; v /= 10) {
+        digits[count++] = (char)('0' + v % 10);
+      }
+      size_t n = 0;
+      at[n++] = '&';
+      at[n++] = '#';
+      if (count == 0) {
+        at[n++] = '0';
+      }
+      while (count > 0) {
+        at[n++] = digits[--count];
+      }
+      at[n++] = ';';
+      luaL_addsize(&b, n);
+    }
+    kept = i + 1;
+  }
+  luaL_addlstring(&b, s + kept, len - kept);
+  luaL_pushresult(&b);
+}
+
+/* `escape_attr`: see [`push_attr_escaped`]. */
+static int html_escape_attr (lua_State *L) {
+  luaL_checkstring(L, 1);
+  push_attr_escaped(L, 1);
   wrap(L, SAFE_ATTR_TYPE);
   return 1;
 }
@@ -277,33 +298,39 @@ static bool url_allowed (const char *s, size_t len,
            is_slash((unsigned char)s[1]));
 }
 
-/* Pushes the string at `index` when [`url_allowed`] with `schemes`, else
- * `about:invalid`, as a SafeUrl. The text is not attribute-escaped: a
+/* The schemes `href` allows, and the none that `local_href` does. */
+static const char *const web_schemes[] = { "http", "https", "mailto", NULL };
+static const char *const no_schemes[] = { NULL };
+
+/* Pushes the string at the absolute `index` when [`url_allowed`] with
+ * `schemes`, else `about:invalid`. The text is not attribute-escaped: a
  * SafeUrl is a URL, and the page escapes it where it puts it in an
  * attribute. */
-static int wrap_allowed_url (lua_State *L, int index,
-                             const char *const *schemes) {
+static void push_allowed_url (lua_State *L, int index,
+                              const char *const *schemes) {
   size_t len;
-  const char *s = luaL_checklstring(L, index, &len);
+  const char *s = lua_tolstring(L, index, &len);
   if (url_allowed(s, len, schemes)) {
     lua_pushvalue(L, index);
   } else {
     lua_pushliteral(L, "about:invalid");
   }
-  wrap(L, SAFE_URL_TYPE);
-  return 1;
 }
 
 /* `href`: a whole URL from data, http, https or mailto or relative. */
 static int html_href (lua_State *L) {
-  static const char *const schemes[] = { "http", "https", "mailto", NULL };
-  return wrap_allowed_url(L, 1, schemes);
+  luaL_checkstring(L, 1);
+  push_allowed_url(L, 1, web_schemes);
+  wrap(L, SAFE_URL_TYPE);
+  return 1;
 }
 
 /* `local_href`: a relative reference only, so no scheme at all. */
 static int html_local_href (lua_State *L) {
-  static const char *const schemes[] = { NULL };
-  return wrap_allowed_url(L, 1, schemes);
+  luaL_checkstring(L, 1);
+  push_allowed_url(L, 1, no_schemes);
+  wrap(L, SAFE_URL_TYPE);
+  return 1;
 }
 
 static int html_trust_url (lua_State *L) {
@@ -576,7 +603,7 @@ static bool css_kept (const char *s, size_t len, size_t i) {
          (is_ascii_alphanumeric(c) && !(is_ascii_digit(c) && leads_identifier));
 }
 
-/* `escape_css_attr`: `CSS.escape` of the string, so the result goes in a
+/* Pushes `CSS.escape` of the string at the absolute `index`, so the result goes in a
  * quoted attribute as it is. What [`css_kept`] names passes but for a
  * space [`css_js_space`] names, which is a hex escape; NUL is U+FFFD,
  * and every other ASCII byte is a hex escape. Where `CSS.escape`
@@ -584,47 +611,84 @@ static bool css_kept (const char *s, size_t len, size_t i) {
  * the hex form, which a CSS parser reads as the same character and which
  * needs no rule for where the character stands. The escape ends in a
  * space, so a literal space after the slot is a second space and stays a
- * combinator. htmx splits a selector only on `,` and `:` (both escaped)
- * and trims each piece, which may take the escape's own space off at
- * the end of a piece; CSS reads an escape that ends the text as whole.
+ * combinator. htmx cuts a selector at `,` and `:` without reading its
+ * strings or escapes. This writes both bytes in hex, and cosmic.template
+ * refuses a slot whose own string or identifier has either before it,
+ * unless a later `#` or `.` begins an identifier. htmx trims each piece,
+ * which may take the escape's own space off at the end of a piece; CSS
+ * reads an escape that ends the text as whole.
  * The slot may be mid-identifier, where escaping a leading digit does no
- * harm.
+ * harm, or inside a quoted CSS string, where an escape is read by the same
+ * rule and no quote, backslash or newline is left to end the string.
  *
  * The result holds only letters, digits, `-`, `_`, `\`, spaces and bytes
  * of 0x80 or more, none of which [`attr_escaped`] names, so it is its own
  * `escape_attr` and needs no attribute escaping of its own. */
-static int html_escape_css_attr (lua_State *L) {
-  check_text(L);
+static void push_css_escaped (lua_State *L, int index) {
   size_t len;
-  const char *s = lua_tolstring(L, 1, &len);
+  const char *s = lua_tolstring(L, index, &len);
   bool plain = true;
   for (size_t i = 0; plain && i < len; i++) {
     uint32_t cp;
     plain = css_kept(s, len, i) && css_js_space(s, len, i, &cp) == 0;
   }
   if (plain) {
-    lua_pushvalue(L, 1);
-  } else {
-    luaL_Buffer b;
-    luaL_buffinit(L, &b);
-    for (size_t i = 0; i < len; i++) {
-      unsigned char c = (unsigned char)s[i];
-      uint32_t cp;
-      size_t spaced = css_js_space(s, len, i, &cp);
-      if (spaced > 0) {
-        add_css_escape(&b, cp);
-        i += spaced - 1;
-      } else if (css_kept(s, len, i)) {
-        luaL_addchar(&b, (char)c);
-      } else if (c == 0) {
-        luaL_addstring(&b, "\xef\xbf\xbd");
-      } else {
-        add_css_escape(&b, c);
-      }
-    }
-    luaL_pushresult(&b);
+    lua_pushvalue(L, index);
+    return;
   }
+  luaL_Buffer b;
+  luaL_buffinit(L, &b);
+  for (size_t i = 0; i < len; i++) {
+    unsigned char c = (unsigned char)s[i];
+    uint32_t cp;
+    size_t spaced = css_js_space(s, len, i, &cp);
+    if (spaced > 0) {
+      add_css_escape(&b, cp);
+      i += spaced - 1;
+    } else if (css_kept(s, len, i)) {
+      luaL_addchar(&b, (char)c);
+    } else if (c == 0) {
+      luaL_addstring(&b, "\xef\xbf\xbd");
+    } else {
+      add_css_escape(&b, c);
+    }
+  }
+  luaL_pushresult(&b);
+}
+
+/* `escape_css_attr`: see [`push_css_escaped`]. */
+static int html_escape_css_attr (lua_State *L) {
+  check_text(L);
+  push_css_escaped(L, 1);
   wrap(L, SAFE_ATTR_TYPE);
+  return 1;
+}
+
+/* `trust_selector`: the string is taken as a selector the program wrote. */
+static int html_trust_selector (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TSTRING);
+  lua_settop(L, 1);
+  wrap(L, SAFE_SELECTOR_TYPE);
+  return 1;
+}
+
+static int html_raw_selector (lua_State *L) {
+  push_string_of(L, 1, SAFE_SELECTOR_TYPE);
+  return 1;
+}
+
+/* `trust_trigger` is the one door that takes text as an htmx trigger
+ * unchecked: [`Htmx.trigger`] writes the text it gives it, and cosmic.html
+ * does not offer it. */
+static int html_trust_trigger (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TSTRING);
+  lua_settop(L, 1);
+  wrap(L, SAFE_TRIGGER_TYPE);
+  return 1;
+}
+
+static int html_raw_trigger (lua_State *L) {
+  push_string_of(L, 1, SAFE_TRIGGER_TYPE);
   return 1;
 }
 
@@ -648,8 +712,6 @@ static int html_raw_json (lua_State *L) {
  * not filled; anything else is, 0 among them. A table's metamethods are
  * not asked. */
 static int html_filled (lua_State *L) {
-  static const char *const safe[] = { SAFE_HTML_TYPE, SAFE_ATTR_TYPE,
-    SAFE_URL_TYPE, SAFE_URL_PART_TYPE, SAFE_RESOURCE_URL_TYPE, SAFE_JSON_TYPE };
   luaL_checkany(L, 1);
   int type = lua_type(L, 1);
   bool filled = true;
@@ -664,8 +726,8 @@ static int html_filled (lua_State *L) {
     filled = lua_next(L, 1) != 0;
   } else if (type == LUA_TUSERDATA) {
     /* A safe value of this module is empty when its string is. */
-    for (size_t i = 0; i < sizeof safe / sizeof *safe; i++) {
-      if (luaL_testudata(L, 1, safe[i]) != NULL) {
+    for (size_t i = 0; i < sizeof safe_types / sizeof *safe_types; i++) {
+      if (luaL_testudata(L, 1, safe_types[i]) != NULL) {
         lua_getiuservalue(L, 1, 1);
         filled = lua_rawlen(L, -1) > 0;
         break;
@@ -674,6 +736,121 @@ static int html_filled (lua_State *L) {
   }
   lua_pushboolean(L, filled);
   return 1;
+}
+
+/* The `slot_` functions: what a template writes for a value, as a plain
+ * string, one for each place a slot may stand (cosmic.template.slots).
+ * Each is an escaper above, or the way back from a safe value and then the
+ * escaping its text still needs, with no safe value made between. The
+ * escaping is chosen here, by the value's type, so one that is neither
+ * text nor the place's own safe value raises. */
+
+/* Pushes the number argument 1 is as `tostring` writes it; false, with
+ * nothing pushed, where it is no number. */
+static bool push_number_text (lua_State *L) {
+  if (lua_type(L, 1) != LUA_TNUMBER) return false;
+  /* No byte of a number's text is one HTML reads as markup. */
+  luaL_tolstring(L, 1, NULL);
+  return true;
+}
+
+/* Element content: text, escaped, or a SafeHtml as it is. */
+static int html_slot_text (lua_State *L) {
+  if (lua_type(L, 1) == LUA_TSTRING) {
+    push_text_escaped(L, 1);
+  } else if (!push_number_text(L)) {
+    push_string_of(L, 1, SAFE_HTML_TYPE);
+  }
+  return 1;
+}
+
+/* Text where no markup may stand: `<title>`, `<textarea>`, `<svg>`. */
+static int html_slot_plain (lua_State *L) {
+  if (lua_type(L, 1) == LUA_TSTRING) {
+    push_text_escaped(L, 1);
+  } else if (!push_number_text(L)) {
+    return luaL_typeerror(L, 1, "string or number");
+  }
+  return 1;
+}
+
+/* A quoted attribute value: text, escaped, or a SafeAttr as it is. */
+static int html_slot_attr (lua_State *L) {
+  if (lua_type(L, 1) == LUA_TSTRING) {
+    push_attr_escaped(L, 1);
+  } else if (!push_number_text(L)) {
+    push_string_of(L, 1, SAFE_ATTR_TYPE);
+  }
+  return 1;
+}
+
+/* A whole URL: a string that [`url_allowed`] with `schemes` lets through,
+ * or a SafeUrl; then escaped for the attribute. */
+static int slot_whole_url (lua_State *L, const char *const *schemes) {
+  if (lua_type(L, 1) == LUA_TSTRING) {
+    push_allowed_url(L, 1, schemes);
+  } else {
+    push_string_of(L, 1, SAFE_URL_TYPE);
+  }
+  push_attr_escaped(L, lua_gettop(L));
+  return 1;
+}
+
+static int html_slot_url (lua_State *L) {
+  return slot_whole_url(L, web_schemes);
+}
+
+static int html_slot_local_url (lua_State *L) {
+  return slot_whole_url(L, no_schemes);
+}
+
+/* A piece of a URL: text, percent-escaped by the rule of `url_part`, or a
+ * SafeUrlPart, whose `&` between pairs is then an entity. */
+static int html_slot_url_part (lua_State *L) {
+  if (lua_type(L, 1) == LUA_TUSERDATA) {
+    push_string_of(L, 1, SAFE_URL_PART_TYPE);
+    push_text_escaped(L, lua_gettop(L));
+  } else {
+    check_text(L);
+    /* It leaves only unreserved bytes and `%`, which need no escaping. */
+    push_url_escaped(L, 1, true);
+  }
+  return 1;
+}
+
+/* An identifier, or part of a CSS string, in a selector. */
+static int html_slot_css (lua_State *L) {
+  check_text(L);
+  push_css_escaped(L, 1);
+  return 1;
+}
+
+/* The slots that are the whole of an attribute's value and take one safe
+ * type alone: its text, escaped for the attribute. */
+static int slot_whole (lua_State *L, const char *type_name) {
+  push_string_of(L, 1, type_name);
+  push_attr_escaped(L, lua_gettop(L));
+  return 1;
+}
+
+/* JSON text holds no control byte but white space, so `escape` is enough
+ * for either quote, and leaves it as short as it can be. */
+static int html_slot_json (lua_State *L) {
+  push_string_of(L, 1, SAFE_JSON_TYPE);
+  push_text_escaped(L, lua_gettop(L));
+  return 1;
+}
+
+static int html_slot_resource_url (lua_State *L) {
+  return slot_whole(L, SAFE_RESOURCE_URL_TYPE);
+}
+
+static int html_slot_selector (lua_State *L) {
+  return slot_whole(L, SAFE_SELECTOR_TYPE);
+}
+
+static int html_slot_trigger (lua_State *L) {
+  return slot_whole(L, SAFE_TRIGGER_TYPE);
 }
 
 static const luaL_Reg module[] = {
@@ -696,17 +873,30 @@ static const luaL_Reg module[] = {
   {"escape_css_attr", html_escape_css_attr},
   {"trust_json", html_trust_json},
   {"raw_json", html_raw_json},
+  {"trust_selector", html_trust_selector},
+  {"raw_selector", html_raw_selector},
+  {"trust_trigger", html_trust_trigger},
+  {"raw_trigger", html_raw_trigger},
   {"filled", html_filled},
+  {"slot_text", html_slot_text},
+  {"slot_plain", html_slot_plain},
+  {"slot_attr", html_slot_attr},
+  {"slot_url", html_slot_url},
+  {"slot_local_url", html_slot_local_url},
+  {"slot_url_part", html_slot_url_part},
+  {"slot_css", html_slot_css},
+  {"slot_json", html_slot_json},
+  {"slot_resource_url", html_slot_resource_url},
+  {"slot_selector", html_slot_selector},
+  {"slot_trigger", html_slot_trigger},
   {NULL, NULL},
 };
 
 int cosmic_open_html (lua_State *L) {
   /* `__metatable` is false so no program can read the metatable to add
    * an operator or a `__tostring` to every safe value. */
-  const char *types[] = { SAFE_HTML_TYPE, SAFE_ATTR_TYPE,
-    SAFE_URL_TYPE, SAFE_URL_PART_TYPE, SAFE_RESOURCE_URL_TYPE, SAFE_JSON_TYPE };
-  for (size_t i = 0; i < sizeof types / sizeof *types; i++) {
-    luaL_newmetatable(L, types[i]);
+  for (size_t i = 0; i < sizeof safe_types / sizeof *safe_types; i++) {
+    luaL_newmetatable(L, safe_types[i]);
     lua_pushboolean(L, 0);
     lua_setfield(L, -2, "__metatable");
     lua_pop(L, 1);

@@ -522,6 +522,29 @@ local function test_a_module_building_a_chunk_from_text_outside_the_list_is_refu
     table.concat(found, "\n"))
 end
 
+--- A file that sends a descriptor is refused unless the list names it: the call and the function taken as a value, by
+--- a name or a string, are found; a comment, a string of its own, a name of its own and a test are not.
+local function test_a_module_sending_descriptors_outside_the_list_is_refused(dir: string)
+  local function put(file: string, text: string)
+    assert(Fs.mkdirs(dir .. "/internal/build"))
+    assert(Fs.write(dir .. "/" .. file, text))
+  end
+  put("internal/build/allowed.tl", "local ok = raw.sendfds(1, { 2 })\nreturn ok\n")
+  put("internal/build/called.tl", "local ok = raw.sendfds(1, { 2 })\nreturn ok\n")
+  put("internal/build/taken.tl", "local send = raw.sendfds\nreturn send\n")
+  put("internal/build/indexed.tl", "local send = raw[\"sendfds\"]\nreturn send\n")
+  put("internal/build/fine.tl", "-- raw.sendfds(1, { 2 })\nlocal sendfds = \"sendfds\"\nreturn sendfds\n")
+  put("internal/build/probe_test.tl", "local ok = raw.sendfds(1, { 2 })\nreturn ok\n")
+  local found = tree_readers.descriptor_senders(dir, { ["internal/build/allowed.tl"] = "holds it" })
+  local files: mut {string} = {}
+  for _, line in ipairs(found) do
+    files[#files + 1] = line:match("^([^:]+):%d+: uses `sendfds`") or line
+  end
+  table.sort(files)
+  assert(table.concat(files, " ") == "internal/build/called.tl internal/build/indexed.tl internal/build/taken.tl",
+    table.concat(found, "\n"))
+end
+
 --- A test that returns early from its own body is refused with its file, line and name; a skip, a return in a branch that
 --- asserts, and a module that is no test are not.
 local function test_a_test_returning_early_is_refused(dir: string)

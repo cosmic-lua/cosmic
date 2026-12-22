@@ -64,9 +64,9 @@
 # it, but under it by a hash every time, never by a stamp: CI sets it, and
 # its caches are restored from elsewhere.
 #
-# A warm run starts no program but the release, `stat` and, through
-# bin/cosmic, the one subshell that names the checkout: each fork costs
-# about a millisecond, and every in-tree call pays them.
+# A warm run starts no program but the release, `stat` and a few subshells:
+# each fork costs about a millisecond. (bin/cosmic keeps the answer it asks
+# for here, so its warm calls run none of this.)
 set -eu
 
 # dir_of PATH: sets dir to PATH's directory, as dirname(1) prints it for a

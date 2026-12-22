@@ -9,8 +9,10 @@ local Flags = require("cosmic.flags")
 --- Each option that names a file or a path and takes no "-", as "<verb> [<subcommand>...] <option>", with why.
 local no_dash <const>: {string:string} = {
   ["agent ask --mcp"] = "the agent reads its prompt from standard input",
+  ["agent ask --run-text"] = "the agent reads its prompt from standard input",
   ["agent chat --mcp"] = "chat reads its prompts from standard input",
   ["agent prompt --mcp"] = "a session reads the same file, from none of its input",
+  ["agent prompt --run-text"] = "a session reads the same file, from none of its input",
   ["agent resume --mcp"] = "the agent reads its prompt from standard input",
   ["agent rpc --mcp"] = "rpc speaks over standard input and output",
   ["agent serve --mcp"] = "serve passes its options to an rpc session, which speaks over standard input and output",

@@ -11,6 +11,7 @@
 --- [`arena`] runs eval/arena.tl: it requires `cosmic.*` modules
 --- only.
 local Child = require("cosmic.child")
+local Flags = require("cosmic.flags")
 local Signal = require("cosmic.signal")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
@@ -86,45 +87,24 @@ local credentials: {string} = { "/home/claude/.claude/remote/.oauth_token" }
 
 local USAGE <const> = "usage: eval/solve <arena> --model <id> [--max-turns N] [--timeout S]"
 
-local function positive(text: string): integer?
-  if not text:match("^[1-9]%d*$") then return nil end
-  return math.tointeger(tonumber(text))
-end
+local SPEC <const>: {string: Flags.Option} = {
+  ["--model"] = { value = "id", required = true },
+  -- The defaults of eval/README.md's manual launch.
+  ["--max-turns"] = { value = "N", integer = { min = 1 }, default = "150" },
+  ["--timeout"] = { value = "S", integer = { min = 1 }, default = "600" },
+}
 
---- Reads the command line: the arena, then `--model` (required),
---- `--max-turns` (150 by default) and `--timeout` (600 seconds by
---- default), as eval/README.md's manual launch has them.
+--- Reads the command line: the arena, and the options of `SPEC`.
 function Solve.parse(argv: {string}): Solve.Options?, string
-  local arena: string? = nil
-  local model: string? = nil
-  local max_turns, timeout = 150, 600
-  local i = 1
-  while true do
-    local word = argv[i]
-    if word == nil then break end
-    if word == "--model" or word == "--max-turns" or word == "--timeout" then
-      local value = argv[i + 1]
-      if value == nil then return nil, word .. " needs a value" end
-      if word == "--model" then
-        model = value
-      else
-        local n = positive(value)
-        if n == nil then return nil, word .. " takes a positive integer: " .. value end
-        if word == "--max-turns" then max_turns = n else timeout = n end
-      end
-      i = i + 2
-    elseif word:sub(1, 1) == "-" then
-      return nil, "unknown option " .. word
-    elseif arena ~= nil then
-      return nil, "one arena only: " .. word
-    else
-      arena = word
-      i = i + 1
-    end
-  end
+  local got, why = Flags.parse(argv, 1, SPEC)
+  if got == nil then return nil, why end
+  local arena = got.words[1]
   if arena == nil then return nil, "an arena is required" end
-  if model == nil or model == "" then return nil, "--model is required" end
-  return { arena = arena, model = model, max_turns = max_turns, timeout = timeout }, ""
+  if #got.words > 1 then return nil, "one arena only: " .. got.words[2]! end
+  local model = got.values["--model"]!
+  if model == "" then return nil, "--model is required" end
+  return { arena = arena, model = model, max_turns = got.integers["--max-turns"]!,
+    timeout = got.integers["--timeout"]! }, ""
 end
 
 --- The arguments the CLI is given after its own name: eval/README.md's

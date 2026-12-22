@@ -174,7 +174,7 @@ walk = function(w: Walk, body: {types.Node}, from: markup.Place, marks: Marks): 
           "text after a URL slot begins with '/' or '\\': the value and that text could make a protocol-relative URL (//host)",
           node.line, node.col, name)
       elseif at.sole_trail then
-        return nil, Failure.at(markup.sole_trouble(at.tag, at.attr), node.line, node.col, name)
+        return nil, Failure.at(markup.sole_trouble(at), node.line, node.col, name)
       elseif at.late ~= "" then
         return nil, Failure.at(at.late, at.late_line, at.late_col, name)
       end

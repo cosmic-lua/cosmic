@@ -3,6 +3,7 @@
 --- the type checker in another's place, and that `raw` and `concat`
 --- hold to their types.
 local Html = require("cosmic.html")
+local Slots = require("cosmic.template.slots")
 local Snippet = require("internal.build.snippet_fixture")
 local String = require("cosmic.string")
 local Test = require("cosmic.test")
@@ -240,6 +241,64 @@ local function test_a_resource_url_is_made_by_trust_resource_url_alone()
   local table_value: {string} = {}
   assert(not attempt(Html.trust_resource_url, table_value))
   assert(metatable_of(untyped(resource)) == false)
+end
+
+--- A selector and a trigger are types of their own, and a trigger has no public door.
+local function test_a_selector_and_a_trigger_are_types_of_their_own()
+  local selector = Html.trust_selector("closest tr")
+  assert(Html.raw_selector(selector) == "closest tr")
+  assert(not attempt(Html.raw_trigger, untyped(selector)) and not attempt(Html.raw_attr, untyped(selector)))
+  assert(not attempt(Html.raw_selector, untyped(Html.trust_attr("p"))) and not attempt(Html.raw_selector, "p"))
+  assert(metatable_of(untyped(selector)) == false)
+  assert(Html.filled(selector) and not Html.filled(Html.trust_selector("")))
+end
+
+--- Each slot function writes what the escapers it stands for write, over every byte and the values they judge whole.
+local function test_a_slot_function_is_its_escapers_with_no_safe_value_between()
+  local values: mut {string} = { "", ".", "..", "javascript:x", "//h", "/a?b=c&d", "https://h/`'", "mailto:a@b", " /a",
+    "caf\u{e9}\u{a0}", ("a<b "):rep(40), "-", "-1", "12" }
+  for byte = 0, 255 do
+    values[#values + 1] = string.char(byte)
+    values[#values + 1] = "x" .. string.char(byte) .. "y"
+  end
+  for _, v in ipairs(values) do
+    local text, attr = Html.raw(Html.escape(v)), Html.raw_attr(Html.escape_attr(v))
+    assert(Slots.text(v) == text and Slots.plain(v) == text and Slots.attr(v) == attr, v)
+    assert(Slots.url(v) == Html.raw_attr(Html.escape_attr(Html.raw_url(Html.href(v)))), v)
+    assert(Slots.local_url(v) == Html.raw_attr(Html.escape_attr(Html.raw_url(Html.local_href(v)))), v)
+    assert(Slots.url_part(v) == Html.raw(Html.escape(Html.raw_url_part(Html.url_part(v)))), v)
+    assert(Slots.css(v) == Html.raw_attr(Html.escape_css_attr(v)), v)
+    -- A safe value's own text: taken as it is where it is markup, escaped where it is not.
+    assert(Slots.text(Html.trust(v)) == v and Slots.attr(Html.trust_attr(v)) == v, v)
+    assert(Slots.url(Html.trust_url(v)) == attr and Slots.local_url(Html.trust_url(v)) == attr, v)
+    assert(Slots.resource_url(Html.trust_resource_url(v)) == attr and Slots.selector(Html.trust_selector(v)) == attr, v)
+  end
+  for _, n in ipairs({ 0, -7, 1.5, 1e100, 2.0, math.huge, math.mininteger }) do
+    local text = tostring(n)
+    assert(Slots.text(n) == text and Slots.plain(n) == text and Slots.attr(n) == text, text)
+    assert(Slots.url_part(n) == Html.raw_url_part(Html.url_part(n)) and Slots.css(n) == Html.raw_attr(Html.escape_css_attr(n)), text)
+  end
+  assert(Slots.url_part(Html.url_query({ { name = "a", value = "b" }, { name = "c", value = "d" } })) == "a=b&amp;c=d")
+  assert(Slots.json((assert(Html.json({ "<'" })))) == Html.raw(Html.escape("[\"<'\"]")))
+end
+
+--- A value of another place's type, or of none, raises: nothing is written for it.
+local function test_a_slot_function_refuses_a_value_of_another_type()
+  local safe: {string: any} = { text = untyped(Html.trust("x")), attr = untyped(Html.trust_attr("x")),
+    url = untyped(Html.trust_url("x")), url_part = untyped(Html.url_part("x")), json = untyped(assert(Html.json("x"))),
+    resource_url = untyped(Html.trust_resource_url("x")), selector = untyped(Html.trust_selector("x")) }
+  local slots: {string: any} = { text = untyped(Slots.text), plain = untyped(Slots.plain), attr = untyped(Slots.attr),
+    url = untyped(Slots.url), local_url = untyped(Slots.local_url), url_part = untyped(Slots.url_part),
+    css = untyped(Slots.css), json = untyped(Slots.json), resource_url = untyped(Slots.resource_url),
+    selector = untyped(Slots.selector), trigger = untyped(Slots.trigger) }
+  for name, slot in pairs(slots) do
+    local own = if name == "local_url" then "url" else name end
+    for kind, value in pairs(safe) do
+      assert(attempt(slot, value) == (kind == own), name .. " of " .. kind)
+    end
+    local nothing: {any} = {}
+    assert(not attempt(slot, nothing) and not attempt(slot, nil) and not attempt(slot, true), name)
+  end
 end
 
 --- `filled` is what a template's `{{if}}` holds of.

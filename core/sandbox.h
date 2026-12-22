@@ -38,6 +38,10 @@ struct sandbox_file_id {
   dev_t dev;
   ino_t ino;
   int checked;
+  /* Whether the path is there already at the name it is bound at, in a
+   * bind of a directory above it (core/spawn.c's `settle_names`), which so
+   * shows the host's directory the path was resolved in. */
+  bool shown;
 };
 
 /* Everything a spawned child reads between starting and exec, made ready

@@ -130,7 +130,7 @@ local function fuzz_a_client_takes_any_server(): Fuzz.Target
           Fuzz.label("answered")
           local _, _ = Stream.read_all(response)
         end
-        assert(client:close())
+        client:close()
         ended = client:failure() ~= nil
       end)
       return ended, "the client did not end"

@@ -476,6 +476,50 @@ local function test_a_settled_cache_is_stamped_and_not_hashed_again(tmp: string)
   assert(not assert(Fs.status(tmp .. "/hashes")).exists, "a stamped release was hashed again by its entry point")
 end
 
+--- Gives the file at `path` to the user `uid`; false where this one may not.
+local function gave(path: string, uid: integer): boolean
+  local _, _, refused = sys.lchown(path, uid, sys.getegid())
+  return refused == nil
+end
+
+--- A stamp answers for a release only where this user owns the release, the stamp and the directory of both: in a
+--- cache another user may write, they could plant a release and a stamp that names it. Each is given to another user in
+--- turn, over a release that is not the pin's, and the release is fetched again; with all three this user's own, the
+--- planted stamp is taken, so it is the owner that decides. Only root may give a file away, and no sandboxed worker is
+--- root: .github/scripts/root-tests.sh runs it.
+local function test_a_stamp_another_user_owns_is_not_taken(tmp: string)
+  local script, planted = "#!/bin/sh\necho ran\n", "#!/bin/sh\necho bad\n"
+  local digest = Hash.hex_sha256(script)
+  local root, cache = bootstrap_root(tmp, string.rep("2", 40), digest)
+  local cached = cache .. "/cosmic-" .. digest
+  local stamp = cache .. "/.verified-cosmic-" .. digest
+  assert(Fs.write(tmp .. "/good", script, 0x1ed))
+  assert(Fs.write(tmp .. "/away", ""))
+  local other = sys.geteuid() + 1
+  if not gave(tmp .. "/away", other) then Test.skip("this user cannot give a file to another") end
+  local env = { XDG_CACHE_HOME = tmp .. "/xdg", PATH = fake_curl(tmp), DOWNLOAD_SOURCE = tmp .. "/good",
+    CALLS = tmp .. "/calls" }
+  for _, given in ipairs({ "none", stamp, cached, cache }) do
+    assert(Fs.write(cached, planted, 0x1ed))
+    if given == cached then assert(gave(cached, other)) end
+    assert(Fs.write(stamp, stamp_line(cached, digest)))
+    if given == stamp or given == cache then
+      assert(gave(given, other))
+    end
+    assert(Fs.write(tmp .. "/calls", ""))
+    local result = call({ "/bin/sh", root .. "/bin/cosmic-bootstrap", "--raw-path" }, tmp, tmp .. "/owner.out", env)
+    local out = assert(Fs.read(tmp .. "/owner.out"))
+    assert(result.ok and out:find(cached .. "\n", 1, true) ~= nil, given .. ": " .. out)
+    if given == "none" then
+      assert(held(cached) == planted and held(tmp .. "/calls") == "", "this user's own stamp was not taken")
+    else
+      assert(held(cached) == script and held(tmp .. "/calls") == "call\n",
+        "a stamp was taken though another user owns " .. given)
+    end
+    assert(gave(cache, sys.geteuid()))
+  end
+end
+
 --- Writes `text` over the start of the file at `path` through the same
 --- inode, as `1<>` does, keeping its size where `text` is as long: only
 --- the file's times can tell it from the one a stamp was written for.

@@ -407,7 +407,7 @@ end
 --- A TCP listener of a stack, from [`Stack.listen`]: it takes
 --- connections to its port at any of the stack's addresses, or at the
 --- addresses of its [`ListenOptions.addresses`].
-local class Listener
+local class Listener is Net.Acceptor
   --- Where it listens: the stack's first address, or the first of its
   --- own addresses, and the port.
   address: Net.Address
@@ -579,16 +579,15 @@ local class Datagram
   end
 
   --- Unbinds the socket. Safe to call more than once.
-  function close(self): (true) | (nil, Failure)
-    if not self.open then return true end
+  function close(self)
+    if not self.open then return end
     self.open = false
     self.stack.sockets[self.port] = nil
     self.waiters:wake()
-    return true
   end
 
   function __close(self)
-    local _, _ = self:close()
+    self:close()
   end
 end
 
@@ -1363,7 +1362,7 @@ local class Stack
       local _, _ = listener:close()
     end
     for _, socket in pairs(self.sockets) do
-      local _, _ = socket:close()
+      socket:close()
     end
     self.out_waiters:wake()
   end

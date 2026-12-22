@@ -122,10 +122,11 @@
 --- a type error naming the template's line. Where there is no escaping to
 --- be had the template is refused, with its line and column: after `<`, in
 --- a tag or attribute name, in an unquoted value, in a comment, in an
---- `on...` or `style` attribute, in `hx-on*`, `hx-vars` or `hx-trigger` (htmx runs them as script)
+--- `on...` or `style` attribute, in `hx-on*` or `hx-vars` (htmx runs them as script)
 --- or the legacy `hx-ws` (a socket URL after `connect:`),
---- in `hx-vals`, `hx-headers` or `hx-request` unless the template says
---- `{{use htmx}}` (they are JSON that htmx may run), in `<script>` or `<style>`, and a few like them
+--- in `hx-vals`, `hx-headers`, `hx-request` (they are JSON that htmx may
+--- run) or `hx-trigger` (its `[filter]` is script) unless the template says
+--- `{{use htmx}}`, in `<script>` or `<style>`, and a few like them
 --- (cosmic/template/markup.tl lists them). In a `<script>`, `nonce` and
 --- `integrity` take a string as any attribute does, and `src` takes a
 --- slot only as the whole value and only a [`html.SafeResourceUrl`]
@@ -161,24 +162,29 @@
 --- text cannot begin with the `js:` that makes htmx run it. A selector
 --- attribute (`hx-target`, `hx-select`, `hx-select-oob`, `hx-include`,
 --- `hx-indicator`, `hx-disabled-elt`, `hx-sync`, `hx-swap-oob`
---- and `hx-target-*` of the response-targets extension) takes a slot only
---- inside an identifier after `#` or `.` (`hx-target="#row-{{.id}}"`), a
---- string or a number escaped by [`html.escape_css_attr`] as CSS identifier
---- text; a slot anywhere else in a selector (`[data-id='{{.id}}']`) is
---- refused. `hx-swap`, `hx-ext`, `hx-disable`, `hx-boost` and `hx-params`
+--- and `hx-target-*` of the response-targets extension) takes a slot
+--- inside an identifier after `#` or `.` (`hx-target="#row-{{.id}}"`) or
+--- inside a quoted string (`[data-id='{{.id}}']`), a
+--- string or a number escaped by [`html.escape_css_attr`]; or as the whole
+--- value, a [`html.SafeSelector`], which only [`html.trust_selector`]
+--- makes. A slot anywhere else in a selector is refused, as is one in a
+--- string after a `,`, a `:`, an `&` or a newline in it: htmx cuts a selector
+--- at the first two without reading its strings. Write one as a CSS escape
+--- (`[data-ref='user\3a {{.id}}']`). `hx-trigger` takes a
+--- [`html.SafeTrigger`] as the whole value, which
+--- [`Htmx.trigger`] makes of event names and modifiers. `hx-swap`, `hx-ext`, `hx-disable`, `hx-boost` and `hx-params`
 --- take no slot: their values change what htmx does for a whole subtree, so
 --- they are the author's text. Other `hx-*` attributes (`hx-confirm`,
---- `hx-prompt`, ...) are plain attributes. `hx-trigger` stays refused: its
---- `[filter]` is script. A dialect is a name in the
+--- `hx-prompt`, ...) are plain attributes. A dialect is a name in the
 --- header, never inferred from the attributes in the text. [`Template.compile`]
 --- takes a registry of other dialects as its `options`.
 ---
 --- Other attributes that frameworks read as code (`x-on:`, `@click`,
 --- `ng-*`) are not recognised; a slot in any attribute whose name begins
 --- with `on` is refused (a literal `onclick="..."` compiles), and so is a
---- slot in `hx-on*`, `hx-vars`, `hx-trigger` and `hx-ws`, with or without `{{use
---- htmx}}` and a `data-` prefix, and in `hx-vals`, `hx-headers` and
---- `hx-request` without `{{use htmx}}`.
+--- slot in `hx-on*`, `hx-vars` and `hx-ws`, with or without `{{use
+--- htmx}}` and a `data-` prefix, and in `hx-vals`, `hx-headers`,
+--- `hx-request` and `hx-trigger` without `{{use htmx}}`.
 ---
 --- `{{range}}` and `{{with}}` take one `{{else}}` but no `{{else if}}`:
 --- nest an `{{if}}`. A range's `{{else}}` runs when the list has no first
@@ -224,7 +230,7 @@ local record Template
 end
 
 --- Compiles a template to the source of a Teal module that exports
---- `render`, requiring [`cosmic.html`] in an `html` template, the record's
+--- `render`, requiring [`cosmic.html`] and [`cosmic.template.slots`] in an `html` template, the record's
 --- module (for its types alone, unless a stage reads it), and each stage's.
 --- @param src string The template source
 --- @param name string The template's name (its file), which heads each reason

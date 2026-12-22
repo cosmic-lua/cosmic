@@ -12,13 +12,14 @@ end
 
 local function test_the_command_line_refuses_what_it_cannot_run()
   local cases: {{string}} = {
-    { "an arena is required" },
+    { "--model is required" },
+    { "an arena is required", "--model", "m" },
     { "--model is required", "/a" },
     { "--model needs a value", "/a", "--model" },
-    { "--timeout takes a positive integer: 0", "/a", "--model", "m", "--timeout", "0" },
-    { "--max-turns takes a positive integer: 2x", "/a", "--model", "m", "--max-turns", "2x" },
-    { "unknown option --bare", "/a", "--bare" },
-    { "one arena only: /b", "/a", "/b" },
+    { "--timeout takes a whole number, at least 1, not 0", "/a", "--model", "m", "--timeout", "0" },
+    { "--max-turns takes a whole number, at least 1, not 2x", "/a", "--model", "m", "--max-turns", "2x" },
+    { "no such option: --bare", "/a", "--bare" },
+    { "one arena only: /b", "--model", "m", "/a", "/b" },
   }
   for _, case in ipairs(cases) do
     local argv: {string} = { table.unpack(case, 2) }
