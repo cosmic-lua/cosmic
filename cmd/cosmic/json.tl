@@ -71,7 +71,8 @@ end
 
 local spec = Verb.spec or {}
 
---- What a refusal says before the usage line: a word that begins with `$` is read as a path.
+--- What is said where a word that begins with `$` may have been meant as a file, not a path: a lone one that is no
+--- valid path, or one that left standard input to read, which failed.
 local DOLLAR_FILE <const> = "a file whose name begins with $ is written ./name, or follows --"
 
 --- Whether a lone word is the path and not the file: a JSONPath query
@@ -149,7 +150,9 @@ local function arguments(argv: {string}): verb.Request?, string
   if file == "-" then request.file = nil end
   if path ~= nil then
     local query, why = Json.query(path)
-    if query == nil then return nil, plain(tostring(why)) end
+    if query == nil then
+      return nil, plain(tostring(why)) .. (if #words == 1 then "; " .. DOLLAR_FILE else "" end)
+    end
     request.query = query
     for _, segment in ipairs(query.segments) do
       if segment.descendant or segment.kind == "wildcard" then request.singular = false end
@@ -375,7 +378,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
   local parsed, trouble = arguments(argv)
   if parsed == nil then
-    return Flags.refuser(Verb, "cosmic json", complain)(trouble .. "; " .. DOLLAR_FILE)
+    return Flags.refuser(Verb, "cosmic json", complain)(trouble)
   end
   local request: verb.Request = parsed
   local text, read_trouble = bare.input(request.file, to.stdin)

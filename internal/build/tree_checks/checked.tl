@@ -212,7 +212,10 @@ function tree_checked.declarations(root: string, db: work_schema.Database, marki
       out[#out + 1] = module .. ": the build has no such declaration"
     else
       local stale: mut {Ceilings.Spot} = {}
-      local lines = built.build:held(result, true, nil, stale)
+      local lines: mut {Ceilings.Line} = {}
+      for _, line in ipairs(built.build:held(result, true, nil, stale)) do
+        lines[#lines + 1] = { text = line.text, count = line.count }
+      end
       for _, line in ipairs(told_marks(result.source.filename, { lines = lines, unmarked = {}, stale = stale },
           sink_of(marking))) do
         out[#out + 1] = line
