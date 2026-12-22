@@ -40,16 +40,17 @@ local function blob_name(data: string): string
 end
 
 --- Where a read of `path`, from the repository's top `top`, ends once every link on the way is followed, as a path from
---- the top. False where one is not a link that `files`, the commit's, has there, where it leaves the repository, or
---- where it is to an absolute path: what that leads to depends on where the checkout is.
-local function place_of(top: string, path: string, files: {string:GitModule.TreeEntry}): string | false
+--- the top. False after it where the way is not the commit's, and the path is where that shows: a link that `files`, the
+--- commit's, does not have there, one that leaves the repository ("" then), or one to an absolute path, since what that
+--- leads to depends on where the checkout is.
+local function place_of(top: string, path: string, files: {string:GitModule.TreeEntry}): string, boolean
   local at, rest = "", path
   local links = 0
   while rest ~= "" do
     local part, after = rest:match("^([^/]*)/*(.*)$")
     rest = after or ""
     if part == ".." then
-      if at == "" then return false end
+      if at == "" then return "", false end
       at = at:match("^(.*)/[^/]*$") or ""
     elseif part ~= nil and part ~= "" and part ~= "." then
       local place = if at == "" then part else at .. "/" .. part end
@@ -60,13 +61,13 @@ local function place_of(top: string, path: string, files: {string:GitModule.Tree
         links = links + 1
         local e = files[place]
         if e == nil or e.oid ~= blob_name(target) or target:sub(1, 1) == "/" or links > 40 then
-          return false
+          return place, false
         end
         rest = target .. "/" .. rest
       end
     end
   end
-  return at
+  return at, true
 end
 
 --- Whether the build's walk comes to `entry` (from the project's root), where every directory above it is there.
@@ -81,10 +82,44 @@ local function walks_to(entry: string): boolean
   end
 end
 
+--- `files`, by path from `top` (a real path), with the files of the commit each submodule is recorded at in its place,
+--- where it is checked out at that commit, and so for the submodules in it. Each is also given to `opened`, with its
+--- path.
+local function with_submodules(top: string, files: {string:GitModule.TreeEntry},
+                               opened: function(repo: GitModule.Repo, at: string)): {string:GitModule.TreeEntry}
+  local Git = require("cosmic.git")
+  local waiting: mut {string} = {}
+  for path, e in pairs(files) do
+    if e.mode == "160000" then waiting[#waiting + 1] = path end
+  end
+  if #waiting == 0 then return files end
+  local all: mut {string:GitModule.TreeEntry} = {}
+  for path, e in pairs(files) do
+    all[path] = e
+  end
+  while #waiting > 0 do
+    local at = table.remove(waiting)!
+    local repo, _ = Git.open(top .. "/" .. at, true)
+    -- A submodule not checked out is an empty directory, from which the repository above is found.
+    if repo ~= nil and Fs.absolute(repo.worktree) == top .. "/" .. at and repo:head() == all[at]!.oid then
+      local inner, _ = repo:files(all[at]!.oid)
+      if inner ~= nil then
+        all[at] = nil
+        for path, e in pairs(inner) do
+          all[at .. "/" .. path] = e
+          if e.mode == "160000" then waiting[#waiting + 1] = at .. "/" .. path end
+        end
+        opened(repo, at)
+      end
+    end
+  end
+  return all
+end
+
 --- Whether the build of the project at `root` (a real path) reads the bytes that `files`, the commit's, has, and all
 --- of them: each file it reads holds what the commit has for it, and none it would read is gone. `prefix` is `root`
---- from the repository's top `top`. The walk is the build's ([`internal.build.work`]). A submodule it walks into is
---- not the commit's: cosmic.git opens none that git made, so nothing here says what is in one.
+--- from the repository's top `top`. The walk is the build's ([`internal.build.work`]). `files` has the files of each
+--- submodule ([`with_submodules`]); one it still has as a submodule is not checked out at the commit it records.
 local function reads_the_commit(root: string, top: string, prefix: string,
                                 files: {string:GitModule.TreeEntry}): (boolean) | (nil, Failure)
   local function from_top(entry: string): string
@@ -107,6 +142,17 @@ local function reads_the_commit(root: string, top: string, prefix: string,
     end
     return false
   end
+  local not_at_commit: mut {string} = {}
+  for path, e in pairs(files) do
+    if e.mode == "160000" then not_at_commit[#not_at_commit + 1] = path end
+  end
+  --- Whether `place` is, or is in, a submodule not checked out at its commit, so that nothing says what is there.
+  local function unknown(place: string): boolean
+    for _, path in ipairs(not_at_commit) do
+      if under(place, path) then return true end
+    end
+    return false
+  end
   if lacks(prefix, "") then return false end
   local links: mut {string} = {}
   local walked, trouble = Fs.walk(root, { follow = true, skip = function(entry: string, name: string, kind: string): boolean
@@ -121,18 +167,25 @@ local function reads_the_commit(root: string, top: string, prefix: string,
   if walked == nil then return nil, trouble end
   for _, entry in ipairs(walked) do
     if identity.is_input(entry, false) then
-      local place = place_of(top, from_top(entry), files)
-      local e = if place ~= false then files[place] else nil end
-      if place == false or e == nil then return false end
+      local place, held = place_of(top, from_top(entry), files)
+      local e = files[place]
+      if not held or e == nil then return false end
       local data, _ = Fs.read(top .. "/" .. place)
       if data == nil or blob_name(data) ~= e.oid then return false end
     end
   end
   for _, entry in ipairs(links) do
     local st, _ = Fs.stat(root .. "/" .. entry)
-    if st == nil or st.kind == "dir" then
-      local place = place_of(top, from_top(entry), files)
-      if place ~= false and lacks(if place == "" then "." else place end, entry) then
+    local no_file = st == nil or st.kind == "dir"
+    -- A link that leads to a file was judged by its own name in the loop above. One into a submodule that is not at
+    -- its commit may lead to a directory of inputs there.
+    if no_file or #not_at_commit > 0 then
+      local place, held = place_of(top, from_top(entry), files)
+      if unknown(place) then return false end
+      -- TODO: a link that is gone or whose way is not the commit's (one on it retargeted, gone, or out of the
+      -- repository) may have led to an input that the walk no longer meets: compare with the same walk over the
+      -- commit's files.
+      if no_file and held and lacks(if place == "" then "." else place end, entry) then
         return false
       end
     end
@@ -148,13 +201,15 @@ end
 --- build reads whose bytes are not the commit's, or that is gone, whatever
 --- git says of it: one git ignores, one `git update-index` or a sparse
 --- checkout told it to pass over, one a checkout wrote with other line
---- ends, one a link leads to, any of a submodule. An ignored file the build does not read, a log, does not
---- count, nor does what earlier builds wrote under `out` (an absolute
---- path, `cosmic build --out`), nor a change elsewhere in the repository.
+--- ends, one a link leads to. A submodule's files are held in the same
+--- way to the commit recorded for it. An ignored file the build does not
+--- read, a log, does not count, nor does what earlier builds wrote under
+--- `out` (an absolute path, `cosmic build --out`), nor a change elsewhere
+--- in the repository.
 --- Nil and why where there is no repository, no commit, or git cannot be
 --- read: `--stamp` then fails the build rather than write a program that
 --- names no version. Like `git status`, the read may refresh the stat data
---- in the index.
+--- in the index, and in that of a submodule under `root`.
 function commit_stamp.read(root: string, out?: string): string?, string
   local Git = require("cosmic.git")
   local function refused(why: string): string?, string
@@ -202,23 +257,35 @@ function commit_stamp.read(root: string, out?: string): string?, string
     if written == nil or not under(path, written) then return true end
     return identity.is_input(if prefix == "." then path else path:sub(#prefix + 2) end, false)
   end
-  local modified = false
-  for _, changes in ipairs({ status.staged, status.unstaged }) do
-    for _, change in ipairs(changes) do
-      if counts(change.path) then modified = true end
+  --- Whether `st` shows a change that counts, in the repository at `at` from the top ("" for the top, else ending in
+  --- `/`).
+  local function changed(st: GitModule.Status, at: string): boolean
+    for _, changes in ipairs({ st.staged, st.unstaged }) do
+      for _, change in ipairs(changes) do
+        if counts(at .. change.path) then return true end
+      end
     end
-  end
-  for _, paths in ipairs({ status.unmerged, status.untracked, status.filtered }) do
-    for _, path in ipairs(paths) do
-      if counts(path) then modified = true end
+    for _, paths in ipairs({ st.unmerged, st.untracked, st.filtered }) do
+      for _, path in ipairs(paths) do
+        if counts(at .. path) then return true end
+      end
     end
+    return false
   end
+  local modified = changed(status, "")
   if not modified then
     local files, files_trouble = repo:files(head)
     if files == nil then
       return refused("HEAD's files cannot be read: " .. tostring(files_trouble))
     end
-    local same, trouble = reads_the_commit(here, top, prefix, files)
+    local held = with_submodules(top, files, function(sub: GitModule.Repo, at: string)
+      if under(at, prefix) then
+        local st, _ = sub:status()
+        if st == nil or changed(st, at .. "/") then modified = true end
+      end
+    end)
+    if modified then return named(head, commit.committer.time) .. "+modified", "" end
+    local same, trouble = reads_the_commit(here, top, prefix, held)
     if same == nil then
       return refused("the project's files cannot be listed: " .. tostring(trouble))
     end

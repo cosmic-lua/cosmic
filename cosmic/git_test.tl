@@ -457,6 +457,104 @@ local function test_git_dir_and_tz_in_the_environment(tmp: string)
   assert(utc == "+0000", utc)
 end
 
+--- A submodule as `git submodule add` makes one: its files under the superproject's .git/modules, `core.worktree` there
+--- naming its directory and the .git file there naming them. It opens as any repository, and a linked worktree of it
+--- does. One whose `core.worktree` names another directory is refused, whoever wrote it.
+local function test_open_a_submodule_that_git_made(tmp: string)
+  local top = assert(Fs.absolute(tmp)) .. "/super"
+  empty(top, "main")
+  local made = scratch(tmp)
+  local sub = top .. "/app/sub"
+  local gitdir = top .. "/.git/modules/app/sub"
+  assert(Fs.mkdirs(Fs.dirname(gitdir)))
+  assert(Fs.mkdirs(Fs.dirname(sub)))
+  assert(Fs.rename(made .. "/.git", gitdir))
+  assert(Fs.rename(made, sub))
+  put(sub, ".git", "gitdir: ../../.git/modules/app/sub\n")
+  local config = assert(Fs.read(gitdir .. "/config"))
+  local function names(worktree: string)
+    put(gitdir, "config", config .. "[core]\n\tworktree = " .. worktree .. "\n")
+  end
+  names("../../../../app/sub")
+  local repo = assert(Git.open(sub, true))
+  assert(repo.worktree == sub and repo:head() == THIRD, repo.worktree)
+  assert(assert(Git.open(sub .. "/dir", true)).worktree == sub)
+  put(sub, "new.txt", "new\n")
+  assert(repo:add({ "new.txt" }))
+  assert(repo:commit({ message = "in a submodule", author = WHO, committer = WHO }))
+  local st = assert(repo:status())
+  assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0, "status is not clean")
+  -- A linked worktree has the submodule's config, which names the main one.
+  local wt = assert(repo:worktree_add(tmp .. "/wt", THIRD))
+  assert(assert(Git.open(tmp .. "/wt", true)):head() == THIRD)
+  local none, why = wt:worktree_add(sub, "HEAD")
+  assert(none == nil and tostring(why):find("main worktree", 1, true) ~= nil, tostring(why))
+  -- With extensions.worktreeConfig git takes core.worktree for the linked one too.
+  put(gitdir, "config", assert(Fs.read(gitdir .. "/config")) .. "[extensions]\n\tworktreeConfig = true\n")
+  assert(Git.open(sub, true))
+  local other, other_why = Git.open(tmp .. "/wt", true)
+  assert(other == nil and tostring(other_why):find("core.worktree is ../../../../app/sub, not", 1, true) ~= nil,
+    tostring(other_why))
+  -- Its own config.worktree names it, a relative path from its own files.
+  put(gitdir, "worktrees/wt/config.worktree", "[core]\n\tworktree = " .. string.rep("../", 7) .. "wt\n")
+  assert(Git.open(tmp .. "/wt", true))
+  for _, elsewhere in ipairs({ "../../../..", tmp, "../../../../app/none", "." }) do
+    names(elsewhere)
+    local refused, trouble = Git.open(sub, true)
+    assert(refused == nil and tostring(trouble):find("core.worktree is " .. elsewhere, 1, true) ~= nil, tostring(trouble))
+  end
+end
+
+--- The main worktree is kept from a removal of a linked one it is in, wherever its config names it: a submodule's, by
+--- the config or the config.worktree that `git sparse-checkout` moves the name to.
+local function test_worktree_remove_keeps_a_main_worktree_its_config_names(tmp: string)
+  local made = scratch(tmp)
+  local top = assert(Fs.absolute(tmp))
+  local gitdir = top .. "/modules/sub"
+  assert(Fs.mkdirs(top .. "/modules"))
+  assert(Fs.rename(made .. "/.git", gitdir))
+  put(made, ".git", "gitdir: " .. gitdir .. "\n")
+  local config = assert(Fs.read(gitdir .. "/config"))
+  put(gitdir, "config", config .. "[core]\n\tworktree = " .. made .. "\n")
+  local repo = assert(Git.open(made, true))
+  assert(repo:worktree_add(top .. "/big", "HEAD"))
+  local from = assert(repo:worktree_add(top .. "/other", "HEAD"))
+  assert(Fs.rename(made, top .. "/big/main"))
+  local named = "[core]\n\tworktree = " .. top .. "/big/main\n"
+  local function kept()
+    local gone, why = from:worktree_remove(top .. "/big", true)
+    assert(gone == nil and tostring(why):find("main worktree", 1, true) ~= nil, tostring(why))
+    assert(assert(Fs.status(top .. "/big/main/a.txt")).exists)
+  end
+  put(gitdir, "config", config .. named)
+  kept()
+  put(gitdir, "config", config .. "[extensions]\n\tworktreeConfig = true\n")
+  put(gitdir, "config.worktree", named)
+  kept()
+  -- A config that cannot be read names no main worktree: nothing is removed, and the worktrees are still listed.
+  put(gitdir, "config.worktree", "worktree\n")
+  assert(#assert(from:worktrees()) == 2)
+  assert(#assert(from:worktree_prune()) == 0)
+  assert(from:worktree_remove(top .. "/big", true) == nil)
+  assert(assert(Fs.status(top .. "/big/main/a.txt")).exists)
+end
+
+--- Where the common directory is named .git and its config names another directory than the one it is in, that one is
+--- the main worktree.
+local function test_worktree_remove_keeps_the_main_worktree_of_a_dot_git_elsewhere(tmp: string)
+  local made = scratch(tmp)
+  local top = assert(Fs.absolute(tmp))
+  local repo = assert(Git.open(made, true))
+  assert(repo:worktree_add(top .. "/big", "HEAD"))
+  local from = assert(repo:worktree_add(top .. "/other", "HEAD"))
+  put(top, "big/main/a.txt", "mine\n")
+  local config = assert(Fs.read(made .. "/.git/config"))
+  put(made, ".git/config", config .. "[core]\n\tworktree = " .. top .. "/big/main\n")
+  local gone, why = from:worktree_remove(top .. "/big", true)
+  assert(gone == nil and tostring(why):find("main worktree", 1, true) ~= nil, tostring(why))
+  assert(Fs.read(top .. "/big/main/a.txt") == "mine\n")
+end
+
 --- An index with one submodule entry (mode 160000) and no checksum, which `read_index` accepts: `status` names the
 --- submodule modified once its checked-out commit differs from the recorded one.
 local function test_status_of_a_gitlink(tmp: string)

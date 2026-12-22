@@ -63,6 +63,12 @@ local record link_resolve
     --- module new since then is one they know nothing of; nil where it
     --- is the tree's. Asked once either has returned.
     mut stale?: function(): string?
+    --- What the module `module` of the tree is to the build that
+    --- `symbols` and `member` are of: `"new"` where that build had no
+    --- such module and `"changed"` where it read another file or another
+    --- text for it, so the module may declare names they lack; nil where
+    --- it read the same. Nil where the context cannot compare them.
+    mut since?: function(module: string): string?
     --- The files of the tree named `basename`, each from the root: what
     --- a path that names no file may have meant. Nil where the context
     --- cannot list them.
@@ -570,23 +576,22 @@ local function tree_module(resolver: link_resolve.Resolver, name: string): strin
 end
 
 --- Why a name of the module `module`, a module of the tree, names nothing where what the symbols hold is an earlier
---- build's ([`Context.stale`]) and that build has no row of the module: it is new since, and the name may be one it
---- declares. A module the earlier build holds resolves as it did then, a name it lacks failing for its own reason.
+--- build's ([`Context.stale`]) and the module is new or changed since that build ([`Context.since`]): the name may be one it
+--- declares now. A name that a module with the same text lacks fails for its own reason.
+--
+-- TODO: say this in a check of cosmic's own whole tree too, once a run whose tree check builds tells [`Context.stale`] why
+-- that build failed: `link_context` in internal/build/fix/init.tl learns it only from a build made for the links.
 local function stale_for(resolver: link_resolve.Resolver, module: string?): string?
-  -- TODO: a module changed since the earlier build resolves as it was then, so a name added to it fails as naming
-  -- nothing; say it is not known yet once the context can compare a file with what that build read of it.
-  local stale = resolver.context.stale
-  if stale == nil or module == nil then return nil end
+  local stale, since = resolver.context.stale, resolver.context.since
+  if stale == nil or since == nil or module == nil then return nil end
   hear(resolver, "t", "")
   local why = stale()
   if why == nil then return nil end
-  -- Asked by the module's name, the symbols give its own row or first row, and any symbol of another module that
-  -- ends in that name.
-  for _, symbol in ipairs(symbols_named(resolver, module)) do
-    if symbol.module == module then return nil end
-  end
-  return "not known yet: " .. module .. " is new since the last build, which links are checked against while " ..
-    why .. "; fix that first"
+  hear(resolver, "c", module)
+  local how = since(module)
+  if how == nil then return nil end
+  return "not known yet: " .. module .. (if how == "new" then " is new" else " changed" end) ..
+    " since the last build, which links are checked against while " .. why .. "; fix that first"
 end
 
 --- `symbol` as a link spells it alone, other than as [`link_resolve.spelled`] does, or nil where the context names no
@@ -933,8 +938,9 @@ end
 --- What `resolver` answers now to `ask` of `kind`, as [`Resolver.heard`] notes a question, as one text: "k" what is at
 --- the path `ask`, "h" the anchors of its headings, "s" the symbols the query `ask` names, "m" the members of
 --- `module\nmember`, "i" whether the tree ignores the relative path, "r" the path with its links followed, "n" the
---- files of that name, "f" whether the build refused the module, "t" why the symbols are an earlier build's, "u" why
---- they lack the project's code. A verdict kept with each answer its links were given stands while each is the same.
+--- files of that name, "f" whether the build refused the module, "t" why the symbols are an earlier build's, "c" what
+--- the module is to that build, "u" why they lack the project's code. A verdict kept with each answer its links were given
+--- stands while each is the same.
 function link_resolve.answer(resolver: link_resolve.Resolver, kind: string, ask: string): string
   local context = resolver.context
   if kind == "k" then
@@ -965,6 +971,9 @@ function link_resolve.answer(resolver: link_resolve.Resolver, kind: string, ask:
   elseif kind == "t" then
     local stale = context.stale
     return if stale ~= nil then stale() or "" else "" end
+  elseif kind == "c" then
+    local since = context.since
+    return if since ~= nil then since(ask) or "" else "" end
   elseif kind == "u" then
     return context.unbuilt() or ""
   end

@@ -19,6 +19,34 @@ local function bytes(hex: string): string
   return assert(Codec.unhex(hex))
 end
 
+--- A transport's checksum over its header and its data in place checks
+--- in the whole, under a pseudo-header but for ICMP over IPv4, and UDP's
+--- is never 0.
+local function test_a_transport_checksum_checks()
+  local hosts = {
+    { "100.64.0.1", "100.64.0.2" }, { "fd7a:115c:a1e0::1", "fd7a:115c:a1e0::2" },
+  }
+  for _, pair in ipairs(hosts) do
+    local source, destination = Packet.address(pair[1]!)!, Packet.address(pair[2]!)!
+    for _, size in ipairs({ 0, 1, 2, 101 }) do
+      local data = ("x"):rep(size)
+      local check = Packet.transport(source, destination, Packet.TCP, "head\0\0", "ab" .. data .. "c", 3, 2 + size)
+      local whole = "head" .. string.pack(">I2", check) .. data
+      assert(Packet.checksum(whole, Packet.pseudo(source, destination, Packet.TCP, #whole)) == 0, tostring(size))
+    end
+  end
+  -- ICMP over IPv4 sums no pseudo-header.
+  local source, destination = Packet.address("100.64.0.1")!, Packet.address("100.64.0.2")!
+  local echo = Packet.transport(source, destination, Packet.ICMP, "\0\0\0\0", "ping", 1, 4)
+  assert(Packet.checksum("\0\0" .. string.pack(">I2", echo) .. "ping") == 0)
+  -- Data that brings the sum to 0xffff: 0 would say there is none.
+  local head = "\0\0"
+  local left = Packet.checksum(head, Packet.pseudo(source, destination, Packet.UDP, 4))
+  local data = string.pack(">I2", left)
+  assert(Packet.transport(source, destination, Packet.UDP, head, data, 1, 2) == 0xffff)
+  assert(Packet.transport(source, destination, Packet.TCP, head, string.pack(">I2", left + Packet.UDP - Packet.TCP), 1, 2) == 0)
+end
+
 local function test_the_checksum_matches_rfc_1071s_example()
   -- RFC 1071 3: the words 0001 f203 f4f5 f6f7 sum to ddf2.
   local data = bytes("0001f203f4f5f6f7")

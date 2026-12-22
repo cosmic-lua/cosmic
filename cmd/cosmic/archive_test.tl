@@ -297,17 +297,17 @@ local function test_an_unknown_format_or_a_missing_file_is_refused(tmp: string)
   local text = tmp .. "/notes.tar.gz"
   assert(Fs.write(text, "just some words, whatever its name says\n"))
   local ran = run({ "list", text })
-  assert(ran.code == 2 and ran.out == "", ran.out)
+  assert(ran.code == 5 and ran.out == "", ran.out)
   assert(ran.err:find("cosmic: archive: ", 1, true) == 1, ran.err)
   assert(ran.err:find("not a recognized archive format", 1, true), ran.err)
   local extracted = run({ "extract", text, "-C", tmp .. "/out" })
-  assert(extracted.code == 2 and not assert(Fs.status(tmp .. "/out/notes")).exists, extracted.err)
+  assert(extracted.code == 5 and not assert(Fs.status(tmp .. "/out/notes")).exists, extracted.err)
   local missing = run({ "list", tmp .. "/nothing.zip" })
-  assert(missing.code == 2 and missing.err:find("nothing.zip", 1, true) ~= nil, missing.err)
+  assert(missing.code == 5 and missing.err:find("nothing.zip", 1, true) ~= nil, missing.err)
   local truncated = tmp .. "/cut.tar.gz"
   local whole = assert(Fs.read(make_tar(tmp .. "/whole.tar.gz", SAMPLE, true)))
   assert(Fs.write(truncated, whole:sub(1, #whole - 12)))
-  assert(run({ "list", truncated }).code == 2)
+  assert(run({ "list", truncated }).code == 5)
 end
 
 local function test_extract_unpacks_each_format_into_the_directory(tmp: string)
@@ -359,11 +359,11 @@ local function test_extract_takes_its_size_limits(tmp: string)
   local members = { file_member("a.txt", "12345"), file_member("b.txt", "6789") }
   local tar = make_tar(tmp .. "/s.tar", members)
   local one = run({ "extract", "--max-entry-bytes", "4", tar, "-C", tmp .. "/one" })
-  assert(one.code == 2 and one.err:find("max_entry_bytes", 1, true) ~= nil, one.err)
+  assert(one.code == 5 and one.err:find("max_entry_bytes", 1, true) ~= nil, one.err)
   local piped = run({ "extract", "--max-entry-bytes", "4", "-", "-C", tmp .. "/piped" }, assert(Fs.read(tar)))
-  assert(piped.code == 2 and piped.err:find("max_entry_bytes", 1, true) ~= nil, piped.err)
+  assert(piped.code == 5 and piped.err:find("max_entry_bytes", 1, true) ~= nil, piped.err)
   local all = run({ "extract", "--max-bytes", "8", tar, "-C", tmp .. "/all" })
-  assert(all.code == 2 and all.err:find("max_bytes", 1, true) ~= nil, all.err)
+  assert(all.code == 5 and all.err:find("max_bytes", 1, true) ~= nil, all.err)
   local fits = run({ "extract", "--max-bytes", "9", "--max-entry-bytes", "5", tar, "-C", tmp .. "/fits" })
   assert(fits.code == 0 and assert(Fs.read(tmp .. "/fits/b.txt")) == "6789", fits.err)
   local negative = run({ "extract", "--max-bytes", "-1", tar })
@@ -390,7 +390,7 @@ end
 local function refused(path: string, tmp: string, probe: string, why: string)
   local dest = tmp .. "/dest"
   local ran = run({ "extract", "--force", path, "-C", dest })
-  assert(ran.code == 2, why .. ": exited " .. tostring(ran.code) .. " " .. ran.err)
+  assert(ran.code == 5, why .. ": exited " .. tostring(ran.code) .. " " .. ran.err)
   assert(ran.err:find("cosmic: archive: ", 1, true) == 1, ran.err)
   assert(not assert(Fs.status(probe)).exists, why .. ": wrote " .. probe)
 end
@@ -624,7 +624,7 @@ local function test_create_of_a_file_that_grew_fails_and_leaves_no_archive(tmp: 
   for _, name in ipairs({ "grew.zip", "grew.tar.gz" }) do
     local out = tmp .. "/" .. name
     local ran, opens, closes = create_counting(src, out, "grown")
-    assert(ran.code == 2 and (ran.err:find("bytes, not", 1, true) or ran.err:find("bytes as it was read", 1, true)) ~= nil,
+    assert(ran.code == 5 and (ran.err:find("bytes, not", 1, true) or ran.err:find("bytes as it was read", 1, true)) ~= nil,
       name .. ": " .. ran.err)
     assert(opens > 0 and opens == closes, name)
     assert(not assert(Fs.status(out)).exists, name .. ": a failed create left an archive behind")
@@ -717,8 +717,15 @@ local function test_create_refuses_paths_that_would_extract_outside(tmp: string)
   local absolute = in_dir(src, { "create", tmp .. "/a.zip", src .. "/loose.txt" })
   assert(absolute.code == 2 and absolute.err:find("extract outside", 1, true) ~= nil, absolute.err)
   assert(not assert(Fs.status(tmp .. "/u.zip")).exists and not assert(Fs.status(tmp .. "/a.zip")).exists)
+  -- What is there or not there does not change it.
+  assert(Fs.write(tmp .. "/there.zip", "x"))
+  for _, words in ipairs({ { "create", tmp .. "/n.zip", "nope", "/etc/hosts" }, { "create", tmp .. "/n.zip", "nope", "" },
+      { "create", tmp .. "/there.zip", "../x" } }) do
+    local ran = in_dir(src, words)
+    assert(ran.code == 2, ran.err)
+  end
   local missing = in_dir(src, { "create", tmp .. "/m.zip", "nope" })
-  assert(missing.code == 1 and missing.err:find("nope", 1, true) ~= nil, missing.err)
+  assert(missing.code == 5 and missing.err:find("nope", 1, true) ~= nil, missing.err)
 end
 
 --- A zip holds a symlink as a tar does: its target is the entry's body,
@@ -765,7 +772,7 @@ local function test_create_with_only_its_own_output_leaves_that_file_alone(tmp: 
   assert(in_dir(src, { "create", "a.tar", "loose.txt" }).code == 0)
   local before = assert(Fs.read(src .. "/a.tar"))
   local ran = in_dir(src, { "create", "--force", "a.tar", "a.tar" })
-  assert(ran.code == 2, tostring(ran.code) .. " " .. ran.err)
+  assert(ran.code == 5, tostring(ran.code) .. " " .. ran.err)
   assert(ran.err:find("a.tar: the archive being written is the only path given, and it is left out of itself; " ..
       "name a file or directory to put in it", 1, true) ~= nil, ran.err)
   assert(assert(Fs.read(src .. "/a.tar")) == before, "the existing archive was rewritten")
@@ -773,10 +780,10 @@ local function test_create_with_only_its_own_output_leaves_that_file_alone(tmp: 
   assert(both.code == 0 and both.out == "loose.txt\n", both.out .. both.err)
 end
 
-local function test_a_failed_standard_output_exits_2(tmp: string)
+local function test_a_failed_standard_output_exits_5(tmp: string)
   local path = make_tar(tmp .. "/w.tar", SAMPLE)
   local ran = run({ "list", path }, nil, false)
-  assert(ran.code == 2 and ran.err:find("standard output: no space left", 1, true) ~= nil, ran.err)
+  assert(ran.code == 5 and ran.err:find("standard output: no space left", 1, true) ~= nil, ran.err)
 end
 
 local function test_a_command_line_that_is_not_one_is_refused(tmp: string)
@@ -821,12 +828,12 @@ local function test_a_fifo_in_a_directory_is_refused_by_name(tmp: string)
   assert(sys.mkfifo(src .. "/tree/sub/pipe"))
   for _, out in ipairs({ "f.zip", "f.tar.gz" }) do
     local ran = in_dir(src, { "create", tmp .. "/" .. out, "tree" })
-    assert(ran.code == 2 and ran.out == "", ran.out)
+    assert(ran.code == 5 and ran.out == "", ran.out)
     assert(ran.err:find("tree/sub/pipe: neither a file, a directory nor a symlink", 1, true), ran.err)
     assert(not assert(Fs.status(tmp .. "/" .. out)).exists, "nothing is written")
   end
   local named = in_dir(src, { "create", tmp .. "/n.zip", "tree/sub/pipe" })
-  assert(named.code == 2 and named.err:find("tree/sub/pipe", 1, true) ~= nil, named.err)
+  assert(named.code == 5 and named.err:find("tree/sub/pipe", 1, true) ~= nil, named.err)
 end
 
 local function test_a_refusal_partway_leaves_the_entries_before_it(tmp: string)
@@ -834,12 +841,12 @@ local function test_a_refusal_partway_leaves_the_entries_before_it(tmp: string)
   local link = make_tar(tmp .. "/a.tar", { file_member("first.txt", "1"),
     link_member("out", "../../elsewhere"), file_member("last.txt", "2") })
   local ran = run({ "extract", link, "-C", dest })
-  assert(ran.code == 2, ran.err)
+  assert(ran.code == 5, ran.err)
   assert(assert(Fs.read(dest .. "/first.txt")) == "1", "the entry before the refusal stays written")
   assert(not assert(Fs.status(dest .. "/out")).exists and not assert(Fs.status(dest .. "/last.txt")).exists)
   local dots = make_tar(tmp .. "/b.tar", { file_member("kept.txt", "1"),
     file_member("../gone.txt", "2") })
-  assert(run({ "extract", dots, "-C", tmp .. "/dest2" }).code == 2)
+  assert(run({ "extract", dots, "-C", tmp .. "/dest2" }).code == 5)
   assert(assert(Fs.read(tmp .. "/dest2/kept.txt")) == "1")
   assert(not assert(Fs.status(tmp .. "/gone.txt")).exists)
 end
@@ -848,7 +855,7 @@ local function test_a_hard_link_is_refused(tmp: string)
   local path = tmp .. "/h.tar"
   assert(Fs.write(path, raw_entry("hard", "1", "target")))
   local ran = run({ "extract", path, "-C", tmp .. "/dest" })
-  assert(ran.code == 2 and ran.err:find("hardlink", 1, true) ~= nil, ran.err)
+  assert(ran.code == 5 and ran.err:find("hardlink", 1, true) ~= nil, ran.err)
   assert(not assert(Fs.status(tmp .. "/dest/hard")).exists)
   assert(run({ "list", path }).out:find("hard -> target\t0\t0644\thardlink", 1, true))
 end
@@ -870,7 +877,7 @@ local function test_force_never_writes_through_a_symlink_in_the_target(tmp: stri
   -- A path through a link that is already there is refused.
   local through = run({ "extract", "--force", make_tar(tmp .. "/b.tar",
     { file_member("dir/f.txt", "x") }), "-C", dest })
-  assert(through.code == 2, through.err)
+  assert(through.code == 5, through.err)
   assert(not assert(Fs.status(tmp .. "/outdir/f.txt")).exists)
 end
 
@@ -878,17 +885,17 @@ local function test_symlink_chains_and_a_directory_then_a_link_are_refused(tmp: 
   -- a -> b, b -> ..: the second leaves the target.
   local chain = run({ "extract", make_tar(tmp .. "/a.tar",
     { link_member("a", "b"), link_member("b", "..") }), "-C", tmp .. "/one/dest" })
-  assert(chain.code == 2, chain.err)
+  assert(chain.code == 5, chain.err)
   assert(not assert(Fs.status(tmp .. "/one/dest/b")).exists)
   -- b -> ., a -> b/..: a target through another link is refused.
   local hop = run({ "extract", make_tar(tmp .. "/b.tar",
     { link_member("b", "."), link_member("a", "b/..") }), "-C", tmp .. "/two/dest" })
-  assert(hop.code == 2, hop.err)
+  assert(hop.code == 5, hop.err)
   -- A directory, then a link of its name, then a file under it.
   local dir_link = run({ "extract", make_tar(tmp .. "/c.tar",
     { dir_member("d"), link_member("d", "."), file_member("d/f.txt", "x") }),
     "-C", tmp .. "/three/dest" })
-  assert(dir_link.code == 2, dir_link.err)
+  assert(dir_link.code == 5, dir_link.err)
   assert(not assert(Fs.status(tmp .. "/three/dest/f.txt")).exists)
 end
 
@@ -1001,7 +1008,7 @@ local function test_a_member_that_fails_mid_stream_leaves_the_destination_untouc
           assert(Fs.write(dest .. "/mine.txt", "mine"))
         end
         local ran = run({ "extract", "-", "-C", dest }, bytes)
-        assert(ran.code == 2 and ran.out == "", support.nth(pair, 1) .. ": " .. tostring(ran.code) .. ran.err)
+        assert(ran.code == 5 and ran.out == "", support.nth(pair, 1) .. ": " .. tostring(ran.code) .. ran.err)
         local seen = tree_of(case)
         local want = if holds then "deep,deep/dest,deep/dest/mine.txt" else "" end
         assert(table.concat(seen, ",") == want, support.nth(pair, 1) .. " left " .. table.concat(seen, ","))
@@ -1012,11 +1019,11 @@ local function test_a_member_that_fails_mid_stream_leaves_the_destination_untouc
   local whole = assert(Fs.read(make_tar(tmp .. "/whole.tgz", { file_member("a", "1"),
     file_member("b", string.rep("x", 200000)) }, true)))
   local ran = run({ "extract", "-", "-C", tmp .. "/cut/dest" }, whole:sub(1, #whole // 2))
-  assert(ran.code == 2 and ran.err:find("standard input: ", 1, true) ~= nil, ran.err)
+  assert(ran.code == 5 and ran.err:find("standard input: ", 1, true) ~= nil, ran.err)
   assert(not assert(Fs.status(tmp .. "/cut")).exists, "a truncated stream wrote " .. table.concat(tree_of(tmp .. "/cut"), ","))
   -- The same failure from a file leaves what was written before it.
   local direct = run({ "extract", tmp .. "/unsafe.tgz", "-C", tmp .. "/direct" })
-  assert(direct.code == 2 and assert(Fs.read(tmp .. "/direct/first.txt")) == "1", direct.err)
+  assert(direct.code == 5 and assert(Fs.read(tmp .. "/direct/first.txt")) == "1", direct.err)
 end
 
 local function test_a_stream_and_a_file_are_refused_alike(tmp: string)
@@ -1085,7 +1092,7 @@ local function test_a_stream_is_moved_into_a_destination_that_holds_files(tmp: s
   local hostile = assert(Fs.read(make_tar(tmp .. "/h.tar", { file_member("aaa.txt", "1"),
     file_member("lnk/f.txt", "x") })))
   local refused_run = run({ "extract", "--force", "-", "-C", dest }, hostile)
-  assert(refused_run.code == 2 and refused_run.err:find("through a symlink", 1, true) ~= nil, refused_run.err)
+  assert(refused_run.code == 5 and refused_run.err:find("through a symlink", 1, true) ~= nil, refused_run.err)
   assert(not assert(Fs.status(dest .. "/aaa.txt")).exists and not assert(Fs.status(out .. "/f.txt")).exists)
   assert(#tree_of(out) == 0)
   local listed_names, _ = Fs.list(dest)
@@ -1116,7 +1123,7 @@ local function test_a_move_that_fails_partway_is_undone(tmp: string)
   patched.rename = real
   assert(ok, ran)
   local result = ran as bare_fixture.Ran -- checked: cast_refused
-  assert(result.code == 2 and result.err:find("injected failure", 1, true), result.err)
+  assert(result.code == 5 and result.err:find("injected failure", 1, true), result.err)
   -- The complaint names the destination, not the staging directory the
   -- rename moved from.
   assert(result.err:find(dest .. "/", 1, true) and not result.err:find("cosmic-extract", 1, true), result.err)
@@ -1144,7 +1151,7 @@ local function test_a_real_failure_in_the_move_restores_and_names_the_destinatio
   assert(Fs.chmod(dest .. "/sub", 0x16d))
   local ran = run({ "extract", "--force", "-", "-C", dest }, bytes)
   assert(Fs.chmod(dest .. "/sub", 0x1ed))
-  assert(ran.code == 2 and ran.err:find(dest .. "/sub/x.txt", 1, true) ~= nil, ran.err)
+  assert(ran.code == 5 and ran.err:find(dest .. "/sub/x.txt", 1, true) ~= nil, ran.err)
   assert(not ran.err:find("cosmic-extract", 1, true), ran.err)
   assert(assert(Fs.read(dest .. "/a.txt")) == "old a" and assert(Fs.read(dest .. "/z.txt")) == "old z")
   assert(table.concat(tree_of(tmp), ",") == "dest,dest/a.txt,dest/sub,dest/z.txt,r.tar", table.concat(tree_of(tmp), ","))
@@ -1176,6 +1183,18 @@ local function test_extract_of_a_large_piped_tar_gz_keeps_memory_bounded(tmp: st
   local grown = (peak - base) / 1024
   assert(grown < 4, ("memory grew %.1f MiB extracting %d MiB"):format(grown, total >> 20))
   assert(table.concat(tree_of(tmp), ",") == "big.tar.gz,dest,dest/big.bin", table.concat(tree_of(tmp), ","))
+end
+
+--- An empty `-C`, as of an unset variable, is refused: each member would land under `/`.
+local function test_extract_refuses_an_empty_directory(tmp: string)
+  local ran = run({ "extract", make_tar(tmp .. "/e.tar", {}), "-C", "" })
+  assert(ran.code == 2 and ran.err:find("extract: -C: an empty directory name; usage: ", 1, true) ~= nil, ran.err)
+end
+
+--- JSON is UTF-8, so a listing with another name in it cannot be printed as such.
+local function test_a_name_json_cannot_hold_exits_1(tmp: string)
+  local ran = run({ "list", "--json", make_tar(tmp .. "/raw.tar", { file_member("\255", "1") }) })
+  assert(ran.code == 1 and ran.out == "" and ran.err:find("UTF-8", 1, true) ~= nil, ran.err)
 end
 
 --- A subcommand's own refusals name it, as the refusals of its options do.
@@ -1221,7 +1240,7 @@ local function test_a_staged_move_refuses_a_fifo_that_appeared_since(tmp: string
   local piped: PlantsOnClose = { inner = assert(Stream.open(tar)), fifo = dest .. "/a", planted = false, skip = nil }
   local ran = run({ "extract", "--force", "-", "-C", dest }, piped)
   assert(piped.planted, "the input was never closed")
-  assert(ran.code == 2 and ran.err:find("/dest/a: a FIFO, which writing a file here would replace", 1, true) ~= nil,
+  assert(ran.code == 5 and ran.err:find("/dest/a: a FIFO, which writing a file here would replace", 1, true) ~= nil,
     ran.err)
   assert(assert(sys.lstat(dest .. "/a")).kind == "fifo", "the FIFO was replaced")
 end

@@ -9,10 +9,12 @@
 
 local bare_fixture = require("internal.build.bare_fixture")
 local Codec = require("cosmic.codec")
+local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
+local Verb = require("cmd.cosmic.help.hash")
 local hash = require("cmd.cosmic.hash")
 local support = require("internal.build.test_support_fixture")
 local Test = require("cosmic.test")
@@ -445,6 +447,14 @@ local function test_a_large_input_streams_in_bounded_memory()
   -- the whole.
   local grew = peak() - before
   assert(grew < 8 * 1024, "Lua memory grew by " .. tostring(grew) .. " KiB while hashing 96 MiB")
+end
+
+--- `check` picks its algorithm by the first digest where the line names none, so its help gives no other default.
+local function test_the_help_of_check_names_no_fixed_default()
+  local commands = assert(Verb.subcommands)
+  local digest, check = Flags.help(assert(commands["digest"]), "cosmic hash"), Flags.help(assert(commands["check"]), "cosmic hash check")
+  assert(digest:find("default: sha512", 1, true) ~= nil, digest)
+  assert(check:find("default: sha512", 1, true) == nil and check:find("as long as", 1, true) ~= nil, check)
 end
 
 --- A key on the command line shows in `ps`: the option that took one names the one that reads a file.

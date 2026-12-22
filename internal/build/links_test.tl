@@ -702,9 +702,9 @@ local function test_a_module_docs_knows_nothing_of_says_so()
   })
 end
 
---- Where the symbols are an earlier build's, a name of a module of the tree that build has no row of is not known yet,
---- through an alias or in full: the module is new and may declare it. A module that build holds resolves as it did, and a
---- name of no module of the tree still names nothing.
+--- Where the symbols are an earlier build's, a name of a module of the tree that is new or changed since that build is
+--- not known yet, through an alias or in full: the module may declare it. Any other module resolves as it did, and a name of
+--- no module of the tree still names nothing.
 local function test_a_link_checked_against_an_earlier_build_is_not_known_yet()
   local source = lines(
     "local F = require(\"fresh\")",
@@ -712,6 +712,9 @@ local function test_a_link_checked_against_an_earlier_build_is_not_known_yet()
     "return F")
   local context = world({ ["/p/fresh.tl"] = "", ["/p/other.tl"] = "" }, { other = { "other" } })
   context.stale = function(): string? return "the build refuses typed.tl" end
+  context.since = function(module: string): string?
+    return if module == "fresh" then "new" else nil end
+  end
   local later = "not known yet: fresh is new since the last build, which links are checked against while the build " ..
     "refuses typed.tl; fix that first"
   same(checked(context, "/p/a.tl", "teal", source), {
@@ -719,6 +722,18 @@ local function test_a_link_checked_against_an_earlier_build_is_not_known_yet()
     "/p/a.tl:2: link: fresh.thing does not resolve (" .. later .. ")",
     "/p/a.tl:2: link: fresh.sub.thing does not resolve (" .. later .. ")",
     "/p/a.tl:2: link: other.nope does not resolve (no declaration, symbol or file by that name)",
+    "/p/a.tl:2: link: gone.thing does not resolve (no declaration, symbol or file by that name)",
+  })
+  -- A module whose text has changed since may declare the name now; the rest is as before.
+  context.since = function(module: string): string?
+    return if module == "other" then "changed" else nil end
+  end
+  local named = lines("local O = require(\"other\")", "-- [`other.nope`], [`O.nope`] and [`gone.thing`].", "return O")
+  local since = "not known yet: other changed since the last build, which links are checked against while the build " ..
+    "refuses typed.tl; fix that first"
+  same(checked(context, "/p/a.tl", "teal", named), {
+    "/p/a.tl:2: link: other.nope does not resolve (" .. since .. ")",
+    "/p/a.tl:2: link: O.nope does not resolve (" .. since .. ")",
     "/p/a.tl:2: link: gone.thing does not resolve (no declaration, symbol or file by that name)",
   })
   context.stale = function(): string? return nil end

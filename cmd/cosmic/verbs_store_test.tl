@@ -181,6 +181,34 @@ local function test_help_refuses_its_line_ending_in_its_usage(tmp: string)
   end
 end
 
+--- `help <verb> <word>` prints the help of a command the verb reads itself (`todos add`), and says of a verb with
+--- none that its page is all there is.
+local function test_help_of_a_word_after_a_verb_with_no_subcommands(tmp: string)
+  local add = verbs_fixture.run(tmp, { "help", "todos", "add" })
+  assert(add.code == 0 and add.stdout:find("^usage: cosmic todos add ") ~= nil, add.stdout .. add.stderr)
+  local list = verbs_fixture.run(tmp, { "help", "todos", "list" })
+  assert(list.code == 0 and list.stdout == verbs_fixture.run(tmp, { "help", "todos" }).stdout, list.stdout .. list.stderr)
+  local unknown = verbs_fixture.run(tmp, { "help", "todos", "ad" })
+  assert(unknown.code == 2 and unknown.stderr:find("no such command: ad", 1, true) ~= nil, unknown.stderr)
+  for word, page in pairs({ ["mcp"] = "mcp", ["run"] = "run", ["pack"] = "pack", ["exit"] = "exit", ["-e"] = "eval" }) do
+    local none = verbs_fixture.run(tmp, { "help", word, "tools" })
+    assert(none.code == 2 and none.stderr:find(word .. " has no command with help of its own, so not tools; `cosmic help " ..
+        page .. "` is all of its help; usage: ", 1, true) ~= nil, none.stderr)
+  end
+  local empty = verbs_fixture.run(tmp, { "help", "mcp", "" })
+  assert(empty.code == 2 and empty.stderr:find("mcp has no command named by an empty word; usage: ", 1, true) ~= nil,
+    empty.stderr)
+  -- Words after the command are refused, not handed to it: it could run.
+  local written = tmp .. "/written.db"
+  local runs = verbs_fixture.run(tmp, { "help", "todos", "--", "index", written, "--" })
+  assert(runs.code == 2 and runs.stderr:find("todos index is asked about alone, not with ", 1, true) ~= nil,
+    runs.stderr)
+  assert(not assert(Fs.status(written)).exists, "help ran the command")
+  local mistyped = verbs_fixture.run(tmp, { "help", "tset", "x" })
+  assert(mistyped.code == 2 and mistyped.stderr:find("no such verb: tset; did you mean test?", 1, true) ~= nil,
+    mistyped.stderr)
+end
+
 --- `fetch` and `bom` take their modes as subcommands: help reaches each, a word no subcommand names is the
 --- default's, and a refusal ends in the subcommand's own usage.
 local function test_fetch_and_bom_take_their_modes_as_subcommands(tmp: string)
@@ -188,12 +216,12 @@ local function test_fetch_and_bom_take_their_modes_as_subcommands(tmp: string)
   local asked = verbs_fixture.run(tmp, { "fetch", "https://example.com/", "--help" })
   assert(asked.code == 0 and asked.stdout == whole.stdout and whole.stdout:find("\n  -o <file> ", 1, true) ~= nil, asked.stderr)
   local get = verbs_fixture.run(tmp, { "help", "fetch", "get" })
-  assert(get.code == 0 and get.stdout:find("^usage: cosmic fetch <url") ~= nil, get.stdout)
+  assert(get.code == 0 and get.stdout:find("^usage: cosmic fetch %[options%] <url") ~= nil, get.stdout)
   local refusals: {{string}} = {
     { "fetch", "head", "--bogus", "https://example.com/" }, { "fetch", "--json", "https://example.com/" },
     { "bom", "a", "b" }, { "bom", "--licenses" }, { "bom", "list", "a", "b" }, { "bom", "cyclonedx", "-o" },
   }
-  local endings: {string} = { "usage: cosmic fetch head [--json] [options] <url>\n", "usage: cosmic fetch <url",
+  local endings: {string} = { "usage: cosmic fetch head [--json] [options] <url>\n", "usage: cosmic fetch [options] <url",
     "usage: cosmic bom [list", "usage: cosmic bom [list", "usage: cosmic bom list [file|-]\n",
     "usage: cosmic bom cyclonedx [-o path] [file|-]\n" }
   for slot, words in ipairs(refusals) do
@@ -300,10 +328,12 @@ local function test_help_prints_what_each_spec_says(tmp: string)
     local out = verbs_fixture.expect(tmp, "help", { "help", spec.name }, 0).stdout
     -- Help wraps what the specs say, so it is read with its lines joined.
     local joined = " " .. out:gsub("%s+", " ") .. " "
-    assert(joined:find(spec.takes, 1, true), spec.name .. ": takes")
+    assert(joined:find(". Takes " .. spec.takes .. ".", 1, true), spec.name .. ": takes, after a whole sentence")
     local exits = spec.exits
     if exits ~= nil then
       assert(joined:find(exits, 1, true), spec.name .. ": exits")
+      -- `help exit` prints another verb's after it.
+      assert(exits:sub(-1) == ".", spec.name .. ": exits is no whole sentence")
     end
   end
   local exit = verbs_fixture.expect(tmp, "help", { "help", "exit" }, 0).stdout
