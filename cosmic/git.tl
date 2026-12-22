@@ -889,7 +889,8 @@ end
 --- `:(optional)` dropped, and `~/`, or `~name/` of this process's user, read
 --- as HOME. One that still starts with `~` names another user's home.
 local function config_path(value: string): string
-  local path = value:gsub("^:%(optional%)", "")
+  -- git's value ends at a NUL.
+  local path = value:gsub("%z.*$", ""):gsub("^:%(optional%)", "")
   local name, rest = path:match("^~([^/]+)(.*)$")
   if name ~= nil and rest ~= nil then
     local user, _ = Proc.user(name)
@@ -951,7 +952,8 @@ local function config_header(line: string): ConfigHeader?
 end
 
 --- Reads the config text `text` into `into`, with the files it
---- includes read in place. Refuses an include deeper than git allows.
+--- includes read in place. Refuses an include deeper than git allows and
+--- a line git refuses; where `from.named` is set, passes over both.
 local function parse_config(text: string, into: Config, from: ConfigSource): (true) | (nil, Failure)
   local section = ""
   for number, raw_line in ipairs(config_lines(text)) do
@@ -959,15 +961,14 @@ local function parse_config(text: string, into: Config, from: ConfigSource): (tr
     local line = raw_line:gsub("^%s+", "")
     while line:sub(1, 1) == "[" do
       local header = config_header(line)
-      if header == nil then return nil, bad end
-      section, line = header.section, header.rest
+      if header == nil and from.named == nil then return nil, bad end
+      section, line = if header ~= nil then header.section else "" end, if header ~= nil then header.rest else "" end
     end
     if line ~= "" and line:sub(1, 1) ~= "#" and line:sub(1, 1) ~= ";" then
       local key, rest = line:match("^(%a[%w%-]*)%s*(.*)$")
       if section == "" or key == nil or rest == nil or not (rest == "" or rest:find("^[=#;]") ~= nil) then
-        return nil, bad
-      end
-      do
+        if from.named == nil then return nil, bad end
+      else
         local value = "true"
         if rest:sub(1, 1) == "=" then value = config_value((rest:sub(2):gsub("^%s+", ""))) end
         local name = section .. "." .. key:lower()
@@ -6874,8 +6875,9 @@ end
 --- git reads them, one that is not there passed over; where nil, they are
 --- the system's (GIT_CONFIG_SYSTEM, else /etc/gitconfig and Homebrew's) and
 --- the user's own. What GIT_CONFIG_COUNT or a command line sets is not read.
---- A file git would refuse (a failure of kind "parse"), one past 1 MiB, or a path under another user's
---- home (`~name/`), is refused.
+--- A line git would refuse is passed over, and what the rest names is
+--- given all the same. Refused are a file past 1 MiB and a path under
+--- another user's home (`~name/`).
 ---
 ---     local paths = assert(Git.config_paths({ ".git/config" }))
 ---     for _, dir in ipairs(paths.hooks) do print("hooks are run from " .. dir) end

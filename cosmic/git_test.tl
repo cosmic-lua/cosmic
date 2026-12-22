@@ -1331,7 +1331,7 @@ local function test_config_paths_names_includes_and_hooks(tmp: string)
   assert(table.concat(paths.files, "\n") == table.concat(want, "\n"), table.concat(paths.files, "\n"))
   assert(table.concat(paths.hooks, " ") == ".githooks /srv/hooks", table.concat(paths.hooks, " "))
   assert(#paths.worktrees == 1 and paths.worktrees[1] == "../..")
-  local refusals: {string: string} = { ["[core"] = "which git refuses too", ["[include]\npath = ~nobody/x\n"] = "another user",
+  local refusals: {string: string} = { ["[include]\npath = ~nobody/x\n"] = "another user",
     ["[core]\nhooksPath = ~nobody/x\n"] = "another user", [("#"):rep(1024 * 1024 + 1)] = "larger than 1 MiB" }
   for text, want_why in pairs(refusals) do
     write("bad", text)
@@ -1341,6 +1341,9 @@ local function test_config_paths_names_includes_and_hooks(tmp: string)
   -- A subsection may hold a bracket, a quote or a backslash, and a line several headers.
   write("odd", '[branch "a]b"] remote = x\n[branch "a\\"[\\\\"]\n\tremote = y\n[x] [core] hooksPath = odd\n')
   assert(assert(Git.config_paths({ tmp .. "/odd" })).hooks[1] == "odd")
+  -- A line git refuses, or that this reader alone does, hides nothing below it.
+  write("bad", 'x\n[ "y"]\nz = 1\n[core\n[core]\n?\nhooksPath = odd\0x\n')
+  assert(assert(Git.config_paths({ tmp .. "/bad" })).hooks[1] == "odd")
   -- Conditional includes past git's depth are not read, but where one is met again less deep, what it includes is.
   for i = 1, 14 do
     write("n" .. tostring(i), "[includeIf \"onbranch:x\"]\n\tpath = n" .. tostring(i + 1) .. "\n")

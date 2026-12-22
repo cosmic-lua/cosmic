@@ -687,7 +687,7 @@ end
 --- files that the user's config names, and those of the repository at
 --- `root`, each of `nested` below it ([`Policy.git_dirs`]), each above it,
 --- and the linked worktrees and submodules of each; and each link in a hooks
---- directory. Nil and why where a config cannot be read as git reads it.
+--- directory. Nil and why where a config cannot be read ([`Git.config_paths`]).
 local function git_names(root: string, nested: {string}): {string}?, string
   -- The repositories' own directories, by their real names: what lies in one is held with it.
   local held: mut {string} = {}
@@ -708,8 +708,6 @@ local function git_names(root: string, nested: {string}): {string}?, string
   local read: mut {string: boolean} = {}
   -- The common directories whose linked worktrees were read.
   local listed: mut {string: boolean} = {}
-  -- Whether the repository being read is one below `root`.
-  local below = false
   local function hold(dir: string)
     if holding[dir] == nil then held[#held + 1] = dir end
     holding[dir] = true
@@ -733,13 +731,7 @@ local function git_names(root: string, nested: {string}): {string}?, string
       files[#files + 1] = dir .. "/config.worktree"
     end
     local config, why = Git.config_paths(files)
-    if config == nil then
-      -- git runs nothing in a repository whose own config it refuses; that one is held with the repository.
-      if below and why.kind == "parse" and why.path == dirs[#dirs]! .. "/config" then
-        return true
-      end
-      return nil, why
-    end
+    if config == nil then return nil, why end
     for _, file in ipairs(config.files) do
       add(file)
     end
@@ -814,7 +806,6 @@ local function git_names(root: string, nested: {string}): {string}?, string
     if at == "/" then break end
     at = Fs.dirname(at)
   end
-  below = true
   for _, path in ipairs(nested) do
     local top = Fs.dirname(root .. "/" .. path)
     local own = if Fs.basename(path):lower() == ".git" then root .. "/" .. path else top end
@@ -1687,7 +1678,7 @@ local function take_aside(root: string, before: Snapshot, who: string, mounted?:
       local _, _ = Fs.rename(to .. "/HEAD", to .. "/HEAD.refused")
     end
     local line = who .. " made or changed " .. plain(from) .. ", " .. what .. (if moved then "; it is renamed " .. plain(to)
-      else ", and it could not be renamed: " .. tostring(move_why) .. "; remove it before you run git there" end)
+      else ", and it could not be renamed: " .. move_why.message .. "; remove it before you run git there" end)
     said[#said + 1] = line
     if not moved then all = false end
   end
