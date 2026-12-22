@@ -195,7 +195,7 @@ local record test_state
   end
 
   --- One table of hits of a module as a worker reported it, `from`, and the same lines placed at their source lines,
-  --- `to` ([`internal.build.test`]'s `place_hits`).
+  --- `to` ([`internal.build.test_hits`]'s `place_hits`).
   record Placed
     from: {integer:boolean}
     to: {integer:boolean}
@@ -203,21 +203,21 @@ local record test_state
     whole: boolean
   end
 
-  --- A worker's hits with their lines placed ([`internal.build.test`]'s `place_hits`), and whether every line was: where one
-  --- was not, its test's row lacks lines it reached.
+  --- A worker's hits with their lines placed ([`internal.build.test_hits`]'s `place_hits`), and whether every line was:
+  --- where one was not, its test's row lacks lines it reached.
   record Placing
     hits: {string:{integer:boolean}}
     whole: boolean
   end
 
   --- The hits of one load as a worker reported them, `from`, the one table [`worker.decode`] returns for every
-  --- report that spells them alike, once [`internal.build.test`] has placed them and folded them into the run's: whether
-  --- every line was placed (`whole`, [`Placing`]'s), and the part of a test's row they spell.
+  --- report that spells them alike, once [`internal.build.test`] has placed them and folded them into the run's:
+  --- whether every line was placed (`whole`, [`Placing`]'s), and the part of a test's row they spell.
   record LoadTaken
     from: {string:{integer:boolean}}
     whole: boolean
     row: string
-    --- `row` packed as the shared verdicts keep it ([`internal.build.test`]'s `take_hits`).
+    --- `row` packed as the shared verdicts keep it ([`internal.build.test_hits`]'s `take_hits`).
     packed: string
   end
 
@@ -284,7 +284,8 @@ local record test_state
     by_test: mut {string: string}
     --- Each test's row of `by_test` packed as the shared verdicts keep it, in its parts: its load's, which every test
     --- of a worker shares, and its own, so a test holds only its own few lines twice. [`shared_verdicts.settle`]
-    --- writes them as they stand. `packs` holds each line packed, by the line as `spelled` holds it ([`internal.build.test`]'s
+    --- writes them as they stand. `packs` holds each line packed, by the line as `spelled` holds it
+    --- ([`internal.build.test_hits`]'s
     --- `take_hits`).
     packed_by_test: mut {string: {string}}
     packs: mut {string: string}
@@ -295,7 +296,7 @@ local record test_state
     --- out of every record of the run (see `write_coverage`).
     unowned: Coverage.Hits
     --- The text each counted path's hit lines are numbered in, by path
-    --- ([`internal.build.test`]'s `identities`): what a test's row writes beside each
+    --- ([`internal.build.test_hits`]'s `identities`): what a test's row writes beside each
     --- module's lines, and what a row's lines must still name to be credited.
     identities: {string:string}
     --- The paths whose credited hits were dropped, each with why
@@ -304,7 +305,7 @@ local record test_state
     --- figure partial.
     stale: mut {string:string}
     --- The bytecode each module's instructions are numbered in, by path
-    --- ([`internal.build.test`]'s `code_identities` of the basis' `stripped`), made
+    --- ([`internal.build.test_hits`]'s `code_identities` of the basis' `stripped`), made
     --- the first time a row is spelled or credited; nil until then.
     mut codes?: {string:string}
     --- Whether a progress line has said where every test's time is.
@@ -425,8 +426,9 @@ local record test_state
     --- ([`declared_key.launcher_identity`]), which every key holds; nil
     --- where a host program does.
     mut launcher?: string
-    --- How this run keyed `launcher`, and `program` once a key held it ([`declared_key.launcher_seed`]), which a worker that may run this program
-    --- is given as COSMIC_TEST_LAUNCHER, so a `cosmic test` it starts reads none of the program to key it again.
+    --- How this run keyed `launcher`, and `program` once a key held it ([`declared_key.launcher_seed`]), which a worker
+    --- that may run this program is given as COSMIC_TEST_LAUNCHER, so a `cosmic test` it starts reads none of the
+    --- program to key it again.
     mut launcher_seed?: string
     --- The program in two parts ([`declared_key.program_parts`]), worked out the first time a test that runs it
     --- is to run; false where it cannot be (no artifact). And what this run says of the tests that run it
@@ -467,8 +469,8 @@ local record test_state
     --- The hits of the loads the latest workers reported, as taken ([`LoadTaken`]). Per run, as `folded` is.
     loads_taken: mut {LoadTaken}
     --- Each line of the rows this run stood on from the shared cache, by the line as the row keeps it
-    --- ([`shared_verdicts.Found`]'s `kept`), once [`internal.build.test`] has folded it into `hits`: a line the rows repeat,
-    --- as most are, is read once.
+    --- ([`shared_verdicts.Found`]'s `kept`), once [`internal.build.test`] has folded it into `hits`: a line the rows
+    --- repeat, as most are, is read once.
     shared_folded: mut {string: SharedLine}
     --- The source line of each instruction of each module whose hits a
     --- worker of a pure store numbered by instruction, and the line each of
@@ -476,7 +478,7 @@ local record test_state
     --- each is first met; the tables of those hits placed
     --- at their source lines, by path, a few of the latest each; and why
     --- the hits of a module could not be placed, by path
-    --- ([`internal.build.test`]'s `place_hits`).
+    --- ([`internal.build.test_hits`]'s `place_hits`).
     instruction_lines: mut {string:{integer}}
     defined_lines: mut {string:{integer:integer}}
     placed: mut {string:mut {Placed}}

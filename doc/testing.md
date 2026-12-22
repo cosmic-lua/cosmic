@@ -1544,9 +1544,10 @@ alone, and the closure of [`internal/build/declared_key.tl`] and the shared verd
 [`internal.build.harness_epoch_test`] holds that set to everything a worker runs
 and to the standard-library modules `library` in
 [`internal.build.harness_epoch`] names. The runner around it,
-[`internal/build/test.tl`], and the types they share, [`internal/build/test_state.tl`], are
-not held: an edit to either (a progress line, the coverage, the summary)
-moves no digest. Where a part of the runner could be either, it is in
+[`internal/build/test.tl`], with its parts ([`internal.build.test_selection`],
+[`internal.build.test_hits`], [`internal.build.test_coverage`]), and the types they
+share, [`internal/build/test_state.tl`], are not held: an edit to one of them (a
+progress line, the coverage, the summary) moves no digest. Where a part of the runner could be either, it is in
 [`internal/build/test_key.tl`].
 
 The hooks of a checked run (`install_checks`, the hooks it defines, what
