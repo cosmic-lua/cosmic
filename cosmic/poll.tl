@@ -563,7 +563,7 @@ end
 
 --- Parks `task` in `w`, entered wherever what ends it is kept, and returns what ended it. A cancelled task still
 --- yields, woken at once, so a task that waits in a loop lets the others run. That is asked here, last, and not before
---- `w` is entered: entering may collect garbage, whose finalizers may cancel the task, or notify it.
+--- `w` is entered: a finalizer may run at any call that enters it, and cancel the task, or notify it.
 local function settle_in(task: State, w: Wait): boolean, string
   if w.done ~= true then
     task.parked = w
@@ -597,6 +597,11 @@ local function park(task: State, w: Wait, timeout_ns: integer?): boolean, string
     for place, fd in ipairs(w_fds) do
       local watch: Watch = { wait = w, fd = fd, mask = Array.at(masks, place), place = place, index = 0 }
       enter(loop, watch)
+      -- Ended by a finalizer that closes or answers a descriptor entered before: nothing takes out what is entered now.
+      if w.done == true then
+        leave(loop, watch)
+        break
+      end
       watches[#watches + 1] = watch
     end
   end
@@ -1424,11 +1429,12 @@ end
 --- Waits in the run's epoll set for as long as `timeout` and adds to `hits` the waits it ends; false
 --- where the run polls with poll(2) instead -- there is no set, or a descriptor is not in it. An event of a
 --- descriptor nothing waits on now, left in the set for its next wait ([`leave`]), takes it out; one of a descriptor
---- the run did not add under that tag marks the set to be made again.
+--- the run did not add under that tag marks the set to be made again. A finalizer run since `timeout` was settled may
+--- have woken a task, which waits for no poll.
 local function epoll_ready(loop: Loop, timeout: integer, hits: mut {Wait}): boolean
   local epoll = epoll_of(loop)
   if epoll == nil or loop.refused > 0 then return false end
-  local ready, trouble = sys.epoll_wait(epoll, timeout)
+  local ready, trouble = sys.epoll_wait(epoll, if #loop.ready > 0 then 0 else timeout end)
   if ready == nil then error("poll: " .. trouble, 0) end
   for i = 1, #ready, 3 do
     local fd = assert(ready[i])
@@ -1466,7 +1472,7 @@ local function poll_once(loop: Loop, timeout: integer)
         events[#events + 1] = entry.events
       end
     end
-    local polled, trouble = sys.poll(all, events, timeout)
+    local polled, trouble = sys.poll(all, events, if #loop.ready > 0 then 0 else timeout end)
     if polled == nil then error("poll: " .. trouble, 0) end
     for place, happened in ipairs(polled) do
       if happened ~= 0 then

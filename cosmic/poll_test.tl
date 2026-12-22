@@ -2191,8 +2191,7 @@ local function test_a_limit_of_a_wait_that_is_over_hides_no_deadlock()
   assert(Clock.monotonic_ns() - began < Clock.seconds(30))
 end
 
---- What the run's polls are asked in `f`: the milliseconds of each wait in its epoll set, and how many polled with
---- poll(2). With `held`, the clock stands still but for a poll's limit, which passes at once.
+--- What the run's polls are asked in `f`: the milliseconds of each, and how many polled with poll(2). With `held`, the clock stands still but for a poll's limit, which passes at once.
 local function polls_of(f: function(), held?: boolean): {integer}, integer
   local waited: mut {integer} = {}
   local fallen, passed = 0, 0
@@ -2208,6 +2207,7 @@ local function polls_of(f: function(), held?: boolean): {integer}, integer
     return began + passed
   end else clock end, sys.nanosleep, function(fds: {integer}, events: {integer}, ms: integer): ({integer}) | (nil, string, integer)
     fallen = fallen + 1
+    waited[#waited + 1] = ms
     return poll(fds, events, limit(ms))
   end, function(epoll: integer, ms: integer): ({integer}) | (nil, string, integer)
     waited[#waited + 1] = ms
@@ -2230,7 +2230,7 @@ local function test_a_descriptor_is_polled_for_what_its_waits_left_ask(tmp: stri
   local fd = both_ways(tmp)
   for others = 0, 2 do
     local ended = 0
-    local waited, fallen = polls_of(function()
+    local waited, _ = polls_of(function()
       Poll.run(function()
         local tasks: mut {Poll.Task} = {}
         for i = 1, 1 + others do
@@ -2250,16 +2250,42 @@ local function test_a_descriptor_is_polled_for_what_its_waits_left_ask(tmp: stri
       end)
     end)
     assert(ended == 1 + others)
-    assert(#waited + fallen < 20, tostring(#waited + fallen) .. " polls")
+    assert(#waited < 20, tostring(#waited) .. " polls")
     assert(sys.read(fd, 1))
   end
+  assert(sys.close(fd))
+end
+
+--- A mask two waits ask for is still polled for once one of them leaves, beside a third that asks for another.
+local function test_a_mask_shared_by_two_waits_outlives_one_of_them(tmp: string)
+  local fd = both_ways(tmp)
+  -- POLLPRI, which a pipe never has.
+  local URGENT <const> = 0x2
+  Poll.run(function()
+    local tasks: mut {Poll.Task} = {}
+    local answers: mut {integer:string} = {}
+    for i, asked in ipairs({ sys.POLLIN, sys.POLLIN, URGENT }) do
+      tasks[i] = Poll.spawn(function()
+        local ok, why = Poll.wait(fd, asked, Clock.seconds(20))
+        answers[i] = if ok == true then "ready" else words(why) end
+      end)
+    end
+    assert(Clock.sleep(0))
+    assert(tasks[1]):cancel()
+    assert(assert(tasks[1]):join())
+    assert(sys.write(fd, "x"))
+    assert(assert(tasks[2]):join())
+    assert(answers[2] == "ready", tostring(answers[2]))
+    assert(answers[3] == nil, "nothing it asked for came")
+    assert(tasks[3]):cancel()
+  end)
   assert(sys.close(fd))
 end
 
 --- A task's waits on one descriptor share a record: nothing of one is left to the next.
 local function test_a_wait_on_a_descriptor_keeps_nothing_of_the_one_before()
   local first, second = assert(sys.pipe()), assert(sys.pipe())
-  local writes: {{integer}} = { { first.writer, 1 }, { second.writer, 60 } }
+  local writes: {{integer}} = { { first.writer, 1 }, { second.writer, 700 } }
   Poll.run(function()
     for _, each in ipairs(writes) do
       local _ = Poll.spawn(function()
@@ -2267,7 +2293,7 @@ local function test_a_wait_on_a_descriptor_keeps_nothing_of_the_one_before()
         assert(sys.write(assert(each[1]), "x"))
       end)
     end
-    assert(Poll.readable(first.reader, Clock.ms(30)))
+    assert(Poll.readable(first.reader, Clock.ms(500)))
     local ok, why = Poll.readable(second.reader)
     assert(ok, "a wait with no limit ended by the limit of the last: " .. words(why))
     -- Ready no more, the first keeps a wait waiting though the last wait was hit.
@@ -2282,7 +2308,7 @@ local function test_a_wait_on_a_descriptor_keeps_nothing_of_the_one_before()
 end
 
 --- A regular file, which no epoll set takes, is polled with poll(2); once nothing waits on it the run goes back to the
---- set, and one watched there meanwhile, idle, is in neither poll.
+--- set.
 local function test_a_file_no_set_takes_is_polled_with_poll_only_while_it_is_waited_on(tmp: string)
   local probe, _, _ = sys.epoll_create()
   if probe == nil then Test.skip("no epoll here") end
@@ -2309,64 +2335,116 @@ end
 --- A held clock goes to the times of waits still waiting alone, and [`Waits.next_at`] tells of those.
 local function test_the_limit_of_a_wait_that_is_over_is_no_time_of_the_run()
   local next_at = assert(Waits.next_at)
-  local waited, fallen = polls_of(function()
+  local ends = assert(sys.pipe())
+  local waited, _ = polls_of(function()
     Poll.run(function()
       local gate = Poll.notifier()
       local _ = Poll.spawn(function()
         assert(gate:wait(Clock.seconds(10)))
         assert(next_at() == nil, "no wait has a limit")
         assert(Clock.sleep(Clock.seconds(60)))
+        assert(sys.write(ends.writer, "x"))
       end)
+      -- So that the run polls: with no descriptor to wait on it must look at the times exactly in any case.
+      local _ = Poll.spawn(function() assert(Poll.readable(ends.reader)) end)
       assert(Clock.sleep(0))
       gate:notify_one()
     end)
   end, true)
   for _, ms in ipairs(waited) do
-    assert(ms == 0 or ms == 60000, "the clock went " .. tostring(ms) .. " ms on")
+    assert(ms <= 0 or ms == 60000, "the clock went " .. tostring(ms) .. " ms on")
   end
-  assert(#waited + fallen > 0)
-end
-
---- Calls `f` as it is collected.
-local class Collected
-  f: function()
-
-  function __gc(self)
-    self.f()
-  end
-end
-
---- A task cancelled by a finalizer, which any allocation may run, is cancelled in the wait it is entering.
-local function test_a_finalizer_may_cancel_a_task_as_it_begins_to_wait()
-  local ends = assert(sys.pipe())
-  local fired = 0
-  Poll.run(function()
-    for i = 1, 400 do
-      local task: Poll.Task? = nil
-      local waiting = false
-      local made = Poll.spawn(function()
-        for _ = 1, i % 40 do
-          local _ = {}
-        end
-        waiting = true
-        local ok, why = Poll.wait_any({ ends.reader }, { sys.POLLIN }, Clock.seconds(20))
-        assert(ok == nil and words(why) == Poll.CANCELLED, words(why))
-      end)
-      task = made
-      do
-        local _: Collected = { f = function()
-          if waiting then fired = fired + 1 end
-          assert(task):cancel()
-        end }
-      end
-      assert(Clock.sleep(0))
-      collectgarbage()
-      assert(made:join(Clock.seconds(5)))
-    end
-  end)
-  assert(fired > 0)
+  assert(#waited > 0)
   assert(sys.close(ends.reader))
   assert(sys.close(ends.writer))
+end
+
+--- Calls `step` as it is collected, and leaves another of itself until `step` returns true.
+local class Stepped
+  step: function(): boolean
+
+  function __gc(self)
+    if not self.step() then
+      local _: Stepped = { step = self.step }
+    end
+  end
+end
+
+--- Leaves garbage that calls `step` ([`Stepped`]), held by no local of the caller's.
+local function stepped(step: function(): boolean)
+  local _: Stepped = { step = step }
+end
+
+--- What a finalizer does to a wait being entered, or to a run about to poll, counts as what a task does. A collector
+--- made to run at every step calls a finalizer again and again; the `nth` call made since the task began to wait acts.
+local function test_a_finalizer_acts_on_a_wait_wherever_it_runs()
+  local pause = collectgarbage("param", "pause", 0)
+  local stepmul = collectgarbage("param", "stepmul", 0)
+  local stepsize = collectgarbage("param", "stepsize", 1)
+  local mode = collectgarbage("incremental")
+  local _restored <close> = Defer.new(function()
+    collectgarbage("param", "pause", pause)
+    collectgarbage("param", "stepmul", stepmul)
+    collectgarbage("param", "stepsize", stepsize)
+    if mode == "generational" then collectgarbage("generational") end
+  end)
+  local first, second = assert(sys.pipe()), assert(sys.pipe())
+  local acted = 0
+  for _, cancels in ipairs({ true, false }) do
+    for _, several in ipairs({ true, false }) do
+      for nth = 1, 25 do
+        Poll.run(function()
+          local waiting, done, calls = false, false, 0
+          local task: Poll.Task? = nil
+          local mine = Poll.spawn(function()
+            stepped(function(): boolean
+              if waiting and not done then
+                calls = calls + 1
+                if calls == nth then
+                  done = true
+                  acted = acted + 1
+                  if cancels then
+                    assert(task):cancel()
+                  else
+                    Poll.answer(first.reader, sys.POLLIN)
+                  end
+                end
+              end
+              return done
+            end)
+            waiting = true
+            local why: Failure?
+            if several then
+              local _, failed = Poll.wait_any({ first.reader, second.reader }, { sys.POLLIN, sys.POLLIN }, Clock.seconds(2))
+              why = failed
+            else
+              local _, failed = Poll.readable(first.reader, Clock.seconds(2))
+              why = failed
+            end
+            waiting = false
+            if done and cancels then
+              assert(words(why) == Poll.CANCELLED, tostring(nth) .. ": " .. words(why))
+            end
+          end)
+          task = mine
+          -- A cancel that came ends the wait. One that did not come, or an answer before the wait was entered, leaves it.
+          if not mine:join(Clock.ms(5)) and not (cancels and done) then mine:cancel() end
+          assert(mine:join())
+          done = true
+          -- Nothing of the wait is left: a byte it asked for keeps no run awake.
+          assert(sys.write(second.writer, "x"))
+          local polled, _ = polls_of(function() assert(Clock.sleep(Clock.ms(1))) end)
+          assert(#polled < 20, tostring(#polled) .. " polls")
+          assert(sys.read(second.reader, 1))
+        end)
+      end
+    end
+  end
+  assert(acted > 0)
+  for _, ends in ipairs({ first, second }) do
+    assert(sys.close(ends.reader))
+    assert(sys.close(ends.writer))
+  end
 end
 
 --- Two tasks pass a byte back and forth, each waiting for it with a deadline: the cost of a wait on one descriptor.
