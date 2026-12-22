@@ -138,6 +138,8 @@ local record World
   mut unnamed: integer
   --- While true, a register waits for its whole limit, never answering.
   mut hang: boolean
+  --- Followups whose connection died unseen: no answer comes.
+  mut silent_followups: integer
   --- Of each register, whether it came with a limit.
   limits: mut {boolean}
   --- While true, a map poll streams nothing.
@@ -263,7 +265,7 @@ end
 
 local function new_world(): World
   return {
-    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false,
+    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
     caps = {}, no_hybrid = {}, initiations = {}, rate_limited = 0, rate_wait_ns = 0, rate_limited_asks = 0,
     limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
@@ -509,6 +511,14 @@ local class FakeClient is Control.Client
         self.dead = true
         return nil, Failure.new("h2: the connection is closed")
       end
+      if world.silent_followups > 0 then
+        -- The connection died with no word: nothing answers, ever.
+        world.silent_followups = world.silent_followups - 1
+        if opts.timeout_ns == nil then return nil, Failure.new("a followup with no limit") end
+        local ok, why = Poll.notifier():wait(opts.timeout_ns)
+        assert(ok == nil)
+        return nil, why
+      end
       if world.refused_followups > 0 then
         world.refused_followups = world.refused_followups - 1
         return nil, Failure.coded("tailnet.control: POST /machine/register answered 403: no", 403)
@@ -637,6 +647,7 @@ local record Extra
   on_login_url?: function(url: string)
   control_url?: string
   under_load?: integer
+  followup_ns?: integer
   sock?: function(Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
 end
 
@@ -647,7 +658,7 @@ local function options(world: World, hostname: string, user: integer, extra?: Ex
   return {
     hostname = hostname, auth_key = e.auth_key or GOOD_KEY, on_login_url = e.on_login_url,
     control_url = e.control_url or "https://control.test", state = state or Store.memory(), ephemeral = state == nil,
-    under_load = e.under_load,
+    under_load = e.under_load, followup_ns = e.followup_ns,
     log = function(line: string) lines[#lines + 1] = line end,
     control = function(o: Control.Options): (Control.Client) | (nil, Failure)
       if #world.registers > 0 and world.failed_connects > 0 then
@@ -1110,6 +1121,30 @@ local function test_a_failed_followup_asks_again_with_the_same_key()
   end)
   assert(table.concat(urls, ",") == LOGIN_URL)
   assert(table.concat(world.registers, ",") == "none,followup,none", table.concat(world.registers, ","))
+  assert(#world.known == 1)
+end
+
+--- A followup on a connection that died with no word ends at its own
+--- limit, and the login follows up again at once on a new connection,
+--- with no plain register between: control answers the node registered
+--- once the person has approved.
+local function test_a_silent_followup_ends_at_its_limit_and_asks_again()
+  local world = new_world()
+  world.silent_followups = 1
+  local urls: mut {string} = {}
+  Poll.run(function()
+    local opts = options(world, "a", 1, {
+      auth_key = "", followup_ns = Clock.ms(100), on_login_url = function(url: string)
+        urls[#urls + 1] = url
+      end,
+    })
+    local started = Clock.monotonic_ns()
+    local a = assert(Tailnet.start(opts, WAIT))
+    assert(Clock.monotonic_ns() - started < Clock.seconds(5))
+    a:close()
+  end)
+  assert(table.concat(urls, ",") == LOGIN_URL)
+  assert(table.concat(world.registers, ",") == "none,followup,followup", table.concat(world.registers, ","))
   assert(#world.known == 1)
 end
 

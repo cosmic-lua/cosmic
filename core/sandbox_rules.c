@@ -2208,6 +2208,12 @@ COSMIC_SYSCALL(restrict_self, 2) {
   lua_rawget(L, 1);
   bool sockets_kept = lua_toboolean(L, -1);
   lua_pop(L, 1);
+  /* `unix_sockets` leaves unix sockets alone so: a `u` grant's process
+   * needs no inet socket, and its ruleset still handles TCP. */
+  lua_pushliteral(L, "unix_sockets");
+  lua_rawget(L, 1);
+  bool unix_kept = lua_toboolean(L, -1);
+  lua_pop(L, 1);
   lua_pushliteral(L, "pids");
   lua_rawget(L, 1);
   bool pids_kept = lua_toboolean(L, -1);
@@ -2251,7 +2257,7 @@ COSMIC_SYSCALL(restrict_self, 2) {
                          "macOS a restriction is a Seatbelt profile");
   if (grant_count > 0 || promise_bits != 0)
     return luaL_argerror(L, 1, "grants and promises are the seatbelt profile's on macOS");
-  if (sockets_kept || pids_kept)
+  if (sockets_kept || unix_kept || pids_kept)
     return luaL_argerror(L, 1, "sockets and pids defer to a Linux start's namespaces; on macOS "
                          "the seatbelt profile holds both");
   int seatbelt = lua_gettop(L);
@@ -2413,7 +2419,8 @@ COSMIC_SYSCALL(restrict_self, 2) {
    * installation, so a later restriction narrows both. */
   if (pids_kept) held |= COSMIC_HELD_PIDS;
   error = cosmic_promises_apply(promise_bits,
-                                sockets_kept ? COSMIC_SOCKETS_UNIX | COSMIC_SOCKETS_INET : 0, held);
+                                sockets_kept ? COSMIC_SOCKETS_UNIX | COSMIC_SOCKETS_INET
+                                             : unix_kept ? COSMIC_SOCKETS_UNIX : 0, held);
   if (error != 0)
     return restrict_refused(L, error, "seccomp filter: %s%s", cosmic_errno_describe(error, NULL),
                             partly);

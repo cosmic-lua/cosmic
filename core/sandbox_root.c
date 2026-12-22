@@ -79,6 +79,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "process.h"
 #include "rand.h"
 #include "retry.h"
+#include "socket.h"
 #include "startup.h"
 #include "store.h"
 
@@ -461,30 +462,7 @@ static int relay_listeners (int channel, const int *ports) {
         listen(fds[i], SOMAXCONN) != 0)
       number = errno;
   }
-  if (!number) {
-    union {
-      struct cmsghdr alignment;
-      unsigned char bytes[CMSG_SPACE(2 * sizeof(int))];
-    } control;
-    memset(&control, 0, sizeof control);
-    char marker = '\0';
-    struct iovec payload = { &marker, 1 };
-    struct msghdr message;
-    memset(&message, 0, sizeof message);
-    message.msg_iov = &payload;
-    message.msg_iovlen = 1;
-    message.msg_control = control.bytes;
-    message.msg_controllen = (socklen_t)CMSG_SPACE(2 * sizeof(int));
-    struct cmsghdr *rights = CMSG_FIRSTHDR(&message);
-    rights->cmsg_level = SOL_SOCKET;
-    rights->cmsg_type = SCM_RIGHTS;
-    rights->cmsg_len = (socklen_t)CMSG_LEN(2 * sizeof(int));
-    memcpy(CMSG_DATA(rights), fds, sizeof fds);
-    ssize_t sent;
-    COSMIC_RETRY(sent, sendmsg(channel, &message, MSG_NOSIGNAL));
-    if (sent < 0) number = errno;
-    else if (sent != 1) number = EPROTO;
-  }
+  if (!number) number = cosmic_send_rights(channel, fds, 2);
   for (int i = 0; i < 2; i++) {
     if (fds[i] >= 0) close(fds[i]);
   }

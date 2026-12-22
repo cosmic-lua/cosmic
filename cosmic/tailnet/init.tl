@@ -140,6 +140,8 @@ local RETRY_FIRST_NS <const> = Clock.seconds(1)
 local RETRY_MOST_NS <const> = Clock.seconds(60)
 --- How long the map poll's login waits on control, before a person.
 local LOGIN_WAIT_NS <const> = Clock.seconds(30)
+--- How long one followup waits on a person by default ([`Options.followup_ns`]).
+local FOLLOWUP_WAIT_NS <const> = Clock.seconds(60)
 --- How long a set-dns request for a certificate may take. Control
 --- answers once the record is published, which on Tailscale's control
 --- takes about 30 s. Go gives the whole issuance 10
@@ -263,6 +265,12 @@ local record Options
   --- keepalive probe ([`Netstack.Options.keepalive_ns`]): 60 s where
   --- nil, 0 for none.
   keepalive_ns?: integer
+  --- How long one wait on control for a person's approval of a login
+  --- URL lasts, from 1 ns, before the login waits again at once on a new
+  --- connection: 60 s where nil. The wait is a request control holds
+  --- open; a connection that dies quietly meanwhile would leave it
+  --- waiting with no end.
+  followup_ns?: integer
   --- Connects to control: [`Control.connect`] where nil. A test gives
   --- a stand-in.
   control?: function(Control.Options): (Control.Client) | (nil, Failure)
@@ -842,8 +850,27 @@ local class Node is WebTailnet.Node
           self.log("to add this node to the tailnet, visit " .. url)
         end
       end
-      local followed, why3 = register(url)
-      if followed ~= nil and followed.auth_url ~= url then
+      -- Each wait has its own limit: control's answer to a followup
+      -- comes on a connection silent until then, which may have died.
+      local each = self.options.followup_ns or FOLLOWUP_WAIT_NS
+      local left_now = Clock.left(person_deadline)
+      if left_now ~= nil and left_now < each then each = left_now end
+      local followed, why3 = register(url, each)
+      local renewed = false
+      if followed == nil and why3.kind == "timeout" and (left_now == nil or left_now > each) then
+        -- The wait's own limit, no failure: the same followup again at
+        -- once, on a new connection, the person perhaps mid-approval.
+        local fresh, _ = self.connect({ url = self.control_url, machine = self.machine!,
+          control_key = self.options.control_key, timeout_ns = LOGIN_WAIT_NS })
+        if fresh ~= nil then
+          local _, _ = conn:close()
+          conn = fresh
+          renewed = true
+        end
+      end
+      if renewed then
+        -- `reg` still names `url`: the loop follows it up again.
+      elseif followed ~= nil and followed.auth_url ~= url then
         reg = followed
       else
         reg, why2 = nil, why3 or Failure.new("tailnet: control answered the login's wait with its login URL")
@@ -2098,8 +2125,10 @@ end
 
 --- A node as `opts` says, which does nothing until [`Node.up`]: it may
 --- be made outside a run. Raises for a node with no `state` that is not
---- ephemeral.
+--- ephemeral, or a `followup_ns` out of range.
 function Tailnet.new(opts: Options): Node
+  Poll.checked_ns(opts.followup_ns, "tailnet", "opts.followup_ns", 2)
+  if opts.followup_ns == 0 then error("tailnet: opts.followup_ns must be at least 1", 2) end
   local state = opts.state
   local store: Store.State
   if state == nil then

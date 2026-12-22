@@ -1,20 +1,14 @@
 --- Whether a pull request's checks let internal/build/batch.tl stack it: every
---- `ci` job at its head has finished and passed, macOS's suite among
---- them.
+--- `ci` job at its head has finished and passed. macOS's leg is not among
+--- them: a pull request's run has none, only the daily run, main's
+--- manual ones and a manual run that asks for it (ci.yml).
 ---
 --- The checks are the check runs GitHub lists for the head, one for each
 --- job of each ci run there (only ci.yml runs on a pull request). The
---- newest run of each name decides: a re-run, or the run that marking the
---- pull request ready starts, takes the place of the older one. The `ci`
---- gate alone does not: GitHub adds a run's gate only once its other jobs
---- end, so while a ready-for-review run's macOS suite runs, the newest
---- `ci` check is still the draft run's green one (batch 77 stacked #4484
---- so, and the queue's macOS leg failed it on a seatbelt test the PR's
---- own macOS run failed minutes later).
----
---- macOS's suite must have passed too: a draft runs Linux alone, and
---- tests of macOS's own paths (cosmic.sandbox_restrict_seatbelt_test)
---- skip on Linux, so a draft's green says nothing of them.
+--- newest run of each name decides: a re-run takes the place of the older
+--- one. The `ci` gate alone does not: GitHub adds a run's gate only once
+--- its other jobs end, so while a newer run's legs run, the newest `ci`
+--- check is still the older run's green one (batch 77 stacked #4484 so).
 local record batch_checks
   record CheckRun
     name: string
@@ -22,13 +16,23 @@ local record batch_checks
     conclusion: string?
     started_at: string
   end
-  --- The job whose pass the stack asks for beside the `ci` gate.
-  MACOS: string
 end
 
-batch_checks.MACOS = "macos-aarch64"
-
 local PASSING <const>: {string: boolean} = { success = true, skipped = true, neutral = true }
+
+--- Why a pull request holds itself out of a batch, whatever its checks
+--- say, or nil. A draft's check is a ready one's, so its green says
+--- nothing of whether its author is done.
+--- @param state open or closed, as GitHub says it
+--- @param base the branch it is for
+--- @param draft whether it is a draft
+--- @return the reason, or nil
+function batch_checks.unready(state: string, base: string, draft: boolean): string?
+  if state ~= "open" then return "not open" end
+  if base ~= "main" then return "for " .. base .. ", not main" end
+  if draft then return "a draft: mark it ready for review" end
+  return nil
+end
 
 --- Why the checks `runs` hold a pull request out of a batch, or nil when
 --- they let it in.
@@ -63,11 +67,6 @@ function batch_checks.refusal(runs: {batch_checks.CheckRun}): string?
     if conclusion == nil or PASSING[conclusion] ~= true then
       return "its newest " .. name .. " check is " .. tostring(conclusion)
     end
-  end
-  local macos = newest[batch_checks.MACOS]
-  if macos == nil or macos.conclusion ~= "success" then
-    return "no passed " .. batch_checks.MACOS .. " check at its head: mark it ready for review, " ..
-      "and stack it once that run passes"
   end
   return nil
 end

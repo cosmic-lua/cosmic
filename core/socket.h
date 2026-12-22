@@ -43,6 +43,16 @@ int cosmic_open_socket (lua_State *L);
  * leaving `fd` the caller's to close. */
 void cosmic_socket_push (lua_State *L, int fd);
 
+/* The most descriptors one [`cosmic_send_rights`] sends. */
+#define COSMIC_RIGHTS_MOST 253
+
+/* Sends copies of the `count` descriptors `fds`, 1 to COSMIC_RIGHTS_MOST,
+ * over the Unix stream socket `channel`, as one NUL marker byte with
+ * SCM_RIGHTS: 0, or the errno that refused it, EPROTO where the marker
+ * was not sent whole. A peer gone fails EPIPE without SIGPIPE. Calls
+ * nothing of Lua's, and only what a child between clone and exec may. */
+int cosmic_send_rights (int channel, const int *fds, size_t count);
+
 #endif
 
 /* Entries, as core/syscalls.h's are: X-macros core/socket.c expands
@@ -221,6 +231,15 @@ COSMIC_SYSCALL(accept, 1);
 COSMIC_SYSCALL(adopt, 1);
 
 /*
+ * --- Takes a copy of a Unix stream descriptor this process holds, as a socket of its own, closed on exec and nonblocking, and on macOS kept from raising SIGPIPE (SO_NOSIGPIPE): one inherited, such as a channel a starting process handed its child. The original stays its holder's to close; making the copy nonblocking makes the original so. It fails ENOTSOCK for a descriptor that is no socket, EAFNOSUPPORT for a socket that is no Unix one, and EPROTOTYPE for one that is no stream; the retained artifact descriptor itself raises.
+ * ---@param fd integer the Unix stream descriptor
+ * ---@return Socket|nil socket the copy, or nil on failure
+ * ---@return string error what went wrong, when socket is nil
+ * ---@return integer errno the error number, when socket is nil
+ */
+COSMIC_SYSCALL(adopt_unix, 1);
+
+/*
  * --- Makes a pair of unix stream sockets connected to each other, each closed on exec and nonblocking, with no socket file: what one end writes the other reads. One end's descriptor passed to another process with `sendfds` connects that process to whoever keeps the other.
  * ---@return {Socket}|nil pair the two ends, or nil on failure
  * ---@return string error what went wrong, when pair is nil
@@ -278,7 +297,7 @@ COSMIC_SYSCALL(recv, 2);
 COSMIC_SYSCALL(unix_stream, 1);
 
 /*
- * --- Sends a batch of descriptor copies over a Unix stream socket. The caller retains ownership of its descriptors. The channel carries only batches sent with this call: one NUL marker byte and SCM_RIGHTS ancillary data per batch. A retained artifact descriptor or an alias of it raises. A closed descriptor fails EBADF; a non-Unix channel fails EAFNOSUPPORT, and another socket kind fails EPROTOTYPE. A peer gone fails EPIPE without SIGPIPE.
+ * --- Sends a batch of descriptor copies over a Unix stream socket. The caller retains ownership of its descriptors. The channel carries only batches sent with this call: one NUL marker byte and SCM_RIGHTS ancillary data per batch. A retained artifact descriptor or an alias of it raises. A closed descriptor fails EBADF; a non-Unix channel fails EAFNOSUPPORT, and another socket kind fails EPROTOTYPE. A peer gone fails EPIPE without SIGPIPE. Keep each original open until the receiver has taken its copy: macOS's sweep of descriptors in flight shuts a socket no process holds (its reads end, its waiting bytes are dropped), even one a message still carries.
  * ---@param fd integer the connected Unix stream descriptor
  * ---@param fds {integer} the descriptors to duplicate for the receiver, from 1 to 16
  * ---@return boolean ok false on failure: EAGAIN when the socket takes none now

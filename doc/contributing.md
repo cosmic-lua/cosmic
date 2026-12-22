@@ -242,8 +242,7 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
   pull request enters the queue, and takes a branch that no longer
   rebases out of the queue and turns its auto-merge off.
 - `git push -u origin <branch>`, and open the PR as a draft (`gh pr create
-  --draft`): a draft's check runs linux-x86_64's leg alone, and leaves the
-  few macOS runners to the queue.
+  --draft`): its check is a ready one's.
 - title it `area: summary`.
 - the description says what changed and why, how it was verified, what
   review found and what was done about it, and lists each TODO added
@@ -254,32 +253,31 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
 main takes changes only through the merge queue, which runs CI on the
 queued merge commit ([`.github/workflows/ci.yml`] runs on
 `merge_group`). a push to a branch runs no CI: the checks above, run
-locally, are the branch's. a pull request runs one light check, the `ci`
-check the queue requires of it: the tree booted, `fix --check` of what it
-changed, with the checks spanning files over the whole tree, and
-linux-x86_64's native suite and, once the pull request is not a draft,
-macOS's, which stand on main's verdicts and so run only the tests the
-change reaches. once it is ready, mark it so (`gh pr ready`), which runs
-the check again with macOS's suite, then enable auto-merge, and watch the
+locally, are the branch's. a pull request runs two jobs, which
+report the `ci` check the queue requires of it. `check` runs `fix --check`
+of what it changed, with the checks spanning files over the whole tree, and
+the root caller's tests. `linux-x86_64` runs the native suite, which stands
+on main's verdicts and so runs only the tests the
+change reaches. once it is ready, mark it so (`gh pr ready`), then enable auto-merge, and watch the
 queue's run.
 start a next PR that depends on this one only once it has merged.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.
 
-the queue's run tests what main's push does: every Linux leg (its native
-suite, and beside it assemble, the regressions and the product suite), the
-checked suite, the checked narrowing run, and the format check of what the
-change touched. it also runs macOS's native suite. macOS's product, its
-fixtures and its checked regressions run in main's daily scheduled run
-alone, so a failure only they show turns main's next prerelease red after
+the queue's run tests every Linux leg's native suite, linux-x86_64's
+assemble and regressions, the checked suite, the checked narrowing run, the
+root caller's tests, and the format check of what the
+change touched. the other legs' regressions and the product suite run in
+the daily run and before a prerelease. it runs no macOS: macOS's leg runs in main's daily
+scheduled run and its manual ones
+alone, so a failure only macOS shows turns main's next prerelease red after
 the change lands; fix it, or revert the change, at once. a change macOS may
-handle otherwise there (the core's C, the launcher, the product or its
+handle otherwise (the core's C, the sandbox, the launcher, the product or its
 fixtures) runs CI on its branch first, with macOS: a manual run
 (`workflow_dispatch` on the branch, from the Actions tab or
 `gh workflow run ci.yml --ref <branch> -f macos=true`) runs what main's
-daily run does. without `macos` a branch's manual run leaves macOS to the
-queue, whose macOS jobs would otherwise wait for its few runners.
+daily run does. without `macos` a branch's manual run runs no macOS.
 
 a queue run tests the change merged with every entry ahead of it, so it
 can fail where the branch's checks passed. when it fails building, on a

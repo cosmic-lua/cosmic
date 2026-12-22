@@ -1,12 +1,10 @@
---- The memo of the tree checks the merge queue's format check made, sealed
---- for the relay of the same commit (relay.yml), which keeps it for the
---- next pull requests and queue entries. The memo is the
---- shared rows of the candidate's internal/build/check_memo.tl (its table
---- `check_memo_v1`), in `checks.db` of the cache directory. A run of the
---- format check writes them in write-ahead mode and exits with them still
---- in the `-wal` file beside it, which neither the artifact nor the cache
---- carries; so the queue seals the file before its upload, and the relay
---- holds the file it downloaded to the same before its save.
+--- The memo of the tree checks main's push made, sealed for its save (ci.yml's
+--- "save the tree checks' memo"), which the next pull requests and queue
+--- entries restore. The memo is the shared rows of the candidate's
+--- internal/build/check_memo.tl (its table `check_memo_v1`), in `checks.db` of
+--- the cache directory. A run of the format check writes them in write-ahead
+--- mode and exits with them still in the `-wal` file beside it, which the
+--- cache does not carry.
 ---
 --- To seal is to drop the rows the run did not make or take (stamped before
 --- SINCE, in Unix seconds; every row a run of a fresh tree used is one
