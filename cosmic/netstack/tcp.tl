@@ -1224,7 +1224,8 @@ local class Tcb
       self.max_snd_wnd = self.snd_wnd
       self.snd_wl1, self.snd_wl2 = seq, s.ack
       self.link.established(self.key)
-      state = "ESTABLISHED"
+      if self.fin_queued then self.state = "FIN-WAIT-1" end
+      state = self.state
       self:start_keepalive(now)
     end
     if not self:take_ack(s.seq, s.ack, s.window, length, now, s.sacks) then
@@ -1536,7 +1537,9 @@ local class Tcb
       return
     end
     self.fin_queued = true
-    if state == "ESTABLISHED" or state == "SYN-RECEIVED" then
+    -- In SYN-RECEIVED (a simultaneous open) the FIN waits for the
+    -- handshake's end (RFC 9293 3.10.4), its SYN-ACK's timer running.
+    if state == "ESTABLISHED" then
       self.state = "FIN-WAIT-1"
     elseif state == "CLOSE-WAIT" then
       self.state = "LAST-ACK"

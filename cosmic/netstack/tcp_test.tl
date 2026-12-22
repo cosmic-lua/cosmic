@@ -401,17 +401,35 @@ local function test_a_dial_that_crosses_the_peers_syn_connects()
   end)
 end
 
---- A peer that resets a dial in SYN-RECEIVED ends it, and so does the
---- dial's own end.
-local function test_a_crossed_syn_then_reset_fails_the_dial()
-  local w = wire()
-  local _conn = assert(w.a:open(B4, 80))
-  local syn = sent_by(w.a)[1]!
-  w.a:input(segment_to_a(80, syn.source_port, 1000, 0, tcp.SYN, ""))
-  local tcb = only_tcb(w.a)
-  assert(tcb.state == "SYN-RECEIVED")
-  w.a:input(segment_to_a(80, syn.source_port, 1001, 0, tcp.RST, ""))
-  assert(count(w.a) == 0 and tcb.failure == "connection reset by peer", tcb.failure)
+--- A connection closed while its open crosses the peer's SYN ends
+--- whatever the peer then does: it sends its FIN once the handshake
+--- ends, and gives up where the peer never ends it.
+local function test_a_crossed_syn_then_close_ends()
+  for _, by in ipairs({ "handshake", "stale ack", "silence" }) do
+    local w = wire()
+    local conn = assert(w.a:open(B4, 80))
+    local syn = sent_by(w.a)[1]!
+    w.a:input(segment_to_a(80, syn.source_port, 1000, 0, tcp.SYN, ""))
+    local _ = sent_by(w.a)
+    assert(conn:close())
+    assert(#sent_by(w.a) == 0, "the FIN waits for the handshake")
+    local next_seq = (syn.seq + 1) & 0xffffffff
+    if by == "handshake" then
+      w.a:input(segment_to_a(80, syn.source_port, 1001, next_seq, tcp.ACK, ""))
+      local fin = sent_by(w.a)[1]!
+      assert(fin.flags == tcp.FIN | tcp.ACK and fin.seq == next_seq)
+      w.a:input(segment_to_a(80, syn.source_port, 1001, (next_seq + 1) & 0xffffffff, tcp.FIN | tcp.ACK, ""))
+    elseif by == "stale ack" then
+      w.a:input(segment_to_a(80, syn.source_port, 1001, syn.seq, tcp.ACK, ""))
+    end
+    for _ = 1, 100 do
+      local at = w.a:deadline()
+      if at == nil then break end
+      advance(w, at)
+      w.a:tick()
+    end
+    assert(count(w.a) == 0, by)
+  end
 end
 
 --- A stack with a connection to B's port 80, whose way out has no room
@@ -455,7 +473,7 @@ end
 --- way out ends the connection it was on alone: the call returns,
 --- `on_error` hears of it, and the stack goes on.
 local function test_an_error_in_the_stack_ends_one_connection()
-  for _, by in ipairs({ "input", "tick", "writable" }) do
+  for _, by in ipairs({ "input", "tick", "writable", "write" }) do
     local errors: mut {string} = {}
     local held = held_data(function(message: string) errors[#errors + 1] = message end)
     local stack = held.stack
@@ -465,6 +483,9 @@ local function test_an_error_in_the_stack_ends_one_connection()
     elseif by == "tick" then
       held.clock[1] = assert(stack:deadline())
       stack:tick()
+    elseif by == "write" then
+      local ok, why = held.conn:write("more")
+      assert(ok == nil and why.message == "netstack: an error in the stack", tostring(why))
     else
       stack:writable()
     end

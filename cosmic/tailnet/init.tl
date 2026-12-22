@@ -1457,18 +1457,21 @@ local class Node is WebTailnet.Node
     local peers: mut {SockPeer} = {}
     local past: mut {string: boolean} = {}
     local now = self:control_now()
-    local next_expiry: integer? = nil
+    -- How long the first expiry to come has left.
+    local soonest: integer? = nil
     for _, p in ipairs(map.peers) do
       local expiry = self:expiry_of(p.key_expiry)
-      if p.key ~= "" and not p.expired and expiry ~= nil and expiry <= now then
+      local left_ns = if expiry == nil then math.maxinteger elseif expiry <= now then 0 else expiry - now end
+      -- One left out stays out while its expiry is under a minute off: the
+      -- skew of control's clock moves by how late each map comes.
+      local was_out = self.lapsed[p.key] == true
+      if p.key ~= "" and not p.expired and (left_ns <= 0 or (was_out and left_ns < Clock.seconds(60))) then
         past[p.key] = true
-        if self.lapsed[p.key] == nil then
+        if not was_out then
           self.log("peer " .. p.name .. ": its node key expired at " .. p.key_expiry)
         end
       elseif p.key ~= "" and not p.expired then
-        if expiry ~= nil and (next_expiry == nil or expiry < next_expiry) then
-          next_expiry = expiry
-        end
+        if expiry ~= nil and (soonest == nil or left_ns < soonest) then soonest = left_ns end
         -- Hybrid handshakes take both sides at 152 or past: control
         -- tells each side the other's version.
         local hybrid = version >= HYBRID_VERSION and p.cap >= HYBRID_VERSION and p.cap_map[DISABLE_HYBRID] == nil
@@ -1512,10 +1515,11 @@ local class Node is WebTailnet.Node
     end
     sock:set_peers(peers)
     self.lapsed = past
-    if next_expiry == nil then
+    if soonest == nil then
       self.peer_expiry = nil
     else
-      local at = next_expiry - self.skew_ns
+      -- At most a day on, which no expiry control may send overflows.
+      local at = Clock.now_ns() + math.min(soonest, Clock.hours(24))
       self.peer_expiry = at
       self.peer_ticker:armed(at)
     end
