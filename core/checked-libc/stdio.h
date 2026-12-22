@@ -1,5 +1,5 @@
 /* The checked core's <stdio.h>: musl's, then glibc's nonnull arguments
- * on the functions of it the tree calls (see build.zig's checkedLibc). */
+ * on the functions of it the tree calls (see vendor_libs.zig's checkedLibc). */
 #include_next <stdio.h>
 #include "cosmic_fortify.h"
 #if !defined(__cplusplus) && !defined(COSMIC_CHECKED_LIBC_STDIO_H)

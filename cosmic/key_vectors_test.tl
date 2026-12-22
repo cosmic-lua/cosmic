@@ -11,6 +11,7 @@ local Key = require("cosmic.key")
 local raw_cipher = require("internal.cosmic.cipher")
 local Test = require("cosmic.test")
 local raw_sign = require("internal.cosmic.sign")
+local KeyFixture = require("internal.build.key_fixture")
 
 --- The operations of each signing algorithm on bytes, through
 --- [`cosmic.key`]: the shape the vectors are written in. A secret that
@@ -23,10 +24,7 @@ local function secret_key(alg: Key.Alg, bytes: string): Key.Secret
   return assert(Key.secret(alg, bytes))
 end
 
-local function verify(alg: Key.Alg, public: string, message: string, signature: string): boolean
-  local key, _ = Key.public(alg, public)
-  return key ~= nil and key:verify(message, signature)
-end
+local verify = KeyFixture.verifies
 
 function Sign.ed25519_public(seed: string): string
   return secret_key("ed25519", seed).public.bytes

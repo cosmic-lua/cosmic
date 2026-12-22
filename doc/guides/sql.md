@@ -569,11 +569,12 @@ reads one row for a few dozen and the arithmetic is what remains.
 blocks and returns each one's nearest rows, and an `ORDER BY` with a
 `LIMIT` over them is the global nearest. A `WHERE` on the table of
 blocks drops whole blocks, so filter on columns the block table keeps
-(a tenant, a range of ids) and group by them.
+(a tenant, a range of ids) and group by them. A tenant whose ids are not
+in one run gets part-full blocks: number its rows with `row_number()`.
 
 ```text
 CREATE TABLE blocks AS
-  SELECT tenant, (seq - 1) / 32 AS n, min(id) AS lo, max(id) AS hi,
+  SELECT tenant, (id - 1) / 32 AS n, min(id) AS lo, max(id) AS hi,
          vector_block(id, embedding, 'int8') AS vectors
   FROM chunks GROUP BY tenant, n;
 

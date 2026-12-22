@@ -18,6 +18,7 @@ local Zip = require("cosmic.zip")
 local sys = require("cosmic.sys")
 local archive = require("cmd.cosmic.archive")
 local support = require("internal.build.test_support_fixture")
+local ShapeFixture = require("internal.build.shape_fixture")
 
 --- One member of `list --json`'s array. `mtime` is a `number`, which
 --- keeps an integer and a float apart where `integer` would read 5.0 as 5.
@@ -33,9 +34,7 @@ local ROW <const> = Shape.record_of("Row")
 
 --- `list --json`'s array, checked against [`Row`].
 local function rows_of(text: string): {Row}
-  local rows, why: {Row}?, string = Shape.decode_into(text, Shape.list(ROW.spec))
-  assert(rows ~= nil, tostring(why) .. ": " .. text)
-  return rows
+  return ShapeFixture.list(text, ROW.spec)
 end
 
 --- One run: `words` after `cosmic archive`, `stdin` standing in for

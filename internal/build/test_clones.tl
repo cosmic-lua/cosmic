@@ -11,6 +11,10 @@
 --- The tokens are the parser's ([`lang.ast`]), so a comment and the layout of a line are not in them; a name, a literal
 --- and the order of the tokens are, so two helpers are the same where they are written alike token for token, and a
 --- copy whose names were changed is not found.
+---
+--- A helper that only takes apart what a fixture's function returns, `local ran = fixture.run(root)` and then
+--- `return ran.text, ran.code`, is no copy: what two of them share is in the fixture already, which can return no more
+--- than one result itself. The module it calls is required from a `*_fixture` file, and it passes names alone.
 local Ast = require("lang.ast")
 local TestNames = require("internal.build.test_names")
 local Node = require("internal.build.syntax_node")
@@ -21,7 +25,7 @@ local record TestClones
     name: string
     line: integer
     --- The parameters and results on its line, without the name, and the first three lines of code after it, all
-    --- without comments: equal for two copies.
+    --- without comments, up to the `end` that ends it: equal for two copies.
     key: string
   end
 
@@ -29,6 +33,8 @@ local record TestClones
   record Scan
     lines: {string}
     heads: {Head}
+    --- The names the file requires a `*_fixture` module by.
+    fixtures: {string: boolean}
   end
 
   --- A helper as it is compared.
@@ -45,7 +51,8 @@ local record TestClones
   scan: function(text: string): Scan
 
   --- The helper `head` begins in `scan`, `file` being the file's name; nil and why where no run of lines from it is a
-  --- whole function.
+  --- whole function. Its size is 0 where it only takes apart what a function of a `*_fixture` module, called with
+  --- names alone, returns.
   read: function(scan: Scan, head: Head, file: string): Helper?, string
 end
 
@@ -62,27 +69,65 @@ function TestClones.scan(text: string): TestClones.Scan
     lines[#lines + 1] = line
   end
   local heads: mut {TestClones.Head} = {}
+  local fixtures: mut {string: boolean} = {}
   for i, line in ipairs(lines) do
+    local required = line:match("^local ([%w_]+) = require%(\"[%w_.]+_fixture\"%)")
+    if required ~= nil then fixtures[required] = true end
     local name, rest = line:match("^local function ([%w_]+)(.*)$")
     if name ~= nil and rest ~= nil and not TestNames.called(name) then
       local key = rest:gsub("%s*%-%-.*$", "")
       local taken = 0
-      for j = i + 1, math.min(#lines, i + 12) do
-        local code = code_of(assert(lines[j]))
+      -- A helper written on its own line has no more to it.
+      local last = if key:match("%f[%w]end%s*$") ~= nil then i else math.min(#lines, i + 12) end
+      for j = i + 1, last do
+        local text_line = assert(lines[j])
+        local code = code_of(text_line)
         if code ~= nil then
           key = key .. "\n" .. code
           taken = taken + 1
-          if taken == 3 then break end
+          -- What follows a body of one or two lines is no part of the helper.
+          if taken == 3 or text_line == "end" then break end
         end
       end
       heads[#heads + 1] = { name = name, line = i, key = key }
     end
   end
-  return { lines = lines, heads = heads }
+  return { lines = lines, heads = heads, fixtures = fixtures }
+end
+
+--- Whether `exp` is a field, `x.name`, of the name `of`.
+local function field_of(exp: Ast.Exp, of: string): boolean
+  if exp.kind ~= "Field" then return false end
+  local object = exp.object
+  return object.kind == "Name" and object.text == of
+end
+
+--- Whether `stats` are `local x = fixture.f(a, b)` and `return x.a, x.b`, of two fields or more, where `fixtures` names
+--- the fixtures of the file.
+local function takes_apart(stats: {Ast.Stat}, fixtures: {string: boolean}): boolean
+  local first, last = stats[1], stats[2]
+  if #stats ~= 2 or first == nil or last == nil or first.kind ~= "Local" or last.kind ~= "Return" then
+    return false
+  end
+  local binding, call = first.bindings[1], first.values[1]
+  if #first.bindings ~= 1 or binding == nil or call == nil or call.kind ~= "Call" then
+    return false
+  end
+  local callee = call.callee
+  if callee.kind ~= "Field" or callee.object.kind ~= "Name" or fixtures[callee.object.text] ~= true then
+    return false
+  end
+  for _, argument in ipairs(call.args) do
+    if argument.kind ~= "Name" then return false end
+  end
+  for _, value in ipairs(last.values) do
+    if not field_of(value, binding.name) then return false end
+  end
+  return #last.values >= 2
 end
 
 --- The helper in `chunk` if its one statement is a `local function`.
-local function helper_of(chunk: Ast.Chunk, head: TestClones.Head): TestClones.Helper?
+local function helper_of(chunk: Ast.Chunk, head: TestClones.Head, fixtures: {string: boolean}): TestClones.Helper?
   local stats = chunk.body.stats
   local top = stats[1]
   if #stats ~= 1 or top == nil or top.kind ~= "LocalFunction" then return nil end
@@ -90,7 +135,8 @@ local function helper_of(chunk: Ast.Chunk, head: TestClones.Head): TestClones.He
   for i = top.fn.first, top.fn.last do
     words[#words + 1] = assert(chunk.tokens.text[i])
   end
-  return { name = head.name, line = head.line, size = #words, body = table.concat(words, "\1") }
+  return { name = head.name, line = head.line,
+    size = if takes_apart(top.fn.body.stats, fixtures) then 0 else #words end, body = table.concat(words, "\1") }
 end
 
 function TestClones.read(scan: TestClones.Scan, head: TestClones.Head, file: string): TestClones.Helper?, string
@@ -110,7 +156,7 @@ function TestClones.read(scan: TestClones.Scan, head: TestClones.Head, file: str
     if ends then
       local chunk, trouble = Node.parse(table.concat(piece, "\n") .. "\n", file)
       if chunk ~= nil then
-        local found = helper_of(chunk, head)
+        local found = helper_of(chunk, head, scan.fixtures)
         if found ~= nil then return found, "" end
         first_error = "it is not one function"
       else

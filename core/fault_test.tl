@@ -18,6 +18,7 @@ local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local testing = require("internal.cosmic.testing")
 local Test = require("cosmic.test")
+local HttpReplyFixture = require("internal.build.http_reply_fixture")
 
 Test.policy{ requires = { "checked" } }
 
@@ -34,11 +35,7 @@ local function open(options: Http.OpenOptions): (Http.Response) | (nil, Failure)
   return nil, failure!
 end
 
---- A whole reply: a status line, `head`'s header lines, and `body`.
-local function reply(status: string, head: string, body: string): string
-  return "HTTP/1.1 " .. status .. "\r\n" .. head .. "Content-Length: " ..
-    tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
-end
+local reply = HttpReplyFixture.whole
 
 --- Reads `response` to its end: the body, or nil and why not.
 local function read_all(response: Http.Response): string?, string

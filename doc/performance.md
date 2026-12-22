@@ -24,6 +24,32 @@ and `--json` prints every sample. To see what the host's own noise gives,
 compare a commit with itself. Set `--rounds` before a compare, not after
 its first result, and do not run it again until it says what was hoped for.
 
+`bench.yml` runs a compare on a GitHub runner, for a thread whose own host
+is not quiet, or is not arm64 or a Mac. Start it by hand; the table is at
+the end of the last step's log:
+
+```text
+gh workflow run bench.yml --ref <branch> -f platform=linux-aarch64 -f benches="cosmic/url_test.tl cosmic/fs_test.tl:bench_list_1000_files"
+```
+
+The platforms are `linux-x86_64`, `linux-aarch64` and `macos-aarch64`. The
+old side is the commit where the branch left main, or what `-f against=`
+names, a branch or a whole commit id. It takes some 5 minutes, and then for
+each bench half a minute on Linux and a minute or more on macOS. The change
+it finds in 9 runs of 10:
+
+- `linux-aarch64`, 20 rounds: 3%. 10 rounds: 5%.
+- `linux-x86_64`, 20 rounds: 5%. 40 rounds: 3%.
+- `macos-aarch64`, 40 rounds: 10%. 20 rounds: 15%.
+
+These are of 34 benches of one commit against itself, on 3 runners of each
+platform (December 2026), with the change put into the numbers. A bench that
+reads or writes files needs a larger change. Of a commit against
+itself, 1 verdict in 30 was "faster" or "slower" on Linux and 1 in 17 on
+macOS: of many benches, some will say so by chance. The first number of
+each platform is its default; `-f rounds=` sets another. It builds the host's
+core alone, so it refuses the benches of `portable_cost_tool_test.tl`.
+
 What a build read and compiled is a count, not a time: the test of
 `internal/build/tool_cost_tool_test.tl` holds that a build nothing moved
 for reads and compiles nothing, and that an edit of one module's body

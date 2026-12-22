@@ -31,6 +31,7 @@ local ChildPolicy = require("internal.build.child_policy_fixture")
 local fixture = require("internal.build.child_policy_database_fixture")
 local type Stream = require("cosmic.stream")
 local type TsStatus = require("cosmic.tailscale.node")
+local SyscallsFixture = require("internal.build.syscalls_fixture")
 
 --- [`Store.seal`] reads the rows of every module it carries through
 --- [`Store.databases()`], which a worker without the store is not given (the
@@ -277,11 +278,7 @@ local function while_waiting(tmp: string, body: function(handle: Child.Handle))
   if refusal_value ~= nil then Test.skip(refusal_value) end
 end
 
---- Whether the process `pid` is gone: reaped, or never there.
-local function gone(pid: integer): boolean
-  local alive, _, errno = sys.kill(pid, 0)
-  return not alive and errno == sys.ESRCH
-end
+local gone = SyscallsFixture.gone
 
 --- What the program says of its flows, and the port its servers left
 --- ungranted: ends the test, skipped, where the host gives no sandbox.

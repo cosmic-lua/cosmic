@@ -55,9 +55,7 @@ local function live(script: {{string}}, env?: {string:string},
   return client, sent
 end
 
-local function has(text: string, needle: string)
-  assert(text:find(needle, 1, true), "lacks " .. needle .. ":\n" .. text)
-end
+local has = TestSupport.must_hold
 
 local function test_a_get_sends_the_token_and_the_headers_github_requires()
   local client, sent = live({ { reply("200 OK", "", '{"a":1}') } })

@@ -14,18 +14,7 @@ local function close_to(a: number, b: number): boolean
   return math.abs(a - b) < 1e-4
 end
 
-local record Seed
-  mut state: integer
-end
-
--- A deterministic stream of numbers in [-1, 1), so a failure replays.
-local function stream(seed: integer): function(): number
-  local held: Seed = { state = seed }
-  return function(): number
-    held.state = (held.state * 6364136223846793005 + 1442695040888963407)
-    return ((held.state >> 11) % 2000001) / 1000000 - 1
-  end
-end
+local stream = VectorFixture.stream
 
 local function test_pack_unpack_and_json_round_trip()
   local packed = Vector.pack({ 1, 2.5, -3 })

@@ -7,23 +7,12 @@ local Array = require("cosmic.array")
 local Compress = require("cosmic.compress")
 local Fuzz = require("cosmic.fuzz")
 local Stream = require("cosmic.stream")
-local String = require("cosmic.string")
 local Zip = require("cosmic.zip")
+local Crc32Fixture = require("internal.build.crc32_fixture")
 
 local PARTS <const> = { "a", "b", "dir", "x.txt", "é", "a b", "..", ".", "" }
 
---- The CRC-32 (IEEE) of `data`, a byte at a time: a reference that
---- shares nothing with the core's.
-local function crc32_reference(data: string): integer
-  local c = 0xFFFFFFFF
-  for i = 1, #data do
-    c = c ~ String.byte_at(data, i)
-    for _ = 1, 8 do
-      c = (c >> 1) ~ (0xEDB88320 & -(c & 1))
-    end
-  end
-  return c ~ 0xFFFFFFFF
-end
+local crc32_reference = Crc32Fixture.reference
 
 local function gen_path(src: Fuzz.Source): string
   local parts: mut {string} = {}

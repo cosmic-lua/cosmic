@@ -1288,7 +1288,7 @@ local function checked_suite(c: Context, target: string, work: string,
       extracted == raw, "checked core range differs")
   write(work .. "/checked.core", extracted)
   -- The checked core keeps its debug information but names no path of
-  -- the run that built it (build.zig's `debug_dir` and the generated
+  -- the run that built it (vendor_libs.zig's `debug_dir` and the generated
   -- map's `-g0`). The checked suite's verdicts are keyed by the core's
   -- image, its debug sections left out (internal/build/core_image.tl). A core
   -- that names the tree root (per commit in CI, place_tree.tl) or the
@@ -1297,10 +1297,10 @@ local function checked_suite(c: Context, target: string, work: string,
   -- stand on none. These are plain finds over the core already read
   -- above, some 35 ms for 38 MB. The tree root may be named under the
   -- checkout's own zig cache (run-local's, in its build directory, whose vendored
-  -- trees' paths the core's assert strings hold; build.zig's
+  -- trees' paths the core's assert strings hold; internal/build/vendor_libs.zig's
   -- `debug_dir`), which is no path CI's builds name.
   -- TODO: hold each compile unit's DW_AT_comp_dir to "." here, reading
-  -- the core's DWARF, once musl's is (the TODO beside build.zig's
+  -- the core's DWARF, once musl's is (the TODO beside internal/build/vendor_libs.zig's
   -- `debug_dir`): a unit naming the bare tree root is today told from
   -- musl's, which names whichever checkout first built libc, by nothing
   -- a find can see, so only a root followed by a path is refused. No
@@ -1313,7 +1313,7 @@ local function checked_suite(c: Context, target: string, work: string,
     if not leak then break end
     assert(raw:sub(leak, leak + #cache - 1) == cache,
       "the checked core names a path under the tree root " .. c.root ..
-        ": a compile lacks build.zig's -fdebug-compilation-dir=.")
+        ": a compile lacks vendor_libs.zig's -fdebug-compilation-dir=.")
     at = leak + #cache
   end
   assert(not raw:find("/coverage_map.c", 1, true),

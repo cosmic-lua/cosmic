@@ -245,6 +245,10 @@ local function test_definitions_and_defs_are_apart()
   local _, escaped = JsonSchema.compile(decoded('{"definitions":{"a/b~":{"type":"thing"}}}'))
   assert(escaped ~= nil and escaped.path == "/definitions/a~1b~0/type", tostring(escaped and escaped.path))
   holds('{"definitions":{"a/b":{"type":"string"}},"$ref":"#/definitions/a~1b"}', { '"s"' }, { '1' })
+  holds('{"$defs":{"a~b":{"type":"string"}},"$ref":"#/$defs/a~0b"}', { '"s"' }, { '1' })
+  local _, unescaped = JsonSchema.compile(decoded('{"$defs":{"a~b":{"type":"string"}},"$ref":"#/$defs/a~b"}'))
+  assert(unescaped ~= nil and unescaped.message:find("names a definition the schema does not hold", 1, true) ~= nil,
+    "a ~ that escapes nothing names no member")
   -- A $ref to an anchor follows it, as a $ref to the definition or the root that holds it does.
   holds('{"$defs":{"s":{"$anchor":"str","type":"string"}},"properties":{"a":{"$ref":"#str"}}}',
     { '{"a":"x"}', '{}' }, { '{"a":1}' })

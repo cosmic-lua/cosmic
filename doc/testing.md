@@ -75,8 +75,10 @@ to the bytes one operation reads for a rate in GB/s.
 - `cosmic test --bench --against <old> [file or directory...]` compares
   two sides. They alternate for `--rounds` rounds (20, at least 6). Each
   bench gets both bests, the paired ratio, its 95% band and a verdict:
-  faster, slower or the same. The old side must know `--bench`. `<old>`
-  is one of these:
+  faster, slower or the same. The old side must know `--bench`. Against a
+  commit, a checkout or a binary, the run fails before the rounds where
+  a side times no bench, or none of a file named that has one, or lacks
+  one that the other side has. `<old>` is one of these:
   - A commit of the checkout's repository (`main`, `HEAD~3`) or a checkout
     of cosmic. A commit is written into `against/` of the build directory,
     once per commit. Each side runs in its own checkout with its own tool,
@@ -694,7 +696,7 @@ fake carries it. [`Fake.place`] copies the fake and writes the text
 that the copy reads with [`Fake.given`].
 
 ```text
--- build/git_fake.tl
+-- the fake, in a module of its own, such as internal/build/git_fake.tl
 local Fake = require("cosmic.fake")
 local function main(argv: {string}): integer
   print(Fake.given() or "")
@@ -704,8 +706,8 @@ return main
 
 -- the test
 local Fake = require("cosmic.fake")
-local _ = require("build.git_fake")
-local program = assert(Fake.build(tmp .. "/fake", "build.git_fake"))
+local _ = require("internal.build.git_fake")
+local program = assert(Fake.build(tmp .. "/fake", "internal.build.git_fake"))
 assert(Fake.place(program, tmp .. "/bin/git", "abc1234"))
 ```
 
@@ -1531,10 +1533,9 @@ no later run stands on a row that lacks its lines.
   assertion failure. Inspect the elapsed time and the slow work first.
   Do not raise the limit silently.
 - Make a failure happen for real rather than stub a library function.
-  A test that replaces a function on a module's table (build/cache_test.tl
-  once replaced `Sqlite.run`) stops reaching the code once the API
-  becomes methods (`db:run`), and the stub needs a `field_fixed` marker,
-  which the ceilings refuse. A
+  A test that replaces a function on a module's table (`Sqlite.run`, say)
+  stops reaching the code once the API becomes methods (`db:run`), and
+  the stub needs a `field_fixed` marker, which the ceilings refuse. A
   real condition holds: a temporary trigger that raises, a reader that
   holds the WAL, `db:limit("attached", 0)`.
 - The ceilings refuse a new marker even in a new test. A test that

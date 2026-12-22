@@ -9,6 +9,7 @@
 
 local Fuzz = require("cosmic.fuzz")
 local Server = require("cosmic.http.server")
+local FuzzFixture = require("internal.build.fuzz_fixture")
 
 local UNITS <const> = { "bytes", "bytes", "bytes", "Bytes", "BYTES", "items", "", "bytes " }
 local SPACES <const> = { "", "", "", " ", "\t", "  " }
@@ -61,14 +62,10 @@ local function trim(s: string): string
   return (s:gsub("^[ \t]+", ""):gsub("[ \t]+$", ""))
 end
 
---- Whether the count in digits `a` is less than `b`'s: each padded with
---- zeros to the other's length and compared as text.
-local function packed(fields: {string}, i: integer): string
-  local field = fields[i]
-  assert(field, "the generator packs field " .. tostring(i))
-  return field
-end
+local packed = FuzzFixture.field
 
+--- Whether the count in digits `a` is less than `b`'s: each padded with zeros to the other's length and compared as
+--- text.
 local function less(a: string, b: string): boolean
   local width = math.max(#a, #b)
   return ("0"):rep(width - #a) .. a < ("0"):rep(width - #b) .. b

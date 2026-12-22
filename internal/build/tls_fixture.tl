@@ -4,7 +4,7 @@
 --- apart from here so that a test of files alone reaches no server.
 
 local Fs = require("cosmic.fs")
-local type Tls = require("cosmic.tls")
+local Tls = require("cosmic.tls")
 
 local record tls_fixture
 end
@@ -19,6 +19,13 @@ end
 --- is a client's, issued by client-ca.pem.
 function tls_fixture.pair(name: string): Tls.Pair
   return { cert = tls_fixture.read(name .. ".pem"), key = tls_fixture.read(name .. ".key") }
+end
+
+--- The certificates of a server with A's pair (localhost, *.a.test), loaded.
+function tls_fixture.certs(): Tls.Certs
+  local made = Tls.certs(Tls.static({ tls_fixture.pair("a") }))
+  assert(made:load())
+  return made
 end
 
 return tls_fixture

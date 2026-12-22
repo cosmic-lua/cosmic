@@ -182,7 +182,7 @@ local function test_a_guide_with_a_global_is_told_the_checker_s_findings_at_the_
     ["doc/guides/g.md"] = "# g\n\n```teal\nglobal n: integer = 1\nlocal m: string = n\nprint(m)\n```\n",
     ["lib.tl"] = "local n: integer = 1\nreturn n\n",
   })
-  assert(trouble:find("\ndoc/guides/g.md:5:", 1, true) ~= nil and trouble:find("(not_assignable)", 1, true) ~= nil, trouble)
+  assert(trouble:find("\ndoc/guides/g.md:5:19: ", 1, true) ~= nil and trouble:find("(not_assignable)", 1, true) ~= nil, trouble)
 end
 
 --- So is every other error of the parser in an example, and the lines its words name are the guide's as well. One that the
