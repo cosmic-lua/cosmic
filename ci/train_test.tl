@@ -793,12 +793,15 @@ local function test_the_change_at_fault_leaves_alone()
     -- Two jobs fail the test, so the first failure counts.
     w.get["actions/runs/3/jobs?filter=latest&per_page=100"] =
       '{"jobs":[{"id":8,"name":"linux-x86_64","conclusion":"failure"},{"id":9,"name":"linux-aarch64","conclusion":"failure"}]}'
+    -- The other test they fail is nobody's: the search did not see it fail.
+    w.get["check-runs/8/annotations?per_page=100"] = '[{"annotation_level":"failure","message":"test: FAIL  a.b_test test_c: no"},' ..
+      '{"annotation_level":"failure","message":"test: FAIL  a.b_test test_cc: no"}]'
     w.get["check-runs/9/annotations?per_page=100"] = assert(w.get["check-runs/8/annotations?per_page=100"])
     local said = step(w)
     assert(said:find("train/run-5-1 failed: put off, since the tests fail from it on: #2", 1, true) == 1, said)
     local told = assert(w.api[1])
     assert(told:find("POST issues/2/comments", 1, true) == 1 and told:find("<!-- off aa2 -->", 1, true) ~= nil and
-        told:find("actions/runs/6", 1, true) ~= nil and told:find("a.b_test test_c", 1, true) ~= nil, told)
+        told:find("actions/runs/6", 1, true) ~= nil and told:find("a.b_test test_c:", 1, true) ~= nil and told:find("test_cc", 1, true) == nil, told)
     for _, call in ipairs(w.api) do
       assert(call:find("suspect", 1, true) == nil and call:find("rerun", 1, true) == nil, call)
     end
