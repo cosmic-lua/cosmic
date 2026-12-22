@@ -1580,8 +1580,9 @@ local function read_all(conn: Net.Conn): integer
   end
 end
 
---- An end whose window is shut to the last bytes the other lost still
---- sends to it, and an idle connection so left lives on.
+--- Where the last bytes sent to a window now shut are lost, the end
+--- whose window it is still sends the other way, and an idle connection
+--- so left lives on.
 local function test_a_tail_lost_at_a_rounded_window_leaves_the_connection_live()
   for _, keepalive_ns in ipairs({ 0, Clock.seconds(30) }) do
     local w = wire({ delay_ns = Clock.ms(10) }, { keepalive_ns = keepalive_ns })
@@ -1624,6 +1625,67 @@ local function test_two_shut_windows_with_lost_tails_open_again()
       at_a, at_b = at_a + read_all(client), at_b + read_all(server)
       return at_a == b.written and at_b == a.written
     end, 5000), "all arrives: " .. tostring(at_a) .. " and " .. tostring(at_b))
+  end
+end
+
+--- Each end fills the other's window and ends there, its FIN one past
+--- the edge: an ACK then goes from past the FIN, not from the edge.
+local function test_a_fin_past_a_full_window_is_acked_after_a_timeout()
+  local w = wire({ delay_ns = Clock.ms(10) }, { receive_bytes = 16384 })
+  local client, server = connected(w, B4, 80)
+  assert(pump(w, function(): boolean return #w.flight == 0 end))
+  local a, b = only_tcb(w.a), only_tcb(w.b)
+  local size_a, size_b = window_left(a, b), window_left(b, a)
+  assert(client:write(payload(size_a, 1)))
+  assert(server:write(payload(size_b, 2)))
+  assert(client:shutdown("write"))
+  assert(server:shutdown("write"))
+  local ended = false
+  w.faults.drop = function(_from_a: boolean, bytes: string): boolean
+    ended = ended or a.fin_received and b.fin_received
+    local near = a.written - a:max_at() < 3000 or b.written - b:max_at() < 3000
+    return not ended and near and #tcp.data(assert(tcp.parse(Packet.payload(assert(Packet.parse(bytes)))))) == 0
+  end
+  assert(pump(w, function(): boolean return ended end, 3000), "each has the other's FIN")
+  assert(a.snd_max - a.snd_una == a.snd_wnd + 1 and b.snd_max - b.snd_una == b.snd_wnd + 1, "the window is full")
+  assert(pump(w, function(): boolean
+    local _, _ = read_all(client), read_all(server)
+    return a.state == "CLOSED" and b.state == "CLOSED"
+  end, 3000))
+  assert(a.failure == "" and b.failure == "", a.failure .. " " .. b.failure)
+end
+
+--- Where the peer moves its window's edge back before what was sent, an
+--- ACK and a reset go from that edge, which it takes; where an ACK of
+--- more says a window, it holds whatever the segment's sequence number.
+local function test_a_segment_with_no_data_goes_no_further_than_the_window()
+  for _, how in ipairs({ "ack", "reset" }) do
+    local now: mut {integer} = { 1000000000 }
+    local b, conn, first = handshaken(nil, function(): integer return now[1]! end)
+    local tcb = only_tcb(b)
+    local una = tcb.snd_una
+    assert(conn:write(payload(5000, 4)))
+    local _ = b:packets()
+    local function bare(): tcp.Segment
+      now[1] = now[1]! + Clock.seconds(1)
+      if how == "reset" then
+        assert(conn:abort())
+      else
+        b:input(raw(A4, B4, 5000, 80, first, 0, tcp.SYN, 65535, ""))
+      end
+      local got = segments(b:packets())
+      return got[#got]!
+    end
+    b:input(raw(A4, B4, 5000, 80, first + 100, una, tcp.ACK, 2048 >> tcb.snd_scale, ""))
+    -- An ACK of 1000 more, at an earlier sequence number than the last.
+    b:input(raw(A4, B4, 5000, 80, first, (una + 1000) & 0xffffffff, tcp.ACK, 1536 >> tcb.snd_scale, ""))
+    assert(tcb.snd_wnd == 1536, tostring(tcb.snd_wnd))
+    local s = bare()
+    assert(s.seq == (una + 2536) & 0xffffffff, how .. ": " .. tostring(s.seq - una))
+    if how == "ack" then
+      b:input(raw(A4, B4, 5000, 80, first, (una + 1000) & 0xffffffff, tcp.ACK, 1536 >> tcb.snd_scale, "x"))
+      assert(tcb.state == "ESTABLISHED")
+    end
   end
 end
 

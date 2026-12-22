@@ -387,8 +387,9 @@ local class Tcb
   end
 
   --- The window to advertise now, and its field, scaled. It moves the
-  --- right edge back by no more than the scale rounds off, and does not open by less than an MSS at a
-  --- time (receiver-side silly window avoidance, RFC 9293 3.8.6.2.2).
+  --- right edge back by no more than the scale rounds off, and does not
+  --- open by less than an MSS at a time (receiver-side silly window
+  --- avoidance, RFC 9293 3.8.6.2.2).
   function window(self): integer, integer
     local room = self.receive_bytes - self.recv_len
     if self.read_shut then room = self.receive_bytes end
@@ -476,12 +477,14 @@ local class Tcb
   --- The sequence number of a segment that carries nothing, as Linux's
   --- tcp_acceptable_seq: the end of what was sent, so that a peer that
   --- took it all takes the segment's ACK though a timeout has put
-  --- `snd_nxt` back, but not past the peer's window, where it has shrunk
-  --- by more than its scale rounds off.
+  --- `snd_nxt` back; or the window's edge, where the peer has since moved
+  --- that before what was sent, by more than a scaled field rounds off.
   function bare_seq(self): integer
     -- Before the handshake ends, no window is known.
     if self.una_at < 0 then return self.snd_nxt end
-    local past = diff(self.snd_max, self.snd_una) - self.snd_wnd
+    local past = self:max_at() - self.una_at - self.snd_wnd
+    -- A FIN may go one past the window's edge.
+    if self:max_at() > self.written then past = past - 1 end
     if past <= 0 or (self.scaling and past < 1 << self.snd_scale) then return self.snd_max end
     return add(self.snd_una, self.snd_wnd)
   end
@@ -1395,7 +1398,8 @@ local class Tcb
       self.snd_una = s.ack
       self.limited_at = s.ack
       self.una_at = 0
-      self.snd_wnd = s.window << (if self.scaling then self.snd_scale else 0 end)
+      -- A SYN's window is not scaled (RFC 7323 2.2).
+      self.snd_wnd = s.window
       self.max_snd_wnd = self.snd_wnd
       self.snd_wl1, self.snd_wl2 = s.seq, s.ack
       self.rto_at = nil
