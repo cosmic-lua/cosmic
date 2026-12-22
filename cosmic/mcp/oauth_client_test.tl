@@ -200,8 +200,10 @@ local function serving(base: string, seen: Seen): function(HttpServer.Request): 
 end
 
 --- A client of `resource` whose `open` follows the authorization URL to its redirect, as a browser would, with
---- `tamper` changing the redirect first where given; `opened` counts the sign-ins shown.
-local function client(resource: string, opened: mut {integer}, tamper?: function(string): string): Client.Session
+--- `tamper` changing the redirect first where given; `opened` counts the sign-ins shown. With `disturbed`, requests that
+--- are not the redirect come before the first one. That takes 5 s, half of a test's time: one test asks for it.
+local function client(resource: string, opened: mut {integer}, tamper?: function(string): string,
+                      disturbed?: boolean): Client.Session
   return Client.http(resource, { timeout_ns = WAIT, oauth = { client_id = "test-client", timeout_ns = WAIT, wait_ns = WAIT,
     open = function(url: string): (true) | (nil, Failure)
       opened[1] = (opened[1] or 0) + 1
@@ -209,9 +211,9 @@ local function client(resource: string, opened: mut {integer}, tamper?: function
         local got = assert(Http.request("GET", url, { timeout_ns = WAIT, follow = false }))
         local location = assert(got.headers["location"], got.body)
         if tamper ~= nil then location = tamper(location) end
-        -- Before the first client's first redirect: a connection that sends nothing (held 5 s), a request at another path, and one with a forged
+        -- Before the first redirect: a connection that sends nothing (held 5 s), a request at another path, and one with a forged
         -- state; the listener responds to each and keeps waiting for the real one.
-        if tamper ~= nil or opened[1] ~= 1 then
+        if disturbed ~= true or opened[1] ~= 1 then
           local _, _ = Http.request("GET", location, { timeout_ns = WAIT })
           return
         end
@@ -239,7 +241,7 @@ local function test_a_client_signs_in_refreshes_and_steps_up()
     handle = serving(base, seen)
     local resource = base .. "/mcp"
     local opened: mut {integer} = { 0 }
-    local session = client(resource, opened)
+    local session = client(resource, opened, nil, true)
     -- The first call is refused 401; the client signs in for the scope the challenge names, and calls again.
     local said = assert(session:call("read", {}))
     assert(assert(said.content[1]).text == "read for ada")

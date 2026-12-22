@@ -416,16 +416,22 @@ local function timing_of(out: string): results.Timing
   return timing
 end
 
+--- The id of a round of six samples of this cosmic's bench that `root`'s
+--- store keeps, and what the run that made it printed.
+local function stored_round(root: string): string, string
+  local out, code = run(root, { "--bench", "--rounds", "6", "--target-ms", "1", "tally_test.tl" })
+  assert(code == 0, out)
+  return assert(out:match("kept round (bench%-%d+) in"), out), out
+end
+
 -- A round the results store keeps is the old side: this cosmic runs as that round timed, with its batch length,
 -- and its binary runs no more.
 local function test_against_a_stored_round_runs_only_this_cosmic(tmp: string)
   local root = project(tmp)
-  local out, code = run(root, { "--bench", "--rounds", "6", "--target-ms", "1", "tally_test.tl" })
-  assert(code == 0, out)
-  local id = assert(out:match("kept round (bench%-%d+) in"), out)
-  local plain = timing_of(out)
-  assert(plain.target_ms == 1 and plain.best_of == 0, out)
-  out, code = run(root, { "--bench", "--json", "--against", id })
+  local id, stored = stored_round(root)
+  local plain = timing_of(stored)
+  assert(plain.target_ms == 1 and plain.best_of == 0, stored)
+  local out, code = run(root, { "--bench", "--json", "--against", id })
   assert(code == 0, out)
   assert(out:find("compared with " .. id .. " (arm this", 1, true), out)
   assert(out:find("each side is one child", 1, true), out)
@@ -442,15 +448,24 @@ local function test_against_a_stored_round_runs_only_this_cosmic(tmp: string)
   local newer = assert(out:match("kept round (bench%-%d+) in"), out)
   out, code = run(root, { "--bench", "--against", newer })
   assert(code == 0 and out:find("(arm new, ", 1, true) ~= nil and out:find("each side is one child", 1, true) ~= nil, out)
-  -- What a round sets is not the command line's to change; the same --target-ms is no change.
-  out, code = run(root, { "--bench", "--against", id, "--target-ms", "1" })
+end
+
+--- What a round sets is not the command line's to change; the same --target-ms is no change.
+local function test_against_a_stored_round_refuses_to_change_what_it_sets(tmp: string)
+  local root = project(tmp)
+  local id = stored_round(root)
+  local out, code = run(root, { "--bench", "--against", id, "--target-ms", "1" })
   assert(code == 0, out)
   out, code = run(root, { "--bench", "--against", id, "--target-ms", "5" })
   assert(code == 2 and out:find("timed batches of at least 1 ms", 1, true) ~= nil, out)
   out, code = run(root, { "--bench", "--against", id, "--rounds", "8" })
   assert(code == 2 and out:find("the round's samples set the rounds", 1, true) ~= nil, out)
-  -- A compare's round has two arms: "new" unless one is named, and its samples are a child each.
-  out, code = run(root, { "--bench", "--against", old_cosmic(tmp), "--rounds", "6", "--target-ms", "1",
+end
+
+--- A compare's round has two arms: "new" unless one is named, and its samples are a child each.
+local function test_against_a_stored_compare_takes_one_of_its_two_arms(tmp: string)
+  local root = project(tmp)
+  local out, code = run(root, { "--bench", "--against", old_cosmic(tmp), "--rounds", "6", "--target-ms", "1",
     "tally_test.tl" })
   assert(code == 0, out)
   local compared = assert(out:match("kept round (bench%-%d+) in"), out)

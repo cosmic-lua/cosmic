@@ -554,7 +554,10 @@ they run `docker`, found on `PATH`, from `GITHUB_WORKSPACE`, record no
 operations and need no `RUNNER_TEMP` state. `image-build` builds
 `ci/images/$IMAGE` for `ARCH` as `ghcr.io/<GITHUB_REPOSITORY>-ci-<IMAGE>:<GITHUB_SHA>-<ARCH>`, lowercase,
 with `UBUNTU_SNAPSHOT` as a build argument, and pushes it when `PUBLISH` is
-`true`. `image-publish` logs in to GHCR as `GITHUB_ACTOR` with `TOKEN` on
+`true`. A docker run of it that fails is made again after 30 seconds and once
+more after 120, unless 15 minutes would have passed since `image-build`
+began; one that still runs at 18 is ended (the job's limit is 20).
+`image-publish` logs in to GHCR as `GITHUB_ACTOR` with `TOKEN` on
 the login's stdin (and in no argument, message or docker environment),
 joins each of `ARCHES` (blank-separated) under `<SOURCE_COMMIT>`, the commit
 of the ci-images run that built them, prints the
