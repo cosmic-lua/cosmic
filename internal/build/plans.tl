@@ -352,7 +352,8 @@ end
 --- What makes the compile's key of each module of `known`: a digest of its own source, of what it reads of each module it
 --- requires ([`internal.build.compile_reads`]), of its file and of the compiler `tool`. A compile reads of a module it
 --- requires only what the names it writes lead to, so an edit to another of its functions, or to a body, compiles that
---- module again and not every module above it. A test's verdict runs the bodies, so the graph key stays by the sources.
+--- module again and not every module above it. Of modules that require one another it reads the whole of each. A test's
+--- verdict runs the bodies, so the graph key stays by the sources.
 ---
 --- A module's own compile is keyed by where it stands ([`standing_in`]) as well as its import path. Only this key holds that: a
 --- dependency's decides nothing of this compile.
@@ -419,8 +420,12 @@ end
 --- [`graph_of`] joins them, with their digest, and the nodes it leads to.
 local record Fragment
   text: string
+  --- Of `text` and `staged`.
   digest: string
   children: {string}
+  --- The modules there are that a stage of a template of the source names ([`ShapeKey.reads`]): its compile reads them,
+  --- required or not, and no graph holds that it does.
+  staged: {string}
 end
 
 --- `a < b` over bytes, which orders strings as `table.sort` does with none.
@@ -465,8 +470,15 @@ local function fragments_in(known: Graph):
         end
       end
     end
+    local staged: mut {string} = {}
+    for name in (("\n" .. (dependency.reads or "")):match("\ns\t([^\n]*)") or ""):gmatch("[^\t]+") do
+      local child, child_trouble = known.resolve(name, name)
+      if child == nil and child_trouble ~= "" then return nil, child_trouble end
+      if child ~= nil then staged[#staged + 1] = name end
+    end
     local text_of = table.concat(sorted(lines), "\n\0\n")
-    local fragment: Fragment = { text = text_of, digest = Hash.hex_sha256(text_of), children = children }
+    local read = if #staged > 0 then text_of .. "\n\0\nstaged\n" .. table.concat(staged, "\n") else text_of end
+    local fragment: Fragment = { text = text_of, digest = Hash.hex_sha256(read), children = children, staged = staged }
     made[slot] = fragment
     return fragment, ""
   end
@@ -543,7 +555,8 @@ end
 --- is one an edge of a node it does reach has dropped, whose fragment names
 --- that edge. The lines sort as their fragments do because a slot's lines
 --- all start with it and a newline, which sorts below every byte a name
---- has, so that one slot that begins another has its lines first.
+--- has, so that one slot that begins another has its lines first. The modules that a
+--- template names are read too, and are in a fragment's `digest` alone.
 ---
 --- Nil, to be made by [`compute_keys`], where a name has a byte
 --- that does not hold to that, or the tree cannot be read as it reads it,
@@ -565,8 +578,10 @@ local function fast_keys(db: Database, modules: {Module}, tool: string): {string
       local fragment, _ = fragment_of(slot)
       if fragment == nil then return nil end
       made[slot] = fragment
-      for _, child in ipairs(fragment.children) do
-        if made[child] == nil then pending[#pending + 1] = child end
+      for _, list in ipairs({ fragment.children, fragment.staged }) do
+        for _, child in ipairs(list) do
+          if made[child] == nil then pending[#pending + 1] = child end
+        end
       end
     end
   end
@@ -585,10 +600,12 @@ local function fast_keys(db: Database, modules: {Module}, tool: string): {string
     local leading: mut {string:mut {string}} = {}
     local queue: mut {string} = {}
     for slot, fragment in pairs(made) do
-      for _, child in ipairs(fragment.children) do
-        local list = leading[child] or {}
-        leading[child] = list
-        list[#list + 1] = slot
+      for _, children in ipairs({ fragment.children, fragment.staged }) do
+        for _, child in ipairs(children) do
+          local list = leading[child] or {}
+          leading[child] = list
+          list[#list + 1] = slot
+        end
       end
       if digests[slot] ~= fragment.digest then
         affected[slot] = true

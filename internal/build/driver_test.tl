@@ -113,6 +113,78 @@ local function test_two_modules_that_require_each_others_types_are_lowered_which
   end
 end
 
+--- What a build of `files` that lowers `first` before the others says of the types of the locals of `use.tl`, then the errors of each module.
+local function said_from(files: {{string}}, first: string): string
+  local build = build_of(files)
+  build:lower({ first })
+  local out: mut {string} = {}
+  local used = assert(build:result("use", true))
+  for _, stat in ipairs(used.chunk.body.stats) do
+    if stat.kind == "Local" and stat.types[1] ~= nil then
+      local t = assert(assert(used.lowered).types[Ast.base(assert(stat.types[1])).id])
+      out[#out + 1] = Types.display(t)
+    end
+  end
+  for _, name in ipairs({ "a", "c", "use" }) do
+    out[#out + 1] = name .. ":" .. codes_of(assert(build:result(name, true)).declared)
+  end
+  return table.concat(out, " ")
+end
+
+--- An alias of one module of a circle is a type of the other whichever module is asked for first, and never one that names nothing.
+local function test_declaration_files_that_require_each_other_have_the_same_types_from_each_side()
+  local function files(a: string, c: string): {{string}}
+    return {
+      { "a.d.tl", "local type C = require(\"c\")\nlocal record A\n" .. a .. "end\nreturn A\n" },
+      { "c.d.tl", "local type A = require(\"a\")\nlocal record C\n" .. c .. "end\nreturn C\n" },
+      { "use.tl", "local type A = require(\"a\")\nlocal type C = require(\"c\")\nlocal x: A.T? = nil\nlocal y: C.T? = nil\nreturn 1\n" },
+    }
+  end
+  local cases: {{string}} = {
+    { "  type T = C.S\n  type S = string\n", "  type T = A.S\n  type S = integer\n", "integer? string? a: c: use:" },
+    -- Through an alias of its own module, and one with a type parameter.
+    { "  type T = C.T\n  type S<K> = {K}\n", "  type U = A.S<integer>\n  type T = {string: U}\n",
+      "{string: {integer}}? {string: {integer}}? a: c: use:" },
+    -- An alias that reaches itself with no array between is refused once, where the circle closes.
+    { "  type T = C.T\n", "  type T = A.T\n", "invalid invalid a: c:alias_cycle use:" },
+  }
+  for _, case in ipairs(cases) do
+    for _, first in ipairs({ "a", "c", "use" }) do
+      local said = said_from(files(case[1]!, case[2]!), first)
+      assert(said == case[3], "from " .. first .. ": " .. said)
+    end
+  end
+  -- A chain of aliases that goes from one module to the other and back is held to the length of one in a module.
+  local a_links: mut {string} = { "  type T = C.L1\n" }
+  local c_links: mut {string} = { "  type T = integer\n" }
+  for i = 1, 149 do
+    a_links[#a_links + 1] = ("  type L%d = C.L%d\n"):format(i, i + 1)
+    c_links[#c_links + 1] = ("  type L%d = A.L%d\n"):format(i, i)
+  end
+  c_links[#c_links + 1] = "  type L150 = integer\n"
+  local long = said_from(files(table.concat(a_links), table.concat(c_links)), "a")
+  assert(long:find("type_too_deep", 1, true) ~= nil, long)
+  -- One that reaches itself through an array is a type, though the array is in one module and the use in the other.
+  local recursive = files("  type T = string | {C.T}\n", "  type T = A.T\n")
+  local from_a = said_from(recursive, "a")
+  assert(from_a == said_from(recursive, "c") and from_a:find("a: c: use:", 1, true) ~= nil, from_a)
+end
+
+--- What a module of a circle returns may be a value of what another returns, and that of a third, whatever their names.
+local function test_what_the_modules_of_a_circle_return_is_found_through_one_another()
+  for _, names in ipairs({ { "a", "b", "c" }, { "c", "b", "a" }, { "b", "c", "a" } }) do
+    local x, y, z = names[1]!, names[2]!, names[3]!
+    local build = build_of({
+      { x .. ".tl", "local type M = require(\"" .. y .. "\")\nlocal x: M = { n = 1 }\nreturn x\n" },
+      { y .. ".tl", "local type M = require(\"" .. z .. "\")\nlocal x: M.R = { n = 1 }\nreturn x\n" },
+      { z .. ".d.tl", "local type X = require(\"" .. x .. "\")\nlocal record Z\n  record R\n    n: integer\n  end\n  x: X\nend\nreturn Z\n" },
+      { "use.tl", "local type X = require(\"" .. x .. "\")\nlocal v: X = { n = 1 }\nreturn v\n" },
+    })
+    local errors = codes_of(assert(build:result("use", true)).errors)
+    assert(errors == "", table.concat(names, " ") .. ": " .. errors)
+  end
+end
+
 local function test_a_binding_of_c_is_typed_invalid_and_reported_where_it_is_used()
   local build = build_of({ { "m.tl", "local sys = require(\"cosmic.sys\")\nlocal n: integer = sys.getpid()\nreturn n\n" } })
   local result = assert(build:result("m", true))
