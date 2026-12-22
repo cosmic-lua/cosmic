@@ -1607,9 +1607,9 @@ end
 local function test_compare_numbers_is_exact()
   -- Each above the one before.
   local ascending: {string} = { "-1e999999999999999999999", "-18446744073709551617", "-18446744073709551616.5",
-    "-18446744073709551616", "-1", "-0.1", "-1e-400", "0", "1e-999999999999999999999", "1e-401", "0.09", "0.1", "0.10000000000000000001",
+    "-18446744073709551616", "-1", "-0.1", "-1e-400", "0", "1e-999999999999999999999", "1e-999999999999999999", "1e-401", "0.09", "0.1", "0.10000000000000000001",
     "1", "10", "9223372036854775808", "18446744073709551616", "18446744073709551617", "1e400", "1.5e400",
-    "1e999999999999999999999" }
+    "1e999999999999999999", "1e999999999999999999999" }
   for i, a in ipairs(ascending) do
     for j, b in ipairs(ascending) do
       local want = if i < j then -1 elseif i > j then 1 else 0 end
@@ -1619,6 +1619,15 @@ local function test_compare_numbers_is_exact()
   for _, pair in ipairs({ { "0", "-0.00e5" }, { "1e3", "1000" }, { "0.0012", "12e-4" }, { "10.50", "1.05E+1" },
       { "100", "1e2" }, { "0.0001e4", "1" } }) do
     assert(Json.compare_numbers(spelled(pair[1]!), spelled(pair[2]!)) == 0, pair[1])
+  end
+  -- An exponent of 19 digits or more is read as 10^18, on each side of what 63 and 64 bits hold.
+  for _, exponent in ipairs({ "1000000000000000000", "9223372036854775807", "9223372036854775808",
+      "9999999999999999999", "18446744073709551616", "99999999999999999999" }) do
+    assert(Json.compare_numbers(spelled("1e" .. exponent), spelled("1e5")) == 1, exponent)
+    assert(Json.compare_numbers(spelled("-1e" .. exponent), spelled("1")) == -1, exponent)
+    assert(Json.compare_numbers(spelled("1e-" .. exponent), spelled("1e-5")) == -1, exponent)
+    assert(Json.compare_numbers(spelled("1e-" .. exponent), spelled("0")) == 1, exponent)
+    assert(Json.compare_numbers(spelled("1e" .. exponent), spelled("1e1000000000000000000")) == 0, exponent)
   end
   assert(Json.compare_numbers(math.mininteger, spelled("-9223372036854775808")) == 0)
   assert(Json.compare_numbers(math.maxinteger, spelled("9223372036854775808")) == -1)

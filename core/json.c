@@ -3303,8 +3303,10 @@ static struct decimal decimal_of (const char *s, size_t n) {
     const char *c = mark + 1;
     bool below = *c == '-';
     if (*c == '-' || *c == '+') c++;
-    for (; c < d.end && exponent < MOST_EXPONENT; c++) exponent = exponent * 10 + (*c - '0');
-    if (exponent > MOST_EXPONENT) exponent = MOST_EXPONENT;
+    /* Under 10^18 there is room for one digit more: 10^19 - 1 fits. */
+    uint64_t size = 0;
+    for (; c < d.end && size < (uint64_t)MOST_EXPONENT; c++) size = size * 10 + (uint64_t)(*c - '0');
+    exponent = size > (uint64_t)MOST_EXPONENT ? MOST_EXPONENT : (int64_t)size;
     if (below) exponent = -exponent;
   }
   d.end = mark;

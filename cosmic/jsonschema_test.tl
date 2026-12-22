@@ -116,6 +116,7 @@ local function test_a_message_shows_the_start_of_a_value()
   assert(said(("é"):rep(500000)) == '"' .. ("é"):rep(18) .. "...")
   assert(said({ b = Json.array({ 1, "x", Json.null, true }), a = 1.5 }) == '{"a":1.5,"b":[...]}')
   assert(said(Json.array({ 1, "x", Json.null, true, { a = 1 } })) == '[1,"x",null,true,{...}]')
+  assert(said(Json.array({ Json.array(), decoded("{}"), { { 1, 2 }, { 3 } } })) == '[[],{},[...]]')
   assert(said(Json.array({})) == "[]")
   local long: mut {Json.Value} = {}
   local wide: mut {string: Json.Value} = {}
@@ -135,6 +136,15 @@ local function test_dividing_a_long_number_is_bounded()
   local s = schema_of('{"anyOf":[' .. (branch .. ","):rep(199) .. branch .. "]}")
   local ok, why = s:check(number("1" .. ("0"):rep(100000)))
   assert(not ok and assert(why).message:find("the check took more than", 1, true) ~= nil, tostring(why))
+end
+
+--- So do those of a long number each time it is compared, and one read alone is within what a check may take.
+local function test_comparing_a_long_number_is_bounded()
+  local long = number("1" .. ("0"):rep(1000000))
+  local s = schema_of('{"enum":[' .. ("1e99,"):rep(999) .. "1e99]}")
+  local ok, why = s:check(long)
+  assert(not ok and assert(why).message:find("the check took more than", 1, true) ~= nil, tostring(why))
+  assert(schema_of('{"minimum":5,"multipleOf":8,"type":"integer"}'):check(long))
 end
 
 local function test_strings_numbers_and_arrays()

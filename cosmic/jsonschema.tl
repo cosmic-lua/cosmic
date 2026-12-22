@@ -40,7 +40,8 @@
 --- A failure's `path` is the JSON Pointer of the value that broke the schema ("" for the whole value, "/n" above),
 --- and its message says what is wrong and which keyword says so. A value nested past 64 levels, or a `$ref` that
 --- leads back to itself without reading into the value, fails rather than recurse for good. So does a check past
---- 200000 steps, the most a schema whose `anyOf` or `$ref` branch on each other is given. Either fails the whole
+--- 200000 steps, the most a schema whose `anyOf` or `$ref` branch on each other is given; a number of thousands of
+--- digits takes more than one each time it is compared or divided. Either fails the whole
 --- check: a schema under `not`, `if`, `oneOf` or `contains` that ran out is not taken as one that does not match.
 --- Only another branch of an `anyOf` that matches makes up for one that nested too deep. A schema of more than 10000
 --- parts is refused.
@@ -67,8 +68,8 @@ end
 --- How deep a value, or a chain of `$ref`, is followed.
 local MAX_DEPTH <const> = 64
 
---- The most steps one check takes (a schema visited at a place, or two values compared), so a schema whose
---- `anyOf` or `$ref` branch on each other ends rather than run for an exponential time.
+--- The most steps one check takes (a schema visited at a place, or two values compared, and more for a number of many
+--- digits), so a schema whose `anyOf` or `$ref` branch on each other ends rather than run for an exponential time.
 local MAX_STEPS <const> = 200000
 
 --- The most schemas one compile reads.
@@ -221,6 +222,14 @@ local function read(v: Json.Value): string, {Json.Value}?, {string: Json.Value}?
   return "object", nil, nil
 end
 
+--- The steps that reading or comparing `v` alone counts: one, and one more for each 1024 digits of a long number, all
+--- of which are read.
+local function cost_of(v: Json.Value): integer
+  local big = Json.as_number(v)
+  if big == nil then return 1 end
+  return 1 + #tostring(big) // 1024
+end
+
 --- The kind of JSON value `v` is, as [`read`] says it.
 local function kind_of(v: Json.Value): string
   local kind = read(v)
@@ -259,7 +268,7 @@ end
 
 --- Whether `a` and `b` are the same JSON value: numbers by value, arrays by order, objects by their members.
 function S.equal(build: Build, a: Json.Value, b: Json.Value, depth: integer): boolean
-  build.steps = build.steps + 1
+  build.steps = build.steps + cost_of(a) + cost_of(b)
   if depth > MAX_DEPTH then return false end
   local ka, a_items, a_members = read(a)
   local kb, b_items, b_members = read(b)
@@ -741,8 +750,8 @@ local function whole_multiple(text: string, m: integer): boolean
   return rest == 0
 end
 
---- Whether `v` is a multiple of `m`: exact for whole numbers and a [`Json.Number`] by a whole `m`, and for the rest within the rounding of the
---- quotient, so 0.3 is a multiple of 0.1 while 1e-10 is not one of 1; a quotient past 2^53 has no exact whole part
+--- Whether `v` is a multiple of `m`: exact for integers and a [`Json.Number`] by a whole `m`, and for the rest within
+--- the rounding of the quotient, so 0.3 is a multiple of 0.1 while 1e-10 is not one of 1; a quotient past 2^53 has no exact whole part
 --- to test, and is not one.
 local function multiple(build: Build, v: number | Json.Number, m: number): boolean
   local mi = math.tointeger(m)
@@ -755,7 +764,7 @@ local function multiple(build: Build, v: number | Json.Number, m: number): boole
     local text = tostring(v)
     if mi ~= nil then
       -- Every digit is read, which a long number would do for one step in each of many branches.
-      build.steps = build.steps + #text // 4
+      build.steps = build.steps + #text // 16
       return names_an_integer(text) and whole_multiple(text, mi)
     end
     n = assert(tonumber(text), "a JSON number is one to Lua")
@@ -769,7 +778,7 @@ end
 --- The failure of a check past [`MAX_STEPS`].
 local function too_long(build: Build, at: integer): Failure
   return refuse(build, at, "the check took more than " .. String.counted(MAX_STEPS, "step") ..
-      ": the schema's anyOf, oneOf or $ref branch on each other past what is checked")
+      ": the schema's anyOf, oneOf or $ref branch on each other, or its numbers are longer, past what is checked")
 end
 
 --- The failure of a check that ran out of levels or steps, or nil. One that did has judged nothing, and is not to be
@@ -820,8 +829,8 @@ local function start_of(s: string): string
   return cut(s, MOST_SHOWN + 3)
 end
 
---- The JSON of `v`, one longer than [`MOST_SHOWN`] bytes left off past them, and a container as `[...]` or `{...}`: it is
---- not read, since it may be large. Nil for a string that is not UTF-8.
+--- The JSON of `v`, one longer than [`MOST_SHOWN`] bytes left off past them, and a container that is not empty as `[...]` or
+--- `{...}`: its members are not read, since they may be many. Nil for a string that is not UTF-8.
 local function spell(v: Json.Value): string?
   if v is string then
     local text, _ = Json.encode(start_of(v))
@@ -833,7 +842,9 @@ local function spell(v: Json.Value): string?
     local text, _ = Json.encode(v)
     return text
   end
-  return if Json.is_array(v) then "[...]" else "{...}" end
+  local _, items, members = read(v)
+  if items ~= nil then return if #items == 0 then "[]" else "[...]" end end
+  return if members ~= nil and next(members) == nil then "{}" else "{...}" end
 end
 
 --- `v` as the schema prints it in a message: its JSON, cut where it is long, with the containers inside it left out and an
@@ -884,7 +895,7 @@ function S.check(build: Build, node: Node, v: Json.Value, at: integer, depth: in
     build.too_deep = why
     return why
   end
-  build.steps = build.steps + 1
+  build.steps = build.steps + cost_of(v)
   if build.steps > MAX_STEPS then return too_long(build, at) end
   local always = node.always
   if always ~= nil then
@@ -909,6 +920,7 @@ function S.check(build: Build, node: Node, v: Json.Value, at: integer, depth: in
         found = true
         break
       end
+      if build.steps > MAX_STEPS then return too_long(build, at) end
     end
     if not found then
       return refuse(build, at, shown(v) .. " is not one of the values enum allows")
