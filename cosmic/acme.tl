@@ -470,7 +470,7 @@ end
 --- `text`, which the server sent where the protocol has a word: as it is
 --- where it is a short one, else quoted.
 local function word(text: string): string
-  return if #text <= 40 and text:find("^%w+$") ~= nil then text else quoted(text) end
+  return if #text <= 40 and text:find("^%w+$") ~= nil then text else quoted.line(text) end
 end
 
 --- The why of a response that is not what was asked: its problem
@@ -481,7 +481,7 @@ local function problem(body: Http.Body, doing: string): Failure
     local kind = field(object, "type"):gsub("^urn:ietf:params:acme:error:", "")
     local detail = field(object, "detail")
     return Failure.new(("acme: %s: %s (HTTP %d): %s"):format(doing, word(kind), body.status,
-      quoted(detail)))
+      quoted.line(detail)))
   end
   return Failure.new(("acme: %s: HTTP %d"):format(doing, body.status))
 end
@@ -582,7 +582,7 @@ local function read_authorization(thumbprint: string, url: string,
   local kind = if identifier ~= nil then field(identifier, "type") else "" end
   local domain = if identifier ~= nil then field(identifier, "value") else "" end
   if kind ~= "dns" or domain:sub(1, 2) == "*." or not valid_name(domain) then
-    return nil, Failure.new(("acme: the authorization at %s is not for a DNS name"):format(quoted(url)))
+    return nil, Failure.new(("acme: the authorization at %s is not for a DNS name"):format(quoted.line(url)))
   end
   local challenges: mut {Acme.Challenge} = {}
   for _, challenge in ipairs(objects_at(object, "challenges")) do
@@ -608,7 +608,7 @@ end
 
 --- The why of a request to `url` refused for not being https.
 local function not_https(doing: string, url: string): Failure
-  return Failure.new(("acme: %s: %s is not an https URL"):format(doing, quoted(url)))
+  return Failure.new(("acme: %s: %s is not an https URL"):format(doing, quoted.line(url)))
 end
 
 --- What [`leaf_of`] reads of a certificate.
@@ -692,8 +692,8 @@ local function leaf_matches(chain: string, key: Key.Secret, names: {string}): (t
   end
   local got, asked = table.concat(set_of(leaf.names), " "), table.concat(set_of(names), " ")
   if got ~= asked then
-    return nil, Failure.new(("acme: the issued certificate names %s, not the names asked for, %s"):format(quoted(got),
-      quoted(asked)))
+    return nil, Failure.new(("acme: the issued certificate names %s, not the names asked for, %s"):format(quoted.line(got),
+      quoted.line(asked)))
   end
   return true
 end
@@ -998,7 +998,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
         local again, trouble = paused(w, started, body, "poll")
         if again == nil then return nil, trouble end
         if not again then
-          return nil, Failure.new(("acme: %s is still %s after the wait"):format(quoted(url), word(status)))
+          return nil, Failure.new(("acme: %s is still %s after the wait"):format(quoted.line(url), word(status)))
         end
       end
     end,
@@ -1093,7 +1093,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
             if settled ~= nil then
               for _, challenge in ipairs(settled.challenges) do
                 if challenge.type == kind then
-                  detail = if challenge.error ~= "" then quoted(challenge.error) else word(challenge.status) end
+                  detail = if challenge.error ~= "" then quoted.line(challenge.error) else word(challenge.status) end
                 end
               end
             end

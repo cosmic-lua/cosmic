@@ -1,12 +1,15 @@
 --- Text a peer sent, quoted for a failure's message.
 
+local record quoted
+end
+
 --- `text` in double quotes on one line, cut to 400 bytes and "..."
 --- where it is longer: a failure goes to logs and terminals, so no byte
 --- of it ends the line or starts a terminal's control sequence. Each control
 --- character is an escape, and so are U+0080 to U+009F, the line
 --- separators and the marks that turn the direction of the text around
 --- them, and every byte past ASCII where `text` is not UTF-8.
-local function quoted(text: string): string
+function quoted.line(text: string): string
   local cut = text
   if #text > 400 then
     local last = 400
