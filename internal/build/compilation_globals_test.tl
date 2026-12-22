@@ -14,14 +14,14 @@ local REFUSED <const> = ": a global is not allowed in a cosmic build: it reaches
   "`require` it"
 
 --- What the grammar says of a `global`, and of a `function f()` that no local `f` is in scope for.
-local GLOBAL <const> = ": `global` declares a global, which only a declaration file does (global_in_program): write " ..
-  "`local`; a program's globals are exactly the ones a declaration file (`.d.tl`) declares"
+local GLOBAL <const> = ": `global` declares a global, which a program may not (global_in_program): write `local`; " ..
+  "a module shares a value by returning it for others to `require`"
 --- How what the checker says of the text with `local` for a `global` begins, after the refusal.
 local REPAIRED <const> = "\nmain.tl: with `local` written for `global`, as the fix says, the checker refuses this too\n"
 --- What the grammar says of a `function NAME()` that declares a global.
 local function bare(name: string): string
   return ": `function " .. name .. "(...)` declares a global (bare_function): write `local function " .. name ..
-    "(...)`; a program's globals are the ones a declaration file declares"
+    "(...)`; a module shares a function by returning it for others to `require`"
 end
 
 --- Compiles the project of `files` (filename -> source) under `tmp/<case>`: the result, or nil and what the build

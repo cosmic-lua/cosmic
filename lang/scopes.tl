@@ -1540,13 +1540,12 @@ local function unknown_errors()
       other = place_of(later.declared)
     elseif u.what == "assigned" then
       msg = quoted(name) .. " is assigned but declared nowhere"
-      fix = hint .. "declare it with `local " .. name .. " = ...` above this assignment; a program has no " ..
-        "globals except the ones a declaration file declares"
+      fix = hint .. "declare it with `local " .. name .. " = ...` above this assignment; a program declares no " ..
+        "globals of its own"
     else
       msg = quoted(name) .. " is not declared"
       fix = hint .. "declare it with `local " .. name .. " = ...` above this use, or require its module with " ..
-        "`local " .. name .. " = require(\"...\")`; a program has no globals except the ones a declaration " ..
-        "file declares"
+        "`local " .. name .. " = require(\"...\")`; a program declares no globals of its own"
     end
     report(code, u.token, msg, fix, other)
   end

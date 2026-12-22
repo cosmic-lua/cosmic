@@ -2263,7 +2263,7 @@ local function parse_local(): Ast.Stat
   local scope: Ast.Scope = if S.text == "global" then "global" else "local" end
   advance()
   if scope == "global" and not S.decl then
-    report("global_in_program", first, "`global` declares a global, which only a declaration file does")
+    report("global_in_program", first, "`global` declares a global, which a program may not")
   end
   if S.text == "function" and scope == "local" then
     local ffirst = S.pos
@@ -2376,7 +2376,8 @@ local function parse_function_statement(): Ast.Stat
       fix)
   elseif #path == 1 then
     report("bare_function", first, "`function " .. joined .. "(...)` declares a global",
-      "write `local function " .. joined .. "(...)`; a program's globals are the ones a declaration file declares")
+      "write `local function " .. joined .. "(...)`; a module shares a function by returning it for " ..
+        "others to `require`")
   elseif #path > 2 then
     local parts: mut {string} = {}
     for i, n in ipairs(path) do
@@ -2873,7 +2874,7 @@ parse_statement = function(): Ast.Stat
     stat = handler()
   elseif S.kind == "identifier" and DECL_WORD[S.text] == true and peek_kind(1) == "identifier" then
     report("bare_declaration", first, "`" .. S.text .. " " .. peek_text(1) .. "` declares a type that nothing scopes",
-      "write `local " .. S.text .. " " .. peek_text(1) .. "`; a declaration file writes `global`")
+      "write `local " .. S.text .. " " .. peek_text(1) .. "`; a module shares a type by returning it for others to `require`")
     stat = parse_typedecl(first, nil)
   elseif S.kind == "identifier" or S.text == "(" or (S.kind == "keyword" and RESERVED_NAME[S.text] == true) then
     stat = parse_expression_statement()
