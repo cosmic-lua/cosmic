@@ -62,7 +62,7 @@ local function fuzz_a_server_takes_any_client(): Fuzz.Target
           date = function(): string return "Mon, 21 Dec 2026 00:00:00 GMT" end,
           idle = function(_: boolean) end,
           started = function(_: function()) end,
-          max_streams = 4, head_bytes = 4096, max_headers = 20,
+          max_streams = 4, head_bytes = 4096, max_headers = 20, line_bytes = 1024,
           timeout_ns = Clock.seconds(1), idle_ns = Clock.seconds(1), body_ns = Clock.seconds(1),
         })
         ended = true
