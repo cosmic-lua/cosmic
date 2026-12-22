@@ -140,7 +140,7 @@ local function test_a_refused_connection_fails_as_outside_a_run()
 end
 
 --- A connection the server resets (SO_LINGER 0) after reading the request
---- fails with curl's "Recv failure" and the errno's words from cosmic's
+--- fails with the errno's words from cosmic's
 --- own table (patch/curl/), musl's, which are the same on Linux and macOS.
 --- The server is a raw socket, whose descriptor the test owns to reset.
 local function test_a_reset_connection_fails_with_the_same_words_on_every_os()
@@ -160,7 +160,7 @@ local function test_a_reset_connection_fails_with_the_same_words_on_every_os()
       assert(raw.reset_on_close(accepted:fd()))
     end)
     local response, why = Http.open("http://127.0.0.1:" .. tostring(port) .. "/", { timeout_ns = WAIT })
-    assert(response == nil and tostring(why) == "Recv failure: Connection reset by peer", tostring(why))
+    assert(response == nil and tostring(why):find(": Connection reset by peer$") ~= nil, tostring(why))
     assert(serving:join())
   end)
 end

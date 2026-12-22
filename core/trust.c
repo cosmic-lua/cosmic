@@ -489,6 +489,16 @@ bool cosmic_roots_distrust (X509_STORE_CTX *ctx, struct cosmic_distrust_note *no
   return true;
 }
 
+void cosmic_roots_note (X509_STORE_CTX *ctx, struct cosmic_distrust_note *note) {
+  STACK_OF(X509) *chain = X509_STORE_CTX_get0_chain(ctx);
+  size_t length = chain != NULL ? sk_X509_num(chain) : 0;
+  if (length == 0) return;
+  const struct distrusted *top = distrusted_of(sk_X509_value(chain, length - 1));
+  for (size_t i = length; i-- > 0;) {
+    (void)distrust_verdict(sk_X509_value(chain, i), (int)i, top, note);
+  }
+}
+
 const char *cosmic_trust_ready (lua_State *L) {
   if (roots_ready) return NULL;
   return load_roots(L);

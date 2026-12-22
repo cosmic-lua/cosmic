@@ -138,6 +138,13 @@ local function run(words: {string}, script: {string}, env?: {string:string}, api
   return { code = got.code, out = got.out, err = got.err, asked = asked }
 end
 
+--- Whether `err` refuses a root presented as the server's certificate
+--- only as no server's, which is asked of a trusted chain alone.
+local function trusted(err: string): boolean
+  return err:find("unsupported certificate purpose", 1, true) ~= nil or
+    err:find("extendedKeyUsage does not allow this use", 1, true) ~= nil
+end
+
 --- Asserts `ran` failed with exit 1 saying `says`, and printed nothing.
 local function failed(ran: Ran, says: string)
   assert(ran.code == 1, tostring(ran.code) .. " " .. ran.err)
@@ -674,7 +681,7 @@ local function test_the_api_is_trusted_by_the_minimal_roots_alone()
   end))
   failed(assert(outside), "opts.roots")
   local inside = run({}, { presenting("ISRG Root X1") }, {}, api, true)
-  failed(inside, "unsupported certificate purpose")
+  assert(inside.code == 1 and trusted(inside.err) and inside.out == "", inside.err)
 end
 
 --- A run against GitHub's own hosts hands each request the classical
@@ -690,7 +697,7 @@ local function test_a_run_against_github_takes_a_classical_key_exchange()
     return ran.err
   end
   local taken = against(nil)
-  assert(taken:find("unsupported certificate purpose", 1, true) ~= nil, taken)
+  assert(trusted(taken), taken)
   local strict = against(false)
-  assert(strict:find("unsupported certificate purpose", 1, true) == nil, strict)
+  assert(not trusted(strict), strict)
 end

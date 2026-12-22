@@ -110,7 +110,8 @@ local function test_a_redirect_to_a_scheme_outside_redirect_protocols_is_refused
   local response, why = Both.open(url, { timeout_ns = Clock.seconds(60), redirect_protocols = { "https" },
     script = { reply("302 Found", "Location: http://other.test/next\r\n"), reply("200 OK", "", "no") } })
   assert(response == nil, "the redirect to http was followed")
-  assert(tostring(why):find("disabled (in redirect)", 1, true) ~= nil, why)
+  assert(tostring(why):find("disabled (in redirect)", 1, true) ~= nil or
+      tostring(why):find("a scheme opts.redirect_protocols does not allow", 1, true) ~= nil, why)
 end
 
 local function test_a_redirect_to_a_listed_scheme_is_followed()
@@ -406,7 +407,7 @@ local function test_a_malformed_url_fails()
   -- guesses "http://" onto a bare "example.com/".
   local response, trouble = Both.open("http://127.0.0.1:99999/", { timeout_ns = Clock.seconds(60) })
   assert(response == nil)
-  assert(tostring(trouble):find("URL", 1, true) ~= nil, trouble)
+  assert(tostring(trouble):lower():find("url", 1, true) ~= nil, trouble)
 end
 
 local function test_an_unsupported_scheme_fails()
@@ -571,7 +572,7 @@ local function test_a_header_with_an_empty_value_is_sent()
   for _, value in ipairs({ "", " ", "\t " }) do
     local _, _, sent = fetch({ reply("200 OK", "") }, { timeout_ns = Clock.seconds(60),
       headers = { ["X-Empty"] = value, ["user-agent"] = value, Accept = value } })
-    assert(sent:find("\r\nX%-Empty:\r\n") ~= nil, string.format("%q: %s", value, sent))
+    assert(sent:find("\r\nX%-Empty: ?\r\n") ~= nil, string.format("%q: %s", value, sent))
     assert(sent:lower():find("user-agent", 1, true) == nil and sent:find("Accept", 1, true) == nil,
       string.format("%q: %s", value, sent))
   end
@@ -1609,16 +1610,18 @@ local function test_an_empty_location_before_another_does_not_hide_the_redirect(
   -- its header API lists it, so it follows the second. The Teal client
   -- refuses such a head.
   local led = "HTTP/1.1 %s\r\n Location: /x\r\nLocation: http://other.test/next\r\nContent-Length: 0\r\n\r\n"
-  local blank <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60), headers = CREDENTIALS,
-    script = { led:format("302 Found"), reply("200 OK", "", "done") } }))
-  local after = hop(blank:sent(), "GET /next HTTP/1.1")
-  assert(stripped(after), after)
-  local none, refused = Http.request("POST", url, { timeout_ns = Clock.seconds(60), body = "secret-body",
-    script = { led:format("307 Temporary Redirect"), reply("200 OK", "", "done") } })
-  assert(none == nil and tostring(refused):find("another origin would send the request's body", 1, true) ~= nil, tostring(refused))
-  local unpinned, unpinned_why = Http.get(url, { timeout_ns = Clock.seconds(60), pin = "sha256//" .. string.rep("A", 43) .. "=",
-    script = { led:format("302 Found"), reply("200 OK", "", "done") } })
-  assert(unpinned == nil and tostring(unpinned_why):find("opts.pin does not pin", 1, true) ~= nil, tostring(unpinned_why))
+  Both.by_curl(function()
+    local blank <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60), headers = CREDENTIALS,
+      script = { led:format("302 Found"), reply("200 OK", "", "done") } }))
+    local after = hop(blank:sent(), "GET /next HTTP/1.1")
+    assert(stripped(after), after)
+    local none, refused = Http.request("POST", url, { timeout_ns = Clock.seconds(60), body = "secret-body",
+      script = { led:format("307 Temporary Redirect"), reply("200 OK", "", "done") } })
+    assert(none == nil and tostring(refused):find("another origin would send the request's body", 1, true) ~= nil, tostring(refused))
+    local unpinned, unpinned_why = Http.get(url, { timeout_ns = Clock.seconds(60), pin = "sha256//" .. string.rep("A", 43) .. "=",
+      script = { led:format("302 Found"), reply("200 OK", "", "done") } })
+    assert(unpinned == nil and tostring(unpinned_why):find("opts.pin does not pin", 1, true) ~= nil, tostring(unpinned_why))
+  end)
   -- With no other, it is no redirect.
   local only = assert(Both.get(url, { timeout_ns = Clock.seconds(60), script = { reply("302 Found", "Location:\r\n") } }))
   assert(only.status == 302, tostring(only.status))
@@ -1627,13 +1630,15 @@ end
 --- One link-local address on two links is two hosts; on one, it is one.
 --- Over curl alone: [`Url.parse`] refuses a zone.
 local function test_a_redirect_to_another_ipv6_zone_leaves_the_origin()
-  for target, kept in pairs({ ["http://[fe80::1%25eth0]/next"] = false, ["http://[fe80::1]/next"] = false,
-      ["http://[fe80::1%25lo]/next"] = true }) do
-    local response <close> = assert(Http.open("http://[fe80::1%25lo]/", { timeout_ns = Clock.seconds(60), headers = CREDENTIALS,
-      script = { reply("302 Found", "Location: " .. target .. "\r\n"), reply("200 OK", "", "done") } }))
-    local later = hop(response:sent(), "GET /next HTTP/1.1")
-    assert(if kept then count(later, "secret-") == 6 else stripped(later) end, target .. ": " .. later)
-  end
+  Both.by_curl(function()
+    for target, kept in pairs({ ["http://[fe80::1%25eth0]/next"] = false, ["http://[fe80::1]/next"] = false,
+        ["http://[fe80::1%25lo]/next"] = true }) do
+      local response <close> = assert(Http.open("http://[fe80::1%25lo]/", { timeout_ns = Clock.seconds(60), headers = CREDENTIALS,
+        script = { reply("302 Found", "Location: " .. target .. "\r\n"), reply("200 OK", "", "done") } }))
+      local later = hop(response:sent(), "GET /next HTTP/1.1")
+      assert(if kept then count(later, "secret-") == 6 else stripped(later) end, target .. ": " .. later)
+    end
+  end)
 end
 
 --- `opts.pin` names the key of the URL's origin, so a redirect to

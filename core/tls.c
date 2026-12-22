@@ -449,7 +449,16 @@ static struct session *verifying (X509_STORE_CTX *store) {
 static int verified (int ok, X509_STORE_CTX *store) {
   struct session *s = verifying(store);
   if (!s->config->client) return s->config->required ? ok : 1;
-  if (!ok) return 0;
+  if (!ok) {
+    /* The library checks the name before it calls here for any
+     * certificate: what else is wrong with the chain is said too. */
+    int error = X509_STORE_CTX_get_error(store);
+    if (error == X509_V_ERR_HOSTNAME_MISMATCH ||
+        error == X509_V_ERR_IP_ADDRESS_MISMATCH) {
+      cosmic_roots_note(store, &s->note);
+    }
+    return 0;
+  }
   if (cosmic_roots_distrust(store, &s->note)) return 0;
   return 1;
 }

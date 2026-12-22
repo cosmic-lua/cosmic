@@ -30,6 +30,11 @@ struct cosmic_distrust_note {
  * refuses none. Defined in core/trust.c. */
 bool cosmic_roots_distrust (X509_STORE_CTX *ctx, struct cosmic_distrust_note *note);
 
+/* Writes to `note` what [`cosmic_roots_distrust`] would refuse of the
+ * whole chain of `ctx`, for a verification that failed before it was
+ * asked. It changes no verdict. */
+void cosmic_roots_note (X509_STORE_CTX *ctx, struct cosmic_distrust_note *note);
+
 /* The next CERTIFICATE block of `bio`, read strictly, as the trust
  * store reads DER: NULL for a certificate with bytes after it, or with an
  * extension AWS-LC cannot decode (decoded here, not left until a chain

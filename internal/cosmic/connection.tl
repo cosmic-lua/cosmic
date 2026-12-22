@@ -151,7 +151,8 @@ local class SocketConn is Duplex
   --- a close's) waits until its own records have gone, and any other
   --- (a read's, which a key update's answer may come of) only while
   --- more than [`OUTGOING_MOST`] bytes wait, so a peer that does not
-  --- read cannot make them grow without bound. False and why where the
+  --- read cannot make them grow without bound; but with no time to wait
+  --- over a socket's carrier it hands over what goes at once. False and why where the
   --- carrier's `write` failed, which is every write's after, or where
   --- a `whole` call's wait ended first.
   function flush(self, deadline: integer?, whole: boolean): boolean, string
@@ -165,6 +166,11 @@ local class SocketConn is Duplex
       local outgoing = self.outgoing
       outgoing[#outgoing + 1] = out
       self.queued = self.queued + #out
+    end
+    -- With no time to wait, only what the carrier takes at once goes: a
+    -- write of it cut short would fail every write after.
+    if not whole and not self.flushing and Clock.left(deadline) == 0 and carrier is SocketConn and carrier.carrier == nil then
+      return self:handed(carrier)
     end
     local target = self.queued
     while self.sent < target do
@@ -200,6 +206,30 @@ local class SocketConn is Duplex
     return true, ""
   end
 
+  --- Internal: hands `carrier` what it takes at once of the records
+  --- waiting; false and why where it failed.
+  function handed(self, carrier: SocketConn): boolean, string
+    if self.write_failure ~= "" then return false, self.write_failure end
+    while self:unsent() do
+      local chunk = table.concat(self.outgoing)
+      local took, why = carrier:offer(chunk, 1, #chunk)
+      if took == nil then
+        self.write_failure = why.message
+        return false, why.message
+      end
+      self.sent = self.sent + took
+      self.outgoing = if took < #chunk then { chunk:sub(took + 1) } else {} end
+      if took == 0 then break end
+    end
+    return true, ""
+  end
+
+  --- Internal: whether records of this connection's wait for its carrier
+  --- to take them.
+  function unsent(self): boolean
+    return self.sent < self.queued
+  end
+
   --- Internal: sends, at once and where the carrier takes them, the
   --- records a failed session wrote (its alert), so the peer is told
   --- why; the connection's failures are left as they were.
@@ -224,7 +254,11 @@ local class SocketConn is Duplex
       return waited(self.fd, stop == tls.WRITE, Clock.left(deadline))
     end
     local flushed, why = self:flush(deadline, false)
-    if not flushed then return false, why end
+    -- A peer that takes no more may have said why: a failed write leaves
+    -- reading be.
+    if not flushed and (stop ~= tls.READ or not self.open or self.write_failure == "") then
+      return false, why
+    end
     if stop ~= tls.READ then return true, "" end
     carrier:set_timeout(Clock.left(deadline))
     local data, failure = carrier:read()
@@ -244,15 +278,33 @@ local class SocketConn is Duplex
   --- Internal: writes what the connection takes at once of the bytes
   --- `from` to `to` of `data`, and says how many: 0 where none, until
   --- [`stirred`]. For a caller that is no task, and so writes and reads
-  --- in turns, over a socket alone. A failure is every write's after.
+  --- in turns, over a socket or a connection over one. Of the latter,
+  --- what it takes may wait here ([`unsent`]) for a later call, one of no
+  --- bytes too. A failure is every write's after.
   function offer(self, data: string, from: integer, to: integer): (integer) | (nil, Failure)
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
     local trouble: string
     local session = self.session
+    local carrier = self.carrier
+    if carrier ~= nil then
+      if not (carrier is SocketConn) then return nil, Failure.of_words(OUTSIDE) end
+      if session == nil then return carrier:offer(data, from, to) end
+      local ok, why = self:flush(deadline_of(0), false)
+      if not ok then return nil, Failure.of_words(why) end
+      if self:unsent() then return 0 end
+      to = math.min(to, from + WRITE_SLICE - 1)
+    end
+    if from > to then return 0 end
     if session ~= nil then
       local took, why, stop = session:write(data, from, to - from + 1)
-      if took ~= nil then return took end
+      if took ~= nil then
+        if carrier ~= nil then
+          local ok, unhanded = self:flush(deadline_of(0), false)
+          if not ok then return nil, Failure.of_words(unhanded) end
+        end
+        return took
+      end
       if stop ~= tls.FAILED and stop ~= tls.ENDED then return 0 end
       if stop == tls.FAILED then self:alert() end
       trouble = if stop == tls.ENDED then "tls: the peer ended the session" else why end
@@ -269,6 +321,11 @@ local class SocketConn is Duplex
   --- Internal: waits, at most `timeout_ns`, for the socket to have room
   --- to write or, with `reading`, bytes to read.
   function stirred(self, reading: boolean, timeout_ns: integer?): (true) | (nil, Failure)
+    local carrier = self.carrier
+    if carrier ~= nil then
+      if not (carrier is SocketConn) then return nil, Failure.of_words(OUTSIDE) end
+      return carrier:stirred(reading, timeout_ns)
+    end
     return Poll.wait(self.fd, if reading then sys.POLLIN | sys.POLLOUT else sys.POLLOUT end, timeout_ns)
   end
 

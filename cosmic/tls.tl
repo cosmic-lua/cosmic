@@ -477,6 +477,8 @@ local class Client
   verify: boolean
   --- Internal: the pins a server's key must be among; nil for none.
   pins?: {string: boolean}
+  --- Internal: whether every root the binary carries is trusted.
+  every: boolean
 
   --- Internal: a session of this client over the connected socket `fd`,
   --- or over memory where `fd` is false, asking for `server_name`; nil
@@ -503,7 +505,11 @@ local class Client
     if not self.verify or trouble:find("not correctly signed by the trusted CA", 1, true) == nil then
       return trouble
     end
-    return trouble .. "; the roots this client trusts do not include this peer's: opts.roots = \"mozilla\" " ..
+    if self.every then
+      return trouble .. "; the CA roots this binary carries may not include this peer's: opts.ca or $SSL_CERT_FILE names more " ..
+        "to trust, and `cosmic pack <this program> -o <copy> --refresh cacert` writes a copy with newer ones"
+    end
+    return trouble .. "; the roots this client trusts do not include this peer's: COSMIC_CA_ROOTS=mozilla or opts.roots = \"mozilla\" " ..
       "trusts every root this binary carries, and opts.ca or $SSL_CERT_FILE one more"
   end
 
@@ -571,19 +577,21 @@ function Tls.client(opts?: ClientOptions): (Client) | (nil, Failure)
   end
   local pins = pins_of(o.pin)
   local roots: string | boolean = false
+  local every = false
   if verify then
     -- Required here, so a program that only serves loads none of the
     -- trust store.
     local Trust = require("internal.cosmic.trust")
     local chosen, untold = Trust.chosen(o.roots, o.ca, "tls", 2)
     if untold ~= "" then return nil, Failure.new(untold) end
+    every = chosen == nil or chosen.all
     local pem, why = Trust.pem(chosen or Trust.everything(), "tls")
     if pem == nil then return nil, Failure.new(why) end
     roots = pem
   end
   local config, refused = raw.client(roots, alpn, o.identity, o.classical == true)
   if config == nil then return nil, Failure.new(refused) end
-  local client: Client = { config = config, verify = verify, pins = pins }
+  local client: Client = { config = config, verify = verify, pins = pins, every = every }
   return client
 end
 

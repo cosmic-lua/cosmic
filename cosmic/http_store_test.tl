@@ -38,11 +38,19 @@ end
 --- How AWS-LC refuses a trusted root a server presents as its own
 --- certificate: its key usage is a CA's, not a server's. The chain is
 --- checked for trust first, so this failure means the root was trusted.
-local NO_SERVER <const> = "unsupported certificate purpose"
+local NO_SERVER <const>: {string} = { "unsupported certificate purpose", "extendedKeyUsage does not allow this use" }
 
 --- How AWS-LC refuses a root the request does not trust, presented
 --- alone.
-local UNTRUSTED <const> = "self signed certificate"
+local UNTRUSTED <const>: {string} = { "self signed certificate", "not correctly signed by the trusted CA" }
+
+--- Whether `why` says any of `words`, curl's and [`cosmic.tls`]'s.
+local function says(why: any, words: {string}): boolean
+  for _, one in ipairs(words) do
+    if tostring(why):find(one, 1, true) ~= nil then return true end
+  end
+  return false
+end
 
 --- A root the binary's own database carries (`ca_roots`), as DER.
 local function carried_root(label: string): string
@@ -62,10 +70,10 @@ end
 local function test_an_https_peer_is_verified_against_the_carried_roots()
   local root = carried_root("ISRG Root X1")
   local _, trusted = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), classical = true, script = { first_flight(root) } })
-  assert(tostring(trusted):find(NO_SERVER, 1, true), trusted)
+  assert(says(trusted, NO_SERVER), trusted)
   local broken = root:sub(1, -2) .. string.char(String.byte_at(root, #root) ~ 1)
   local _, refused = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), classical = true, script = { first_flight(broken) }, roots = "mozilla" })
-  assert(tostring(refused):find(UNTRUSTED, 1, true), refused)
+  assert(says(refused, UNTRUSTED), refused)
   -- Trusting every root the binary carries, the carried roots may be what
   -- is stale: the failure says how to get newer ones.
   assert(tostring(refused):find("`cosmic pack <this program> -o <copy> --refresh cacert`", 1, true), refused)
@@ -100,7 +108,7 @@ local function verdict(der: string, opts: Http.OpenOptions, suite?: string): str
   local response, why = Http.open("https://cosmic.test/",
     { timeout_ns = Clock.seconds(60), classical = true, script = { first_flight(der, suite) }, roots = opts.roots, ca = opts.ca, pin = opts.pin })
   assert(response == nil, "a canned first flight completes no handshake")
-  if tostring(why):find(NO_SERVER, 1, true) ~= nil then
+  if says(why, NO_SERVER) then
     return "trusted"
   end
   return tostring(why)
@@ -129,12 +137,12 @@ local function test_minimal_roots_trust_only_their_own()
   local outside = carried_root(OUTSIDE)
   assert(verdict(listed, { timeout_ns = Clock.seconds(60), roots = "minimal" }) == "trusted")
   local refused = verdict(outside, { timeout_ns = Clock.seconds(60), roots = "minimal" })
-  assert(refused:find(UNTRUSTED, 1, true), refused)
+  assert(says(refused, UNTRUSTED), refused)
   assert(refused:find('opts.roots = "mozilla"', 1, true), refused)
   assert(not refused:find("cosmic pack", 1, true), refused)
   assert(verdict(listed, { timeout_ns = Clock.seconds(60) }) == "trusted")
   local default = verdict(outside, { timeout_ns = Clock.seconds(60) })
-  assert(default:find(UNTRUSTED, 1, true) ~= nil, default)
+  assert(says(default, UNTRUSTED), default)
   assert(verdict(outside, { timeout_ns = Clock.seconds(60), roots = "mozilla" }) == "trusted")
 end
 
@@ -147,7 +155,7 @@ local function test_roots_by_digest_trust_only_those()
   assert(verdict(outside, { timeout_ns = Clock.seconds(60), roots = { hex } }) == "trusted")
   assert(verdict(outside, { timeout_ns = Clock.seconds(60), roots = { colons } }) == "trusted")
   local refused = verdict(carried_root("ISRG Root X1"), { timeout_ns = Clock.seconds(60), roots = { hex } })
-  assert(refused:find(UNTRUSTED, 1, true), refused)
+  assert(says(refused, UNTRUSTED), refused)
 end
 
 --- `ca` is trusted besides the roots, and alone with `roots = "none"`,
@@ -160,7 +168,7 @@ local function test_ca_pins_a_certificate_in_code()
   assert(verdict(outside, { timeout_ns = Clock.seconds(60), roots = "none", ca = outside }) == "trusted")
   assert(verdict(outside, { timeout_ns = Clock.seconds(60), roots = "minimal", ca = pem(outside) }) == "trusted")
   local refused = verdict(listed, { timeout_ns = Clock.seconds(60), roots = "none", ca = pem(outside) })
-  assert(refused:find(UNTRUSTED, 1, true), refused)
+  assert(says(refused, UNTRUSTED), refused)
   local _, nothing = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), roots = "none" })
   assert(tostring(nothing):find("no CA roots to trust", 1, true), nothing)
   -- An empty list trusts none of the carried roots ($SSL_CERT_FILE's
@@ -305,7 +313,7 @@ local function test_a_pin_the_servers_key_does_not_hash_to_fails_the_request()
   local status, why = served(ca, { own })
   assert(status == 204, why)
   local refused_status, refused = served(ca, { other })
-  assert(refused_status == nil and refused:find("does not match pinned public key", 1, true) ~= nil, refused)
+  assert(refused_status == nil and says(refused, { "does not match pinned public key", "none of the pinned ones" }), refused)
   local either, either_why = served(ca, { other, own })
   assert(either == 204, either_why)
 end
@@ -324,12 +332,12 @@ local function test_a_real_leaf_completes_its_verification()
   local status, why = served(ca)
   assert(status == 204, why)
   local refused_status, refused = served(other)
-  assert(refused_status == nil and refused:find("unable to get local issuer certificate", 1, true) ~= nil, refused)
+  assert(refused_status == nil and says(refused, { "unable to get local issuer certificate", "not correctly signed by the trusted CA" }), refused)
   -- A flight's suite must fit the key of the certificate it presents:
   -- ca.pem's is P-256, so ECDHE-ECDSA.
   local ecdsa = "\192\44"
   local trusted = verdict(der_of(ca), { timeout_ns = Clock.seconds(60), roots = "none", ca = ca }, ecdsa)
   assert(trusted == "trusted", trusted)
   local untrusted = verdict(der_of(ca), { timeout_ns = Clock.seconds(60), roots = "none", ca = other }, ecdsa)
-  assert(untrusted:find(UNTRUSTED, 1, true) ~= nil, untrusted)
+  assert(says(untrusted, UNTRUSTED), untrusted)
 end
