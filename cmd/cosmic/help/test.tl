@@ -162,9 +162,9 @@ local command: Flags.Command = {
         "parameter, return value and record field write against its type's kind, run every " ..
         "test, and report the values that fail one; a parameter declared under cosmic/ also " ..
         "fails the test that passes it (COSMIC_TEST_CHECK_TYPES=1)" },
-    ["--mutate"] = { value = "file", about = "for each refusal of this Teal file (an `if` whose body is one " ..
+    ["--mutate"] = { value = "file", about = "for each refusal of this Teal file (an `if` or `elseif` whose body is one " ..
         "`return nil, ...`, `return false`, `error(...)` or return of a call named for a refusal), turn its " ..
-        "condition off, run the tests whose import closure holds the file (or the selectors) with --bail, and " ..
+        "condition off, run the tests that reach the file (or the selectors), nearest first, until one fails, and " ..
         "say on stdout whether a test caught it; `file:12,40` mutates those lines alone. It edits the file in " ..
         "place and puts it back. A comment line `-- mutation: redundant: <why>` or `-- mutation: race: <why>` " ..
         "above a refusal accepts its survival. Fails (status 1) where a refusal survives unaccepted, or an " ..

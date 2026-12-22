@@ -1,9 +1,18 @@
---- `cosmic test --mutate <file>`: which refusals of a module no test catches. A refusal is an `if COND then` whose body
---- is one statement that refuses: `return nil, ...`, `return false`, `error(...)`, or a return of a call whose name says
---- so (`refuse`, `fail`, `problem(`, `challenge`, `deny`). For each, the run writes the module with the condition turned
---- off (`if (COND) and false then`), runs the tests whose import closure holds the module (less, in cosmic's own tree,
---- the CI driver's fixtures, which `cosmic test` there does not run), with `--bail`, and puts the file back. A refusal is caught when a test fails, and survives when every test passes. The closure follows imports
---- alone: a test that reaches the module only through the program it starts ([`Test.cosmic`]) is chosen by naming it.
+--- `cosmic test --mutate <file>`: which refusals of a module no test catches. A refusal is an arm of an `if` statement
+--- (its `if` or an `elseif`) whose body is one statement that refuses: `return nil, ...`, `return false`, `error(...)`,
+--- or a return of a call whose name says so (`refuse`, `refusal`, `fail`, `problem`, `challenge`, `deny`). For each, the
+--- run writes the module with the condition turned off (`if (COND) and false then`), runs the tests chosen for the
+--- module with `--bail`, and puts the file back. A refusal is caught when a test fails, and survives when every test
+--- passes.
+---
+--- The tests are chosen in stages ([`mutate.chosen`]), and a mutant runs the next stage only where the one before let it
+--- through: the test modules that import the module themselves; those whose names share a word with its name; and the
+--- rest. A test module reaches the module by its imports, or, in cosmic's own tree, by starting the program, which holds
+--- it; those that only start the program are the last stage of all.
+---
+--- A stage is first run on the file as it is, when the first mutant reaches it; a module whose tests fail then can judge
+--- no mutant, so it is left out, and said. Tests named by hand are one stage, and must pass. In cosmic's own tree the
+--- CI driver's fixtures, which `cosmic test` there does not run, are never chosen.
 ---
 --- A mutant can lose a narrowing the lines after it need (`if x == nil then return nil, why end` before `x.field`), so
 --- the checker refuses it. In cosmic's own tree the run then marks each finding it was told of
@@ -16,15 +25,18 @@
 --- is told too, since its comment is then wrong.
 ---
 --- The file is written in place, in the tree the run is in, and put back after each mutant, and at the end of the run
---- whatever ends it but a kill. A run that was killed leaves a record in the build directory, and the next
---- `--mutate` run puts that file back first, where it still holds the mutant.
+--- whatever ends it but a kill. A run that was killed while the file held a mutant leaves a record in the build
+--- directory, and the next `--mutate` run puts that file back first, where it still holds the mutant. An edit of the
+--- file ends the run; no other file is watched, so leave the tree alone while it goes.
 
+local Ast = require("lang.ast")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Lexer = require("lang.lexer")
+local Parser = require("lang.parser")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
@@ -35,16 +47,19 @@ local log = logger.log
 local plural = require("internal.build.plural")
 local rebuild = require("internal.build.rebuild")
 local tree = require("internal.build.tree")
+-- Reads the source of each test module, for the policy it declares.
+local _ = require("internal.build.reads.all")
 
 local record mutate
   --- One refusal of a module.
   record Site
-    --- The line of its `if`.
+    --- The line of its `if` or `elseif`.
     line: integer
-    --- The line of its `end`: `line` itself where the refusal is one line.
-    last: integer
-    --- The `if` line as written.
+    --- That line as written.
     text: string
+    --- The byte its condition starts at, from 1, and the byte it ends at.
+    from: integer
+    to: integer
     --- Where a comment above it says it survives: "redundant" or "race".
     accepted?: string
     --- That comment's reason.
@@ -85,7 +100,7 @@ local record mutate
     file: string
     --- The lines to mutate, each a refusal's `if` line; nil for every refusal.
     lines?: {integer}
-    --- The tests to run, as `cosmic test` takes them; none for the test modules whose import closure holds the module.
+    --- The tests to run, as `cosmic test` takes them; none for those [`mutate.chosen`] finds.
     selectors: {string}
     --- Words passed on to each `cosmic test` (`--jobs 4`).
     passed: {string}
@@ -106,27 +121,39 @@ local record mutate
   end
 end
 
---- How each refusing statement may begin, as Lua patterns over the trimmed line.
-local REFUSING <const>: {string} = {
-  "^return nil%s*$", "^return nil%s*,", "^return false%s*$", "^return false%s*,", "^error%(",
-  "^return [%w_.:]*[Rr]efuse[%w_]*%(", "^return [%w_.:]*[Ff]ail[%w_]*%(", "^return [%w_.:]*[Pp]roblem%(",
-  "^return [%w_.:]*[Cc]hallenge[%w_]*%(", "^return [%w_.:]*[Dd]en[yi][%w_]*%(",
-}
+--- What a called function's name holds, in lower case, where a return of its call refuses.
+local REFUSING <const>: {string} = { "refus", "fail", "challenge", "deny", "deni", "problem$" }
 
-local function refusing(statement: string): boolean
-  for _, pattern in ipairs(REFUSING) do
-    if statement:find(pattern) ~= nil then return true end
+--- The last name of what a call calls: `f`, `m.f` and `m:f` are all "f"; "" where it has none.
+local function called(call: Ast.Node): string
+  if call.kind == "MethodCall" then return call.name end
+  if call.kind ~= "Call" then return "" end
+  local callee = call.callee
+  if callee.kind == "Name" then return callee.text end
+  if callee.kind == "Field" then return callee.name end
+  return ""
+end
+
+--- Whether `statement` refuses.
+local function refusing(statement: Ast.Stat): boolean
+  if statement.kind == "CallStat" then
+    local call = statement.call
+    return call.kind == "Call" and call.callee.kind == "Name" and called(call) == "error"
+  end
+  if statement.kind ~= "Return" then return false end
+  local value = statement.values[1]
+  if value == nil then return false end
+  if value.kind == "Nil" then return true end
+  if value.kind == "Boolean" then return not value.value end
+  local name = called(value):lower()
+  for _, word in ipairs(REFUSING) do
+    if name:find(word) ~= nil then return true end
   end
   return false
 end
 
 local function trimmed(line: string): string
   return (line:gsub("^%s+", ""):gsub("%s+$", ""))
-end
-
-local function indent_of(line: string): integer
-  local _, spaces = line:find("^%s*")
-  return spaces or 0
 end
 
 --- The lines of `text` that end inside a token, a long string, which a later line closes.
@@ -151,14 +178,6 @@ local function lines_of(text: string): mut {string}
   return out
 end
 
---- The condition of an `if` line: what lies between `if ` and its one `then`, or nil where the line is no `if` of
---- one condition.
-local function condition_of(line: string): string?
-  local cond = line:match("^%s*if (.+) then%f[^%w_]")
-  if cond == nil or cond:find("%f[%w_]then%f[^%w_]") ~= nil then return nil end
-  return cond
-end
-
 --- The `-- mutation: <kind>: <why>` comment among the comment lines directly above line `at`.
 local function accepted_above(lines: {string}, at: integer): string, string
   local i = at - 1
@@ -172,56 +191,35 @@ local function accepted_above(lines: {string}, at: integer): string, string
   return "", ""
 end
 
---- The refusals of `text`, in line order. A line inside a long string, or one that opens a token it does not close,
---- holds none.
+--- The refusals of `text`, in the order they are written.
 function mutate.sites(text: string): {mutate.Site}
+  local chunk = Parser.parse(Lexer.lex(text, "mutate"), "mutate", "tl").chunk
+  local tokens = chunk.tokens
   local lines = lines_of(text)
-  local open = open_lines(text, "mutate")
   local out: mut {mutate.Site} = {}
-  for i, line in ipairs(lines) do
-    local cond = if open[i] == true or open[i - 1] == true then nil else condition_of(line) end
-    if cond ~= nil then
-      local last: integer? = nil
-      local after = line:match("%f[%w_]then (.+) end%s*$") or line:match("%f[%w_]then (.+) end%s*%-%-.*$")
-      if after ~= nil then
-        -- One line: `if COND then <statement> end`, the statement holding no `end` or `else` of its own.
-        if refusing(after) and after:find("%f[%w_]end%f[^%w_]") == nil and after:find("%f[%w_]else") == nil then
-          last = i
-        end
-      elseif (line:find("then%s*$") ~= nil or line:find("then%s*%-%-") ~= nil) and
-          refusing(trimmed(lines[i + 1] or "")) then
-        -- A block: the statement, the lines that carry it on (indented deeper than it), then the `end` of the `if`.
-        local base, body = indent_of(line), indent_of(lines[i + 1] or "")
-        local j = i + 2
-        local at = lines[j]
-        while at ~= nil and trimmed(at) ~= "" and indent_of(at) > body do
-          j = j + 1
-          at = lines[j]
-        end
-        if at ~= nil and trimmed(at) == "end" and indent_of(at) == base then last = j end
-      end
-      if last ~= nil then
-        local kind, why = accepted_above(lines, i)
-        out[#out + 1] = { line = i, last = last, text = line, accepted = if kind ~= "" then kind else nil end,
-          why = if kind ~= "" then why else nil end }
+  Ast.walk(chunk, function(node: Ast.Node): boolean
+    if node.kind ~= "If" then return true end
+    for _, arm in ipairs(node.arms) do
+      local only = arm.body.stats[1]
+      if only ~= nil and #arm.body.stats == 1 and refusing(only) then
+        -- The arm's first token is its condition's; the `if` or `elseif` is the one before.
+        local line = Lexer.y(tokens, arm.first - 1)
+        local kind, why = accepted_above(lines, line)
+        local site: mutate.Site = { line = line, text = lines[line] or "",
+          from = Lexer.offset(tokens, arm.cond.first), to = Lexer.stop(tokens, arm.cond.last) - 1,
+          accepted = if kind ~= "" then kind else nil end, why = if kind ~= "" then why else nil end }
+        out[#out + 1] = site
       end
     end
-  end
+    return true
+  end)
+  table.sort(out, function(a: mutate.Site, b: mutate.Site): boolean return a.from < b.from end)
   return out
 end
 
 --- `text` with the refusal at `site` turned off: its condition `(COND) and false`.
 function mutate.mutant(text: string, site: mutate.Site): string
-  local lines = lines_of(text)
-  local line = assert(lines[site.line], "the site is past the text's end")
-  local cond = assert(condition_of(line), "the site's line is no if")
-  local at = assert(line:find("if " .. cond, 1, true))
-  local changed = line:sub(1, at - 1) .. "if (" .. cond .. ") and false" .. line:sub(at + 3 + #cond)
-  local y = site.line
-  if y >= 1 and y <= #lines then lines[y] = changed end
-  local joined = table.concat(lines, "\n")
-  if text:sub(-1) == "\n" then joined = joined .. "\n" end
-  return joined
+  return text:sub(1, site.from - 1) .. "(" .. text:sub(site.from, site.to) .. ") and false" .. text:sub(site.to + 1)
 end
 
 --- The stage of a marker, by the words a refusal names its findings' place with.
@@ -295,10 +293,45 @@ function mutate.line(file: string, v: mutate.Verdict): string
   return file .. ":" .. tostring(v.site.line) .. " " .. v.kind .. detail
 end
 
---- The test modules, by file, whose import closure holds `file`, nearest first, from the projection `projection`. In
---- cosmic's own tree (`own`) the CI driver's fixtures are left out: `cosmic test` there does not run them, and refuses
---- them by name.
-function mutate.closure_tests(projection: string, file: string, own: boolean): {string}?, string
+--- Words of a module's path that say where it is or what kind it is, not what it is about.
+local GENERIC <const>: {string: boolean} = {
+  cosmic = true, internal = true, build = true, cmd = true, lang = true, core = true, ci = true, init = true,
+  tool = true, test = true, tl = true,
+}
+
+--- The words of the path `file` that name what it is about.
+local function words_of(file: string): {string: boolean}
+  local out: mut {string: boolean} = {}
+  for word in file:gmatch("[%w]+") do
+    if GENERIC[word] ~= true then out[word] = true end
+  end
+  return out
+end
+
+--- Whether the test module `source` declares that its tests start the program ([`Test.policy`]'s profile "cosmic",
+--- which a policy names as a literal).
+local function starts_program(source: string): boolean
+  for named in source:gmatch("profiles%s*=%s*(%b{})") do
+    if named:find('"cosmic"', 1, true) ~= nil then return true end
+  end
+  return false
+end
+
+--- A test module the projection names, and how it stands to the module mutated.
+local record Candidate
+  file: string
+  --- The stage it is in, from 1.
+  stage: integer
+  --- How many imports lie between the two, the greatest integer where it does not reach the module by imports.
+  depth: integer
+  --- How many words of the module's name its own shares.
+  shared: integer
+end
+
+--- The test modules, by file, to run a mutant of `file` against, in the stages this module's comment tells, none
+--- empty, nearest first in each, from the projection `projection`. Only in cosmic's own tree (`own`) does the program a
+--- test starts hold the tree's modules; a project's tests are its import closure alone.
+function mutate.chosen(projection: string, file: string, own: boolean): {{string}}?, string
   local db, why = Sqlite.open(projection)
   if db == nil then return nil, projection .. ": " .. tostring(why) end
   local named, named_why = db:map("SELECT path FROM modules WHERE file = ?1", { file },
@@ -308,25 +341,48 @@ function mutate.closure_tests(projection: string, file: string, own: boolean): {
     if named == nil then return nil, projection .. ": " .. tostring(named_why) end
     return nil, file .. " is no module of the tree"
   end
-  local found, found_why = db:map([[
+  local about = words_of(file)
+  local all: mut {Candidate} = {}
+  local read, read_why = db:map([[
 WITH RECURSIVE near(path, depth) AS (
   SELECT ?1, 0
   UNION
   SELECT imports.path, near.depth + 1 FROM imports JOIN near ON imports.requires = near.path WHERE near.depth < 64
-)
-SELECT modules.file FROM near JOIN modules ON modules.path = near.path
-WHERE modules.kind = 'test'
-GROUP BY modules.file ORDER BY min(near.depth), modules.file]], { named[1] },
-    function(r: Sqlite.Row): string return r:text(1) end)
+), nearest AS (SELECT path, min(depth) AS depth FROM near GROUP BY path)
+SELECT modules.file, coalesce(nearest.depth, -1),
+  CASE WHEN nearest.depth IS NULL THEN CAST(inflate(modules.source) AS TEXT) ELSE '' END
+FROM modules LEFT JOIN nearest ON nearest.path = modules.path
+WHERE modules.kind = 'test' AND (?2 OR nearest.depth IS NOT NULL)]], { { text = named[1] }, { integer = if own then 1 else 0 end } },
+    function(r: Sqlite.Row): boolean
+      local at, depth = r:text(1), r:integer(2)
+      if own and identity.is_driver_fixture(at) then return false end
+      if depth < 0 and not starts_program(r:text(3)) then return false end
+      local shared = 0
+      for word in pairs(words_of(at)) do
+        if about[word] == true then shared = shared + 1 end
+      end
+      local stage = if depth == 0 or depth == 1 then 1 elseif shared > 0 then 2 elseif depth > 1 then 3 else 4 end
+      local one: Candidate = { file = at, stage = stage, depth = if depth < 0 then math.maxinteger else depth end, shared = shared }
+      all[#all + 1] = one
+      return true
+    end)
   local _, _ = db:close()
-  if found == nil then return nil, projection .. ": " .. tostring(found_why) end
-  local runnable: mut {string} = {}
-  for _, test_file in ipairs(found) do
-    if not (own and identity.is_driver_fixture(test_file)) then
-      runnable[#runnable + 1] = test_file
+  if read == nil then return nil, projection .. ": " .. tostring(read_why) end
+  table.sort(all, function(a: Candidate, b: Candidate): boolean
+    if a.stage ~= b.stage then return a.stage < b.stage end
+    if a.shared ~= b.shared then return a.shared > b.shared end
+    if a.depth ~= b.depth then return a.depth < b.depth end
+    return a.file < b.file
+  end)
+  local out: mut {{string}} = {}
+  for stage = 1, 4 do
+    local files: mut {string} = {}
+    for _, one in ipairs(all) do
+      if one.stage == stage then files[#files + 1] = one.file end
     end
+    if #files > 0 then out[#out + 1] = files end
   end
-  return runnable, ""
+  return out, ""
 end
 
 --- Where a run keeps the file it changed, so a run that was killed can be put right.
@@ -343,19 +399,28 @@ local function mode_of(path: string): integer?
   return stat.mode & 0xfff
 end
 
+--- Whether the file at `path` holds `original` or one of `mutants`, the texts a run wrote there, and no edit made since.
+local function ours(path: string, original: string, mutants: {string}): boolean
+  local now, _ = Fs.read(path)
+  if now == original then return true end
+  for _, text in ipairs(mutants) do
+    if now == text then return true end
+  end
+  return false
+end
+
+--- What a run says of a `file` that holds an edit made while it went ([`ours`]).
+local function changed(file: string): string
+  return file .. " changed while it was mutated; left as it is: see that it is as you mean it (git diff " .. file .. ")"
+end
+
 --- Writes `original` back to `path` (`file`, as the tree names it) where it holds one of `mutants`, the texts a run
 --- wrote there, or holds `original` already; false and why where it holds neither, which is left as it is: an edit
 --- made while the run went is never written over.
 local function put_back(path: string, file: string, original: string, mutants: {string}): boolean, string
   local now, _ = Fs.read(path)
   if now == original then return true, "" end
-  local ours = false
-  for _, text in ipairs(mutants) do
-    if now == text then ours = true end
-  end
-  if not ours then
-    return false, file .. " changed while it was mutated; left as it is: put it back by hand (git diff " .. file .. ")"
-  end
+  if not ours(path, original, mutants) then return false, changed(file) end
   local wrote, why = Fs.write(path, original, mode_of(path))
   if not wrote then return false, "cannot put back " .. file .. ": " .. tostring(why) end
   return true, ""
@@ -404,9 +469,10 @@ function mutate.child_environment(env: {string: string}): {string: string}
   return out
 end
 
---- Runs `cosmic test --bail` on `tests`, as this program, for at most `seconds`.
-local function run_tests(options: mutate.Options, tests: {string}): mutate.Ran?, string
-  local words: mut {string} = { "test", "--bail" }
+--- Runs `cosmic test` on `tests`, as this program, for at most `seconds`; with `bail`, to the first that fails.
+local function run_tests(options: mutate.Options, tests: {string}, bail: boolean): mutate.Ran?, string
+  local words: mut {string} = { "test" }
+  if bail then words[#words + 1] = "--bail" end
   for _, word in ipairs(options.passed) do
     words[#words + 1] = word
   end
@@ -428,17 +494,110 @@ end
 --- How many times a refused mutant is marked and built again before it is told as not compiled.
 local MARK_ROUNDS <const> = 4
 
---- Writes the mutant of `site`, runs the tests on it, and puts `original` back, whatever the run did. Each text it
---- writes is added to `written`, and to the record before the file, so a kill at any point leaves a record that
---- names what the file holds.
+--- The tests a mutant is run against before any later stage's.
+local record Stage
+  --- Its test modules or selectors, less those found to fail on the file as it is.
+  mut tests: {string}
+  --- Whether they were run on the file as it is.
+  mut proven: boolean
+end
+
+--- The tests of a run, in the stages a mutant is run through.
+local record Stages
+  list: mut {Stage}
+  --- Whether the tests were named by hand, so that one that fails ends the run.
+  named: boolean
+  --- Whether a stage was found unable to judge a mutant, which ends the run.
+  mut unproven: boolean
+end
+
+--- The test modules whose tests failed in the run that printed `output`, by their dotted path.
+function mutate.failed_modules(output: string): {string: boolean}
+  local out: mut {string: boolean} = {}
+  for line in output:gmatch("[^\n]+") do
+    -- `<module> <test>: <why>`, or `<module>: <why>` where the module did not load.
+    local module = line:match("^test: FAIL%s+([^%s:]+)")
+    if module ~= nil then out[module] = true end
+  end
+  return out
+end
+
+--- Runs `stage`, `at` in `stages`, on the file as it is until it passes, each time without the modules whose tests
+--- failed, so that no failure the file as it is has is taken for a mutant's; false and why where the stage cannot judge
+--- a mutant.
+local function prove(options: mutate.Options, path: string, original: string, stages: Stages, stage: Stage,
+                     at: integer): boolean, string
+  local _, _ = logger.summary("test", "--mutate: the tests on the file as it is" ..
+      (if #stages.list > 1 then ", stage " .. tostring(at) .. " of " .. tostring(#stages.list) else "" end))
+  while #stage.tests > 0 do
+    local base, trouble = run_tests(options, stage.tests, stages.named)
+    if base == nil then return false, trouble end
+    -- What an edited file fails says nothing of the file as it was.
+    local held, _ = Fs.read(path)
+    if held ~= original then return false, changed(options.file) end
+    if base.ok then
+      stage.proven = true
+      return true, ""
+    end
+    local failed = mutate.failed_modules(base.output)
+    local kept: mut {string} = {}
+    for _, file in ipairs(stage.tests) do
+      -- A test module's name is its path: `a/b_test.tl` is a.b_test, and the guide `doc/guides/x.md` doc.guides.x.
+      if failed[(file:gsub("%.%a+$", ""):gsub("/", "."))] ~= true then kept[#kept + 1] = file end
+    end
+    if base.timed_out then
+      stages.unproven = true
+      return false, "the tests on " .. options.file .. " as it is ran past " .. tostring(options.seconds) .. " s"
+    end
+    if stages.named or #kept == #stage.tests then
+      stages.unproven = true
+      return false, "the tests fail on " .. options.file .. " as it is, so they cannot judge a mutant:\n" ..
+        base.output:sub(-2000)
+    end
+    for _, file in ipairs(stage.tests) do
+      if failed[(file:gsub("%.%a+$", ""):gsub("/", "."))] == true then
+        log:complain("test: --mutate: " .. file .. " fails on " .. options.file ..
+            " as it is, so it judges no mutant and is left out")
+      end
+    end
+    stage.tests = kept
+  end
+  stage.proven = true
+  return true, ""
+end
+
+--- Writes the mutant of `site`, runs the stages on it until one does not let it through, and puts `original` back,
+--- whatever the run did. A stage no mutant reached yet is first run on `original`. Each text it writes is added to
+--- `written`, and to the record before the file, so a kill while the file holds a mutant leaves a record that names it.
 local function try(options: mutate.Options, path: string, record: string, original: string, site: mutate.Site,
-                   tests: {string}, written: mut {string}): mutate.Verdict?, string
+                   stages: Stages, written: mut {string}): mutate.Verdict?, string
   local text = mutate.mutant(original, site)
   local verdict: mutate.Verdict? = nil
   local trouble = ""
   local mode = mode_of(path)
-  for _ = 1, MARK_ROUNDS do
-    written[#written + 1] = text
+  local rounds = 0
+  local at = 1
+  while true do
+    local stage = stages.list[at]
+    if stage == nil then break end
+    if not stage.proven then
+      local put, put_why = put_back(path, options.file, original, written)
+      if not put then return nil, put_why end
+      -- The file holds no mutant while the stage is proven, so a kill there leaves nothing to put back.
+      local _, _ = Fs.remove(record)
+      local proven, why = prove(options, path, original, stages, stage, at)
+      if not proven then
+        verdict, trouble = nil, why
+        break
+      end
+    end
+    local tests = stage.tests
+    if #tests == 0 then
+      at = at + 1
+      continue
+    end
+    if not ours(path, original, written) then return nil, changed(options.file) end
+    if written[#written] ~= text then written[#written + 1] = text end
     local mutants: mut {Json.Value} = {}
     for _, kept_text in ipairs(written) do
       mutants[#mutants + 1] = kept_text
@@ -448,21 +607,37 @@ local function try(options: mutate.Options, path: string, record: string, origin
     if not wrote_record then return nil, tostring(record_why) end
     local wrote, why = Fs.write(path, text, mode)
     if not wrote then return nil, tostring(why) end
-    local ran, ran_trouble = run_tests(options, tests)
+    local ran, ran_trouble = run_tests(options, tests, true)
     if ran == nil then
-      trouble = ran_trouble
+      verdict, trouble = nil, ran_trouble
       break
     end
+    -- A file that no longer holds the mutant, even one put back as it was, was not what the tests judged.
+    local held, _ = Fs.read(path)
+    if held ~= text then return nil, changed(options.file) end
     verdict = mutate.judged(site, ran)
-    if verdict.kind ~= "not compiled" then break end
-    local again = mutate.marked(text, options.file, ran.output)
-    if again == nil then break end
-    text = again
+    if verdict.kind == "not compiled" then
+      rounds = rounds + 1
+      local again = if rounds < MARK_ROUNDS then mutate.marked(text, options.file, ran.output) else nil end
+      if again == nil then break end
+      text = again
+    elseif verdict.kind == "survived" or verdict.kind == "accepted" then
+      at = at + 1
+    else
+      break
+    end
   end
   local put, put_why = put_back(path, options.file, original, written)
-  if not put then return nil, put_why end
+  if not put then
+    stages.unproven = false
+    return nil, put_why
+  end
   local _, _ = Fs.remove(record)
-  if verdict == nil then return nil, trouble end
+  if verdict == nil then
+    if trouble ~= "" then return nil, trouble end
+    stages.unproven = true
+    return nil, "no test is left to judge " .. options.file
+  end
   return verdict, ""
 end
 
@@ -470,7 +645,8 @@ end
 local PASSES <const>: {mutate.Kind: boolean} = { caught = true, accepted = true }
 
 --- Runs the mutants `options` asks for, prints each verdict on stdout, and returns the exit status: 0 where every
---- refusal is caught or accepted, 1 where any other verdict is told, 2 for a line that is no refusal.
+--- refusal is caught or accepted, 1 where any other verdict is told, no test can judge one or the tree does not build,
+--- 2 for a line that is no refusal, 5 where the run cannot go on.
 function mutate.run(options: mutate.Options): integer
   local started = Clock.monotonic_ns()
   local root = options.root
@@ -504,40 +680,42 @@ function mutate.run(options: mutate.Options): integer
       chosen[#chosen + 1] = site
     end
   else
-    local by_line: mut {integer: mutate.Site} = {}
-    for _, site in ipairs(all) do
-      by_line[site.line] = site
-    end
     for _, line in ipairs(options.lines) do
-      local site = by_line[line]
-      if site == nil then
+      local before = #chosen
+      for _, site in ipairs(all) do
+        if site.line == line then chosen[#chosen + 1] = site end
+      end
+      if #chosen == before then
         log:complain("test: --mutate: " .. options.file .. ":" .. tostring(line) .. " is no refusal; " ..
             plural.count(#all, "refusal") .. " there, `cosmic test --mutate " .. options.file .. "` lists them")
         return 2
       end
-      chosen[#chosen + 1] = site
     end
   end
   if #chosen == 0 then
     print(options.file .. ": no refusal to mutate")
     return 0
   end
-  local tests = options.selectors
-  if #tests == 0 then
+  local stages: Stages = { list = {}, named = #options.selectors > 0, unproven = false }
+  if stages.named then
+    table.insert(stages.list, { tests = options.selectors, proven = false })
+  else
     local standing, standing_why = tree.standing(root)
     if standing == nil then
       log:complain("test: --mutate: " .. standing_why)
       return 5
     end
-    local found, found_why = mutate.closure_tests(build_paths.resolve(root).projection, options.file, standing.own)
+    local found, found_why = mutate.chosen(build_paths.resolve(root).projection, options.file, standing.own)
     if found == nil then
       log:complain("test: --mutate: " .. found_why)
       return 5
     end
-    tests = found
+    for _, tests in ipairs(found) do
+      table.insert(stages.list, { tests = tests, proven = false })
+    end
   end
-  if #tests == 0 then
-    log:complain("test: --mutate: no test module imports " .. options.file .. ", so no test can catch a mutant of it")
+  if #stages.list == 0 then
+    log:complain("test: --mutate: no test module reaches " .. options.file .. ", so no test can catch a mutant of it")
     return 1
   end
   local guard, guard_trouble = Signal.guard()
@@ -548,22 +726,18 @@ function mutate.run(options: mutate.Options): integer
   local code = 0
   local written: mut {string} = {}
   local ok, err = pcall(function()
-    local _, _ = logger.summary("test", "--mutate: " .. plural.count(#chosen, "refusal") .. " of " .. options.file .. ", each against " ..
-        plural.count(#tests, "test module") .. "; first, the tests on the file as it is")
-    local base, base_trouble = run_tests(options, tests)
-    if base == nil then error(base_trouble, 0) end
-    if not base.ok then
-      log:complain("test: --mutate: the tests fail on " .. options.file .. " as it is, so they cannot judge a mutant:\n" ..
-          base.output:sub(-2000))
-      code = 1
-      return
+    local sizes: mut {string} = {}
+    for i, stage in ipairs(stages.list) do
+      sizes[i] = tostring(#stage.tests)
     end
+    local _, _ = logger.summary("test", "--mutate: " .. plural.count(#chosen, "refusal") .. " of " .. options.file ..
+        ", each against " .. table.concat(sizes, ", then ") .. " of the tests chosen, until one catches it")
     local counts: mut {string: integer} = {}
     for i, site in ipairs(chosen) do
       if guard:cancelled() ~= 0 then
         error("stopped by signal " .. tostring(guard:cancelled()), 0)
       end
-      local verdict, trouble = try(options, path, record, original, site, tests, written)
+      local verdict, trouble = try(options, path, record, original, site, stages, written)
       if verdict == nil then error(trouble, 0) end
       counts[verdict.kind] = (counts[verdict.kind] or 0) + 1
       if PASSES[verdict.kind] ~= true then code = 1 end
@@ -583,13 +757,16 @@ function mutate.run(options: mutate.Options): integer
   if put then
     local _, _ = Fs.remove(record)
   else
-    log:complain("test: --mutate: " .. put_why)
+    local kept, _ = Fs.status(record)
+    log:complain("test: --mutate: " .. put_why ..
+        (if kept ~= nil and kept.exists then "; " .. record .. " holds it as it was before the run" else "" end))
     if ok then code = 5 end
   end
   local _, _ = guard:close()
   if not ok then
-    log:complain("test: --mutate: " .. tostring(err))
-    return 5
+    -- Where the file could not be put back, that is told above, and is what the person has to act on.
+    if put then log:complain("test: --mutate: " .. tostring(err)) end
+    return if put and stages.unproven then 1 else 5 end
   end
   return code
 end
