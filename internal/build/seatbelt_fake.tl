@@ -62,6 +62,16 @@ local function query(words: {string}): integer
   return Steps.print("asked: " .. tostring(why)) or 0
 end
 
+--- Sends one datagram to `words[1]`:`words[2]` from a socket it binds, says
+--- `sent` or why the system refused it, which a lookup's failure does not say.
+local function datagram(words: {string}): integer
+  local socket, trouble = Net.datagram(Net.udp("0.0.0.0", 0))
+  if socket == nil then return Steps.print("bind: " .. tostring(trouble)) or 1 end
+  local sent, why = socket:send("ping", Net.udp(words[1]!, assert(math.tointeger(tonumber(words[2]!)))))
+  local _, _ = socket:close()
+  return Steps.print(if sent then "sent" else "send: " .. tostring(why) end) or 0
+end
+
 --- Listens at `words[1]`:`words[2]`, says `listening` once it does or why it
 --- cannot, then takes one connection and says what it read of it.
 local function listen(words: {string}): integer
@@ -104,6 +114,7 @@ local cases: {string:function({string}): integer} = {
   -- Connects to the unix socket `words[1]`.
   ["connect-unix"] = function(words: {string}): integer return Steps.connect(words[1]!) or 0 end,
   query = query,
+  datagram = datagram,
   listen = listen,
   resolve = resolve,
   -- Starts this program, `words[1]`, again as the case "stay" and ends once
@@ -115,12 +126,13 @@ local cases: {string:function({string}): integer} = {
     if pid == nil then return Steps.fail("spawn", why) end
     return Steps.wait_for(pidfile) or 0
   end,
-  -- Leads a session of its own, then writes its pid file whole by a rename.
+  -- Leads a session of its own, then writes its pid file whole by a rename. It
+  -- ends by itself in time, since a test that fails may leave it.
   stay = function(words: {string}): integer
     local session, why = sys.setsid()
     if session == nil then return Steps.fail("setsid", why) end
     return Steps.write_pid(words[1]! .. ".new") or Steps.rename(words[1]! .. ".new", words[1]!) or
-      Steps.sleep_forever()
+      Steps.sleep(120000) or 0
   end,
 }
 

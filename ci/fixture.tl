@@ -360,11 +360,8 @@ end
 --- - SDKROOT, DEVELOPER_DIR, TOOLCHAINS and MACOSX_DEPLOYMENT_TARGET: where
 ---   zig and the system's toolchain shims (xcrun) find macOS's SDK, the
 ---   toolchain xcrun takes a tool from, and the target zig builds for there.
----   Unset on the Linux legs, and in the environment of the macOS runner's
----   image too, as is everything else libxcrun reads there (`xcrun_nocache`,
----   EXTERNAL_TOOLCHAINS_DIR). HOMEBREW_PREFIX, which that image sets and
----   zig reads to look for libraries, is left out: no build here takes one of
----   Homebrew's.
+---   Unset on the Linux legs. HOMEBREW_PREFIX, which zig reads too, is left
+---   out: no build here takes a library of Homebrew's.
 --- - COSMIC_TEST_TIMEOUT: the deadline the driver gives a fixture's
 ---   tests (orchestration.tl's `fixture_test`), which the nested
 ---   `cosmic test` runs in self_rebuild_test inherit, since a rebuild

@@ -381,7 +381,7 @@ local function test_loaders_refuses_an_xcrun_shim_naming_its_tool(tmp: string)
 end
 
 --- A program that names the shims' library is none of them outside
---- /usr/bin, on any host.
+--- /usr/bin. Only macOS has shims, so only there can this fail.
 local function test_loaders_takes_no_program_outside_usr_bin_for_an_xcrun_shim(tmp: string)
   local program = tmp .. "/program"
   local head = assert(Fs.read(assert(Fake.build(tmp .. "/fake", Fake.REPLY)))):sub(1, 4096)

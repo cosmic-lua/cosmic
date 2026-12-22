@@ -336,7 +336,7 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
   -- The relay runs its core alone, which the start executes under the profile.
   local runs: string?
   if serves ~= nil and options_core ~= nil then
-    -- `add` above refused a core the options name no path for.
+    -- mutation: redundant: `add` above refused a core the options name no path for
     local core_held = paths[options_core]
     if core_held == nil then
       return refuse("core " .. string.format("%q", options_core) .. " has no resolved path")

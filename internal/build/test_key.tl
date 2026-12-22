@@ -3466,7 +3466,8 @@ function test_key.judge(rec: Recording, job: Job, result: Child.Result?,
       " checks through error or pcall calling assert; where this host cannot check it," ..
       " declare `requires` or call Test.skip(reason)"
   end
-  -- A skip that names a requirement the leg promises is a failure, as a module that requires it is: the leg promised the host has what the test found missing.
+  -- A skip that names a requirement the leg promises is a failure, as a module that requires it is: the leg
+  -- promised the host has what the test found missing.
   if passed and skipped ~= "" then
     for need in (judgement.skip_needs or ""):gmatch("[^,]+") do
       if host_names.promised(rec.promises, need) then

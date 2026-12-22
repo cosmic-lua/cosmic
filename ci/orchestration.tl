@@ -196,8 +196,8 @@ end
 
 --- `env`, the portable suite's, with `portable` among the requirements its
 --- leg promises (COSMIC_TEST_PROMISES), where it promises any
---- ([`promise`]): that suite runs a portable artifact on every leg, so a
---- held run fails a module that requires one and finds it n/a, rather
+--- ([`promise`]): that suite runs a portable artifact on every leg, so the
+--- leg's run fails a module that requires one and finds it n/a, rather
 --- than count it so. No leg promises it in ci/capabilities.json, which
 --- every suite of the leg is given: the tree's tool, which the native
 --- suite runs, is a portable artifact too, but the other suites' programs
@@ -998,7 +998,7 @@ end
 --- their own, made afresh for each run (COSMIC_FIXTURE_SHARED_COMPILES).
 ---
 --- Where the leg promises (COSMIC_TEST_PROMISES), each COSMIC_FIXTURE_* variable `env` sets is promised too (`env:`
---- NAME): a fixture requires each it reads, and a held run fails one whose variable the driver did not set, rather
+--- NAME): a fixture requires each it reads, and the leg's run fails one whose variable the driver did not set, rather
 --- than finding it n/a, which a plain `cosmic test` in ci/ does.
 function Orchestration.fixture(env: {string:string}, tmpdir: string,
                                compiles: string, verdicts?: string): {string:string}

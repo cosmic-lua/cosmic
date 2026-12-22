@@ -135,8 +135,18 @@ local function reap(running: Running, seconds: number): Ended
   while state == "more" do
     state = listen_to(running, deadline)
   end
-  if state == "late" then local _, _ = sys.kill(pid, sys.SIGKILL) end
-  local status = assert(require("internal.cosmic.process").waitpid(pid, false))
+  -- Its output ends as it does, so what is left to wait is its exit alone.
+  local process = require("internal.cosmic.process")
+  local status = assert(process.waitpid(pid, true))
+  while status.pid == 0 and state ~= "late" do
+    if Clock.monotonic_ns() >= deadline then state = "late" end
+    local _, _ = Clock.sleep(Clock.ms(1))
+    status = assert(process.waitpid(pid, true))
+  end
+  if status.pid == 0 then
+    local _, _ = sys.kill(pid, sys.SIGKILL)
+    status = assert(process.waitpid(pid, false))
+  end
   local _, _ = sys.close(running.output)
   return { started = true, why = "", code = status.code, signal = status.signal, timed_out = state == "late",
     text = running.text }
@@ -306,6 +316,18 @@ local function udp_arrives(program: string, socket: Udp.Bound, text: string, por
   return (if arrived then "DELIVERED" else "not delivered" end) .. " (" .. brief(ended.text) .. ")"
 end
 
+--- How the system took a datagram `program`, the fake, sent to `port` of
+--- 127.0.0.1 under the rules `lines` and one that lets it bind a socket to send from.
+local function udp_verdict(program: string, lines: {string}, port: integer): string
+  local allowed: mut {string} = { "(allow network-bind)" }
+  for _, line in ipairs(lines) do
+    allowed[#allowed + 1] = line
+  end
+  local ended = run_under(profile(BASE, allowed), {}, { program, "datagram", "127.0.0.1", tostring(port) })
+  if ended.text == "sent\n" then return "SENT" end
+  return if ended.text:find("^send: ") ~= nil then verdict(ended) else "OTHER(" .. ended.why .. brief(ended.text) .. ")" end
+end
+
 local function test_a_port_rule_and_udp(tmp: string)
   SeatbeltFixture.macos_only()
   local program = fake(tmp)
@@ -336,6 +358,13 @@ local function test_a_port_rule_and_udp(tmp: string)
   assert(to_rule:find("^DELIVERED"), "udp to the rule's port was not sent\n" .. table.concat(report, "\n"))
   assert(to_other:find("^not delivered"), "udp to another port was sent\n" .. table.concat(report, "\n"))
   assert(bare:find("^not delivered"), "udp was sent with no rule\n" .. table.concat(report, "\n"))
+  -- What did not arrive was refused at the send, not lost.
+  local rule = Array.at(forms(allowed_port), 1).lines
+  local sent, refused = udp_verdict(program, rule, allowed_port), udp_verdict(program, rule, other_port)
+  local ruleless = udp_verdict(program, {}, allowed_port)
+  report[#report + 1] = "send: rule's port " .. sent .. "; other port " .. refused .. "; no rule " .. ruleless
+  assert(sent == "SENT", "a send to the rule's port was refused\n" .. table.concat(report, "\n"))
+  assert(refused == "DENIED" and ruleless == "DENIED", "a send past the rule was not denied\n" .. table.concat(report, "\n"))
   conclude(report)
 end
 
