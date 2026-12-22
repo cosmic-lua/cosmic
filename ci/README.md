@@ -521,11 +521,6 @@ published meanwhile. It reads `REPOSITORY`, `RUN_ID`, `HEAD_SHA`,
 `GITHUB_OUTPUT` and `GH_TOKEN`; [`ci/prerelease_gate_test.tl`] drives it
 against a fake client.
 
-`main-history` holds `HEAD_SHA`, the head of the run a workflow_run
-follows, to main's history in `REPOSITORY` as the gate does, before a job
-that writes acts on it: ci-images-publish.yml runs it before it tags
-images by that commit. It reads `REPOSITORY`, `HEAD_SHA` and `GH_TOKEN`.
-
 `zig-mirrors` is zig-mirrors.yml's `check` job, which runs each Monday
 at 06:47 UTC and on a manual run. It fails where the `MIRRORS` list of
 internal/build/zig_fetch.tl (`ZIG_FETCH`) differs, as a set, from
@@ -571,7 +566,7 @@ longest first, and how many have failed), the slow tests, and the last 40
 lines, if there is an output. Both write the summary where `summarize`
 does.
 
-`image-build` is ci-images.yml's and `image-publish` ci-images-publish.yml's:
+`image-build` and `image-publish` are ci-images.yml's:
 they run `docker`, found on `PATH`, from `GITHUB_WORKSPACE`, record no
 operations and need no `RUNNER_TEMP` state. `image-build` builds
 `ci/images/$IMAGE` for `ARCH` as `ghcr.io/<GITHUB_REPOSITORY>-ci-<IMAGE>:<GITHUB_SHA>-<ARCH>`, lowercase,
@@ -581,8 +576,7 @@ more after 120, unless 15 minutes would have passed since `image-build`
 began; one that still runs at 18 is ended (the job's limit is 20).
 `image-publish` logs in to GHCR as `GITHUB_ACTOR` with `TOKEN` on
 the login's stdin (and in no argument, message or docker environment),
-joins each of `ARCHES` (blank-separated) under `<SOURCE_COMMIT>`, the commit
-of the ci-images run that built them, prints the
+joins each of `ARCHES` (blank-separated) under `<GITHUB_SHA>` (`<GITHUB_SHA>-<VARIANT>` for a fresh build), prints the
 index's `name@digest`, and appends it to `GITHUB_STEP_SUMMARY`.
 
 `review` is review.yml's, the weekly agent review, apart from ci.yml's
