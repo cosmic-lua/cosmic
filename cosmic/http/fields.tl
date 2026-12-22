@@ -92,8 +92,11 @@ function Fields.sendable(name: string, value: string | {string}): (true) | (nil,
   if not Fields.token(name) then
     return nil, ("header %q: its name is no token"):format(name)
   end
-  local list: {string} = if value is string then { value } else value end
-  for _, entry in ipairs(list) do
+  if value is string then
+    if not Fields.controls(value) then return true end
+    value = { value }
+  end
+  for _, entry in ipairs(value) do
     if Fields.controls(entry) then
       return nil, ("header %s: its value holds a control byte"):format(name)
     end
