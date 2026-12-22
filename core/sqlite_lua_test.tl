@@ -35,10 +35,6 @@ assert(db:close())
   assert(db:close())
 end
 
--- TODO: delete the guards of the SQLite binding that a finalizer re-entering a call exercises (the handle closed, or a
--- statement reset or finalized, by a `__gc` while a step or an exec runs): two cases here attached such a finalizer with
--- `setmetatable`, which a checked program does not have, so no caller can reach them. They wait on D1d's deletion of the
--- guards no checked caller reaches (the ceilings plan).
 local function test_typed_steps_allocate_no_result_per_successful_row()
   local script = [[
 local Sqlite = require("cosmic.sqlite")
