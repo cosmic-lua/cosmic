@@ -13,13 +13,15 @@ local record Seen
   warned: mut {string}
   --- The argument a failing git command holds, "" for none.
   mut failing: string
+  --- What the API answers a new pull request with.
+  mut status: integer
   --- What `rev-list --count` and `diff --name-only` answer, for each ref.
   counts: mut {string:string}
   diffs: mut {string:string}
 end
 
 local function new_seen(): Seen
-  return { git = {}, pushes = {}, api = {}, warned = {}, failing = "", counts = {}, diffs = {} }
+  return { git = {}, pushes = {}, api = {}, warned = {}, failing = "", status = 201, counts = {}, diffs = {} }
 end
 
 local function context(seen: Seen, fixes: string): ReviewOpen.Context
@@ -28,7 +30,7 @@ local function context(seen: Seen, fixes: string): ReviewOpen.Context
     send = function(request: GithubApi.Request): GithubApi.Reply?, string
       local line = request.method .. " " .. request.url:sub(#base + 1) .. " " .. (request.body or "")
       seen.api[#seen.api + 1] = line
-      return { status = 201, headers = {}, body = '{"number":1}' }, ""
+      return { status = seen.status, headers = {}, body = '{"number":1}' }, ""
     end,
     fetch = function(_url: string, _to: string): boolean, string return false, "no fetch" end,
   }
@@ -144,6 +146,17 @@ local function test_a_fix_is_held_to_main(tmp: string)
       assert(line:find("^push") == nil, line)
     end
   end
+end
+
+--- A fix that was pushed and not opened fails the job, after the rest were
+--- tried: its branch alone is seen by no one.
+local function test_a_pushed_fix_that_is_not_opened_fails(tmp: string)
+  local seen = new_seen()
+  seen.status = 403
+  local dir = write_fixes(tmp .. "/fixes", { fix("2026-12-13-one"), fix("2026-12-13-two") })
+  local called, why = pcall(ReviewOpen.open, context(seen, dir))
+  assert(not called and tostring(why):find("not opened, as the warnings above say (2)", 1, true) ~= nil, tostring(why))
+  assert(#seen.pushes == 2 and #seen.warned == 2, table.concat(seen.warned, "|"))
 end
 
 --- No list opens nothing; a bundle that does not verify fails the job.

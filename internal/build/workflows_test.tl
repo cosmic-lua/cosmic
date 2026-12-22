@@ -2841,9 +2841,74 @@ local function test_the_review_agents_user_ends_before_any_later_step()
     "review.yml hands the fixes on where a process of the review's user may be left: " .. tostring(hand["if"]))
 end
 
+--- Whether `text` reads a secret other than the run's own token, in any
+--- case and spacing GitHub takes.
+local function names_a_secret(text: string): boolean
+  local left = text:lower():gsub("secrets%s*%.%s*github_token%f[^%w_]", "")
+  return left:find("%f[%w_]secrets%f[^%w_]") ~= nil
+end
+
+--- A secret is found in every spelling GitHub reads as one.
+local function test_a_secret_is_found_however_it_is_written()
+  for _, text in ipairs({ "${{ secrets.APP_KEY }}", "${{ SECRETS.app_key }}", "${{ toJson( secrets ) }}",
+      "${{ secrets['APP_KEY'] }}", "${{ join(secrets.*) }}", "${{ secrets.github_token_2 }}" }) do
+    assert(names_a_secret(text), text)
+  end
+  assert(not names_a_secret("${{ secrets.github_token }}"))
+  assert(not names_a_secret("${{ github.token }}"))
+end
+
+--- Only train.yml's `train` job reads the App's key. The one token it
+--- mints writes this repository's contents and nothing else, and goes to
+--- the step that lands. Main moves to any commit whose `ci` check passed,
+--- and the App's push to a train/ branch starts the run that reports it:
+--- whoever holds that token can land a commit no person saw. A push by the
+--- token GitHub gives a job starts no run, but a job that may write
+--- checks or statuses could report `ci` itself, so none may.
+local function test_only_the_train_holds_the_apps_key()
+  local held: mut {string} = {}
+  for path, workflow in pairs(decoded_workflows()) do
+    assert(not names_a_secret(assert(Json.encode_any(workflow.env or {}))),
+      path .. ": its env hands a secret to every job")
+    for name, job in pairs(workflow.jobs) do
+      local text = assert(Json.encode_any(job))
+      if names_a_secret(text) or text:find("create-github-app-token", 1, true) ~= nil then
+        held[#held + 1] = path .. " " .. name
+      end
+      local granted = map_of(job.permissions or workflow.permissions)
+      assert(granted["checks"] ~= "write" and granted["statuses"] ~= "write",
+        path .. ": job " .. name .. " could report the check main requires")
+    end
+  end
+  assert(table.concat(held, ", ") == DIR .. "/train.yml train", "jobs that read a secret or mint an App token: " ..
+      table.concat(held, ", "))
+  local train = job_of(assert(decoded_workflows()[DIR .. "/train.yml"]).jobs, "train")
+  local steps = train.steps
+  assert(not names_a_secret(assert(Json.encode_any(train.env or {}))), "train.yml's job hands a secret to every step")
+  local mint, minted_at = step_named(steps, "mint the whilpbot token")
+  for i, step in ipairs(steps) do
+    local text = assert(Json.encode_any(step))
+    if i ~= minted_at then
+      assert(not names_a_secret(text) and text:find("create-github-app-token", 1, true) == nil,
+        "train.yml reads the App's key in a second step: " .. tostring(step.name))
+    end
+    local _, uses = text:lower():gsub("steps%s*[.%[]%s*'?app%f[^%w_]", "")
+    assert(uses == (if i == #steps then 1 else 0 end), "train.yml hands the App's token to " .. tostring(step.name))
+  end
+  assert(map_of(assert(steps[#steps]).env)["PUSH_TOKEN"] == "${{ steps.app.outputs.token }}", "the train's PUSH_TOKEN")
+  assert(train.outputs == nil, "train.yml's job hands outputs to others, and one may be the App's token")
+  local with = with_of(mint)
+  assert(with["repositories"] == "cosmic", "the App's token reaches past this repository")
+  assert(with["permission-contents"] == "write", "the App's token cannot push")
+  for name, level in pairs(with) do
+    assert(name:find("^permission%-") == nil or name == "permission-contents",
+      "the App's token holds " .. name .. ": " .. tostring(level))
+  end
+end
+
 --- review.yml's agent holds no GitHub write token: its job's token
 --- reads alone and it mints no App token; `open`, which runs main's ci/
---- and no byte the agent wrote, alone mints whilpbot's.
+--- and no byte the agent wrote, alone holds one, the job's own.
 local function test_the_review_agent_holds_no_write_token()
   local review = assert(decoded_workflows()[DIR .. "/review.yml"])
   local agent = job_of(review.jobs, "review")
@@ -2861,11 +2926,14 @@ local function test_the_review_agent_holds_no_write_token()
   assert(map_of(run.env)["GH_TOKEN"] == "${{ github.token }}", "the agent's GH_TOKEN")
   local open = job_of(review.jobs, "open")
   assert(table.concat(needs_of(open), ",") == "review", "review.yml's open does not follow review")
-  local mint, minted_at = step_named(open.steps, "mint the whilpbot token")
-  assert((mint.uses or ""):find("create-github-app-token", 1, true) ~= nil, "open mints no whilpbot token")
+  local granted = map_of(open.permissions)
+  for name, level in pairs(granted) do
+    assert(name == "contents" or name == "pull-requests", "review.yml's open holds " .. name .. ": " .. level)
+  end
+  assert(granted["contents"] == "write" and granted["pull-requests"] == "write", "open cannot push and open a fix")
   local opens, opened_at = step_named(open.steps, "push and open the fixes")
-  assert(minted_at == opened_at - 1, "open mints its token before the step before the one that uses it")
-  assert(opens.run == "cosmic-ci review-open" and map_of(opens.env)["GH_TOKEN"] == "${{ steps.app.outputs.token }}",
+  assert(opened_at == #open.steps, "review.yml's open runs a step after the one that is handed its token")
+  assert(opens.run == "cosmic-ci review-open" and map_of(opens.env)["GH_TOKEN"] == "${{ github.token }}",
     "open's step")
   for _, step in ipairs(open.steps) do
     local with = step.with or {}

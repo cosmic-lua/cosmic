@@ -572,8 +572,10 @@ drives it against a fake host.
 runs no byte the agent wrote: a checkout of the commit of main the review
 started from (the run's `github.sha`, so main moving on while the agent
 ran costs no fix), its `ci/`, and the pinned driver. It downloads what
-`review` packed and then mints the whilpbot token, which the agent never
-held. Each listed fix is opened only where it is one of the first 3,
+`review` packed. It pushes with the job's own token, which the agent never
+held and whose pushes start no run: main moves to any commit with a passed
+`ci` check, so the App's token, which can start one on a train/ branch, is
+train.yml's alone. Each listed fix is opened only where it is one of the first 3,
 named `weekly-review/<date>-<words>`, held in the bundle (`git bundle
 verify`, then a fetch of that branch alone), 1 to 20 commits above that
 commit with it in its history, changes nothing under `.github/` or
