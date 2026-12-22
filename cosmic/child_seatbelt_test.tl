@@ -571,6 +571,41 @@ local function test_a_mark_ends_nothing_off_macos(tmp: string)
   assert(not (assert(Fs.status(mark.dir))).exists)
 end
 
+--- A script whose `#!` line names a shim (/usr/bin/make) and words, or
+--- names /usr/bin/env and python3, starts the tool the shim runs with the
+--- words, the script and its arguments, as the kernel and env would have
+--- run the shim. The start grants the script `rx`, as it does a script the
+--- kernel runs; one the policy lets be written and not run is refused.
+--- make shows its words plainly: the CLT python3 drops some of its flags.
+local function test_a_script_of_an_xcrun_shim_starts_the_tool_it_runs(tmp: string)
+  if not Sandbox.on_macos() then Test.skip("xcrun shims are macOS's alone") end
+  for _, shim in ipairs({ "/usr/bin/make", "/usr/bin/python3" }) do
+    if sys.stat(shim) == nil then Test.skip("this host has no " .. shim) end
+  end
+  local chosen, _ = sys.realpath("/var/db/xcode_select_link")
+  if Sandbox.xcrun_start("/usr/bin/make") == nil or Sandbox.xcrun_start("/usr/bin/python3") == nil then
+    assert(chosen == nil, "the chosen developer directory " .. tostring(chosen) .. " gave no make or python3")
+    Test.skip("this host's developer directory holds no make or python3")
+  end
+  local developer_root = chosen or "/Library/Developer/CommandLineTools"
+  local scripts = tmp .. "/scripts"
+  assert(Fs.mkdirs(scripts))
+  -- Without -s make shows each command before it runs it; without -f it
+  -- reads no makefile and makes nothing.
+  assert(Fs.write(scripts .. "/direct.mk", "#!/usr/bin/make -s -f\none two:\n\techo made $@\n", 493))
+  assert(Fs.write(scripts .. "/through-env.py", "#!/usr/bin/env python3\nimport sys\nprint('args', sys.argv[1:])\n", 493))
+  local grants: {Sandbox.Grant} = { { profile = "system" }, { path = developer_root, letters = "rx" } }
+  for name, want in pairs({ ["direct.mk"] = "made one\nmade two\n", ["through-env.py"] = "args ['one', 'two']\n" }) do
+    local result = run({ scripts .. "/" .. name, "one", "two" }, { grants = grants })
+    expect(result.ok and result.stdout == want, result)
+  end
+  local written, why = Child.run({ scripts .. "/direct.mk" }, { stdout = "capture", stdin = "null",
+    timeout_ns = Clock.seconds(30), policy = { grants = { { profile = "system" },
+      { path = developer_root, letters = "rx" }, { path = scripts, letters = "rwc" } } } })
+  assert(written == nil and tostring(why):find("direct.mk", 1, true) ~= nil,
+    tostring(why) .. " " .. tostring(written and written.stdout))
+end
+
 --- A profile is macOS's: where Landlock and seccomp hold a child there is
 --- none to give, and a call that does is wrong rather than refused.
 local function test_a_seatbelt_profile_is_no_argument_where_there_is_no_seatbelt()

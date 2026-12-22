@@ -3439,21 +3439,49 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   -- An xcrun shim of /usr/bin (git, python3, make, ...) cannot run under a
   -- profile ([`Rules.loaders`]): the start runs the developer directory's
   -- tool the shim would run in its place, with the SDKROOT xcrun would set,
-  -- argv as given.
+  -- argv as given; a script whose interpreter is a shim, the tool with the
+  -- script ahead of its arguments.
   local sdkroot: string? = nil
   local shim_of: string? = nil
+  local shim_argv: {string}? = nil
   if core == nil then
     local shim = require("cosmic.sandbox").xcrun_start(path!, opts.cwd, given_env(merged))
     if shim ~= nil then path, sdkroot, shim_of = shim.tool, shim.sdkroot, path end
+    local head = shim and shim.argv
+    if head ~= nil then
+      local words: mut {string} = {}
+      for _, word in ipairs(head) do
+        words[#words + 1] = word
+      end
+      for i = 2, #argv do
+        words[#words + 1] = argv[i]
+      end
+      shim_argv = words
+    end
   end
   -- The program, and an interpreter its `#!` line names, are the first to
   -- fail a profile that does not grant them, as an EPERM of the exec,
   -- which this says in words.
-  local files, loader_trouble = require("cosmic.sandbox").loaders(path, opts.cwd, given_env(merged)) -- checked: nil_not_allowed
-  if files == nil and shim_of ~= nil then
+  local found_files, loader_trouble = require("cosmic.sandbox").loaders(path, opts.cwd, given_env(merged)) -- checked: nil_not_allowed
+  if found_files == nil and shim_of ~= nil then
     return nil, Failure.within(loader_trouble!, "sandbox: " .. shim_of .. " runs " .. tostring(path))
   end
-  if files == nil then return nil, loader_trouble! end
+  if found_files == nil then return nil, loader_trouble! end
+  local files = found_files
+  -- A script the tool runs is a start file as the kernel's would be.
+  if shim_argv ~= nil then
+    local given = assert(shim_of)
+    if given:sub(1, 1) ~= "/" and opts.cwd ~= nil then given = opts.cwd .. "/" .. given end
+    local script, script_trouble, errno = sys.realpath(given)
+    if script == nil then
+      return nil, Failure.within(Failure.of_errno(errno, script_trouble), "sandbox: " .. given)
+    end
+    local with_script: mut {string} = { script }
+    for _, file in ipairs(found_files) do
+      with_script[#with_script + 1] = file
+    end
+    files = with_script
+  end
   -- As under Landlock, the start grants a host program and the
   -- interpreters its start reads `rx`: the starter's need, not the
   -- program's right. A relaunched core is granted above.
@@ -3502,7 +3530,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     local here, _ = sys.realpath(opts.cwd or ".")
     if here ~= nil then env["PWD"] = here end
   end
-  local run_argv = if relaunch ~= nil then relaunched_argv(relaunch, argv, env) else nil end
+  local run_argv = if relaunch ~= nil then relaunched_argv(relaunch, argv, env) else shim_argv end
   local database = setup_of(merged).database
   if relaunch ~= nil and database ~= nil then
     local holds, held_why = database_holds(database, relaunch)
