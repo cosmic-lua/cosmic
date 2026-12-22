@@ -126,7 +126,7 @@ local function test_the_first_pair_is_served_without_a_name_and_a_clear_client_i
     "no alternative certificate subject name matches target IPv4 address"):find("^failed: [^\n]*no alternative certificate subject name matches target IPv4 address[^\n]*\n200 TLSv1.3 X25519MLKEM768 localhost$") ~= nil, said)
 end
 
---- A source that fails fails the serve before it listens, saying why.
+--- A source that fails fails the serve, saying why.
 local function test_a_source_that_fails_fails_the_serve()
   local ok, why = Server.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
@@ -147,7 +147,7 @@ local function test_a_first_load_that_may_pass_later_is_tried_again(tmp: string)
     local given = i == 3
     local calls = 0
     local troubles: mut {string} = {}
-    local listened_at = 0
+    local listened_at = -1
     local said = ""
     assert(Server.serve{
       listeners = if given then none else { Net.tcp("127.0.0.1", 0) } end,
@@ -166,7 +166,7 @@ local function test_a_first_load_that_may_pass_later_is_tried_again(tmp: string)
         server:stop()
       end,
     })
-    assert(calls == 3 and listened_at < 3, tostring(calls) .. " " .. tostring(listened_at))
+    assert(calls == 3 and listened_at == 0, tostring(calls) .. " " .. tostring(listened_at))
     assert(#troubles == 2 and troubles[1] == "no certificate to serve yet, trying again: the CA timed out",
       table.concat(troubles, "; "))
     assert(said == "200 TLSv1.3 X25519MLKEM768 localhost", said)

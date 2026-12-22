@@ -6,6 +6,7 @@ local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Markers = require("internal.build.markers")
 local Test = require("cosmic.test")
+local TextFixture = require("internal.build.text_fixture")
 
 Test.policy{}
 
@@ -108,10 +109,7 @@ local function ci(extra: {string:string}): {string:string}
   return env
 end
 
---- Whether `text`, which may be absent, holds `needle`.
-local function has(text: string?, needle: string): boolean
-  return text ~= nil and text:find(needle, 1, true) ~= nil
-end
+local has = TextFixture.holds
 
 local KEY <const> = "-- checked:"
 

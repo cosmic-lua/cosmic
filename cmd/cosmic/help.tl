@@ -6,6 +6,7 @@
 local reflow = require("cmd.cosmic.reflow")
 local logger = require("internal.build.logger")
 local type Doc = require("cosmic.doc")
+local String = require("cosmic.string")
 local type flags = require("cosmic.flags")
 local type help_source = require("internal.build.help_source")
 local type verb_spec = require("cmd.cosmic.verb_spec")
@@ -25,8 +26,6 @@ local record help
   texts: function(): {string: string}
   --- The verbs as internal/build/ reads them ([`internal.build.help_source`]).
   verbs: function(): help_source.Verbs
-  --- What a refusal of a mistyped `word` ends with when one of `verbs` is near it.
-  meant: function(word: string, verbs: {string}): string
 end
 
 --- The verbs spelled as options, by that spelling.
@@ -122,24 +121,6 @@ local help_exit = "exits 0 when it passed; 1 when it failed; 2 when its command 
 --- What `cosmic help exit` says of what is not a verb.
 local help_programs = "A file run, `--standalone` and `-e` are not verbs of that kind: each prints only what its program prints and exits with what it returns, or 4 when the file, or a module it requires, did not compile (a program that returns 4 itself reads the same). `--version` is not one either: it prints its one line."
 
---- `a`, `b` and `c`: the words in backticks, the last after "and".
-local function listed(names: {string}): string
-  local quoted: mut {string} = {}
-  for _, name in ipairs(names) do
-    quoted[#quoted + 1] = "`" .. name .. "`"
-  end
-  if #quoted < 2 then
-    return table.concat(quoted)
-  end
-  local last = assert(table.remove(quoted))
-  return table.concat(quoted, ", ") .. " and " .. last
-end
-
---- `text` broken into lines of at most `width` characters at its spaces ([`cmd.cosmic.reflow`]' `wrapped`).
-local function wrapped(text: string, width: integer): string
-  return reflow.wrapped(text, width)
-end
-
 --- The columns a line of the index may reach. A usage too wide to
 --- leave room for its summary takes a line of its own, with the summary
 --- under it.
@@ -171,26 +152,26 @@ those up is the author's judgement, not the tool's.]]
 ---   run, `--standalone`, `-e`, `--version`)
 local function spec_notes(verb: string, spec: verb_spec.Spec?): string
   if spec == nil then
-    return wrapped("Prints only what its program prints, and exits with what it returns, " ..
+    return reflow.wrapped("Prints only what its program prints, and exits with what it returns, " ..
         "as `cosmic help exit` says.", help_width)
   end
   local paragraphs: mut {string} = {}
   if verb == "fix" then
     paragraphs[1] = fix_layout
   end
-  paragraphs[#paragraphs + 1] = wrapped("Takes " .. spec.takes .. ".", help_width)
+  paragraphs[#paragraphs + 1] = reflow.wrapped("Takes " .. spec.takes .. ".", help_width)
   local exits = spec.exits
   if exits ~= nil then
-    paragraphs[#paragraphs + 1] = wrapped(exits, help_width)
+    paragraphs[#paragraphs + 1] = reflow.wrapped(exits, help_width)
   elseif verb == "test" then
-    paragraphs[#paragraphs + 1] = wrapped("Once its tests ran, ends its stdout in their summary, " ..
+    paragraphs[#paragraphs + 1] = reflow.wrapped("Once its tests ran, ends its stdout in their summary, " ..
         "`test: 9 tests passed in 2 modules; ...` or `test: 2 of 9 tests failed, ...` (on stderr with `--json`), and exits " ..
         "as `cosmic help exit` says.", help_width)
   elseif spec.summarizes_failure == true then
-    paragraphs[#paragraphs + 1] = wrapped("Ends a run with a summary on stderr, `" .. verb ..
+    paragraphs[#paragraphs + 1] = reflow.wrapped("Ends a run with a summary on stderr, `" .. verb ..
         ": ...`, whether it passed or failed, and exits as `cosmic help exit` says.", help_width)
   else
-    paragraphs[#paragraphs + 1] = wrapped("Ends a run that passed with a summary on stderr, `" ..
+    paragraphs[#paragraphs + 1] = reflow.wrapped("Ends a run that passed with a summary on stderr, `" ..
         verb .. ": ...`, and exits as `cosmic help exit` says.", help_width)
   end
   return table.concat(paragraphs, "\n\n")
@@ -205,15 +186,15 @@ local function exit_help(specs: {verb_spec.Spec}): string
   local sentences: mut {string} = {}
   for _, spec in ipairs(specs) do
     if spec.bare then
-      bare[#bare + 1] = spec.name
+      bare[#bare + 1] = "`" .. spec.name .. "`"
       sentences[#sentences + 1] = spec.exits or ""
     end
     if spec.summarizes_failure == true then
-      failing[#failing + 1] = spec.name
+      failing[#failing + 1] = "`" .. spec.name .. "`"
     end
   end
-  return wrapped("Every verb but " .. listed(bare) .. " " .. help_exit .. " " ..
-      listed(failing) .. " end a failed run in one too: what it found nothing of, or what is left " ..
+  return reflow.wrapped("Every verb but " .. String.listed(bare) .. " " .. help_exit .. " " ..
+      String.listed(failing) .. " end a failed run in one too: what it found nothing of, or what is left " ..
       "to fix. " ..
       help_programs .. " " .. table.concat(sentences, " "), help_width) .. "\n"
 end
@@ -236,19 +217,6 @@ local function verb_text(verb: string, spec: verb_spec.Spec?, docs?: string): st
   local text = docs or verb_help({ verb })[verb]
   assert(text, "verb_help answers each verb it is asked")
   return text .. "\n" .. spec_notes(verb, spec)
-end
-
---- What a refusal of the mistyped verb `word` ends with when any of
---- `verbs` is near it by [`Flags.nearest`]'s rule, as [`cosmic.flags`]
---- ends its own: "; did you mean test?". "" when none is.
-local function meant(word: string, verbs: {string}): string
-  local found = require("cosmic.flags").nearest(word, verbs)
-  if #found == 0 then
-    return ""
-  elseif #found == 1 then
-    return "; did you mean " .. found[1] .. "?"
-  end
-  return "; did you mean one of " .. table.concat(found, ", ") .. "?"
 end
 
 --- The index `cosmic help` prints: what `cosmic` is, the guides to
@@ -383,9 +351,9 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
       if found == nil then
         local names: mut {string} = {}
         for name, command in pairs(level) do
-          if command.hidden ~= true then names[#names + 1] = name end
+          if command.hidden ~= true and command.moved == nil then names[#names + 1] = name end
         end
-        local what = if word == "" then "named by an empty word" else word .. meant(word, names) end
+        local what = if word == "" then "named by an empty word" else word .. require("cosmic.flags").meant(word, names) end
         log:complain("help: " .. named .. " has no command " .. what .. help_usage)
         return 2
       end
@@ -401,11 +369,7 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
     log:say(require("cosmic.flags").help(sub, named, page_width) .. "\n")
     return 0
   end
-  if #words > 1 then
-    log:complain("help: one verb at a time, not " .. tostring(#words) .. help_usage)
-    return 2
-  end
-  if #words == 1 and requested ~= nil then
+  if requested ~= nil then
     local known = requested == "exit"
     for _, verb in ipairs(verb_list.order) do
       if verb == requested then
@@ -425,8 +389,29 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
       end
       local hint = verb_list.hints[requested]
       log:complain("help: no such verb: " .. requested ..
-          (if hint ~= nil then "; " .. hint else meant(requested, topics) end) .. help_usage)
+          (if hint ~= nil then "; " .. hint else require("cosmic.flags").meant(requested, topics) end) .. help_usage)
       return 2
+    end
+    local extra = words[2]
+    if extra ~= nil then
+      local spec = spec_for(requested)
+      local slot_of = if spec ~= nil and spec.own_line == true then spec.program_slot else nil end
+      local named = if requested == "exit" or requested == "run" then requested else typed_name(requested) end
+      local beyond = words[3]
+      if extra == "" then
+        log:complain("help: " .. named .. " has no command named by an empty word" .. help_usage)
+        return 2
+      elseif spec == nil or slot_of == nil then
+        log:complain("help: " .. named .. " has no command with help of its own, so not " .. extra ..
+            "; `cosmic help " .. requested .. "` is all of its help" .. help_usage)
+        return 2
+      elseif beyond ~= nil then
+        log:complain("help: " .. named .. " " .. extra .. " is asked about alone, not with " .. ("%q"):format(beyond) .. help_usage)
+        return 2
+      end
+      -- A verb that reads its own line and names commands in it (`todos`) prints their help itself. One whose help
+      -- is the verb's (`todos list`) has no slot. The line is the command and `--help` alone, so it runs nothing.
+      if slot_of(words) ~= nil then return spec.run({ requested, extra, "--help" }) end
     end
     if requested == "exit" then
       local specs = verb_list.specs()
@@ -495,6 +480,5 @@ function help.verbs(): help_source.Verbs
 end
 
 help.as_option = as_option
-help.meant = meant
 
 return help

@@ -4,6 +4,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
+local ToolFixture = require("internal.build.tool_fixture")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
@@ -14,9 +15,7 @@ local function started_with(tmp: string, words: {string}): Child.Result
   return (assert(Child.run(started.argv, started.options)))
 end
 
-local function says(r: Child.Result, text: string): boolean
-  return (r.stderr or ""):find(text, 1, true) ~= nil
-end
+local says = ToolFixture.says
 
 --- A flag an earlier release took at the top level is refused with the command that replaced it, exiting 2.
 local function test_a_retired_top_level_flag_is_refused_with_its_replacement(tmp: string)

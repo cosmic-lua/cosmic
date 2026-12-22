@@ -8,21 +8,13 @@
 --- The project is compiled by the tool the test starts, in the new mode.
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
-local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Pipeline = require("internal.build.pipeline")
 local nested_test_fixture = require("internal.build.nested_test_fixture")
 local build_paths = require("internal.build.paths")
+local CheckedRunFixture = require("internal.build.checked_run_fixture")
 
---- Whether a module of the database file at `path` holds `needle` in its bytecode, which the database stores
---- deflated: the file's own bytes show none of it.
-local function carries(path: string, needle: string): boolean
-  local db = assert(Sqlite.open(path))
-  local rows = assert(db:rows(
-    "SELECT count(*) FROM modules WHERE instr(chunk(bytecode), CAST(?1 AS BLOB)) > 0", { { text = needle } }))
-  assert(db:close())
-  return assert(rows[1]):integer(1) ~= 0
-end
+local carries = CheckedRunFixture.carries
 
 --- The program itself, which this test starts; it carries the declarations of the standard library.
 Test.policy{ profiles = { "cosmic" }, grants = {
@@ -99,18 +91,11 @@ end
 --- Runs `cosmic test` with `words` in `root`, unsandboxed (a sandbox nested in this test's own may be refused where the
 --- host nests only two deep), compiling with the new checker, and returns what it said.
 local function invoke(root: string, tmp: string, words: {string}): Child.Result, string
-  local ran = nested_test_fixture.run(words, { cwd = root, set = { TMPDIR = tmp } })
+  local ran = nested_test_fixture.run_in(root, tmp, words)
   return ran.result, ran.text
 end
 
---- The rows of `type_violations` the project's last checked run kept.
-local function violations(root: string): Sqlite.Rows
-  local db = assert(Sqlite.open(assert(build_paths.directory(root)) .. "/build.db"))
-  local rows = assert(db:rows(
-    "SELECT kind, site, target, declared, actual, count FROM type_violations ORDER BY site"))
-  assert(db:close())
-  return rows
-end
+local violations = CheckedRunFixture.violations
 
 --- The place in `LIB` of the read of `b.value` the fact is about: "line:column".
 local function read_site(): string

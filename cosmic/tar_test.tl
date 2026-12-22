@@ -13,6 +13,8 @@ local String = require("cosmic.string")
 local Tar = require("cosmic.tar")
 local type Failure = require("cosmic.failure")
 local Bench = require("cosmic.bench")
+local FailureFixture = require("internal.build.failure_fixture")
+local FailingReaderFixture = require("internal.build.failing_reader_fixture")
 
 -- The next entry of `r`, which must be there.
 local function entry_of(r: Tar.Reader): Tar.Entry
@@ -718,37 +720,11 @@ local function test_a_header_with_a_checksum_over_high_bytes_is_read()
   assert(entry.path == ("\200"):rep(30), entry.path)
 end
 
---- `why`'s kind, errno and path and its words, said in an assertion.
-local function said(why?: Failure): string
-  if why == nil then return "no failure" end
-  return why.kind .. " " .. tostring(why.errno) .. " " .. tostring(why.path) .. ": " .. tostring(why)
-end
+local said = FailureFixture.said
 
---- Whether `why` is a failure of `kind`, `errno` and `path`.
-local function is_failure(why: Failure?, kind: Failure.Kind, errno: integer, path?: string): boolean
-  return why ~= nil and why.kind == kind and why.errno == errno and why.path == path
-end
+local is_failure = FailureFixture.is_failure
 
---- What [`failing_after`] returns.
-local class FailingAfter is Stream.Reader
-  mut data: string
-  failure: Failure
-
-  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
-    local data = self.data
-    if data == "" then return nil, self.failure end
-    self.data = ""
-    return data
-  end
-
-  function close(self): (true) | (nil, Failure) return true end
-end
-
---- A Reader that gives `data`, as one read, then fails with `failure`.
-local function failing_after(data: string, failure: Failure): Stream.Reader
-  local r: FailingAfter = { data = data, failure = failure, skip = nil }
-  return r
-end
+local failing_after = FailingReaderFixture.after
 
 local function test_a_failing_source_gives_the_reader_its_failure_as_it_is()
   local timeout = Failure.timeout("read of /dev/tty", "/dev/tty")

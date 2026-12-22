@@ -391,8 +391,13 @@ local FOUR_MARKED <const> = "local a: integer = 1.5 -- checked: not_assignable\n
 local function test_an_error_with_no_marker_is_refused_with_its_place_and_the_marker_it_lacks()
   local build = build_of({ { "m.tl", FOUR } })
   local result = assert(build:result("m", true))
-  local lines = build:held(result, true)
+  local held = build:held(result, true)
+  local lines = Driver.texts(held)
   assert(#lines == 10, table.concat(lines, "\n"))
+  -- Each error is told with its problem, and each count with what it counts.
+  local first, count = assert(held[1]), assert(assert(held[2]).count)
+  assert(assert(first.problem).code == "float_key" and assert(first.problem).y == 5 and first.count == nil and first.file == "m.tl")
+  assert(assert(held[2]).problem == nil and count.code == "float_key" and count.line == 5 and count.count == 1 and count.marked == 0)
   assert(support.nth(lines, 1):find("m.tl:5:", 1, true) and support.nth(lines, 1):find("(float_key)", 1, true), lines[1])
   assert(lines[2] == "m.tl: 1 error of float_key in its declarations on line 5, marked 0; follow the fix above rather than add a marker",
     lines[2])
@@ -403,21 +408,21 @@ end
 local function test_a_marker_on_the_line_of_an_error_holds_it_and_only_that_error()
   local build = build_of({ { "m.tl", FOUR_MARKED } })
   local result = assert(build:result("m", true))
-  assert(#build:held(result, true) == 0, table.concat(build:held(result, true), "\n"))
+  assert(#build:held(result, true) == 0, table.concat(Driver.texts(build:held(result, true)), "\n"))
   -- the marker of another stage holds nothing: `float_key` here is a finding of `declared`
   local wrong = build_of({ { "m.tl", (FOUR_MARKED:gsub("%-%- declared: float_key", "-- checked: float_key")) } })
-  local told = wrong:held(assert(wrong:result("m", true)), true)
+  local told = Driver.texts(wrong:held(assert(wrong:result("m", true)), true))
   assert(#told > 0 and table.concat(told, "\n"):find("(float_key)", 1, true) ~= nil, table.concat(told, "\n"))
   -- one marker less leaves that line refused
   local fewer = build_of({ { "m.tl", (FOUR_MARKED:gsub("local d: integer = 4.5 %-%- checked: not_assignable", "local d: integer = 4.5", 1)) } })
-  local left = fewer:held(assert(fewer:result("m", true)), true)
+  local left = Driver.texts(fewer:held(assert(fewer:result("m", true)), true))
   assert(#left == 2 and left[2]:find("on line 4, marked 0", 1, true) ~= nil, table.concat(left, "\n"))
 end
 
 --- A project holds no marker: its errors are refused whatever its text marks.
 local function test_a_project_is_held_by_no_marker()
   local build = build_of({ { "m.tl", FOUR_MARKED } })
-  local told = build:held(assert(build:result("m", true)), false)
+  local told = Driver.texts(build:held(assert(build:result("m", true)), false))
   assert(#told == 10, table.concat(told, "\n"))
   for _, line in ipairs(told) do
     assert(not line:find("marker", 1, true), "no marker to add in a project: " .. line)
@@ -427,12 +432,12 @@ end
 local function test_an_error_of_a_free_code_is_not_refused_in_its_stage_alone()
   local build = build_of({ { "m.tl", FOUR } })
   local result = assert(build:result("m", true))
-  local told = build:held(result, false, { checked = { "not_assignable" } })
+  local told = Driver.texts(build:held(result, false, { checked = { "not_assignable" } }))
   assert(#told == 2 and told[2]:find("float_key", 1, true) ~= nil, table.concat(told, "\n"))
   assert(#build:held(result, false, { checked = { "not_assignable" }, declared = { "float_key" } }) == 0)
   -- `float_key` is a finding of `declared` here: free in `checked` it is still refused, and a code free in a stage that
   -- does not have it frees nothing
-  local other = build:held(result, false, { checked = { "float_key", "not_assignable" } })
+  local other = Driver.texts(build:held(result, false, { checked = { "float_key", "not_assignable" } }))
   assert(#other == 2 and other[2]:find("1 error of float_key in its declarations", 1, true) ~= nil, table.concat(other, "\n"))
   assert(#build:held(result, false, { scoped = { "not_assignable" } }) == 10)
 end
@@ -450,7 +455,7 @@ end
 local function test_a_module_that_does_not_parse_is_refused_for_its_syntax_alone()
   local build = build_of({ { "m.tl", "local x = = 1\n" } })
   local result = assert(build:result("m", true))
-  local lines = build:held(result, true)
+  local lines = Driver.texts(build:held(result, true))
   assert(#lines >= 1, table.concat(lines, "\n"))
   assert(support.nth(lines, 1):find("m.tl:1:", 1, true), table.concat(lines, "\n"))
   for _, line in ipairs(lines) do
@@ -685,11 +690,11 @@ end
 
 local function test_a_module_whose_bodies_were_not_checked_is_told_so_by_held_and_a_declaration_file_is_not()
   local build = build_of({ { "m.tl", FOUR }, { "d.d.tl", "local record D\n  n: integer\nend\nreturn D\n" } })
-  local unchecked = build:held(assert(build:result("m", false)), true)
+  local unchecked = Driver.texts(build:held(assert(build:result("m", false)), true))
   assert(#unchecked >= 1, "told")
   assert(unchecked[#unchecked]:find("m.tl: its bodies were not checked", 1, true) ~= nil, table.concat(unchecked, "\n"))
   assert(#build:held(assert(build:result("d", false)), true) == 0)
-  local checked = build:held(assert(build:result("m", true)), true)
+  local checked = Driver.texts(build:held(assert(build:result("m", true)), true))
   assert(#checked > 2 and not checked[#checked]:find("not checked", 1, true))
 end
 
@@ -709,12 +714,14 @@ local function test_a_source_written_from_another_file_is_the_module_it_says_and
   -- a guide's findings are told under the file it comes from, and no marker holds them: the text the build writes from
   -- another file has none
   local result = assert(build:result("doc.guides.x", true))
-  local told = build:held(result, true)
+  local held = build:held(result, true)
+  local told = Driver.texts(held)
   assert(#told == 2 and told[1]:find("^doc/guides/x.md:4:") ~= nil, table.concat(told, "\n"))
+  assert(assert(held[1]).file == "doc/guides/x.md" and assert(assert(held[1]).problem).y == 4)
   -- a declaration written from a header is told under the header
   local declared = assert(build:result("cosmic.sys", false))
   assert(codes_of(declared.declared) == "float_key", codes_of(declared.errors))
-  local refused = build:held(declared, true)
+  local refused = Driver.texts(build:held(declared, true))
   assert(#refused == 2, table.concat(refused, "\n"))
   assert(assert(refused[2]):find("^core/sys.h: 1 error of float_key") ~= nil, table.concat(refused, "\n"))
 end

@@ -209,7 +209,7 @@ local function test_a_docs_policy_becomes_its_declaration()
   local code, trouble = generate.from_blocks(blocks, "fixture.md")
   assert(code ~= nil, "generate failed: " .. tostring(trouble))
   assert(code:find('\nlocal __doctest_test = require("cosmic.test")\n' ..
-      "__doctest_test.policy { env = { \"A\" } }\n", 1, true) ~= nil, "got:\n" .. code)
+      "-- policy 3\n__doctest_test.policy { env = { \"A\" } }\n", 1, true) ~= nil, "got:\n" .. code)
   assert(code:find("local function example_1", 1, true) ~= nil, "got:\n" .. code)
   blocks[#blocks + 1] = { lang = "policy", modifiers = no_mods, content = "env = { \"A\" }", line = 9 }
   local again, again_trouble = generate.from_blocks(blocks, "fixture.md")

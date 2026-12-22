@@ -113,7 +113,7 @@ end
 --- own sources (but its Teal, which `listed` leaves out), the build script
 --- and the zig it names, the vendored trees, and the patch records and
 --- what applies them.
-SeededBoot.c_inputs = { "core", "build.zig", "internal/build/aws_lc.zig", "build.zig.zon", "bin/zig.pin", "internal/build/patch.tl", "patch",
+SeededBoot.c_inputs = { "core", "build.zig", "internal/build/aws_lc.zig", "internal/build/vendor_libs.zig", "build.zig.zon", "bin/zig.pin", "internal/build/patch.tl", "patch",
   "vendor" }
 
 --- The patched trees build.zig installs under the build directory's
@@ -123,7 +123,7 @@ SeededBoot.vendored = { "lua", "sqlite", "miniz", "bzip2", "xz", "cares", "curl"
 
 --- The release targets as build.zig's `targetRecord` writes them, which
 --- the bridge reads ([`internal/build/boot.tl`]). internal/build/seeded_boot_test.tl holds
---- this to build.zig's `targets`.
+--- this to internal/build/vendor_libs.zig's `targets`.
 SeededBoot.records = "1\t1\trelease\tx86_64-linux-musl\tLinux\tx86_64\n" ..
   "2\t1\trelease\taarch64-linux-musl\tLinux\taarch64\n" ..
   "3\t1\trelease\taarch64-macos\tDarwin\tarm64\n"

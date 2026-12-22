@@ -396,8 +396,8 @@ local links_image <const> = "links_image"
 
 --- The rest of what the image hash holds beside the seed: how the core is built (build.zig, the zig pin) and laid out,
 --- and the vendored trees' pins and patches -- the SQLite, zlib and zstd whose bytes a projection holds.
-local image_rest <const> = "path IN ('build.zig', 'internal/build/aws_lc.zig', 'build.zig.zon', " ..
-  "'bin/zig', 'bin/zig.pin', 'internal/build/artifact.tl', 'internal/build/launcher.tl', " ..
+local image_rest <const> = "path IN ('build.zig', 'internal/build/aws_lc.zig', 'internal/build/vendor_libs.zig', " ..
+  "'build.zig.zon', 'bin/zig', 'bin/zig.pin', 'internal/build/artifact.tl', 'internal/build/launcher.tl', " ..
   "'internal/build/patch.tl', 'internal/build/tree.tl', 'internal/build/seed.txt') OR " ..
   "path GLOB 'vendor/*/PIN' OR " ..
   "path GLOB 'patch/*'"

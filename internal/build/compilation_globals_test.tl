@@ -167,14 +167,50 @@ local function test_a_global_in_a_declaration_file_is_refused(tmp: string)
   assert(trouble == "foo.d.tl:2:1" .. REFUSED, trouble)
 end
 
---- A global written in an example of a guide is refused in the file
---- extracted from the guide, as a module's own is.
+--- A global written in an example of a guide is refused at the guide's own line and column, as a module's own is.
 local function test_a_global_in_a_guide_example_is_refused(tmp: string)
   local _, trouble = compile_project(tmp, "doc-guide", {
     ["doc/guides/g.md"] = "# g\n\n```teal\nglobal n: integer = 1\n```\n",
     ["lib.tl"] = "local n: integer = 1\nreturn n\n",
   })
-  assert(trouble:find("doc/guides/g.md:", 1, true) == 1 and trouble:find(GLOBAL, 1, true) ~= nil, trouble)
+  assert(trouble:find("doc/guides/g.md:4:1: ", 1, true) == 1 and trouble:find(GLOBAL, 1, true) ~= nil, trouble)
+end
+
+--- What the checker says of an example once its `global` is `local` is told at the guide's lines too.
+local function test_a_guide_with_a_global_is_told_the_checker_s_findings_at_the_guide_s_line(tmp: string)
+  local _, trouble = compile_project(tmp, "guide-repaired", {
+    ["doc/guides/g.md"] = "# g\n\n```teal\nglobal n: integer = 1\nlocal m: string = n\nprint(m)\n```\n",
+    ["lib.tl"] = "local n: integer = 1\nreturn n\n",
+  })
+  assert(trouble:find("\ndoc/guides/g.md:5:19: ", 1, true) ~= nil and trouble:find("(not_assignable)", 1, true) ~= nil, trouble)
+end
+
+--- So is every other error of the parser in an example, and the lines its words name are the guide's as well. One that the
+--- parser meets past the example, in what is written around it, is told at the example's last line.
+local function test_a_syntax_error_in_a_guide_example_is_told_at_the_guide_s_line(tmp: string)
+  local cases: {{string}} = {
+    { "expression", "local a = 1\n  local n: integer = = 1\n", "doc/guides/g.md:9:22: " },
+    { "bracket", "local t: {integer} = {\n  1 2,\n}\n", "doc/guides/g.md:9:5: ", " on line 8" },
+    -- the reader's own code is told as it is written, whatever it says of lines
+    { "quoted", "local s = \"see line 3, line 99999999999999999999\":rep(2)\n", "doc/guides/g.md:8:", "see line 3, line 99999999999999999999" },
+    -- a line of what is written around the example is none of the guide's
+    { "around", "local n = if true then 1 else 2\n```\n\n```output\n", "doc/guides/g.md:8:", " on generated line " },
+    { "block", "if true then\n  print(1)\n", "doc/guides/g.md:9:1: ", " on line 7" },
+  }
+  for _, case in ipairs(cases) do
+    local name, text, place = assert(case[1]), assert(case[2]), assert(case[3])
+    local _, trouble = compile_project(tmp, "guide-" .. name, {
+      ["doc/guides/g.md"] = "# g\n\n```teal\nprint(0)\n```\n\n```teal\n" .. text .. "```\n",
+      ["lib.tl"] = "local n: integer = 1\nreturn n\n",
+    })
+    assert(trouble:find(place, 1, true) == 1 and trouble:find(case[4] or "", 1, true) ~= nil, name .. ": " .. trouble)
+  end
+  -- The guide's policy is its own text as well.
+  local _, ruled = compile_project(tmp, "guide-policy", {
+    ["doc/guides/g.md"] = "# g\n\n<!-- policy: profiles = { \"cosmic\" } grants = {} -->\n\n```teal\nprint(0)\n```\n",
+    ["lib.tl"] = "local n: integer = 1\nreturn n\n",
+  })
+  assert(ruled:find("doc/guides/g.md:3:1: ", 1, true) == 1 and ruled:find(" on line 3,", 1, true) ~= nil, ruled)
 end
 
 --- Every module's own name is the way to share, so a project that

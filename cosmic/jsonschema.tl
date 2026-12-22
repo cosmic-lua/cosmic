@@ -18,7 +18,8 @@
 --- `maxItems`, `uniqueItems`, `contains`, `minContains`, `maxContains`; `minLength`, `maxLength`, `pattern`;
 --- `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`; `allOf`, `anyOf`, `oneOf`, `not`,
 --- `if`, `then`, `else`; and `$ref` to the schema's root (`#`), to one of its `$defs` (`#/$defs/name`), to one
---- of its `definitions`, the older name for them (`#/definitions/name`; the two are kept apart), or to the
+--- of its `definitions`, the older name for them (`#/definitions/name`; the two are kept apart; a `~` or `/` in the
+--- name is written as [`Json.pointer_token`] does), or to the
 --- `$anchor` of the root or of one of those definitions (`#name`). A `$ref` to an anchor elsewhere is refused.
 --- `true` and `false` are schemas too. Words for a reader are let through and assert nothing: `$schema`, `$id`
 --- (at the root only), `$comment`, `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`,
@@ -224,10 +225,7 @@ local function kind_of(v: Json.Value): string
   return kind
 end
 
---- `name` escaped as a JSON Pointer's token.
-local function token(name: string): string
-  return (name:gsub("~", "~0"):gsub("/", "~1"))
-end
+local token <const> = Json.pointer_token
 
 local function fail(path: string, message: string): Failure
   return Failure.new(message, path)
@@ -655,7 +653,7 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
       local under, escaped = value:match("^#/(%$defs)/([^/]+)$")
       if under == nil then under, escaped = value:match("^#/(definitions)/([^/]+)$") end
       if under ~= nil and escaped ~= nil then
-        name = "/" .. under .. "/" .. token((escaped:gsub("~1", "/"):gsub("~0", "~")))
+        name = "/" .. under .. "/" .. escaped
       end
     end
     if name == nil then

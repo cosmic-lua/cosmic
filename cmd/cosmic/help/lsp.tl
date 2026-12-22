@@ -20,7 +20,7 @@
 --- before it or a stream that breaks; a listener exits 0 when a signal
 --- stops it and 1 when it cannot listen, as at a socket file already
 --- there, which it leaves for a person to remove; 2 for a command line
---- it refuses
+--- it refuses.
 --- @public
 
 local Flags = require("cosmic.flags")
