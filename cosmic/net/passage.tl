@@ -29,9 +29,10 @@
 ---
 --- For each connection the starter makes a pair of connected sockets,
 --- sends one end over the channel (`sendfds`), and writes one line on the
---- other before any byte of the connection:
+--- other before any byte of the connection, after its length in five
+--- digits (so that the child reads the line whole, and nothing past it):
 ---
----     <peer host> <peer port> <at host> <at port>[ <whois>]\n
+---     <length><peer host> <peer port> <at host> <at port>[ <whois>]
 ---
 --- naming the peer and the address it reached, which the child's
 --- connection answers as its `peer` and `address`. Where [`Gate.serve`]
@@ -51,7 +52,10 @@
 
 local Clock = require("cosmic.clock")
 local Connection = require("internal.cosmic.connection")
+local Defer = require("cosmic.defer")
+local errors = require("internal.cosmic.errors")
 local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
 local type Net = require("cosmic.net")
 local type Stream = require("cosmic.stream")
 local Poll = require("cosmic.poll")
@@ -64,6 +68,9 @@ local sys = require("cosmic.sys")
 --- The most bytes of the line that opens a passed connection, whois
 --- included: a connection whose line would be longer is not passed.
 local MOST_LINE <const> = 16384
+
+--- How many digits say that line's length, before it.
+local LENGTH_DIGITS <const> = 5
 
 --- The longest host the line names; a longer one is named `-`.
 local MOST_HOST <const> = 64
@@ -116,6 +123,40 @@ local record ServeOptions
   --- connection, as an app that cannot tell who asks admits nobody.
   --- Nil tells the child nothing of who.
   whois?: function(conn: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure)
+  --- Given why a connection was closed that `accept` did not refuse (its
+  --- `whois` failed, a raise with its stack, the child took no end), or
+  --- why the listener failed to accept, the first of failures in a row;
+  --- nil to write each to stderr, as [`Net.ServeSpec.on_error`]. What it
+  --- raises ends the run.
+  on_error?: function(trouble: string)
+end
+
+--- What `accept` or `whois` raised, with the stack it raised from, which
+--- is gone once xpcall returns.
+local function traced(err: any): string
+  return errors.trace(tostring(err), 2)
+end
+
+--- Gives `trouble` to `opts`'s `on_error`, or stderr.
+local function report(opts: ServeOptions?, trouble: string)
+  local on_error = if opts ~= nil then opts.on_error else nil end
+  if on_error ~= nil then
+    on_error(trouble)
+    return
+  end
+  local _, _ = Fs.put(Fs.stderr, "passage: " .. trouble .. "\n")
+end
+
+--- The next `count` bytes of `conn`, or nil and why it gave fewer.
+local function exactly(conn: Net.Conn, count: integer): string?, string
+  local got = ""
+  while #got < count do
+    local data, why = conn:read(count - #got)
+    if data == nil then return nil, why.message end
+    if data == false then return nil, "the starter closed it" end
+    got = got .. data
+  end
+  return got, ""
 end
 
 --- The child's side: a listener over the channel at a descriptor, whose
@@ -129,17 +170,24 @@ local class Listener is Net.Acceptor
   mut open: boolean
   --- Internal: the default wait of `accept`, nil for none.
   limit?: integer
+  --- Internal: how many ends were taken that the starter was not told of.
+  mut owed: integer
 
   --- The next connection the starter passes, once it has come and its
   --- opening line has been read, waiting as long as `wait_ns` (nil for
-  --- the listener's own limit). Nil and a [`Failure`] where none comes
-  --- in time, the starter has closed its end, or what came is no
-  --- connection of this protocol, whose end is closed.
+  --- the listener's own limit) for it to come, and then at most ten
+  --- seconds at a time for that line, which the starter writes at once.
+  --- Nil and a [`Failure`] where none comes in time, the starter has
+  --- closed its end, or what came is no connection of this protocol,
+  --- whose end is closed. A frame that is none of this protocol's closes
+  --- the listener, as the starter's closing does.
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "wait_ns", 2)
     local wait = wait_ns or self.limit
     local deadline: integer? = if wait ~= nil then Clock.monotonic_ns() + wait else nil end
     while self.open do
+      -- Where the starter is gone, receiving says so.
+      local _, _ = self:tell()
       local errno = 0
       local taken, received = pcall(function(): {raw.Socket}?
         local got, _, number = raw.recvfds(self.socket:fd(), 1)
@@ -147,14 +195,18 @@ local class Listener is Net.Acceptor
         return got
       end)
       if not taken then
-        return nil, Failure.new("passage: the starter sent a descriptor this process keeps")
+        -- Whether an end was taken is not known, so the starter could be
+        -- told neither: closing tells it to hold none.
+        local _, _ = self:close()
+        return nil, Failure.closed("passage: the starter sent a descriptor this process keeps")
       end
       if received ~= nil then
         local socket = received[1]!
-        local told, told_why = self:taken()
-        if not told then
+        self.owed = self.owed + 1
+        local heard, heard_why = self:tell()
+        if not heard then
           local _, _ = socket:close()
-          return nil, told_why
+          return nil, heard_why
         end
         local checked, why = raw.unix_stream(socket:fd())
         if not checked then
@@ -164,6 +216,7 @@ local class Listener is Net.Acceptor
         return self:opened(socket)
       end
       if errno == raw.EPROTO then
+        local _, _ = self:close()
         return nil, Failure.closed("passage: the starter closed the passage")
       end
       if errno ~= raw.EAGAIN then return nil, Failure.new("passage: " .. tostring(errno)) end
@@ -174,45 +227,38 @@ local class Listener is Net.Acceptor
     return nil, Failure.closed("passage: the listener is closed")
   end
 
-  --- Internal: tells the starter an end was taken, with one `+`, so that
-  --- it lets go of its own.
-  function taken(self): (true) | (nil, Failure)
-    local deadline = Clock.monotonic_ns() + LINE_NS
-    while true do
-      local sent, why, errno = raw.send(self.socket:fd(), "+")
-      if sent == 1 then return true end
-      if errno ~= raw.EAGAIN then
+  --- Internal: tells the starter of each end taken that it was not told
+  --- of, with one `+`, so that it lets go of its own. It waits for
+  --- nothing: what a full channel does not take, the next `accept` tells.
+  function tell(self): (true) | (nil, Failure)
+    while self.owed > 0 do
+      local sent, why, errno = raw.send(self.socket:fd(), string.rep("+", self.owed))
+      if sent == nil then
+        if errno == raw.EAGAIN then return true end
+        self.owed = 0
         return nil, Failure.new("passage: the starter's channel: " .. tostring(why))
       end
-      local left = deadline - Clock.monotonic_ns()
-      if left <= 0 then return nil, Failure.new("passage: the starter's channel takes nothing") end
-      local ready, failure = Poll.writable(self.socket:fd(), left)
-      if not ready then return nil, failure end
+      self.owed = self.owed - sent
     end
+    return true
   end
 
   --- Internal: the connection over `socket`, once its opening line is read.
   function opened(self, socket: raw.Socket): (Net.Conn) | (nil, Failure)
     local reading = Connection.new(socket, LINE_NS)
-    local got: mut {string} = {}
-    local ended = false
-    while #got < MOST_LINE do
-      local byte, why = reading:read(1)
-      if byte == nil or byte == false then
-        local _, _ = reading:close()
-        return nil, Failure.new("passage: the connection ended before its opening line: " .. tostring(why))
-      end
-      if byte == "\n" then
-        ended = true
-        break
-      end
-      got[#got + 1] = byte
-    end
-    if not ended then
+    local digits, why = exactly(reading, LENGTH_DIGITS)
+    local length = if digits ~= nil and digits:find("^%d+$") ~= nil then math.tointeger(tonumber(digits)) else nil end
+    if digits ~= nil and (length == nil or length < 1 or length > MOST_LINE) then
       local _, _ = reading:close()
-      return nil, Failure.new("passage: a connection's opening line is longer than " .. String.counted(MOST_LINE, "byte"))
+      return nil, Failure.new("passage: a connection opened with no length of its line, up to " ..
+          String.counted(MOST_LINE, "byte"))
     end
-    local line = table.concat(got)
+    local line: string? = nil
+    if length ~= nil then line, why = exactly(reading, length) end
+    if line == nil then
+      local _, _ = reading:close()
+      return nil, Failure.new("passage: the connection ended before its opening line: " .. why)
+    end
     local peer_host, peer_port, at_host, at_port, whois = line:match("^(%S+) (%d+) (%S+) (%d+) (.+)$")
     if peer_host == nil then
       peer_host, peer_port, at_host, at_port = line:match("^(%S+) (%d+) (%S+) (%d+)$")
@@ -345,7 +391,9 @@ local class Gate
 
   --- Internal: starts hearing the child, unless it is already.
   function listening(self)
-    if self.hearing == nil and not self.gone and not self.closed then
+    local hearing = self.hearing
+    -- One of a run that has ended (a task of it raised) hears no more.
+    if (hearing == nil or hearing:has_ended()) and not self.gone and not self.closed then
       self.hearing = Poll.spawn(function() self:hear() end)
     end
   end
@@ -358,10 +406,7 @@ local class Gate
     local at_host, at_port = host_of(at)
     local line = ("%s %d %s %d"):format(peer_host, peer_port, at_host, at_port)
     if whois ~= nil then line = line .. " " .. whois end
-    if line:find("\n", 1, true) ~= nil then
-      return nil, Failure.new("passage: a whois holds a line break")
-    end
-    if #line >= MOST_LINE then
+    if #line > MOST_LINE then
       return nil, Failure.new("passage: a connection's opening line would be longer than " ..
           String.counted(MOST_LINE, "byte"))
     end
@@ -398,7 +443,7 @@ local class Gate
     self.held[#self.held + 1] = far
     self:listening()
     local conn = Connection.new(near, LINE_NS)
-    local wrote, failure = conn:write(line .. "\n")
+    local wrote, failure = conn:write(("%0" .. tostring(LENGTH_DIGITS) .. "d"):format(#line) .. line)
     if wrote == nil then
       local _, _ = conn:close()
       return nil, failure
@@ -408,12 +453,16 @@ local class Gate
 
   --- Internal: passes `conn` to the child, unless `serving` has ended, and
   --- carries it until both directions end; with `whois`, telling the
-  --- child who it comes from, or closing it where that cannot be told.
-  function pass(self, conn: Net.Conn, serving: Serving, whois?: function(conn: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure))
+  --- child who it comes from. True once it was carried, or `serving` or
+  --- the child ended; false and why where it could not be passed.
+  function pass(self, conn: Net.Conn, serving: Serving, whois?: function(conn: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure)): boolean, string
     local told: string? = nil
     if whois ~= nil then
-      local who, _ = whois(conn)
-      if who == nil then return end
+      local who, who_why = whois(conn)
+      if who == nil then
+        if serving.ended then return true, "" end
+        return false, "whois: " .. tostring(who_why)
+      end
       if who == false or who.own then
         told = "null"
       else
@@ -422,14 +471,17 @@ local class Gate
         told = Encoder.whois_encode(who)
       end
     end
-    if serving.ended then return end
+    if serving.ended then return true, "" end
     local peer, _ = conn:peer()
     local at, _ = conn:address()
-    local inside, _ = self:handed(peer, at, told)
-    if inside == nil then return end
+    local inside, handed_why = self:handed(peer, at, told)
+    if inside == nil then
+      if serving.ended or self.gone or self.closed then return true, "" end
+      return false, tostring(handed_why)
+    end
     if serving.ended then
       local _, _ = inside:close()
-      return
+      return true, ""
     end
     serving.live[inside], serving.live[conn] = true, true
     inside:set_timeout(IDLE_NS)
@@ -442,6 +494,7 @@ local class Gate
     serving.backs[back] = nil
     local _, _ = inside:close()
     serving.live[inside], serving.live[conn] = nil, nil
+    return true, ""
   end
 
   --- Accepts connections at `listener` and passes each to the child, in a
@@ -452,7 +505,8 @@ local class Gate
   --- then every connection this call carries, or is still admitting, is
   --- closed. `opts.accept` is asked of each connection first, before any
   --- byte reaches the child: one it answers false for, or raises for, is
-  --- closed; then `opts.whois`, whose answer the child is told. A failed
+  --- closed; then `opts.whois`, whose answer the child is told. What
+  --- fails or raises goes to `opts.on_error`. A failed
   --- `accept` of the listener is waited out (a timeout at once, any other
   --- a tenth of a second later) and asked again, as
   --- [`Net.serve`] does, but for one closed for good ([`Failure.closed`]),
@@ -464,10 +518,16 @@ local class Gate
     local whois = if opts ~= nil then opts.whois else nil end
     local serving: Serving = { ended = false, busy = 0, live = {}, tasks = {}, backs = {} }
     self.serving[serving] = true
-    if self.gone then
+    -- However this ends, as the run closing its tasks for a raise does: a
+    -- serving left in the gate would keep a later run hearing for ever.
+    local _ <close> = Defer.new(function()
       self:ended(serving)
-      return
-    end
+      local accepting = serving.accepting
+      if accepting ~= nil then accepting:cancel() end
+      self:quiet()
+    end)
+    if self.gone then return end
+    local failing = false
     local accepting = Poll.spawn(function()
       while not self.closed and not serving.ended do
         if serving.busy >= MOST_AT_ONCE then
@@ -478,25 +538,41 @@ local class Gate
           if conn == nil then
             if failure.kind == "cancelled" or failure.kind == "closed" then return end
             if failure.kind ~= "timeout" then
+              if not failing then report(opts, "accepting: " .. failure.message) end
+              failing = true
               local slept, _ = Clock.sleep(Clock.ms(100))
               if not slept then return end
             end
           else
+            failing = false
             serving.busy = serving.busy + 1
             serving.live[conn] = true
             serving.tasks[conn] = Poll.spawn(function()
+              -- Named before it is closed.
+              local peer, _ = conn:peer()
+              local passed, trouble = true, ""
               local admitted = true
               if accept ~= nil then
-                local asked, answer = pcall(accept, conn)
+                local asked, answer = xpcall(accept, traced, conn)
                 admitted = asked and answer == true
+                if not asked then
+                  passed, trouble = serving.ended, "accept: " .. tostring(answer)
+                end
               end
               if admitted and not serving.ended then
-                local _, _ = pcall(self.pass, self, conn, serving, whois)
+                local ran, why = xpcall(function()
+                  passed, trouble = self:pass(conn, serving, whois)
+                end, traced)
+                if not ran then passed, trouble = serving.ended, tostring(why) end
               end
               local _, _ = conn:close()
               serving.live[conn] = nil
               serving.tasks[conn] = nil
               serving.busy = serving.busy - 1
+              if not passed then
+                local host, port = host_of(peer)
+                report(opts, "a connection from " .. host .. ":" .. tostring(port) .. " was closed: " .. trouble)
+              end
             end)
           end
         end
@@ -507,9 +583,6 @@ local class Gate
     serving.accepting = accepting
     self:listening()
     local _, _ = accepting:join()
-    self:ended(serving)
-    accepting:cancel()
-    self:quiet()
   end
 
   --- Internal: ends `serving`: what it admits from now is closed, and what
@@ -625,7 +698,7 @@ function passage.listen(fd: integer, opts?: Net.ListenOptions): (Listener) | (ni
   local _, _ = sys.close(fd)
   local made: Listener = {
     address = { kind = "unix", path = "passage:" .. tostring(fd) },
-    socket = adopted, open = true, limit = if opts ~= nil then opts.timeout_ns else nil end,
+    socket = adopted, open = true, owed = 0, limit = if opts ~= nil then opts.timeout_ns else nil end,
   }
   return made
 end

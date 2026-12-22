@@ -560,6 +560,38 @@ local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
   assert(not (assert(Fs.status(mark.dir))).exists)
 end
 
+--- A held program starts no setuid program, whatever its policy lets it
+--- run: Seatbelt refuses the exec (`forbidden-exec-sugid`). One would run
+--- as another user, whose processes [`Sandbox.end_marked`] does not find
+--- (sudo), or leave work to cron, which holds it to no policy. Nor does it
+--- hand launchd a job.
+local function test_a_held_program_starts_no_setuid_program_and_no_job(tmp: string)
+  SeatbeltFixture.macos_only()
+  local work = tmp .. "/work"
+  assert(Fs.mkdirs(work))
+  local real = assert(Fs.absolute(work))
+  local policy: Sandbox.Policy = { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
+    { path = real, letters = "rwc" } } }
+  local checked = 0
+  for _, argv in ipairs({ { "/usr/bin/crontab", "-l" }, { "/usr/bin/at", "-l" }, { "/usr/bin/sudo", "-n", "-V" } }) do
+    local program = argv[1]!
+    local status = sys.stat(program)
+    if status ~= nil and status.mode & 0x800 ~= 0 then
+      checked = checked + 1
+      local result = run({ SH, "-c", '"$@"; echo "exit $?"', "sh", table.unpack(argv) }, policy)
+      expect((result.stdout or "") == "exit 126\n" and
+          (result.stderr or ""):find("Operation not permitted", 1, true) ~= nil, result)
+    end
+  end
+  assert(checked > 0, "none of crontab, at and sudo is setuid here")
+  local label, made = "cosmic-seatbelt-test-" .. tostring(sys.getpid()), real .. "/made"
+  local result = run({ "/bin/launchctl", "submit", "-l", label, "--", "/usr/bin/touch", made }, policy)
+  assert(Clock.sleep(Clock.seconds(1)))
+  local _, _ = Child.run({ "/bin/launchctl", "remove", label }, { stdout = "capture", stderr = "capture",
+    stdin = "null", timeout_ns = Clock.seconds(5) })
+  expect(not result.ok and not (assert(Fs.status(made))).exists, result)
+end
+
 --- Elsewhere a mark is made, and ending what it finds is refused: a run's
 --- sandbox ends with it there.
 local function test_a_mark_ends_nothing_off_macos(tmp: string)

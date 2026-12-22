@@ -93,6 +93,101 @@ local function test_a_sent_end_is_held_until_the_child_takes_it()
   end)
 end
 
+--- An end the child took is told of at the next `accept` where the
+--- channel is full, and this one waits for nothing: the connection comes
+--- at once.
+local function test_an_untold_end_is_told_of_later()
+  local gate <close> = assert(Passage.open())
+  local listener <close> = child_side(gate)
+  gate:started()
+  local pair = assert(raw.pair())
+  local near, far = pair[1]!, pair[2]!
+  assert(raw.sendfds(gate.mine:fd(), { far:fd() }))
+  assert(raw.send(near:fd(), "00007- 0 - 0rest") == 16)
+  local filled = 0
+  while true do
+    local sent = raw.send(listener.socket:fd(), string.rep("+", 4096))
+    if sent == nil then break end
+    filled = filled + sent
+  end
+  local began = Clock.monotonic_ns()
+  local conn = assert(listener:accept(Clock.ms(50)))
+  assert(Clock.monotonic_ns() - began < Clock.seconds(5), "the accept waited for the channel")
+  assert(exactly(conn, 4) == "rest", "no byte past the line was taken")
+  assert(listener.owed == 1)
+  local function drained(): integer
+    local count = 0
+    while true do
+      local data = raw.recv(gate.mine:fd(), 4096)
+      if data == nil or data == "" then return count end
+      count = count + #data
+    end
+  end
+  assert(drained() == filled)
+  local none, why = listener:accept(0)
+  assert(none == nil and why.kind == "timeout", tostring(why))
+  assert(listener.owed == 0 and drained() == 1, "the next accept told of the end")
+  assert(conn:close())
+  assert(near:close() == true and far:close() == true)
+end
+
+--- A frame that is none of the protocol's closes the listener, so the
+--- starter holds nothing for it from then.
+local function test_a_frame_of_no_protocol_closes_the_passage()
+  Poll.run(function()
+    local gate <close> = assert(Passage.open())
+    local listener <close> = child_side(gate)
+    gate:started()
+    assert(raw.send(gate.mine:fd(), "x") == 1)
+    local near = assert(gate:dial())
+    local none, why = listener:accept()
+    assert(none == nil and why.kind == "closed", tostring(why))
+    while not gate.gone do assert(Clock.sleep(Clock.ms(5))) end
+    assert(#gate.held == 0)
+    assert(near:close())
+  end)
+end
+
+--- A line's length that is no number, or past the most, is refused.
+local function test_a_line_of_no_length_is_refused()
+  local gate <close> = assert(Passage.open())
+  local listener <close> = child_side(gate)
+  gate:started()
+  for _, opening in ipairs({ "- 0 - 0\n", "00000", "99999", "+0007- 0 - 0" }) do
+    local pair = assert(raw.pair())
+    local near, far = pair[1]!, pair[2]!
+    assert(raw.sendfds(gate.mine:fd(), { far:fd() }))
+    assert(raw.send(near:fd(), opening) == #opening)
+    local none, why = listener:accept()
+    assert(none == nil and tostring(why):find("no length of its line", 1, true) ~= nil, opening .. ": " .. tostring(why))
+    assert(near:close() == true and far:close() == true)
+  end
+end
+
+--- A run a task's raise ended leaves the gate as a finished one does: in
+--- the next run the child is heard, and its end ends the serving.
+local function test_a_gate_serves_again_after_a_run_that_raised()
+  local gate <close> = assert(Passage.open())
+  local listener = child_side(gate)
+  gate:started()
+  local raised, why = pcall(Poll.run, function()
+    local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local _ = Poll.spawn(function() gate:serve(server) end)
+    local _ = assert(gate:dial())
+    assert(Clock.sleep(Clock.ms(20)))
+    error("a task failed")
+  end)
+  assert(not raised and tostring(why):find("a task failed", 1, true) ~= nil, tostring(why))
+  assert(next(gate.serving) == nil, "the raising run's serving is over")
+  Poll.run(function()
+    local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local serving = Poll.spawn(function() gate:serve(server) end)
+    assert(Clock.sleep(Clock.ms(20)))
+    assert(listener:close())
+    assert(serving:join(Clock.seconds(5)), "the child's end ended nothing: it was not heard")
+  end)
+end
+
 --- A run ends once its serving does, though the gate stays open past it:
 --- nothing hears the child then.
 local function test_a_run_ends_with_its_serving()
@@ -119,12 +214,13 @@ local function test_serving_admits_refuses_and_ends_with_the_child()
     local listener = child_side(gate)
     gate:started()
     local asked = 0
+    local troubles: mut {string} = {}
     local serving = Poll.spawn(function()
       gate:serve(server, { accept = function(_: Net.Conn): boolean
         asked = asked + 1
         if asked == 2 then error("the predicate failed") end
         return asked > 2
-      end })
+      end, on_error = function(trouble: string) troubles[#troubles + 1] = trouble end })
     end)
     for _ = 1, 2 do
       local refused = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
@@ -150,6 +246,8 @@ local function test_serving_admits_refuses_and_ends_with_the_child()
     assert(admitted:read(1) == false, "the carried connection was closed")
     assert(admitted:close())
     assert(inside:close())
+    -- One refused is no trouble; one the predicate raised for is.
+    assert(#troubles == 1 and troubles[1]!:find("the predicate failed", 1, true) ~= nil, table.concat(troubles, "\n"))
   end)
 end
 
@@ -171,6 +269,7 @@ local function test_serving_tells_the_child_who_the_peer_is()
     local listener <close> = child_side(gate)
     gate:started()
     local asked = 0
+    local troubles: mut {string} = {}
     local serving = Poll.spawn(function()
       gate:serve(server, { whois = function(_: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure)
         asked = asked + 1
@@ -181,7 +280,7 @@ local function test_serving_tells_the_child_who_the_peer_is()
         if asked == 5 then error("the whois failed") end
         if asked == 6 then return huge end
         return who
-      end })
+      end, on_error = function(trouble: string) troubles[#troubles + 1] = trouble end })
     end)
     local function told(): string?
       local outside = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
@@ -202,6 +301,11 @@ local function test_serving_tells_the_child_who_the_peer_is()
     end
     -- The next one the child takes is the seventh: none of 4 to 6 reached it.
     assert(told() == first)
+    assert(#troubles == 3, table.concat(troubles, "\n"))
+    for i, said in ipairs({ "whois: tailscale: connect: refused", "the whois failed", "would be longer than" }) do
+      local trouble = assert(troubles[i])
+      assert(trouble:find("a connection from 127.0.0.1:", 1, true) == 1 and trouble:find(said, 1, true) ~= nil, trouble)
+    end
     serving:cancel()
     assert(serving:join(Clock.seconds(5)))
     local near = assert(gate:dial(Net.tcp("100.64.0.2", 1)))
