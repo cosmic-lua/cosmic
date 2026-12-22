@@ -13,26 +13,18 @@ local Server = require("cosmic.http.server")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
 local testing = require("internal.cosmic.testing")
+local HttpsFixture = require("internal.build.https_fixture")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ requires = { "checked" }, loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
---- Serves b.pem (for 127.0.0.1, issued by ca.pem) over TLS, each reply carrying the port of the connection it came on
---- and closing it, and runs `body` with the server's https URL in a task of its run.
+--- Runs `body` with the https URL of a server whose every reply carries the port of the connection it came on, and
+--- closes it.
 local function serving(body: function(base: string))
-  assert(Server.serving({
-    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } })),
-    handle = function(req: Server.Request): Server.Reply
-      local from = req.peer
-      return { status = 200, close = true, body = tostring(from and from.port) }
-    end,
-  }, function(address: Net.Address)
-    body("https://127.0.0.1:" .. tostring(assert(address.port)) .. "/")
-  end))
+  HttpsFixture.serving(function(req: Server.Request): Server.Reply
+    local from = req.peer
+    return { status = 200, close = true, body = tostring(from and from.port) }
+  end, body)
 end
 
 --- A GET of `base` trusting `ca` alone: the port it came on, or nil and why it failed.
@@ -46,7 +38,7 @@ end
 --- Three new connections that trust the same roots read them once.
 local function test_the_same_roots_are_read_once()
   serving(function(base: string)
-    local ca = fixture("ca.pem")
+    local ca = TlsFixture.read("ca.pem")
     local before = testing.chosen_reads()
     local ports: mut {string:boolean} = {}
     for _ = 1, 3 do
@@ -67,14 +59,14 @@ end
 local function test_a_changed_roots_file_is_trusted_as_it_now_reads(tmp: string)
   serving(function(base: string)
     local file = tmp .. "/roots.pem"
-    assert(Fs.write(file, fixture("ca.pem")))
+    assert(Fs.write(file, TlsFixture.read("ca.pem")))
     assert(get(base, assert(Fs.read(file))))
-    assert(Fs.write(file, fixture("client-ca.pem")))
+    assert(Fs.write(file, TlsFixture.read("client-ca.pem")))
     local got, why = get(base, assert(Fs.read(file)))
     assert(got == nil and why:find("unable to get local issuer certificate", 1, true) ~= nil, why)
-    assert(Fs.write(file, fixture("client-ca.pem") .. fixture("ca.pem")))
+    assert(Fs.write(file, TlsFixture.read("client-ca.pem") .. TlsFixture.read("ca.pem")))
     assert(get(base, assert(Fs.read(file))))
-    assert(Fs.write(file, fixture("client-ca.pem")))
+    assert(Fs.write(file, TlsFixture.read("client-ca.pem")))
     got, why = get(base, assert(Fs.read(file)))
     assert(got == nil and why:find("unable to get local issuer certificate", 1, true) ~= nil, why)
   end)
@@ -84,7 +76,7 @@ end
 --- and one that does not hold the issuer refuses the server whichever stores are kept.
 local function test_more_roots_than_kept_are_each_verified_against_their_own()
   serving(function(base: string)
-    local ca = fixture("ca.pem")
+    local ca = TlsFixture.read("ca.pem")
     local minimal = Http.minimal_roots()
     for _ = 1, 2 do
       for i, root in ipairs(minimal) do
@@ -102,10 +94,10 @@ end
 --- A blob of roots is read whole or not at all: a block that is not a certificate, or one not closed or not base64,
 --- after good ones refuses the lot, as does no certificate at all; a certificate given twice is one.
 local function test_roots_are_read_whole_or_refused()
-  local ca = fixture("ca.pem")
+  local ca = TlsFixture.read("ca.pem")
   assert(testing.chosen_store(ca) == 1)
   assert(testing.chosen_store(ca .. ca) == 1)
-  assert(testing.chosen_store(ca .. fixture("client-ca.pem")) == 2)
+  assert(testing.chosen_store(ca .. TlsFixture.read("client-ca.pem")) == 2)
   local tails: {string} = {
     "-----BEGIN CERTIFICATE-----\nnot base64!\n-----END CERTIFICATE-----\n",
     "-----BEGIN CERTIFICATE-----\nMIIB\n",
@@ -121,7 +113,7 @@ end
 --- An allocation refused while roots are read leaves no store, or the whole one, and none kept that holds less: the
 --- same roots asked again, every allocation granted, are all there.
 local function test_a_refused_allocation_keeps_no_part_of_the_roots()
-  local roots = fixture("ca.pem") .. fixture("client-ca.pem") .. fixture("a.pem")
+  local roots = TlsFixture.read("ca.pem") .. TlsFixture.read("client-ca.pem") .. TlsFixture.read("a.pem")
   local after = 0
   while true do
     local pem = ("walk %d\n"):format(after) .. roots
@@ -141,7 +133,7 @@ end
 --- once, by the request before.
 local function test_a_new_connection_reads_no_roots_again()
   serving(function(base: string)
-    local ca = fixture("ca.pem")
+    local ca = TlsFixture.read("ca.pem")
     local function peak(roots: string): integer
       assert(Http.get(base, { timeout_ns = Clock.seconds(20), roots = roots, ca = ca }))
       collectgarbage("collect")
@@ -161,7 +153,7 @@ end
 --- apart from a request's of the same bytes, and holds a chain to a root
 --- that signed itself: a leaf among the roots ends none.
 local function test_a_tls_client_reads_the_same_roots_once()
-  local ca = fixture("client-ca.pem") .. fixture("ca.pem")
+  local ca = TlsFixture.read("client-ca.pem") .. TlsFixture.read("ca.pem")
   assert(Tls.client({ roots = "none", ca = ca }))
   local before = testing.chosen_reads()
   for _ = 1, 3 do
@@ -170,7 +162,7 @@ local function test_a_tls_client_reads_the_same_roots_once()
   assert(testing.chosen_reads() == before)
   assert(testing.chosen_store(ca) == 2)
   assert(testing.chosen_reads() == before + 1, "a request's store of the same bytes is its own")
-  assert(testing.chosen_store(fixture("b.pem")) == 1)
+  assert(testing.chosen_store(TlsFixture.read("b.pem")) == 1)
   serving(function(base: string)
     local port = assert(math.tointeger(tonumber((base:match(":(%d+)")))))
     local function dialed(roots: string): (Net.Conn) | (nil, Failure)
@@ -179,7 +171,7 @@ local function test_a_tls_client_reads_the_same_roots_once()
     end
     local conn <close> = assert(dialed(ca))
     assert(conn:tls() ~= nil)
-    local leaf, why = dialed(fixture("b.pem"))
+    local leaf, why = dialed(TlsFixture.read("b.pem"))
     assert(leaf == nil and tostring(why):find("certificate", 1, true) ~= nil, tostring(why))
   end)
 end

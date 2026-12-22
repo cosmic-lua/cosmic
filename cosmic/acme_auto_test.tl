@@ -20,6 +20,7 @@ local sys = require("cosmic.sys")
 local Server = require("cosmic.http.server")
 local Test = require("cosmic.test")
 local acme_fixture = require("internal.build.acme_fixture")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
@@ -28,11 +29,6 @@ local type FakeCa = acme_fixture.Server
 
 --- How long a request here waits for what the server never fails to do.
 local WAIT <const> = Clock.seconds(20)
-
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
 
 --- Where the clear listener of a server under test listens: 127.0.0.1 at
 --- `port`, which is 0 until it listens. The server listens at port 0 and
@@ -54,7 +50,7 @@ end
 --- challenge fetches the right response from 127.0.0.1 at `clear.port`.
 local function fake_ca(clear: Clear): FakeCa
   local ca = acme_fixture.new_server()
-  ca.chain = fixture("d.pem")
+  ca.chain = TlsFixture.read("d.pem")
   ca.check = function(_domain: string, token: string): string
     assert(clear.port ~= 0, "the CA checked before the clear listener listened")
     local got, _ = Http.get("http://127.0.0.1:" .. tostring(clear.port) .. "/.well-known/acme-challenge/" .. token,
@@ -71,7 +67,7 @@ local function auto_of(dir: string, ca: FakeCa, names?: {string}): Acme.Auto
   return Acme.auto({
     names = names or { "localhost" }, dir = dir, terms_agreed = true,
     directory = BASE .. "/directory", request = ca.request, pause = acme_fixture.no_pause,
-    key = assert(Key.decode(fixture("a.key"))),
+    key = assert(Key.decode(TlsFixture.read("a.key"))),
   })
 end
 
@@ -99,7 +95,7 @@ local function serve(auto: Acme.Auto, clear: Clear): Served, boolean, string
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       served.ready = true
       local port = assert(addresses[1]).port
-      local got = assert(Http.get("https://localhost:" .. tostring(port) .. "/", { ca = fixture("d.pem"), timeout_ns = WAIT }))
+      local got = assert(Http.get("https://localhost:" .. tostring(port) .. "/", { ca = TlsFixture.read("d.pem"), timeout_ns = WAIT }))
       served.https = got.body
       local plain = assert(Http.get("http://127.0.0.1:" .. tostring(clear.port) .. "/a?b=1",
         { follow = false, timeout_ns = WAIT }))
@@ -344,7 +340,7 @@ local function test_web_serve_takes_an_auto_as_its_acme(tmp: string)
     on_listen = listens(clear),
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local tls_port = assert(addresses[1]).port
-      local got = assert(Http.get("https://localhost:" .. tostring(tls_port) .. "/", { ca = fixture("d.pem"), timeout_ns = WAIT }))
+      local got = assert(Http.get("https://localhost:" .. tostring(tls_port) .. "/", { ca = TlsFixture.read("d.pem"), timeout_ns = WAIT }))
       local plain = assert(Http.get("http://127.0.0.1:" .. tostring(clear.port) .. "/", { follow = false, timeout_ns = WAIT }))
       seen = got.body .. " " .. tostring(plain.status)
       server:stop()
@@ -380,7 +376,7 @@ local function test_a_clear_request_keeps_the_servers_body_limit_under_acme(tmp:
       local over_tls = "https://localhost:" .. tostring(assert(addresses[1]).port) .. "/up"
       local in_clear = "http://127.0.0.1:" .. tostring(clear.port) .. "/up"
       local function sent(url: string, size: integer)
-        local got = assert(Http.request("POST", url, { body = ("x"):rep(size), ca = fixture("d.pem"), follow = false, timeout_ns = WAIT }))
+        local got = assert(Http.request("POST", url, { body = ("x"):rep(size), ca = TlsFixture.read("d.pem"), follow = false, timeout_ns = WAIT }))
         table.insert(seen, tostring(got.status))
       end
       sent(over_tls, 500)
@@ -395,7 +391,7 @@ end
 local function test_a_kept_certificate_with_another_key_is_issued_again(tmp: string)
   local dir = tmp .. "/acme"
   assert(Fs.mkdirs(dir, 0x1c0))
-  assert(Fs.write(dir .. "/certificate.pem", fixture("a.pem") .. fixture("b.key"), 0x180))
+  assert(Fs.write(dir .. "/certificate.pem", TlsFixture.read("a.pem") .. TlsFixture.read("b.key"), 0x180))
   local asked = false
   local ca = fake_ca({ port = 0 })
   ca.check = function(_domain: string, _token: string): string return "valid" end

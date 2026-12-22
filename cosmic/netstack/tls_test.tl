@@ -4,31 +4,26 @@
 --- README says how they were made.
 
 local Clock = require("cosmic.clock")
-local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } } }
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
 --- A's pair (localhost, *.a.test), loaded.
 local function certs(): Tls.Certs
-  local made = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+  local made = Tls.certs(Tls.static({ TlsFixture.pair("a") }))
   assert(made:load())
   return made
 end
 
 --- A client that trusts testdata/tls's CA alone.
 local function trusting(): Tls.Client
-  return (assert(Tls.client({ roots = "none", ca = fixture("ca.pem") })))
+  return (assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem") })))
 end
 
 --- Two stacks, each sending to the other.
