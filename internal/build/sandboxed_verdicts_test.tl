@@ -497,6 +497,17 @@ local function test_a_tool_test_runs_again_when_a_module_the_tool_carries_moves(
   ran("1 ran, 1 stood")
 end
 
+--- Every test of a project runs again when a standard-library module its program carries moves, or a declaration, one that declares no
+--- `tool` too: its worker loads such a module from the program, and its closure, of the tree alone, holds none of them.
+local function test_every_test_runs_again_when_the_library_the_tool_carries_moves(tmp: string)
+  local rebuild, ran = tool_project(tmp)
+  rebuild("UPDATE modules SET source_hash = sha256('edited') WHERE path = 'cosmic.json'")
+  ran("2 ran, 0 stood")
+  rebuild("UPDATE modules SET source_hash = sha256('edited') WHERE path = 'cosmic.json'; " ..
+      "UPDATE decls SET source = source || char(10) WHERE path = (SELECT min(path) FROM decls)")
+  ran("2 ran, 0 stood")
+end
+
 --- Writes `data` over the file at `path` in place, as a sandbox that
 --- was given the file itself sees it change.
 local function overwrite(path: string, data: string)

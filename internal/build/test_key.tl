@@ -1104,10 +1104,10 @@ local function reads_image(rec: Recording, m: Module): boolean
   return key_parts.reads_meta(rec.closures[m.path] or {}, "image_hash")
 end
 
---- What a sealed database carries of each module `db` holds, for the
---- digest of those a tree lacks ([`extras_digest`]): its path, source
+--- What a worker reads of each module `db`, a program's database, holds, for the
+--- digest of those a tree lacks ([`library_digest`]): its path, source
 --- hash, bytecode, the edges the checker follows from it (`decl_imports`)
---- and its stub, in order of path. Nil and why where `db` cannot be read.
+--- and its stub, in order of path; then each declaration it holds, by its source. Nil and why where `db` cannot be read.
 function test_key.extras_rows(db: Sqlite.Handle): {{string}}?, string
   local query = "SELECT path, lower(hex(source_hash)), lower(hex(sha256(chunk(bytecode)))), " ..
     "coalesce((SELECT group_concat(requires, ' ' ORDER BY requires) FROM decl_imports d " ..
@@ -1126,6 +1126,11 @@ function test_key.extras_rows(db: Sqlite.Handle): {{string}}?, string
   for i, row in ipairs(rows) do
     out[i] = row:texts()
   end
+  local declarations, trouble = db:rows("SELECT path, 'declaration', lower(hex(sha256(source))) FROM decls ORDER BY path")
+  if declarations == nil then return nil, tostring(trouble) end
+  for _, row in ipairs(declarations) do
+    out[#out + 1] = row:texts()
+  end
   return out, ""
 end
 
@@ -1143,15 +1148,15 @@ local function stamped_extras(spelled: string): {{string}}
   return out
 end
 
---- The digest of the modules of the program's own database that the tree
+--- The digest of the modules and declarations of the program's own database that the tree
 --- lacks -- the standard library, in a project's tree -- by the rows
---- [`test_key.extras_rows`] returns for each, which a sealed database
---- carries whole ([`base_fill`]) and so a key of a worker on one holds
---- ([`declared_of`]). Worked out once a run needs it, from the program's
+--- [`test_key.extras_rows`] returns for each. A worker loads them from the
+--- program, or from its sealed database, which carries them all
+--- ([`base_fill`]), so every key holds it ([`declared_of`]). Worked out once a run needs it, from the program's
 --- own database, which sealing nothing reads, or from the rows the build
 --- that wrote it kept ([`internal.build.stamps`]); "unread" where it cannot be.
-local function extras_digest(rec: Recording): string
-  local extras = rec.extras
+local function library_digest(rec: Recording): string
+  local extras = rec.library
   if extras ~= nil then return extras end
   local databases = Store.databases()
   local stamped = Stamp.read("stamp_extras")
@@ -1176,15 +1181,18 @@ local function extras_digest(rec: Recording): string
     for _, name in ipairs(rec.tree_names) do
       in_tree[name] = true
     end
+    local declared = rec.tree_declarations or {}
     local lines: mut {string} = {}
     -- Told to a test that started this run as a read of none: the rows only name in this run's keys what its workers
     -- are given, each of which tells the modules it reads itself ([`artifact.copied`]).
     for _, row in ipairs(rows) do
-      if in_tree[row[1] or ""] ~= true then lines[#lines + 1] = table.concat(row, "\0") end
+      local name = row[1] or ""
+      local ours = if row[2] == "declaration" then declared[name] ~= nil else in_tree[name] == true end
+      if not ours then lines[#lines + 1] = table.concat(row, "\0") end
     end
     digest = hex_sha256(table.concat(lines, "\n"))
   end
-  rec.extras = digest
+  rec.library = digest
   return digest
 end
 
@@ -1254,7 +1262,7 @@ local function declared_of(rec: Recording, m: Module, id: string, host?: string,
     epoch = rec.epoch, timeout_ns = timeout_ns_of(rec, m),
     -- Held only where the key holds the program ([`declared_key.compute`]).
     program = if effective.tool or runs_tool then (program or program_of(rec)) else nil end,
-    launcher = if seals(rec, m) then (assert(rec.core) .. "\0" .. extras_digest(rec)) else rec.launcher end,
+    launcher = if seals(rec, m) then assert(rec.core) else rec.launcher end, library = library_digest(rec),
     declaration = test_inputs.canonical(m.inputs), effective = effective,
     requires = rec.answered[m.path],
     environment = view_of(rec, m), runs_tool = runs_tool, program_rest = program ~= nil,
@@ -1858,7 +1866,7 @@ local sealed_schema <const>: {string} = {
 --- `whole` (the projection the stores were written from), with
 --- `temp.extra` the program's modules that go along: what every worker loads
 --- and every module the tree lacks (the standard library, in a project's
---- tree), which a worker's key holds by their digest ([`extras_digest`]).
+--- tree), which a worker's key holds by their digest ([`library_digest`]).
 --- They are the same for every closure of a run, so they are written once
 --- and each sealed database starts as a copy ([`closure_fill`]). The key and
 --- the tests of a module are left empty (the compile's, and the tree's own).
@@ -1919,7 +1927,7 @@ local data_fill <const>: {string} = {
 --- module a project's compile resolves, so come from where its own row
 --- does: the closure's, which its store's digest holds, else the
 --- program's, which the key holds as it holds the module
---- ([`extras_digest`], or `epoch` for what every worker loads). Last, the
+--- ([`library_digest`], or `epoch` for what every worker loads). Last, the
 --- `imports` rows that require no module the database holds are dropped.
 local closure_fill <const>: {string} = {
   "DELETE FROM main.modules WHERE path IN (SELECT path FROM closure.modules)",
@@ -3075,10 +3083,10 @@ function test_key.gather(rec: Recording, from: Gather): string?
     rec.tree_names[#rec.tree_names + 1] = path
   end
   table.sort(rec.tree_names)
+  rec.tree_declarations = declarations
   -- A module the binary carries that is no module of the tree -- in a
-  -- project's tree, the standard library's -- is no key's either way
-  -- (the TODO above internal.build.test_worker's `refusal`): a worker may load
-  -- one.
+  -- project's tree, the standard library's -- every key holds
+  -- ([`library_digest`]): a worker may load one.
   for name in pairs(rec.carried) do
     if by_path[name] == nil then rec.carried[name] = nil end
   end

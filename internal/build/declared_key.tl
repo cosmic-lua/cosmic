@@ -39,6 +39,9 @@
 ---   digest of the binary's data tables and the `sandboxed` mark
 ---   (`runtime`); and, where an artifact runs it (the tree's tool, or a
 ---   portable cosmic), what runs that core ([`launcher_identity`]);
+--- - the modules that program carries that are none of the tree's: the
+---   standard library, in a project's tree, which a worker loads from
+---   the program and no part of its closure holds (`library`);
 --- - the host it runs on ([`host_identity`]): its kernel, the user and
 ---   capabilities the tests run with, which /proc a sandbox gets and
 ---   what the host says of itself; only for a module that declares
@@ -285,6 +288,9 @@ local record declared_key
     --- against a database of its own ("database-v1") does, whose core is
     --- all there is ahead of its database.
     launcher?: string
+    --- The digest of the modules the running program carries that the tree lacks ([`internal.build.test_key`]'s
+    --- `library_digest`): the standard library's, in a project's tree, which its workers load from the program.
+    library: string
     --- The module's declaration, as [`test_inputs.canonical`] spells it.
     declaration: string
     --- What the host found for each requirement the module declares
@@ -1242,6 +1248,7 @@ function declared_key.preimage(digests: declared_key.Digests,
     part("epoch", spec.epoch, ""),
     part("timeout", tostring(spec.timeout_ns), ""),
     part("host", spec.host, ""),
+    part("library", spec.library, ""),
     part("declaration", spec.declaration, ""),
   }
   local cpu = spec.cpu

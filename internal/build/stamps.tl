@@ -10,8 +10,7 @@
 --- - `stamp_harness`: the test harness's digests ([`test_key.harness`]),
 ---   which every verdict's key holds.
 --- - `stamp_extras`: the rows the digest of the modules a tree lacks is
----   taken over ([`test_key.extras_rows`]), which the key of a worker on a
----   sealed database holds.
+---   taken over ([`test_key.extras_rows`]), which every key of a test holds.
 ---
 --- Each is worked out from the database being written by the function
 --- that works it out at a start, given that database in place of the
