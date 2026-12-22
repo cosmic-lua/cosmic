@@ -336,6 +336,41 @@ local function report(ask: test_against.Ask, copy: Copy, old: Side, new: Side, r
   end
 end
 
+--- The names of the benches one child's output says it timed.
+local function timed_in(output: string): {string: boolean}
+  local names: mut {string: boolean} = {}
+  for text in output:gmatch("[^\n]+") do
+    local row = if text:sub(1, 1) == "{" then Json.decode_object(text) else nil end
+    local name = if row ~= nil then Json.string_of(row["name"]) else nil end
+    if name ~= nil then names[name] = true end
+  end
+  return names
+end
+
+--- Raises where a side timed no bench, as where each lacks what its test file requires, or lacks one that the first
+--- of `sides` timed: `timed` holds each side's.
+local function refuse_untimed(copy: Copy, sides: {Side}, timed: {{string: boolean}})
+  for i, s in ipairs(sides) do
+    local here = assert(timed[i])
+    if next(here) == nil then
+      local what = if #copy.selectors == 0 then "" else " of " .. table.concat(copy.selectors, ", ") end
+      -- A binary's side is a copy, gone by the time this is read.
+      local where = if #copy.order == 0 then " in " .. s.root else " with that cosmic" end
+      error("test: --against: the " .. s.label .. " cosmic " .. s.binary .. " timed no bench" .. what ..
+          "; `cosmic test --bench`" .. where .. " says why", 0)
+    end
+    local missing: mut {string} = {}
+    for name in pairs(assert(timed[1])) do
+      if here[name] == nil then missing[#missing + 1] = shown(copy, name) end
+    end
+    table.sort(missing)
+    if #missing > 0 then
+      error("test: --against: the " .. s.label .. " cosmic " .. s.binary .. " did not time " ..
+          table.concat(missing, ", ") .. "; name the benches both sides have, as x_test.tl:bench_x", 0)
+    end
+  end
+end
+
 --- Runs `rounds` rounds of a child of each of `sides`, alternating which goes first, after one untimed child of
 --- each, and keeps each bench's fastest batch of each child (of `timing.best_of`) as that side's sample of the
 --- round.
@@ -344,11 +379,14 @@ local function run_rounds(copy: Copy, sides: {Side}, rounds: integer, timing: re
   for _, selector in ipairs(copy.selectors) do
     words[#words + 1] = selector
   end
-  -- One untimed child each builds its copy and warms the page cache, so a binary that cannot run fails first.
-  for _, s in ipairs(sides) do
+  -- One untimed child each builds its copy and warms the page cache, so a binary that cannot run fails first, and so
+  -- does a bench one side cannot time.
+  local timed: mut {{string: boolean}} = {}
+  for i, s in ipairs(sides) do
     stop_on_signal(guard)
-    child(s, words, FIRST_SECONDS, guard)
+    timed[i] = timed_in(child(s, words, FIRST_SECONDS, guard))
   end
+  refuse_untimed(copy, sides, timed)
   local tty = Proc.is_tty(2)
   for round = 1, rounds do
     if tty then
