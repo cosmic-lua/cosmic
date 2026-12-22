@@ -707,7 +707,7 @@ Agent.tasks = {
   {
     name = "rename",
     edits_sources = true,
-    prompt = "In cosmic/agent/tools.tl, rename the constant MAX_LINES to MOST_LINES everywhere it appears, " ..
+    prompt = "In cosmic/agent/tools.tl, rename the constant MAX_REPLY to MOST_REPLY everywhere it appears, " ..
       "and change nothing else.",
     truth = "\"$tool\" - rename < \"$shared/truth.tl\"",
     check = "sha256sum cosmic/agent/tools.tl | cut -c1-64",
@@ -2190,8 +2190,9 @@ end
 --- Copies the binary of `tool` to <out>/<name>/tool/cosmic and gives the round that copy to run: a rebuild of the tree
 --- it came from, while the round runs, changes no arm. Where the round goes on and the copy is the binary `noted` (the
 --- sha256 the round noted for the arm), it is kept, and `note` says if the tool's path now holds another binary; any
---- other copy, such as one an earlier round left in the same `--out`, is made again. A script ([`bin/cosmic`] is one)
---- cannot be copied out of its tree, and runs as it is. The arm names the binary by its sha256.
+--- other copy, such as one an earlier round left in the same `--out`, is made again. A script that is no portable
+--- cosmic ([`bin/cosmic`] is one) cannot be copied out of its tree, and runs as it is. The arm names the binary by its
+--- sha256.
 function Agent.freeze(tool: Agent.Tool, out: string, noted?: string): (Agent.Frozen) | (nil, string)
   local source = tool.path
   if source:find("/", 1, true) == nil then
@@ -2211,7 +2212,13 @@ function Agent.freeze(tool: Agent.Tool, out: string, noted?: string): (Agent.Fro
     local was, _ = Hash.hex_file("sha256", copy)
     have = was == noted
   end
-  if bytes:sub(1, 2) == "#!" then
+  -- A portable cosmic starts as a script does, and ends as an artifact.
+  local script = bytes:sub(1, 2) == "#!"
+  if script then
+    local portable, _ = pcall(ArtifactRow.apart, bytes)
+    script = not portable
+  end
+  if script then
     path = source
     note = "tool " .. tool.name .. " is a script, which runs from where it is: a change to its tree reaches the round"
   elseif not have then
