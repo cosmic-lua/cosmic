@@ -105,7 +105,7 @@ local function test_a_generic_function_is_held_as_called_with_the_words()
   assert(codes("local function main<T>(argv: {T}): {T}\n  return argv\nend\nreturn main\n", "lone") == "entry_signature")
   -- The words are a table of the call's own, which `main` may write, whichever parameter takes them.
   for _, params in ipairs({ "<T>(...: T)", "<T>(...: mut {T})", "<T>(argv: mut {integer: T})", "(...: mut {string})",
-      "(argv: mut {integer: string})" }) do
+      "(argv: mut {integer: string})", "(argv: mut {string | integer})", "(argv?: mut {integer: any})" }) do
     local source = "local function main" .. params .. ": integer\n  return 0\nend\nreturn main\n"
     assert(codes(source, "lone") == "", params .. ": " .. codes(source, "lone"))
     assert(codes(source, "cmd.tool.main") == "", params .. ": " .. codes(source, "cmd.tool.main"))
