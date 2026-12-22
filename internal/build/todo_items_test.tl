@@ -190,3 +190,44 @@ local function test_open_reads_through_the_cache_and_sees_every_change()
   assert(#assert(Todos.find(empty, "agent-cache-one")) == 0)
   assert(empty:close())
 end
+
+local function test_a_cache_among_the_items_is_no_item_and_the_items_folder_is_no_log()
+  local db, dir = a_db()
+  assert(assert(Todos.add(db, dir, an_entry("agent-kept", "An idea beside a stray cache file."), nil)).id ~= nil)
+  assert(db:close())
+  assert(Fs.write(Todos.items(dir) .. "/items.cache.json", "{\"files\": {}, \"version\": 1}\n"))
+  local again = assert(Todos.open(dir))
+  assert(#assert(Todos.list(again, "all", "all", nil)) == 1)
+  assert(again:close())
+  -- What put it there: the folder of items given as the log's.
+  local wrong, why = Todos.open(Todos.items(dir))
+  assert(wrong == nil and tostring(why):find("give " .. assert(Fs.absolute(dir)), 1, true) ~= nil, tostring(why))
+end
+
+--- A run that changes many items reads each again, so it keeps what another run wrote since it opened.
+local function test_refresh_reads_what_another_run_wrote()
+  local db, dir = a_db()
+  assert(assert(Todos.add(db, dir, an_entry("agent-shared", "An idea that two runs change at once."), nil)).id ~= nil)
+  local other = assert(Todos.open(dir))
+  assert(stamped(other, dir, "agent-shared", "picked", "thread x") == 1)
+  assert(other:close())
+  assert(Todos.refresh(db, dir, "agent-shared"))
+  assert(assert(Todos.triage(db, dir, "agent-shared", { part_of = "g-one" })) == 1)
+  local found = assert(Todos.find(assert(Todos.open(dir)), "agent-shared"))[1]!
+  assert(found.picked_by == "thread x" and found.part_of == "g-one")
+end
+
+local function test_relink_moves_the_check_that_promote_wrote()
+  local db, dir = a_db()
+  local base = an_entry("agent-promoted", "An idea that tracks a TODO in a file.")
+  local function log_as(title: string, what: string, check: string)
+    assert(assert(Todos.add(db, dir, { kind = base.kind, title = title, area = base.area, source_thread = "t", what = what,
+      why = base.why, cost = "", evidence = "", fix = "", check_how = check, notes = "", code_ref = "build/x.tl#1" }, "apart")).id ~= nil)
+    assert(assert(Todos.relink(db, dir, title, "internal/build/x.tl#1")) == 1)
+  end
+  log_as("agent-promoted", base.what, Todos.promoted_check("build/x.tl"))
+  log_as("agent-own-check", "Another idea with its own words for a check.", "build/x.tl prints one line")
+  assert(assert(Todos.find(db, "agent-promoted"))[1]!.check_how == Todos.promoted_check("internal/build/x.tl"))
+  assert(assert(Todos.find(db, "agent-own-check"))[1]!.check_how == "build/x.tl prints one line")
+  assert(db:close())
+end

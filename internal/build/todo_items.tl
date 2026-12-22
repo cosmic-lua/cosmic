@@ -93,6 +93,22 @@ local record Todos
     changed: integer
   end
 
+  --- What a triage sets; a field left out keeps its value, and "" clears a note, a label or a blocker.
+  record Change
+    --- A name from [`Todos.GROUPS`].
+    group?: string
+    --- 1 to 5.
+    impact?: integer
+    --- "S", "M" or "L".
+    effort?: string
+    --- Why it ranks so, up to 400 bytes.
+    note?: string
+    --- A label shared by items one change would fix.
+    part_of?: string
+    --- A title or PR that must land first.
+    blocked_by?: string
+  end
+
   --- A group of items that one thread can work through, and how much its work weighs.
   record Group
     name: string
@@ -288,10 +304,14 @@ function Todos.items(dir: string): string
   return dir .. "/items"
 end
 
+--- The cache's file name. A run given `<dir>/items` as the log's folder once wrote its cache among the items, so
+--- a file of this name there is no item.
+local CACHE_NAME <const> = "items.cache.json"
+
 --- The cache of the item files: `<dir>/items.cache.json`.
 --- @param dir the log's folder
 function Todos.cache(dir: string): string
-  return dir .. "/items.cache.json"
+  return dir .. "/" .. CACHE_NAME
 end
 
 local CACHE_VERSION = 1
@@ -381,10 +401,46 @@ local function read_items(dir: string, names: {string}): ({string}) | (nil, Fail
   return bodies
 end
 
+--- The item that the file `name` holds as `body`.
+local function item_of(name: string, body: string): (Todos.Todo) | (nil, Failure)
+  local object, bad_json = Json.decode_object(body)
+  if object == nil then return nil, Failure.new(name .. ": " .. tostring(bad_json)) end
+  return {
+    kind = text_of(object, "kind"), title = text_of(object, "title"), area = text_of(object, "area"),
+    source_thread = text_of(object, "source_thread"), what = text_of(object, "what"), why = text_of(object, "why"),
+    cost = text_of(object, "cost"), evidence = text_of(object, "evidence"), fix = text_of(object, "fix"),
+    notes = text_of(object, "notes"), created_at = text_of(object, "created_at"),
+    picked_at = stamp_of(object, "picked_at"), picked_by = stamp_of(object, "picked_by"),
+    done_at = stamp_of(object, "done_at"), done_ref = stamp_of(object, "done_ref"),
+    dropped_at = stamp_of(object, "dropped_at"), dropped_why = stamp_of(object, "dropped_why"),
+    verified_at = stamp_of(object, "verified_at"), verified_as = stamp_of(object, "verified_as"),
+    verified_evidence = stamp_of(object, "verified_evidence"), check_how = text_of(object, "check_how"),
+    group_name = text_of(object, "group_name"), impact = integer_of(object, "impact"),
+    effort = text_of(object, "effort"), triage_note = text_of(object, "triage_note"),
+    triaged_at = stamp_of(object, "triaged_at"), part_of = text_of(object, "part_of"),
+    blocked_by = text_of(object, "blocked_by"), code_ref = stamp_of(object, "code_ref"),
+  }
+end
+
+--- Why `dir` is no log's folder, or nil: it is the `items` folder of one, where a run would read no item and
+--- write its own in `items/items/`.
+local function misplaced(dir: string): Failure?
+  local whole, _ = Fs.absolute(dir)
+  if whole == nil or Fs.basename(whole) ~= "items" then return nil end
+  for _, name in ipairs(Fs.list(whole) or {}) do
+    if name:sub(-5) == ".json" and name ~= CACHE_NAME then
+      return Failure.new(dir .. " is a log's folder of items, not the log's: give " .. Fs.dirname(whole))
+    end
+  end
+  return nil
+end
+
 --- An in-memory database of the items in `<dir>/items/*.json`, read
 --- through the cache ([`Todos.cache`]).
 --- @param dir the log's folder
 function Todos.open(dir: string): (Sqlite.Handle) | (nil, Failure)
+  local wrong = misplaced(dir)
+  if wrong ~= nil then return nil, wrong end
   local db, why = Sqlite.memory()
   if db == nil then return nil, why end
   local ready, trouble = db:exec(SCHEMA)
@@ -397,34 +453,37 @@ function Todos.open(dir: string): (Sqlite.Handle) | (nil, Failure)
   if names == nil then return db end
   local sorted: mut {string} = {}
   for _, name in ipairs(names) do
-    if name:sub(-5) == ".json" then sorted[#sorted + 1] = name end
+    if name:sub(-5) == ".json" and name ~= CACHE_NAME then sorted[#sorted + 1] = name end
   end
   table.sort(sorted, function(a: string, b: string): boolean return a < b end)
   local bodies, read_why = read_items(dir, sorted)
   if bodies == nil then return nil, read_why end
   for index, name in ipairs(sorted) do
     local body = assert(bodies[index], "every item file has a body")
-    local object, bad_json = Json.decode_object(body)
-    if object == nil then return nil, Failure.new(name .. ": " .. tostring(bad_json)) end
-    local todo: Todos.Todo = {
-      kind = text_of(object, "kind"), title = text_of(object, "title"), area = text_of(object, "area"),
-      source_thread = text_of(object, "source_thread"), what = text_of(object, "what"), why = text_of(object, "why"),
-      cost = text_of(object, "cost"), evidence = text_of(object, "evidence"), fix = text_of(object, "fix"),
-      notes = text_of(object, "notes"), created_at = text_of(object, "created_at"),
-      picked_at = stamp_of(object, "picked_at"), picked_by = stamp_of(object, "picked_by"),
-      done_at = stamp_of(object, "done_at"), done_ref = stamp_of(object, "done_ref"),
-      dropped_at = stamp_of(object, "dropped_at"), dropped_why = stamp_of(object, "dropped_why"),
-      verified_at = stamp_of(object, "verified_at"), verified_as = stamp_of(object, "verified_as"),
-      verified_evidence = stamp_of(object, "verified_evidence"), check_how = text_of(object, "check_how"),
-      group_name = text_of(object, "group_name"), impact = integer_of(object, "impact"),
-      effort = text_of(object, "effort"), triage_note = text_of(object, "triage_note"),
-      triaged_at = stamp_of(object, "triaged_at"), part_of = text_of(object, "part_of"),
-      blocked_by = text_of(object, "blocked_by"), code_ref = stamp_of(object, "code_ref"),
-    }
+    local todo, bad_json = item_of(name, body)
+    if todo == nil then return nil, bad_json end
     local ok, bad = Todos.insert(db, todo)
     if not ok then return nil, Failure.new(name .. ": " .. tostring(bad)) end
   end
   return db
+end
+
+--- Reads the item with `title` from its file again, in place of its row. [`Todos.save`] writes the whole item, so a
+--- run that changes many reads each just before it does, or it would undo what another thread wrote since it opened.
+--- @param db the database
+--- @param dir the log's folder
+--- @param title the item's title
+function Todos.refresh(db: Sqlite.Handle, dir: string, title: string): (true) | (nil, Failure)
+  local name = title .. ".json"
+  local body, why = Fs.read(Todos.items(dir) .. "/" .. name)
+  if body == nil then return nil, why end
+  local todo, bad = item_of(name, body)
+  if todo == nil then return nil, bad end
+  return db:transact(function(): (true) | (nil, Failure)
+    local gone, trouble = db:run("DELETE FROM todo WHERE title = ?1", { title })
+    if not gone then return nil, trouble end
+    return Todos.insert(db, todo)
+  end)
 end
 
 --- Writes the item with `title` to its file in `<dir>/items/`, replacing the old one.
@@ -812,6 +871,19 @@ function Todos.unpick(db: Sqlite.Handle, dir: string, title: string, why: string
   return 1
 end
 
+--- Why a verdict cannot be recorded, or nil.
+--- @param verdict "fixed", "open" or "obsolete"
+--- @param evidence what shows it, 10 to 800 bytes
+function Todos.verify_refusal(verdict: string, evidence: string): string?
+  if verdict ~= "fixed" and verdict ~= "open" and verdict ~= "obsolete" then
+    return "--as " .. verdict .. " is not a verdict; use fixed, open or obsolete"
+  end
+  if #evidence < 10 or #evidence > 800 then
+    return "--evidence is " .. plural.count(#evidence, "byte") .. "; give file and line, PR or command in 10 to 800 of them"
+  end
+  return nil
+end
+
 --- Records what a check of the code found: sets `verified_at`, `verified_as` and
 --- `verified_evidence`, replacing an earlier verdict. It does not set `done_at`:
 --- for a fixed item, also `cosmic todos done`. Returns how many items it changed (0 when
@@ -823,12 +895,8 @@ end
 --- @param evidence what shows it: file and line, PR or command, 10 to 800 bytes
 function Todos.verify(db: Sqlite.Handle, dir: string, title: string, verdict: string, evidence: string):
     (integer) | (nil, Failure)
-  if verdict ~= "fixed" and verdict ~= "open" and verdict ~= "obsolete" then
-    return nil, Failure.new("--as " .. verdict .. " is not a verdict; use fixed, open or obsolete")
-  end
-  if #evidence < 10 or #evidence > 800 then
-    return nil, Failure.new("--evidence is " .. plural.count(#evidence, "byte") .. "; give file and line, PR or command in 10 to 800 of them")
-  end
+  local refused = Todos.verify_refusal(verdict, evidence)
+  if refused ~= nil then return nil, Failure.new(refused) end
   local ok, why = db:run("UPDATE todo SET verified_at = ?2, verified_as = ?3, verified_evidence = ?4 WHERE title = ?1",
     { title, Todos.now(), verdict, evidence })
   if not ok then return nil, why end
@@ -842,48 +910,63 @@ end
 
 local EFFORT_COST <const> = { S = 1, M = 2, L = 4 }
 
---- Triages an item: its work group, how much it matters (1 to 5), how big the fix is
---- ("S", "M" or "L") and a note. Replaces an earlier triage. Returns how many items it
---- changed (0 when none has the title).
+--- Why `change` cannot triage `todo`, or nil: a value out of range, or a group, impact, effort or note that leaves the
+--- item with only some of group, impact and effort.
+--- @param todo the item as it is
+--- @param change what to set
+function Todos.triage_refusal(todo: Todos.Todo, change: Todos.Change): string?
+  local group, impact, effort, note = change.group, change.impact, change.effort, change.note
+  if group ~= nil then
+    local known = false
+    local names: mut {string} = {}
+    for _, each in ipairs(Todos.GROUPS) do
+      names[#names + 1] = each.name
+      if each.name == group then known = true end
+    end
+    if not known then
+      return "--group " .. group .. " is not a group; use one of: " .. table.concat(names, ", ")
+    end
+  end
+  if impact ~= nil and (impact < 1 or impact > 5) then
+    return "--impact is " .. tostring(impact) .. "; use 1 (nuisance) to 5 (blocks work for everyone)"
+  end
+  if effort ~= nil and EFFORT_COST[effort] == nil then
+    return "--effort " .. effort .. " is not a size; use S (under an hour), M (a PR) or L (several PRs)"
+  end
+  if note ~= nil and #note > 400 then
+    return "--note is " .. plural.count(#note, "byte") .. "; the limit is 400"
+  end
+  local ranks = group ~= nil or impact ~= nil or effort ~= nil or (note ~= nil and note ~= "")
+  if ranks and ((group or todo.group_name) == "" or (impact or todo.impact) == 0 or (effort or todo.effort) == "") then
+    return todo.title .. " is not triaged yet: give --group, --impact and --effort together"
+  end
+  return nil
+end
+
+--- Triages an item: sets the fields `change` holds and keeps the others. A new group, impact or effort is a new
+--- triage, so it moves `triaged_at`; a note, a label or a blocker alone does not. Returns how many items it changed
+--- (0 when none has the title).
 --- @param db the database
 --- @param dir the log's folder
 --- @param title the item's title
---- @param group a name from [`Todos.GROUPS`]
---- @param impact 1 to 5
---- @param effort "S", "M" or "L"
---- @param note why it ranks so, up to 400 bytes
---- @param part_of a label shared by items one change would fix, or nil to leave it as it is
---- @param blocked_by a title or PR that must land first, or nil to leave it as it is
-function Todos.triage(db: Sqlite.Handle, dir: string, title: string, group: string, impact: integer,
-                      effort: string, note: string, part_of: string?, blocked_by: string?): (integer) | (nil, Failure)
-  local known = false
-  local names: mut {string} = {}
-  for _, each in ipairs(Todos.GROUPS) do
-    names[#names + 1] = each.name
-    if each.name == group then known = true end
-  end
-  if not known then
-    return nil, Failure.new("--group " .. group .. " is not a group; use one of: " .. table.concat(names, ", "))
-  end
-  if impact < 1 or impact > 5 then
-    return nil, Failure.new("--impact is " .. tostring(impact) .. "; use 1 (nuisance) to 5 (blocks work for everyone)")
-  end
-  if EFFORT_COST[effort] == nil then
-    return nil, Failure.new("--effort " .. effort .. " is not a size; use S (under an hour), M (a PR) or L (several PRs)")
-  end
-  if #note > 400 then
-    return nil, Failure.new("--note is " .. plural.count(#note, "byte") .. "; the limit is 400")
-  end
+--- @param change what to set
+function Todos.triage(db: Sqlite.Handle, dir: string, title: string, change: Todos.Change): (integer) | (nil, Failure)
+  local found, trouble = Todos.find(db, title)
+  if found == nil then return nil, trouble end
+  local todo = found[1]
+  if todo == nil then return 0 end
+  local refused = Todos.triage_refusal(todo, change)
+  if refused ~= nil then return nil, Failure.new(refused) end
+  local ranked = change.group ~= nil or change.impact ~= nil or change.effort ~= nil
   local ok, why = db:run("UPDATE todo SET group_name = ?2, impact = ?3, effort = ?4, triage_note = ?5, triaged_at = ?6, " ..
-      "part_of = COALESCE(?7, part_of), blocked_by = COALESCE(?8, blocked_by) WHERE title = ?1",
-    { title, group, impact, effort, note, Todos.now(), nullable(part_of), nullable(blocked_by) })
+      "part_of = ?7, blocked_by = ?8 WHERE title = ?1",
+    { title, change.group or todo.group_name, change.impact or todo.impact, change.effort or todo.effort,
+      change.note or todo.triage_note, nullable(if ranked then Todos.now() else todo.triaged_at end),
+      change.part_of or todo.part_of, change.blocked_by or todo.blocked_by })
   if not ok then return nil, why end
-  local count = db:changes()
-  if count == 1 then
-    local saved, bad = Todos.save(db, dir, title)
-    if not saved then return nil, Failure.new(tostring(bad)) end
-  end
-  return count
+  local saved, bad = Todos.save(db, dir, title)
+  if not saved then return nil, Failure.new(tostring(bad)) end
+  return 1
 end
 
 --- Clears the blocker of an item, so `rank --unblocked` lists it again. Returns how many
@@ -902,15 +985,31 @@ function Todos.unblock(db: Sqlite.Handle, dir: string, title: string): (integer)
   return count
 end
 
---- Points an item at another code TODO: sets its `code_ref`. Returns how many items it
+--- How to tell that an item made from a code TODO is fixed, as `promote` writes it.
+--- @param path the TODO's file
+function Todos.promoted_check(path: string): string
+  return "the TODO at " .. path .. " is gone from the tree (`cosmic todos code --check`)"
+end
+
+--- Points an item at another code TODO: sets its `code_ref`, and the file its check names where that is still the
+--- one [`Todos.promoted_check`] wrote. Returns how many items it
 --- changed (0 when none has the title).
 --- @param db the database
 --- @param dir the log's folder
 --- @param title the item's title
 --- @param key the key of the TODO it tracks now
 function Todos.relink(db: Sqlite.Handle, dir: string, title: string, key: string): (integer) | (nil, Failure)
-  local ok, why = db:run("UPDATE todo SET code_ref = ?2 WHERE title = ?1 AND code_ref IS NOT NULL AND code_ref != ?2",
-    { title, key })
+  local found, trouble = Todos.find(db, title)
+  if found == nil then return nil, trouble end
+  local todo = found[1]
+  if todo == nil then return 0 end
+  local check = todo.check_how
+  local was, now = check:match("^the TODO at (%S+) is gone"), key:match("^(.-)#")
+  if was ~= nil and now ~= nil and check == Todos.promoted_check(was) then
+    check = Todos.promoted_check(now)
+  end
+  local ok, why = db:run("UPDATE todo SET code_ref = ?2, check_how = ?3 WHERE title = ?1 AND code_ref IS NOT NULL " ..
+      "AND code_ref != ?2", { title, key, check })
   if not ok then return nil, why end
   local count = db:changes()
   if count == 1 then

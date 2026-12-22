@@ -7,7 +7,8 @@
 --- the lines under it that carry on the same paragraph: the same
 --- indentation and marker, with text, up to a blank comment line, a
 --- line that is not a comment, the end of a block comment (`*/`), or the
---- next TODO. In a script's leading
+--- next TODO. A `*` line outside a block comment is a Markdown list's item,
+--- which the next one does not carry on. In a script's leading
 --- `#` header a line that opens a sentence after one that ended one ends
 --- the TODO too: a header often runs its TODO straight into what the
 --- script does, with no blank line. Elsewhere a TODO of several
@@ -123,6 +124,20 @@ local function header_end(lines: {string}): integer
   return last
 end
 
+--- Whether the line at `index`, written with `*`, is an item of a Markdown
+--- list and not a line of a block comment: no `/*` opens above the run of
+--- `*` lines it is in.
+local function is_bullet(lines: {string}, index: integer): boolean
+  local at = index - 1
+  while at > 0 do
+    local line = lines[at] or ""
+    local comment = comment_of(line)
+    if comment == nil or comment.marker ~= "*" then return line:find("/*", 1, true) == nil end
+    at = at - 1
+  end
+  return true
+end
+
 --- Every TODO in one file's text, in order.
 function todo_scan.scan(source: string): {todo_scan.Found}
   local lines = lines_of(source)
@@ -141,7 +156,7 @@ function todo_scan.scan(source: string): {todo_scan.Found}
       local parts: mut {string} = { text }
       local previous: string = text
       local following = continued(marker)
-      local closed = comment.closes
+      local closed = comment.closes or (marker == "*" and is_bullet(lines, index))
       index = index + 1
       while not closed and index <= #lines do
         local further_line = lines[index]

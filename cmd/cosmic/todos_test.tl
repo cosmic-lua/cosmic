@@ -122,6 +122,18 @@ local function test_a_c_comment_block()
     found[1].text)
 end
 
+--- A Markdown list's next item does not carry on a TODO in the one above, whatever a line further up holds.
+local function test_a_markdown_bullet_ends_at_the_next()
+  local found = todo_scan.scan(text({
+    "Files under `src/*` are read.",
+    "",
+    "* First.",
+    "* TODO: a.",
+    "* b.",
+  }))
+  assert(#found == 1 and found[1].text == "a." and found[1].last == 4, "found " .. tostring(#found))
+end
+
 local function test_block_comments_and_other_markers()
   local found = todo_scan.scan(text({
     "/* TODO: a block comment",

@@ -114,8 +114,8 @@ local function test_relink_follows_a_changed_todo_and_triage_unblocks()
   assert(Items({ "triage", "--overlay", dir, "--group", "tooling-meta", "--impact", "2", "--effort", "S", "--blocked-by", "#9", "build-split-boot" }) == 0)
   assert(Items({ "items", "--overlay", dir, "--blocked" }) == 0)
   assert(Items({ "triage", "--overlay", dir, "--unblock", "--blocked-by", "#9", "build-split-boot" }) ~= 0)
-  assert(Items({ "triage", "--overlay", dir, "--unblock", "--note", "x", "build-split-boot" }) ~= 0)
   assert(Items({ "triage", "--overlay", dir, "--unblock", "build-split-boot" }) == 0)
+  assert(Items({ "triage", "--overlay", dir, "--unblock", "build-split-boot" }) == Flags.UNDONE)
 end
 
 local function test_relink_follows_a_todo_to_another_file()
@@ -213,4 +213,78 @@ local function test_promote_file_promotes_triages_and_merges_rows()
   -- --file goes alone: no key, --title or --area with it; without it, a key needs both.
   assert(Items({ "promote", "--overlay", dir, "--file", right, rows[1]!.key }, tree) == Flags.REFUSED)
   assert(Items({ "promote", "--overlay", dir, rows[1]!.key }, tree) == Flags.REFUSED)
+end
+
+--- Logs two items in a new folder, unlike enough that neither repeats the other.
+local function two_items(): string
+  local dir = assert(Fs.mkdtemp("items-cli-"))
+  assert(Items(with_dir(dir, ADD)) == 0)
+  assert(Items({ "add", "--overlay", dir, "--title", "sandbox-hold-ports", "--area", "sandbox", "--source", "a test",
+    "--what", "Hold every listening socket until its worker ends.", "--why", "Another process may take one meanwhile.",
+    "--check", "cosmic/gone_test.tl passes" }) == 0)
+  return dir
+end
+
+local function body_of(dir: string, title: string): string
+  return assert(Fs.read(dir .. "/items/" .. title .. ".json"))
+end
+
+local function test_triage_keeps_what_it_is_not_given()
+  local dir = two_items()
+  -- A first triage needs all three; a label does not.
+  assert(Items({ "triage", "--overlay", dir, "--impact", "3", "json-skip-bom" }) == Flags.REFUSED)
+  assert(Items({ "triage", "--overlay", dir, "--part-of", "g-one", "json-skip-bom", "sandbox-hold-ports" }) == 0)
+  assert(body_of(dir, "sandbox-hold-ports"):find("g-one", 1, true) ~= nil)
+  assert(body_of(dir, "json-skip-bom"):find("triaged_at", 1, true) == nil)
+  assert(Items({ "triage", "--overlay", dir, "--group", "tooling-meta", "--impact", "3", "--effort", "S", "--note",
+    "every reader meets it", "json-skip-bom" }) == 0)
+  assert(Items({ "triage", "--overlay", dir, "--part-of", "g-two", "json-skip-bom" }) == 0)
+  local body = body_of(dir, "json-skip-bom")
+  for _, kept in ipairs({ "g-two", "tooling-meta", "\"impact\": 3", "\"effort\": \"S\"", "every reader meets it" }) do
+    assert(body:find(kept, 1, true) ~= nil, kept .. " missing from " .. body)
+  end
+  -- "" clears.
+  assert(Items({ "triage", "--overlay", dir, "--note", "", "json-skip-bom" }) == 0)
+  assert(body_of(dir, "json-skip-bom"):find("triage_note", 1, true) == nil)
+  -- One title that is no item leaves the others alone.
+  assert(Items({ "triage", "--overlay", dir, "--part-of", "g-three", "json-skip-bom", "json-no-such" }) == Flags.UNDONE)
+  assert(body_of(dir, "json-skip-bom"):find("g-three", 1, true) == nil)
+end
+
+local function test_from_changes_many_or_none()
+  local dir = two_items()
+  local function rows(lines: {string}): string
+    local path = dir .. "/rows.jsonl"
+    assert(Fs.write(path, table.concat(lines, "\n") .. "\n"))
+    return path
+  end
+  local good = "{\"title\": \"json-skip-bom\", \"group\": \"tooling-meta\", \"impact\": 2, \"effort\": \"S\", \"part_of\": \"g-one\"}"
+  for _, bad in ipairs({
+      "not json", "{\"part_of\": \"x\"}", "{\"title\": \"sandbox-hold-ports\"}",
+      "{\"title\": \"sandbox-hold-ports\", \"label\": \"x\"}", "{\"title\": \"sandbox-hold-ports\", \"impact\": 9}",
+      "{\"title\": \"sandbox-hold-ports\", \"impact\": 2}", "{\"title\": \"sandbox-hold-ports\", \"part_of\": [1]}",
+  }) do
+    assert(Items({ "triage", "--overlay", dir, "--from", rows({ good, bad }) }) == Flags.REFUSED, bad)
+    assert(body_of(dir, "json-skip-bom"):find("g-one", 1, true) == nil, bad)
+  end
+  assert(Items({ "triage", "--overlay", dir, "--from", rows({}) }) == Flags.REFUSED)
+  assert(Items({ "triage", "--overlay", dir, "--from", rows({ good }), "json-skip-bom" }) == Flags.REFUSED)
+  assert(Items({ "triage", "--overlay", dir, "--from", rows({ good, "", "{\"title\": \"sandbox-hold-ports\", \"part_of\": \"g-one\"}" }) }) == 0)
+  assert(body_of(dir, "json-skip-bom"):find("g-one", 1, true) ~= nil and
+      body_of(dir, "sandbox-hold-ports"):find("g-one", 1, true) ~= nil)
+  local checked = "{\"title\": \"json-skip-bom\", \"as\": \"open\", \"evidence\": \"cosmic/json.tl:1 refuses it\"}"
+  assert(Items({ "verify", "--overlay", dir, "--from", rows({ checked, "{\"title\": \"sandbox-hold-ports\", \"as\": \"maybe\", \"evidence\": \"cosmic/x.tl:1\"}" }) }) ==
+      Flags.REFUSED)
+  assert(body_of(dir, "json-skip-bom"):find("verified_as", 1, true) == nil)
+  assert(Items({ "verify", "--overlay", dir, "--from", rows({ checked }) }) == 0)
+  assert(body_of(dir, "json-skip-bom"):find("verified_as", 1, true) ~= nil)
+  assert(Items({ "verify", "--overlay", dir, "json-skip-bom" }) == Flags.REFUSED)
+end
+
+local function test_stale_check_needs_a_tree()
+  local dir = two_items()
+  local root = assert(Fs.mkdtemp("items-tree-"))
+  assert(Fs.mkdirs(root .. "/cosmic"))
+  assert(Items({ "items", "--overlay", dir, "--stale-check" }) == Flags.FAILED)
+  assert(Items({ "items", "--overlay", dir, "--stale-check" }, nil, root) == 0)
 end
