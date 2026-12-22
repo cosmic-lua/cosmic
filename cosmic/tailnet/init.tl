@@ -417,18 +417,24 @@ local function routable(p: ControlMap.Node): {string}
   return out
 end
 
+--- What a login's failure says of a login URL that is not [`visitable`],
+--- before the URL.
+local BAD_LOGIN_URL <const> = "tailnet: control's login URL is neither https nor printable ASCII; " ..
+  "check the server's own URL setting: "
+
 --- Whether a login's register failed in a way worth asking again:
 --- anything but a cancel or control's refusal. A refusal is a status
 --- of 400 to 499 other than 408, 410 and 429 (kind "library", the
 --- status its code), or control refusing the registration in its
---- answer.
+--- answer, or giving a login URL no person should visit.
 local function lapsed(why: Failure): boolean
   if why.kind == "cancelled" then return false end
   local code = why.code
   if why.kind == "library" and code ~= nil and code >= 400 and code < 500 then
     return code == 408 or code == 410 or code == 429
   end
-  return why.message:find("control refused the registration", 1, true) == nil
+  return why.message:find("control refused the registration", 1, true) == nil and
+    why.message:find(BAD_LOGIN_URL, 1, true) == nil
 end
 
 --- The numeric host of `address`: `ip`, `ip:port` or `[ip]:port`, an
@@ -440,11 +446,13 @@ local function host_of(address: string): string?
 end
 
 --- `text` with each control character (C0, DEL and C1, which a terminal
---- may act on) as `\xHH`, a byte each.
+--- may act on) as `\xHH`, a byte each; in text that is no UTF-8, each
+--- byte past ASCII too, as a lone C1 byte is one.
 local function shown(text: string): string
   local function hex(bytes: string): string
     return (bytes:gsub(".", function(c: string): string return ("\\x%02X"):format(c:byte()!) end))
   end
+  if utf8.len(text) == nil then return (text:gsub("[%z\1-\31\127-\255]", hex)) end
   return (text:gsub("[%z\1-\31\127]", hex):gsub("\194[\128-\159]", hex))
 end
 
@@ -847,7 +855,7 @@ local class Node is WebTailnet.Node
         })
         if reg ~= nil then
           if reg.auth_url ~= "" and not visitable(reg.auth_url, self.control_url) then
-            return nil, Failure.new("tailnet: control's login URL is not an https URL: " .. shown(reg.auth_url))
+            return nil, Failure.new(BAD_LOGIN_URL .. shown(reg.auth_url))
           end
           return reg
         end
@@ -869,6 +877,7 @@ local class Node is WebTailnet.Node
       if self.renew_from == nil then self.renew_from = self.node_key!.public end
       self.node_key = TailKey.generate()
       self.enrolled = false
+      self:drop_peers()
       reg, why2 = register()
     end
     -- Tailscale's control can end a followup's wait with an error as
@@ -1084,10 +1093,10 @@ local class Node is WebTailnet.Node
     end)
   end
 
-  --- Internal: drops every peer of a running node whose login waits on
-  --- a person, as Go does: no map comes until they sign in, so none
-  --- would say that control has removed a peer, or cut it off. The next
-  --- map puts the peers back.
+  --- Internal: drops every peer of a running node whose key control
+  --- expired, or whose login waits on a person, as Go does: no map comes
+  --- until control registers the node again, so none would say that it
+  --- has removed a peer, or cut it off. The next map puts the peers back.
   function drop_peers(self)
     local device, sock = self.device, self.sock
     if device == nil or sock == nil then return end
@@ -1441,6 +1450,7 @@ local class Node is WebTailnet.Node
         self.log("control expired the node key")
         local _, _ = client:close()
       end
+      self:drop_peers()
       return
     end
     self:take_control_time(map)

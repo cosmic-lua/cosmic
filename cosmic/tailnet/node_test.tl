@@ -2292,6 +2292,41 @@ local function test_a_node_that_waits_on_a_sign_in_has_no_peers()
   end)
 end
 
+--- A node whose expired key control will not renew, with no sign-in to
+--- wait on, has no peers either, however long it asks.
+local function test_a_node_whose_renewal_is_refused_has_no_peers()
+  local world = new_world()
+  world.refuse_renewals = 1000
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    local c = assert(Tailnet.start(options(world, "c", 2), WAIT))
+    eventually(function(): boolean return a:lookup("c") ~= nil end, "c in a's map")
+    local old_key = assert(c:netmap()).node_key
+    local sock = assert(world.socks[old_key])
+    assert(#sock.peers == 1)
+    world.expired[old_key] = true
+    assert(known_by_key(world, old_key)).expired = true
+    changed(world)
+    eventually(function(): boolean return world.refuse_renewals < 1000 end, "c asks for a new key")
+    assert(#sock.peers == 0 and next(c.configured) == nil)
+    a:close()
+    c:close()
+  end)
+end
+
+--- A line of the log shows what control sent escaped, valid UTF-8 or
+--- not, and leaves other text alone.
+local function test_the_log_escapes_control_bytes()
+  local lines: mut {string} = {}
+  local opts = options(new_world(), "a", 1)
+  local node = Tailnet.new({ hostname = "a", ephemeral = true, control_url = opts.control_url,
+    log = function(line: string) lines[#lines + 1] = line end })
+  node.log("caf\u{e9} \27[2J\u{9b}K\n")
+  node.log("\155K")
+  assert(lines[1] == "caf\u{e9} \\x1B[2J\\xC2\\x9BK\\x0A", lines[1])
+  assert(lines[2] == "\\x9BK", lines[2])
+end
+
 --- A login URL that is not https, or that a terminal would act on, is
 --- given to no one, and what the log quotes of it is escaped.
 local function test_a_login_url_a_person_should_not_visit_is_refused()
@@ -2307,7 +2342,7 @@ local function test_a_login_url_a_person_should_not_visit_is_refused()
         told = true
       end })
       local node, why = Tailnet.start(opts, WAIT)
-      assert(node == nil and why.message:find("login URL is not an https URL", 1, true) ~= nil, tostring(why))
+      assert(node == nil and why.message:find("login URL is neither https nor printable ASCII", 1, true) ~= nil, tostring(why))
       assert(why.message:find("[%c\155]") == nil, "raw control bytes")
       assert(not told)
     end)
