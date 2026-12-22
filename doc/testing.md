@@ -7,7 +7,8 @@ gives the rules an author acts on.
 ## exit status
 
 `cosmic test` exits 0 when every test passed and 1 when a test failed. It
-exits 4 when the tree, or a module a named run needs, did not compile:
+exits 4 when the tree, or a module a named run needs, did not compile (a
+run that gives a test's name alone needs the whole tree):
 
 - the checker refused a module,
 - a file does not parse, or

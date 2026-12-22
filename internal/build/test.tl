@@ -2884,8 +2884,8 @@ local record Run
   --- The selectors whose files' refusals the run fails for: `selectors`, or none, which is every refusal, where one is a
   --- test's name, since a file that did not compile may hold a test of that name ([`select_tests`]).
   mut judged_by?: {string}
-  --- The compile's refusals this run fails for ([`importer.Result`]'s `refused`): all of them, or with selectors those of the
-  --- files they choose.
+  --- The compile's refusals this run fails for ([`importer.Result`]'s `refused`): those of the files
+  --- `judged_by` chooses.
   mut refusals?: {string}
   --- How `refusals` are shown ([`test.cascade`]).
   mut cascade?: Refusals.Cascade
@@ -3336,10 +3336,6 @@ local function select_tests(ctx: Run): integer?
       end
       if #absent > 0 then
         log:complain(test.unmatched(absent, assert(ctx.root), testy))
-        if looked and #result.refused > 0 then
-          log:complain("test: some files did not compile, and a test in one of them is not found by its name: " ..
-              "`cosmic fix --check .` says why")
-        end
       end
       for _, line in ipairs(explained.lines) do
         log:complain(line)
@@ -4379,16 +4375,22 @@ local function report(ctx: Run): integer
 end
 
 --- The exit code of a run that stopped at `code` after the compile: [`exit_status.uncompiled`] in place of a 1 where a
---- module its selectors name was refused, since a run that names none of the refused is not about them.
+--- module the run is judged by ([`Run.judged_by`]) was refused, since a run that names none of the refused is not about
+--- them. A run that looked for a test by its name says that files were refused, which nothing else has shown.
 local function stopped_at(ctx: Run, code: integer): integer
   if code == 1 and #test.refusals_of(assert(ctx.result).refused, assert(ctx.judged_by)) > 0 then
+    if #assert(ctx.judged_by) == 0 and #assert(ctx.selectors) > 0 then
+      log:complain("test: some files did not compile, and a test in one of them is not found by its name: " ..
+          "`cosmic fix --check .` says why")
+    end
     return exit_status.uncompiled
   end
   return code
 end
 
 --- Prints the tests [`select_tests`] chose on stdout, each as the selector that runs it, and returns the exit code: 0,
---- [`exit_status.uncompiled`] where a file the selectors choose did not compile, whose tests the list lacks, or 5
+--- [`exit_status.uncompiled`] where a file the run is judged by ([`Run.judged_by`]) did not compile, whose tests the list
+--- lacks, or 5
 --- where stdout cannot be written.
 local function list_tests(ctx: Run): integer
   local _, _ = work.close(assert(ctx.handle))
