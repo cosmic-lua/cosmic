@@ -11,10 +11,9 @@ local raw_text = require("internal.cosmic.text")
 local shared_verdicts = require("internal.build.shared_verdicts")
 local test_report = require("internal.build.test_report")
 local type State = require("internal.build.test_state")
+local type worker = require("internal.build.test_worker")
 
 local type Module = importer.Module
-local type Placed = State.Placed
-local type Placing = State.Placing
 local hex_sha256 = hashing.hex_sha256
 local text = bind.text
 
@@ -64,6 +63,11 @@ end
 --- The lines of a set as a row writes them, spelled in C.
 local line_runs = raw_text.runs
 
+--- [`TestHits.row_line`] of lines already spelled.
+local function runs_line(named: string, path: string, runs: string): string
+  return path .. " " .. named .. "\t" .. runs .. "\n"
+end
+
 --- One module's line of a test's row of hits, as `hits_by_test` holds it:
 --- the path, a space, what its lines are
 --- numbered in (`named`: [`TestHits.identities`]' entry, "-" for a path that is
@@ -81,7 +85,7 @@ local line_runs = raw_text.runs
 --- ordinals, each past [`lua_tail.ordinal_base`], as its worker reported
 --- them, which no text moves: the decoding run places them.
 function TestHits.row_line(named: string, path: string, lines: {integer:boolean}): string
-  return path .. " " .. named .. "\t" .. line_runs(lines) .. "\n"
+  return runs_line(named, path, line_runs(lines))
 end
 
 --- The text a lines' head names (as [`row_line`] writes it): a module's
@@ -201,7 +205,7 @@ local function fold_row(encoded: string, distances: boolean, hits: Coverage.Tall
   return table.concat(kept)
 end
 
---- Folds every line `encoded` (a row [`TestHits.take_hits`] wrote) names into
+--- Folds every line `encoded` (a row [`TestHits.take`] wrote) names into
 --- `hits`, but for a module of `identities` whose line names another text,
 --- or none (a row written before rows named their text): its lines would
 --- land on the wrong ones of this run's text. A module's line that names the
@@ -209,7 +213,7 @@ end
 --- instructions' ordinals (a pure store's import), whatever its text: the key
 --- the row stands under holds that bytecode, so the ordinals number the
 --- instructions of this run's text alike, and `lines_of` places each at the
---- line this run's text has it on, as [`TestHits.place_hits`] does. Each module
+--- line this run's text has it on, as [`TestHits.take`] does. Each module
 --- whose lines are dropped goes in `stale`, with why
 --- ([`test_report.other_text`], or why an ordinal was not placed), which
 --- makes the run's figure partial. A path that is no module is folded as it
@@ -392,176 +396,85 @@ function TestHits.credit_hits(handle: Sqlite.Handle, credited: TestHits.Credited
   return key, ""
 end
 
---- A module's hit lines as a row of `hits_by_test` holds them
---- ([`row_line`]), kept in `spelled` by the table
---- [`worker.decode`] shares among the reports that held them. Where the
---- report wrote the lines as the row does (`runs`, [`worker.Report`]'s),
---- the row is that text; else the core spells the lines.
-local function spell(spelled: mut {{integer:boolean}:string}, path: string, -- declared: key_type
-                     per_line: {integer:boolean}, named: string, runs?: string): string
-  local row = spelled[per_line]
-  if row == nil then
-    row = if runs ~= nil then path .. " " .. named .. "\t" .. runs .. "\n" else
-      TestHits.row_line(named, path, per_line) end
-    spelled[per_line] = row
+--- `lines`, those a worker reported of the module `path`, folded into the run's hits.
+---
+--- A worker of a pure store reports an imported module's lines as its instructions' ordinals ([`lua_tail.numbered`]),
+--- each past [`lua_tail.ordinal_base`]. They are folded at the source lines `lines_of` says those instructions are
+--- on: those of this run's text, whose bytecode the store was numbered from. Its row keeps the ordinals, named by the
+--- bytecode `code` says the module is: the test's key holds that bytecode, so [`TestHits.decode_hits`] places each at
+--- the line of the text of the run that stands on it, where a line placed here could have moved. With no `code` the
+--- row names the lines placed. An ordinal that has no line is dropped, never put on a wrong one: the module is named
+--- in the run's `unplaced`, with why, and the lines are not `whole`. Only a module of the run is placed: a chunk a
+--- test numbers itself names none, and its lines are kept as no module's are.
+local function fold(run: State.Taking, path: string, lines: worker.Lines,
+                    lines_of: function(string): {integer}?, string, code?: string): State.FoldedLines
+  local into = run.hits[path] or {}
+  run.hits[path] = into
+  local named = run.identities[path] or "-"
+  local whole = true
+  local row = ""
+  if lines.largest <= lua_tail.ordinal_base or run.identities[path] == nil then
+    local _ = raw_text.add_runs(into, lines.runs)
+    row = runs_line(named, path, lines.runs)
+  else
+    local base = lua_tail.ordinal_base
+    local found, why = lines_of(path)
+    local at = found or {}
+    local missed = raw_text.add_runs(into, lines.runs, base, at)
+    if missed ~= nil then
+      whole = false
+      if run.unplaced[path] == nil then
+        run.unplaced[path] = if found == nil then why else "instruction " .. tostring(missed - base) ..
+            " is past the module's " .. tostring(#at) end
+      end
+    end
+    if code ~= nil then
+      row = runs_line(code, path, lines.runs)
+    else
+      local placed: mut {integer:boolean} = {}
+      local _ = raw_text.add_runs(placed, lines.runs, base, at)
+      row = TestHits.row_line(named, path, placed)
+    end
   end
-  return row
+  return { row = row, packed = shared_verdicts.packed_line(row), whole = whole }
 end
 
---- Folds one half of a finished worker's hits, those its load made or
---- those its test did (`taken`, a table [`worker.decode`] shares, never
---- changed here), into `hits` but for the modules `unowned` names (the
---- core's), and returns that half of the test's own `hits_by_test` row, a
---- [`row_line`] a module, each naming the text `identities` says it is.
---- A test's row is its load's half, then its test's: a module the load and
---- the test both hit has a line in each.
+--- Takes one half of a finished worker's hits, those its load made or those its test did (`reported`, as
+--- [`worker.decode`] read them, never changed here), into `run`'s, but for the modules its `unowned` names (the
+--- core's), and returns that half of the test's own `hits_by_test` row, a [`row_line`] a module in the order of
+--- their paths, each naming the text its lines are numbered in. A test's row is its load's half, then its test's: a
+--- module the load and the test both hit has a line in each.
 ---
---- `placed` is what [`TestHits.place_hits`] returned for `taken`, and where a
---- module's lines were placed, those are what is folded. Its row keeps the
---- instructions' ordinals as reported, named by the bytecode `codes` says
---- the module is: the test's key holds that bytecode, so
---- [`TestHits.decode_hits`] places each at the line of the text of the run that
---- stands on it, where a line placed here could have moved. A module
---- `codes` names nothing of is spelled at its placed lines.
+--- The workers of a module report the same lines of most modules, which [`worker.decode`] returns as one table, so
+--- each is folded, spelled and packed once a run ([`fold`]): the work of one test is its own few lines. Where the
+--- half is not `whole` the test's row lacks lines it reached, so the runner keeps no verdict of it.
 ---
---- A worker's load hits are the same lines in every worker of a module, so each is
---- folded once and spelled once, whatever the number of tests: the work
---- of one test is its own few lines. `folded` and `spelled` remember
---- which tables have been, and are one run's, since a table folded into
---- another run's `hits` is not in this one's. `runs` holds the lines of a
---- module as the report wrote them ([`worker.Report`]'s `load_runs` or
---- `test_runs`), which its row is spelled of.
----
---- Where `packed_out` is given, each module's line goes there too, packed as the shared verdicts keep it
---- ([`shared_verdicts.packed_line`]): `packs` holds each line packed, by the line as `spelled` holds it, so a line
---- is packed once a run, and a lookup of it hashes no text again.
-function TestHits.take_hits(hits: Coverage.Tally, unowned: Coverage.Hits,
-                            folded: mut {{integer:boolean}:boolean}, -- declared: key_type
-                            spelled: {{integer:boolean}:string}, -- declared: key_type
-                            taken: Coverage.Hits, identities: {string:string}, placed?: Coverage.Hits,
-                            codes?: {string:string}, runs?: {string:string},
-                            packs?: mut {string:string}, packed_out?: mut {string}): string
-  local out: mut {string} = {}
-  local placed_or_taken = placed or taken
-  -- A row holds its modules in the order of their paths as strings.
+--- `lines_of` gives the source line of each instruction of a module, and `codes` the bytecode of each
+--- ([`TestHits.code_identities`]).
+function TestHits.take(run: State.Taking, reported: {string:worker.Lines},
+                       lines_of: function(string): {integer}?, string, codes: {string:string}): State.Taken
   local paths: mut {string} = {}
-  for path in pairs(taken) do
-    if unowned[path] == nil then paths[#paths + 1] = path end
+  for path in pairs(reported) do
+    if run.unowned[path] == nil then paths[#paths + 1] = path end
   end
   table.sort(paths)
-  for _, path in ipairs(paths) do
-    local per_line = assert(taken[path], "a path listed from the hits is in them")
-    local lines = placed_or_taken[path] or per_line
-    if not folded[lines] then
-      folded[lines] = true
-      local into = hits[path] or {}
-      hits[path] = into
-      for line in pairs(lines) do
-        into[line] = true
-      end
+  local rows: mut {string} = {}
+  local packed: mut {string} = {}
+  local whole = true
+  for at, path in ipairs(paths) do
+    local lines = assert(reported[path], "a path listed from the hits is in them")
+    local folded = run.folded[lines]
+    if folded == nil then
+      folded = fold(run, path, lines, lines_of, codes[path])
+      run.folded[lines] = folded
     end
-    local code = if codes ~= nil then codes[path] else nil end
-    -- The reported lines come with their text where the report wrote it so; placed ones are sorted.
-    local written = if runs ~= nil then runs[path] else nil end
-    local row: string
-    if lines ~= per_line and code ~= nil then
-      row = spell(spelled, path, per_line, code, written)
-    elseif lines == per_line then
-      row = spell(spelled, path, lines, identities[path] or "-", written)
-    else
-      row = spell(spelled, path, lines, identities[path] or "-")
-    end
-    out[#out + 1] = row
-    if packs ~= nil and packed_out ~= nil then
-      local packed = packs[row]
-      if packed == nil then
-        packed = shared_verdicts.packed_line(row)
-        packs[row] = packed
-      end
-      packed_out[#packed_out + 1] = packed
-    end
+    rows[at], packed[at] = folded.row, folded.packed
+    if not folded.whole then whole = false end
   end
-  return table.concat(out)
+  return { rows = rows, packed = packed, whole = whole }
 end
 
---- How many tables of one module's hits [`TestHits.place_hits`] remembers placed: a load's are the same table in every
---- worker of a module, and the workers of a few modules finish in turn.
-local placed_kept <const> = 8
-
---- `hits`, as a worker reported them, with the line of each instruction of a chunk numbered by instruction
---- ([`lua_tail.numbered`]: an imported module of a pure store), a line past [`lua_tail.ordinal_base`], placed at the
---- source line `lines_of` says that instruction is on. Placed by this run's text, whose bytecode the store was
---- numbered from: the store's address holds that bytecode stripped, so a store standing at it numbers the same
---- instructions alike, and the lines placed are this run's text's, which [`TestHits.take_hits`] folds into the run's
---- figure; the row it spells keeps the ordinals. It returns `hits` itself where no line is past the base, and for a
---- module's table the same placed table while `placed` remembers it, so [`take_hits`] folds a load's lines once. A
---- module whose instructions `lines_of` cannot place (nil and why), or a line past the instructions it places, is
---- returned without its numbered lines, never on the wrong ones, and named with why in `unplaced`; then the result is
---- not `whole`, and the test's row lacks lines it reached, so the runner keeps no verdict of it. Only a module of the
---- run, a path of `modules`, is placed: a chunk a test numbers itself names none, and its lines are kept as no module's
---- are. `largest` holds a module's largest line where the report read it ([`worker.Report`]'s `load_largest` and
---- `test_largest`): such lines are not walked to find one past the base.
-function TestHits.place_hits(hits: Coverage.Hits, modules: {string:string},
-                             lines_of: function(string): {integer}?, string,
-                             placed: mut {string:mut {Placed}}, unplaced: mut {string:string},
-                             largest?: {string:integer}): Placing
-  local numbered: mut {string} = {}
-  for path, per_line in pairs(hits) do
-    if modules[path] == nil then continue end
-    local highest = if largest ~= nil then largest[path] else nil end
-    if highest ~= nil then
-      if highest > lua_tail.ordinal_base then numbered[#numbered + 1] = path end
-      continue
-    end
-    for line in pairs(per_line) do
-      if line > lua_tail.ordinal_base then
-        numbered[#numbered + 1] = path
-        break
-      end
-    end
-  end
-  if #numbered == 0 then return { hits = hits, whole = true } end
-  local all_placed = true
-  local out: mut {string:{integer:boolean}} = {}
-  for path, per_line in pairs(hits) do
-    out[path] = per_line
-  end
-  for _, path in ipairs(numbered) do
-    local per_line = assert(hits[path], "a path listed from hits is in hits")
-    local known = placed[path] or {}
-    placed[path] = known
-    local found: Placed? = nil
-    for _, entry in ipairs(known) do
-      if entry.from == per_line then found = entry end
-    end
-    if found == nil then
-      local made: mut {integer:boolean} = {}
-      local whole = true
-      local lines, why = lines_of(path)
-      for line in pairs(per_line) do
-        if line <= lua_tail.ordinal_base then
-          made[line] = true
-        elseif lines ~= nil and lines[line - lua_tail.ordinal_base] ~= nil then
-          made[assert(lines[line - lua_tail.ordinal_base])] = true
-        else
-          whole = false
-          if unplaced[path] == nil then
-            unplaced[path] = if lines == nil then why else "instruction " ..
-                tostring(line - lua_tail.ordinal_base) .. " is past the module's " .. tostring(#lines) end
-          end
-        end
-      end
-      if #known >= placed_kept then table.remove(known, 1) end
-      found = { from = per_line, to = made, whole = whole }
-      known[#known + 1] = found
-    end
-    out[path] = found.to
-    if not found.whole then all_placed = false end
-  end
-  return { hits = out, whole = all_placed }
-end
-
---- The errors of a run whose workers reported hits of the modules `unplaced` names that [`TestHits.place_hits`] could
+--- The errors of a run whose workers reported hits of the modules `unplaced` names that [`TestHits.take`] could
 --- not place, each with why, by path.
 function TestHits.unplaced_errors(unplaced: {string:string}): {string}
   local paths: mut {string} = {}
