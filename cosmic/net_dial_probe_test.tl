@@ -7,43 +7,36 @@ local raw = require("internal.cosmic.socket")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
---- Probes with others at it beside; a socket not answered in 100 ms is followed to its end.
+--- One long wait for each refused connect, or 100 ms waits: how many
+--- took over 500 ms, and the slowest.
 local function loaded(which: integer)
   local host = if which % 2 == 0 then "::1" else "127.0.0.1" end
+  local slice = if which % 4 < 2 then 3000 else 100 end
   local closed = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local port = assert(closed.address.port)
   assert(closed:close())
-  local until_ns = Clock.monotonic_ns() + Clock.seconds(12)
+  local until_ns = Clock.monotonic_ns() + Clock.seconds(17)
+  local turns, late, slowest = 0, 0, 0
   local out: mut {string} = {}
-  local turns = 0
   while Clock.monotonic_ns() < until_ns do
     turns = turns + 1
     local socket = assert(raw.start(Net.tcp(host, port)))
     local began = Clock.monotonic_ns()
-    local had = assert(sys.poll({ socket:fd() }, { sys.POLLOUT }, 100))
-    if (had[1] or 0) == 0 then
-      local words: mut {string} = {}
-      local after = Clock.monotonic_ns() - began
-      -- One long wait, as a dial makes, or short ones.
-      local slice = if turns % 2 == 0 then 6000 else 50 end
-      while Clock.monotonic_ns() - began < Clock.seconds(8) do
-        local more = assert(sys.poll({ socket:fd() }, { sys.POLLOUT }, slice))
-        if (more[1] or 0) ~= 0 then
-          words[#words + 1] = "events " .. tostring(more[1])
-          break
-        end
-      end
-      local ended = Clock.monotonic_ns() - began
-      local ok, refused = raw.connected(socket:fd())
-      out[#out + 1] = ("%s turn %d: none after %d ms, slice %d: ended at %d ms %s, %s %s"):format(host, turns, after // 1000000, slice,
-        ended // 1000000, table.concat(words, ","), tostring(ok), tostring(refused))
-      until_ns = 0
-    elseif Clock.monotonic_ns() - began > Clock.ms(20) then
-      out[#out + 1] = ("%s turn %d: slow, %d ms"):format(host, turns, (Clock.monotonic_ns() - began) // 1000000)
+    local looks = 0
+    while true do
+      looks = looks + 1
+      local had = assert(sys.poll({ socket:fd() }, { sys.POLLOUT }, slice))
+      if (had[1] or 0) ~= 0 or Clock.monotonic_ns() - began > Clock.seconds(6) then break end
+    end
+    local took = (Clock.monotonic_ns() - began) // 1000000
+    slowest = math.max(slowest, took)
+    if took > 500 then
+      late = late + 1
+      out[#out + 1] = tostring(took) .. " ms in " .. tostring(looks) .. " looks"
     end
     local _, _ = socket:close()
   end
-  assert(false, "mask " .. tostring(turns) .. " turns; " .. table.concat(out, "; "))
+  assert(false, ("mask %s slice %d: %d turns, %d late, slowest %d ms; %s"):format(host, slice, turns, late, slowest, table.concat(out, ", ")))
 end
 
 local function test_probe_0() loaded(0) end
