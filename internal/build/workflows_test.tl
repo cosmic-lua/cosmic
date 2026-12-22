@@ -2060,8 +2060,8 @@ end
 --- the checked job, and tailnet-interop.yml's job, which runs
 --- cosmic/tailnet/interop_test.tl) has an entry in ci/capabilities.json,
 --- and each entry is such a leg: a renamed or mistyped leg would promise
---- nothing, silently. tailnet-interop.yml's test step gives `cosmic test`
---- its entry's list itself.
+--- nothing, silently. The test steps of tailnet-interop.yml and
+--- macos-tests.yml give `cosmic test` their entry's list themselves.
 local function test_every_leg_has_its_promises_and_no_other_does()
   local record Capabilities
     legs: {string: {string}}
@@ -2094,6 +2094,11 @@ local function test_every_leg_has_its_promises_and_no_other_does()
   ran[interop_leg] = true
   assert(run_env["COSMIC_TEST_PROMISES"] == table.concat(loaded.legs[interop_leg] or {}, ","),
     "tailnet-interop.yml's COSMIC_TEST_PROMISES is not capabilities.json's " .. interop_leg)
+  local macos = job_of(assert(decoded_workflows()[DIR .. "/macos-tests.yml"]).jobs, "tests")
+  local macos_env = map_of(step_named(macos.steps, "run the tests", "macos-tests.yml: ").env)
+  assert(macos_env["COSMIC_TEST_LEG"] == "macos-aarch64" and
+      macos_env["COSMIC_TEST_PROMISES"] == table.concat(loaded.legs["macos-aarch64"] or {}, ","),
+    "macos-tests.yml's COSMIC_TEST_PROMISES is not capabilities.json's macos-aarch64")
   for name in pairs(ran) do
     assert(promised[name] == true, name .. ": a leg with no entry in capabilities.json")
   end

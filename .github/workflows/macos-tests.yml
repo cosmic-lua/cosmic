@@ -8,7 +8,6 @@
   # run with `macos` takes the whole daily run's time for each try. It
   # stands on no verdict and saves none, nor any cache.
   "on": {
-    push: {branches: ["claude/project-thread-6cybyy-macos-tests"]},
     workflow_dispatch: {
       inputs: {
         tests: {
@@ -21,6 +20,12 @@
   },
 
   permissions: {contents: "read"},
+
+  # A newer try on a branch replaces the one before: macOS runners are few.
+  concurrency: {
+    group: "macos-tests-${{ github.ref }}",
+    "cancel-in-progress": true,
+  },
 
   jobs: {
     tests: {
@@ -50,13 +55,19 @@
         },
 
         # $TESTS unquoted, for a word each; read from the environment, so
-        # that no input is part of the script. Each
-        # test's limit is as many times longer as on ci.yml's macOS leg
-        # (ci/orchestration.tl's `slowdowns`).
+        # that no input is part of the script. The rest is as on ci.yml's
+        # macOS leg: what it promises (ci/capabilities.json), how much longer
+        # a test may take (ci/orchestration.tl's `slowdowns`), and no fuzzing.
         {
           name: "run the tests",
           "working-directory": ".",
-          env: {TESTS: "${{ inputs.tests || 'cosmic/child_seatbelt_test.tl cosmic/net_test.tl' }}", COSMIC_TEST_SLOWDOWN: "3"},
+          env: {
+            TESTS: "${{ inputs.tests }}",
+            COSMIC_TEST_LEG: "macos-aarch64",
+            COSMIC_TEST_PROMISES: "all_cores,relaunch,processors,path:/bin/sh,unix_socket,loopback,path:/usr/bin/env,path:/etc/passwd",
+            COSMIC_TEST_SLOWDOWN: "3",
+            FUZZ_ITERS: "0",
+          },
           run: "bin/cosmic test ${TESTS:?names no test}",
         },
       ],
