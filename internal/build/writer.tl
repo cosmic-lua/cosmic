@@ -36,6 +36,7 @@ local symbols = require("internal.cosmic.symbols")
 local work = require("internal.build.work")
 local bind = require("internal.build.bind")
 local rebuild_lock = require("internal.build.rebuild_lock")
+local run_inputs = require("internal.build.run_inputs")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record writer
@@ -45,6 +46,9 @@ local record writer
     signature: string
     --- The digest of the links it signed ([`link_index.pending`]).
     links: string
+    --- The digest of the working rows it was made from ([`run_inputs.digest`]), taken before its transaction ended;
+    --- "" where there is none.
+    rows: string
   end
 
   --- The row of `meta` a lean write ([`writer.write_result`]'s `lean`) adds to its projection, and the tool carries:
@@ -1271,12 +1275,13 @@ end
 
 local last_signed = ""
 local last_links = ""
+local last_rows = ""
 
 --- What the last [`writer.write_result`] signed, of the projection it wrote or found already written: what a file run
 --- keys and keeps ([`internal.build.run_stamp`]), taken from the write rather than worked out again from a disk or a file that
 --- may have moved since.
 function writer.signed(): writer.Signed
-  return { signature = last_signed, links = last_links }
+  return { signature = last_signed, links = last_links, rows = last_rows }
 end
 
 --- The signature of the projection at `out` where it is the one this write would make but for the rows that name the core
@@ -1388,6 +1393,7 @@ function writer.write_result(handle: work.Handle, out: string,
   reader_held = false
   last_signed = ""
   last_links = ""
+  last_rows = ""
   local db = handle.db
   if not handle.inside then
     local begun, begin_trouble = work.begin(handle)
@@ -1412,11 +1418,13 @@ function writer.write_result(handle: work.Handle, out: string,
   if lean == true then
     signature = lean_signature(signature)
   end
+  local rows = run_inputs.digest(db) or ""
   if projected_signature(out) == signature then
     local committed, commit_trouble = work.commit(handle)
     if not committed then return false, commit_trouble end
     last_signed = signature
     last_links = pending.digest
+    last_rows = rows
     return true, ""
   end
   -- What the projection holds less the rows that name the core, for a write by the tree's own writer: a C-only edit
@@ -1533,6 +1541,7 @@ function writer.write_result(handle: work.Handle, out: string,
   end
   last_signed = signature
   last_links = pending.digest
+  last_rows = rows
   return true, ""
 end
 

@@ -2073,7 +2073,7 @@ local function build_tree(ctx: Run): integer?
     -- Keyed over the plan this build made, as a lookup's build keys its own ([`internal.build.rebuild`]).
     local signed = writer.signed()
     if ctx.checks ~= true and signed.signature ~= "" and #compiled.left_out == 0 and #compiled.refused == 0 then
-      local key = run_stamp.key(handle.db, root, own, tool, run_stamp.whole, signed.links)
+      local key = run_stamp.key_of(tool, run_stamp.whole, signed.rows, signed.links)
       if key ~= nil then run_stamp.mark(handle.dir, key, run_stamp.whole, signed.signature) end
     end
     result = compiled
@@ -2858,6 +2858,7 @@ local function settle(ctx: Run)
   local failures, errors = assert(ctx.failures), assert(ctx.errors)
   local hits, handle = assert(ctx.hits), assert(ctx.handle)
   local result = assert(ctx.result)
+  test_key.sweep_others(rec)
   if rec.written > 0 then
     log:say(string.format("%s%s written (%s) in %.1f ms", ctx.keying,
       plural.count(rec.written, "closure store"), plural.count(rec.written_bytes, "byte"),

@@ -158,7 +158,7 @@ local record test_key
     --- Every module of the tree, and those the run selected.
     modules: {Module}
     selected: {Module}
-    --- Whether it selected every one that has tests: no selector, no shard.
+    --- Whether it selected every test of the tree: no selector, no shard, and neither benchmarks nor deep fuzzing alone.
     whole: boolean
     --- The projection the closure stores are derived from, the tree's root
     --- and whether it is cosmic's own.
@@ -1684,41 +1684,58 @@ local function base_name(address: string): string
   return "base-" .. address .. ".db"
 end
 
---- The address of the closure store of each test and example module of
---- `modules`, those the run selected, that does not declare `store`, by path,
---- over the projection `rec.projection` ([`closure_store.basis`]). A run of one
---- file addresses its store alone: the closure and the address of every
---- module of cosmic's tree took 0.4 s.
+--- What salts the address of every store: the code that writes a store, and the core that runs it -- SQLite
+--- and its bindings -- whose bytes it follows from too, so one address
+--- names one store's bytes wherever it is written, which a digest kept
+--- by address relies on ([`address_digest`]).
+local function salt_of(rec: Recording): string
+  return hex_sha256(rec.store_salt .. "\0" .. assert(rec.store_runtime))
+end
+
+--- The address of the closure store of a test or example module `m` whose closure is `names`, over `basis`: its own
+--- where it is `pure`, and otherwise that of every module of the same closure and `kind`
+--- ([`test_inputs.store_kind`]).
+local function address_of(rec: Recording, basis: closure_store.Basis, m: Module, names: {string},
+                          kind: test_inputs.StoreKind): string
+  if kind == "pure" then return closure_store.address(basis, names, salt_of(rec), m.path) end
+  if kind == "bare" then return closure_store.address(basis, names, salt_of(rec), nil, true) end
+  return closure_store.address(basis, names, salt_of(rec))
+end
+
+--- Whether a worker of `m` is given a store of its closure: it is a test or an example, and does not declare `store`.
+local function has_store(m: Module): boolean
+  local declared = m.inputs
+  return (m.kind == "test" or m.kind == "example") and not (declared ~= nil and declared.store)
+end
+
+--- The address of the closure store of each of `modules`, those the run selected, that is given one, by path, over
+--- the projection `rec.projection` ([`closure_store.basis`]). A run of one file addresses its store alone: the
+--- closure of every module of the tree is most of what such a run would take.
 local function address_stores(rec: Recording, modules: {Module},
                               by_path: {string:Module},
                               declarations: {string:string}): boolean, string
   local basis, trouble = closure_store.basis(projection_of(rec), rec.sandbox)
   if basis == nil then return false, trouble end
   rec.basis = basis
-  -- The code that writes a store, and the core that runs it -- SQLite
-  -- and its bindings -- whose bytes it follows from too: so one address
-  -- names one store's bytes wherever it is written, which a digest kept
-  -- by address relies on ([`address_digest`]).
-  local salt = hex_sha256(rec.store_salt .. "\0" .. assert(rec.store_runtime))
-  rec.base_store = closure_store.address(basis, {}, salt)
+  rec.base_store = closure_store.address(basis, {}, salt_of(rec))
   for _, m in ipairs(modules) do
-    local declared = m.inputs
-    if (m.kind == "test" or m.kind == "example") and
-        not (declared ~= nil and declared.store) then
+    if has_store(m) then
       local names = rec.closures[m.path] or
         test_inputs.modules(m, by_path, declarations, rec.type_only, rec.declared_modules)
       rec.closures[m.path] = names
       local effective = rec.effective[m.path]
+      local kind: test_inputs.StoreKind = "text"
       if effective ~= nil and effective.pure == true then
-        local address = closure_store.address(basis, names, salt, m.path)
-        rec.stores[m.path] = address
-        rec.store_owns[address] = m.path
+        kind = "pure"
       elseif effective ~= nil and effective.bare == true then
-        local address = closure_store.address(basis, names, salt, nil, true)
-        rec.stores[m.path] = address
+        kind = "bare"
+      end
+      local address = address_of(rec, basis, m, names, kind)
+      rec.stores[m.path] = address
+      if kind == "pure" then
+        rec.store_owns[address] = m.path
+      elseif kind == "bare" then
         rec.store_bare[address] = true
-      else
-        rec.stores[m.path] = closure_store.address(basis, names, salt)
       end
     end
   end
@@ -1741,25 +1758,16 @@ local function kept_parts(entry: string): (string, string, string) | (nil)
   return name, key, digest
 end
 
---- How long, in seconds, a store or a sealed database a run of some modules does not name is left for the others: a day.
-local stale_store_s <const> = 24 * 60 * 60
-
---- Takes out of the stores directory every entry no module of this run
---- names ([`address_stores`]): a closure edited since, or a module gone,
+--- Takes out of the stores directory every entry `stores`, the address of each module's
+--- store, does not name ([`address_stores`]): a closure edited since, or a module gone,
 --- leaves a store nothing will ask for again, and one cut short (a
---- `.building` file) is written again from the start. A run that is not `whole`
---- cannot tell those from the stores of the modules it did not select, so it
---- takes out only what was written over a day ago (`stale_store_s`): a store
---- still wanted is written again. A failure to
+--- `.building` file) is written again from the start. A failure to
 --- take one out costs only room, and is said once.
-local function sweep_stores(rec: Recording, whole: boolean)
+local function sweep_stores(rec: Recording, stores: {string:string})
   local directory = stores_directory(rec.root)
   local now = Clock.now_ns() // 1000000000
-  local function kept_for_others(st: sys.Stat?): boolean
-    return not whole and st ~= nil and now - st.mtime < stale_store_s
-  end
   local named: mut {string:boolean} = {}
-  for _, address in pairs(rec.stores) do
+  for _, address in pairs(stores) do
     named[address .. ".db"] = true
   end
   named[base_name(assert(rec.base_store))] = true
@@ -1774,15 +1782,14 @@ local function sweep_stores(rec: Recording, whole: boolean)
     local cut_short = entry:match("%.building$") ~= nil
     local st, _ = sys.lstat(kept .. "/" .. entry)
     local fresh = cut_short and st ~= nil and now - st.mtime < 3600
-    if not fresh and not kept_for_others(st) and (address == nil or named[address .. ".db"] ~= true) then
+    if not fresh and (address == nil or named[address .. ".db"] ~= true) then
       local _, _ = Fs.remove(kept .. "/" .. entry)
     end
   end
   local listed, _ = Fs.list(directory)
   for _, entry in ipairs(listed or {}) do
     -- One kept aside for a report ([`mismatch_path`]) stays until removed.
-    local st, _ = sys.lstat(directory .. "/" .. entry)
-    if named[entry] ~= true and not entry:match("%.mismatch%.db$") and not kept_for_others(st) then
+    if named[entry] ~= true and not entry:match("%.mismatch%.db$") then
       local gone, trouble = Fs.remove(directory .. "/" .. entry)
       if not gone then
         log:complain("test: " .. tostring(trouble))
@@ -3293,14 +3300,18 @@ function test_key.gather(rec: Recording, from: Gather): string?
     store_runtime = hex_sha256(store_runtime .. "\0" .. store_core)
   end
   rec.store_runtime = store_runtime
-  -- The store of each test module's closure, by its address, salted with
-  -- the core above, and none that no module names any longer.
+  -- The store of each selected module's closure, by its address, salted with
+  -- the core above. A whole run takes out every other here.
   rec.projection = from.database
   local addressed, address_trouble = address_stores(rec, selected_modules, by_path, declarations)
   if not addressed then
     return "test: the stores of the test modules' closures: " .. address_trouble
   end
-  sweep_stores(rec, from.whole)
+  if from.whole then
+    sweep_stores(rec, rec.stores)
+  else
+    rec.others = { modules = from.modules, by_path = by_path, declarations = declarations }
+  end
   -- The compiler a checked run's modules were compiled by
   -- ([`importer.compile`]'s `checks`).
   local compiled_with = GrammarMode.tool(from.tool)
@@ -3781,6 +3792,25 @@ function test_key.close_keying(rec: Recording, records: Sqlite.Handle, runs: boo
   hold_sample(rec, records, runs)
   drop_extraction(rec)
   declared_key.thaw(digests_of(rec))
+end
+
+--- Takes out the stores no module of the tree names after a run of some of its modules ([`sweep_stores`]), which
+--- [`test_key.gather`] left: only where the run wrote a store, so that a run which wrote none addresses no module it did not
+--- select, and runs of one file, edited again and again, leave no more stores than there are modules.
+function test_key.sweep_others(rec: Recording)
+  local others, basis = rec.others, rec.basis
+  if others == nil or basis == nil or rec.written + rec.sealed_written == 0 then return end
+  local stores: mut {string:string} = {}
+  for _, m in ipairs(others.modules) do
+    if has_store(m) then
+      local names = rec.closures[m.path] or
+        test_inputs.modules(m, others.by_path, others.declarations, rec.type_only, rec.declared_modules)
+      local kind = test_inputs.store_kind(m, others.by_path, others.declarations, rec.type_only, rec.sandbox,
+        rec.declared_modules)
+      stores[m.path] = address_of(rec, basis, m, names, kind)
+    end
+  end
+  sweep_stores(rec, stores)
 end
 
 --- Keeps in the working database `records` what a sandboxed run hashed,

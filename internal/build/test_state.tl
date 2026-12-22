@@ -224,6 +224,13 @@ local record test_state
     packed: string
   end
 
+  --- Every module of the tree, the same by path, and the file of each declaration by its import path.
+  record Others
+    modules: {importer.Module}
+    by_path: {string:importer.Module}
+    declarations: {string:string}
+  end
+
   record Recording
     records: Sqlite.Handle
     root: string
@@ -503,12 +510,15 @@ local record test_state
     --- The address of the store of each module's import closure its
     --- workers are given at their build directory's cosmic.db, or attach unsandboxed
     --- ([`internal.build.closure_store`]'s `write`), by path, for every test and
-    --- example module of the tree that does not declare `store`; the
+    --- example module the run selected that does not declare `store`; the
     --- projection that store is derived from, its basis, and each store
     --- built or found this run, by address (`store_at`). A key holds a
     --- store by its bytes ([`declared_key.store_digest`]), the address
     --- only where it is and whether it must be written.
     stores: mut {string:string}
+    --- What a run of some modules needs to tell the others' stores from those no module names
+    --- ([`internal.build.test_key`]'s `sweep_others`); nil in a run of every one.
+    mut others?: Others
     --- What sealing the databases of the workers that run on one needs,
     --- made the first time one is: the directory they are written in, the
     --- program's own database written there (`sealing_for`); the reason

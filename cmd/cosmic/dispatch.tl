@@ -352,7 +352,7 @@ local function run(file: string, argv: {string}): integer
   -- ([`internal.build.run_stamp`]).
   local signed = writer.signed()
   local made_key = if written and signed.signature ~= "" and #result.refused == 0 and #result.left_out == 0 then
-    run_stamp.key(handle.db, root, standing.own, tool, name, signed.links) else nil end
+    run_stamp.key_of(tool, name, signed.rows, signed.links) else nil end
   local _, _ = work.close(handle)
   if not written then
     log:complain(write_trouble)

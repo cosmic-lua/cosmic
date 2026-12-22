@@ -193,25 +193,38 @@ local function test_a_run_nothing_moved_for_takes_the_last_build(tmp: string)
   local _ = said("0 ran, 4 stood")
 end
 
---- A run of some modules leaves the closure stores of the others, but one a day old, which no run may ask for again;
---- a run of the whole suite takes out every one no module names.
+--- A run of one file that writes no closure store leaves every one there; one that writes a store, its file edited,
+--- leaves those of the modules it did not select and takes out what no module names, as a run of the whole suite does.
 local function test_a_run_of_one_file_leaves_the_stores_of_the_others(tmp: string)
   local _, said, root = seeded(tmp)
   local directory = support.build_dir(root) .. "/stores"
-  local function listed(): string return table.concat(assert(Fs.list(directory)), " ") end
+  local function listed(): {string}
+    local entries: mut {string} = {}
+    for i, entry in ipairs(assert(Fs.list(directory))) do
+      entries[i] = entry
+    end
+    table.sort(entries)
+    return entries
+  end
   local seeded_stores = listed()
+  local all = table.concat(seeded_stores, " ")
   local stray = directory .. "/" .. ("0"):rep(64) .. ".db"
   assert(Fs.write(stray, ""))
-  local before = listed()
-  assert(before ~= seeded_stores)
-  local _ = said("0 ran, 1 stood", { "suite/plain_test.tl" })
-  assert(listed() == before, "a run of one file took out " .. before .. ", leaving " .. listed())
-  assert(Fs.set_mtime(stray, Clock.now_ns() // 1000000000 - 2 * 24 * 60 * 60))
-  local _ = said("0 ran, 1 stood", { "suite/plain_test.tl" })
-  assert(listed() == seeded_stores, "a run of one file left a store two days old: " .. listed())
+  said("0 ran, 1 stood", { "suite/plain_test.tl" })
+  assert(#listed() == #seeded_stores + 1, "a run that wrote no store swept: " .. table.concat(listed(), " "))
+  local plain = assert(Fs.read(root .. "/suite/plain_test.tl"))
+  assert(Fs.write(root .. "/suite/plain_test.tl", "local _edited = 1\n" .. plain))
+  said("1 ran, 0 stood", { "suite/plain_test.tl" })
+  local after = listed()
+  local kept = 0
+  for _, entry in ipairs(after) do
+    if all:find(entry, 1, true) ~= nil then kept = kept + 1 end
+  end
+  assert(#after == #seeded_stores and kept == #seeded_stores - 1,
+    "a run that wrote a store left " .. table.concat(after, " ") .. " of " .. all)
   assert(Fs.write(stray, ""))
-  local _ = said("0 ran, 3 stood")
-  assert(listed() == seeded_stores, "a whole run left " .. listed())
+  said("0 ran, 3 stood")
+  assert(table.concat(listed(), " ") == table.concat(after, " "), "a whole run left " .. table.concat(listed(), " "))
 end
 
 --- A run that runs no test writes a closure store again, to hold it to its digest, where the row that says what the last
