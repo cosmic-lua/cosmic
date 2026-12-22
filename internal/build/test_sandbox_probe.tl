@@ -82,8 +82,7 @@ local function least_policy(program: string, scratch: string,
     files = {}, reads = {}, host = {}, env = {}, network = {}, tool = false, store = false,
   }
   local plan: test_sandbox.Plan = {
-    sandbox = { unveil = { reads = reads, writes = { scratch },
-      at = { [scratch] = test_sandbox.scratch } }, offline = true },
+    reads = reads, writes = { scratch }, at = { [scratch] = test_sandbox.scratch },
     env = environment, over = 0, trouble = "", runs = { [program] = true },
     store = test_sandbox.held_store, own_scratch = false, why_shared = "",
   }

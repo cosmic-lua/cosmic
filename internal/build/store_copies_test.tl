@@ -18,13 +18,10 @@ Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" },
     { path = "core/vector.c", letters = "r" }, { calls = "nest" } },
-  env = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" },
+  env = { "COSMIC_TEST_SANDBOX" },
   -- Three cold runs of a suite of seventeen modules, each bounded at 90 s.
   timeout = 300,
 }
-
--- What these tests start is this very program.
-confine.confine({ reads = confine.itself() })
 
 --- How many test modules the suite has, each with a closure of its own: more than twice the stores a copy is
 --- forked for (`stores_per_copy`, 8), so a host of two processors or more writes them in two copies at least.
@@ -49,7 +46,6 @@ local function environment(home: string): mut {string:string}
   env["COSMIC_VERDICT_CACHE"] = home .. "/verdicts.db"
   env["COSMIC_TEST_ALL"] = nil
   env["COSMIC_TEST_NO_SHARED"] = nil
-  env["COSMIC_SANDBOX"] = nil
   env["COSMIC_TEST_SANDBOX"] = nil
   env["COSMIC_COMPILE_COPIES"] = nil
   env["COSMIC_TEST_STORE_COPIES_FAIL"] = nil

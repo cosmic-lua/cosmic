@@ -165,20 +165,19 @@ end
 --- @return the policy
 function test_policy.worker(plan: test_sandbox.Plan, effective: test_inputs.Effective): Sandbox.Policy
   local policy = shape(effective)
-  local unveil = assert(plan.sandbox.unveil)
-  local at = unveil.at or {}
+  local at = plan.at
   local grants: mut {Sandbox.Grant} = {}
   -- The calls `shape` gives, then the paths.
   for _, grant in ipairs(policy.grants or {}) do
     grants[#grants + 1] = grant
   end
-  for _, path in ipairs(unveil.reads) do
+  for _, path in ipairs(plan.reads) do
     local inside = at[path] or path
     grants[#grants + 1] = { path = inside, from = if at[path] ~= nil then path else nil end,
       letters = letters_of(path, inside, plan.runs) }
   end
   local scratch: string? = nil
-  for _, path in ipairs(unveil.writes or {}) do
+  for _, path in ipairs(plan.writes) do
     local inside = at[path] or path
     grants[#grants + 1] = { path = inside, from = if at[path] ~= nil then path else nil end, letters = "rwxc" }
     scratch = scratch or path

@@ -22,6 +22,7 @@ local _ = require("internal.build.promises_held_child_fake")
 --- `network`, which gives the worker a network namespace of its own, one
 --- its filter lets it make a unix socket in (the children it starts inherit
 --- that filter).
+local root_fixture = require("internal.build.root_fixture")
 Test.policy{
   grants = { { calls = "nest" } },
   loopback = { "127.0.0.1" },
@@ -43,7 +44,7 @@ end
 local function test_a_child_asks_after_any_pid_only_in_a_pid_namespace_of_its_own(tmp: string)
   local probe = assert(Fake.build(tmp .. "/fake", "internal.build.promises_held_child_fake"))
   -- The first process of the namespace is pid 1, which this one is not.
-  local own = fixture.in_sandbox(tmp, probe, { promises = {}, unveil = { reads = { probe, "/proc", "/dev/null" } } },
+  local own = fixture.in_sandbox(tmp, probe, { promises = {}, unveil = root_fixture.of { reads = { probe, "/proc", "/dev/null" } } },
     { "getpgid", "1" })
   assert(own.code == 0 and own.said:find("pgid ", 1, true) == 1, "pid 1 is its own: " .. own.said)
   local host = fixture.under(tmp, probe, { "getpgid", "1" })
