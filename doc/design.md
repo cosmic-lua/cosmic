@@ -1423,7 +1423,7 @@ a call can return several lists (`(true, R) | (false, E)`,
 position that is `nil` in one and never nil in the other. an
 optional, `any`, a type variable with no bound, or a union with one,
 may be nil. a bounded type variable never is, `T is Some` among them.
-a test of the first local of `local v, why = f()` narrows the others.
+a test of any local of `local v, why = f()` narrows the others.
 `match` takes a value apart by its type and no call by its lists.
 
 such a call is no statement, and is given to no single name that

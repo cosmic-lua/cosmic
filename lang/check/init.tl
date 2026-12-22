@@ -49,9 +49,9 @@
 --- `v is T`, `type(v) == "..."`, a tag compared with a literal (`v.kind == "a"`), a call of a function declared `v is T`,
 --- `not`, `and` and `or` of these, `assert(c)` and a call of a function declared `asserts v is T`, and by a branch
 --- that ends its block (`return`, `break`, `continue`, a call of a function declared `never`). `if` and `match` meet
---- the ends of their arms; the locals of `local ok, r = f()` where `f` returns lists that begin with `true` and `false`
---- (`pcall`, `xpcall`, a function declared so) are tied, and `ok`, `not ok` and `ok == true` narrow `r` to the lists
---- that `ok` selects until a local of the statement is assigned ([`Context.Tie`]); a loop is walked to a fixed point, its head
+--- the ends of their arms; the locals of `local ok, r = f()` where `f` returns one of several lists (`pcall`, `xpcall`,
+--- a function declared `(T) | (nil, E)`) are tied, and a test of one (`ok`, `not ok`, `ok == true`, `ok == nil`) narrows the
+--- others to the lists it leaves until a local of the statement is assigned ([`Context.Tie`]); a loop is walked to a fixed point, its head
 --- being where the entry and the back edge meet.
 --- An assignment drops the fact of the local and of the paths from it, then narrows the local to the view of the value's
 --- type where that is below the declared type (an initializer likewise). A function
@@ -90,12 +90,12 @@ local type Decl = Types.Decl
 local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
 local type Ctx = Context.Ctx
+local type Tie = Context.Tie
 local type Fill = Context.Fill
 local type Grow = Context.Grow
 local type Loop = Context.Loop
 local type Lost = Context.Lost
 local type Span = Context.Span
-local type TieSlot = Context.TieSlot
 local base_of = Context.base_of
 local below = Context.below
 local id_key = Context.id_key
@@ -1057,14 +1057,13 @@ local function declare_local(ctx: Ctx, id: integer, unset: boolean)
   ctx.flow = Flow.declare(ctx.flow, id, unset)
 end
 
---- Ties the locals of `s` when they take all the values of one call whose lists begin with `true` in some and `false` in the
---- rest (`local ok, r = pcall(f)`): the first is then the tag of the lists, and the others hold what the list it selects
---- gives them, until any of the locals is assigned ([`Narrowing.tie_edges`]). The tie is a fact of each local, so it ends
---- wherever a fact of a local ends. A local that a function assigns is no place, and ties nothing.
+--- Ties the locals of `s` when they take all the values of one call that returns one of several lists (`local ok, r =
+--- pcall(f)`): a test of one local leaves the others what the lists it does not rule out give them, until any of the locals is
+--- assigned ([`Narrowing.tie_edges`]). The tie is a fact of each local, so it ends wherever a fact of a local ends. A
+--- local that a function assigns is no place, and ties nothing.
 local function tie_locals(ctx: Ctx, s: Ast.Local, vals: Values, errors: integer)
   local alts = vals.lists
-  local head = s.bindings[1]
-  if alts == nil or head == nil or #s.values ~= 1 or #s.bindings < 2 or #ctx.errors ~= errors then
+  if alts == nil or #alts < 2 or #s.values ~= 1 or #s.bindings < 2 or #ctx.errors ~= errors then
     return
   end
   local call = peel(s.values[1])
@@ -1095,40 +1094,14 @@ local function tie_locals(ctx: Ctx, s: Ast.Local, vals: Values, errors: integer)
       return
     end
   end
-  local selected: mut {Alt} = {}
-  local rejected: mut {Alt} = {}
-  local by_bool, by_nil, truth = true, true, true
-  for _, alt in ipairs(alts) do
-    local first = alt.items[1]
-    by_bool = by_bool and first ~= nil and (first.tag == "true" or first.tag == "false")
-    -- A list told by `nil` begins with `nil` or with a value that is never nil; a test of its truth tells it only where
-    -- that value is never `false` either.
-    local held = first ~= nil and Operands.present(ctx, first)
-    by_nil = by_nil and first ~= nil and (first.tag == "nil" or held)
-    truth = truth and (first == nil or first.tag == "nil" or not Types.may_be_false(first))
-  end
-  if not by_bool and not by_nil then
-    return
-  end
-  for _, alt in ipairs(alts) do
-    local first = assert(alt.items[1], "each list of a tie has a first value")
-    -- Lists of `true` and `false` are never nil too, so they are told by `true` before they are told by `nil`.
-    local yes = if by_bool then first.tag == "true" else first.tag ~= "nil" end
-    local into = if yes then selected else rejected end
-    into[#into + 1] = alt
-  end
-  if #selected == 0 or #rejected == 0 then
-    return
-  end
-  local rest: mut {TieSlot} = {}
+  local ids: mut {integer} = {}
   for i, b in ipairs(s.bindings) do
-    if i > 1 then
-      rest[#rest + 1] = { id = b.id, yes = column(ctx, selected, i), no = column(ctx, rejected, i) }
-    end
+    ids[i] = b.id
   end
-  ctx.ties[head.id] = { first = head.id, by_nil = not by_bool, truth = by_bool or truth, rest = rest }
-  for _, b in ipairs(s.bindings) do
-    ctx.flow = Flow.narrow(ctx.flow, tie_key(ctx, b.id), ctx.store.boolean, ctx.store.integer)
+  local tie: Tie = { ids = ids, lists = alts }
+  for _, id in ipairs(ids) do
+    ctx.ties[id] = tie
+    ctx.flow = Flow.narrow(ctx.flow, tie_key(ctx, id), ctx.store.boolean, ctx.store.integer)
   end
 end
 

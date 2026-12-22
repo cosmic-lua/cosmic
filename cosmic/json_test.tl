@@ -736,7 +736,7 @@ local function test_any_bytes_are_answered()
       text = table.concat(bytes)
     end
     local value, err = Json.decode(text)
-    if err == nil and value ~= nil then
+    if err == nil then
       -- Re-decoded with Json.null so no hole is left: encode refuses holes, which the fuzz property writes as nulls through the raw table.
       local whole, _ = Json.decode(text, { null_value = Json.null })
       assert(assert(Json.encode_any(whole)), "what decodes encodes: " .. string.format("%q", text))

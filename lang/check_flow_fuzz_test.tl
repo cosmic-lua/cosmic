@@ -916,6 +916,12 @@ local function pair(): (true, integer) | (false, string)
   end
   return false, "err"
 end
+local function late(): (string, true, integer) | (string, false, string)
+  if tick() % 3 ~= 0 then
+    return "won", true, tick()
+  end
+  return "lost", false, "err"
+end
 local function mixed(): integer | string
   if tick() % 5 < 2 then
     return 4
@@ -1081,10 +1087,15 @@ local function gen_shape(g: Gen)
     line("end")
     line("print(" .. n .. "())")
   elseif k == 10 then
-    -- The locals of a call that returns `(true, integer) | (false, string)`: a test of the first narrows the second, until
-    -- either is assigned, in a branch, a loop or a function.
+    -- The locals of a call that returns `(true, integer) | (false, string)`, perhaps after a value that tells nothing: a test
+    -- of the flag narrows the value after it, until either is assigned, in a branch, a loop or a function.
     line("local function " .. n .. "(): integer")
-    line("  local ok, r = pair()")
+    -- The lists may be told apart past their first value.
+    local function called(flag: string, value: string)
+      line("  local " .. (if g.src:int(0, 2) == 0 then "_, " .. flag .. ", " .. value .. " = late()" else
+        flag .. ", " .. value .. " = pair()" end))
+    end
+    called("ok", "r")
     line("  local total = 0")
     local first, second = "ok", "r"
     local tied = true
@@ -1134,7 +1145,7 @@ local function gen_shape(g: Gen)
             second .. " end")
       elseif step == 9 then
         first, second = fresh(g, "ok"), fresh(g, "r")
-        line("  local " .. first .. ", " .. second .. " = pair()")
+        called(first, second)
         tied = true
       end
     end
@@ -1173,7 +1184,7 @@ end
 local SHAPE_CONSTRUCTS <const>: {Construct} = {
   { label = "enum", pattern = "is Color" }, { label = "type test", pattern = "type%(v%) == " }, { label = "class", pattern = "v is A" }, { label = "tag", pattern = "v.kind" }, { label = "table", pattern = "is table" },
   { label = "closure", pattern = "local g = function" }, { label = "coroutine", pattern = "coroutine.wrap" }, { label = "assignment", pattern = "o = " }, { label = "declaration", pattern = "v is string" },
-  { label = "assignment after closure", pattern = "  x = " }, { label = "pair", pattern = "ok, r = pair%(%)" },
+  { label = "assignment after closure", pattern = "  x = " }, { label = "pair", pattern = "ok, r = " },
 }
 
 local function check_shapes(source: string): boolean, string
