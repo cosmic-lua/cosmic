@@ -613,7 +613,7 @@ local record Types
     --- the grace. None by default.
     hubs?: {Closable}
     --- The most event streams ([`Sse.EventStream`]) and WebSockets
-    --- ([`WebSocket.accept`]) open at once, counted together: one more gets
+    --- ([`Web.websocket`]) open at once, counted together: one more gets
     --- a 503. Half of the server's connection limit by default, so
     --- ordinary requests keep the other half; the server holds WebSockets
     --- to its own `limits.upgrades` besides.

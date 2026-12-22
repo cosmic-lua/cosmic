@@ -2,6 +2,7 @@ local Json = require("cosmic.json")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Web = require("cosmic.web")
+local type WebSocket = require("cosmic.http.websocket")
 local Test = require("cosmic.test")
 
 --- A sink that keeps its lines.
@@ -495,4 +496,44 @@ local function test_access_log_escapes_control_bytes_of_the_query()
   assert(#lines == 1 and not lines[1]:find("[\r\n\127]"), lines[1])
   local lines_1 = assert(lines[1], "expected lines[1]")
   assert(lines_1:find("?a=1%0D%0AFAKE 200 line%7F", 1, true), lines[1])
+end
+
+--- A page may open a socket from the app's own origin alone, by the scheme
+--- and host a trusted proxy was asked for: over TLS, the site's http://
+--- page is a network attacker's.
+local function test_a_websocket_is_for_the_origin_the_proxy_was_asked_for()
+  local function app_of(trusted_proxy?: {string}, origins?: {string}): Web.App
+    return Web.app{ trusted_proxy = trusted_proxy, routes = {
+      Web.get("/ws", function(req: Web.Request): Web.Response
+        return Web.websocket(req, function(_ws: WebSocket.Socket) end, { origins = origins, protocols = { "chat" } })
+      end),
+    } }
+  end
+  local function status(app: Web.App, scheme: string, origin?: string, host?: string): integer
+    local client = Web.test_client(app)
+    local headers: mut {string: string} = {
+      Host = host or "backend:8080", ["X-Forwarded-Proto"] = scheme, ["X-Forwarded-Host"] = "app.example.com",
+      Upgrade = "websocket", Connection = "Upgrade", ["Sec-WebSocket-Version"] = "13",
+      ["Sec-WebSocket-Key"] = "dGhlIHNhbXBsZSBub25jZQ==", ["Sec-WebSocket-Protocol"] = "chat",
+    }
+    if origin ~= nil then headers["Origin"] = origin end
+    local res = client:get("/ws", { headers = headers })
+    if res.status == 101 then assert(res.headers["sec-websocket-protocol"] == "chat") end
+    return res.status
+  end
+  local proxied = app_of({ "loopback" })
+  assert(status(proxied, "https", "https://app.example.com") == 101)
+  assert(status(proxied, "https", "http://app.example.com") == 403)
+  assert(status(proxied, "https", "http://backend:8080") == 403)
+  assert(status(proxied, "https", "https://evil.example") == 403)
+  assert(status(proxied, "https", "null") == 403)
+  assert(status(proxied, "https") == 101, "no browser sent it")
+  assert(status(proxied, "http", "http://app.example.com") == 101)
+  -- A proxy that is not named is not believed; Tailscale Serve is one, which keeps the Host.
+  assert(status(app_of(), "https", "https://app.example.com") == 403)
+  assert(status(app_of(), "https", "http://backend:8080") == 101)
+  assert(status(app_of(), "https", "https://node.example.ts.net", "node.example.ts.net") == 101)
+  -- A host that is none, and an Origin that is none, are not each other's.
+  assert(status(app_of(), "https", "", "a..com") == 403 and status(app_of(), "https", "", "") == 403)
+  assert(status(app_of({ "loopback" }, { "https://other.example" }), "https", "https://other.example") == 101)
 end

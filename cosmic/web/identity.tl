@@ -89,6 +89,11 @@ local record Identity
   end
 
   --- Who a request comes from: each field is nil where that way found no one, or its middleware does not run.
+  --- A login with a provider or a passkey ends the other's in its session, so `oidc` and `passkey` are both set
+  --- only where `passkey` was registered while `oidc` was logged in. They are one person only as far as the app's
+  --- `user` names the one logged in: where it signs up another, end the session first. A passkey is no second
+  --- factor on top of a provider's login, which it replaces. The tailnet and the certificate say who the connection
+  --- comes from, who may be another person than the one logged in.
   record Who
     --- Who [`Web.tailnet`] found on the tailnet.
     tailnet?: Tailnet
