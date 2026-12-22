@@ -192,6 +192,37 @@ local function test_an_unveiled_child_has_each_link_where_the_host_has_it(tmp: s
   assert(said == "link " .. base .. "/own/real\ndir\nlink " .. base .. "/own/deep\nfile\nfile\ncore\n", said)
 end
 
+--- No link is made where a bind placed at a name of its own is or is
+--- beneath, among names that sort between the two: the place is a
+--- directory that holds the bind, and the name given through the link on
+--- the host is a link of its own to the file.
+local function test_a_link_gives_way_to_a_bind_beneath_its_place(tmp: string)
+  local probe = probe_in(tmp)
+  local base = assert(sys.realpath(tmp))
+  assert(sys.mkdir(base .. "/real", 0x1ed))
+  local file = create(base .. "/real/f")
+  assert(sys.write(file, "file\n") == 5)
+  local _, _ = sys.close(file)
+  assert(sys.symlink(base .. "/real", base .. "/l"))
+  local reads = probe_reads(probe)
+  reads[#reads + 1] = base .. "/l/f"
+  local binds: mut {raw_process.Bind} = {}
+  for _, at in ipairs({ "/a", "/l!", "/l.x", "/l/x", "/m" }) do
+    binds[#binds + 1] = { path = base .. "/real/f", at = base .. at, idmap = false }
+  end
+  local report = create(tmp .. "/report")
+  local pid, trouble, errno = process.spawn({ path = probe, argv = { probe, "kinds", base .. "/l", base .. "/l/x", base .. "/l/f" },
+    cwd = "/", stdout = report, stderr = report, sandbox = { unveil = { reads = reads, binds = binds }, offline = true } })
+  if pid == nil then
+    local _, _ = sys.close(report)
+    refused("unveiling", trouble, errno)
+  end
+  assert(assert(process.waitpid(assert(pid), false)).code == 0)
+  local said = assert(sys.pread(report, 4096, 0))
+  local _, _ = sys.close(report)
+  assert(said == "dir\nfile\nlink " .. base .. "/real/f\nfile\n", said)
+end
+
 --- An unveiled child has a root of its own holding only the paths it was
 --- given, at their own names once resolved: a path outside them is not
 --- there to stat, one given to read is read-only -- but /proc, a procfs
@@ -591,7 +622,9 @@ end
 --- program's alone. Where the start is not held to this, the test fails
 --- only when a start meets the rename between the resolution and the
 --- place, which a few hundred starts did on every run so far.
-local function test_a_bind_beneath_a_writable_bind_makes_nothing_on_the_host(tmp: string)
+--- `at` is where the grant is placed, its own name where nil: a policy's
+--- caps beneath a grant with a name of its own are placed so.
+local function makes_nothing_on_the_host(tmp: string, at?: string)
   local probe = probe_in(tmp)
   local reads = probe_reads(probe)
   local base = assert(sys.realpath(tmp))
@@ -599,8 +632,9 @@ local function test_a_bind_beneath_a_writable_bind_makes_nothing_on_the_host(tmp
   for _, dir in ipairs({ granted, granted .. "/d", granted .. "/d/sub" }) do
     assert(sys.mkdir(dir, 0x1c0))
   end
-  local sandbox: raw_process.Sandbox = { strict = true,
-    unveil = { reads = reads, writes = { granted }, binds = { { path = granted .. "/d/sub", idmap = false } } } }
+  local sandbox: raw_process.Sandbox = { strict = true, unveil = { reads = reads,
+    binds = { { path = granted, at = at, writable = true, idmap = false },
+      { path = granted .. "/d/sub", at = if at == nil then nil else at .. "/d/sub" end, idmap = false } } } }
   local function start(): boolean
     local pid, _, _ = process.spawn({ path = probe, argv = { probe, "exit", "0" }, cwd = "/", sandbox = sandbox })
     if pid == nil then return false end
@@ -634,6 +668,15 @@ local function test_a_bind_beneath_a_writable_bind_makes_nothing_on_the_host(tmp
   assert(looped, tostring(trouble_looping))
   assert(ended!.code == 0, "the renaming program failed: a start made " .. granted .. "/d on the host")
   assert(met > 0, "no start met the rename (" .. tostring(ran) .. " ran)")
+end
+
+local function test_a_bind_beneath_a_writable_bind_makes_nothing_on_the_host(tmp: string)
+  makes_nothing_on_the_host(tmp)
+end
+
+--- So too where the grant, and the bind beneath it, are placed elsewhere.
+local function test_a_bind_beneath_a_placed_bind_makes_nothing_on_the_host(tmp: string)
+  makes_nothing_on_the_host(tmp, "/held")
 end
 
 --- A bind with no `at` is placed at the name its path was walked by

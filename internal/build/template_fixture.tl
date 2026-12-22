@@ -2,8 +2,11 @@
 --- checker lets nothing be read from, so the module's table is never held in Teal: a chunk of Lua loads the module, finds
 --- its `render` and calls it, and what comes back is tested to be the string a caller asked for.
 ---
----     local page = template_fixture.load({ page = lua }, "page", Html)
+---     local page = template_fixture.load({ page = lua }, "page")
 ---     assert(page.markup({ title = "a<b" }) == "<h1>a&lt;b</h1>")
+
+local Html = require("cosmic.html")
+local Slots = require("cosmic.template.slots")
 
 local record template_fixture
   --- A loaded module, whose `render` each call runs.
@@ -22,7 +25,7 @@ end
 --- its own. With `globals`, that holds those globals alone, and `require`. Returns `render`, and a function that says
 --- whether a module was required.
 local LOAD <const> = [[
-local modules, path, html, globals = ...
+local modules, path, given, globals = ...
 local loaded = {}
 local required = {}
 local own_require
@@ -41,7 +44,7 @@ local function environment()
 end
 function own_require(name)
   required[name] = true
-  if name == "cosmic.html" then return html end
+  if given[name] ~= nil then return given[name] end
   if loaded[name] == nil then
     local source = modules[name]
     if source == nil then error("no module " .. name, 0) end
@@ -58,14 +61,21 @@ return module.render, function(name) return required[name] == true end
 
 local load_module = assert(load(LOAD, "=template_fixture", "t"))
 local call = assert(load("local fn, value = ... return fn(value)", "=template_fixture", "t"))
-local call_raw = assert(load("local render, html, page = ... return html.raw(render(page))", "=template_fixture", "t"))
+local call_raw = assert(load("local render, given, page = ... return given['cosmic.html'].raw(render(page))", "=template_fixture", "t"))
+
+--- `value` as `any`, which a value of a type becomes only as an argument.
+local function untyped(value: any): any
+  return value
+end
 
 --- Loads the module `path` of `modules`, the Lua of each module by its import path. Raises when a module is not there or
 --- does not load, or `path` exports no `render`; a module that does not load is named with its text.
---- @param html what a module that requires [`cosmic.html`] gets: [`cosmic.html`], or a stand-in for it
+--- @param given the modules of the core a module may require, by import path: [`cosmic.html`] and
+--- [`cosmic.template.slots`] by default, or stand-ins for them
 --- @param globals the globals a module may read (all of them by default): it finds any other but `require` nil
-function template_fixture.load(modules: {string: string}, path: string, html: any, globals?: {string}): template_fixture.Module
-  local render, required = load_module(modules, path, html, globals)
+function template_fixture.load(modules: {string: string}, path: string, given?: any, globals?: {string}): template_fixture.Module
+  local core = if given ~= nil then given else untyped({ ["cosmic.html"] = Html, ["cosmic.template.slots"] = Slots }) end
+  local render, required = load_module(modules, path, core, globals)
   return {
     text = function(page: any): string
       local out = call(render, page)
@@ -73,7 +83,7 @@ function template_fixture.load(modules: {string: string}, path: string, html: an
       return out
     end,
     markup = function(page: any): string
-      local out = call_raw(render, html, page)
+      local out = call_raw(render, core, page)
       assert(out is string, path .. ": raw returned a " .. type(out) .. ", not a string")
       return out
     end,

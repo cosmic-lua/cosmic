@@ -174,8 +174,9 @@ local record Driver
     --- what is lowered, those retired among them, and a retired module that requires it is read from its source again. An
     --- outcome returned before for a module forgotten is no longer the build's. Where the module replaced, or one that
     --- requires it, declares a global, the build begins a new program and lowers every module again. The splices of [`internal.build.syntax_shape_specs`] are
-    --- made in the text of [`Driver.Outcome.text`] and checked this way.
-    mut replace: function(Build, name: string, text: string): Outcome?
+    --- made in the text of [`Driver.Outcome.text`] and checked this way. A `reading` of `text` ([`SourceParse.Reading`]) is
+    --- taken as its parse: the caller no longer reads the names' bindings off it, which this build sets again.
+    mut replace: function(Build, name: string, text: string, reading?: SourceParse.Reading): Outcome?
     -- TODO: write the declarations of a retired module ([`Types.encode_declaration`]) and its verdict to the working database,
     -- and read them back when a module requires it, once [`Declarations.Program`] can load a module from rows: its entries,
     -- aliases, statics and values have no text, and a store reads only declarations through [`Types.Loader`]. Measured over the
@@ -554,7 +555,7 @@ function Driver.new(options: Driver.Options): Driver.Build
     held = function(_self: Driver.Build, _result: Driver.Outcome, _markers: boolean, _free?: {string: {string}}): {string}
       return {}
     end,
-    replace = function(_self: Driver.Build, _name: string, _text: string): Driver.Outcome?
+    replace = function(_self: Driver.Build, _name: string, _text: string, _reading?: SourceParse.Reading): Driver.Outcome?
       return nil
     end,
     retire = function(_self: Driver.Build, _name: string) end,
@@ -612,7 +613,7 @@ function Driver.new(options: Driver.Options): Driver.Build
   end
 
   --- `source` read, with the functions that take a template of the modules it requires, and its own kept.
-  local function read_of(source: Driver.Source, written?: string): Read
+  local function read_of(source: Driver.Source, written?: string, parse?: SourceParse.Reading): Read
     reading[source.module] = true
     for _, name in ipairs(source.aliases) do
       reading[name] = true
@@ -634,7 +635,7 @@ function Driver.new(options: Driver.Options): Driver.Build
       end
     end
     -- A read that raises leaves no module marked as being read, which [`takes`] would skip for the rest of a long build.
-    local ran, got = pcall(read_source, source, written, takes, found)
+    local ran, got = pcall(read_source, source, written, takes, found, parse)
     if not ran then
       -- The text that raised gives no takers: those of the text it was to replace stand.
       for _, w in ipairs(was) do
@@ -1142,7 +1143,7 @@ function Driver.new(options: Driver.Options): Driver.Build
   -- TODO: keep what is lowered of the other modules across the replacement of a declaration file of the globals, or of a module
   -- one requires, once a Declarations.Program forgets the globals and values of a module (lang/declarations.tl, `globals` and
   -- `values`): a module that names a global needs no `require`, so the program begins again for such a replacement.
-  build.replace = function(_self: Driver.Build, name: string, text: string): Driver.Outcome?
+  build.replace = function(_self: Driver.Build, name: string, text: string, parse?: SourceParse.Reading): Driver.Outcome?
     local held = prepare(name)
     if held == nil then
       return nil
@@ -1152,7 +1153,7 @@ function Driver.new(options: Driver.Options): Driver.Build
       old.entry)
     local started = Clock.monotonic_ns()
     local before = takers[old.module]
-    local fresh = entry_of(read_of(source, text))
+    local fresh = entry_of(read_of(source, text, parse))
     timing.prepare = timing.prepare + Clock.monotonic_ns() - started
     -- Where the functions of the module that take a template changed, the modules that require it are read again when
     -- next asked for, so that their calls of those functions are lowered by the new signatures.

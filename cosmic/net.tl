@@ -975,8 +975,8 @@ end
 --- [`Net.resolve`] looks up its addresses: through the system's resolver
 --- configuration, or `servers`, in one query of the internet class.
 --- Returns the records of the answer that are of that type, decoded by
---- [`cosmic.dns`]: each has the field of its type, as `srv`, `txt`, `mx`
---- or `caa`, or its `rdata` alone for a type [`cosmic.dns`] does not read.
+--- [`cosmic.dns`]: each has the field of its type, as `srv`, `txt`, `mx`,
+--- `caa` or `svcb`, or its `rdata` alone for a type [`cosmic.dns`] does not read.
 --- [`Dns.ANY`] returns every record of the answer. Each record's `name`
 --- is the one that holds it, so where `name` is an alias it is the name
 --- the alias leads to. The records are in the order of the answer: an SRV

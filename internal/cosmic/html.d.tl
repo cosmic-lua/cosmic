@@ -35,6 +35,16 @@ local record html
     userdata
   end
 
+  -- A whole CSS selector the program wrote, which [`trust_selector`] makes.
+  record SafeSelector
+    userdata
+  end
+
+  -- An htmx trigger, which [`trust_trigger`] makes.
+  record SafeTrigger
+    userdata
+  end
+
   -- The string, with `& < > " '` made entities.
   escape: function(s: string): SafeHtml
   -- The string with `& " ' < >` made entities and a backtick, C0 control
@@ -79,6 +89,28 @@ local record html
   trust_json: function(s: string): SafeJson
   -- The string a SafeJson holds. Raises on anything else.
   raw_json: function(x: SafeJson): string
+  -- The string as a CSS selector, unchecked.
+  trust_selector: function(s: string): SafeSelector
+  -- The string a SafeSelector holds. Raises on anything else.
+  raw_selector: function(x: SafeSelector): string
+  -- The string as an htmx trigger, unchecked: for cosmic.web.htmx alone.
+  trust_trigger: function(s: string): SafeTrigger
+  -- The string a SafeTrigger holds. Raises on anything else.
+  raw_trigger: function(x: SafeTrigger): string
+  -- What a template writes for a value in each place a slot may stand
+  -- (cosmic.template.slots): the value escaped for the place, as a string.
+  -- Each raises on a value of another type.
+  slot_text: function(v: string | number | SafeHtml): string
+  slot_plain: function(v: string | number): string
+  slot_attr: function(v: string | number | SafeAttr): string
+  slot_url: function(v: string | SafeUrl): string
+  slot_local_url: function(v: string | SafeUrl): string
+  slot_url_part: function(v: string | number | SafeUrlPart): string
+  slot_css: function(v: string | number): string
+  slot_json: function(v: SafeJson): string
+  slot_resource_url: function(v: SafeResourceUrl): string
+  slot_selector: function(v: SafeSelector): string
+  slot_trigger: function(v: SafeTrigger): string
   -- The string a SafeHtml holds. Raises on anything else.
   raw: function(x: SafeHtml): string
   -- The string a SafeAttr holds. Raises on anything else.

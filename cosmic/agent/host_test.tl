@@ -1,5 +1,7 @@
 --- What a snippet reads of the library from the binary's docs, with no call to the agent.
+local Failure = require("cosmic.failure")
 local Host = require("cosmic.agent.host")
+local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 
 -- Host.docs reads the docs of the store, which a test holds none of.
@@ -145,4 +147,39 @@ local function test_git_calls_commit_one_file_and_guard_dot_git(tmp: string)
   end)
   assert(sys.chdir(here))
   assert(ok, tostring(why))
+end
+
+--- What `call` raises where the agent answers each of its calls with the next of `answers`.
+local function raised(answers: {Json.Value}, call: function()): string
+  local asked = 0
+  Host.connect(function(_: string, _: Json.Value): (Json.Value) | (nil, Failure)
+    asked = asked + 1
+    local answer = answers[asked]
+    if answer == nil then return nil, Failure.new("a call past the last answer") end
+    return answer
+  end)
+  local ok, why = pcall(call)
+  assert(not ok, "a reply of another shape was taken")
+  assert(asked == #answers, "the call asked " .. tostring(asked) .. " times")
+  return tostring(why)
+end
+
+--- A reply that is not of the shape a call's answer has is refused, naming the call, and never handed to the snippet.
+local function test_a_reply_of_another_shape_is_refused()
+  local pushing = function() local _ = Host.git_push("agent/x") end
+  local opening = function() local _ = Host.github_pr({ branch = "agent/x", title = "X" }) end
+  local reading = function() local _ = Host.output(1) end
+  for _, case in ipairs({
+      { answers = { 7 }, call = function() local _ = Host.git_commit("x") end, says = "git_commit: the agent answered no oid" },
+      { answers = { { branch = "agent/x" } }, call = pushing, says = "git_push: the agent answered no branch" },
+      { answers = { { oid = "1f" } }, call = pushing, says = "git_push: the agent answered no branch" },
+      { answers = { { number = "7", url = "https://x.test" } }, call = opening, says = "github_pr: " },
+      { answers = { { number = 7 } }, call = opening, says = "github_pr: " },
+      { answers = { Json.array({ { n = 3 } }), Json.array({ { part = 3 } }) }, call = reading,
+          says = "output 1 changed as it was read" },
+      { answers = { 7 }, call = function() local _ = Host.use("stamp") end, says = "use: the agent's reply is no text" },
+  }) do
+    local why = raised(case.answers, case.call)
+    assert(why:find("host: ", 1, true) ~= nil and why:find(case.says, 1, true) ~= nil, why)
+  end
 end

@@ -670,15 +670,131 @@ local function test_a_failure_record_is_read_with_its_lists_in_either_order()
   assert(#found == 1 and found[1]:find("f: its failure is ignored", 1, true) ~= nil, table.concat(found, "\n"))
 end
 
-local function test_a_method_call_that_answers_a_failure_record_is_held_and_a_method_is_not_held_to_rule_5()
-  -- R:get never fails, but a method is not held to rule 5; its standing call is held to rule 1
-  local source = UNION .. "local record R\n  n: integer\nend\n" ..
-    "function R:get(): (integer) | (nil, Failure)\n  return self.n\nend\n" ..
-    "local r: R = { n = 1 }\nR.get(r)\nuse(f(1))\n"
-  local said = problems_of(source, nil, FAILURE_MODULES)
-  assert(#said == 1 and said[1]:find("R.get: its failure is ignored", 1, true) ~= nil, table.concat(said, "\n"))
-  local field = UNION .. "local record O\n  get: function(O): (integer) | (nil, Failure)\nend\n" ..
-    "local o: O = { get = function(_: O): (integer) | (nil, Failure) return 1 end }\no:get()\n"
-  local through = problems_of(field, nil, FAILURE_MODULES)
-  assert(#through == 1 and through[1]:find("o:get: its failure is ignored", 1, true) ~= nil, table.concat(through, "\n"))
+--- A record and a class with functions that may fail, called on a value: `o:from_field()`, `r:from_statement()`,
+--- `c:from_body()` and `c:from_class_statement()`, each declared in another of the forms the grammar has.
+local METHODS <const> = UNION .. table.concat({
+  "local record O",
+  "  from_field: function(O, integer): (integer) | (nil, Failure)",
+  "end",
+  "local o: O = { from_field = function(_: O, n: integer): (integer) | (nil, Failure) return f(n) end }",
+  "local record R",
+  "  n: integer",
+  "end",
+  "function R.from_statement(self: R): (integer) | (nil, Failure)",
+  "  return f(self.n)",
+  "end",
+  "local r: R = { n = 1 }",
+  "local class C",
+  "  n: integer",
+  "  function from_body(self): (integer) | (nil, Failure)",
+  "    return f(self.n)",
+  "  end",
+  "end",
+  "function C.from_class_statement(self: C): (integer) | (nil, Failure)",
+  "  return f(self.n)",
+  "end",
+  "local c: C = { n = 1 }",
+  "",
+}, "\n")
+
+--- What the checks say of `body` after `before`, a program of the failure records.
+local function after(before: string, body: string): {string}
+  return problems_of(before .. body, nil, FAILURE_MODULES)
+end
+
+local function test_a_method_call_is_held_to_rule_1_however_the_method_is_declared()
+  for call, name in pairs({
+      ["o:from_field(1)"] = "o:from_field", ["r:from_statement()"] = "r:from_statement", ["R.from_statement(r)"] = "R.from_statement",
+      ["c:from_body()"] = "c:from_body", ["c:from_class_statement()"] = "c:from_class_statement",
+  }) do
+    local said = after(METHODS, call .. "\n")
+    assert(#said == 1 and said[1]:find(name .. ": its failure is ignored", 1, true) ~= nil, call .. ": " .. table.concat(said, "\n"))
+    local bound = after(METHODS, "local v, e = " .. call .. "\nuse(v, e)\n")
+    assert(#bound == 0, call .. ": " .. table.concat(bound, "\n"))
+  end
+  -- a function that returns `T?, string` is held alike
+  local tuple = "local class C\n  n: integer\n  function get(self): integer?, string\n    if self.n > 0 then return self.n, '' end\n" ..
+    "    return nil, 'no'\n  end\nend\nlocal c: C = { n = 1 }\n"
+  breaches("c:get: its failure is ignored", { tuple .. "c:get()" })
+end
+
+local function test_a_failure_that_no_test_reads_is_refused_where_a_value_is_handed_on()
+  local any = "takes `any`, so nothing tests the value for nil"
+  local other = "`or` drops it and goes on with what is on its right"
+  for body, wanted in pairs({
+      ["use(f(1))"] = any, ["use((f(1)))"] = any, ["use(f(1), 2)"] = any, ["use(1, f(1))"] = any, ["print(tostring(f(1)))"] = any,
+      ["local function one(_v: any) end\none(f(1))"] = any, ["l:note(f(1))"] = any, ["use(o:from_field(1))"] = any,
+      ["use(f(1) or 0)"] = other, ["local v = f(1) or 0\nuse(v)"] = other, ["local v = (f(1)) or 0\nuse(v)"] = other,
+      ["local v = c:from_body() or f(2)\nuse(v)"] = other,
+      -- past an `if` expression, and the right of an `and` or an `or`
+      ["use((f(1) or 0) == 1)"] = other, ["use(-(f(1) or 0))"] = other, ["if (f(1) or 0) == 1 then use(1) end"] = other,
+      ["use(if c.n > 0 then f(1) or 0 else 2 end)"] = other,
+      -- the failure lands in no second parameter
+      ["local function both(_v: any, _why?: Failure) end\nboth((f(1)))"] = any,
+      ["local function both(_v: any, _why?: Failure) end\nboth(f(1), nil)"] = any,
+      ["use(if c.n > 0 then f(1) else 0 end)"] = any, ["use(c.n > 0 and f(1))"] = any,
+      ["local v = (if c.n > 0 then f(1) else nil end) or 0\nuse(v)"] = other, ["local m: integer? = nil\nlocal v = m or f(1) or 0\nuse(v)"] = other,
+  }) do
+    local notes = "local record L\n  note: function(L, any)\nend\nlocal l: L = { note = function(_: L, _v: any) end }\n"
+    local said = after(METHODS .. notes, body .. "\n")
+    assert(#said == 1 and said[1]:find("its failure is never read", 1, true) ~= nil and said[1]:find(wanted, 1, true) ~= nil,
+      body .. ": " .. table.concat(said, "\n"))
+  end
+  -- the checker holds a value typed `T?` to a test, a name bound beside it says that the failure is dropped on purpose, and a
+  -- parameter after the value takes the failure
+  for _, body in ipairs({
+      "local v = f(1)\nif v ~= nil then use(v) end", "local v, _ = f(1)\nuse(v or 0)", "if f(1) == 1 then use(1) end",
+      "local function took(_v: integer?) end\ntook(f(1))", "local function both(_v: any, _why?: Failure) end\nboth(f(1))",
+      "local v = 0 or f(1)\nuse(v)", "use(assert(f(1)))", "use(f(1)! or 0)",
+      -- a condition tests the nil
+      "if f(1) or f(2) then use(1) end", "while (f(1) or f(2)) and c.n > 0 do use(1) end", "use(not (f(1) or f(2)))",
+      "use(if f(1) or f(2) then 1 else 2 end)", "repeat use(1) until f(1) or f(2)",
+      "use((f(1) or f(2)) ~= nil)", "use(nil == (f(1) or f(2)))", "use((f(1) or f(2)) is integer)", "use((f(1) or f(2)) and 3)",
+      "if (if c.n > 0 then f(1) or f(2) else nil end) then use(1) end", "if (f(1) or f(2)) or c.n > 0 then use(1) end",
+  }) do
+    local said = after(METHODS, body .. "\n")
+    assert(#said == 0, body .. ": " .. table.concat(said, "\n"))
+  end
+end
+
+local function test_a_function_that_never_fails_is_let_off_only_where_a_slot_declares_the_failure()
+  local never = "every return answers a value, so the declared failure never happens"
+  local get = "function get(self): (integer) | (nil, Failure)\n    return self.n + 1\n  end\n"
+  for name, body in pairs({
+      ["C:get"] = "local class C\n  n: integer\n  " .. get .. "end\nlocal _: C = { n = 1 }\n",
+      ["D.get"] = "local record D\n  n: integer\nend\nfunction D.get(self: D): (integer) | (nil, Failure)\n  return self.n + 1\nend\n" ..
+        "local _: D = { n = 1 }\n",
+      -- the `D` that lists the interface is another
+      ["D.get "] = "local interface Source\n  n: integer\n  get: function(Source): (integer) | (nil, Failure)\nend\n" ..
+        "local function z()\n  local class D is Source\n    n: integer\n  " .. get .. "  end\n  local _: D = { n = 1 }\nend\nuse(z)\n" ..
+        "local record D\n  n: integer\nend\nfunction D.get(self: D): (integer) | (nil, Failure)\n  return self.n + 1\nend\n" ..
+        "local _: D = { n = 1 }\n",
+      ["a function literal "] = "local g = (function(): (integer) | (nil, Failure) return 1 end)\nlocal v, e = g()\nuse(v, e)\n",
+      ["a function literal  "] = "local g = { get = function(): (integer) | (nil, Failure) return 1 end }\nlocal v, e = g.get()\nuse(v, e)\n",
+      ["a function literal   "] = "use(function(): (integer) | (nil, Failure) return 1 end)\n",
+      ["a function literal    "] = "local v, e = (function(): (integer) | (nil, Failure) return 1 end)()\nuse(v, e)\n",
+      ["a function literal"] = "local g = function(): (integer) | (nil, Failure) return 1 end\nlocal v, e = g()\nuse(v, e)\n",
+  }) do
+    local said = after(UNION, body)
+    assert(#said == 1 and said[1]:find(name:gsub(" +$", "") .. ": " .. never, 1, true) ~= nil, name .. ": " .. table.concat(said, "\n"))
+  end
+  local source = "local interface Source\n  n: integer\n  get: function(Source): (integer) | (nil, Failure)\nend\n"
+  for _, body in ipairs({
+      source .. "local class C is Source\n  n: integer\n  " .. get .. "end\nlocal _: C = { n = 1 }\n",
+      -- an interface that the listed one lists declares it
+      source .. "local interface Wide is Source\n  m: integer\nend\nlocal class C is Wide\n  n: integer\n  m: integer\n  " .. get ..
+        "end\nlocal _: C = { n = 1, m = 2 }\n",
+      source .. "local record D is Source\n  n: integer\n  get: function(D): (integer) | (nil, Failure)\nend\n" ..
+        "function D.get(self: D): (integer) | (nil, Failure)\n  return self.n + 1\nend\nlocal _: D = { n = 1, get = D.get }\n",
+      "local g: function(): (integer) | (nil, Failure) = function(): (integer) | (nil, Failure) return 1 end\nlocal v, e = g()\nuse(v, e)\n",
+      -- the field of the value's type declares it
+      "local record O\n  get: function(O): (integer) | (nil, Failure)\nend\n" ..
+        "local o: O = { get = function(_: O): (integer) | (nil, Failure) return 1 end }\n" ..
+        "function o.get(_: O): (integer) | (nil, Failure)\n  return 2\nend\n",
+      "local record O\n  get: function(O): (integer) | (nil, Failure)\nend\n" ..
+        "local _: O = { get = function(_: O): (integer) | (nil, Failure) return 1 end }\n",
+  }) do
+    local said = after(UNION, body)
+    assert(#said == 0, body .. ": " .. table.concat(said, "\n"))
+  end
 end

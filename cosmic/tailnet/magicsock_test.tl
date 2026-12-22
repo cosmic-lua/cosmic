@@ -1,9 +1,9 @@
 --- [`cosmic.tailnet.magicsock`]: two sockets in one process, on
---- loopback, with a DERP server and a STUN server written here. They
---- pick the one region as home, relay over DERP while neither knows the
---- other's disco key, find the direct path by disco pings once they do,
---- and fall back to DERP when it dies. The disco timers run on a clock
---- the test moves.
+--- loopback, with the DERP and STUN servers of
+--- [`internal.build.derp_fixture`]. They pick the one region as home,
+--- relay over DERP while neither knows the other's disco key, find the
+--- direct path by disco pings once they do, and fall back to DERP when it
+--- dies. The disco timers run on a clock the test moves.
 
 local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
@@ -19,65 +19,9 @@ local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Stun = require("cosmic.tailnet.stun")
 local Test = require("cosmic.test")
+local derp_fixture = require("internal.build.derp_fixture")
 
 Test.policy{ cpu_features = true, loopback = { "127.0.0.1" } }
-
-local UPGRADED <const> = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: DERP\r\nConnection: Upgrade\r\n\r\n"
-
---- A DERP server in the clear that relays SendPacket frames and counts
---- them.
-local class FakeDerp
-  secret: Key.Secret
-  clients: mut {string: Net.Conn}
-  mut relayed: integer
-  --- SendPacket frames it read, relayed or not.
-  mut sent: integer
-  --- The ServerInfo JSON it sends: `{"version":2}` where nil.
-  info?: string
-
-  function serve(self, conn: Net.Conn)
-    local buffer = ""
-    while not buffer:find("\r\n\r\n", 1, true) do
-      local chunk, _ = conn:read()
-      if chunk == nil or chunk == false then return end
-      buffer = buffer .. chunk
-    end
-    local head_end = buffer:find("\r\n\r\n", 1, true)!
-    local fast = buffer:sub(1, head_end):find("Derp-Fast-Start: 1", 1, true) ~= nil
-    if not fast and not conn:write(UPGRADED) then return end
-    if not conn:write(Derp.frame(Derp.SERVER_KEY, Derp.MAGIC .. self.secret.public.bytes)) then
-      return
-    end
-    local frames = Derp.frames(conn, nil, buffer:sub(head_end + 4))
-    local login, _ = frames:next()
-    if not (login is Derp.Frame) then return end
-    local key = login.payload:sub(1, 32)
-    local box = assert(Cipher.box_key(self.secret, assert(Key.public("x25519", key))))
-    local json, _ = Cipher.open("xsalsa20-poly1305", box, login.payload:sub(33, 56), login.payload:sub(57))
-    -- A login sealed to another key: the server hangs up.
-    if json == nil then return end
-    assert(Json.decode_object(json) ~= nil)
-    self.clients[key] = conn
-    local nonce = string.rep("\7", 24)
-    if not conn:write(Derp.frame(Derp.SERVER_INFO, nonce .. Cipher.seal("xsalsa20-poly1305", box, nonce,
-        self.info or '{"version":2}'))) then
-      return
-    end
-    while true do
-      local frame = frames:next()
-      if frame == nil or frame == false then break end
-      if frame.type == Derp.SEND_PACKET then
-        self.sent = self.sent + 1
-        local to = self.clients[frame.payload:sub(1, 32)]
-        if to ~= nil then
-          self.relayed = self.relayed + 1
-          local _, _ = to:write(Derp.frame(Derp.RECV_PACKET, key .. frame.payload:sub(33)))
-        end
-      end
-    end
-    if self.clients[key] == conn then self.clients[key] = nil end
-  end
-end
 
 --- What the test's clock reads, moved by the test.
 local now = 1000000000000
@@ -110,49 +54,6 @@ local function spawn(f: function())
   background[#background + 1] = task
 end
 
---- Starts a fake DERP server on loopback: its port, and the server.
-local function start_derp(info?: string): (integer, FakeDerp)
-  local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-  local server: FakeDerp = { secret = Key.generate("x25519"), clients = {}, relayed = 0, sent = 0, info = info }
-  spawn(function()
-    local _l <close> = listener
-    while true do
-      local conn = listener:accept()
-      if conn == nil then return end
-      spawn(function()
-        local c <close> = conn
-        server:serve(c)
-      end)
-    end
-  end)
-  return listener.address.port!, server
-end
-
---- Starts a STUN server on loopback: its port.
-local function start_stun(): integer
-  local socket = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
-  spawn(function()
-    local _s <close> = socket
-    while true do
-      local packet = socket:receive()
-      if packet == nil then return end
-      local tx = Stun.parse_request(packet.data)
-      if tx ~= nil then
-        local _, _ = socket:send(Stun.response(tx, packet.address.host!, packet.address.port!), packet.address)
-      end
-    end
-  end)
-  return socket.address.port!
-end
-
---- A region of one node on loopback, as control writes it.
-local function region(id: integer, derp_port: integer, stun_port: integer): Json.Value
-  return { RegionID = id, RegionCode = "r" .. tostring(id), RegionName = "R", Nodes = { {
-    Name = tostring(id) .. "a", RegionID = id, HostName = "127.0.0.1", IPv4 = "127.0.0.1", IPv6 = "none",
-    DERPPort = derp_port, STUNPort = stun_port,
-  } } }
-end
-
 --- Ends what the test started.
 local function stop_background()
   for _, task in ipairs(background) do
@@ -163,9 +64,9 @@ end
 
 local function test_derp_then_direct_then_derp_again()
   Poll.run(function()
-    local derp_port, server = start_derp()
-    local stun_port = start_stun()
-    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = region(900, derp_port, stun_port) } })!))
+    local server = derp_fixture.start_derp(spawn)
+    local stun_port = derp_fixture.start_stun(spawn)
+    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, stun_port) } })!))
 
     local keys = {
       alice = { node = Key.generate("x25519"), disco = Key.generate("x25519") },
@@ -268,11 +169,11 @@ end
 --- for it.
 local function test_other_regions_reconnect_and_idle()
   Poll.run(function()
-    local home_port, home_server = start_derp()
-    local other_port, other_server = start_derp()
-    local stun_port = start_stun()
+    local home_server = derp_fixture.start_derp(spawn)
+    local other_server = derp_fixture.start_derp(spawn)
+    local stun_port = derp_fixture.start_stun(spawn)
     local map = assert(Derp.map(Json.encode({ Regions = {
-      ["900"] = region(900, home_port, stun_port), ["901"] = region(901, other_port, -1),
+      ["900"] = derp_fixture.region(900, home_server.port, stun_port), ["901"] = derp_fixture.region(901, other_server.port, -1),
     } })!))
     local node = Key.generate("x25519")
     local got: mut {Got} = {}
@@ -289,7 +190,7 @@ local function test_other_regions_reconnect_and_idle()
 
     -- Carol is a bare DERP client on region 901.
     local carol_key = Key.generate("x25519")
-    local carol <close> = assert(Derp.connect("http://127.0.0.1:" .. tostring(other_port), carol_key))
+    local carol <close> = assert(Derp.connect("http://127.0.0.1:" .. tostring(other_server.port), carol_key))
     local carol_pub = carol_key.public.bytes
     sock:set_peers({ { public = carol_pub, disco = "", endpoints = {}, home_derp = 901 } })
     assert(sock:send("to carol", carol_pub))
@@ -377,7 +278,7 @@ end
 local function idle_socket(ids: {integer}, score?: {string: number}): Magicsock.Socket
   local regions: mut {string: Json.Value} = {}
   for _, id in ipairs(ids) do
-    regions[tostring(id)] = region(id, 9, 9)
+    regions[tostring(id)] = derp_fixture.region(id, 9, 9)
   end
   local wire: mut {string: Json.Value} = { Regions = regions }
   if score ~= nil then wire["HomeParams"] = { RegionScore = score } end
@@ -481,7 +382,8 @@ local function test_call_me_maybe_only_from_its_sender()
 end
 
 --- A ping repeated from the same address, with the same transaction id,
---- gets one pong; a new one gets another.
+--- gets one pong, and one ping of the address; a new one gets another
+--- pong.
 local function test_repeated_ping_gets_one_pong()
   Poll.run(function()
     local sock = idle_socket({ 900 })
@@ -496,6 +398,7 @@ local function test_repeated_ping_gets_one_pong()
     local first = assert(raw:receive(Clock.seconds(2)))
     local pong = opened(bob, sock, first.data)
     assert(pong.kind == "pong" and pong.tx_id == tx and pong.source == from)
+    assert(opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data).kind == "ping", "the new address is pinged")
     assert(raw:receive(Clock.ms(200)) == nil, "the repeated ping got a pong")
     local tx2 = string.rep("\4", 12)
     sock:on_disco(sealed(bob, sock, { kind = "ping", tx_id = tx2 }), from)
@@ -594,8 +497,8 @@ end
 --- queue's size.
 local function test_derp_writer_sends_a_burst_and_keeps_a_failed_one()
   Poll.run(function()
-    local derp_port, server = start_derp()
-    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = region(900, derp_port, 9) } })!))
+    local server = derp_fixture.start_derp(spawn)
+    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, 9) } })!))
     local k = keys()
     local sock = assert(Magicsock.new{
       node = k.node, disco = k.disco, host = "127.0.0.1", derp_http = true, clock = clock, seed = 1,
@@ -706,7 +609,7 @@ local function test_home_up()
       ["900"] = marked(900, "Avoid"), ["901"] = marked(901, "NoMeasureNoHome"), ["902"] = marked(902, "STUNOnly"),
     })
     assert(none:home_up())
-    local one = socket({ ["900"] = marked(900, "Avoid"), ["901"] = region(901, 9, 9) })
+    local one = socket({ ["900"] = marked(900, "Avoid"), ["901"] = derp_fixture.region(901, 9, 9) })
     assert(not one:home_up())
     one:set_home(901)
     assert(not one:home_up())
@@ -771,6 +674,48 @@ local function test_replayed_ping_from_many_ports_is_capped()
   end)
 end
 
+--- A ping from an address the netmap does not list draws a ping back at
+--- once, and the pong to it ties the address, with no tick and nothing
+--- sent to the peer. A flood of them from new ports draws five a second.
+local function test_a_ping_from_a_new_address_is_pinged_back()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob = keys()
+    local b_pub = bob.node.public.bytes
+    sock:set_peers({ { public = b_pub, disco = bob.disco.public.bytes, endpoints = {}, home_derp = 0 } })
+    local peer = sock.peers[b_pub]!
+    local raw <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local from = "127.0.0.1:" .. tostring(raw.address.port)
+    local function ping_from(source: string, n: integer)
+      sock:on_disco(sealed(bob, sock, { kind = "ping", tx_id = string.pack(">I4", n) .. string.rep("\7", 8),
+        node_key = b_pub }), source)
+    end
+    ping_from(from, 1)
+    assert(opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data).kind == "pong")
+    local asked = opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data)
+    assert(asked.kind == "ping" and asked.node_key == sock.node_public)
+    assert(sock.by_addr[from] == nil, "the ping alone tied its source")
+    sock:on_disco(sealed(bob, sock, { kind = "pong", tx_id = asked.tx_id, source = "127.0.0.1:1" }), from)
+    assert(sock.by_addr[from] == peer and peer.best == from, "the pong tied it")
+    -- An answered path is left to the heartbeat.
+    ping_from(from, 2)
+    assert(next(peer.sent) == nil)
+
+    now = now + Clock.seconds(1)
+    for i = 1, 50 do
+      ping_from("127.0.0.1:" .. tostring(10000 + i), 100 + i)
+    end
+    assert(size(peer.sent) == 5, tostring(size(peer.sent)))
+    -- One past the five is pinged once the peer pings from there again; one
+    -- pinged lately is not.
+    now = now + Clock.seconds(1)
+    ping_from("127.0.0.1:10050", 200)
+    ping_from("127.0.0.1:10001", 201)
+    assert(size(peer.sent) == 6 and peer.paths["127.0.0.1:10050"]!.last_ping == now)
+    sock:close()
+  end)
+end
+
 --- A peer that answers each ping from another address ties none of them
 --- to it: only an answer from a path of its own does.
 local function test_a_pong_ties_a_path_alone()
@@ -802,8 +747,8 @@ end
 --- one whose key changed is dialed again with none.
 local function test_a_region_fails_over_past_a_changed_key()
   Poll.run(function()
-    local port_a, server_a = start_derp()
-    local port_b, server_b = start_derp()
+    local server_a = derp_fixture.start_derp(spawn)
+    local server_b = derp_fixture.start_derp(spawn)
     local function node(name: string, port: integer): Json.Value
       return {
         Name = name, RegionID = 900, HostName = "127.0.0.1", IPv4 = "127.0.0.1", IPv6 = "none", DERPPort = port,
@@ -815,7 +760,7 @@ local function test_a_region_fails_over_past_a_changed_key()
       derp_http = true, receive = function(_: string, _: string, _?: string) end,
     })
     sock:set_derp_map(assert(Derp.map(Json.encode({ Regions = { ["900"] = {
-      RegionID = 900, RegionCode = "r", RegionName = "R", Nodes = { node("a", port_a), node("b", port_b) },
+      RegionID = 900, RegionCode = "r", RegionName = "R", Nodes = { node("a", server_a.port), node("b", server_b.port) },
     } } })!)))
     local conn: Magicsock.Conn = { region = 900, queue = {}, last_write = now, closed = false, server_keys = {} }
     local function dialed(): string
@@ -902,8 +847,8 @@ end
 --- `derp_drops`, by region.
 local function test_derp_rate_drops_are_counted()
   Poll.run(function()
-    local port, server = start_derp('{"version":2,"TokenBucketBytesPerSecond":1,"TokenBucketBytesBurst":1}')
-    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = region(900, port, -1) } })!))
+    local server = derp_fixture.start_derp(spawn, { info = '{"version":2,"TokenBucketBytesPerSecond":1,"TokenBucketBytesBurst":1}' })
+    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, -1) } })!))
     local node = Key.generate("x25519")
     local sock = assert(Magicsock.new{
       node = node, disco = Key.generate("x25519"), host = "127.0.0.1", derp_http = true, clock = clock,
@@ -937,8 +882,8 @@ end
 --- dropped only past the whole queue.
 local function test_room_counts_down_and_on_room_follows_the_write()
   Poll.run(function()
-    local port, server = start_derp()
-    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = region(900, port, -1) } })!))
+    local server = derp_fixture.start_derp(spawn)
+    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, -1) } })!))
     local roomy = 0
     local sock = assert(Magicsock.new{
       node = Key.generate("x25519"), disco = Key.generate("x25519"), host = "127.0.0.1", derp_http = true,
@@ -991,9 +936,9 @@ end
 --- shows no change, or fails, changes nothing.
 local function test_a_network_change_rebinds()
   Poll.run(function()
-    local derp_port, server = start_derp()
-    local stun_port = start_stun()
-    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = region(900, derp_port, stun_port) } })!))
+    local server = derp_fixture.start_derp(spawn)
+    local stun_port = derp_fixture.start_stun(spawn)
+    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, stun_port) } })!))
     local alice_k, bob_k = keys(), keys()
     local a_pub, b_pub = alice_k.node.public.bytes, bob_k.node.public.bytes
     local listed: {Net.Interface}? = interface("192.0.2.10")
@@ -1087,9 +1032,9 @@ end
 --- cannot be pinged.
 local function test_ping_says_how_the_peer_answered()
   Poll.run(function()
-    local derp_port, server = start_derp()
-    local stun_port = start_stun()
-    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = region(900, derp_port, stun_port) } })!))
+    local server = derp_fixture.start_derp(spawn)
+    local stun_port = derp_fixture.start_stun(spawn)
+    local map = assert(Derp.map(Json.encode({ Regions = { ["900"] = derp_fixture.region(900, server.port, stun_port) } })!))
     local alice_k, bob_k = keys(), keys()
     local a_pub, b_pub = alice_k.node.public.bytes, bob_k.node.public.bytes
     local socks: mut {Magicsock.Socket} = {}

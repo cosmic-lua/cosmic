@@ -12,7 +12,7 @@ local cases: {string:function({string}): integer} = {
   test = function(_: {string}): integer
     local cwd = Env.get("TEST_AGAINST_FAKE_CWD")
     if cwd ~= nil and cwd ~= "" then
-      local failed = Steps.write(cwd, Fs.absolute(".") or "?")
+      local failed = Steps.write(cwd, Fs.absolute(".")!)
       if failed ~= nil then return failed end
     end
     local hold = Env.get("TEST_AGAINST_FAKE_HOLD")

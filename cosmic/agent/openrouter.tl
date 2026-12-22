@@ -321,7 +321,8 @@ end
 --- The tools as chat completions' functions.
 local function functions(tools: Json.Value): {Json.Value}
   local out: mut {Json.Value} = {}
-  for _, item in ipairs(Json.to_array(tools) or {}) do
+  local items, _ = Json.to_array(tools)
+  for _, item in ipairs(items or {}) do
     local tool, _ = Json.to_object(item)
     if tool ~= nil then
       local name, about, schema = tool["name"], tool["description"], tool["input_schema"]

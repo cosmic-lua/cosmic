@@ -181,7 +181,7 @@ local function exchange(serve: function(conn: Net.Conn), body: function(client: 
     conn:set_timeout(read_ns or LIMIT)
     local client <close> = H2.client(conn, conn, opts)
     body(client)
-    assert(client:close())
+    client:close()
     assert(server:join(LIMIT))
   end)
 end
@@ -741,7 +741,7 @@ local function test_a_bodys_read_ends_with_its_stream()
       assert(none == nil, tostring(why))
     end)
     Clock.sleep(Clock.ms(20))!
-    assert(client:close())
+    client:close()
     assert(closed_soon(two), "closing the client left the body's Reader waiting")
     assert(waiting:join(LIMIT))
   end)

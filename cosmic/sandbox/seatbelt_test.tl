@@ -481,6 +481,43 @@ local function test_missing_or_noncanonical_host_paths_fail_closed()
   assert(out == nil and tostring(why):find("two directory kinds", 1, true) ~= nil, why)
 end
 
+--- A path of a profile, the core or the database that cannot be granted
+--- refuses the whole profile, rather than leaving that path out of it.
+local function test_each_path_the_start_itself_adds_is_refused_as_a_grant_is()
+  local good: Seatbelt.Path = { path = "/private/core", directory = false }
+  local bad: Seatbelt.Path = { path = "relative", directory = false }
+  local cases: {Seatbelt.Options} = {
+    { paths = { ["/usr"] = bad } },
+    { paths = { ["/core"] = bad }, core = "/core" },
+    { paths = {}, core = "/core" },
+    { paths = { ["/core"] = good, ["/db"] = bad }, core = "/core", database = "/db" },
+    { paths = { ["/core"] = good }, core = "/core", database = "/db" },
+  }
+  local wanted: {string} = { 'grant "/usr" needs an absolute', 'grant "/core" needs an absolute',
+    'grant "/core" has no resolved', 'grant "/db" needs an absolute', 'grant "/db" has no resolved' }
+  for i, options in ipairs(cases) do
+    local out, why = Seatbelt.compile({ grants = { { profile = "system" } } }, options)
+    assert(out == nil and tostring(why):find(wanted[i]!, 1, true) ~= nil, tostring(i) .. ": " .. tostring(why))
+  end
+end
+
+--- A path that is not there refuses the resolution, named by what asked for it:
+--- a grant, a cap, the core, the database, the policy's own database or the terminal.
+local function test_each_path_that_is_not_there_is_refused_by_name(tmp: string)
+  local absent = tmp .. "/absent"
+  local function refused(policy: Sandbox.Policy, wanted: string, core?: string, database?: string, terminal?: string)
+    local options, why = Seatbelt.resolve(policy, nil, core, database, terminal)
+    assert(options == nil and tostring(why):find(wanted .. string.format("%q", absent), 1, true) ~= nil,
+      wanted .. ": " .. tostring(why))
+  end
+  refused({ grants = { { path = absent, letters = "r" } } }, "grant ")
+  refused({ grants = { { path = tmp, letters = "rw" }, { at_most = absent, letters = "r" } } }, "cap ")
+  refused({}, "seatbelt: ", absent)
+  refused({}, "seatbelt: ", nil, absent)
+  refused({ setup = { database = { path = absent } } }, "seatbelt: ")
+  refused({}, "terminal ", nil, nil, absent)
+end
+
 local function test_compiling_does_not_mutate_the_policy_or_paths()
   local policy: Sandbox.Policy = { grants = { { profile = "system" }, { path = "a//b", letters = "xr" } } }
   local paths: {string:Seatbelt.Path} = { ["a//b"] = { path = "/real", directory = false } }

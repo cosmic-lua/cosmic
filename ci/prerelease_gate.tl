@@ -26,6 +26,8 @@
 --- latest release. Such a run is skipped, not failed: it writes no
 --- outputs, so `publish` does not start, and says so in a warning, as
 --- a run `sweep` named before a newer commit was published is no fault.
+--- `publish` checks this again just before it un-drafts, and leaves the
+--- draft where a newer commit was published meanwhile.
 ---
 --- It reads REPOSITORY, RUN_ID, HEAD_SHA and GITHUB_OUTPUT from its
 --- environment, with the client GH_TOKEN makes. A missing input, a
@@ -87,7 +89,7 @@ local COMPARE <const> = Shape.record_of("CompareAnswer")
 --- is read from `branches/main`, which no tag can answer, and compared
 --- by its commit, so a tag or a branch named main off main's history
 --- (whose run's `head_branch` is `main` too) is refused.
-function PrereleaseGate.in_history(client: GithubApi.Client, repository: string, sha: string, named: string): string
+local function in_history(client: GithubApi.Client, repository: string, sha: string, named: string): string
   assert(sha:find("^%x+$") ~= nil and #sha == 40, "HEAD_SHA is not a commit: " .. sha)
   local repo = "repos/" .. repository
   local branch = assert(BRANCH:decode_into((assert(GithubApi.get(client, repo .. "/branches/main")))))
@@ -123,7 +125,7 @@ function PrereleaseGate.gate(c: PrereleaseGate.Context): string
   assert(full_events[run.event] == true, named .. ": a " .. run.event .. " run, not a full run, publishes nothing")
   assert(run.status == "completed" and run.conclusion == "success",
     named .. ": the run is " .. run.status .. " " .. (run.conclusion or "") .. ", not a green one")
-  local tip = PrereleaseGate.in_history(c.client, c.repository, c.head_sha, named)
+  local tip = in_history(c.client, c.repository, c.head_sha, named)
   local newest = Prerelease.behind(c.client, c.repository, c.head_sha)
   local behind = newest.behind
   if behind ~= nil then
@@ -145,20 +147,6 @@ function PrereleaseGate.context(env: {string:string}): PrereleaseGate.Context
     head_sha = StepEnv.required(env, "HEAD_SHA"),
     output = StepEnv.required(env, "GITHUB_OUTPUT"),
   }
-end
-
---- `driver.tl main-history`: holds HEAD_SHA, a commit a workflow_run
---- names as its triggering run's head (a run of a tag named main shows
---- `head_branch` main too), to main's history in REPOSITORY before a job
---- that writes acts on it ([`PrereleaseGate.in_history`]).
-function PrereleaseGate.history_command(argv: {string}, client?: GithubApi.Client): integer
-  return StepEnv.run_command("main-history", argv, function(): string
-    local env = Env.all()
-    local repository = StepEnv.required(env, "REPOSITORY")
-    local sha = StepEnv.required(env, "HEAD_SHA")
-    local tip = PrereleaseGate.in_history(client or assert(GithubApi.live(env)), repository, sha, sha)
-    return sha .. " is in main's history (main is " .. tip .. ")"
-  end)
 end
 
 --- `driver.tl prerelease-gate`.

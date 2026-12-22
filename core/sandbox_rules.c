@@ -3071,11 +3071,9 @@ static int seatbelt_no_report (void) {
 
 /* Whether the process `pid` is one of `uid`'s, not this process, alive
  * (no zombie: a killed one stays listed until it is reaped), and held by
- * a profile that lets it read `marked` and not `unmarked`. */
-/* TODO: a marked command that executes a setuid program (sudo with a
- * cached ticket) keeps its profile under another effective user, which
- * this search passes over and this process could not signal: report one
- * whose real user (`pbsi_ruid`) is `uid`, as a failure. */
+ * a profile that lets it read `marked` and not `unmarked`. None runs as
+ * another user: a held process executes no setuid program, which the
+ * kernel refuses it whatever its profile (forbidden-exec-sugid). */
 static bool seatbelt_marks (seatbelt_check_function check, pid_t pid, uid_t uid, const char *marked,
                             const char *unmarked) {
   if (pid <= 0 || pid == getpid()) return false;

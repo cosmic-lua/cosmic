@@ -896,6 +896,7 @@ local function shared_core(core: string): string?, string
     end
   end
   local _, _ = sys.close(lock)
+  -- mutation: race: only a read, a write or a dating of root's copy that fails reaches it
   if failure ~= "" then return nil, failure end
   return copy, ""
 end
@@ -983,6 +984,12 @@ end
 function Hold.relaunch_of(user: MappedUser?, database?: string, hand?: boolean): Proc.Relaunch?, string
   local launched, _ = Proc.relaunch()
   if launched == nil then return nil, "" end
+  return Hold.relaunch_from(launched, user, database, hand)
+end
+
+--- [`Hold.relaunch_of`] for a program whose own start is `start`.
+function Hold.relaunch_from(start: Proc.Relaunch, user: MappedUser?, database?: string, hand?: boolean): Proc.Relaunch?, string
+  local launched = start
   local portable = launched.env["COSMIC_PORTABLE_CORE_FD"] ~= nil
   if not portable and launched.argv[2] ~= "--database" then return nil, "" end
   if database ~= nil then

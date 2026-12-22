@@ -10,6 +10,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
 local PolicyJson = require("cosmic.policy")
 local Sandbox = require("cosmic.sandbox")
@@ -17,6 +18,8 @@ local Seatbelt = require("cosmic.sandbox.seatbelt")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local SeatbeltFixture = require("internal.build.seatbelt_fixture")
+-- The main of the fake a case starts, in this test's closure.
+local _ = require("internal.build.seatbelt_fake")
 
 --- The system's own paths, which the child's program, its loader and its
 --- libraries are read and run from, and the temporary directory.
@@ -501,18 +504,6 @@ local function test_an_xcrun_shim_starts_the_tool_it_runs(tmp: string)
   expect(result.ok and (result.stdout or ""):find("^git version") ~= nil, result)
 end
 
---- Whether `pid` names no process now, waiting up to 5 s for it to go
---- (an orphan killed is reaped by launchd).
-local function goes(pid: integer): boolean
-  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
-  while true do
-    local alive, _, errno = sys.kill(pid, 0)
-    if not alive and errno == sys.ESRCH then return true end
-    if Clock.monotonic_ns() >= deadline then return false end
-    assert(Clock.sleep(Clock.ms(20)))
-  end
-end
-
 --- A program that leaves its group and session (setsid after a fork)
 --- outlives its run, as nothing on macOS ends it; the run's mark finds and
 --- ends it, and no process the mark's policies do not hold: one held by
@@ -524,14 +515,12 @@ local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
   assert(Fs.mkdirs(work))
   local real = assert(Fs.absolute(work))
   local pidfile = real .. "/escapee.pid"
+  local program = assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake"))))
   local policy: Sandbox.Policy = { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
-    { path = real, letters = "rwc" }, mark.grant } }
+    { path = real, letters = "rwc" }, { path = program, letters = "rx" }, mark.grant } }
   -- The run's end kills its group, so the parent waits for the child to
   -- leave it (the pid file is renamed in place after setsid).
-  local script = "use POSIX; if (fork) { select(undef, undef, undef, 0.02) until -s $ARGV[0]; exit }" ..
-    " POSIX::setsid(); open F, '>', \"$ARGV[0].new\"; print F $$; close F;" ..
-    " rename \"$ARGV[0].new\", $ARGV[0]; sleep 120"
-  local result = run({ "/usr/bin/perl", "-e", script, pidfile }, policy)
+  local result = run({ program, "leave", program, pidfile }, policy)
   expect(result.ok, result)
   local escapee: integer? = nil
   local deadline = Clock.monotonic_ns() + Clock.seconds(10)
@@ -547,7 +536,8 @@ local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
   local plain = assert(Child.start({ "/bin/sleep", "60" }, { timeout_ns = Child.FOREVER }))
   local ended = assert(Sandbox.end_marked(mark))
   assert(ended >= 1, "ended " .. tostring(ended))
-  assert(goes(left), "the escapee outlived the mark")
+  local gone, gone_why = SeatbeltFixture.goes(left)
+  assert(gone, gone_why)
   local other_alive, _ = sys.kill(other.pid, 0)
   local plain_alive, _ = sys.kill(plain.pid, 0)
   for _, child in ipairs({ other, plain }) do
@@ -558,6 +548,50 @@ local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
   assert(Sandbox.end_marked(mark) == 0, "a second search finds none")
   Sandbox.unmark(mark)
   assert(not (assert(Fs.status(mark.dir))).exists)
+end
+
+--- A held program starts no setuid program, whatever its policy lets it
+--- run: Seatbelt refuses the exec (`forbidden-exec-sugid`). One would run
+--- as another user, whose processes [`Sandbox.end_marked`] does not find
+--- (sudo), or leave work to cron, which holds it to no policy. Nor does it
+--- hand launchd a job.
+local function test_a_held_program_starts_no_setuid_program_and_no_job(tmp: string)
+  SeatbeltFixture.macos_only()
+  local work = tmp .. "/work"
+  assert(Fs.mkdirs(work))
+  local real = assert(Fs.absolute(work))
+  local policy: Sandbox.Policy = { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
+    { path = real, letters = "rwc" } } }
+  local checked = 0
+  for _, argv in ipairs({ { "/usr/bin/crontab", "-l" }, { "/usr/bin/at", "-l" }, { "/usr/bin/sudo", "-n", "-V" } }) do
+    local program = argv[1]!
+    local status = sys.stat(program)
+    if status ~= nil and status.mode & 0x800 ~= 0 then
+      checked = checked + 1
+      local result = run({ SH, "-c", '"$@"; echo "exit $?"', "sh", table.unpack(argv) }, policy)
+      expect((result.stdout or "") == "exit 126\n" and
+          (result.stderr or ""):find("Operation not permitted", 1, true) ~= nil, result)
+    end
+  end
+  assert(checked > 0, "none of crontab, at and sudo is setuid here")
+  local label, made = "cosmic-seatbelt-test-" .. tostring(sys.getpid()), real .. "/made"
+  local function removed()
+    local _, _ = Child.run({ "/bin/launchctl", "remove", label }, { stdout = "capture", stderr = "capture",
+      stdin = "null", timeout_ns = Clock.seconds(5) })
+  end
+  local submit: {string} = { "/bin/launchctl", "submit", "-l", label, "--", "/usr/bin/touch", made }
+  -- launchctl itself runs there, and is refused what it asks of launchd.
+  local asks = run({ "/bin/launchctl", "version" }, policy)
+  expect((asks.stderr or ""):find("Operation not permitted", 1, true) ~= nil, asks)
+  local result = run(submit, policy)
+  assert(Clock.sleep(Clock.seconds(1)))
+  removed()
+  expect(not result.ok and not (assert(Fs.status(made))).exists, result)
+  -- The same job is taken from a program held to nothing.
+  local plain = assert(Child.run(submit, { stdout = "capture", stderr = "capture", stdin = "null",
+    timeout_ns = Clock.seconds(5) }))
+  removed()
+  expect(plain.ok, plain)
 end
 
 --- Elsewhere a mark is made, and ending what it finds is refused: a run's

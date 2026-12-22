@@ -697,7 +697,7 @@ local function render(body: string, page: Page): string
   local compiled = assert(CompileGrammar.compile({ { path = "t.tl", relative = "t.tl", text = out, declaration = false } })[1])
   local code = compiled.code
   assert(code ~= nil and #compiled.syntax_errors == 0, "no Lua for " .. body)
-  return (template_fixture.load({ t = assert(code) }, "t", Html).markup(page):gsub("^\n", ""))
+  return (template_fixture.load({ t = assert(code) }, "t").markup(page):gsub("^\n", ""))
 end
 
 --- `s` as a quoted attribute value is written.

@@ -19,12 +19,15 @@ local Array = require("cosmic.array")
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Fs = require("cosmic.fs")
+local Fake = require("cosmic.fake")
 local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
 local Udp = require("internal.build.udp_fixture")
 local sys = require("cosmic.sys")
 local SeatbeltFixture = require("internal.build.seatbelt_fixture")
+-- The main of the fake the children run, in this test's closure.
+local _ = require("internal.build.seatbelt_fake")
 
 --- Nothing a profile here reads is the tree's: it is the host's, which the
 --- children run from.
@@ -67,30 +70,48 @@ local function profile(base: {string}, more: {string}): string
   return table.concat(lines, "\n") .. "\n"
 end
 
+--- The program the children run (internal/build/seatbelt_fake.tl), built into
+--- `tmp`, by its real path.
+local function fake(tmp: string): string
+  return (assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake")))))
+end
+
 --- A child started under a profile.
 local record Running
   --- The child's pid, or nil where the start was refused.
   pid: integer?
   --- Why the start was refused, when `pid` is nil.
   why: string
-  --- The file the child's stdout and stderr go to.
-  output: string
+  --- The pipe its stdout and stderr go to, -1 where the start was refused.
+  output: integer
+  --- What it has said so far.
+  mut text: string
 end
 
-local counter: integer = 0
-
---- Starts `argv` under `text` and its `parameters`, its output in a file of
---- `tmp`.
-local function start(tmp: string, text: string, parameters: {string:string}, argv: {string}): Running
-  counter = counter + 1
-  local path = tmp .. "/out-" .. tostring(counter)
-  local out = assert(sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 420))
+--- Starts `argv` under `text` and its `parameters`, its output in a pipe.
+local function start(text: string, parameters: {string:string}, argv: {string}): Running
+  local ends = assert(sys.pipe())
   local null = assert(sys.open("/dev/null", sys.O_RDONLY))
-  local pid, why = require("internal.cosmic.process").spawn({ path = Array.at(argv, 1), argv = argv, stdin = null, stdout = out, stderr = out,
-    sandbox = { seatbelt = { profile = text, parameters = parameters } } })
-  local _, _ = sys.close(out)
+  local pid, why = require("internal.cosmic.process").spawn({ path = Array.at(argv, 1), argv = argv, stdin = null,
+    stdout = ends.writer, stderr = ends.writer, sandbox = { seatbelt = { profile = text, parameters = parameters } } })
+  local _, _ = sys.close(ends.writer)
   local _, _ = sys.close(null)
-  return { pid = pid, why = why or "", output = path }
+  if pid == nil then
+    local _, _ = sys.close(ends.reader)
+    return { pid = nil, why = why, output = -1, text = "" }
+  end
+  return { pid = pid, why = "", output = ends.reader, text = "" }
+end
+
+--- Takes what `running` says next, until `deadline` (monotonic): "more", "end"
+--- once it has ended and said all, or "late".
+local function listen_to(running: Running, deadline: integer): string
+  local ready, _ = Poll.readable(running.output, math.max(0, deadline - Clock.monotonic_ns()))
+  if not ready then return "late" end
+  local data, _ = sys.read(running.output, 65536)
+  if data == nil or data == "" then return "end" end
+  running.text = running.text .. data
+  return "more"
 end
 
 --- How a child ended.
@@ -105,32 +126,36 @@ end
 
 --- Waits `seconds` for `running`, ending it then, and says how it ended.
 local function reap(running: Running, seconds: number): Ended
-  if running.pid == nil then
+  local pid = running.pid
+  if pid == nil then
     return { started = false, why = running.why, code = -1, signal = -1, timed_out = false, text = "" }
   end
-  local process = require("internal.cosmic.process")
   local deadline = Clock.monotonic_ns() + Clock.seconds(seconds)
-  local timed_out = false
-  local status = assert(process.waitpid(running.pid, true))
-  while status.pid == 0 do
-    if Clock.monotonic_ns() >= deadline then
-      local _, _ = sys.kill(running.pid, sys.SIGKILL)
-      status = assert(process.waitpid(running.pid, false))
-      timed_out = true
-      break
-    end
-    local _, _ = Clock.sleep(Clock.ms(20))
-    status = assert(process.waitpid(running.pid, true))
+  local state = "more"
+  while state == "more" do
+    state = listen_to(running, deadline)
   end
-  local got, _ = Fs.read(running.output)
-  return { started = true, why = "", code = status.code, signal = status.signal, timed_out = timed_out,
-    text = got or "" }
+  -- Its output ends as it exits, or before, where it closes that and runs on.
+  local process = require("internal.cosmic.process")
+  local status = assert(process.waitpid(pid, true))
+  while status.pid == 0 and state ~= "late" do
+    if Clock.monotonic_ns() >= deadline then state = "late" end
+    local _, _ = Clock.sleep(Clock.ms(1))
+    status = assert(process.waitpid(pid, true))
+  end
+  local late = status.pid == 0
+  if late then
+    local _, _ = sys.kill(pid, sys.SIGKILL)
+    status = assert(process.waitpid(pid, false))
+  end
+  local _, _ = sys.close(running.output)
+  return { started = true, why = "", code = status.code, signal = status.signal, timed_out = late,
+    text = running.text }
 end
 
 --- `argv` run to its end under a profile, for at most `seconds`.
-local function run_under(tmp: string, text: string, parameters: {string:string}, argv: {string},
-                         seconds?: number): Ended
-  return reap(start(tmp, text, parameters, argv), seconds or 8)
+local function run_under(text: string, parameters: {string:string}, argv: {string}, seconds?: number): Ended
+  return reap(start(text, parameters, argv), seconds or 8)
 end
 
 --- A few words of what a child printed, on one line.
@@ -139,30 +164,19 @@ local function brief(text: string): string
   return string.format("%q", one)
 end
 
---- How a connection attempt ended, from what the tool said.
+--- How a connection attempt ended, from what the fake said.
 local function verdict(ended: Ended): string
   if not ended.started then return "NOSTART(" .. brief(ended.why) .. ")" end
   if ended.timed_out then return "TIMEOUT" end
   if ended.text:find("not permitted", 1, true) then return "DENIED" end
   if ended.text:find("refused", 1, true) then return "REFUSED" end
-  if ended.code == 0 then return "CONNECTED" end
+  if ended.text == "connected\n" then return "CONNECTED" end
   return "OTHER(" .. tostring(ended.code) .. " " .. brief(ended.text) .. ")"
 end
 
---- What a connect to `host`:`port` ends in under `text`, by two tools: nc
---- and bash's /dev/tcp.
-local function tcp_reach(tmp: string, text: string, parameters: {string:string}, host: string,
-                         port: integer): string, string
-  local nc = run_under(tmp, text, parameters,
-    { "/usr/bin/nc", "-n", "-z", "-v", "-w", "2", host, tostring(port) })
-  local bash = run_under(tmp, text, parameters,
-    { "/bin/bash", "-c", "exec 3<>/dev/tcp/$1/$2", "bash", host, tostring(port) })
-  return verdict(nc), verdict(bash)
-end
-
---- Whether either tool's `a` or `b` verdict is `word`.
-local function any(a: string, b: string, word: string): boolean
-  return a == word or b == word
+--- What a connect of `program`, the fake, to `host`:`port` ends in under `text`.
+local function tcp_reach(program: string, text: string, parameters: {string:string}, host: string, port: integer): string
+  return verdict(run_under(text, parameters, { program, "connect", host, tostring(port) }))
 end
 
 --- A TCP listener on `host`:`port` (0 for any), or nil.
@@ -210,27 +224,27 @@ end
 
 --- Whether `/usr/bin/true` starts under `text`: the profile compiled. Why
 --- not, when it did not.
-local function compiles(tmp: string, text: string, parameters: {string:string}): boolean, string
-  local ended = run_under(tmp, text, parameters, { "/usr/bin/true" }, 5)
+local function compiles(text: string, parameters: {string:string}): boolean, string
+  local ended = run_under(text, parameters, { "/usr/bin/true" }, 5)
   return ended.started, ended.why
 end
 
 --- Which forms of a `remote` rule the system's profile compiler takes.
-local function test_which_remote_forms_the_profile_compiler_takes(tmp: string)
+local function test_which_remote_forms_the_profile_compiler_takes()
   SeatbeltFixture.macos_only()
   local report = new_report()
   local parsed: mut {string:boolean} = {}
   for _, form in ipairs(forms(8080)) do
-    local ok, why = compiles(tmp, profile(BASE, form.lines), form.parameters)
+    local ok, why = compiles(profile(BASE, form.lines), form.parameters)
     parsed[form.name] = ok
     table.insert(report, form.name .. ": " .. (if ok then "compiles" else ("REFUSED " .. brief(why)) end))
   end
   -- A rule that is not SBPL is refused, so a "compiles" above is the system's
   -- parse and not a start that skips the profile.
-  local broken = compiles(tmp, profile(BASE, { "(allow network-outbound (remote ip" }), {})
+  local broken = compiles(profile(BASE, { "(allow network-outbound (remote ip" }), {})
   report[#report + 1] = "malformed: " .. (if broken then "COMPILES" else "refused" end)
   assert(not broken, "a malformed profile started\n" .. table.concat(report, "\n"))
-  assert(compiles(tmp, profile(BASE, {}), {}), "the base profile does not compile\n" .. table.concat(report, "\n"))
+  assert(compiles(profile(BASE, {}), {}), "the base profile does not compile\n" .. table.concat(report, "\n"))
   assert(parsed["ip-localhost"] == true, "(remote ip \"localhost:PORT\") does not compile\n" .. table.concat(report, "\n"))
   assert(parsed["tcp-localhost"] == true and parsed["ip-param"] == true and parsed["ip-star"] == true, "a form that compiled before does not\n" ..
       table.concat(report, "\n"))
@@ -244,6 +258,7 @@ end
 --- 127.0.0.1 and one on ::1, which is the port rule the design relies on.
 local function test_a_port_rule_reaches_its_port_and_no_other(tmp: string)
   SeatbeltFixture.macos_only()
+  local program = fake(tmp)
   local report = new_report()
   local allowed <close> = assert(listener("127.0.0.1", 0))
   local other <close> = assert(listener("127.0.0.1", 0))
@@ -260,142 +275,140 @@ local function test_a_port_rule_reaches_its_port_and_no_other(tmp: string)
   end
   table.insert(report, "listeners: 127.0.0.1:" .. tostring(allowed_port) .. " (allowed), 127.0.0.1:" .. tostring(other_port) ..
       " (other), [::1]:" .. (if v6 ~= nil then tostring(v6_port) else ("none: " .. tostring(v6_why)) end))
-  local firsts: {string:string} = {}
   for index, form in ipairs(forms(allowed_port)) do
     if form.scoped then
       local text = profile(BASE, form.lines)
-      local ok, why = compiles(tmp, text, form.parameters)
+      local ok, why = compiles(text, form.parameters)
       if not ok then
         table.insert(report, form.name .. ": does not compile " .. brief(why))
       else
-        local a_nc, a_bash = tcp_reach(tmp, text, form.parameters, "127.0.0.1", allowed_port)
-        local o_nc, o_bash = tcp_reach(tmp, text, form.parameters, "127.0.0.1", other_port)
-        report[#report + 1] = form.name .. ": allowed port nc=" .. a_nc .. " bash=" .. a_bash ..
-          "; other port nc=" .. o_nc .. " bash=" .. o_bash
-        if index == 1 then
-          firsts.allowed = a_nc .. "/" .. a_bash -- checked: map_field
-          firsts.other = o_nc .. "/" .. o_bash -- checked: map_field
-        end
-        if any(a_nc, a_bash, "CONNECTED") then
-          -- A rule that reaches its own port is tried on ::1 as well.
-          if v6 ~= nil then
-            local rule_port = if v6_port == allowed_port then form.lines else Array.at(forms(v6_port), index).lines end
-            local v6_text = profile(BASE, rule_port)
-            local v_nc, v_bash = tcp_reach(tmp, v6_text, form.parameters, "::1", v6_port)
-            table.insert(report, "  [::1]:" .. tostring(v6_port) .. ": nc=" .. v_nc .. " bash=" .. v_bash)
-          end
+        local own = tcp_reach(program, text, form.parameters, "127.0.0.1", allowed_port)
+        table.insert(report, form.name .. ": allowed port " .. own .. "; other port " ..
+            tcp_reach(program, text, form.parameters, "127.0.0.1", other_port))
+        -- A rule that reaches its own port is tried on ::1 as well.
+        if own == "CONNECTED" and v6 ~= nil then
+          local rule_port = if v6_port == allowed_port then form.lines else Array.at(forms(v6_port), index).lines end
+          table.insert(report, "  [::1]:" .. tostring(v6_port) .. ": " ..
+              tcp_reach(program, profile(BASE, rule_port), form.parameters, "::1", v6_port))
         end
       end
     end
   end
   -- No rule at all: the other and the allowed port are denied alike, so a
   -- connect that is allowed above is the rule's.
-  local none_nc, none_bash = tcp_reach(tmp, profile(BASE, {}), {}, "127.0.0.1", allowed_port)
-  report[#report + 1] = "no rule: nc=" .. none_nc .. " bash=" .. none_bash
-  assert(any(none_nc, none_bash, "DENIED") and not any(none_nc, none_bash, "CONNECTED"),
-    "a connect with no rule was not denied\n" .. table.concat(report, "\n"))
+  local none = tcp_reach(program, profile(BASE, {}), {}, "127.0.0.1", allowed_port)
+  report[#report + 1] = "no rule: " .. none
+  assert(none == "DENIED", "a connect with no rule was not denied\n" .. table.concat(report, "\n"))
   local text = profile(BASE, Array.at(forms(allowed_port), 1).lines)
-  local a_nc, a_bash = tcp_reach(tmp, text, {}, "127.0.0.1", allowed_port)
-  local o_nc, o_bash = tcp_reach(tmp, text, {}, "127.0.0.1", other_port)
-  assert(any(a_nc, a_bash, "CONNECTED"), "the rule's own port was not reached\n" .. table.concat(report, "\n"))
-  assert(any(o_nc, o_bash, "DENIED") and not any(o_nc, o_bash, "CONNECTED") and
-      not any(o_nc, o_bash, "REFUSED"), "the other port was not denied outright\n" .. table.concat(report, "\n"))
+  assert(tcp_reach(program, text, {}, "127.0.0.1", allowed_port) == "CONNECTED",
+    "the rule's own port was not reached\n" .. table.concat(report, "\n"))
+  assert(tcp_reach(program, text, {}, "127.0.0.1", other_port) == "DENIED",
+    "the other port was not denied outright\n" .. table.concat(report, "\n"))
   conclude(report)
 end
 
---- Whether a datagram one tool sent under `text` reached `socket`.
-local function udp_arrives(socket: Udp.Bound, text: string, tmp: string, port: integer, host: string): string
-  local sent = run_under(tmp, text, {}, { "/bin/bash", "-c", "echo ping > /dev/udp/$1/$2", "bash", host, tostring(port) })
-  local packet = Udp.receive(socket, Clock.ms(400))
-  return (if packet ~= nil and packet.data:find("ping", 1, true) then "DELIVERED" else "not delivered" end) .. -- checked: or_mix
-    " (" .. verdict(sent) .. ")"
+--- Whether a datagram `program`, the fake, sent under `text` reached `socket`:
+--- a name server's query, sent as a lookup of a name sends it.
+local function udp_arrives(program: string, socket: Udp.Bound, text: string, port: integer, host: string): string
+  local ended = run_under(text, {}, { program, "query", host, tostring(port), "ping.test" })
+  assert(ended.started and ended.text:find("asked", 1, true) ~= nil, "the fake sent nothing: " .. ended.why .. brief(ended.text))
+  local packet = Udp.receive(socket, Clock.ms(100))
+  local arrived = packet ~= nil and Udp.question(packet.data).name == "ping.test"
+  return (if arrived then "DELIVERED" else "not delivered" end) .. " (" .. brief(ended.text) .. ")"
+end
+
+--- How the system took a datagram `program`, the fake, sent to `port` of
+--- 127.0.0.1 under the rules `lines` and one that lets it bind a socket to send from.
+local function udp_verdict(program: string, lines: {string}, port: integer): string
+  local allowed: mut {string} = { "(allow network-bind)" }
+  for _, line in ipairs(lines) do
+    allowed[#allowed + 1] = line
+  end
+  local ended = run_under(profile(BASE, allowed), {}, { program, "datagram", "127.0.0.1", tostring(port) })
+  if ended.text == "sent\n" then return "SENT" end
+  return if ended.text:find("^send: ") ~= nil then verdict(ended) else "OTHER(" .. ended.why .. brief(ended.text) .. ")" end
 end
 
 local function test_a_port_rule_and_udp(tmp: string)
   SeatbeltFixture.macos_only()
+  local program = fake(tmp)
   local report = new_report()
   local allowed <close> = assert(Udp.bind("127.0.0.1", 0))
   local allowed_port = port_of(allowed.address)
   local other <close> = assert(Udp.bind("127.0.0.1", 0))
   local other_port = port_of(other.address)
   local text = profile(BASE, Array.at(forms(allowed_port), 1).lines)
-  local bare = profile(BASE, {})
-  local control = profile({ "(version 1)", "(allow default)" }, {})
-  local to_rule = udp_arrives(allowed, text, tmp, allowed_port, "127.0.0.1")
+  local to_rule = udp_arrives(program, allowed, text, allowed_port, "127.0.0.1")
   table.insert(report, "udp 127.0.0.1:" .. tostring(allowed_port) .. " (rule's port): " .. to_rule)
-  local to_other = udp_arrives(other, text, tmp, other_port, "127.0.0.1")
+  local to_other = udp_arrives(program, other, text, other_port, "127.0.0.1")
   table.insert(report, "udp 127.0.0.1:" .. tostring(other_port) .. " (other port): " .. to_other)
-  assert(to_rule:find("^DELIVERED"), "udp to the rule's port was not sent\n" .. table.concat(report, "\n"))
-  assert(to_other:find("^not delivered") and to_other:find("DENIED"), "udp to another port was not denied\n" ..
-      table.concat(report, "\n"))
-  table.insert(report, "udp, no rule: " .. udp_arrives(allowed, bare, tmp, allowed_port, "127.0.0.1"))
   local v6 = Udp.bind("::1", allowed_port)
   if v6 ~= nil then
     table.insert(report, "udp [::1]:" .. tostring(allowed_port) .. " (rule's number): " ..
-        udp_arrives(v6, text, tmp, allowed_port, "::1"))
+        udp_arrives(program, v6, text, allowed_port, "::1"))
     v6:close()
   else
     report[#report + 1] = "udp ::1: no socket to send to"
   end
-  -- nc speaks UDP too, which says whether it is the tool or the rule.
-  local nc = run_under(tmp, text, {}, { "/bin/sh", "-c", "echo ping | /usr/bin/nc -n -u -w 1 127.0.0.1 " .. tostring(allowed_port) })
-  local packet = Udp.receive(allowed, Clock.ms(400))
-  table.insert(report, "nc -u to the rule's port: " .. (if packet ~= nil then "DELIVERED" else "not delivered" end) ..
-      " (" .. verdict(nc) .. ")")
   -- The control shows the sending works at all on this host.
-  local sanity = udp_arrives(other, control, tmp, other_port, "127.0.0.1")
+  local sanity = udp_arrives(program, other, profile({ "(version 1)", "(allow default)" }, {}), other_port, "127.0.0.1")
   report[#report + 1] = "udp, allow default: " .. sanity
+  local bare = udp_arrives(program, allowed, profile(BASE, {}), allowed_port, "127.0.0.1")
+  report[#report + 1] = "udp, no rule: " .. bare
   assert(sanity:find("^DELIVERED"), "udp is not sent even with no profile to hold it\n" .. table.concat(report, "\n"))
-  local bare_said = udp_arrives(allowed, bare, tmp, allowed_port, "127.0.0.1")
-  assert(bare_said:find("^not delivered"), "udp was sent with no rule\n" .. table.concat(report, "\n"))
+  assert(to_rule:find("^DELIVERED"), "udp to the rule's port was not sent\n" .. table.concat(report, "\n"))
+  assert(to_other:find("^not delivered"), "udp to another port was sent\n" .. table.concat(report, "\n"))
+  assert(bare:find("^not delivered"), "udp was sent with no rule\n" .. table.concat(report, "\n"))
+  -- A send past the rule is refused by the system, not only lost.
+  local rule = Array.at(forms(allowed_port), 1).lines
+  local sent, refused = udp_verdict(program, rule, allowed_port), udp_verdict(program, rule, other_port)
+  local ruleless = udp_verdict(program, {}, allowed_port)
+  report[#report + 1] = "send: rule's port " .. sent .. "; other port " .. refused .. "; no rule " .. ruleless
+  assert(sent == "SENT", "a send to the rule's port was refused\n" .. table.concat(report, "\n"))
+  assert(refused == "DENIED" and ruleless == "DENIED", "a send past the rule was not denied\n" .. table.concat(report, "\n"))
   conclude(report)
 end
 
---- Waits up to `seconds` for a connect to `port` on the loopback to be
---- accepted, then sends "ping\n" through it. Whether it connected.
-local function reach_listener(port: integer, seconds: number): boolean
-  local deadline = Clock.monotonic_ns() + Clock.seconds(seconds)
-  while Clock.monotonic_ns() < deadline do
-    local conn, _ = Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.ms(300) })
+--- Whether `program`, the fake, listening on a loopback port under `text`, is
+--- reached by a connection from outside, and what it said.
+local function listens(program: string, text: string, port: integer): string
+  local running = start(text, {}, { program, "listen", "127.0.0.1", tostring(port) })
+  if running.pid == nil then return "NOSTART(" .. brief(running.why) .. ")" end
+  -- Its first line says whether it listens, so a connect needs no retry.
+  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+  while running.text:find("\n", 1, true) == nil and listen_to(running, deadline) == "more" do end
+  local reached = false
+  if running.text:find("^listening") ~= nil then
+    local conn, _ = Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(1.5) })
     if conn ~= nil then
       local _, _ = conn:write("ping\n")
       local _, _ = conn:close()
-      return true
+      reached = true
     end
-    local _, _ = Clock.sleep(Clock.ms(100))
   end
-  return false
-end
-
---- Whether a child that listens on a loopback port under `text` is reached by
---- a connection from outside, and what it read of it.
-local function listens(tmp: string, text: string, port: integer): string
-  local running = start(tmp, text, {}, { "/usr/bin/nc", "-n", "-l", "127.0.0.1", tostring(port) })
-  if running.pid == nil then return "NOSTART(" .. brief(running.why) .. ")" end
-  local reached = reach_listener(port, 1.5)
-  local _, _ = Clock.sleep(Clock.ms(300))
-  local ended = reap(running, 0.01)
-  return (if reached then "connectable" else "not connectable" end) .. ", child read " .. brief(ended.text) ..
-    " (" .. (if ended.timed_out then "ended by the test" else ("code " .. tostring(ended.code)) end) .. ")"
+  local ended = reap(running, 5)
+  return (if reached and ended.text:find("read ping", 1, true) ~= nil then "connectable" else "not connectable" end) ..
+    ", child said " .. brief(ended.text) .. " (code " .. tostring(ended.code) .. ")"
 end
 
 local function test_a_port_rule_and_binding(tmp: string)
   SeatbeltFixture.macos_only()
+  local program = fake(tmp)
   local report = new_report()
   local probe = assert(listener("127.0.0.1", 0))
   local port = port_of(probe.address)
   local _, _ = probe:close()
-  local control = listens(tmp, profile({ "(version 1)", "(allow default)" }, {}), port)
+  local control = listens(program, profile({ "(version 1)", "(allow default)" }, {}), port)
   report[#report + 1] = "allow default: " .. control
   local rule = Array.at(forms(port), 1).lines
-  local only = listens(tmp, profile(BASE, rule), port)
+  local only = listens(program, profile(BASE, rule), port)
   report[#report + 1] = "port rule alone: " .. only
-  local bound = listens(tmp, profile(BASE, { Array.at(rule, 1), "(allow network-bind (local ip \"localhost:*\"))" }), port)
+  local bound = listens(program, profile(BASE, { Array.at(rule, 1), "(allow network-bind (local ip \"localhost:*\"))" }), port)
   report[#report + 1] = "port rule and network-bind: " .. bound
-  local inbound = listens(tmp, profile(BASE, { Array.at(rule, 1), "(allow network-bind (local ip \"localhost:*\"))",
+  local inbound = listens(program, profile(BASE, { Array.at(rule, 1), "(allow network-bind (local ip \"localhost:*\"))",
     "(allow network-inbound (local ip \"localhost:*\"))" }), port)
   report[#report + 1] = "port rule, network-bind and network-inbound: " .. inbound
-  assert(control:find("^connectable"), "nc does not listen even with no profile to hold it\n" ..
+  assert(control:find("^connectable"), "the fake does not listen even with no profile to hold it\n" ..
       table.concat(report, "\n"))
   assert(only:find("^not connectable"), "a port rule alone let a child listen\n" .. table.concat(report, "\n"))
   assert(bound:find("^not connectable"), "network-bind alone let a child listen\n" .. table.concat(report, "\n"))
@@ -404,20 +417,15 @@ local function test_a_port_rule_and_binding(tmp: string)
   conclude(report)
 end
 
---- What a connect to the unix socket at `path` ends in under `text`, by perl,
---- which says what the system returned.
-local function unix_reach(tmp: string, text: string, parameters: {string:string}, path: string): string
-  local ended = run_under(tmp, text, parameters, { "/usr/bin/perl", "-e",
-    "use Socket; socket(S, PF_UNIX, SOCK_STREAM, 0) or die \"socket: $!\\n\"; " ..
-      "print connect(S, sockaddr_un($ARGV[0])) ? \"connected\\n\" : \"connect: $!\\n\";", path }, 5)
-  if not ended.started then return "NOSTART(" .. brief(ended.why) .. ")" end
-  if ended.text:find("connected", 1, true) then return "CONNECTED" end
-  if ended.text:find("not permitted", 1, true) then return "DENIED" end
-  return "OTHER(" .. tostring(ended.code) .. " " .. brief(ended.text) .. ")"
+--- What a connect of `program`, the fake, to the unix socket at `path` ends in
+--- under `text`.
+local function unix_reach(program: string, text: string, parameters: {string:string}, path: string): string
+  return verdict(run_under(text, parameters, { program, "connect-unix", path }))
 end
 
 local function test_a_unix_socket_is_denied_under_default_deny(tmp: string)
   SeatbeltFixture.macos_only()
+  local program = fake(tmp)
   local report = new_report()
   local mdns = "/var/run/mDNSResponder"
   local real = "/private" .. mdns
@@ -425,23 +433,23 @@ local function test_a_unix_socket_is_denied_under_default_deny(tmp: string)
     return "(allow network-outbound (remote unix-socket (path-literal \"" .. path .. "\")))"
   end
   table.insert(report, mdns .. ": " .. (if sys.stat(mdns) ~= nil then "exists" else "absent" end))
-  local control = unix_reach(tmp, profile({ "(version 1)", "(allow default)" }, {}), {}, mdns)
+  local control = unix_reach(program, profile({ "(version 1)", "(allow default)" }, {}), {}, mdns)
   report[#report + 1] = "allow default: " .. control
-  local bare = unix_reach(tmp, profile(BASE, {}), {}, mdns)
+  local bare = unix_reach(program, profile(BASE, {}), {}, mdns)
   report[#report + 1] = "default-deny: " .. bare
   table.insert(report, "with (remote ip \"*:*\"): " ..
-      unix_reach(tmp, profile(BASE, { "(allow network-outbound (remote ip \"*:*\"))" }), {}, mdns))
+      unix_reach(program, profile(BASE, { "(allow network-outbound (remote ip \"*:*\"))" }), {}, mdns))
   table.insert(report, "with a rule on /var/run/mDNSResponder: " ..
-      unix_reach(tmp, profile(BASE, { rule(mdns) }), {}, mdns))
-  local granted = unix_reach(tmp, profile(BASE, { rule(real) }), {}, mdns)
+      unix_reach(program, profile(BASE, { rule(mdns) }), {}, mdns))
+  local granted = unix_reach(program, profile(BASE, { rule(real) }), {}, mdns)
   report[#report + 1] = "with a rule on /private/var/run/mDNSResponder: " .. granted
   -- A socket of the test's own, where the path fits sun_path.
   local own = tmp .. "/s"
   local server, _ = Net.listen(Net.unix(own))
   if server ~= nil then
     local resolved = sys.realpath(own) or own
-    table.insert(report, "own socket, default-deny: " .. unix_reach(tmp, profile(BASE, {}), {}, own))
-    table.insert(report, "own socket, rule by param: " .. unix_reach(tmp, profile(BASE,
+    table.insert(report, "own socket, default-deny: " .. unix_reach(program, profile(BASE, {}), {}, own))
+    table.insert(report, "own socket, rule by param: " .. unix_reach(program, profile(BASE,
       { "(allow network-outbound (remote unix-socket (path-literal (param \"SOCK\"))))" }), { SOCK = resolved }, own))
     local _, _ = server:close()
   else
@@ -461,9 +469,9 @@ local SYSTEM <const>: {string} = {
   "/System/Volumes/Preboot/Cryptexes/OS", "/private/var/db/dyld", "/private/var/select",
 }
 
---- A profile that runs the system's programs, reads only what they run
---- from, and has no network, Mach service or write.
-local function strict(): {string}
+--- A profile that runs the system's programs and `program`, reads only what
+--- they run from, and has no network, Mach service or write.
+local function strict(program: string): {string}
   local lines: mut {string} = {
     "(version 1)", "(deny default)", "(allow file-read-metadata)", "(allow sysctl-read)",
     "(allow process-fork)", "(allow signal (target self))", "(allow process-info-pidinfo (target self))",
@@ -475,6 +483,7 @@ local function strict(): {string}
   for _, path in ipairs(SYSTEM) do
     lines[#lines + 1] = "(allow file-read* file-map-executable process-exec (subpath \"" .. path .. "\"))"
   end
+  lines[#lines + 1] = "(allow file-read* file-map-executable process-exec (literal \"" .. program .. "\"))"
   return lines
 end
 
@@ -493,51 +502,36 @@ local function resolver_files(skip: string?): {string}
   return lines
 end
 
---- c-ares's way on a system with resolv.conf: read the file, ask each name
---- server for example.com over UDP, take the first response.
-local DIG <const> = [[
-use strict; use Socket;
-open(my $f, "<", "/etc/resolv.conf") or die "open resolv.conf: $!\n";
-my @ns; while (<$f>) { push @ns, $1 if /^nameserver\s+(\d+\.\d+\.\d+\.\d+)/ }
-die "no IPv4 nameserver in resolv.conf\n" unless @ns;
-my $q = pack("nnnnnn", 0x1234, 0x0100, 1, 0, 0, 0) .
-  join("", map { chr(length $_) . $_ } split(/\./, "example.com")) . "\0" . pack("nn", 1, 1);
-for my $ns (@ns) {
-  socket(my $s, PF_INET, SOCK_DGRAM, 0) or die "socket: $!\n";
-  send($s, $q, 0, sockaddr_in(53, inet_aton($ns))) or do { print "send $ns: $!\n"; next };
-  my $r = ''; vec($r, fileno($s), 1) = 1;
-  if (select($r, undef, undef, 2) > 0) {
-    recv($s, my $buf, 512, 0);
-    print "answer from $ns: ", unpack("n", substr($buf, 6, 2)), " records\n"; exit 0;
-  }
-  print "no answer from $ns\n";
-}
-exit 1;
-]]
-
---- A resolver and what shows it worked: c-ares's own way, Apple's dnsinfo
---- that c-ares reads through configd (scutil --dns prints it), and the C
---- library's, through mDNSResponder.
+--- A resolver and what shows it worked: c-ares asking the servers of
+--- resolv.conf (the fake), Apple's dnsinfo that c-ares reads through configd
+--- (scutil --dns prints it), and the C library's, through mDNSResponder.
 local record Resolver
   name: string
   argv: {string}
   works: string
 end
 
-local RESOLVERS <const>: {Resolver} = {
-  { name = "udp-by-resolv.conf", argv = { "/usr/bin/perl", "-e", DIG }, works = "answer from" },
-  { name = "scutil --dns", argv = { "/usr/sbin/scutil", "--dns" }, works = "nameserver[0]" },
-  { name = "dscacheutil", argv = { "/usr/bin/dscacheutil", "-q", "host", "-a", "name", "example.com" }, works = "ip_address" },
-}
+local function resolvers(program: string): {Resolver}
+  return {
+    { name = "udp-by-resolv.conf", argv = { program, "resolve" }, works = "\nanswer from" },
+    { name = "scutil --dns", argv = { "/usr/sbin/scutil", "--dns" }, works = "nameserver[0]" },
+    { name = "dscacheutil", argv = { "/usr/bin/dscacheutil", "-q", "host", "-a", "name", "example.com" }, works = "ip_address" },
+  }
+end
+
+--- Whether what a resolver said shows it worked.
+local function answered(resolver: Resolver, text: string): boolean
+  return ("\n" .. text):find(resolver.works, 1, true) ~= nil
+end
 
 --- What each resolver does under `text`, for the report, and whether the
 --- first of them (c-ares's own way) worked.
-local function resolve_under(tmp: string, text: string, report: mut {string}, label: string): boolean, {string:boolean}
+local function resolve_under(program: string, text: string, report: mut {string}, label: string): boolean, {string:boolean}
   local worked: mut {string:boolean} = {}
   local first = false
-  for index, resolver in ipairs(RESOLVERS) do
-    local ended = run_under(tmp, text, {}, resolver.argv, 4)
-    local ok = ended.started and ended.text:find(resolver.works, 1, true) ~= nil
+  for index, resolver in ipairs(resolvers(program)) do
+    local ended = run_under(text, {}, resolver.argv, 4)
+    local ok = ended.started and answered(resolver, ended.text)
     worked[resolver.name] = ok
     if index == 1 then first = ok end
     table.insert(report, label .. " / " .. resolver.name .. ": " .. (if ok then "WORKS" else "fails" end) ..
@@ -549,60 +543,33 @@ end
 
 --- Skips the test where this host has no way to ask a name server, since a
 --- failure under a profile would then say nothing of the profile.
-local function network_or_skip()
-  local result, _ = Child.run(Array.at(RESOLVERS, 1).argv, { stdout = "capture", stderr = "capture", stdin = "null",
+local function network_or_skip(program: string)
+  local result, _ = Child.run({ program, "resolve" }, { stdout = "capture", stderr = "capture", stdin = "null",
     timeout_ns = Clock.seconds(6) })
-  if result == nil or not (result.stdout or ""):find("answer from", 1, true) then
+  if result == nil or not result.ok then
     Test.skip("no name server answers a host program here: " .. brief((result and result.stdout or "") ..
         (result and result.stderr or "")))
   end
 end
 
---- What Seatbelt denied lately for the programs these tests start, as the
---- system's log names it: operation and name of each refusal.
-local function denials(): string
-  local _, _ = Clock.sleep(Clock.seconds(1.5))
-  local result, _ = Child.run({ "/usr/bin/log", "show", "--last", "1m", "--style", "compact",
-    "--predicate", "eventMessage CONTAINS \"Sandbox:\" AND eventMessage CONTAINS \"deny(\"" },
-    { stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(6) })
-  if result == nil then return "log: unavailable" end
-  local lines: mut {string} = {}
-  local seen: mut {string:boolean} = {}
-  for line in (result.stdout or ""):gmatch("[^\n]+") do
-    for _, name in ipairs({ "perl", "scutil", "dscacheutil", "nc(", "bash", "sh(", "true" }) do
-      local at = line:find("Sandbox: " .. name, 1, true)
-      if at ~= nil then
-        -- The pid differs with each run, and only the operation says.
-        local said = line:sub(at):gsub("%(%d+%)", "")
-        if seen[said] ~= true then
-          seen[said] = true
-          lines[#lines + 1] = said
-        end
-        break
-      end
-    end
-  end
-  local first = math.max(1, #lines - 70)
-  return "log (" .. tostring(#lines) .. " refusals" .. (if result.timed_out then ", log timed out" else "" end) .. "):\n" ..
-    table.concat(lines, "\n", first, #lines) .. "\nlog stderr: " .. (result.stderr or ""):sub(1, 200)
-end
-
 local OUTBOUND <const> = "(allow network-outbound (remote ip \"*:*\"))"
 
 --- With outbound network and the resolver files and nothing else, what each
---- resolver does and which refusals the log shows.
+--- resolver does, and, where that is not as expected, which refusals the log shows.
 local function test_what_a_resolver_is_refused_with_network_and_resolver_files(tmp: string)
   SeatbeltFixture.macos_only()
-  network_or_skip()
+  local program = fake(tmp)
+  network_or_skip(program)
   local report: mut {string} = new_report()
-  local text = profile(strict(), { OUTBOUND })
-  local no_files = profile(strict(), { OUTBOUND })
-  local bare, _ = resolve_under(tmp, no_files, report, "network, no resolver files")
-  local with_files = profile(strict(), { OUTBOUND, table.concat(resolver_files(nil), "\n") })
-  -- Only the second run's refusals matter: the log is read once, after both.
-  local c_ares, worked = resolve_under(tmp, with_files, report, "network and resolver files")
-  table.insert(report, denials())
-  assert(compiles(tmp, text, {}), "the strict profile does not compile\n" .. table.concat(report, "\n"))
+  local no_files = profile(strict(program), { OUTBOUND })
+  local bare, _ = resolve_under(program, no_files, report, "network, no resolver files")
+  local with_files = profile(strict(program), { OUTBOUND, table.concat(resolver_files(nil), "\n") })
+  local c_ares, worked = resolve_under(program, with_files, report, "network and resolver files")
+  -- The log is slow to read, and says only why a check below fails.
+  if bare or not c_ares or worked["scutil --dns"] == true then
+    table.insert(report, SeatbeltFixture.denials())
+  end
+  assert(compiles(no_files, {}), "the strict profile does not compile\n" .. table.concat(report, "\n"))
   assert(not bare, "the c-ares way resolved with no resolver file\n" .. table.concat(report, "\n"))
   assert(c_ares, "the c-ares way fails with outbound network and the resolver files\n" .. table.concat(report, "\n"))
   -- Apple's dnsinfo (scutil --dns) needs a Mach service, which the next test names.
@@ -632,7 +599,8 @@ end
 --- then which of the list each resolver cannot do without.
 local function test_which_mach_services_a_resolver_needs(tmp: string)
   SeatbeltFixture.macos_only()
-  network_or_skip()
+  local program = fake(tmp)
+  network_or_skip(program)
   local report: mut {string} = new_report()
   local base: {string} = { OUTBOUND, table.concat(resolver_files(nil), "\n") }
   local function with(more: {string}): string
@@ -643,12 +611,12 @@ local function test_which_mach_services_a_resolver_needs(tmp: string)
     for _, line in ipairs(more) do
       lines[#lines + 1] = line
     end
-    return profile(strict(), lines)
+    return profile(strict(program), lines)
   end
   local all = with(mach_rules(nil))
-  local c_ares, worked = resolve_under(tmp, all, report, "candidate mach services")
+  local c_ares, worked = resolve_under(program, all, report, "candidate mach services")
   local every = with({ "(allow mach-lookup)" })
-  local _, any_worked = resolve_under(tmp, every, report, "every mach lookup")
+  local _, any_worked = resolve_under(program, every, report, "every mach lookup")
   -- Each prefix taken out in turn: the resolver that then fails needs it.
   for _, prefix in ipairs(MACH) do
     local lines: mut {string} = {}
@@ -658,12 +626,12 @@ local function test_which_mach_services_a_resolver_needs(tmp: string)
     for _, line in ipairs(mach_rules(prefix)) do
       lines[#lines + 1] = line
     end
-    local text = profile(strict(), lines)
+    local text = profile(strict(program), lines)
     local needed: mut {string} = {}
-    for _, resolver in ipairs(RESOLVERS) do
+    for _, resolver in ipairs(resolvers(program)) do
       if worked[resolver.name] == true then
-        local ended = run_under(tmp, text, {}, resolver.argv, 3)
-        if not (ended.started and ended.text:find(resolver.works, 1, true) ~= nil) then
+        local ended = run_under(text, {}, resolver.argv, 3)
+        if not (ended.started and answered(resolver, ended.text)) then
           needed[#needed + 1] = resolver.name
         end
       end
@@ -686,22 +654,23 @@ end
 --- UDP port 53 alone takes the place of all outbound network.
 local function test_which_resolver_files_and_network_a_resolver_needs(tmp: string)
   SeatbeltFixture.macos_only()
-  network_or_skip()
+  local program = fake(tmp)
+  network_or_skip(program)
   local report: mut {string} = new_report()
   local function with(files: {string}, network: string): string
     local lines: mut {string} = { network, "(allow mach-lookup (global-name \"com.apple.SystemConfiguration.DNSConfiguration\"))" }
     for _, line in ipairs(files) do
       lines[#lines + 1] = line
     end
-    return profile(strict(), lines)
+    return profile(strict(program), lines)
   end
-  local _, worked = resolve_under(tmp, with(resolver_files(nil), OUTBOUND), report, "all files")
+  local _, worked = resolve_under(program, with(resolver_files(nil), OUTBOUND), report, "all files")
   for _, path in ipairs(RESOLVER_FILES) do
     local needed: mut {string} = {}
-    for _, resolver in ipairs(RESOLVERS) do
+    for _, resolver in ipairs(resolvers(program)) do
       if worked[resolver.name] == true then
-        local ended = run_under(tmp, with(resolver_files(path), OUTBOUND), {}, resolver.argv, 3)
-        if not (ended.started and ended.text:find(resolver.works, 1, true) ~= nil) then
+        local ended = run_under(with(resolver_files(path), OUTBOUND), {}, resolver.argv, 3)
+        if not (ended.started and answered(resolver, ended.text)) then
           needed[#needed + 1] = resolver.name
         end
       end
@@ -715,7 +684,7 @@ local function test_which_resolver_files_and_network_a_resolver_needs(tmp: strin
   end
   for _, network in ipairs({ "(allow network-outbound (remote udp \"*:53\"))",
       "(allow network-outbound (remote ip \"*:53\"))", "(allow network-outbound (remote udp \"*:*\"))" }) do
-    local ok, by = resolve_under(tmp, with(resolver_files(nil), network), report, network)
+    local ok, by = resolve_under(program, with(resolver_files(nil), network), report, network)
     assert(ok and by["scutil --dns"], network .. " does not let a resolver work\n" .. table.concat(report, "\n")) -- checked: or_mix
   end
   assert(worked["udp-by-resolv.conf"] == true and worked["scutil --dns"] == true, "a resolver fails with all the files\n" .. table.concat(report, "\n"))

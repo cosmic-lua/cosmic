@@ -411,6 +411,7 @@ local loaders: {string: string} = {
   ["internal/build/lua_tail.tl"] = "the Lua the compiler wrote, loaded in an environment of its own to dump its bytecode or to probe its locals",
   ["cmd/cosmic/sandbox.tl"] = "the script the checker compiled ([`internal.build.standalone`]'s `code`), as the main of a sealed program",
   ["internal/build/standalone.tl"] = "the Lua the checker compiled from a file or a `-e` chunk, or kept from such a compile",
+  ["internal/build/template_fixture.tl"] = "the Lua of a template a test compiled, loaded to render the test's page",
   ["internal/build/test_worker.tl"] = "the constant chunk that reads a value's metatable in the form the compiler writes",
   ["cosmic/errors_example.tl"] = "shows what a chunk built by `load` does with a method that is missing",
   ["cosmic/removed_example.tl"] = "shows what a chunk built by `load` is told of a removed name",
@@ -457,6 +458,39 @@ function tree_readers.text_loaders(root: string, files?: {string: string}): {str
           if by_string then
             out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": uses a function of the globals by its name, " .. told
           end
+        end
+      end
+    end
+  end
+  return out
+end
+
+--- The one file that sends descriptors, tests apart, and why.
+local senders: {string: string} = {
+  ["internal/cosmic/handoff.tl"] = "holds each socket it sends until the receiver has it, as macOS needs",
+}
+
+--- Each use of `sendfds` as a field in a Teal file of the tree that is not one of `files` (by default [`senders`]) and is no
+--- test, as `<file>:<line>: ...`: the call and the function taken as a value alike, whatever name holds the module.
+function tree_readers.descriptor_senders(root: string, files?: {string: string}): {string}
+  local sources, trouble = sources_of(root)
+  if sources == nil then
+    return { "reading the sources: " .. trouble }
+  end
+  local permitted = files or senders
+  local out: mut {string} = {}
+  for _, entry in ipairs(sources) do
+    local file, text = entry[1], entry[2]
+    if file ~= nil and text ~= nil and permitted[file] == nil and file:match("_test%.tl$") == nil and
+        file:match("%.tl$") ~= nil and holds_word(text, "sendfds") then
+      local tokens = Lexer.lex(text, file).tokens
+      for i, word in ipairs(tokens.text) do
+        local before = tokens.text[i - 1]
+        local by_string = before == "[" and tokens.kind[i] == "string" and tokens.value[i] == "sendfds"
+        if (word == "sendfds" and before == ".") or by_string then
+          out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": uses `sendfds`, which only the files " ..
+            "internal/build/tree_checks/readers.tl's `senders` names may: macOS shuts a socket sent and closed before the " ..
+            "receiver took it; send one with `internal.cosmic.handoff`'s `pass`, which holds it"
         end
       end
     end

@@ -83,12 +83,12 @@ local record Page title?: string h?: Html.SafeHtml url?: string end
 
 --- What the html template `path` of `lua` renders `page` to.
 local function markup_of(lua: {string: string}, path: string, page: Page): string
-  return template_fixture.load(lua, path, Html).markup(page)
+  return template_fixture.load(lua, path).markup(page)
 end
 
 --- What the text template `path` of `lua` renders `page` to.
 local function text_of(lua: {string: string}, path: string, page: Page): string
-  return template_fixture.load(lua, path, Html).text(page)
+  return template_fixture.load(lua, path).text(page)
 end
 
 local HEAD <const> = "{{type Page from data}}\n"
@@ -203,7 +203,7 @@ local function test_a_data_module_is_not_loaded_for_its_type_alone(tmp: string)
       "local function load_effect()\n  error(\"data was loaded\")\nend\nload_effect()\nreturn data\n",
     ["page.tmpl"] = "{{type Page from data}}{{mode text}}{{.title}}" })
   assert(lua ~= nil, trouble)
-  local mod = template_fixture.load(lua, "page", Html)
+  local mod = template_fixture.load(lua, "page")
   assert(mod.text({ title = "t" }) == "t")
   assert(mod.required("page") and not mod.required("data"))
 end

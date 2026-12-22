@@ -109,7 +109,7 @@ local function test_the_tool_records_the_public_library()
   -- Every module of the library a closed directory keeps. One more here is a module whose docs a project has lost:
   -- say `--- @public` in it, or name it here on purpose.
   local kept = "cosmic.agent.prompt_data cosmic.agent.prompt_text cosmic.agent.run_text cosmic.agent.run_text_data cosmic.agent.where_text cosmic.child.hold cosmic.doc.examples cosmic.doc.members cosmic.doc.pages cosmic.doc.resolve cosmic.doc.search cosmic.doc.usage cosmic.http.fetch cosmic.http.h1 cosmic.http.h2_rules cosmic.http.h2_server cosmic.http.proxy cosmic.http.script cosmic.http.upload cosmic.http.wire cosmic.mcp.wire cosmic.netstack.tcp cosmic.sandbox.policy cosmic.sandbox.term_filter " ..
-    "cosmic.tailnet.wireguard.allowedips cosmic.tailnet.wireguard.noise cosmic.tailnet.wireguard.replay " ..
+    "cosmic.tailnet.exchange cosmic.tailnet.noise_state cosmic.tailnet.wireguard.allowedips cosmic.tailnet.wireguard.noise cosmic.tailnet.wireguard.replay " ..
     "cosmic.template.codegen cosmic.template.context " ..
     "cosmic.template.dialect.html cosmic.template.lex cosmic.template.markup cosmic.template.parse " ..
     "cosmic.web.builtin cosmic.web.csrf_field cosmic.web.csrf_meta cosmic.web.dev_tag cosmic.web.error_page cosmic.web.errors " ..

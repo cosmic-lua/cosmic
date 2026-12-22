@@ -376,7 +376,8 @@ local function git_archive(source: Vendor.GitArchive, prefix: string, cache: str
       if not moved then return nil, tostring(move_trouble) end
       return path, ""
     end
-    seen[#seen + 1] = "sha256 " .. Hash.hex_sha256(Fs.read(form) or "")
+    local bytes, unread = Fs.read(form)
+    seen[#seen + 1] = if bytes ~= nil then "sha256 " .. Hash.hex_sha256(bytes) else "unread: " .. tostring(unread) end
   end
   clean()
   return nil, ("git archive of %s %s matches no digest of the PIN in either of GitHub's forms (git's gzip: " ..

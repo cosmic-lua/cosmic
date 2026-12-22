@@ -13,6 +13,7 @@
 local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Html = require("cosmic.html")
+local Htmx = require("cosmic.web.htmx")
 local GrammarMode = require("internal.build.grammar_mode")
 local Test = require("cosmic.test")
 local importer = require("internal.build.importer")
@@ -58,6 +59,8 @@ local record data
     u: html.SafeUrl
     p: html.SafeUrlPart
     j: html.SafeJson
+    sel: html.SafeSelector
+    trig: html.SafeTrigger
     items: {Item}
     user: User
     owner: User?
@@ -106,6 +109,8 @@ local record Page
   u?: Html.SafeUrl
   p?: Html.SafeUrlPart
   j?: Html.SafeJson
+  sel?: Html.SafeSelector
+  trig?: Html.SafeTrigger
   items?: {Item}
   user?: User
   owner?: User
@@ -239,7 +244,7 @@ end
 
 --- The module `page` of `lua`, loaded once: what it keeps from one render is seen in the next.
 local function loaded(lua: {string: string}): Loaded
-  local mod = template_fixture.load(lua, "page", Html)
+  local mod = template_fixture.load(lua, "page")
   return {
     text = function(page: Page): string return mod.text(page) end,
     markup = function(page: Page): string return mod.markup(page) end,
@@ -471,6 +476,32 @@ local function test_a_selector_slot_is_escaped_as_css_identifier_text(tmp: strin
   assert(attribute(out, "hx-select") == ".c-a\\27 b\\22 c\\3e d p", out)
   -- A number is over-escaped at the start of its text, which selects the same.
   assert(attribute(out, "hx-sync") == "#f-\\31 2:abort", out)
+end
+
+local function test_a_slot_in_a_selector_string_stays_in_the_string(tmp: string)
+  local pages: mut {Page} = {}
+  local titles <const>: {string} = { "x', body, a='", 'x"], body, ["', "a\\", "a\nb", "1", "", "a:b, c" }
+  for _, title in ipairs(titles) do
+    pages[#pages + 1] = { title = title }
+  end
+  local outs = renders(tmp, "selector-string", USE .. "<a hx-target=\"closest [data-id='{{.title}}'] p\">", pages)
+  for index, want in ipairs({ "x\\27 \\2c \\20 body\\2c \\20 a\\3d \\27 ", "x\\22 \\5d \\2c \\20 body\\2c \\20 \\5b \\22 ",
+      "a\\5c ", "a\\a b", "\\31 ", "", "a\\3a b\\2c \\20 c" }) do
+    local out = outs[index] or ""
+    assert(out:find("hx-target=\"closest [data-id='" .. want .. "'] p\"", 1, true), out)
+  end
+end
+
+local function test_a_whole_selector_or_trigger_slot_takes_its_own_safe_type_alone(tmp: string)
+  local out = render(tmp, "whole", USE .. "<a hx-target=\"{{.sel}}\" hx-trigger='{{.trig}}'>",
+    { sel = Html.trust_selector("closest [a=\"b\"] > p"), trig = assert(Htmx.trigger({ { event = "click", once = true } })) })
+  assert(attribute(out, "hx-target") == "closest [a=\"b\"] > p", out)
+  assert(out:find("hx-trigger='click once'", 1, true), out)
+  local trouble = refused(tmp, "whole-wrong", USE .. "<a hx-target=\"{{.title}}\">\n<a hx-trigger=\"{{.title}}\">\n" ..
+      "<a hx-target=\"{{.a}}\">\n<a hx-trigger=\"{{.sel}}\">\n")
+  for line = 2, 5 do
+    assert(trouble:find("page.tmpl:" .. tostring(line) .. ":", 1, true), trouble)
+  end
 end
 
 local function test_nested_blocks_build_without_a_warning_or_a_repeated_name(tmp: string)

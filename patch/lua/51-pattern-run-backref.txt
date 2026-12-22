@@ -1,5 +1,5 @@
 file: src/lstrlib.c
-note: a try that reaches a back reference says so, and pass_run then passes no start.
+note: a try that reaches a back reference says so, and the repeats that led to it keep no failed run.
 --- find
   size_t len;
   l = check_capture(ms, l);

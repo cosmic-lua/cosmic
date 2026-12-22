@@ -1,4 +1,3 @@
-local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
 local PrereleaseGate = require("ci.prerelease_gate")
@@ -251,26 +250,4 @@ local function test_a_release_whose_commit_is_gone_is_passed_over(tmp: string)
   said = PrereleaseGate.gate(context(fake(answers("ahead")), output))
   assert(said:find("\n::warning::passed over", 1, true) ~= nil and said:find("the releases of " .. lost, 1, true) ~= nil and said:find("publish follows", 1, true) ~= nil, said)
   assert(assert(Fs.read(output)):find("head_sha=" .. head, 1, true) ~= nil)
-end
-
---- `main-history` holds HEAD_SHA to main's history, as the gate does,
---- and fails where it is off main.
-local function test_main_history_holds_the_head_to_mains_history()
-  local answers = { ["/branches/main"] = branch_at(tip),
-    ["/compare/" .. head .. "..." .. tip .. "?per_page=1"] = '{"status":"ahead"}' }
-  local code = -1
-  assert(Env.with("REPOSITORY", "owner/repo", function()
-    assert(Env.with("HEAD_SHA", head, function()
-      code = PrereleaseGate.history_command({}, (fake(answers)))
-      assert(code == 0, "a commit in main's history was refused")
-      answers["/compare/" .. head .. "..." .. tip .. "?per_page=1"] = '{"status":"diverged"}'
-      code = PrereleaseGate.history_command({}, (fake(answers)))
-      assert(code == 1, "a commit off main passed")
-    end))
-    assert(Env.with("HEAD_SHA", nil, function()
-      assert(PrereleaseGate.history_command({}, (fake(answers))) == 1, "no HEAD_SHA passed")
-    end))
-  end))
-  local ok, why = pcall(PrereleaseGate.in_history, fake(answers), "owner/repo", "main", "named")
-  assert(not ok and tostring(why):find("not a commit", 1, true) ~= nil, tostring(why))
 end

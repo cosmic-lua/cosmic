@@ -3,6 +3,7 @@
 --- that module is replaced with another signature.
 local Ast = require("lang.ast")
 local Driver = require("internal.build.driver")
+local Node = require("internal.build.syntax_node")
 local Programs = require("lang.check_programs")
 local SourceParse = require("internal.build.source_parse")
 local TemplateLower = require("internal.build.template_lower")
@@ -89,4 +90,15 @@ local function test_a_replaced_signature_lowers_again_the_modules_the_program_lo
   assert(not lowered(build, "b"), "a plain string is no template")
   assert(build:replace("a", taker) ~= nil)
   assert(lowered(build, "b"), "a's say takes a template now")
+end
+
+--- A reading of the text is taken as its parse, the same tree, and one of another text is not.
+local function test_a_reading_of_the_same_text_is_taken_as_its_parse()
+  local text = "local M = {}\nreturn M\n"
+  local source = Driver.source("a", "a.tl", text, "tl", false)
+  local parsed = Node.parsed(text, "a.tl")
+  assert(SourceParse.read(source, nil, nil, nil, { text = text, parsed = parsed }).chunk == parsed.chunk,
+    "the text was parsed again")
+  assert(SourceParse.read(source, text .. "-- more\n", nil, nil, { text = text, parsed = parsed }).chunk ~= parsed.chunk,
+    "a reading of another text was taken")
 end

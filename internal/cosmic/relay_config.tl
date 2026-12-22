@@ -447,6 +447,9 @@ local function integer_of(text: string, low: integer, high: integer): integer?
   return value
 end
 
+--- The most bytes of an upstream's `authorization`, which each CONNECT through it carries.
+local AUTHORIZATION_MOST <const> = 16384
+
 --- What makes `up` no upstream a relay may connect through, naming the
 --- field (`port is not a port ...`), or nil. Both the relay's spec
 --- ([`internal.cosmic.relay_server`]'s `start`) and a decoded config are
@@ -461,6 +464,9 @@ function relay_config.upstream_problem(up: relay_config.Upstream): string?
   local authorization = up.authorization
   if authorization ~= nil and authorization:find("%c") ~= nil then
     return "authorization is not a header value with no control bytes"
+  end
+  if authorization ~= nil and #authorization > AUTHORIZATION_MOST then
+    return "authorization is longer than " .. tostring(AUTHORIZATION_MOST) .. " bytes"
   end
   local addresses = up.addresses
   if addresses == nil then return "addresses is not given" end

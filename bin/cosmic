@@ -1,10 +1,10 @@
 #!/bin/sh
 # The stable way to run the tree's own tool, from any directory and with
 # the checkout at any path: it asks internal/build/paths.tl, through the bootstrap
-# release as bin/zig does, where the tree's build directory is, and runs
-# the tool there with the arguments given, in the caller's directory,
-# exiting with its status. The tool, once started, rebuilds itself
-# when older than the tree (AGENTS.md, step 3).
+# release as bin/zig does, where the tree's build directory is (once: the
+# answer is kept, below), and runs the tool there with the arguments given,
+# in the caller's directory, exiting with its status. The tool, once
+# started, rebuilds itself when older than the tree (AGENTS.md, step 3).
 #
 # Where there is no tool yet it runs `bin/zig build boot` first, its
 # output on stderr, and exits with a failed boot's status; with
@@ -17,8 +17,86 @@ case $0 in
   */*) here=${0%/*}; [ -n "$here" ] || here=/ ;;
   *) here=. ;;
 esac
-root=$(CDPATH= cd -- "$here/.." && pwd)
-output=$("$root/bin/cosmic-bootstrap" --standalone "$root/internal/build/paths.tl" "$root")
+root=$(CDPATH= cd -- "$here/.." && pwd -P)
+
+# What the resolver answered for this checkout is kept, so a warm call
+# starts no release to ask it again: beside the cached release, under the
+# checkout's own path in outputs/, three lines, the pin's digest, the build
+# directory and the checkout's path, so one that was moved to another's place
+# answers nothing. The answer is a function of the base (COSMIC_BUILD_HOME, or the
+# cache's trees), the checkout's physical path and the resolver, internal/build/paths.tl
+# on the pinned release, so it holds while each is the same: the
+# directory's parent is the base this environment names, the record is at this
+# path, its digest is the pin's, and paths.tl is older than it. A stand-in for
+# the release (COSMIC_BOOTSTRAP) is always asked, and so is the release where
+# COSMIC_BOOTSTRAP_VERIFY has it hashed on every call.
+record=
+if [ -z "${COSMIC_BOOTSTRAP:-}${COSMIC_BOOTSTRAP_VERIFY:-}" ] && [ "$root" != / ]; then
+  case ${XDG_CACHE_HOME:-} in
+    /*) cache=$XDG_CACHE_HOME/cosmic ;;
+    *)
+      case ${HOME:-} in
+        /*) cache=$HOME/.cache/cosmic ;;
+        *) cache= ;;
+      esac ;;
+  esac
+  if [ -n "$cache" ]; then
+    record=$cache/bootstrap/outputs$root/.cosmic-output
+    base=${COSMIC_BUILD_HOME:-$cache/trees}
+    digest=
+    { IFS= read -r digest && IFS= read -r digest && IFS= read -r digest; } \
+      2>/dev/null < "$root/ci/cosmic-driver.pin" || record=
+  fi
+fi
+
+# kept_output: sets output to the build directory the record names, where it
+# holds. The resolver refuses a base or a build directory that is another
+# user's or that others may write, since what is there is run, and the cache
+# directories above a base in the cache: each is held to that here too, on
+# every call (test -O, then one stat for the modes), and so is the record: an
+# owner says whose a file is, not who wrote it, and a file others may write can
+# be linked in here by them. Anything else goes to the resolver, which says
+# what is wrong.
+newline='
+'
+kept_output() {
+  [ -f "$record" ] && [ ! -L "$record" ] && [ -O "$record" ] &&
+    [ "$record" -nt "$root/internal/build/paths.tl" ] || return 1
+  { IFS= read -r kept_digest && IFS= read -r kept && IFS= read -r kept_root; } 2>/dev/null < "$record" || return 1
+  [ "$kept_digest" = "$digest" ] && [ "${kept%/*}" = "$base" ] &&
+    [ "$kept_root" = "$root" ] || return 1
+  # The function's own arguments: the script's are untouched.
+  set -- "$base" "$kept"
+  [ -n "${COSMIC_BUILD_HOME:-}" ] || set -- "${cache%/*}/" "$cache" "$@"
+  for held in "$@"; do
+    [ -d "$held" ] && [ -O "$held" ] || return 1
+  done
+  set -- "$record" "$@"
+  modes=$(LC_ALL=C stat -L -c %a -- "$@" 2>/dev/null) ||
+    modes=$(LC_ALL=C stat -L -f %Lp -- "$@" 2>/dev/null) || return 1
+  case $modes$newline in
+    *[!0-7"$newline"]* | *[2367]"$newline"* | *[2367]?"$newline"*) return 1 ;;
+    *?"$newline"?*"$newline") ;;
+    *) return 1 ;;
+  esac
+  output=$kept
+}
+
+# keep_output: records output, best effort. Only a directory named straight
+# under the base as this environment spells it is kept: the resolver's answer
+# has its links resolved, so a base reached through a link, which may lead
+# elsewhere later, is asked for every time.
+keep_output() {
+  [ "${output%/*}" = "$base" ] && [ -O "$cache/bootstrap" ] && [ ! -d "$record" ] || return 0
+  part=$record.$$.part
+  (umask 077 && mkdir -p "${record%/*}" && set -C &&
+    printf '%s\n%s\n%s\n' "$digest" "$output" "$root" > "$part" && mv -f "$part" "$record") 2>/dev/null || :
+}
+
+if [ -z "$record" ] || ! kept_output; then
+  output=$("$root/bin/cosmic-bootstrap" --standalone "$root/internal/build/paths.tl" "$root")
+  [ -z "$record" ] || keep_output
+fi
 tool=$output/bin/cosmic
 if [ ! -x "$tool" ]; then
   if [ "${COSMIC_AUTO_BOOT:-}" = 0 ]; then

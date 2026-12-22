@@ -72,6 +72,12 @@ local record text
   -- its place modulo 4, as a WebSocket frame's payload is masked and
   -- unmasked. A key of any other length raises.
   mask: function(data: string, key: string): string
+  -- Bytes `firsts[i]` to `lasts[i]` of `strings[i]` for each `i` from
+  -- `from` to `to`, joined: what `table.concat` of their `sub`s gives,
+  -- with the one copy. Raises where a table has no string or integer at
+  -- such an `i`, or a range is outside its string.
+  slices: function(strings: {integer: string}, firsts: {integer: integer}, lasts: {integer: integer},
+    from: integer, to: integer): string
   -- The bytes hexadecimal `text` spells, reading either case. Else nil and
   -- the 1-based place of the first byte that is not a hex digit, or 0
   -- where `text` has an odd length.

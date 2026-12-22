@@ -1,6 +1,7 @@
 --- A snippet's calls of the agent (history, mcp) go through the agent's guard and amend, as `before` and `after`
 --- see the model's calls: a blocked one raises in the snippet, and an amended result is what it reads.
 local Agent = require("cosmic.agent")
+local AgentMcp = require("cosmic.agent.mcp")
 local Clock = require("cosmic.clock")
 local agent_fixture = require("internal.build.agent_fixture")
 local Fs = require("cosmic.fs")
@@ -177,6 +178,23 @@ local function test_a_tool_for_code_is_called_from_a_snippet_alone()
   assert(table.concat(calls, " ") == "run:model stamp:code:write stamp:code:write stamp:code:write",
     table.concat(calls, " "))
   s:close()
+end
+
+--- A snippet that asks the agent for a tool, its own or an MCP server's, by a name that is no string is told the call
+--- names none.
+local function test_a_call_that_names_no_tool_is_refused()
+  local dir = assert(Fs.mkdtemp("agent-hook-"))
+  local w = Worker.new()
+  local set = AgentMcp.new({}, dir)
+  local r = Tools.run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
+      "local _, own = Host.call(\"use\", { name = 7 })\n" ..
+      "local _, theirs = Host.call(\"mcp.call\", { server = \"s\", tool = 7 })\n" ..
+      "return tostring(own) .. \"; \" .. tostring(theirs)\n" }, { cwd = dir, worker = w, mcp = set,
+        policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {} })) })
+  AgentMcp.close(set)
+  Worker.close(w)
+  assert(not r.is_error and r.text:find("host: use: the call names no tool; host: mcp.call: the call names no tool", 1, true) ~= nil,
+    r.text)
 end
 
 --- A tool for code that has a host call's name is refused by Host.use, and not run: a hook told the call by its name

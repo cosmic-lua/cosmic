@@ -104,6 +104,9 @@ local record results
     --- The lowercase hex sha256 of each source file the benches' modules load, by its path from the checkout's root:
     --- what a later compare with the round reads again to say what changed since. Nil where the round names none.
     files?: {string: string}
+    --- The paths of `files` each test file's benches load, by the test file: what [`results.bench_files`] narrows
+    --- `files` by. A file it does not name is taken to load every one.
+    loads?: {string: {string}}
   end
 
   --- A results store, open.
@@ -150,6 +153,12 @@ CREATE TABLE IF NOT EXISTS bench_files (
   sha256 TEXT NOT NULL,
   PRIMARY KEY (round, path)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS bench_loads (
+  round TEXT NOT NULL REFERENCES rounds (id),
+  file TEXT NOT NULL,
+  paths TEXT NOT NULL,
+  PRIMARY KEY (round, file)
+);
 ]]
 
 results.TESTS = [[
@@ -237,6 +246,7 @@ local function drop(db: results.Store, kind: string, keep: integer): (integer) |
   for _, statement in ipairs({ "DELETE FROM bench_runs WHERE round IN (" .. doomed .. ")",
       "DELETE FROM bench_rounds WHERE round IN (" .. doomed .. ")",
       "DELETE FROM bench_files WHERE round IN (" .. doomed .. ")",
+      "DELETE FROM bench_loads WHERE round IN (" .. doomed .. ")",
       "DELETE FROM test_runs WHERE round IN (" .. doomed .. ")",
       "DELETE FROM arms WHERE round IN (" .. doomed .. ")",
       "DELETE FROM rounds WHERE id IN (" .. doomed .. ")" }) do
@@ -288,6 +298,12 @@ function results.keep_bench(db: results.Store, round: results.Round): (string) |
     for path, sha in pairs(round.files or {}) do
       local put, put_why = db:run("INSERT INTO bench_files (round, path, sha256) VALUES (?1, ?2, ?3)",
         { { text = id }, { text = path }, { text = sha } })
+      if not put then return nil, put_why end
+    end
+    -- One row a test file, its paths a line each: a row a path would be some ten thousand for a round of every bench.
+    for file, paths in pairs(round.loads or {}) do
+      local put, put_why = db:run("INSERT INTO bench_loads (round, file, paths) VALUES (?1, ?2, ?3)",
+        { { text = id }, { text = file }, { text = table.concat(paths, "\n") } })
       if not put then return nil, put_why end
     end
     local _, drop_why = drop(db, "bench", results.KEEP["bench"] or 100)
@@ -399,15 +415,32 @@ function results.bench_timing(db: results.Store, round: string): (results.Timing
 end
 
 --- The sha256 of each source file the bench round `round` names, by path ([`results.Round`]'s `files`); empty for a
---- round that names none.
-function results.bench_files(db: results.Store, round: string): ({string: string}) | (nil, string)
+--- round that names none. With `benches`, only those the test files of these benches load; every one where the round
+--- does not say what one of them loads, as a round kept before rounds said does not.
+function results.bench_files(db: results.Store, round: string, benches?: {string}): ({string: string}) | (nil, string)
   local rows, why = db:rows("SELECT path, sha256 FROM bench_files WHERE round = ?1", { { text = round } })
   if rows == nil then return nil, "results: " .. tostring(why) end
   local found: mut {string: string} = {}
   for _, row in ipairs(rows) do
     found[row:text(1)] = row:text(2)
   end
-  return found
+  if benches == nil then return found end
+  local loads, loads_why = db:rows("SELECT file, paths FROM bench_loads WHERE round = ?1", { { text = round } })
+  if loads == nil then return nil, "results: " .. tostring(loads_why) end
+  local loaded: mut {string: string} = {}
+  for _, row in ipairs(loads) do
+    loaded[row:text(1)] = row:text(2)
+  end
+  local narrowed: mut {string: string} = {}
+  for _, bench in ipairs(benches) do
+    local paths = loaded[bench:match("^(.+):[%w_]+$") or bench]
+    if paths == nil then return found end
+    for path in paths:gmatch("[^\n]+") do
+      local sha = found[path]
+      if sha ~= nil then narrowed[path] = sha end
+    end
+  end
+  return narrowed
 end
 
 --- The samples of `arm` in the round `round`, in the order of their bench and rep.

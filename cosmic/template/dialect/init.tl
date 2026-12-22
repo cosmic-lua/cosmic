@@ -90,8 +90,10 @@ local function bare(attr: string): string
 end
 
 --- The attributes the always-on dialect refuses that a dialect may give the
---- class `json` (and no other): a JSON text made by Html.json cannot run.
-local RELAXABLE <const>: {string: boolean} = { ["hx-vals"] = true, ["hx-headers"] = true, ["hx-request"] = true }
+--- one class named here: a JSON text made by Html.json cannot run, nor can a
+--- trigger made by Htmx.trigger.
+local RELAXABLE <const>: {string: types.Class} = { ["hx-vals"] = "json", ["hx-headers"] = "json",
+  ["hx-request"] = "json", ["hx-trigger"] = "trigger" }
 
 --- Whether the always-on dialect refuses a slot in the attribute `attr`
 --- (without a `data-` prefix: see `bare`).
@@ -110,7 +112,7 @@ end
 
 --- Why the dialect `def` may not hold `rule` for the attribute `attr`, or "".
 --- The refusals that are always on cannot be taken off by a dialect: only
---- the JSON attributes may be given the class `json`.
+--- the attributes of `RELAXABLE` may be given the class it names.
 local function unlockable(def: types.Def): string
   local function bad(what: string): string
     return "dialect '" .. def.name .. "' gives " .. what .. ", which the always-on dialect refuses a slot in " ..
@@ -118,7 +120,7 @@ local function unlockable(def: types.Def): string
   end
   for attr, rule in pairs(def.exact) do
     local name = bare(attr)
-    if locked(name) and not (RELAXABLE[name] == true and rule.class == "json") and rule.class ~= "refused" then
+    if locked(name) and RELAXABLE[name] ~= rule.class and rule.class ~= "refused" then
       return bad("'" .. attr .. "' the class " .. rule.class)
     end
   end

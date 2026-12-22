@@ -18,8 +18,9 @@
 --- so it can ride in the HTTP request that switches the connection to
 --- this protocol ([`cosmic.tailnet.control`] sends it in a header), and
 --- [`Noise.finish`] reads the server's answer. [`Noise.client`] does
---- both over a stream already open. [`Noise.accept`] is the server's
---- side, for a test's control server or a tool.
+--- both over a stream already open. A node calls the first two alone:
+--- [`Noise.client`], and [`Noise.accept`], the server's side, are for a
+--- test's control server or a tool.
 ---
 --- After the handshake, [`Noise.Conn`] is a [`Stream.Reader`] and a
 --- [`Stream.Writer`] at once: each write is sealed into frames of at most
@@ -34,8 +35,8 @@
 
 local Cipher = require("cosmic.cipher")
 local Failure = require("cosmic.failure")
-local Hash = require("cosmic.hash")
 local Key = require("cosmic.key")
+local NoiseState = require("cosmic.tailnet.noise_state")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
@@ -102,35 +103,12 @@ local function nonce(n: integer): string
   return "\0\0\0\0" .. string.pack(">I8", n)
 end
 
---- BLAKE2s(h || data): the Noise MixHash.
-local function mix_hash(h: string, data: string): string
-  return Hash.digest("blake2s", h .. data)
-end
-
---- The Noise MixKey of the X25519 of `secret` and `public` into `ck`: 64
---- bytes, the new chaining key and then the key of the next sealed
---- field, or nil and why for a public key of low order.
-local function mix_dh(ck: string, secret: Key.Secret, public: Key.Public): (string) | (nil, Failure)
-  local shared, why = secret:agree(public)
-  if shared == nil then return nil, why end
-  return Hash.hkdf("blake2s", shared, ck, "", 64)
-end
-
 --- The handshake's state at its start, given the version and the
 --- server's static key, as both sides compute it.
-local function start(version: integer, control: string): string, string
-  local h = Hash.digest("blake2s", PROTOCOL_NAME)
-  local ck = h
-  h = mix_hash(h, PROLOGUE_PREFIX .. tostring(version))
-  h = mix_hash(h, control)
-  return h, ck
-end
-
---- The two transport keys of the handshake's end: the initiator's
---- sending key, then the responder's.
-local function split(ck: string): string, string
-  local both = Hash.hkdf("blake2s", "", ck, "", 64)
-  return both:sub(1, 32), both:sub(33, 64)
+local function start(version: integer, control: string): NoiseState.State
+  local state = NoiseState.new(PROTOCOL_NAME, PROLOGUE_PREFIX .. tostring(version), "big")
+  state:mix_hash(control)
+  return state
 end
 
 local function refuse(message: string): Failure
@@ -142,26 +120,10 @@ local function passing(why: Failure): boolean
   return why.kind == "timeout" or why.kind == "cancelled"
 end
 
---- Reads from `source` until `buffer` holds `n` bytes: the buffer, or
---- false where the source ended first, or nil and its failure.
-local function fill(source: Stream.Reader, buffer: string, n: integer): (string | false) | (nil, Failure)
-  local parts: mut {string} = { buffer }
-  local have = #buffer
-  while have < n do
-    local chunk, why = source:read(n - have)
-    if chunk == nil then return nil, why end
-    if chunk == false then return false end
-    parts[#parts + 1] = chunk
-    have = have + #chunk
-  end
-  return table.concat(parts)
-end
-
---- Reads exactly `n` bytes, failing where the source ends first.
-local function read_exactly(source: Stream.Reader, n: integer, what: string): (string) | (nil, Failure)
-  local got, why = fill(source, "", n)
-  if got == nil then return nil, why end
-  if got == false then return nil, refuse("the stream ended inside " .. what) end
+--- Reads exactly `n` bytes of `what`.
+local function exactly(source: Stream.Reader, n: integer, what: string): (string) | (nil, Failure)
+  local got, why = Stream.read_exact(source, n)
+  if got == nil then return nil, Failure.within(why, "tailnet.noise: reading " .. what) end
   return got
 end
 
@@ -189,10 +151,6 @@ local record Noise
     --- Only a test of fixed vectors gives one: a key used twice gives
     --- its secrets away.
     ephemeral?: Key.Secret
-    --- For [`Noise.accept`]: the initiation, the 101 bytes the client
-    --- sent before the stream (in an HTTP header); nil to read it from
-    --- the stream.
-    initiation?: string
   end
 
   --- The first half of a client's handshake, from [`Noise.initiate`].
@@ -203,10 +161,8 @@ local record Noise
     message: string
     --- The protocol version it was made for.
     version: integer
-    --- Internal: the handshake's hash so far.
-    h: string
-    --- Internal: the chaining key so far.
-    ck: string
+    --- Internal: the handshake's state so far.
+    state: NoiseState.State
     --- Internal: the machine key.
     machine: Key.Secret
     --- Internal: the ephemeral key.
@@ -217,6 +173,8 @@ local record Noise
     mut used: boolean
   end
 
+  --- The bytes of a client's initiation: 101.
+  INITIATION_SIZE: integer
   --- The most bytes of one frame, its header included: 4096.
   MAX_MESSAGE: integer
   --- The most plaintext one frame carries: 4077, which a write is cut
@@ -419,6 +377,7 @@ local function new_conn(source: Stream.Reader, sink: Stream.Writer, version: int
   return c
 end
 
+Noise.INITIATION_SIZE = INITIATION_HEADER + INITIATION_PAYLOAD
 Noise.MAX_MESSAGE = MAX_MESSAGE
 Noise.MAX_PLAINTEXT = MAX_PLAINTEXT
 
@@ -437,23 +396,19 @@ function Noise.initiate(machine: Key.Secret, control: Key.Public, version: integ
     error("tailnet.noise: the version is an integer from 0 to 65535", 2)
   end
   local ephemeral = opts and opts.ephemeral or Key.generate("x25519")
-  local h, ck = start(version, control.bytes)
+  local state = start(version, control.bytes)
   -- -> e, es, s, ss
-  h = mix_hash(h, ephemeral.public.bytes)
-  local both_ck1, why = mix_dh(ck, ephemeral, control)
-  if both_ck1 == nil then error("tailnet.noise: es: " .. tostring(why), 2) end
-  local ck1, k1 = both_ck1:sub(1, 32), both_ck1:sub(33, 64)
-  local sealed = Cipher.seal("chacha20-poly1305", k1, nonce(0), machine.public.bytes, h)
-  h = mix_hash(h, sealed)
-  local both_ck2, why2 = mix_dh(ck1, machine, control)
-  if both_ck2 == nil then error("tailnet.noise: ss: " .. tostring(why2), 2) end
-  local ck2, k2 = both_ck2:sub(1, 32), both_ck2:sub(33, 64)
-  local tag = Cipher.seal("chacha20-poly1305", k2, nonce(0), "", h)
-  h = mix_hash(h, tag)
+  state:mix_hash(ephemeral.public.bytes)
+  local ok, why = state:mix_dh(ephemeral, control)
+  if ok == nil then error("tailnet.noise: es: " .. tostring(why), 2) end
+  local sealed = state:seal(machine.public.bytes)
+  local ok2, why2 = state:mix_dh(machine, control)
+  if ok2 == nil then error("tailnet.noise: ss: " .. tostring(why2), 2) end
+  local tag = state:seal("")
   local message = string.pack(">I2BI2", version, TYPE_INITIATION, INITIATION_PAYLOAD) .. ephemeral.public.bytes ..
     sealed .. tag
   return {
-    message = message, version = version, h = h, ck = ck2, machine = machine, ephemeral = ephemeral,
+    message = message, version = version, state = state, machine = machine, ephemeral = ephemeral,
     control = control, used = false,
   }
 end
@@ -469,11 +424,11 @@ end
 function Noise.finish(init: Noise.Initiation, source: Stream.Reader, sink: Stream.Writer): (Noise.Conn) | (nil, Failure)
   if init.used then error("tailnet.noise: an initiation finishes once", 2) end
   init.used = true
-  local header, why = read_exactly(source, HEADER, "the handshake's response")
+  local header, why = exactly(source, HEADER, "the handshake's response")
   if header == nil then return nil, why end
   local kind, length = string.unpack(">BI2", header)
   if kind == TYPE_ERROR then
-    local words = read_exactly(source, length, "the server's error")
+    local words = exactly(source, length, "the server's error")
     return nil, refuse(("the server refused the handshake: %q"):format(words or ""))
   end
   if kind ~= TYPE_RESPONSE then
@@ -482,24 +437,21 @@ function Noise.finish(init: Noise.Initiation, source: Stream.Reader, sink: Strea
   if length ~= RESPONSE_PAYLOAD then
     return nil, refuse(("the handshake's response is %s, not 48"):format(String.counted(length, "byte")))
   end
-  local payload, why2 = read_exactly(source, RESPONSE_PAYLOAD, "the handshake's response")
+  local payload, why2 = exactly(source, RESPONSE_PAYLOAD, "the handshake's response")
   if payload == nil then return nil, why2 end
   -- <- e, ee, se
   local server_ephemeral = assert(Key.public("x25519", payload:sub(1, 32)))
-  local h = mix_hash(init.h, server_ephemeral.bytes)
-  local both_ck1, why3 = mix_dh(init.ck, init.ephemeral, server_ephemeral)
-  if both_ck1 == nil then return nil, refuse("ee: " .. tostring(why3)) end
-  local ck1 = both_ck1:sub(1, 32)
-  local both_ck2, why4 = mix_dh(ck1, init.machine, server_ephemeral)
-  if both_ck2 == nil then return nil, refuse("se: " .. tostring(why4)) end
-  local ck2, k = both_ck2:sub(1, 32), both_ck2:sub(33, 64)
-  local tag = payload:sub(33)
-  if Cipher.open("chacha20-poly1305", k, nonce(0), tag, h) == nil then
+  local state = init.state
+  state:mix_hash(server_ephemeral.bytes)
+  local ok, why3 = state:mix_dh(init.ephemeral, server_ephemeral)
+  if ok == nil then return nil, refuse("ee: " .. tostring(why3)) end
+  local ok2, why4 = state:mix_dh(init.machine, server_ephemeral)
+  if ok2 == nil then return nil, refuse("se: " .. tostring(why4)) end
+  if state:open(payload:sub(33)) == nil then
     return nil, refuse("the handshake's response does not open: the server does not hold the control key")
   end
-  h = mix_hash(h, tag)
-  local c1, c2 = split(ck2)
-  return new_conn(source, sink, init.version, init.control, h, c2, c1)
+  local ours, theirs = state:split()
+  return new_conn(source, sink, init.version, init.control, state.hash, theirs, ours)
 end
 
 --- Both halves of a client's handshake over a stream already open:
@@ -520,76 +472,53 @@ local function refuse_client(sink: Stream.Writer, words: string): Failure
   return refuse("refused the client's handshake: " .. words)
 end
 
---- The server's side of the handshake, as the holder of `control`: reads
---- the client's initiation from `source` (or takes `opts.initiation`),
---- writes the response to `sink`, and returns the secured connection,
---- whose `peer` is the machine key the client proved and whose `version`
---- the one it asked for. Nil and a [`Failure`] for an initiation of the
---- wrong type or size (an error frame is sent first, as Go's server
---- sends one) or one not sealed to `control`.
-function Noise.accept(source: Stream.Reader, sink: Stream.Writer, control: Key.Secret,
+--- The server's side of the handshake, as the holder of `control`: takes
+--- `initiation`, the 101 bytes the client sent (in an HTTP header, or
+--- first on the stream, for the caller to read), writes the response to
+--- `sink`, and returns the secured connection, whose `peer` is the
+--- machine key the client proved and whose `version` the one it asked
+--- for. Nil and a [`Failure`] for an initiation of the wrong type or size
+--- (an error frame is sent first, as Go's server sends one) or one not
+--- sealed to `control`. For a test's control server or a tool: a node
+--- never accepts.
+function Noise.accept(initiation: string, source: Stream.Reader, sink: Stream.Writer, control: Key.Secret,
                       opts?: Noise.Options): (Noise.Conn) | (nil, Failure)
   if control.alg ~= "x25519" then error("tailnet.noise: the control key is X25519", 2) end
-  local o: Noise.Options = opts or {}
-  local init = o.initiation
-  if init == nil then
-    local header, why = read_exactly(source, INITIATION_HEADER, "the handshake's initiation")
-    if header == nil then return nil, why end
-    local _, kind, length = string.unpack(">I2BI2", header)
-    if kind ~= TYPE_INITIATION then
-      return nil, refuse_client(sink, "unexpected handshake message type")
-    end
-    if length ~= INITIATION_PAYLOAD then
-      return nil, refuse_client(sink, "wrong handshake initiation length")
-    end
-    local payload, why2 = read_exactly(source, INITIATION_PAYLOAD, "the handshake's initiation")
-    if payload == nil then return nil, why2 end
-    init = header .. payload
-  elseif #init ~= INITIATION_HEADER + INITIATION_PAYLOAD then
+  if #initiation ~= Noise.INITIATION_SIZE then
     return nil, refuse_client(sink, "wrong handshake initiation size")
   end
-  local version, kind, length = string.unpack(">I2BI2", init)
+  local version, kind, length = string.unpack(">I2BI2", initiation)
   if kind ~= TYPE_INITIATION then
     return nil, refuse_client(sink, "unexpected handshake message type")
   end
   if length ~= INITIATION_PAYLOAD then
     return nil, refuse_client(sink, "wrong handshake initiation length")
   end
-  local h, ck = start(version, control.public.bytes)
-  local client_ephemeral = assert(Key.public("x25519", init:sub(6, 37)))
-  h = mix_hash(h, client_ephemeral.bytes)
-  local both_ck1, why3 = mix_dh(ck, control, client_ephemeral)
-  if both_ck1 == nil then return nil, refuse("es: " .. tostring(why3)) end
-  local ck1, k1 = both_ck1:sub(1, 32), both_ck1:sub(33, 64)
-  local sealed = init:sub(38, 85)
-  local machine_bytes = Cipher.open("chacha20-poly1305", k1, nonce(0), sealed, h)
+  local state = start(version, control.public.bytes)
+  local client_ephemeral = assert(Key.public("x25519", initiation:sub(6, 37)))
+  state:mix_hash(client_ephemeral.bytes)
+  local es, why = state:mix_dh(control, client_ephemeral)
+  if es == nil then return nil, refuse("es: " .. tostring(why)) end
+  local machine_bytes = state:open(initiation:sub(38, 85))
   if machine_bytes == nil then return nil, refuse("the client's machine key does not open") end
-  h = mix_hash(h, sealed)
   local machine = assert(Key.public("x25519", machine_bytes))
-  local both_ck2, why4 = mix_dh(ck1, control, machine)
-  if both_ck2 == nil then return nil, refuse("ss: " .. tostring(why4)) end
-  local ck2, k2 = both_ck2:sub(1, 32), both_ck2:sub(33, 64)
-  local tag = init:sub(86, 101)
-  if Cipher.open("chacha20-poly1305", k2, nonce(0), tag, h) == nil then
+  local ss, why2 = state:mix_dh(control, machine)
+  if ss == nil then return nil, refuse("ss: " .. tostring(why2)) end
+  if state:open(initiation:sub(86, 101)) == nil then
     return nil, refuse("the client's initiation tag does not open")
   end
-  h = mix_hash(h, tag)
   -- <- e, ee, se
-  local ephemeral = o.ephemeral or Key.generate("x25519")
-  h = mix_hash(h, ephemeral.public.bytes)
-  local both_ck3, why5 = mix_dh(ck2, ephemeral, client_ephemeral)
-  if both_ck3 == nil then return nil, refuse("ee: " .. tostring(why5)) end
-  local ck3 = both_ck3:sub(1, 32)
-  local both_ck4, why6 = mix_dh(ck3, ephemeral, machine)
-  if both_ck4 == nil then return nil, refuse("se: " .. tostring(why6)) end
-  local ck4, k4 = both_ck4:sub(1, 32), both_ck4:sub(33, 64)
-  local response_tag = Cipher.seal("chacha20-poly1305", k4, nonce(0), "", h)
-  h = mix_hash(h, response_tag)
-  local ok, why7 = sink:write(string.pack(">BI2", TYPE_RESPONSE, RESPONSE_PAYLOAD) .. ephemeral.public.bytes ..
-      response_tag)
-  if ok == nil then return nil, why7 end
-  local c1, c2 = split(ck4)
-  return new_conn(source, sink, version, machine, h, c1, c2)
+  local ephemeral = opts and opts.ephemeral or Key.generate("x25519")
+  state:mix_hash(ephemeral.public.bytes)
+  local ee, why3 = state:mix_dh(ephemeral, client_ephemeral)
+  if ee == nil then return nil, refuse("ee: " .. tostring(why3)) end
+  local se, why4 = state:mix_dh(ephemeral, machine)
+  if se == nil then return nil, refuse("se: " .. tostring(why4)) end
+  local tag = state:seal("")
+  local ok, why5 = sink:write(string.pack(">BI2", TYPE_RESPONSE, RESPONSE_PAYLOAD) .. ephemeral.public.bytes .. tag)
+  if ok == nil then return nil, why5 end
+  local theirs, ours = state:split()
+  return new_conn(source, sink, version, machine, state.hash, theirs, ours)
 end
 
 return Noise

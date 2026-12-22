@@ -40,6 +40,7 @@
 --- stays short.
 
 local Html = require("cosmic.html")
+local Slots = require("cosmic.template.slots")
 
 local record Markdown
 end
@@ -66,15 +67,16 @@ local record Padding
   mut left: integer
 end
 
-local record Node
-  mut text: string
-  mut ch: string
+--- A run of emphasis characters, which may open or close emphasis; the
+--- finished text between two is a plain string.
+local record Delimiter
+  ch: string
   mut n: integer
-  mut orig: integer
-  mut open: boolean
-  mut close: boolean
-  mut before: mut {string}
-  mut after: mut {string}
+  orig: integer
+  open: boolean
+  close: boolean
+  before: mut {string}
+  after: mut {string}
 end
 
 --- Where each whole run of backticks in a text starts, by its length, in order: read once, so a code span's
@@ -135,17 +137,10 @@ local record Marker
   rest: string
 end
 
-local function esc(s: string): string
-  return Html.raw(Html.escape(s))
-end
-
-local function esc_attr(s: string): string
-  return Html.raw_attr(Html.escape_attr(s))
-end
-
-local function href(url: string): string
-  return esc_attr(Html.raw_url(Html.href(url)))
-end
+-- Text escaped for its place as a template's slots are, with no safe value made for each run.
+local esc: function(s: string): string = Slots.plain
+local esc_attr: function(s: string): string = Slots.attr
+local href: function(url: string): string = Slots.url
 
 --- Line `i` of `lines`, "" past the end: a loop that checks `i` first reads it.
 local function at(lines: {string}, i: integer): string
@@ -176,10 +171,6 @@ end
 
 local function is_space(b: integer?): boolean
   return b == nil or b == 32 or (b >= 9 and b <= 13)
-end
-
-local function node(text: string): Node
-  return { text = text, ch = "", n = 0, orig = 0, open = false, close = false, before = {}, after = {} }
 end
 
 --- A backslash escape of ASCII punctuation, taken out of `s`.
@@ -283,7 +274,7 @@ end
 --- where another link may not open and an image is only its text. `depth` is how many links' texts hold it: at
 --- `MAX_DEPTH` a `[` is text.
 local function inline(text: string, in_link: boolean, depth: integer): string
-  local nodes: mut {Node} = {}
+  local nodes: mut {string | Delimiter} = {}
   local pos = 1
   local len = #text
   local fails = 0
@@ -297,7 +288,7 @@ local function inline(text: string, in_link: boolean, depth: integer): string
   while pos <= len do
     local hit = text:find("[`\\*_~%[!<\n]", pos)
     if hit == nil then
-      nodes[#nodes + 1] = node(esc(text:sub(pos)))
+      nodes[#nodes + 1] = esc(text:sub(pos))
       break
     end
     local c = text:sub(hit, hit)
@@ -306,20 +297,20 @@ local function inline(text: string, in_link: boolean, depth: integer): string
     if c == "\n" then
       local k = #seg
       while k > 0 and seg:byte(k) == 32 do k = k - 1 end
-      nodes[#nodes + 1] = node(esc(seg:sub(1, k)) .. (if #seg - k >= 2 then "<br>\n" else "\n" end))
+      nodes[#nodes + 1] = esc(seg:sub(1, k)) .. (if #seg - k >= 2 then "<br>\n" else "\n" end)
       pos = skip_spaces(pos)
     else
-      if seg ~= "" then nodes[#nodes + 1] = node(esc(seg)) end
+      if seg ~= "" then nodes[#nodes + 1] = esc(seg) end
       if c == "\\" then
         local nx = text:sub(pos, pos)
         if nx == "\n" then
-          nodes[#nodes + 1] = node("<br>\n")
+          nodes[#nodes + 1] = "<br>\n"
           pos = skip_spaces(pos + 1)
         elseif nx ~= "" and is_punct(nx:byte()) then
-          nodes[#nodes + 1] = node(esc(nx))
+          nodes[#nodes + 1] = esc(nx)
           pos = pos + 1
         else
-          nodes[#nodes + 1] = node("\\")
+          nodes[#nodes + 1] = "\\"
         end
       elseif c == "`" then
         local ticks = text:match("^`+", hit) or "`"
@@ -328,13 +319,13 @@ local function inline(text: string, in_link: boolean, depth: integer): string
         local found_at = next_run(runs, n, pos)
         local found_end = if found_at ~= nil then found_at + n - 1 else 0 end
         if found_at == nil then
-          nodes[#nodes + 1] = node(ticks)
+          nodes[#nodes + 1] = ticks
         else
           local inner = text:sub(pos, found_at - 1):gsub("\n", " ")
           if inner:sub(1, 1) == " " and inner:sub(-1) == " " and inner:find("[^ ]") ~= nil then
             inner = inner:sub(2, -2)
           end
-          nodes[#nodes + 1] = node("<code>" .. esc(inner) .. "</code>")
+          nodes[#nodes + 1] = "<code>" .. esc(inner) .. "</code>"
           pos = found_end + 1
         end
       elseif c == "*" or c == "_" or c == "~" then
@@ -342,24 +333,18 @@ local function inline(text: string, in_link: boolean, depth: integer): string
         local n = #run
         pos = hit + n
         if c == "~" and n ~= 2 then
-          nodes[#nodes + 1] = node(run)
+          nodes[#nodes + 1] = run
         else
           local before = if hit > 1 then text:byte(hit - 1) else nil end
           local after = text:byte(pos)
           local left = not is_space(after) and (not is_punct(after) or is_space(before) or is_punct(before))
           local right = not is_space(before) and (not is_punct(before) or is_space(after) or is_punct(after))
-          local d = node("")
-          d.ch = c
-          d.n = n
-          d.orig = n
+          local opens, closes = left, right
           if c == "_" then
-            d.open = left and (not right or is_punct(before))
-            d.close = right and (not left or is_punct(after))
-          else
-            d.open = left
-            d.close = right
+            opens = left and (not right or is_punct(before))
+            closes = right and (not left or is_punct(after))
           end
-          nodes[#nodes + 1] = d
+          nodes[#nodes + 1] = { ch = c, n = n, orig = n, open = opens, close = closes, before = {}, after = {} }
         end
       elseif c == "!" and text:sub(pos, pos) == "[" or c == "[" then
         local open = if c == "!" then pos else hit end
@@ -369,38 +354,38 @@ local function inline(text: string, in_link: boolean, depth: integer): string
           if link == nil then fails = fails + 1 end
         end
         if link == nil then
-          nodes[#nodes + 1] = node(c)
+          nodes[#nodes + 1] = c
         else
           local label = inline(link.label, true, depth + 1)
           if c == "!" and in_link then
-            nodes[#nodes + 1] = node(label)
+            nodes[#nodes + 1] = label
           else
             local shown = if label == "" then esc(link.dest) else label end
             local open_tag = '<a href="' .. href(link.dest) .. '"' ..
               (if link.title ~= "" then ' title="' .. esc_attr(link.title) .. '"' else "" end) ..
               ' rel="noopener noreferrer">'
-            nodes[#nodes + 1] = node(open_tag .. shown .. "</a>")
+            nodes[#nodes + 1] = open_tag .. shown .. "</a>"
           end
           pos = link.stop
         end
       elseif c == "<" then
         local url = text:match("^<(%a[%w+.-]+:[^%s<>]*)>", hit)
         if url ~= nil then
-          nodes[#nodes + 1] = node('<a href="' .. href(url) .. '" rel="noopener noreferrer">' .. esc(url) .. "</a>")
+          nodes[#nodes + 1] = '<a href="' .. href(url) .. '" rel="noopener noreferrer">' .. esc(url) .. "</a>"
           pos = hit + #url + 2
         else
-          nodes[#nodes + 1] = node("&lt;")
+          nodes[#nodes + 1] = "&lt;"
         end
       else
-        nodes[#nodes + 1] = node(esc(c))
+        nodes[#nodes + 1] = esc(c)
       end
     end
   end
 
   -- Emphasis: each closer takes the nearest opener of its character, as CommonMark's delimiter stack does.
-  local stack: mut {Node} = {}
+  local stack: mut {Delimiter} = {}
   for _, d in ipairs(nodes) do
-    if d.ch ~= "" then
+    if d is Delimiter then
       if d.close then
         while d.n > 0 do
           local found = 0
@@ -433,8 +418,8 @@ local function inline(text: string, in_link: boolean, depth: integer): string
 
   local out: mut {string} = {}
   for _, d in ipairs(nodes) do
-    if d.ch == "" then
-      out[#out + 1] = d.text
+    if d is string then
+      out[#out + 1] = d
     else
       table.insert(out, table.concat(d.before))
       table.insert(out, d.ch:rep(d.n))
@@ -449,6 +434,8 @@ end
 
 --- Leading tabs as spaces, to 4-column stops.
 local function detab(l: string): string
+  local first = l:byte(1)
+  if first ~= 9 and first ~= 32 then return l end
   local lead = l:match("^[ \t]+")
   if lead == nil or lead:find("\t", 1, true) == nil then return l end
   local col = 0
@@ -774,9 +761,15 @@ function Walk.blocks(lines: {string}, depth: integer, tight: boolean, padding: P
   return table.concat(out)
 end
 
+--- `text` with a NUL made U+FFFD and each line break (`\r\n` or `\r`) a `\n`; `text` itself, uncopied, where it has none.
+local function cleaned(text: string): string
+  if text:find("[%z\r]") == nil then return text end
+  return (text:gsub("%z", "\u{FFFD}"):gsub("\r\n?", "\n"))
+end
+
 --- The lines of `text`, one to a line break (`\n`, `\r\n` or `\r`), with a NUL made U+FFFD and a leading tab made spaces.
 local function lines_of(text: string): {string}
-  local clean = text:gsub("%z", "\u{FFFD}"):gsub("\r\n?", "\n")
+  local clean = cleaned(text)
   local lines: mut {string} = {}
   for l in (clean .. "\n"):gmatch("([^\n]*)\n") do
     lines[#lines + 1] = detab(l)
@@ -801,7 +794,7 @@ end
 --- @param text string Markdown, UTF-8
 --- @return Html.SafeHtml The markup
 function Markdown.inline(text: string): Html.SafeHtml
-  return Html.trust(inline(trim((text:gsub("%z", "\u{FFFD}"):gsub("\r\n?", "\n"))), false, 0))
+  return Html.trust(inline(trim(cleaned(text)), false, 0))
 end
 
 return Markdown

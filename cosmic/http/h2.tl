@@ -509,9 +509,8 @@ local class Connection
 
   --- Ends the connection: sends GOAWAY, fails every open stream, and
   --- closes the Reader and the Writer once what was queued is written,
-  --- waiting at most a second for that. Always true; safe to call more
-  --- than once.
-  function close(self): (true) | (nil, Failure)
+  --- waiting at most a second for that. Safe to call more than once.
+  function close(self)
     if self.failed == nil then Steps.enqueue(self, goaway_bytes(0, H2.NO_ERROR, "")) end
     Steps.fail_connection(self, Failure.new("h2: the client is closed"))
     -- Joined though the connection had failed: a writer still in a write
@@ -521,7 +520,6 @@ local class Connection
       local done, _ = writer:join(CLOSE_WAIT_NS)
       if not done then writer:cancel() end
     end
-    return true
   end
 
   --- Why the connection ended, nil while it is open.
@@ -536,7 +534,7 @@ local class Connection
   end
 
   function __close(self)
-    local _, _ = self:close()
+    self:close()
   end
 end
 

@@ -241,7 +241,7 @@ static void end_aead (EVP_AEAD_CTX *ctx) {
  *
  * What is wiped: a buffer that held plaintext or a shared secret, once
  * its bytes are a Lua string or the computation failed; a seal's buffer
- * that held a message joined from two parts, where the seal failed. What is not: the
+ * that held a message joined from its parts, where the seal failed. What is not: the
  * Lua string, which is the caller's, and that buffer when the push of
  * the string raises for want of memory: a stack frame the raise left, or
  * a userdata the collector frees as it is. */
@@ -260,11 +260,22 @@ static int cipher_seal (lua_State *L) {
   const char *prefix = luaL_optlstring(L, 6, "", &prefix_length);
   size_t rest_length = 0;
   const char *rest = luaL_optlstring(L, 7, "", &rest_length);
+  lua_Integer rest_first = luaL_optinteger(L, 8, 1);
+  lua_Integer rest_last = luaL_optinteger(L, 9, (lua_Integer)rest_length);
+  lua_Integer zeros = luaL_optinteger(L, 10, 0);
+  luaL_argcheck(L, rest_first >= 1, 8, "first must be at least 1");
+  luaL_argcheck(L, rest_last >= 0 && (lua_Unsigned)rest_last <= rest_length, 9, "last must be within the rest");
+  luaL_argcheck(L, rest_first <= rest_last + 1, 8, "first is past last");
+  luaL_argcheck(L, zeros >= 0, 10, "the padding must not be negative");
+  rest += rest_first - 1;
+  rest_length = (size_t)(rest_last - rest_first + 1);
+  size_t pad = (size_t)zeros;
   if (aead->algorithm == NULL) {
     luaL_argcheck(L, aad_length == 0, 5, "xsalsa20-poly1305 takes no aad");
   }
   luaL_argcheck(L, rest_length <= SIZE_MAX - TAG_LENGTH - length, 7, "the message and its rest are too long");
-  size_t whole = length + rest_length;
+  luaL_argcheck(L, pad <= SIZE_MAX - TAG_LENGTH - length - rest_length, 10, "the padded message is too long");
+  size_t whole = length + rest_length + pad;
   size_t size = whole + TAG_LENGTH;
   luaL_argcheck(L, size <= SIZE_MAX - prefix_length, 6, "the prefix and message are too long");
   /* The prefix goes first in the same buffer, so that the caller joins
@@ -276,12 +287,14 @@ static int cipher_seal (lua_State *L) {
   if (prefix_length + size > sizeof small) out = lua_newuserdatauv(L, prefix_length + size, 0);
   memcpy(out, prefix, prefix_length);
   unsigned char *sealed = out + prefix_length;
-  if (rest_length > 0) {
-    /* A message in two parts is joined where its ciphertext goes, and
+  bool parted = rest_length > 0 || pad > 0;
+  if (parted) {
+    /* A message in parts is joined where its ciphertext goes, and
      * sealed in place there, which both ciphers allow. */
     unsigned char *joined = aead->algorithm == NULL ? sealed + TAG_LENGTH : sealed;
     memcpy(joined, plaintext, length);
     memcpy(joined + length, rest, rest_length);
+    memset(joined + length + rest_length, 0, pad);
     plaintext = joined;
     length = whole;
   }
@@ -301,7 +314,7 @@ static int cipher_seal (lua_State *L) {
   end_aead(&ctx);
   if (!ok) {
     /* A joined message left in the buffer is plaintext. */
-    if (rest_length > 0) OPENSSL_cleanse(sealed, whole);
+    if (parted) OPENSSL_cleanse(sealed, whole);
     /* throws: with the arguments checked, what is left is the library
      * out of memory or refusing what it advertises */
     return luaL_error(L, "cipher: sealing failed");
