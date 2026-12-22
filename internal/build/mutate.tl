@@ -25,8 +25,9 @@
 --- is told too, since its comment is then wrong.
 ---
 --- The file is written in place, in the tree the run is in, and put back after each mutant, and at the end of the run
---- whatever ends it but a kill. A run that was killed leaves a record in the build directory, and the next
---- `--mutate` run puts that file back first, where it still holds the mutant.
+--- whatever ends it but a kill. A run that was killed while the file held a mutant leaves a record in the build
+--- directory, and the next `--mutate` run puts that file back first, where it still holds the mutant. An edit of the
+--- file ends the run; no other file is watched, and an edit of one is judged as if the mutant had made it.
 
 local Ast = require("lang.ast")
 local Child = require("cosmic.child")
@@ -524,12 +525,16 @@ end
 --- Runs `stage`, `at` in `stages`, on the file as it is until it passes, each time without the modules whose tests
 --- failed, so that no failure the file as it is has is taken for a mutant's; false and why where the stage cannot judge
 --- a mutant.
-local function prove(options: mutate.Options, stages: Stages, stage: Stage, at: integer): boolean, string
+local function prove(options: mutate.Options, path: string, original: string, stages: Stages, stage: Stage,
+                     at: integer): boolean, string
   local _, _ = logger.summary("test", "--mutate: the tests on the file as it is" ..
       (if #stages.list > 1 then ", stage " .. tostring(at) .. " of " .. tostring(#stages.list) else "" end))
   while #stage.tests > 0 do
     local base, trouble = run_tests(options, stage.tests, stages.named)
     if base == nil then return false, trouble end
+    -- What an edited file fails says nothing of the file as it was.
+    local held, _ = Fs.read(path)
+    if held ~= original then return false, changed(options.file) end
     if base.ok then
       stage.proven = true
       return true, ""
@@ -563,7 +568,7 @@ end
 
 --- Writes the mutant of `site`, runs the stages on it until one does not let it through, and puts `original` back,
 --- whatever the run did. A stage no mutant reached yet is first run on `original`. Each text it writes is added to
---- `written`, and to the record before the file, so a kill at any point leaves a record that names what the file holds.
+--- `written`, and to the record before the file, so a kill while the file holds a mutant leaves a record that names it.
 local function try(options: mutate.Options, path: string, record: string, original: string, site: mutate.Site,
                    stages: Stages, written: mut {string}): mutate.Verdict?, string
   local text = mutate.mutant(original, site)
@@ -580,7 +585,7 @@ local function try(options: mutate.Options, path: string, record: string, origin
       if not put then return nil, put_why end
       -- The file holds no mutant while the stage is proven, so a kill there leaves nothing to put back.
       local _, _ = Fs.remove(record)
-      local proven, why = prove(options, stages, stage, at)
+      local proven, why = prove(options, path, original, stages, stage, at)
       if not proven then
         verdict, trouble = nil, why
         break
@@ -752,14 +757,16 @@ function mutate.run(options: mutate.Options): integer
   if put then
     local _, _ = Fs.remove(record)
   else
-    log:complain("test: --mutate: " .. put_why)
+    local kept, _ = Fs.status(record)
+    log:complain("test: --mutate: " .. put_why ..
+        (if kept ~= nil and kept.exists then "; the mutant's `and false` may still be in it. Then delete " .. record else "" end))
     if ok then code = 5 end
   end
   local _, _ = guard:close()
   if not ok then
-    -- Where the file could not be put back, why is told above, and is what stopped the run.
+    -- Where the file could not be put back, that is told above, and is what the person has to act on.
     if put then log:complain("test: --mutate: " .. tostring(err)) end
-    return if stages.unproven then 1 else 5 end
+    return if put and stages.unproven then 1 else 5 end
   end
   return code
 end
