@@ -67,23 +67,20 @@ local function test_an_address_that_does_not_answer_costs_one_attempt_delay()
 end
 
 --- An address that refuses starts the next at once, without waiting
---- out the attempt delay. One dial of three may be late: macOS drops a
---- loopback packet now and then under load, and sends it again a second
---- later.
+--- out the attempt delay of 2 seconds. A second is no fault of the
+--- dial's: macOS now and then drops a loopback packet under load, and
+--- sends it again that much later.
 local function test_a_refused_address_starts_the_next_at_once()
   local live <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
   local port = assert(live.address.port)
-  local late = 0
-  for _ = 1, 3 do
-    local began = Clock.monotonic_ns()
-    local conn <close> = assert(Net.dial("dial.example.test", port, {
-      addresses = { "::1", "127.0.0.1" }, attempt_delay_ns = Clock.seconds(2), timeout_ns = Clock.seconds(20) }))
-    assert(conn:close())
-    if Clock.monotonic_ns() - began >= Clock.seconds(1) then late = late + 1 end
-    local accepted <close> = assert(live:accept())
-    assert(accepted:close())
-  end
-  assert(late <= 1, tostring(late) .. " of 3 dials waited a second or more")
+  local began = Clock.monotonic_ns()
+  local conn <close> = assert(Net.dial("dial.example.test", port, {
+    addresses = { "::1", "127.0.0.1" }, attempt_delay_ns = Clock.seconds(2), timeout_ns = Clock.seconds(20) }))
+  assert(conn:close())
+  local took = Clock.monotonic_ns() - began
+  assert(took < Clock.ms(1500), "the dial waited " .. tostring(took // Clock.ms(1)) .. " ms")
+  local accepted <close> = assert(live:accept())
+  assert(accepted:close())
 end
 
 --- A name is looked up, here in a hosts file, and dialed.
