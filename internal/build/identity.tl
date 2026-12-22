@@ -866,8 +866,7 @@ end
 --- ([`internal.build.pipeline`], [`internal.build.parse_derive`]), keyed as it says. What
 --- it leaves out only stages (internal.build.work),
 --- fingerprints, reports (internal.cosmic.symbols' hints, in a refusal's message,
---- which no compile keeps), fails a whole build before any key is looked
---- up (internal.build.positions), or finds the host's caches (internal.build.caches,
+--- which no compile keeps), or finds the host's caches (internal.build.caches,
 --- internal/build/zig.tl): an edit to one compiles and parses nothing again.
 --- importer_test's `test_the_compiler_modules_are_closed_under_require`
 --- checks the closed semantic boundary and classifies the coordinator's

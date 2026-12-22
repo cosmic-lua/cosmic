@@ -12,6 +12,7 @@ local AnalysisSchema = require("internal.build.analysis_schema")
 local artifact = require("internal.build.artifact")
 local bind = require("internal.build.bind")
 local CompileReads = require("internal.build.compile_reads")
+local Positions = require("internal.build.positions")
 local ShapeKey = require("internal.build.shape_key")
 local standard_text = require("internal.build.standard_text")
 local type Markers = require("internal.build.markers")
@@ -353,19 +354,33 @@ end
 --- requires only what the names it writes lead to, so an edit to another of its functions, or to a body, compiles that
 --- module again and not every module above it. A test's verdict runs the bodies, so the graph key stays by the sources.
 ---
---- A module's own compile is keyed by its file as well as its import path: `x.tl` and `x/init.tl` are both `x`, and
---- internal.build.syntax_contracts names its exemptions by file, so a module moved from one to the other is compiled again
---- under its new file's rules. Only this key holds the file: a dependency's decides nothing of this compile.
-local function compile_keys(known: Graph, tool: string): function(name: string, file: string): string?, string
+--- A module's own compile is keyed by where it stands ([`standing_in`]) as well as its import path. Only this key holds that: a
+--- dependency's decides nothing of this compile.
+local function compile_keys(known: Graph, tool: string): function(name: string, standing: string): string?, string
   local digest_of = CompileReads.over(function(slot: string, name: string): CompileReads.Source?, string
     local dependency, trouble = known.resolve(slot, name)
     if dependency == nil then return nil, trouble end
     return { line = source_line(slot, dependency), requires = dependency.requires, reads = dependency.reads or "" }, ""
   end)
-  return function(name: string, file: string): string?, string
+  return function(name: string, standing: string): string?, string
     local digest, trouble = digest_of("\0" .. name, name)
     if digest == nil then return nil, trouble end
-    return Hash.hex_sha256(digest .. "\n\0\nfile\n" .. file .. "\n" .. tool), ""
+    return Hash.hex_sha256(digest .. "\n\0\nfile\n" .. standing .. "\n" .. tool), ""
+  end
+end
+
+--- What gives where each module of `modules`, those of the tree, stands, as its own compile reads it: its file, since `x.tl`
+--- and `x/init.tl` are both `x` and internal.build.syntax_contracts names its exemptions by file; and whether its directory
+--- is closed, which another file (the directory's `init.tl`) decides and which frees its exports of a rule
+--- ([`SyntaxContracts.is_private`]).
+local function standing_in(modules: {Module}): function(m: Module): string
+  local files: mut {string} = {}
+  for _, m in ipairs(modules) do
+    files[#files + 1] = m.file
+  end
+  local entries = Positions.entries(files)
+  return function(m: Module): string
+    return m.file .. "\n" .. (if Positions.closed(m.file, entries) then "closed" else "open" end)
   end
 end
 
@@ -381,13 +396,14 @@ local function compute_keys(db: Database, modules: {Module},
     return nil, trouble
   end
   local key_of = compile_keys(graph, tool)
+  local standing_of = standing_in(modules)
   local out: mut {string:Keys} = {}
   for _, m in ipairs(modules) do
     local digest, digest_trouble = graph_of(graph, m.path)
     if digest == nil then
       return nil, digest_trouble
     end
-    local key, key_trouble = key_of(m.path, m.file)
+    local key, key_trouble = key_of(m.path, standing_of(m))
     if key == nil then
       return nil, key_trouble
     end
@@ -459,7 +475,8 @@ end
 --- What a module's compile was keyed by the last time [`fast_keys`] made
 --- it, and under which compiler.
 local record KeptKeys
-  file: string
+  --- Where it stood ([`standing_in`]).
+  standing: string
   key: string
   graph: string
 end
@@ -475,7 +492,7 @@ local function kept_graph(db: Database, tool: string): {string:KeptKeys}?, {stri
   if modules == nil or slots == nil or #modules == 0 or #slots == 0 then return nil, nil end
   local keys: mut {string:KeptKeys} = {}
   for _, row in ipairs(modules) do
-    keys[row:text(1)] = { file = row:text(2), key = row:text(3), graph = row:text(4) }
+    keys[row:text(1)] = { standing = row:text(2), key = row:text(3), graph = row:text(4) }
   end
   local digests: mut {string:string} = {}
   for _, row in ipairs(slots) do
@@ -493,6 +510,7 @@ local function keep_graph(db: Database, tool: string, modules: {Module}, out: {s
   local put_module, _ = db:prepare(
     "INSERT INTO key_memo (path, tool, file, key, graph) VALUES (?1, ?2, ?3, ?4, ?5)")
   local put_slot, _ = db:prepare("INSERT INTO key_frags (slot, tool, digest) VALUES (?1, ?2, ?3)")
+  local standing_of = standing_in(modules)
   if put_module == nil or put_slot == nil then
     if put_module ~= nil then put_module:close() end
     if put_slot ~= nil then put_slot:close() end
@@ -503,7 +521,7 @@ local function keep_graph(db: Database, tool: string, modules: {Module}, out: {s
   for _, m in ipairs(modules) do
     local one = out[m.path]
     if one == nil then break end
-    local done, _ = module_put:run({ m.path, tool, m.file, one.key, one.graph })
+    local done, _ = module_put:run({ m.path, tool, standing_of(m), one.key, one.graph })
     if not done then break end
   end
   for slot, fragment in pairs(fragments) do
@@ -519,9 +537,9 @@ end
 --- node's [`Fragment`] is made once, a module's graph is its reachable
 --- nodes' fragments in the order of their slots, and a module that
 --- reaches no node whose fragment differs from the kept one, and has the
---- same file, keeps the keys it had. That is the same as making them: the
+--- same standing, keeps the keys it had. That is the same as making them: the
 --- lines of the nodes a module reaches are the whole of what its key is a
---- function of (its file and `tool` beside), and a node it no longer reaches
+--- function of (its standing and `tool` beside), and a node it no longer reaches
 --- is one an edge of a node it does reach has dropped, whose fragment names
 --- that edge. The lines sort as their fragments do because a slot's lines
 --- all start with it and a newline, which sorts below every byte a name
@@ -593,13 +611,15 @@ local function fast_keys(db: Database, modules: {Module}, tool: string): {string
   end
 
   local key_of = compile_keys(graph, tool)
+  local standing_of = standing_in(modules)
   local out: mut {string:Keys} = {}
   local made_any = kept == nil
   for _, m in ipairs(modules) do
     local root = "\0" .. m.path
+    local standing = standing_of(m)
     local before: KeptKeys? = nil
     if kept ~= nil then before = kept[m.path] end
-    if before ~= nil and affected[root] ~= true and before.file == m.file then
+    if before ~= nil and affected[root] ~= true and before.standing == standing then
       out[m.path] = { key = before.key, graph = before.graph }
     else
       made_any = true
@@ -626,7 +646,7 @@ local function fast_keys(db: Database, modules: {Module}, tool: string): {string
           texts[#texts + 1] = fragment.text
         end
       end
-      local key, _ = key_of(m.path, m.file)
+      local key, _ = key_of(m.path, standing)
       if key == nil then return nil end
       out[m.path] = { key = key, graph = Hash.hex_sha256(table.concat(texts, "\n\0\n")) }
     end
