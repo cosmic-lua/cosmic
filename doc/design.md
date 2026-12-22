@@ -392,6 +392,13 @@ exists.
   does a token's work at each byte reads about 3 MB/s, so measure
   before writing such a pass in Teal. the tree's JSON fuzz tests hold
   the C to its rules ([`cosmic.json`]'s fuzz test runs the layout).
+- the lexer's common tokens ([`core/lexer.c`]) are the core's own C on
+  the first half alone, for the reason above: names, operators,
+  brackets, plain strings, decimal integers and line comments. a whole
+  `cosmic check .` lexes each file several times. [`lang.lexer`] reads
+  every other token and makes every error. over 1.8 MB of the tree's
+  source, lexing took 159 ms in Teal and takes 64 ms. the lexer's fuzz
+  test checks that the tokens of both tile any source.
 
 the benchmark harness, not taste, moves a module across the line in
 either direction.
@@ -2129,6 +2136,7 @@ with the status `proposed`.
 
 [`Child.start`]: ../cosmic/child/init.tl
 [`core/http.h`]: ../core/http.h
+[`core/lexer.c`]: ../core/lexer.c
 [`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
@@ -2184,6 +2192,7 @@ with the status `proposed`.
 [`internal/build/sandbox_probe.tl`]: ../internal/build/sandbox_probe.tl
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`Json.TextLayout`]: ../cosmic/json.tl
+[`lang.lexer`]: ../lang/lexer.tl
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.uuid`]: ../cosmic/rand.tl
 [`Store.holds`]: ../cosmic/store.tl
