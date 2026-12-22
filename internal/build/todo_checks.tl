@@ -26,7 +26,9 @@ local record Checks
     root: string
     --- Its files, read once a path is missing.
     mut files?: {string}
-    --- Whether some check named a file that is there: a tree with none of them is not the items' own.
+    --- Whether some check named a file, and whether some named one that is there: a tree with none of the files is
+    --- not the items' own.
+    mut named?: boolean
     mut found?: boolean
   end
 end
@@ -73,6 +75,7 @@ end
 function Checks.gone(tree: Checks.Tree, check: string): ({Checks.Gone}) | (nil, Failure)
   local out: mut {Checks.Gone} = {}
   for _, path in ipairs(named(check)) do
+    tree.named = true
     local there, why = Fs.status(tree.root .. "/" .. path)
     if there == nil then return nil, why end
     if there.exists then

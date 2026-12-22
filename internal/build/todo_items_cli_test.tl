@@ -291,5 +291,7 @@ local function test_stale_check_needs_the_items_tree()
   -- A folder with none of the files the checks name is not the items' tree.
   assert(Items({ "items", "--overlay", dir, "--stale-check" }, nil, root) == Flags.FAILED)
   assert(Fs.write(root .. "/cosmic/json_test.tl", ""))
+  -- The one item asked for names a file that is gone; another shows that the tree is theirs.
+  assert(Items({ "items", "--overlay", dir, "--stale-check", "--area", "sandbox" }, nil, root) == 0)
   assert(Items({ "items", "--overlay", dir, "--stale-check" }, nil, root) == 0)
 end

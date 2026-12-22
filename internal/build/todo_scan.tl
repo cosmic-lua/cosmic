@@ -126,12 +126,12 @@ end
 
 --- Whether the line at `index`, written with `*`, is an item of a Markdown
 --- list and not a line of a block comment: no comment opened above it is
---- still open. A `/*` opens one only at a line's start or after a space, so
+--- still open. A `/*` opens one only at a line's start or after a space or one of `;(){}`, so
 --- a path such as `src/*` in prose does not.
 local function is_bullet(lines: {string}, index: integer): boolean
   for at = index - 1, 1, -1 do
     local line = lines[at] or ""
-    local opened = (" " .. line):match(".*[ \t]/%*(.*)$")
+    local opened = (" " .. line):match(".*[ \t;(){}]/%*(.*)$")
     if opened ~= nil then return opened:find("*/", 1, true) ~= nil end
     if line:find("*/", 1, true) ~= nil then return true end
   end

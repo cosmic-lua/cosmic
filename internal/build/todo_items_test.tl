@@ -218,10 +218,13 @@ local function test_a_change_keeps_what_another_run_wrote()
       return Todos.seen(db, dir, title, "today, in another thread")
     end,
     relink = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
-      return Todos.relink(db, dir, title, "internal/build/x.tl#2")
+      return Todos.relink(db, dir, title, "build/x.tl#1", "internal/build/x.tl#2")
     end,
     done = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
       return Todos.stamp(db, dir, title, "done", "#1")
+    end,
+    unblock = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      return Todos.unblock(db, dir, title)
     end,
     edit = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
       local edited, why = Todos.edit(db, dir, title, { why = "a better reason than before" })
@@ -235,6 +238,7 @@ local function test_a_change_keeps_what_another_run_wrote()
     assert(assert(Todos.add(db, dir, { kind = base.kind, title = base.title, area = base.area, source_thread = "t",
       what = base.what, why = base.why, cost = "", evidence = "", fix = "", check_how = base.check_how, notes = "",
       code_ref = "build/x.tl#1" }, nil)).id ~= nil)
+    assert(assert(Todos.triage(db, dir, "agent-shared", { blocked_by = "#9" })) == 1)
     local other = assert(Todos.open(dir))
     assert(stamped(other, dir, "agent-shared", "picked", "thread x") == 1)
     assert(other:close())
@@ -248,13 +252,30 @@ local function test_a_change_keeps_what_another_run_wrote()
   end
 end
 
+--- An item that another run logged or closed since is not written over by this one.
+local function test_a_change_sees_what_another_run_logged_and_closed()
+  local db, dir = a_db()
+  assert(assert(Todos.add(db, dir, an_entry("agent-let-go", "An idea that one run picks and another closes."), nil)).id ~= nil)
+  assert(stamped(db, dir, "agent-let-go", "picked", "thread x") == 1)
+  local other = assert(Todos.open(dir))
+  assert(assert(Todos.add(other, dir, an_entry("agent-raced", "Hold children with a signal at their parent's end."), nil)).id ~= nil)
+  local late = assert(Todos.add(db, dir, an_entry("agent-raced", "Sort lines of text before they are shown."), nil))
+  assert(late.id == nil and late.problems[1]!:find("exists", 1, true) ~= nil)
+  assert(assert(Fs.read(Todos.items(dir) .. "/agent-raced.json")):find("signal", 1, true) ~= nil)
+  assert(stamped(other, dir, "agent-let-go", "done", "#1") == 1)
+  assert(other:close())
+  assert(assert(Todos.unpick(db, dir, "agent-let-go", "the thread has ended")) == 0)
+  assert(assert(Fs.read(Todos.items(dir) .. "/agent-let-go.json")):find("done_at", 1, true) ~= nil)
+  assert(db:close())
+end
+
 local function test_relink_moves_the_check_that_promote_wrote()
   local db, dir = a_db()
   local base = an_entry("agent-promoted", "An idea that tracks a TODO in a file.")
   local function log_as(title: string, what: string, check: string)
     assert(assert(Todos.add(db, dir, { kind = base.kind, title = title, area = base.area, source_thread = "t", what = what,
       why = base.why, cost = "", evidence = "", fix = "", check_how = check, notes = "", code_ref = "build/x.tl#1" }, "apart")).id ~= nil)
-    assert(assert(Todos.relink(db, dir, title, "internal/build/x.tl#1")) == 1)
+    assert(assert(Todos.relink(db, dir, title, "build/x.tl#1", "internal/build/x.tl#1")) == 1)
   end
   log_as("agent-promoted", base.what, Todos.promoted_check("build/x.tl"))
   log_as("agent-own-check", "Another idea with its own words for a check.", "build/x.tl prints one line")

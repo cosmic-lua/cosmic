@@ -470,7 +470,7 @@ end
 
 --- Reads the item with `title` from its file again, in place of its row; false when the database has none.
 --- [`Todos.save`] writes the whole item, so each change calls this first: a row as old as the run would undo what
---- another thread wrote to the file since.
+--- another thread wrote to the file since. A write in the moment between this and the save is still lost.
 local function current(db: Sqlite.Handle, dir: string, title: string): (boolean) | (nil, Failure)
   local rows, trouble = db:rows("SELECT 1 FROM todo WHERE title = ?1", { title })
   if rows == nil then return nil, trouble end
@@ -480,6 +480,9 @@ local function current(db: Sqlite.Handle, dir: string, title: string): (boolean)
   if body == nil then return nil, why end
   local todo, bad = item_of(name, body)
   if todo == nil then return nil, bad end
+  if todo.title ~= title then
+    return nil, Failure.new(name .. ": it holds the item " .. todo.title)
+  end
   local ok, not_kept = db:transact(function(): (true) | (nil, Failure)
     local gone, not_gone = db:run("DELETE FROM todo WHERE title = ?1", { title })
     if not gone then return nil, not_gone end
@@ -731,12 +734,17 @@ function Todos.add(db: Sqlite.Handle, dir: string, draft: Todos.Draft, distinct:
   end
   if #problems > 0 then return { similar = {}, problems = problems } end
   local result: Todos.Added = { similar = {}, problems = {} }
+  local exists: {string} = { "--title " .. todo.title .. " exists; `cosmic todos show " .. todo.title ..
+      "`, and `cosmic todos seen` adds a sighting to it" }
   local ok, why = db:transact(function(): (true) | (nil, Failure)
     local clash, trouble = db:rows("SELECT id FROM todo WHERE title = ?1", { todo.title })
     if clash == nil then return nil, Failure.new(tostring(trouble)) end
-    if clash[1] ~= nil then
-      result.problems = { "--title " .. todo.title .. " exists; `cosmic todos show " .. todo.title ..
-          "`, and `cosmic todos seen` adds a sighting to it" }
+    -- Another run may have logged the title since this one read the items. Not Fs.write_new: where a file system takes
+    -- no link, a reader could meet its file half written.
+    local there, unread = Fs.status(Todos.items(dir) .. "/" .. todo.title .. ".json")
+    if there == nil then return nil, unread end
+    if clash[1] ~= nil or there.exists then
+      result.problems = exists
       return true
     end
     local similar, bad = Todos.similar(db, todo, Todos.SAME, 5)
@@ -1014,21 +1022,24 @@ end
 --- @param db the database
 --- @param dir the log's folder
 --- @param title the item's title
+--- @param old the key it holds; nothing is changed where another run gave it another since, or it is done or dropped
 --- @param key the key of the TODO it tracks now
-function Todos.relink(db: Sqlite.Handle, dir: string, title: string, key: string): (integer) | (nil, Failure)
+function Todos.relink(db: Sqlite.Handle, dir: string, title: string, old: string, key: string): (integer) | (nil, Failure)
   local there, unread = current(db, dir, title)
   if there == nil then return nil, unread end
   if not there then return 0 end
   local found, trouble = Todos.find(db, title)
   if found == nil then return nil, trouble end
   local todo = found[1]!
+  if todo.code_ref ~= old or old == key or todo.done_at ~= nil or todo.dropped_at ~= nil then
+    return 0
+  end
   local check = todo.check_how
   local was, now = check:match("^the TODO at (%S+) is gone"), key:match("^(.-)#")
   if was ~= nil and now ~= nil and check == Todos.promoted_check(was) then
     check = Todos.promoted_check(now)
   end
-  local ok, why = db:run("UPDATE todo SET code_ref = ?2, check_how = ?3 WHERE title = ?1 AND code_ref IS NOT NULL " ..
-      "AND code_ref != ?2", { title, key, check })
+  local ok, why = db:run("UPDATE todo SET code_ref = ?2, check_how = ?3 WHERE title = ?1", { title, key, check })
   if not ok then return nil, why end
   local count = db:changes()
   if count == 1 then

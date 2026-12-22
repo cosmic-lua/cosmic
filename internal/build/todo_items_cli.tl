@@ -413,14 +413,16 @@ local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relin
       local followed = at.state == "moved" or at.state == "changed"
       if live and followed and relink and at_row ~= nil and tracked[at_row.key] ~= true and
           claimed[at_row.key] ~= true then
-        local moved, moved_why = Todos.relink(db, dir, todo.title, at_row.key)
+        local moved, moved_why = Todos.relink(db, dir, todo.title, key, at_row.key)
         if moved == nil then
           log:complain(tostring(moved_why))
           return Flags.FAILED
         end
         tracked[at_row.key] = true
         claimed[at_row.key] = true
-        print(todo.title .. " [" .. state .. "]: relinked " .. key .. " to " .. at_row.key .. " at line " .. tostring(at_row.line))
+        if moved > 0 then
+          print(todo.title .. " [" .. state .. "]: relinked " .. key .. " to " .. at_row.key .. " at line " .. tostring(at_row.line))
+        end
       elseif live and at.state ~= "present" then
         drift = drift + 1
         local row = at.row
@@ -717,7 +719,12 @@ local commands: {string:Flags.Command} = {
       local db = open(got)
       if db == nil then return Flags.FAILED end
       local found, why = Todos.list(db, got.values["--kind"] or "all", got.values["--state"] or "open", got.values["--area"])
+      local every, every_why = Todos.list(db, "all", "all", nil)
       local _, _ = db:close()
+      if every == nil then
+        log:complain(tostring(every_why))
+        return Flags.FAILED
+      end
       if found == nil then
         log:complain(tostring(why))
         return Flags.FAILED
@@ -763,7 +770,16 @@ local commands: {string:Flags.Command} = {
             gone[todo.title] = missing
           end
         end
-        if #found > 0 and looked.found ~= true then
+        -- The items asked for may all name files that are gone: every item tells whether this is their tree.
+        for _, item in ipairs(every) do
+          if looked.found == true then break end
+          local _, look_why = Checks.gone(looked, item.check_how)
+          if look_why ~= nil then
+            log:complain(tostring(look_why))
+            return Flags.FAILED
+          end
+        end
+        if looked.named == true and looked.found ~= true then
           log:complain("no check names a file that " .. root .. " has: run it in the checkout the items are about")
           return Flags.FAILED
         end
@@ -1461,14 +1477,14 @@ local commands: {string:Flags.Command} = {
         log:complain(target .. " is already tracked by " .. other)
         return Flags.UNDONE
       end
-      local moved, moved_why = Todos.relink(db, dir_of(got), title, target)
+      local moved, moved_why = Todos.relink(db, dir_of(got), title, old, target)
       local _, _ = db:close()
       if moved == nil then
         log:complain(tostring(moved_why))
         return Flags.FAILED
       end
       if moved == 0 then
-        log:complain(title .. " already follows " .. target)
+        log:complain(title .. " already follows " .. target .. ", is closed, or was relinked meanwhile")
         return Flags.UNDONE
       end
       print("relinked " .. title .. " from " .. old .. " to " .. target)

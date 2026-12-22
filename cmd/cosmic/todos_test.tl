@@ -132,7 +132,7 @@ local function test_a_markdown_bullet_ends_at_the_next()
   }))
   assert(#found == 1 and found[1].text == "a." and found[1].last == 3, "found " .. tostring(#found))
   -- A block comment's own lines need no `*` for a TODO in it to carry on.
-  local block = todo_scan.scan(text({ "int x; /* An overview.", "   It goes on.", "", " * TODO: one", " * two", " */" }))
+  local block = todo_scan.scan(text({ "int x;/* An overview.", "   It goes on.", "", " * TODO: one", " * two", " */" }))
   assert(#block == 1 and block[1].text == "one two", "found " .. tostring(#block))
 end
 
