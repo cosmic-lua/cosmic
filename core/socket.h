@@ -326,13 +326,14 @@ COSMIC_SYSCALL(recvfds, 2);
 COSMIC_SYSCALL(peer, 1);
 
 /*
- * --- The user that owns the far end of a connected stream socket: over a unix socket the peer's credentials (SO_PEERCRED on Linux, getpeereid on macOS); over TCP, the owner of the socket of this host at the far end, found in the kernel's table of connections (/proc/self/net/tcp and tcp6 on Linux, the sysctl net.inet.tcp.pcblist_n on macOS), whose owner is the user that made the listener that accepted it. It fails ESRCH where no socket of this host is the far end (a peer elsewhere, or one gone), ENOTCONN for a socket that is not connected, EAFNOSUPPORT for one that is neither IPv4, IPv6 nor unix, and ENOSYS on a system with no such table.
+ * --- The user that owns the far end of a connected stream socket: over a unix socket the peer's credentials (SO_PEERCRED on Linux, getpeereid on macOS); over TCP, the owner of the socket of this host at the far end, found in the kernel's table of connections (/proc/self/net/tcp and tcp6 on Linux, the sysctl net.inet.tcp.pcblist_n on macOS), or, for one not yet accepted, the owner of its listener. It fails ESRCH where no socket of this host is the far end (a peer elsewhere, or one gone: on Linux one its process has closed, unless the table still names a user other than root for it), ENOTCONN for a socket that is not connected, EAFNOSUPPORT for one that is neither IPv4, IPv6 nor unix, and ENOSYS on a system with no such table.
  * ---@param fd integer the connected descriptor
+ * ---@param dialed boolean whether this end made the connection: only then can the far end be one yet to be accepted
  * ---@return integer|nil uid the user id, or nil on failure
  * ---@return string error what went wrong, when uid is nil
  * ---@return integer errno the error number, when uid is nil
  */
-COSMIC_SYSCALL(peer_user, 1);
+COSMIC_SYSCALL(peer_user, 2);
 
 /*
  * --- Whether the far end of a connected stream socket has gone: it has ended what it sends (closed, or shut its writing down) or the connection has failed (reset). Bytes it sent before its end, still unread, do not hide the end; bytes with no end after them say it is there. It reads nothing, waits for nothing and sends nothing. A descriptor that is no stream socket, or one the system cannot ask about, is gone: true unless the peer is plainly there.

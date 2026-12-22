@@ -44,6 +44,7 @@ local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
+local JsonApi = require("internal.cosmic.json_api")
 local Key = require("cosmic.key")
 local Url = require("cosmic.url")
 
@@ -351,54 +352,23 @@ local function said(response: Http.Body): string
   return "status " .. tostring(response.status) .. ", " .. table.concat(parts, ": ")
 end
 
---- `text` with each `secret` in it cut out.
-local function scrub(text: string, secret: string): string
-  local parts: mut {string} = {}
-  local from = 1
-  while true do
-    local at, to = text:find(secret, from, true)
-    if at == nil or to == nil then break end
-    parts[#parts + 1] = text:sub(from, at - 1) .. "<token>"
-    from = to + 1
-  end
-  parts[#parts + 1] = text:sub(from)
-  return table.concat(parts)
-end
-
 local function repo_path(repo: Github.Repository): string
   return "/repos/" .. repo.owner .. "/" .. repo.name
 end
 
---- The headers of a request to the API with `authorization` (none when
---- nil), asking for `accept`.
-local function api_headers(authorization: string?, accept: string): mut {string:string}
-  local headers: mut {string:string} = {
-    Accept = accept,
-    ["X-GitHub-Api-Version"] = "2022-11-28",
-    ["User-Agent"] = "cosmic",
-  }
-  if authorization ~= nil then headers["Authorization"] = authorization end
-  return headers
-end
-
---- The Authorization of a request with `token`: none for `""`.
-local function bearer(token: string): string?
-  if token == "" then return nil end
-  return "Bearer " .. token
-end
-
---- `why`, a transport's error, with `authorization`'s credential cut out.
-local function scrubbed(why: Failure, authorization: string?): string
-  if authorization == nil then return tostring(why) end
-  local secret = authorization:match("^%S+ (.+)$") or authorization
-  return scrub(tostring(why), secret)
-end
-
 --- A refusal of `label` (`GET /repos/o/n`) for `response`'s status,
 --- its code that status, so a caller can tell a 404 from a 403.
-local function refused(label: string, response: Http.Body): (nil, Failure)
-  return nil, Failure.coded("github: " .. label .. ": " .. said(response), response.status)
+local function refusal(label: string, response: Http.Body): Failure
+  return Failure.coded("github: " .. label .. ": " .. said(response), response.status)
 end
+
+--- [`refusal`] as a call's answer.
+local function refused(label: string, response: Http.Body): (nil, Failure)
+  return nil, refusal(label, response)
+end
+
+--- The version of the REST API each request asks for.
+local VERSION <const> = "2022-11-28"
 
 --- The most bytes of an API reply read where `Options.max_bytes` is nil.
 local API_MOST <const> = 8 * 1024 * 1024
@@ -406,26 +376,24 @@ local API_MOST <const> = 8 * 1024 * 1024
 -- TODO: take strict post-quantum TLS with GitHub by default once api.github.com and its asset hosts offer a hybrid
 -- ML-KEM key exchange.
 --- How GitHub answered `method` on `url`, with `text` as the body of
---- type `content_type`: any status. Never follows a redirect, so the
---- token goes to `url`'s origin alone. `label` names it in an error.
-local function send_bytes(method: string, url: string, label: string, authorization: string?, text: string?,
-                          content_type: string, opts: Github.Options): (Http.Body) | (nil, Failure)
-  local request: Github.Request = opts.request or Http.request
-  local headers: mut {string:string} = api_headers(authorization, "application/vnd.github+json")
-  if text ~= nil then headers["Content-Type"] = content_type end
-  local how: Http.RequestOptions = { headers = headers, timeout_ns = opts.timeout_ns, body = text, follow = false,
-    classical = opts.classical ~= false, max_bytes = opts.max_bytes or API_MOST }
-  local response, trouble = request(method, url, how)
-  if response == nil then
-    return refuse(method .. " " .. label .. ": " .. scrubbed(assert(trouble), authorization))
-  end
-  return response
+--- type `content_type` and `token` (none for `""`): a failure where its
+--- status is not one of `want` (any when nil). Never follows a redirect,
+--- so the token goes to `url`'s origin alone. `label` names it in an
+--- error.
+local function send_bytes(method: string, url: string, label: string, token: string, text: string?,
+                          content_type: string, opts: Github.Options, want?: {integer}): (Http.Body) | (nil, Failure)
+  return JsonApi.send({
+    module = "github", method = method, url = url, label = label, token = token,
+    accept = "application/vnd.github+json", headers = { ["X-GitHub-Api-Version"] = VERSION },
+    body = text, content_type = content_type, timeout_ns = opts.timeout_ns, request = opts.request,
+    classical = opts.classical ~= false, max_bytes = opts.max_bytes or API_MOST, want = want, refused = refusal,
+  })
 end
 
 --- How GitHub answered `method` on `path` under the API's root, with
---- `body` as JSON: any status. Never follows a redirect.
-local function send(method: string, path: string, authorization: string?, body: Json.Value?,
-                    opts: Github.Options): (Http.Body) | (nil, Failure)
+--- `body` as JSON, as [`send_bytes`] does.
+local function send(method: string, path: string, token: string, body: Json.Value?, opts: Github.Options,
+                    want?: {integer}): (Http.Body) | (nil, Failure)
   local text: string? = nil
   if body ~= nil then
     local encoded, etrouble = Json.encode(body)
@@ -433,38 +401,23 @@ local function send(method: string, path: string, authorization: string?, body: 
     text = encoded
   end
   local root = ((opts.api or API):gsub("/+$", ""))
-  return send_bytes(method, root .. path, path, authorization, text, "application/json", opts)
+  return send_bytes(method, root .. path, path, token, text, "application/json", opts, want)
 end
 
---- What GitHub returned for `method` on `path`, any JSON value, or a
---- failure when its status is not `want`.
-local function call_value(method: string, path: string, authorization: string?, body: Json.Value?, want: integer,
+--- What GitHub returned for `method` on `path`, any JSON value (`{}` for
+--- an empty body), or a failure when its status is not `want`.
+local function call_value(method: string, path: string, token: string, body: Json.Value?, want: integer,
                           opts: Github.Options): (Json.Value) | (nil, Failure)
-  local response, trouble = send(method, path, authorization, body, opts)
+  local response, trouble = send(method, path, token, body, opts, { want })
   if response == nil then return nil, trouble end
-  if response.status ~= want then return refused(method .. " " .. path, response) end
-  local value, bad = Json.decode(response.body)
-  if value == nil then
-    return refuse(method .. " " .. path .. ": the reply is not JSON: " .. tostring(bad))
-  end
-  return value
+  return JsonApi.value("github", method .. " " .. path, response)
 end
 
-local function call(method: string, path: string, authorization: string?, body: Json.Value?, want: integer,
+local function call(method: string, path: string, token: string, body: Json.Value?, want: integer,
                     opts: Github.Options): ({string: Json.Value}) | (nil, Failure)
-  if want == 204 then
-    local response, trouble = send(method, path, authorization, body, opts)
-    if response == nil then return nil, trouble end
-    if response.status ~= 204 then return refused(method .. " " .. path, response) end
-    return {}
-  end
-  local value, trouble = call_value(method, path, authorization, body, want, opts)
+  local value, trouble = call_value(method, path, token, body, want, opts)
   if value == nil then return nil, trouble end
-  local object = Json.object_of(value)
-  if object == nil then
-    return refuse(method .. " " .. path .. ": the reply is not a JSON object")
-  end
-  return object
+  return JsonApi.object("github", method .. " " .. path, value)
 end
 
 --- Whether `path` has a `.` or `..` segment before its query, which
@@ -479,7 +432,7 @@ local function dotted(path: string): boolean
 end
 
 --- Sends `method` to `path` under the API's root (`/user`) with `token`
---- (none for `""`): the reply's JSON object, `{}` where `want` is 204.
+--- (none for `""`): the reply's JSON object, `{}` for a 204.
 --- A status but `want` (200) fails, the failure's `code` the status. A
 --- path that does not start with `/`, or has a `.` or `..` segment, fails.
 function Github.api(method: string, path: string, token: string, opts: Github.Options,
@@ -487,7 +440,7 @@ function Github.api(method: string, path: string, token: string, opts: Github.Op
   if path:sub(1, 1) ~= "/" or dotted(path) then
     return refuse("a path under the API's root, not " .. path)
   end
-  return call(method, path, bearer(token), nil, want or 200, opts)
+  return call(method, path, token, nil, want or 200, opts)
 end
 
 --- An installation token of `app` for `repo` alone, with `permissions`
@@ -498,8 +451,7 @@ function Github.installation_token(app: Github.App, repo: Github.Repository, per
   local opts = on_host(given, repo)
   local jwt, jtrouble = Github.app_jwt(app)
   if jwt == nil then return nil, jtrouble end
-  local as_app = "Bearer " .. jwt
-  local found, ftrouble = call("GET", repo_path(repo) .. "/installation", as_app, nil, 200, opts)
+  local found, ftrouble = call("GET", repo_path(repo) .. "/installation", jwt, nil, 200, opts)
   if found == nil then return nil, ftrouble end
   local id = Json.integer_of(found["id"])
   if id == nil then
@@ -509,7 +461,7 @@ function Github.installation_token(app: Github.App, repo: Github.Repository, per
   for k, v in pairs(permissions or { contents = "write", pull_requests = "write" }) do
     grant[k] = v
   end
-  local made, mtrouble = call("POST", "/app/installations/" .. tostring(id) .. "/access_tokens", as_app, {
+  local made, mtrouble = call("POST", "/app/installations/" .. tostring(id) .. "/access_tokens", jwt, {
     repositories = Json.array({ repo.name }), permissions = grant,
   }, 201, opts)
   if made == nil then return nil, mtrouble end
@@ -529,7 +481,7 @@ function Github.create_pull(token: string, repo: Github.Repository, pull: Github
   local request: mut {string: Json.Value} = { title = pull.title, head = pull.head, base = pull.base,
     draft = pull.draft == true }
   if pull.body ~= nil then request["body"] = pull.body end
-  local made, trouble = call("POST", repo_path(repo) .. "/pulls", "Bearer " .. token, request, 201, opts)
+  local made, trouble = call("POST", repo_path(repo) .. "/pulls", token, request, 201, opts)
   if made == nil then return nil, trouble end
   local number, url = Json.integer_of(made["number"]), Json.string_of(made["html_url"])
   if number == nil or url == nil then
@@ -555,7 +507,7 @@ function Github.comment(token: string, repo: Github.Repository, number: integer,
                         given: Github.Options): (Github.Comment) | (nil, Failure)
   local opts = on_host(given, repo)
   local made, trouble = call("POST", repo_path(repo) .. "/issues/" .. tostring(number) .. "/comments",
-    "Bearer " .. token, { body = body }, 201, opts)
+    token, { body = body }, 201, opts)
   if made == nil then return nil, trouble end
   local comment = comment_of(made)
   if comment == nil then
@@ -571,7 +523,7 @@ function Github.comments(token: string, repo: Github.Repository, number: integer
                          given: Github.Options): ({Github.Comment}) | (nil, Failure)
   local opts = on_host(given, repo)
   local got, trouble = call_value("GET", repo_path(repo) .. "/issues/" .. tostring(number) .. "/comments?per_page=100",
-    "Bearer " .. token, nil, 200, opts)
+    token, nil, 200, opts)
   if got == nil then return nil, trouble end
   local listed = Json.array_of(got)
   if listed == nil then return refuse("the comments reply is not a list") end
@@ -589,7 +541,7 @@ end
 function Github.pull_state(token: string, repo: Github.Repository, number: integer,
                            given: Github.Options): (Github.PullState) | (nil, Failure)
   local opts = on_host(given, repo)
-  local got, trouble = call("GET", repo_path(repo) .. "/pulls/" .. tostring(number), "Bearer " .. token, nil, 200, opts)
+  local got, trouble = call("GET", repo_path(repo) .. "/pulls/" .. tostring(number), token, nil, 200, opts)
   if got == nil then return nil, trouble end
   local head = Json.object_of(got["head"]) or {}
   local base = Json.object_of(got["base"]) or {}
@@ -600,7 +552,7 @@ function Github.pull_state(token: string, repo: Github.Repository, number: integ
     return refuse("the pull request reply lacks title, state, html_url, head or base")
   end
   local runs, rtrouble = call("GET", repo_path(repo) .. "/commits/" .. head_sha .. "/check-runs?per_page=100",
-    "Bearer " .. token, nil, 200, opts)
+    token, nil, 200, opts)
   local checks: mut {Github.Check}? = nil
   local listed = if runs ~= nil then Json.array_of(runs["check_runs"]) else nil end
   if runs ~= nil and listed == nil then
@@ -634,7 +586,7 @@ function Github.get(token: string, repo: Github.Repository, path: string,
   if path:sub(1, 1) == "/" or dotted(path) then
     return refuse("a path under the repository, not " .. path)
   end
-  return call_value("GET", repo_path(repo) .. "/" .. path, bearer(token), nil, 200, on_host(given, repo))
+  return call_value("GET", repo_path(repo) .. "/" .. path, token, nil, 200, on_host(given, repo))
 end
 
 --- The asset GitHub sent, or nil and the field it lacks.
@@ -676,12 +628,12 @@ end
 local function release_at(token: string, repo: Github.Repository, path: string,
                           opts: Github.Options): (Github.Release | false) | (nil, Failure)
   local label = "GET " .. repo_path(repo) .. path
-  local response, trouble = send("GET", repo_path(repo) .. path, bearer(token), nil, opts)
+  local response, trouble = send("GET", repo_path(repo) .. path, token, nil, opts)
   if response == nil then return nil, trouble end
   if response.status == 404 then return false end
   if response.status ~= 200 then return refused(label, response) end
-  local value, bad = Json.decode(response.body)
-  if value == nil then return refuse(label .. ": the reply is not JSON: " .. tostring(bad)) end
+  local value, bad = JsonApi.value("github", label, response)
+  if value == nil then return nil, bad end
   local release, why = release_of(value)
   if release == nil then return refuse(label .. ": " .. why) end
   return release
@@ -716,13 +668,16 @@ local function asset_url(repo: Github.Repository, asset: Github.Asset, opts: Git
   return root .. repo_path(repo) .. "/releases/assets/" .. tostring(asset.id)
 end
 
---- The options of asking for an asset's bytes with `authorization`: the
---- API's one redirect followed, to https only. [`Http`] drops the
---- Authorization on a redirect to another origin, which GitHub's blob
---- store is, so the token never reaches it.
-local function asking_bytes(authorization: string?, opts: Github.Options): Http.RequestOptions
-  return { headers = api_headers(authorization, "application/octet-stream"), timeout_ns = opts.timeout_ns,
-    follow = true, max_redirects = 1, redirect_protocols = { "https" }, classical = opts.classical ~= false }
+--- The options of asking for an asset's bytes with `token` (none for
+--- `""`): the API's one redirect followed, to https only. [`Http`] drops
+--- the Authorization on a redirect to another origin, which GitHub's
+--- blob store is, so the token never reaches it.
+local function asking_bytes(token: string, opts: Github.Options): Http.RequestOptions
+  local headers: mut {string:string} = { Accept = "application/octet-stream", ["X-GitHub-Api-Version"] = VERSION,
+    ["User-Agent"] = "cosmic" }
+  if token ~= "" then headers["Authorization"] = "Bearer " .. token end
+  return { headers = headers, timeout_ns = opts.timeout_ns, follow = true, max_redirects = 1,
+    redirect_protocols = { "https" }, classical = opts.classical ~= false }
 end
 
 --- Downloads `asset` of `repo` to `path`, with `token` (`""` for a
@@ -738,8 +693,7 @@ function Github.download_asset(token: string, repo: Github.Repository, asset: Gi
     return refuse(asset.name .. ": its upload has not finished")
   end
   local opts = on_host(given, repo)
-  local authorization = bearer(token)
-  local how = asking_bytes(authorization, opts)
+  local how = asking_bytes(token, opts)
   local download_opts: Http.DownloadOptions = { headers = how.headers, timeout_ns = how.timeout_ns, follow = how.follow,
     max_redirects = how.max_redirects, redirect_protocols = how.redirect_protocols, classical = how.classical,
     digests = if sha256 ~= nil then { ["sha256"] = sha256 } else nil end }
@@ -756,7 +710,7 @@ function Github.download_asset(token: string, repo: Github.Repository, asset: Gi
   if failure.kind == "library" and status ~= nil then
     return nil, Failure.coded("github: " .. label .. ": HTTP " .. tostring(status), status)
   end
-  return refuse(label .. ": " .. scrubbed(failure, authorization))
+  return refuse(label .. ": " .. JsonApi.scrub(tostring(failure), token))
 end
 
 --- The most bytes [`Github.asset_bytes`] reads when not told: 1 MiB.
@@ -768,13 +722,12 @@ local SMALL <const> = 1024 * 1024
 function Github.asset_bytes(token: string, repo: Github.Repository, asset: Github.Asset,
                             given: Github.Options, max_bytes?: integer): (string) | (nil, Failure)
   local opts = on_host(given, repo)
-  local authorization = bearer(token)
-  local how = asking_bytes(authorization, opts)
+  local how = asking_bytes(token, opts)
   local request: Github.Request = opts.request or Http.request
   local label = "GET " .. repo_path(repo) .. "/releases/assets/" .. tostring(asset.id) .. " (" .. asset.name .. ")"
   local response, trouble = request("GET", asset_url(repo, asset, opts), { ...how, max_bytes = max_bytes or SMALL })
   if response == nil then
-    return refuse(label .. ": " .. scrubbed(assert(trouble), authorization))
+    return refuse(label .. ": " .. JsonApi.scrub(tostring(trouble), token))
   end
   if response.status ~= 200 then return refused(label, response) end
   return response.body
@@ -791,7 +744,7 @@ function Github.create_release(token: string, repo: Github.Repository, new: Gith
   if new.name ~= nil then request["name"] = new.name end
   if new.body ~= nil then request["body"] = new.body end
   local path = repo_path(repo) .. "/releases"
-  local made, trouble = call_value("POST", path, bearer(token), request, 201, on_host(given, repo))
+  local made, trouble = call_value("POST", path, token, request, 201, on_host(given, repo))
   if made == nil then return nil, trouble end
   local release, why = release_of(made)
   if release == nil then return refuse("POST " .. path .. ": " .. why) end
@@ -804,7 +757,7 @@ end
 function Github.publish_release(token: string, repo: Github.Repository, release: Github.Release,
                                 given: Github.Options): (Github.Release) | (nil, Failure)
   local path = repo_path(repo) .. "/releases/" .. tostring(release.id)
-  local made, trouble = call_value("PATCH", path, bearer(token), { draft = false }, 200, on_host(given, repo))
+  local made, trouble = call_value("PATCH", path, token, { draft = false }, 200, on_host(given, repo))
   if made == nil then return nil, trouble end
   local published, why = release_of(made)
   if published == nil then return refuse("PATCH " .. path .. ": " .. why) end
@@ -850,7 +803,7 @@ function Github.upload_asset(token: string, repo: Github.Repository, release: Gi
   if uploads == nil then return nil, utrouble end
   local url = uploads .. path .. "?name=" .. Url.escape(name)
   local label = path .. " (" .. name .. ")"
-  local response, trouble = send_bytes("POST", url, label, bearer(token), bytes,
+  local response, trouble = send_bytes("POST", url, label, token, bytes,
     content_type or "application/octet-stream", opts)
   if response == nil then return nil, trouble end
   if response.status ~= 201 then
@@ -860,10 +813,8 @@ function Github.upload_asset(token: string, repo: Github.Repository, release: Gi
     end
     return failed, why
   end
-  local value, bad = Json.decode(response.body)
-  if value == nil then
-    return refuse("POST " .. label .. ": the reply is not JSON: " .. tostring(bad))
-  end
+  local value, bad = JsonApi.value("github", "POST " .. label, response)
+  if value == nil then return nil, bad end
   local asset, why = asset_of(value)
   if asset == nil then return refuse("POST " .. label .. ": " .. why) end
   return asset
@@ -873,7 +824,7 @@ end
 function Github.delete_asset(token: string, repo: Github.Repository, asset: Github.Asset,
                              given: Github.Options): (true) | (nil, Failure)
   local path = repo_path(repo) .. "/releases/assets/" .. tostring(asset.id)
-  local response, trouble = send("DELETE", path, bearer(token), nil, on_host(given, repo))
+  local response, trouble = send("DELETE", path, token, nil, on_host(given, repo))
   if response == nil then return nil, trouble end
   if response.status ~= 204 then
     return refused("DELETE " .. path .. " (" .. asset.name .. ")", response)

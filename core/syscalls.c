@@ -834,11 +834,59 @@ size_t checked_argv (lua_State *L, int index, int arg) {
 /* Raises unless the pair `lua_next` left on top of the stack, from the
  * environment table of argument `arg`, is a plain string name, nonempty
  * and without '=', and a plain string value. */
-void checked_variable (lua_State *L, int arg) {
+static void checked_variable (lua_State *L, int arg) {
   const char *name = plain_string(L, -2, arg, "environment name");
   plain_string(L, -1, arg, "environment value");
   if (*name == '\0' || strchr(name, '=') != NULL)
     luaL_argerror(L, arg, "environment name is empty or contains '='");
+}
+
+int exec_arrays (lua_State *L, int argv_index, size_t argc, int env_index, int env_arg,
+                 char ***argv, char ***envp) {
+  *argv = NULL;
+  *envp = NULL;
+  /* Each "NAME=value" entry is built by concatenation and kept in a
+   * table left on the stack, which is what keeps its bytes alive; the
+   * key itself is left exactly as lua_next needs it. Everything that can
+   * raise is done here, before either array is allocated. */
+  lua_Integer envc = 0;
+  int entries = 0;
+  if (!lua_isnoneornil(L, env_index)) {
+    lua_newtable(L);
+    entries = lua_gettop(L);
+    lua_pushnil(L);
+    while (lua_next(L, env_index) != 0) {
+      checked_variable(L, env_arg);
+      lua_pushvalue(L, -2);
+      lua_pushliteral(L, "=");
+      lua_pushvalue(L, -3);
+      lua_concat(L, 3);
+      lua_rawseti(L, entries, ++envc);
+      lua_pop(L, 1);
+    }
+  }
+  char **made = cosmic_calloc(argc + 1, sizeof *made);
+  if (made == NULL) return ENOMEM;
+  if (entries != 0) {
+    char **environment = cosmic_calloc((size_t)envc + 1, sizeof *environment);
+    if (environment == NULL) {
+      cosmic_free(made);
+      return ENOMEM;
+    }
+    for (lua_Integer i = 1; i <= envc; i++) {
+      lua_rawgeti(L, entries, i);
+      environment[i - 1] = (char *)lua_tostring(L, -1);
+      lua_pop(L, 1);
+    }
+    *envp = environment;
+  }
+  for (size_t i = 1; i <= argc; i++) {
+    lua_rawgeti(L, argv_index, (lua_Integer)i);
+    made[i - 1] = (char *)lua_tostring(L, -1);
+    lua_pop(L, 1);
+  }
+  *argv = made;
+  return 0;
 }
 
 /* Whether cosmic itself set SIGPIPE to be ignored, so that a program it
@@ -860,42 +908,13 @@ COSMIC_SYSCALL(execve, 3) {
 
   size_t count = checked_argv(L, 2, 2);
 
-  /* Each "NAME=value" entry is built by concatenation and kept in a
-   * table on the stack, which is what keeps its bytes alive; the key
-   * itself is left exactly as lua_next needs it. */
-  lua_newtable(L);
-  int entries = lua_gettop(L);
-  lua_Integer variables = 0;
-  lua_pushnil(L);
-  while (lua_next(L, 3) != 0) {
-    checked_variable(L, 3);
-    lua_pushvalue(L, -2);
-    lua_pushliteral(L, "=");
-    lua_pushvalue(L, -3);
-    lua_concat(L, 3);
-    lua_rawseti(L, entries, ++variables);
-    lua_pop(L, 1);
-  }
-
   struct cosmic_guard *argv_guard = cosmic_guard_push(L, cosmic_free);
   struct cosmic_guard *envp_guard = cosmic_guard_push(L, cosmic_free);
-  char **argv = cosmic_calloc(count + 1, sizeof *argv);
+  char **argv, **envp;
+  int failed = exec_arrays(L, 2, count, 3, 3, &argv, &envp);
   argv_guard->resource = argv;
-  char **envp = cosmic_calloc((size_t)variables + 1, sizeof *envp);
   envp_guard->resource = envp;
-  if (argv == NULL || envp == NULL) {
-    return cosmic_fail_effect(L, ENOMEM);
-  }
-  for (size_t i = 1; i <= count; i++) {
-    lua_rawgeti(L, 2, (lua_Integer)i);
-    argv[i - 1] = (char *)lua_tostring(L, -1);
-    lua_pop(L, 1);
-  }
-  for (lua_Integer i = 1; i <= variables; i++) {
-    lua_rawgeti(L, entries, i);
-    envp[i - 1] = (char *)lua_tostring(L, -1);
-    lua_pop(L, 1);
-  }
+  if (failed != 0) return cosmic_fail_effect(L, failed);
 
   /* The program this process becomes starts with SIGPIPE at its
    * default, as a spawned child does; ignored again if the exec fails. */

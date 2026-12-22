@@ -128,16 +128,9 @@ end
 local function test_a_confined_process_has_somewhere_to_write(tmp: string)
   local probe = probe_in(tmp)
   local own = tmp .. "/own"
-  assert(Fs.mkdirs(own .. "/hidden"))
-  -- TODO: probe a directory outside `own`, as the test below does, once
-  -- the third case passes so: `own`'s `hidden` is the process's own to
-  -- see, so this always skips, and with the probe outside `own` the third
-  -- case sees TMPDIR=<tmp>/inherited kept, not replaced by `own`, though
-  -- `inherited` lies outside `own` (internal/build/confine.tl's TMPDIR rule). The
-  -- start itself writes in TMPDIR, so `inherited` cannot simply be the root.
-  if sees(probe, own, own .. "/hidden") then
-    Test.skip("the probe sees own's hidden directory, which is the process's own: see the TODO above")
-  end
+  assert(Fs.mkdirs(own))
+  assert(Fs.mkdirs(tmp .. "/hidden"))
+  if sees(probe, own, tmp .. "/hidden") then Test.skip("the kernel confines none") end
   local chosen = own .. "/chosen"
   local inherited = tmp .. "/inherited"
   assert(Fs.mkdirs(inherited))
@@ -162,12 +155,13 @@ local function test_a_confined_process_has_somewhere_to_write(tmp: string)
   assert(said[4] == "x\nTMPDIR=" .. own .. "\n", said[4])
 end
 
---- A confined process is given the portable cache its environment
---- names by where that leads, which its root holds, not through a link
---- its root does not: a launcher there would find no cache and end, and
---- could not make one. One not made yet is named by where its parent
---- leads, and one named without a link is kept as named.
-local function test_a_confined_process_has_its_portable_cache_by_where_it_leads(tmp: string)
+--- A confined process given a path through a link has each link on it
+--- where the host has it, so the portable cache its environment names
+--- through a link above it is the directory there, as a launcher, which
+--- refuses a link at its cache, asks: the name is kept as given. One not
+--- made yet is made where its name leads, and one named without a link is
+--- kept as named.
+local function test_a_confined_process_has_its_portable_cache_through_the_hosts_links(tmp: string)
   local probe = probe_in(tmp)
   local own = tmp .. "/own"
   local real = own .. "/real/cache"
@@ -177,10 +171,11 @@ local function test_a_confined_process_has_its_portable_cache_by_where_it_leads(
   assert(Fs.write(real .. "/core", "core"))
   assert(Fs.symlink(own .. "/real", tmp .. "/linked"))
   local resolved = assert(sys.realpath(real))
+  local linked = tmp .. "/linked/cache"
   local said: mut {string} = {}
   local ran = confine.call(function() -- checked: not_assignable
-    confine.confine({ reads = { real .. "/core", probe } })
-    for _, cache in ipairs({ tmp .. "/linked/cache", resolved, tmp .. "/linked/fresh/cache" }) do
+    confine.confine({ reads = { linked .. "/core", probe } })
+    for _, cache in ipairs({ linked, resolved, tmp .. "/linked/fresh/cache" }) do
       local r = assert(Child.run({ probe, "cache-dir" },
         { timeout_ns = Child.FOREVER, env = { COSMIC_PORTABLE_CACHE = cache }, stdout = "capture" }))
       table.insert(said, assert(r.stdout))
@@ -188,10 +183,10 @@ local function test_a_confined_process_has_its_portable_cache_by_where_it_leads(
     confine.confine(nil)
   end, nil, { own })
   assert(ran.ok, tostring(ran.produced))
-  assert(said[1] == "core\n" .. resolved .. "\n", said[1])
-  assert(said[2] == "core\n" .. resolved .. "\n", said[2])
+  assert(said[1] == "core\n" .. linked .. "\ndir\n", said[1])
+  assert(said[2] == "core\n" .. resolved .. "\ndir\n", said[2])
+  assert(said[3] == tmp .. "/linked/fresh/cache\ndir\n", said[3])
   local fresh = assert(sys.realpath(own .. "/real")) .. "/fresh/cache"
-  assert(said[3] == fresh .. "\n", said[3])
   assert(assert(Fs.status(fresh)).is_dir, "the launcher's cache is made where its name leads")
 end
 

@@ -4,6 +4,7 @@
 
 local Channel = require("cosmic.channel")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Html = require("cosmic.html")
 local Net = require("cosmic.net")
@@ -11,6 +12,7 @@ local Poll = require("cosmic.poll")
 local Sse = require("cosmic.web.sse")
 local Test = require("cosmic.test")
 local Web = require("cosmic.web")
+local WebSocket = require("cosmic.http.websocket")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -565,6 +567,62 @@ local function test_one_client_holds_at_most_its_share_of_the_streams()
     assert(until_true(function(): boolean return app.stream_count == 2 end))
     assert(other.status == 200 and v4.status == 200)
     assert(from("2001:db8::2").status == 200, "a closed stream frees its client's slot")
+  end)
+end
+
+--- WebSockets hold connections as event streams do, and count with them.
+local function test_a_client_s_websockets_count_with_its_streams()
+  local hub = Sse.new_hub({})
+  --- The status of each reply as the app's middleware sees it.
+  local seen: mut {integer} = {}
+  local function noting(handler: Web.Handler): Web.Handler
+    return function(req: Web.Request): Web.Response
+      local reply = handler(req)
+      seen[#seen + 1] = reply.status
+      return reply
+    end
+  end
+  local app = Web.app({ max_streams = 3, max_streams_per_client = 1, trusted_proxy = { "loopback" },
+    middleware = { noting }, routes = {
+      Web.get("/events", function(req: Web.Request): Web.Response
+        return Sse.EventStream(req, assert(hub:subscribe({ "t" })))
+      end),
+      Web.get("/ws", function(req: Web.Request): Web.Response
+        return WebSocket.accept(req.raw, function(ws: WebSocket.Socket)
+          local _, _ = ws:receive()
+        end)
+      end),
+    } })
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local feeds: mut {Feed} = {}
+    -- Open, a socket would hold the stop until the server gave up on its close.
+    local _closing <close> = Defer.new(function()
+      for _, feed in ipairs(feeds) do
+        local _, _ = feed.conn:close()
+      end
+    end)
+    local function from(address: string, path: string): Feed
+      local feed = open(client.host, path, { ["X-Forwarded-For"] = address, Upgrade = "websocket",
+        Connection = "Upgrade", ["Sec-WebSocket-Version"] = "13", ["Sec-WebSocket-Key"] = "dGhlIHNhbXBsZSBub25jZQ==" })
+      feeds[#feeds + 1] = feed
+      return feed
+    end
+    local one = from("192.0.2.1", "/ws")
+    assert(one.status == 101, tostring(one.status))
+    assert(until_true(function(): boolean return app.stream_count == 1 end))
+    local over = from("192.0.2.1", "/ws")
+    assert(over.status == 503 and over.headers["retry-after"] == "5", tostring(over.status))
+    assert(seen[#seen] == 503, tostring(seen[#seen]))
+    assert(from("192.0.2.1", "/events").status == 503, "a stream counts with the client's sockets")
+    local two = from("192.0.2.2", "/ws")
+    local three = from("192.0.2.3", "/events")
+    assert(two.status == 101 and three.status == 200)
+    assert(until_true(function(): boolean return app.stream_count == 3 end))
+    assert(from("192.0.2.4", "/ws").status == 503, "the app holds its most")
+    local _, _ = one.conn:close()
+    assert(until_true(function(): boolean return app.stream_count == 2 end))
+    local again = from("192.0.2.1", "/ws")
+    assert(again.status == 101, "a closed socket frees its client's share")
   end)
 end
 

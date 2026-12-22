@@ -6,17 +6,17 @@
   name: "ci",
 
   "on": {
-    # Only main's pushes: a branch's push runs nothing, the merge queue
-    # testing every change before it lands. A manual run of a branch runs
-    # what main's daily run does, macOS only when it asks (`macos`).
-    push: {branches: ["main"]},
+    # A train (`train/**`) is a branch of reviewed changes on main, one
+    # commit each. Its push runs the full tests and reports the `ci` check;
+    # main then moves to that very commit, and its own push fills the
+    # caches. A push to any other branch runs nothing. A manual run of a
+    # branch runs what main's daily run does, macOS only when it asks
+    # (`macos`).
+    push: {branches: ["main", "train/**"]},
     # A pull request, a draft or not, runs two jobs (linux-x86_64's suite
-    # and `check`, below), which report the `ci` check the merge queue
-    # requires of it.
+    # and `check`, below). Its gate is not named `ci`: these two are not
+    # enough to move main.
     pull_request: {types: ["opened", "synchronize", "reopened"]},
-    # main takes changes only through the merge queue, which waits on
-    # the `ci` check for the queued merge commit.
-    merge_group: {},
     # A dispatch stands on the verdicts main's earlier runs left, as the
     # daily scheduled run does; with `every_test` it runs every test, as
     # Sunday's does (COSMIC_CI_EVENT below). With `fixed_point` it also
@@ -68,7 +68,8 @@
     COSMIC_VENDOR_LIBS: "0",
   },
 
-  # A newer manual run supersedes a branch's. Main's pushes run one at a
+  # A newer push to a train supersedes its run, as a newer manual run
+  # does a branch's. Main's pushes run one at a
   # time and to the end, so their saves land in commit order; the scheduled run
   # and a manual one take groups of their own, so no push cancels them or
   # is cancelled by them.
@@ -78,15 +79,15 @@
   },
 
   jobs: {
-    # No merge-queue run saves a cache, so one its ref holds was written
-    # by code the queue ran, and a job's restore would take it before
+    # No train's run saves a cache, so one its ref holds was written by
+    # code a run of that ref ran, and a job's restore would take it before
     # main's, extracting it over the checkout. Every job that restores a
     # cache waits on this one, which restores none and fails where the
-    # ref holds a cache (ci/queue_ref.tl's `ref_caches`); the
-    # `ci` gate checks again once they have run.
-    "queue-ref": {
-      if: "github.event_name == 'merge_group'",
-      name: "merge-queue ref",
+    # ref holds a cache (ci/ref_caches.tl); the gate (`ci`) checks again
+    # once they have run.
+    "train-ref": {
+      if: "github.event_name == 'push' && github.ref != 'refs/heads/main'",
+      name: "train ref",
       defaults: {run: {"working-directory": "ci", shell: "sh"}},
       "runs-on": "ubuntu-24.04",
       permissions: {contents: "read", actions: "read"},
@@ -97,22 +98,16 @@
         # cosmic-driver action would restore a cache first.
         {name: "fetch the pinned CI driver", run: "sh ../.github/scripts/cosmic-driver.sh"},
         {
-          name: "refuse a cache the merge-queue ref saved",
+          name: "refuse a cache the train's ref saved",
           env: {GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-ci queue-ref-caches",
-        },
-        # What the entry tests, on the run's summary: its commits and the
-        # branch's head, so a stale copy of a branch shows at once.
-        {
-          name: "say which commits the entry tests",
-          env: {GH_TOKEN: "${{ github.token }}", SHA: "${{ github.sha }}", BASE_SHA: "${{ github.event.merge_group.base_sha }}"},
-          run: "cosmic-ci queue-head",
+          run: "cosmic-ci ref-caches",
         },
       ],
     },
     # A platform leg, whole (part `all`) or one part of it. A pull request
     # runs linux-x86_64's native suite and, at once, `check`: the format
-    # check of what it changed and the root caller's tests. The merge queue
+    # check of what it changed and the root caller's tests, with assemble
+    # and the regressions where it changed what they run on. A train
     # runs both, the native suites of the two other Linux legs, `product`
     # (linux-x86_64's assemble and regressions) and the checked jobs. A
     # push to main runs a pull request's jobs and the two other suites, for
@@ -120,16 +115,15 @@
     # with the portable suite, the attestation and the product, whose bytes
     # the join compares. What only a whole leg runs (ci/README.md lists it)
     # is met after the change lands, and holds up the prerelease.
-    # macOS runs in none of these: five macOS runners served them all, and
-    # on 2026-12-22 the queue landed nothing for an hour while 25 macOS
-    # jobs waited. The daily scheduled run runs all four legs whole, as
+    # macOS runs in none of these: its five runners would serve them all,
+    # and nothing would land while jobs waited for one. The daily scheduled run runs all four legs whole, as
     # does a manual run of main (prerelease-follow starts one after a green
     # push, at least six hours apart) or one that asks for it (`macos`), so
     # a failure only macOS shows is met there, after the change landed, and
     # holds up the prerelease.
     platform: {
-      needs: ["queue-ref"],
-      if: "!cancelled() && (github.event_name != 'merge_group' || needs.queue-ref.result == 'success')",
+      needs: ["train-ref"],
+      if: "!cancelled() && (github.event_name != 'push' || github.ref == 'refs/heads/main' || needs.train-ref.result == 'success')",
       name: "${{ matrix.name }}",
       defaults: {run: {"working-directory": "ci", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"}},
       strategy: {
@@ -148,7 +142,7 @@
         # caller's tests) or `product` (assemble and the regressions). A
         # push's `suite` assembles too.
         matrix: {
-          include: "${{ fromJSON(github.event_name == 'pull_request' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}]' || github.event_name == 'merge_group' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"product\", \"leg\": \"linux-x86_64\", \"part\": \"product\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-aarch64\", \"leg\": \"linux-aarch64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04-arm\", \"target\": \"aarch64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"alpine-x86_64\", \"leg\": \"alpine-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72\"}]' || github.event_name == 'push' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-aarch64\", \"leg\": \"linux-aarch64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04-arm\", \"target\": \"aarch64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"alpine-x86_64\", \"leg\": \"alpine-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72\"}]' || (github.event_name == 'schedule' || github.ref == 'refs/heads/main' || inputs.macos) && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-aarch64\", \"leg\": \"linux-aarch64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04-arm\", \"target\": \"aarch64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"macos-aarch64\", \"leg\": \"macos-aarch64\", \"part\": \"all\", \"runner\": \"macos-15\", \"target\": \"aarch64-macos\", \"image\": \"\"}, {\"name\": \"alpine-x86_64\", \"leg\": \"alpine-x86_64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72\"}]' || '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-aarch64\", \"leg\": \"linux-aarch64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04-arm\", \"target\": \"aarch64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"alpine-x86_64\", \"leg\": \"alpine-x86_64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72\"}]') }}",
+          include: "${{ fromJSON(github.event_name == 'pull_request' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}]' || github.event_name == 'push' && github.ref != 'refs/heads/main' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"product\", \"leg\": \"linux-x86_64\", \"part\": \"product\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-aarch64\", \"leg\": \"linux-aarch64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04-arm\", \"target\": \"aarch64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"alpine-x86_64\", \"leg\": \"alpine-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72\"}]' || github.event_name == 'push' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-aarch64\", \"leg\": \"linux-aarch64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04-arm\", \"target\": \"aarch64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"alpine-x86_64\", \"leg\": \"alpine-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72\"}]' || (github.event_name == 'schedule' || github.ref == 'refs/heads/main' || inputs.macos) && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-aarch64\", \"leg\": \"linux-aarch64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04-arm\", \"target\": \"aarch64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"macos-aarch64\", \"leg\": \"macos-aarch64\", \"part\": \"all\", \"runner\": \"macos-15\", \"target\": \"aarch64-macos\", \"image\": \"\"}, {\"name\": \"alpine-x86_64\", \"leg\": \"alpine-x86_64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72\"}]' || '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-aarch64\", \"leg\": \"linux-aarch64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04-arm\", \"target\": \"aarch64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"alpine-x86_64\", \"leg\": \"alpine-x86_64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72\"}]') }}",
         },
       },
       "runs-on": "${{ matrix.runner }}",
@@ -168,8 +162,8 @@
         COSMIC_CI_FIXED_POINT: "${{ (github.event.schedule == '41 3 * * 0' || inputs.fixed_point) && 'run' || 'skip' }}",
         # The self-driven fixture's boot of the tree by the product, which
         # proves it can be the next pin: the daily run and a manual run, not
-        # the queue (some 2 min of its `product` job).
-        COSMIC_CI_SELF_BOOT: "${{ github.event_name == 'merge_group' && 'skip' || 'run' }}",
+        # a pull request or a train (some 2 min of the job).
+        COSMIC_CI_SELF_BOOT: "${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main') && 'skip' || 'run' }}",
         # The small fixtures run beside the self-driven one, within one
         # worker budget of the leg's processors (phase_fixtures,
         # `fixture_lanes`): the two Linux legs whose fixture step the
@@ -182,7 +176,7 @@
         # Linux leg's sandbox holds the same declaration, so one that lies
         # fails there first.
         COSMIC_CI_DECLARED_KEYS: "${{ matrix.image && '0' || '1' }}",
-        # Pushes, pull requests, the merge queue, the daily scheduled run
+        # Pushes, pull requests, the daily scheduled run
         # and a manual run stand on verdicts; the weekly run (Sunday's) and a manual
         # run with `every_test` run every test (orchestration.tl's
         # `stands`).
@@ -191,8 +185,8 @@
       steps: [
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
-          # The queue's or a pull request's merge and its parents, for the format check's base.
-          with: {"fetch-depth": "${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && 2 || 1 }}"},
+          # A pull request's merge and its parents, for the format check's base.
+          with: {"fetch-depth": "${{ github.event_name == 'pull_request' && 2 || 1 }}"},
         },
         # A Linux leg's container, the pinned zig, the leg's zig build
         # outputs and the CI driver (.github/actions/leg-setup).
@@ -201,22 +195,6 @@
           id: "setup",
           uses: "./.github/actions/leg-setup",
           with: {leg: "${{ matrix.leg }}", image: "${{ matrix.image }}", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"},
-        },
-        # The merge queue rebases each commit of a branch onto main, and
-        # drops a branch whose merge of main resolved a conflict, though
-        # GitHub calls it mergeable (#4930). Fail that here, on the pull
-        # request, from GitHub's own `rebaseable` (driver.tl rebaseable).
-        # It stops the job on purpose: such a branch is redone on a new
-        # one, whose run tests it. It also fails where none of its reads
-        # got any reply from GitHub: the one GitHub API call a pull
-        # request's run makes through the pinned driver, so a pin that
-        # cannot reach api.github.com fails here, not in the queue.
-        {
-          name: "refuse a branch the merge queue cannot rebase",
-          if: "github.event_name == 'pull_request' && matrix.part == 'check' && steps.setup.outcome == 'success'",
-          shell: "sh",
-          env: {GH_TOKEN: "${{ github.token }}", REPOSITORY: "${{ github.repository }}", NUMBER: "${{ github.event.pull_request.number }}"},
-          run: "cosmic-ci rebaseable",
         },
         # The host's name and the verdicts its suites stand on
         # (.github/actions/leg-verdicts).
@@ -251,12 +229,10 @@
         },
         # The tree's format check (`fix --check .`), the same on every
         # host: linux-x86_64's, on every run but the daily one: main moves only
-        # through the queue, whose check of the very commit passed. main's
+        # to a commit a train's check passed. main's
         # push runs it again to save its memo. It holds the markers of the tree to the
         # merge base of the commit with main (internal/build/ceilings_base.tl): a
-        # marker only falls. Never to the queue's own base
-        # (merge_group.base_sha), the entry ahead, whose markers the
-        # commit already holds. The base step finds it with git alone,
+        # marker only falls. The base step finds it with git alone,
         # never the API, whose comparison GitHub refuses under load: a
         # pull request for main reads the merge commit's first parent
         # from its checkout, and the other runs fetch the commit's
@@ -271,7 +247,7 @@
           id: "ceilings-base",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && github.event.schedule != '41 3 * * 1-6'",
           shell: "sh",
-          env: {SHA: "${{ github.sha }}", EVENT: "${{ github.event_name }}", REF: "${{ github.ref }}", BASE_REF: "${{ github.event.merge_group.base_ref }}", PR_BASE_REF: "${{ github.base_ref }}"},
+          env: {SHA: "${{ github.sha }}", EVENT: "${{ github.event_name }}", REF: "${{ github.ref }}", PR_BASE_REF: "${{ github.base_ref }}"},
           run: "cosmic-ci ceilings-base",
         },
         {
@@ -281,19 +257,32 @@
           env: {BASE: "${{ steps.ceilings-base.outputs.sha }}"},
           run: "echo \"COSMIC_CEILINGS_BASE=$BASE\" >> \"$GITHUB_ENV\"",
         },
-        # On a pull request and in the queue, what the commit changed
-        # since that base, whose tree the queue held to the check: the
+        # On a pull request and a train, what the commit changed since
+        # that base, whose tree a train held to the check: the
         # check lays out only these and makes every check spanning files
         # over the whole tree (driver.tl changed-paths, `fix --check
-        # --changed`). Where it names none, it covers everything.
+        # --changed`). Where it names none, it covers everything. It also
+        # says where a path is one assemble and the regressions run on
+        # (`product`), which such a pull request runs in this job too, as it
+        # does where this step fails.
         {
           name: "name the paths the commit changed",
           id: "changed",
-          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && (github.event_name == 'merge_group' || github.event_name == 'pull_request') && steps.ceilings-base.outputs.sha != ''",
+          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main') && steps.ceilings-base.outputs.sha != ''",
           shell: "sh",
           "continue-on-error": true,
           env: {BASE: "${{ steps.ceilings-base.outputs.sha }}", OUT: "${{ runner.temp }}/changed-paths"},
           run: "cosmic-ci changed-paths",
+        },
+        # The one GitHub API call a pull request's run makes through the
+        # pinned driver, so a pin that cannot reach api.github.com (its TLS
+        # refused) fails here, not in a train.
+        {
+          name: "reach GitHub through the pinned driver",
+          if: "github.event_name == 'pull_request' && (steps.changed.outputs.product == 'run' || steps.changed.outcome == 'failure')",
+          shell: "sh",
+          env: {GH_TOKEN: "${{ github.token }}"},
+          run: "cosmic-ci github-reach",
         },
         # To a path of this commit's and leg's own, so a test that turns
         # on the tree's path fails some run (driver.tl place-tree). After
@@ -374,7 +363,7 @@
         # The root caller's sandbox paths, which no sandboxed worker (never
         # root) runs: a short list of modules as root, unsandboxed, on the
         # tool the build step made (.github/scripts/root-tests.sh). On pull
-        # requests too, so a root-only refusal fails before the queue.
+        # requests too, so a root-only refusal fails before a train.
         {
           name: "name the built tool for the root tests",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check')",
@@ -398,19 +387,23 @@
         # Fails where a part of spawn's sandbox a confined test needs did
         # not hold (COSMIC_CI_REQUIRE_SANDBOX, phase_sandbox). On pull
         # requests too: the probe spawns as no suite test does (few
-        # arguments under grants), so a break there failed only in the queue.
+        # arguments under grants), so a break there failed only once merged with others.
         {
           name: "probe the sandbox a confined test runs in",
           if: "runner.os == 'Linux' && (matrix.part == 'all' || matrix.part == 'suite')",
           run: "cosmic-ci platform sandbox",
         },
-        # main's push builds them for zig's cache alone, whose `full-` entry
-        # holds a leg's whole build: the queue's `product` and checked jobs, and the
-        # daily run's legs, take their cores from it.
+        # A pull request builds them, in its `check` job, only where it
+        # changed the driver's pin, a fixture or what runs them (driver.tl
+        # changed-paths), so a break of those fails there and not in a
+        # train, where it stops every change in it. main's push builds them
+        # for zig's cache alone, whose `full-` entry holds a leg's whole
+        # build: a train's `product` and checked jobs, and the daily run's
+        # legs, take their cores from it.
         {
           name: "build local portable and checked artifacts",
           id: "assemble",
-          if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'push' && matrix.part == 'suite')",
+          if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'suite') || (github.event_name == 'pull_request' && (steps.changed.outputs.product == 'run' || steps.changed.outcome == 'failure'))",
           run: "cosmic-ci platform assemble",
         },
         # What a save of zig's caches would carry that no build of this tree
@@ -422,7 +415,7 @@
         },
         {
           name: "run runtime, launcher, rebuild, and identity regressions",
-          if: "(matrix.part == 'all' || matrix.part == 'product')",
+          if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'pull_request' && (steps.changed.outputs.product == 'run' || steps.changed.outcome == 'failure'))",
           run: "cosmic-ci platform fixtures",
         },
         {
@@ -543,8 +536,8 @@
         # cold-cache failure repeated on every run (linux-aarch64's
         # format-contract, 20+ red pushes, #4776). A run that restored
         # such an entry of its core part and failed again saves none, so a
-        # leg red for days adds one entry, not one a run. `check`, which
-        # assembles nothing, leaves the saves to linux-x86_64's suite job.
+        # leg red for days adds one entry, not one a run. `check`, which on
+        # main assembles nothing, leaves the saves to linux-x86_64's suite job.
         {
           name: "save zig build outputs",
           if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success' && steps.assemble.outcome == 'failure' && !startsWith(steps.setup.outputs.build-matched-key, format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}full-', steps.setup.outputs.vendor)))",
@@ -595,7 +588,7 @@
     },
 
     # The checked suites, on linux-x86_64's host, beside the legs; not on
-    # a pull request: the merge queue, the scheduled and a manual run. Two phases (`phase`), each under a worker name and a
+    # a pull request or main's push: a train, the scheduled and a manual run. Two phases (`phase`), each under a worker name and a
     # verdict cache of its own (`worker`):
     # - `checked`: the whole suite on the sanitized checked core
     #   (orchestration.tl's checked_suite, bounded by
@@ -608,21 +601,20 @@
     #   `checked_narrowing_timeout_ns`), on the release tool. Whole,
     #   standing on no verdict, it took 1276 and 1289 s of its 1260 s
     #   deadline (#4241, #4245).
-    # The merge queue and a manual run of a branch, its checks before the
-    # queue, run each phase in three shares at once (`cosmic test
+    # A train and a manual run of a branch run each phase in three shares at once (`cosmic test
     # --shard`), each its own job (two checked shares took 16.4 and 11.8
     # minutes, since tests are dealt by name, not time); a share saves
     # nothing, and the performance fixture (`performance`) runs in the
     # third checked share. Elsewhere each phase is one job, whose checked
     # run checks the C functions too, which a share cannot.
     checked: {
-      needs: ["queue-ref"],
-      if: "!cancelled() && (github.event_name != 'merge_group' || needs.queue-ref.result == 'success') && github.event_name != 'pull_request' && github.event_name != 'push'",
+      needs: ["train-ref"],
+      if: "!cancelled() && (github.event_name != 'push' || github.ref == 'refs/heads/main' || needs.train-ref.result == 'success') && github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref != 'refs/heads/main')",
       name: "${{ matrix.name }}",
       strategy: {
         "fail-fast": false,
         matrix: {
-          include: "${{ fromJSON(github.event_name == 'merge_group' && '[{\"name\": \"linux-x86_64-checked-1\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"1/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-2\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"2/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-3\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"3/3\", \"performance\": \"run\"}, {\"name\": \"linux-x86_64-checked-narrowing-1\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"1/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-narrowing-2\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"2/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-narrowing-3\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"3/3\", \"performance\": \"skip\"}]' || (github.event_name == 'schedule' || github.ref == 'refs/heads/main') && '[{\"name\": \"linux-x86_64-checked\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"\", \"performance\": \"run\"}, {\"name\": \"linux-x86_64-checked-narrowing\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"\", \"performance\": \"skip\"}]' || '[{\"name\": \"linux-x86_64-checked-1\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"1/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-2\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"2/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-3\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"3/3\", \"performance\": \"run\"}, {\"name\": \"linux-x86_64-checked-narrowing-1\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"1/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-narrowing-2\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"2/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-narrowing-3\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"3/3\", \"performance\": \"skip\"}]') }}",
+          include: "${{ fromJSON(github.event_name == 'push' && github.ref != 'refs/heads/main' && '[{\"name\": \"linux-x86_64-checked-1\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"1/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-2\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"2/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-3\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"3/3\", \"performance\": \"run\"}, {\"name\": \"linux-x86_64-checked-narrowing-1\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"1/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-narrowing-2\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"2/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-narrowing-3\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"3/3\", \"performance\": \"skip\"}]' || (github.event_name == 'schedule' || github.ref == 'refs/heads/main') && '[{\"name\": \"linux-x86_64-checked\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"\", \"performance\": \"run\"}, {\"name\": \"linux-x86_64-checked-narrowing\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"\", \"performance\": \"skip\"}]' || '[{\"name\": \"linux-x86_64-checked-1\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"1/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-2\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"2/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-3\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"3/3\", \"performance\": \"run\"}, {\"name\": \"linux-x86_64-checked-narrowing-1\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"1/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-narrowing-2\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"2/3\", \"performance\": \"skip\"}, {\"name\": \"linux-x86_64-checked-narrowing-3\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"3/3\", \"performance\": \"skip\"}]') }}",
         },
       },
       defaults: {run: {"working-directory": "ci", shell: "leg-shell {0}"}},
@@ -760,26 +752,30 @@
       ],
     },
 
-    # The one check a ruleset requires: it fails when a leg, a checked
-    # suite (`checked`, both phases) or the queue's check of its ref's
-    # caches did not pass, or when the queue ref holds a cache once they
-    # have run. The checked jobs read as passed on a pull request and
-    # a push, which skip them. ci/'s tests are the tree's, run in each leg's suite.
+    # The gate: it fails when a leg, a checked suite (`checked`, both
+    # phases) or the check of a train's ref's caches did not pass, or when
+    # that ref holds a cache once they have run. The checked jobs read as
+    # passed on a pull request and a push to main, which skip them. ci/'s
+    # tests are the tree's, run in each leg's suite.
+    # Its check is named `ci`, the one main's ruleset requires of a commit
+    # main moves to, on a push alone: a train's, which ran the full tests on
+    # caches only main saved, or main's own. Every other run's is `gate`,
+    # so a pull request's two jobs, or a manual run on a branch, whose
+    # caches nothing checks, never let a commit onto main.
     # On every run of whole legs it is
     # the provenance join too, proving the legs attested identical bytes:
     # a branch's manual run's three, the
     # scheduled run's and a manual run of main's or with `macos` four.
     # A pull request's cancelled run (most often one a newer push replaced,
-    # through the concurrency group above) skips the gate, so its check
-    # reads as passed, not failed: the merge queue's run, whose gate fails
-    # on a cancelled job, is what lets a change reach main. Every other
-    # run's gate fails on a cancelled job, since a skipped required check
-    # passes.
+    # through the concurrency group above) skips the gate, so it reads as
+    # passed, not failed. Every other run's gate fails on a cancelled job,
+    # since a skipped required check passes.
     ci: {
-      needs: ["queue-ref", "platform", "checked"],
+      name: "${{ github.event_name == 'push' && 'ci' || 'gate' }}",
+      needs: ["train-ref", "platform", "checked"],
       if: "always() && !(cancelled() && github.event_name == 'pull_request')",
       "runs-on": "ubuntu-24.04",
-      # actions: to list the merge-queue ref's caches again.
+      # actions: to list the train's ref's caches again.
       permissions: {contents: "read", actions: "read"},
       "timeout-minutes": 5,
       env: {COSMIC_WORKER: "provenance"},
@@ -788,12 +784,12 @@
           if: "github.event_name != 'pull_request'",
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
         },
-        # In the merge queue, fetched and checked against its pin with no
+        # On a train, fetched and checked against its pin with no
         # cache restored, so the check below runs on what no restore wrote.
         {
           name: "fetch the pinned provenance driver",
           id: "driver-fetch",
-          if: "github.event_name == 'merge_group'",
+          if: "github.event_name == 'push' && github.ref != 'refs/heads/main'",
           "working-directory": "ci",
           shell: "sh",
           run: "sh ../.github/scripts/cosmic-driver.sh",
@@ -801,28 +797,28 @@
         # The ref's caches again, now every job has restored what it
         # restores, whether or not it passed: a cache written to the ref
         # while the run ran (by a runtime token an earlier run of the ref
-        # leaked) fails the run here, so it does not merge.
+        # leaked) fails the run here, so main does not move to it.
         {
-          name: "refuse a cache the merge-queue ref saved, after every job",
-          if: "github.event_name == 'merge_group'",
+          name: "refuse a cache the train's ref saved, after every job",
+          if: "github.event_name == 'push' && github.ref != 'refs/heads/main'",
           "working-directory": "ci",
           shell: "sh",
           env: {GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-ci queue-ref-caches",
+          run: "cosmic-ci ref-caches",
         },
         {
           name: "every job passed",
           env: {
             RESULT: "${{ needs.platform.result }}",
-            CHECKED: "${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'success' || needs.checked.result }}",
-            QUEUE_REF: "${{ github.event_name == 'merge_group' && needs.queue-ref.result || 'success' }}",
+            CHECKED: "${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main') && 'success' || needs.checked.result }}",
+            TRAIN_REF: "${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && needs.train-ref.result || 'success' }}",
             # A run on a tag fails: its head_branch is the tag's name, so one
             # on a tag named main would read as main's to prerelease.yml, and
             # it restores caches from the tag's scope, which a run of other
             # code on that tag may have saved.
             REF_TYPE: "${{ github.ref_type }}",
           },
-          run: "echo \"merge-queue ref: $QUEUE_REF; legs: $RESULT; checked suites: $CHECKED; ref type: $REF_TYPE\"; [ \"$REF_TYPE\" != tag ] && [ \"$QUEUE_REF\" = success ] && [ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ]",
+          run: "echo \"train ref: $TRAIN_REF; legs: $RESULT; checked suites: $CHECKED; ref type: $REF_TYPE\"; [ \"$REF_TYPE\" != tag ] && [ \"$TRAIN_REF\" = success ] && [ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ]",
         },
         {
           name: "bootstrap the pinned provenance driver",
@@ -830,7 +826,7 @@
           if: "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
           uses: "./.github/actions/cosmic-driver",
         },
-        # The checked suite's shares (the queue's and a branch's manual
+        # The checked suite's shares (a train's and a branch's manual
         # run's, ci.yml's `checked`) each wrote the C functions their
         # tests did not enter: one in every list is one no test of the
         # whole suite entered, which fails here as it fails the daily
@@ -838,7 +834,7 @@
         {
           name: "download the C functions each checked share did not enter",
           id: "unentered-download",
-          if: "needs.checked.result == 'success' && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')",
+          if: "needs.checked.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main'",
           "continue-on-error": true,
           uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {pattern: "checked-unentered-*", "merge-multiple": true, path: "${{ runner.temp }}/checked-unentered"},

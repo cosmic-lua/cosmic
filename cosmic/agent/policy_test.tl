@@ -543,12 +543,14 @@ local function test_a_killed_runs_repositories_are_taken_aside_at_the_next_start
   local refused, why = Policy.hold_git(odd, locks)
   assert(refused == nil and why:find("not a whole snapshot", 1, true) ~= nil, why)
   -- So does one of an older format, one cut short, or one whose fields are not the snapshot's.
-  local v2 <const> = '{"format":"cosmic agent git snapshot 2",'
-  for _, text in ipairs({ "cosmic agent git snapshot 1\nd\ta%25b\tdir 1:2\n", v2,
-      v2 .. '"git_dirs":{"61":1},"closed":[]}\n', v2 .. '"git_dirs":{"zz":"6469"},"closed":[]}\n',
-      v2 .. '"git_dirs":{"61":"dir 1:2"},"closed":[]}\n', v2 .. '"git_dirs":{"6A":"6469"},"closed":[]}\n',
-      v2 .. '"git_dirs":{"61":null},"closed":[]}\n', v2 .. '"git_dirs":{},"closed":["61",null,"62"]}\n',
-      v2 .. '"git_dirs":{},"closed":[1]}\n', v2 .. '"git_dirs":[],"closed":[]}\n' }) do
+  local v3 <const> = '{"format":"cosmic agent git snapshot 3","names":{},'
+  for _, text in ipairs({ "cosmic agent git snapshot 1\nd\ta%25b\tdir 1:2\n", v3,
+      v3 .. '"git_dirs":{"61":1},"closed":[]}\n', v3 .. '"git_dirs":{"zz":"6469"},"closed":[]}\n',
+      v3 .. '"git_dirs":{"61":"dir 1:2"},"closed":[]}\n', v3 .. '"git_dirs":{"6A":"6469"},"closed":[]}\n',
+      v3 .. '"git_dirs":{"61":null},"closed":[]}\n', v3 .. '"git_dirs":{},"closed":["61",null,"62"]}\n',
+      '{"format":"cosmic agent git snapshot 3","git_dirs":{},"closed":[]}\n',
+      '{"format":"cosmic agent git snapshot 3","names":{"61":1},"git_dirs":{},"closed":[]}\n',
+      v3 .. '"git_dirs":{},"closed":[1]}\n', v3 .. '"git_dirs":[],"closed":[]}\n' }) do
     for _, name in ipairs(assert(Fs.list(locks))) do
       if name:find("%.dirs$") ~= nil then assert(Fs.write(locks .. "/" .. name, text)) end
     end
@@ -680,6 +682,204 @@ local function test_what_a_repository_names_is_held()
   assert(Fs.write(own .. "/.git", "gitdir: /\n"))
   assert(Policy.of(own, { mode = "write", network = false, grants = {} }) ~= nil)
   assert(Policy.of(own, { mode = "read", network = false, grants = {} }) ~= nil)
+end
+
+--- A repository at `dir` with `config`, as git makes one.
+local function repository(dir: string, config: string)
+  for _, name in ipairs({ "objects", "refs", "hooks" }) do
+    assert(Fs.mkdirs(dir .. "/.git/" .. name))
+  end
+  assert(Fs.write(dir .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(dir .. "/.git/config", config))
+end
+
+--- What git's config names in the working directory, a hooks directory or an included file, is read alone, as is what
+--- a link in a hooks directory leads to, for the repository there, one below it and one above it. A --grant of one
+--- reopens it, and a refused write says so.
+local function test_what_gits_config_names_is_held()
+  local dir = scratch()
+  repository(dir, "[core]\n\thooksPath = .husky/_\n[include]\n\tpath = ../.gitconfig\n" ..
+      "[includeIf \"onbranch:other\"]\n\tpath = ../other.inc\n")
+  assert(Fs.mkdirs(dir .. "/.husky/_"))
+  assert(Fs.mkdirs(dir .. "/ci"))
+  assert(Fs.write(dir .. "/.gitconfig", "[include]\n\tpath = deep.inc\n"))
+  for _, name in ipairs({ "other.inc", "deep.inc", "ci/check", ".husky/pre-commit" }) do
+    assert(Fs.write(dir .. "/" .. name, ""))
+  end
+  assert(Fs.symlink("../../ci/check", dir .. "/.git/hooks/pre-push"))
+  assert(Fs.mkdirs(dir .. "/below"))
+  repository(dir .. "/below", "[core]\n\thooksPath = tools\n")
+  assert(Fs.mkdirs(dir .. "/below/tools"))
+  local real = assert(Fs.absolute(dir))
+  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+  for _, path in ipairs({ ".husky/_/pre-commit", ".husky/new", "below/tools/pre-commit" }) do
+    assert(not allows(p, real .. "/" .. path, "c"), path)
+  end
+  for _, path in ipairs({ ".gitconfig", "other.inc", "deep.inc", "ci/check", ".husky/pre-commit" }) do
+    assert(not allows(p, real .. "/" .. path, "w") and allows(p, real .. "/" .. path, "r"), path)
+  end
+  assert(allows(p, real .. "/ci/other", "rwc") and allows(p, real .. "/tools/x", "rwc"), "nothing else is held")
+  -- The session around the tools does not write them either: its child may not see the user's config that names one.
+  local session = assert(Policy.session(p, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
+  assert(not allows(session, real .. "/.husky/_/pre-commit", "c") and not allows(session, real .. "/.gitconfig", "w"))
+  assert(allows(session, real .. "/ci/other", "rwc"))
+  local ran = bash("echo x > .husky/_/pre-commit; echo x > .gitconfig; mv .husky was; echo x > ci/check; echo y > ci/new",
+    dir, p)
+  assert(assert(Fs.read(dir .. "/.gitconfig")) ~= "x\n" and assert(Fs.read(dir .. "/ci/check")) == "" and
+      assert(Fs.status(dir .. "/.husky/_"))!.is_dir and #assert(Fs.list(dir .. "/.husky/_")) == 0, ran.text)
+  assert(Fs.read(dir .. "/ci/new") == "y\n", ran.text)
+  local told = assert(Policy.held_why(dir, ".husky/_/pre-commit", Failure.system(sys.EACCES)))
+  assert(told:find("--grant .husky", 1, true) ~= nil, told)
+  assert(Policy.held_why(dir, ".husky/_/pre-commit", Failure.system(sys.EACCES), {}) == nil, "nothing held, nothing told")
+  local open = assert(Policy.of(dir, { mode = "write", network = false,
+    grants = { { path = real .. "/.husky", letters = "rwc" } } }))
+  assert(allows(open, real .. "/.husky/_/pre-commit", "c") and not allows(open, real .. "/.gitconfig", "w"))
+  local beneath, why = Policy.of(dir, { mode = "write", network = false,
+    grants = { { path = real .. "/.husky/pre-commit", letters = "rw" } } })
+  assert(beneath == nil and why:find("grant " .. real .. "/.husky itself", 1, true) ~= nil, why)
+  -- A repository whose worktree is elsewhere, a linked worktree outside, and a submodule not checked out.
+  local far = scratch()
+  repository(far, "[core]\n")
+  for name, config in pairs({ ["worktrees/wl"] = "[core]\n\thooksPath = " .. far .. "/linked\n",
+      ["modules/lib/sub"] = "[core]\n\thooksPath = tools\n" }) do
+    assert(Fs.mkdirs(far .. "/.git/" .. name))
+    assert(Fs.write(far .. "/.git/" .. name .. "/HEAD", "ref: refs/heads/main\n"))
+    assert(Fs.write(far .. "/.git/" .. name .. "/" .. (if name:find("^work") ~= nil then "config.worktree" else "config" end),
+      config))
+  end
+  assert(Fs.write(far .. "/.git/worktrees/wl/commondir", "../..\n"))
+  assert(Fs.write(far .. "/.git/worktrees/wl/gitdir", "/elsewhere/wl/.git\n"))
+  assert(Fs.mkdirs(far .. "/h"))
+  repository(far .. "/h/meta", "[core]\n\tworktree = ../..\n\thooksPath = .githooks\n")
+  for _, name in ipairs({ "h/.githooks", "linked", "lib/sub/tools" }) do
+    assert(Fs.mkdirs(far .. "/" .. name))
+  end
+  local spread = assert(Policy.of(far, { mode = "write", network = false, grants = {} }))
+  for _, name in ipairs({ "h/.githooks", "linked", "lib/sub/tools" }) do
+    assert(not allows(spread, assert(Fs.absolute(far)) .. "/" .. name .. "/pre-commit", "c"), name)
+  end
+  -- A linked worktree that was moved, which its repository looks for where it was; husky's own file a link; and
+  -- beside a fixture whose config git refuses.
+  local moved = scratch()
+  repository(moved, "[core]\n\thooksPath = .husky/_\n")
+  assert(Fs.mkdirs(moved .. "/.git/worktrees/wt"))
+  assert(Fs.write(moved .. "/.git/worktrees/wt/HEAD", "ref: refs/heads/wt\n"))
+  assert(Fs.write(moved .. "/.git/worktrees/wt/commondir", "../..\n"))
+  assert(Fs.write(moved .. "/.git/worktrees/wt/gitdir", moved .. "/before/.git\n"))
+  assert(Fs.mkdirs(moved .. "/after/.husky/_"))
+  assert(Fs.write(moved .. "/after/.git", "gitdir: " .. moved .. "/.git/worktrees/wt\n"))
+  assert(Fs.mkdirs(moved .. "/.husky/_"))
+  assert(Fs.write(moved .. "/check", ""))
+  assert(Fs.symlink("../check", moved .. "/.husky/pre-commit"))
+  repository(moved .. "/fixture", "x\n[core\n[core]\n\thooksPath = tools\n")
+  assert(Fs.mkdirs(moved .. "/fixture/tools"))
+  local wide = assert(Policy.of(moved, { mode = "write", network = false, grants = {} }))
+  local wide_dir = assert(Fs.absolute(moved))
+  assert(not allows(wide, wide_dir .. "/after/.husky/_/pre-commit", "c"), "the moved worktree's hooks")
+  assert(not allows(wide, wide_dir .. "/fixture/tools/pre-commit", "c"), "what a config with a bad line names")
+  assert(not allows(wide, wide_dir .. "/check", "w"), "what husky's link leads to")
+  -- From a directory of the repository, what its config names there.
+  local top = scratch()
+  repository(top, "[core]\n\thooksPath = web/.husky\n")
+  assert(Fs.mkdirs(top .. "/web/.husky"))
+  local web = assert(Policy.of(top .. "/web", { mode = "write", network = false, grants = {} }))
+  local web_dir = assert(Fs.absolute(top .. "/web"))
+  assert(not allows(web, web_dir .. "/.husky/pre-commit", "c") and allows(web, web_dir .. "/x", "rwc"))
+  -- Hooks run from the working directory itself cannot be held, nor a config too large to read; one that never ends is none.
+  local here = scratch()
+  repository(here, "[core]\n\thooksPath = .\n")
+  local all, all_why = Policy.of(here, { mode = "write", network = false, grants = {} })
+  assert(all == nil and all_why:find("a directory of their own as core.hooksPath", 1, true) ~= nil, all_why)
+  assert(Fs.write(here .. "/.git/config", ("#"):rep(1024 * 1024 + 1)))
+  all, all_why = Policy.of(here, { mode = "write", network = false, grants = {} })
+  assert(all == nil and all_why:find("git's config cannot be read", 1, true) ~= nil, all_why)
+  assert(Policy.hold_git(here, scratch()) == nil)
+  assert(Fs.write(here .. "/.git/config", "[include]\n\tpath = /dev/zero\n"))
+  assert(Policy.of(here, { mode = "write", network = false, grants = {} }) ~= nil)
+end
+
+--- What a command makes where git's config names nothing yet, or by a link it points elsewhere, is renamed aside at
+--- the run's end; so is the working directory's own `.git` file where a link on the way to its gitdir is. What stays
+--- as it was, a file edited in place included, stays.
+local function test_what_a_command_makes_for_gits_config_is_taken_aside()
+  local dir, locks = scratch(), scratch()
+  repository(dir, "[core]\n\thooksPath = .githooks\n[include]\n\tpath = ../late.inc\n\tpath = ../cur/kept.inc\n")
+  assert(Fs.mkdirs(dir .. "/tools/hooks"))
+  assert(Fs.symlink("tools/hooks", dir .. "/.githooks"))
+  assert(Fs.symlink("../../late-hook", dir .. "/.git/hooks/pre-push"))
+  assert(Fs.mkdirs(dir .. "/real"))
+  assert(Fs.write(dir .. "/real/kept.inc", ""))
+  assert(Fs.symlink("real", dir .. "/cur"))
+  --- What a run in `at` that ran `command` said at its end.
+  local function run(command: string, at: string, opened?: {string}): string
+    local held = assert(Policy.hold_git(at, locks, opened))
+    local p = assert(Policy.of(at, { mode = "write", network = false, grants = {} }))
+    local ran = bash(command, at, p)
+    assert(not ran.is_error, ran.text)
+    return table.concat(Policy.release_git(held), "\n")
+  end
+  local function there(path: string): boolean
+    local st, _ = sys.lstat(path)
+    return st ~= nil
+  end
+  assert(run("echo x > other; rm -f gone", dir) == "", "nothing git reads was touched")
+  local said = run("echo x > late.inc; echo x > late-hook; rm .githooks; mkdir .githooks; " ..
+      "rm cur; mkdir cur; echo x > cur/kept.inc", dir)
+  for _, name in ipairs({ "late.inc", ".githooks", "late-hook", "cur/kept.inc" }) do
+    assert(said:find("/" .. name .. ".refused", 1, true) ~= nil, name .. ": " .. said)
+    assert(not there(dir .. "/" .. name) and there(dir .. "/" .. name .. ".refused"), name)
+  end
+  assert(there(dir .. "/.git/hooks/pre-push"), "the person's own link stays")
+  -- A link a command made is itself renamed, never what it leads to: the .git it cannot write, a file of the person's.
+  local steered, victim = scratch(), scratch()
+  repository(steered, "[core]\n\thooksPath = build/hooks\n[include]\n\tpath = ../in/config\n\tpath = ../whole\n" ..
+      "\tpath = ../src/x\n")
+  repository(victim, "")
+  assert(Fs.mkdirs(steered .. "/own"))
+  assert(Fs.write(steered .. "/own/x", ""))
+  said = run("ln -s .git build; ln -s .git in; ln -s .git whole; ln -s own src; ln -s " .. victim .. "/.git out", steered)
+  for _, name in ipairs({ "build", "in", "whole", "src", "out" }) do
+    assert(not there(steered .. "/" .. name) and there(steered .. "/" .. name .. ".refused"), name .. ": " .. said)
+  end
+  for _, name in ipairs({ ".git/HEAD", ".git/hooks", ".git/config", "own/x" }) do
+    assert(there(steered .. "/" .. name), name .. ": " .. said)
+  end
+  assert(there(victim .. "/.git/HEAD"), said)
+  -- A name with a newline writes no line of its own.
+  said = run("d=$(printf 'a\\nb') && mkdir \"$d\" && echo 'gitdir: x' > \"$d/.git\"", steered)
+  assert(said:find("a\\x0Ab/.git", 1, true) ~= nil and said:find("\n", 1, true) == nil, said)
+  -- What the person granted to be written is theirs to let a command make.
+  local open = scratch()
+  repository(open, "[core]\n\thooksPath = .githooks\n")
+  assert(run("mkdir .githooks", open, { assert(Fs.absolute(open)) }) == "" and there(open .. "/.githooks"))
+  -- A run that ended without letting go: its plant is taken aside as the next begins.
+  local killed = scratch()
+  repository(killed, "[core]\n\thooksPath = .githooks\n")
+  assert(sys.close(assert(Policy.hold_git(killed, locks)).lock))
+  assert(Fs.mkdirs(killed .. "/.githooks"))
+  local next_run = assert(Policy.hold_git(killed, locks))
+  assert(#next_run.left == 1 and there(killed .. "/.githooks.refused"), table.concat(next_run.left, "\n"))
+  assert(#Policy.release_git(next_run) == 0)
+  -- The working directory's own .git: the gitdir it names is reached through a link where a grant lets a command write.
+  local own, away = scratch(), scratch()
+  for _, name in ipairs({ "one", "two" }) do
+    for _, part in ipairs({ "objects", "refs" }) do
+      assert(Fs.mkdirs(away .. "/" .. name .. "/" .. part))
+    end
+    assert(Fs.write(away .. "/" .. name .. "/HEAD", "ref: refs/heads/main\n"))
+    assert(Fs.write(away .. "/" .. name .. "/config", "[core]\n"))
+  end
+  assert(Fs.symlink("one", away .. "/cur"))
+  assert(Fs.write(own .. "/.git", "gitdir: " .. away .. "/cur\n"))
+  local held = assert(Policy.hold_git(own, locks))
+  assert(#Policy.release_git(held) == 0 and assert(Fs.status(own .. "/.git")).exists)
+  held = assert(Policy.hold_git(own, locks))
+  local p = assert(Policy.of(own, { mode = "write", network = false,
+    grants = { { path = assert(Fs.absolute(away)), letters = "rwc" } } }))
+  local ran = bash("rm " .. away .. "/cur && ln -s two " .. away .. "/cur", own, p)
+  assert(not ran.is_error, ran.text)
+  local lines = table.concat(Policy.release_git(held), "\n")
+  assert(lines:find("/.git.refused", 1, true) ~= nil and not assert(Fs.status(own .. "/.git")).exists, lines)
 end
 
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.

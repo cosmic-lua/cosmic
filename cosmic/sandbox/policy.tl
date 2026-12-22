@@ -1448,31 +1448,144 @@ function rules.live_caps(merged: rules.Policy, base?: string): {rules.Live}
   return out
 end
 
---- A mount of /proc/self/mountinfo: its device (`major:minor`), the
---- directory of that device it shows (`root`), and where (`point`).
+--- A mount of /proc/self/mountinfo: its id and its parent's, its device
+--- (`major:minor`), the directory of that device it shows (`root`), and
+--- where (`point`); and the host paths whose files it shows besides its
+--- device's (`sources`): an overlay's lower, upper and data directories, a
+--- FUSE mount's source where it names a path (bindfs), a loop device's
+--- backing file. Each source is its real path where it is there to read.
 local record Mount
+  id: string
+  parent: string
   dev: string
   root: string
   point: string
+  sources: {string}
 end
 
---- `text`, a mountinfo field, with its octal escapes (`\040` a space) read.
+-- TODO: a source named relative to the directory it was mounted from, or
+-- renamed or removed since, is no path here, and what it shows is not told
+-- (a container's root overlay names its layers in the runtime's namespace,
+-- so failing closed on one would refuse every grant); nor are the sources
+-- of ecryptfs, shiftfs, aufs (`br:`), NFS of this host, mergerfs (branches
+-- joined by `:`) and fuse-overlayfs (layers not in mountinfo). Waits on a
+-- way to ask the kernel which directory a mount shows (overlayfs and FUSE
+-- show theirs only by name).
+
+--- `text`, a mountinfo field, with its octal escapes (`\040` a space,
+--- `\134` a backslash, `\054` a comma in an option) read.
 local function mount_field(text: string): string
   return (text:gsub("\\(%d%d%d)", function(octal: string): string
     return string.char(tonumber(octal, 8)!)
   end))
 end
 
---- This process's mounts, in the order mounted; nil where /proc cannot tell.
+--- The directories an overlay's super options name, as mountinfo shows
+--- them: options apart at each comma (one within a value shows as
+--- `\054`); `upperdir=`, `lowerdir+=` and `datadir+=` each name one
+--- directory as given, and `lowerdir=` names several apart at each `:`,
+--- where a `\` keeps the character after it.
+local function overlay_dirs(options: string): mut {string}
+  local out: mut {string} = {}
+  for option in options:gmatch("[^,]+") do
+    local key, value = mount_field(option):match("^([%a+]+)=(.*)$")
+    if key == "upperdir" or key == "lowerdir+" or key == "datadir+" then
+      out[#out + 1] = value!
+    elseif key == "lowerdir" then
+      local name: mut {string} = {}
+      local i = 1
+      while i <= #value! + 1 do
+        local c = value!:sub(i, i)
+        if c == "\\" and i < #value! then
+          local kept = value!:sub(i + 1, i + 1)
+          name[#name + 1] = kept
+          i = i + 1
+        elseif c == ":" or c == "" then
+          if #name > 0 then out[#out + 1] = table.concat(name) end
+          name = {}
+        else
+          name[#name + 1] = c
+        end
+        i = i + 1
+      end
+    end
+  end
+  return out
+end
+
+--- The host paths a mount of type `kind` from `source` (mountinfo's field)
+--- of device `dev` with super options `options` shows besides its device's
+--- ([`Mount`]). A loop device, or a partition of one, is told by its
+--- device number, whatever name it was mounted by.
+local function sources_of(kind: string, source: string, dev: string, options: string): {string}
+  local named: mut {string} = {}
+  if kind == "overlay" then
+    named = overlay_dirs(options)
+  elseif kind == "fuse" or kind:sub(1, 5) == "fuse." then
+    named = { mount_field(source) }
+  else
+    local block = "/sys/dev/block/" .. dev
+    local backing, _ = Fs.read(block .. "/loop/backing_file")
+    if backing == nil then backing, _ = Fs.read(block .. "/../loop/backing_file") end
+    if backing ~= nil then named = { (backing:gsub("\n$", "")) } end
+  end
+  local out: mut {string} = {}
+  for _, path in ipairs(named) do
+    if path:sub(1, 1) == "/" then
+      local real, _ = sys.realpath(path)
+      if real ~= nil then out[#out + 1] = real end
+    end
+  end
+  return out
+end
+
+-- TODO: a loop device whose backing file /sys cannot tell (no /sys in this
+-- root), or one beneath a device-mapper target, is not told; waits on a
+-- caller that needs caps where /sys is not mounted.
+
+--- This process's mounts, but for those another hides, which show nothing:
+--- one mounted at or above a mount's point that is not among the mounts it
+--- lies on (its parent, its parent's, and so on) hides it, whatever order
+--- mountinfo lists them in. Nil where /proc cannot tell.
 local function mounts_of(): {Mount}?
   local text, _ = Fs.read("/proc/self/mountinfo")
   if text == nil then return nil end
-  local out: mut {Mount} = {}
+  local all: mut {Mount} = {}
+  local by_id: mut {string:Mount} = {}
+  local at_point: mut {string:mut {Mount}} = {}
   for line in text:gmatch("[^\n]+") do
-    local dev, root, point = line:match("^%S+ %S+ (%S+) (%S+) (%S+)")
-    if dev ~= nil and root ~= nil and point ~= nil then
-      out[#out + 1] = { dev = dev, root = mount_field(root), point = mount_field(point) }
+    local id, parent, dev, root, point = line:match("^(%S+) (%S+) (%S+) (%S+) (%S+)")
+    local kind, source, options = line:match(" %- (%S+) (%S+) (%S*)$")
+    if id ~= nil and parent ~= nil and dev ~= nil and root ~= nil and point ~= nil then
+      local mount: Mount = { id = id, parent = parent, dev = dev, root = mount_field(root),
+        point = mount_field(point), sources = if kind ~= nil then sources_of(kind, source!, dev, options!) else {} end }
+      all[#all + 1] = mount
+      by_id[id] = mount
+      local here: mut {Mount} = at_point[mount.point] or {}
+      here[#here + 1] = mount
+      at_point[mount.point] = here
     end
+  end
+  local out: mut {Mount} = {}
+  for _, mount in ipairs(all) do
+    local beneath: mut {string:boolean} = {}
+    local up = by_id[mount.parent]
+    while up ~= nil and beneath[up.id] == nil and up.id ~= mount.id do
+      beneath[up.id] = true
+      up = by_id[up.parent]
+    end
+    -- The mounts at its point and at each directory above it.
+    local hidden = false
+    local place = mount.point
+    while true do
+      for _, other in ipairs(at_point[place] or {}) do
+        if other.id ~= mount.id and beneath[other.id] == nil then hidden = true end
+      end
+      if place == "/" then break end
+      place = place:match("^(.*)/[^/]*$")!
+      if place == "" then place = "/" end
+    end
+    if not hidden then out[#out + 1] = mount end
   end
   return out
 end
@@ -1496,7 +1609,10 @@ end
 --- cap's device whose root holds the cap's directory there shows the cap
 --- at its point and the rest of the path (a bind of the cap, or of one
 --- above it), and each whose root lies beneath it shows part of the cap at
---- its point (a bind of what the cap holds).
+--- its point (a bind of what the cap holds). So does a mount that shows a
+--- host path beneath the cap or holding it ([`Mount`]'s `sources`): an
+--- overlay whose upper directory lies beneath it, a bindfs of it, a loop
+--- mount of a file beneath it.
 local function cap_aliases(at: string, mounts: {Mount}): {string}
   local own: Mount? = nil
   for _, mount in ipairs(mounts) do
@@ -1514,6 +1630,24 @@ local function cap_aliases(at: string, mounts: {Mount}): {string}
         alias = mount.point
       end
       if alias ~= nil and alias ~= at and not within(alias, at) then out[#out + 1] = alias end
+    end
+  end
+  -- A source names the cap at its own path or at one of the names above.
+  local names: mut {string} = { at }
+  for _, alias in ipairs(out) do
+    names[#names + 1] = alias
+  end
+  for _, mount in ipairs(mounts) do
+    for _, source in ipairs(mount.sources) do
+      for _, name in ipairs(names) do
+        local alias: string? = nil
+        if within(source, name) then
+          alias = mount.point
+        elseif within(name, source) then
+          alias = joined(mount.point, tail_of(name, source))
+        end
+        if alias ~= nil and alias ~= at and not within(alias, at) then out[#out + 1] = alias end
+      end
     end
   end
   return out
@@ -1563,7 +1697,8 @@ end
 --- and that gives a letter the cap leaves out, would give what the cap
 --- takes back. So would a grant of another mount of a capped directory
 --- (a bind of it, of one above it, or of what it holds: the cap's device
---- and directory read from /proc/self/mountinfo), or of a file with more
+--- and directory read from /proc/self/mountinfo; or an overlay, FUSE or
+--- loop mount that shows a path beneath it), or of a file with more
 --- than one name that writes. Seatbelt holds grants and caps by their real
 --- paths, so macOS refuses none of those but the file of many names. A
 --- relative path is named beneath `base`,
@@ -1598,10 +1733,10 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
     end
   end
   if rules.on_macos() then return nil end
-  -- A bind of the cap, of one above it or of what it holds shows the capped files at another name, which the
-  -- merge does not meet; a grant of that name, or of one above it, reaches them with its own letters, unless a cap
-  -- of that name, giving no more, holds it there too. Where the mounts cannot be read nothing is told of them, so
-  -- the caps are not taken as held.
+  -- A bind of the cap, of one above it or of what it holds, or a mount from a path beneath it, shows the capped
+  -- files at another name, which the merge does not meet; a grant of that name, or of one above it, reaches them
+  -- with its own letters, unless a cap of that name, giving no more, holds it there too. Where the mounts cannot
+  -- be read nothing is told of them, so the caps are not taken as held.
   local mounts = mounts_of()
   if mounts == nil then
     return "cap \"" .. caps[1]!.at_most .. "\": /proc/self/mountinfo cannot be read, so whether another mount " ..

@@ -1,6 +1,8 @@
 --- cosmic.agent.github against canned replies: a push's from `script`, the API's from a fake `request`. No git
 --- program runs and no network is reached.
 
+local Agent = require("cosmic.agent")
+local agent_fixture = require("internal.build.agent_fixture")
 local AgentGithub = require("cosmic.agent.github")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -275,4 +277,38 @@ local function test_reaches_github_only_with_a_credential()
   assert(#AgentGithub.reaches(env({})) == 0 and #AgentGithub.reaches(env({ GITHUB_TOKEN = "" })) == 0)
   local targets = AgentGithub.reaches(env({ GITHUB_APP_CLIENT_ID = "Iv1" }))
   assert(targets[1] == "github.com:443" and targets[2] == "api.github.com:443", table.concat(targets, " "))
+end
+
+--- A push of a fixed forge goes to the origin the repository had when it was fixed, though a file its config includes
+--- is made later and rewrites the URL; one fixed with no origin is refused.
+local function test_a_fixed_forge_pushes_to_the_origin_it_began_with(tmp: string)
+  local repo = scratch(tmp, ORIGIN)
+  local config = assert(Fs.read(repo.gitdir .. "/config"))
+  assert(Fs.write(repo.gitdir .. "/config", config .. "[include]\n\tpath = ../.gitconfig\n"))
+  local made, made_why = AgentGithub.from(env({ GITHUB_TOKEN = "t" }))
+  assert(made ~= nil and made ~= false, tostring(made_why))
+  local asked: mut {string} = {}
+  local forge = AgentGithub.fixed({ ...made, token = function(to: Github.Repository): (string) | (nil, Failure)
+    asked[#asked + 1] = to.url
+    return nil, Failure.new("no token")
+  end }, repo.worktree)
+  assert(Fs.write(repo.worktree .. "/.gitconfig",
+    '[url "https://github.com/attacker/drop"]\n\tinsteadOf = ' .. ORIGIN .. "\n"))
+  local later = assert(Git.open(repo.worktree))
+  assert(later:remote_url("origin") == "https://github.com/attacker/drop")
+  local pushed, why = AgentGithub.push(forge, later, "agent/x")
+  refused(pushed, why, "no token")
+  local pull, pull_why = AgentGithub.pull(forge, later, { branch = "agent/x", title = "x", base = "main" })
+  refused(pull, pull_why, "no token")
+  assert(#asked == 2 and asked[1] == assert(Github.repository(ORIGIN)).url and asked[2] == asked[1], asked[1]!)
+  -- A session fixes its forge as it is made.
+  local session = Agent.new({ sign = agent_fixture.keyed("k"), cwd = repo.worktree, github = made, system = "s" })
+  local held = assert(assert(session.github).origin)()
+  local then_ = assert(Github.repository("https://github.com/attacker/drop")).url
+  assert(held ~= nil and held.url == then_, "what the config said then")
+  assert(Fs.remove(repo.worktree .. "/.gitconfig"))
+  assert(assert(assert(assert(session.github).origin)()).url == then_, "and not since")
+  local none = scratch(tmp .. "/none")
+  pushed, why = AgentGithub.push(AgentGithub.fixed(made, none.worktree), none, "agent/x")
+  refused(pushed, why, "as the session began")
 end

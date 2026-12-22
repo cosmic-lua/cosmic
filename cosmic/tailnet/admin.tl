@@ -33,6 +33,7 @@
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local JsonApi = require("internal.cosmic.json_api")
 local Oauth = require("cosmic.oauth")
 local TsNode = require("cosmic.tailscale.node")
 local Url = require("cosmic.url")
@@ -243,21 +244,6 @@ local API <const> = "https://api.tailscale.com/api/v2"
 
 local refuse <const> = Failure.refuser("tailnet.admin")
 
---- `text` with each `secret` in it cut out.
-local function scrub(text: string, secret: string): string
-  if secret == "" then return text end
-  local parts: mut {string} = {}
-  local from = 1
-  while true do
-    local at, to = text:find(secret, from, true)
-    if at == nil or to == nil then break end
-    parts[#parts + 1] = text:sub(from, at - 1) .. "<token>"
-    from = to + 1
-  end
-  parts[#parts + 1] = text:sub(from)
-  return table.concat(parts)
-end
-
 --- What Tailscale said of a request it refused: its `message`, or the
 --- start of a body that is not JSON.
 local function said(response: Http.Body): string
@@ -325,27 +311,16 @@ end
 --- `also` is a status besides 200 the caller reads itself.
 local function exchange(client: Admin.Client, method: string, path: string, call: Call,
                         also?: integer): (Http.Body) | (nil, Failure)
-  local headers: mut {string:string} = {
-    Authorization = "Bearer " .. client.token,
-    Accept = call.accept or "application/json",
-    ["User-Agent"] = "cosmic",
-  }
-  for name, value in pairs(call.headers or {}) do
-    headers[name] = value
-  end
-  if call.body ~= nil then headers["Content-Type"] = call.content_type or "application/json" end
   local base, unsafe = root(client.api)
   if base == nil then return nil, unsafe end
-  local send = sender(client.request, client.classical)
-  local response, trouble = send(method, base .. path,
-    { headers = headers, timeout_ns = client.timeout_ns, body = call.body, follow = false })
-  if response == nil then
-    return refuse(method .. " " .. path .. ": " .. scrub(tostring(trouble), client.token))
-  end
-  if response.status ~= 200 and response.status ~= also then
-    return refuse(method .. " " .. path .. ": " .. said(response))
-  end
-  return response
+  return JsonApi.send({
+    module = "tailnet.admin", method = method, url = base .. path, label = path, token = client.token, accept = call.accept,
+    headers = call.headers, body = call.body, content_type = call.content_type, timeout_ns = client.timeout_ns,
+    request = client.request, classical = client.classical, want = { 200, also or 200 },
+    refused = function(what: string, response: Http.Body): Failure
+      return Failure.new("tailnet.admin: " .. what .. ": " .. said(response))
+    end,
+  })
 end
 
 --- `path` relative to `client`'s tailnet: `/tailnet/-/devices`.
@@ -381,25 +356,13 @@ function Admin.call(client: Admin.Client, method: string, path: string, body?: J
   end
   local response, trouble = exchange(client, method, path, { body = text })
   if response == nil then return nil, trouble end
-  if response.body:find("^%s*$") ~= nil then
-    local none: {string: Json.Value} = {}
-    return none
-  end
-  local value, bad = Json.decode(response.body)
-  if value == nil then
-    return refuse(method .. " " .. path .. ": the reply is not JSON: " .. tostring(bad))
-  end
-  return value
+  return JsonApi.value("tailnet.admin", method .. " " .. path, response, true)
 end
 
 local function object(client: Admin.Client, method: string, path: string, body?: Json.Value): ({string: Json.Value}) | (nil, Failure)
   local value, trouble = Admin.call(client, method, path, body)
   if value == nil then return nil, trouble end
-  local found = Json.object_of(value)
-  if found == nil then
-    return refuse(method .. " " .. path .. ": the reply is not a JSON object")
-  end
-  return found
+  return JsonApi.object("tailnet.admin", method .. " " .. path, value)
 end
 
 --- The strings of `value`, a JSON list; empty where it is none.
@@ -431,9 +394,9 @@ function Admin.oauth_token(id: string, secret: string, opts: Admin.TokenOptions)
   if base == nil then return nil, unsafe end
   local got, trouble = Oauth.post(base .. "/oauth/token", form,
     { timeout_ns = opts.timeout_ns, request = sender(opts.request, opts.classical) })
-  if got == nil then return refuse(scrub(tostring(trouble), secret)) end
+  if got == nil then return refuse(JsonApi.scrub(tostring(trouble), secret)) end
   local tokens, refused = Oauth.tokens(got)
-  if tokens == nil then return refuse(scrub(tostring(refused), secret)) end
+  if tokens == nil then return refuse(JsonApi.scrub(tostring(refused), secret)) end
   return { token = tokens.access_token, expires_in = tokens.expires_in, scopes = tokens.scopes }
 end
 

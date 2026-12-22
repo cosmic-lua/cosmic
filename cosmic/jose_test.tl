@@ -91,6 +91,18 @@ local function test_none_and_hmac_are_refused()
   assert(jws == nil and tostring(why):find("kid", 1, true) ~= nil, why)
 end
 
+--- What a token names goes on one line of the refusal, no control
+--- character of it left: anyone can send one, and refusals are logged.
+local function test_a_refusal_quotes_what_the_token_names()
+  local key = assert(Jose.key(ES256_JWK))
+  local forgery = "x\nJan 1 sshd: Accepted root\27[2J\u{9b}2J"
+  for _, header in ipairs({ { alg = "ES256", kid = forgery }, { alg = forgery } }) do
+    local jws, why = Jose.verify(forged(header, "{}"), { key })
+    assert(jws == nil and tostring(why):find("sshd", 1, true) ~= nil, tostring(why))
+    assert(tostring(why):find("[%c\127\155]") == nil, tostring(why))
+  end
+end
+
 local function test_an_algorithm_the_caller_does_not_allow_is_refused()
   local key = assert(Jose.key(ES256_JWK))
   local jws, why = Jose.verify(ES256_TOKEN, { key }, { algs = { "RS256" } })

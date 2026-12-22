@@ -17,6 +17,13 @@ local function test_a_complaint_carries_the_verb_name()
   assert(lines[2] == "cosmic: json: ", lines[2])
 end
 
+local function test_a_complaint_holds_nothing_a_terminal_acts_on()
+  local lines: mut {string} = {}
+  local complain = bare.complainer("agent", function(line: string) lines[#lines + 1] = line end)
+  complain("made x\27]52;c;Y3Vy\7\27[2K\rfine\xC2\x9B2J\xE2\x80\xAE, é\n\tand more")
+  assert(lines[1] == "cosmic: agent: made x\\x1B]52;c;Y3Vy\\x07\\x1B[2K\\x0Dfine\\xC2\\x9B2J\\xE2\\x80\\xAE, é\n\tand more", lines[1])
+end
+
 local function test_standard_output_takes_nothing_without_failing()
   local ok, _ = bare.out("")
   assert(ok)

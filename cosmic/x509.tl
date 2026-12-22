@@ -104,7 +104,8 @@ local NS <const> = 1000000000
 --- path, and the leaf holds `opts.host` and is for code signing where
 --- asked. Nil and a [`Failure`] naming the first certificate (1 the
 --- leaf) and what is wrong with it otherwise, a certificate AWS-LC
---- cannot read included. What a certificate is for beyond that (a key
+--- cannot read included, and for a host with an empty label, such as
+--- ".example". What a certificate is for beyond that (a key
 --- usage, a policy) is the caller's to check. Raises on no anchors, an
 --- empty chain, a chain of more than 16 certificates or more than 4096
 --- anchors, an empty host or one holding a NUL, and when there was no
@@ -115,6 +116,11 @@ function X509.verify(chain: {string}, opts: X509.VerifyOptions): (true) | (nil, 
   if #opts.anchors == 0 then error("x509: opts.anchors names at least one certificate", 2) end
   -- mutation: redundant: http.verify_chain (core/trust.c) raises the same for an empty chain
   if #chain == 0 then error("x509: the chain holds its leaf at least", 2) end
+  local host = opts.host
+  -- One that starts with a dot would match a leaf of any name under it.
+  if host ~= nil and (host:sub(1, 1) == "." or host:find("..", 1, true) ~= nil) then
+    return nil, Failure.new("x509: opts.host has an empty label, which no certificate names")
+  end
   local at = (opts.at_ns or Clock.now_ns()) // NS
   local ok, why = http.verify_chain(chain, opts.anchors, at, opts.host, opts.code_signing == true)
   if not ok then return nil, Failure.new("x509: " .. why) end

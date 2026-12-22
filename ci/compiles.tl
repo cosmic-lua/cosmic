@@ -13,12 +13,6 @@
 --- Like the builds, which never fail over this cache, a trim that cannot
 --- read it never fails the leg (ci/cache_trim.tl, which the
 --- verdicts' trim shares).
----
---- A branch's push saves its trimmed cache too, under a key of the
---- branch's own, where its builds compiled many modules the entry it
---- restored did not hold: a change to the compiler's identity
---- moves every row's key, so each later push of that branch would
---- otherwise compile the whole tree again on every leg.
 
 local CacheTrim = require("ci.cache_trim")
 local Env = require("cosmic.env")
