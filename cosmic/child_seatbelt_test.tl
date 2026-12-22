@@ -579,9 +579,9 @@ local function test_a_held_program_starts_no_setuid_program_and_no_job(tmp: stri
       stdin = "null", timeout_ns = Clock.seconds(5) })
   end
   local submit: {string} = { "/bin/launchctl", "submit", "-l", label, "--", "/usr/bin/touch", made }
-  -- launchctl itself runs there: it is the job that is refused.
-  local starts = run({ "/bin/launchctl", "version" }, policy)
-  expect(starts.ok, starts)
+  -- launchctl itself runs there, and is refused what it asks of launchd.
+  local asks = run({ "/bin/launchctl", "version" }, policy)
+  expect((asks.stderr or ""):find("Operation not permitted", 1, true) ~= nil, asks)
   local result = run(submit, policy)
   assert(Clock.sleep(Clock.seconds(1)))
   removed()
