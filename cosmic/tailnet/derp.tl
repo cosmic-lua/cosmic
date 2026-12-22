@@ -56,7 +56,7 @@ local HEAD_BYTES <const> = DerpWire.HEAD_BYTES
 local KEY_BYTES <const> = DerpWire.KEY_BYTES
 local MAX_PACKET <const> = 64 * 1024
 --- How long looking a server up and connecting may take together, then
---- the upgrade, and each wait to secure and log in.
+--- each wait to secure and log in, and the upgrade by the end of a wait.
 local CONNECT_NS <const> = Clock.seconds(10)
 --- The port of a server in the clear, `derper -dev`'s, where the map
 --- gives none.
@@ -709,8 +709,9 @@ end
 --- where none connects, TLS fails, or the login fails.
 ---
 --- Looking the host up and connecting last at most 10 seconds together,
---- as do the upgrade and each wait to secure and log in; once logged
---- in, a wait lasts at most [`Derp.DEAD_NS`], twice the span the server
+--- and each wait to secure and log in at most as long; an upgrade not
+--- answered whole in 10 seconds fails as its wait ends. Once logged in, a
+--- wait lasts at most [`Derp.DEAD_NS`], twice the span the server
 --- sends a keepalive in.
 function Derp.connect(target: string | Derp.Node, secret: Key.Secret,
                       opts?: Derp.Options): (Derp.Client) | (nil, Failure)

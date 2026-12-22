@@ -416,6 +416,31 @@ local function test_a_refused_upgrade_fails()
   assert(client == nil and why!.message:find("greeting is not its key", 1, true) ~= nil, tostring(why))
 end
 
+--- Any 101 is taken, whatever it says it switched to, as Go's client
+--- takes it.
+local function test_any_101_is_an_upgrade()
+  for _, header in ipairs({ "", "Upgrade: websocket\r\n" }) do
+    local reader = Stream.from_string("HTTP/1.1 101 Switching Protocols\r\n" .. header .. "\r\n" .. server_key_frame())
+    assert(assert(Derp.client(reader, capture(), CLIENT)).server_key == SERVER_PUBLIC)
+  end
+end
+
+--- A dial whose login fails closes its connection.
+local function test_a_refused_connect_closes_the_connection()
+  Poll.run(function()
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local server = Poll.spawn(function()
+      local conn <close> = assert(listener:accept())
+      assert((conn:read()) ~= nil)
+      assert(conn:write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"))
+      assert(conn:read() == false, "the client left its connection open")
+    end)
+    local client, why = Derp.connect("http://127.0.0.1:" .. tostring(listener.address.port!), CLIENT)
+    assert(client == nil and why.message:find("403 Forbidden", 1, true) ~= nil, tostring(why))
+    assert(server:join(Clock.seconds(5)))
+  end)
+end
+
 --- A server's key of low order, which shares no secret, is refused, given
 --- by the caller or by the server.
 local function test_a_server_key_of_low_order_is_refused()
@@ -571,7 +596,8 @@ local function test_connect_to_a_node_in_the_clear()
     local none, why = Derp.connect(node(port, "none"), CLIENT, { http = true })
     assert(none == nil and why.message:find("both IPv4 and IPv6", 1, true) ~= nil, tostring(why))
     none, why = Derp.connect(node(0, "127.0.0.1"), CLIENT, { http = true })
-    assert(none == nil and why!.message:find("derp.invalid:3340", 1, true) ~= nil, tostring(why))
+    -- Outside a sandbox a server of this machine's own may be there.
+    assert(none ~= nil or why!.message:find("derp.invalid:3340", 1, true) ~= nil, tostring(why))
     Test.raises(function()
       local _, _ = Derp.connect("http://127.0.0.1", CLIENT, { http = true })
     end, "opts.http")
