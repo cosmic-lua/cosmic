@@ -208,8 +208,9 @@ local function history(root: string): History
 end
 
 --- A verb that builds, run in a project nothing moved in, adds one build to the history that read no source and
---- compiled no module; one that only reads what the last build left adds none. An edit of a leaf's body is then read, and it alone
---- compiled, since its declaration did not move; the test that reaches it runs and the other stands.
+--- compiled no module; `sql`, which reads what the last build left, and `-e`, which reads nothing of the project, add
+--- none. An edit of a leaf's body is then read, and it alone compiled, since its declaration did not move; the test
+--- that reaches it runs and the other stands.
 local function test_a_build_reads_and_compiles_only_what_moved(tmp: string)
   local root = program_project(tmp)
   -- A source is taken by its times, not read, only once they are two seconds old, so this waits for that. The clock
