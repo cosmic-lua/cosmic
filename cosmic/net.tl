@@ -2196,7 +2196,9 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
     restore_trouble = if trouble ~= nil then trouble.message else "" end
   end
   -- mutation: race: putting back the signal mask and dispositions fails only where the kernel refuses it
-  if restore_trouble ~= "" then return nil, Failure.new("net: signal restore: " .. restore_trouble) end
+  if restore_trouble ~= "" then
+    return nil, Failure.new("net: signal restore: " .. restore_trouble)
+  end
   local unloaded = s.unloaded
   if unloaded ~= nil then return nil, Failure.new(unloaded) end
   local shut = s.shut
