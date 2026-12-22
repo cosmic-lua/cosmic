@@ -19,6 +19,8 @@ local function test_a_module_is_loaded_at_its_first_require_and_once()
     ["count"] = "local n = 0 return { up = function() n = n + 1 return tostring(n) end }",
     ["page"] = "return { render = function() require('count').up() return require('count').up() end }",
   }
+  local unread: {string: string} = { ["page"] = TEXT, ["raises"] = "error('loaded')" }
+  assert(template_fixture.load(unread, "page", Html).text("a") == "a!")
   local page = template_fixture.load(lua, "page", Html)
   assert(page.required("page") and not page.required("count"))
   assert(page.text(nil) == "2" and page.text(nil) == "4")

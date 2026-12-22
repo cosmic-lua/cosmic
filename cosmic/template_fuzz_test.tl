@@ -721,7 +721,7 @@ local function lua_of(source: string): string
   return lua
 end
 
---- The globals a module [`lua_of`] writes finds: any other is nil to it.
+--- The globals a module [`lua_of`] writes finds, where it ranges over no list: any other is nil to it.
 local GLOBALS <const>: {string} = { "table", "tostring", "type" }
 
 --- What a text template's module gets for [`cosmic.html`], which it has no use for.

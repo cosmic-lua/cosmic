@@ -40,8 +40,8 @@ local function environment()
   return env
 end
 function own_require(name)
-  if name == "cosmic.html" then return html end
   required[name] = true
+  if name == "cosmic.html" then return html end
   if loaded[name] == nil then
     local source = modules[name]
     if source == nil then error("no module " .. name, 0) end
