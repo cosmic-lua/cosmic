@@ -11,7 +11,9 @@
 --- `target` attribute) and the lines of the branch of a function that calls
 --- through a pointer the file assigns such a function to (the branch, since
 --- the core reports a line only where a basic block begins, and the call is
---- usually in the middle of one). The function that picks the code at start
+--- usually in the middle of one; for a call in no `switch`, the lines from
+--- the function's first to the call, so such a function is best a short one
+--- that does nothing before it). The function that picks the code at start
 --- is not, since it runs whenever the file is loaded and the code it picks
 --- is run by the callers. A core that compiles no such function
 --- (core/vector.c on aarch64, whose VNNI code is x86's) has nothing there.
@@ -235,8 +237,9 @@ end
 
 --- The lines of the branch of `span` that holds line `at`: from the `case`
 --- or `default` label that opens it to the line before the next label of
---- that depth (or the function's last line), or `at` alone where it is in
---- no branch. The core reports a line only where a basic block begins, and
+--- that depth (or the function's last line), or, where it is in no branch,
+--- from the function's first line to `at`, one of which entering it
+--- reports. The core reports a line only where a basic block begins, and
 --- a call in the middle of a block is no such line, nor is a line the
 --- processor's choice leaves out: the lines of the branch are what a test
 --- that makes the call is seen to run, whichever kernel the processor chose.
@@ -248,7 +251,13 @@ local function branch_of(span: c_functions.Span, lines: {string}, at: integer): 
       break
     end
   end
-  if opened == 0 then return { at } end
+  if opened == 0 then
+    local before: mut {integer} = {}
+    for line = span.first, at do
+      before[#before + 1] = line
+    end
+    return before
+  end
   local depth = #((lines[opened] or ""):match("^%s*") or "")
   local last = last_of(span, lines)
   local stop = last

@@ -76,7 +76,10 @@ end
 --- The test modules granted the zig cache (`caches = { "zig" }`) that do not require `pinned_zig`, one finding each,
 --- as the working database `build` holds their declarations. The cache is granted to start the pinned zig, as a
 --- check of the core's C does: where zig is not installed (a seeded boot) such a module fails each test on a start
---- of bin/zig its worker cannot make, where the requirement skips it, naming the fix.
+--- of bin/zig its worker cannot make, where the requirement skips it, naming the fix. A fixture of the CI driver
+--- (ci/fixtures/) is left out: its worker runs unsandboxed and starts the candidate's bin/zig, which installs zig, and
+--- its project holds no bin/zig.pin, so `pinned_zig` would skip it on every leg and leave the contract without what it
+--- writes (the format decoder).
 --- @param build the working database
 --- @return the findings, or nil and why the declarations cannot be read
 function tree_build.unguarded_zig(build: Sqlite.Handle): {string}?, string
@@ -87,8 +90,10 @@ function tree_build.unguarded_zig(build: Sqlite.Handle): {string}?, string
   if rows == nil then return nil, "reading the declared caches: " .. tostring(trouble) end
   local out: mut {string} = {}
   for _, row in ipairs(rows) do
-    out[#out + 1] = row:text(1) .. " is granted the zig cache and does not require pinned_zig: add " ..
-      "requires = { \"pinned_zig\" } to its Test.policy, so it skips where zig is not installed"
+    if not fixture_module(row:text(1)) then
+      out[#out + 1] = row:text(1) .. " is granted the zig cache and does not require pinned_zig: add " ..
+        "requires = { \"pinned_zig\" } to its Test.policy, so it skips where zig is not installed"
+    end
   end
   return out, ""
 end
