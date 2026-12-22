@@ -83,7 +83,7 @@ end
 --- The names of what a run keeps in any cache while it writes, and the records of when a cache was last swept.
 local passing <const>: {string} = {
   "^%.scratch", "%.writing%.%d", "^%.repair%-owner", "^%.stub%.", "^%.core%.", "^%.entry%-", "^%.cosmic%-",
-  "^%.verified", "^%.private$", "^%.retired$", "^%.swept$",
+  "^%.verified", "^%.retired$", "^%.swept$",
 }
 
 --- What zig keeps in a cache directory, and what [`internal.build.zig`] adds.

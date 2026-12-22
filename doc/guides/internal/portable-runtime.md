@@ -156,20 +156,15 @@ before changing the cache. The cache parent is the user's trust boundary.
 
 A warm start runs no child process. Where the cache leaf is the default one
 under HOME (`$HOME/.cache/cosmic/cores`, or `$HOME/Library/Caches/cosmic/cores`
-on macOS; `XDG_CACHE_HOME=$HOME/.cache` names it too), it, the entry and
-startup's verified stamp are this user's, the leaf has the sticky bit, none is
-a symbolic link, and the stamp stands beside an entry no newer than it, the shell
+on macOS; `XDG_CACHE_HOME=$HOME/.cache` names it too), it and the entry are
+this user's, the leaf has the sticky bit, neither is a symbolic link, and
+startup's verified stamp stands beside an entry no newer than it, the shell
 execs the core at once: on Linux the file it opened, through
 `/proc/self/fd`, and on macOS, whose kernel refuses that, the entry by name.
 In a sticky leaf no one else can rename or remove this user's entry. A leaf
 named any other way may be another user's to write, and another user who can
 write a leaf can add a hard link to a file this user owns there, which no
-builtin can see, so such a leaf takes the full path, which reads its mode.
-Where that finds a sticky leaf that no one else can write, it leaves a mark in it
-(`.private`, this user's file, one line that names the leaf), and the next start there is warm
-too. Do not open such a leaf to others afterwards: as with the leaf under HOME,
-only startup sees that mode then, once the entry the shell chose has begun to
-run. The launcher makes
+builtin can see, so such a leaf always takes the full path. The launcher makes
 the leaf sticky (`mkdir -m 1700`), and gives the bit to a default leaf that
 lacks it. Startup then
 checks what the shell's builtins cannot see: the leaf is this user's (or

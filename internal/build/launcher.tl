@@ -81,8 +81,8 @@ eval 'exec '"$cosmic_artifact_fd"'<"$cosmic_artifact"' ||
   portable_die 'cannot open the portable artifact'
 @ADOPT_HOOK@
 
-# 1 only for the leaf the launcher names under HOME, whose leaf and parents
-# it makes itself; see the warm start below.
+# 1 only for the leaf the launcher names under HOME, the one start whose
+# leaf and parents it makes itself; see the warm start below.
 cosmic_cache_own=0
 if [ "${COSMIC_PORTABLE_CACHE+x}" = x ]; then
   cosmic_cache=${COSMIC_PORTABLE_CACHE-}
@@ -197,18 +197,13 @@ portable_exec_failed() {
 # to rename; macOS refuses execve of /dev/fd/N, so there the entry is run by
 # its name, as the path below runs it on both. A sticky bit still lets anyone
 # who can write the leaf add a hard link to another file this user owns under
-# an absent name, and no builtin reads a mode, so two leaves start here. The
-# one under HOME: HOME is this user's own, and the launcher makes the leaf
-# private. And one named by COSMIC_PORTABLE_CACHE, by any other
-# XDG_CACHE_HOME, or in the temp directory, which may be another's to write,
-# only once the path below has read its mode, found that no one else can
-# write it, and left a mark in it that says so (`.private`, this user's own
-# file, whose one line no other file of theirs holds by chance: a word, then
-# the leaf). While no one else could write the leaf, no one else could plant
-# a mark, and in one others can write, they have none to link there. One this user has since opened to others is this
-# user's choice, refused by startup only once what it holds has run. A leaf
-# with no mark, or one that names another path, takes the path below, on
-# every start. The entry is not newer than
+# an absent name, and no builtin reads a mode, so only the leaf under HOME
+# starts here: HOME is this user's own, and the launcher makes the leaf
+# private. One this user has since opened to others there is this user's
+# choice, refused by startup only once what it holds has run. A leaf named by
+# COSMIC_PORTABLE_CACHE, by any other XDG_CACHE_HOME, or one in the temp
+# directory may be another's to write, so it takes the path below, which
+# reads its mode, on every start. The entry is not newer than
 # its stamp. Startup stamps an entry only once a second has passed since it
 # last changed, so a healthy entry is older than its stamp, and an entry
 # written since, such as one damaged in place, is newer and takes the path
@@ -228,16 +223,11 @@ case $cosmic_os in
   Darwin) cosmic_run=$cosmic_core ;;
   *) cosmic_run=/proc/self/fd/$cosmic_core_fd ;;
 esac
-cosmic_mark=$cosmic_cache/.private
-portable_marked() {
-  [ -f "$cosmic_mark" ] && [ ! -L "$cosmic_mark" ] && [ -O "$cosmic_mark" ] &&
-    { IFS= read -r portable_mark < "$cosmic_mark"; } 2>/dev/null &&
-    [ "$portable_mark" = "cosmic-private:$cosmic_cache" ]
-}
-if [ -d "$cosmic_cache" ] && [ ! -L "$cosmic_cache" ] && [ -O "$cosmic_cache" ] &&
-   [ -k "$cosmic_cache" ] && { [ "$cosmic_cache_own" = 1 ] || portable_marked; } &&
+if [ "$cosmic_cache_own" = 1 ] &&
+   [ -d "$cosmic_cache" ] && [ ! -L "$cosmic_cache" ] && [ -O "$cosmic_cache" ] &&
+   [ -k "$cosmic_cache" ] &&
    [ -f "$cosmic_core" ] && [ ! -L "$cosmic_core" ] &&
-   [ -f "$cosmic_stamp" ] && [ ! -L "$cosmic_stamp" ] && [ -O "$cosmic_stamp" ] &&
+   [ -f "$cosmic_stamp" ] && [ ! -L "$cosmic_stamp" ] &&
    { command eval 'exec '"$cosmic_core_fd"'<"$cosmic_core"'; } 2>/dev/null &&
    [ -f "$cosmic_run" ] && [ -O "$cosmic_run" ] && [ -x "$cosmic_run" ] &&
    [ ! "$cosmic_run" -nt "$cosmic_stamp" ]; then
@@ -348,14 +338,6 @@ esac
 # and every start pays this path and the chmod.
 if [ "$cosmic_cache_own" = 1 ] && [ ! -k "$cosmic_cache" ]; then
   chmod +t "$cosmic_cache" 2>/dev/null || :
-fi
-# Any other leaf is marked, now that its mode was read, so that its next
-# start is warm: best effort, and made new (noclobber), never written
-# through a link. A leaf with no sticky bit is not this launcher's to change,
-# and is left unmarked.
-if [ "$cosmic_cache_own" = 0 ] && [ "$cosmic_cache_writable" = 1 ] &&
-   [ -k "$cosmic_cache" ] && ! portable_marked; then
-  (rm -f "$cosmic_mark"; set -C; printf '%s\n' "cosmic-private:$cosmic_cache" > "$cosmic_mark") 2>/dev/null || :
 fi
 
 # Sets portable_actual to a file's SHA-256, or empty when it cannot.
