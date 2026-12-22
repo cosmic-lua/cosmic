@@ -94,12 +94,7 @@ local function cached_path(source: string, variables?: {string:string}, own?: bo
   return dir .. "/" .. key .. ".lua"
 end
 
---- Thirty days, in seconds: how long a kept compile no run used lives, as a build directory does
---- ([`internal.build.cache_lifetime`]).
-local kept_s <const> = 30 * 24 * 3600
-
---- A day, in seconds: how old a kept compile's date of use gets before a run that reads it dates it again, and how
---- long a sweep spares the directory.
+--- A day, in seconds: how old a kept compile's date of use gets before a run that reads it dates it again.
 local day_s <const> = 24 * 3600
 
 --- The file whose modification time dates the last sweep of the directory.
@@ -127,20 +122,16 @@ end
 --- an entry between the sweep's look and its removal loses it, and the next run compiles it again: the key names
 --- the bytes, so nothing else is lost.
 local function sweep(dir: string)
+  local retire = require("internal.build.retire")
   local now = seconds_now()
   local swept = dir .. "/" .. swept_name
-  local last, _ = sys.lstat(swept)
-  if last ~= nil and last.kind == "file" and now - last.mtime >= 0 and now - last.mtime < day_s then
-    return
-  end
-  local wrote, _ = Fs.write(swept, "", 0x180)
-  if not wrote then return end
+  if not retire.begin(swept, now) then return end
   local names, _ = Fs.list(dir)
   for _, name in ipairs(names or {}) do
     local key = name:match("^([0-9a-f]+)%.lua$") or name:match("^([0-9a-f]+)%.lua%.writing%.")
     if key ~= nil and #key == 64 then
       local st, _ = sys.lstat(dir .. "/" .. name)
-      if st ~= nil and st.kind == "file" and now - st.mtime > kept_s then
+      if st ~= nil and st.kind == "file" and now - st.mtime > retire.KEPT_S then
         local _, _ = Fs.remove(dir .. "/" .. name)
       end
     end
@@ -282,7 +273,7 @@ function standalone.code(file: string, source: string, variables?: {string:strin
   if code == nil then
     -- What the checker reads besides the file is the declarations of the standard library (and for `own` the tool's
     -- modules), which the tool carries, read only for a file the cache does not hold. So is the checker itself: a
-    -- cached run loads none of its hundred modules (internal/build/standalone_test.tl holds it to that).
+    -- cached run loads none of its hundred modules (cmd/cosmic/standalone_cache_tool_test.tl holds it to that).
     local made, trouble = checked(file, source, own == true, strict == true)
     if made == nil then
       return nil, trouble

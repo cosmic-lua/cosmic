@@ -182,6 +182,11 @@ startup does not hash it again; startup takes that word only with the
 launcher's descriptors, never on a start by path. A symlink, unexpected entry, wrong owner or mode, or
 short core is repaired, or stops the launch when the cache is read-only.
 
+Startup dates the entry's stamp at most once a day, so the stamp says when the
+core was last started. `cosmic test` removes a core whose stamp is thirty
+days old and that no process runs
+([`internal.build.retire`](../../../internal/build/retire.tl)).
+
 A compressed core takes a second stage first. The launcher cuts the target's
 decoder stub out of the artifact descriptor it holds, before anything else reads
 it, into a private `.stub.*` file; checks its digest; sets mode 0500
