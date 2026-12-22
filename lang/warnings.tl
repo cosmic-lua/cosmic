@@ -90,7 +90,7 @@ local record Warnings
   --- ([`Check.Checked.vars`](lang.check)), which tells a function-valued local from a variable, and `display` writes a
   --- type.
   usage: function(filename: string, tokens: Lexer.Tokens, scoped: Scopes.Scoped, types: {integer: Types.Type},
-                  display: function(t: Types.Type): string): {Warning}
+                  display: function(t: Types.Type): string, discards?: {integer: string}): {Warning}
 
   --- Adds the warning `code` at the tokens `first` to `last` to `list`.
   add: function(list: {Warning}, filename: string, tokens: Lexer.Tokens, code: Code, first: integer, last: integer,
@@ -203,7 +203,7 @@ local function outside_reads(v: Scopes.Var): integer
 end
 
 function Warnings.usage(filename: string, tokens: Lexer.Tokens, scoped: Scopes.Scoped, types: {integer: Types.Type},
-                        display: function(t: Types.Type): string): {Warnings.Warning}
+                        display: function(t: Types.Type): string, discards?: {integer: string}): {Warnings.Warning}
   local out: mut {Warnings.Warning} = {}
   for _, v in ipairs(scoped.list) do
     local name = v.name
@@ -220,10 +220,12 @@ function Warnings.usage(filename: string, tokens: Lexer.Tokens, scoped: Scopes.S
           "read " .. name .. " where its value is wanted, or remove it and the assignments to it")
       elseif reads == 0 and writes == 0 and #v.type_uses == 0 then
         local declares = declares_of(v, t)
+        local discard = if discards ~= nil then discards[v.id] else nil end
         Warnings.add(out, filename, tokens, UNUSED[declares] or "unused_variable", v.declared, v.declared,
           "unused " .. declares .. " " .. name,
           if declares == "function" then "remove it, or return it from the module if other files call it" elseif
-            declares == "type" then "remove it, or use it in the signature or annotation it was meant for" else
+            declares == "type" then "remove it, or use it in the signature or annotation it was meant for" elseif
+            discard ~= nil then "test it, or discard what the call returned on purpose: `" .. discard .. "`" else
             "name it `_` or `_" .. name .. "` to say it is meant to be unused, or remove it" end)
       end
     end

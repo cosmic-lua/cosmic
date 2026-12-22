@@ -1031,12 +1031,14 @@ static int tls_session (lua_State *L) {
   ERR_clear_error();
   pthread_once(&socket_method_once, socket_method_make);
   s->ssl = SSL_new(c->ctx);
-  if (s->ssl == NULL || socket_method == NULL) {
+  /* The callbacks read the session from there: one that could not be set
+   * would be NULL to them. */
+  if (s->ssl == NULL || socket_method == NULL ||
+      SSL_set_app_data(s->ssl, s) != 1) {
     lua_pushnil(L);
     push_error(L, "setting up a session");
     return 2;
   }
-  SSL_set_app_data(s->ssl, s);
   if (memory) {
     BIO *in = BIO_new(BIO_s_mem());
     BIO *out = BIO_new(BIO_s_mem());

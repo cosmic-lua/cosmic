@@ -5,14 +5,14 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
-local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
-local Net = require("cosmic.net")
 local Store = require("cosmic.store")
 local String = require("cosmic.string")
 local Test = require("cosmic.test")
-local Tls = require("cosmic.tls")
+local type Server = require("cosmic.http.server")
+local HttpsFixture = require("internal.build.https_fixture")
+local TlsFixture = require("internal.build.tls_fixture")
 
 --- `store`: the carried roots are read through [`Store.databases()`].
 Test.policy{ loopback = { "127.0.0.1" },
@@ -256,11 +256,6 @@ local function test_the_default_roots_are_the_minimal_ones()
   assert(roots == "minimal" and why == nil, tostring(roots) .. " " .. tostring(why))
 end
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
 --- The DER of the one certificate in the PEM `text`.
 local function der_of(text: string): string
   local body = assert(text:match("%-%-%-%-%-BEGIN CERTIFICATE%-%-%-%-%-(.-)%-%-%-%-%-END CERTIFICATE%-%-%-%-%-"))
@@ -274,31 +269,12 @@ end
 local function served(ca: string, pin?: {string}): (integer?, string)
   local status: integer? = nil
   local why = "the server never got ready"
-  assert(Net.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
-    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } })),
-    on_error = function(_: string) end,
-    serve = function(conn: Net.Conn)
-      if not conn:handshake() then return end
-      local seen = ""
-      while not seen:find("\r\n\r\n", 1, true) do
-        local chunk, _ = conn:read()
-        if chunk == nil or chunk == false then return end
-        seen = seen .. chunk
-      end
-      local _, _ = conn:write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
-    end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local ok, raised: boolean, any = pcall(function()
-        local port = assert(Array.at(addresses, 1).port)
-        local got, trouble = Http.get("https://127.0.0.1:" .. tostring(port) .. "/",
-          { timeout_ns = Clock.seconds(20), roots = "none", ca = ca, pin = pin })
-        if got ~= nil then status, why = got.status, "" else why = tostring(trouble) end
-      end)
-      server:stop()
-      assert(ok, tostring(raised))
-    end,
-  })
+  HttpsFixture.serving(function(_: Server.Request): Server.Reply
+    return { status = 204, close = true }
+  end, function(base: string)
+    local got, trouble = Http.get(base, { timeout_ns = Clock.seconds(20), roots = "none", ca = ca, pin = pin })
+    if got ~= nil then status, why = got.status, "" else why = tostring(trouble) end
+  end)
   return status, why
 end
 
@@ -307,8 +283,8 @@ end
 --- another key (ca.pem's, which signed b.pem) fails it, though the chain
 --- is trusted; a list holding b.pem's pin among others completes it.
 local function test_a_pin_the_servers_key_does_not_hash_to_fails_the_request()
-  local ca = fixture("ca.pem")
-  local own = assert(Http.public_key_pin(fixture("b.pem")))
+  local ca = TlsFixture.read("ca.pem")
+  local own = assert(Http.public_key_pin(TlsFixture.read("b.pem")))
   local other = assert(Http.public_key_pin(ca))
   local status, why = served(ca, { own })
   assert(status == 204, why)
@@ -328,7 +304,7 @@ end
 --- to reorder its checks, the canned verdicts would diverge from the
 --- real server's results, and this test fails.
 local function test_a_real_leaf_completes_its_verification()
-  local ca, other = fixture("ca.pem"), fixture("client-ca.pem")
+  local ca, other = TlsFixture.read("ca.pem"), TlsFixture.read("client-ca.pem")
   local status, why = served(ca)
   assert(status == 204, why)
   local refused_status, refused = served(other)

@@ -562,6 +562,10 @@ function Operators.if_expression(ctx: Ctx, node: Ast.IfExp, expected: Type?): Ty
       local _ = expect(ctx, node.else_value, types[#types], expected, " as an arm of this `if`") -- checked: index_may_be_nil
       return expected
     end
+    if ctx.united_literals[node.id] == true then
+      -- An item of a literal united as given to a type parameter ([`TableLiterals.unite`]): its arms make their union.
+      return ctx.store:union(types)
+    end
     report(ctx, "arms_differ", node, "the arms of this `if` have no common type: " .. listed(type_names(ctx, types)),
       "type the result: `local name: " .. show(ctx, types[1]) .. " = if ... end`, or make the arms one type") -- checked: index_may_be_nil
     return ctx.invalid

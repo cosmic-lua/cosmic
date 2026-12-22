@@ -10,6 +10,7 @@ local Sqlite = require("cosmic.sqlite")
 local quoted = Sqlite.identifier
 local sys = require("cosmic.sys")
 local formats = require("internal.build.cache_formats")
+local shared_sqlite = require("internal.build.shared_sqlite")
 
 local record maintenance
   enum Family
@@ -274,10 +275,6 @@ local function maintain_file(path: string, options: maintenance.Options,
   if before.kind ~= "file" then return failed(file, "not a regular database file") end
   file.before_bytes = before.size
   local opened, open_why = Sqlite.open(path, { writable = true, create = false })
-  -- TODO: restore automatic retirement of a provably corrupt active cache
-  -- once cache-wide lifetime ownership and identity checks exclude concurrent
-  -- users and replacements. Typed failure codes alone authorize no deletion;
-  -- keep every unreadable file and omit its save digest.
   if opened == nil then return failed(file, tostring(open_why)) end
   local database <close> = owned(opened)
   local db = opened
@@ -517,6 +514,8 @@ function maintenance.run(options: maintenance.Options): maintenance.Result
     local file = maintain_file(path, options, expected)
     report.files[#report.files + 1] = file
     if file.state == "failed" then
+      -- A damaged file is emptied for the runs to come, and still fails this pass: nothing of it is to be saved.
+      file.reason = file.reason .. shared_sqlite.mend(path, file.reason)
       complete = false
     elseif file.state ~= "missing" then
       paths[#paths + 1] = path

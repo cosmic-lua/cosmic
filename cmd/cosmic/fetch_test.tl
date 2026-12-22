@@ -7,7 +7,6 @@
 
 local bare_fixture = require("internal.build.bare_fixture")
 local Client = require("internal.cosmic.http_client")
-local Array = require("cosmic.array")
 local Signal = require("cosmic.signal")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -18,16 +17,12 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
-local Tls = require("cosmic.tls")
 local fetch = require("cmd.cosmic.fetch")
 local sys = require("cosmic.sys")
+local type Server = require("cosmic.http.server")
+local HttpsFixture = require("internal.build.https_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
-
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
 
 local url = "http://cosmic.test/data"
 
@@ -279,32 +274,12 @@ local function test_sha256_on_standard_output_with_a_bad_status_sends_nothing()
   assert(ran.err:find("HTTP 404", 1, true), ran.err)
 end
 
---- Serves b.pem (a leaf for 127.0.0.1 signed by ca.pem) over TLS on
---- loopback, answering each request's path from `replies` (404 where
---- none), and runs `body` with the server's https URL in a task of its run.
-local function serving_tls(replies: {string:string}, body: function(base: string))
-  assert(Net.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
-    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } })),
-    on_error = function(_: string) end,
-    serve = function(conn: Net.Conn)
-      if not conn:handshake() then return end
-      local seen = ""
-      while not seen:find("\r\n\r\n", 1, true) do
-        local chunk, _ = conn:read()
-        if chunk == nil or chunk == false then return end
-        seen = seen .. chunk
-      end
-      local path = seen:match("^%u+ (%S+)") or ""
-      local _, _ = conn:write(replies[path] or reply("404 Not Found", ""))
-    end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local port = assert(Array.at(addresses, 1).port)
-      local ok, trouble: boolean, any = pcall(body, "https://127.0.0.1:" .. tostring(port))
-      server:stop()
-      assert(ok, tostring(trouble))
-    end,
-  })
+--- Runs `body` with the https origin of a server that answers each
+--- request's path from `replies` (404 where none).
+local function serving_tls(replies: {string: Server.Reply}, body: function(origin: string))
+  HttpsFixture.serving(function(req: Server.Request): Server.Reply
+    return replies[req.path] or { status = 404 }
+  end, body)
 end
 
 --- A real https start, trusting ca.pem alone: a redirect to http is
@@ -324,7 +299,7 @@ local function test_a_real_https_start_refuses_a_redirect_to_http_and_follows_on
   end
   local closed = "127.0.0.1:" .. tostring(closed_port())
   local plain = "http://" .. closed .. "/plain"
-  serving_tls({ ["/down"] = reply("302 Found", "Location: " .. plain .. "\r\n") }, function(base: string)
+  serving_tls({ ["/down"] = { status = 302, headers = { Location = plain } } }, function(base: string)
     local refused = fetched({ base .. "/down" })
     assert(refused.code == 5 and refused.out == "", tostring(refused.code) .. " " .. refused.err)
     assert(refused.err:find("refused a redirect from https to http", 1, true) ~= nil, refused.err)
@@ -336,7 +311,7 @@ local function test_a_real_https_start_refuses_a_redirect_to_http_and_follows_on
   -- Allowed, to a plaintext server of the run's own, the body arrives.
   local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local open_url = "http://127.0.0.1:" .. tostring(assert(listener.address.port)) .. "/plain"
-  serving_tls({ ["/down"] = reply("302 Found", "Location: " .. open_url .. "\r\n") }, function(base: string)
+  serving_tls({ ["/down"] = { status = 302, headers = { Location = open_url } } }, function(base: string)
     local plaintext = Poll.spawn(function()
       local conn = assert(listener:accept())
       local seen = ""
@@ -354,8 +329,8 @@ local function test_a_real_https_start_refuses_a_redirect_to_http_and_follows_on
   end)
   assert(listener:close())
   serving_tls({
-    ["/a"] = reply("302 Found", "Location: /b\r\n"),
-    ["/b"] = reply("200 OK", "", "secure"),
+    ["/a"] = { status = 302, headers = { Location = "/b" } },
+    ["/b"] = { status = 200, body = "secure" },
   }, function(base: string)
     local ran = fetched({ base .. "/a" })
     assert(ran.code == 0 and ran.out == "secure", tostring(ran.code) .. " " .. ran.err)

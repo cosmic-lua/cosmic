@@ -1902,7 +1902,7 @@ local function test_the_vendor_part_hashes_the_trees_and_records_but_not_the_app
   local vendor = map_of(named.env)["VENDOR"]
   assert(vendor == "${{ hashFiles('bin/zig.pin', 'build.zig', 'internal/build/aws_lc.zig', 'build.zig.zon', 'internal/build/zig.tl', " ..
       "'vendor/**', '!vendor/tzdata/**', '!vendor/cacert/**', '!vendor/onecrl/**', '!vendor/htmx/**', '!vendor/htmx-ext-sse/**', '!vendor/wpt-url/**', '!vendor/html5lib-tokenizer/**', '!vendor/wpt-html-parsing/**', 'patch/**', " ..
-      "'core/ares_config.h', 'core/curl_config.h', 'core/xz_config/**', " ..
+      "'core/ares_config.h', 'core/curl_config.h', 'core/xz_config/**', 'core/vendor_symbols.zig', " ..
       "'core/darwin-compat/**', 'core/checked-libc/**') }}", "the vendor cache hashes different inputs: " .. assert(vendor))
   for _, wanted in ipairs({ "'vendor/**'", "'patch/**'", "'build.zig'", "'internal/build/zig.tl'" }) do
     assert(assert(vendor):find(wanted, 1, true), "the vendor part hashes no " .. wanted .. ": " .. assert(vendor))
@@ -2080,6 +2080,21 @@ local function test_every_leg_has_its_promises_and_no_other_does()
   for name in pairs(promised) do
     assert(ran[name] == true, name .. ": capabilities.json names no such leg")
   end
+end
+
+--- find.yml tests a commit as ci.yml's leg does: the same worker, target, shell, set-up and boot, and the vendor
+--- libraries from source.
+local function test_a_search_tests_as_the_leg_does()
+  local find = assert(decoded_workflows()[DIR .. "/find.yml"])
+  local at, platform = job_of(find.jobs, "at"), job_of(ci_workflow().jobs, "platform")
+  for _, name in ipairs({ "COSMIC_WORKER", "TARGET" }) do
+    assert(map_of(at.env)[name] == map_of(platform.env)[name], "find.yml names another " .. name)
+  end
+  local key <const> = "COSMIC_VENDOR_LIBS"
+  assert(map_of(at.env)[key] == map_of(ci_workflow().env)[key], "find.yml names another " .. key)
+  step_running(at.steps, "cosmic-ci platform boot")
+  step_running(at.steps, "cosmic-ci platform named-suite")
+  assert(map_of(at.env)["COSMIC_CI_NAMED_TESTS"] == "${{ needs.choose.outputs.tests }}")
 end
 
 local DOWNLOAD <const> = "actions/download-artifact@"

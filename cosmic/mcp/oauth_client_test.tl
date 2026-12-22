@@ -234,7 +234,7 @@ local function test_a_client_signs_in_refreshes_and_steps_up()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
     no_s256 = false, refuse_refreshed = false }
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
   }, function(address: Net.Address)
     local base = "http://127.0.0.1:" .. tostring(address.port)
@@ -279,6 +279,7 @@ local function test_a_client_signs_in_refreshes_and_steps_up()
     local _, pwhy = client(resource, plain):call("read", {})
     assert(pwhy ~= nil and pwhy.message:find("S256", 1, true) ~= nil and plain[1] == 0, tostring(pwhy))
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 --- An empty client_id is refused where the auth is made: no sign-in could name the client.
@@ -293,7 +294,7 @@ local function test_a_sign_in_that_never_comes_back_times_out()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
     no_s256 = false, refuse_refreshed = false }
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
   }, function(address: Net.Address)
     local base = "http://127.0.0.1:" .. tostring(address.port)
@@ -305,6 +306,7 @@ local function test_a_sign_in_that_never_comes_back_times_out()
     assert(none == nil and why.message:find("no sign-in came back in time", 1, true) ~= nil, tostring(why))
     assert(why.message:find("waiting for the sign-in", 1, true) == nil, tostring(why))
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 --- A sign-in wait ends at its time even where a connection that sends nothing was accepted just before it, and a
@@ -313,7 +315,7 @@ local function test_a_sign_in_wait_ends_at_its_time_or_its_cancel()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
     no_s256 = false, refuse_refreshed = false }
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
   }, function(address: Net.Address)
     local base = "http://127.0.0.1:" .. tostring(address.port)
@@ -353,6 +355,7 @@ local function test_a_sign_in_wait_ends_at_its_time_or_its_cancel()
     local said = assert(ended[1], "the cancelled call did not end")
     assert(said.message:find("the sign-in was cancelled", 1, true) ~= nil, tostring(said))
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 --- An endpoint that is not https off this machine, or that names a user or a fragment, is refused where the client is
@@ -374,7 +377,7 @@ local function test_a_client_takes_the_origin_as_the_resource_of_root_metadata()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
     no_s256 = false, refuse_refreshed = false }
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
   }, function(address: Net.Address)
     local base = "http://127.0.0.1:" .. tostring(address.port)
@@ -416,6 +419,7 @@ local function test_a_client_takes_the_origin_as_the_resource_of_root_metadata()
     assert(serverless == nil and serverless_why.message:find("names no authorization server", 1, true) ~= nil,
       tostring(serverless_why))
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 --- Metadata at the origin's well-known URL may name the origin with a trailing `/`, and a challenge may name that
@@ -424,7 +428,7 @@ local function test_a_client_takes_the_origin_with_a_slash_as_the_resource()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
     no_s256 = false, refuse_refreshed = false }
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
   }, function(address: Net.Address)
     local base = "http://127.0.0.1:" .. tostring(address.port)
@@ -434,6 +438,7 @@ local function test_a_client_takes_the_origin_with_a_slash_as_the_resource()
     local said = assert(client(base .. "/mcp", { 0 }):call("read", {}))
     assert(assert(said.content[1]).text == "read for ada" and seen.signins == 1)
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 --- Metadata that sends the client to an endpoint that is not https off this machine, or to one with a user or a
@@ -443,7 +448,7 @@ local function test_a_client_refuses_unsafe_endpoints_and_a_plain_403()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
     no_s256 = false, refuse_refreshed = false }
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
   }, function(address: Net.Address)
     local base = "http://127.0.0.1:" .. tostring(address.port)
@@ -480,6 +485,7 @@ local function test_a_client_refuses_unsafe_endpoints_and_a_plain_403()
     assert(refused == nil and why.message:find("refused the token (HTTP 403)", 1, true) ~= nil, tostring(why))
     assert(forbidden[1] == 0 and seen.signins == 0, tostring(forbidden[1]))
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 --- A challenge from an endpoint off this machine that names resource metadata on it, or at http off it, is refused
@@ -494,7 +500,7 @@ local function test_a_remote_endpoint_cannot_aim_the_client_at_this_machine()
     assert(remedy == nil and why.message:find(said, 1, true) ~= nil, named .. ": " .. tostring(why))
   end
   local asked = 0
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = function(_: HttpServer.Request): HttpServer.Reply
       asked = asked + 1
       return json_reply(400, { error = "invalid_grant" })
@@ -509,13 +515,14 @@ local function test_a_remote_endpoint_cannot_aim_the_client_at_this_machine()
     } })
     assert(held.authorization() == nil and asked == 0, tostring(asked))
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 --- Stored tokens for another resource are neither refreshed nor sent: this endpoint could replay them there.
 local function test_stored_tokens_for_another_resource_are_neither_sent_nor_refreshed()
   local function never(_: string): (true) | (nil, Failure) return nil, Failure.new("not shown") end
   local asked = 0
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = function(_: HttpServer.Request): HttpServer.Reply
       asked = asked + 1
       return json_reply(400, { error = "invalid_grant" })
@@ -540,13 +547,14 @@ local function test_stored_tokens_for_another_resource_are_neither_sent_nor_refr
       assert(live.authorization() == (if refreshes == 0 then nil else "Bearer a" end), resource)
     end
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 --- Requests that find the token expired at once spend the refresh token once and send the same new one. Where the
 --- refresh is refused, one that waited with a challenge goes on to its own answer to it.
 local function test_requests_that_find_the_token_expired_refresh_it_once()
   local asked, refused = 0, false
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = function(_: HttpServer.Request): HttpServer.Reply
       asked = asked + 1
       -- The others come while this one is unanswered.
@@ -592,13 +600,14 @@ local function test_requests_that_find_the_token_expired_refresh_it_once()
     assert(asked == 1 and bearer == "nil" and answered:find("nil: .*refused the token") ~= nil,
       tostring(asked) .. ": " .. bearer .. " " .. answered)
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 --- However the refresh under way ends, none of the requests waiting on it is left waiting: refused with several of them
 --- waiting, its request cancelled (which spends no refresh token for nothing) or its task killed.
 local function test_a_refresh_that_ends_early_leaves_no_request_waiting()
   local asked, refused = 0, false
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = function(_: HttpServer.Request): HttpServer.Reply
       asked = asked + 1
       -- The others come, or this one's request is ended, while it is unanswered.
@@ -649,4 +658,5 @@ local function test_a_refresh_that_ends_early_leaves_no_request_waiting()
       assert(got == "Bearer new" and held.authorization() == "Bearer new", got .. " after " .. tostring(asked))
     end
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end

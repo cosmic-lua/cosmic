@@ -272,7 +272,7 @@ push to main; `GH_TOKEN` holds a token (`export GH_TOKEN=$(gh auth token)`):
     bin/cosmic ci/driver.tl train-by-hand train/hand-123-124-1797912345
 
 the first builds a train of the ready, green pull requests it names, on the
-running train if no test of it has failed, pushes it, which starts its tests, and prints
+running train if no test of it has failed and it holds no suspects of a failed one, pushes it, which starts its tests, and prints
 its name. the second, once they passed, moves main to it: only where `ci`
 passed on that very commit, main did not move to anything else, and no pull request in it
 changed since, and never by force. where it refuses, it says why; build the train
@@ -306,8 +306,10 @@ not run, and the run is green.
 a train tests each change with the others in it, so it can fail where each
 change passed alone. every job runs, and a suite runs every
 test, so one run names most failures. but where the compiler refuses a
-file of the tree, each job ends at its boot, in minutes, and names the file. the train is halved until the change that
-fails is alone; where one of them was pushed to since, the rest first ride together once. a break in a share of the checked suites may land with a train that ran
+file of the tree, each job ends at its boot, in minutes, and names the file. where tests failed,
+they alone run again on each change of the train, in some 5 minutes, and the first one they
+fail with is put off, with a comment; the others ride the next train. where that names none and the train fails again, it is halved until the change that
+fails is alone; where one of them was pushed to since, the rest first ride together once. the other pull requests land meanwhile, on a train of their own. a break in a share of the checked suites may land with a train that ran
 another share, and fail a later one: main is then tested alone, and where it
 fails too, nobody's change is put off. the failed pull requests wait, a comment on them
 says what main fails and what landed since it last passed, and the one that

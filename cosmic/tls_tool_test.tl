@@ -20,19 +20,15 @@ local Web = require("cosmic.web")
 local _ = require("internal.build.standalone")
 --- What the client script requires, as in cosmic/http_tool_test.tl.
 local type _ = require("cosmic.http")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{
   profiles = { "cosmic" }, loopback = { "127.0.0.1" },
   grants = { { path = "testdata/tls", letters = "r" } },
 }
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
-local A <const>: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
-local B <const>: Tls.Pair = { cert = fixture("b.pem"), key = fixture("b.key") }
+local A <const>: Tls.Pair = TlsFixture.pair("a")
+local B <const>: Tls.Pair = TlsFixture.pair("b")
 
 --- A client that GETs each URL after the first argument, the CA's file,
 --- trusting the CA alone, and prints a line for each: the status and
@@ -58,7 +54,7 @@ end
 local function fetched(tmp: string, port: integer, hosts: {string}): string
   local script = tmp .. "/client.tl"
   assert(Fs.write(script, CLIENT))
-  assert(Fs.write(tmp .. "/ca.pem", fixture("ca.pem")))
+  assert(Fs.write(tmp .. "/ca.pem", TlsFixture.read("ca.pem")))
   local argv: mut {string} = { "--standalone", script, tmp .. "/ca.pem" }
   for _, host in ipairs(hosts) do
     argv[#argv + 1] = "https://" .. host .. ":" .. tostring(port) .. "/"
@@ -91,13 +87,14 @@ local function test_the_name_a_client_asks_for_chooses_the_pair_and_an_rsa_key_s
   local cases: {Case} = { { served = { B, A }, host = "localhost" }, { served = { B }, host = "127.0.0.1" } }
   local said: mut {string} = {}
   for _, case in ipairs(cases) do
-    assert(Server.serving({
+    local troubles = assert(Server.serving({
       tls = Tls.certs(Tls.static(case.served)),
       handle = settled,
     }, function(address: Net.Address)
       local got = fetched(tmp, assert(address.port), { case.host })
       said[#said + 1] = got
     end))
+    assert(#troubles == 0, table.concat(troubles, "\n"))
   end
   local got = table.concat(said, "\n")
   -- cosmic.http names no IP address as the host, as RFC 6066 has it.
@@ -111,7 +108,7 @@ end
 local function test_the_first_pair_is_served_without_a_name_and_a_clear_client_is_refused(tmp: string)
   local said = ""
   local clear = ""
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     tls = Tls.certs(Tls.static({ A })),
     handle = settled,
   }, function(address: Net.Address)
@@ -122,6 +119,7 @@ local function test_the_first_pair_is_served_without_a_name_and_a_clear_client_i
     clear = tostring(got) .. " " .. tostring(why)
     said = fetched(tmp, port, { "127.0.0.1", "localhost" })
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   -- The server's alert, or nothing: never an HTTP reply.
   assert(clear:find("HTTP/", 1, true) == nil, clear)
   assert(said:gsub("the certificate does not match the address asked for",
@@ -247,7 +245,7 @@ local function test_tailnet_serving_listens_at_the_nodes_addresses_with_its_cert
   local state = "Running"
   local asked: mut {string} = {}
   local said: mut {string} = {}
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     on_stop = function(_: Net.Server) end,
     handle = function(req: Server.Request): Server.Reply
       asked[#asked + 1] = req.target
@@ -278,6 +276,7 @@ local function test_tailnet_serving_listens_at_the_nodes_addresses_with_its_cert
     local why = tostring(refused)
     said[#said + 1] = why
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   local got = table.concat(said, "|")
   assert(got == "1 127.0.0.1:0|localhost|web: tailnet: the node is not running (Stopped)", got)
   local targets = table.concat(asked, " ")
@@ -290,7 +289,7 @@ end
 --- wait for a record bounds the whole read, not each byte.
 local function test_a_handshake_sent_a_byte_at_a_time_is_cut_off()
   local lasted = 0
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     tls = Tls.certs(Tls.static({ A })),
     idle_ns = Clock.ms(500),
     handle = settled,
@@ -309,6 +308,7 @@ local function test_a_handshake_sent_a_byte_at_a_time_is_cut_off()
     end
     lasted = Clock.monotonic_ns() - started
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   assert(lasted < Clock.seconds(2), "the dripping client was held " .. tostring(lasted // 1000000) .. " ms")
 end
 

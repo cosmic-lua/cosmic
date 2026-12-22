@@ -50,6 +50,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Log = require("cosmic.log")
 local Sqlite = require("cosmic.sqlite")
 local shared_sqlite = require("internal.build.shared_sqlite")
 local Store = require("cosmic.store")
@@ -140,10 +141,13 @@ local record check_memo
   decode: function(text: string): {{string}}
 end
 
+local log = Log.new("cosmic")
+
 --- The shared file, open: the code its rows are taken and written under, the bytes it keeps, and the rows this
 --- process used or wrote and has yet to write there, by kind then key.
 local record Shared
   db: Sqlite.Handle
+  path: string
   code: string
   kept_bytes: integer
   owed: mut {string: mut {string: string}}
@@ -153,8 +157,8 @@ end
 --- The shared rows' table, named by its format's version.
 local shared_table <const> = "check_memo_v1"
 
---- How long a shared row no run uses is kept: thirty days, as a shared compile is.
-local kept_ns <const> = Clock.hours(30 * 24)
+--- How long a shared row no run uses is kept, as a shared compile is.
+local kept_ns <const> = shared_sqlite.KEPT_NS
 
 --- How many bytes of shared rows are kept: some forty whole states of cosmic's own tree.
 local kept_bytes <const> = 64 * 1024 * 1024
@@ -286,6 +290,14 @@ local function private(path: string): boolean, string
   return true, ""
 end
 
+--- Mends the shared file at `path` that failed for `why` ([`shared_sqlite.mend`]), and says so: a run that goes on
+--- without the file for any other reason says nothing.
+local function mend(path: string, why: string)
+  local said = shared_sqlite.mend(path, why)
+  if said == "" then return end
+  local _, _ = log:complain("check: shared results: " .. why .. said .. "; checking without them")
+end
+
 function check_memo.share(path: string?, sharing?: check_memo.Sharing): boolean, string
   local open = shared
   if open ~= nil then
@@ -309,9 +321,21 @@ function check_memo.share(path: string?, sharing?: check_memo.Sharing): boolean,
     if not made then return false, tostring(made_trouble) end
     return true, ""
   end, shared_wait_ns)
-  if db == nil then return false, trouble end
-  shared = { db = db, code = sharing.code, kept_bytes = sharing.kept_bytes or kept_bytes, owed = {}, bounded = false }
+  if db == nil then
+    mend(path, trouble)
+    return false, trouble
+  end
+  shared = { db = db, path = path, code = sharing.code, kept_bytes = sharing.kept_bytes or kept_bytes, owed = {}, bounded = false }
   return true, ""
+end
+
+--- Lets go of the shared file where a statement on it failed for `why` and the file is damaged, so that the next run
+--- finds it emptied ([`shared_sqlite.mend`]). Any other failure, as one of a lock, is a miss, and the file is kept on.
+local function falter(open: Shared, why: Failure)
+  if why.code ~= Sqlite.CORRUPT and why.code ~= Sqlite.NOTADB then return end
+  local _, _ = open.db:close()
+  shared = nil
+  mend(open.path, open.path .. ": " .. tostring(why))
 end
 
 --- Notes that this run made the row of `kind` under `key`, or took it from the shared file, for [`settle`] to write
@@ -325,8 +349,8 @@ local function owe(kind: string, key: string, value: string)
 end
 
 --- Writes to the shared file the rows this process owes it of `kind`, stamped `now_ns`, and, once a process, drops
---- the rows past their age and past the bytes kept. True where every statement ran.
-local function settle(open: Shared, kind: string, now_ns: integer): boolean
+--- the rows past their age and past the bytes kept. True where every statement ran, else false and the failure.
+local function settle(open: Shared, kind: string, now_ns: integer): boolean, Failure?
   local db = open.db
   local keys: mut {string} = {}
   local rows = open.owed[kind] or {}
@@ -335,21 +359,22 @@ local function settle(open: Shared, kind: string, now_ns: integer): boolean
   end
   table.sort(keys)
   for _, key in ipairs(keys) do
-    local ok, _ = db:run("INSERT OR REPLACE INTO " .. shared_table .. " (code, kind, key, value, used_ns) " ..
+    local ok, why = db:run("INSERT OR REPLACE INTO " .. shared_table .. " (code, kind, key, value, used_ns) " ..
         "VALUES (?1, ?2, ?3, ?4, ?5)",
       { { text = open.code }, { text = kind }, { text = key }, { text = rows[key] or "" }, { integer = now_ns } })
-    if not ok then return false end
+    if not ok then return false, why end
   end
-  if open.bounded then return true end
+  if open.bounded then return true, nil end
   open.bounded = true
-  local aged, _ = db:run("DELETE FROM " .. shared_table .. " WHERE used_ns < ?1",
+  local aged, aged_why = db:run("DELETE FROM " .. shared_table .. " WHERE used_ns < ?1",
     { { integer = now_ns - kept_ns } })
-  if not aged then return false end
-  local bounded, _ = db:run("DELETE FROM " .. shared_table .. " WHERE (code, kind, key) IN (SELECT code, kind, " ..
+  if not aged then return false, aged_why end
+  local bounded, bounded_why = db:run("DELETE FROM " .. shared_table .. " WHERE (code, kind, key) IN (SELECT code, kind, " ..
       "key FROM (SELECT code, kind, key, sum(length(CAST(code AS BLOB)) + length(CAST(kind AS BLOB)) + " ..
       "length(CAST(key AS BLOB)) + length(CAST(value AS BLOB))) OVER (ORDER BY used_ns DESC, code, kind, key) " ..
       "AS held FROM " .. shared_table .. ") WHERE held > ?1)", { { integer = open.kept_bytes } })
-  return bounded == true
+  if not bounded then return false, bounded_why end
+  return true, nil
 end
 
 --- The handles this process has looked in for a memo of the old table ([`check_memo.prepare`]).
@@ -414,9 +439,13 @@ function check_memo.get(db: Sqlite.Handle, kind: string, key: string): string?
   if row == nil then
     local open = shared
     if open == nil or unshared[kind] ~= nil then return nil end
-    local found, _ = open.db:rows("SELECT value FROM " .. shared_table ..
+    local found, why = open.db:rows("SELECT value FROM " .. shared_table ..
         " WHERE code = ?1 AND kind = ?2 AND key = ?3", { { text = open.code }, { text = kind }, { text = key } })
-    local sibling = if found ~= nil then found[1] else nil end
+    if found == nil then
+      falter(open, why)
+      return nil
+    end
+    local sibling = found[1]
     if sibling == nil then return nil end
     local taken = sibling:text(1)
     write_row(db, kind, key, taken)
@@ -502,10 +531,13 @@ function check_memo.finish(db: Sqlite.Handle, kind: string, now_ns?: integer, pa
   if open == nil then return end
   -- One short transaction of the shared file, which another checkout's run may be reading: what does not go in is
   -- a miss for the next run, never a failure of this one.
-  local begun, _ = open.db:exec("BEGIN IMMEDIATE")
+  local begun, begin_why = open.db:exec("BEGIN IMMEDIATE")
   if begun then
-    local settled = settle(open, kind, now_ns or Clock.now_ns())
+    local settled, settle_why = settle(open, kind, now_ns or Clock.now_ns())
     local _, _ = open.db:exec(if settled then "COMMIT" else "ROLLBACK" end)
+    if settle_why ~= nil then falter(open, settle_why) end
+  else
+    falter(open, begin_why)
   end
   open.owed[kind] = nil
 end

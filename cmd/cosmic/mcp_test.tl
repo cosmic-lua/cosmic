@@ -87,7 +87,7 @@ local function server(): McpServer.Instance
 end
 
 local function test_it_prints_what_a_server_over_http_answers()
-  assert(HttpServer.serving({
+  local troubles = assert(HttpServer.serving({
     handle = server():handler{ authorize = McpServer.bearer(TOKEN) },
   }, function(address: Net.Address)
     local url = "http://127.0.0.1:" .. tostring(address.port) .. "/mcp"
@@ -127,6 +127,7 @@ local function test_it_prints_what_a_server_over_http_answers()
     assert(stranger.code == 1 and stranger.err:find("401", 1, true) ~= nil and
         stranger.err:find("name that with --token-env", 1, true) ~= nil, stranger.err)
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   local _ = Clock
 end
 

@@ -5,26 +5,21 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
-local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Tls = require("cosmic.tls")
 local Test = require("cosmic.test")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } } }
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
 local function test_a_leaf_names_its_hosts_and_its_dates()
-  local leaf = assert(Tls.leaf(fixture("a.pem")))
+  local leaf = assert(Tls.leaf(TlsFixture.read("a.pem")))
   assert(#leaf.names == 2 and leaf.names[1] == "localhost" and leaf.names[2] == "*.a.test",
     table.concat(leaf.names, ","))
   assert(leaf.not_before_ns == 1767225600 * 1000000000, tostring(leaf.not_before_ns))
   assert(leaf.not_after_ns == 4922899200 * 1000000000, tostring(leaf.not_after_ns))
   -- An IP address among the names is no DNS name.
-  local b = assert(Tls.leaf(fixture("b.pem")))
+  local b = assert(Tls.leaf(TlsFixture.read("b.pem")))
   assert(#b.names == 1 and b.names[1] == "b.test")
   local none, why = Tls.leaf("not a certificate")
   assert(none == nil and tostring(why):find("^tls: the certificate: ") ~= nil, why)
@@ -33,7 +28,7 @@ end
 --- A certificate is read as the trust store reads one: one whose DER has bytes after it is refused, where
 --- AWS-LC's own PEM reading took it.
 local function test_a_certificate_with_bytes_after_it_is_refused()
-  local pem = fixture("a.pem")
+  local pem = TlsFixture.read("a.pem")
   local body = assert(pem:match("%-%-%-%-%-BEGIN CERTIFICATE%-%-%-%-%-\n(.-)%-%-%-%-%-END CERTIFICATE%-%-%-%-%-"))
   local der = assert(Codec.unbase64_lines(body))
   local function as_pem(bytes: string): string
@@ -58,8 +53,8 @@ end
 
 local function test_a_load_serves_the_pairs_and_says_when_they_renew()
   local certs = Tls.certs(Tls.static({
-    { cert = fixture("a.pem"), key = fixture("a.key") },
-    { cert = fixture("b.pem"), key = fixture("b.key") },
+    TlsFixture.pair("a"),
+    TlsFixture.pair("b"),
   }), { alpn = { "http/1.1" } })
   assert(certs:config() == nil and certs:renews_at() == nil and #certs:leaves() == 0)
   assert(certs:load())
@@ -70,20 +65,20 @@ local function test_a_load_serves_the_pairs_and_says_when_they_renew()
 end
 
 local function test_a_load_refuses_what_cannot_be_served_and_keeps_what_it_had()
-  local a: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
+  local a: Tls.Pair = TlsFixture.pair("a")
   local given: {Tls.Pair} = { a }
   local certs = Tls.certs(function(_?: integer): {Tls.Pair}?, string return given, "" end)
   assert(certs:load())
   local served = certs:config()
   local cases: {{string: {Tls.Pair}}} = {
     { ["no pair"] = {} },
-    { ["is not the certificate's"] = { { cert = fixture("a.pem"), key = fixture("b.key") } } },
-    { ["pair 1's key"] = { { cert = fixture("a.pem"), key = "not a key" } } },
+    { ["is not the certificate's"] = { { cert = TlsFixture.read("a.pem"), key = TlsFixture.read("b.key") } } },
+    { ["pair 1's key"] = { { cert = TlsFixture.read("a.pem"), key = "not a key" } } },
     -- Refused, not asked a password for.
-    { ["pair 1's key"] = { { cert = fixture("a.pem"), key = fixture("a-encrypted.key") } } },
-    { ["tls: pair 2: tls: the certificate"] = { a, { cert = "not a certificate", key = fixture("a.key") } } },
-    { ["has expired"] = { { cert = fixture("c.pem"), key = fixture("a.key") } } },
-    { ["is not valid yet"] = { { cert = fixture("e.pem"), key = fixture("a.key") } } },
+    { ["pair 1's key"] = { { cert = TlsFixture.read("a.pem"), key = TlsFixture.read("a-encrypted.key") } } },
+    { ["tls: pair 2: tls: the certificate"] = { a, { cert = "not a certificate", key = TlsFixture.read("a.key") } } },
+    { ["has expired"] = { { cert = TlsFixture.read("c.pem"), key = TlsFixture.read("a.key") } } },
+    { ["is not valid yet"] = { { cert = TlsFixture.read("e.pem"), key = TlsFixture.read("a.key") } } },
   }
   for _, case in ipairs(cases) do
     for want, pairs_given in pairs(case) do
@@ -101,7 +96,7 @@ end
 --- A leaf that starts within 5 minutes of the clock loads, for a server
 --- whose clock runs behind the CA's; one that starts later is refused.
 local function test_a_load_takes_a_leaf_that_starts_within_five_minutes()
-  local certs = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+  local certs = Tls.certs(Tls.static({ TlsFixture.pair("a") }))
   local starts = 1767225600 * 1000000000
   certs.now_ns = function(): integer return starts - Clock.minutes(5) - 1 end
   local ok, why = certs:load()
@@ -125,7 +120,7 @@ end
 --- after `retry_ns`, doubling it, reports each, and ends once
 --- `stopping` says so.
 local function test_keep_loads_retries_and_stops()
-  local a: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
+  local a: Tls.Pair = TlsFixture.pair("a")
   local calls = 0
   local asked: mut {integer} = {}
   local certs = Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
@@ -157,7 +152,7 @@ end
 --- before they are due and also after a load that fails, until the
 --- source lacks none.
 local function test_keep_asks_again_for_pairs_a_source_lacks()
-  local a: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
+  local a: Tls.Pair = TlsFixture.pair("a")
   local calls = 0
   local certs = Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
     calls = calls + 1
@@ -191,7 +186,7 @@ end
 --- A renewal asks for leaves valid for half the life of those held, and
 --- `keep` ends where its wait is cancelled.
 local function test_a_renewal_asks_for_half_the_life_and_a_cancel_ends_keep()
-  local a: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
+  local a: Tls.Pair = TlsFixture.pair("a")
   local asked: mut {integer} = {}
   local certs = Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
     asked[#asked + 1] = min_validity_ns or -1
@@ -221,7 +216,7 @@ end
 --- A configuration no session holds is freed by the collector, and the
 --- pairs loaded after it are served.
 local function test_a_replaced_configuration_is_collected()
-  local certs = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+  local certs = Tls.certs(Tls.static({ TlsFixture.pair("a") }))
   assert(certs:load())
   local before = collectgarbage("count")
   for _ = 1, 20 do
@@ -243,9 +238,9 @@ local function test_a_self_issued_root_that_names_no_address_is_refused_by_a_rea
   local raw = require("internal.cosmic.tls")
   local process = require("internal.cosmic.process")
   local sys = require("cosmic.sys")
-  local pair: Tls.Pair = { cert = fixture("d.pem"), key = fixture("a.key") }
+  local pair: Tls.Pair = { cert = TlsFixture.read("d.pem"), key = TlsFixture.read("a.key") }
   local served = assert(raw.config({ pair }))
-  local trusting = assert(raw.client(fixture("d.pem")))
+  local trusting = assert(raw.client(TlsFixture.read("d.pem")))
   for _, first in ipairs({ "read", "write", "handshake" }) do
     local ends = assert(process.stream_pair())
     local near, far = assert(ends[1]), assert(ends[2])

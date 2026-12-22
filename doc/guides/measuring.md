@@ -179,7 +179,7 @@ line
 14
 16
 path	hit	lines
-tally	7	10
+tally	8	11
 tally_test	5	5
 ```
 

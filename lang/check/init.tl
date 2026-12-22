@@ -10,7 +10,7 @@
 --- **Its files.** This file holds the spine of the walk (`expr`, [`lists_of`], the edges out of a condition) and the
 --- statements; the modules of lang/check/ it requires hold the rest, each requiring only those below it:
 --- [`lang.check.context`] (the state of a check), [`lang.check.naming`], then members, refusals, names, values,
---- table_literals, fields, places, writes, tests, functions, operands, calls, narrowing, generic_calls and operators.
+--- table_literals, fields, places, writes, tests, functions, operands, calls, narrowing, generic_calls, operators and entry.
 --- A module below the spine calls the walk through `ctx.walk` ([`Context.Ctx.Walk`]), which [`Check.check`] fills with
 --- the functions of this file; this file calls them so too above where it defines them.
 ---
@@ -40,8 +40,8 @@
 --- every field, `?` ones as `name = nil` ([`Check.Checked.literals`] tells the code generator which literals make
 --- one); there is no other way to make one, so a declaration used as a value is a type of its own, no `setmetatable`
 --- call is typed (`setmetatable_call`), and a literal or an `is` of a class is allowed only where the class's table
---- is in reach (`class_scope`). A `<close>` local holds nil, or a class or userdata record that declares
---- `__close` as a method (`close_not_closable`).
+--- is in reach (`class_scope`). A `<close>` local holds a class or userdata record that declares `__close` as a
+--- method, and never nil (`close_not_closable`).
 ---
 --- **Flow.** The walk keeps what is known at the point it has reached ([`lang.flow`]): a place a test narrowed, a local
 --- not yet assigned, and whether control reaches the point. A place is a local, or a path of fixed fields (not `mut`) of
@@ -823,6 +823,21 @@ local function no_value_fix(ctx: Ctx, values: {Ast.Exp}, n: integer, what: strin
   return "give " .. plural(n, "value") .. ", or remove the " .. what .. "s that have none"
 end
 
+--- The one name `node` gives a value to and drops it by: a local that begins with `_` and nothing reads. Nil for any other
+--- statement. A `<close>` local is read where its block ends.
+local function dropping_name(ctx: Ctx, node: Ast.Node): string?
+  local id: integer? = nil
+  if node.kind == "Local" then
+    local b = node.bindings[1]
+    id = if b ~= nil and b.attr ~= "close" then b.id else nil end
+  elseif node.kind == "Assign" then
+    local target = node.targets[1]
+    id = if target ~= nil and target.kind == "Name" then target.binding else nil end
+  end
+  local held = if id ~= nil then ctx.scoped.vars[id] else nil end
+  return if held ~= nil and held.name:sub(1, 1) == "_" and #held.reads == 0 then held.name else nil end
+end
+
 --- Checks that `n` names or targets are given `vals`, reporting the names left without a value and the values no name
 --- takes. `values` are the expressions written.
 local function check_counts(ctx: Ctx, node: Ast.Node, n: integer, vals: Values, values: {Ast.Exp}, what: string): boolean
@@ -831,6 +846,15 @@ local function check_counts(ctx: Ctx, node: Ast.Node, n: integer, vals: Values, 
   local open = vals.tail ~= nil or vals.lists ~= nil
   local several, last = vals.lists, vals.last
   if several ~= nil and last ~= nil and n == 1 and written == 1 then
+    local dropped = dropping_name(ctx, node)
+    if dropped ~= nil then
+      ValueLists.ignored(ctx, last, several, "given to " .. quoted(dropped) .. " alone it")
+      return false
+    end
+    local bound = if node.kind == "Local" then node.bindings[1] else nil end
+    if bound ~= nil and bound.attr ~= "close" then
+      ctx.discards[bound.id] = "local " .. Naming.bound(several, true) .. " = " .. Naming.call(ctx, last)
+    end
     -- One name keeps the first value alone: `string?` from `Fs.read(path)`, or refused where the lists are not told apart.
     local first = ValueLists.kept_value(ctx, last, several)
     if first.tag == "invalid" then
@@ -858,12 +882,13 @@ local function check_counts(ctx: Ctx, node: Ast.Node, n: integer, vals: Values, 
   return true
 end
 
---- Whether a value of type `t` is nil or a value of a class or userdata record that declares `__close` as a method that
+--- Whether a value of type `t` is one of a class or userdata record that declares `__close` as a method that
 --- is what Lua calls ([`Declarations.close_is_callable`], the one check a class's declaration is held to as well): the
 --- value, and the error object if it likes, returning nothing. Every overload must be one. That is what a `<close>`
 --- local holds. The declaration of a userdata record is
 --- taken as true: whether any declaration matches its implementation is not this rule's to ask. A record or interface
---- is made by a table literal and may lack the member. `invalid` and `never` stand for a mistake already reported.
+--- is made by a table literal and may lack the member. `invalid` and `never` stand for a mistake already reported. Nil is
+--- for [`check_closable`] to refuse.
 local function closable(t: Type): boolean
   local tag = t.tag
   if tag == "nil" or tag == "invalid" or tag == "never" then
@@ -895,10 +920,28 @@ local function closable(t: Type): boolean
   return false
 end
 
---- Reports the `<close>` local `b`, of type `t`, unless it holds nil or a class or userdata record that declares `__close`
---- as a method.
-local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type)
+--- Reports the `<close>` local `b`, of type `t`, unless it holds a class or userdata record that declares `__close` as a
+--- method, and is never nil: Lua closes nothing for nil, so an opener that failed would pass unseen. `written` is the value
+--- it is given, and `declared` is the type of that value where `t` is one the program wrote.
+local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type, written?: Ast.Exp, declared?: Type)
   if closable(t) then
+    if t.tag == "nil" or nilable(t) then
+      local kind = show(ctx, ctx.store:non_nil(t))
+      if t.tag ~= "nil" and written ~= nil and declared ~= nil and declared.tag ~= "nil" and not nilable(declared) then
+        report(ctx, "close_not_closable", b, quoted(b.name) .. " is a `<close>` local declared " .. tq(ctx, t) ..
+            ", which may be nil, and Lua closes nothing for nil",
+          "declare it " .. quoted(kind), { show(ctx, t) })
+        return
+      end
+      local call = if written ~= nil then peel(written) else nil end
+      local made = if call ~= nil and (call.kind == "Call" or call.kind == "MethodCall") then Naming.call(ctx, call) else nil end
+      report(ctx, "close_not_closable", b, quoted(b.name) .. " is a `<close>` local of " .. tq(ctx, t) .. ", which may be nil, and " ..
+          "Lua closes nothing for nil: a value that was not made would pass unseen",
+        (if made ~= nil then "take the value with `" .. made .. "!`, which raises where there is none, or bind it and test it " ..
+            "first" else "test the value first" end) .. " (`if v ~= nil then local " .. b.name .. " <close> = v ... end`)" ..
+          (if t.tag == "nil" then "" elseif declared ~= nil then ", and declare the local " .. quoted(kind) else
+            ", so that the local is " .. quoted(kind) end), { show(ctx, t) })
+    end
     return
   end
   --- The type that `closable` refused in `ty` (`ty` itself, or the first member of a union that is none) when it is an
@@ -993,8 +1036,8 @@ local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type)
           "it does, call its close function by hand and make " .. quoted(b.name) .. " an ordinary local"
         end)
       else
-      "declare `function __close(self)` as a method on the class or userdata record " .. quoted(b.name) .. " holds (or hold " ..
-        "nil), or release the value by hand and make " .. quoted(b.name) .. " an ordinary local"
+      "declare `function __close(self)` as a method on the class or userdata record " .. quoted(b.name) .. " holds, " ..
+        "or release the value by hand and make " .. quoted(b.name) .. " an ordinary local"
       end), { show(ctx, t) })
 end
 
@@ -1110,7 +1153,14 @@ local function local_statement(ctx: Ctx, s: Ast.Local)
       declare_local(ctx, b.id, want ~= nil and want.tag ~= "invalid" and not nilable(want))
       if wants[i] == nil then
         report(ctx, "local_untyped", b, quoted(b.name) .. " has no type and no value",
-          "write its type: `local " .. b.name .. ": T` (`T?` if it may stay unset), or give it a value")
+          if b.attr == "close" then "give it a value: a `<close>` local is never assigned" else
+            "write its type: `local " .. b.name .. ": T` (`T?` if it may stay unset), or give it a value" end)
+      elseif b.attr == "close" and want ~= nil and closable(ctx.store:non_nil(want)) and
+          want.tag ~= "invalid" and want.tag ~= "never" and want.tag ~= "nil" then
+        report(ctx, "close_not_closable", b, quoted(b.name) .. " is a `<close>` local with no value, and Lua closes nothing for nil",
+          "give it a value of type " .. quoted(show(ctx, ctx.store:non_nil(want))) .. " where it is declared, since a `<close>` " ..
+            "local is never assigned", { show(ctx, want) })
+        Tests.closes(ctx)
       elseif b.attr == "close" then
         check_closable(ctx, b, wants[i]) -- checked: index_may_be_nil
         Tests.closes(ctx)
@@ -1203,7 +1253,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local)
       ctx.flow = Flow.narrow(ctx.flow, id_key(ctx, b.id), given, want)
     end
     if b.attr == "close" then
-      check_closable(ctx, b, ctx.vars[b.id]) -- checked: index_may_be_nil
+      check_closable(ctx, b, ctx.vars[b.id], written, if want ~= nil then t else nil end) -- checked: index_may_be_nil
       Tests.closes(ctx)
     end
   end
@@ -1260,6 +1310,14 @@ local function union_field(ctx: Ctx, base: Types.Union, name: string): Type?
     want = put
   end
   return want
+end
+
+--- Reports the write `target` of a field of a value of the union `base` that [`union_field`] refused and every member has.
+local function union_field_fixed(ctx: Ctx, target: Ast.Exp, base: Types.Union)
+  report(ctx, "field_fixed", target, subject(ctx, target) .. " is a field of " .. tq(ctx, base) ..
+      ", whose members do not all declare it `mut` with one type",
+    "narrow the value to one record, then write its `mut` field, or declare the field `mut`, of one type, in " ..
+      "every member", { show(ctx, base) })
 end
 
 --- The place `target` writes, reporting what may not be written. It is the `at`th target of the statement `s`, which `removes`
@@ -1321,10 +1379,7 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
     ctx.cands, ctx.cand_node = nil, nil
     if read.tag ~= "invalid" then
       if (base.tag == "union") then
-        report(ctx, "field_fixed", target, subject(ctx, target) .. " is a field of " .. tq(ctx, base) ..
-            ", whose members do not all declare it `mut` with one type",
-          "narrow the value to one record, then write its `mut` field, or declare the field `mut`, of one type, in " ..
-            "every member", { show(ctx, base) })
+        union_field_fixed(ctx, target, base)
       else
         -- A string's functions are the library's.
         report(ctx, "field_fixed", target, subject(ctx, target) .. " is a field of " .. tq(ctx, base) ..
@@ -1424,7 +1479,22 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
         "write the field (`" .. text_of(ctx, target.object) .. ".field = v`), or index a `{K: V}`", { show(ctx, k) })
       return nil, false
     end
-    local _ = expr(ctx, target.key, nil)
+    local k = expr(ctx, target.key, nil)
+    local names = if base.tag == "union" then key_names(target.key, k) else nil end
+    local only = if names ~= nil and #names == 1 then names[1] else nil end
+    if base.tag == "union" and only ~= nil then
+      -- `u["x"] = v` is `u.x = v`.
+      local want = union_field(ctx, base, only)
+      if want ~= nil then
+        return want, false
+      end
+      local read = member_read(ctx, target, base, only)
+      ctx.cands, ctx.cand_node = nil, nil
+      if read.tag ~= "invalid" then
+        union_field_fixed(ctx, target, base)
+      end
+      return nil, false
+    end
     report(ctx, "not_indexable", target, owner .. " is " .. tq(ctx, base) .. ", which has no elements to write",
       "write an element of an array or a map, or a field of a record", { show(ctx, base) })
     return nil, false
@@ -1461,61 +1531,100 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
   local runs_code = Writes.runs_code(s)
   -- The first store into an empty table with no type gives it one: the value is checked first, with no type expected.
   local early: Values? = nil
-  local into, unfilled = Unfilled.store_target(ctx, s)
-  if into ~= nil and unfilled ~= nil then
-    -- The value may read the table it fills (`counts[k] = (counts[k] or 0) + 1`): while it is checked, the table holds
-    -- what the key says, and no element type yet.
-    local lit = assert(ctx.unfilled[unfilled], "unfilled")
-    local function key_of(): Type
-      return if (into.kind == "Index") then quiet_key(ctx, into.key) else ctx.store:atom("string") end
-    end
-    local appends = (into.kind == "Index") and Writes.is_append(into)
-    if (into.kind == "Field") then
-      -- Its fields are keys from here, in the value too (`c.n = (c.n or 0) + 1` reads one).
-      ctx.field_maps[unfilled] = true
-    end
-    local provisional = Unfilled.provisional(ctx, appends, key_of)
-    if provisional ~= nil then
-      ctx.unfilled[unfilled] = nil
-      ctx.unfilled_n = ctx.unfilled_n - 1
-      ctx.vars[unfilled] = provisional
-    end
-    early = values_of(ctx, s.values, {}, nil)
-    if provisional ~= nil then
-      ctx.unfilled[unfilled] = lit
-      ctx.unfilled_n = ctx.unfilled_n + 1
-      ctx.vars[unfilled] = ctx.invalid
-    end
-    local given = value_at(ctx, early, 1)
-    if given == nil then
-      Unfilled.fill_store(ctx, unfilled, ctx.invalid, true, nil)
-    else
-      Unfilled.fill_store(ctx, unfilled, given, appends, key_of)
-    end
-  end
-  for i, target in ipairs(s.targets) do
+  local placed: mut {integer: boolean} = {}
+  local function place(i: integer, target: Ast.Exp)
+    placed[i] = true
     local want, deleting = place_of_target(ctx, s, target, i, removes, runs_code, pending)
     if want ~= nil then
       wants[i] = want
       deletes[i] = deleting
     end
   end
+  local stores = Unfilled.stores(ctx, s)
+  if #stores > 0 then
+    local function key_of(into: Ast.Exp): function(): Type
+      return function(): Type
+        return if (into.kind == "Index") then quiet_key(ctx, into.key) else ctx.store:atom("string") end
+      end
+    end
+    -- The other targets say what their values are expected to be.
+    local filled: mut {integer: boolean} = {}
+    for _, store in ipairs(stores) do
+      filled[store.id] = true
+    end
+    for i, target in ipairs(s.targets) do
+      local object = if target.kind == "Index" or target.kind == "Field" then peel(target.object) else nil end
+      local bound = if object ~= nil and object.kind == "Name" then object.binding else nil end
+      if bound == nil or filled[bound] ~= true then
+        place(i, target)
+      end
+    end
+    -- A value may read the table it fills (`counts[k] = (counts[k] or 0) + 1`): while the values are checked, the table
+    -- holds what the key says, and no element type yet.
+    local held: mut {Unfilled.Store} = {}
+    for _, store in ipairs(stores) do
+      local into = store.target
+      if (into.kind == "Field") then
+        -- Its fields are keys from here, in the value too (`c.n = (c.n or 0) + 1` reads one).
+        ctx.field_maps[store.id] = true
+      end
+      local provisional = Unfilled.provisional(ctx, (into.kind == "Index") and Writes.is_append(into), key_of(into))
+      -- The key of another target may be what read the local, and gave it a type or refused it.
+      -- TODO: check the value again once the table has its type. A function in it (`a.x = function(): string? return a["x"] end`),
+      -- a second pass of a loop (`a.x = #(a.x or "s")`) and a call that keeps the table (`a.x = keep(a)`) read what was
+      -- stored, where the first check finds nothing.
+      if provisional ~= nil and ctx.unfilled[store.id] ~= nil and not Unfilled.named_elsewhere(s, store) then
+        Unfilled.hold(ctx, store.id, provisional)
+        held[#held + 1] = store
+      end
+    end
+    early = values_of(ctx, s.values, wants, nil)
+    for _, store in ipairs(held) do
+      Unfilled.release(ctx, store.id, store.lit)
+    end
+    for _, store in ipairs(stores) do
+      local into = store.target
+      local given = value_at(ctx, early, store.at)
+      if given == nil then
+        Unfilled.fill_store(ctx, store.id, ctx.invalid, true, nil)
+      else
+        Unfilled.fill_store(ctx, store.id, given, (into.kind == "Index") and Writes.is_append(into), key_of(into))
+      end
+    end
+  end
+  for i, target in ipairs(s.targets) do
+    if placed[i] ~= true then
+      place(i, target)
+    end
+  end
   local vals = early or values_of(ctx, s.values, wants, nil)
   ctx.assigning = outer_assigning
+  -- An append in a statement whose calls run no code of the program (`rows[#rows + 1] = { tostring(i) }`) finds the array as
+  -- long as when its key was computed. What a call runs is known once its arguments are typed.
+  local runs = false
+  for _, target in ipairs(s.targets) do
+    runs = runs or Tests.has_call(ctx, target)
+  end
+  for _, value in ipairs(s.values) do
+    runs = runs or Tests.has_call(ctx, value)
+  end
+  local function leaves_no_hole(p: Pending): boolean
+    return (not runs and Writes.is_append(p.target)) or Writes.leaves_no_hole(ctx, vals, p)
+  end
   for _, p in ipairs(pending) do
     if p.view then
       local owner, base = p.owner, p.base
       local destination = "`mut " .. show(ctx, base) .. "`"
       local plain = destination
       local element = if base.tag == "array" then base.element else nil end
-      if element ~= nil and not Writes.leaves_no_hole(ctx, vals, p) then
+      if element ~= nil and not leaves_no_hole(p) then
         destination = "`mut {integer: " .. show(ctx, element) .. "}` (a map: this write may leave a hole in an array)"
       end
       report(ctx, "view_written", p.target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, p.target) ..
           " cannot be assigned", "declare " .. owner .. " " .. destination .. " where it is made or received" .. read_out(ctx, p.target, base),
         { show(ctx, base) }, nil, if destination == plain then Writes.view_rewrite(ctx, p.target.object) else nil end)
     end
-    if not Writes.leaves_no_hole(ctx, vals, p) then
+    if not leaves_no_hole(p) then
       Writes.report_hole(ctx, vals, p)
     end
   end
@@ -1673,74 +1782,11 @@ local function check_return(ctx: Ctx, s: Ast.Return)
   -- A `return` is walked inside a function or the chunk, each of which has its frame.
   local frame = ctx.frames[#ctx.frames]!
   if frame.chunk then
-    -- Reports the value `node`, of type `got`, that an entry point returns ([`Declarations.Input.entry`]), where the run
-    -- would refuse it: cmd/cosmic/dispatch.tl's `run` calls a function, or a record's `main`, with the command line's words,
-    -- `{string}`, and reads what it returns as the exit code (internal/build/exit_status.tl: nil, a whole number or text naming
-    -- one); a built program's main module must be a function (core/main.c). Here, not at the top, where the main
-    -- chunk holds as many locals as it may.
-    local function entry_return(node: Ast.Exp, got: Type)
-      local store = ctx.store
-      local program = ctx.input.module:match("^cmd%.[^.]+%.main$") ~= nil
-      -- A file run alone that returns nil is a run that calls nothing; a built program refuses one.
-      local value = if program then got else store:non_nil(got) end
-      local what = "the function this entry point returns"
-      local fix = "declare it `function(argv: {string}): integer`"
-      if value.tag == "named" and not program then
-        local members = member_types(ctx, value, "main")
-        if members == nil or #members ~= 1 then
-          -- TODO: hold each `main` of an overloaded declaration, and each member of a union of records.
-          return
-        end
-        value = store:non_nil(put_in(ctx, value, assert(members[1]).type))
-        what = "the `main` of the record this entry point returns"
-        fix = "declare `main` a field of type `function(argv: {string}): integer`, not a method"
-      end
-      if value.tag ~= "fn" then
-        if program then
-          report(ctx, "entry_signature", node, "a built program calls its main module, and this returns " .. tq(ctx, got) ..
-              ", which is no function", "return the function `function(argv: {string}): integer`")
-        end
-        return
-      end
-      if #value.tparams > 0 then
-        -- TODO: hold a generic function as the call with `{string}` would infer it.
-        return
-      end
-      local words = store:array(store.string)
-      local takes = true
-      local params = value.params
-      local p1 = params[1]
-      if p1 ~= nil then
-        local wanted = p1.type
-        -- An array of `any` takes the words whatever the variance of a view of an array.
-        takes = wanted == store.any or (wanted.tag == "array" and wanted.element == store.any) or below(ctx, words, wanted) or below(ctx, store:array(store.string, true), wanted) or
-          below(ctx, store:map(store.integer, store.string), wanted)
-        for i = 2, #params do
-          takes = takes and assert(params[i]).omittable == true
-        end
-      else
-        local rest = value.rest
-        takes = rest == nil or rest == store.any or below(ctx, words, rest)
-      end
-      if not takes then
-        report(ctx, "entry_signature", node, what .. " is " .. tq(ctx, value) ..
-            ", which cannot take the command line's words, `{string}`", fix .. ", or take no parameters")
-        return
-      end
-      local status = store:optional(store:union({ store.number, store.string }))
-      for _, alt in ipairs(value.rets) do
-        local code = alt.items[1] or alt.tail
-        if code ~= nil and code ~= store.any and not below(ctx, code, status) then
-          report(ctx, "entry_signature", node, what .. " is " .. tq(ctx, value) .. ", which answers " .. tq(ctx, code) ..
-              " where the run reads an exit code", "return an `integer` from 0 to 255, or nothing")
-          return
-        end
-      end
-    end
     local returned = values_of(ctx, s.values, nil, nil)
     local first, value = returned.types[1], s.values[1]
     if ctx.input.entry == true and first ~= nil and value ~= nil then
-      entry_return(value, first)
+      -- Required here, not at the top, where the main chunk holds as many locals as it may.
+      require("lang.check.entry").returned(ctx, value, first)
     end
     local info = ctx.program.modules[ctx.input.module]
     local ok = #s.values == 0 or (info ~= nil and (info.export ~= nil or info.value ~= nil))
@@ -2610,12 +2656,7 @@ local function stat(ctx: Ctx, s: Ast.Stat)
     if (c.kind == "Call") or (c.kind == "MethodCall") then
       local alts = lists_of(ctx, c, nil)
       if #alts > 1 then
-        local call = Naming.call(ctx, c)
-        report(ctx, "failure_ignored", c, subject(ctx, c) .. " answers one of " .. tostring(#alts) .. " lists of values, " ..
-            "one of which may be a failure, and as a statement it drops which one it answered, so a failure would pass unseen",
-          "bind its values and test the first (`local " .. Naming.bound(alts) .. " = " .. call .. "`), " ..
-            (if ValueLists.asserted(ctx, alts, true) ~= nil then "raise where it fails with `" .. call .. "!`, " else "" end) ..
-            "or discard them on purpose: `local " .. Naming.bound(alts, true) .. " = " .. call .. "`")
+        ValueLists.ignored(ctx, c, alts, "as a statement it")
       end
     end
   elseif (s.kind == "Assign") then
@@ -2754,7 +2795,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
-    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, field_maps = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,
@@ -2915,7 +2956,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
   local warnings = ctx.warnings
   for _, w in ipairs(Warnings.usage(ctx.filename, ctx.tokens, ctx.scoped, ctx.vars, function(t: Type): string
     return Types.display(t, {})
-  end)) do
+  end, ctx.discards)) do
     warnings[#warnings + 1] = w -- checked: view_written
   end
   table.sort(warnings, function(a: Warnings.Warning, b: Warnings.Warning): boolean -- checked: overload_none -- untyped: call

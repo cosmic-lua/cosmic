@@ -1726,6 +1726,11 @@ local function test_a_write_through_a_union_takes_a_field_every_member_declares_
   expect_codes(union("mut x: string", "x: string") .. "  u.x = \"wrong\"\nend\n", "field_fixed")
   expect_codes(union("mut x: string", "mut x: integer") .. "  u.x = \"wrong\"\nend\n", "field_fixed")
   expect_codes(union("mut x: string", "mut y: string") .. "  u.x = \"wrong\"\nend\n", "field_unknown")
+  -- An index by the field's name in quotes is the same write.
+  expect_codes(alike .. "  u[\"x\"] = \"ok\"\nend\n", "")
+  expect_codes(alike .. "  u[\"x\"] = 1\nend\n", "not_assignable")
+  expect_codes(union("mut x: string", "x: string") .. "  u[\"x\"] = \"wrong\"\nend\n", "field_fixed")
+  expect_codes(union("mut x: string", "mut y: string") .. "  u[\"x\"] = \"wrong\"\nend\n", "field_unknown")
   -- A class member, and a generic one whose field is the same type once its argument is put in.
   local mixed = "local enum AK \"a\" end\nlocal enum CK \"c\" end\nlocal enum BK \"b\" end\n" ..
     "local record A\n  kind: AK\n  mut x: string\nend\nlocal class C\n  kind: CK\n  mut x: string\nend\n" ..
@@ -1873,25 +1878,35 @@ local function test_an_append_in_a_statement_that_calls_stands_only_for_a_table_
   assert(holes("local fs: mut {function(): integer} = {}\nfs[#fs + 1] = function(): integer\n  return #tostring(1)\nend\n") == "")
   -- a statement with no call is an append whatever names the table
   assert(holes(shrinks .. "xs[#xs + 1] = 1 + #xs\n") == "")
-  -- near misses: a parameter, a field and a local that a closure reads may be named from the call
-  assert(holes("local function put(out: mut {string})\n  out[#out + 1] = tostring(1)\nend\n") == "array_hole")
-  assert(holes("local record Box\n  mut items: mut {string}\nend\nlocal box: Box = { items = {} }\nbox.items[#box.items + 1] = tostring(1)\n") == "array_hole")
-  assert(holes("local out: mut {string} = {}\nlocal function pop()\n  table.remove(out)\nend\nout[#out + 1] = tostring(1)\n") == "array_hole")
+  -- a call that runs no code of the program shortens nothing, whatever names the table
+  assert(holes("local function put(out: mut {string}, i: integer)\n  out[#out + 1] = tostring(i)\nend\n") == "")
+  assert(holes("local function put(rows: mut {{string}}, i: integer)\n  rows[#rows + 1] = { tostring(i), (\"x\"):rep(i) }\nend\n") == "")
+  assert(holes("local record Box\n  mut items: mut {string}\nend\nlocal box: Box = { items = {} }\n" ..
+      "box.items[#box.items + 1] = tostring(1)\n") == "")
+  -- one given a value whose `__tostring` the program wrote runs it
+  assert(holes("local class Loud\n  n: integer\n  function __tostring(self): string\n    return \"loud\"\n  end\nend\n" ..
+      "local function put(out: mut {string}, v: Loud)\n  out[#out + 1] = tostring(v)\nend\n") == "array_hole")
+  local calls = "local function text(i: integer): string\n  return (\"x\"):rep(i)\nend\n"
+  -- near misses, with a call that runs code of the program: a parameter, a field and a local that a closure reads may be
+  -- named from the call
+  assert(holes(calls .. "local function put(out: mut {string})\n  out[#out + 1] = text(1)\nend\n") == "array_hole")
+  assert(holes(calls .. "local record Box\n  mut items: mut {string}\nend\nlocal box: Box = { items = {} }\nbox.items[#box.items + 1] = text(1)\n") == "array_hole")
+  assert(holes(calls .. "local out: mut {string} = {}\nlocal function pop()\n  table.remove(out)\nend\nout[#out + 1] = text(1)\n") == "array_hole")
   -- a local made from a call, or from another name, may be held by something else
-  assert(holes("local function make(): mut {string}\n  return {}\nend\nlocal out = make()\nout[#out + 1] = tostring(1)\n") == "array_hole")
+  assert(holes(calls .. "local function make(): mut {string}\n  return {}\nend\nlocal out = make()\nout[#out + 1] = text(1)\n") == "array_hole")
   -- a local the program let out before the write, in the statement, or in a loop that holds it
   local escapes = "local keep: mut {mut {string}} = {}\nlocal out: mut {string} = {}\n"
-  assert(holes(escapes .. "keep[1] = out\nout[#out + 1] = tostring(1)\n") == "array_hole")
-  assert(holes(escapes .. "local function hold(a: mut {string}): string\n  keep[1] = a\n  return \"\"\nend\nout[#out + 1] = hold(out)\n") == "array_hole")
-  assert(holes(escapes .. "for i = 1, 2 do\n  out[#out + 1] = tostring(i)\n  keep[1] = out\nend\n") == "array_hole")
+  assert(holes(calls .. escapes .. "keep[1] = out\nout[#out + 1] = text(1)\n") == "array_hole")
+  assert(holes(calls .. escapes .. "local function hold(a: mut {string}): string\n  keep[1] = a\n  return \"\"\nend\nout[#out + 1] = hold(out)\n") == "array_hole")
+  assert(holes(calls .. escapes .. "for i = 1, 2 do\n  out[#out + 1] = text(i)\n  keep[1] = out\nend\n") == "array_hole")
   -- a loop over the local as a list reads it as `ipairs` does, and lets it out no more
   local looped = "local out: mut {string} = {}\nlocal ys: mut {string} = {}\n"
-  assert(holes(looped .. "for _, s in ipairs(out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = tostring(1)\n") == "")
-  assert(holes(looped .. "for s in out do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = tostring(1)\n") == "")
-  assert(holes(escapes .. "for s in out do\n  keep[1] = out\nend\nout[#out + 1] = tostring(1)\n") == "array_hole")
-  assert(holes(looped .. "for s in (out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = tostring(1)\n") == "array_hole")
+  assert(holes(calls .. looped .. "for _, s in ipairs(out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "")
+  assert(holes(calls .. looped .. "for s in out do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "")
+  assert(holes(calls .. escapes .. "for s in out do\n  keep[1] = out\nend\nout[#out + 1] = text(1)\n") == "array_hole")
+  assert(holes(calls .. looped .. "for s in (out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "array_hole")
   -- one let out after the write, and outside any loop that holds it, is not yet out when the write runs
-  assert(holes(escapes .. "out[#out + 1] = tostring(1)\nkeep[1] = out\n") == "")
+  assert(holes(calls .. escapes .. "out[#out + 1] = text(1)\nkeep[1] = out\n") == "")
   -- a read of the table by the code of the statement reaches it in the call that may shorten it
   local own = "local xs: mut {integer} = {1, 2, 3}\n"
   assert(holes(own .. "xs[#xs + 1] = table.remove(xs) or 0\n") == "array_hole")
@@ -1899,14 +1914,15 @@ local function test_an_append_in_a_statement_that_calls_stands_only_for_a_table_
   assert(holes(own .. "local function g(a: mut {integer}): integer\n  table.remove(a)\n  return 1\nend\nxs[#xs + 1] = g(xs)\n") == "array_hole")
   assert(holes("local record Bag\n  mut items: mut {integer}\n  drop: function(self: Bag): integer\nend\nlocal xs: mut {integer} = {1, 2, 3}\nlocal bag: Bag = { items = xs, drop = function(self: Bag): integer\n  table.remove(self.items)\n  return 1\nend }\nxs[#xs + 1] = bag:drop()\n") == "array_hole")
   -- a local assigned again may be another table
-  assert(holes("local out: mut {string} = {}\nout = {}\nout[#out + 1] = tostring(1)\n") == "array_hole")
+  assert(holes(calls .. "local out: mut {string} = {}\nout = {}\nout[#out + 1] = text(1)\n") == "array_hole")
 end
 
 local function test_a_loop_over_the_keys_of_an_array_writes_them_only_while_it_leaves_the_length_alone()
   local head = "local xs: mut {integer} = {}\nlocal v: integer = 3\nlocal m: integer? = nil\n" ..
     "local function shrink(): integer?\n  xs[#xs] = nil\n  return nil\nend\n"
   local function in_loop(header: string, body: string): string
-    return codes_of(head .. header .. "\n" .. body .. "\nend\n")
+    return codes_of("local class Guard\n  function __close(self)\n  end\nend\nlocal guard: Guard = {}\n" .. head .. header .. "\n" ..
+        body .. "\nend\n")
   end
   assert(in_loop("for n = 1, #xs do", "  xs[n] = v") == "")
   -- a nil may take an element out of the middle
@@ -1925,7 +1941,7 @@ local function test_a_loop_over_the_keys_of_an_array_writes_them_only_while_it_l
   assert(has(in_loop("for n = 1, #xs do", "  local ys: mut {integer} = xs\n  ys[#ys] = nil\n  xs[n] = v"), "array_hole"))
   -- a generic `for` calls its iterator, and a `<close>` local its `__close`, neither of which is a call to read
   assert(has(in_loop("for n = 1, #xs do", "  xs[n] = v\n  for _ in shrink do\n  end"), "array_hole"))
-  assert(has(in_loop("for n = 1, #xs do", "  xs[n] = v\n  local closing <close> = nil"), "array_hole"))
+  assert(has(in_loop("for n = 1, #xs do", "  xs[n] = v\n  local closing <close> = guard"), "array_hole"))
   -- the index of an inner loop is no key of the array the outer one counts
   assert(has(in_loop("for n = 1, #xs do", "  for k = 1, 2 do\n    xs[k] = v\n  end"), "array_hole"))
   -- a loop that counts something else, or from before the first key, or past the end, or backwards
@@ -2097,7 +2113,8 @@ end
 
 -- An array holds the keys 1 to `#t`, so a test of its length against a literal shows the elements a read of it names, until
 -- code runs that may shorten an array.
-local LENGTH_HEAD <const> = "local xs: {integer} = { 1, 2, 3 }\nlocal ys: {integer} = {}\nlocal zs: mut {integer} = { 1, 2 }\n" ..
+local LENGTH_HEAD <const> = "local class Guard\n  function __close(self)\n  end\nend\nlocal guard: Guard = {}\n" ..
+  "local xs: {integer} = { 1, 2, 3 }\nlocal ys: {integer} = {}\nlocal zs: mut {integer} = { 1, 2 }\n" ..
   "local function touch()\nend\nlocal function none(): integer?\n  return nil\nend\nlocal n: integer = 0\n"
 
 local function reads(body: string, want: string)
@@ -2198,17 +2215,17 @@ local function test_code_that_may_shorten_an_array_ends_what_a_length_test_showe
   -- a generic `for` calls its iterator, and a `<close>` local runs its handler where its scope ends
   reads_after("  for _ in none do\n  end\n", "index_may_be_nil")
   reads_after("  for _ in ipairs(ys) do\n  end\n", "index_may_be_nil")
-  reads("if #zs > 0 then\n  do\n    local c <close> = nil\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
-  reads("while n < 3 do\n  local c <close> = nil\n  if #zs == 0 then\n    break\n  end\n  n = n + 1\nend\nn = zs[1]\n",
+  reads("if #zs > 0 then\n  do\n    local c <close> = guard\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
+  reads("while n < 3 do\n  local c <close> = guard\n  if #zs == 0 then\n    break\n  end\n  n = n + 1\nend\nn = zs[1]\n",
     "index_may_be_nil")
-  reads("if #zs > 0 then\n  do\n    local c <close> = nil\n    if #zs > 0 then\n      n = zs[1]\n    end\n  end\nend\n",
+  reads("if #zs > 0 then\n  do\n    local c <close> = guard\n    if #zs > 0 then\n      n = zs[1]\n    end\n  end\nend\n",
     "index_may_be_nil")
-  reads("repeat\n  local c <close> = nil\nuntil #zs > 0\nn = zs[1]\n", "index_may_be_nil")
+  reads("repeat\n  local c <close> = guard\nuntil #zs > 0\nn = zs[1]\n", "index_may_be_nil")
   -- the value a generic `for` closes is closed where the loop ends, a `break` included
   reads("if #zs > 0 then\n  for _ in none do\n    if #zs > 0 then\n      break\n    end\n  end\n  n = zs[1]\nend\n",
     "index_may_be_nil")
   -- a function made inside the scope of a `<close>` local runs in a scope of its own
-  reads("do\n  local c <close> = nil\n  local read = function(a: {integer}): integer\n    if #a > 0 then\n      return a[1]\n    end\n" ..
+  reads("do\n  local c <close> = guard\n  local read = function(a: {integer}): integer\n    if #a > 0 then\n      return a[1]\n    end\n" ..
       "    return 0\n  end\nend\n", "")
   -- a function made there may run when the array is shorter
   reads("if #zs > 0 then\n  local read = function(): integer\n    return zs[1]\n  end\nend\n", "index_may_be_nil")
@@ -2263,7 +2280,7 @@ local function test_a_nil_test_of_an_element_shows_no_more_than_the_key_it_reads
   reads("if zs[1] ~= nil then\n  local ws: mut {integer} = zs\n  ws[#ws] = nil\n  n = zs[1]\nend\n", "index_may_be_nil")
   reads("if zs[1] ~= nil then\n  for _ in none do\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
   reads("if zs[1] ~= nil then\n  local read = function(): integer\n    return zs[1]\n  end\nend\n", "index_may_be_nil")
-  reads("if zs[1] ~= nil then\n  do\n    local c <close> = nil\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
+  reads("if zs[1] ~= nil then\n  do\n    local c <close> = guard\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
   reads("local i = 1\nwhile zs[i] ~= nil do\n  touch()\n  n = n + zs[i]\n  i = i + 1\nend\n", "nil_not_allowed")
   reads("if xs[1] ~= nil then\n  xs = ys\n  n = xs[1]\nend\n", "index_may_be_nil")
   reads("local alias = xs\nif xs[1] ~= nil then\n  n = alias[1]\nend\n", "index_may_be_nil")
