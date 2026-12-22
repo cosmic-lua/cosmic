@@ -75,6 +75,7 @@ local String = require("cosmic.string")
 -- Only the type here: the networking stack loads with the first request,
 -- so a program that makes none does not load it.
 local type Net = require("cosmic.net")
+local type Fetch = require("cosmic.http.fetch")
 local type Scripts = require("cosmic.http.script")
 local type Tls = require("cosmic.tls")
 
@@ -201,6 +202,51 @@ local class HandleReader is Stream.Reader
   end
 end
 
+--- A response's body, decoded where that was asked, read by one caller at
+--- a time: a second read that waited would take the bytes of the
+--- connection's next response, once this one is read to its end.
+local class OneRead is Stream.Reader
+  source: Stream.Reader
+  mut closed: boolean
+  --- A read is in progress.
+  mut reading: boolean
+  --- One never returned: it raised, or its task was killed. What it had
+  --- taken of the body is not known.
+  mut cut: boolean
+  skip?: function(OneRead, n: integer): (true) | (nil, Failure)
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    if max_bytes ~= nil and max_bytes <= 0 then
+      error("http: read's max_bytes must be positive", 2)
+    end
+    if not self.closed then
+      if self.reading then
+        return nil, Failure.new("http: another read of the response has not ended")
+      end
+      if self.cut then
+        local _, _ = self:close()
+        return nil, Failure.new("http: a read of the response was cut short")
+      end
+    end
+    self.reading = true
+    local _turn <close>: OneRead = self
+    local chunk, why = self.source:read(max_bytes)
+    self.reading = false
+    if chunk == nil then return nil, why end
+    return chunk
+  end
+
+  function close(self): (true) | (nil, Failure)
+    self.closed = true
+    return self.source:close()
+  end
+
+  --- Ends a read, which returned where `reading` is false.
+  function __close(self)
+    if self.reading then self.reading, self.cut = false, true end
+  end
+end
+
 --- The class behind [`Http.Response`], the type [`Http.open`] returns.
 local class Response is Stream.Reader
   --- The final response's HTTP status code, after any redirect taken.
@@ -227,7 +273,11 @@ local class Response is Stream.Reader
   mut skip?: function(Response, n: integer): (true) | (nil, Failure) -- declared: interface_disagrees
 
   --- The next chunk of the body, as [`Stream.Reader`] reads it; decoded
-  --- when `opts.decompress` asked for it.
+  --- when `opts.decompress` asked for it. One read at a time: a second
+  --- that waited would take the bytes of the connection's next response,
+  --- once this one is read to its end, so it is refused. A read that a
+  --- raise or the end of its task cut short is the last: the next one
+  --- closes the response and says so.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     return self.body:read(max_bytes)
   end
@@ -1495,10 +1545,17 @@ local function method_of(sent: Sent?): string
   return sent.method or (if sent.body ~= nil then "POST" else "GET" end)
 end
 
---- One request sent with no curl: `url` escaped, `opts` checked, and `headers` what [`raw_options`] makes of
---- them.
-local function fetched(url: string, opts: Http.Options, sent: Sent?, headers: {string:string}?,
-                       script: Scripts.Script?): (Response) | (nil, Failure)
+--- `value`, a list copied.
+local function own(value: (string | {string})?): (string | {string})?
+  if value == nil or value is string then return value end
+  return { table.unpack(value) }
+end
+
+--- What the client in Teal takes of `opts`, checked, and of `headers`,
+--- which [`raw_options`] made of them: once for every attempt, and with
+--- no table of the caller's, who may write to one while the request
+--- waits.
+local function taken(opts: Http.Options, sent: Sent?, headers: {string:string}?): (Fetch.Options) | (nil, Failure)
   if opts.version == "2" then
     if sent ~= nil and reader_of(sent.body) ~= nil then
       return nil, Failure.new("http: opts.version \"2\" does not take opts.body as a Stream.Reader yet")
@@ -1520,6 +1577,22 @@ local function fetched(url: string, opts: Http.Options, sent: Sent?, headers: {s
       return nil, Failure.new("invalid identity: " .. unpresentable.message)
     end
   end
+  -- A redirect's Location names a host the socket may not serve.
+  local follow = if opts.follow == nil and opts.via ~= nil then false else opts.follow end
+  local schemes, via = opts.redirect_protocols, opts.via
+  return {
+    version = opts.version, dial = opts.dial, via = if via ~= nil then { kind = via.kind, path = via.path } else nil end, script = nil, headers = headers, follow = follow, max_redirects = opts.max_redirects,
+    redirect_protocols = if schemes ~= nil then { table.unpack(schemes) } else nil end, connect_timeout_ns = opts.connect_timeout_ns,
+    timeout_ns = opts.timeout_ns, low_speed_bytes = opts.low_speed_bytes, low_speed_ns = opts.low_speed_ns,
+    classical = opts.classical, roots = own(opts.roots), ca = opts.ca, pin = own(opts.pin),
+    identity = if identity ~= nil then { cert = identity.cert, key = identity.key } else nil end,
+    escape = sendable,
+  }
+end
+
+--- One request sent with no curl: `url` escaped, and `opts` as [`taken`]
+--- made them.
+local function fetched(url: string, opts: Fetch.Options, sent: Sent?): (Response) | (nil, Failure)
   local method = method_of(sent)
   local body = sent and sent.body
   -- As core/http.c's set_method: a HEAD sends no body, and an HTTP/1.1
@@ -1529,18 +1602,10 @@ local function fetched(url: string, opts: Http.Options, sent: Sent?, headers: {s
   elseif method == "POST" and body == nil and opts.version ~= "2" then
     body = ""
   end
-  -- A redirect's Location names a host the socket may not serve.
-  local follow = if opts.follow == nil and opts.via ~= nil then false else opts.follow end
-  local got, why = require("cosmic.http.fetch").open(url, method, { body = body, length = sent and sent.length }, {
-    version = opts.version, dial = opts.dial, via = opts.via, script = script, headers = headers, follow = follow, max_redirects = opts.max_redirects,
-    redirect_protocols = opts.redirect_protocols, connect_timeout_ns = opts.connect_timeout_ns,
-    timeout_ns = opts.timeout_ns, low_speed_bytes = opts.low_speed_bytes, low_speed_ns = opts.low_speed_ns,
-    classical = opts.classical, roots = opts.roots, ca = opts.ca, pin = opts.pin, identity = opts.identity,
-    escape = sendable,
-  })
+  local got, why = require("cosmic.http.fetch").open(url, method, { body = body, length = sent and sent.length }, opts)
   if got == nil then return nil, why end
   local response: Response = {
-    status = got.status, headers = got.headers, url = got.url, handle = nil, script = script, closed = false, body = got.body, skip = nil,
+    status = got.status, headers = got.headers, url = got.url, handle = nil, script = opts.script, closed = false, body = got.body, skip = nil,
   }
   return response
 end
@@ -1596,27 +1661,36 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
   if raw == nil then
     return nil, Failure.of_words(unmade)
   end
-  -- Unused with version 2: [`fetched`] refuses them.
+  -- Unused with version 2: [`taken`] refuses them.
   local policy = retry_of(opts, CALLER - 1)
   local pacer = pace_of(opts, CALLER - 1)
+  local held: Fetch.Options? = nil
+  if not over_curl then
+    local made, untaken = taken(opts, sent, raw.headers)
+    if made == nil then return nil, untaken end
+    held = made
+  end
+  -- Read once too: the caller may write to them while an attempt waits.
+  local scripted = opts.script
+  local replies = if scripted ~= nil and opts.version ~= "2" then { table.unpack(scripted) } else nil end
+  local decompress, fail_status = opts.decompress == true, opts.fail_status == true
   local attempt = 1
   -- The entry of `opts.script` the attempt starts at: every open starts
   -- its script over, so each is handed the entries after the last
   -- connection of the one before.
   local first = 1
   while true do
-    if pacer ~= nil and opts.version ~= "2" then
+    if pacer ~= nil and (held == nil or held.version ~= "2") then
       local turned, why = take_turn(pacer)
       if not turned then return nil, Failure.of_words(why) end
     end
     local response: Response? = nil
     local trouble: Failure? = nil
-    if over_curl then
+    if held == nil then
       response, trouble = curled(url, raw, sent)
     else
-      local replies = opts.script
-      local script = if replies ~= nil and opts.version ~= "2" then require("cosmic.http.script").new(replies, first) else nil end
-      response, trouble = fetched(url, opts, sent, raw.headers, script)
+      held.script = if replies ~= nil then require("cosmic.http.script").new(replies, first) else nil end
+      response, trouble = fetched(url, held, sent)
     end
     if response == nil then
       return nil, trouble or Failure.new("http: the request ended with no response")
@@ -1638,18 +1712,20 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
       end
     end
     if not again then
-      if opts.decompress == true then
+      if decompress then
         local plain, why = decoded(response)
         if plain == nil then return nil, Failure.of_words(why) end
         response = plain
       end
-      if opts.fail_status == true and response.status >= 400 then
+      local one: OneRead = { source = response.body, closed = false, reading = false, cut = false, skip = nil }
+      response.body = one
+      if fail_status and response.status >= 400 then
         return nil, refused_status(response, method_of(sent), url)
       end
       return response
     end
     attempt = attempt + 1
-    if opts.script ~= nil then
+    if held == nil and opts.script ~= nil then
       raw, unmade = raw_options(opts, sent, true, first)
       if raw == nil then return nil, Failure.of_words(unmade) end
     end

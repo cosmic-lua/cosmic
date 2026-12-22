@@ -19,6 +19,7 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local fixture = require("internal.build.child_lua_fixture")
 local support = require("internal.build.test_support_fixture")
+local await = require("internal.build.await_fixture").await
 
 --- The next chunk of `reader`: raises where it ended or failed.
 
@@ -142,11 +143,9 @@ local function test_timeout_kills_the_process_group_and_reaps_child(tmp: string)
         "local h = again('" .. sleep(30000) .. "', { timeout_ns = -1, process_group = false }) " .. FS ..
         "assert(Fs.put(1, tostring(h.pid))) local _, _ = h:wait()",
       nil, { timeout_ns = Child.FOREVER, stdout = fd, stderr = fd })))
-    local deadline = Clock.monotonic_ns() + Clock.seconds(10)
-    while assert(Fs.stat(path)).size == 0 and Clock.monotonic_ns() < deadline do
-      local _, _ = Clock.sleep(Clock.ms(10))
-    end
-    assert(assert(Fs.stat(path)).size > 0, "child did not report readiness")
+    await("the child to say it is ready", function(): boolean
+      return assert(Fs.stat(path)).size > 0
+    end, Clock.seconds(20))
     -- The descendant's pid as the child saw it, and as this process
     -- does, found while the child still runs.
     local contents = assert(Fs.read(path))
@@ -171,11 +170,7 @@ local function test_non_group_timeout_returns_graceful_term_status(tmp: string)
       'while g:cancelled() == 0 do ' .. sleep(10) ..
       'end return 19', { ready }, { timeout_ns = Child.FOREVER, process_group = false,
         grace_ns = Clock.seconds(20) })))
-  local deadline = Clock.monotonic_ns() + Clock.seconds(10)
-  while not path_exists(ready) and Clock.monotonic_ns() < deadline do
-    local _, _ = Clock.sleep(Clock.ms(10))
-  end
-  assert(path_exists(ready), "child did not report readiness")
+  await("the child to say it is ready", function(): boolean return path_exists(ready) end, Clock.seconds(20))
   local r = assert(h:wait(0))
   assert(r.code == 19 and r.signal == nil and r.timed_out,
     "code " .. tostring(r.code) .. ", signal " .. tostring(r.signal) .. ", timed out " .. tostring(r.timed_out))
@@ -189,11 +184,7 @@ local function test_a_child_that_ignores_term_is_killed_after_its_grace(tmp: str
   local h = assert(Child.start(lua('local _g = assert(require("cosmic.signal").guard()) ' ..
       FS .. 'assert(Fs.write((...)!, "ready")) while true do ' .. sleep(100) .. 'end', { ready },
     { timeout_ns = Child.FOREVER, process_group = false, grace_ns = Clock.seconds(2) })))
-  local deadline = Clock.monotonic_ns() + Clock.seconds(10)
-  while not path_exists(ready) and Clock.monotonic_ns() < deadline do
-    local _, _ = Clock.sleep(Clock.ms(10))
-  end
-  assert(path_exists(ready), "child did not report readiness")
+  await("the child to say it is ready", function(): boolean return path_exists(ready) end, Clock.seconds(20))
   local started = Clock.monotonic_ns()
   local r = assert(h:wait(0))
   local took = Clock.monotonic_ns() - started

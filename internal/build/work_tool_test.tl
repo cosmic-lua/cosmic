@@ -304,9 +304,12 @@ local function test_a_settled_source_rewrite_runs_new_bytecode(tmp: string)
   local path = tmp .. "/main.tl"
   assert(Fs.write(path, 'print("OLD")\n'))
   assert(Fs.set_mtime(path, 0, 0))
+  local env = Test.environment()
+  -- A build of the tree: alone, the file would run its source and read no working database.
+  env["COSMIC_STANDALONE"] = "0"
   local function run(): string
     local started = Test.cosmic({ "main.tl" }, { cwd = tmp,
-      env = Test.environment(), stdout = "capture", stderr = "capture",
+      env = env, stdout = "capture", stderr = "capture",
       timeout_ns = Clock.seconds(60) })
     local result = assert(Child.run(started.argv, started.options))
     assert(result.ok, (result.stdout or "") .. (result.stderr or ""))

@@ -8,6 +8,7 @@ local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
+local await = require("internal.build.await_fixture").await
 
 local A4 <const> = "100.64.0.1"
 local B4 <const> = "100.64.0.2"
@@ -78,11 +79,10 @@ local function test_a_listener_takes_connections_at_its_own_addresses_alone()
     -- Once closed, and its connections over (TIME-WAIT included), the
     -- stack takes nothing at the service's address.
     assert(service:close())
-    local deadline = Clock.monotonic_ns() + WAIT
-    while b.held[assert(Packet.address(VIP4))] ~= nil do
-      assert(Clock.monotonic_ns() < deadline, "the service's address is still held")
-      assert(Clock.sleep(Clock.ms(50)))
-    end
+    local address = assert(Packet.address(VIP4))
+    await("the service's address to be let go", function(): boolean
+      return b.held[address] == nil
+    end)
     local before = b.counts.dropped
     local gone, why2 = a:dial(VIP4, 80, { timeout_ns = Clock.ms(300) })
     assert(gone == nil and why2.kind == "timeout", why2 and why2.message)

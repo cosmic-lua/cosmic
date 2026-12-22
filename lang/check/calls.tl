@@ -13,6 +13,7 @@ local Refusals = require("lang.check.refusals")
 local Names = require("lang.check.names")
 local Lookup = require("lang.check.members")
 local ValueLists = require("lang.check.values")
+local TableLiterals = require("lang.check.table_literals")
 local Tests = require("lang.check.tests")
 local Functions = require("lang.check.functions")
 local GenericCalls = require("lang.check.generic_calls")
@@ -74,6 +75,8 @@ local record Prepared
   mut lists: {Alt}?
   --- The last argument, when it was expanded.
   mut last: Ast.Exp?
+  --- Set where `lists` are passed on: a function called with them takes each as untrusted data ([`Calls.takes_lists`]).
+  mut passed?: boolean
 end
 
 --- A bound a type does not meet, as `bound_unmet` words it.
@@ -105,7 +108,16 @@ local record Calls
   --- arguments. A weak "v" map may lose a value at any allocation, so the checker must never narrow a map index read
   --- (`m[k] ~= nil` then `m[k]`): only arrays have element facts, and no array is weak.
   weak_mode: function(args: {Ast.Exp}): string?
-  prepare: function(ctx: Ctx, args: {Ast.Exp}, wants: {integer: Type}?, asserting?: string, early?: {integer: Type}): Prepared
+  prepare: function(ctx: Ctx, args: {Ast.Exp}, wants: {integer: Type}?, asserting?: string, early?: {integer: Type},
+                    cands?: {Type}, off?: integer): Prepared
+  --- Whether `f` takes each of `lists`, the lists of values a last argument returns, after `n` values (a receiver where
+  --- `off` is 1): every position a list fills is `any`, and every position it leaves may be left out. Whichever list the call
+  --- returns is then passed whole, so a failure in it is passed on and not dropped.
+  takes_lists: function(f: Fn, off: integer, n: integer, lists: {Alt}): boolean
+  --- The one overload of `pcall` or `xpcall` that a call of a function that returns alternatives has, which no declaration
+  --- writes: it takes the arguments of the function, and returns `true` before each list the function returns, or `false`
+  --- and the error. Nil for any other call.
+  protected: function(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, prep: Prepared): Fn?
   asserted: function(ctx: Ctx, alts: {Alt}, by_nil?: boolean): Alt?
   --- Notes that the call `node` runs no code of the program through the standard library: it was given a `string` receiver
   --- or none, and arguments of the types `types` and the `tail` an expanding last one gives, all plain ([`Tests.plain`]).
@@ -114,6 +126,7 @@ local record Calls
   spill_note: function(ctx: Ctx, args: {Ast.Exp}, n: integer, position: integer, arity?: boolean): string?
   hooks: function(ctx: Ctx): Generics.Hooks
   source: function(at?: integer): string
+  returned: function(c: Fn): Type?
   typed_literal: function(e: Ast.Exp): boolean
   shown: function(ctx: Ctx, declared: Fn, t: Type): string
   sparse: function(t: Type): Type?
@@ -421,7 +434,11 @@ end
 --- Given `asserting`, the name of the callee `assert` or `must`, a last argument that returns several lists gives the
 --- values of the one list whose first value is never nil or false (for `must`, never nil): the callee raises at any
 --- other, so `assert(Fs.read(path))` is the text, and `Json.decode(text)!` the value.
-function Calls.prepare(ctx: Ctx, args: {Ast.Exp}, wants: {integer: Type}?, asserting?: string, early?: {integer: Type}): Prepared
+---
+--- Given `cands`, the function called or its overloads (`off` is 1 where a receiver comes first), the lists of a last
+--- argument that one of them takes ([`Calls.takes_lists`]) are `passed`, and otherwise refused.
+function Calls.prepare(ctx: Ctx, args: {Ast.Exp}, wants: {integer: Type}?, asserting?: string, early?: {integer: Type},
+                       cands?: {Type}, off?: integer): Prepared
   local n = #args
   local last = args[n]
   local open = last ~= nil and ((last.kind == "Call") or (last.kind == "MethodCall") or (last.kind == "Vararg"))
@@ -487,10 +504,99 @@ function Calls.prepare(ctx: Ctx, args: {Ast.Exp}, wants: {integer: Type}?, asser
       prep.count = written + 1
     elseif several ~= nil then
       prep.lists = several
-      local _ = first_value(ctx, last, several)
+      for _, cand in ipairs(cands or {}) do
+        if cand.tag == "fn" and Calls.takes_lists(cand, off or 0, written, several) then
+          prep.passed = true
+        end
+      end
+      if prep.passed ~= true then
+        local _ = first_value(ctx, last, several)
+      end
     end
   end
   return prep
+end
+
+function Calls.takes_lists(f: Fn, off: integer, n: integer, lists: {Alt}): boolean
+  for _, alt in ipairs(lists) do
+    for i = 1, math.max(#alt.items, #f.params - off - n) do
+      local want = parameter_at(f, off, n + i)
+      local p = f.params[n + i + off]
+      if i > #alt.items and alt.tail == nil then
+        -- A position this list leaves.
+        if p ~= nil and p.omittable ~= true then
+          return false
+        end
+      elseif want == nil or want.tag ~= "any" then
+        return false
+      end
+    end
+    local rest = f.rest
+    if alt.tail ~= nil and (rest == nil or rest.tag ~= "any") then
+      return false
+    end
+  end
+  return true
+end
+
+function Calls.protected(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, prep: Prepared): Fn?
+  local callee = if node.kind == "Call" then node.callee else nil end
+  if callee == nil or callee.kind ~= "Name" or callee.binding ~= nil or (callee.text ~= "pcall" and callee.text ~= "xpcall") then
+    return nil
+  end
+  local handled = callee.text == "xpcall"
+  -- A function written in place with every parameter typed has its type alone, so it is typed here where it says that it
+  -- returns alternatives, and the handler beside it where it is written in place too.
+  local function typed_at(i: integer): Type?
+    local a = args[i]
+    if prep.pending[i] == true and a ~= nil and Calls.typed_literal(a) then
+      prep.pending[i] = nil
+      prep.known[i] = ctx.walk.expr(ctx, a, nil)
+    end
+    return prep.known[i]
+  end
+  local first = args[1]
+  local written = if first ~= nil then peel(first) else nil end
+  if written ~= nil and written.kind == "FunctionLit" then
+    local rets = written.fn.rets
+    if rets == nil or #rets.lists < 2 then
+      return nil
+    end
+  end
+  local f = typed_at(1)
+  if f == nil or f.tag ~= "fn" or #f.rets < 2 or #f.tparams > 0 then
+    return nil
+  end
+  local store = ctx.store
+  local params: mut {Types.Param} = {}
+  params[#params + 1] = { type = f }
+  local why: Type = store.any
+  if handled then
+    local handler = typed_at(2)
+    local alt = if handler ~= nil and handler.tag == "fn" and #handler.tparams == 0 and #handler.rets == 1 then handler.rets[1]
+      else nil end
+    if alt == nil then
+      return nil
+    end
+    -- What the handler returns, or the text Lua gives where the handler itself raises.
+    local item = alt.items[1]
+    why = store:union({ item or (if alt.tail ~= nil then store:optional(alt.tail) else ctx.nil_type end), store.string })
+    params[#params + 1] = { type = store:fn({ tparams = {}, params = { { type = store.any } }, rest = nil, rets = { alt } }) }
+  end
+  for _, p in ipairs(f.params) do
+    params[#params + 1] = p
+  end
+  local rets: mut {Alt} = {}
+  for _, alt in ipairs(f.rets) do
+    local items: mut {Type} = { store:atom("true") }
+    for _, item in ipairs(alt.items) do
+      items[#items + 1] = item
+    end
+    rets[#rets + 1] = { items = items, tail = alt.tail }
+  end
+  rets[#rets + 1] = { items = { store:atom("false"), why } }
+  local made = store:fn({ tparams = {}, params = params, rest = f.rest, rets = rets })
+  return if made.tag == "fn" then made else nil end
 end
 
 --- The field of the interface `bound` that `held` lacks, as the interface declares it (`mut name?: T`), or nil.
@@ -595,7 +701,7 @@ local function apply_function(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, a
     vals = values_of(ctx, args, wants, f.rest)
   end
   local several, last = vals.lists, vals.last
-  if several ~= nil and last ~= nil and given == nil then
+  if several ~= nil and last ~= nil and given == nil and not Calls.takes_lists(f, off, #vals.types, several) then
     local _ = first_value(ctx, last, several)
   end
   local open = vals.tail ~= nil or vals.lists ~= nil
@@ -688,11 +794,11 @@ end
 
 Calls.fixes = {
   pcall = "`pcall` passes on at most 6 values, takes a function that answers at most 3 values or any number of one type " ..
-    "(`T...`), and takes no function that may be nil; a function that answers alternatives (`(T) | (nil, Failure)`) goes in a " ..
-    "closure that binds its values (`pcall(function(): T? local v, _ = f(x) return v end)`): pass arguments one " ..
-    "overload accepts, in its order",
+    "(`T...`), or alternatives (`(T) | (nil, Failure)`) where it is not generic, and takes no function that may be nil: " ..
+    "pass arguments one overload accepts, in its order",
   xpcall = "`xpcall` passes on at most 3 values, takes a function that answers at most 3 values or any number of one " ..
-    "type (`T...`), and takes no function that may be nil: pass arguments one overload accepts, in its order",
+    "type (`T...`), or alternatives (`(T) | (nil, Failure)`) where neither it nor the handler is generic, and takes no " ..
+    "function that may be nil: pass arguments one overload accepts, in its order",
   ["table.sort"] = "pass a comparator (`table.sort(xs, function(a, b) return a.key < b.key end)`), because `<` orders only " ..
     "numbers and strings of one type, and classes that declare `__lt` and `__le`; or pass arguments one overload accepts, in its order",
 }
@@ -865,8 +971,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
   end
   -- What the call is expected to return solves a parameter before a literal is held to the instance.
   if expected ~= nil then
-    local alt = c.rets[1]
-    local item = alt ~= nil and (alt.items[1] or alt.tail) or nil -- checked: and_ternary
+    local item = Calls.returned(c)
     if item ~= nil then
       Generics.expect(solver, item, expected)
     end
@@ -889,14 +994,12 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
       local a = assert(args[i], "an argument is within the count")
       local e = peel(a)
       if (e.kind == "Table") or (e.kind == "String") or (e.kind == "Boolean") or (e.kind == "IfExp") or Calls.typed_literal(a) then
-        local united = not to_any and (e.kind == "Table")
-        if united then
-          ctx.united_literals[e.id] = true
+        local united: {integer} = {}
+        if not to_any then
+          united = TableLiterals.unite(ctx, { a })
         end
         local t = ctx.walk.expr(ctx, a, if to_any and (e.kind == "Table") then store.any else nil end)
-        if united then
-          ctx.united_literals[e.id] = nil
-        end
+        TableLiterals.part(ctx, united)
         prep.pending[i] = nil
         prep.known[i] = t
         Generics.match(solver, want, t, "into", i)
@@ -1096,6 +1199,23 @@ function Calls.mentions_invalid(t: Type): boolean
   return false
 end
 
+--- The first value the function `c` returns, which is the value of a call of it: that of its one list, or of the one list
+--- that does not begin with `nil` where the others do (`(T) | (nil, Failure)`). Of any other lists, that of the first.
+function Calls.returned(c: Fn): Type?
+  local held: Alt? = c.rets[1]
+  if #c.rets > 1 then
+    local found: mut {Alt} = {}
+    for _, alt in ipairs(c.rets) do
+      local first = alt.items[1]
+      if first == nil or first.tag ~= "nil" then
+        found[#found + 1] = alt
+      end
+    end
+    held = if #found == 1 then found[1] else held end
+  end
+  return if held ~= nil then held.items[1] or held.tail else nil end
+end
+
 --- A call of the generic function `c`: its type parameters solved from the arguments and the type expected, then the
 --- instance applied as any function is.
 function Calls.generic(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast.Exp}, recv: Type?,
@@ -1109,26 +1229,30 @@ function Calls.generic(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {A
       wants[i] = w
     end
   end
-  -- Where the function returns one list, whose first value is a type parameter, and one parameter is that type
-  -- parameter and none other names any, the argument there is expected to be what the call is: the type expected flows
-  -- on into a call there (`show(identity(empty()))`). Where another argument could fix it too, it is left to them.
-  local alt = c.rets[1]
-  local returned = if expected ~= nil and #c.rets == 1 and alt ~= nil then alt.items[1] or alt.tail else nil end
+  -- Where the first value the function returns is a type parameter, each argument that is that type parameter is expected
+  -- to be what the call is: the type expected flows on into a call there (`show(identity(empty()))`). Where another
+  -- parameter names a type parameter in a type of its own, the argument there could fix it too, and it is left to it.
+  local returned = Calls.returned(c)
   if expected ~= nil and returned ~= nil and (returned.tag == "var") then
-    local at: integer? = nil
+    local flows = if #c.rets > 1 then ctx.store:non_nil(expected) else expected end
     local others = c.rest ~= nil and c.rest.open > 0
-    for k, p in ipairs(c.params) do
-      if p.type == returned and at == nil then
-        at = k - off
-      elseif p.type.open > 0 then
-        others = true
+    for _, p in ipairs(c.params) do
+      others = others or (p.type ~= returned and p.type.open > 0)
+    end
+    local takers: mut {integer} = {}
+    for at = 1, #args do
+      if parameter_at(c, off, at) == returned and wants[at] == nil then
+        takers[#takers + 1] = at
       end
     end
-    if at ~= nil and not others and at >= 1 and wants[at] == nil and args[at] ~= nil then
-      wants[at] = expected
+    -- `any` says nothing of the type parameter, so of several arguments one that has a type is left to fix it.
+    if not others and (#takers == 1 or flows.tag ~= "any") then
+      for _, at in ipairs(takers) do
+        wants[at] = flows
+      end
     end
   end
-  local prep = Calls.prepare(ctx, args, wants)
+  local prep = Calls.prepare(ctx, args, wants, nil, nil, { c }, off)
   local before = #ctx.errors
   local solved = Calls.solve(ctx, node, callee, c, args, prep, off, recv, expected, true)
   local made = solved.fn
@@ -1242,7 +1366,11 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
     Unfilled.fill_insert(ctx, args, value)
     early = { [2] = value }
   end
-  local prep = Calls.prepare(ctx, args, nil, asserting, early)
+  -- `assert(f())` is the value of `f()`, so what it is expected to be is what the call is.
+  local prep = Calls.prepare(ctx, args, if asserting ~= nil and expected ~= nil then { [1] = expected } else nil end, asserting,
+    early, cands, off)
+  local alone = Calls.protected(ctx, node, args, prep)
+  local offered = if alone ~= nil then { alone } else cands end
   local known, pending, tail, count = prep.known, prep.pending, prep.tail, prep.count
   local reasons: mut {string} = {}
   -- Whether each of `reasons` is of a candidate that takes as many arguments as the call gives.
@@ -1251,11 +1379,10 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
   -- Set when two candidates each reach `bound_unmet` with a different message: the order of the overloads does not say
   -- which the call meant, so none is named.
   local ambiguous = false
-  for _, declared in ipairs(cands) do
-
+  for _, declared in ipairs(offered) do
     if (declared.tag == "fn") then
       -- The number of arguments does not depend on the type parameters, so a candidate that takes another is not solved.
-      local wrong_count = arity_problem(declared, off, count, prep.open and tail ~= nil)
+      local wrong_count = arity_problem(declared, off, count, prep.open and (tail ~= nil or prep.passed == true))
       --- Why the candidate is not taken ("" where it is), the candidate as instantiated, and the bound it met in each
       --- argument that is a generic function.
       local function evaluate(): string, Fn, {Unmet}
@@ -1305,6 +1432,10 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
               break
             end
           end
+        end
+        local lists = prep.lists
+        if failure == "" and prep.passed == true and lists ~= nil and not Calls.takes_lists(c, off, count, lists) then
+          failure = "the last argument returns one of " .. tostring(#lists) .. " lists of values, which it does not take"
         end
         if failure == "" and tail ~= nil then
           local pos, want, missing = tail_problem(ctx, c, off, count, tail)
@@ -1591,8 +1722,11 @@ function Calls.refine(ctx: Ctx, call: Literals.Call, f: Fn): Fn
     if fn == "gmatch" then
       local iterator = first.items[1]
       if iterator ~= nil and (iterator.tag == "fn") then
-        local each = store:fn({ tparams = iterator.tparams, params = iterator.params, rest = iterator.rest,
-          rets = { { items = captures } } })
+        -- Called directly it gives nil at the end, which a `for` reads as the end.
+        local one = captures[1]
+        local rets: {Alt} = if one ~= nil and #captures == 1 then { { items = { store:optional(one) } } } else
+          { { items = captures }, { items = { ctx.nil_type } } } end
+        local each = store:fn({ tparams = iterator.tparams, params = iterator.params, rest = iterator.rest, rets = rets })
         return made(f.params, f.rest, { { items = { each } } })
       end
       return f
@@ -2048,6 +2182,9 @@ function Calls.dispatch(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, callee:
     if (first.tag == "fn") then
       if ctx.typed then
         ctx.callees[base_of(node).id] = first
+      end
+      if key ~= nil then
+        Calls.gsub_key(ctx, first, args, if recv ~= nil then 1 else 0 end, key)
       end
       if #first.tparams > 0 then
         return Calls.generic(ctx, node, callee, first, args, recv, recv_node, expected)
