@@ -596,8 +596,7 @@ local function earlier(a: Scopes.Place, b: Scopes.Place): Scopes.Place
   return b.offset < a.offset and b or a -- checked: and_ternary
 end
 
---- The facts of `a` that `b` holds too, as [`Flow.join`] keeps them, and how many of them are paths.
---- The fact of `key` that [`Flow.join`] keeps of `fa` and `fb`, or nil.
+--- The fact [`Flow.join`] keeps of `fa` and `fb`, a key's facts on its two edges, or nil.
 local function met(fa: Flow.Fact, fb: Flow.Fact, unite: function(Type, Type): Type,
                    covers: function(Type, Type): boolean): Flow.Fact?
   local t = fa.type
@@ -647,17 +646,12 @@ local function meet(a: {string: Flow.Fact}, b: {string: Flow.Fact}, unite: funct
     walked = walked + 1
     local fb = b[key]
     if fb ~= nil then
-      local t = fa.type
-      if fb.type ~= t then
-        t = unite(t, fb.type)
-      end
-      if t == fa.type and fa.declared == fb.declared then
-        out[key] = fa
-      elseif not covers(fa.declared, t) then
-        out[key] = { type = t, declared = fa.declared }
-      end
-      if out[key] ~= nil and is_path(key) then
-        paths = paths + 1
+      local fact = met(fa, fb, unite, covers)
+      if fact ~= nil then
+        out[key] = fact
+        if is_path(key) then
+          paths = paths + 1
+        end
       end
     end
   end

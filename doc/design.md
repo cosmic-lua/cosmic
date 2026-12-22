@@ -225,7 +225,7 @@ header the checked build force-includes would recover them.
 `bin/zig build sanitized` boots with that core and embeds it in the
 build directory's `sanitized/bin/cosmic`. the scheduled
 runs, a manual run and main's push build that checked artifact on every platform
-leg, and verify its embedded core bytes. the merge queue does both on
+leg, and verify its embedded core bytes. a train does both on
 linux-x86_64 alone. on all these runs, the `checked` job on linux-x86_64's host runs the
 test suite on the checked core under a 2100-second limit, with full
 undefined-behavior checking and coverage collection enabled. main's
@@ -1367,7 +1367,8 @@ the grammar is Teal's, made smaller and explicit.
   so a read of it is always optional.
 - there is no `global` and no `#!` first line.
 - there is no `a and b or c` for a choice: `if ... then ... else ...
-  end` is an expression.
+  end` is an expression. a throwaway chunk of `cosmic -e` (or
+  `cosmic -`) is let off this one.
 - there is no call with a string argument without parentheses.
 - `pcall` and `coroutine.wrap` are typed, and the alternatives of a
   `pcall` are read with `match`.

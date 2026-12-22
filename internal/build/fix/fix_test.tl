@@ -16,6 +16,7 @@ local Format = require("internal.build.fix.format")
 local laid = require("internal.build.fix.laid")
 local SyntaxNode = require("internal.build.syntax_node")
 local support = require("internal.build.test_support_fixture")
+local build_paths = require("internal.build.paths")
 
 --- The element of `list` at `index`, which the case knows is there.
 --- [`fix.chosen`] for `root`, which a tool built from it holds to be cosmic's own where `own`, and which any other is a
@@ -978,4 +979,47 @@ local function test_the_cores_teal_is_left_unlaid_in_the_own_tree_alone(tmp: str
   for _, file in ipairs(every.files) do
     assert(file:sub(1, 5) ~= "core/", "the whole tree lays out " .. file)
   end
+end
+
+--- A run over the whole tree keeps what it read off each file laid out as it stands, so the next run parses none of
+--- them: only a file that does not parse, and one whose text moved, are parsed again, and what the memo gives back is
+--- what the parse gave. A run of `--changed` lays out only the files it names, and takes every other file's read from
+--- the memo.
+local function test_a_whole_run_parses_again_only_what_the_read_memo_does_not_hold(tmp: string)
+  local root = tmp .. "/tree"
+  assert(Fs.mkdirs(root .. "/cosmic"))
+  -- The memos are in the tree's build directory, which a build makes.
+  assert(Fs.mkdirs(Fs.dirname(build_paths.resolve(root).translate_check)))
+  local laid_out = "--- Joins two names.\nlocal function join(a: string, b: string): string\n  return a .. b\nend\n\n" ..
+    "return { join = join, n = #arg .. \" files\" }\n"
+  local files = { root .. "/cosmic/a.tl", root .. "/cosmic/b.tl", root .. "/cosmic/c.tl" }
+  assert(Fs.write(support.nth(files, 1), laid_out))
+  assert(Fs.write(support.nth(files, 2), "local x = \n"))
+  assert(Fs.write(support.nth(files, 3), "return 1\n"))
+  local function picked(named: {string}, every?: fix.Chosen): fix.Chosen
+    return { files = named, c_files = {}, flow_files = {}, checked = {}, refused = {}, templates = {}, whole = true,
+      every = every }
+  end
+  local function read(run: fix.Chosen): fix.TealRead
+    return fix.read_teal({ root = root, files = run.files, picked = run, checking = true, own = false, failed = false })
+  end
+  local first = read(picked(files))
+  assert(first.parsed == 3 and #first.failures == 1 and #first.unlaid == 0, tostring(first.parsed))
+  assert(first.plurals ~= nil, "a whole run reads plurals")
+  local candidates = assert(first.ready[support.nth(files, 1)], "a's functions are compared")
+
+  local second = read(picked(files))
+  assert(second.parsed == 1 and #second.failures == 1, "a hit parsed " .. tostring(second.parsed))
+  local kept = assert(second.ready[support.nth(files, 1)], "the memo gives back a's candidates")
+  assert(#kept == #candidates and assert(kept[1]).text == assert(candidates[1]).text, "the memo gives back what was read")
+  assert(second.facts[support.nth(files, 1)] == nil, "what the links read stays in the memo")
+  assert(second.read_salt ~= nil, "the links can recall what the memo keeps")
+
+  assert(Fs.write(support.nth(files, 1), laid_out .. "-- moved\n"))
+  local third = read(picked(files))
+  assert(third.parsed == 2, "a moved text parsed " .. tostring(third.parsed))
+
+  -- `--changed` naming c alone parses none of the others.
+  local changed = read(picked({ support.nth(files, 3) }, picked(files)))
+  assert(changed.parsed == 0, "a run of --changed parsed " .. tostring(changed.parsed))
 end

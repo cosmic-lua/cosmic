@@ -1,19 +1,18 @@
 --- The base ci.yml's format check holds the markers of the tree to
 --- (internal/build/ceilings_base.tl): the merge base of the run's commit with main,
 --- which `driver.tl ceilings-base` finds with the checkout's git alone
---- (SHA, EVENT, REF, in the merge queue BASE_REF, and on a pull request
+--- (SHA, EVENT, REF, and on a pull request
 --- PR_BASE_REF, the branch it is for), from origin with the credentials
 --- actions/checkout keeps. It asks GitHub's API nothing: the API's
 --- comparison of main with a commit is one GitHub refuses under load
 --- (HTTP 500, "this diff is temporarily unavailable"), which failed the
---- job. Never the merge queue's own base (`merge_group.base_sha`): that
---- is the entry ahead, whose markers the commit already holds.
+--- job.
 ---
 --- A pull request for main reads it from the checkout as it is: the run's
 --- commit is GitHub's merge of the branch into main, whose first parent is
 --- the main it was merged into, and the checkout holds both parents
 --- (ci.yml's fetch-depth of 2). Every other run that holds a change (the
---- merge queue's, a manual run of a branch, a pull request for another
+--- push of a train, a manual run of a branch, a pull request for another
 --- branch) fetches the commit's history down to main and no further
 --- (`git fetch --shallow-exclude=refs/heads/main origin <SHA>`): the
 --- commits that fetch cuts off are those with a parent on main, so where
@@ -50,14 +49,6 @@ local record CeilingsBase
 end
 
 local whole <const> = StepEnv.whole
-
---- The branch of main a run is held to: `main` for a push or a manual run, and for the merge queue the branch its entries
---- are queued for (BASE_REF, `refs/heads/main`), nil where it names none.
-local function main_of(event: string, base_ref: string): string?
-  if event ~= "merge_group" then return "main" end
-  local name = base_ref:match("^refs/heads/([%w][%w._/-]*)$")
-  return name
-end
 
 --- How long a read of the checkout may take, in seconds: a lookup with
 --- no fetch.
@@ -159,11 +150,11 @@ local function named_now(git: ChangedPaths.Git, fetching: Fetching, refs: {strin
 end
 
 --- The merge base of the run's commit `sha`, which origin's `ref` names,
---- with origin's branch `main`, and how it was found; "" where it cannot
+--- with origin's main, and how it was found; "" where it cannot
 --- be.
-local function grew_from(git: ChangedPaths.Git, host: Github.Host, fetching: Fetching, main: string, sha: string,
+local function grew_from(git: ChangedPaths.Git, host: Github.Host, fetching: Fetching, sha: string,
                          ref: string): string, string
-  local branch = "refs/heads/" .. main
+  local branch = "refs/heads/main"
   -- Every way from the commit down to main leaves the fetched history through one of these parents, so one alone is the
   -- merge base. Several may hold a parent that is off main (a commit cut off has all its parents hidden), so they only
   -- bound it.
@@ -172,14 +163,14 @@ local function grew_from(git: ChangedPaths.Git, host: Github.Host, fetching: Fet
   if reached then
     parents = cut_off_at(git, sha) or {}
     if #parents == 1 then
-      return assert(parents[1]), "the one commit of " .. main .. " its history grew from"
+      return assert(parents[1]), "the one commit of main its history grew from"
     end
   end
   local now = named_now(git, fetching, { branch, ref })
   local tip = now[branch] or ""
   -- The tip of main as a parent in the commit's history, or as the commit, is an ancestor no commit of main is above.
   if Github.is_commit(tip) and (tip == sha or holds(parents, tip)) then
-    return tip, "the tip of " .. main .. ", which its history holds"
+    return tip, "the tip of main, which its history holds"
   end
   -- Main's own history down to the run's ref: main is one line of commits, so it is cut off at one, whose parent is the
   -- newest commit of main the ref reaches. The ref must still name the run's commit, or that parent says nothing of it.
@@ -198,7 +189,7 @@ local function grew_from(git: ChangedPaths.Git, host: Github.Host, fetching: Fet
     host.print(ref .. " no longer names " .. sha .. ", so main's history down to it says nothing of this commit")
     return "", ""
   end
-  return base, "the commit " .. main .. "'s history down to " .. ref .. " is cut off at"
+  return base, "the commit main's history down to " .. ref .. " is cut off at"
 end
 
 function CeilingsBase.ceilings_base(env: {string:string}, host: Github.Host, git: ChangedPaths.Git): integer
@@ -210,18 +201,16 @@ function CeilingsBase.ceilings_base(env: {string:string}, host: Github.Host, git
     return 2
   end
   local event, ref, sha = env["EVENT"] or "", env["REF"] or "", env["SHA"] or ""
-  -- A run of main itself is held to nothing (its changes were held in the queue); a pull request's run, a manual run of a
-  -- branch and the queue's run each hold the merge base of the commit with main. The queue's own base (`merge_group.base_sha`) is the entry
-  -- ahead, whose markers the commit already holds, so it is never named here.
-  local asks = event == "merge_group" or event == "pull_request" or
+  -- A run of main itself is held to nothing (its changes were held in a train); a pull request's run, a train's and a
+  -- manual run of a branch each hold the merge base of the commit with main.
+  local asks = event == "pull_request" or
     ((event == "push" or event == "workflow_dispatch") and ref ~= "refs/heads/main")
   if not asks then
     host.print("a run of main itself: the markers of the tree are held to no base")
     return 0
   end
-  local main = main_of(event, env["BASE_REF"] or "")
   local base, from = "", ""
-  if Github.is_commit(sha) and main ~= nil then
+  if Github.is_commit(sha) then
     if event == "pull_request" and env["PR_BASE_REF"] == "main" then
       base, from = merged_into(git, sha), "the main this pull request's merge commit was merged into (its first parent)"
       if base == "" then
@@ -229,7 +218,7 @@ function CeilingsBase.ceilings_base(env: {string:string}, host: Github.Host, git
       end
     end
     if base == "" then
-      base, from = grew_from(git, host, { seconds = seconds, tries = tries }, main, sha, ref)
+      base, from = grew_from(git, host, { seconds = seconds, tries = tries }, sha, ref)
     end
   end
   if not Github.is_commit(base) then

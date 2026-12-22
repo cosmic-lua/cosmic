@@ -703,9 +703,10 @@ local record Types
 
   --- An address prefix of [`Proxies`].
   record ProxyPrefix
-    --- The prefix's address: 4 bytes for IPv4, 16 for IPv6.
-    octets: {integer}
-    --- How many leading bits of `octets` an address must share.
+    --- The prefix's address, its bits past `bits` zero: 4 bytes for
+    --- IPv4, 16 for IPv6.
+    bytes: string
+    --- How many leading bits of `bytes` an address must share.
     bits: integer
   end
 

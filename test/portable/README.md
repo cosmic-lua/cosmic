@@ -111,7 +111,7 @@ snapshot fresh (`check_transported`) -- mirroring
 a cross-host CI artifact hand-off, transported here by copy rather than
 upload -- and proves the transported project keeps its application database
 content and produces byte-identical, executable application output. A full
-CI run (merge queue, main, or a manual run) runs this complete identity
+CI run runs this complete identity
 proof independently on every native host.
 Mutable developer state remains local to one runner; cross-platform support
 is established by executing and attesting the same immutable product bytes
@@ -140,8 +140,8 @@ The pinned CI driver owns full-suite execution, retained output, working
 database snapshots, delayed boundaries, and artifact immutability checks.
 Every whole leg (the scheduled and a manual run's) builds the
 portable product from a fresh tracked-source export and runs its
-regressions and the portable suite on it. A pull request, the merge
-queue and main's push do not run the portable suite. Its isolated project and
+regressions and the portable suite on it. A pull request, a train
+and main's push do not run the portable suite. Its isolated project and
 command contracts are documented in `ci`.
 
 [`core/portable.c`]: ../../core/portable.c
