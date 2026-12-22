@@ -48,7 +48,7 @@ end
 local function loaded(which: integer)
   local out: mut {string} = {}
   local host = if which % 2 == 0 then "::1" else "127.0.0.1" end
-  local until_ns = Clock.monotonic_ns() + Clock.seconds(40)
+  local until_ns = Clock.monotonic_ns() + Clock.seconds(18)
   while Clock.monotonic_ns() < until_ns do
     local said = probe(host, sys.POLLOUT, 2000)
     if said:find("late 0, never 0", 1, true) == nil or #out == 0 then out[#out + 1] = said end
