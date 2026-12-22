@@ -361,7 +361,14 @@ end
 
 local function test_encode_raises_for_what_text_cannot_hold()
   local ok, why = pcall(Csv.encode, { { "a" }, {} })
-  assert(not ok and tostring(why):find("record 2 has no fields", 1, true) ~= nil, tostring(why))
+  assert(not ok and tostring(why):find("csv: record 2 has no fields, which CSV cannot hold", 1, true) ~= nil, tostring(why))
+  -- Lua, as Teal takes no number for a field.
+  local attempt = assert(load('local encode = ...\nreturn pcall(encode, { { "a" }, { "b", 1 } })'))
+  local mixed, mixed_why = attempt(Csv.encode)
+  assert(mixed == false and tostring(mixed_why):find("csv: record 2, field 2 is a number, not a string", 1, true) ~= nil, tostring(mixed_why))
+  local flat = assert(load('local encode = ...\nreturn pcall(encode, { "a" })'))
+  mixed, mixed_why = flat(Csv.encode)
+  assert(mixed == false and tostring(mixed_why):find("csv: record 1 is a string, not a list of fields", 1, true) ~= nil, tostring(mixed_why))
   ok, why = pcall(Csv.encode, { { "a" } }, { delimiter = '"' })
   assert(not ok and tostring(why):find("cannot be a quote", 1, true) ~= nil, tostring(why))
 end
@@ -401,6 +408,63 @@ local function test_encode_field_quotes_the_empty_field_only_when_asked()
   assert(Csv.encode_field("", { quote_empty = false }) == "")
   assert(Csv.encode_field("", { quote_empty = true }) == '""')
   assert(Csv.encode_field("a", { quote_empty = true }) == "a", "only the empty field is affected")
+end
+
+--- The fault nearest the start of the text is the one named, whichever kind it is.
+local function test_table_names_the_first_fault()
+  local _, ragged = rows_of('a,b\n1\n2,"x')
+  assert(ragged == "csv: the record has 1 field, the header 2 at line 2, column 1", ragged)
+  local _, stray = rows_of('a,b\n1,2"\n3\n')
+  assert(stray == "csv: a quote inside an unquoted field at line 2, column 4", stray)
+end
+
+--- Records past the fields the core holds before it makes their table (64), and either side of it.
+local function test_wide_records_read_in_full()
+  for _, width in ipairs({ 1, 63, 64, 65, 129, 3000 }) do
+    local fields: mut {string} = {}
+    for index = 1, width do
+      fields[index] = if index % 3 == 0 then 'say ""' .. tostring(index) .. '"' else tostring(index) end
+    end
+    local text = Csv.encode({ fields, { "x" }, fields })
+    local records = assert(Csv.parse(text))
+    assert(show(records) == show({ fields, { "x" }, fields }), "at width " .. tostring(width))
+    local made = assert(Csv.table(Csv.encode({ fields, fields })))
+    for index, name in ipairs(made.columns) do
+      assert(Array.at(made.rows, 1)[name] == fields[index])
+    end
+    local none, why = Csv.parse(text .. (","):rep(width) .. 'x"')
+    assert(none == nil and tostring(why):find("column " .. tostring(width + 2), 1, true) ~= nil, tostring(why))
+  end
+end
+
+--- A special byte at each place of the 32 the core reads at a step, and near the end of the text.
+local function test_a_special_byte_is_found_at_any_place()
+  for size = 0, 70 do
+    local field = ("\xa2"):rep(size)
+    for _, rest in ipairs({ "", "y", ("y"):rep(40) }) do
+      assert(parsed(field .. "," .. rest .. "\nz") == field .. "|" .. rest .. ";z")
+      assert(parsed(field .. "x\r\n" .. rest .. "z") == field .. "x;" .. rest .. "z")
+      assert(refused("x" .. field .. '"' .. rest) == "csv: a quote inside an unquoted field at line 1, column " ..
+          tostring(size + 2))
+      local text = Csv.encode({ { field .. '"' .. rest, "" } })
+      assert(text == '"' .. field .. '""' .. rest .. '",\n', text)
+      assert(parsed(text) == field .. '"' .. rest .. "|")
+    end
+  end
+end
+
+--- Bench: 1000 rows of three fields, two of them quoted, one with doubled quotes and one with a line break.
+local function bench_table_1000_quoted_rows(b: Bench.B)
+  local rows: mut {{string}} = { { "id", "note", "address" } }
+  for i = 1, 1000 do
+    rows[#rows + 1] = { tostring(i), 'a "quoted" note, ' .. tostring(i), "line\nbreak " .. tostring(i) }
+  end
+  local text = Csv.encode(rows)
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    assert(#assert(Csv.table(text)).rows == 1000)
+  end
 end
 
 --- Bench: 1000 rows of five fields, one of them quoted.
