@@ -50,7 +50,8 @@
 --- what was not granted is not there, in its own pid namespace, with at
 --- most 512 processes; on macOS under Seatbelt. A process holds at
 --- most 4096 files open. TMPDIR is a fresh
---- temporary directory, and the environment holds PATH, LANG, LC_ALL
+--- temporary directory (with --commands, one in the commands' home,
+--- below, where a program written to it runs), and the environment holds PATH, LANG, LC_ALL
 --- and TERM alone (JAVA_HOME and the like are not passed), so no key
 --- of yours reaches a command; with --network, SSL_CERT_FILE too, and
 --- the file it names is read; on Linux USER
@@ -76,8 +77,14 @@
 --- zig that your own cosmic cache holds (its bootstrap and zig
 --- directories) are read there, and COSMIC_CACHE_SEED names the cache, so
 --- bin/cosmic copies them into the commands' home and builds with no
---- --network. On Linux a command's /tmp runs no file, so there a test that
---- runs a program it wrote needs TMPDIR="$HOME".
+--- --network.
+---
+--- With --commands under --sandbox write, TMPDIR is a directory in that
+--- home (agent-tmp.XXXXXX/tmp), made for the session's run worker and removed
+--- with it ([`cosmic.agent.worker`]), so a test or a build that writes a
+--- program to its temporary directory runs it. /tmp itself runs no file.
+--- As the rest of the home, it is there for the commands of the other
+--- sessions live meanwhile.
 ---
 --- On Linux, commands may hold what they run to less (the nest
 --- promise), so a test runner that sandboxes its tests runs. The price:
@@ -2515,7 +2522,12 @@ function Policy.describe(p: Sandbox.Policy, home?: string): {string}
   local profiles = Sandbox.profiles(p)
   if #profiles > 0 then out[#out + 1] = "profiles: " .. table.concat(profiles, " ") end
   if setup.tmp == true then
-    out[#out + 1] = "tmp: a fresh /tmp for each command, removed after it"
+    local runs = false
+    for _, g in ipairs(grants) do
+      if g.path == kept and g.letters == "rwxc" then runs = true end
+    end
+    out[#out + 1] = "tmp: a fresh /tmp for each command, removed after it" ..
+      (if runs then "; with --commands, TMPDIR is a fresh directory in the home, where programs run" else "" end)
   end
   out[#out + 1] = "calls: " .. table.concat(Sandbox.calls(p), " ")
   out[#out + 1] = "isolate: " .. (if p.isolate ~= nil then table.concat(p.isolate, " ") else "none" end)
