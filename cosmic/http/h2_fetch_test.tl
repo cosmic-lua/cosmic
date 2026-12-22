@@ -7,7 +7,7 @@ local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
-local H2Fetch = require("cosmic.http.h2_fetch")
+local Fetch = require("cosmic.http.fetch")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -146,10 +146,10 @@ local function test_an_option_version_2_does_not_take_is_refused_and_nothing_is_
   assert(#said == 0, table.concat(said, "\n"))
   assert(reached == 0 and dialed == 0, ("reached %d, dialed %d"):format(reached, dialed))
   -- One no declaration names, as an option added later is at first.
-  local later = H2Fetch.untaken({ timeout_ns = 1, version = "2", added_later = true })
+  local later = Fetch.untaken({ timeout_ns = 1, version = "2", added_later = true })
   assert(later:find("does not take opts.added_later", 1, true) ~= nil, later)
-  assert(H2Fetch.untaken({ "dial" }):find("only named options", 1, true) ~= nil)
-  local taken = H2Fetch.untaken({ timeout_ns = 1, version = "2" })
+  assert(Fetch.untaken({ "dial" }):find("only named options", 1, true) ~= nil)
+  local taken = Fetch.untaken({ timeout_ns = 1, version = "2" })
   assert(taken == "", taken)
 end
 
@@ -182,7 +182,7 @@ local function test_a_redirect_to_another_origin_drops_credentials_and_refuses_a
     assert(Http.get(base .. "/away", { timeout_ns = TIMEOUT, version = "2", headers = headers }))
     local got, why = Http.request("PUT", base .. "/keep", { timeout_ns = TIMEOUT, version = "2", body = "secret" })
     assert(got == nil)
-    assert(why.message:find("would send the body again", 1, true) ~= nil, why.message)
+    assert(why.message:find("another origin would send the request's body there", 1, true) ~= nil, why.message)
   end)
   assert(#said == 0, table.concat(said, "\n"))
   local host = (assert(seen["/same"])[1]!:match("^(%S+)"))!
@@ -302,7 +302,7 @@ local function test_a_silent_server_fails_by_the_stall_guard_with_no_deadline()
       end
     end)
     local port = listener.address.port!
-    local got, why = H2Fetch.open(("http://127.0.0.1:%d/"):format(port), "GET", nil, {
+    local got, why = Fetch.open(("http://127.0.0.1:%d/"):format(port), "GET", {}, {
       timeout_ns = Http.FOREVER, stall_ns = Clock.ms(100),
       escape = function(url: string): (string?, string) return url, "" end,
     })

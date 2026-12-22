@@ -1,0 +1,884 @@
+--- Internal: the requests of [`cosmic.http`] that go with no curl: those
+--- where [`Http.Options.version`] is "2", and those with
+--- [`Http.Options.dial`], [`Http.Options.via`] or a script. Each hop of a
+--- request goes over a [`cosmic.net`] connection, TLS by [`cosmic.tls`]
+--- for https: HTTP/2, chosen by ALPN for https and from the first byte
+--- ("prior knowledge", h2c) for http, through the [`cosmic.http.h2`]
+--- client; or HTTP/1.1, through [`cosmic.http.h1`].
+---
+--- An HTTP/1.1 connection whose response is read to its end is kept for
+--- a later request with the same `dial` or `via`, origin and TLS options. An
+--- HTTP/2 one closes with its response: no pool yet, so two requests to
+--- one server are two handshakes. [`cosmic.http`] loads this module only
+--- for such a request, so that a program that does without does not load
+--- the networking stack.
+
+local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
+local Failure = require("cosmic.failure")
+local Codec = require("cosmic.codec")
+local Fields = require("cosmic.http.fields")
+local H1 = require("cosmic.http.h1")
+local type H2 = require("cosmic.http.h2")
+local Ip = require("internal.cosmic.ip")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Scripts = require("cosmic.http.script")
+local Stream = require("cosmic.stream")
+local Tls = require("cosmic.tls")
+local Url = require("cosmic.url")
+local Waits = require("internal.cosmic.waits")
+local type wire = require("cosmic.http.wire")
+
+--- The function of [`Http.Options.dial`].
+local type Dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+
+local record Fetch
+  --- What [`Fetch.open`] reads of [`Http.Options`], which
+  --- [`cosmic.http`] checked; it refuses the options this path does not
+  --- take before it calls.
+  record Options
+    --- Opens each connection, over which the request goes as HTTP/1.1;
+    --- nil for HTTP/2 over the network.
+    dial?: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+    --- The unix socket each connection goes to, as HTTP/1.1 too.
+    via?: Net.Address
+    --- What each connection reads, in place of a network, as HTTP/1.1.
+    script?: Scripts.Script
+    --- The request headers [`cosmic.http`] sends: the caller's, with
+    --- the Accept-Encoding that `decompress` adds.
+    headers?: {string:string}
+    --- Whether to follow redirects.
+    follow?: boolean
+    --- The most redirects followed.
+    max_redirects?: integer
+    --- The schemes a redirect may lead to.
+    redirect_protocols?: {string}
+    --- How long connecting may take, in nanoseconds; 0 for no limit.
+    connect_timeout_ns?: integer
+    --- How long the whole request may take, in nanoseconds; -1 for no limit.
+    timeout_ns: integer
+    --- As [`Http.Options.classical`].
+    classical?: boolean
+    --- As [`Http.Options.roots`].
+    roots?: string | {string}
+    --- As [`Http.Options.ca`].
+    ca?: string
+    --- As [`Http.Options.pin`].
+    pin?: string | {string}
+    --- As [`Http.Options.identity`]: the client certificate an https
+    --- server that asks for one sees.
+    identity?: Tls.Pair
+    --- Escapes a URL as [`Http.open`] escapes one: a redirect's
+    --- Location goes through it.
+    escape: function(url: string): string?, string
+    --- The stall guard of an HTTP/1.1 request, as
+    --- [`Http.Options.low_speed_bytes`] and `low_speed_ns`.
+    low_speed_bytes?: integer
+    low_speed_ns?: integer
+    --- The stall guard of HTTP/2, in nanoseconds: nil for 60 s. For tests.
+    stall_ns?: integer
+  end
+
+  --- A request's body and its size, as [`Http.OpenOptions`] has them.
+  record Sent
+    body?: string | Stream.Reader
+    length?: integer
+  end
+
+  --- What [`Fetch.open`] returns: the final response's status,
+  --- headers and URL, and its body, a Reader that closes the
+  --- connection with it, or gives it back.
+  record Opened
+    status: integer
+    headers: {string:string}
+    url: string
+    body: Stream.Reader
+  end
+end
+
+--- The options a version 2 request heeds, here or in [`cosmic.http`].
+--- Any other is refused, so one added to [`Http.Options`] is refused
+--- until it is named here.
+local TAKEN <const>: {string: boolean} = {
+  ["body"] = true, ["ca"] = true, ["classical"] = true, ["connect_timeout_ns"] = true, ["decompress"] = true,
+  ["digests"] = true, ["fail_status"] = true, ["follow"] = true, ["headers"] = true, ["identity"] = true,
+  ["max_bytes"] = true, ["max_redirects"] = true, ["method"] = true, ["pin"] = true,
+  ["redirect_protocols"] = true, ["roots"] = true, ["timeout_ns"] = true, ["version"] = true,
+}
+
+--- Why a version 2 request does not take `given`, an [`Http.Options`]:
+--- the first by name of the options `TAKEN` does not hold, or a key that
+--- is no name; "" where it takes them all.
+function Fetch.untaken(given: any): string
+  local members = require("cosmic.json").members(given)
+  if members.layout ~= "object" then return "http: opts.version \"2\" takes only named options" end
+  for _, key in ipairs(members.keys) do
+    local name = tostring(key)
+    if TAKEN[name] ~= true then
+      return ("http: opts.version \"2\" does not take opts.%s"):format(name)
+    end
+  end
+  return ""
+end
+
+--- How long connecting may take when `connect_timeout_ns` is nil, as curl's.
+local CONNECT_NS <const> = Clock.seconds(30)
+
+--- The connection's read limit: a server silent this long is sent a
+--- PING, and one silent for twice it fails, as curl's default stall
+--- guard (1 byte in 60 s) does, under any request deadline or none.
+local STALL_NS <const> = Clock.seconds(60)
+
+--- The header names a request may add itself, for which a blank value
+--- sends none: core/http.c's `blank_removes`, which this list follows.
+local OWN <const>: {string: boolean} = {
+  ["accept"] = true, ["accept-encoding"] = true, ["authorization"] = true, ["content-length"] = true,
+  ["content-type"] = true, ["expect"] = true, ["proxy-authorization"] = true, ["proxy-connection"] = true,
+  ["user-agent"] = true,
+}
+
+--- The fields a hop to another origin keeps (`if-*` too), as
+--- [`Http.Options`] says: core/http.c's `crosses_origin`, which this
+--- list follows. Any other might be a credential.
+local CROSS_ORIGIN_KEPT <const>: {string: boolean} = {
+  ["accept"] = true, ["accept-encoding"] = true, ["accept-language"] = true, ["cache-control"] = true,
+  ["content-length"] = true, ["content-type"] = true, ["range"] = true, ["user-agent"] = true,
+}
+
+--- The methods sent again when a kept connection ends with no byte of a
+--- response: one the server closed as the request went. Any other may
+--- have been acted on, and is the caller's to send again (RFC 9110
+--- 9.2.2).
+local IDEMPOTENT <const>: {string: boolean} = {
+  ["GET"] = true, ["HEAD"] = true, ["OPTIONS"] = true, ["TRACE"] = true, ["PUT"] = true, ["DELETE"] = true,
+}
+
+--- How long a connection is kept with no request on it, as curl's, and
+--- how many are.
+local IDLE_NS <const> = Clock.seconds(118)
+local MOST_IDLE <const> = 32
+
+--- The most of a redirect's own body that is read to keep its
+--- connection.
+local MOST_SKIPPED <const> = 64 * 1024
+
+--- The body of an HTTP/2 response: reads the stream, and closes the
+--- response, the client and its connection together.
+local class Body is Stream.Reader
+  response: H2.Response
+  client: H2.Client
+  mut timer?: Poll.Task
+  mut timed_out: boolean
+  mut closed: boolean
+  skip?: function(Body, n: integer): (true) | (nil, Failure)
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    if self.closed then return nil, Failure.new("http: the response is closed") end
+    local chunk, why = self.response:read(max_bytes)
+    if chunk == nil then
+      if self.timed_out then
+        return nil, Failure.timeout("http: the request took longer than opts.timeout_ns")
+      end
+      return nil, why
+    end
+    -- At the end the connection and the timer go, so a caller that does
+    -- not close holds no task of the run open.
+    if chunk == false then self:release() end
+    return chunk
+  end
+
+  --- Ends the timer and the connection; the body read so far stays.
+  function release(self)
+    local timer = self.timer
+    self.timer = nil
+    if timer ~= nil then timer:cancel() end
+    local _, _ = self.client:close()
+  end
+
+  function close(self): (true) | (nil, Failure)
+    if self.closed then return true end
+    self.closed = true
+    local _, _ = self.response:close()
+    self:release()
+    return true
+  end
+end
+
+--- The Host of `parts` as HTTP/2's :authority sends it: the port only
+--- where it is not the scheme's own.
+local function authority_of(parts: Url.Parts): string
+  local port = parts.port
+  if (parts.scheme == "https" and port == 443) or (parts.scheme == "http" and port == 80) then
+    port = nil
+  end
+  return Url.origin(parts.scheme, parts.host, port):sub(#parts.scheme + 4)
+end
+
+--- The path and query of `parts`, from "/".
+local function path_of(parts: Url.Parts): string
+  local path = if parts.path == "" then "/" else parts.path end
+  local query = parts.query
+  if query ~= nil then path = path .. "?" .. query end
+  return path
+end
+
+--- The origin of `parts`: scheme, host and port.
+local function origin_of(parts: Url.Parts): string
+  return parts.scheme .. "://" .. authority_of(parts)
+end
+
+--- The proxy variable curl would read for `scheme`, where one is set:
+--- core/http.c's `env_proxy`. This path sends through no proxy, so a
+--- request one would carry is refused, not sent direct.
+function Fetch.proxied(scheme: string): string?
+  local names = if scheme == "https" then { "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" }
+    else { "http_proxy", "all_proxy", "ALL_PROXY" } end
+  for _, name in ipairs(names) do
+    local value = Env.get(name)
+    if value ~= nil and value ~= "" then return name end
+  end
+  return nil
+end
+
+--- The addresses to try for `host`: itself where it is numeric. A name
+--- [`Url.loopback`] counts as this machine (`localhost`, `*.localhost`)
+--- keeps only loopback addresses: the proxy check passed it as one, so a
+--- DNS answer must not lead it off the machine.
+local function addresses_of(host: string, deadline: integer?): ({string}) | (nil, Failure)
+  if Ip.address(host) ~= nil then return { host } end
+  local found, why = Net.resolve(host, { timeout_ns = Clock.left(deadline) })
+  if found == nil then return nil, why end
+  local local_only = Url.loopback(host, true)
+  local list: mut {string} = {}
+  for _, r in ipairs(found) do
+    if not local_only or Ip.loopback(r.address) then list[#list + 1] = r.address end
+  end
+  if #list == 0 then return nil, Failure.new("http: no address of " .. host) end
+  return list
+end
+
+--- The TLS client of a hop that offers `protocol` by ALPN. `first` says
+--- whether the hop goes to the request's first origin: only that origin
+--- is shown `opts.identity`, a redirect back to it included, as curl's
+--- `Curl_ssl_easy_config_complete` does; another origin a redirect leads
+--- to does not see it. With `opts.pin` a redirect to another origin
+--- fails, so there is none.
+local function tls_client(opts: Fetch.Options, first: boolean, protocol: string): (Tls.Client) | (nil, Failure)
+  return Tls.client({
+    alpn = { protocol }, roots = opts.roots, ca = opts.ca, classical = opts.classical,
+    pin = if first then opts.pin else nil end, identity = if first then opts.identity else nil end,
+  })
+end
+
+--- A connection for HTTP/2 to `parts`, TLS with ALPN "h2" for https, its handshake
+--- done. Fails where the server's ALPN chose anything but h2. Where
+--- every address fails, the failure is the first that is not of an
+--- address family this machine lacks: an IPv6 address refused on a host
+--- without IPv6 says less than the IPv4 one after it.
+-- TODO: race the addresses (Happy Eyeballs) once Net.dial lands: tried
+-- one at a time under one deadline, a silent first address spends it all.
+local function connect(parts: Url.Parts, opts: Fetch.Options, first: boolean, deadline: integer?): (Net.Conn) | (nil, Failure)
+  local addresses, why = addresses_of(parts.host, deadline)
+  if addresses == nil then return nil, why end
+  local client: Tls.Client? = nil
+  if parts.scheme == "https" then
+    local made, unmade = tls_client(opts, first, "h2")
+    if made == nil then return nil, unmade end
+    client = made
+  end
+  local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
+  local told: Failure? = nil
+  for _, address in ipairs(addresses) do
+    local conn, refused = Net.connect(Net.tcp(address, port), {
+      timeout_ns = Clock.left(deadline), tls = client,
+      server_name = if client ~= nil then parts.host else nil end,
+    })
+    if conn ~= nil then
+      -- The connect limit given above is also the connection's read
+      -- limit; the stall guard takes its place, the request's own
+      -- deadline bounding the whole.
+      conn:set_timeout(opts.stall_ns or STALL_NS)
+      local info = conn:tls()
+      if client ~= nil and (info == nil or info.alpn ~= "h2") then
+        local _, _ = conn:close()
+        return nil, Failure.new(("http: %s did not choose h2 by ALPN (chose %s); opts.version \"2\" needs it")
+            :format(authority_of(parts), if info ~= nil and info.alpn ~= nil then info.alpn else "none" end))
+      end
+      return conn
+    end
+    if told == nil or told.message:find("Address family not supported", 1, true) ~= nil then
+      told = refused
+    end
+  end
+  return nil, told or Failure.new("http: no address of " .. parts.host)
+end
+
+--- The request's header fields, lowercase. A blank value is sent empty,
+--- but one for a field the request adds itself sends none, and an empty
+--- Connection none either, as [`Http.Options.headers`] says; HTTP/2 holds
+--- no whitespace at a value's ends (RFC 9113 8.2.1), so it is trimmed.
+--- A User-Agent and a body's Content-Type are added as curl adds them.
+--- [`H2.client`] refuses the fields HTTP/2 does not send.
+local function fields_of(given: {string:string}?, body: (string | Stream.Reader)?): (mut {string:string}) | (nil, Failure)
+  local out: mut {string:string} = {}
+  local named: mut {string: boolean} = {}
+  for name, value in pairs(given or {}) do
+    local lower = name:lower()
+    if named[lower] ~= nil then
+      return nil, Failure.new(("http: opts.headers names %s twice, in two cases"):format(lower))
+    end
+    named[lower] = true
+    local trimmed = Fields.trim(value)
+    if trimmed ~= "" or (OWN[lower] ~= true and lower ~= "connection") then out[lower] = trimmed end
+  end
+  if named["user-agent"] == nil then out["user-agent"] = "cosmic" end
+  if body ~= nil and named["content-type"] == nil then
+    out["content-type"] = "application/x-www-form-urlencoded"
+  end
+  return out
+end
+
+--- The method after a redirect of `status`, as curl changes it, and
+--- whether the body goes with it: a 303 becomes a GET (a HEAD stays
+--- one), and so does a POST after a 301 or 302.
+local function redirected(status: integer, method: string): string, boolean
+  if status == 303 then return if method == "HEAD" then "HEAD" else "GET" end, false end
+  if (status == 301 or status == 302) and method == "POST" then return "GET", false end
+  return method, true
+end
+
+--- One hop: where it goes and what it sends.
+local record Hop
+  mut parts: Url.Parts
+  --- What [`authority_of`] and [`origin_of`] make of `parts`.
+  mut authority: string
+  mut origin: string
+  mut method: string
+  mut sent: Fetch.Sent
+  --- The header fields, by lowercased name.
+  mut fields: mut {string:string}
+  --- Whether `parts` has the request's first origin.
+  mut first: boolean
+  --- When the whole request ends.
+  deadline?: integer
+end
+
+--- The URL of `hop`, without user info.
+local function shown(hop: Hop): string
+  local fragment = hop.parts.fragment
+  return hop.origin .. path_of(hop.parts) .. (if fragment ~= nil then "#" .. fragment else "" end)
+end
+
+--- A hop's response, its head in.
+local record Heard
+  status: integer
+  headers: {string:string}
+  --- Where a redirect leads.
+  location?: string
+  --- What is worth reading of a redirect's body: [`H1.Answer.left`].
+  left?: integer
+  body: Stream.Reader
+  --- [`H1.Answer.unsent`].
+  unsent?: function(): Failure?
+end
+
+--- `now` plus `ns`, or nil for no limit where `ns` is below 0. Held to
+--- [`Poll.MOST_NS`] (24.8 days), the longest wait a task takes.
+local function deadline_of(ns: integer, now: integer): integer?
+  if ns < 0 then return nil end
+  return now + math.min(ns, Poll.MOST_NS)
+end
+
+--- When connecting ends: at `opts`' limit, or `deadline`, the
+--- request's own, if earlier. A limit of 0 is none, as curl's.
+local function connect_deadline(opts: Fetch.Options, deadline: integer?): integer?
+  local limit = opts.connect_timeout_ns or CONNECT_NS
+  local own = if limit > 0 then deadline_of(limit, Clock.monotonic_ns()) else nil end
+  if own == nil or (deadline ~= nil and deadline < own) then return deadline end
+  return own
+end
+
+--- Sends `hop` over HTTP/2, on a connection of its own.
+local function over_h2(hop: Hop, opts: Fetch.Options): (Heard) | (nil, Failure)
+  local parts, deadline = hop.parts, hop.deadline
+  local body = hop.sent.body
+  if body ~= nil and not (body is string) then
+    return nil, Failure.new("http: opts.version \"2\" does not take opts.body as a Stream.Reader yet")
+  end
+  local conn, why = connect(parts, opts, hop.first, connect_deadline(opts, deadline))
+  if conn == nil then return nil, why end
+  -- Loaded here, so that a request with `dial` does not load HTTP/2.
+  local client = require("cosmic.http.h2").client(conn, conn)
+  local response, refused = client:request({
+    method = hop.method, path = path_of(parts), authority = hop.authority, scheme = parts.scheme,
+    headers = hop.fields, body = body, timeout_ns = Clock.left(deadline),
+  })
+  if response == nil then
+    local _, _ = client:close()
+    return nil, refused
+  end
+  local reader: Body = { response = response, client = client, timer = nil, timed_out = false, closed = false, skip = nil }
+  if deadline ~= nil then
+    local left = Clock.left(deadline) or 0
+    reader.timer = Poll.spawn(function()
+      local slept, _ = Clock.sleep(left)
+      if slept and not reader.closed then
+        reader.timed_out = true
+        local _, _ = client:close()
+      end
+    end)
+  end
+  return { status = response.status, headers = response.headers, location = response.headers["location"], body = reader }
+end
+
+--- What a kept connection is for: a request takes one only where all of
+--- it is its own.
+local record Use
+  --- Who opened it: the caller's `dial`, or the path of a unix socket.
+  dial?: Dial
+  socket?: string
+  origin: string
+  roots: string
+  ca: string
+  pin: string
+  classical: boolean
+  identity?: Tls.Pair
+end
+
+--- A connection with no request on it, since `since`.
+local record Idle
+  conn: Net.Conn
+  use: Use
+  since: integer
+  --- The run that dialed it ([`Waits.run`]); nil for a socket of the
+  --- system's, which serves any.
+  run?: integer
+end
+
+--- The kept connections, the longest idle first.
+local idle: mut {Idle} = {}
+
+--- `value`, one text or several, as one that no other gives.
+local function flat(value: (string | {string})?): string
+  if value == nil then return "" end
+  if value is string then return "=" .. value end
+  return table.concat(value, "\n")
+end
+
+--- The use of the connections of `hop`.
+local function use_of(hop: Hop, opts: Fetch.Options): Use
+  local origin = hop.origin
+  local dial, via = opts.dial, opts.via
+  local socket = via and via.path
+  if hop.parts.scheme ~= "https" then
+    return { dial = dial, socket = socket, origin = origin, roots = "", ca = "", pin = "", classical = false, identity = nil }
+  end
+  local shown_pair = if hop.first then opts.identity else nil end
+  return {
+    dial = dial, socket = socket, origin = origin, roots = flat(opts.roots), ca = opts.ca or "",
+    pin = if hop.first then flat(opts.pin) else "" end, classical = opts.classical == true,
+    -- A copy, which the caller's writes to its table do not reach.
+    identity = if shown_pair ~= nil then { cert = shown_pair.cert, key = shown_pair.key } else nil end,
+  }
+end
+
+--- Whether a connection kept for `a` serves `b`.
+local function same_use(a: Use, b: Use): boolean
+  local x, y = a.identity, b.identity
+  if x == nil or y == nil then
+    if x ~= nil or y ~= nil then return false end
+  elseif x.cert ~= y.cert or x.key ~= y.key then
+    return false
+  end
+  return a.dial == b.dial and a.socket == b.socket and a.origin == b.origin and a.roots == b.roots and a.ca == b.ca and a.pin == b.pin and
+    a.classical == b.classical
+end
+
+--- The run in progress, by number.
+local function this_run(): integer
+  local run = Waits.run
+  return if run ~= nil then run() else 0 end
+end
+
+--- Whether the connection of `entry` is still open with nothing to read.
+--- A byte that came with no request asking for it, such as a 408 before
+--- the server closed, would be read as the next request's response. One
+--- of an earlier run is not good: what carried it, a stack or a relay,
+--- may have ended with that run, and looks quiet.
+local function quiet(entry: Idle): boolean
+  local run = entry.run
+  if run ~= nil and run ~= this_run() then return false end
+  local conn = entry.conn
+  local still = false
+  local _, _ = pcall(function()
+    still = conn:quiet()
+  end)
+  return still
+end
+
+--- A connection taken from the pool, closed unless it is found good: a
+--- task killed as it asks leaves none open.
+local class Asked
+  mut conn?: Net.Conn
+
+  function __close(self)
+    local conn = self.conn
+    if conn ~= nil then local _, _ = conn:abort() end
+  end
+end
+
+--- Closes a kept connection, of a run that ended perhaps.
+local function discard(conn: Net.Conn)
+  local _, _ = pcall(function() local _, _ = conn:close() end)
+end
+
+--- Keeps `conn`, idle from now, for a request of the same `use` in the
+--- run of `run`, the one that dialed it (nil for any): another run may
+--- read the end of its response.
+local function keep(conn: Net.Conn, use: Use, run: integer?)
+  local entry: Idle = { conn = conn, use = use, since = Clock.monotonic_ns(), run = run }
+  idle[#idle + 1] = entry
+  if #idle > MOST_IDLE then discard(table.remove(idle, 1)!.conn) end
+end
+
+--- Takes a kept connection that serves `use` and is still good, the one
+--- idle for the least time first; nil where there is none.
+local function take(use: Use): Idle?
+  local now = Clock.monotonic_ns()
+  while idle[1] ~= nil and now - idle[1]!.since > IDLE_NS do
+    discard(table.remove(idle, 1)!.conn)
+  end
+  local i = #idle
+  while i >= 1 do
+    local entry = idle[i]!
+    if same_use(entry.use, use) then
+      table.remove(idle, i)
+      local asked <close>: Asked = { conn = entry.conn }
+      if quiet(entry) then
+        asked.conn = nil
+        return entry
+      end
+      asked.conn = nil
+      discard(entry.conn)
+      -- Other tasks may have run and changed the list.
+      i = #idle
+    else
+      i = i - 1
+    end
+  end
+  return nil
+end
+
+--- A call of the caller's `dial` in a task of its own, ended with the
+--- request that waits for it.
+local class Dialing
+  mut task?: Poll.Task
+  mut conn?: Net.Conn
+  mut why?: Failure
+  --- The request waits no more: a connection that comes is closed.
+  mut over: boolean
+
+  function __close(self)
+    self.over = true
+    local task = self.task
+    if task ~= nil then task:cancel() end
+    local conn = self.conn
+    if conn ~= nil then local _, _ = conn:abort() end
+  end
+end
+
+--- Has `call` hold a connection of `dial`'s to `host`, or why it has
+--- none, by `deadline`.
+local function dialed(call: Dialing, dial: Dial, host: string, port: integer, deadline: integer?)
+  local task = Poll.spawn(function()
+    local ran, raised = pcall(function()
+      local conn, why = dial(host, port)
+      if type(conn) ~= "table" then
+        call.why = why
+      elseif call.over then
+        local _, _ = conn:close()
+      else
+        call.conn = conn
+      end
+    end)
+    if not ran then call.why = Failure.new("the dial raised: " .. tostring(raised)) end
+  end)
+  call.task = task
+  local joined, cut = task:join(Clock.left(deadline))
+  if call.conn == nil and call.why == nil then
+    call.why = if joined then Failure.new("the dial returned no connection") else cut end
+  end
+end
+
+--- A connection to `hop` over `opts.dial`, `opts.via` or `opts.script`,
+--- and TLS for https, its handshake done.
+local function reached(hop: Hop, opts: Fetch.Options): (Net.Conn) | (nil, Failure)
+  local parts = hop.parts
+  local host = parts.host
+  local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
+  local client: Tls.Client? = nil
+  if parts.scheme == "https" then
+    local made, unmade = tls_client(opts, hop.first, "http/1.1")
+    if made == nil then return nil, unmade end
+    client = made
+  end
+  local deadline = connect_deadline(opts, hop.deadline)
+  local call <close>: Dialing = { task = nil, conn = nil, why = nil, over = false }
+  local dial, via, script = opts.dial, opts.via, opts.script
+  if script ~= nil then
+    call.conn, call.why = Scripts.connect(script)
+  elseif via ~= nil then
+    call.conn, call.why = Net.connect(via, { timeout_ns = Clock.left(deadline) })
+  elseif dial ~= nil then
+    dialed(call, dial, host, port, deadline)
+  end
+  local conn = call.conn
+  if conn == nil then
+    local why = call.why or Failure.new("no connection")
+    -- Its failure names the path.
+    if via ~= nil then
+      return nil, Failure.within(why, "http: cannot connect to unix socket")
+    end
+    return nil, Failure.within(why, ("http: cannot dial %s port %d"):format(host, port))
+  end
+  if client ~= nil then
+    if conn:tls() ~= nil then
+      return nil, Failure.new(("http: opts.dial returned a connection to %s port %d already over TLS"):format(host, port))
+    end
+    local left = Clock.left(deadline)
+    conn:set_timeout(if left ~= nil then math.min(left, Poll.MOST_NS) else nil end)
+    local secured, why = conn:start_tls(client, host)
+    if not secured then
+      return nil, Failure.within(Failure.of_words(why), ("http: the connection to %s port %d failed"):format(host, port))
+    end
+  end
+  call.conn = nil
+  return conn
+end
+
+--- Has `fields` send the user info of `parts`, if any, as Basic
+--- credentials, unless the caller names an Authorization of its own.
+local function sign(parts: Url.Parts, fields: mut {string:string}, names: {string:string})
+  local info = parts.userinfo
+  if info == nil or names["authorization"] ~= nil then return end
+  local user, password = info:match("^([^:]*):?(.*)$")
+  local text = (Url.unescape(user or "") or "") .. ":" .. (Url.unescape(password or "") or "")
+  fields["authorization"] = "Basic " .. Codec.base64(text)
+end
+
+--- The header lines of `hop`: a Host unless the caller names one, what
+--- curl adds, and the caller's, their names as `names` spells them.
+local function lines_of(hop: Hop, names: {string:string}): {wire.Line}
+  local fields = hop.fields
+  local lines: mut {wire.Line} = {}
+  if fields["host"] == nil then lines[1] = { name = "Host", value = hop.authority } end
+  if fields["accept"] == nil and names["accept"] == nil then
+    lines[#lines + 1] = { name = "Accept", value = "*/*" }
+  end
+  local sorted: mut {string} = {}
+  for name in pairs(fields) do
+    sorted[#sorted + 1] = name
+  end
+  table.sort(sorted)
+  for _, name in ipairs(sorted) do
+    local spelled = names[name] or (name:gsub("%f[%w]%l", string.upper))
+    lines[#lines + 1] = { name = spelled, value = fields[name]! }
+  end
+  return lines
+end
+
+--- Sends `hop` over HTTP/1.1, on a kept connection or a new one.
+local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (Heard) | (nil, Failure)
+  local use = use_of(hop, opts)
+  local connection = hop.fields["connection"]
+  local scripted = opts.script ~= nil
+  local parts, sent = hop.parts, hop.sent
+  local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
+  local body = sent.body
+  local streamed = body ~= nil and not (body is string)
+  -- Of the run that dialed the connection of the request.
+  local dials = opts.dial ~= nil
+  local run: integer? = nil
+  local request: H1.Request = {
+    method = hop.method, target = path_of(parts), fields = lines_of(hop, names),
+    body = body, length = sent.length, host = parts.host, port = port, closing = connection ~= nil and H1.closes(connection),
+    limits = { deadline = hop.deadline, low_speed_bytes = opts.low_speed_bytes or 1,
+      low_speed_ns = opts.low_speed_ns or STALL_NS },
+    body_first = scripted,
+    give_back = function(conn: Net.Conn)
+      if scripted then
+        local _, _ = conn:close()
+      else
+        keep(conn, use, run)
+      end
+    end,
+  }
+  while true do
+    -- A streamed body, read once, could not go again where a kept
+    -- connection fails.
+    local kept = if streamed or scripted then nil else take(use) end
+    local conn: Net.Conn
+    if kept ~= nil then
+      conn, run = kept.conn, kept.run
+    else
+      local made, why = reached(hop, opts)
+      if made == nil then return nil, why end
+      conn, run = made, if dials then this_run() else nil end
+    end
+    local answer, why, unanswered = H1.send(conn, request)
+    if answer ~= nil then
+      return { status = answer.status, headers = answer.headers, location = answer.location, left = answer.left,
+        body = answer.body, unsent = answer.unsent }
+    end
+    if kept == nil or not unanswered or IDEMPOTENT[hop.method] ~= true then return nil, why end
+  end
+end
+
+--- Closes a body however its reader ends.
+local class Skipping
+  body: Stream.Reader
+
+  function __close(self)
+    local _, _ = self.body:close()
+  end
+end
+
+--- Closes a redirect's body, read to its end first where that keeps its
+--- connection and `size`, what is left of it, is short. A body of any
+--- other connection may have no end.
+local function skip(body: Stream.Reader, size: integer?)
+  local _held <close>: Skipping = { body = body }
+  if size == nil or (size > MOST_SKIPPED and size ~= math.maxinteger) then return end
+  local left = MOST_SKIPPED
+  while left > 0 do
+    local chunk, _ = body:read()
+    if chunk == nil or chunk == false then break end
+    left = left - #chunk
+  end
+end
+
+--- Sends `method` to `url` (already escaped) and waits for the final
+--- response's headers, following redirects as `opts` allows. Over
+--- HTTP/2 or `opts.dial` it runs in a task of [`Poll.run`]; over `opts.via`
+--- or `opts.script` anywhere.
+function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.Options): (Fetch.Opened) | (nil, Failure)
+  local h1 = opts.dial ~= nil or opts.via ~= nil or opts.script ~= nil
+  if not h1 and not Poll.in_task() then
+    return nil, Failure.new("http: opts.version \"2\" opens a response in a task of Poll.run; " ..
+        "Http.get, Http.request and Http.download start one where they are called outside one")
+  end
+  -- A URL that names no scheme is http's, and one to three slashes
+  -- follow one that is named, as curl reads them.
+  local named, slashes, rest = url:match("^(%a[%w+.-]*):(/+)(.*)$")
+  url = if named ~= nil and slashes ~= nil and rest ~= nil then (if #slashes <= 3 then named .. "://" .. rest else url end) else "http://" .. url end
+  -- Resolved against itself for its dot segments, as curl sends it and as
+  -- a redirect's is.
+  local parts, bad = Url.parse(if url:find("/.", 1, true) ~= nil then Url.resolve(url, url) else url end)
+  if parts == nil then return nil, bad end
+  if parts.scheme ~= "http" and parts.scheme ~= "https" then
+    return nil, Failure.new(("http: the URL's scheme is %q, neither http nor https"):format(parts.scheme))
+  end
+  if not h1 and parts.userinfo ~= nil then
+    return nil, Failure.new("http: opts.version \"2\" sends no user info from the URL yet; send an Authorization header")
+  end
+  local follow = opts.follow ~= false
+  local most = opts.max_redirects or 10
+  local allowed: mut {string: boolean} = {}
+  for _, scheme in ipairs(opts.redirect_protocols or (if parts.scheme == "https" then { "https" } else { "http", "https" } end)) do
+    allowed[scheme] = true
+  end
+  local fields, unsendable = fields_of(opts.headers, sent.body)
+  if fields == nil then return nil, unsendable end
+  -- The names the caller gave, as spelled, a blank value's among them:
+  -- none is added for one of those.
+  local names: mut {string:string} = {}
+  for name in pairs(opts.headers or {}) do
+    names[name:lower()] = name
+  end
+  if h1 and (names["content-length"] ~= nil or names["transfer-encoding"] ~= nil) then
+    return nil, Failure.new("http: the request writes Content-Length and Transfer-Encoding itself; " ..
+        "opts.body_length says how long a Stream.Reader opts.body is")
+  end
+  sign(parts, fields, names)
+  local hops = 0
+  local authority = authority_of(parts)
+  local first = parts.scheme .. "://" .. authority
+  local hop: Hop = { parts = parts, authority = authority, origin = first, method = method, sent = sent, fields = fields, first = true,
+    deadline = deadline_of(opts.timeout_ns, Clock.monotonic_ns()) }
+  while true do
+    -- Each hop: a redirect from this machine may lead off it.
+    if not h1 and not Url.loopback(hop.parts.host, true) then
+      local variable = Fetch.proxied(hop.parts.scheme)
+      if variable ~= nil then
+        return nil, Failure.new(("http: opts.version \"2\" sends through no proxy, and %s is set; " ..
+          "unset it or drop opts.version"):format(variable))
+      end
+    end
+    local got: Heard? = nil
+    local failed: Failure? = nil
+    if h1 then
+      got, failed = over_h1(hop, opts, names)
+    else
+      got, failed = over_h2(hop, opts)
+    end
+    if got == nil then
+      return nil, failed or Failure.new("http: the request ended with no response")
+    end
+    local status, location = got.status, got.location
+    if location == "" then location = nil end
+    local redirect = status >= 300 and status < 400 and status ~= 304
+    if not (follow and redirect and location ~= nil) then
+      return { status = status, headers = got.headers, url = shown(hop), body = got.body }
+    end
+    skip(got.body, got.left)
+    -- A body that failed fails the request, though a redirect answered it.
+    local unsent = got.unsent
+    local broken = unsent and unsent()
+    if broken ~= nil then return nil, broken end
+    hops = hops + 1
+    if hops > most then
+      return nil, Failure.new(("http: the redirects went past opts.max_redirects, %d"):format(most))
+    end
+    local escaped, unescaped = opts.escape(Url.resolve(shown(hop), location))
+    if escaped == nil then return nil, Failure.new(unescaped) end
+    local next_parts, unparsed = Url.parse(escaped)
+    if next_parts == nil then return nil, unparsed end
+    if allowed[next_parts.scheme] ~= true then
+      return nil, Failure.new(("http: a redirect to %s, a scheme opts.redirect_protocols does not allow")
+          :format(next_parts.scheme))
+    end
+    local origin = origin_of(next_parts)
+    local crossed = hop.origin ~= origin
+    if crossed and opts.pin ~= nil then
+      return nil, Failure.new("http: a redirect to another origin, whose key opts.pin does not pin")
+    end
+    hop.parts, hop.first, hop.origin, hop.authority = next_parts, origin == first, origin, authority_of(next_parts)
+    local again: boolean
+    hop.method, again = redirected(status, hop.method)
+    local body = hop.sent.body
+    if body ~= nil and not again then
+      hop.sent = {}
+      fields["content-type"] = nil
+      fields["content-length"] = nil
+    elseif body ~= nil and body ~= "" then
+      if not (body is string) then
+        return nil, Failure.new("http: a redirect would send the request's body again, which a streamed opts.body cannot be")
+      end
+      if crossed then
+        return nil, Failure.new(("http: a redirect to another origin would send the request's body there, to %s; " ..
+          "follow = false and follow Location yourself"):format(origin))
+      end
+    end
+    if crossed then
+      for name in pairs(fields) do
+        if CROSS_ORIGIN_KEPT[name] ~= true and name:sub(1, 3) ~= "if-" then fields[name] = nil end
+      end
+      -- The caller's own is gone, and no longer bars the Location's.
+      names["authorization"] = nil
+    end
+    sign(next_parts, fields, names)
+  end
+end
+
+return Fetch
