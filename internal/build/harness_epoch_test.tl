@@ -241,7 +241,8 @@ local function test_an_edit_outside_the_harness_moves_no_digest()
   local copy, whole = harness_copy()
   assert(whole.modules["internal.build.test_key"] ~= nil, "internal.build.test_key is not held")
   local edit = dumped("local x = 3\nreturn x\n", false)
-  for _, runner in ipairs({ "internal.build.test", "internal.build.test_state", "internal.build.test_report" }) do
+  for _, runner in ipairs({ "internal.build.test", "internal.build.test_selection", "internal.build.test_hits",
+      "internal.build.test_coverage", "internal.build.test_state", "internal.build.test_report" }) do
     assert(whole.modules[runner] == nil, runner .. " is held: its edits would move every key")
     local edited = edited_bytecode(copy, runner, edit)
     assert(edited.digest == whole.digest and moved_between(whole, edited) == "",
