@@ -51,6 +51,10 @@ local record Strategy
   ["fail-fast"]?: any
   matrix?: {string: any}
 end
+local record Environment
+  name: string
+  deployment?: boolean
+end
 local record Job
   name?: string
   ["runs-on"]?: string
@@ -64,6 +68,7 @@ local record Job
   ["continue-on-error"]?: boolean
   container?: any
   concurrency?: {string: any}
+  environment?: Environment
   strategy?: Strategy
   steps: {Step}
 end
@@ -389,6 +394,40 @@ local function job_writes(workflow: Workflow, job: Job): boolean
     if secret:lower() ~= "github_token" then return true end
   end
   return text:find("actions/create-github-app-token@", 1, true) ~= nil
+end
+
+--- The environment that holds the App's key (APP_ID, APP_KEY): one that
+--- only main may use, set in the repository's settings.
+local KEY_ENVIRONMENT <const> = "train"
+
+--- A job that reads a secret other than the run's own token takes it from
+--- the environment only main may use, so a workflow pushed on a branch
+--- reads no key. The train job, which mints the App's token, is one such
+--- job, and records no deployment of its runs.
+local function test_a_job_that_reads_a_secret_names_the_main_only_environment()
+  local readers = 0
+  for name, workflow in pairs(decoded_workflows()) do
+    local whole = assert(Json.encode_any(workflow.env or {}))
+    assert(not whole:find("secrets", 1, true), name .. " hands a secret to every job in its env")
+    for job_name, job in pairs(workflow.jobs) do
+      -- The whole job: its env, outputs and container take secrets as its steps do.
+      local text = assert(Json.encode_any(job))
+      assert(not text:find("secrets%s*%[") and not text:find("toJSON%(%s*secrets"),
+        name .. " " .. job_name .. " reads secrets by index or whole: name each one as secrets.NAME")
+      for secret in text:gmatch("secrets%.([%w_]+)") do
+        if secret:lower() ~= "github_token" then
+          local environment = job.environment
+          assert(environment ~= nil and environment.name == KEY_ENVIRONMENT,
+            name .. " " .. job_name .. " reads secrets." .. secret .. " outside the environment " .. KEY_ENVIRONMENT)
+          readers = readers + 1
+        end
+      end
+    end
+  end
+  assert(readers > 0, "no job reads the App's key: the environment " .. KEY_ENVIRONMENT .. " holds nothing used")
+  local train = assert(assert(decoded_workflows()[DIR .. "/train.yml"]).jobs["train"])
+  local environment = assert(train.environment, "the train job names no environment")
+  assert(environment.deployment == false, "the train job records a deployment every ten minutes")
 end
 
 --- The condition that holds a job to main, as one of the `&&` terms at
@@ -2609,6 +2648,11 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
     "prerelease.yml's publish reads other than the run gate names: " ..
       tostring(ids) .. " ids, " .. tostring(shas) .. " commits, " .. tostring(swept) .. " swept, " ..
       tostring(bare) .. " bare ids")
+  -- The step that stages holds no token, so the gate, which does, names the release.
+  local stage_step = step_named(publish_job.steps, "verify and stage the tested product")
+  assert(map_of(gate_job.outputs)["release"] == "${{ steps.gate.outputs.release }}" and
+      map_of(stage_step.env)["RELEASE_NAME"] == "${{ needs.gate.outputs.release }}" and
+      map_of(stage_step.env)["GH_TOKEN"] == nil, "prerelease.yml's stage does not take the release's name from gate")
   -- The vendor library bundles are published from the artifact a full
   -- run's linux-x86_64 leg uploads, and neither the pack nor the
   -- download can fail the run or the prerelease.

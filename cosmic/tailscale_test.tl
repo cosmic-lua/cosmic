@@ -35,7 +35,7 @@ local TAGGED <const> = [[{
 
 local STATUS <const> = [[{
   "Version": "1.90.0", "BackendState": "Running", "TailscaleIPs": ["100.64.0.1"],
-  "Self": {"ID": "nSELF", "HostName": "box", "DNSName": "box.tail1234.ts.net.", "OS": "linux",
+  "Self": {"ID": "nSELF", "PublicKey": "nodekey:5e1f", "HostName": "box", "DNSName": "box.tail1234.ts.net.", "OS": "linux",
     "UserID": 42, "TailscaleIPs": ["100.64.0.1"], "Online": true, "Active": false,
     "ExitNode": false, "ExitNodeOption": false, "Relay": "", "CurAddr": "",
     "LastSeen": "0001-01-01T00:00:00Z"},
@@ -202,6 +202,7 @@ local function test_whois_answers_the_node_its_user_and_its_capabilities(tmp: st
   local six = peer("[fd7a:115c:a1e0::3]:443")
   say(six.node.name)
   say("here own=" .. tostring(peer("100.64.0.1:80").own))
+  say("self " .. assert(ts:self_key()))
 ]]))
   assert(said == table.concat({
     "laptop.tail1234.ts.net laptop macOS 7",
@@ -211,6 +212,7 @@ local function test_whois_answers_the_node_its_user_and_its_capabilities(tmp: st
     "db.tail1234.ts.net tag:db tagged=true tagged-devices host=",
     "db.tail1234.ts.net",
     "here own=true",
+    "self nodekey:5e1f",
     "",
   }, "\n"), said)
   assert(seen[1] == "GET /localapi/v0/whois?addr=100.64.0.2%3A443 host=local-tailscaled.sock cap=130 auth=",
@@ -228,10 +230,13 @@ local function test_whois_tells_a_stranger_from_a_daemon_that_is_not_there(tmp: 
   local gone = assert(Tailscale.connect({ socket = (argv[1] or "") .. ".none" }))
   local failed, why = gone:whois("100.64.0.2")
   say(tostring(failed) .. " " .. tostring(tostring(why):find("tailscale: ", 1, true) == 1))
+  local nameless, unasked = gone:self_key()
+  say(tostring(nameless) .. " " .. tostring(tostring(unasked):find("tailscale: ", 1, true) == 1))
 ]]))
   assert(said == table.concat({
     "false nil",
     "nil tailscale: /localapi/v0/whois: whois access denied",
+    "nil true",
     "nil true",
     "",
   }, "\n"), said)

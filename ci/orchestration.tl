@@ -2509,8 +2509,8 @@ local function phase_attest(p: PlatformContext): integer
   local executed = read(portable_d .. "/portable-artifact.before.sha256")
   assert(executed == read(portable_d .. "/portable-artifact.after.sha256"), "executed artifact attestation differs")
   assert(hash(portable_d .. "/cosmic-portable") .. "\n" == executed, "executed artifact attestation differs")
-  -- What the lanes agree on, and what is attested and released, is the tool minus the row that names the checkout
-  -- it was built in, which differs from a runner to a runner.
+  -- What the lanes agree on, and what is attested, is the tool minus the row that names the checkout it was built
+  -- in, which differs from a runner to a runner. It is released with a row that names the release added.
   local without = portable_d .. "/attest.db"
   local attested = Hash.hex_sha256(ArtifactRow.with(read(product .. "/cosmic"), without, nil))
   assert(Hash.hex_sha256(ArtifactRow.with(read(portable_d .. "/cosmic-portable"), without, nil)) == attested,
@@ -2521,8 +2521,9 @@ end
 
 --- The release carries, beside the portable tool, a host program for each system: the attested tool with its launcher
 --- taken out (`cosmic pack --without launcher`), which the kernel runs with no shell or cache, and which keeps the
---- other cores. Each lane writes and runs its own system's after `attest`, so no host program is released that nothing
---- ran, and names its bytes in `executed-host.sha256` ([`ci.prerelease`]'s stage holds the lanes to them).
+--- other cores. Each lane writes and runs its own system's after `attest`, and names its bytes in
+--- `executed-host.sha256`. [`ci.prerelease`]'s stage holds the lanes to them, and releases them with one row more, the
+--- release's name (`released_as`).
 --- How long writing or running a host program may take: each is a second or two.
 local host_timeout_ns <const> = Clock.seconds(120)
 
@@ -2535,7 +2536,7 @@ local function phase_host(p: PlatformContext): integer
   local name = "cosmic-" .. system
   local attested = read(product .. "/executed-cosmic.sha256"):match("^(%x+)  cosmic\n$")
   assert(attested ~= nil, "attest wrote no digest to pack from")
-  -- The bytes the release holds: the tool without the row that names the checkout it was built in.
+  -- The bytes the release holds but for its name: the tool without the row that names the checkout it was built in.
   local released = scratch .. "/cosmic"
   assert(Fs.write(released, ArtifactRow.with(read(product .. "/cosmic"), scratch .. "/without.db", nil), 0x1ed))
   assert(hash(released) == attested, "the released tool is not the attested bytes")

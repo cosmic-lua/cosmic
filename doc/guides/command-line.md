@@ -38,6 +38,20 @@ cosmic -e 'return { n = 1 }'
 {"n":1}
 ```
 
+A file run finds its words the same way: the `...` of its top level.
+
+```teal file=words.tl
+print(select("#", ...), ...)
+```
+
+```sh
+cosmic words.tl a b
+```
+
+```output
+2	a	b
+```
+
 A chunk prints only what it prints. It gets no summary, as a file run
 gets none.
 

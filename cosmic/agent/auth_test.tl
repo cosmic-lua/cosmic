@@ -22,7 +22,8 @@ local function test_federation_exchanges_the_identity_token()
   local status = 200
   local send = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
     assert(method == "POST" and url == "https://api.test/v1/oauth/token", url)
-    local decoded = assert(Json.decode_object(opts.body or ""))
+    local given = opts.body
+    local decoded = assert(Json.decode_object(if given is string then given else "" end))
     bodies[#bodies + 1] = decoded
     local reply = assert(Json.encode({ access_token = "sk-ant-oat01-" .. tostring(#bodies), expires_in = 600 }))
     return { status = status, headers = {}, body = reply }, ""

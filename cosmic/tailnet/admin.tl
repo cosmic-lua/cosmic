@@ -274,7 +274,7 @@ local function sender(request: Admin.Request?, classical: boolean?): Admin.Reque
   if classical ~= true then return send end
   return function(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
     return send(method, url, {
-      headers = how.headers, timeout_ns = how.timeout_ns, body = how.body, follow = how.follow,
+      headers = how.headers, timeout_ns = how.timeout_ns, body = how.body, body_length = how.body_length, follow = how.follow,
       max_bytes = how.max_bytes, classical = true,
     })
   end

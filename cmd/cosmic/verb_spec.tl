@@ -105,7 +105,7 @@ local function described_only(command: Flags.Command, read: mut {verb_spec.Read}
     end
   end
   -- `typed` stays: a subcommand typed by no word (`fetch`'s `get`) is what a line naming none runs.
-  return { spec = command.spec, usage = command.usage, typed = command.typed,
+  return { spec = command.spec, usage = command.usage, typed = command.typed, moved = command.moved,
     subcommands = if given ~= nil then subcommands else nil end, run = function(line: Flags.Parsed): integer
       read[1] = { line = line, path = path }
       return 0

@@ -61,6 +61,7 @@ local Poll = require("cosmic.poll")
 -- `internal.cosmic.` namespace, which only cosmic's own tree may require
 -- (see cosmic/store.tl for why).
 local type raw_http = require("internal.cosmic.http")
+local type raw_socket = require("internal.cosmic.socket")
 
 local http = require("internal.cosmic.http")
 local Trust = require("internal.cosmic.trust")
@@ -136,6 +137,26 @@ end
 --- Weak, so a handle dropped unclosed goes; [`close_handle`] takes out one
 --- closed.
 local dialing: mut {raw_http.Handle: Dialing} = setmetatable({}, { __mode = "k" })
+
+--- What a request with a streamed body ([`Http.OpenOptions.body`] a
+--- [`Stream.Reader`]) writes it with: the task that copies it into the
+--- transfer, and why the body failed, for the failure of the request.
+local record Feeding
+  mut task?: Poll.Task
+  mut trouble?: Failure
+  --- Set by [`close_handle`] as it cancels `task`: a "cancelled" failure
+  --- of the caller's Reader is otherwise a failure like any other.
+  mut closed?: boolean
+end
+
+--- The open handles of requests with a streamed body, each with its
+--- [`Feeding`]. Weak, so a handle dropped unclosed goes; [`close_handle`]
+--- takes out one closed.
+local feeding: mut {raw_http.Handle: Feeding} = setmetatable({}, { __mode = "k" })
+
+--- The handle each [`Feeding`] writes the body of. Weak, so that the task
+--- writing a body never keeps a response dropped unclosed alive.
+local fed_handles: mut {Feeding: raw_http.Handle} = setmetatable({}, { __mode = "v" })
 
 --- Every `dial` connection curl keeps, by its id.
 local kept: mut {integer: Kept} = {}
@@ -216,6 +237,8 @@ end
 --- for as long as curl keeps the connection, and a dial still running
 --- would outlive the request. curl keeps a connection it can use again,
 --- for the next request with the same `dial` to carry anew.
+--- The task that writes a streamed body ends too: it may wait on the
+--- caller's Reader for as long as that gives nothing.
 local function close_handle(handle: raw_http.Handle)
   local state = dialing[handle]
   if state ~= nil then
@@ -223,8 +246,81 @@ local function close_handle(handle: raw_http.Handle)
     local k = state.current
     if k ~= nil and k.user == state then stop(k) end
   end
+  local fed = feeding[handle]
+  if fed ~= nil then
+    feeding[handle] = nil
+    fed.closed = true
+    local task = fed.task
+    if task ~= nil then task:cancel() end
+  end
   handle:close()
   if state ~= nil then keep_dials() end
+end
+
+--- The next chunk of `reader`, a streamed request body, as its `read`
+--- gives it, a raise included as its failure: the body is read in a task
+--- the caller never made, whose raise would end the whole run.
+local function body_read(reader: Stream.Reader): (string | false) | (nil, Failure)
+  local chunk: (string | false)? = nil
+  local why: Failure? = nil
+  local ran, raised = pcall(function()
+    local got, trouble = reader:read()
+    chunk, why = got, trouble
+  end)
+  if not ran then return nil, Failure.new("the body's read raised: " .. tostring(raised)) end
+  if chunk == nil then return nil, why or Failure.new("the body's read returned nothing") end
+  return chunk!
+end
+
+--- Copies `reader`, a streamed request body, into `socket`, the
+--- transfer's end that curl reads it from, until its end, which ends the
+--- body, or until the transfer takes no more (it is over, or the server
+--- answered first). A read that fails, or a body longer than `length`
+--- bytes, fails the transfer ([`raw_http.Handle.fail_body`]) and says why
+--- in `fed.trouble`.
+local function feed(socket: raw_socket.Socket, reader: Stream.Reader, length: integer?, fed: Feeding)
+  -- Loaded here, so that a program that only fetches over the network
+  -- does not load the networking stack.
+  local Connections = require("internal.cosmic.connection")
+  local near <close> = Connections.new(socket, nil)
+  local total = 0
+  -- The chunk that brought `total` to `length`, held until the next read
+  -- says whether the body ends there: curl takes the body as whole at its
+  -- last byte. Below `length`, and with none, a failure is in time:
+  -- [`raw_http.Handle.fail_body`] stops curl before the end.
+  local held: string? = nil
+  while true do
+    local chunk, why = body_read(reader)
+    if chunk == nil then
+      -- [`close_handle`] ends the request.
+      if fed.closed == true then return end
+      fed.trouble = Failure.within(why!, "http: cannot read the request's body")
+      break
+    end
+    if chunk == false then
+      if held ~= nil then
+        local _, _ = near:write(held)
+      end
+      return
+    end
+    total = total + #chunk
+    if length ~= nil and total > length then
+      fed.trouble = Failure.new(("http: the request's body is longer than opts.body_length, %s")
+          :format(String.counted(length, "byte")))
+      break
+    end
+    if length ~= nil and total == length then
+      held = chunk
+    else
+      -- A write that fails is the transfer's end: it is over, or the
+      -- server answered without reading the rest, which the response says.
+      local wrote, _ = near:write(chunk)
+      if wrote == nil then return end
+    end
+  end
+  -- Before `near` closes, so that its end is read as a failure.
+  local handle = fed_handles[fed]
+  if handle ~= nil then handle:fail_body() end
 end
 
 --- Calls `dial`, a raise included as its failure: the dial runs in a
@@ -534,6 +630,11 @@ local class HandleReader is Stream.Reader
     end
     local chunk, why, code = self.handle:read(max_bytes)
     if chunk == nil then
+      -- A body that failed fails the request, even where the server took
+      -- what came of it.
+      local fed = feeding[self.handle]
+      local failed = fed and fed.trouble
+      if failed ~= nil then return nil, failed end
       local trouble = dial_trouble(self.handle)
       if trouble ~= nil then return nil, trouble end
       if why == "" then return false end
@@ -947,8 +1048,25 @@ local record Http
   record OpenOptions is Options
     --- The HTTP method, case-sensitive; GET, or POST when there is a `body`.
     method?: string
-    --- The request body, sent whole.
-    body?: string
+    --- The request body: a string, sent whole, or a [`Stream.Reader`],
+    --- sent as it reads, so that no more than a chunk of it is held at a
+    --- time. A Reader is read from a task of the request's [`Poll.run`]
+    --- (a request with one made outside a task raises), to its end, which
+    --- ends the body; it stays the caller's to close. Its body goes with
+    --- `body_length` as its Content-Length, or chunked without one, on a
+    --- connection of its own, and is sent once: a redirect that would
+    --- send it again fails the request, and `opts.retry` with one raises.
+    --- A read that fails, or raises, fails the request with its
+    --- [`Failure`], after `http: cannot read the request's body`; with
+    --- `body_length`, the chunk that reaches it is sent only once the
+    --- read after it ends the body. With "HEAD" a Reader raises. The task reading
+    --- it ends with the transfer, or when the response from
+    --- [`Http.open`] is closed: close each one.
+    body?: string | Stream.Reader
+    --- The length in bytes of a [`Stream.Reader`] `body`, sent as its
+    --- Content-Length. A body that ends shorter, or reads longer, fails
+    --- the request. Only with a Reader `body`; one with a string raises.
+    body_length?: integer
   end
 
   --- What [`Http.get`] takes: [`Http.Options`] and a limit on the body.
@@ -960,8 +1078,25 @@ local record Http
   --- What [`Http.request`] takes: [`Http.Options`], a body and a limit on
   --- the response's.
   record RequestOptions is Options
-    --- The request body, sent whole.
-    body?: string
+    --- The request body: a string, sent whole, or a [`Stream.Reader`],
+    --- sent as it reads, so that no more than a chunk of it is held at a
+    --- time. A Reader is read from a task of the request's [`Poll.run`]
+    --- (a request with one made outside a task raises), to its end, which
+    --- ends the body; it stays the caller's to close. Its body goes with
+    --- `body_length` as its Content-Length, or chunked without one, on a
+    --- connection of its own, and is sent once: a redirect that would
+    --- send it again fails the request, and `opts.retry` with one raises.
+    --- A read that fails, or raises, fails the request with its
+    --- [`Failure`], after `http: cannot read the request's body`; with
+    --- `body_length`, the chunk that reaches it is sent only once the
+    --- read after it ends the body. With "HEAD" a Reader raises. The task reading
+    --- it ends with the transfer, or when the response from
+    --- [`Http.open`] is closed: close each one.
+    body?: string | Stream.Reader
+    --- The length in bytes of a [`Stream.Reader`] `body`, sent as its
+    --- Content-Length. A body that ends shorter, or reads longer, fails
+    --- the request. Only with a Reader `body`; one with a string raises.
+    body_length?: integer
     --- The most bytes of the response's body it reads, 16 MiB by default.
     max_bytes?: integer
   end
@@ -1367,7 +1502,9 @@ end
 --- that takes them.
 local record Sent
   method?: string
-  body?: string
+  body?: string | Stream.Reader
+  --- A streamed body's length in bytes, as `opts.body_length` gives it.
+  length?: integer
 end
 
 --- Whether `value` is nil: of what the types say is there, which a Lua
@@ -1425,6 +1562,38 @@ local function raw_options(given: Http.Options, sent?: Sent,
     end
     -- A redirect's Location names a host the socket may not serve.
     if follow == nil then follow = false end
+  end
+  local body: string? = nil
+  local streamed = false
+  if sent ~= nil and sent.body ~= nil then
+    local sending = sent.body
+    if sending is string then
+      body = sending
+    elseif type(sending) == "table" or type(sending) == "userdata" then
+      streamed = true
+    else
+      error("http: opts.body must be a string or a Stream.Reader", CALLER - 1)
+    end
+  end
+  local length = sent and sent.length
+  if length ~= nil then
+    if not streamed then
+      error("http: opts.body_length is for a body that is a Stream.Reader; a string's is its own", CALLER - 1)
+    end
+    if math.type(length) ~= "integer" or length < 0 then
+      error("http: opts.body_length must be an integer, 0 or more", CALLER - 1)
+    end
+  end
+  if streamed then
+    if not Poll.in_task() then
+      error("http: a Stream.Reader opts.body is sent from a task of Poll.run", CALLER - 1)
+    end
+    if sent!.method == "HEAD" then
+      error("http: a HEAD request sends no body", CALLER - 1)
+    end
+    if opts.retry ~= nil then
+      error("http: opts.retry would send the body again, which a Stream.Reader opts.body cannot be", CALLER - 1)
+    end
   end
   local dial = opts.dial
   if dial ~= nil then
@@ -1495,7 +1664,9 @@ local function raw_options(given: Http.Options, sent?: Sent,
     unix_socket = via and via.path,
     method = sent and sent.method,
     headers = headers,
-    body = sent and sent.body,
+    body = body,
+    body_stream = streamed,
+    body_length = length,
     follow = follow,
     max_redirects = opts.max_redirects,
     redirect_protocols = opts.redirect_protocols,
@@ -1730,9 +1901,18 @@ local function refused_status(response: Response, method: string, url: string): 
   return Failure.coded(message, response.status)
 end
 
+--- `body` when it is a [`Stream.Reader`], to send as it reads.
+local function reader_of(body?: string | Stream.Reader): Stream.Reader?
+  if body == nil or body is string then return nil end
+  return body
+end
+
 --- [`opened`] over HTTP/2: `url` escaped, `opts` checked, and `headers`
 --- what [`raw_options`] makes of them.
 local function opened_h2(url: string, opts: Http.Options, sent: Sent?, headers: {string:string}?): (Response) | (nil, Failure)
+  if sent ~= nil and reader_of(sent.body) ~= nil then
+    return nil, Failure.new("http: opts.version \"2\" does not take opts.body as a Stream.Reader yet")
+  end
   local H2Fetch = require("cosmic.http.h2_fetch")
   local untaken = H2Fetch.untaken(opts)
   if untaken ~= "" then return nil, Failure.new(untaken) end
@@ -1752,7 +1932,8 @@ local function opened_h2(url: string, opts: Http.Options, sent: Sent?, headers: 
   end
   local method = "GET"
   if sent ~= nil then method = sent.method or (if sent.body ~= nil then "POST" else "GET" end) end
-  local got, why = H2Fetch.open(url, method, sent and sent.body, {
+  local given = sent and sent.body
+  local got, why = H2Fetch.open(url, method, if given is string then given else nil end, {
     headers = headers, follow = opts.follow, max_redirects = opts.max_redirects,
     redirect_protocols = opts.redirect_protocols, connect_timeout_ns = opts.connect_timeout_ns,
     timeout_ns = opts.timeout_ns, classical = opts.classical, roots = opts.roots, ca = opts.ca, pin = opts.pin,
@@ -1808,6 +1989,17 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
       state = { slot = slot, troubles = {} }
       dialing[handle] = state
     end
+    local fed: Feeding? = nil
+    local reader = sent and reader_of(sent.body)
+    local socket = handle and handle:body_socket()
+    if handle ~= nil and reader ~= nil and socket ~= nil then
+      local length = sent and sent.length
+      local feeder: Feeding = {}
+      fed_handles[feeder] = handle
+      feeder.task = Poll.spawn(function() feed(socket, reader, length, feeder) end)
+      feeding[handle] = feeder
+      fed = feeder
+    end
     if handle ~= nil and raw.wait == false then
       -- Opened with `wait = false`: the run waits for the final headers.
       local waited, why = true, ""
@@ -1826,6 +2018,9 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
       end
     end
     if handle == nil then
+      -- The body's words, not curl's, which saw only it end short.
+      local failed = fed and fed.trouble
+      if failed ~= nil then return nil, failed end
       -- The dial's words, not curl's, which saw only its end closed.
       if dialed_trouble ~= nil then return nil, dialed_trouble end
       if opts.via ~= nil then
@@ -1976,7 +2171,7 @@ end
 --- ..."), else "other".
 function Http.open(url: string, opts: Http.OpenOptions): (Response) | (nil, Failure)
   stated(opts)
-  local response, trouble = opened(url, opts, { method = opts.method, body = opts.body })
+  local response, trouble = opened(url, opts, { method = opts.method, body = opts.body, length = opts.body_length })
   if response == nil then
     return nil, trouble
   end
@@ -2039,12 +2234,12 @@ function Http.request(method: string, url: string, opts: Http.RequestOptions): (
   if opts.version == "2" then
     checked(opts)
     return within(function(): (Http.Body) | (nil, Failure)
-      local response, trouble = opened(url, opts, { method = method, body = opts.body })
+      local response, trouble = opened(url, opts, { method = method, body = opts.body, length = opts.body_length })
       if response == nil then return nil, trouble end
       return whole(response, limit, opts.decompress == true, method)
     end)
   end
-  local response, trouble = opened(url, opts, { method = method, body = opts.body })
+  local response, trouble = opened(url, opts, { method = method, body = opts.body, length = opts.body_length })
   if response == nil then
     return nil, trouble
   end

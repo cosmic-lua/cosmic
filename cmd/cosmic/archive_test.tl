@@ -741,9 +741,22 @@ end
 local function test_create_leaves_an_existing_output_out_of_itself(tmp: string)
   local src = make_tree(tmp)
   assert(in_dir(src, { "create", "again.zip", ".", "loose.txt" }).code == 0)
-  local second = in_dir(src, { "create", "again.zip", "." })
+  local second = in_dir(src, { "create", "--force", "again.zip", "." })
   assert(second.code == 0, second.err)
   assert(not second.out:find("again.zip", 1, true), second.out)
+end
+
+local function test_create_refuses_an_output_that_exists(tmp: string)
+  local src = make_tree(tmp)
+  assert(Fs.write(src .. "/x.tar", "kept"))
+  local ran = in_dir(src, { "create", "x.tar", "loose.txt" })
+  assert(ran.code == 1 and ran.out == "", ran.out)
+  assert(ran.err == "cosmic: archive: would overwrite x.tar; nothing written, use --force to replace\n", ran.err)
+  assert(assert(Fs.read(src .. "/x.tar")) == "kept", "the file there was written over")
+  assert(Fs.symlink("nowhere", src .. "/y.tar"))
+  assert(in_dir(src, { "create", "y.tar", "loose.txt" }).code == 1, "a dangling link was replaced")
+  local forced = in_dir(src, { "create", "--force", "x.tar", "loose.txt" })
+  assert(forced.code == 0 and forced.out == "loose.txt\n", forced.err)
 end
 
 --- The output named as the only path leaves nothing to archive: refused
@@ -752,12 +765,12 @@ local function test_create_with_only_its_own_output_leaves_that_file_alone(tmp: 
   local src = make_tree(tmp)
   assert(in_dir(src, { "create", "a.tar", "loose.txt" }).code == 0)
   local before = assert(Fs.read(src .. "/a.tar"))
-  local ran = in_dir(src, { "create", "a.tar", "a.tar" })
+  local ran = in_dir(src, { "create", "--force", "a.tar", "a.tar" })
   assert(ran.code == 2, tostring(ran.code) .. " " .. ran.err)
   assert(ran.err:find("a.tar: the archive being written is the only path given, and it is left out of itself; " ..
       "name a file or directory to put in it", 1, true) ~= nil, ran.err)
   assert(assert(Fs.read(src .. "/a.tar")) == before, "the existing archive was rewritten")
-  local both = in_dir(src, { "create", "a.tar", "a.tar", "loose.txt" })
+  local both = in_dir(src, { "create", "--force", "a.tar", "a.tar", "loose.txt" })
   assert(both.code == 0 and both.out == "loose.txt\n", both.out .. both.err)
 end
 

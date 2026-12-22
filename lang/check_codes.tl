@@ -78,12 +78,10 @@ local record Codes
     "alternatives_as_value"
     -- a call with several return lists, as a statement that drops which one it returned
     "failure_ignored"
-    -- a list a `match` call may return that no arm takes
+    -- a type the value of a `match` may have that no arm takes
     "match_missing"
-    -- a `match` arm no list the call returns reaches
+    -- a `match` arm no value reaches
     "match_redundant"
-    -- a `match` pattern that tests or binds what the lists do not have
-    "match_pattern"
     -- more or fewer values than names or targets
     "value_count"
     -- `...` in a function that has no rest parameter
@@ -461,37 +459,29 @@ Codes.catalog = {
     fix = "use the call as a statement, or call a function that answers a value",
   },
   {
-    code = "alternatives_as_value", rule = "multiple returns are a matched call",
-    why = "a function that answers one of several value lists is told apart by `match`; used as a value it would " ..
+    code = "alternatives_as_value", rule = "multiple returns are bound and tested",
+    why = "a function that answers one of several value lists is told apart by a test of its first value; used as a value it would " ..
       "answer none of them, except where a nil first value tells them apart: then its first value alone is optional",
-    fix = "bind its values and test the first (`local v, why = <call>`), or match the call: `match <call> do | ... end`",
+    fix = "bind its values and test the first (`local v, why = <call>`)",
   },
   {
-    code = "failure_ignored", rule = "multiple returns are a matched call",
+    code = "failure_ignored", rule = "multiple returns are bound and tested",
     why = "a function that answers one of several value lists answers a failure in one of them; a call standing as a " ..
       "statement drops which list it answered, so a failure would pass unseen",
-    fix = "bind its values and test the first (`local v, why = <call>`), match the call, or discard them on purpose: " ..
+    fix = "bind its values and test the first (`local v, why = <call>`), or discard them on purpose: " ..
       "`local _, _ = <call>`",
   },
   {
-    code = "match_missing", rule = "multiple returns are a matched call",
-    why = "the arms of a `match` cover the lists the call may answer, or the types the value may have, exactly, so " ..
-      "exhaustiveness is checked in one place and a case left out is found where the `match` is written and not when " ..
-      "the program meets it",
-    fix = "add the arm that takes the list: `| (false, v2) then ...`",
+    code = "match_missing", rule = "a `match` takes every value",
+    why = "the arms of a `match` cover the types the value may have exactly, so exhaustiveness is checked in one place " ..
+      "and a case left out is found where the `match` is written and not when the program meets it",
+    fix = "add the arm that takes the type: `| T v then ...`, or `| _ then ...` for every value the arms leave",
   },
   {
-    code = "match_redundant", rule = "multiple returns are a matched call",
-    why = "an arm runs only for a list or a type no arm before it takes, so an arm that selects nothing, or only what an " ..
-      "earlier arm takes, can never run",
-    fix = "delete the arm, or change its `true` and `false` to select a list no arm before it takes",
-  },
-  {
-    code = "match_pattern", rule = "multiple returns are a matched call",
-    why = "`true` and `false` in a pattern select the lists whose value at that position is `true` or `false`, and a name " ..
-      "binds the value there, so a position the lists lack or do not tell by `true` or `false` selects nothing, and an " ..
-      "arm names each value of the lists it takes",
-    fix = "write one pattern for each value of the lists the arm takes, `true` or `false` only where the lists have one",
+    code = "match_redundant", rule = "a `match` takes every value",
+    why = "an arm runs only for a type no arm before it takes, so an arm that takes nothing, or only what an earlier arm " ..
+      "takes, can never run",
+    fix = "delete the arm, or test a type the arms before it leave",
   },
   {
     code = "value_count", rule = "a name has a value",

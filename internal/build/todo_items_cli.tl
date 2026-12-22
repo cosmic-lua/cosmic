@@ -170,7 +170,7 @@ a pick: a thread that ends without finishing an item runs `unpick`. To change wh
   cosmic todos promote <key>       log an item that tracks a code TODO
   cosmic todos relink <title>      follow a TODO that moved or changed (or: code --check --relink)
   cosmic todos index <file>        write the index as SQLite; then
-                           cosmic sql --db <file> 'select title, state from todo_state'
+                           cosmic sql 'select title, state from todo_state' <file>
 
 Tables in the index: todo, todo_state (a view with `state`), area, todo_fts.
 
@@ -1234,7 +1234,7 @@ local commands: {string:Flags.Command} = {
     end,
   },
   index = {
-    about = "Write the index as a SQLite file, to query with `cosmic sql --db`.",
+    about = "Write the index as a SQLite file, to query with `cosmic sql`.",
     usage = "[options] <file>",
     spec = { ["--overlay"] = DIR },
     run = function(got: Flags.Parsed): integer

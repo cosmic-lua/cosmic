@@ -235,7 +235,7 @@ local function test_json_is_an_array_of_path_algorithm_digest(tmp: string)
   assert(#rows == 2)
   assert(rows[1].path == a and rows[1].algorithm == "unsafe-sha1" and rows[1].digest == abc("unsafe-sha1"))
   assert(support.nth(rows, 2).path == "-" and support.nth(rows, 2).digest == abc("unsafe-sha1"))
-  local hmac = run({ "--json", "--hmac", "k", a })
+  local hmac = run({ "--json", "--hmac-file", file(tmp, "key", "k"), a })
   local row = support.nth(rows_of(hmac.out), 1)
   assert(row.algorithm == "hmac-sha512", row.algorithm)
   assert(run({ "--json" }, "").out:find('"digest"', 1, true))
@@ -324,7 +324,7 @@ local function test_hmac_sha256_matches_rfc_4231(tmp: string)
   local ones = file(tmp, "key1", string.rep("\x0b", 20))
   local first = run({ "-a", "sha256", "--hmac-file", ones, file(tmp, "m1", "Hi There") })
   assert(first.out:sub(1, 64) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7", first.out)
-  local second = run({ "-a", "sha256", "--hmac", "Jefe", "-" }, "what do ya want for nothing?")
+  local second = run({ "-a", "sha256", "--hmac-file", file(tmp, "key2", "Jefe"), "-" }, "what do ya want for nothing?")
   assert(second.out == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843  -\n", second.out)
   -- A key longer than the block is hashed first (test case 6).
   local long = file(tmp, "key6", string.rep("\xaa", 131))
@@ -351,16 +351,17 @@ end
 
 local function test_check_verifies_an_hmac_only_under_its_key(tmp: string)
   local a = file(tmp, "a", "abc")
-  local sums = file(tmp, "sums", run({ "--hmac", "secret", a }).out)
-  assert(run({ "check", sums, "--hmac", "secret" }).code == 0)
-  local wrong = run({ "check", sums, "--hmac", "other" })
+  local key = file(tmp, "key", "secret")
+  local sums = file(tmp, "sums", run({ "--hmac-file", key, a }).out)
+  assert(run({ "check", sums, "--hmac-file", key }).code == 0)
+  local wrong = run({ "check", sums, "--hmac-file", file(tmp, "other", "other") })
   assert(wrong.code == 1 and wrong.out == a .. ": FAILED\n", wrong.out)
   assert(run({ "check", sums }).code == 1)
 end
 
 local function test_hmac_key_file_keeps_its_bytes_exactly(tmp: string)
   local with_newline = run({ "--hmac-file", file(tmp, "k", "secret\n") }, "abc")
-  local without = run({ "--hmac", "secret" }, "abc")
+  local without = run({ "--hmac-file", file(tmp, "k2", "secret") }, "abc")
   assert(with_newline.out ~= without.out)
   assert(without.out == Codec.hex(Hash.hmac("sha512", "secret", "abc")) .. "  -\n")
   local missing = run({ "--hmac-file", tmp .. "/nokey" }, "abc")
@@ -372,7 +373,7 @@ local function test_a_bad_command_line_exits_2_and_prints_nothing(tmp: string)
   local sums = file(tmp, "sums", abc("sha256") .. "  " .. a .. "\n")
   for _, words in ipairs({ -- checked: cast_refused
       { "-a", "sha9", a }, { "--quiet", a }, { "check", "--json", sums }, { "check" },
-      { "check", sums, a }, { "--hmac", "a", "--hmac-file", a, a }, { "--bogus", a },
+      { "check", sums, a }, { "--hmac", "k", a }, { "check", sums, "--hmac", "k" }, { "--bogus", a },
       { "check", "" }, { "" },
   } as {{string}}) do
     local ran = run(words, "")
@@ -445,4 +446,11 @@ local function test_a_large_input_streams_in_bounded_memory()
   -- the whole.
   local grew = peak() - before
   assert(grew < 8 * 1024, "Lua memory grew by " .. tostring(grew) .. " KiB while hashing 96 MiB")
+end
+
+--- A key on the command line shows in `ps`: the option that took one names the one that reads a file.
+local function test_hmac_points_at_hmac_file(tmp: string)
+  local ran = run({ "--hmac", "k", file(tmp, "a", "abc") })
+  assert(ran.code == 2 and ran.out == "", ran.out)
+  assert(ran.err:find("no such option: --hmac; --hmac-file <path> reads the key from a file", 1, true) ~= nil, ran.err)
 end

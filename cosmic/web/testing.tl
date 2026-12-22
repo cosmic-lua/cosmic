@@ -16,6 +16,7 @@ local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
+local sys = require("cosmic.sys")
 
 local record Testing
   --- What the jar remembers about a cookie besides its value.
@@ -379,11 +380,15 @@ local function send(client: Testing.Client, method: string, path: string, opts: 
     local old = prepared.headers["cookie"]
     prepared.headers["cookie"] = if old ~= nil then old .. "; " .. sent else sent end
   end
+  local peer = opts.peer or Net.tcp("127.0.0.1", 50000)
+  local peer_user = opts.peer_user
+  if peer_user == nil and peer.kind == "unix" then peer_user = sys.geteuid() end
   local raw: Server.Request = { gone = function(): boolean return false end,
     wait_gone = function(_?: integer): boolean return false end,
     method = method, target = prepared.target, path = prepared.path, query = prepared.query,
     version = "HTTP/1.1", headers = prepared.headers, body = Stream.from_string(prepared.body),
-    length = #prepared.body, peer = opts.peer or Net.tcp("127.0.0.1", 50000), listener = opts.listener,
+    length = #prepared.body, peer = peer, listener = opts.listener,
+    peer_user = peer_user,
   }
   local answered: mut {Response} = {}
   Poll.within(function()

@@ -451,7 +451,8 @@ end
 local function uploading(status: integer, body: string, uploads: mut {Upload}, api?: string): Github.Options
   return { timeout_ns = Clock.seconds(5), api = api, request = function(method: string, url: string,
                                                                         how: Http.RequestOptions): (Http.Body) | (nil, Failure)
-    uploads[#uploads + 1] = { method = method, url = url, headers = how.headers or {}, body = how.body or "" }
+    local given = how.body
+    uploads[#uploads + 1] = { method = method, url = url, headers = how.headers or {}, body = if given is string then given else "" end }
     assert(how.follow == false, "an upload follows no redirect")
     return { status = status, body = body, headers = {} }
   end }

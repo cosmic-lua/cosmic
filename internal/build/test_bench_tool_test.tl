@@ -206,7 +206,7 @@ local function test_against_refuses_too_few_rounds_and_a_binary_alone(tmp: strin
   assert(out:find("at least 6 rounds", 1, true), out)
   out, code = run(root, { "--bench", "--binary", old })
   assert(code == 2, out)
-  assert(out:find("--binary names the new side of --against", 1, true), out)
+  assert(out:find("no such option: --binary; the new side is the cosmic that runs the command", 1, true), out)
   out, code = run(root, { "--against", old })
   assert(code == 2, out)
   assert(out:find("--against is an option of a bench run", 1, true), out)
@@ -284,9 +284,6 @@ local function test_against_a_checkout_runs_each_side_in_its_own_checkout(tmp: s
   out, code = run(root, { "--bench", "--against", checkout, "plain_test.tl" })
   assert(code == 2, out)
   assert(out:find("plain_test.tl is not in the old side", 1, true), out)
-  out, code = run(root, { "--bench", "--against", checkout, "--binary", checkout .. "/bin/cosmic" })
-  assert(code == 2, out)
-  assert(out:find("against a commit or a checkout the new side is this checkout's own tool", 1, true), out)
 end
 
 local WHO <const>: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
@@ -331,9 +328,8 @@ local function test_against_a_commit_runs_it_written_into_the_build_directory(tm
   out, code = run(root, { "--bench", "--against", "nosuch" })
   assert(code == 2, out)
   assert(out:find("--against nosuch is not on PATH", 1, true) and out:find("as a commit, it names no commit", 1, true), out)
-  -- A commit with no bin/cosmic is no checkout of cosmic.
+  -- A commit with no bin/cosmic to run is no checkout of cosmic.
   assert(repo:add({ "plain_test.tl" }))
-  local plain = assert(repo:commit({ message = "plain", author = WHO, committer = WHO }))
   assert(Fs.mkdirs(root .. "/bin"))
   assert(Fs.write(root .. "/bin/cosmic", "#!/bin/sh\n", 0x1a4))
   assert(repo:add({ "bin/cosmic" }))
@@ -341,8 +337,6 @@ local function test_against_a_commit_runs_it_written_into_the_build_directory(tm
   out, code = run(root, { "--bench", "--against", bare })
   assert(code == 2, out)
   assert(out:find(bare .. " is no checkout of cosmic: it has no bin/cosmic to run", 1, true), out)
-  out, code = run(root, { "--bench", "--against", plain, "--binary", root .. "/bin/cosmic" })
-  assert(code == 2, out)
 end
 
 -- A commit's link is written as a link, after every file, and its submodule is left out: a submodule's commit is
@@ -455,8 +449,6 @@ local function test_against_a_stored_round_runs_only_this_cosmic(tmp: string)
   assert(code == 2 and out:find("timed batches of at least 1 ms", 1, true) ~= nil, out)
   out, code = run(root, { "--bench", "--against", id, "--rounds", "8" })
   assert(code == 2 and out:find("the round's samples set the rounds", 1, true) ~= nil, out)
-  out, code = run(root, { "--bench", "--against", id, "--binary", old_cosmic(tmp) })
-  assert(code == 2 and out:find("the new side is this cosmic", 1, true) ~= nil, out)
   -- A compare's round has two arms: "new" unless one is named, and its samples are a child each.
   out, code = run(root, { "--bench", "--against", old_cosmic(tmp), "--rounds", "6", "--target-ms", "1",
     "tally_test.tl" })

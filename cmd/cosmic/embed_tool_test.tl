@@ -877,11 +877,11 @@ local function test_from_refuses_what_it_cannot_make_a_program_of(tmp: string)
   assert(packed({ "pack", tmp .. "/plain", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 1)
   assert(packed({ "pack", tmp .. "/missing", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 1)
   assert(packed({ "pack", tmp .. "/plain", "--rebase" }) == 2, "needs -o")
-  assert(build_verb.run({ "build", "--host", "--from", tmp .. "/plain", "--out", tmp .. "/o" }, tmp) == 2, "moved to pack")
+  assert(build_verb.run({ "build", "--host", "--from", tmp .. "/plain", "-o", tmp .. "/o" }, tmp) == 2, "moved to pack")
   assert(Fs.read(tmp .. "/plain") == "not a program" and not assert(Fs.status(tmp .. "/o")).exists)
 end
 
---- The verb in cosmic's own tree gives the tool and builds no program: `--out` gets the copy, and what
+--- The verb in cosmic's own tree gives the tool and builds no program: `-o` gets the copy, and what
 --- chooses among a project's programs (`--host`, `--roots`, a path) is refused as a command line, writing nothing.
 local function test_build_in_cosmic_s_own_tree_takes_out_alone(tmp: string)
   local root = tmp .. "/tree"
@@ -892,15 +892,15 @@ local function test_build_in_cosmic_s_own_tree_takes_out_alone(tmp: string)
   assert(Fs.mkdirs(Fs.dirname(tool)))
   assert(Fs.write(tool, "#!/bin/sh\necho the tool\n", 0x1ed))
   local own = assert(tree.built_from(root))
-  for _, words in ipairs({ { "--host" }, { "--roots", "mozilla" }, { "--stamp" }, { "cmd/hello" } }) do
-    local argv = { "build", "--out", tmp .. "/refused" }
+  for _, words in ipairs({ { "--host" }, { "--roots", "mozilla" }, { "--stamp" }, { "--out", "x" }, { "cmd/hello" } }) do
+    local argv = { "build", "-o", tmp .. "/refused" }
     for _, word in ipairs(words) do
       argv[#argv + 1] = word
     end
     assert(build_verb.run(argv, root, own) == 2, table.concat(words, " ") .. " was taken")
   end
   assert(not assert(Fs.status(tmp .. "/refused")).exists, "a refused command line wrote a copy")
-  assert(build_verb.run({ "build", "--out", tmp .. "/dist" }, root, own) == 0)
+  assert(build_verb.run({ "build", "-o", tmp .. "/dist" }, root, own) == 0)
   assert(assert(Fs.read(tmp .. "/dist/cosmic")) == assert(Fs.read(tool)), "the copy differs from the tool")
   assert(not assert(Fs.status(support.build_dir(root) .. "/bin/hello")).exists, "a program of the tree was built")
   assert(Fs.remove(tool))
@@ -1082,9 +1082,9 @@ local function test_stamp_names_the_commit_a_program_is_built_from(tmp: string)
   said = build_and_run({ "build", "--host" })
   assert(said == "unstamped\n", said)
 
-  -- A copy in --out carries the stamp; what earlier builds wrote there, untracked under the project, is no change.
+  -- A copy in -o carries the stamp; what earlier builds wrote there, untracked under the project, is no change.
   for _ = 1, 2 do
-    said = build_and_run({ "build", "--host", "--stamp", "--out", "dist" })
+    said = build_and_run({ "build", "--host", "--stamp", "-o", "dist" })
     assert(said == "20260101-" .. oid .. " 20260101 false\n", said)
   end
   local copy = run_program(root .. "/dist/ver")
@@ -1450,21 +1450,21 @@ local function test_a_broken_test_file_leaves_the_programs_built_and_exits_4(tmp
 end
 
 --- A program the checker refuses is not written, and the executable an earlier build left for it is removed, in the build
---- directory and in `--out`, saying so; the other program is built.
+--- directory and in `-o`, saying so; the other program is built.
 local function test_a_broken_program_is_removed_and_the_other_built(tmp: string)
   write_two_programs(tmp)
   local out = tmp .. "/dist"
-  local first = invoke.run({ "build", "--host", "--out", out }, { cwd = tmp, env = build_env() })
+  local first = invoke.run({ "build", "--host", "-o", out }, { cwd = tmp, env = build_env() })
   assert(first.code == 0, first.stdout .. first.stderr)
   local bin = support.build_dir(tmp) .. "/bin"
   assert(assert(Fs.status(bin .. "/two")).exists and assert(Fs.status(out .. "/two")).exists)
   assert(Fs.write(tmp .. "/cmd/two/main.tl", 'local n: integer = "x"\nreturn function(): integer return n end\n'))
-  local built = invoke.run({ "build", "--host", "--out", out }, { cwd = tmp, env = build_env() })
+  local built = invoke.run({ "build", "--host", "-o", out }, { cwd = tmp, env = build_env() })
   assert(built.code == 4, tostring(built.code) .. built.stdout .. built.stderr)
   assert(built.stdout == bin .. "/one\n", built.stdout)
   assert(assert(Fs.status(bin .. "/one")).exists and assert(Fs.status(out .. "/one")).exists, "the other program was not built")
   assert(not assert(Fs.status(bin .. "/two")).exists, "the old executable was left in the build directory")
-  assert(not assert(Fs.status(out .. "/two")).exists, "the old executable was left in --out")
+  assert(not assert(Fs.status(out .. "/two")).exists, "the old executable was left in -o")
   assert(built.stderr:find("cmd/two/main.tl", 1, true) ~= nil, built.stderr)
   assert(built.stderr:find("removed", 1, true) ~= nil and built.stderr:find(bin .. "/two", 1, true) ~= nil, built.stderr)
 end
@@ -1482,12 +1482,12 @@ local function test_a_broken_module_refuses_only_the_programs_that_need_it(tmp: 
   assert(built.stderr:find("shared.tl", 1, true) ~= nil and built.stderr:find("two", 1, true) ~= nil, built.stderr)
 end
 
---- `--out <dir>` writes each executable into the directory under its program name, which is made where it is not there;
+--- `-o <dir>` writes each executable into the directory under its program name, which is made where it is not there;
 --- a clean build exits 0.
 local function test_out_copies_each_executable_under_its_name(tmp: string)
   write_two_programs(tmp)
   local out = tmp .. "/dist/nested"
-  local built = invoke.run({ "build", "--host", "--out", out }, { cwd = tmp, env = build_env() })
+  local built = invoke.run({ "build", "--host", "-o", out }, { cwd = tmp, env = build_env() })
   assert(built.code == 0, built.stdout .. built.stderr)
   local bin = support.build_dir(tmp) .. "/bin"
   for _, name in ipairs({ "one", "two" }) do
@@ -1499,18 +1499,18 @@ local function test_out_copies_each_executable_under_its_name(tmp: string)
   assert(ran.code == 1, tostring(ran.code))
 end
 
---- An `--out` that is a file, or cannot be made, is refused before anything is built.
+--- An `-o` that is a file, or cannot be made, is refused before anything is built.
 local function test_out_that_is_no_directory_is_refused(tmp: string)
   write_two_programs(tmp)
   assert(Fs.write(tmp .. "/afile", "x"))
-  local built = invoke.run({ "build", "--host", "--out", tmp .. "/afile" }, { cwd = tmp, env = build_env() })
+  local built = invoke.run({ "build", "--host", "-o", tmp .. "/afile" }, { cwd = tmp, env = build_env() })
   assert(built.code == 2, tostring(built.code) .. built.stdout .. built.stderr)
-  assert(built.stderr:find("--out", 1, true) ~= nil and built.stderr:find("not a directory", 1, true) ~= nil,
+  assert(built.stderr:find("-o", 1, true) ~= nil and built.stderr:find("not a directory", 1, true) ~= nil,
     built.stderr)
   assert(built.stdout == "", built.stdout)
-  local under = invoke.run({ "build", "--host", "--out", tmp .. "/afile/sub" }, { cwd = tmp, env = build_env() })
-  assert(under.code == 2 and under.stderr:find("--out", 1, true) ~= nil, tostring(under.code) .. under.stderr)
-  assert(not assert(Fs.status(support.build_dir(tmp) .. "/bin/one")).exists, "a program was built for a refused --out")
+  local under = invoke.run({ "build", "--host", "-o", tmp .. "/afile/sub" }, { cwd = tmp, env = build_env() })
+  assert(under.code == 2 and under.stderr:find("-o", 1, true) ~= nil, tostring(under.code) .. under.stderr)
+  assert(not assert(Fs.status(support.build_dir(tmp) .. "/bin/one")).exists, "a program was built for a refused -o")
 end
 
 --- A test that requires a module private to a directory breaks a position rule, and that refuses the test alone: both
@@ -1559,23 +1559,23 @@ local function test_a_failure_to_write_outranks_a_refusal_and_names_it(tmp: stri
   assert(built.stderr:find("/bin", 1, true) ~= nil, built.stderr)
 end
 
---- `--out` removes only a copy this build wrote: a file of the user's under a program's name stays, and a directory
+--- `-o` removes only a copy this build wrote: a file of the user's under a program's name stays, and a directory
 --- that nothing was written to is not made.
 local function test_out_removes_only_what_the_build_wrote_and_makes_no_empty_directory(tmp: string)
   write_two_programs(tmp)
   assert(Fs.mkdirs(tmp .. "/dist"))
   assert(Fs.write(tmp .. "/dist/two", "the user's own file"))
   assert(Fs.write(tmp .. "/cmd/two/main.tl", 'local n: integer = "x"\nreturn function(): integer return n end\n'))
-  local built = invoke.run({ "build", "--host", "--out", "dist" }, { cwd = tmp, env = build_env() })
+  local built = invoke.run({ "build", "--host", "-o", "dist" }, { cwd = tmp, env = build_env() })
   assert(built.code == 4, tostring(built.code) .. built.stderr)
   assert(assert(Fs.read(tmp .. "/dist/two")) == "the user's own file", "a file cosmic did not write was removed")
   assert(built.stderr:find("not a file this build wrote", 1, true) ~= nil, built.stderr)
   assert(assert(Fs.status(tmp .. "/dist/one")).exists)
   -- Nothing built, nothing made.
   assert(Fs.write(tmp .. "/cmd/one/main.tl", 'local n: integer = "x"\nreturn function(): integer return n end\n'))
-  local none = invoke.run({ "build", "--host", "--out", "fresh/sub" }, { cwd = tmp, env = build_env() })
+  local none = invoke.run({ "build", "--host", "-o", "fresh/sub" }, { cwd = tmp, env = build_env() })
   assert(none.code == 4, tostring(none.code) .. none.stderr)
-  assert(not assert(Fs.status(tmp .. "/fresh")).exists, "--out was made for a build that wrote nothing")
+  assert(not assert(Fs.status(tmp .. "/fresh")).exists, "-o was made for a build that wrote nothing")
 end
 
 --- A partial projection a build that stopped left behind is removed by the next build.
@@ -1615,17 +1615,17 @@ local function build_on(portable: embed.Portable, tmp: string, words: {string}):
 end
 
 --- A tool that cannot make a portable program (it carries the host's core alone, and does not boot every core) says so
---- and removes nothing: the executables of an earlier build stand, and `--out` is not made.
+--- and removes nothing: the executables of an earlier build stand, and `-o` is not made.
 local function test_an_environment_failure_removes_no_executable(tmp: string)
   write_two_programs(tmp)
   local first = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
   assert(first.code == 0, first.stderr)
   local bin = support.build_dir(tmp) .. "/bin"
-  local again = build_on(host_only_tool({}), tmp, { "build", "--out", "dist" })
+  local again = build_on(host_only_tool({}), tmp, { "build", "-o", "dist" })
   assert(again.code == 1 and again.stderr:find("-Dboot-cores=all", 1, true) ~= nil,
     tostring(again.code) .. again.stderr)
   assert(assert(Fs.status(bin .. "/one")).exists and assert(Fs.status(bin .. "/two")).exists, "an environment failure removed a program")
-  assert(not assert(Fs.status(tmp .. "/dist")).exists, "--out was made for a build that wrote nothing")
+  assert(not assert(Fs.status(tmp .. "/dist")).exists, "-o was made for a build that wrote nothing")
 end
 
 --- A portable program asked of a tool that carries the host's core alone has the tool boot every core and run the
@@ -1666,7 +1666,7 @@ local function test_a_build_that_does_not_compile_boots_no_core(tmp: string)
   assert(built.code == 4 and boot["asked"] == nil, tostring(built.code) .. tostring(boot["asked"]) .. built.stderr)
 end
 
--- TODO: cover `--out` of a portable program, as [`cmd/cosmic/embed_portable_tool_test.tl`] covers `bin/`, once a run of
+-- TODO: cover `-o` of a portable program, as [`cmd/cosmic/embed_portable_tool_test.tl`] covers `bin/`, once a run of
 -- the suite carries every core (`bin/zig build boot -Dboot-cores=all`): a host-only tool makes only `--host` programs.
 
 --- A module that breaks a position rule holds out every module resting on it, and the program at the end of the chain
@@ -1707,18 +1707,18 @@ local function test_a_global_of_a_declaration_file_stops_the_whole_tree(tmp: str
   assert(not assert(Fs.status(bin .. "/one")).exists and not assert(Fs.status(bin .. "/two")).exists, "an executable stood")
 end
 
---- A build without `--out` leaves the copy an earlier `--out` build wrote, and a copy the user removed is forgotten,
+--- A build without `-o` leaves the copy an earlier `-o` build wrote, and a copy the user removed is forgotten,
 --- so a later build does not say it is not cosmic's.
 local function test_the_manifest_forgets_a_copy_that_is_gone(tmp: string)
   write_two_programs(tmp)
-  local first = invoke.run({ "build", "--host", "--out", "dist" }, { cwd = tmp, env = build_env() })
+  local first = invoke.run({ "build", "--host", "-o", "dist" }, { cwd = tmp, env = build_env() })
   assert(first.code == 0, first.stderr)
   local plain = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
   assert(plain.code == 0 and assert(Fs.status(tmp .. "/dist/one")).exists, plain.stderr)
   assert(Fs.remove(tmp .. "/dist/two"))
   assert(Fs.write(tmp .. "/dist/two", "the user's own file, put where the copy was"))
   assert(Fs.write(tmp .. "/cmd/two/main.tl", 'local n: integer = "x"\nreturn function(): integer return n end\n'))
-  local again = invoke.run({ "build", "--host", "--out", "dist" }, { cwd = tmp, env = build_env() })
+  local again = invoke.run({ "build", "--host", "-o", "dist" }, { cwd = tmp, env = build_env() })
   assert(again.code == 4, again.stderr)
   assert(assert(Fs.read(tmp .. "/dist/two")) == "the user's own file, put where the copy was")
 end

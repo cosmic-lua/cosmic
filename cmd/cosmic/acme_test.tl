@@ -132,7 +132,7 @@ end
 local function test_issue_answers_http_01_from_the_webroot_and_writes_the_chain()
   local world = keyed()
   local ran = run(world, { "issue", "--account", "account.pem", "--key", "site.pem", "--directory", DIRECTORY,
-    "--webroot", "/var/www", "--agree-tos", "--contact", "mailto:ops@example.com", "--out", "chain.pem",
+    "--webroot", "/var/www", "--agree-tos", "--contact", "mailto:ops@example.com", "-o", "chain.pem",
     "example.com", "www.example.com" })
   assert(ran.code == 0 and ran.out == "" and ran.err == "", ran.err)
   local chain = assert(world.files["chain.pem"])
@@ -195,9 +195,10 @@ local function test_issue_refuses_a_line_or_a_key_it_cannot_use()
       "--staging names a directory" },
     { base .. " --rsa --webroot /w example.com", "issue: no such option: --rsa" },
     { base .. " --dns-hook dns example.com", "--dns-hook is a path to the program, such as ./dns" },
-    { base .. " --webroot /w --out account.pem example.com", "--out names a key file" },
-    { base .. " --webroot /w --out site.pem example.com", "--out names a key file" },
-    { base .. " --webroot /w --out other.pem example.com", "other.pem: holds a private key" },
+    { base .. " --webroot /w -o account.pem example.com", "-o names a key file" },
+    { base .. " --webroot /w --out chain.pem example.com", "no such option: --out; -o <file> names the output" },
+    { base .. " --webroot /w -o site.pem example.com", "-o names a key file" },
+    { base .. " --webroot /w -o other.pem example.com", "other.pem: holds a private key" },
     { base .. " --webroot /w example.com bad..com", "\"bad..com\" is not a DNS name" },
     { "issue --account - --key - --webroot /w --directory " .. DIRECTORY .. " example.com",
       "--account and --key both read standard input" },
@@ -238,7 +239,7 @@ end
 local function test_out_dash_prints_the_chain()
   local world = keyed()
   local ran = run(world, { "issue", "--account", "account.pem", "--key", "site.pem", "--directory", DIRECTORY,
-    "--webroot", "/w", "--out", "-", "example.com" })
+    "--webroot", "/w", "-o", "-", "example.com" })
   assert(ran.code == 0 and ran.err == "", ran.err)
   assert(ran.out:find("BEGIN CERTIFICATE", 1, true) ~= nil and world.files["-"] == nil)
 end
@@ -247,7 +248,7 @@ local function test_a_chain_that_cannot_be_written_is_printed_instead()
   local world = keyed()
   world.write_fails["chain.pem"] = true
   local ran = run(world, { "issue", "--account", "account.pem", "--key", "site.pem", "--directory", DIRECTORY,
-    "--webroot", "/w", "--out", "chain.pem", "example.com" })
+    "--webroot", "/w", "-o", "chain.pem", "example.com" })
   assert(ran.code == 2, ran.err)
   assert(ran.err:find("chain.pem: read-only file system; the chain follows on standard output instead", 1, true) ~=
       nil, ran.err)
@@ -295,7 +296,7 @@ local function test_a_chain_for_another_key_is_never_written_over_out()
   world.files["chain.pem"] = "the chain served now"
   world.server.leaf_spki = Key.generate("p256").public:spki()
   local ran = run(world, { "issue", "--account", "account.pem", "--key", "site.pem", "--directory", DIRECTORY,
-    "--webroot", "/w", "--out", "chain.pem", "example.com" })
+    "--webroot", "/w", "-o", "chain.pem", "example.com" })
   assert(ran.code == 1 and ran.err:find("not for the certificate's key", 1, true) ~= nil, ran.err)
   assert(world.files["chain.pem"] == "the chain served now" and ran.out == "", ran.out)
 end

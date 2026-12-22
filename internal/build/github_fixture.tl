@@ -38,7 +38,8 @@ function github_fixture.fake(replies: {github_fixture.Reply}, sent: mut {github_
   local function request(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
     local reply = replies[#sent + 1]
     local body: {string: Json.Value} = {}
-    if how.body ~= nil then body = assert(Json.decode_object(how.body!)) end
+    local given = how.body
+    if given is string then body = assert(Json.decode_object(given)) end
     sent[#sent + 1] = { method = method, url = url, headers = how.headers or {}, body = body, max_bytes = how.max_bytes,
       classical = how.classical }
     if reply == nil then return nil, Failure.new("no reply for " .. url) end

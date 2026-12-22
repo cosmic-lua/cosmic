@@ -23,7 +23,7 @@
 ---   an array. `..key`, `..[n]` and `..*` match that selector at any
 ---   depth, the current level too (`$..id`, `$.users[*].name`).
 --- - Filters, slices and unions are refused by name: this is a lookup,
----   not a query language. To count or sum, use `cosmic sql --from`.
+---   not a query language. To count or sum, use `cosmic sql`.
 ---
 --- A query that can match many values prints each match as a
 --- `path = value` line, with the value as compact JSON
