@@ -244,17 +244,6 @@ end
 --- first attempt: an attempt again keeps the earlier one's artifacts and
 --- the jobs it did not run again, so what GitHub says of its jobs need
 --- not be of the attempt that uploaded the rows.
----
---- A product or portable job's next try takes its leg's suite rows,
---- so its portable suite reruns only the tests that run the portable
---- artifact itself (some 1.6k), and where a newer failed try holds only
---- those suite rows, it takes them over an older try's own.
----
---- TODO: upload the rows a release leg's product, portable and
---- regressions parts used where they pass too, so the next try and the
---- next entry rerun none of the tests that run the portable artifact,
---- once a day of the checked job's uploads shows what one
---- costs (a leg's `queue-verdicts` is some 44 MB).
 
 --- How many of the newest failed merge-queue runs are read for the pull
 --- request's: some 14 hours of the queue's failures on 2026-11-24.
@@ -501,8 +490,8 @@ local BASE_SECONDS <const> = 120
 --- at most. The entry's legs take those rows in before their suites, so
 --- a test the entry's change does not reach stands. Main's restored
 --- cache cannot give them: an entry starts as its base merges, before
---- the relay (relay.yml) saves that run's rows a minute or more later,
---- macOS has no relay at all, and most entries are built on one ahead of
+--- the relay (relay.yml) saves that run's rows a minute or more later, and
+--- most entries are built on one ahead of
 --- them that has not merged yet.
 --- The rows a run uploads are what its code wrote ([`find_tried`]'s
 --- rule), so only a run of a commit HEAD holds is taken (GitHub's
