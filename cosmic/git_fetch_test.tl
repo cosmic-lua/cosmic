@@ -713,6 +713,33 @@ local function test_a_fetch_keeps_what_another_deepened_meanwhile(tmp: string)
   assert(not assert(Fs.status(root .. "/.git/shallow.lock")).exists)
 end
 
+--- A held `shallow.lock` refuses the fetch that would change the cuts, and
+--- leaves no pack, which git would never clear without its index. A fetch
+--- that brings a cut commit again and changes no cut needs no lock.
+local function test_only_a_fetch_that_changes_a_cut_needs_its_lock(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  empty(root)
+  local cut = cut_pack(source, THIRD)
+  local function fetch(lines: string): (Git.Fetched) | (nil, Failure)
+    return assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, {
+      timeout_ns = Clock.seconds(30), depth = 1,
+      script = { advertised_with({ { "refs/heads/main", THIRD } }, CAPS), packed_after(lines .. "0000", cut) },
+    })
+  end
+  local lock = root .. "/.git/shallow.lock"
+  assert(Fs.write(lock, ""))
+  local none, why = fetch(pkt("shallow " .. THIRD .. "\n"))
+  assert(none == nil and tostring(why):find("another git process holds the lock", 1, true) ~= nil, tostring(why))
+  local left = assert(Fs.list(root .. "/.git/objects/pack"))
+  assert(#left == 0, table.concat(left, " "))
+  assert(Fs.remove(lock))
+  assert(fetch(pkt("shallow " .. THIRD .. "\n")))
+  assert(Fs.write(lock, ""))
+  local got, trouble = fetch("")
+  assert(got ~= nil, tostring(trouble))
+end
+
 --- A shallow remote's cut is the store's cut too: the fetch keeps a
 --- history that ends there and names it in `shallow`.
 local function test_fetch_from_a_shallow_remote(tmp: string)

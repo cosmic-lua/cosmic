@@ -2692,6 +2692,18 @@ end
 --- repository found from a path, as [`Git.open`] opens it.
 local record Late end
 
+--- Why a fetch that brings the commits `kept` cut is refused where one of
+--- them is no cut of `cuts` any more; nil where each is.
+local function lost_cut(cuts: {string:boolean}, kept: {string}): Failure?
+  for _, oid in ipairs(kept) do
+    if cuts[oid] == nil then
+      return Failure.new("git: the cut at " .. oid ..
+          " went while the fetch ran (the history was deepened, or pruned); fetch again")
+    end
+  end
+  return nil
+end
+
 local class Repository is Git.Repo
   gitdir: string
   commondir: string
@@ -4788,10 +4800,11 @@ local class Repository is Git.Repo
   --- on, read a window at a time where `pack` is a file: what it holds
   --- of the pack is a window, not the whole. `settle` is called once the
   --- pack is whole and before any of it is in the store, with what tells
-  --- the kind of an object the pack holds, and `land` just before the
-  --- index makes the pack one that is read: where either refuses, no
-  --- object of it is. A pack once in the store is never taken out, as
-  --- another process may have kept the same one and moved its refs to it.
+  --- the kind of an object the pack holds, and `land` once the pack is
+  --- written under a temporary name and only renames and its index are
+  --- left: where either refuses, nothing of the pack stays. A pack once in
+  --- the store is never taken out, as another process may have kept the
+  --- same one and moved its refs to it.
   function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
                            settle?: function(function(string): Git.Kind?): (true) | (nil, Failure),
                            land?: function(): (true) | (nil, Failure)): (integer) | (nil, Failure)
@@ -5084,6 +5097,7 @@ local class Repository is Git.Repo
     local name = dir .. "/pack-" .. Codec.hex(checksum)
     local present, _ = sys.lstat(name .. ".idx")
     if present == nil then
+      local index = PackIndex.write(objects, checksum)
       local packed, ptrouble = store_file(self.config, name .. ".pack", function(target: string): (true) | (nil, Failure)
         local file, ftrouble = Fs.create(target, 0x124)
         if file == nil then return nil, ftrouble end
@@ -5094,21 +5108,24 @@ local class Repository is Git.Repo
           local _, _ = file:abort()
           return nil, wtrouble
         end
+        if land ~= nil then
+          local landing, ltrouble = land()
+          if not landing then
+            local _, _ = file:abort()
+            return nil, ltrouble
+          end
+        end
         return file:close()
       end)
       if not packed then return nil, ptrouble end
-    end
-    if land ~= nil then
-      local landing, ltrouble = land()
-      if not landing then return nil, ltrouble end
-    end
-    if present == nil then
-      local index = PackIndex.write(objects, checksum)
       local indexed, itrouble = store_file(self.config, name .. ".idx", function(target: string): (true) | (nil, Failure)
         return Fs.write(target, index, 0x124)
       end)
       -- The pack stays without an index, unread until one is written: another process may be about to index the same one.
       if not indexed then return nil, itrouble end
+    elseif land ~= nil then
+      local landing, ltrouble = land()
+      if not landing then return nil, ltrouble end
     end
     self.packs = nil
     self.pack_trouble = nil
@@ -5239,11 +5256,10 @@ local class Repository is Git.Repo
     for oid in (text or ""):gmatch("%x+") do
       set[oid] = true
     end
-    for _, oid in ipairs(kept) do
-      if set[oid] == nil then
-        drop_lock(lock)
-        return refuse("the cut at " .. oid .. " went while the fetch ran (the history was deepened, or pruned); fetch again")
-      end
+    local gone = lost_cut(set, kept)
+    if gone ~= nil then
+      drop_lock(lock)
+      return nil, gone
     end
     for _, oid in ipairs(added) do
       set[oid] = true
@@ -5502,8 +5518,8 @@ local class Repository is Git.Repo
       -- The pack is checked against the cut it makes, as a cut commit's
       -- parents may be missing, and every refusal comes before the pack is
       -- in the store. Where the cuts change, `shallow` is locked while the
-      -- pack's index is written, so `git gc` drops no cut whose commit is
-      -- about to land.
+      -- pack and its index get their names, so `git gc` drops no cut whose
+      -- commit is about to land.
       -- TODO: a process killed between the index's rename and shallow's, or
       -- a refusal of the second, leaves a commit that is uncut and lacks
       -- its parents, as in git. A fetch trusts what the store has, so the
@@ -5568,7 +5584,12 @@ local class Repository is Git.Repo
         return true
       end
       local function land(): (true) | (nil, Failure)
-        if #added == 0 and #removed == 0 and #kept == 0 then return true end
+        if #added == 0 and #removed == 0 then
+          self.shallow = nil
+          local gone = lost_cut(self:shallow_set(), kept)
+          if gone ~= nil then return nil, gone end
+          return true
+        end
         local lock, ltrouble = self:stage_shallow(added, removed, kept)
         if lock == nil then return nil, ltrouble end
         staged_cuts = lock
