@@ -388,6 +388,13 @@ local record Json
     --- [`Json.depth_limit`] (the default); a value outside that raises. A
     --- table that contains itself fails here.
     max_depth?: integer
+    --- The most values the descendant segments (`..`) after the first may
+    --- walk in all; a value under 1 raises. The first walks each value
+    --- once. One after it walks a value again for each match above it, so
+    --- in a chain of them (`$..*..*`) the work and the matches multiply,
+    --- and `select` fails past this count. Unless given, it is four times
+    --- the values that the first walked, and 100000 at the least.
+    max_walked?: integer
   end
 
   --- The stand-in for JSON `null`: pass it as `null_value` to keep a
@@ -2060,11 +2067,27 @@ local function apply(seg: Json.Segment, node: Json.Match, out: mut {Json.Match})
   return true
 end
 
+--- The least that `max_walked` is when it is not given.
+local LEAST_WALKED <const> = 100000
+
+--- The values descendant segments may walk: how many in all, and how many
+--- are left.
+local record Walk
+  most: integer
+  mut left: integer
+end
+
 --- Applies `seg` to `node` and to every value beneath it, the node
 --- before its children and an array's in order, as RFC 9535 visits
---- them; `depth` counts the levels walked, up to `limit`.
+--- them; `depth` counts the levels walked, up to `limit`, and `walk` the
+--- values.
 local function descend(seg: Json.Segment, node: Json.Match, out: mut {Json.Match}, depth: integer,
-                       limit: integer): (true) | (nil, Failure)
+                       limit: integer, walk: Walk): (true) | (nil, Failure)
+  if walk.left <= 0 then
+    return refuse("the query's descendant segments after the first walk more than " ..
+        String.counted(walk.most, "value") .. " (max_walked)")
+  end
+  walk.left = walk.left - 1
   local ok, why = apply(seg, node, out)
   if ok == nil then return nil, why end
   local t = table_of(node.value)
@@ -2077,7 +2100,7 @@ local function descend(seg: Json.Segment, node: Json.Match, out: mut {Json.Match
   if kids == nil then return mixed_at(node.steps) end
   for _, kid in ipairs(kids) do
     local walked, trouble = descend(seg, { steps = extended(node.steps, Array.at(kid.steps, 1)), value = kid.value },
-      out, depth + 1, limit)
+      out, depth + 1, limit, walk)
     if walked == nil then return nil, trouble end
   end
   return true
@@ -2088,7 +2111,7 @@ end
 --- index does not find selects nothing, and an object's members are
 --- taken in byte order of their names, as `encode` writes them. nil and
 --- a [`Failure`] for a table with mixed keys on the way, or a descendant
---- segment walking past `max_depth`.
+--- segment walking past `max_depth` or `max_walked`.
 ---
 ---     local doc = assert(Json.decode('{"a": {"id": 1}, "b": [{"id": 2}]}'))
 ---     local found = assert(Json.select(doc, assert(Json.query("$..id"))))
@@ -2099,17 +2122,28 @@ function Json.select(value: any, query: Json.Query, opts?: Json.SelectOptions): 
   if math.type(limit) ~= "integer" or limit < 1 or limit > Json.depth_limit then
     error(("json: max_depth must be an integer from 1 to %d"):format(Json.depth_limit), 2)
   end
+  local most = (opts or {}).max_walked
+  if most ~= nil and (math.type(most) ~= "integer" or most < 1) then
+    error("json: max_walked must be an integer of 1 or more", 2)
+  end
+  -- The first walk is held by the value's own size, and those after it share one count.
+  local first: Walk = { most = math.maxinteger, left = math.maxinteger }
+  local walk = first
   local nodes: {Json.Match} = { { steps = {}, value = value } }
   for _, seg in ipairs(query.segments) do
     local out: mut {Json.Match} = {}
     for _, node in ipairs(nodes) do
       if seg.descendant then
-        local ok, why = descend(seg, node, out, 0, limit)
+        local ok, why = descend(seg, node, out, 0, limit, walk)
         if ok == nil then return nil, why end
       else
         local ok, why = apply(seg, node, out)
         if ok == nil then return nil, why end
       end
+    end
+    if seg.descendant and rawequal(walk, first) then
+      local rest = most or math.max(LEAST_WALKED, 4 * (first.most - first.left))
+      walk = { most = rest, left = rest }
     end
     nodes = out
   end
