@@ -276,7 +276,7 @@ local function test_a_clean_standalone_script_lists_no_errors(tmp: string)
   assert(ran.code == 0 and ran.err == "", ran.err)
 end
 
---- What `--standalone` refuses of a project's program besides types (`package`, `_G`) is listed as `--standalone --check`
+--- What `--standalone` refuses of a project's program besides types (`package`, `_G`) is listed as `check --standalone`
 --- lists it, with the Lua still written.
 local function test_a_file_alone_lists_the_refusals_standalone_makes_of_a_project(tmp: string)
   local package_at = file(tmp, "pkg.tl", "print(package.config)\n")

@@ -299,7 +299,7 @@ a comment or a Markdown file links to what it names with `` [`x`] ``,
 `[text](target)`, or `[text][label]` and a `[label]: target` line.
 `cosmic fix` fails a link that does not resolve. it also rewrites a code
 span that names one symbol or file in full into a link, and
-`fix --check` fails on each it would rewrite. a name in backticks that
+`cosmic check` fails on each it would rewrite. a name in backticks that
 names nothing, and brackets in any other shape, are prose. so is a line
 that opens like a definition and gives a number (`[1,0,0]: -25.0`) or
 goes on in words (`[0]: the first slot`). a name with

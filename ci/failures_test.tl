@@ -8,7 +8,7 @@ local function test_pick_keeps_the_lines_that_say_what_failed_in_order_each_once
     "test: FAIL  cosmic.x_test test_one: cosmic.x_test:2: one is not two",
     "  rerun: cosmic test cosmic/x_test.tl:test_one",
     "test: PASS  cosmic.x_test test_two",
-    "fix: FAIL  ci/x.tl: the plurals check: \"2 minutes\" is a literal count",
+    "check: FAIL  ci/x.tl: the plurals check: \"2 minutes\" is a literal count",
     "core/profile.c:154:7: error: use of undeclared identifier 'O_NOFOLLOW'",
     "cosmic/y.tl:2:19: `x` is `integer`, where `string` is wanted (not_assignable): pass a string",
     "test: FAIL  cosmic.x_test test_one: cosmic.x_test:2: one is not two",
@@ -21,7 +21,7 @@ local function test_pick_keeps_the_lines_that_say_what_failed_in_order_each_once
   local picked = Failures.pick(text)
   assert(#picked == 8, table.concat(picked, "\n"))
   assert(picked[1] == "test: FAIL  cosmic.x_test test_one: cosmic.x_test:2: one is not two")
-  assert(assert(picked[2]):find("^fix: FAIL  ci/x.tl") ~= nil)
+  assert(assert(picked[2]):find("^check: FAIL  ci/x.tl") ~= nil)
   assert(assert(picked[3]):find("O_NOFOLLOW", 1, true) ~= nil)
   assert(assert(picked[4]):find("(not_assignable)", 1, true) ~= nil)
   assert(picked[5] == "core/startup.c:entry_refusal: a C function no test enters")

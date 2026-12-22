@@ -35,7 +35,7 @@ local function main(argv: {string}): integer
     local _, _ = Fs.put(2, "grade fake: " .. trouble .. "\n")
     return 2
   end
-  if argv[1] == "fix" and given.fix_refuses_journal == true then
+  if argv[1] == "check" and given.fix_refuses_journal == true then
     local journal, _ = Fs.status("JOURNAL.md")
     return if journal ~= nil and journal.exists then 1 else 0 end
   end

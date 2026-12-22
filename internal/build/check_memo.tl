@@ -1,5 +1,5 @@
 --- A memo of what a whole-tree check found in one file, so that a file that has
---- not changed costs nothing on the next run of `cosmic fix --check .`
+--- not changed costs nothing on the next run of `cosmic check .`
 --- ([`internal.build.tree_checks`]'s `lexed` and `translated`).
 ---
 --- A memo is one table of a database, [`check_memo`], in the build directory

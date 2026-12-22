@@ -84,7 +84,7 @@ end
 local function test_check_skips_an_ignored_directory(tmp: string)
   local root = project(tmp, "project", true)
   assert(Fs.write(root .. "/README.md", "Nothing here.\n"))
-  local result = run(root, { "fix", "--check" })
+  local result = run(root, { "check" })
   assert(result.ok, result.stdout)
   assert(assert(result.stdout):find("node_modules", 1, true) == nil, result.stdout)
 end
@@ -92,7 +92,7 @@ end
 local function test_without_git_node_modules_is_still_skipped(tmp: string)
   local root = project(tmp, "project", false)
   assert(Fs.write(root .. "/README.md", "Nothing here.\n"))
-  local result = run(root, { "fix", "--check" })
+  local result = run(root, { "check" })
   assert(result.ok, result.stdout)
   assert(assert(result.stdout):find("node_modules", 1, true) == nil, result.stdout)
 end

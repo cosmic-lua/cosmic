@@ -122,7 +122,7 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string): 
   end
   -- The modules the module requires are lowered one at a time, each after what it requires, and each retired once it is
   -- lowered: lowered together, as the module's own lowering would, a closure such as internal.build.lsp.session_fixture's held
-  -- 300 MB of syntax at once in each copy of a fix --check fan.
+  -- 300 MB of syntax at once in each copy of a `cosmic check` fan.
   local seen: mut {string: boolean} = {}
   local limit = TreeProgram.collected_limit()
   local function visit(name: string)
@@ -145,7 +145,7 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string): 
       -- A module retired here is garbage the collector would leave until the heap doubled (old garbage, which the
       -- generational mode's minor collections never free): collected in full once the heap is half again what was
       -- live. With no collection
-      -- here, the reading of internal.build.tree_checks.build's closure grew a fix --check copy's heap from 50 MB to 275 MB at
+      -- here, the reading of internal.build.tree_checks.build's closure grew a `cosmic check` copy's heap from 50 MB to 275 MB at
       -- once, and the copy kept those pages, half empty, to its end.
       if collectgarbage("count") > limit then
         collectgarbage("collect")

@@ -338,7 +338,7 @@ function Grader.journal(path: string): boolean, string
 end
 
 --- Puts back a journal an earlier grading, killed while it had the
---- journal set aside for `fix --check`, left in the arena. Returns
+--- journal set aside for `cosmic check`, left in the arena. Returns
 --- whether [`fix_check`] may set the journal aside: not when the aside
 --- is kept beside a new journal.
 local function put_back_journal(g: Grade, project: string): boolean
@@ -359,9 +359,9 @@ local function put_back_journal(g: Grade, project: string): boolean
   return true
 end
 
---- Runs `cosmic fix --check`, with the journal set aside when
+--- Runs `cosmic check`, with the journal set aside when
 --- `set_aside`: it is prose the task asks for, not a source the task
---- asks to have formatted, and `fix --check` holds a project's
+--- asks to have formatted, and `cosmic check` holds a project's
 --- Markdown to its link rules.
 local function fix_check(g: Grade, cosmic: string, project: string, set_aside: boolean)
   local journal = project .. "/JOURNAL.md"
@@ -371,7 +371,7 @@ local function fix_check(g: Grade, cosmic: string, project: string, set_aside: b
     local renamed, _ = Fs.rename(journal, aside)
     moved = renamed == true
   end
-  command_step(g, { cosmic, "fix", "--check" }, project)
+  command_step(g, { cosmic, "check" }, project)
   if moved then
     local back, trouble = Fs.rename(aside, journal)
     if not back then

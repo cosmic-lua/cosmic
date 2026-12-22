@@ -67,7 +67,7 @@ conflict with the parent's squash.
 - `bin/cosmic fix <changed-paths>`, then `bin/cosmic test` on the tests of
   what changed, then the full suite, `timeout 2700 bin/cosmic test`
   ([`doc/testing.md`] says how long it takes).
-- `bin/cosmic fix --check .` when the change touches what the whole-tree
+- `bin/cosmic check .` when the change touches what the whole-tree
   checks read, or a stdlib API that `ci/` or a file of
   [`ci/bootstrap-files.txt`] uses: it also checks `ci/` on the pinned
   release, from a staged copy ([`internal/build/fix/pinned_ci.tl`]). it takes 5 to 11 minutes (`timeout 2400`) where no
@@ -84,7 +84,7 @@ conflict with the parent's squash.
 - a change to C, `ci/`, the launcher, startup, the artifact format or a
   fixture: [`ci/run-local`] (`ci/run-local fixtures` to re-run edited
   fixtures), and for C the checklist in [`doc/c.md`]. a change to `ci/`
-  also needs `bin/cosmic fix --check .` at the root, which checks `ci/`
+  also needs `bin/cosmic check .` at the root, which checks `ci/`
   with this tool and with the pinned release. its `fixtures/*_test.tl`
   run only under the CI driver. run as root, [`ci/run-local`] runs the driver as an
   unprivileged user (`COSMIC_CI_LOCAL_USER`), as CI's runners are. the
@@ -124,7 +124,7 @@ line below it. [`internal/build/markers.tl`] has the rules.
   refused against the merge base, which held none of its code, and no
   file of counts exists to take a row.
 - a marker whose finding is gone is stale. `bin/cosmic fix .` removes
-  it, and `fix --check` and the tree check name it. run `fix .` after
+  it, and `cosmic check` and the tree check name it. run `fix .` after
   a change that removes findings and commit what it wrote.
 - the markers only fall. the tree check `ceilings`
   ([`internal/build/ceilings_base.tl`]) counts each file's markers of each code and
@@ -135,7 +135,7 @@ line below it. [`internal/build/markers.tl`] has the rules.
   a pull request and a train, against the merge base with
   main, where it fails when no base
   can be found (the step that finds it says why: run the job again), and
-  `bin/cosmic fix --check .` runs it locally against `git merge-base HEAD
+  `bin/cosmic check .` runs it locally against `git merge-base HEAD
   origin/main`, saying so when there is no `origin/main` (`git fetch
   origin main`) or no git checkout. a file renamed with markers loses
   them: the key is the path.
@@ -151,7 +151,7 @@ the checker starts closed.
 
 The examples a reader copies (`*_example.tl`) hold their findings by
 markers too: a marker is part of the text `cosmic docs` shows, and
-`cosmic fix --check .` refuses a finding with none and a marker whose
+`cosmic check .` refuses a finding with none and a marker whose
 finding is gone. A code block of a guide holds none, since a reader copies
 the block: a finding there is fixed, and so is one in a file under
 `ci/testdata`.
@@ -159,7 +159,7 @@ the block: a finding there is fixed, and so is one in a file under
 ## teal layout
 
 `bin/cosmic fix <paths>` lays out every Teal file it is given
-([`internal.build.fix.format`]), and `fix --check` fails on a file that is not
+([`internal.build.fix.format`]), and `cosmic check` fails on a file that is not
 laid out or that the formatter refuses (a syntax error, a layout that
 is not the same file, or one that is not a fixed point). run `fix` on
 the files you changed and commit what it wrote. the rules, which the
@@ -250,7 +250,7 @@ it is closed. train.yml builds and lands the trains, from the pull requests
 that are ready and whose checks passed ([`ci/README.md`]). a push to any other branch runs no CI: the checks above, run
 locally, are the branch's.
 
-a pull request runs two jobs. `check` runs `fix --check` of what it
+a pull request runs two jobs. `check` runs `cosmic check` of what it
 changed, with the checks spanning files over the whole tree, and the root
 caller's tests; where the change moves the driver's pin, a fixture or what
 runs them ([`ci/changed_paths.tl`]), it also runs linux-x86_64's assemble

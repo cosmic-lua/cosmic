@@ -159,6 +159,16 @@ local function test_every_tree_verb_is_listed()
   end
 end
 
+--- A hint or a removal named as a verb is would never be read.
+local function test_no_hint_or_removed_name_is_a_verb()
+  for word in pairs(verb_list.hints) do
+    assert(verb_list.verbs[word] == nil and verb_list.removed[word] == nil, word .. " is a verb, or was one")
+  end
+  for word in pairs(verb_list.removed) do
+    assert(verb_list.verbs[word] == nil, word .. " is a verb")
+  end
+end
+
 --- Each verb's `guide` names a `## ` heading of doc/guides/quickstart.md,
 --- outside a fenced block, whose section mentions `cosmic <name>`, or says
 --- why the quickstart has none ("none: <why>").

@@ -34,6 +34,7 @@ local patterns <const>: {string} = {
   "^test: FAIL  ",
   "^test: ERROR  ",
   "^fix: FAIL  ",
+  "^check: FAIL  ",
   "^error: ",
   "^[^%s:]+:%d+:%d+: error: ",
   "^[^%s:]+:%d+:%d+: fatal error: ",

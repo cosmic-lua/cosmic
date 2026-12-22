@@ -18,7 +18,7 @@
 --- A test reads its own module's closure and no more (the rule the
 --- suite's `store` declaration is kept to), so these are not tests.
 --- `cosmic fix` runs them when it covers all of cosmic's own tree
---- (`cosmic fix --check .`, which CI runs), after building the
+--- (`cosmic check .`, which CI runs), after building the
 --- projection afresh (`projection`), and each line a check returns
 --- fails the run. A `cosmic fix` of some paths does not run them, and a
 --- tree that does not build fails them all.
@@ -43,9 +43,9 @@ local fanout = require("internal.build.compile_fanout")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local help_source = require("internal.build.help_source")
-local logger = require("internal.build.logger")
 local Proc = require("cosmic.proc")
 local progress = require("internal.build.progress")
+local voice = require("internal.build.fix_voice")
 local Sqlite = require("cosmic.sqlite")
 local tree_build = require("internal.build.tree_checks.build")
 local tree_checked = require("internal.build.tree_checks.checked")
@@ -56,8 +56,6 @@ local tree_readers = require("internal.build.tree_checks.readers")
 local tree_tests = require("internal.build.tree_checks.tests")
 local build_schema = require("internal.build.schema")
 local type Build = build_schema.Build
-
-local log = logger.log
 
 local record tree_checks
   --- What `cosmic fix` keeps of a file's parse for the plurals check ([`internal.build.fix.read`]): the plurals found in one text.
@@ -281,7 +279,7 @@ end
 
 --- Says what the tree checks are doing, as a line of the run's log.
 local function tree_say(line: string)
-  log:say("fix: tree checks: " .. line)
+  voice.say("tree checks: " .. line)
 end
 
 --- When the run began, in nanoseconds of the monotonic clock, and the part of it running now.
@@ -295,7 +293,7 @@ end
 --- have run, so that a part that takes minutes is not silent.
 local function tree_begin(timing: TreeTiming, name: string)
   timing.step:next(name)
-  local _, _ = logger.summary("fix", "tree checks: " .. name .. ", " .. progress.elapsed(Clock.monotonic_ns() - timing.run_began) .. " in")
+  voice.summary("tree checks: " .. name .. ", " .. progress.elapsed(Clock.monotonic_ns() - timing.run_began) .. " in")
 end
 
 --- What the CI legs' promises say against the requirements the tree's

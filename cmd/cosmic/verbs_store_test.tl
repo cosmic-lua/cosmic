@@ -145,7 +145,7 @@ local function test_help_of_a_verb_is_that_verb_alone(tmp: string)
 end
 
 --- A chunk or file the checker refuses exits [`exit_status.uncompiled`], as
---- [`internal/build/standalone_tool_test.tl`] holds it to; the help of `--standalone --check` and `-e` says so.
+--- [`internal/build/standalone_tool_test.tl`] holds it to; the help of `--standalone` and `-e` says so.
 local function test_help_gives_the_exit_code_of_a_refused_chunk(tmp: string)
   local said = "and exits " .. tostring(exit_status.uncompiled) .. ","
   local refused = "it exits " .. tostring(exit_status.uncompiled) .. ","
@@ -231,7 +231,7 @@ local function test_help_is_a_short_index_of_every_verb(tmp: string)
   -- A usage follows the word that names its verb, or what is typed
   -- where a verb has no word of its own.
   for _, line in ipairs({ "\n  cosmic test [selector...]  ", "\n  cosmic <file.tl|-> [args]  ",
-      "\n  cosmic --standalone [--check] <file.tl> [args]\n", "\n  cosmic -e '<chunk>' [args]  ",
+      "\n  cosmic --standalone <file.tl> [args]\n", "\n  cosmic -e '<chunk>' [args]  ",
       "\n  cosmic --version  ", "\n  cosmic bom [list | licenses | cyclonedx] [file|-]\n" }) do
     assert(all:find(line, 1, true), line .. ":\n" .. all)
   end

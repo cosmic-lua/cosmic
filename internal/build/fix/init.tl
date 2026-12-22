@@ -8,10 +8,10 @@
 ---
 --- The verb takes paths to narrow it, defaults to the whole tree in the working directory, and writes what it fixes,
 --- which is the layout of Teal, the links it makes of plain code spans, the layout of C and of YAML in flow style.
---- `--check` writes nothing and reports what it would have changed, which is what a gate runs; it fails on a Teal file
+--- `cosmic check` writes nothing and reports what it would have changed, which is what a gate runs; it fails on a Teal file
 --- that is not laid out and on one the formatter refuses.
 ---
---- A second run changes nothing the first did not. CI's format-check step runs `cosmic fix --check .` over the whole
+--- A second run changes nothing the first did not. CI's format-check step runs `cosmic check .` over the whole
 --- tree.
 ---
 --- A run over the whole of cosmic's own tree (or `--changed`) also checks `ci/`, the CI driver, on the pinned release it
@@ -25,7 +25,7 @@
 --- `.c` file is then compiled to its syntax tree and held to the rules `internal.build.c` holds; a finding refuses the file and is
 --- fixed by hand. A header is held to the rules through the files that include it.
 ---
---- When it covers every Teal source of cosmic's own tree (`cosmic fix --check .`, as CI runs it), it also builds the
+--- When it covers every Teal source of cosmic's own tree (`cosmic check .`, as CI runs it), it also builds the
 --- tree's projection with the new checker and holds it to the checks only the whole tree can settle
 --- ([`internal.build.tree_checks`]), and that every public example and user-guide example compiles as shown, alone
 --- ([`internal.build.example_checks`]). A tree that does not build fails, since the checks need its projection, and a note on the
@@ -34,20 +34,21 @@
 --- markers to the merge base; a run in its `ci/` holds the files named to the plurals.
 ---
 --- `--changed` names the paths that changed since the whole tree passed
---- (`cosmic fix --check --changed $(git diff --name-only main)`): it checks only those, yet reports as a run over the whole
+--- (`cosmic check --changed $(git diff --name-only main)`): it checks only those, yet reports as a run over the whole
 --- tree would, making every check that spans files over all of it ([`fix.narrowed`]). Where a path named is part of what
 --- checks each file alone (the C rules, the readers of Teal), it covers the whole tree, and says why. A branch's CI runs it
 --- in place of the whole tree's check; main's push still runs that.
 ---
 --- In any project it also holds the links in comments and Markdown to resolving ([`internal.build.links`]): each Teal and C file it
 --- covers, and each Markdown and Zig file, whose layout it never changes. A plain code span that would link to one thing
---- is made a link ([`internal.build.links`]'s `rewrite`), and a Markdown file's definitions are rewritten to match; `--check` is
+--- is made a link ([`internal.build.links`]'s `rewrite`), and a Markdown file's definitions are rewritten to match; `cosmic check` is
 --- the dry run, and fails on one it would link. A path the tree's own `.gitignore` files ignore ([`internal.build.fix.ignored`]),
 --- and anything under a `node_modules/`, is not covered, and no link names it; where git cannot say (no git, no
 --- repository) only `node_modules/` is.
 
 local build_paths = require("internal.build.paths")
 local check_memo = require("internal.build.check_memo")
+local CheckVerb = require("cmd.cosmic.help.check")
 local Verb = require("cmd.cosmic.help.fix")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -96,6 +97,7 @@ local logger = require("internal.build.logger")
 local progress = require("internal.build.progress")
 local log = logger.log
 local plural = require("internal.build.plural")
+local voice = require("internal.build.fix_voice")
 
 --- The notices told so far. `line` is [`ignored.of`]'s and names the root, so a repository is told once, whichever layer
 --- asked, and another one (a language server holds several) is told in its turn.
@@ -105,10 +107,12 @@ local told_ignored: mut {string: boolean} = {}
 local function ignored_notice(line: string)
   if told_ignored[line] == true then return end
   told_ignored[line] = true
-  log:say("fix: " .. line)
+  voice.say(line)
 end
 
 local record fix
+  --- Runs `cosmic check` on its arguments and returns its exit status ([`cmd/cosmic/check.tl`] registers it).
+  check: function(argv: {string}): integer
   --- Runs `cosmic fix` on its arguments and returns its exit status ([`cmd/cosmic/fix.tl`] registers it).
   run: function(argv: {string}): integer
   --- [`internal.build.fix.format`]'s `format`, as [`format_text`], the way in for what is not inside `internal/build/fix/`, such as the language server's
@@ -230,7 +234,7 @@ local record fix
     --- a template has no layout.
     templates: {string}
     --- Whether `files` are every Teal source of cosmic's own tree, as
-    --- `cosmic fix --check .` covers it: only then does the run hold
+    --- `cosmic check .` covers it: only then does the run hold
     --- the tree to [`internal.build.tree_checks`]. A run of `--changed` is whole
     --- too ([`fix.narrowed`]).
     whole: boolean
@@ -621,7 +625,8 @@ end
 --- whole tree ([`fix.narrowed`]). What checks the tree as a whole -- the build, the tree checks, the links -- is not among
 --- them: such a run makes those checks over the whole tree anyway.
 local file_checks: {string} = { "internal.build.syntax_node", "internal.build.syntax_links", "internal.build.syntax_analyzer", "internal.build.flow", "internal.build.c",
-  "internal.build.fix.near", "internal.build.fix.laid", "internal.build.logger", "internal.build.tree", "cosmic.flags", "cmd.cosmic.help.fix", "cosmic.template" }
+  "internal.build.fix.near", "internal.build.fix.laid", "internal.build.logger", "internal.build.tree", "cosmic.flags", "cmd.cosmic.help.fix",
+  "cmd.cosmic.help.check", "internal.build.fix_voice", "cosmic.template" }
 
 --- `file_checks` but the C rules ([`internal.build.c`]): what a module must be reached from, beside them, to check a file
 --- other than a C file. A change to one only the C rules reach holds every C file to them and lays out no other
@@ -1152,7 +1157,7 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
   local not_built: mut {string: boolean} = {}
   local function open(): Doc.View?, string
     if not whole then
-      local rebuilt, rebuild_trouble = rebuild_here("fix")
+      local rebuilt, rebuild_trouble = rebuild_here(voice.verb)
       if not rebuilt then
         -- Opened only once the context below is made and holds this source.
         leave_why(assert(source, "the link context opened before it was made"), rebuild_trouble)
@@ -1232,7 +1237,7 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
     return said_cache
   end
   -- A module's file is its name's path, or the `init.tl` of the directory it names.
-  -- `ci/` also runs on the pinned release from a copy of it alone, whose `fix --check` refuses a link it cannot follow.
+  -- `ci/` also runs on the pinned release from a copy of it alone, whose `check` refuses a link it cannot follow.
   if own then context.apart = identity.runs_apart end
   context.refused = function(module: string): boolean
     local path = module:gsub("%.", "/")
@@ -1384,12 +1389,11 @@ end
 --- Reads the command line and the working directory into `ctx`.
 --- @return integer | nil The exit code when either is refused, else nil
 local function read_command(ctx: Fix): integer?
-  local parsed, parse_trouble = Flags.parse(ctx.argv, 2, assert(Verb.spec))
+  local parsed, parse_trouble = Flags.parse(ctx.argv, 2, assert(if ctx.checking == true then CheckVerb.spec else Verb.spec end))
   if parsed == nil then
-    log:complain("fix: " .. parse_trouble)
+    voice.complain(parse_trouble)
     return 2
   end
-  ctx.checking = parsed.set["--check"] == true
   ctx.paths = parsed.words
   ctx.changes_only = parsed.set["--changed"] == true
   ctx.rename = parsed.values["--rename"]
@@ -1409,20 +1413,16 @@ local function rename_first(ctx: Fix): integer?
   local Rename = require("internal.build.fix.rename")
   local old, new = Rename.parse(assert(ctx.rename))
   if old == nil then
-    log:complain("fix: " .. tostring(new))
+    voice.complain(tostring(new))
     return 2
   end
-  local done, trouble = Rename.run(assert(ctx.root), assert(ctx.standing).own, old, assert(new), ctx.checking == true)
+  local done, trouble = Rename.run(assert(ctx.root), assert(ctx.standing).own, old, assert(new))
   if done == nil then
-    log:complain("fix: --rename: " .. tostring(trouble))
-    return 1
-  end
-  if ctx.checking == true and done.places > 0 then
-    log:complain("fix: --rename would change " .. String.counted(done.places, "place") .. "; run it without --check")
+    voice.complain("--rename: " .. tostring(trouble))
     return 1
   end
   if #done.left > 0 then
-    log:complain("fix: --rename left " .. String.counted(#done.left, "line") .. " named above: edit them by hand")
+    voice.complain("--rename left " .. String.counted(#done.left, "line") .. " named above: edit them by hand")
     return 1
   end
   ctx.renamed = done.written
@@ -1459,20 +1459,20 @@ local function choose_files(ctx: Fix): integer?
   end
   if ctx.changes_only == true then
     if not picked.whole then
-      log:complain("fix: --changed covers only cosmic's own tree, whose checks span files")
+      voice.complain("--changed covers only cosmic's own tree, whose checks span files")
       return 2
     end
     picked = fix.narrowed(root, picked, paths, Store.databases())
     local widened = picked.widened
     local c_widened = picked.c_widened
     if widened ~= nil then
-      log:say("fix: --changed: laying out the whole tree, since " .. widened)
+      voice.say("--changed: laying out the whole tree, since " .. widened)
     elseif c_widened ~= nil then
-      log:say("fix: --changed: laying out every C file and " .. plural.count(#picked.files + #picked.flow_files,
+      voice.say("--changed: laying out every C file and " .. plural.count(#picked.files + #picked.flow_files,
         "other file") .. " of the paths named, since " .. c_widened .. "; the checks spanning files " ..
           "cover the whole tree")
     else
-      log:say("fix: --changed: laying out " .. plural.count(#picked.files + #picked.c_files +
+      voice.say("--changed: laying out " .. plural.count(#picked.files + #picked.c_files +
           #picked.flow_files, "file") .. " of the paths named; the checks spanning files " ..
           "cover the whole tree")
     end
@@ -1867,7 +1867,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
 end
 
 --- Lays out each Teal file ([`internal.build.fix.format`]), keeping what the parse of its text gives the later phases. A plain run
---- writes the layout of a file that is not laid out and lists it as changed. `--check` writes nothing and fails on the
+--- writes the layout of a file that is not laid out and lists it as changed. `cosmic check` writes nothing and fails on the
 --- files that are not laid out, naming them ([`internal.build.fix.laid`] holds what a file laid out costs a later run). A file the
 --- formatter refuses is never written, and is told with the reason: a failure of a plain run and of a check.
 --- A file the new parser does not read fails in the new parser's words, with its fix.
@@ -1896,7 +1896,7 @@ local function lay_out_teal(ctx: Fix)
 end
 
 --- The named files that are no input of the project ([`fix.Chosen`]'s `alone`), which the build never reads and so
---- [`find_unbuilt`] cannot vouch for: each is checked on its own as `cosmic --standalone --check` checks a file ([`Pipeline.lone`]),
+--- [`find_unbuilt`] cannot vouch for: each is checked on its own as `cosmic check --standalone` checks a file ([`Pipeline.lone`]),
 --- and the checker's refusal fails the run like a finding of the tree. The log says each was checked alone.
 local function check_alone(ctx: Fix)
   local named = assert(ctx.picked).alone
@@ -1926,13 +1926,13 @@ local function check_alone(ctx: Fix)
         local hint = ""
         for _, line in ipairs(made.lines) do
           if line:find("require_unknown", 1, true) then
-            hint = "\nfix: FAIL  a file checked alone sees only the cosmic modules and a sibling declaration file (`.d.tl`)"
+            hint = "\n" .. voice.verb .. ": FAIL  a file checked alone sees only the cosmic modules and a sibling declaration file (`.d.tl`)"
           end
         end
-        failures[#failures + 1] = file .. ": " .. why .. ", and refused:\nfix: FAIL  " ..
-          table.concat(made.lines, "\nfix: FAIL  ") .. hint
+        failures[#failures + 1] = file .. ": " .. why .. ", and refused:\n" .. voice.verb .. ": FAIL  " ..
+          table.concat(made.lines, "\n" .. voice.verb .. ": FAIL  ") .. hint
       else
-        log:say("fix: " .. file .. ": " .. why)
+        voice.say(file .. ": " .. why)
       end
     end
   end
@@ -1947,7 +1947,7 @@ local function find_unbuilt(ctx: Fix)
   local unbuilt: string? = nil
   local fresh = false
   if not picked.whole then
-    local built, why = rebuild.here("fix", true)
+    local built, why = rebuild.here(voice.verb, true)
     if not built then unbuilt = why end
     fresh = built and rebuild.held() == ""
     -- A build that refused only files apart from the tool (a scratch script at the root, another app) wrote the
@@ -1967,7 +1967,7 @@ local function find_unbuilt(ctx: Fix)
       if named then
         unbuilt = apart
       else
-        log:say("fix: note: the build left out files apart from the tool that it refused; this run names none of " ..
+        voice.say("note: the build left out files apart from the tool that it refused; this run names none of " ..
             "them, so it goes on without them:\n" .. apart)
       end
     end
@@ -1979,7 +1979,7 @@ end
 
 --- Where the build refused a run over some paths, writes the checker's rewrites of its errors into the Teal files named
 --- ([`internal.build.fix.rewrites`]), laid out, and builds again: a file whose errors were all mechanical builds now. Each
---- rewrite is told; `--check` writes none, and tells what it would make. A run over the whole tree leaves them to a run
+--- rewrite is told; `cosmic check` writes none, and tells what it would make. A run over the whole tree leaves them to a run
 --- that names the files: there the tree checks build it, not this.
 local function make_rewrites(ctx: Fix)
   local picked = assert(ctx.picked)
@@ -2001,10 +2001,10 @@ local function make_rewrites(ctx: Fix)
     return Format.format(text, file).text
   end)
   for _, line in ipairs(made.told) do
-    log:say("fix: " .. (if checking then "would rewrite " else "rewrote " end) .. line)
+    voice.say((if checking then "would rewrite " else "rewrote " end) .. line)
   end
   for _, line in ipairs(made.notes) do
-    log:say("fix: " .. line)
+    voice.say(line)
   end
   local failures = copied(assert(ctx.failures))
   for _, line in ipairs(made.failures) do
@@ -2034,7 +2034,7 @@ local function tell_lost_markers(ctx: Fix)
     refusal[#refusal + 1] = line
   end
   for _, line in ipairs(CeilingsBase.lost_markers(assert(ctx.root), refusal)) do
-    log:say("fix: " .. line)
+    voice.say(line)
   end
 end
 
@@ -2124,7 +2124,7 @@ local function hold_named_markers(root: string, files: {string}, findings: mut {
   for _, line in ipairs(held.lines) do
     findings[#findings + 1] = "ceilings: " .. line
   end
-  if held.note ~= "" then log:say("fix: ceilings: " .. held.note) end
+  if held.note ~= "" then voice.say("ceilings: " .. held.note) end
 end
 
 --- Each of `files` by its path under `root`, the real path with no `..` left, which is the name the whole tree's checks
@@ -2342,18 +2342,18 @@ local function say_notes(ctx: Fix)
   local findings = assert(ctx.findings)
   local own = ctx.standing ~= nil and assert(ctx.standing).own
   for _, line in ipairs(linked_out.notes) do
-    log:say("fix: note  " .. line)
+    voice.say("note  " .. line)
   end
 
   for _, line in ipairs(fix.notes(root, picked.noted or files, Store.databases(), ready)) do
     if fix.note_fails(root, line, own) then
       findings[#findings + 1] = "near: " .. line -- checked: view_written
     else
-      log:say("fix: note  " .. line)
+      voice.say("note  " .. line)
     end
   end
   if picked.whole then
-    log:say("fix: tree checks: ran over the whole tree, " .. tostring(#findings) .. " found")
+    voice.say("tree checks: ran over the whole tree, " .. tostring(#findings) .. " found")
   end
 end
 
@@ -2441,16 +2441,16 @@ local function report(ctx: Fix): integer
   end
   for _, line in ipairs(failures) do
     failed[plain(line)] = true
-    log:say("fix: FAIL  " .. ErrorRender.annotated(line, read))
+    voice.say("FAIL  " .. ErrorRender.annotated(line, read))
   end
   local unlaid_diff = ctx.unlaid_diff or {}
   for _, file in ipairs(unlaid) do
-    log:say("fix: FAIL  not laid out  " .. file)
+    voice.say("FAIL  not laid out  " .. file)
     local diff = unlaid_diff[file]
     if diff ~= nil then log:say(diff) end
   end
   for _, line in ipairs(findings) do
-    log:say("fix: FAIL  " .. ErrorRender.annotated(line, read))
+    voice.say("FAIL  " .. ErrorRender.annotated(line, read))
   end
   -- A file that does not parse is refused by its own check and by the
   -- build in the same words: the line is said once. The build's refusal
@@ -2465,19 +2465,19 @@ local function report(ctx: Fix): integer
         rest = rest .. line
       end
     end
-    if rest ~= "" then log:say("fix: FAIL  " .. ErrorRender.annotated(rest, read)) end
+    if rest ~= "" then voice.say("FAIL  " .. ErrorRender.annotated(rest, read)) end
   end
   for _, line in ipairs(broken) do
-    log:say("fix: FAIL  " .. line)
+    voice.say("FAIL  " .. line)
   end
   for _, line in ipairs(would) do
-    log:say("fix: FAIL  " .. line)
+    voice.say("FAIL  " .. line)
   end
   for _, line in ipairs(redefined) do
-    log:say("fix: FAIL  " .. line)
+    voice.say("FAIL  " .. line)
   end
   if links_unbuilt ~= nil then
-    log:say("fix: FAIL  " .. links_unbuilt)
+    voice.say("FAIL  " .. links_unbuilt)
   end
   local linked = link_only
   -- A file laid out that the build refused is not fixed: its layout is sound whatever its types (internal.build.fix.equiv), so
@@ -2491,10 +2491,10 @@ local function report(ctx: Fix): integer
   for _, file in ipairs(changed) do
     if refused[(file:gsub("^%./", ""))] == true then
       laid_refused = laid_refused + 1
-      log:say("fix: " .. (if checking == true then "would lay out  " else "laid out  " end) .. file ..
+      voice.say((if checking == true then "would lay out  " else "laid out  " end) .. file ..
           "; it does not check (above)")
     else
-      log:say("fix: " .. (if checking == true then "would fix  " else "fixed  " end) .. file ..
+      voice.say((if checking == true then "would fix  " else "fixed  " end) .. file ..
           (if linked[file] == true then " (links)" else "" end))
     end
   end
@@ -2532,20 +2532,20 @@ local function report(ctx: Fix): integer
     if links_unbuilt ~= nil then
       said[#said + 1] = "the links' build failing"
     end
-    local _, _ = logger.summary("fix", table.concat(said, ", ") .. ", " .. clock.took(ctx.started))
+    voice.summary(table.concat(said, ", ") .. ", " .. clock.took(ctx.started))
     return 1
   end
   if checking == true and #changed > 0 then
-    local _, _ = logger.summary("fix", tostring(#changed) .. " of " .. plural.count(counted, "file") .. " to fix, " ..
+    voice.summary(tostring(#changed) .. " of " .. plural.count(counted, "file") .. " to fix, " ..
         clock.took(ctx.started) .. "; `cosmic fix` rewrites them in place")
     return 1
   end
-  local _, _ = logger.summary("fix", files_said(ctx) .. ", " .. tostring(#changed) ..
+  voice.summary(files_said(ctx) .. ", " .. tostring(#changed) ..
       (if checking == true then " to fix, " else " fixed, " end) .. clock.took(ctx.started))
   return 0
 end
 
---- The key of a run of `fix --check` over the whole of cosmic's own tree ([`internal.build.fix.verdict`]), read where the run
+--- The key of a run of `check` over the whole of cosmic's own tree ([`internal.build.fix.verdict`]), read where the run
 --- starts and again where it passes; nil for any other run, or where the key cannot be read.
 local function whole_key(ctx: Fix): string?
   if ctx.checking ~= true or ctx.rename ~= nil or ctx.changes_only == true then return nil end
@@ -2584,21 +2584,23 @@ local function stages(ctx: Fix): function(name: string?)
     local now = Clock.monotonic_ns()
     local ran = running.name
     if ran ~= nil and now - running.began >= 3000000000 then
-      local _, _ = logger.summary("fix", ran .. ": " .. tostring((now - running.began) // 1000000000) .. " s")
+      voice.summary(ran .. ": " .. tostring((now - running.began) // 1000000000) .. " s")
     end
     running.name, running.began = name, now
     if name ~= nil then
-      local _, _ = logger.summary("fix", name .. ", " .. progress.elapsed(now - ctx.started) .. " in")
+      voice.summary(name .. ", " .. progress.elapsed(now - ctx.started) .. " in")
     end
   end
 end
 
---- `cosmic fix [--check] [path...]`. Each phase above does one part, in
+--- `cosmic fix [path...]`, or `cosmic check [path...]` where `checking`. Each phase above does one part, in
 --- order, and the first to return an exit code ends the run.
 --- @param argv {string} The command line, the verb at slot 1
+--- @param checking whether the run writes nothing, and fails on what a fix would write
 --- @return integer The exit code: 0 when nothing is left to fix
-local function fix_verb(argv: {string}): integer
-  local ctx: Fix = { argv = argv, started = Clock.monotonic_ns() }
+local function fix_verb(argv: {string}, checking: boolean): integer
+  voice.verb = if checking then "check" else "fix" end
+  local ctx: Fix = { argv = argv, checking = checking, started = Clock.monotonic_ns() }
   local code = read_command(ctx)
   if code ~= nil then return code end
   -- In cosmic's own tree the rules are the tree's: a tool
@@ -2609,7 +2611,7 @@ local function fix_verb(argv: {string}): integer
   -- A run over the whole tree that reads what one that passed read finds what it found ([`internal.build.fix.verdict`]).
   local key = whole_key(ctx)
   if key ~= nil and Verdict.held(verdicts_path(assert(ctx.root)), key) then
-    local _, _ = logger.summary("fix", "the whole tree, as a run that passed read it (" .. key:sub(1, 12) ..
+    voice.summary("the whole tree, as a run that passed read it (" .. key:sub(1, 12) ..
         "), 0 to fix, " .. clock.took(ctx.started) .. "; COSMIC_FIX_VERDICT=0 checks it again")
     return 0
   end
@@ -2693,11 +2695,19 @@ end
 --- ([`links.Facts`]) from its parse to the end, and rebuilds its tree
 --- meanwhile: the incremental collector traverses all of it again at
 --- each cycle, which costs a whole run more than the rest of the links.
-function fix.run(argv: {string}): integer
+local function collected(argv: {string}, checking: boolean): integer
   collectgarbage("generational")
-  local code = fix_verb(argv)
+  local code = fix_verb(argv, checking)
   collectgarbage("incremental")
   return code
+end
+
+function fix.run(argv: {string}): integer
+  return collected(argv, false)
+end
+
+function fix.check(argv: {string}): integer
+  return collected(argv, true)
 end
 
 --- [`internal.build.fix.format`]'s `format` of `source`, the contents of the file `name`.

@@ -1,4 +1,4 @@
---- What `cosmic fix --check` keeps of a run over the whole of cosmic's own tree that found nothing: the key of all it
+--- What `cosmic check` keeps of a run over the whole of cosmic's own tree that found nothing: the key of all it
 --- read, so that a run that would read the same finds the same and is not made again.
 ---
 --- A run's result is a function of what it reads, and the key holds each of those, so no change can hide behind it:

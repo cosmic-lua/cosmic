@@ -141,6 +141,9 @@ end
 --- What is wrong with `path`, a script of the checkout `root`, as the running driver reads it in the new grammar: nil
 --- where `--standalone --check` says no `file:line:column:` of a finding or a syntax error and exits 0, else what it said
 --- or why it did not run.
+-- TODO: ask `check --standalone` once ci/cosmic-driver.pin names a release that has `cosmic check`, which refuses
+-- `--standalone --check`: its lines are on stdout, each finding's after `check: FAIL  `. bin/cosmic and
+-- bin/cosmic-bootstrap spell the same check, and change with it.
 function Islands.complaint(root: string, path: string, env: {string:string}): string?
   local driver = BuildPaths.driver({}, env)
   local argv: mut {string} = {}
@@ -190,6 +193,7 @@ end
 --- that holds a copy of `ci/` and nothing of cosmic's own tree, which the release refuses), as that release lays out and
 --- checks it, or nil where it finds nothing. The driver's tests compile what they require, so a file nothing requires
 --- is reached only here.
+-- TODO: run `check` once ci/cosmic-driver.pin names a release that has it, which refuses `fix --check`.
 function Islands.project(project: string, env: {string:string}): string?
   local values: mut {string:string} = {}
   for name, value in pairs(env) do

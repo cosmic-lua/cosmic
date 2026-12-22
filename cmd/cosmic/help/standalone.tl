@@ -8,11 +8,9 @@
 --- one -- its words in `...`, `arg` and the returned function's `argv` --
 --- with a record's `main` field standing for a returned function. A run
 --- lets a name the file never uses pass.
---- `cosmic --standalone --check <file.tl>` only checks the file, as
---- a run does but refusing an unused name too, as `cosmic fix` does,
---- and never calls it: it prints the refusals and exits 4,
---- as a run of a file that does not compile does. It exits 0 when there
---- are none, and 1 when it cannot read the file.
+--- It prints the checker's refusals of a file that does not compile,
+--- and exits 4, and 1 when it cannot read the file. `cosmic check
+--- --standalone <file.tl>` checks the file and does not run it.
 --- COSMIC_STANDALONE=1 makes `cosmic <file.tl>` run so
 --- @public
 
@@ -20,10 +18,9 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "run one file with no tree around it",
-  usage = "[--check] <file.tl> [args]",
+  usage = "<file.tl> [args]",
   examples = {
     { line = "script.tl", about = "run a file alone, against the standard library" },
-    { line = "--check script.tl", about = "only check it" },
   },
 }
 

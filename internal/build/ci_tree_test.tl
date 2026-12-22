@@ -77,14 +77,14 @@ local sets_what_it_reads: {string:{string:boolean}} = {
     COSMIC_CI_PORTABLE_SUITE = true, COSMIC_CI_PRODUCTS = true, COSMIC_CI_FORMAT_CHANGED = true,
     GITHUB_OUTPUT = true, GITHUB_ENV = true,
     RUNNER_TEMP = true },
-  -- The check that the markers only fall reads the run's own variables, in the tool's `fix --check` and not in a suite's
+  -- The check that the markers only fall reads the run's own variables, in the tool's `cosmic check` and not in a suite's
   -- worker; its test gives them to the check as a table.
   ["internal/build/ceilings_base.tl"] = { COSMIC_CEILINGS_BASE = true, COSMIC_CI_BASE_SHA = true, COSMIC_CI_EVENT = true, GITHUB_EVENT_NAME = true,
     GITHUB_REF = true, GITHUB_ACTIONS = true },
-  -- A narrowed `fix --check` skips the markers in CI when CI names no base, as the tree's check would fail without one;
+  -- A narrowed `cosmic check` skips the markers in CI when CI names no base, as the tree's check would fail without one;
   -- a suite's worker, where it is unset, runs the check as a local run does.
   ["internal/build/fix/init.tl"] = { GITHUB_ACTIONS = true, COSMIC_CEILINGS_BASE = true },
-  -- A check memo names the core by its bytes on CI, in the tool's `fix --check`; a suite's worker, where it is unset,
+  -- A check memo names the core by its bytes on CI, in the tool's `cosmic check`; a suite's worker, where it is unset,
   -- names it as a local run does. Its test hands the variables in as a table; cosmic/env.tl only names it.
   ["internal/build/check_memo.tl"] = { GITHUB_ACTIONS = true },
   -- Tests of the program stand on the modules they read only off CI, in the tool's `test`; the end-to-end test unsets
@@ -180,7 +180,7 @@ local function test_the_platform_lists_name_test_modules_of_the_tree()
   end
 end
 
---- ci/strict-files.txt lists the files the running product compiles at run time with no marker to stand on. `fix --check .`
+--- ci/strict-files.txt lists the files the running product compiles at run time with no marker to stand on. `cosmic check .`
 --- passes a file with a marker; the product's run of it stops at the first finding, so a file there has no marker.
 local function strict_files(): {string}
   local files: mut {string} = {}

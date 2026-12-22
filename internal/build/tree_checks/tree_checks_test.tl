@@ -1195,7 +1195,7 @@ local function test_the_plurals_of_some_files_are_the_whole_checks_lines_for_the
 end
 
 --- The whole tree's check reads the files a run of some paths does: a module of `ci/` is held to the plurals, one under
---- its `testdata/` is not, so `cosmic fix ci/x.tl` and `cosmic fix --check .` agree on it.
+--- its `testdata/` is not, so `cosmic fix ci/x.tl` and `cosmic check .` agree on it.
 local function test_the_whole_check_holds_ci_to_the_plurals(dir: string)
   local counting = source("local n = 2", "return n .. \" rows\"")
   local db = fixture.database(dir, {
@@ -1258,7 +1258,7 @@ local function test_a_ci_module_that_requires_outside_ci_and_the_stdlib_is_named
 end
 
 --- The projection the tree checks build is the one a lookup reads ([`writer.other_code`]): in the one mode there is, it is
---- written by the code that reads it, so `cosmic docs` and the link check of `cosmic fix --check .` find the tree's own
+--- written by the code that reads it, so `cosmic docs` and the link check of `cosmic check .` find the tree's own
 --- modules in it.
 local function test_the_projection_of_the_tree_checks_is_written_by_the_code_that_reads_it(tmp: string)
   local root = tmp .. "/new"

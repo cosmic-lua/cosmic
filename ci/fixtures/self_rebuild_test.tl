@@ -687,7 +687,7 @@ local function test_self_rebuild_fix_verb(tmp: string)
   local values = Fixture.environment({ COSMIC_PORTABLE_CACHE = cache,
     COSMIC_BUILD_CACHE = seed.path })
   local outcome = Fixture.call_with_environment("fix-rebuild",
-    { program, "fix", "--check", "internal/build/clock.tl" }, tree, diagnostics, values,
+    { program, "check", "internal/build/clock.tl" }, tree, diagnostics, values,
     rebuild_timeout_ns)
   assert(outcome.result.code == 0, "fix: exit status was " ..
       tostring(outcome.result.code) .. ", want 0")
@@ -701,7 +701,7 @@ local function test_self_rebuild_fix_verb(tmp: string)
     "fix: self-rebuild did not change the artifact")
 
   local second = Fixture.call_with_environment("fix-fresh",
-    { program, "fix", "--check", "internal/build/clock.tl" }, tree, diagnostics, values)
+    { program, "check", "internal/build/clock.tl" }, tree, diagnostics, values)
   assert(second.result.code == 0, "fix: second exit status was " ..
       tostring(second.result.code) .. ", want 0")
   Fixture.contains(second.out, "step8-fix-marker")

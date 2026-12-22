@@ -27,7 +27,7 @@ end
 --- modules of a project the candidate builds, `retained_probe.tl` and `work_db_integrity.tl` as files, and
 --- `runtime_test.tl` by `cosmic test`. Each requires `cosmic.*` modules alone and is held to a build's own strictness,
 --- which a file alone is checked under ([`Pipeline.alone`]: the declarations the tool carries, and no marker), so a
---- refusal that would otherwise be met only when a leg runs it is met here; `cosmic fix --check` in `ci/` only parses
+--- refusal that would otherwise be met only when a leg runs it is met here; `cosmic check` in `ci/` only parses
 --- them. Each is read as written, and every finding of the checker is told: no marker or count holds one. A test module's
 --- unused functions are no complaint (a test runner calls them); any other file's unused locals are.
 function tree_ci.ci_testdata(root: string): {string}

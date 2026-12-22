@@ -1,5 +1,5 @@
 --- What the markers of a tree hold ([`internal.build.tree_checks.checked`]), on fixture trees of cosmic's own, built to a
---- projection as `cosmic fix --check .` builds one: a finding with no marker on its line refuses the build, and a marker
+--- projection as `cosmic check .` builds one: a finding with no marker on its line refuses the build, and a marker
 --- that holds more than its line has is told from what the compile of its module kept, or by the pass over the declaration
 --- files or the one over the programs of a `testdata/` directory. A marker in a fixture is written as `KEY .. " ..."` so
 --- that this file holds none.

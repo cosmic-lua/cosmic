@@ -60,7 +60,7 @@ local function would_link(task: string, text: string): {string}
   return said
 end
 
---- The grader runs `cosmic fix --check` in the solver's project, where
+--- The grader runs `cosmic check` in the solver's project, where
 --- TASK.md sits: once the project declares the API a task names, a plain
 --- span naming it would be linked, failing the check on text the
 --- solver never wrote. A task names its API as each list item's head,

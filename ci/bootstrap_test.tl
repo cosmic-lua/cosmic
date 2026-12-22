@@ -653,7 +653,7 @@ end
 local list_text = "# why\n  internal/build/listed.tl  # trailing\r\ninternal/build/crlf.tl\r\n  internal/build/space.tl \n# internal/build/commented.tl\ninternal/build/paths.tl\n"
 
 local refusal = "bin/cosmic-bootstrap: internal/build/unlisted.tl is not in ci/bootstrap-files.txt, so it is not type-checked " ..
-  "on the pinned release: list it there, then run `bin/cosmic fix --check .`, which checks it on the pinned release\n"
+  "on the pinned release: list it there, then run `bin/cosmic check .`, which checks it on the pinned release\n"
 
 --- A checkout at `tmp/root` whose list is `list_text` and whose files are all there, with files outside it.
 local function listed_checkout(tmp: string): string

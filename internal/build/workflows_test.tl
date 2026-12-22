@@ -2271,7 +2271,7 @@ local function test_cis_tests_run_in_the_suites_alone()
   end
   for _, s in ipairs(steps) do
     assert((s.run or ""):find("check-islands", 1, true) == nil,
-      "a step checks the bootstrap's scripts apart from the tree's format, which `fix --check` already runs on the pinned release")
+      "a step checks the bootstrap's scripts apart from the tree's format, which `cosmic check` already runs on the pinned release")
   end
   assert(step_named(steps, "run release Cosmic's native suite")["if"] == SUITE_PART,
     "the native suite runs in `check` or `product`")
@@ -2711,7 +2711,7 @@ end
 
 --- A pull request runs, in two jobs at once, linux-x86_64's native suite and the format check and root tests, as the
 --- train does, so a failure there shows before the change joins one. The format check covers the paths the
---- pull request changed since its merge base with main (`fix --check --changed`, every check spanning files over the
+--- pull request changed since its merge base with main (`cosmic check --changed`, every check spanning files over the
 --- whole tree), the markers held to that base. The suite stands on main's verdicts. No saved cache, and no other job.
 local function test_a_pull_request_runs_the_suites_and_the_light_check()
   local ci = ci_workflow()

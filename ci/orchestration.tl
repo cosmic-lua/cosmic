@@ -332,7 +332,7 @@ end
 --- the native suite's verdict rather than run the test twice, where the
 --- two give their workers the same environment ([`suite_env`]). A test
 --- module that reads the launcher or artifact without being
---- unsealed fails `cosmic fix --check .` (internal/build/tree_checks/build.tl's
+--- unsealed fails `cosmic check .` (internal/build/tree_checks/build.tl's
 --- `sealed_launch`).
 ---
 --- Nor is the checked suite's file either's (`checked`): the local
@@ -1914,16 +1914,16 @@ local function phase_sandbox(p: PlatformContext): integer
   return 0
 end
 
---- The format check's command, below: `fix --check .`, or, where
+--- The format check's command, below: `cosmic check .`, or, where
 --- COSMIC_CI_FORMAT_CHANGED names a file, one path a line, of what a pull
 --- request or a train changed since its merge base with main,
 --- which a train checked (driver.tl changed-paths, ci.yml's platform leg),
---- `fix --check --changed` of those paths, which lays out only them yet
+--- `cosmic check --changed` of those paths, which lays out only them yet
 --- makes every check spanning files over the whole tree, and lays out all
 --- of it where a path named is part of what checks each file. A file that
 --- cannot be read checks the whole tree.
 local function format_command(root: string): {string}
-  local command = { BuildPaths.directory(root) .. "/bin/cosmic", "fix", "--check" }
+  local command = { BuildPaths.directory(root) .. "/bin/cosmic", "check" }
   local listed = Env.get("COSMIC_CI_FORMAT_CHANGED") or ""
   local text: string? = nil
   if listed ~= "" then
@@ -1946,7 +1946,7 @@ local function format_command(root: string): {string}
   return command
 end
 
---- The tree's format check (`fix --check .`, which also builds and
+--- The tree's format check (`cosmic check .`, which also builds and
 --- type-checks the tree). It is the first thing assemble does, where a
 --- tree formats and type-checks the same on every platform, so the
 --- workflow runs it in a step of its own on one leg, linux-x86_64's, and
