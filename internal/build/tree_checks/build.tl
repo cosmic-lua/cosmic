@@ -2,6 +2,7 @@
 --- only where guarded, sealed programs launched alone, and the projection built afresh.
 
 local type tree_standing = require("internal.build.tree")
+local type work_schema = require("internal.build.work_schema")
 local build_paths = require("internal.build.paths")
 local Fs = require("cosmic.fs")
 local Shape = require("cosmic.shape")
@@ -365,7 +366,11 @@ end
 --- is a failure: the checks would read a projection without it.
 ---
 --- The tree is compiled with the new checker, as `cosmic test` compiles it.
-function tree_build.projection(root: string, standing: tree_standing.Standing): Build?, string
+---
+--- `read`, where given, is called with the working database once the tree is built and before another run may write it:
+--- what a compile kept beside its module is read there, since a build by another run beside this one replaces the plan.
+function tree_build.projection(root: string, standing: tree_standing.Standing,
+                               read?: function(db: work_schema.Database)): Build?, string
   local handle, open_trouble = work.open(root, nil, "fix")
   if handle == nil then
     return nil, open_trouble
@@ -381,6 +386,7 @@ function tree_build.projection(root: string, standing: tree_standing.Standing): 
   -- write again ([`internal.build.run_stamp`]).
   local stamp_key = run_stamp.key(handle.db, root, standing.own, tool, run_stamp.whole)
   if stamp_key ~= nil and run_stamp.holds(handle.dir, stamp_key, run_stamp.whole, path) then
+    if read ~= nil then read(handle.db) end
     local closed, close_trouble = work.close(handle)
     if not closed then return nil, close_trouble end
     local answered, answer_why = Sqlite.open(path, { schema = build_schema.Build })
@@ -398,6 +404,7 @@ function tree_build.projection(root: string, standing: tree_standing.Standing): 
     return nil, "the tree does not build:\n" .. refusals.text(refused, result.refusal_roots or {})
   end
   local written, write_trouble = writer.write_result(handle, path, result)
+  if written and read ~= nil then read(handle.db) end
   local signed = writer.signed()
   local made_key = if written and not writer.held() and signed.signature ~= "" and #result.left_out == 0 then
     run_stamp.key(handle.db, root, standing.own, tool, run_stamp.whole, signed.links) else nil end

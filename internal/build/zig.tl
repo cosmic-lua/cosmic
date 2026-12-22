@@ -686,7 +686,11 @@ end
 
 --- The environment `zig build` runs in: `environment`, with
 --- ZIG_GLOBAL_CACHE_DIR `shared` whatever the caller set, so every
---- build of every checkout shares it, and ZIG_DEBUG_CMD set.
+--- build of every checkout shares it, COSMIC_ZIG_PROGRAM naming
+--- `program`, the zig that runs, and ZIG_DEBUG_CMD set.
+---
+--- build.zig's `zigCommand` starts `program` from the variable, so that
+--- no step's cache key holds the path.
 ---
 --- zig compiles the maker that runs `zig build` for the host's own CPU
 --- model, ReleaseSafe unless ZIG_DEBUG_CMD is set at all, any value
@@ -698,13 +702,14 @@ end
 --- `debug:` lines (a configuration cache hit, say) on standard error.
 --- It is 89 MB, so CI's prune drops it before a save
 --- (ci/zig_prune.tl).
-function Zig.build_environment(shared: string,
+function Zig.build_environment(shared: string, program: string,
                                environment: {string:string}): {string:string}
   local out: mut {string:string} = {}
   for name, value in pairs(environment) do
     out[name] = value
   end
   out["ZIG_GLOBAL_CACHE_DIR"] = shared
+  out["COSMIC_ZIG_PROGRAM"] = program
   out["ZIG_DEBUG_CMD"] = "1"
   return out
 end
@@ -1398,7 +1403,8 @@ function Zig.enter(argv: {string}, script: string): integer
     -- The vendored trees are patched once the snapshot is taken, so a
     -- vendored file edited while they are is caught as any source is.
     local function build(env?: {string:string}): integer
-      local zig_env = Zig.build_environment(shared, env or environment)
+      local whole, _ = Fs.absolute(program)
+      local zig_env = Zig.build_environment(shared, whole or program, env or environment)
       return Zig.watched_build(root, function(): {string}?
         local manifest, patch_trouble = patch(root, project)
         if manifest == nil then

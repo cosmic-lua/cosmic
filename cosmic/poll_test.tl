@@ -7,6 +7,9 @@ local sys = require("cosmic.sys")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Test = require("cosmic.test")
+local Waits = require("internal.cosmic.waits")
+
+local owned = assert(Waits.owned, "cosmic.poll sets owned as it loads")
 
 --- A wait's failure in the words it once returned: "" for none.
 local function words(why?: Failure): string
@@ -1945,6 +1948,166 @@ local function test_clock_sleep_in_a_task_takes_a_span_longer_than_a_delay_does(
     local _, _ = task:join()
   end)
   assert(why_ended == "cancelled", why_ended)
+end
+
+--- A descriptor whose owner says of its close stays in the run's epoll set between waits: a file that takes its number
+--- after it closed, a copy of the old one still open, is watched as itself by the next wait, whoever's that is.
+local function test_an_owned_descriptors_number_taken_by_another_file_is_the_new_file()
+  for _, says in ipairs({ true, false }) do
+    local first = assert(sys.pipe())
+    local copy = assert(sys.dup(first.reader))
+    local number = first.reader
+    local taken: boolean = false
+    local others: mut {integer} = {}
+    Poll.run(function()
+      assert(sys.write(first.writer, "x") == 1)
+      assert(owned(number, sys.POLLIN, Clock.seconds(5)))
+      assert(sys.read(number, 1) == "x")
+      -- The owner either calls Poll.closing or leaves the close for the core to note.
+      if says then Poll.closing(number) end
+      local _, _ = sys.close(number)
+      local second = assert(sys.pipe())
+      others[#others + 1] = second.reader
+      others[#others + 1] = second.writer
+      taken = second.reader == number
+      local writer = Poll.spawn(function()
+        assert(Clock.sleep(Clock.ms(5)))
+        assert(sys.write(second.writer, "y") == 1)
+      end)
+      assert(Poll.readable(second.reader, Clock.seconds(5)))
+      assert(writer:join())
+    end)
+    for _, fd in ipairs({ copy, first.writer, others[1]!, others[2]! }) do
+      local _, _ = sys.close(fd)
+    end
+    if not taken then Test.skip("the new pipe took another number") end
+  end
+end
+
+--- An owned descriptor stays in the run's epoll set once its wait ends, and leaves it as its owner says it closes,
+--- though a copy keeps its file open: seen by adding it again to the set, on the number the run's instance takes.
+local function test_an_owned_descriptor_stays_in_the_set_until_its_owner_closes_it()
+  local high = 256
+  local _, _, unopened = sys.fd_flags(high)
+  if unopened == nil then Test.skip("descriptor 256 is open already") end
+  local probe, _, none = sys.epoll_create()
+  if probe == nil then Test.skip("no epoll here: errno " .. tostring(none)) end
+  local _, _ = sys.close(probe!)
+  if probe ~= high then Test.skip("an epoll instance is not given descriptor 256") end
+  local a = assert(sys.pipe())
+  local kept, left: boolean?, boolean? = nil, nil
+  Poll.run(function()
+    assert(sys.write(a.writer, "x") == 1)
+    assert(owned(a.reader, sys.POLLIN, Clock.seconds(5)))
+    local added, _, _ = sys.epoll_ctl(high, "add", a.reader, sys.POLLIN, 0)
+    kept = not added
+    Poll.closing(a.reader)
+    local again, _, _ = sys.epoll_ctl(high, "add", a.reader, sys.POLLIN, 0)
+    left = again
+  end)
+  local _, _ = sys.close(a.reader)
+  local _, _ = sys.close(a.writer)
+  assert(kept == true, "the set holds it between waits")
+  assert(left == true, "the set lets it go as it closes")
+end
+
+--- A wait no event ended leaves nothing in the set, which may hold another file under the number: the next wait adds the
+--- descriptor afresh.
+local function test_an_owned_descriptor_whose_wait_ran_out_leaves_the_set()
+  local high = 256
+  local _, _, unopened = sys.fd_flags(high)
+  if unopened == nil then Test.skip("descriptor 256 is open already") end
+  local probe, _, none = sys.epoll_create()
+  if probe == nil then Test.skip("no epoll here: errno " .. tostring(none)) end
+  local _, _ = sys.close(probe!)
+  if probe ~= high then Test.skip("an epoll instance is not given descriptor 256") end
+  local a = assert(sys.pipe())
+  local left: boolean? = nil
+  Poll.run(function()
+    assert(not owned(a.reader, sys.POLLIN, Clock.ms(5)))
+    local added, _, _ = sys.epoll_ctl(high, "add", a.reader, sys.POLLIN, 0)
+    left = added
+  end)
+  local _, _ = sys.close(a.reader)
+  local _, _ = sys.close(a.writer)
+  assert(left == true, "the set lets it go as its wait runs out")
+end
+
+--- What comes on an owned descriptor while nothing waits on it neither keeps the run from sleeping nor is lost to the
+--- next wait.
+local function test_an_owned_descriptor_ready_between_waits_wakes_the_next_one()
+  local a = assert(sys.pipe())
+  local spent = 0
+  Poll.run(function()
+    assert(sys.write(a.writer, "x") == 1)
+    assert(owned(a.reader, sys.POLLIN, Clock.seconds(5)))
+    -- Unread, it stays ready through this sleep.
+    local before = Clock.cpu_ns()
+    assert(Clock.sleep(Clock.ms(300)))
+    spent = Clock.cpu_ns() - before
+    assert(owned(a.reader, sys.POLLIN, Clock.seconds(5)))
+    assert(owned(a.reader, sys.POLLIN | sys.POLLOUT, Clock.seconds(5)))
+    assert(sys.read(a.reader, 1) == "x")
+    assert(not owned(a.reader, sys.POLLIN, Clock.ms(5)))
+    assert(sys.write(a.writer, "y") == 1)
+    assert(owned(a.reader, sys.POLLIN, Clock.seconds(5)))
+  end)
+  local _, _ = sys.close(a.reader)
+  local _, _ = sys.close(a.writer)
+  assert(spent < Clock.ms(150), "the run spent " .. tostring(spent) .. " ns of CPU asleep")
+end
+
+--- A [`Poll.Waiters`] outlives the run its waits are made in, wakes every wait, and fails as it says it does.
+local function test_waiters_belong_to_no_run()
+  local waiters = Poll.waiters("no task to wait in")
+  local ok, why = waiters:wait(Clock.ms(1))
+  assert(not ok and words(why) == "no task to wait in", words(why))
+  waiters:wake()
+  for _ = 1, 2 do
+    local woken = 0
+    Poll.run(function()
+      local tasks: mut {Poll.Task} = {}
+      for i = 1, 3 do
+        tasks[i] = Poll.spawn(function()
+          if waiters:wait(Clock.seconds(5)) then woken = woken + 1 end
+        end)
+      end
+      assert(Clock.sleep(0))
+      waiters:wake()
+      for _, task in ipairs(tasks) do
+        assert(task:join())
+      end
+      local none, late = waiters:wait(0)
+      assert(not none and words(late) == Poll.TIMEOUT)
+      none, late = waiters:wait(Clock.ms(1))
+      assert(not none and words(late) == Poll.TIMEOUT)
+    end)
+    assert(woken == 3, tostring(woken))
+  end
+end
+
+--- Two tasks pass a byte back and forth, each waiting for it with a deadline: the cost of a wait on one descriptor.
+local function bench_a_byte_passed_between_two_tasks(b: Bench.B)
+  local there, back = assert(sys.pipe()), assert(sys.pipe())
+  Poll.run(function()
+    local n = b.n
+    local other = Poll.spawn(function()
+      for _ = 1, n do
+        assert(owned(there.reader, sys.POLLIN, Clock.seconds(30)))
+        assert(sys.read(there.reader, 1))
+        assert(sys.write(back.writer, "x"))
+      end
+    end)
+    for _ = 1, n do
+      assert(sys.write(there.writer, "x"))
+      assert(owned(back.reader, sys.POLLIN, Clock.seconds(30)))
+      assert(sys.read(back.reader, 1))
+    end
+    assert(other:join())
+  end)
+  for _, fd in ipairs({ there.reader, there.writer, back.reader, back.writer }) do
+    local _, _ = sys.close(fd)
+  end
 end
 
 --- 2,000 tasks each wait on one notifier with its own timeout, which the run keeps in its timer heap, and are

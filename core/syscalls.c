@@ -1172,6 +1172,10 @@ COSMIC_SYSCALL(epoll_closed, 0) {
     lua_pushboolean(L, 0);
     return 1;
   }
+  if (closed_count == 0) {
+    lua_pushboolean(L, 1);
+    return 1;
+  }
   lua_createtable(L, closed_count, 0);
   for (int i = 0; i < closed_count; i++) {
     lua_pushinteger(L, closed_numbers[i]);

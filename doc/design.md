@@ -223,7 +223,9 @@ null-argument and `_FORTIFY_SOURCE` checks, which musl's lack. a
 header the checked build force-includes would recover them.
 
 `bin/zig build sanitized` boots with that core and embeds it in the
-build directory's `sanitized/bin/cosmic`. the scheduled
+build directory's `sanitized/bin/cosmic`, beside the release cores a
+boot would carry: the host's alone, or every one under
+`-Dboot-cores=all`, which CI passes. the scheduled
 runs, a manual run and main's push build that checked artifact on every platform
 leg, and verify its embedded core bytes. a train does both on
 linux-x86_64 alone. on all these runs, the `checked` job on linux-x86_64's host runs the
@@ -1664,7 +1666,8 @@ secrets over the same table.
 
 the TLS client under [`cosmic.http`] (TLS 1.3, and 1.2 with
 `classical`) is curl's OpenSSL
-backend over AWS-LC, with c-ares for DNS. [`cosmic.net`]'s TLS client
+backend over AWS-LC, with c-ares for DNS; a request with `dial` or
+`version = "2"` uses [`cosmic.net`]'s. [`cosmic.net`]'s TLS client
 and server use libssl directly ([`core/tls.c`]), with session tickets
 and the session cache off, so no session resumes. this is chosen, not
 left over. measured with a P-256 certificate and X25519MLKEM768, a
