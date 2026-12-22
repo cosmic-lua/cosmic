@@ -41,7 +41,7 @@ local function left_is_ended(tmp: string, mode: string)
     policy = { grants = { { profile = "programs" }, { calls = "fork" }, { path = state, letters = "rwc" } } },
   } } }))
   assert(Fs.write(base .. "/mcp.json", config))
-  local code = "local Host = require(\"cosmic.agent.host\")\nlocal ok = pcall(Host.tools, \"left\")\nprint(ok)\n"
+  local code = "local Host = require(\"cosmic.agent.host\")\nlocal _, why = pcall(Host.tools, \"left\")\nprint(tostring(why))\n"
   local replies: {Json.Value} = {
     { content = { { type = "tool_use", id = "t1", name = "run", input = { code = code } } }, stop_reason = "tool_use" },
     agent_fixture.text_reply("done") }
