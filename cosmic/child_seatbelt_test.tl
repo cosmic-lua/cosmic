@@ -10,6 +10,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
 local PolicyJson = require("cosmic.policy")
 local Sandbox = require("cosmic.sandbox")
@@ -17,6 +18,8 @@ local Seatbelt = require("cosmic.sandbox.seatbelt")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local SeatbeltFixture = require("internal.build.seatbelt_fixture")
+-- The main of the fake a case starts, in this test's closure.
+local _ = require("internal.build.seatbelt_fake")
 
 --- The system's own paths, which the child's program, its loader and its
 --- libraries are read and run from, and the temporary directory.
@@ -512,14 +515,12 @@ local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
   assert(Fs.mkdirs(work))
   local real = assert(Fs.absolute(work))
   local pidfile = real .. "/escapee.pid"
+  local program = assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake"))))
   local policy: Sandbox.Policy = { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
-    { path = real, letters = "rwc" }, mark.grant } }
+    { path = real, letters = "rwc" }, { path = program, letters = "rx" }, mark.grant } }
   -- The run's end kills its group, so the parent waits for the child to
   -- leave it (the pid file is renamed in place after setsid).
-  local script = "use POSIX; if (fork) { select(undef, undef, undef, 0.02) until -s $ARGV[0]; exit }" ..
-    " POSIX::setsid(); open F, '>', \"$ARGV[0].new\"; print F $$; close F;" ..
-    " rename \"$ARGV[0].new\", $ARGV[0]; sleep 120"
-  local result = run({ "/usr/bin/perl", "-e", script, pidfile }, policy)
+  local result = run({ program, "leave", program, pidfile }, policy)
   expect(result.ok, result)
   local escapee: integer? = nil
   local deadline = Clock.monotonic_ns() + Clock.seconds(10)

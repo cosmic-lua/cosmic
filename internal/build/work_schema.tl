@@ -502,16 +502,17 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- rest, so a file no test declares any more goes.
 ---
 --- `test_runs`/`coverage`/`hits_by_test` are real history instead:
---- one snapshot per `cosmic test` invocation, each run identified by
---- its own start time in nanoseconds (`ran_at_ns`), the convention
---- `runs.ran_at_ns` uses. This database never ships, but its growth is
+--- one snapshot per `cosmic test` invocation, but for one whose tests
+--- all stood where the newest snapshot holds what it would write, each
+--- run identified by its own start time in nanoseconds (`ran_at_ns`),
+--- the convention `runs.ran_at_ns` uses. This database never ships, but its growth is
 --- still bounded: [`internal.build.test`]'s `prune_history`
 --- runs in the same transaction as every write here and keeps
 --- `coverage` to the newest `kept_snapshots` runs, `hits_by_test`
 --- to what a standing verdict still credits, and `test_runs` to what
 --- either of those still references.
 ---
---- `test_runs` holds one row per `cosmic test` invocation, so a run's
+--- `test_runs` holds one row per snapshot, so a run's
 --- own `ran_at_ns` can be confirmed to exist (or listed, or joined
 --- against) without inspecting `coverage` itself.
 ---

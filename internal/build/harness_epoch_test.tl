@@ -79,14 +79,11 @@ end
 --- holds no token twice. So a bump that moves the count alone fails,
 --- whether or not it retires the token it keeps.
 ---
---- TODO: hold a conflict's resolution to a fresh token, which nothing
---- here can: a merge that keeps one side's `epoch` line, with the token
---- both sides retired, passes, and the merged tree stands on the
---- verdicts that side earned without the other's change. Enforcing it
---- needs what a tree alone does not say -- the tokens other branches
---- hold: have what stacks a train refuse a change whose `epoch` token its base
---- did not hold but another open pull request's head does, once it
---- reads open pull requests.
+--- A merge that keeps one side's `epoch` line, with the token both sides
+--- retired, passes here, and stands on the verdicts that side earned
+--- without the other's change. A tree alone does not say that it did: a
+--- train reads the branch's own bumps beside main's, and puts such a
+--- change off (ci/train.tl's `epoch_kept`).
 local function epoch_trouble(epoch: string, retired: {string}): string?
   local seen: mut {string:boolean} = {}
   for _, token in ipairs(retired) do
