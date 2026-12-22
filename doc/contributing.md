@@ -70,9 +70,13 @@ conflict with the parent's squash.
 - `bin/cosmic check .` when the change touches what the whole-tree
   checks read, or a stdlib API that `ci/` or a file of
   [`ci/bootstrap-files.txt`] uses: it also checks `ci/` on the pinned
-  release, from a staged copy ([`internal/build/fix/pinned_ci.tl`]). it takes 5 to 11 minutes (`timeout 2400`) where no
-  checkout of the host has checked the tree's files with the same
-  checking code, and about 3 where one has: what a check found of a file
+  release, from a staged copy ([`internal/build/fix/pinned_ci.tl`]). in a
+  fresh checkout it takes 1 to 2 minutes: a file, and the code that checks
+  it, that are as they were at the merge base with `origin/main` are taken
+  to have passed in CI, so its Teal layout and its C analysis are not run
+  again ([`internal/build/landed.tl`]). where the checking code, the
+  compiler or what the core declares changed, it is 3 to 11 minutes (`timeout 2400`). with `COSMIC_CORE_SALT=bytes` it takes
+  no verdict from main, as in CI. what a check found of a file
   is kept by the file's content, and the checkouts whose `cosmic fix`
   is the same bytecode on a core of the same declarations (on CI, the same core) share it
   ([`internal/build/check_memo.tl`]). it says which of its checks it is on.
@@ -435,6 +439,7 @@ the tool named can be older than the tree's generator.
 [`internal/build/ceilings_base.tl`]: ../internal/build/ceilings_base.tl
 [`internal/build/check_memo.tl`]: ../internal/build/check_memo.tl
 [`internal/build/fix/pinned_ci.tl`]: ../internal/build/fix/pinned_ci.tl
+[`internal/build/landed.tl`]: ../internal/build/landed.tl
 [`internal/build/markers.tl`]: ../internal/build/markers.tl
 [`internal/build/paths.tl`]: ../internal/build/paths.tl
 [`internal/build/seed.tl`]: ../internal/build/seed.tl
