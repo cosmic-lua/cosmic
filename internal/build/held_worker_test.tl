@@ -9,7 +9,6 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fake = require("cosmic.fake")
 local Fs = require("cosmic.fs")
-local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 -- Required, so the fake's main is of this test's closure.
 local _fake = require("internal.build.confine_fake")
@@ -31,20 +30,24 @@ local function said(name: string, ran: confine.Ran): string
   return name .. "=" .. tostring(ran.produced)
 end
 
---- A start in a root, or with a /proc, of its own of the fake that is its first word: through a policy, as a test's program makes one, in a
+--- A start in a root, or with a /proc, of its own of the fake that is its first word: through a policy (and with
+--- a policy's sandbox for the /proc), as a test's program makes one, in a
 --- call that passes over the refusal; and raw, which no stand-in wraps, as a program the worker runs makes one.
 test_child.register("held", function(args: {string}): integer
   local probe, tmp = args[1], args[2]
   if probe == nil or tmp == nil then return 2 end
-  local isolates: {string:{Sandbox.Isolate}} = { file = { "file" }, proc = { "proc" } }
-  for name, isolate in pairs(isolates) do
-    print(said(name, confine.call(function(...: any): any...
-      local ran, _ = Child.run({ probe, "exit", "0" }, { timeout_ns = Child.FOREVER, cwd = tmp,
-        policy = { isolate = isolate, grants = { { path = tmp, letters = "rx" } } } })
-      assert(ran == nil, "a process started in a root of its own")
-    end, nil, { tmp })))
-  end
   local process = require("internal.cosmic.process")
+  print(said("policy", confine.call(function(...: any): any...
+    local ran, _ = Child.run({ probe, "exit", "0" }, { timeout_ns = Child.FOREVER, cwd = tmp,
+      policy = { isolate = { "file" }, grants = { { path = tmp, letters = "r" } } } })
+    assert(ran == nil, "a process started in a root of its own")
+  end, nil, { tmp })))
+  -- The sandbox a policy that isolates "proc" alone starts with, past the checks of its grants, which a root caller's
+  -- fails first here: its user may not search the test's directory.
+  print(said("proc", confine.call(function(...: any): any...
+    local started, _ = process.spawn({ path = probe, argv = { probe, "exit", "0" }, cwd = "/", sandbox = { proc = true } })
+    assert(started == nil, "a process started with a /proc of its own")
+  end, nil, { tmp })))
   local pid, trouble, _ = process.spawn({ path = probe, argv = { probe, "exit", "0" }, cwd = "/",
     sandbox = { unveil = root_fixture.of{ reads = { probe } }, offline = true } })
   if pid ~= nil then local _, _ = process.waitpid(pid, false) end
@@ -64,7 +67,7 @@ local function refused_in(tmp: string, module: string)
   assert(result.code == 0, text)
   local refused = probe .. " cannot start in a root of its own: " .. module .. "'s worker is held by a Landlock " ..
     "ruleset, under which the kernel refuses every mount; declare the grant { calls = \"nest\" } in its Test.policy"
-  for _, name in ipairs({ "file", "proc", "raw" }) do
+  for _, name in ipairs({ "policy", "proc", "raw" }) do
     local line = ("\n" .. text):match("\n" .. name .. "=([^\n]*)")
     assert(line == refused, name .. ": " .. text)
   end

@@ -47,9 +47,9 @@ end
   assert(session:close())
 end
 
---- What holds a server reaches its start ([`Client.spawn`] copies the options): each of these is refused by
+--- A policy, layers, credentials and routes reach the server's start ([`Client.spawn`] copies the options): each of these is refused by
 --- [`Child.start`] for what it alone sees, before anything starts.
-local function test_a_spawn_drops_no_option_that_holds_its_server()
+local function test_a_spawn_passes_on_what_holds_its_server()
   local forever = Child.FOREVER
   local function dial(_: string, _: integer, _: integer): (nil, Failure)
     return nil, Failure.new("not dialed")
@@ -66,6 +66,17 @@ local function test_a_spawn_drops_no_option_that_holds_its_server()
     end)
     assert(not ok, said .. ": the server's start took it")
     assert(tostring(why):find("child: ", 1, true) ~= nil and tostring(why):find(said, 1, true) ~= nil, tostring(why))
+  end
+end
+
+--- A stderr that would mix with the protocol, or that no one could read, is refused.
+local function test_a_spawn_refuses_a_stderr_the_session_cannot_have()
+  local refused: {Child.Stderr} = { "stdout", "stream" }
+  for _, stderr in ipairs(refused) do
+    local ok, why = pcall(function()
+      local _, _ = Client.spawn({ "/bin/true" }, { timeout_ns = Child.FOREVER, stderr = stderr })
+    end)
+    assert(not ok and tostring(why):find("mcp: spawn: opts.stderr", 1, true) ~= nil, tostring(why))
   end
 end
 

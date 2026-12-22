@@ -282,8 +282,9 @@ end
 --- as they are: no test runs (`cosmic check`), a sandboxed worker holds them
 --- with itself, or this host lacks what a policy needs (Landlock, user
 --- namespaces, a /proc of its own, and a root caller's right to map another
---- user). internal/build/c/rules_test.tl skips for the last, naming `nest`, which fails the
---- run of a CI leg that promises it.
+--- user). internal/build/c/rules_test.tl skips where one ran so, naming
+--- `nest`, which fails the run of a CI leg that promises it. A policy the host refuses for
+--- anything else (root without CAP_SYS_ADMIN) fails the compile.
 -- TODO: hold the compilers of `cosmic check` too, which run on every
 -- machine that checks the tree, once their start's cost is measured.
 local function compiler_policy(reads: {string}, writes: {string}, env: {string:string}): Sandbox.Policy?

@@ -1003,7 +1003,7 @@ end
 
 --- Starts the server `argv` as [`Child.start`] does, with `opts`, its
 --- stdin and stdout the session's ([`McpClient.stdio`]), and its stderr
---- where `opts.stderr` says. Closing the session closes the server's
+--- where `opts.stderr` says, which may not be "stdout" or "stream". Closing the session closes the server's
 --- stdin and waits for it to exit, ending it where it does not within
 --- 5 seconds. `opts.stdin` and `opts.stdout` are this function's and
 --- must be nil, and so must `opts.input`; `opts.policy` holds the server
@@ -1011,6 +1011,10 @@ end
 function McpClient.spawn(argv: {string}, opts: Child.Options, client_opts?: McpClient.Options): (McpClient.Session) | (nil, Failure)
   if opts.stdin ~= nil or opts.stdout ~= nil or opts.input ~= nil then
     error("mcp: spawn: opts.stdin, opts.stdout and opts.input are the session's; leave them nil", 2)
+  end
+  if opts.stderr == "stdout" or opts.stderr == "stream" then
+    error("mcp: spawn: opts.stderr of \"stdout\" would mix with the session's messages, and one of \"stream\" has no " ..
+        "reader: use \"inherit\", \"null\", \"capture\" or a descriptor", 2)
   end
   local given: Child.Options = {
     env = opts.env, cwd = opts.cwd, stdin = "stream", stdout = "stream", stderr = opts.stderr, fds = opts.fds,

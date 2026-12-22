@@ -796,9 +796,9 @@ local function test_a_compiler_reads_no_path_it_was_not_given(tmp: string)
   local sandboxed = root == "/tree"
   local outcome = only_outcome(c.check(root, { "case.c" }, tmp))
   local trouble = outcome.trouble
-  local not_found = outcome.findings == nil and trouble ~= nil and
-    trouble:find("AGENTS.md' file not found", 1, true) ~= nil
-  if not sandboxed and not not_found then
+  -- Read, it is no C, and the compiler reports an error on a line of it.
+  local was_read = trouble ~= nil and trouble:find("AGENTS%.md:%d+:%d+: ") ~= nil
+  if not sandboxed and was_read then
     -- The kernel could confine none: the compiler read what it found,
     -- which, not being C, it reports errors for rather than findings.
     Test.skip("a compiler ran unconfined, and read " .. root .. "/AGENTS.md", "nest")
