@@ -177,8 +177,8 @@ local function add_held(process: string, pid: integer, into: mut {retire.Holder}
   end
 end
 
---- A name as lsof(8) prints it, back as it is: a byte it takes for unprintable is `\x` and two hex digits, or a letter
---- after a backslash, which is itself two.
+--- A name as lsof(8) prints it, back as it is but for its control bytes ([`retire.of_lsof`]): another byte it takes for
+--- unprintable is `\x` and two hex digits, or a letter after a backslash, and a backslash is two.
 local function unescaped(name: string): string
   local letters: {string:string} = { b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
   local out: mut {string} = {}
@@ -226,7 +226,7 @@ function retire.of_lsof(text: string, own: integer): {retire.Holder}?
         local path = unescaped(value)
         out[#out + 1] = { pid = pid, path = path, dev = dev, ino = ino }
         -- A control byte is printed as `^` and the character 64 past it, the same as those two characters: held by both.
-        local control = path:gsub("%^([@-_?])", function(letter: string): string
+        local control = path:gsub("%^([@-_])", function(letter: string): string
           return string.char((letter:byte() or 0) ~ 64)
         end)
         if control ~= path then out[#out + 1] = { pid = pid, path = control } end

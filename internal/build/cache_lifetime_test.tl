@@ -96,9 +96,14 @@ local function test_a_directory_a_process_holds_stays(tmp: string)
   local base = base_of(tmp)
   local own = made(base, "own", 0)
   local held, free = made(base, "held", 90), made(base, "free", 90)
+  -- One a pass that died set aside, which a process still has open.
+  local aside = made(base, "aside", 90) .. ".pruning-99999"
+  assert(Fs.rename(aside:sub(1, -15), aside))
   assert(Fs.mkdirs(tmp .. "/proc/7/fd"))
   assert(sys.symlink(assert(sys.realpath(held)) .. "/build.db", tmp .. "/proc/7/fd/3"))
+  assert(sys.symlink(assert(sys.realpath(aside)) .. "/build.db", tmp .. "/proc/7/fd/4"))
   local report = cache_lifetime.prune(own, nil, nil, nil, tmp .. "/proc")
+  assert(exists(aside .. "/build.db"), "one set aside went")
   assert(#report.busy == 1 and report.busy[1] == held and exists(held .. "/build.db"))
   assert(#report.removed == 1 and report.removed[1] == free)
 end

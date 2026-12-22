@@ -236,14 +236,16 @@ end
 
 --- A directory set aside by a pass that ended before it removed it:
 --- removed if its record of use is stale, names a checkout that is gone,
---- or is missing (a removal that began takes it first), as the pass
---- would have.
-local function sweep(base: string, name: string, now: integer, report: cache_lifetime.Report)
+--- or is missing (a removal that began takes it first), and no process
+--- holds it, as the pass would have.
+local function sweep(base: string, name: string, now: integer, asker: retire.Asker, report: cache_lifetime.Report)
   local path = base .. "/" .. name
   local st = look(path)
   if st == nil or st.kind ~= "dir" or st.uid ~= sys.getuid() then return end
   local used = build_paths.under(path).used
   if age(used, now) ~= "missing" and not expired(used, name:sub(1, 64), now) then return end
+  local holders = retire.held(asker)
+  if holders == nil or retire.holder_of(path, holders) ~= nil then return end
   local gone, gone_why = Fs.remove_tree(path)
   if gone then
     report.removed[#report.removed + 1] = path
@@ -344,7 +346,7 @@ function cache_lifetime.prune(own: string, now?: integer, budget?: integer, view
     if named(name) and name ~= own_name then
       consider(base, name, now, asker, report)
     elseif aside ~= nil and named(aside.name) then
-      sweep(base, name, now, report)
+      sweep(base, name, now, asker, report)
     end
   end
   if finished then

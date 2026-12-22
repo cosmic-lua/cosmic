@@ -457,6 +457,13 @@ local function set_tree_aside(path: string, asker: retire.Asker, into: Removal):
   if not there(path) or unsafe_parent(Fs.dirname(path)) ~= "" or unsafe(path) ~= "" then
     return set_aside(path, into)
   end
+  local holders = retire.held(asker)
+  local pid = if holders ~= nil then retire.holder_of(path, holders) else nil end
+  if pid ~= nil then
+    local why = path .. ": the running process " .. tostring(pid) .. " uses it, so it stays"
+    into.troubles[#into.troubles + 1] = why
+    return false
+  end
   local lock, lock_why = rebuild_lock.claim(path)
   if lock == nil then
     if there(path) then
@@ -466,13 +473,6 @@ local function set_tree_aside(path: string, asker: retire.Asker, into: Removal):
     return not there(path)
   end
   local _held <close> = lock
-  local holders = retire.held(asker)
-  local pid = if holders ~= nil then retire.holder_of(path, holders) else nil end
-  if pid ~= nil then
-    local why = path .. ": the running process " .. tostring(pid) .. " uses it, so it stays"
-    into.troubles[#into.troubles + 1] = why
-    return false
-  end
   return set_aside(path, into)
 end
 
