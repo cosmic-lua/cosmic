@@ -40,8 +40,8 @@
 --- A bundle stands for the tree's own compile where every input of the
 --- libraries' compiles is the same ([`VendorLibs.key`]): the patched
 --- vendor trees, each named by its contents in the manifest; the files
---- under core/ the libraries read ([`VendorLibs.core`]), and no other of
---- its headers, which change many times a week;
+--- under core/ the release libraries read ([`VendorLibs.core`]), and none
+--- of the others there, which are the core's own;
 --- patch/zig-lib/, which changes zig's library; build.zig, which holds
 --- the flags, and internal/build/aws_lc.zig, AWS-LC's file lists;
 --- build.zig.zon; and bin/zig.pin, the compiler. A tree that
@@ -82,8 +82,9 @@ local record VendorLibs
   libraries: {string}
   --- The patched trees the libraries are compiled from.
   trees: {string}
-  --- What the libraries' compiles read under core/: files, and
-  --- directories (each ends in `/`) of which every file is read.
+  --- What the release libraries' compiles read under core/: files, and
+  --- directories (each ends in `/`) of which every file is read. A
+  --- bundle holds no checked library, so core/checked-libc/ is not here.
   core: {string}
   --- The release targets, by `uname` (build.zig's `targets`).
   records: string
@@ -101,7 +102,7 @@ VendorLibs.libraries = { "sqlite", "sqlite-ext", "yyjson", "simdutf", "expat", "
 VendorLibs.trees = { "aws-lc", "bzip2", "cares", "curl", "expat", "lua", "mimalloc", "miniz", "nanopb",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
 
-VendorLibs.core = { "core/ares_config.h", "core/bytes.h", "core/chars.h", "core/checked-libc/", "core/curl_config.h",
+VendorLibs.core = { "core/ares_config.h", "core/bytes.h", "core/chars.h", "core/curl_config.h",
   "core/darwin-compat/", "core/expat_config.h", "core/simd_text.cpp", "core/simd_text.h", "core/xz_config/config.h" }
 
 VendorLibs.records = "x86_64-linux-musl\tLinux\tx86_64\n" ..

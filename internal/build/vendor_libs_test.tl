@@ -55,11 +55,12 @@ local function test_the_trees_are_those_the_libraries_compile_from()
   assert(count >= #VendorLibs.trees, tostring(count))
 end
 
---- The files and directories under core/ that `vendorLibraries` and the functions that make its configuration headers
---- name are those the key reads, all of them and no other.
+--- The files and directories under core/ that `vendorLibraries` and the functions it makes a release library with name are
+--- those the key reads, all of them and no other, and they name no file of the tree elsewhere. `checkedLibc` is left out:
+--- `harden` adds its headers to the checked core's libraries alone.
 local function test_the_core_files_the_libraries_read_are_keyed()
   local text = vendor_libraries_source()
-  for _, name in ipairs({ "configHeaders", "checkedLibc", "darwinCompat" }) do
+  for _, name in ipairs({ "vendorPart", "harden", "configHeaders", "darwinCompat" }) do
     text = text .. function_source(name)
   end
   local seen: mut {string:boolean} = {}
@@ -68,6 +69,11 @@ local function test_the_core_files_the_libraries_read_are_keyed()
     if seen[path] == nil then
       seen[path] = true
       named[#named + 1] = path
+    end
+  end
+  for _, call in ipairs({ "own%.file%(", "configFile%(b, ", "b%.path%(" }) do
+    for path in text:gmatch(call .. '"([^"]*)"') do
+      assert(path:sub(1, 5) == "core/", path .. " is compiled into a library but not keyed")
     end
   end
   table.sort(named)
@@ -83,7 +89,7 @@ local function test_what_a_keyed_core_file_includes_is_keyed()
   local count = 0
   for _, path in ipairs(VendorLibs.core) do
     if path:sub(-1) ~= "/" then
-      for name in assert(Fs.read(path)):gmatch('#%s*include%s+"([^"]+)"') do
+      for name in assert(Fs.read(path)):gmatch('#%s*include%s*"([^"]+)"') do
         local status = Fs.status("core/" .. name)!
         if status.exists then
           count = count + 1
@@ -98,7 +104,7 @@ end
 --- A tree with each of the key's inputs, and its manifest.
 local function tree(tmp: string): string, string
   local root = tmp .. "/tree"
-  for _, dir in ipairs({ "/bin", "/internal/build", "/core/checked-libc", "/core/darwin-compat/SystemConfiguration", "/core/xz_config",
+  for _, dir in ipairs({ "/bin", "/internal/build", "/core/darwin-compat/SystemConfiguration", "/core/xz_config",
       "/patch/zig-lib/std" }) do
     assert(Fs.mkdirs(root .. dir))
   end
