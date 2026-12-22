@@ -105,6 +105,7 @@ local function open(w: World, numbers: {integer}, ...: string)
   for _, number in ipairs(numbers) do
     items[#items + 1] = pull(number, "train", ...)
     local head = "aa" .. tostring(number)
+    w.get["commits/" .. head .. "/check-runs?check_name=review-rehearsal&filter=latest&per_page=100"] = '{"check_runs":[]}'
     w.get["commits/" .. head .. "/check-runs?check_name=gate&filter=latest&per_page=100"] =
       CHECK:format("success", "github-actions")
     w.get["pulls/" .. tostring(number)] = pull(number, "train")
@@ -325,6 +326,19 @@ local function test_the_newest_gate_decides()
     w.get["commits/aa1/check-runs?check_name=gate&filter=latest&per_page=100"] = tostring(case[1])
     w.get["commits/aa1/check-runs?check_name=ci&filter=latest&per_page=100"] = tostring(case[2])
     assert((step(w):find("holds 1: #1", 1, true) ~= nil) == case[3], "case " .. tostring(i))
+  end
+end
+
+--- A rehearsal of the weekly review that failed holds its pull request
+--- back; one that passed does not, and most pull requests have none.
+local function test_a_failed_rehearsal_stays_out()
+  for _, conclusion in ipairs({ "failure", "success" }) do
+    local w = world()
+    w.get["git/matching-refs/heads/train/run-"] = "[]"
+    open(w, { 1 })
+    w.get["commits/aa1/check-runs?check_name=review-rehearsal&filter=latest&per_page=100"] =
+      CHECK:format(conclusion, "github-actions")
+    assert((step(w):find("holds 1: #1", 1, true) ~= nil) == (conclusion == "success"), conclusion)
   end
 end
 

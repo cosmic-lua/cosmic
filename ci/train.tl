@@ -369,7 +369,9 @@ local function waits(c: Train.Context, pull: PullItem): string?
   local gate = verdict(c, pull.head.sha, "gate")
   -- TODO: read `gate` alone once no open pull request's newest run is of a ci.yml that named it `ci`.
   if gate == nil then gate = verdict(c, pull.head.sha, "ci") end
-  return if gate == true then nil else "its checks have not passed" end
+  -- Only a pull request that changes what starts the weekly review has it (review-rehearsal.yml).
+  local rehearsed = gate ~= true or verdict(c, pull.head.sha, "review-rehearsal") ~= false
+  return if gate == true and rehearsed then nil else "its checks have not passed" end
 end
 
 --- What became of a pull request the train was given.
