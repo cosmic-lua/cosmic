@@ -189,7 +189,18 @@ local function test_a_path_without_a_dollar_is_refused(tmp: string)
   for _, path in ipairs({ ".n", "n", "users[0]", "[0]", "..id" }) do
     local ran = run({ path, file(tmp) })
     assert(ran.code == 2 and ran.out == "", path .. ": " .. ran.out)
-    assert(ran.err:find("cosmic: json: JSONPath byte 1: a query starts with `$`; a file whose name begins with $ is written ./name, or follows --; usage: cosmic json ", 1, true), ran.err)
+    assert(ran.err:find("cosmic: json: JSONPath byte 1: a query starts with `$`; usage: cosmic json ", 1, true), ran.err)
+  end
+end
+
+--- A lone word that is no valid path may have been meant as a file, and only its refusal says how to name one.
+local function test_only_a_lone_word_that_is_no_path_says_how_to_name_a_file(tmp: string)
+  local hint = "a file whose name begins with $ is written ./name, or follows --; usage: "
+  local lone = run({ "$[" }, "{}")
+  assert(lone.code == 2 and lone.err:find(hint, 1, true) ~= nil, lone.err)
+  for _, words in ipairs({ { "$[", file(tmp) }, { "--lines", "--keys", "$.a", file(tmp) }, { "--nope" } }) do
+    local ran = run(words)
+    assert(ran.code == 2 and ran.err:find("begins with $", 1, true) == nil, ran.err)
   end
 end
 
@@ -319,11 +330,6 @@ local function test_a_missing_file_that_reads_like_a_path_hints_at_the_dollar(tm
   assert(plain.code == 5 and not plain.err:find("a path starts", 1, true), plain.err)
   local dashed = run({ "--", ".users" })
   assert(dashed.code == 5 and not dashed.err:find("a path starts", 1, true), dashed.err)
-end
-
-local function test_usage_names_the_escapes_for_a_file_that_reads_as_a_path()
-  local ran = run({ "--bogus" })
-  assert(ran.err:find("./name", 1, true) and ran.err:find("--", 1, true), ran.err)
 end
 
 local function test_a_failed_write_exits_5_and_says_so(tmp: string)
