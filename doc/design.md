@@ -874,7 +874,9 @@ refused only files the tool carries none of
 ([`internal.build.refusals.uncarried_only`]): tests and test support
 (`*_test.tl`, `test/`), a script at the root, and an app under `cmd/`
 but `cmd/cosmic/` ([`internal.build.identity.apart_from_tool`]). it then says the
-refusals and writes the tool. a run of a refused file fails.
+refusals and writes the tool. a run of a refused file fails. a boot
+under `COSMIC_BOOT_WHOLE=1`, as each CI job's is, writes no tool from a
+tree with any refused file.
 
 semantic identities keep different kinds of reuse separate:
 

@@ -581,6 +581,11 @@ local record SaidFiles
 end
 local said_files: SaidFiles = { count = 0 }
 
+--- What bin/zig exits with where the tree's checker refused the tree, and
+--- for nothing else (internal/build/zig.tl's `refused_status`, which this
+--- project cannot require).
+local TREE_REFUSED <const> = 5
+
 --- Runs `command`, its output kept in files beside the operations
 --- database and said whole when it ends, as `logged` says a suite's, so a
 --- failure's lines that say why are said again (Failures.keep).
@@ -597,7 +602,8 @@ local function watched(c: Context, phase: string, command: {string},
   -- status decides the step.
   local _ = replay(out, err)
   if outcome.code ~= 0 then
-    Failures.keep(phase, read_or_empty(out) .. "\n" .. read_or_empty(err) .. ended_line(phase, outcome))
+    Failures.keep(phase, read_or_empty(out) .. "\n" .. read_or_empty(err) .. ended_line(phase, outcome),
+      outcome.code == TREE_REFUSED and String.ends_with(command[1] or "", "/bin/zig"))
   end
   return outcome.code
 end
@@ -786,8 +792,11 @@ local checked_narrowing_test_timeout_s <const> = "120"
 -- which names the boot, ends a hung one first, and the fixture's 60 s
 -- past the test's. COSMIC_TEST_SLOWDOWN (3 on the aarch64 legs) scales
 -- the test's bound past the fixture's there; the boot's still ends first.
-local self_driven_test_timeout_ns <const> = Clock.seconds(480)
-local self_driven_per_test_timeout_s <const> = "420"
+-- The same test then boots that tree with a refused file, which compiles
+-- one module and no C (18 s in a local run), bounded at 120 s: its bound
+-- and the fixture's hold both.
+local self_driven_test_timeout_ns <const> = Clock.seconds(600)
+local self_driven_per_test_timeout_s <const> = "540"
 local runtime_test_timeout_ns <const> = Clock.seconds(45)
 -- The sandbox probe starts six trivial children; its bound is the
 -- tree's own load, which a booted tree has already paid.
@@ -1666,7 +1675,10 @@ local function boot(p: PlatformContext): integer
   end
   -- Every core: what CI verifies is the tool that carries them all, the one
   -- a release is made of; a bare `boot` writes a tool of the host's core alone.
-  return checked(c, "core build and boot", { root .. "/bin/zig", "build", "cores", "boot", "-Dboot-cores=all" }, 0)
+  -- A tree with a file the compiler refuses, be it a test alone, gets no tool
+  -- (COSMIC_BOOT_WHOLE): the job cannot pass, so it ends here and not after its suite.
+  return checked(c, "core build and boot", { root .. "/bin/zig", "build", "cores", "boot", "-Dboot-cores=all" }, 0,
+    nil, environment({ COSMIC_BOOT_WHOLE = "1" }))
 end
 
 --- The list, in the checkout, of the test modules whose code takes a

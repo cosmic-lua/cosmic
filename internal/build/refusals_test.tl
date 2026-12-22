@@ -117,6 +117,8 @@ local function test_only_uncarried_files_refused_leave_the_tool_whole()
   }
   local roots = { ["internal/build/one_test.tl"] = { 1 }, ["test/helper.tl"] = { 2 }, ["internal/build/two_test.tl"] = { 2 } }
   assert(refusals.uncarried_only(lines, roots))
+  assert(refusals.boot_goes_on(lines, roots) and refusals.boot_goes_on(lines, roots, "0"))
+  assert(not refusals.boot_goes_on(lines, roots, "1"), "a boot of CI's")
   assert(not refusals.uncarried_only(lines, nil), "a result with no roots")
   assert(not refusals.uncarried_only({}, {}), "no refusal")
   local carried, carried_roots = tree()

@@ -344,9 +344,6 @@ The other workflows, by job, run:
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
-- review.yml `review`: `review`, [`ci/review.tl`]
-- review.yml `open`: `review-open`, [`ci/review_open.tl`]
-- review-rehearsal.yml: `review-rehearse`, [`ci/review.tl`]
 
 A person runs `report` ([`ci/report.tl`]) and `train-by-hand`
 ([`ci/train.tl`]); `bin/cosmic check .` runs `check-islands`
@@ -412,10 +409,11 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   assemble runs first on main's push. linux-aarch64's assemble runs the modules of
   [`ci/aarch64-linux-tests.txt`] on the checked core; a train runs them in
   that leg's native suite, on the release core.
-  It runs macOS's native suite only where it changes what the core is built
-  from or a file whose code names macOS: five macOS runners serve every run,
-  and nothing would land while jobs waited for one. Any other failure only macOS
-  shows is met by the daily run, and holds up the prerelease too.
+  No train runs macOS: five macOS runners serve every run, and nothing would
+  land while jobs waited for one. A failure only macOS shows is met by main's
+  next full run, and holds up the prerelease too. A green push to main starts
+  one where none started in six hours (`prerelease-follow`), beside the
+  daily one.
   Of the checked suite and the checked narrowing suite, which repeat the
   native suite's tests on slower builds, a train runs one share of four each
   (`linux-x86_64-checked-2of4`, `linux-x86_64-checked-narrowing-2of4`;
@@ -424,7 +422,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   that land one after another run every test, and a break lands at worst three
   trains before one shows it (`train` then tests main alone). Smaller trains
   that repeat a share add to that. Those look for a change at fault: they run the share that failed, not the next, and are
-  `wide` (the whole checked suite, and macOS) where what failed runs only so. The
+  `wide` (the whole checked suite) where what failed runs only so. The
   `train-ref` job reads that line and what the train changed
   (`driver.tl train-suites`, [`ci/train_suites.tl`]). A train that changes
   what the core is built from, or whose line ends in ` wide`, runs the whole checked suite, in
@@ -441,6 +439,9 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   only to a train's commit, so its check of what changed holds main's whole
   tree. A test that fails stops no other (no `--bail`): the changes of a
   train are several, and one run of a suite names each to leave out.
+  But where the compiler refuses a file of the tree, each job that builds ends
+  at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the train is taken
+  apart after that one run.
 - **a push to main** runs what fills the caches: a pull request's two jobs
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
   saves its leg's verdicts, compiles and zig outputs, and `check` the memo of
@@ -498,8 +499,7 @@ never given).
 
 The platform job's `include` is an expression that chooses a list by the
 kind of run (`linux-x86_64` and `check` for a pull request; for a
-train these, `product` and the two other Linux legs' suites, and macOS's where
-`train-ref` asks for it; for a push
+train these, `product` and the two other Linux legs' suites; for a push
 to main a train's without `product`; for the daily run and a manual run
 of main or with `macos` all four legs whole; for another manual run every
 leg but macOS),
@@ -674,8 +674,6 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/ref_caches.tl`]: ref_caches.tl
 [`ci/release_promote.tl`]: release_promote.tl
 [`ci/report.tl`]: report.tl
-[`ci/review.tl`]: review.tl
-[`ci/review_open.tl`]: review_open.tl
 [`ci/run-local`]: run-local
 [`ci/run_local.tl`]: run_local.tl
 [`ci/run_local_proof.tl`]: run_local_proof.tl
