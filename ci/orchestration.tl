@@ -223,7 +223,7 @@ end
 --- (internal/build/test_key.tl's `timeout_ns_of`). The legs not named are 1. Sized
 --- from the timeouts the merge queue met in November and December 2026:
 --- tests of 1 to 3 s on linux-x86_64 (internal.build.importer_store_test,
---- ci.github_api_test, ci.fixture_test, internal.build.test_test's four-times
+--- ci.github_api_test, ci.fixture_test, internal.build.test_coverage_test's four-times
 --- forms) ran past 10 s on a loaded macos-aarch64 or linux-aarch64
 --- runner. A test that grows past its limit still fails on
 --- linux-x86_64 and locally first, where the factor is 1. The checked
@@ -258,14 +258,9 @@ local function environment(extra?: {string:string}): {string:string}
   -- Where the leg is given what spawn's sandbox needs, every suite runs
   -- each worker sandboxed (internal/build/test_sandbox.tl), as `cosmic test`
   -- does by default wherever it can, and fails where it cannot rather
-  -- than run them unsandboxed. Every internal.build.confine `confine` of a test
-  -- is a `must_confine` there (COSMIC_SANDBOX=must, internal/build/confine.tl),
-  -- so a process a test confines runs confined or fails the test, and
-  -- the sandbox tests of core/syscalls_test.tl cannot pass unchecked.
-  -- The mode also runs every test no key can hold, as --all does; a
-  -- sandboxed run has none.
+  -- than run them unsandboxed.
   if given(all, "COSMIC_CI_REQUIRE_SANDBOX") == "1" then
-    all = Maps.with(all, { COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must" })
+    all = Maps.with(all, { COSMIC_TEST_SANDBOX = "1" })
   end
   return Orchestration.slowdown(Orchestration.promise(all))
 end

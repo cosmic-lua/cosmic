@@ -1043,7 +1043,7 @@ local function test_a_program_splits_into_what_a_process_tells_by_name(tmp: stri
   local path = root .. "/cosmic-portable"
   local function parts_of(core: string, meta: {string:string}, bytecode: string, also?: string): declared_key.ProgramParts
     program_at(path, core, meta, bytecode, also)
-    return (assert(declared_key.program_parts(path)))
+    return (assert(declared_key.program_parts(declared_key.digests(root), path)))
   end
   local one = parts_of("core", { writer = "w", main = "m", stamp_of = "one" }, "bytecode one")
   assert(one.rows["cosmic.thing"] ~= nil, "a module has no rows")
@@ -1069,8 +1069,46 @@ local function test_a_program_splits_into_what_a_process_tells_by_name(tmp: stri
   assert(added.rest == one.rest and same(added, "cosmic.thing"), "a module added moved more than the list of them")
   assert(not same(added, "list modules") and not same(added, "cosmic.also"), "a module added left the list of them")
   assert(Fs.write(root .. "/plain", "no artifact"))
-  local none, why = declared_key.program_parts(root .. "/plain")
+  local none, why = declared_key.program_parts(declared_key.digests(root), root .. "/plain")
   assert(none == nil and why:find("no artifact", 1, true) ~= nil, why)
+  -- A line of the kept parts is a name's, so a program that carries one of two lines has none.
+  program_at(path, "core", { writer = "w", main = "m" }, "bytecode one", "cosmic.two\nlines")
+  local split, split_why = declared_key.program_parts(declared_key.digests(root), path)
+  assert(split == nil and split_why:find("holds a newline", 1, true) ~= nil, split_why)
+end
+
+--- The parts of a program are worked out once: a later run takes them from what this one keeps (`kept`), since an
+--- edit to a test alone leaves the program; a run that only keys the program hands them on too; and a program rewritten
+--- is read again.
+local function test_a_programs_parts_are_kept_from_run_to_run(tmp: string)
+  tree(tmp)
+  local root = assert(Fs.absolute(tmp))
+  local path = root .. "/cosmic-portable"
+  program_at(path, "core", { main = "m", stamp_of = "one" }, "bytecode one", "cosmic.also")
+  -- Settled, so that a run remembers it.
+  assert(sys.utimensat(path, 1000000000, 0, 1000000000, 0))
+  local digests = declared_key.digests(root)
+  local first = assert(declared_key.program_parts(digests, path))
+  local program = declared_key.program_identity(digests, { path })
+  assert(digests.read == 2, tostring(digests.read))
+  local later = declared_key.digests(root, declared_key.kept(digests))
+  assert(declared_key.program_identity(later, { path }) == program)
+  local last = declared_key.digests(root, declared_key.kept(later))
+  local again = assert(declared_key.program_parts(last, path))
+  assert(later.read == 0 and last.read == 0, "a remembered program was read")
+  assert(again.rest == first.rest, "the rest was not kept")
+  local names: mut {string} = {}
+  for name in pairs(first.rows) do
+    names[#names + 1] = name
+    assert(again.rows[name] == first.rows[name], name .. " was not kept")
+  end
+  for name in pairs(again.rows) do
+    assert(first.rows[name] ~= nil, name .. " is no part of the program")
+  end
+  assert(#names > 5, "a program of few parts")
+  program_at(path, "core", { main = "m", stamp_of = "one" }, "bytecode two", "cosmic.also")
+  local moved = assert(declared_key.program_parts(last, path))
+  assert(last.read == 1 and moved.rows["cosmic.thing"] ~= first.rows["cosmic.thing"], "a stale digest answered")
 end
 
 --- Each table the program carries has a name a process tells a read of it by, a virtual one its shadow tables' rows;
@@ -1090,7 +1128,7 @@ local function test_every_table_of_the_program_is_held_by_a_name(tmp: string)
     local bytes = assert(artifact.host_program({ bytes = "core", target_id = 1, configuration_id = 1,
       digest = Hash.sha256("core") }, assert(Fs.read(path .. ".db"))))
     assert(Fs.write(path, bytes))
-    return (assert(declared_key.program_parts(path)))
+    return (assert(declared_key.program_parts(declared_key.digests(root), path)))
   end
   local rows = "INSERT INTO modules VALUES ('a', 'k', 'b'); INSERT INTO imports VALUES ('a', 'x');"
   local one = parts_of(rows)
@@ -1168,6 +1206,13 @@ local function test_a_program_is_keyed_by_what_it_runs_as(tmp: string)
   meta["note"] = "a\0two"
   program_at(tool, "core one", meta, "bytecode one")
   assert(keys() ~= one_program, "a text's bytes after a NUL left the program")
+  -- And a long one's, which is spelled by its digest.
+  meta["note"] = ("a"):rep(100) .. "\0one"
+  program_at(tool, "core one", meta, "bytecode one")
+  local long_program = keys()
+  meta["note"] = ("a"):rep(100) .. "\0two"
+  program_at(tool, "core one", meta, "bytecode one")
+  assert(keys() ~= long_program, "a long text's last bytes left the program")
   meta["note"] = nil
   -- A file in o/bin that is no artifact is keyed by its contents.
   program_at(tool, "core one", meta, "bytecode one")
@@ -1309,7 +1354,7 @@ local function test_a_seeded_run_keys_the_program_reading_none_of_it(tmp: string
   declared_key.seed_launcher(child, seed)
   assert(declared_key.program_identity(child, { path }) == whole, "the seed gave another program identity")
   assert(child.read == 0, "a seeded run read the program")
-  assert(child.used["program-v3\0" .. path] == true, "a seeded run kept no row of the program")
+  assert(child.used["program-v4\0" .. path] == true, "a seeded run kept no row of the program")
   for _, bad in ipairs({ seed .. "0", seed:sub(1, -2), seed .. " " .. ("a"):rep(64), launcher_only .. " junk" }) do
     local other = declared_key.digests(root)
     declared_key.seed_launcher(other, bad)

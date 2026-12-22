@@ -944,9 +944,10 @@ end
 local function sent(endpoint: Endpoint, timeout_ns: integer, method: string, path: string, body?: string,
                     extra?: {string: string}): Http.Body?, string
   local deadline = if timeout_ns == 0 then nil else Clock.monotonic_ns() + timeout_ns end
-  local reply <close>, why = exchange(endpoint, { method = method, path = path, headers = extra, body = body,
+  local answered, why = exchange(endpoint, { method = method, path = path, headers = extra, body = body,
     most = REPLY_BYTES, limit = function(_: boolean): integer? return Clock.left(deadline) end })
-  if reply == nil then return nil, why end
+  if answered == nil then return nil, why end
+  local reply <close> = answered
   local text, trouble = Stream.read_all(reply)
   if text == nil then return nil, "tailscale: " .. tostring(trouble) end
   return { status = reply.status, body = text, headers = reply.headers }, ""

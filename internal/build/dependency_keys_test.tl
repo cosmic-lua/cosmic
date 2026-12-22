@@ -258,6 +258,32 @@ local function test_the_keys_kept_for_one_compiler_are_not_served_for_another()
   assert(key_of("tool-one") == one, "the keys of a compiler came back other than they were")
 end
 
+--- Whether a module is private to its directory, which the `init.tl` there decides, is in its compile's key and in no other.
+local function test_an_entry_of_a_directory_moves_the_compile_key_of_its_modules()
+  local root = assert(Fs.mkdtemp("cosmic-dependency-keys-entry-"))
+  for _, file in ipairs({ "foo/init.tl", "foo/bar.tl", "foo/deep/bar.tl", "bar.tl", "other/bar.tl" }) do
+    assert(Fs.mkdirs(Fs.dirname(root .. "/" .. file)))
+    assert(Fs.write(root .. "/" .. file, "return {}\n"))
+  end
+  local function keys_now(): {string: plans.Keys}
+    local handle = assert(work.open(root))
+    assert(work.stage(handle, { own = false }))
+    assert(importer.derive(handle))
+    local keys = assert(plans.dependency_keys(handle.db, assert(plans.collect(handle.db)), "entry-test"))
+    work.close(handle)
+    return keys
+  end
+  local before = keys_now()
+  assert(Fs.remove(root .. "/foo/init.tl"))
+  local after = keys_now()
+  assert(differing(root, "entry-test") == "", "the kept keys are not the keys made of everything")
+  assert(assert(after["foo.bar"]).key ~= assert(before["foo.bar"]).key, "the key of a module beside it did not move")
+  assert(assert(after["foo.bar"]).graph == assert(before["foo.bar"]).graph, "a graph key moved")
+  for _, name in ipairs({ "foo.deep.bar", "bar", "other.bar" }) do
+    assert(assert(after[name]).key == assert(before[name]).key, "the key of " .. name .. " moved")
+  end
+end
+
 --- A compile's key holds of a module it requires what it names ([`internal.build.compile_reads`]): an edit inside a body of `m1` leaves
 --- the key of `m2`, which requires it, where it was, and moves its graph key, which a test's verdict is keyed by; an
 --- edit to a signature moves both; the key of `m1` itself moves with any edit.
@@ -288,4 +314,46 @@ local function test_a_body_edit_moves_the_compile_key_of_its_module_alone()
   assert(added2.key == first2.key, "a function added moved the compile key of a module that does not name it")
   local _, typed2 = keys_with(m1("2", "number"))
   assert(typed2.key ~= first2.key, "a signature edit left the compile key of a module that requires it")
+end
+
+--- What moves the keys of the module at `file` of a tree of `texts` when `edit` changes the tree, by name; the keys made from what
+--- changed are those made of everything on both sides.
+local function moved(name: string, texts: {string: string}, edit: function(root: string)): boolean, boolean
+  local root = assert(Fs.mkdtemp("cosmic-dependency-keys-moved-"))
+  for path, text in pairs(texts) do
+    assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
+    assert(Fs.write(root .. "/" .. path, text))
+  end
+  local function keys_now(): plans.Keys
+    local handle = assert(work.open(root))
+    assert(work.stage(handle, { own = false }))
+    assert(importer.derive(handle))
+    local modules = assert(plans.collect(handle.db))
+    local keys = assert(assert(plans.dependency_keys(handle.db, modules, "moved-test"))[name])
+    local full = assert(assert(plans.full_keys(handle.db, modules, "moved-test"))[name])
+    work.close(handle)
+    assert(keys.key == full.key and keys.graph == full.graph, "the kept keys are not the keys made of everything")
+    return keys
+  end
+  local before = keys_now()
+  edit(root)
+  local after = keys_now()
+  return after.key ~= before.key, after.graph ~= before.graph
+end
+
+--- A template's stage reads a module that its source does not require: an edit of that module, one added and one gone move
+--- the compile's key.
+local function test_a_stage_of_a_template_moves_the_compile_key_with_the_module_it_names()
+  local m = "local record M\nend\nfunction M.f(s: string): string\n  return s\nend\nreturn M\n"
+  local user = "local Template = require(\"cosmic.template\")\nlocal function f(b: string): string\n" ..
+    "  return Template.text(\"{{.b | m.f}}\", { b = b })\nend\nreturn f\n"
+  local function writes(text: string): function(root: string)
+    return function(root: string) assert(Fs.write(root .. "/m.tl", text)) end
+  end
+  assert(moved("u", { ["m.tl"] = m, ["u.tl"] = user }, writes((m:gsub("s: string", "s: integer")))), "the function's type")
+  assert(not moved("u", { ["m.tl"] = m, ["u.tl"] = user }, writes((m:gsub("return s\n", "return s .. s\n")))), "its body")
+  assert(moved("u", { ["u.tl"] = user }, writes(m)), "the module added")
+  assert(moved("u", { ["m.tl"] = m, ["u.tl"] = user }, function(root: string)
+    assert(Fs.remove(root .. "/m.tl"))
+  end), "the module gone")
 end

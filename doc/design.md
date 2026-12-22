@@ -352,7 +352,9 @@ exists.
 - HTTP/1.1 framing and DNS started in C on the second half of that
   rule. curl and c-ares are each fuzzed upstream (OSS-Fuzz).
   [`cosmic.http`] needed a TLS client, AWS-LC under curl, before a
-  Teal one could be written and fuzzed.
+  Teal one could be written and fuzzed. its client is Teal now, over
+  [`cosmic.net`]. curl stays in the tree until that client has served
+  one driver pin.
 - JSON starts in C on the same half. every program that talks to a
   service parses it. yyjson is fuzzed upstream (OSS-Fuzz) and keeps
   64-bit integers exact. it reads RFC 8259, unless a caller names
@@ -471,7 +473,9 @@ calls (`mount`, `umount2`, `unshare`, `setns`, `chroot`) are real in
 every core, and have no [`cosmic.sys`] wrapper, because the sandbox
 tests need them on every core. They grant nothing a program could not
 do by starting `mount` or `unshare`. the kernel, and the filter of any
-sandbox the caller is in, are what refuse them.
+sandbox the caller is in, are what refuse them. Its `hold_waits` is real
+too, for [`cosmic.clock.testing`]: it swaps the functions that read a
+clock or wait, in the caller's own Lua state alone.
 
 ### the database
 
@@ -1419,11 +1423,13 @@ may be nil. a bounded type variable never is, `T is Some` among them.
 a test of the first local of `local v, why = f()` narrows the others.
 `match` takes a value apart by its type and no call by its lists.
 
-such a call is no statement (`failure_ignored`). its values are
+such a call is no statement, and is given to no single name that
+nothing reads (`local _ = f()`, `failure_ignored`). its values are
 bound, or they are discarded on purpose with
-`local _, _ = f()`. `assert(f())` gives the values of one list: the
-list whose first value is never nil or false, where every other list's
-is `nil` or `false`. the failure a library returns is a
+`local _, _ = f()`. a `<close>` local is never nil, for the same
+reason. `assert(f())` gives the values of one list: the list whose
+first value is never nil or false, where every other list's is `nil` or
+`false`. the failure a library returns is a
 [`cosmic.failure`]. it holds its message, the path it concerns and its
 errno, apart, with `tostring` for its text. a type changes only by a
 guard: `is` of a class or a tagged union, a narrowing declaration, or
@@ -1640,7 +1646,7 @@ a connection takes TLS 1.3 and the hybrid ML-KEM groups only
 future quantum computer; a peer with neither is refused, and the error
 names `classical = true`. that option, on a [`cosmic.http`] request or
 a [`cosmic.tls`] configuration, also takes TLS 1.2 and the classical
-groups after the hybrid ones (`COSMIC_TLS_GROUPS`). curl keys its
+groups after the hybrid ones (`COSMIC_TLS_GROUPS`). the client keys its
 connection reuse on the groups and versions, so a classical request
 never shares a strict one's connection. only 256-bit ciphers are taken
 (`COSMIC_TLS13_CIPHERS`), and TLS 1.2 is held to ECDHE with AES-256-GCM
@@ -1667,9 +1673,7 @@ its EVP_AEAD API. [`cosmic.cipher`] is over the raw
 secrets over the same table.
 
 the TLS client under [`cosmic.http`] (TLS 1.3, and 1.2 with
-`classical`) is curl's OpenSSL
-backend over AWS-LC, with c-ares for DNS; a request with `dial` or
-`version = "2"` uses [`cosmic.net`]'s. [`cosmic.net`]'s TLS client
+`classical`) is [`cosmic.net`]'s, with c-ares for DNS. its client
 and server use libssl directly ([`core/tls.c`]), with session tickets
 and the session cache off, so no session resumes. this is chosen, not
 left over. measured with a P-256 certificate and X25519MLKEM768, a
@@ -1682,8 +1686,7 @@ a client that resumes, and, in TLS 1.2, read recorded sessions until
 the key rotates. a client certificate would not be checked again for
 up to 7 days, since each resumption renews the ticket. 0-RTT would add
 replayable requests. an RSA certificate, slow to sign, or an ML-DSA
-one, large to send, is the case to measure again. curl keeps its own
-TLS session cache, shared by the transfers of one handle.
+one, large to send, is the case to measure again.
 
 in the checked core, AWS-LC allocates on the counted heap
 ([`core/testing_checked.c`] defines the library's `OPENSSL_memory_*`
@@ -2104,6 +2107,7 @@ with the status `proposed`.
 
 [`Child.start`]: ../cosmic/child/init.tl
 [`core/http.h`]: ../core/http.h
+[`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl

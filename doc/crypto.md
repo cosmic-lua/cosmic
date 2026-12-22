@@ -31,10 +31,9 @@ has a list entry here that names it in backticks.
 
 ## tls
 
-[`cosmic.http`]'s client is curl over AWS-LC, but for a request with
-`dial` or `version = "2"`, which goes over [`cosmic.net`]'s. the TLS
-client and server of [`cosmic.net`] ([`cosmic.tls`]) use AWS-LC's libssl
-through [`core/tls.c`].
+the TLS client and server of [`cosmic.net`] ([`cosmic.tls`]), which
+[`cosmic.http`]'s client uses too, are AWS-LC's libssl through
+[`core/tls.c`].
 
 by default a connection takes TLS 1.3 and a hybrid ML-KEM group only,
 so it is quantum-safe or it fails. a peer that offers neither is

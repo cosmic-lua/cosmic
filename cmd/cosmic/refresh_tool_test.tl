@@ -66,7 +66,6 @@ end
   local env = Test.environment()
   env.COSMIC_VERDICT_CACHE = tmp .. "/cache/verdicts.db" -- checked: map_field
   env.COSMIC_TEST_ALL = nil -- checked: map_field
-  env.COSMIC_SANDBOX = nil -- checked: map_field
   -- Unsandboxed: the tables are keyed in the runtime of a run sandboxed
   -- or not, and a sandbox nested in this test's own is one a host may
   -- refuse (root nests one only two deep, where its runner cannot run

@@ -39,7 +39,7 @@ function interrupt_fixture.after(after_ns: integer, call: function(): Failure?):
   ended.caught = guarded(function()
     Poll.run(function()
       local _ = Poll.spawn(function()
-        local _ = Clock.sleep(math.max(after_ns, 0))
+        local _, _ = Clock.sleep(math.max(after_ns, 0))
         assert(sys.kill(sys.getpid(), sys.SIGINT))
       end)
       ended.why = call()

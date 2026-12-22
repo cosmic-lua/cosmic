@@ -55,6 +55,7 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
@@ -506,9 +507,18 @@ local function carry(run: Run, client: Net.Conn, far: Net.Conn, first: string, a
       end
     end
   end
+  stats.open, stats.served = stats.open + 1, stats.served + 1
+  local done = false
+  -- A kill ends this task alone: closing both sides fails what `down` waits for.
+  local _ <close> = Defer.new(function()
+    stats.open = stats.open - 1
+    if done then return end
+    over = true
+    local _, _ = far:close()
+    local _, _ = client:close()
+  end)
   if first ~= "" and not send(far, first, run.idle) then return end
   stats.up = stats.up + #first
-  stats.open, stats.served = stats.open + 1, stats.served + 1
   local down = Poll.spawn(function()
     pump(far, client, false, answer)
     -- One side failing ends the other's wait, a write to the far side too.
@@ -523,7 +533,7 @@ local function carry(run: Run, client: Net.Conn, far: Net.Conn, first: string, a
     local _, _ = client:close()
   end
   local _, _ = down:join()
-  stats.open = stats.open - 1
+  done = true
 end
 
 --- Ends a refused connection after its reply: the client's side is shut
@@ -835,9 +845,12 @@ end
 local ANSWER_MOST <const> = 4096
 
 --- Dials through another process's proxy at `address`, by HTTP CONNECT:
---- the unix socket one listens at with no password, say. It asks for
---- none, and reports a host outside the tailnet as [`Proxy.tailnet`] does.
-function Proxy.through(address: Net.Address): Proxy.Dial
+--- the unix socket one listens at with no password, say. `password` is
+--- the one it asks for, where it does. A host outside the tailnet is
+--- reported as [`Proxy.tailnet`] does.
+function Proxy.through(address: Net.Address, password?: string): Proxy.Dial
+  local credential = if password ~= nil then
+    "Proxy-Authorization: Basic " .. Codec.base64("cosmic:" .. password) .. "\r\n" else "" end
   return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     local deadline = Clock.monotonic_ns() + timeout_ns
     local conn, gone = Net.connect(address, { timeout_ns = timeout_ns })
@@ -850,7 +863,7 @@ function Proxy.through(address: Net.Address): Proxy.Dial
     if named:find("[%c ]") ~= nil then
       return fail("no host name: it holds a space or a control character")
     end
-    if not send(conn, ("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n"):format(named, named), timeout_ns) then
+    if not send(conn, ("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n"):format(named, named, credential), timeout_ns) then
       return fail("the tailnet proxy closed the connection")
     end
     -- A byte at a time: what follows the head is the target's, for the caller to read.

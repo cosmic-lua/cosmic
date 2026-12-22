@@ -28,9 +28,13 @@
 --- `all_proxy`, `no_proxy`) is used as curl uses it, with one exception.
 --- A request to this machine (127/8, ::1, localhost and the names under
 --- it) skips a proxy that is not on this machine, so the request and a
---- token in its headers do not leave the machine. With `follow`, the
---- redirects after it go direct too. A proxy on loopback, such as a
+--- token in its headers do not leave the machine; with `follow`, each
+--- redirect's own host decides. A proxy on loopback, such as a
 --- sandbox's relay, is kept.
+---
+--- Over the network, a host that is a number and no address in full
+--- (`127.1`, `0x7f000001`) is refused, as is an IPv6 address with a
+--- zone. So is a name not in ASCII: write its punycode (`xn--`).
 ---
 --- To call a rate-limited API in a loop, with [`Http.Options.retry`] and
 --- [`Http.Options.pace`], see [the rate-limit guide](../../doc/guides/http-pacing.md).
@@ -45,8 +49,7 @@
 --- or a signal the innermost [`Signal.guard`] caught ends it.
 ---
 --- The server is [`cosmic.http.server`], apart from this client so that a
---- program that only fetches does not carry the networking stack a
---- server needs.
+--- program that only fetches does not carry a server.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -69,9 +72,8 @@ local Trust = require("internal.cosmic.trust")
 
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
--- Only the type here: the networking stack loads where a failure over a
--- socket needs it, so a program that only fetches over the network does
--- not load it.
+-- Only the type here: the networking stack loads with the first request,
+-- so a program that makes none does not load it.
 local type Net = require("cosmic.net")
 local type Scripts = require("cosmic.http.script")
 local type Tls = require("cosmic.tls")
@@ -121,8 +123,6 @@ end
 --- transfer ([`raw_http.Handle.fail_body`]) and says why in
 --- `fed.trouble`.
 local function feed(socket: raw_socket.Socket, reader: Stream.Reader, length: integer?, fed: Feeding)
-  -- Loaded here, so that a program that only fetches over the network
-  -- does not load the networking stack.
   local Connections = require("internal.cosmic.connection")
   local near <close> = Connections.new(socket, nil)
   local whole, why = require("cosmic.http.upload").pour(reader, length, function(chunk: string): boolean
@@ -215,8 +215,7 @@ local class Response is Stream.Reader
   --- No caller reads or writes it.
   mut body: Stream.Reader
   --- Internal: the curl handle the response owns; nil for a response
-  --- curl did not carry, of HTTP/2 or `opts.dial`. No caller reads or
-  --- writes it.
+  --- curl did not carry. No caller reads or writes it.
   handle?: raw_http.Handle
   --- Internal: the script the response came from. No caller reads or
   --- writes it.
@@ -337,8 +336,23 @@ local record Http
   --- With `decompress` the limit counts the decoded bytes.
   --- [`Http.open`] and the downloads take no `max_bytes`: their caller
   --- reads the body a chunk at a time. A response's headers are bounded
-  --- to 300 KiB, past which the request fails; curl also bounds those of
-  --- all the redirects of one request, to twenty times that.
+  --- to 300 KiB, past which the request fails.
+  ---
+  --- The headers are read as [`cosmic.http.message`] reads them: a
+  --- response with a line that ends in a bare LF, a folded line, a
+  --- control byte in a value, or both a Content-Length and a
+  --- Transfer-Encoding fails the request. So does a Content-Length or
+  --- Transfer-Encoding in `headers`, which the request writes itself,
+  --- and a header named there twice in two cases.
+  ---
+  --- A connection whose response was read to its end is kept for the
+  --- next request to the same server. One the server closed meanwhile is
+  --- dialed again; one it closes just as a request goes is too, where
+  --- the request is a GET, HEAD, OPTIONS, TRACE, PUT or DELETE. One of
+  --- any other method fails, as the server may have acted on it, so it
+  --- goes over a kept connection only within two seconds of the last
+  --- response, and over a new one after. One with a Reader `body`, which
+  --- is read once, always goes over a new one.
   ---
   --- While the innermost open [`Signal.guard`] has caught SIGHUP, SIGINT or SIGTERM
   --- that nothing has read, an open fails with "interrupted", and so
@@ -353,9 +367,7 @@ local record Http
   --- `low_speed_bytes` (default 1) per second for `low_speed_ns`
   --- (default 60 seconds) straight; 0 turns either check off.
   --- `timeout_ns` bounds the whole request, and every request states
-  --- it ([`Http.FOREVER`] for no bound): one without it raises. Over
-  --- the network curl counts them in milliseconds, and `low_speed_ns` in
-  --- whole seconds, each rounded up, so no span but 0 is read as none.
+  --- it ([`Http.FOREVER`] for no bound): one without it raises.
   --- `digests` is read only by [`Http.download`].
   ---
   --- `via`, a unix address ([`Net.unix`]), sends the request over the
@@ -391,18 +403,12 @@ local record Http
   --- for the host and port it names, whatever they are. No proxy is
   --- used, and no name is resolved. The connection is the request's to
   --- close. One whose response is read to its end is kept for a later
-  --- request of the same [`Poll.run`], within two minutes, with the same
-  --- `dial` function to the same host and port, with the same `classical`, `roots`,
-  --- `ca`, `pin` and `identity`, which then dials nothing: so make the
+  --- request of the same [`Poll.run`], as one over the network is, with
+  --- the same `dial` function to the same host and port, with the same
+  --- `classical`, `roots`, `ca`, `pin` and `identity`, which then dials nothing: so make the
   --- function once, and pass it to each request, rather than a new one
   --- per request. No request without `dial`, or with another function,
   --- takes it.
-  ---
-  --- A kept connection that the server closed, or sent anything over
-  --- meanwhile, is dialed again. One it closes just as a request goes is
-  --- too, where the request is a GET, HEAD, OPTIONS, TRACE, PUT or
-  --- DELETE with no Reader `body`: any other fails, as the server may
-  --- have acted on it.
   ---
   --- A request with `dial` is made in a task of [`Poll.run`]: anywhere
   --- else it raises, as it does with `via` or `script` beside it, or a
@@ -413,18 +419,14 @@ local record Http
   --- running then, or when `timeout_ns` ends the request, is cancelled.
   --- A connection that fails while the response comes fails the open or
   --- the body's read with its [`Failure`], after
-  --- `http: the connection to <host> port <port> failed`. The headers
-  --- are read as [`cosmic.http.message`] reads them, stricter than curl:
-  --- a line that ends in a bare LF, or is folded, fails the request. So
-  --- does a Content-Length or Transfer-Encoding in `headers`, which the
-  --- request writes itself, a header named there twice in two cases, and
-  --- a URL whose host is an IPv6 address with a zone. A 304 is never followed, whatever its Location. The
-  --- low-speed check counts what is sent once the connection has taken
-  --- 16 KiB of it, or all of a body up to 64 KiB.
+  --- `http: the connection to <host> port <port> failed`. A 304 is
+  --- never followed, whatever its Location. The low-speed check counts
+  --- what is sent once the connection has taken 16 KiB of it, or all of
+  --- a body up to 64 KiB.
   ---
   --- `script` is for tests: instead of connecting anywhere, the Nth
-  --- connection curl opens (one request each) reads `script[N]` as the
-  --- server's whole reply, and the `sent` of a [`Http.Response`] returns what curl wrote.
+  --- connection opened (one request each) reads `script[N]` as the
+  --- server's whole reply, and the `sent` of a [`Http.Response`] returns what was written.
   --- Over https that reply is the server's side of the TLS handshake,
   --- which a canned one cannot complete, but it can carry a certificate
   --- to see how it is verified.
@@ -505,7 +507,7 @@ local record Http
   --- A value of the right shape that cannot be sent as given is data,
   --- returned as `nil, err`: a method that is no HTTP token, a header
   --- line [`Fields.sendable`] refuses (a name that is no token, a value
-  --- holding a control byte), a URL holding NUL or one curl rejects.
+  --- holding a control byte), a URL holding NUL or one that does not parse.
   ---
   --- Each call takes its own record of these: [`Http.OpenOptions`],
   --- [`Http.GetOptions`], [`Http.RequestOptions`] and
@@ -595,9 +597,8 @@ local record Http
     --- A certificate and its key to present to an https server that asks
     --- for one (mutual TLS), as [`Tls.ClientOptions.identity`]: see above.
     identity?: Tls.Pair
-    --- The HTTP version: "1.1", the default, through curl but
-    --- with `dial`; or "2",
-    --- through [`cosmic.http.h2`] with no curl: TLS that must choose
+    --- The HTTP version: "1.1", the default; or "2",
+    --- through [`cosmic.http.h2`]: TLS that must choose
     --- `h2` by ALPN for https, and HTTP/2 from the first byte (h2c, prior
     --- knowledge) for http. Version 2 opens one connection per request
     --- and closes it at the body's end or at `close`: an [`Http.open`]
@@ -1494,8 +1495,7 @@ local function method_of(sent: Sent?): string
   return sent.method or (if sent.body ~= nil then "POST" else "GET" end)
 end
 
---- One request sent with no curl, over HTTP/2, `opts.dial`, `opts.via` or `script`: `url`
---- escaped, `opts` checked, and `headers` what [`raw_options`] makes of
+--- One request sent with no curl: `url` escaped, `opts` checked, and `headers` what [`raw_options`] makes of
 --- them.
 local function fetched(url: string, opts: Http.Options, sent: Sent?, headers: {string:string}?,
                        script: Scripts.Script?): (Response) | (nil, Failure)
@@ -1760,8 +1760,7 @@ end
 --- A failure is nil and a [`Failure`]: of kind "cancelled" when a caught
 --- signal stopped it, "timeout" when the wait of a
 --- [`Poll`] task ran out ([`Poll.TIMEOUT`]) or a limit such as
---- `opts.timeout_ns` did (its message curl's, "Operation timed out after
---- ..."), else "other".
+--- `opts.timeout_ns` did, else "other".
 function Http.open(url: string, opts: Http.OpenOptions): (Response) | (nil, Failure)
   stated(opts)
   local response, trouble = opened(url, opts, { method = opts.method, body = opts.body, length = opts.body_length })

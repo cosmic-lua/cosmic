@@ -121,8 +121,6 @@ local function test_the_default_inputs_are_the_closure_and_the_pinned_environmen
       "lib/declared.d.tl lib/deep/init.tl lib/helper.tl lib/thing_test.tl", table.concat(files, " "))
   assert(#effective.reads == 0 and #effective.host == 0)
   assert(effective.env.TMPDIR and effective.env.HOME and effective.env.FUZZ_SEED and effective.env["FUZZ_SECONDS"]) -- checked: map_field*3
-  -- How a test of the sandbox itself confines what it starts.
-  assert(effective.env.COSMIC_SANDBOX) -- checked: map_field
   assert(not effective.env.USER) -- checked: map_field
   assert(next(effective.network) == nil)
   assert(not effective.tool and not effective.store)

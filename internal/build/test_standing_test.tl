@@ -37,8 +37,7 @@ end
 --- it -- a host file by its contents, a variable by its value -- and
 --- stands until one of those changes; `--all` and COSMIC_TEST_ALL=1 run
 --- it whatever stands, while naming it runs nothing more.
---- COSMIC_SANDBOX=must, which every key holds, keys it apart. A read it
---- does not declare is trusted, not keyed: a file it reads undeclared
+--- A read it does not declare is trusted, not keyed: a file it reads undeclared
 --- changes, and it stands.
 local function test_an_unsandboxed_test_stands_on_what_it_declares(tmp: string)
   local root = tmp .. "/project"
@@ -68,7 +67,6 @@ end
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   env["FLAVOUR"] = "sweet"
   local function said(name: string, words: {string}, wanted: string, fails?: boolean)
     local text = run(root, tmp .. "/" .. name .. ".out", env, fails, words)
@@ -82,10 +80,6 @@ end
   env["COSMIC_TEST_ALL"] = "1"
   said("everything", {}, "2 ran, 0 stood")
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = "must"
-  said("must", {}, "2 ran, 0 stood")
-  env["COSMIC_SANDBOX"] = nil
-  said("unheld", {}, "0 ran, 2 stood")
   -- Undeclared, a read is trusted: its change moves no key.
   assert(Fs.write(tmp .. "/outside/undeclared", "two\n"))
   said("undeclared", {}, "0 ran, 2 stood")

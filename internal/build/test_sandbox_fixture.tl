@@ -49,7 +49,7 @@ end
 --- @param extra variables to set on top of the environment
 --- @param args the arguments after `test`, none by default
 function test_sandbox_fixture.unsandboxed(root: string, extra: {string:string}, args?: {string}): test_sandbox_fixture.Unsandboxed
-  local ran = nested_test_fixture.run(args or {}, { cwd = root, unset = { "COSMIC_SANDBOX", "COSMIC_CI_REQUIRE_SANDBOX" },
+  local ran = nested_test_fixture.run(args or {}, { cwd = root, unset = { "COSMIC_CI_REQUIRE_SANDBOX" },
     set = extra, timeout_ns = Clock.seconds(60) })
   return { text = ran.text, code = ran.result.code }
 end

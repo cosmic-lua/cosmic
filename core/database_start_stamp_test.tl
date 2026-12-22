@@ -99,6 +99,11 @@ local function test_a_core_a_stamp_vouches_for_is_not_hashed_again_until_it_is_w
   assert(assert(Fs.status(stamp)).exists, "the first start left no stamp")
   local second = run({ copy, "--database", path })
   assert(second.ok, "exit " .. tostring(second.code) .. ": " .. tostring(second.stderr))
+  -- The stamp's date is the core's last use (core/startup.c's `stamp_date`), by which it is retired.
+  local now = Clock.now_ns() // Clock.seconds(1)
+  assert(sys.utimensat(stamp, nil, nil, now - 40 * 24 * 3600, 0))
+  assert(run({ copy, "--database", path }).ok)
+  assert(assert(sys.lstat(stamp)).mtime >= now, "a start left the stamp forty days old")
   -- Written in place: the same inode and size, other times (a modification
   -- time a minute on stands for a write long after the stamp). The last byte
   -- is no part of what the core runs.

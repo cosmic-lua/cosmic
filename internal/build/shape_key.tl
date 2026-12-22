@@ -30,16 +30,17 @@ local record ShapeKey
   --- to be keyed by the ones they read ([`internal.build.compile_reads`], which reads this text). A line each, its fields by
   --- tabs:
   ---
-  --- - `u`, then each read of the whole source, bodies too: `module member` for a member of a module read by its name, and
-  ---   `module *` where the module is used in any other way;
-  --- - `o`, then the modules it requires, in order;
+  --- - `u`, then each read of the whole source, bodies too: `module member` for a member of a module read by its name, a
+  ---   stage of a template written in a call too, and `module *` where the module is used in any other way;
+  --- - `s`, then the modules its templates' stages name, where one does: the source need not require them;
   --- - `r` where the source returns a record it declares at its top, whose members are parts read one by one, and `w`
   ---   where it returns anything else, which is read whole;
   --- - a part: `p`, its names, its digest (its tokens, and for each name it writes the module it is bound to, and where and in which
   ---   scopes it is declared), the names it writes that parts of this source have (`*` for the record returned, used as more
   ---   than a prefix), and its reads as in `u`. The first part has no name and is read with any other.
   ---
-  --- "" where a module it requires has a name with a space or a control byte, which a line cannot hold.
+  --- The line `s` alone, or "" where there is none, where a module it requires has a name with a space or a control byte,
+  --- which a line cannot hold.
   reads: function(chunk: Ast.Chunk): string
   --- [`ShapeKey.reads`] of the source `text` of the file `name`; "" where it does not parse.
   reads_of: function(text: string, name: string): string
@@ -93,8 +94,7 @@ local function digest_of(tokens: Lexer.Tokens, skipped: {integer: boolean}, requ
     end
     ended = Lexer.yend(tokens, i)
   end
-  -- Every module it requires, in order, a body's too: the driver lowers what a module requires in that order, which
-  -- decides the order a cycle of requires is lowered in.
+  -- Every module it requires, a body's too: which modules require one another decides what is lowered together.
   for _, r in ipairs(requires) do
     parts[#parts + 1] = "requires " .. r.module
   end
@@ -200,6 +200,25 @@ local function read_tokens(tokens: Lexer.Tokens, first: integer, last: integer, 
       end
     end
   end
+end
+
+--- Adds to `uses` the function of each stage (`| module.path.f`) of the templates written in the calls of `chunk`, and its
+--- module to `modules`: the build writes a call of it there ([`internal.build.template_lower`]). Which functions take a
+--- template is not known here, so any literal with a slot that is first in a call is taken for one.
+local function read_stages(chunk: Ast.Chunk, uses: Words, modules: Words)
+  Ast.walk(chunk, function(node: Ast.Node): boolean
+    local literal: Ast.Exp? = if node.kind == "Call" then node.args[1] else nil end
+    if literal ~= nil and literal.kind == "String" and literal.value:find("{{", 1, true) ~= nil then
+      for stage in literal.value:gmatch("|%s*([%a_][%w_.]*)") do
+        local module, member = stage:match("^(.+)%.([^.]+)$")
+        if module ~= nil and member ~= nil then
+          uses.held[module .. " " .. member] = true
+          modules.held[module] = true
+        end
+      end
+    end
+    return true
+  end)
 end
 
 --- A part of a source: the tokens of a declaration or a statement of its top level, or of a member of the record it returns.
@@ -386,8 +405,12 @@ end
 function ShapeKey.reads(chunk: Ast.Chunk): string
   local tokens = chunk.tokens
   local count = Lexer.count(tokens)
+  local stages: Words = { held = {} }
+  local staged: Words = { held = {} }
+  read_stages(chunk, stages, staged)
+  local staged_line = if next(staged.held) ~= nil then "s\t" .. listed(staged, "\t") else "" end
   for _, r in ipairs(chunk.requires) do
-    if r.module == "" or r.module:find("[%s%c]") ~= nil then return "" end
+    if r.module == "" or r.module:find("[%s%c]") ~= nil then return staged_line end
   end
   local own = returned(chunk)
   local bound = bound_of(chunk)
@@ -395,7 +418,7 @@ function ShapeKey.reads(chunk: Ast.Chunk): string
   local none: {integer: boolean} = {}
   local no_names: {string: boolean} = {}
 
-  local uses: Words = { held = {} }
+  local uses = stages
   read_tokens(tokens, 1, count, none, bound, no_names, "", { held = {} }, uses)
   for _, module in pairs(bound.unbound) do
     uses.held[module .. " *"] = true
@@ -409,12 +432,9 @@ function ShapeKey.reads(chunk: Ast.Chunk): string
       uses.held[r.module .. " *"] = true
     end
   end
-  local ordered: mut {string} = {}
-  for _, r in ipairs(chunk.requires) do
-    ordered[#ordered + 1] = r.module
-  end
-  local lines: mut {string} = { "u\t" .. listed(uses, "\t"), "o\t" .. table.concat(ordered, "\t"),
-    if own ~= nil then "r" else "w" end }
+  local lines: mut {string} = { "u\t" .. listed(uses, "\t") }
+  if staged_line ~= "" then lines[#lines + 1] = staged_line end
+  lines[#lines + 1] = if own ~= nil then "r" else "w" end
   local parts: {Part}
   if own ~= nil then
     parts = parts_of(chunk, own, bound)
