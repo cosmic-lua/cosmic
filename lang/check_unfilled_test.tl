@@ -164,8 +164,17 @@ local function test_a_loop_is_refused_alike_with_and_without_a_fact_before_it()
     loop("a[#a + 1] = a", "literal_needs_type")
     loop("a.x = function(v): integer return 1 end", "param_untyped")
     loop("a.x = { { l = {} } }", "literal_needs_type")
+    accepted(head .. "local a = {}\nfor i = 1, 2 do\n  a[#a + 1] = { n = i, l = { i } }\nend\nprint(#a)\n")
     accepted(head .. "local a = {}\nfor i = 1, 2 do\n  a[#a + 1] = i\n  print(#a)\nend\nprint(#a)\n")
   end
+end
+
+--- The quiet passes of a loop do not read the body of a function, so a first store there may be another than they found.
+local function test_a_first_store_by_a_function_in_a_loop_is_held_to_the_passes_that_settled_it()
+  refused("local function mk(): integer | string return \"s\" end\nlocal a = {}\nlocal z: integer | string = 1\nlocal c = 0\n" ..
+      "while c < 3 do\n  c = c + 1\n  local i: integer = z\n  print(i + 1)\n  local f = function() a.x = mk() end\n  f()\n" ..
+      "  a.y = 1\n  z = a.x or 0\nend\n", "literal_needs_type", "a function stores the first value in this table")
+  accepted("local a = {}\nlocal c = 0\nwhile c < 3 do\n  c = c + 1\n  local f = function() a.x = 2 end\n  f()\n  a.y = 1\nend\n")
 end
 
 local function test_a_passed_table_takes_the_type_the_parameter_wants()

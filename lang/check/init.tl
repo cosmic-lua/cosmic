@@ -1587,16 +1587,10 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
       later = later or Unfilled.named(s, store.id, nil)
     end
     if later then
-      local muted, unread = ctx.muted, ctx.unread_schemas
-      local own: mut {Decl: boolean} = {}
-      for decl, on in pairs(unread) do
-        own[decl] = on
-      end
-      ctx.unread_schemas = own
+      local muted = ctx.muted
       Unfilled.quietly(ctx, function()
         asked = values_of(ctx, s.values, wants, nil)
       end)
-      ctx.unread_schemas = unread
       ctx.flow = before
       later = ctx.muted == muted
     end
@@ -2007,21 +2001,22 @@ local ROUNDS <const> = 6
 local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.State): Flow.State, Flow.State): Flow.State
   local head = entry
   if Flow.has_facts(entry) or next(entry.lens) ~= nil or entry.unsets > 0 then
-    Unfilled.quietly(ctx, function()
-      local round = 0
-      while true do
-        round = round + 1
-        local back, _ = walk(head)
-        local nxt = merge(ctx, entry, back)
-        if round > ROUNDS then
-          nxt = Flow.forget(nxt)
-        end
-        if Flow.same(nxt, head) then
-          break
-        end
-        head = nxt
+    local round = 0
+    while true do
+      round = round + 1
+      local back = entry
+      Unfilled.quietly(ctx, function()
+        back = walk(head)
+      end)
+      local nxt = merge(ctx, entry, back)
+      if round > ROUNDS then
+        nxt = Flow.forget(nxt)
       end
-    end)
+      if Flow.same(nxt, head) then
+        break
+      end
+      head = nxt
+    end
   end
   local _, leaves = walk(head)
   return leaves
@@ -2818,7 +2813,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
-    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, asked_fills = {}, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,
