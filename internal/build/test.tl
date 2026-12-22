@@ -2944,13 +2944,14 @@ local record Run
   --- module needs it).
   mut sandbox_answer?: test_sandbox_probe.Answer
   --- The requirements this run's leg promises (COSMIC_TEST_PROMISES), and
-  --- the leg's name (COSMIC_TEST_LEG, "" where none is given), which a held
-  --- run fails a module for lacking ([`require_of_host`]).
+  --- the leg's name (COSMIC_TEST_LEG, "" where none is given): the run
+  --- fails a module for lacking one ([`require_of_host`]). None where the run is
+  --- neither held nor a leg's.
   mut promises?: {string}
   mut leg?: string
   --- Whether the run is held to the sandbox (COSMIC_TEST_SANDBOX=1,
-  --- COSMIC_SANDBOX=must or COSMIC_CI_REQUIRE_SANDBOX=1): it fails what a
-  --- leg promises and a test that made no call to `assert`.
+  --- COSMIC_SANDBOX=must or COSMIC_CI_REQUIRE_SANDBOX=1): it fails a test
+  --- that made no call to `assert`.
   mut held?: boolean
   mut sandboxed?: boolean
   mut sandbox_summary?: string
@@ -3120,13 +3121,15 @@ end
 local function choose_sandbox(ctx: Run): integer?
   local handle = assert(ctx.handle)
   local sandbox_mode = ctx.sandbox_mode
-  -- Only a held run reads the promises, which only it fails for: a
-  -- project that sets COSMIC_TEST_PROMISES for another reason is no concern of a run
-  -- that is not held.
+  -- A leg's run (COSMIC_TEST_LEG) reads the promises whether or not it is
+  -- held: the macOS leg has no sandbox to hold its run to, and what it lost would
+  -- otherwise be a skip no one reads. Any other run that is not held leaves
+  -- them, since a project may set COSMIC_TEST_PROMISES for another reason.
   local promises: {string} = {}
   ctx.held = sandbox_mode == "on" or Env.read("COSMIC_SANDBOX") == "must" or
     Env.read("COSMIC_CI_REQUIRE_SANDBOX") == "1"
-  if ctx.held == true then
+  local leg = Env.read("COSMIC_TEST_LEG") or ""
+  if ctx.held == true or leg ~= "" then
     local read, promises_trouble = host_names.read_promises(Env.read("COSMIC_TEST_PROMISES") or "")
     if read == nil then
       local _, _ = work.close(handle)
@@ -3139,7 +3142,7 @@ local function choose_sandbox(ctx: Run): integer?
     end
     promises = read.names
   end
-  ctx.promises, ctx.leg = promises, Env.read("COSMIC_TEST_LEG") or ""
+  ctx.promises, ctx.leg = promises, leg
   -- Each worker runs sandboxed where the kernel can sandbox one, unless
   -- the switch turns it off. Either way each test is keyed by what it
   -- declares; unsandboxed, the run trusts that where a sandboxed run
@@ -3570,11 +3573,10 @@ end
 
 --- Asks the host, once, for every requirement the selected modules declare
 --- ([`test_key.ask_host`]), before any worker starts, and then, for a
---- whole run of cosmic's own tree, for what C coverage needs of it. A held
---- run (COSMIC_TEST_SANDBOX=1, COSMIC_SANDBOX=must,
---- COSMIC_CI_REQUIRE_SANDBOX=1) holds the sandbox ([`choose_sandbox`]),
---- and fails a module for an n/a or a skip of a requirement its leg
---- promises (COSMIC_TEST_PROMISES, COSMIC_TEST_LEG).
+--- whole run of cosmic's own tree, for what C coverage needs of it. A
+--- leg's run and a held one ([`choose_sandbox`]) fail a module for an n/a or a
+--- skip of a requirement the leg promises (COSMIC_TEST_PROMISES,
+--- COSMIC_TEST_LEG).
 --- The exit code to stop with, or nil to go on.
 local function require_of_host(ctx: Run): integer?
   local rec = assert(ctx.rec)
@@ -3582,7 +3584,7 @@ local function require_of_host(ctx: Run): integer?
     local answer = ctx.sandbox_answer or sandbox_here()
     ctx.sandbox_answer = answer
     return { ok = answer.ok, why = answer.why, broken = answer.broken }
-  end, ctx.held == true, ctx.promises or {}, ctx.leg or "", ctx.sandboxed == true, function(): string?, string
+  end, ctx.promises or {}, ctx.leg or "", ctx.sandboxed == true, function(): string?, string
     return c_check.worker_zig(assert(ctx.root), Env.all(), ctx.sandboxed == true)
   end)
   ctx.c_unavailable = {}
@@ -3600,14 +3602,14 @@ local function require_of_host(ctx: Run): integer?
     table.sort(names)
     local asked, trouble = pcall(function()
       local answers = host_requires.answer(probed, names)
-      ctx.c_unavailable = c_functions.unavailable(answers, (if ctx.held == true then ctx.promises else nil end))
+      ctx.c_unavailable = c_functions.unavailable(answers, ctx.promises)
       for _, answer in ipairs(answers) do
         if answer.kind == "refused" then
           rec.errors[#rec.errors + 1] = "C coverage requires " .. answer.name .. ": " .. answer.why
         elseif answer.kind ~= "present" then
           local why = "requires " .. answer.name .. ": " .. answer.why
-          if ctx.held == true and host_names.promised(assert(ctx.promises), answer.name) then
-            rec.failures[#rec.failures + 1] = "C coverage " .. why .. ": this held run promises it"
+          if host_names.promised(assert(ctx.promises), answer.name) then
+            rec.failures[#rec.failures + 1] = "C coverage " .. why .. ": this run promises it"
           end
         end
       end
