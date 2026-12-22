@@ -2,15 +2,26 @@
 --- each, and the failure says what the test is to declare (internal/build/test_key.tl's sealed database and
 --- [`internal.build.closure_store`]'s pure store).
 local Doc = require("cosmic.doc")
+local Sandbox = require("cosmic.sandbox")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 
 Test.policy{}
 
-local function test_a_query_of_withheld_text_says_what_to_declare()
+--- Skips the calling test where its worker is not given the stores that withhold text: an unsandboxed worker (macOS,
+--- COSMIC_TEST_SANDBOX=0) is given whole ones (doc/testing.md, "the pure store"), and one with no sealed database none of
+--- its own. Whether it is sandboxed is asked of its start and not of the stores, so a store that wrongly holds text fails.
+local function skip_unless_withheld()
+  if Sandbox.held() == nil then
+    Test.skip("an unsandboxed worker's stores withhold no text", "sandbox")
+  end
   if Test.relaunch().database == nil then
     Test.skip("this worker does not run on a sealed database")
   end
+end
+
+local function test_a_query_of_withheld_text_says_what_to_declare()
+  skip_unless_withheld()
   local databases = Store.databases()
   assert(#databases > 0, "the worker has no database")
   for index, db in ipairs(databases) do
@@ -25,9 +36,7 @@ end
 
 --- Whether a store documents anything is refused of one that withholds its documentation, and not answered no.
 local function test_a_store_that_withholds_its_docs_is_not_taken_for_one_without()
-  if Test.relaunch().database == nil then
-    Test.skip("this worker does not run on a sealed database")
-  end
+  skip_unless_withheld()
   for _, db in ipairs(Store.databases()) do
     local ran, why = pcall(function(): boolean?
       local held, _ = Doc.documented(db)
