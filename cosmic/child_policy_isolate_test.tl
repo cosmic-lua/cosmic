@@ -557,6 +557,22 @@ local function test_a_link_the_root_shows_is_run_by_its_name_under_isolate_file(
     grants = { { profile = "system" }, { path = tmp .. "/w/bin/python", letters = "r" } } }
   local on_the_way = ChildPolicy.under(tmp .. "/real/python", by_chain, tmp, {})
   assert(on_the_way.code == 0 and on_the_way.said == tmp .. "/real/python\n", on_the_way.said)
+  -- With `tmp`, /tmp is the root's own but for what is granted beneath it,
+  -- as `tmp` is where the tests' scratch is there.
+  local own_tmp: Sandbox.Policy = { isolate = { "file" }, setup = { tmp = true },
+    grants = { { profile = "system" }, { path = tmp .. "/real", letters = "r" } } }
+  local beneath_tmp = ChildPolicy.under(tmp .. "/real/python", own_tmp, tmp .. "/real", {})
+  assert(beneath_tmp.code == 0 and beneath_tmp.said == tmp .. "/real/python\n", beneath_tmp.said)
+  -- What the root shows by a grant's `from` is not the host's there, and a
+  -- link in a grant beneath it is run by its real path.
+  assert(Fs.mkdirs(tmp .. "/shown/bin"))
+  assert(Fs.mkdirs(tmp .. "/other/bin"))
+  assert(sys.symlink("../../real/run.sh", tmp .. "/shown/bin/python"))
+  local by_from: Sandbox.Policy = { isolate = { "file" }, grants = { { profile = "system" },
+    { path = tmp .. "/shown", letters = "r", from = tmp .. "/other" }, { path = tmp .. "/shown/bin", letters = "r" },
+    { path = tmp .. "/real", letters = "r" } } }
+  local beneath_from = ChildPolicy.under(tmp .. "/shown/bin/python", by_from, tmp .. "/real", {})
+  assert(beneath_from.code == 0 and beneath_from.said == assert(sys.realpath(script)) .. "\n", beneath_from.said)
   local real = ChildPolicy.under(lone, policy, tmp .. "/real", {})
   local real_path = assert(sys.realpath(script))
   assert(real.code == 0 and real.said == real_path .. "\n", real.said)

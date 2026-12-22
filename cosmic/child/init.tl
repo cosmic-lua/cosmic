@@ -1173,7 +1173,6 @@ end
 --- What a shielded [`Clock.sleep`] returned, which a shield hands back to
 --- [`pump`] in a table.
 local record Delayed
-  mut paused?: boolean
   mut cancelled?: Failure
 end
 
@@ -1223,12 +1222,10 @@ local function pump(entries: mut {Entry}, timeout_ns: integer,
     if timeout_ns == 0 then return false, nil end
     local waited: Delayed = {}
     local function pause()
-      local paused, why = Clock.sleep(timeout_ns)
-      waited.paused = paused
+      local _, why = Clock.sleep(timeout_ns)
       if why ~= nil then waited.cancelled = why end
     end
     if in_run and cancellable ~= true then Poll.shielded(pause) else pause() end
-    if waited.paused == true then return false, nil end
     return false, waited.cancelled
   end
   local revents: {integer}? = nil
@@ -2480,10 +2477,12 @@ local function setup_of(p: Rules.Policy): Rules.Setup
   return p.setup or {}
 end
 
---- A path a root places, and whether it shows the host's file there.
+--- A path a root places, and whether it shows the host's file there; nil
+--- for its own empty /tmp, which holds what is placed beneath it and the
+--- links the root makes.
 local record Placed
   at: string
-  host: boolean
+  host: boolean?
 end
 
 --- The most links a path is followed through, as the kernel's MAXSYMLINKS.
@@ -2558,11 +2557,12 @@ end
 --- interpreter) is run by its name: each link on the way is the host's,
 --- in a bind at its real path, or one the root makes (the Lua
 --- [`host_links`] above). A
---- bind at another name, the sandbox's own /proc or /tmp, or a path the
---- root has not, shows another file.
+--- bind at another name, the sandbox's own /proc, or a path the root has
+--- not, shows another file; of its own /tmp only what is bound or linked
+--- beneath it is the host's.
 local function root_shows(root: raw_process.Unveil, name: string, real: string): boolean
   local placed: mut {Placed} = { { at = "/proc", host = false } }
-  if root.tmp ~= nil then placed[#placed + 1] = { at = "/tmp", host = false } end
+  if root.tmp ~= nil then placed[#placed + 1] = { at = "/tmp", host = nil } end
   local resolved: mut {string:string} = {}
   for _, bind in ipairs(root.binds) do
     if bind.at ~= nil then
@@ -4856,7 +4856,6 @@ local function run_checked(argv: {string}, opts: Options): (Result) | (nil, Fail
   end
   local cancellation = guard:cancelled()
   if cancellation ~= 0 then
-    -- TODO: test a signal caught after a clean wait, once Child.run lets a test act between its wait and this read of the guard: a child that exits first is seen exited before the guard, so no test reaches this branch with `waited` nil.
     if cleanup_trouble ~= nil then return nil, Failure.cancelled(cleanup_trouble.message) end
     if waited ~= nil then return nil, Failure.cancelled(waited.message) end
     if start_trouble ~= nil then return nil, Failure.cancelled(start_trouble.message) end
