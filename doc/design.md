@@ -1404,7 +1404,7 @@ the grammar is Teal's, made smaller and explicit.
   `cosmic -`) is let off this one.
 - there is no call with a string argument without parentheses.
 - `pcall` and `coroutine.wrap` are typed, and the alternatives of a
-  `pcall` are read with `match`.
+  `pcall` are told apart by a test of its first value.
 
 a call can return several lists (`(true, R) | (false, E)`,
 `(T) | (nil, E)`). its lists are told apart by a position that is
@@ -1412,11 +1412,11 @@ a call can return several lists (`(true, R) | (false, E)`,
 position that is `nil` in one and never nil in the other. an
 optional, `any`, a type variable with no bound, or a union with one,
 may be nil. a bounded type variable never is, `T is Some` among them.
-`match` tells the lists apart by `true`, `false` and `nil` patterns.
 a test of the first local of `local v, why = f()` narrows the others.
+`match` takes a value apart by its type and no call by its lists.
 
 such a call is no statement (`failure_ignored`). its values are
-bound, or it is matched, or they are discarded on purpose with
+bound, or they are discarded on purpose with
 `local _, _ = f()`. `assert(f())` gives the values of one list: the
 list whose first value is never nil or false, where every other list's
 is `nil` or `false`. the failure a library returns is a

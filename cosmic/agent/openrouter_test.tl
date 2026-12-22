@@ -230,7 +230,8 @@ local function session_on(replies: {string}): Agent.Session, {{string: Json.Valu
   local shown: mut {string} = {}
   local function send(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
     assert(url == "https://or.test/chat/completions", url)
-    local decoded = assert(Json.decode_object(opts.body or ""))
+    local given = opts.body
+    local decoded = assert(Json.decode_object(if given is string then given else "" end))
     sent[#sent + 1] = decoded
     local reply = replies[#sent]
     if reply == nil then return nil, Failure.new("no more replies") end

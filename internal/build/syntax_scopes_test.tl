@@ -85,8 +85,8 @@ local function test_every_statement_kind_binds_what_it_declares()
     "while true do local w = 1 break end",
     "repeat local u = 1 until u",
     "match top(1) do",
-    "  | (true, m) then print(m)",
-    "  | (false, e) then print(e)",
+    "  | integer m then print(m)",
+    "  | string e then print(e)",
     "end",
     "return function(rp: integer) end",
   })

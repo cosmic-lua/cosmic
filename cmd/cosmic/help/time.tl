@@ -8,7 +8,8 @@
 --- <duration>` moves a time by `1y2mo3d4h5m6s` (negative with a leading
 --- `-`, which follows the time: `add 2026-03-31 -1d`). A time is RFC 3339
 --- (`2026-09-25T04:09:21Z`, with an optional `[Zone]` suffix), a date,
---- a local `2026-09-25T04:09[:21]`, or `@<epoch seconds>`. `add` and
+--- a local `2026-09-25T04:09[:21]`, `@<epoch seconds>`, or `now` (`add
+--- now 3d`). `add` and
 --- `between` read a local time in `--zone`; `convert` reads it in
 --- `--local-zone` and writes it in `--zone`. A local time a zone
 --- skipped (a spring-forward gap) or has twice (an overlap) is read as
@@ -18,7 +19,9 @@
 --- choose otherwise. `add` moves years and months first, keeping the
 --- day of the month, then days on the calendar, then hours, minutes and
 --- seconds exactly; a day the month lacks (January 31 plus 1mo) is an
---- error, exit 1, unless `--clamp` takes the month's last day. `between`'s
+--- error, exit 1, unless `--clamp` takes the month's last day. A date
+--- plus years, months or days prints as a date (`add 2024-01-30 3d` is
+--- 2024-02-02), unless `--json` or another `--format` is given. `between`'s
 --- duration reads months as `--clamp` does, on `--zone`'s calendar or the
 --- first time's own; `--seconds` is elapsed time.
 --- `--json` prints one record: epoch, rfc3339, zone, offset and the
@@ -43,6 +46,7 @@ local command: Flags.Command = {
     { line = "now --zone Asia/Tokyo", about = "the time in a zone" },
     { line = "convert 2026-03-08T12:00Z --zone America/New_York", about = "convert a time" },
     { line = "between 2026-01-01 2026-09-28 --days", about = "count the days between two dates" },
+    { line = "add now 3d", about = "the time three days from now" },
   },
   subcommands = {
     now = {
@@ -75,7 +79,9 @@ local command: Flags.Command = {
       about = "a time plus a duration; a negative duration follows its time, as `add 2026-01-31 -1d`",
       usage = "<time> <duration>",
       spec = {
-        ["--zone"] = zone, ["--format"] = format, ["--json"] = json,
+        ["--zone"] = zone, ["--json"] = json,
+        ["--format"] = { value = "form", choices = format.choices, about = "how to write the time; when not given, rfc3339, " ..
+            "or date for a date plus years, months or days" },
         ["--clamp"] = { about = "a day the month lacks takes its last day, not an error" },
         ["--disambiguate"] = disambiguate,
       },

@@ -3,6 +3,8 @@
 
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
+local Fs = require("cosmic.fs")
+local H2 = require("cosmic.http.h2")
 local Input = require("cosmic.web.input")
 local Net = require("cosmic.net")
 local Server = require("cosmic.http.server")
@@ -517,4 +519,47 @@ local function test_serve_listens_as_listen_says(tmp: string)
       server:stop()
     end }))
   assert(bits == 0x180, ("%o"):format(bits))
+end
+
+--- A listener that cannot listen fails the server with the Failure
+--- [`Net.listen`] gives, its errno kept, for a program to tell a name
+--- that is taken from one it may not make.
+local function test_serve_keeps_the_errno_of_a_listener_that_cannot_listen(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local path = tmp .. "/plain"
+  assert(Fs.write(path, "not a socket"))
+  local served, why = Web.serve(Web.app{ routes = {} }, { listeners = { Net.unix(path) }, listen = { stale = "replace" } })
+  assert(not served)
+  assert(sys.errno_name(why.errno) == "ENOTSOCK", tostring(why) .. ": errno " .. tostring(why.errno))
+end
+
+--- A request over a unix socket names the user who connected, by
+--- HTTP/1.1 and HTTP/2 alike; one over TCP names none.
+local function test_a_request_over_a_unix_socket_names_its_user(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local app = Web.app{ routes = { Web.get("/", function(req: Web.Request): Web.Response
+    return Web.text(req.raw.version .. " " .. tostring(req.raw.peer_user))
+  end) } }
+  local said: mut {string} = {}
+  assert(Web.serve(app, { listeners = { Net.unix(tmp .. "/u.sock"), Net.tcp("127.0.0.1", 0) },
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      for _, address in ipairs(addresses) do
+        do
+          local conn <close> = assert(Net.connect(address, { timeout_ns = Clock.seconds(10) }))
+          assert(conn:write("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"))
+          local text = assert(Stream.read_all(conn))
+          local last = text:match("[^\r\n]*$")
+          said[#said + 1] = last or ""
+        end
+        local conn = assert(Net.connect(address, { timeout_ns = Clock.seconds(10) }))
+        local client <close> = H2.client(conn, conn)
+        local reply <close> = assert(client:request({ method = "GET", path = "/", authority = "localhost" }))
+        local text = assert(Stream.read_all(reply))
+        said[#said + 1] = text
+      end
+      server:stop()
+    end }))
+  local me = tostring(sys.geteuid())
+  assert(table.concat(said, "|") == "HTTP/1.1 " .. me .. "|HTTP/2 " .. me .. "|HTTP/1.1 nil|HTTP/2 nil",
+    table.concat(said, "|"))
 end

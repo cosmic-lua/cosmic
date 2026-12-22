@@ -85,8 +85,7 @@ function test_child.words(dir: string, module: string, name: string, args?: {str
   local chunk = 'local Store = require("cosmic.store")\nlocal test_child = require("internal.build.test_child")\n' ..
     'local path = ...\nif path == nil then error("test_child: no store was handed") end\n' ..
     'assert(Store.attach(path, { unchecked_bytecode = true }))\n' ..
-    'match pcall(require, ' .. string.format("%q", module) ..
-    ') do\n  | (true, _) then\n  | (false, why) then error(why)\nend\n' ..
+    'local ok, why = pcall(require, ' .. string.format("%q", module) .. ')\nif not ok then error(why) end\n' ..
     'return test_child.run(' .. string.format("%q", name) .. ', select(2, ...))'
   local words: mut {string} = { "-e", chunk, path }
   for _, word in ipairs(args or {}) do

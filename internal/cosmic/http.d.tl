@@ -69,6 +69,13 @@ local record http
     -- each now the caller's to carry; an empty list for any other, and
     -- for a closed handle, which this alone takes without raising.
     dials: function(Handle): {Dialed}
+    -- A `body_stream` transfer's end of the socketpair curl reads the
+    -- body from, once, now the caller's to write the body into and close
+    -- at its end; nil for any other transfer, and after the first call.
+    body_socket: function(Handle): raw_socket.Socket?
+    -- Says the caller's streamed body failed: the end of its socket then
+    -- fails the transfer, rather than end the body.
+    fail_body: function(Handle)
     -- curl's id for the connection the transfer uses now, or used
     -- last (-1 before it has one), and whether the transfer goes on:
     -- once it is over, curl may give the connection to another.
@@ -85,6 +92,14 @@ local record http
     headers?: {string:string}
     -- The request body, sent whole.
     body?: string
+    -- Whether the body is read, as it comes, from a socketpair whose
+    -- end [`body_socket`] hands to the caller; it is sent once, so a
+    -- redirect that would send it again fails the request. Only with
+    -- `wait = false` and no `body`, or the request fails.
+    body_stream?: boolean
+    -- A streamed body's length in bytes, sent as Content-Length; without
+    -- it the body goes chunked. Only with `body_stream`.
+    body_length?: integer
     -- Whether to follow redirects; true by default.
     follow?: boolean
     -- Whether `open` waits for the headers itself; true by default.

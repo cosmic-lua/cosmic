@@ -490,7 +490,7 @@ end
 local function test_a_verb_takes_a_negative_number_as_a_word(tmp: string)
   verbs_fixture.write_tree(tmp)
   local earlier = verbs_fixture.run(tmp, { "time", "add", "2026-01-31", "-1d" })
-  assert(earlier.code == 0 and earlier.stdout == "2026-01-30T00:00:00+00:00\n", earlier.stdout .. earlier.stderr)
+  assert(earlier.code == 0 and earlier.stdout == "2026-01-30\n", earlier.stdout .. earlier.stderr)
   local drawn = verbs_fixture.run(tmp, { "rand", "int", "--seed", "1", "-5", "-5" })
   assert(drawn.code == 0 and drawn.stdout == "-5\n", drawn.stdout .. drawn.stderr)
 end

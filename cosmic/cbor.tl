@@ -433,15 +433,12 @@ function Cbor.decode_first(text: string, at?: integer, opts?: Cbor.DecodeOptions
   end
   local r: Reader = { text = text, at = start, max_depth = depth }
   failure = nil
-  match pcall(read, r, 1) do
-  | (true, item) then
-    return { item = item, next = r.at }
-  | (false, why) then
-    local stopped = failure
-    if stopped == nil then error(why, 0) end
-    failure = nil
-    return nil, Failure.new("cbor: " .. stopped)
-  end
+  local ok, item = pcall(read, r, 1)
+  if ok then return { item = item, next = r.at } end
+  local stopped = failure
+  if stopped == nil then error(item, 0) end
+  failure = nil
+  return nil, Failure.new("cbor: " .. stopped)
 end
 
 --- The one item `text` holds; nil and a [`Failure`] for bytes that are

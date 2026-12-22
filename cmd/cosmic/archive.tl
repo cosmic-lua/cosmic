@@ -9,7 +9,7 @@
 --- Like `cosmic json` it prints no summary: its standard output is data
 --- (a listing, the paths written) for a pipe or a `$(...)`, and its exit
 --- status says how it went: 0 done, 1 a member or an input path
---- that is not there, or files that `extract` would overwrite without
+--- that is not there, or files that `extract` or `create` would overwrite without
 --- `--force`, 2 a command line, or an archive or input it cannot read
 --- or will not unpack. Complaints go to standard error. Its spec's
 --- `bare = true` makes it one of the bare verbs (internal/build/bare.tl).
@@ -844,9 +844,14 @@ local function add_file(writer: Stream.ArchiveWriter, item: Item): boolean, stri
   return true, ""
 end
 
-local function create(out: string, paths: {string}, reproducible: boolean, to: verb.Io): Outcome
+local function create(out: string, paths: {string}, reproducible: boolean, force: boolean, to: verb.Io): Outcome
   local format, format_why = Archive.format_of(out)
   if format == nil then return fail(bare.refused, bare_message(tostring(format_why))) end
+  -- Looked for, then written: a file that appears between the two is replaced, as `extract`'s own look leaves it.
+  local there, _ = sys.lstat(out)
+  if there ~= nil and not force then
+    return fail(bare.failed, "would overwrite " .. out .. "; nothing written, use --force to replace")
+  end
   local skip_file: string?
   local present_status, _ = Fs.status(out)
   local present = present_status ~= nil and present_status.exists
@@ -942,7 +947,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     for slot = 2, #words do
       paths[#paths + 1] = words[slot]
     end
-    outcome = create(output, paths, flags.set["--reproducible"] == true, to)
+    outcome = create(output, paths, flags.set["--reproducible"] == true, flags.set["--force"] == true, to)
   end
   if outcome.why ~= "" then complain(outcome.why) end
   return outcome.code

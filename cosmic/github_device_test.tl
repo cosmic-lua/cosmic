@@ -115,6 +115,28 @@ local function test_login_names_no_copy_of_the_token_when_its_request_fails()
   assert(headers["X-GitHub-Api-Version"] == "2022-11-28")
 end
 
+--- Every request, to github.com and to its API, takes a classical key exchange unless told not to.
+local function test_requests_take_a_classical_key_exchange_by_default()
+  for _, given in ipairs({ "nil", "true", "false" }) do
+    local seen: mut {string} = {}
+    local opts: GithubDevice.Options = { timeout_ns = 1, classical = if given == "nil" then nil else given == "true" end,
+      request = function(_: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+        local line = url .. " " .. tostring(how.classical)
+        seen[#seen + 1] = line
+        return { status = 404, body = "{}", headers = {} }
+      end }
+    local _ = GithubDevice.start(CLIENT, opts)
+    local _ = GithubDevice.poll(CLIENT, "dc1", opts)
+    local _ = GithubDevice.refresh(CLIENT, "ghr_old", opts)
+    local _ = GithubDevice.login("ghu_abc", opts)
+    local want = " " .. tostring(given ~= "false")
+    local expected = table.concat({ "https://github.com/login/device/code" .. want,
+      "https://github.com/login/oauth/access_token" .. want, "https://github.com/login/oauth/access_token" .. want,
+      "https://api.github.com/user" .. want }, "\n")
+    assert(table.concat(seen, "\n") == expected, table.concat(seen, "\n"))
+  end
+end
+
 local INSTALL <const> = "https://github.com/apps/a-cosmic-agent/installations/new"
 local REPO_REPLY <const> = '{"id":7,"owner":{"id":42,"login":"whilp","type":"User"}}'
 
