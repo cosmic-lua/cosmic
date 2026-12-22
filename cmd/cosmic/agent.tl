@@ -1588,10 +1588,10 @@ end
 
 --- Marks a run on macOS that holds no .git: under --sandbox read its
 --- commands may leave processes too, and under read or off its MCP servers
---- may, where a policy holds them that the mark finds
---- ([`AgentMcp.unmarked`]). What a command under off leaves stays. Nothing is taken aside at its
---- end that one could outlive, so where the mark cannot be had the run says
---- so and goes on.
+--- may. What a command under off leaves stays, as does what a server the
+--- mark does not find ([`AgentMcp.unmarked`]) leaves. Nothing is taken
+--- aside at its end that one could outlive, so where the mark cannot be had
+--- the run says so and goes on.
 local function mark_run(r: Run)
   if not Sandbox.on_macos() then return end
   local why = ""
@@ -1753,9 +1753,10 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     local ended, end_why = Sandbox.end_marked(mark)
     if ended == nil then
       -- What lives on could still make a repository once the name is let
-      -- go: nothing is let go, so the next run here ends what the mark,
-      -- left in place, finds, and takes aside what this run's commands
-      -- made, as for a run that ended without letting go.
+      -- go: nothing is let go, so the next run ends what the mark, left in
+      -- place, finds, and the next one here under --sandbox write takes
+      -- aside what this run's commands made, as for a run that ended
+      -- without letting go.
       ended_all = false
       complain("the processes the run left could not all be ended: " .. tostring(end_why) ..
           "; the next run ends them first" ..

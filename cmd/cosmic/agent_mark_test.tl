@@ -59,7 +59,7 @@ local function left_is_ended(tmp: string, mode: string)
       body = agent_fixture.streamed(assert(Json.encode(reply))) }
   end }, function(address: Net.Address)
     env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:" .. tostring(address.port)
-    local started = Test.cosmic({ "agent", "ask", "--new", "--sandbox", mode, "--mcp", base .. "/mcp.json", "hi" },
+    local started = Test.cosmic({ "agent", "ask", "--sandbox", mode, "--mcp", base .. "/mcp.json", "hi" },
       { env = env, cwd = work, timeout_ns = Child.FOREVER, stdin = "null", stdout = "capture", stderr = "capture" })
     ran = assert(Child.run(started.argv, started.options))
   end))
