@@ -51,7 +51,8 @@ local function called(ctx: Ctx, f: Fn): Fn?
   return Relation.specialize(store, f, given)
 end
 
---- Whether a call of `f` with the words is one it takes. The table of the words is made for the call, so `f` may write it.
+--- Whether a call of `f` with the words is one it takes. They come in a `mut` table, so `f` may write
+--- them.
 local function takes_words(ctx: Ctx, f: Fn): boolean
   local store = ctx.store
   for i = 2, #f.params do
@@ -61,19 +62,9 @@ local function takes_words(ctx: Ctx, f: Fn): boolean
   end
   local first = f.params[1]
   local wanted = if first ~= nil then first.type else f.rest end
-  if wanted == nil then
-    return true
-  end
-  local function holds(t: Type, word: Type): boolean
-    return t == store.any or below(ctx, word, t)
-  end
-  local held = store:non_nil(wanted)
-  if held.tag == "array" then
-    return holds(held.element, store.string)
-  elseif held.tag == "map" then
-    return holds(held.key, store.integer) and holds(held.value, store.string)
-  end
-  return below(ctx, store:array(store.string, true), held) or below(ctx, store:map(store.integer, store.string, true), held)
+  -- An array of `any` takes the words whatever the variance of a view of an array.
+  return wanted == nil or wanted == store.any or (wanted.tag == "array" and wanted.element == store.any) or
+    below(ctx, store:array(store.string, true), wanted) or below(ctx, store:map(store.integer, store.string, true), wanted)
 end
 
 --- Holds the function `overloads`, which `what` names, to the call: the first overload that takes the words is the one
