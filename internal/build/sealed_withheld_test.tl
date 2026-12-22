@@ -10,10 +10,9 @@ local confine = require("internal.build.confine")
 Test.policy{}
 
 --- Skips the calling test where its worker holds a database with all the text. An unsandboxed worker (macOS,
---- COSMIC_TEST_SANDBOX=0) does: its stores are whole (doc/testing.md, "the pure store"). So does one not started on a
---- sealed database, which holds the program's own. The runner's mark of a
---- sandboxed worker ([`confine.held_variable`]) says which this is, not the stores: a store that wrongly holds text
---- fails the test.
+--- COSMIC_TEST_SANDBOX=0) does: its stores are whole (doc/testing.md, "the pure store"). The runner marks every
+--- sandboxed worker of this module ([`confine.held_variable`]). A worker not started on a sealed database does too: it
+--- holds the program's own. Neither question asks the stores, so a store that wrongly holds text fails the test.
 local function skip_unless_withheld()
   if Env.get(confine.held_variable) == nil then
     Test.skip("an unsandboxed worker's stores withhold no text", "sandbox")
