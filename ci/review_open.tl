@@ -4,9 +4,9 @@
 --- `weekly-review/<name>` and says its title and body in files, and that
 --- job packs the branches into a git bundle beside a list of them
 --- (ci/review.tl). This job, on a fresh runner with a clean checkout of
---- the commit of main the review started from and its ci/, mints the whilpbot token, which the agent
---- never held, and holds each fix to what the review may open before it
---- pushes the branch and opens the draft pull request:
+--- the commit of main the review started from and its ci/, holds each fix
+--- to what the review may open before it pushes the branch and opens the
+--- draft pull request, with a token the agent never held:
 ---
 --- - at most 3 fixes, each named `weekly-review/<date>-<words>`;
 --- - each a branch of that commit (HEAD here): it in its history, 1 to 20
