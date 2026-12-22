@@ -22,6 +22,7 @@ local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Github = require("cosmic.github")
 local Json = require("cosmic.json")
+local JsonApi = require("internal.cosmic.json_api")
 local Oauth = require("cosmic.oauth")
 
 local record GithubDevice
@@ -114,13 +115,14 @@ end
 local function post(path: string, body: {string: Json.Value}, opts: GithubDevice.Options): ({string: Json.Value}) | (nil, Failure)
   local response, why = send_json(path, body, opts)
   if response == nil then return nil, why end
-  local object = Json.decode_object(response.body)
   if response.status ~= 200 then
+    local object = Json.decode_object(response.body)
     local said = if object ~= nil then Json.string_of(object["error"]) or Json.string_of(object["message"]) else nil end
     return refuse("POST " .. path .. ": status " .. tostring(response.status) .. (if said ~= nil then ", " .. said else "" end))
   end
-  if object == nil then return refuse("POST " .. path .. ": the reply is not a JSON object") end
-  return object
+  local value, bad = JsonApi.value("github", "POST " .. path, response)
+  if value == nil then return nil, bad end
+  return JsonApi.object("github", "POST " .. path, value)
 end
 
 --- The token a reply `got` of `/login/oauth/access_token` grants, made at `now` (Unix seconds).
