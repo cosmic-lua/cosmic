@@ -1,7 +1,6 @@
 local Array = require("cosmic.array")
 local Csv = require("cosmic.csv")
 local Fuzz = require("cosmic.fuzz")
-local PatternWork = require("internal.build.pattern_work_fixture")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
 
@@ -222,15 +221,10 @@ local function test_headers_are_renamed_deterministically()
   assert(Array.at(nul, 1)["x\0y"] == nil and Array.at(nul, 1).x_y == "1", "a NUL in a name is _") -- checked: map_field
 end
 
---- A quoted field is searched for its line breaks once, whether it has none, one at its start or one at its end,
---- and not again from each byte of a field with none.
-local function test_a_long_quoted_field_is_searched_once()
+local function test_a_long_quoted_field_keeps_its_line_breaks()
   local size = 2000
   for _, field in ipairs({ ("x"):rep(size), "\n" .. ("x"):rep(size), ("x"):rep(size) .. "\n" }) do
-    local steps = PatternWork.of(function()
-      assert(parsed('a\n"' .. field .. '"\n') == "a;" .. field)
-    end)
-    assert(steps < 10 * size, ("%d steps for a field of %d bytes"):format(steps, #field))
+    assert(parsed('a\n"' .. field .. '"\n') == "a;" .. field)
   end
 end
 

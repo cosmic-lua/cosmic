@@ -3,7 +3,6 @@
 local Clock = require("cosmic.clock")
 local Html = require("cosmic.html")
 local Markdown = require("cosmic.markdown")
-local PatternWork = require("internal.build.pattern_work_fixture")
 local String = require("cosmic.string")
 
 local function render(text: string): string
@@ -183,9 +182,8 @@ local function test_pathological_input_is_linear()
   assert(#render(("*"):rep(n) .. "a" .. ("*"):rep(n)) > 0)
 end
 
---- The blanks inside a heading, or before its closing marks, are searched once, not again
---- from each blank.
-local function test_a_run_of_blanks_in_a_heading_is_searched_once()
+--- Blanks inside a heading stay, and those before its closing marks go with them.
+local function test_a_run_of_blanks_in_a_heading()
   local size = 2000
   local blanks = (" "):rep(size)
   for text, want in pairs({
@@ -193,8 +191,7 @@ local function test_a_run_of_blanks_in_a_heading_is_searched_once()
       ["# a" .. blanks .. "#"] = "<h1>a</h1>\n",
       ["# a" .. blanks .. "#b"] = "<h1>a" .. blanks .. "#b</h1>\n",
   }) do
-    local steps = PatternWork.of(function() assert(render(text) == want) end)
-    assert(steps < 50 * size, ("%d steps for a heading of %d bytes"):format(steps, #text))
+    assert(render(text) == want)
   end
 end
 

@@ -493,8 +493,6 @@ local function atx(l: string): Heading?
   if rest ~= "" and rest:find("^[ \t]") == nil then return nil end
   local text = trim(rest)
   -- A closing run of `#` goes when it is all the text or follows a blank.
-  -- It is walked back from the end: a pattern would search a long run of
-  -- blanks again from each of them.
   local stop = #text
   while text:byte(stop) == 35 do stop = stop - 1 end
   if stop == 0 or (stop < #text and text:find("^[ \t]", stop) ~= nil) then

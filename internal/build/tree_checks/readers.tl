@@ -334,7 +334,6 @@ local loaders: {string: string} = {
   ["internal/build/database_start_fixture.tl"] = "the modules of a fixture database, compiled by the build and loaded to test a start",
   ["cosmic/fuzz.tl"] = "the constant chunk `return __cosmic_tc`, the hook a checked run defines",
   ["internal/build/load_module.tl"] = "the named loader: the constant chunk `return require((...))`",
-  ["internal/build/pattern_work_fixture.tl"] = "a constant chunk of the test support, which counts the pattern calls of a test",
   ["internal/build/lua_tail.tl"] = "the Lua the compiler wrote, loaded in an environment of its own to dump its bytecode or to probe its locals",
   ["cmd/cosmic/sandbox.tl"] = "the script the checker compiled ([`internal.build.standalone`]'s `code`), as the main of a sealed program",
   ["internal/build/standalone.tl"] = "the Lua the checker compiled from a file or a `-e` chunk, or kept from such a compile",
