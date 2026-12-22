@@ -135,13 +135,13 @@ local function newest_started(c: PrereleaseSweep.Context, runs: {RunItem}): RunI
   return newest
 end
 
---- The error annotations of the failed jobs of the last attempt of the run `run_id`
+--- The error annotations of the failed jobs of the last attempt of the run `run_id`, or of `every` one,
 --- (the lines `driver.tl failures` writes); `bare` where a job failed
 --- with none (a runner lost, a time limit, a cancel).
 function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: string,
-                                         run_id: integer): PrereleaseSweep.Failed
+                                         run_id: integer, every?: boolean): PrereleaseSweep.Failed
   local text = assert(GithubApi.get(client, "repos/" .. repository .. "/actions/runs/" ..
-      tostring(run_id) .. "/jobs?filter=latest&per_page=100"))
+      tostring(run_id) .. "/jobs?filter=" .. (if every == true then "all" else "latest" end) .. "&per_page=100"))
   local messages: mut {string:boolean} = {}
   local bare, unbuilt = false, false
   local jobs: mut {PrereleaseSweep.FailedJob} = {}
