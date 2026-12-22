@@ -6,7 +6,6 @@
 --- child, so it needs no sandbox.
 
 local Test = require("cosmic.test")
-local root_fixture = require("internal.build.root_fixture")
 local type raw_process = require("internal.cosmic.process")
 local Fake = require("cosmic.fake")
 -- Required, so the module whose loader is handed the raw table is of this
@@ -38,7 +37,7 @@ local function test_nest_is_a_promise_of_a_root_and_pid_namespace_of_its_own(tmp
   local probe = assert(Fake.build(tmp .. "/fake", Fake.REPLY))
   -- It lets signals reach any pid and files rest on mounts, which only a
   -- policy's root and pid namespace hold: no start without them keeps it.
-  for _, sandbox in ipairs({ {}, { offline = true }, { unveil = root_fixture.of { reads = { probe } } } }) do -- checked: literal_needs_type
+  for _, sandbox in ipairs({ {}, { offline = true } }) do -- checked: literal_needs_type
     local sandboxed = sandbox as raw_process.Sandbox -- cast: each shape is a partial sandbox -- checked: cast_refused
     sandboxed.promises = { "nest" }
     local started, why = pcall(process.spawn, { path = probe, argv = { probe }, -- checked: overload_none

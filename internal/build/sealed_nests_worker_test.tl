@@ -27,7 +27,7 @@ local function test_a_worker_that_nests_runs_on_a_sealed_database()
   assert(inside ~= nil, "a module of the closure is not")
 end
 
-local function test_a_worker_that_nests_confines_a_child_on_the_same_database()
+local function test_a_worker_that_nests_confines_a_child_on_the_same_database(tmp: string)
   local relaunch = sealed_fixture.relaunch()
   local chunk = [[
 local Store = require("cosmic.store")
@@ -38,8 +38,8 @@ assert(inside ~= nil)
 print("confined")
 ]]
   -- The child runs the core on the worker's own database, which it reads.
-  local started = Test.cosmic({ "-e", chunk }, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture",
-    policy = { isolate = { "file" }, grants = { { path = assert(relaunch.database), letters = "r" } } } })
+  local started = Test.cosmic({ "-e", chunk }, { timeout_ns = Child.FOREVER, cwd = tmp, stdout = "capture", stderr = "capture",
+    policy = { isolate = { "file" }, grants = { { path = tmp, letters = "r" }, { path = assert(relaunch.database), letters = "r" } } } })
   local result, trouble = Child.run(started.argv, started.options)
   assert(result ~= nil, tostring(trouble))
   assert(result.code == 0, tostring(result.stderr) .. tostring(result.stdout))
