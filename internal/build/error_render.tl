@@ -82,7 +82,7 @@ local function unresolved_name(result: Driver.Outcome, problem: Driver.Problem):
     return nil
   end
   local tokens = result.chunk.tokens
-  local at = RemovedFix.token_at(tokens, problem.offset)
+  local at = RemovedFix.token_at(tokens, problem.tree_offset or problem.offset)
   if at == nil then
     return nil
   end

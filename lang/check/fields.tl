@@ -1,6 +1,7 @@
 --- The reads of fields and indexes: the members a type has, a field it lacks, and the keys an index takes.
 
 local Ast = require("lang.ast")
+local Declarations = require("lang.declarations")
 local LoadOrder = require("lang.load_order")
 local Types = require("lang.types")
 local Context = require("lang.check.context")
@@ -209,26 +210,6 @@ function Fields.static_words(ctx: Ctx, decl: Decl, name: string): string, string
 end
 local static_words = Fields.static_words
 
---- Whether the Lua of this module can reach the table of the record `decl`: one this module declares at its top, or what
---- another module returns or a record nested in it, which a `require` of that module gives.
-local function reaches_table(ctx: Ctx, decl: Decl): boolean
-  if decl.module == ctx.input.module then
-    return #decl.names == 1
-  end
-  local m = ctx.program.modules[decl.module]
-  local export = if m ~= nil then m.export else nil end
-  local top = if export ~= nil and export.instance ~= true then export.decl else nil end
-  if top == nil or #top.names > #decl.names then
-    return false
-  end
-  for i, n in ipairs(top.names) do
-    if decl.names[i] ~= n then
-      return false
-    end
-  end
-  return true
-end
-
 --- The type of the field or method `name` of the value of type `t`, reported where it has none. `node` is the
 --- expression that reads it; it holds the overloads of the field in `ctx.cands` when it has several.
 function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Type
@@ -246,7 +227,7 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
     -- A function of the record that takes its value first, which a method call on a value calls on the declaration's
     -- table ([`Check.Checked`]'s `receivers`): read before the statement that defines it has run, as a static is.
     local receiving: Member? = nil
-    if called and not t.value and member_types(ctx, t, name) == nil and reaches_table(ctx, decl) then
+    if called and not t.value and member_types(ctx, t, name) == nil and Declarations.reaches_table(ctx.program, ctx.input.module, decl) then
       local index = members_index(ctx, decl, false)
       receiving = if index ~= nil then index.receiving[name] else nil end
     end

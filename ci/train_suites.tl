@@ -10,21 +10,19 @@
 --- trains landed one after another run every test. The daily run runs both
 --- whole.
 ---
---- What HEAD changed since BASE, its merge base with main, may widen that:
----
---- - a change to what the core is built from runs the checked suite whole,
----   in three shares, whose C functions the gate joins (ci/unentered.tl);
---- - that, or a change to code for macOS, runs the macOS leg's suite too.
----
---- `Checked-share: 2/4 wide` asks for both, whatever changed: a train that
---- looks for the change that broke a wide one must run what failed there.
+--- Where HEAD changed what the core is built from since BASE, its merge base
+--- with main, the checked suite runs whole, in three shares, whose C
+--- functions the gate joins (ci/unentered.tl). `Checked-share: 2/4 wide` asks
+--- for that whatever changed: a train that looks for the change that broke a
+--- wide one must run what failed there. No train runs macOS.
 ---
 --- It writes `checked=<the checked job's matrix, as JSON>`, `join=run`
---- where that holds every share of the checked suite, `macos=run`, and
+--- where that holds every share of the checked suite, and
 --- `alone=run` for main tested alone (ci/train.tl's branch, as $GITHUB_REF
---- names it), which stands on no saved verdict, to $GITHUB_OUTPUT. Where it cannot tell what changed, everything runs; where
---- HEAD names no share, as a train pushed with git alone, it writes no
---- `checked`, and ci.yml runs both suites whole.
+--- names it), which stands on no saved verdict, to $GITHUB_OUTPUT. Where it
+--- cannot tell what changed, the checked suite runs whole; where HEAD names
+--- no share, as a train pushed with git alone, it writes no `checked`, and
+--- ci.yml runs both suites whole.
 local ChangedPaths = require("ci.changed_paths")
 local Env = require("cosmic.env")
 local Github = require("ci.github")
@@ -34,15 +32,8 @@ local record TrainSuites
   record Share
     --- Which share of each, 0 for none named.
     number: integer
-    --- Whether the checked suite runs whole, and macOS's too.
+    --- Whether the checked suite runs whole.
     wide: boolean
-  end
-  --- What a train's change asks for.
-  record Reach
-    --- The first path that reaches the core's build, "" for none.
-    core: string
-    --- The first path of code for macOS, "" for none.
-    macos: string
   end
 end
 
@@ -87,62 +78,19 @@ function TrainSuites.builds_core(path: string): boolean
   return false
 end
 
---- What names macOS in code, as git's extended regular expression, and not
---- the word in a comment. Any match in a changed file counts, near the
---- change or not: it costs one macOS job, and a miss waits for the daily run.
-local NAMES_MACOS <const> = "__APPLE__|on_macos|\"macos\"|[Dd]arwin[)*\"_]|_darwin|aarch64-macos|[Ss]eatbelt|sandbox-exec|codesign"
---- The test modules whose code under test takes a path only macOS takes, one a line.
-local MACOS_TESTS <const> = "ci/darwin-tests.txt"
---- Not vendored code (all of it reaches the core), the workflows, or prose.
-local NOT_CODE <const>: {string} = { ".", ":(exclude)vendor", ":(exclude).github", ":(exclude)*.md" }
---- The same in a path's own name.
-local function named_for_macos(path: string): boolean
-  local lower = path:lower()
-  return path:sub(-3) ~= ".md" and
-    (lower:find("darwin", 1, true) ~= nil or lower:find("macos", 1, true) ~= nil or lower:find("seatbelt", 1, true) ~= nil)
-end
-
---- The files of the commit `rev` that are code for macOS: whose text names
---- it, or which [`MACOS_TESTS`] lists. Nil where git cannot say: some always
---- do, so a search that finds none has failed.
-local function naming_macos(git: ChangedPaths.Git, rev: string): {string:boolean}?
-  local argv: mut {string} = { "grep", "-l", "-z", "-I", "--full-name", "-E", "-e", NAMES_MACOS, rev, "--" }
-  for _, pathspec in ipairs(NOT_CODE) do
-    argv[#argv + 1] = pathspec
-  end
-  local ran = git(argv, 60)
-  if not ran.ok then return nil end
-  local found: mut {string:boolean} = {}
-  for line in ran.output:gmatch("[^%z]+") do
-    -- Each path follows the commit and a colon.
-    found[line:sub(#rev + 2)] = true
-  end
-  local listed = git({ "show", rev .. ":" .. MACOS_TESTS }, 60)
-  if not listed.ok then return nil end
-  for line in listed.output:gmatch("[^\n]+") do
-    found[line] = true
-  end
-  return found
-end
-
---- What HEAD's change since `base` reaches; nil, and why, where git cannot say.
-local function reached(git: ChangedPaths.Git, base: string): TrainSuites.Reach?, string
+--- The first path HEAD changed since `base` that the core is built from, ""
+--- for none; nil, and why, where git cannot say.
+local function core_changed(git: ChangedPaths.Git, base: string): string?, string
   if not Github.is_commit(base) then return nil, "no base on main" end
   if not git({ "fetch", "--quiet", "--no-tags", "--depth=1", "origin", base }, 60).ok then
     return nil, "could not fetch " .. base
   end
   local diffed = git({ "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--" }, 60)
   if not diffed.ok then return nil, "could not list what changed since " .. base end
-  local before, now = naming_macos(git, base), naming_macos(git, "HEAD")
-  if before == nil or now == nil then return nil, "could not search for macOS code" end
-  local core, macos = "", ""
   for path in diffed.output:gmatch("[^%z]+") do
-    if core == "" and TrainSuites.builds_core(path) then core = path end
-    if macos == "" and (before[path] == true or now[path] == true or named_for_macos(path)) then
-      macos = path
-    end
+    if TrainSuites.builds_core(path) then return path, "" end
   end
-  return { core = core, macos = if macos == "" then core else macos end }, ""
+  return "", ""
 end
 
 --- One job of ci.yml's `checked` matrix, as JSON.
@@ -176,31 +124,27 @@ function TrainSuites.choose(env: {string:string}, host: Github.Host, git: Change
     return 1
   end
   local alone = (env["GITHUB_REF"] or ""):find("^refs/heads/train/main%-") ~= nil
-  local reach, why: TrainSuites.Reach?, string = { core = "", macos = "" }, ""
+  local core, why: string?, string = "", ""
   -- Main alone changes nothing, so git need not say so.
   if not alone then
-    reach, why = reached(git, env["BASE"] or "")
+    core, why = core_changed(git, env["BASE"] or "")
   end
   local share = TrainSuites.named(message.output)
-  if reach == nil then
-    host.print("the whole checked suite and macOS run: " .. why)
+  if core == nil then
+    host.print("the whole checked suite runs: " .. why)
   elseif share.wide then
-    host.print("the whole checked suite and macOS run: HEAD asks for them")
-  elseif reach.core ~= "" then
-    host.print("the whole checked suite and macOS run: " .. reach.core .. " changed")
-  elseif reach.macos ~= "" then
-    host.print("macOS runs: " .. reach.macos .. " changed")
+    host.print("the whole checked suite runs: HEAD asks for it")
+  elseif core ~= "" then
+    host.print("the whole checked suite runs: " .. core .. " changed")
   end
+  local whole = share.number == 0 or share.wide or core ~= ""
   if share.number == 0 then
     host.print("HEAD names no share of the checked suites: both run whole")
   else
     host.print("this train's share of the checked suites: " .. tostring(share.number) .. " of " .. tostring(SHARES))
+    host.output("checked=" .. TrainSuites.matrix(share.number, whole))
   end
-  local wide = share.wide or reach == nil or reach.core ~= ""
-  local whole = share.number == 0 or wide
-  if share.number ~= 0 then host.output("checked=" .. TrainSuites.matrix(share.number, whole)) end
   if whole then host.output("join=run") end
-  if wide or (reach ~= nil and reach.macos ~= "") then host.output("macos=run") end
   if alone then
     host.print("this is main alone, which runs every test")
     host.output("alone=run")

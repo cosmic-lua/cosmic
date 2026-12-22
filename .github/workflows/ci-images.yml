@@ -30,9 +30,6 @@
       "branches-ignore": [
         # A change's own branch ran this.
         "train/**",
-        # The weekly review's fixes, written by an agent that read text it
-        # did not write: this job's token writes packages.
-        "weekly-review/**",
       ],
       paths: [
         "ci/images/**",
@@ -88,13 +85,6 @@
         },
       },
       steps: [
-        {
-          # The weekly review's fixes, which push already ignores: an
-          # agent wrote them, so a manual run of one builds nothing.
-          name: "refuse a manual run of a weekly-review branch",
-          if: "startsWith(github.ref, 'refs/heads/weekly-review/')",
-          run: "echo 'an agent wrote the weekly-review branches; build them on a branch of your own' >&2; exit 1",
-        },
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
           with: {"persist-credentials": false},

@@ -32,7 +32,7 @@ end
 --- The commands that change the checkout or a ref, and say nothing read.
 local SILENT <const>: {string} = { "fetch --no-tags origin ", "checkout --quiet --detach --force " .. "refs/remotes/origin/main",
   "merge --squash ", "reset --quiet --hard HEAD", "commit --no-verify --quiet --cleanup=verbatim --author=",
-  "commit --no-verify --quiet --allow-empty --message=", "push --no-verify " }
+  "commit --no-verify --quiet --allow-empty --author=whilpbot[bot] <whilpbot[bot]@users.noreply.github.com> --message=", "push --no-verify " }
 
 --- The search of main for the newest share a train landed with.
 local NEWEST_SHARE <const> = "log --max-count=50 --format=%H%n%B%x00 --grep=^Checked-share:  "
@@ -147,7 +147,6 @@ local function open(w: World, numbers: {integer}, ...: string)
   for _, number in ipairs(numbers) do
     items[#items + 1] = pull(number, ...)
     local head = "aa" .. tostring(number)
-    w.get["commits/" .. head .. "/check-runs?check_name=review-rehearsal&filter=latest&per_page=100"] = '{"check_runs":[]}'
     w.get["commits/" .. head .. "/check-runs?check_name=gate&filter=latest&per_page=100"] =
       CHECK:format("success", "github-actions")
     w.get["pulls/" .. tostring(number)] = pull(number)
@@ -484,19 +483,6 @@ local function test_the_newest_gate_decides()
   end
 end
 
---- A rehearsal of the weekly review that failed holds its pull request
---- back; one that passed does not, and most pull requests have none.
-local function test_a_failed_rehearsal_stays_out()
-  for _, conclusion in ipairs({ "failure", "success" }) do
-    local w = world()
-    w.get["git/matching-refs/heads/train/run-"] = "[]"
-    open(w, { 1 })
-    w.get["commits/aa1/check-runs?check_name=review-rehearsal&filter=latest&per_page=100"] =
-      CHECK:format(conclusion, "github-actions")
-    assert((step(w):find("holds 1: #1", 1, true) ~= nil) == (conclusion == "success"), conclusion)
-  end
-end
-
 --- Where no suspect can board, the others do.
 local function test_a_suspect_that_cannot_board_starves_no_other()
   local w = world()
@@ -615,7 +601,7 @@ local function test_one_pushed_to_since_is_no_suspect()
 end
 
 --- A failed job `id` named `name` of run `run`, whose annotations are `messages`.
-local function failed_job(w: World, run: integer, id: integer, name: string, messages: {string})
+local function failed_job(w: World, run: integer, id: integer, name: string, messages: {string}, title?: string)
   -- The gate fails with any other.
   w.get["actions/runs/" .. tostring(run) .. "/jobs?filter=latest&per_page=100"] = '{"jobs":[' ..
     (if name == "ci" then "" else '{"id":99,"name":"ci","conclusion":"failure"},' end) ..
@@ -623,9 +609,34 @@ local function failed_job(w: World, run: integer, id: integer, name: string, mes
   w.get["check-runs/99/annotations?per_page=100"] = "[]"
   local notes: mut {string} = {}
   for _, message in ipairs(messages) do
-    notes[#notes + 1] = '{"annotation_level":"failure","message":"' .. message .. '"}'
+    notes[#notes + 1] = '{"annotation_level":"failure","title":"' .. (title or "local suite") .. '","message":"' .. message .. '"}'
   end
   w.get["check-runs/" .. tostring(id) .. "/annotations?per_page=100"] = "[" .. table.concat(notes, ",") .. "]"
+end
+
+--- A train whose tree holds a file the compiler refuses is taken apart after
+--- its first run, and a lone pull request put off with no run of main alone.
+--- Its suspects run the share it ran, no wider, though a macOS job failed.
+--- A test that prints what such a boot says is a test that failed.
+local function test_a_train_that_does_not_build_is_taken_apart_at_once()
+  local line <const> = "cosmic: cosmic/a_test.tl: the compiler refused it"
+  for i, members in ipairs({ { 1, 2 }, { 1 } }) do
+    local w = world()
+    open(w, members)
+    train(w, members, "completed", "failure", 1)
+    failed_job(w, 3, 8, "macos-aarch64", { line }, "core build and boot: the tree does not build")
+    local said = step(w)
+    assert(said:find("train/run-5-1 does not build: ", 1, true) == 1, said)
+    assert(at(w.api, "POST actions/runs/3/rerun-failed-jobs") == nil and at(w.ran, "commit --no-verify --quiet --allow-empty") == nil, said)
+    local told = assert(w.api[1])
+    assert(told:find(if i == 1 then "<!-- suspect aa1 2 -->" else "<!-- off aa1 -->" end, 1, true) ~= nil, told)
+  end
+  local w = world()
+  open(w, { 1, 2 })
+  train(w, { 1, 2 }, "completed", "failure", 1)
+  failed_job(w, 3, 8, "product", { line, "cosmic: boot: the tree did not build, so no tool is written from it" })
+  step(w)
+  assert(#w.api == 1 and at(w.api, "POST actions/runs/3/rerun-failed-jobs") == 1, table.concat(w.api, "|"))
 end
 
 local ALONE <const> = "a10e"
@@ -665,7 +676,7 @@ local function test_main_is_tested_alone_before_one_is_blamed()
     local where = "case " .. tostring(i) .. ": " .. said
     if case.alone then
       assert(said == "train/run-5-1 failed: train/main-77-1 runs main alone first", where)
-      assert(at(w.ran, "commit --no-verify --quiet --allow-empty --message=Test main alone, which train/run-5-1 failed on\n\nChecked-share: 2/4") ~= nil, where)
+      assert(at(w.ran, "commit --no-verify --quiet --allow-empty --author=whilpbot[bot] <whilpbot[bot]@users.noreply.github.com> --message=Test main alone, which train/run-5-1 failed on\n\nChecked-share: 2/4") ~= nil, where)
       assert(at(w.ran, "checkout --quiet --detach --force " .. MAIN) == #w.ran - 2, where)
       assert(w.ran[#w.ran] == MAIN_ALONE and #w.api == 0 and #w.pushes == 1, where)
     else
@@ -707,7 +718,7 @@ local function test_a_failed_train_waits_for_the_run_of_main_alone()
     end,
     -- One that ran less than the train did.
     function(w: World)
-      failed_job(w, 3, 8, "macos-aarch64", { "test: FAIL  a.b_test test_c: no" })
+      failed_job(w, 3, 8, "linux-x86_64-checked-1", { "test: FAIL  a.b_test test_c: no" })
     end,
   }
   for _, prepare in ipairs(others) do
@@ -824,7 +835,7 @@ local function test_main_alone_that_gives_no_answer_runs_again_once()
     { says = '"core/x.c:f: a C function no test enters"', job = "ci", jobs = { { "linux-x86_64", "failure", c }, { "ci", "failure", c } },
       marks = { "off", "off" }, note = false },
     -- Said by nobody, main's own gate fails with its other job, or by itself.
-    { says = "", job = "ci", jobs = { { "macos-aarch64", "failure", c }, { "ci", "failure", "" } }, marks = { "", "off" }, note = true },
+    { says = "", job = "ci", jobs = { { "alpine-x86_64", "failure", c }, { "ci", "failure", "" } }, marks = { "", "off" }, note = true },
     { says = "", job = "ci", jobs = { { "ci", "failure", "" } }, marks = { "held", "held" }, note = false },
     -- The train's job was ended by the clock.
     { says = "", jobs = { { "linux-x86_64", "cancelled", "" } }, marks = { "", "held" }, note = false },
@@ -941,7 +952,7 @@ end
 --- Where a job failed that only a wide train is sure to run, main alone
 --- and the smaller trains are wide, whatever they change.
 local function test_what_failed_wide_is_looked_for_wide()
-  local cases: {string:boolean} = { ["macos-aarch64"] = true, ["linux-x86_64-checked-1"] = true,
+  local cases: {string:boolean} = { ["linux-x86_64-checked-1"] = true,
     ["linux-x86_64-checked-2"] = true, ["linux-x86_64-checked-3"] = true, ["ci"] = true,
     ["linux-x86_64-checked-2of4"] = false, ["linux-x86_64"] = false }
   for job, wide in pairs(cases) do
@@ -1075,6 +1086,13 @@ local function test_a_train_is_built_by_hand()
   -- It stands on none that main moved past.
   w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
   assert(hand(w, "1", "2"):find("train/hand-1-2-1000 is pushed. ", 1, true) == 1)
+  -- Nor on one that failed for good, which it would fail with; one that failed once runs again.
+  w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = ""
+  train(w, { 3 }, "completed", "failure", 2)
+  assert(hand(w, "1", "2"):find("train/hand-1-2-1000 is pushed. ", 1, true) == 1)
+  train(w, { 3 }, "completed", "failure", 1)
+  assert(hand(w, "1", "2"):find("train/hand-1-2-1000 is pushed, on train/run-5-1. ", 1, true) == 1)
+  w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
   -- One put off for anything else stays off.
   stands(w, 2, "off")
   Test.raises(function() hand(w, "1", "2") end, "#2 was put off")

@@ -1356,15 +1356,12 @@ local record Holding
   unheld: boolean
 end
 
---- The session's own policy ([`Policy.session`]) for `got` in `here`. It
---- runs unheld under --sandbox off, with an MCP server whose config runs
---- it unsandboxed, and where the run itself refuses its options (which it
---- then says why); it is refused where a part of the policy cannot be had.
-local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
-  local tools, _ = policy_of(r, got, here)
-  if tools == nil then return { why = "", unheld = true } end
-  local servers, _ = mcp_servers(r, got)
-  if servers == nil then return { why = "", unheld = true } end
+--- The session's own policy ([`Policy.session`]) for `got` in `here`,
+--- whose tools `tools` holds, with the MCP servers `servers`. It runs
+--- unheld with a server whose config runs it unsandboxed; it is refused
+--- where a part of the policy cannot be had.
+local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sandbox.Policy,
+                              servers: {AgentMcp.Server}): Holding
   local connect: mut {string} = {}
   local api = target_of(r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
   if api ~= nil then connect[#connect + 1] = api end
@@ -1446,15 +1443,29 @@ end
 --- terminal, a file open for writing alone), and SIGHUP, SIGINT and SIGTERM are
 --- passed on ([`cosmic.sandbox.held_run`]). Where the session cannot be held it runs
 --- unheld for --sandbox off and an MCP server that runs unsandboxed
---- (saying why for the server), and is refused otherwise.
+--- (saying why for the server), and is refused otherwise: so too where the
+--- tools' policy or the MCP config fails to be read, as the run would read
+--- it anew and go on unheld if it then could.
 local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   if r.io.env("COSMIC_AGENT_HELD") == "1" or Sandbox.on_macos() then return nil end
   local here = cwd(r)
-  local holding = session_policy(r, got, here)
+  local name = argv[2] or "agent"
+  local tools, tools_why = policy_of(r, got, here)
+  if tools == nil then
+    if tools_why == "" then return nil end
+    r.complain(name .. ": " .. tools_why)
+    return bare.refused
+  end
+  local servers, servers_why = mcp_servers(r, got)
+  if servers == nil then
+    r.complain(name .. ": " .. servers_why)
+    return bare.refused
+  end
+  local holding = session_policy(r, got, here, tools, servers)
   local held_to = holding.policy
   if held_to == nil then
     if holding.unheld then
-      if holding.why ~= "" then r.complain("the session runs unheld: " .. holding.why) end
+      r.complain("the session runs unheld: " .. holding.why)
       return nil
     end
     r.complain("the session's sandbox: " .. holding.why)

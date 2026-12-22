@@ -13,10 +13,28 @@ local Parser = require("lang.parser")
 local Scopes = require("lang.scopes")
 
 local record Node
-  --- The name and the scope of a type declaration: a record, interface, class, enum, alias or import.
+  --- The kinds of type declaration.
+  enum DeclaredKind
+    "record"
+    "interface"
+    "class"
+    "enum"
+    "alias"
+    "import"
+  end
+
+  --- A type declaration, whichever its kind.
   record Declared
+    kind: DeclaredKind
     name: Ast.Binding
     scope: Ast.Scope?
+    --- The interfaces it lists and its members: none for an enum, an alias or an import.
+    supers: {Ast.TypeName}
+    members: {Ast.Member}
+    --- An enum's values.
+    values: {Ast.EnumValue}
+    --- How many type parameters a record, interface or class takes: 0 for the others.
+    arity: integer
   end
 
   --- What every node holds: its kind, its tokens and its id.
@@ -89,18 +107,21 @@ function Node.base(node: Ast.Node): Ast.Base
 end
 
 function Node.declared(node: Ast.Node): Node.Declared?
-  if (node.kind == "Record") then
-    return { name = node.name, scope = node.scope }
-  elseif (node.kind == "Interface") then
-    return { name = node.name, scope = node.scope }
-  elseif (node.kind == "Class") then
-    return { name = node.name, scope = node.scope }
-  elseif (node.kind == "Enum") then
-    return { name = node.name, scope = node.scope }
-  elseif (node.kind == "Alias") then
-    return { name = node.name, scope = node.scope }
-  elseif (node.kind == "Import") then
-    return { name = node.name, scope = node.scope }
+  if node.kind == "Record" then
+    return { kind = "record", name = node.name, scope = node.scope, supers = node.supers, members = node.members, values = {},
+      arity = #node.typeparams }
+  elseif node.kind == "Interface" then
+    return { kind = "interface", name = node.name, scope = node.scope, supers = node.supers, members = node.members, values = {},
+      arity = #node.typeparams }
+  elseif node.kind == "Class" then
+    return { kind = "class", name = node.name, scope = node.scope, supers = node.supers, members = node.members, values = {},
+      arity = #node.typeparams }
+  elseif node.kind == "Enum" then
+    return { kind = "enum", name = node.name, scope = node.scope, supers = {}, members = {}, values = node.values, arity = 0 }
+  elseif node.kind == "Alias" then
+    return { kind = "alias", name = node.name, scope = node.scope, supers = {}, members = {}, values = {}, arity = 0 }
+  elseif node.kind == "Import" then
+    return { kind = "import", name = node.name, scope = node.scope, supers = {}, members = {}, values = {}, arity = 0 }
   end
   return nil
 end
