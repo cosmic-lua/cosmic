@@ -285,6 +285,25 @@ local function test_the_order_of_requires_is_held_where_they_reach_a_circle()
   assert(not changes(texts(""), "b", b("c", "a")), "no circle")
 end
 
+--- A module on the way to such a circle orders it though nothing reads a part of that module.
+local function test_the_order_into_a_circle_is_held_through_modules_none_reads()
+  local function z(first: string, last: string): string
+    return "local type " .. first:upper() .. " = require(\"" .. first .. "\")\nlocal type " .. last:upper() .. " = require(\"" .. last ..
+      "\")\nlocal record Z\n  type n = integer\n  mc: C.S\n  ma: A.S\nend\nreturn Z\n"
+  end
+  local function texts(back: string): mut {string: string}
+    return {
+      a = "local type C = require(\"c\")\nlocal record A\n  type T = C.S\n  type S = integer\nend\nreturn A\n",
+      c = back .. "local record C\n  type T = integer\n  type S = integer\nend\nreturn C\n", z = z("c", "a"),
+      y = "local type Z = require(\"z\")\nlocal record Y\n  type n = integer\n  k: Z.n\nend\nreturn Y\n",
+      b = "local type Y = require(\"y\")\nlocal type A = require(\"a\")\nlocal record B\n  a: A.T\n  k: Y.n\nend\nreturn B\n",
+      user = "local B = require(\"b\")\nreturn B.a\n",
+    }
+  end
+  assert(changes(texts("local type A = require(\"a\")\n"), "z", z("a", "c")), "a circle")
+  assert(not changes(texts(""), "z", z("a", "c")), "no circle")
+end
+
 --- A name no use follows: the compile is refused where there is no such module.
 local function test_a_module_required_and_never_named_is_held_as_there()
   local texts: mut {string: string} = { user = "local _ = require(\"m\")\nreturn 1\n", other = "return 1\n" }

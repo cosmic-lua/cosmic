@@ -215,7 +215,7 @@ end
 --- A place a name is declared: a part, or a require that binds it, in a scope inside the top level too.
 local record Site
   first: integer
-  --- "part", or "bound" and what [`Bound`]'s `at` says, each after the scopes that hold it ([`path_of`]): a use sees a name of
+  --- "part", or "bound" and what [`Bound`]'s `at` says, each after the scopes that hold it ([`paths_of`]): a use sees a name of
   --- its own scope or of one that holds it, so two sites that change scopes change what it means.
   kind: string
 end
@@ -252,13 +252,30 @@ local function scopes_of(chunk: Ast.Chunk): {Scope}
   return out
 end
 
---- The names of the scopes of `scopes` that hold the token `at`, outermost first: "" at the top level.
-local function path_of(scopes: {Scope}, at: integer): string
-  local path = ""
-  for _, scope in ipairs(scopes) do
-    if scope.first <= at and at <= scope.last then path = path .. scope.name .. "/" end
+--- For each token of `places`, the names of the scopes of `scopes` that hold it, outermost first: "" at the top level.
+local function paths_of(scopes: {Scope}, places: mut {integer}): {integer: string}
+  table.sort(places)
+  local out: mut {integer: string} = {}
+  -- The scopes that hold the token reached, and the path of each.
+  local held: mut {{ last: integer, path: string }} = {}
+  local at = 1
+  local function leave(place: integer): string
+    while #held > 0 and held[#held].last < place do
+      table.remove(held)
+    end
+    return if #held > 0 then held[#held].path else "" end
   end
-  return path
+  for _, place in ipairs(places) do
+    while true do
+      local scope = scopes[at]
+      if scope == nil or scope.first > place then break end
+      local path = leave(scope.first) .. scope.name .. "/"
+      held[#held + 1] = { last = scope.last, path = path }
+      at = at + 1
+    end
+    out[place] = leave(place)
+  end
+  return out
 end
 
 --- For each name `part` writes that the source declares at `sites`, which of them come before the part, are it and come
@@ -422,14 +439,20 @@ function ShapeKey.reads(chunk: Ast.Chunk): string
     site(Lexer.text(tokens, i), i, "bound " .. module)
   end
   -- A name declared once means that wherever it is seen; only one declared twice needs its scopes told.
-  local scopes: {Scope}? = nil
+  local places: mut {integer} = {}
+  for _, list in pairs(sites) do
+    if #list > 1 then
+      for _, one in ipairs(list) do
+        places[#places + 1] = one.first
+      end
+    end
+  end
+  local paths: {integer: string} = if #places > 0 then paths_of(scopes_of(chunk), places) else {} end
   for name, list in pairs(sites) do
     if #list > 1 then
-      local held = scopes or scopes_of(chunk)
-      scopes = held
       local told: mut {Site} = {}
       for i, one in ipairs(list) do
-        told[i] = { first = one.first, kind = path_of(held, one.first) .. one.kind }
+        told[i] = { first = one.first, kind = (paths[one.first] or "") .. one.kind }
       end
       table.sort(told, function(a: Site, b: Site): boolean return a.first < b.first end)
       sites[name] = told
