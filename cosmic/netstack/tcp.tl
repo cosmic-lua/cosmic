@@ -86,7 +86,7 @@ local MAX_SACK_BLOCKS <const> = 4
 --- window that carries none and is no probe, as Linux's
 --- tcp_invalid_ratelimit. A peer that floods resets, SYNs or stale ACKs
 --- draws one ACK each half second, not one each. Nor is a segment
---- counted a probe while a timeout has put `snd_nxt` back.
+--- counted a probe where [`Tcb.bare_seq`] is held back.
 local CHALLENGE_INTERVAL <const> = 500 * MS
 --- The largest window scale (RFC 7323 2.3).
 local MAX_SCALE <const> = 14
@@ -305,7 +305,9 @@ local class Tcb
   -- Receiving.
   mut irs: integer
   mut rcv_nxt: integer
-  --- The right edge of the window last advertised.
+  --- The right edge of the widest window advertised. It never moves
+  --- back, though a scaled field, rounded down, may say less: the peer
+  --- may have sent up to it (RFC 7323 2.4).
   mut rcv_adv: integer
   --- The stream offset of `rcv_nxt`.
   mut rcv_at: integer
@@ -384,8 +386,8 @@ local class Tcb
     self.link.armed(self.key, at)
   end
 
-  --- The window to advertise now, and its field, scaled. It never moves
-  --- the right edge back, and does not open by less than an MSS at a
+  --- The window to advertise now, and its field, scaled. It moves the
+  --- right edge back by no more than the scale rounds off, and does not open by less than an MSS at a
   --- time (receiver-side silly window avoidance, RFC 9293 3.8.6.2.2).
   function window(self): integer, integer
     local room = self.receive_bytes - self.recv_len
@@ -410,7 +412,8 @@ local class Tcb
       local room: integer
       room, field = self:window()
       if flags & SYN ~= 0 then field = math.min(room, MAX_WINDOW) end
-      self.rcv_adv = add(self.rcv_nxt, room)
+      local edge = add(self.rcv_nxt, room)
+      if diff(edge, self.rcv_adv) > 0 then self.rcv_adv = edge end
       self.ack_now = false
       self.unacked = 0
       self.delack_at = nil
@@ -468,6 +471,24 @@ local class Tcb
         add(self.rcv_nxt, run_end[i]! - self.rcv_at))
     end
     return table.concat(parts)
+  end
+
+  --- The sequence number of a segment that carries nothing, as Linux's
+  --- tcp_acceptable_seq: the end of what was sent, so that a peer that
+  --- took it all takes the segment's ACK though a timeout has put
+  --- `snd_nxt` back, but not past the peer's window, where it has shrunk
+  --- by more than its scale rounds off.
+  function bare_seq(self): integer
+    -- Before the handshake ends, no window is known.
+    if self.una_at < 0 then return self.snd_nxt end
+    local past = diff(self.snd_max, self.snd_una) - self.snd_wnd
+    if past <= 0 or (self.scaling and past < 1 << self.snd_scale) then return self.snd_max end
+    return add(self.snd_una, self.snd_wnd)
+  end
+
+  --- Sends an ACK that carries nothing.
+  function emit_ack(self)
+    self:emit(self:bare_seq(), ACK, "")
   end
 
   --- The stream offset `snd_nxt` is at.
@@ -558,7 +579,7 @@ local class Tcb
       return
     end
     if state == "CLOSED" or state == "TIME-WAIT" then
-      if self.ack_now and state == "TIME-WAIT" then self:emit(self.snd_nxt, ACK, "") end
+      if self.ack_now and state == "TIME-WAIT" then self:emit_ack() end
       return
     end
     local sacking = self.sack_ok and self.recovering
@@ -621,7 +642,7 @@ local class Tcb
       self:arm(at)
     end
     if self.ack_now then
-      self:emit(self.snd_nxt, ACK, "")
+      self:emit_ack()
     elseif self.unacked > 0 and self.delack_at == nil then
       local at = now + self.delayed_ack
       self.delack_at = at
@@ -642,11 +663,11 @@ local class Tcb
     self.waiters:wake()
   end
 
-  --- Sends a reset at `snd_nxt` and ends the connection, `why` its failure.
+  --- Sends a reset at [`bare_seq`] and ends the connection, `why` its failure.
   function reset(self, why: string)
     local state = self.state
     if state ~= "CLOSED" and state ~= "SYN-SENT" and state ~= "TIME-WAIT" then
-      self:emit(self.snd_nxt, RST | ACK, "")
+      self:emit(self:bare_seq(), RST | ACK, "")
     end
     self:finish(why)
   end
@@ -663,7 +684,7 @@ local class Tcb
   --- Internal: sends an ACK no data drew, a challenge ACK (RFC 5961) or
   --- one for a segment outside the window, unless [`limited`].
   function challenge(self, now: integer)
-    if not self:limited(now) then self:emit(self.snd_nxt, ACK, "") end
+    if not self:limited(now) then self:emit_ack() end
   end
 
   --- Enters TIME-WAIT, its timer started at `now`; where the stack
@@ -671,7 +692,7 @@ local class Tcb
   --- instead, as Linux does past tcp_max_tw_buckets.
   function enter_time_wait(self, now: integer)
     if not self.link.time_wait(true) then
-      if self.ack_now then self:emit(self.snd_nxt, ACK, "") end
+      if self.ack_now then self:emit_ack() end
       self:finish("")
       return
     end
@@ -915,7 +936,10 @@ local class Tcb
     end
     local old_wnd = self.snd_wnd
     -- Only an ACK from SND.UNA on moves the window (RFC 9293 3.10.7.4).
-    if acked >= 0 and
+    -- One that acks more is the peer's newest, whatever its sequence
+    -- number: as Linux's tcp_may_update_window, it moves the window
+    -- though the data it came with was sent again.
+    if acked > 0 or acked == 0 and
         (diff(self.snd_wl1, seq) < 0 or (self.snd_wl1 == seq and diff(self.snd_wl2, ack) <= 0)) then
       self.snd_wnd, self.snd_wl1, self.snd_wl2 = wnd, seq, ack
       if wnd > self.max_snd_wnd then self.max_snd_wnd = wnd end
@@ -1202,7 +1226,9 @@ local class Tcb
     -- Acceptable (RFC 9293 3.10.7.4): a part of it falls in the window.
     local acceptable: boolean
     if length == 0 then
-      acceptable = (wnd == 0 and off == 0) or (off >= 0 and off < math.max(wnd, 1))
+      -- At the window's right edge too, as Linux's tcp_sequence: a peer
+      -- that filled the window acks from there.
+      acceptable = off >= 0 and off <= wnd
     else
       local ends = off + length - 1
       acceptable = wnd > 0 and ((off >= 0 and off < wnd) or (ends >= 0 and ends < wnd))
@@ -1250,18 +1276,17 @@ local class Tcb
       local again = size > 0 or flags & FIN ~= 0
       -- A keepalive or zero-window probe: one before the window, its ACK
       -- neither older than the newest taken nor of what was never sent.
-      -- While a timeout has put snd_nxt back, no segment counts as a
-      -- probe: the answer would itself be before the peer's window and
-      -- look like a probe, and two such ends would answer each other for
-      -- good.
-      local probe = off == -1 and self.snd_nxt == self.snd_max and diff(s.ack, self.snd_una) >= 0 and diff(s.ack, self.snd_max) <= 0
+      -- Where bare_seq is held back, no segment counts as a probe: the
+      -- answer might itself be before the peer's window and look like a
+      -- probe, and two such ends would answer each other for good.
+      local probe = off == -1 and self:bare_seq() == self.snd_max and diff(s.ack, self.snd_una) >= 0 and diff(s.ack, self.snd_max) <= 0
       if flags & SYN == 0 and (again or probe) then
         -- Data or a FIN sent again, its ACK lost: answered each time,
         -- as Linux's tcp_oow_rate_limited leaves it. A probe too, though
         -- Linux limits it: else a flood of the segments below, by
         -- whoever can forge the peer's address, holds its answers back
         -- until the peer takes this end for gone.
-        self:emit(self.snd_nxt, ACK, "")
+        self:emit_ack()
       else
         -- A SYN at any sequence number (RFC 5961 4.2), or a bare ACK.
         self:challenge(now)

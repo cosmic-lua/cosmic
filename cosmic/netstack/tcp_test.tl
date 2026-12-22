@@ -1518,8 +1518,113 @@ local function test_two_ends_gone_back_by_a_timeout_do_not_flood()
     if both_back then bare = bare + 1 end
     return not both_back
   end
-  pump(w, function(): boolean return a.state == "CLOSED" and b.state == "CLOSED" end, 2000)
+  -- Past what is acked, only keepalive probes go, two a minute.
+  local start = w.clock[1]!
+  assert(pump(w, function(): boolean return w.clock[1]! - start > Clock.seconds(600) end, 2000))
   assert(both_back and bare < 100, tostring(bare))
+end
+
+--- Two ends that both timed out, each having taken all the other sent,
+--- its bare ACKs lost until then, learn so from the next ACK.
+local function test_two_ends_gone_back_by_a_timeout_learn_all_arrived()
+  local w = wire({ delay_ns = Clock.ms(10) })
+  local client, server = connected(w, B4, 80)
+  pump(w, function(): boolean return #w.flight == 0 end)
+  local a, b = only_tcb(w.a), only_tcb(w.b)
+  assert(client:write(payload(a.snd_mss + 1, 1)))
+  assert(server:write(payload(b.snd_mss + 1, 2)))
+  local both_back = false
+  w.faults.drop = function(_from_a: boolean, bytes: string): boolean
+    if a.snd_nxt ~= a.snd_max and b.snd_nxt ~= b.snd_max then both_back = true end
+    return not both_back and #tcp.data(assert(tcp.parse(Packet.payload(assert(Packet.parse(bytes)))))) == 0
+  end
+  assert(pump(w, function(): boolean return a.snd_una == a.snd_max and b.snd_una == b.snd_max end, 2000), "all is acked")
+  assert(both_back and a.state == "ESTABLISHED" and b.state == "ESTABLISHED", a.state .. " " .. b.state)
+end
+
+--- What of the window `to` advertised `from` has not used.
+local function window_left(from: tcp.Tcb, to: tcp.Tcb): integer
+  return (to.rcv_adv - from.snd_max) & 0xffffffff
+end
+
+--- Fills the window of `conn`'s peer, `to`, to 1000 bytes of its edge.
+local function fill(w: Wire, conn: Net.Conn, from: tcp.Tcb, to: tcp.Tcb)
+  local function quiet(): boolean return #w.flight == 0 and from.snd_una == from.snd_max end
+  assert(pump(w, quiet, 3000))
+  while window_left(from, to) > 1000 do
+    assert(conn:write(payload(math.min(window_left(from, to) - 1000, 1000), 1)))
+    assert(pump(w, quiet, 3000))
+  end
+end
+
+--- Sends up to the edge of the window of `conn`'s peer, `to`, whose last
+--- 3 bytes are lost: a scaled field, rounded down, then leaves them past
+--- the edge it says.
+local function lose_the_tail(w: Wire, conn: Net.Conn, from: tcp.Tcb, to: tcp.Tcb)
+  assert(conn:write(payload(window_left(from, to) - 3, 5)))
+  collect(w)
+  assert(conn:write("xyz"))
+  w.faults.drop = function(_from_a: boolean, _bytes: string): boolean return true end
+  collect(w)
+  w.faults.drop = nil
+  assert(window_left(from, to) == 0)
+end
+
+--- Reads all that `conn` holds.
+local function read_all(conn: Net.Conn): integer
+  local got = 0
+  while true do
+    local chunk = conn:read()
+    if not (chunk is string) then return got end
+    got = got + #chunk
+  end
+end
+
+--- An end whose window is shut to the last bytes the other lost still
+--- sends to it, and an idle connection so left lives on.
+local function test_a_tail_lost_at_a_rounded_window_leaves_the_connection_live()
+  for _, keepalive_ns in ipairs({ 0, Clock.seconds(30) }) do
+    local w = wire({ delay_ns = Clock.ms(10) }, { keepalive_ns = keepalive_ns })
+    local client, server = connected(w, B4, 80)
+    local a, b = only_tcb(w.a), only_tcb(w.b)
+    fill(w, client, a, b)
+    lose_the_tail(w, client, a, b)
+    local start = w.clock[1]!
+    pump(w, function(): boolean
+      return a.state == "CLOSED" or b.state == "CLOSED" or w.clock[1]! - start > Clock.seconds(3600)
+    end, 20000)
+    assert(a.state == "ESTABLISHED" and b.state == "ESTABLISHED", a.state .. " " .. b.state)
+    assert(server:write(payload(30000, 2)))
+    local got = 0
+    assert(pump(w, function(): boolean
+      got = got + read_all(client)
+      return got == 30000 and b.snd_una == b.snd_max
+    end, 5000), "the other way still carries: " .. tostring(got))
+  end
+end
+
+--- Both windows shut, each end's last bytes lost: neither gives up, and
+--- once both read, all arrives.
+local function test_two_shut_windows_with_lost_tails_open_again()
+  for _, delay_ms in ipairs({ 10, 300 }) do
+    local w = wire({ delay_ns = Clock.ms(delay_ms) }, { keepalive_ns = 0 })
+    local client, server = connected(w, B4, 80)
+    local a, b = only_tcb(w.a), only_tcb(w.b)
+    fill(w, client, a, b)
+    fill(w, server, b, a)
+    lose_the_tail(w, client, a, b)
+    lose_the_tail(w, server, b, a)
+    local start = w.clock[1]!
+    pump(w, function(): boolean
+      return a.state == "CLOSED" or b.state == "CLOSED" or w.clock[1]! - start > Clock.seconds(1200)
+    end, 20000)
+    assert(a.state == "ESTABLISHED" and b.state == "ESTABLISHED", a.state .. " " .. b.state)
+    local at_a, at_b = 0, 0
+    assert(pump(w, function(): boolean
+      at_a, at_b = at_a + read_all(client), at_b + read_all(server)
+      return at_a == b.written and at_b == a.written
+    end, 5000), "all arrives: " .. tostring(at_a) .. " and " .. tostring(at_b))
+  end
 end
 
 --- TIME-WAITs entered 10 ms apart each end one TIME-WAIT after it began,
