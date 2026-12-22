@@ -1,10 +1,10 @@
---- `cosmic refresh`'s parts that need no program to refresh: what it
+--- The parts of `cosmic pack --refresh` that need no program to refresh: what it
 --- refuses before reading one, and how it reads a bundle, a PIN and
 --- PyPI's response. The refreshes of a program `cosmic build` wrote,
 --- and the searches of this program's docs, are in
 --- `refresh_tool_test.tl`.
 
-local Verb = require("cmd.cosmic.help.refresh")
+local Verb = require("cmd.cosmic.help.pack")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local Vendor = require("internal.build.vendor")
@@ -92,6 +92,33 @@ local function test_the_newest_nss_release_is_read_from_its_tags()
   assert(refresh.newest_nss("[]") == nil)
   -- The tree's own pin names one.
   assert(refresh.newest_nss(refs(pinned("cacert"))) == pinned("cacert"))
+end
+
+--- A CA bundle older than the one a binary holds is refused, by the numbers of NSS's releases or by the dates of
+--- curl's bundles. Where the two versions have no order, a line says so.
+local function test_an_older_ca_bundle_is_told_by_its_version()
+  for _, case in ipairs({
+      { now = "NSS_3_130_RTM", was = "NSS_3_131_RTM" },
+      { now = "NSS_3_131_RTM", was = "NSS_3_131_1_RTM" },
+      { now = "NSS_3_99_RTM", was = "NSS_3_131_RTM" },
+      { now = "2026-08-31", was = "2026-09-01" },
+  }) do
+    local why, note = refresh.cacert_older(case.now, case.was)
+    assert(why:find("version " .. case.now .. " is older than the binary's " .. case.was, 1, true) ~= nil, why)
+    assert(note == "", note)
+    local newer, newer_note = refresh.cacert_older(case.was, case.now)
+    assert(newer == "" and newer_note == "", newer .. newer_note)
+    local same, same_note = refresh.cacert_older(case.was, case.was)
+    assert(same == "" and same_note == "", same .. same_note)
+  end
+  for _, case in ipairs({
+      { now = "2026-09-01", was = "NSS_3_131_RTM" },
+      { now = "sha256:0123456789ab", was = "NSS_3_131_RTM" },
+      { now = "NSS_3_131_RTM", was = "sha256:0123456789ab" },
+  }) do
+    local why, note = refresh.cacert_older(case.now, case.was)
+    assert(why == "" and note:find("may be older than the binary's " .. case.was, 1, true) ~= nil, why .. note)
+  end
 end
 
 --- The next page of a listing is the `Link` header's `rel="next"`, and

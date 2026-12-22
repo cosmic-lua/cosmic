@@ -38,7 +38,8 @@
 ---
 --- - `--json` prints the daemon's reply as JSON, for `status`, `whois`,
 ---   `ping`, `file targets` and `file list`.
---- - `--socket <path>`, after the command, names the daemon's socket.
+--- - `--socket <path>`, after the command, names the daemon's socket, for
+---   every command but `proxy`, which asks no daemon.
 ---
 --- `cosmic tailscale proxy [options]`: joins a tailnet as a node of its
 --- own, in this process, and serves a proxy into it on the loopback. A

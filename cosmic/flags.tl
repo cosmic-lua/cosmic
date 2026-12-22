@@ -131,6 +131,9 @@ local record Flags
     --- Every option given, by name, in order, once each time it was
     --- given: what counts a repeat, or tells which came first.
     given: mut {string}
+    --- How many of `words` the line held before each of `given`: what a command that ties an option to the
+    --- word it follows reads (`prog a.txt --as csv b.txt`).
+    after: mut {integer}
     --- Every other word, in order.
     words: mut {string}
     --- The words the command keeps for itself, unread, in order: set by [`Flags.dispatch`] for a command that
@@ -194,6 +197,10 @@ local record Flags
     --- "commands:", and its usage is `<a|b> ...` when it gives none. A command with these has no `spec` or `rest`
     --- of its own, and holds one at least, or [`Flags.dispatch`] raises; nil for a command that has none.
     subcommands?: {string:Command}
+    --- That the command is one the program starts itself, or keeps for a script: it runs, and `--help` after it
+    --- shows its help, but the program's help, its parent's help and usage, and the names a refusal offers leave
+    --- it out.
+    hidden?: boolean
     --- Where a command that is gone went, for a line that still names it: [`Flags.dispatch`] refuses it with this
     --- after its name ("no such command: draw; `prog rand` draws one"), and help and usage leave it out. Such a
     --- command needs no other field, and none is read.
@@ -530,11 +537,12 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
   for name in pairs(named) do
     if name:match("^%-%d") ~= nil then digits = true end
   end
-  local parsed: Flags.Parsed = { set = {}, values = {}, integers = {}, all = {}, given = {}, words = {} }
+  local parsed: Flags.Parsed = { set = {}, values = {}, integers = {}, all = {}, given = {}, after = {}, words = {} }
   local cursor: integer = from
   local function flag(name: string)
     parsed.set[name] = true
     parsed.given[#parsed.given + 1] = name
+    parsed.after[#parsed.after + 1] = #parsed.words
   end
   -- Records `name`'s value: `value` when the word held it, otherwise
   -- the next word, which must not look like an option. `same` is how a
@@ -567,6 +575,7 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
       list[#list + 1] = value
     end
     parsed.given[#parsed.given + 1] = name
+    parsed.after[#parsed.after + 1] = #parsed.words
     return ""
   end
   -- Whether `word` is a one-dash option the spec names whole, of more
@@ -984,14 +993,14 @@ local record Typed
   command: Flags.Command
 end
 
---- The subcommands of `command` as they are typed, in order by word.
+--- The subcommands of `command` as they are typed, in order by word, less the hidden ones and those that are gone.
 local function typed_subcommands(command: Flags.Command): {Typed}
   local listed: mut {Typed} = {}
   local subcommands = command.subcommands or {}
   for _, held in ipairs(sorted(keys(subcommands))) do
     local sub = assert(subcommands[held], "a name of subcommands names one")
     local typed = sub.typed or held
-    if typed ~= "" and sub.moved == nil then
+    if typed ~= "" and sub.hidden ~= true and sub.moved == nil then
       listed[#listed + 1] = { word = typed, command = sub }
     end
   end
@@ -1262,8 +1271,8 @@ function Flags.program_help(program: string, commands: {string:Flags.Command},
   local titles: mut {string} = {}
   local every: mut {Row} = {}
   local any_options = false
-  for name in pairs(standing(commands)) do
-    names[#names + 1] = name
+  for name, command in pairs(standing(commands)) do
+    if command.hidden ~= true then names[#names + 1] = name end
   end
   -- The commands the caller orders come first, in its order.
   local listed: mut {string: integer} = {}
@@ -1412,12 +1421,14 @@ local function documentation(program: string, commands: {string:Flags.Command},
         }
       end
       local about = command.about
-      described[#described + 1] = {
-        name = name, module = row.module, symbol = row.symbol, options = options,
-        about = if about ~= nil and about ~= "" then about else nil end,
-        usage = typed_line(program, name, command),
-        examples = if #examples > 0 then table.concat(laid_out(examples, documented.width or 80), "\n") else nil end,
-      }
+      if command.hidden ~= true then
+        described[#described + 1] = {
+          name = name, module = row.module, symbol = row.symbol, options = options,
+          about = if about ~= nil and about ~= "" then about else nil end,
+          usage = typed_line(program, name, command),
+          examples = if #examples > 0 then table.concat(laid_out(examples, documented.width or 80), "\n") else nil end,
+        }
+      end
     end
   end
   view.commands = described
@@ -1743,7 +1754,9 @@ function Flags.dispatch(argv: {string}, from: integer,
       if documented ~= nil then held[#held + 1] = "docs" end
       for other, command in pairs(commands) do
         local typed = command.typed or other
-        held[#held + 1] = if typed ~= "" then typed else other end
+        if command.hidden ~= true then
+          held[#held + 1] = if typed ~= "" then typed else other end
+        end
       end
       for other in pairs(topics) do
         held[#held + 1] = other
@@ -1765,7 +1778,11 @@ function Flags.dispatch(argv: {string}, from: integer,
     local defaulted = false
     for known, other in pairs(commands) do
       local typed = other.typed or known
-      if typed ~= "" then names[#names + 1] = typed else defaulted = true end
+      if typed == "" then
+        defaulted = true
+      elseif other.hidden ~= true then
+        names[#names + 1] = typed
+      end
     end
     if not defaulted then
       table.sort(names)
@@ -1808,7 +1825,7 @@ function Flags.dispatch(argv: {string}, from: integer,
     if documented ~= nil and commands["docs"] == nil then known[#known + 1] = "docs" end
     for held, other in pairs(commands) do
       local typed = other.typed or held
-      if typed ~= "" then known[#known + 1] = typed end
+      if typed ~= "" and other.hidden ~= true then known[#known + 1] = typed end
     end
     return nil, "no such command: " .. name .. meant(name, known)
   end

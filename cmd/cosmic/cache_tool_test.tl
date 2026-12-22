@@ -5,6 +5,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
+local build_paths = require("internal.build.paths")
 local type _ = require("cmd.cosmic.cache")
 local type _ = require("cosmic.proc")
 local Clock = require("cosmic.clock")
@@ -31,7 +32,7 @@ local function test_bare_success_usage_and_help_ignore_broken_project(tmp: strin
   assert((result.stdout or ""):find('"state":"missing"', 1, true), result.stdout)
   for _, words in ipairs({ { "cache", "--help" }, { "help", "cache" } }) do
     local help = run(tmp, words)
-    assert(help.code == 0 and (help.stdout or ""):find("--since-ns", 1, true) ~= nil, help.stderr)
+    assert(help.code == 0 and (help.stdout or ""):find("usage: cosmic cache [clean [name...]]", 1, true) ~= nil, help.stderr)
   end
   for _, words in ipairs({ { "cache", "trim", "verdicts", "--help" }, { "help", "cache", "trim", "verdicts" } }) do
     local help = run(tmp, words)
@@ -131,4 +132,55 @@ local function test_signal_exits_cooperatively_with_an_incomplete_json_report(tm
   assert(db:exec("ROLLBACK"))
   assert(db:close())
   assert(assert(Fs.status(path)).exists)
+end
+
+--- The project's build directory and the shared caches are listed with their paths and sizes, and `clean` removes
+--- them, whether or not the project builds. `clean` leaves what cosmic did not make, and a path the user chose.
+local function test_the_caches_are_listed_and_removed(tmp: string)
+  local project, xdg = tmp .. "/project", assert(Fs.absolute(tmp)) .. "/xdg"
+  local cosmic = xdg .. "/cosmic"
+  assert(Fs.mkdirs(project))
+  assert(Fs.write(project .. "/broken.tl", "this is not Teal"))
+  for _, file in ipairs({ "zig/0.17.1-x86_64-linux-3581863e3cbcfd0f/zig", "zig-global/h/x", "notes/file" }) do
+    assert(Fs.mkdirs(Fs.dirname(cosmic .. "/" .. file)))
+    assert(Fs.write(cosmic .. "/" .. file, ("x"):rep(4096)))
+  end
+  assert(Fs.mkdirs(tmp .. "/chosen"))
+  assert(Fs.write(tmp .. "/chosen/keep", "keep"))
+  local env = Test.environment()
+  env["XDG_CACHE_HOME"] = xdg
+  env["COSMIC_BUILD_HOME"] = nil
+  env["COSMIC_TREE"] = nil
+  env["COSMIC_VERDICT_CACHE"] = assert(Fs.absolute(tmp .. "/chosen"))
+  local own = assert(build_paths.directory(project, env))
+  assert(Fs.mkdirs(own))
+  assert(Fs.write(own .. "/build.db", ("y"):rep(2048)))
+  local function ran(words: {string}): Child.Result
+    local started = Test.cosmic(words, { cwd = project, env = env, stdout = "capture", stderr = "capture",
+      timeout_ns = Clock.seconds(30) })
+    return (assert(Child.run(started.argv, started.options)))
+  end
+  local listed = ran({ "cache" })
+  local out = listed.stdout or ""
+  assert(listed.code == 0, listed.stderr)
+  assert(out:find("2 KiB  tree             " .. own .. "\n", 1, true) ~= nil, out)
+  assert(out:find("2 KiB  tree/build.db    " .. own .. "/build.db\n", 1, true) ~= nil, out)
+  assert(out:find("4 KiB  zig              " .. cosmic .. "/zig\n", 1, true) ~= nil, out)
+  assert(out:find("$COSMIC_VERDICT_CACHE", 1, true) ~= nil and out:find("notes", 1, true) == nil, out)
+  local wrong = ran({ "cache", "clean", "notes" })
+  assert(wrong.code == 2 and (wrong.stderr or ""):find("no such cache: notes", 1, true) ~= nil, wrong.stderr)
+  -- While another run holds the build directory, nothing goes.
+  local holding = assert(sys.open(own .. "/rebuild.lock", sys.O_RDWR | sys.O_CREAT, 0x180))
+  assert(sys.flock(holding, "exclusive"))
+  local busy = ran({ "cache", "clean" })
+  assert(busy.code == 5 and busy.stdout == "" and (busy.stderr or ""):find("nothing was removed", 1, true) ~= nil, busy.stderr)
+  assert(assert(Fs.status(cosmic .. "/zig")).exists)
+  assert(sys.close(holding))
+  local cleaned = ran({ "cache", "clean" })
+  assert(cleaned.code == 0, cleaned.stderr)
+  assert((cleaned.stdout or ""):find("removed " .. own .. "\n", 1, true) ~= nil, cleaned.stdout)
+  assert(not assert(Fs.status(own)).exists and not assert(Fs.status(cosmic .. "/zig")).exists)
+  assert(assert(Fs.read(cosmic .. "/notes/file")) == ("x"):rep(4096))
+  assert(assert(Fs.read(tmp .. "/chosen/keep")) == "keep")
+  assert(assert(Fs.status(project .. "/broken.tl")).exists)
 end

@@ -1206,7 +1206,7 @@ local function carried_der(): {string}
   return ders
 end
 
---- Reading a certificate as `cosmic refresh` checks one, whenever one of
+--- Reading a certificate as `cosmic pack --refresh` checks one, whenever one of
 --- AWS-LC's allocations fails: the refusal raises "no memory", never
 --- reads as a certificate AWS-LC cannot read, and leaves nothing on the
 --- C heap. Bytes that are no certificate say so under every refusal

@@ -68,11 +68,11 @@ directory with the worktree.
 
 One `cosmic test`, rebuild or boot runs per checkout at a time; another
 waits, and a `timeout` counts the wait. Read-only verbs (`docs`, `uses`,
-`db`, `sql`, `todos`, `bom`, `help`, `lsp`) never wait: where the lock is
+`sql`, `todos`, `bom`, `help`, `lsp`) never wait: where the lock is
 held, they read the last build.
 
 Look things up with the tool, not grep: `bin/cosmic docs <symbol or
-words>`, `uses <symbol>`, `db`, `sql '<statement>'`, `todos list <paths>`.
+words>`, `uses <symbol>`, `sql '<statement>'`, `todos list <paths>`.
 
 ## held findings
 

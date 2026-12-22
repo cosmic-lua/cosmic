@@ -50,7 +50,7 @@
 --- targets` or `file list` as JSON
 --- object, the fields of [`cosmic.tailscale`]'s record. `--socket
 --- <path>` names the daemon's socket, where it is not where
---- [`Tailscale.connect`] looks.
+--- [`Tailscale.connect`] looks; `proxy` takes neither.
 ---
 --- Each node chooses its own names, OS and tags, so the text a command
 --- prints, and each complaint, has its control bytes, C1 controls, bidi
@@ -62,7 +62,9 @@
 --- not running, an address or name no node has, a node with no name for a
 --- certificate, or a file that waits on a name already there, 2 a command
 --- line it refuses, 5 a daemon that could not be asked or refused, or a
---- read or a write that failed. Complaints go to standard error as
+--- read or a write that failed. `proxy` exits 0 on a stop, 2 for a command
+--- line it refuses, and 5 for a node that could not join or a port that
+--- could not be listened at. Complaints go to standard error as
 --- `cosmic: tailscale: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.tailscale")
@@ -878,7 +880,7 @@ local SUBCOMMANDS <const>: {string: function(verb.Io, function(string), Tailscal
 --- joins the tailnet for `proxy`, and returns the exit code as the
 --- module's header says: 0 ok, 1 a fault in what it asked about, 2 a
 --- command line it refuses, 5 a daemon that could not be asked or
---- refused, a node that could not join, or a read or a write that failed.
+--- refused, or a read or a write that failed.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if read.path[1] == "proxy" then return to.join(read) end
   local said = bare.complainer("tailscale", to.err)
@@ -921,7 +923,7 @@ verb.spec = {
   bare = true,
   takes = "status, whois, cert, ping, file or proxy, and its options",
   exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the node is not running, no node has the address or name, the node has no name for a certificate, or a file waits on a name already there, 2 when it refuses its command line, 5 when the daemon could not be asked or refused, or a read or a write failed. Its proxy runs until stopped: it exits 0 on a stop, 2 when it refuses the command line, 5 when the node could not join, the port could not be listened at, or the password file could not be read or its group or others may read it.",
-  passthrough = "its output is the daemon's answer, or it serves until stopped, so its exit status is the verdict (cmd/cosmic/tailscale_test.tl)",
+  passthrough = "its output is the daemon's answer, or it serves until stopped, so its exit status is the verdict (cmd/cosmic/tailscale_test.tl, cmd/cosmic/tailnet_test.tl)",
 }
 
 return verb

@@ -1143,8 +1143,8 @@ local carried_zones: Carried = {}
 --- What a zone the carried database lacks says after it: a zone IANA
 --- added since the database was built is one a newer database has, and
 --- this is how this binary, or a program built with it, gets one.
-local NEWER_ZONES <const> = "if the zone is new, `cosmic refresh tzdata --binary <this program> " ..
-  "-o <copy>` writes a copy with a newer tz database"
+local NEWER_ZONES <const> = "if the zone is new, `cosmic pack <this program> " ..
+  "-o <copy> --refresh tzdata` writes a copy with a newer tz database"
 
 --- Every zone name the binary carries, read at the first call.
 local function carried_set(): {string:boolean}?, string

@@ -52,34 +52,30 @@ verb_cases.surplus = {
   test = "takes any number of selectors",
   fix = "takes any number of paths",
   build = "takes any number of paths",
-  db = "takes any number of paths",
   docs = "takes any number of words to search for",
   uses = "takes a symbol and any number of paths",
   todos = "takes any number of paths and words",
-  sql = { "sql", "SELECT 1", "extra" },
+  sql = { "sql", "SELECT 1", "SELECT 2" },
   help = { "help", "test", "fix" },
-  bom = { "bom", "extra" },
-  refresh = { "refresh", "-o", "out", "nosuch" },
+  bom = { "bom", "list", "a", "b" },
   pack = { "pack", "a", "b" },
 }
 
---- Each verb's passing and failing command lines, `refresh`'s reading
+--- Each verb's passing and failing command lines, `pack`'s reading
 --- the vendored CA bundle at `bundle` with no network.
 function verb_cases.cases(bundle: string): {string:verb_cases.Case}
   return {
     test = { pass = { "test", "good" }, fail = { "test", "bad" } },
     fix = { pass = { "fix", "--check", "good" }, fail = { "fix", "--check", "messy.tl" } },
     build = { pass = { "build" }, fail = { "build" }, fail_in = "broken", fail_code = 4 },
-    db = { pass = { "db" }, fail = { "db" }, fail_in = "empty" },
     docs = { pass = { "docs", "Fs.read" }, fail = { "docs", "zzqqx_nothing_named" } },
     uses = { pass = { "uses", "Fs.read" }, fail = { "uses", "zzqqx_nothing_named" } },
     todos = { pass = { "todos", "list" }, fail = { "todos", "list", "zzqqx_nothing_named" } },
     sql = { pass = { "sql", "SELECT 1" }, fail = { "sql", "SELECT * FROM zzqqx_no_table" } },
     help = { pass = { "help" }, fail = "help has nothing to fail on but its command line" },
     bom = { pass = { "bom" }, fail = { "bom", "cyclonedx", "-o", "no/such/directory/bom.json" } },
-    pack = { pass = { "pack" }, fail = { "pack", "no/such/binary" } },
-    refresh = { pass = { "refresh", "-o", "out", "--cacert", bundle },
-      fail = { "refresh", "-o", "out", "--cacert", "no/such/cacert.pem" } },
+    pack = { pass = { "pack", "-o", "out", "--cacert", bundle },
+      fail = { "pack", "no/such/binary" } },
   }
 end
 

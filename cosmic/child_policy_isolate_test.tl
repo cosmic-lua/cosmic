@@ -505,7 +505,8 @@ end
 --- A program reached by a link (a virtual environment's interpreter) is
 --- run by the link's name where the root shows the same file there, as a
 --- script's `$0` says: a link in a granted directory, by a relative
---- target, or beneath a grant whose name is a link. One the root has
+--- target, beneath a grant whose name is a link, or a link that a
+--- grant's name passes through on its way to the file. One the root has
 --- not, in a directory no grant names, is run by its real path.
 local function test_a_link_the_root_shows_is_run_by_its_name_under_isolate_file(tmp: string)
   searchable.open(tmp)
@@ -530,6 +531,16 @@ local function test_a_link_the_root_shows_is_run_by_its_name_under_isolate_file(
     grants = { { profile = "system" }, { path = alias, letters = "r" }, { path = tmp .. "/real", letters = "r" } } }
   local through = ChildPolicy.under(alias .. "/bin/python", by_alias, tmp .. "/real", {})
   assert(through.code == 0 and through.said == alias .. "/bin/python\n", through.said)
+  -- A grant named through two links: the root makes each link on the
+  -- way where the host has it (core/spawn.c's host_links), so real/python
+  -- shows run.sh there, as it does on the host.
+  assert(Fs.mkdirs(tmp .. "/w"))
+  assert(sys.symlink(tmp .. "/real", tmp .. "/w/bin"))
+  assert(sys.symlink("run.sh", tmp .. "/real/python"))
+  local by_chain: Sandbox.Policy = { isolate = { "file" },
+    grants = { { profile = "system" }, { path = tmp .. "/w/bin/python", letters = "r" } } }
+  local on_the_way = ChildPolicy.under(tmp .. "/real/python", by_chain, tmp, {})
+  assert(on_the_way.code == 0 and on_the_way.said == tmp .. "/real/python\n", on_the_way.said)
   local real = ChildPolicy.under(lone, policy, tmp .. "/real", {})
   local real_path = assert(sys.realpath(script))
   assert(real.code == 0 and real.said == real_path .. "\n", real.said)

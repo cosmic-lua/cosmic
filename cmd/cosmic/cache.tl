@@ -1,10 +1,15 @@
---- The running tool's shared-cache maintenance, independent of any project.
+--- `cosmic cache`: the places cosmic keeps what it can make again ([`internal.build.cache_places`]), listed or
+--- removed; and `trim`, which CI runs over the cache files it names. It stages and builds nothing.
 
 local Verb = require("cmd.cosmic.help.cache")
+local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local bare = require("internal.build.bare")
+local cache_places = require("internal.build.cache_places")
 local maintenance = require("internal.build.cache_maintenance")
+local project_root = require("internal.build.project_root")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 local record verb
@@ -14,11 +19,120 @@ end
 
 local standard: verb.Io = { out = bare.out, err = bare.err }
 
+--- `n` bytes for a person: 16 KiB, 3.2 MiB.
+local function shown(n: integer): string
+  if n < 1024 * 1024 then return ("%d KiB"):format((n + 1023) // 1024) end
+  if n < 1024 * 1024 * 1024 then return ("%.1f MiB"):format(n / (1024 * 1024)) end
+  return ("%.1f GiB"):format(n / (1024 * 1024 * 1024))
+end
+
+--- The root of the project the working directory is in, as a tree verb finds it; nil and why where it cannot be told.
+local function project(complain: function(string)): string?, string
+  local from, trouble = Fs.absolute(".")
+  if from == nil then return nil, tostring(trouble) end
+  local found = project_root.of(from, Env.read("HOME"), Env.read("COSMIC_TREE"))
+  if found.refused ~= "" then return nil, found.refused end
+  if found.note ~= "" then complain(found.note) end
+  return found.root or from, ""
+end
+
+--- `cosmic cache`: a line for each place, its size, name and path, and one for each database of the project's.
+local function list(root: string, to: verb.Io, complain: function(string)): integer
+  local lines: mut {string} = {}
+  local function line(name: string, path: string, size: integer)
+    local text = ("%10s  %-15s  %s\n"):format(shown(size), name, bare.escape(path))
+    lines[#lines + 1] = text
+  end
+  local found = cache_places.list(root)
+  for _, place in ipairs(found.places) do
+    line(place.name, place.path, cache_places.size(place, root))
+    for _, file in ipairs(place.files) do
+      local st, _ = Fs.stat(file)
+      line(place.name .. "/" .. Fs.basename(file), file, if st ~= nil then st.size else 0 end)
+    end
+  end
+  if found.trouble ~= "" then complain(found.trouble) end
+  if not bare.delivered(complain, to.out(table.concat(lines))) then return bare.undone end
+  return if found.trouble == "" then bare.ok else bare.undone end
+end
+
+--- `cosmic cache clean [name...]`: removes the places `names` name, or with none each that goes by default.
+local function clean(root: string, names: {string}, to: verb.Io, complain: function(string)): integer
+  local wanted: mut {string:boolean} = {}
+  for _, name in ipairs(names) do
+    wanted[name] = true
+  end
+  local found = cache_places.list(root)
+  local places = found.places
+  if found.trouble ~= "" then
+    complain(found.trouble .. "; nothing was removed")
+    return bare.undone
+  end
+  local busy = cache_places.busy()
+  if #busy > 0 then
+    for _, why in ipairs(busy) do
+      complain(why)
+    end
+    complain("nothing was removed")
+    return bare.undone
+  end
+  local lines: mut {string} = {}
+  local going: mut {cache_places.Place} = {}
+  -- The project's own directory, the first listed, goes last: this program may be the tool in it.
+  for slot = #places, 1, -1 do
+    local place = assert(places[slot])
+    if wanted[place.name] == true or (#names == 0 and place.rule == "removed") then
+      going[#going + 1] = place
+    elseif #names == 0 then
+      local text = "kept " .. bare.escape(place.path) .. ": " .. place.why .. "\n"
+      lines[#lines + 1] = text
+    end
+  end
+  local did = cache_places.clean(going, root)
+  for _, path in ipairs(did.removed) do
+    local text = "removed " .. bare.escape(path) .. "\n"
+    lines[#lines + 1] = text
+  end
+  for _, why in ipairs(did.troubles) do
+    complain(why)
+  end
+  local code = if #did.troubles == 0 then bare.ok else bare.undone end
+  if #lines == 0 and code == bare.ok then lines[1] = "nothing to remove\n" end
+  if not bare.delivered(complain, to.out(table.concat(lines))) then return bare.undone end
+  return code
+end
+
 --- Runs the command Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("cache", to.err)
   local refuser = Flags.refuser(Verb, "cosmic cache", complain)
   local function refuse(why: string): integer return refuser(why, table.unpack(read.path)) end
+  local command = read.path[1]
+  if command == "list" or command == "clean" then
+    local words = read.line.words
+    local known = if command == "list" then { "clean" } else cache_places.names() end
+    for _, word in ipairs(words) do
+      if command == "list" then
+        return refuser("no such command: " .. word .. (if #Flags.nearest(word, known) > 0 then "; did you mean clean?" else "" end))
+      end
+      if word == "agent" then
+        return refuse("`cosmic agent policy clear-home` empties the agent's home")
+      end
+      local found = false
+      for _, name in ipairs(known) do
+        found = found or name == word
+      end
+      if not found then
+        return refuse("no such cache: " .. word .. "; it takes " .. table.concat(known, ", "))
+      end
+    end
+    local root, trouble = project(complain)
+    if root == nil then
+      complain(trouble)
+      return bare.refused
+    end
+    return if command == "list" then list(root, to, complain) else clean(root, words, to, complain) end
+  end
   local family = read.path[2]
   -- Flags.dispatch runs only `trim compiles` and `trim verdicts`.
   assert(read.path[1] == "trim" and family is maintenance.Family, "cache runs trim compiles or trim verdicts")
@@ -89,7 +203,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   return if complete then bare.ok else bare.failed end
 end
 
---- Runs the explicit operation; neither a cache path nor a cutoff is inferred.
+--- Runs the line `argv`. `trim` infers neither a cache path nor a cutoff.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("cache", Verb, argv, function(read: verb_spec.Read): integer
@@ -103,11 +217,12 @@ verb.spec = {
   name = "cache", bare = true,
   run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
-  takes = "trim, compiles or verdicts, and explicit absolute cache paths",
-  exits = "`cache` prints maintenance results, or one JSON report, and exits 0 when complete, 1 when incomplete, 2 for an invalid command line, and 5 when its output could not be written.",
-  passthrough = "its report is data for CI; exit status says whether maintenance completed (cmd/cosmic/cache_test.tl)",
-  guide = "none: shared-cache maintenance for CI, independent of a candidate project",
-  tests = { "cmd.cosmic.cache_test", "cmd.cosmic.cache_tool_test" },
+  takes = "nothing, or `clean` and the caches to remove",
+  exits = "`cache` prints the caches, or what `clean` removed, and nothing after; it exits 0 when it did, 2 when it " ..
+    "refuses its command line, and 5 when something that was to go stayed, or its output could not be written.",
+  passthrough = "its list is data for a pipe; exit status says whether all that was to go went (cmd/cosmic/cache_test.tl)",
+  guide = "none: lists and removes cosmic's own caches, described by `cosmic help cache`",
+  tests = { "internal.build.cache_places_test", "cmd.cosmic.cache_test", "cmd.cosmic.cache_tool_test" },
 }
 
 return verb

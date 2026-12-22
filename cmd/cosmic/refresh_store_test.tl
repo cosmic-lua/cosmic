@@ -1,4 +1,4 @@
---- `cosmic refresh`: a program `cosmic build` wrote, refreshed from
+--- `cosmic pack --refresh`: a program `cosmic build` wrote, refreshed from
 --- files on disk -- the vendored bundle, a tzdata sdist made here from
 --- the vendored zones -- and read back: its rows, the release its bill
 --- of materials records, and that it still runs; and the docs that find
@@ -301,24 +301,51 @@ local function test_a_bad_release_writes_nothing(tmp: string)
   assert(not assert(Fs.status(out)).exists)
 end
 
+--- A CA bundle older than the one the binary records is refused, and nothing is written; the same bundle over
+--- an older record is taken.
+local function test_a_ca_bundle_older_than_the_binarys_is_refused(tmp: string)
+  local path = program(tmp)
+  local roots = assert(datasets["cacert"])
+  local pem = carried_pem(path)
+  local function dated(name: string, date: string): string
+    local file = tmp .. "/" .. name
+    assert(Fs.write(file, "##\n## Certificate data from Mozilla as of: " .. date .. " GMT\n##\n\n" .. pem))
+    return file
+  end
+  local held = tmp .. "/held"
+  local lines, trouble = refresh.binary(path, held, { roots },
+    { cacert = dated("new.pem", "Tue Sep  1 00:00:00 2026") })
+  assert(lines ~= nil, trouble)
+  assert(support.nth(lines, 1):find("may be older than the binary's NSS_", 1, true) ~= nil, lines[1])
+  local out = tmp .. "/out"
+  local refused, why = refresh.binary(held, out, { roots },
+    { cacert = dated("old.pem", "Mon Aug 31 00:00:00 2026") })
+  assert(refused == nil and why:find("version 2026-08-31 is older than the binary's 2026-09-01", 1, true) ~= nil, why)
+  assert(not assert(Fs.status(out)).exists, "a refused refresh wrote a binary")
+  local newer, newer_why = refresh.binary(held, out, { roots },
+    { cacert = dated("newer.pem", "Wed Sep  2 00:00:00 2026") })
+  assert(newer ~= nil, newer_why)
+  assert(support.nth(newer, 1):find("2026-09-01 -> 2026-09-02", 1, true) ~= nil, newer[1])
+end
+
 --- The command line: -o is required, and a dataset it does not know is
 --- refused; -o naming the binary itself writes nothing.
 local function test_the_command_line_is_refused_by_name(tmp: string)
   local path = program(tmp)
   local pem = assert(Fs.absolute(bundle))
   local cases: {{string}} = {
-    { "refresh", "--binary", path, "--cacert", pem },
-    { "refresh", "-o", tmp .. "/out", "--binary", path, "nosuch" },
+    { "pack", path, "--cacert", pem },
+    { "pack", path, "-o", tmp .. "/out", "--refresh", "nosuch" },
   }
   for _, words in ipairs(cases) do
     local result = invoke.run(words, { cwd = tmp })
     assert(result.code == 2, table.concat(words, " ") .. ": exit " .. tostring(result.code))
   end
   -- Not a usage error, but never done: the binary it reads is not written.
-  local itself = invoke.run({ "refresh", "-o", path, "--binary", path, "--cacert", pem }, { cwd = tmp })
+  local itself = invoke.run({ "pack", path, "-o", path, "--cacert", pem }, { cwd = tmp })
   assert(itself.code == 1 and itself.stderr:find("never written", 1, true) ~= nil, itself.stderr)
-  assert(not itself.stderr:find("\nrefresh: ", 1, true), "a failure was summarized: " .. itself.stderr)
-  local result = invoke.run({ "refresh", "-o", tmp .. "/out", "--binary", path, "--cacert", pem },
+  assert(not itself.stderr:find("\npack: ", 1, true), "a failure was summarized: " .. itself.stderr)
+  local result = invoke.run({ "pack", path, "-o", tmp .. "/out", "--cacert", pem },
     { cwd = tmp })
   assert(result.code == 0, result.stderr)
   assert(assert(Fs.read(tmp .. "/out")) == assert(Fs.read(path)))
@@ -329,7 +356,7 @@ end
 local function test_docs_finds_refresh_by_what_it_is_for(tmp: string)
   for _, words in ipairs({ "update certificates", "refresh revoked certificates", "time zone database out of date" }) do
     local result = invoke.run({ "docs", words }, { cwd = tmp })
-    assert(result.stdout:find("cmd.cosmic.help.refresh", 1, true), words .. ":\n" .. result.stdout)
+    assert(result.stdout:find("cmd.cosmic.help.pack", 1, true), words .. ":\n" .. result.stdout)
   end
 end
 

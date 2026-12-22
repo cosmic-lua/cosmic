@@ -442,7 +442,7 @@ local function test_a_reading_verb_answers_while_another_run_holds_the_lock(tmp:
   assert(built.ok, (built.stdout or "") .. (built.stderr or ""))
   assert(Fs.write(root .. "/thing.tl", thing("Second")))
   local verbs: {{string}} = {
-    { "docs", "thing" }, { "uses", "cosmic.fs.read" }, { "todos", "list" }, { "db" },
+    { "docs", "thing" }, { "uses", "cosmic.fs.read" }, { "todos", "list" },
     { "sql", "--build", "SELECT count(*) FROM files" },
   }
   -- Opened here, holding nothing until the second phase begins on it.

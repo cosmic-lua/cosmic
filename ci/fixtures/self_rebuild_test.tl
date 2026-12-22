@@ -355,7 +355,7 @@ local function run_rebuild_case(fixture_dir: string,
     -- An option the tree may have added is not refused by a stale tool
     -- as a usage error: the staleness is found first.
     local optioned = Fixture.call_with_environment("core-change-option-" .. action,
-      { program, "db", "--an-option-this-tool-lacks" }, tree, diagnostics,
+      { program, "uses", "--an-option-this-tool-lacks" }, tree, diagnostics,
       refusal_values)
     assert(optioned.result.code == 3,
       action .. ": a stale tool refused an unknown option with exit status " ..
@@ -735,7 +735,7 @@ local function test_a_cosmic_outside_the_tree_is_a_project_to_it_and_rebuilds_no
       { "docs", "cosmic.child" },
       { "test", "internal/build/embed_test.tl" },
       { "internal/build/embed_test.tl" },
-      { "db", "--an-option-this-tool-lacks" },
+      { "uses", "--an-option-this-tool-lacks" },
   }) do
     local argv = { program }
     for _, word in ipairs(verb) do

@@ -139,11 +139,11 @@ to the bytes one operation reads for a rate in GB/s.
   `--against` keeps a round of two arms, "old" and "new". A plain
   `cosmic test` keeps the time and outcome of each test it ran
   (`test_runs`, each test named once in `tests`), so a slow test can be
-  followed across runs ([`results.test_times`]): `cosmic sql --db
-  <build directory>/results.db "select t.round, t.ns, t.outcome from
+  followed across runs ([`results.test_times`]): `cosmic sql
+  "select t.round, t.ns, t.outcome from
   test_runs t join tests n on n.id = t.test where n.path =
   'internal/build/results_test.tl' and n.test = 'test_a_prune_keeps_the_newest_rounds_of_one_kind'
-  order by t.round desc"`. Bench rounds keep their newest 100 and test
+  order by t.round desc" <build directory>/results.db`. Bench rounds keep their newest 100 and test
   rounds their newest 30; keeping one more drops the oldest. The
   store is history, kept apart from `build.db`, which a schema change
   makes again. The agent evals keep their rounds in tables of the same
@@ -230,8 +230,8 @@ stands on another checkout's pass.
 
   So is a class's method read through the class (`Counter.add(c, 1)`).
   That use is under the class's own name, where the class defines the
-  method. A value of no known type is a use of nothing. `cosmic db` and
-  `cosmic sql` read the rows that build wrote. A module the build refuses
+  method. A value of no known type is a use of nothing. `cosmic sql`
+  reads the rows that build wrote. A module the build refuses
   leaves the last build as it was, and the lookup says why. A mistyped
   value is refused by `docs` and `uses` as by `test`.
 
@@ -1514,7 +1514,7 @@ table in the build directory's `build.db`, and run with
 and `stood` counts with the elapsed time. [`doc/performance.md`] covers
 the benches of the tool itself.
 
-`bin/cosmic db` names the databases by their paths.
+`bin/cosmic cache` prints the paths of the databases.
 
 ## changing the harness
 

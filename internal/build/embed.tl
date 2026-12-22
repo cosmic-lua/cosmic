@@ -611,10 +611,6 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
     -- licenses ask to travel with a copy.
     -- TODO: name the project itself in it, as `cosmic bom` names cosmic,
     -- once a project declares a name and version a build can read.
-    -- TODO: let `cosmic bom <executable>` print these rows: nothing a
-    -- program carries prints them, so its notices travel only inside the
-    -- database bytes. [`artifact.split`] finds a file's database from its
-    -- trailer, as `cosmic refresh --binary` does: open that.
     copied, copy_trouble = copy_rows(binary, out, "components",
       { "name", "kind", "version", "license", "url", "sha256", "sha3_256", "patches" },
       "SELECT name, kind, version, license, url, sha256, sha3_256, patches " ..
@@ -1030,7 +1026,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     return trouble
   end
   -- A compile with the new checker goes on past a module it refuses, to name them all. A program whose requires all
-  -- compiled is made of the modules that did, read from a projection file of its own, so that `cosmic db` and
+  -- compiled is made of the modules that did, read from a projection file of its own, so that `sql` and
   -- `docs` go on reading from the last tree that compiled whole.
   local source = project
   if #result.refused > 0 then

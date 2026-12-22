@@ -1,4 +1,4 @@
---- `cosmic docs`, `uses`, `db` and `sql` in a project written in the new grammar, as the tool runs them: a lookup builds the project as it stands before it prints ([`internal.build.rebuild`]), and that build reads the
+--- `cosmic docs`, `uses` and `sql` in a project written in the new grammar, as the tool runs them: a lookup builds the project as it stands before it prints ([`internal.build.rebuild`]), and that build reads the
 --- sources with the new checker's syntax tree, so a symbol declared with `mut` or `name?: T` is found, and so is a call through
 --- a method. The project is the project of testdata/projects/new_grammar.
 local Child = require("cosmic.child")
@@ -287,10 +287,6 @@ local function test_db_and_sql_read_the_rows_the_new_checkers_syntax_tree_made(t
   local parsed = looked_up(root, tmp, { "sql", "--build",
     "SELECT count(*) FROM inputs i JOIN parsed p ON p.source_hash = i.source_hash WHERE i.file = 'shapes.tl'" })
   holds(parsed, "\n1\n")
-  -- `db` reads the same database and finds it whole
-  local databases, databases_err = looked_up(root, tmp, { "db" })
-  holds(databases_err, "db: ")
-  assert(databases:find("syntax error", 1, true) == nil, databases)
 end
 
 local function test_a_lookup_answers_from_the_last_build_when_the_new_checker_refuses_a_module(tmp: string)
