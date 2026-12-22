@@ -3794,9 +3794,11 @@ function test_key.close_keying(rec: Recording, records: Sqlite.Handle, runs: boo
   declared_key.thaw(digests_of(rec))
 end
 
---- Takes out the stores no module of the tree names after a run of some of its modules ([`sweep_stores`]), which
---- [`test_key.gather`] left: only where the run wrote a store, so that a run which wrote none addresses no module it did not
---- select, and runs of one file, edited again and again, leave no more stores than there are modules.
+--- Takes out the stores no module of the tree names, as this run addresses them, after a run of some of its modules
+--- ([`sweep_stores`]), which [`test_key.gather`] left: only where the run wrote a store, so that a run which wrote none
+--- addresses no module it did not select. What a run cut short wrote waits for the next that writes one, or the next
+--- of every module. A run of the other mode, sandboxed or checked, addresses every store apart, so it takes out this
+--- one's too, and each is written again.
 function test_key.sweep_others(rec: Recording)
   local others, basis = rec.others, rec.basis
   if others == nil or basis == nil or rec.written + rec.sealed_written == 0 then return end

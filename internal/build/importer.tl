@@ -2305,8 +2305,9 @@ function importer.compile_for(handle: work.Handle, tool: string, target: string,
   return consuming_compile(handle, require("internal.build.code_identity").coded(tool), false, shared, nil, false, target, outcome)
 end
 
---- The build the working database `db` holds the plan of, as [`importer.compile`] would answer it with every module
---- cached: for a caller that found nothing a build reads has moved since ([`internal.build.run_stamp`]'s `holds`),
+--- The build the working database `db` holds the plan of, its modules in their order and under their keys as
+--- [`importer.compile`] returns them with every one cached, but with nothing only a write reads (the catalog, the
+--- static files, each module's Lua): for a caller that found nothing a build reads has moved since ([`internal.build.run_stamp`]'s `holds`),
 --- so nothing is derived, compiled or written. It is the unchecked build of the compiler `tool`, which refused nothing.
 --- Nil where the plan is not of the modules the database derives, under their keys: the caller builds.
 function importer.last_build(db: Database, tool: string): importer.Result?

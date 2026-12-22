@@ -197,6 +197,12 @@ end
 --- leaves those of the modules it did not select and takes out what no module names, as a run of the whole suite does.
 local function test_a_run_of_one_file_leaves_the_stores_of_the_others(tmp: string)
   local _, said, root = seeded(tmp)
+  -- A module given each of the other kinds of store ([`test_inputs.store_kind`]).
+  for name, policy in pairs({ program = "profiles = { \"cosmic\" }", source = "store_text = true" }) do
+    assert(Fs.write(root .. "/suite/" .. name .. "_test.tl", "local Test = require(\"cosmic.test\")\n\nTest.policy { " ..
+        policy .. " }\n\nlocal function test_" .. name .. "()\n  assert(#\"a\" == 1)\nend\n"))
+  end
+  said("2 ran, 3 stood")
   local directory = support.build_dir(root) .. "/stores"
   local function listed(): {string}
     local entries: mut {string} = {}
@@ -223,7 +229,7 @@ local function test_a_run_of_one_file_leaves_the_stores_of_the_others(tmp: strin
   assert(#after == #seeded_stores and kept == #seeded_stores - 1,
     "a run that wrote a store left " .. table.concat(after, " ") .. " of " .. all)
   assert(Fs.write(stray, ""))
-  said("0 ran, 3 stood")
+  said("0 ran, 5 stood")
   assert(table.concat(listed(), " ") == table.concat(after, " "), "a whole run left " .. table.concat(listed(), " "))
 end
 

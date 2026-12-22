@@ -7,8 +7,8 @@ local type Database = work_schema.Database
 local Stamp = require("internal.build.stamp")
 
 local record run_inputs
-  --- The digest of the rows of `db` that a stage, a boot or a refresh wrote and a build reads. Nil where `db` cannot
-  --- say.
+  --- The digest of the rows of `db` that a stage, a boot or a refresh wrote and a build reads, and of the `inputs` and
+  --- the `plan` a build leaves. Nil where `db` cannot say.
   digest: function(db: Database): string?
 end
 
