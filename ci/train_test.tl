@@ -730,7 +730,8 @@ local function test_a_failed_train_waits_for_the_run_of_main_alone()
     prepare(w)
     local said = step(w)
     -- The run of a main that nobody waits for is cancelled.
-    assert(#w.api == 0 or w.api[1] == "POST actions/runs/4/cancel " and #w.api == 1, table.concat(w.api, "|"))
+    local gone = w.git["rev-parse " .. ALONE .. "^"] == "older\n"
+    assert(#w.api == (if gone then 1 else 0 end) and (not gone or w.api[1] == "POST actions/runs/4/cancel "), table.concat(w.api, "|"))
     return said
   end
   local waits = after(function(_w: World) end)
@@ -1184,6 +1185,7 @@ local function test_a_train_is_built_by_hand()
   second(w, { 1 }, { 3 }, true, "in_progress", "")
   w.get["actions/runs/4/jobs?filter=all&per_page=100"] = '{"jobs":[]}'
   assert(hand(w, "2"):find("train/hand-2-1000 is pushed, on train/run-5-1. ", 1, true) == 1)
+  Test.raises(function() hand(w, "3") end, "#3 is on train/run-5-1-2: wait")
   train(w, { 3 }, "in_progress", "", 1)
   w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
   -- One put off for anything else stays off.
@@ -1431,9 +1433,17 @@ local function test_a_free_place_is_filled()
   stands(w, 3, "suspect", "2 run-4-1")
   w.git["checkout --quiet --detach --force " .. TRAIN_SHA] = ""
   local said = step(w)
-  assert(said == "train/run-5-1 is in its run 3: in_progress\nnot ready, another train goes: #4\n" ..
+  assert(said == "train/run-5-1 is in its run 3: in_progress\nwaits for the train that goes: #4\n" ..
       "train/run-77-1 holds 1: #2, on train/run-5-1", said)
   assert(at(w.ran, "checkout --quiet --detach --force " .. TRAIN_SHA) ~= nil and #w.pushes == 1)
+  -- Not on top of one that failed once, which may well not land.
+  w = world()
+  open(w, { 1, 2, 3 })
+  train(w, { 1 }, "in_progress", "", 2)
+  stands(w, 2, "suspect", "2 run-4-1")
+  stands(w, 3, "suspect", "2 run-4-1")
+  said = step(w)
+  assert(said:find("\ntrain/run-77-1 holds 1: #2", 1, true) ~= nil and said:find(", on ", 1, true) == nil, said)
   w = world()
   open(w, { 1, 2, 3, 4 })
   going(w, { 1 }, true)
@@ -1479,6 +1489,12 @@ local function test_a_suspect_main_moved_past_is_judged_by_its_own_main()
   step(w)
   assert(assert(w.api[1]):find("Main moved since, so this head boards the next train.", 1, true) ~= nil and
       w.api[1]!:find("PATCH", 1, true) == 1, w.api[1])
+  -- One held by a step that stopped before the branch went is judged again, not built again.
+  w = past()
+  main_alone(w, "2/4", "in_progress", "", 1)
+  w.git["rev-parse " .. ALONE .. "^"] = "older\n"
+  stands(w, 1, "held", ALONE)
+  assert(step(w):find("main alone is in its run 4", 1, true) ~= nil and #w.api == 0, table.concat(w.api, "|"))
   -- What was said of one that is off stays, where the step stopped before the branch went.
   w = past()
   main_alone(w, "2/4", "completed", "success", 1)
@@ -1486,6 +1502,17 @@ local function test_a_suspect_main_moved_past_is_judged_by_its_own_main()
   stands(w, 1, "off")
   said = step(w)
   assert(said:find("put off, since it fails alone: #1", 1, true) ~= nil and #w.api == 0, table.concat(w.api, "|"))
+end
+
+--- One that a broken main held is held no more once it boards, so its train
+--- is dropped as any other where main moves past it.
+local function test_one_that_boards_is_held_no_more()
+  local w = world()
+  w.get["git/matching-refs/heads/train/run-"] = "[]"
+  open(w, { 1 })
+  stands(w, 1, "held", "0ld")
+  step(w)
+  assert(#w.api == 1 and w.api[1]!:find('"<!-- cosmic-train -->\\nOn [', 1, true) ~= nil, w.api[1])
 end
 
 --- Two trains that need main alone in one step make two branches of it.

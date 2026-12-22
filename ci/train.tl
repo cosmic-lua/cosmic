@@ -51,11 +51,12 @@
 --- - an open pull request whose head main names in a `Landed-from:` line
 ---   is closed, with the commit that holds it.
 ---
---- At most two trains go at once. One holds the pull requests that are no
---- suspects, and the other a half of the suspects, built on top of the first, so
+--- At most two trains go at once: one of the pull requests that are no
+--- suspects, and one of a half of the suspects. The second is built on top of the first, so
 --- that both can land: it is left alone until the first landed, and dropped
---- where that one did not. Where there are only suspects, both halves go, each
---- on main.
+--- where that one did not. Where the first is not there yet, or failed a
+--- job, the suspects go on main beside it, and so does their other half where
+--- there are only suspects.
 ---
 --- A pull request that conflicts with main is put off too, with a comment
 --- naming the files, and so is one that met a bump of the harness's epoch
@@ -864,12 +865,16 @@ local record Going
   numbers: {integer}
   --- How the trains hold them: all of one train are held alike.
   stands: Standing
+  --- Whether its run failed nothing yet.
+  sound: boolean
 end
 
 --- The most trains of the action that go at once, some ten runners each. Main alone, which one may wait for, is not counted.
 local AT_ONCE <const> = 2
+--- What the log says of one that is no suspect while a train of others goes.
+local ANOTHER <const> = "waits for the train that goes"
 
---- Builds and pushes the next trains from `pulls`, beside those that are `going`, and says what it did, "" for nothing.
+--- Builds and pushes the next trains from `pulls`, beside those that are `going`, and says what it did, and who waits.
 local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): string
   local aboard: mut {integer:boolean} = {}
   local below: Going? = nil
@@ -895,7 +900,7 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
           -- GitHub's API answers a job's token some 1000 times an hour.
           if below ~= nil and not pull.draft and pull.locked ~= true and
               standing(c, pull.number, pull.head.sha).state ~= "suspect" then
-            why = "another train goes"
+            why = ANOTHER
           else
             why, stands = waits(c, pull)
           end
@@ -904,7 +909,7 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
           why = "its state could not be read: " .. tostring(trouble):gsub("[\r\n].*", "")
         end
         if why ~= nil then
-          local line = "not ready, " .. why! .. ": #" .. tostring(pull.number)
+          local line = (if why == ANOTHER then ANOTHER else "not ready, " .. why! end) .. ": #" .. tostring(pull.number)
           said[#said + 1] = line
         elseif stands.state ~= "suspect" then
           others[#others + 1] = pull
@@ -962,14 +967,16 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
       (if under ~= nil then ", on " .. under else "" end)
     said[#said + 1] = holds
     tell_each(c, numbers, "On " .. linked(c, name) .. ", which holds " .. table.concat(on, ", ") ..
-        ". It lands when the train's tests pass" .. (if under ~= nil then ", and " .. linked(c, under) .. " landed" else "" end) .. ".")
+        ". It lands when the train's tests pass" .. (if under ~= nil then ", and " .. linked(c, under) .. " landed" else "" end) .. ".",
+      -- One that main's failure held is held no more.
+      if group == others then "" else nil end)
     return sha
   end
 
   local base = MAIN
   local under: string? = nil
   if below ~= nil then
-    base, under = below.sha, below.name
+    if below.sound then base, under = below.sha, below.name end
   else
     local sha = train_of(others, c.most, following, MAIN)
     if sha ~= nil then base, under = sha, "train/" .. c.name end
@@ -1312,20 +1319,29 @@ local function held_as(c: Train.Context, members: {Member}): Standing
   return standing(c, last.number, last.head)
 end
 
---- Does what the state of the train `name` at `sha` asks for: what it
---- did where the train is over, or nil and why it goes on. `new` is as
---- [`as_main_fails`]'s, and `aboard` as [`took_apart`]'s.
+--- What a step made of a train.
+local record Settled
+  --- Whether the train is over.
+  over: boolean
+  --- What the step did, or why the train goes on.
+  said: string
+  --- Whether the train goes on and its run failed nothing yet.
+  sound?: boolean
+end
+
+--- Does what the state of the train `name` at `sha` asks for. `new`
+--- is as [`as_main_fails`]'s, and `aboard` as [`took_apart`]'s.
 local function settled(c: Train.Context, name: string, sha: string, pulls: {PullItem}, new: string,
-                       aboard: {integer:boolean}): string?, string
+                       aboard: {integer:boolean}): Settled
   git(c, { "fetch", "--no-tags", "origin", sha })
   -- A step that stopped after it moved main left the rest to this one.
   if c.git({ "merge-base", "--is-ancestor", sha, MAIN }).ok then
-    return name .. " landed: " .. sha, ""
+    return { over = true, said = name .. " landed: " .. sha }
   end
   local members = members_of(c, sha)
   if members == nil then
     cancelled(c, name, sha)
-    return name .. " is dropped: it holds a commit that names no pull request", ""
+    return { over = true, said = name .. " is dropped: it holds a commit that names no pull request" }
   end
   local past = not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok
   -- It cannot land, so nothing waits for its run, or runs it again, but to find who is at fault.
@@ -1339,47 +1355,93 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     end
     tell_each(c, open, "Off " .. linked(c, name) .. ", since main moved without it. The next train is built anew.")
     cancelled(c, name, sha)
-    return name .. " is built again: main moved", ""
+    return { over = true, said = name .. " is built again: main moved" }
   end
   local share = TrainSuites.named(git(c, { "log", "-1", "--format=%B", sha }))
   local run = run_of(c, name, sha)
   if run == nil then
     local at = Report.seconds_of(git(c, { "log", "-1", "--format=%cd", "--date=format-local:%Y-%m-%dT%H:%M:%SZ", sha }))
     if at ~= nil and c.now - at < STARTED_WITHIN then
-      return nil, name .. " has no run of ci yet"
+      return { over = false, said = name .. " has no run of ci yet", sound = true }
     end
-    return name .. " started no run of ci: " .. took_apart(c, name, members, nil, pulls, share, "", aboard), ""
+    return { over = true, said = name .. " started no run of ci: " .. took_apart(c, name, members, nil, pulls, share, "", aboard) }
   end
   if run.status ~= "completed" then
-    return nil, name .. " is in its run " .. tostring(run.id) .. ": " .. run.status
+    return { over = false, said = name .. " is in its run " .. tostring(run.id) .. ": " .. run.status, sound = run.run_attempt == 1 }
   end
   if run.conclusion == "success" then
     -- One that main moves past would have to be built and tested again by whoever made it.
     local first = if past then "" else by_hand_first(c) end
-    if first ~= "" then return nil, name .. " passed, and " .. first .. " goes first" end
+    if first ~= "" then
+      return { over = false, said = name .. " passed, and " .. first .. " goes first" }
+    end
     local why = moved(c, sha, members)
     if why ~= "" then
       -- What passed is at fault for nothing: they are suspects no more.
       tell_each(c, numbers_of(members), "Off " .. linked(c, name) .. ", which passed but did not land: " .. why ..
           ". The next train is built anew.", "")
     end
-    return name .. (if why == "" then " landed: " .. sha else " passed, and is built again: " .. why end), ""
+    return { over = true, said = name .. (if why == "" then " landed: " .. sha else " passed, and is built again: " .. why end) }
   end
   local failed = PrereleaseSweep.failed_messages(c.client, c.repository, run.id)
   -- Every job stopped before its tests, so none of them asks for a wide share.
   if failed.unbuilt then
-    return name .. " does not build: " .. took_apart(c, name, members, run, pulls, share, "", aboard), ""
+    return { over = true, said = name .. " does not build: " .. took_apart(c, name, members, run, pulls, share, "", aboard) }
   end
   if run.run_attempt == 1 and ran_again(c, run) then
-    return nil, name .. " failed its first attempt: its failed jobs run again"
+    return { over = false, said = name .. " failed its first attempt: its failed jobs run again" }
   end
   local again = widened(share, failed)
   local blame = as_main_fails(c, name, base_of(c, sha), new, members, failed, pulls, again)
-  if blame.waiting ~= "" then return nil, blame.waiting end
+  if blame.waiting ~= "" then return { over = false, said = blame.waiting } end
   if blame.held then
-    return name .. " failed: main fails the same tests alone, so its pull requests wait for main to move", ""
+    return { over = true, said = name .. " failed: main fails the same tests alone, so its pull requests wait for main to move" }
   end
-  return name .. " failed: " .. took_apart(c, name, members, run, pulls, again, blame.note, aboard), ""
+  return { over = true, said = name .. " failed: " .. took_apart(c, name, members, run, pulls, again, blame.note, aboard) }
+end
+
+--- One train of the action's as a step meets it.
+local record Met
+  branch: Branch
+  --- The train it stands on, nil for main.
+  below?: Branch
+  --- The pull requests it holds, without those of `below`.
+  numbers: {integer}
+end
+
+--- The action's trains, each after the one it stands on.
+local function met(c: Train.Context): {Met}
+  local running = trains(c, "run")
+  git(c, { "fetch", "--no-tags", "origin", "+refs/heads/main:" .. MAIN })
+  for _, train in ipairs(running) do
+    git(c, { "fetch", "--no-tags", "origin", train.sha })
+  end
+  local lower, upper: mut {Met}, mut {Met} = {}, {}
+  for _, train in ipairs(running) do
+    local below: Branch? = nil
+    for _, other in ipairs(running) do
+      if other.name ~= train.name and c.git({ "merge-base", "--is-ancestor", other.sha, train.sha }).ok then
+        below = other
+      end
+    end
+    -- One of the other's: no train holds it twice.
+    local others: mut {integer:boolean} = {}
+    if below ~= nil then
+      for _, number in ipairs(numbers_of(members_of(c, below.sha) or {})) do
+        others[number] = true
+      end
+    end
+    local numbers: mut {integer} = {}
+    for _, number in ipairs(numbers_of(members_of(c, train.sha) or {})) do
+      if others[number] ~= true then numbers[#numbers + 1] = number end
+    end
+    local list = if below == nil then lower else upper end
+    list[#list + 1] = { branch = train, below = below, numbers = numbers }
+  end
+  for _, each in ipairs(upper) do
+    lower[#lower + 1] = each
+  end
+  return lower
 end
 
 --- Builds a train by hand of `numbers`, on the action's running one where
@@ -1388,8 +1450,8 @@ local function built_by_hand(c: Train.Context, numbers: {integer}): string
   local first = by_hand_first(c)
   assert(first == "", first .. " goes first: land it, or wait until it is over")
   local base, stands_on = MAIN, ""
-  for _, train in ipairs(trains(c, "run")) do
-    git(c, { "fetch", "--no-tags", "origin", train.sha })
+  for _, each in ipairs(met(c)) do
+    local train = each.branch
     local run = run_of(c, train.name, train.sha)
     local failed = run ~= nil and run.status == "completed" and run.conclusion ~= "success" and run.run_attempt > 1
     -- A job that named a test most often fails again; one that named none may have lost its runner. Every attempt's
@@ -1405,9 +1467,9 @@ local function built_by_hand(c: Train.Context, numbers: {integer}): string
       base, stands_on = train.sha, train.name
     elseif not failed then
       -- It may yet land, or say that they are at fault.
-      for _, member in ipairs(members) do
+      for _, aboard in ipairs(each.numbers) do
         for _, number in ipairs(numbers) do
-          assert(number ~= member.number, "#" .. tostring(number) .. " is on " .. train.name .. ": wait until that one is over")
+          assert(number ~= aboard, "#" .. tostring(number) .. " is on " .. train.name .. ": wait until that one is over")
         end
       end
     end
@@ -1474,50 +1536,6 @@ function Train.by_hand(c: Train.Context, words: {string}): string
   return built_by_hand(c, numbers)
 end
 
---- One train of the action's as a step meets it.
-local record Met
-  branch: Branch
-  --- The train it stands on, nil for main.
-  below?: Branch
-  --- The pull requests it holds, without those of `below`.
-  numbers: {integer}
-end
-
---- The action's trains, each after the one it stands on.
-local function met(c: Train.Context): {Met}
-  local running = trains(c, "run")
-  git(c, { "fetch", "--no-tags", "origin", "+refs/heads/main:" .. MAIN })
-  for _, train in ipairs(running) do
-    git(c, { "fetch", "--no-tags", "origin", train.sha })
-  end
-  local lower, upper: mut {Met}, mut {Met} = {}, {}
-  for _, train in ipairs(running) do
-    local below: Branch? = nil
-    for _, other in ipairs(running) do
-      if other.name ~= train.name and c.git({ "merge-base", "--is-ancestor", other.sha, train.sha }).ok then
-        below = other
-      end
-    end
-    -- One of the other's: no train holds it twice.
-    local others: mut {integer:boolean} = {}
-    if below ~= nil then
-      for _, number in ipairs(numbers_of(members_of(c, below.sha) or {})) do
-        others[number] = true
-      end
-    end
-    local numbers: mut {integer} = {}
-    for _, number in ipairs(numbers_of(members_of(c, train.sha) or {})) do
-      if others[number] ~= true then numbers[#numbers + 1] = number end
-    end
-    local list = if below == nil then lower else upper end
-    list[#list + 1] = { branch = train, below = below, numbers = numbers }
-  end
-  for _, each in ipairs(upper) do
-    lower[#lower + 1] = each
-  end
-  return lower
-end
-
 --- Deletes the branch of `train`, which is over; one that is not deleted stops the step.
 local function deleted(c: Train.Context, train: Branch)
   assert(pushed(c, ":refs/heads/" .. train.name, "refs/heads/" .. train.name .. ":" .. train.sha),
@@ -1538,7 +1556,7 @@ function Train.step(c: Train.Context): string
     if below ~= nil and over[below.name] ~= true then
       said[#said + 1] = train.name .. " stands on " .. below.name .. ", which goes on"
       going[#going + 1] = { name = train.name, sha = train.sha, numbers = each.numbers,
-        stands = held_as(c, members_of(c, train.sha) or {}) }
+        stands = held_as(c, members_of(c, train.sha) or {}), sound = false }
     elseif over[train.name] ~= true then
       local aboard: mut {integer:boolean} = {}
       for _, other in ipairs(running) do
@@ -1549,13 +1567,12 @@ function Train.step(c: Train.Context): string
         end
       end
       local new = c.name:gsub("^run%-", "") .. (if i == 1 then "" else "-" .. tostring(i) end)
-      local did, why = settled(c, train.name, train.sha, pulls, new, aboard)
-      if did == nil then
-        said[#said + 1] = why
+      local made = settled(c, train.name, train.sha, pulls, new, aboard)
+      said[#said + 1] = made.said
+      if not made.over then
         going[#going + 1] = { name = train.name, sha = train.sha, numbers = each.numbers,
-          stands = held_as(c, members_of(c, train.sha) or {}) }
+          stands = held_as(c, members_of(c, train.sha) or {}), sound = made.sound == true }
       else
-        said[#said + 1] = did
         over[train.name] = true
         if not c.git({ "merge-base", "--is-ancestor", train.sha, MAIN }).ok then
           -- What stands on it cannot land. Before its own branch goes, for a step that stops here to be taken up.
