@@ -22,6 +22,10 @@ end
 local MIN_BYTES <const> = 32
 local MAX_KEYS <const> = 5
 
+--- The command that makes a key: who reads a refusal is often the operator
+--- of a built program, with no Teal at hand to call [`Secret.generate`].
+local MAKE_ONE <const> = "make one with cosmic -e 'print(require(\"cosmic.web.secret\").generate())'"
+
 --- The bytes `key` spells as hex, base64 or base64url (padded or not),
 --- or nil when it is none of them.
 local function spelled(key: string): string?
@@ -47,14 +51,14 @@ end
 --- @return Failure Why not
 function Secret.check(key: string): (true) | (nil, Failure)
   if #key < MIN_BYTES then
-    return nil, Failure.new(("secret: a key is %s; it must be at least %s (make one with Secret.generate)"):
-        format(String.counted(#key, "byte"), String.counted(MIN_BYTES, "byte")))
+    return nil, Failure.new(("secret: a key is %s; it must be at least %s (%s)"):
+        format(String.counted(#key, "byte"), String.counted(MIN_BYTES, "byte"), MAKE_ONE))
   end
   local bytes = spelled(key)
   if bytes == nil or #bytes < MIN_BYTES then
     return nil, Failure.new(("secret: a key of %s is not the hex, base64 or base64url of %s; a key is random " ..
-      "text, never a passphrase (make one with Secret.generate)"):
-        format(String.counted(#key, "byte"), String.counted(MIN_BYTES, "random byte")))
+      "text, never a passphrase (%s)"):
+        format(String.counted(#key, "byte"), String.counted(MIN_BYTES, "random byte"), MAKE_ONE))
   end
   local seen: mut {integer:boolean} = {}
   local distinct = 0
@@ -66,8 +70,8 @@ function Secret.check(key: string): (true) | (nil, Failure)
     end
   end
   if distinct < 10 then
-    return nil, Failure.new(("secret: a key of %s holds only %d distinct byte values; it must hold at least 10 (make one with Secret.generate)"):
-        format(String.counted(#key, "byte"), distinct))
+    return nil, Failure.new(("secret: a key of %s holds only %d distinct byte values; it must hold at least 10 (%s)"):
+        format(String.counted(#key, "byte"), distinct, MAKE_ONE))
   end
   return true
 end
@@ -75,13 +79,18 @@ end
 --- The keys in `text`, a comma-separated list, newest first, spaces
 --- around an entry trimmed. Nil and a Failure when `text` holds an empty entry,
 --- more than 5 keys, or a key [`Secret.check`] refuses; `name` (the
---- variable it was read from) is put in the reason.
+--- variable it was read from) is put in the reason. An empty `text` is a
+--- variable that is not set, so `env["KEYS"] or ""` may be passed as it is.
 --- @param text string The list
 --- @param name string | nil Where it came from, for the reason
 --- @return {string} | nil The keys
 --- @return Failure Why none
 function Secret.parse_keys(text: string, name?: string): ({string}) | (nil, Failure)
   local where = name or "the key list"
+  if String.trim(text) == "" then
+    return nil, Failure.new(("secret: %s is %s; a signing key is required (%s)"):
+        format(where, if name ~= nil then "not set" else "empty" end, MAKE_ONE))
+  end
   local keys: mut {string} = {}
   for piece in (text .. ","):gmatch("([^,]*),") do
     local key = String.trim(piece)
@@ -103,11 +112,7 @@ end
 --- @return {string} | nil The keys
 --- @return Failure Why none
 function Secret.keys_from_env(name: string): ({string}) | (nil, Failure)
-  local value = Env.get(name)
-  if value == nil or value == "" then
-    return nil, Failure.new(("secret: %s is not set; generate a key with Secret.generate()"):format(name))
-  end
-  return Secret.parse_keys(value, name)
+  return Secret.parse_keys(Env.get(name) or "", name)
 end
 
 --- A fresh random key as text, 64 hex characters of 32 bytes from the

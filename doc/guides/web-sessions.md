@@ -22,7 +22,11 @@ next page: at most 10 are kept, of at most 500 bytes each.
 - [`SessionCookie.store`] keeps the whole session in a signed cookie
   and nothing on the server. **The cookie is signed, not encrypted**: the
   browser can read it, so never put a secret in it. A copy stays valid until
-  it expires, even after logout. The cookie line is limited to 3800 bytes,
+  it expires, even after logout: 14 days from the session's start, unless
+  [`Session.middleware`] is given another `max_age` (in seconds). With
+  `rolling = true`, a session in use is renewed once less than half of that
+  is left. The signed token is limited to 3800 bytes, so that the whole
+  cookie line stays under the 4096 a browser keeps,
   and a session that does not fit makes the request a 500, so keep ids in it,
   not objects, and bound what a visitor can put in it.
 - [`SessionSqlite.store`] keeps the data in a SQLite table under a random id
