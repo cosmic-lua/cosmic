@@ -8,10 +8,10 @@
 -- new grammar's, and the guarantee these tests hold, that a slot of the wrong safe type is refused, is the checker's.
 local Fs = require("cosmic.fs")
 local Html = require("cosmic.html")
-local Slots = require("cosmic.template.slots")
 local GrammarMode = require("internal.build.grammar_mode")
 local Test = require("cosmic.test")
 local importer = require("internal.build.importer")
+local template_fixture = require("internal.build.template_fixture")
 local work = require("internal.build.work")
 local profile_page = require("test.profile_page")
 local sample = require("test.profile_page_sample")
@@ -79,51 +79,16 @@ local function project(tmp: string, case: string, files: {string: string}): {str
   return compile(root)
 end
 
---- `value` as generated code's `require` answers it, which has no one type.
-local function untyped(value: any): any
-  return value
-end
-
--- TODO: once a `load` environment can hold a module and a function together without `any` (or a test can hand
--- `require` the real [`cosmic.html`] another way), [`load_module`] returns it typed and loses its `any_use`.
-
---- The module `path` of `lua`, run against the real [`cosmic.html`].
---- Each module it loads is set in `loaded`, when given.
-local function load_module(lua: {string: string}, path: string, loaded?: mut {string: any}): any
-  local held: mut {string: any} = loaded or {}
-  local function req(name: string): any
-    if name == "cosmic.html" then
-      return untyped(Html)
-    elseif name == "cosmic.template.slots" then
-      return untyped(Slots)
-    end
-    if held[name] == nil then
-      local env: mut {string: any} = setmetatable({}, { __index = _G }) -- checked: setmetatable_call, unchecked_binding
-      env.require = req -- checked: map_field
-      local chunk = assert(load(assert(lua[name], "no module " .. name), "=" .. name, "t", env))
-      held[name] = chunk()
-    end
-    return held[name]
-  end
-  return req(path)
-end
-
 local record Page title?: string h?: Html.SafeHtml url?: string end
 
-local record Loaded
-  render: function(Page): any
+--- What the html template `path` of `lua` renders `page` to.
+local function markup_of(lua: {string: string}, path: string, page: Page): string
+  return template_fixture.load(lua, path).markup(page)
 end
 
---- What an HTML template exports: its `render` returns markup.
-local record Markup
-  render: function(Page): Html.SafeHtml
-end
-
---- What module `path` of `lua` renders `page` to.
-local function rendered(lua: {string: string}, path: string, page: Page): string
-  local mod = load_module(lua, path)
-  assert(mod is Markup, path .. " exports no render") -- checked: is_on_record
-  return Html.raw(mod.render(page))
+--- What the text template `path` of `lua` renders `page` to.
+local function text_of(lua: {string: string}, path: string, page: Page): string
+  return template_fixture.load(lua, path).text(page)
 end
 
 local HEAD <const> = "{{type Page from data}}\n"
@@ -132,10 +97,10 @@ local function test_a_template_and_its_data_build_and_render(tmp: string)
   local lua, trouble = project(tmp, "ok", { ["data.tl"] = DATA,
     ["page.tmpl"] = HEAD .. '<h1>{{.title}}</h1>{{.h}}<a href="{{.url}}">x</a>\n' })
   assert(lua ~= nil, trouble)
-  local out = rendered(lua, "page", { title = "a<b", h = Html.trust("<i>"), url = "/x" })
+  local out = markup_of(lua, "page", { title = "a<b", h = Html.trust("<i>"), url = "/x" })
   assert(out == '\n<h1>a&lt;b</h1><i><a href="/x">x</a>\n', out)
   -- A URL in a quoted value is written as it reads, with only its `&` an entity.
-  local absolute = rendered(lua, "page", { title = "", h = Html.trust(""), url = "https://example.com/a.jpg?w=1&h=2" })
+  local absolute = markup_of(lua, "page", { title = "", h = Html.trust(""), url = "https://example.com/a.jpg?w=1&h=2" })
   assert(absolute == '\n<h1></h1><a href="https://example.com/a.jpg?w=1&amp;h=2">x</a>\n', absolute)
 end
 
@@ -163,12 +128,8 @@ local function test_an_init_template_is_its_directory_and_a_sibling_is_a_member(
     ["main.tl"] = 'local index = require("pages")\nlocal function used(): string\n  return type(index)\nend\nreturn used\n',
   })
   assert(lua ~= nil, trouble)
-  local mod = load_module(lua, "pages")
-  assert(mod is Loaded, "pages exports no render") -- checked: is_on_record
-  assert(mod.render({ title = "t" }) == "index t")
-  local home = load_module(lua, "pages.home")
-  assert(home is Loaded, "pages.home exports no render") -- checked: is_on_record
-  assert(home.render({ title = "t" }) == "home t")
+  assert(text_of(lua, "pages", { title = "t" }) == "index t")
+  assert(text_of(lua, "pages.home", { title = "t" }) == "home t")
 end
 
 local function test_a_template_beside_an_init_template_is_private_to_its_directory(tmp: string)
@@ -199,14 +160,12 @@ local function test_editing_a_template_makes_its_module_again(tmp: string)
   write(root, { ["data.tl"] = DATA, ["page.tmpl"] = "{{type Page from data}}{{mode text}}one {{.title}}" })
   local first, first_trouble = compile(root)
   assert(first ~= nil, first_trouble)
-  local once = load_module(first, "page")
-  assert(once is Loaded and once.render({ title = "t" }) == "one t") -- checked: is_on_record
+  assert(text_of(first, "page", { title = "t" }) == "one t")
   write(root, { ["page.tmpl"] = "{{type Page from data}}{{mode text}}two {{.title}}!" })
   local second, second_trouble = compile(root)
   assert(second ~= nil, second_trouble)
-  local mod = load_module(second, "page")
-  assert(mod is Loaded) -- checked: is_on_record
-  assert(mod.render({ title = "t" }) == "two t!", tostring(mod.render({ title = "t" })))
+  local out = text_of(second, "page", { title = "t" })
+  assert(out == "two t!", out)
   write(root, { ["page.tmpl"] = "{{type Page from data}}{{mode text}}{{.nope}}" })
   local third, third_trouble = compile(root)
   assert(third == nil and third_trouble:find("page.tmpl:1:", 1, true) ~= nil, tostring(third_trouble))
@@ -235,8 +194,7 @@ local function test_a_template_whose_data_is_a_type_module_builds_and_renders(tm
     ["types.tl"] = "local record types\n  record Page\n    title: string\n  end\nend\nreturn types\n",
     ["page.tmpl"] = "{{type Page from types}}{{mode text}}{{.title}}" })
   assert(lua ~= nil, trouble)
-  local mod = load_module(lua, "page")
-  assert(mod is Loaded and mod.render({ title = "t" }) == "t") -- checked: is_on_record
+  assert(text_of(lua, "page", { title = "t" }) == "t")
 end
 
 local function test_a_data_module_is_not_loaded_for_its_type_alone(tmp: string)
@@ -245,10 +203,9 @@ local function test_a_data_module_is_not_loaded_for_its_type_alone(tmp: string)
       "local function load_effect()\n  error(\"data was loaded\")\nend\nload_effect()\nreturn data\n",
     ["page.tmpl"] = "{{type Page from data}}{{mode text}}{{.title}}" })
   assert(lua ~= nil, trouble)
-  local loaded: {string: any} = {}
-  local mod = load_module(lua, "page", loaded) -- checked: not_assignable
-  assert(mod is Loaded and mod.render({ title = "t" }) == "t") -- checked: is_on_record
-  assert(loaded.data == nil) -- checked: map_field
+  local mod = template_fixture.load(lua, "page")
+  assert(mod.text({ title = "t" }) == "t")
+  assert(mod.required("page") and not mod.required("data"))
 end
 
 local function test_a_data_module_a_stage_reads_is_required_once_as_a_value(tmp: string)
@@ -260,8 +217,7 @@ local function test_a_data_module_a_stage_reads_is_required_once_as_a_value(tmp:
   assert(lua ~= nil, trouble)
   local _, requires = lua.page:gsub('require%("data"%)', "") -- checked: map_field
   assert(requires == 1, lua.page) -- checked: map_field
-  local mod = load_module(lua, "page")
-  assert(mod is Loaded and mod.render({ title = "t" }) == "T") -- checked: is_on_record
+  assert(text_of(lua, "page", { title = "t" }) == "T")
 end
 
 local function test_a_module_named_like_the_helpers_parameter_or_type_is_renamed(tmp: string)
@@ -272,8 +228,7 @@ local function test_a_module_named_like_the_helpers_parameter_or_type_is_renamed
         "  return s:upper()\nend\nreturn m\n",
       ["page.tmpl"] = "{{type Page from " .. name .. "}}{{mode text}}{{.title | " .. name .. ".up}}" })
     assert(lua ~= nil, name .. ": " .. trouble)
-    local mod = load_module(lua, "page")
-    assert(mod is Loaded and mod.render({ title = "t" }) == "T", name) -- checked: is_on_record
+    assert(text_of(lua, "page", { title = "t" }) == "T", name)
   end
 end
 
@@ -285,7 +240,7 @@ local function test_a_records_module_that_returns_a_value_builds_when_only_its_t
       "local data: Data = {}\nreturn data\n",
     ["page.tmpl"] = HEAD .. "<p>{{.title}}</p>" })
   assert(built_lua ~= nil, built_trouble)
-  assert(rendered(built_lua, "page", { title = "t" }) == "\n<p>t</p>")
+  assert(markup_of(built_lua, "page", { title = "t" }) == "\n<p>t</p>")
 end
 
 --- A data module that returns a function is refused: it declares no type for the record to be read from.
@@ -308,8 +263,8 @@ local function test_blank_lines_before_the_type_keep_each_line(tmp: string)
   local lua, trouble = project(tmp, "blank-ok", { ["data.tl"] = DATA,
     ["page.tmpl"] = "\n\n{{type Page from data}}{{mode text}}\n{{.title}}" })
   assert(lua ~= nil, trouble)
-  local mod = load_module(lua, "page")
-  assert(mod is Loaded and mod.render({ title = "t" }) == "\nt", tostring(mod is Loaded and mod.render({ title = "t" }))) -- checked: is_on_record*2, or_mix
+  local out = text_of(lua, "page", { title = "t" })
+  assert(out == "\nt", out)
 end
 
 --- A stage that reads the record's module requires it as a value, whose
@@ -323,8 +278,7 @@ local function test_a_records_module_that_returns_a_value_builds_when_a_stage_re
       "return data\n",
     ["page.tmpl"] = "{{type Page from data}}{{mode text}}{{.title | data.shout}}" })
   assert(lua ~= nil, trouble)
-  local mod = load_module(lua, "page")
-  assert(mod is Loaded and mod.render({ title = "t" }) == "T") -- checked: is_on_record
+  assert(text_of(lua, "page", { title = "t" }) == "T")
 end
 
 --- The checker builds a template and holds the guarantee: the Teal [`cosmic.template`] writes for it is the new grammar's,
