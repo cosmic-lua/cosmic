@@ -108,6 +108,7 @@ local function test_the_first_commit_that_fails_names_the_change()
     local asked: Find.Asked = { leg = "linux-x86_64", tests = { "a.b_test test_c", "a.d_test test_e" }, points = points() }
     local found = Find.read(asked, run_of(case.said, case.passed))
     local where = "case " .. tostring(i) .. ": " .. table.concat(found.culprits, " ")
+    assert((#found.tests > 0) == (case.culprits ~= ""), where)
     assert(table.concat(found.culprits, " ") == case.culprits and found.main == (case.main == true), where)
   end
 end

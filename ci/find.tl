@@ -35,6 +35,8 @@ local record Find
   record Found
     --- The names of the points at fault, in their order.
     culprits: {string}
+    --- The tests they break, as [`Find.Asked`] names them.
+    tests: {string}
     --- Whether main fails one of the tests itself.
     main: boolean
   end
@@ -164,6 +166,7 @@ function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Foun
   end
   local main = false
   local guilty: mut {integer:boolean} = {}
+  local broken: mut {string} = {}
   for _, test in ipairs(asked.tests) do
     local first: integer? = nil
     local flakes = false
@@ -177,6 +180,7 @@ function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Foun
         main = true
       elseif at(first - 1, test) == "passes" then
         guilty[first] = true
+        broken[#broken + 1] = test
       end
     end
   end
@@ -184,7 +188,7 @@ function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Foun
   for index, point in ipairs(asked.points) do
     if guilty[index - 1] == true then culprits[#culprits + 1] = point.name end
   end
-  return { culprits = culprits, main = main }
+  return { culprits = culprits, tests = broken, main = main }
 end
 
 --- The matrix of find.yml's `at` job, as JSON.

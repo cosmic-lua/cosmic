@@ -1428,6 +1428,12 @@ local function left_out(c: Train.Context, name: string, members: {Member}, pulls
     guilty[culprit] = true
   end
   local who = table.concat(found.culprits, ", ")
+  local lines: mut {string} = {}
+  for _, line in ipairs(lines_of(failed)) do
+    for _, test in ipairs(found.tests) do
+      if line:find("  " .. test .. ":", 1, true) ~= nil then lines[#lines + 1] = line end
+    end
+  end
   local others: mut {integer} = {}
   for _, member in ipairs(members) do
     for _, pull in ipairs(pulls) do
@@ -1437,8 +1443,8 @@ local function left_out(c: Train.Context, name: string, members: {Member}, pulls
         elseif pull.head.sha ~= member.head then
           tell_each(c, { pull.number }, "Off " .. linked(c, name) .. ", which failed with an older push of this change.")
         elseif standing(c, pull.number, pull.head.sha).state ~= "off" then
-          put_off(c, pull, "This change failed the train " .. linked(c, name) .. ": the tests that failed pass on the commit " ..
-              "before it, and one or more fail with it: " .. run_url(c, run) .. quoted(table.concat(lines_of(failed), "\n")))
+          put_off(c, pull, "This change failed the train " .. linked(c, name) .. ": these tests pass on the commit " ..
+              "before it, and one or more fail with it: " .. run_url(c, run) .. quoted(table.concat(lines, "\n")))
         end
       end
     end
@@ -1498,7 +1504,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     return { over = true, said = name .. " started no run of ci: " .. took_apart(c, name, members, nil, pulls, share, "", aboard) }
   end
   if run.status ~= "completed" then
-    -- It runs again, since its search named nobody. A first attempt was cancelled for a search that goes on.
+    -- It runs again, since its search named nobody. A first attempt has a search, which is read once the run is over.
     if past and held == "" and run.run_attempt > 1 then return rebuilt() end
     -- What two jobs failed will not pass in the others, so they need not end first.
     if run.run_attempt == 1 and #members > 1 and held == "" then
