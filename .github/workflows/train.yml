@@ -5,7 +5,7 @@
 
   # Lands the pull requests that are ready and passed their checks, several at once:
   # each step builds a branch `train/run-<run id>-<attempt>` of them, whose push runs
-  # ci.yml whole, moves main to that very commit once it passed, or takes
+  # ci.yml, moves main to that very commit once it passed, or takes
   # a failed train apart (ci/train.tl). It starts when any run of ci ends:
   # a train's, or a pull request's, which may board then. The schedule is
   # for one made ready later, and GitHub may leave it out for hours. A

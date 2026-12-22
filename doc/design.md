@@ -228,9 +228,11 @@ boot would carry: the host's alone, or every one under
 `-Dboot-cores=all`, which CI passes. the scheduled
 runs, a manual run and main's push build that checked artifact on every platform
 leg, and verify its embedded core bytes. a train does both on
-linux-x86_64 alone. on all these runs, the `checked` job on linux-x86_64's host runs the
+linux-x86_64 alone. the `checked` job on linux-x86_64's host runs the
 test suite on the checked core under a 2100-second limit, with full
-undefined-behavior checking and coverage collection enabled. main's
+undefined-behavior checking and coverage collection enabled: whole on the
+scheduled runs and a manual one, one share of four on a train that leaves the
+core's build alone ([`ci/train_suites.tl`]), and not on main's push. main's
 weekly run and a manual one with `every_test` run
 every test. the others run only the tests whose sandboxed verdict does
 not stand from an earlier run ([`ci/orchestration.tl`]'s
@@ -2022,6 +2024,7 @@ with the status `proposed`.
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/host_id.tl`]: ../ci/host_id.tl
 [`ci/orchestration.tl`]: ../ci/orchestration.tl
+[`ci/train_suites.tl`]: ../ci/train_suites.tl
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua

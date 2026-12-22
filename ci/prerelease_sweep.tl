@@ -38,11 +38,20 @@ local record PrereleaseSweep
     --- The time, in seconds since the epoch.
     now: integer
   end
+  --- One of them, and what it said failed.
+  record FailedJob
+    name: string
+    said: {string}
+  end
   --- What the failed jobs of a run said failed, as a set; `bare` where a
   --- job failed and said nothing.
   record Failed
     messages: {string:boolean}
     bare: boolean
+    --- The jobs that failed, or ended otherwise than passed.
+    jobs: {FailedJob}
+    --- The names of the jobs that passed.
+    passed: {string:boolean}
   end
 end
 
@@ -69,6 +78,7 @@ local RUNS <const> = Shape.record_of("RunsAnswer")
 --- What `sweep` reads of a job of a run, and of an annotation of a job.
 local record JobItem
   id: integer
+  name?: string
   conclusion?: string
 end
 local record JobsAnswer
@@ -128,28 +138,35 @@ function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: s
       tostring(run_id) .. "/jobs?filter=latest&per_page=100"))
   local messages: mut {string:boolean} = {}
   local bare = false
+  local jobs: mut {PrereleaseSweep.FailedJob} = {}
+  local passed: mut {string:boolean} = {}
   for _, job in ipairs(assert(JOBS:decode_into(text)).jobs) do
     local ended = job.conclusion or "none"
+    local lines: mut {string} = {}
     if ended == "failure" then
       local said = assert(GithubApi.get(client, "repos/" .. repository .. "/check-runs/" ..
           tostring(job.id) .. "/annotations?per_page=100"))
-      local any = false
       local notes = assert(Shape.decode_into(said, Shape.list(ANNOTATION.spec)))
       for _, note in ipairs(notes) do
         -- The runner's own line for any failed step says nothing of why.
         local said_why = note.message ~= nil and note.message:find("^Process completed with exit code") == nil
         if note.annotation_level == "failure" and note.message ~= nil and said_why then
           messages[note.message] = true
-          any = true
+          lines[#lines + 1] = note.message
         end
       end
-      bare = bare or not any
+      bare = bare or #lines == 0
     elseif ended ~= "success" and ended ~= "skipped" and ended ~= "neutral" then
       -- timed_out, cancelled, startup_failure: the runner's doing, so a re-run may help.
       bare = true
     end
+    if ended == "success" then
+      passed[job.name or ""] = true
+    elseif ended ~= "skipped" and ended ~= "neutral" then
+      jobs[#jobs + 1] = { name = job.name or "", said = lines }
+    end
   end
-  return { messages = messages, bare = bare }
+  return { messages = messages, bare = bare, jobs = jobs, passed = passed }
 end
 
 --- Whether the failure of `run` is one the newest earlier failed full run
