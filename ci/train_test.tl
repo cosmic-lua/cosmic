@@ -646,7 +646,7 @@ local function test_a_test_two_jobs_fail_is_not_run_again()
     again: boolean
   end
   local cases: {Case} = {
-    { says = { c }, others = { ["linux-aarch64"] = { late } }, again = false },
+    { says = { c }, others = { ["linux-aarch64"] = { late }, ci = lost }, again = false },
     { says = { c }, others = { ["linux-x86_64-checked-2of4"] = { late } }, again = false },
     { says = { c, "test: FAIL  a.d_test test_e: no" }, others = { ["linux-aarch64"] = { c }, ["alpine-x86_64"] = { "test: FAIL  a.d_test test_e: no" } }, again = false },
     -- A flake of one job alone would hide it too.

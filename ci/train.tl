@@ -31,8 +31,8 @@
 ---   but for one that most likely fails again. A file the compiler refused has the train
 ---   taken apart at once, since the same tree is refused again, and main, which
 ---   passed, holds none. A break that keeps the boot's own code from loading says
----   no such thing, and is run again. Where another job failed each
----   test that one did, the first failure counts as the second;
+---   no such thing, and is run again. Where tests alone failed, and
+---   each of them in two jobs, the first failure counts as the second;
 --- - one that passed moves main (never forced: git refuses it where main
 ---   moved), unless one of its pull requests was closed, pushed to or
 ---   made a draft since: then the train is dropped, and built again;
