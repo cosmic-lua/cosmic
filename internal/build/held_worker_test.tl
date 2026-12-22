@@ -42,8 +42,8 @@ test_child.register("held", function(args: {string}): integer
       policy = { isolate = { "file" }, grants = { { path = tmp, letters = "r" } } } })
     assert(ran == nil, "a process started in a root of its own")
   end, nil, { tmp })))
-  -- The sandbox a policy that isolates "proc" alone starts with, past the checks of its grants, which a root caller's
-  -- fails first here: its user may not search the test's directory.
+  -- The field a policy that isolates "proc" alone starts with that the core refuses, given by itself: a root caller's
+  -- policy fails first here, as its user may not search the test's directory.
   print(said("proc", confine.call(function(...: any): any...
     local started, _ = process.spawn({ path = probe, argv = { probe, "exit", "0" }, cwd = "/", sandbox = { proc = true } })
     assert(started == nil, "a process started with a /proc of its own")

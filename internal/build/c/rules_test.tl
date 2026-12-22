@@ -3,9 +3,11 @@
 
 local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local c = require("internal.build.c")
 local rules = require("internal.build.c.rules")
+local confine = require("internal.build.confine")
 local tree = require("internal.build.c.tree")
 
 --- The core's C and the headers it includes, which zig parses to a syntax
@@ -798,9 +800,11 @@ local function test_a_compiler_reads_no_path_it_was_not_given(tmp: string)
   local trouble = outcome.trouble
   -- Read, it is no C, and the compiler reports an error on a line of it.
   local was_read = trouble ~= nil and trouble:find("AGENTS%.md:%d+:%d+: ") ~= nil
-  if not sandboxed and was_read then
-    -- The kernel could confine none: the compiler read what it found,
-    -- which, not being C, it reports errors for rather than findings.
+  -- Asked of the host here, not of what decided to hold the compiler: a host that has all a policy needs holds it.
+  local abi, _ = confine.landlock_abi()
+  local userns, _ = confine.userns_available()
+  local holds = abi ~= nil and userns and confine.own_proc_given() and (sys.getuid() ~= 0 or confine.may_map_ids())
+  if not sandboxed and was_read and not holds then
     Test.skip("a compiler ran unconfined, and read " .. root .. "/AGENTS.md", "nest")
     return
   end
