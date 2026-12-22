@@ -1188,6 +1188,8 @@ local function exchange(options: Http.OpenOptions): string
   return table.concat(parts)
 end
 
+-- TODO: walk the Teal client over a socket too, as curl's walk is: its
+-- scripted exchange has none, so only the Lua side is held here.
 --- `open`, `read` to the end and `close`, over each exchange, whenever
 --- an allocation fails -- Lua's or a C buffer's: nothing is left behind,
 --- no descriptor, no transfer, no block, and the run with nothing
