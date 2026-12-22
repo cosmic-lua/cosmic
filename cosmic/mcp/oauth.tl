@@ -609,6 +609,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
         return "Bearer " .. held.access_token
       end
       -- One request alone spends the refresh token: a server that rotates it may revoke every token at its second use.
+      -- Only where that request's task is killed, its answer lost, does the next one spend it again.
       local waited = busy
       if waited then
         local ok, _ = idle()
