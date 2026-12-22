@@ -192,12 +192,6 @@ local function numeric(v: Json.Value): (number | Json.Number)?
   return Json.as_number(v)
 end
 
---- Whether `a` is below `b`. Two Lua numbers are compared as Lua does, which is exact.
-local function below(a: number | Json.Number, b: number | Json.Number): boolean
-  if a is number and b is number then return a < b end
-  return Json.compare_numbers(a, b) == -1
-end
-
 --- The kind of JSON value `v` is: "null", "boolean", "number" (or "integer" for a whole one), "string", "array" or
 --- "object"; and `v` as an array or as an object where it is one. A [`Json.Number`] is an integer when its text names
 --- one, whatever its point or exponent: `1.0` and `1e400` are integers, `1.5` is not.
@@ -222,12 +216,12 @@ local function read(v: Json.Value): string, {Json.Value}?, {string: Json.Value}?
   return "object", nil, nil
 end
 
---- The steps that reading or comparing `v` alone counts: one, and one more for each 1024 digits of a long number, all
---- of which are read.
-local function cost_of(v: Json.Value): integer
+--- The steps that reading or comparing `v` alone counts past the one any value does: one for each 1024 digits of a long
+--- number, all of which are read.
+local function digits_cost(v: Json.Value): integer
   local big = Json.as_number(v)
-  if big == nil then return 1 end
-  return 1 + #tostring(big) // 1024
+  if big == nil then return 0 end
+  return #tostring(big) // 1024
 end
 
 --- The kind of JSON value `v` is, as [`read`] says it.
@@ -266,9 +260,17 @@ end
 local record S
 end
 
+--- Whether `a` is below `b`, counted as steps where one has many digits. Two Lua numbers are compared as Lua does, which
+--- is exact.
+local function below(build: Build, a: number | Json.Number, b: number | Json.Number): boolean
+  if a is number and b is number then return a < b end
+  build.steps = build.steps + digits_cost(a) + digits_cost(b)
+  return Json.compare_numbers(a, b) == -1
+end
+
 --- Whether `a` and `b` are the same JSON value: numbers by value, arrays by order, objects by their members.
 function S.equal(build: Build, a: Json.Value, b: Json.Value, depth: integer): boolean
-  build.steps = build.steps + cost_of(a) + cost_of(b)
+  build.steps = build.steps + 1 + digits_cost(a) + digits_cost(b)
   if depth > MAX_DEPTH then return false end
   local ka, a_items, a_members = read(a)
   local kb, b_items, b_members = read(b)
@@ -778,7 +780,7 @@ end
 --- The failure of a check past [`MAX_STEPS`].
 local function too_long(build: Build, at: integer): Failure
   return refuse(build, at, "the check took more than " .. String.counted(MAX_STEPS, "step") ..
-      ": the schema's anyOf, oneOf or $ref branch on each other, or its numbers are longer, past what is checked")
+      ": the schema and the value are too large together, as where anyOf, oneOf or $ref branch on each other")
 end
 
 --- The failure of a check that ran out of levels or steps, or nil. One that did has judged nothing, and is not to be
@@ -895,7 +897,7 @@ function S.check(build: Build, node: Node, v: Json.Value, at: integer, depth: in
     build.too_deep = why
     return why
   end
-  build.steps = build.steps + cost_of(v)
+  build.steps = build.steps + 1 + digits_cost(v)
   if build.steps > MAX_STEPS then return too_long(build, at) end
   local always = node.always
   if always ~= nil then
@@ -947,16 +949,16 @@ function S.check(build: Build, node: Node, v: Json.Value, at: integer, depth: in
     local n = numeric(v)!
     local lo, hi, xlo, xhi, m = node.minimum, node.maximum, node.exclusive_minimum, node.exclusive_maximum,
       node.multiple_of
-    if lo ~= nil and below(n, lo) then
+    if lo ~= nil and below(build, n, lo) then
       return refuse(build, at, shown(v) .. " is less than the minimum, " .. shown(lo))
     end
-    if hi ~= nil and below(hi, n) then
+    if hi ~= nil and below(build, hi, n) then
       return refuse(build, at, shown(v) .. " is more than the maximum, " .. shown(hi))
     end
-    if xlo ~= nil and not below(xlo, n) then
+    if xlo ~= nil and not below(build, xlo, n) then
       return refuse(build, at, shown(v) .. " is not above " .. shown(xlo) .. " (exclusiveMinimum)")
     end
-    if xhi ~= nil and not below(n, xhi) then
+    if xhi ~= nil and not below(build, n, xhi) then
       return refuse(build, at, shown(v) .. " is not below " .. shown(xhi) .. " (exclusiveMaximum)")
     end
     if m ~= nil and not multiple(build, n, m) then

@@ -3285,8 +3285,9 @@ struct decimal {
 
 /* The farthest an exponent is read: one past it is read as it. No text is
  * long enough for its digits to bring such a number back, so it still
- * compares right with every number whose exponent is nearer, but two past
- * it are told apart by their digits alone. */
+ * compares right with every number whose exponent is nearer than it by
+ * more than a text can hold digits, but two past it are told apart by
+ * their digits alone. */
 #define MOST_EXPONENT INT64_C(1000000000000000000)
 
 /* The number `s[0..n)`, which is_json_number accepts, taken apart. */
