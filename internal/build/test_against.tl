@@ -171,7 +171,7 @@ local function chosen(ask: test_against.Ask): Copy?, string
     path = path or selector
     local there, _ = Fs.status(ask.root .. "/" .. path)
     if there == nil or not there.exists then
-      return nil, "--against takes test files and directories of the tree, and " .. selector .. " is neither"
+      return nil, "--against takes test files and directories of the tree, and " .. selector .. " is neither; name a bench with its file, as x_test.tl:bench_x"
     end
     local files = if there.is_dir then bench_files(ask.root, path) else { path } end
     for _, file in ipairs(files) do
@@ -998,7 +998,8 @@ function test_against.run(ask: test_against.Ask): integer
     local missing = lacking(old, ask.selectors)
     if missing ~= nil then
       log:complain("test: --against: " .. missing .. " is not in the old side, " ..
-          (if old.commit ~= "" then old.commit else old.checkout or "" end))
+          (if old.commit ~= "" then old.commit else old.checkout or "" end) ..
+          "; name a bench with its file, as x_test.tl:bench_x")
       return 2
     end
     -- Both sides run in their checkouts, and name each bench as the checkout does.

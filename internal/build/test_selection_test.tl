@@ -460,9 +460,25 @@ local function test_a_refused_word_is_shown_the_tests_whose_name_holds_it_and_th
     assert(err:find("no test module matches: " .. word ..
         " (tests nearby: suite/selected_test.tl:test_selected); name a file, ", 1, true), err)
   end
-  assert(Fs.write(root .. "/suite/unrelated_test.tl", 'local n: integer = "x"\nlocal function test_missing() assert(n) end\n'))
-  local code, _, err = streams(root, { "test_missing" })
-  assert(code == 1 and err:find("some files did not compile, so a test named in one of them is not found", 1, true) ~= nil, err)
+end
+
+local function test_a_name_that_a_module_of_no_tests_has_is_the_modules(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/selected.tl", "local record selected\nend\nreturn selected\n"))
+  local code, out, err = streams(root, { "--list", "selected" })
+  assert(code == 1 and out == "", out .. err)
+  assert(err:find("no test module matches: selected (tests nearby: suite/selected_test.tl:test_selected)", 1, true), err)
+end
+
+local function test_a_name_in_a_file_that_did_not_compile_fails_the_run(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/suite/broken_test.tl",
+    'local n: integer = "x"\nlocal function test_selected()\n  assert(n == 1)\nend\n'))
+  for _, words in ipairs({ { "test_selected" }, { "--list", "test_selected" } }) do
+    local code, out, err = streams(root, words)
+    assert(code == 4, out .. err)
+    assert(err:find("suite/broken_test.tl:1:", 1, true), err)
+  end
 end
 
 local function test_list_prints_only_the_chosen_tests_and_runs_none(tmp: string)

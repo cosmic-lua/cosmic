@@ -36,6 +36,11 @@ nothing has changed, and about 8 minutes in a fresh worktree, where few
 verdicts stand. A run over ten seconds says `test: running n/m tests`
 as it goes.
 
+`bin/cosmic test test_words` (or `words`) runs the tests of that name in
+any file, where no module or path has that name. `bin/cosmic test --list
+[selector...]` prints the chosen tests, one `<file>:<name>` a line, and
+runs none.
+
 To check one file in a project, run `cosmic fix <file>`. It builds the
 tree and reports that file's errors, with every project `require` known.
 `cosmic --standalone --check <file>` checks a file alone, outside the

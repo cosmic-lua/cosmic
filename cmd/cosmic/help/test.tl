@@ -29,7 +29,8 @@
 --- name, a `test_*` or an example's, and a name that no test there has is
 --- refused. A selector that names no module or path is a test's name:
 --- `cosmic test test_words`, or `cosmic test words`, runs each test of
---- that name in any module. `--list` prints the tests that the selectors
+--- that name in any module. With `--against`, a test is named with its
+--- file. `--list` prints the tests that the selectors
 --- choose, each as the selector that runs it, and runs none.
 ---
 --- Each test runs in a process of its own. It fails when it runs past its

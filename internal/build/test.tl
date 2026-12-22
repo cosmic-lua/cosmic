@@ -404,9 +404,12 @@ function test.near(selector: string, root: string): {string}
 end
 
 --- Whether `word` names the test `name`: it is that name, or that name without the prefix of its kind, with spaces for
---- its underscores or not (`test_adds_two`, `adds_two` and `adds two` name `test_adds_two`).
+--- its underscores or not (`test_adds_two`, `adds_two` and `adds two` name `test_adds_two`). `Example.<name>` names only
+--- an example, whose own name has no prefix.
 function test.names(word: string, name: string): boolean
-  word = word:gsub("^Example%.", ""):gsub(" ", "_")
+  local example = word:match("^Example%.(.*)$")
+  if example ~= nil then return example == name end
+  word = word:gsub(" ", "_")
   if word == name then return true end
   for _, prefix in ipairs(test_names.prefixes) do
     if name == prefix .. word then return true end
@@ -414,8 +417,8 @@ function test.names(word: string, name: string): boolean
   return false
 end
 
---- The tests of `modules` a selector that matches no module may name, each as `<file>:<name>`: those `accepts` takes.
-local function tests_where(modules: {Module}, accepts: function(name: string): boolean): {string}
+--- The tests of `modules` whose name `accepts` takes, each as `<file>:<name>`.
+local function tests_where(modules: {Module}, accepts: function(name: string): boolean): mut {string}
   local out: mut {string} = {}
   for _, m in ipairs(modules) do
     for _, name in ipairs(m.tests) do
@@ -425,13 +428,35 @@ local function tests_where(modules: {Module}, accepts: function(name: string): b
   return out
 end
 
---- `selectors`, with each that names no module of `modules` and no path at `root` replaced by the tests it names there
---- ([`test.names`]), each as `<file>:<name>`. One that names none stays as it is, and so does one that names a file
---- the compile refused (`refused`, as [`importer.Result`] has it), whose refusal says why it has no tests.
-local function by_name(selectors: {string}, modules: {Module}, refused: {string}, root: string): {string}
+--- The tests of the files the compile `refused` ([`importer.Result`]'s) that `word` names, each as `<file>:<name>`. A
+--- refused file has no list of tests, so its text at `root` is read for the functions a runner would call.
+local function refused_named(refused: {string}, word: string, root: string): {string}
+  local out: mut {string} = {}
+  local seen: mut {string:boolean} = {}
+  for _, line in ipairs(refused) do
+    local file = line:match("^([^:\n]+)") or line
+    local example = file:sub(-11) == "_example.tl"
+    if seen[file] == nil and (example or file:sub(-8) == "_test.tl") then
+      seen[file] = true
+      local text, _ = Fs.read(root .. "/" .. file)
+      for called in ("\n" .. (text or "")):gmatch("\n[local ]*function%s+([%w_.]+)") do
+        local name = if example then called:match("^Example%.([%w_]+)$")
+          elseif test_names.called(called) then called
+          else nil end
+        if name ~= nil and test.names(word, name) then out[#out + 1] = file .. ":" .. name end
+      end
+    end
+  end
+  return out
+end
+
+--- `selectors`, with each that names no module of `modules`, no file the compile `refused` and no path at `root`
+--- replaced by the tests it names ([`test.names`]), each as `<file>:<name>`: those of `testy`, the modules that hold
+--- tests, and of the refused files, which a run then fails for. One that names none stays as it is.
+local function by_name(selectors: {string}, modules: {Module}, testy: {Module}, refused: {string}, root: string): {string}
   local out: mut {string} = {}
   for _, selector in ipairs(selectors) do
-    local tests: {string} = {}
+    local tests: mut {string} = {}
     if selector ~= "." and selector:find("^[%w_. ]+$") ~= nil and #test.refusals_of(refused, { selector }) == 0 then
       local there, _ = Fs.status(root .. "/" .. selector)
       local taken = there ~= nil and there.exists
@@ -439,9 +464,12 @@ local function by_name(selectors: {string}, modules: {Module}, refused: {string}
         if test.matches(selector, m.path, m.file) then taken = true end
       end
       if not taken then
-        tests = tests_where(modules, function(name: string): boolean
+        tests = tests_where(testy, function(name: string): boolean
           return test.names(selector, name)
         end)
+        for _, one in ipairs(refused_named(refused, selector, root)) do
+          tests[#tests + 1] = one
+        end
       end
     end
     if #tests == 0 then tests = { selector } end
@@ -3242,13 +3270,6 @@ local function chosen_tests(selected_tests: {string:{string}}, m: Module): {stri
   return (assert(selected_tests[m.path], "a selected module has an entry in selected_tests"))
 end
 
---- Complains, where the compile `refused` files, that a test in one of them was not looked for by its name.
-local function say_unread(refused: {string})
-  if #refused == 0 then return end
-  log:complain("test: some files did not compile, so a test named in one of them is not found " ..
-      "(`cosmic fix --check .` says why)")
-end
-
 --- The tests the selectors and the shard choose, each selector held to
 --- matching one. The exit code to stop with, or nil to go on.
 local function select_tests(ctx: Run): integer?
@@ -3261,11 +3282,8 @@ local function select_tests(ctx: Run): integer?
       testy[#testy + 1] = m
     end
   end
-  local asked = assert(ctx.selectors)
-  local selectors = by_name(asked, testy, result.refused, assert(ctx.root))
+  local selectors = by_name(assert(ctx.selectors), result.modules, testy, result.refused, assert(ctx.root))
   ctx.selectors = selectors
-  -- A test's name is looked for in every file, and one that did not compile holds no names.
-  if table.concat(selectors, "\n") ~= table.concat(asked, "\n") then say_unread(result.refused) end
   -- Each selector must match a test module on its own: one mistyped
   -- among good ones would otherwise narrow the run without a word, and
   -- one naming a test must find it there.
@@ -3335,7 +3353,6 @@ local function select_tests(ctx: Run): integer?
       end
       if #absent > 0 then
         log:complain(test.unmatched(absent, assert(ctx.root), testy))
-        say_unread(result.refused)
       end
       for _, line in ipairs(explained.lines) do
         log:complain(line)
