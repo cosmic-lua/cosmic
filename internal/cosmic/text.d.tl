@@ -90,6 +90,21 @@ local record text
   -- hex digits stays where `lenient`; else the answer is nil and the
   -- 1-based place of the first such `%`.
   url_unescape: function(text: string, lenient: boolean): string?, integer
+  -- The first pair of the query or form `text` at or after byte `at`, empty
+  -- pieces passed over: where to go on for the next, its name and its
+  -- value, a `+` in each read as a space and then its escapes as
+  -- [`url_unescape`] reads them. Nil and 0 where no pair is left; nil and
+  -- the 1-based place of a `%` it refuses.
+  query_pair: function(text: string, at: integer, lenient: boolean): (integer, string, string) | (nil, integer)
+  -- Where the parts of the absolute URL `text` meet, each from 1: the
+  -- first space or control byte (0 for none); the last byte of its scheme
+  -- (0, and nothing after it, where `text` does not start with a scheme
+  -- and `://`); the last byte of its authority; the byte after the
+  -- authority's first `@` (0 for none); the last byte of the run of
+  -- RFC 3986 reg-name bytes, escapes left out, that its host and port
+  -- start with; the last byte of its path; and its `#`, or one past its
+  -- end.
+  url_marks: function(text: string): integer, integer, integer, integer, integer, integer, integer
   -- Why [`unbase64`] refused a text: a length not a multiple of 4, one
   -- character over (unpadded), `=` out of place, a byte outside the
   -- alphabet, or nonzero bits in the last character.

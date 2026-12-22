@@ -1,5 +1,7 @@
 #include "text.h"
 
+#include <ctype.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -446,34 +448,32 @@ static int text_url_escape (lua_State *L) {
   return 1;
 }
 
-/* `url_unescape(text, lenient)`: the bytes percent-escaped `text` spells,
- * each `%` and two hex digits of either case read as the byte they name.
- * A `%` not followed by two hex digits stays where `lenient`; else the
- * answer is nil and the 1-based place of the first such `%`. */
-static int text_url_unescape (lua_State *L) {
-  size_t len = 0;
-  const char *in = luaL_checklstring(L, 1, &len);
-  int lenient = lua_toboolean(L, 2);
-  const char *first = memchr(in, '%', len);
-  if (first == NULL) {
-    lua_settop(L, 1);
-    return 1;
+/* Pushes the bytes percent-escaped `in[0..len)` spells, each `%` and two
+ * hex digits of either case read as the byte they name, and each `+` as a
+ * space where `plus`. A `%` not followed by two hex digits stays where
+ * `lenient`; else nothing is pushed and the answer is its 1-based place.
+ * 0 where the bytes were pushed. */
+static size_t url_push_unescaped (lua_State *L, const char *in, size_t len, bool lenient, bool plus) {
+  size_t i = 0;
+  while (i < len && in[i] != '%' && !(plus && in[i] == '+')) i++;
+  if (i == len) {
+    lua_pushlstring(L, in, len);
+    return 0;
   }
   luaL_Buffer b;
   char *out = luaL_buffinitsize(L, &b, len);
-  size_t kept = (size_t)(first - in);
-  memcpy(out, in, kept);
-  size_t at = kept;
-  size_t i = kept;
+  memcpy(out, in, i);
+  size_t at = i;
   while (i < len) {
     if (in[i] != '%') {
-      out[at++] = in[i++];
+      out[at++] = plus && in[i] == '+' ? ' ' : in[i];
+      i++;
       continue;
     }
     int hi = i + 2 < len ? hex_values[(unsigned char)in[i + 1]] : -1;
     int lo = i + 2 < len ? hex_values[(unsigned char)in[i + 2]] : -1;
     if ((hi | lo) < 0) {
-      if (!lenient) return hex_refuse(L, i + 1);
+      if (!lenient) return i + 1;
       out[at++] = in[i++];
       continue;
     }
@@ -481,7 +481,96 @@ static int text_url_unescape (lua_State *L) {
     i += 3;
   }
   luaL_pushresultsize(&b, at);
-  return 1;
+  return 0;
+}
+
+/* `url_unescape(text, lenient)`: the bytes percent-escaped `text` spells,
+ * or nil and the 1-based place of the first `%` not followed by two hex
+ * digits, which stays where `lenient`. */
+static int text_url_unescape (lua_State *L) {
+  size_t len = 0;
+  const char *in = luaL_checklstring(L, 1, &len);
+  bool lenient = lua_toboolean(L, 2);
+  if (memchr(in, '%', len) == NULL) {
+    lua_settop(L, 1);
+    return 1;
+  }
+  size_t refused = url_push_unescaped(L, in, len, lenient, false);
+  return refused != 0 ? hex_refuse(L, refused) : 1;
+}
+
+/* `query_pair(text, at, lenient)`: the first pair of the query `text` at or
+ * after byte `at` (from 1), empty pieces passed over: where the piece after
+ * it starts, its name and its value, each unescaped as a form's. Nil and 0
+ * where there is none, and nil and the 1-based place of a `%` not followed
+ * by two hex digits, which stays where `lenient`. */
+static int text_query_pair (lua_State *L) {
+  size_t len = 0;
+  const char *in = luaL_checklstring(L, 1, &len);
+  lua_Integer from = luaL_checkinteger(L, 2);
+  luaL_argcheck(L, from >= 1, 2, "a place in the text starts at 1");
+  bool lenient = lua_toboolean(L, 3);
+  size_t at = (lua_Unsigned)from > len ? len : (size_t)from - 1;
+  while (at < len && in[at] == '&') at++;
+  if (at == len) return hex_refuse(L, 0);
+  size_t name_end = at;
+  while (name_end < len && in[name_end] != '&' && in[name_end] != '=') name_end++;
+  size_t value = name_end, end = name_end;
+  if (name_end < len && in[name_end] == '=') {
+    value = name_end + 1;
+    const char *amp = memchr(in + value, '&', len - value);
+    end = amp != NULL ? (size_t)(amp - in) : len;
+  }
+  lua_pushinteger(L, (lua_Integer)end + 2);
+  size_t refused = url_push_unescaped(L, in + at, name_end - at, lenient, true);
+  if (refused != 0) return hex_refuse(L, at + refused);
+  refused = url_push_unescaped(L, in + value, end - value, lenient, true);
+  if (refused != 0) return hex_refuse(L, value + refused);
+  return 3;
+}
+
+/* Whether RFC 3986's reg-name holds each byte as it is: an unreserved
+ * byte or one of !$&'()*+,;= */
+static bool url_reg_name (unsigned char c) {
+  return url_plain[c] || (c != 0 && strchr("!$&'()*+,;=", c) != NULL);
+}
+
+/* `url_marks(text)`: where the parts of the absolute URL `text` meet, each
+ * from 1: the first space or control byte, or 0 for none; the last byte of
+ * its scheme, or 0 where it does not start with one and `://`; the last
+ * byte of its authority; the first byte after the authority's first `@`,
+ * or 0 where it has none; the last byte of the run of reg-name bytes its
+ * host starts with; the last byte of its path; and its `#`, or one past
+ * its end. */
+static int text_url_marks (lua_State *L) {
+  size_t len = 0;
+  const char *in = luaL_checklstring(L, 1, &len);
+  size_t unescaped = 0;
+  while (unescaped < len && (unsigned char)in[unescaped] > ' ' && in[unescaped] != 0x7f) unescaped++;
+  lua_pushinteger(L, unescaped < len ? (lua_Integer)unescaped + 1 : 0);
+  size_t scheme = 0;
+  while (scheme < len && (isalpha((unsigned char)in[scheme]) ||
+         (scheme > 0 && (isdigit((unsigned char)in[scheme]) || in[scheme] == '+' || in[scheme] == '.' ||
+          in[scheme] == '-')))) scheme++;
+  if (scheme == 0 || len - scheme < 3 || memcmp(in + scheme, "://", 3) != 0) {
+    lua_pushinteger(L, 0);
+    return 2;
+  }
+  size_t at = scheme + 3, host = 0;
+  for (; at < len && in[at] != '/' && in[at] != '?' && in[at] != '#'; at++)
+    if (in[at] == '@' && host == 0) host = at + 1;
+  size_t name = host != 0 ? host : scheme + 3;
+  while (name < at && url_reg_name((unsigned char)in[name])) name++;
+  size_t path = at;
+  while (path < len && in[path] != '?' && in[path] != '#') path++;
+  const char *hash = memchr(in + path, '#', len - path);
+  lua_pushinteger(L, (lua_Integer)scheme);
+  lua_pushinteger(L, (lua_Integer)at);
+  lua_pushinteger(L, host != 0 ? (lua_Integer)host + 1 : 0);
+  lua_pushinteger(L, (lua_Integer)name);
+  lua_pushinteger(L, (lua_Integer)path);
+  lua_pushinteger(L, (hash != NULL ? (lua_Integer)(hash - in) : (lua_Integer)len) + 1);
+  return 7;
 }
 
 /* The order `runs` sorts its integers in. */
@@ -1128,12 +1217,14 @@ static const luaL_Reg module[] = {
   {"mask", text_mask},
   {"newlines", text_newlines},
   {"packed", text_packed},
+  {"query_pair", text_query_pair},
   {"runs", text_runs},
   {"slices", text_slices},
   {"sort", text_sort},
   {"unbase64", text_unbase64},
   {"unhex", text_unhex},
   {"url_escape", text_url_escape},
+  {"url_marks", text_url_marks},
   {"url_unescape", text_url_unescape},
   {NULL, NULL},
 };
