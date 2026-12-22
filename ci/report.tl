@@ -109,13 +109,14 @@ local function count_text(count: integer?): string
   return tostring(count)
 end
 
---- The join job of ci.yml, by its check's name on a push and on any other
---- run: every other job of a run
+--- The jobs of ci.yml that test nothing: the join, by its check's name on a
+--- push and on any other run, and the one that chooses the rest (ci/jobs.tl;
+--- `train ref` until December 2026). Every other job of a run
 --- is a job of the platform matrix, named by its leg (or,
 --- on a pull request and a train, `check` or `product`, a part of linux-x86_64's)
 --- or a job of the checked suite (`linux-x86_64-checked`, its shares, its
 --- narrowing run), which run beside them.
-local join_jobs <const>: {string:boolean} = { ci = true, gate = true }
+local other_jobs <const>: {string:boolean} = { ci = true, gate = true, jobs = true, ["train ref"] = true }
 --- The suites whose key parts decide whether a run qualifies: the
 --- checked suite's and each leg's native one (orchestration.tl's
 --- `record_suite` names them).
@@ -281,9 +282,9 @@ function Report.driver_artifacts(text: string): {Report.Artifact}
 end
 
 --- Whether `name` is a platform leg's job, or one of the checked jobs',
---- which run beside the legs and can be a run's slowest: not the join.
+--- which run beside the legs and can be a run's slowest: not the join, nor the choice of jobs.
 function Report.is_platform_job(name: string): boolean
-  return join_jobs[name] ~= true
+  return other_jobs[name] ~= true
 end
 
 local function platform_jobs(run: Report.Run): {Report.Job}
