@@ -1731,6 +1731,9 @@ user scripts is not promised. hard containment of a script is the
 host's job. the module makes it one call when a caller wants it
 in-process.
 
+[the threat model](threat_model.md) says what the sandbox promises, what
+it trusts and where it is known to fall short.
+
 the policy model is what Landlock plus seccomp on Linux and Seatbelt
 on macOS both enforce:
 
