@@ -15,7 +15,7 @@
 --- `Landed-from: #N at <head>` line. Its push runs ci.yml whole, and main
 --- then moves to that very commit, so what lands is what was tested. One
 --- run of this command does what the train's state asks for and ends;
---- train.yml starts it again when a train's run of ci ends, and on a
+--- train.yml starts it again when any run of ci ends, and on a
 --- schedule. Nothing is kept between runs but the branch, those comments and
 --- main's own commits, so a run that stops anywhere is taken up by the next:
 ---
