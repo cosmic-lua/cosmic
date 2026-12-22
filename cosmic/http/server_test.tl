@@ -3,6 +3,7 @@
 --- sent, so what the server does on the wire is what is checked.
 
 local Bench = require("cosmic.bench")
+local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
@@ -12,6 +13,7 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -377,6 +379,7 @@ end
 --- 413 once read -- the handler's assert on the read reported nowhere
 --- -- and a connection past `connections` waits until one closes.
 local function test_each_limit_is_answered()
+  local _time <close> = HeldClock.hold()
   local handled: integer = 0
   local troubles = serving(function(req: Server.Request): Server.Reply
     handled = handled + 1
@@ -655,6 +658,7 @@ end
 --- however steadily its bytes come, and so does a body that stalls past
 --- timeout_ns; a connection idle past idle_ns is closed.
 local function test_a_slow_head_and_an_idle_connection_are_closed()
+  local _time <close> = HeldClock.hold()
   serving(echo, function(address: Net.Address)
     local slow <close> = peer(address)
     local started = Clock.monotonic_ns()
@@ -675,7 +679,7 @@ local function test_a_slow_head_and_an_idle_connection_are_closed()
     local idle <close> = peer(address)
     local waited_from = Clock.monotonic_ns()
     assert(ended(idle))
-    assert(Clock.monotonic_ns() - waited_from < Clock.seconds(2))
+    assert(Clock.monotonic_ns() - waited_from == Clock.ms(200))
   end, { head_ns = Clock.ms(200), idle_ns = Clock.ms(200), timeout_ns = Clock.ms(200) })
 end
 
@@ -735,6 +739,7 @@ end
 --- sent whole to a client that reads it slowly but steadily: the
 --- timeout bounds each 64 KiB of it, not all of it.
 local function test_a_large_string_body_reaches_a_slow_reader()
+  local _time <close> = HeldClock.hold()
   local size = 32 * 1024 * 1024
   local troubles = serving(function(_: Server.Request): Server.Reply
     return { status = 200, body = string.rep("x", size) }
@@ -758,6 +763,7 @@ end
 --- of a connection idle between requests, which closes; where none is
 --- idle, the next reply says it closes. Neither waits out `idle_ns`.
 local function test_a_full_server_closes_an_idle_connection_for_a_client_waiting()
+  local _time <close> = HeldClock.hold()
   local started = Clock.monotonic_ns()
   local release: boolean = false
   local troubles = serving(function(req: Server.Request): Server.Reply
@@ -1065,6 +1071,26 @@ local function test_a_4xx_to_an_undroppable_body_closes()
   end, { limits = { body_bytes = 8 } })
 end
 
+--- A server that refuses a body it has more of than it drops holds the connection a moment before its close, which
+--- resets it: a client that reads as it sends hears the refusal while the connection still stands.
+local function test_a_refusal_is_heard_before_the_reset_of_what_was_not_read()
+  serving(function(_req: Server.Request): Server.Reply
+    -- Time for the client to fill the sockets.
+    assert(Clock.sleep(Clock.ms(50)))
+    return { status = 403, body = "no" }
+  end, function(address: Net.Address)
+    local p <close> = peer(address)
+    send(p, "PUT / HTTP/1.1\r\nHost: test\r\nConnection: close\r\nContent-Length: 33554432\r\n\r\n")
+    local sending = Poll.spawn(function() local _, _ = p.conn:write(("x"):rep(32 << 20)) end)
+    local head, why = p.conn:read()
+    local events = assert(sys.poll({ p.conn.fd }, { 0 }, 0))
+    assert(head is string and head:find("^HTTP/1.1 403 ") ~= nil, tostring(head) .. " " .. tostring(why))
+    assert(assert(events[1]) & (sys.POLLERR | sys.POLLHUP) == 0, "the connection was reset before the reply was read")
+    sending:cancel()
+    assert(sending:join())
+  end, { limits = { body_bytes = 64 << 20 } })
+end
+
 --- A body sent a byte at a time fails past body_ns, however steadily it
 --- comes and however short each wait: the handler's read fails and the
 --- server sends 408 in place of its reply and closes.
@@ -1106,6 +1132,7 @@ end
 --- A handler that reads its body again after body_ns has passed gets a
 --- timeout at once, not a wait or a raise.
 local function test_a_body_read_after_body_ns_has_passed_times_out()
+  local _time <close> = HeldClock.hold()
   local first: string = ""
   local late: Failure? = nil
   serving(function(req: Server.Request): Server.Reply
@@ -1154,6 +1181,7 @@ end
 --- (no second reply follows); a body in time on the same server is
 --- served, and a request with no body has no deadline to meet.
 local function test_body_ns_bounds_the_drop_and_spares_what_is_in_time()
+  local _time <close> = HeldClock.hold()
   serving(function(req: Server.Request): Server.Reply
     if req.path == "/read" then
       return { status = 200, body = assert(Stream.read_all(req.body)) }
@@ -1192,6 +1220,7 @@ end
 --- A handler that works past body_ns before it reads a body the client
 --- sent in good time gets the body: the time runs from its first read.
 local function test_a_slow_handler_reading_a_prompt_body_gets_it()
+  local _time <close> = HeldClock.hold()
   local read: string? = nil
   local troubles = serving(function(req: Server.Request): Server.Reply
     assert(Clock.sleep(Clock.ms(500)))
@@ -1213,6 +1242,7 @@ end
 --- time, is handled as any other: the connection stays open, and the
 --- body is dropped in a window of its own before the next request.
 local function test_a_slow_handler_ignoring_a_prompt_body_keeps_the_connection()
+  local _time <close> = HeldClock.hold()
   local troubles = serving(function(req: Server.Request): Server.Reply
     if req.path == "/slow" then assert(Clock.sleep(Clock.ms(500))) end
     return { status = 200, body = req.path }
@@ -1982,6 +2012,7 @@ end
 --- A request the client pipelines while a reply streams leaves `gone`
 --- false and is read and replied to once the stream ends.
 local function test_a_request_pipelined_during_a_stream_gets_its_reply()
+  local _time <close> = HeldClock.hold()
   local watching: Watching? = nil
   local troubles = serving(function(req: Server.Request): Server.Reply
     if req.path == "/next" then return echo(req) end

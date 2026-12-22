@@ -31,6 +31,7 @@ local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local sums = require("internal.cosmic.compress")
 local PackIndex = require("internal.cosmic.git_pack_index")
+local HeldTree = require("internal.cosmic.held_tree")
 local RelativeName = require("internal.cosmic.relative_name")
 
 local record Git
@@ -5470,42 +5471,6 @@ local class Repository is Git.Repo
     return { refs = found, head = head, objects = objects, tags = set_tags, held = held, pruned = pruned }
   end
 
-  --- The directory that holds `path`'s last part, from the top of the
-  --- worktree down by [`Fs.Dir`], each part opened from the one above,
-  --- never through a link; with `make`, missing directories are made.
-  function parent_dir(self, path: string, make: boolean): (Fs.Dir, string) | (nil, Failure)
-    local real, why = sys.realpath(self.worktree)
-    if real == nil then return nil, Failure.new(why, self.worktree) end
-    local parts: mut {string} = {}
-    for part in path:gmatch("[^/]+") do
-      parts[#parts + 1] = part
-    end
-    local at, trouble = Fs.dir(real)
-    if at == nil then return nil, trouble end
-    for i = 1, #parts - 1 do
-      local part = parts[i]!
-      if make then
-        local st, strouble = at:status(part)
-        if st == nil then
-          at:close()
-          return nil, strouble
-        end
-        if not st.exists then
-          local made, mtrouble = at:mkdir(part)
-          if not made then
-            at:close()
-            return nil, mtrouble
-          end
-        end
-      end
-      local inner, itrouble = at:dir(part)
-      at:close()
-      if inner == nil then return nil, itrouble end
-      at = inner
-    end
-    return at, parts[#parts]!
-  end
-
   function fast_forward(self, rev: string, given?: Git.Person): (string) | (nil, Failure)
     local target, ttrouble = self:rev(rev)
     if target == nil then return nil, ttrouble end
@@ -5581,16 +5546,16 @@ local class Repository is Git.Repo
   --- becomes a file, when a submodule changes, when a blob is missing, or
   --- when a path would be one `add` refuses under the new tree's
   --- attributes (`verb` names the caller in that message). Each part of a
-  --- path is reached from the one above by [`Fs.Dir`], never through a
-  --- link. The caller holds the index's lock, `index_lock`, which gets
-  --- the new index: true when it was written, false when the index does
-  --- not change; the caller commits or drops the lock either way. Each
-  --- write is staged beside its path first, so a failure while staging
-  --- (a full disk) changes nothing; a file that becomes a directory has
-  --- the directory staged whole under a name of its own beside it. A
-  --- failure after that, while files are removed or renamed into place,
-  --- can leave the worktree partly written; the staged names it holds
-  --- are taken out where they can be.
+  --- path is reached from the one above ([`internal.cosmic.held_tree`]),
+  --- never through a link. The caller holds the index's lock,
+  --- `index_lock`, which gets the new index: true when it was written,
+  --- false when the index does not change; the caller commits or drops the
+  --- lock either way. Each write is staged beside its path first, so a
+  --- failure while staging (a full disk) changes nothing; a file that
+  --- becomes a directory has the directory staged whole under a name of its
+  --- own beside it. A failure after that, while files are removed or
+  --- renamed into place, can leave the worktree partly written; the staged
+  --- names it holds are taken out where they can be.
   function checkout_tree(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
                          index_lock: string, fresh?: boolean): (boolean) | (nil, Failure)
     -- A worktree just made holds nothing to keep: its HEAD names the
@@ -5758,12 +5723,22 @@ local class Repository is Git.Repo
     -- Nothing untracked may stand where a new file goes, or where one of
     -- its directories goes; each part is looked at from the one above,
     -- and a link where a directory goes is in the way.
+    local opened, held_trouble = HeldTree.open(self.worktree)
+    if opened == nil then return nil, held_trouble end
+    local held <close> = opened
+    -- Each directory of a new file already looked at: true where it is
+    -- there and stays, false where nothing beneath it can be in the way.
+    local passed: mut {string:boolean} = {}
     for _, path in ipairs(writes) do
       if old[path] == nil then
         local prefix = ""
         for part in path:gmatch("[^/]+") do
           prefix = if prefix == "" then part else prefix .. "/" .. part end
-          local d, leaf = self:parent_dir(prefix, false)
+          local known = passed[prefix]
+          if known == false then break end
+          if known == true then continue end
+          passed[prefix] = false
+          local d, leaf = held:parent(prefix)
           if d == nil then
             if leaf.errno ~= sys.ENOENT then
               return refuse(prefix .. " is in the way of " .. path .. ": " .. leaf.message)
@@ -5771,7 +5746,6 @@ local class Repository is Git.Repo
             break
           end
           local seen, seen_trouble = d:status(leaf)
-          d:close()
           if seen == nil then return nil, seen_trouble end
           if not seen.exists then break end
           -- A tracked file there goes first, and nothing stands beneath
@@ -5800,6 +5774,7 @@ local class Repository is Git.Repo
           if prefix == path or not seen.is_dir then
             return refuse(prefix .. " is untracked and in the way of " .. path)
           end
+          passed[prefix] = true
         end
       end
     end
@@ -5813,6 +5788,8 @@ local class Repository is Git.Repo
     local staged: mut {StagedWrite} = {}
     local made_dirs: mut {string} = {}
     local made_dir: mut {string:boolean} = {}
+    -- The directories that were there, and stay while writes are staged.
+    local there_dir: mut {string:boolean} = {}
     -- Each file that becomes a directory, and the staged name of the
     -- directory, in the order they are made.
     local dir_swaps: mut {StagedWrite} = {}
@@ -5820,13 +5797,18 @@ local class Repository is Git.Repo
     -- How many staged writes are renamed into place: the rest are
     -- taken out on a failure.
     local swapped = 0
+    --- Removes the empty directory `dir`.
+    local function drop_dir(dir: string): (true) | (nil, Failure)
+      local up, leaf = held:parent(dir)
+      if up == nil then return nil, leaf end
+      return up:rmdir(leaf)
+    end
     local function drop_staged()
       for i = #staged, swapped + 1, -1 do
         local w = staged[i]!
-        local d, _ = self:parent_dir(w.path, false)
+        local d, _ = held:parent(w.path)
         if d ~= nil then
           local _, _ = d:remove(w.temporary)
-          d:close()
         end
       end
     end
@@ -5838,11 +5820,7 @@ local class Repository is Git.Repo
     local function unstage(_: nil, trouble: Failure): (nil, Failure)
       drop_staged()
       for i = #made_dirs, 1, -1 do
-        local up, leaf = self:parent_dir(made_dirs[i]!, false)
-        if up ~= nil then
-          local _, _ = up:rmdir(leaf)
-          up:close()
-        end
+        local _, _ = drop_dir(made_dirs[i]!)
       end
       return nil, trouble
     end
@@ -5863,14 +5841,13 @@ local class Repository is Git.Repo
         end
         for i = 1, #parts - 1 do
           prefix = if prefix == "" then parts[i]! else prefix .. "/" .. parts[i]! end
-          if made_dir[prefix] == nil then
-            local d, leaf = self:parent_dir(prefix, false)
+          if made_dir[prefix] == nil and there_dir[prefix] == nil then
+            local d, leaf = held:parent(prefix)
             if d == nil then
               if leaf.errno ~= sys.ENOENT then return unstage(nil, leaf) end
               missing[#missing + 1] = prefix
             else
               local seen, seen_trouble = d:status(leaf)
-              d:close()
               if seen == nil then return unstage(nil, seen_trouble) end
               if not seen.exists then
                 missing[#missing + 1] = prefix
@@ -5891,46 +5868,43 @@ local class Repository is Git.Repo
                 target = swap .. target:sub(#prefix + 1)
                 done = false
                 break
+              else
+                there_dir[prefix] = true
               end
             end
           end
         end
         if done then
           for _, dir in ipairs(missing) do
-            local up, leaf = self:parent_dir(dir, false)
+            local up, leaf = held:parent(dir)
             if up == nil then return unstage(nil, leaf) end
             local made, mtrouble = up:mkdir(leaf)
-            up:close()
             if not made then return unstage(nil, mtrouble) end
             made_dir[dir] = true
             made_dirs[#made_dirs + 1] = dir
           end
         end
       end
-      local d, leaf = self:parent_dir(target, false)
+      local d, leaf = held:parent(target)
       if d == nil then return unstage(nil, leaf) end
       local there, ttrouble = d:status(leaf)
       if there == nil then
-        d:close()
         return unstage(nil, ttrouble)
       end
       -- A directory there goes with the removals; one that stays is
       -- refused before the first change.
       if there.exists and there.is_dir and going_dirs[if fold then path:lower() else path end] == nil then
-        d:close()
         return unstage(refuse(path .. " is a directory in the worktree"))
       end
       local temporary = stage_prefix .. tostring(n)
       local taken, ktrouble = d:status(temporary)
       if taken == nil or taken.exists then
-        d:close()
         if taken == nil then return unstage(nil, ktrouble) end
         return unstage(refuse(path .. ": its staged name " .. temporary .. " is taken"))
       end
       local e = new[path]!
       local wrote, wtrouble = write_entry(d, temporary, e.mode, blobs[path]!)
       local now, _ = d:status(temporary)
-      d:close()
       if not wrote then return unstage(nil, wtrouble) end
       staged[#staged + 1] = {
         path = target, temporary = temporary, leaf = leaf, of = path, st = if now ~= nil then now.stat else nil end,
@@ -5947,10 +5921,9 @@ local class Repository is Git.Repo
         for j = dirs_swapped + 1, #dir_swaps do
           local swap = dir_swaps[j]!.temporary
           if w.path:sub(1, #swap + 1) == swap .. "/" then
-            local d, _ = self:parent_dir(w.path, false)
+            local d, _ = held:parent(w.path)
             if d ~= nil then
               local _, _ = d:remove(w.leaf)
-              d:close()
             end
           end
         end
@@ -5960,31 +5933,23 @@ local class Repository is Git.Repo
         for j = dirs_swapped + 1, #dir_swaps do
           local swap = dir_swaps[j]!.temporary
           if dir == swap or dir:sub(1, #swap + 1) == swap .. "/" then
-            local up, leaf = self:parent_dir(dir, false)
-            if up ~= nil then
-              local _, _ = up:rmdir(leaf)
-              up:close()
-            end
+            local _, _ = drop_dir(dir)
           end
         end
       end
       return nil, trouble
     end
     for _, path in ipairs(removes) do
-      local d, name = self:parent_dir(path, false)
+      local d, name = held:parent(path)
       if d == nil then
         if name.errno ~= sys.ENOENT then return late(nil, name) end
       else
         local gone, gtrouble = d:remove(name)
-        d:close()
         if gone == nil and gtrouble.errno ~= sys.ENOENT then return late(nil, gtrouble) end
         -- Directories left empty go too, as git removes them.
         local dir = Fs.dirname(path)
         while dir ~= "." and dir ~= "" and dir ~= "/" do
-          local up, leaf = self:parent_dir(dir, false)
-          if up == nil then break end
-          local emptied, _ = up:rmdir(leaf)
-          up:close()
+          local emptied, _ = drop_dir(dir)
           if emptied == nil then break end
           dir = Fs.dirname(dir)
         end
@@ -5992,27 +5957,24 @@ local class Repository is Git.Repo
     end
     -- The swap: each staged write renamed into place, in its directory.
     for _, w in ipairs(staged) do
-      local d, dtrouble = self:parent_dir(w.path, false)
+      local d, dtrouble = held:parent(w.path)
       if d == nil then return late(nil, dtrouble) end
       local moved, _, errno = sys.renameat(d.fd, w.temporary, w.leaf)
-      d:close()
       if not moved then return late(nil, Failure.system(errno, w.path)) end
       swapped = swapped + 1
     end
     -- Each staged directory renamed to the file it replaces, now gone.
     for _, w in ipairs(dir_swaps) do
-      local d, dtrouble = self:parent_dir(w.path, false)
+      local d, dtrouble = held:parent(w.path)
       if d == nil then return late(nil, dtrouble) end
       -- A rename replaces an empty directory: one made there since the
       -- removal is refused, not taken over.
       local there, ttrouble = d:status(w.leaf)
       if there == nil or there.exists then
-        d:close()
         if there == nil then return late(nil, ttrouble) end
         return late(refuse(w.path .. " was made again while " .. verb .. " replaced it"))
       end
       local moved, _, errno = sys.renameat(d.fd, w.temporary:match("[^/]*$")!, w.leaf)
-      d:close()
       if not moved then return late(nil, Failure.system(errno, w.path)) end
       dirs_swapped = dirs_swapped + 1
     end
@@ -6046,17 +6008,15 @@ local class Repository is Git.Repo
         return a < b
       end)
       for i, dir in ipairs(recased) do
-        local d, leaf = self:parent_dir(dir, false)
+        local d, leaf = held:parent(dir)
         if d == nil then return nil, leaf end
         local was_leaf = old_by_folded[dir:lower()]!:match("[^/]*$")!
         local a, atrouble = d:status(was_leaf)
         if a == nil then
-          d:close()
           return nil, atrouble
         end
         local b, btrouble = d:status(leaf)
         if b == nil then
-          d:close()
           return nil, btrouble
         end
         local sa, sb = a.stat, b.stat
@@ -6066,17 +6026,14 @@ local class Repository is Git.Repo
           local between = stage_prefix .. "r" .. tostring(i)
           local moved, _, errno = sys.renameat(d.fd, was_leaf, between)
           if not moved then
-            d:close()
             return nil, Failure.system(errno, dir)
           end
           local placed, _, place_errno = sys.renameat(d.fd, between, leaf)
           if not placed then
             local _, _ = sys.renameat(d.fd, between, was_leaf)
-            d:close()
             return nil, Failure.system(place_errno, dir)
           end
         end
-        d:close()
       end
     end
     -- A removed path at or beneath a written one, or above one, leaves

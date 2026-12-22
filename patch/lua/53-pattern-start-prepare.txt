@@ -1,0 +1,93 @@
+file: src/lstrlib.c
+note: the first item is looked for when a match has failed, not here, so a search that matches where it starts pays nothing. Where the item matches at most places and the rest of the pattern fails, looking costs more than it saves, so the search stops looking.
+--- find
+  ms->nfailed = 0;
+}
+--- replace
+  ms->nfailed = 0;
+  ms->lead = NULL;
+}
+
+
+/* bytes a first item fails on before the set of what it matches is made */
+#define LEADTRIES	256
+
+/* places a first item matches at, beyond the bytes it passes over, before the search stops looking for it */
+#define LEADSTAYS	64
+
+
+/*
+** Finds the item that each match of the pattern at 'p' starts with. The
+** match just tried read it, so 'classend' raises nothing here.
+*/
+static void find_lead (MatchState *ms, const char *p) {
+  ms->lead = ms->p_end;
+  ms->npassed = ms->nstayed = 0;
+  while (*p == '(')  /* a capture starts where its first item does */
+    p += (*(p + 1) == ')') ? 2 : 1;
+  if (p < ms->p_end && *p != ')' && !(*p == '$' && p + 1 == ms->p_end) &&
+      !(*p == L_ESC && (*(p + 1) == 'b' || *(p + 1) == 'f' ||
+                        isdigit(cast_uchar(*(p + 1)))))) {
+    const char *ep = classend(ms, p);
+    if (*ep != '*' && *ep != '?' && *ep != '-') {  /* matches a byte? */
+      ms->lead = p;
+      ms->lead_end = ep;
+    }
+  }
+}
+
+
+/* The first place from 's' on that the item 'ms->lead' matches, or 'src_end'. */
+static const char *find_item (MatchState *ms, const char *s) {
+  const char *p = ms->lead;
+  if (ms->lead_end == p + 1 && *p != '.') {  /* one byte? */
+    s = cosmic_find_byte(s, cast_uchar(*p), ct_diff2sz(ms->src_end - s));
+    return (s != NULL) ? s : ms->src_end;
+  }
+  while (ms->npassed < LEADTRIES) {
+    if (s == ms->src_end || singlematch(ms, s, p, ms->lead_end)) return s;
+    s++;
+    if (++ms->npassed == LEADTRIES) {
+      int c;
+      memset(ms->leadset, 0, sizeof(ms->leadset));
+      for (c = 0; c <= UCHAR_MAX; c++) {
+        char byte = cast_char(c);
+        MatchState one;  /* 'singlematch' reads 'src_end' alone */
+        one.src_end = &byte + 1;
+        if (singlematch(&one, &byte, p, ms->lead_end))
+          ms->leadset[c / CHAR_BIT] |= cast_uchar(1 << (c % CHAR_BIT));
+      }
+    }
+  }
+  while (s < ms->src_end &&
+         !(ms->leadset[cast_uchar(*s) / CHAR_BIT] & (1 << (cast_uchar(*s) % CHAR_BIT))))
+    s++;
+  return s;
+}
+
+
+/*
+** The first place from 's' on where the pattern at 'p', just tried at the
+** byte before 's', could match: 's' itself where its matches need not
+** start with an item of their own, or the search has stopped looking for
+** it, and 'src_end' where the item matches nowhere.
+*/
+static const char *next_start (MatchState *ms, const char *s, const char *p) {
+  const char *next;
+  if (ms->lead == ms->p_end || s >= ms->src_end) return s;
+  if (ms->lead == NULL) {
+    find_lead(ms, p);
+    if (ms->lead == ms->p_end) return s;
+  }
+  next = find_item(ms, s);
+  if (next - s > ms->nstayed) ms->nstayed = 0;
+  else if (next != s) ms->nstayed -= cast_int(next - s);
+  else if (++ms->nstayed == LEADSTAYS) ms->lead = ms->p_end;
+  return next;
+}
+
+
+/* 'next_start', with no call where the search has stopped looking */
+#define step_start(ms,s,p) \
+	(((ms)->lead == (ms)->p_end) ? (s) : next_start(ms, s, p))
+--- end

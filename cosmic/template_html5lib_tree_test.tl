@@ -143,7 +143,7 @@ end
 --- What a slot is, from the Teal the template compiles to.
 local function kind_of(out: string): string
   for _, kind in ipairs({ "text", "rtext", "ftext", "attr", "url", "part" }) do
-    if out:find("parts[#parts + 1] = _" .. kind .. "(", 1, true) then
+    if out:find(" = _" .. kind .. "(v)", 1, true) then
       return kind
     end
   end

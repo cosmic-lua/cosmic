@@ -1,0 +1,8 @@
+file: src/lstrlib.c
+note: gmatch goes to the next place that can match, as find does.
+--- find
+  for (src = gm->src; src <= gm->ms.src_end; src++) {
+--- replace
+  for (src = gm->src; src <= gm->ms.src_end;
+       src = (src < gm->ms.src_end) ? step_start(&gm->ms, src + 1, gm->p) : src + 1) {
+--- end

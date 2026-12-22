@@ -2,20 +2,15 @@
 --- memory, driven by hand: what a read answers when the peer's socket ends, or after
 --- empty records, and the key exchange a handshake agrees on.
 
-local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local type raw_socket = require("internal.cosmic.socket")
 local raw = require("internal.cosmic.socket")
 local socket_fixture = require("internal.build.socket_fixture")
 local tls = require("internal.cosmic.tls")
 local sys = require("cosmic.sys")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
-
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
 
 --- A connection over the loopback and the one its listener accepted.
 local function connected(): raw_socket.Socket, raw_socket.Socket
@@ -54,7 +49,7 @@ end
 --- session: what it sent may be cut short there, by anyone who can cut
 --- the socket. A read fails, and says why, and is not taken for an end.
 local function test_a_read_after_the_peer_socket_ends_fails_and_says_why()
-  local server_config = assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+  local server_config = assert(tls.config({ TlsFixture.pair("a") }))
   local client_config = assert(tls.client(false))
   local client_socket <close>, server_socket = connected()
   local client = assert(tls.session(client_config, client_socket:fd()))
@@ -95,7 +90,7 @@ end
 --- on to the data after them (#4459 fixed a session that took them for
 --- an end, live).
 local function test_two_empty_records_and_then_data_read_as_the_data()
-  local server_config = assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+  local server_config = assert(tls.config({ TlsFixture.pair("a") }))
   local client_config = assert(tls.client(false))
   local client_socket <close>, accepted = connected()
   local server_socket <close> = accepted
@@ -123,7 +118,7 @@ end
 --- X25519MLKEM768, ML-KEM joined with X25519, so that a recording of
 --- it gives a quantum computer no session key. Each end says so.
 local function test_a_handshake_agrees_on_post_quantum_key_exchange()
-  local server_config = assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+  local server_config = assert(tls.config({ TlsFixture.pair("a") }))
   local client_config = assert(tls.client(false))
   local client_socket <close>, accepted = connected()
   local server_socket <close> = accepted
@@ -146,8 +141,8 @@ end
 --- READ says it waits for more, and `feed_end` without a close_notify
 --- fails a read as a socket's end does.
 local function test_a_session_over_memory_carries_its_bytes_by_feed_and_drain()
-  local server = assert(tls.session(assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } })), false))
-  local client = assert(tls.session(assert(tls.client(fixture("ca.pem"))), false, "localhost"))
+  local server = assert(tls.session(assert(tls.config({ TlsFixture.pair("a") })), false))
+  local client = assert(tls.session(assert(tls.client(TlsFixture.read("ca.pem"))), false, "localhost"))
   local client_done, server_done = false, false
   for _ = 1, 10 do
     local c, _, _ = client:handshake()
@@ -178,8 +173,8 @@ end
 --- `feed_end`, fails at the next read for what is wrong with it, not as
 --- an end with no close_notify.
 local function test_records_read_ahead_are_read_together_and_a_bad_one_says_why()
-  local server = assert(tls.session(assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } })), false))
-  local client = assert(tls.session(assert(tls.client(fixture("ca.pem"))), false, "localhost"))
+  local server = assert(tls.session(assert(tls.config({ TlsFixture.pair("a") })), false))
+  local client = assert(tls.session(assert(tls.client(TlsFixture.read("ca.pem"))), false, "localhost"))
   local client_done, server_done = false, false
   for _ = 1, 10 do
     local c, _, _ = client:handshake()
@@ -234,7 +229,7 @@ end
 local function test_a_socket_end_behind_a_cut_record_is_the_next_read_failure()
   local client_socket <close>, server_socket = connected()
   local client = assert(tls.session(assert(tls.client(false)), client_socket:fd()))
-  local server = assert(tls.session(assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } })), false))
+  local server = assert(tls.session(assert(tls.config({ TlsFixture.pair("a") })), false))
   local client_done, server_done = false, false
   for _ = 1, 1000 do
     local c, _, _ = client:handshake()
@@ -265,7 +260,7 @@ end
 local function test_a_client_reads_records_together()
   local client_socket <close>, server_socket = connected()
   local client = assert(tls.session(assert(tls.client(false)), client_socket:fd()))
-  local server = assert(tls.session(assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } })), server_socket:fd()))
+  local server = assert(tls.session(assert(tls.config({ TlsFixture.pair("a") })), server_socket:fd()))
   handshaken(client, client_socket:fd(), server, server_socket:fd())
   local sent = ("0123456789abcdef"):rep(3 * 1024)
   local from = 1
@@ -311,7 +306,7 @@ end
 --- handshake, or false and why when it refuses. A classical server
 --- takes TLS 1.2 and the classical groups too.
 local function server_answers(hello: string, classical?: boolean): boolean, string
-  local server_config = assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } }, nil, nil, nil, classical))
+  local server_config = assert(tls.config({ TlsFixture.pair("a") }, nil, nil, nil, classical))
   local client_socket <close>, accepted = connected()
   local server_socket <close> = accepted
   local server = assert(tls.session(server_config, server_socket:fd()))
@@ -396,7 +391,7 @@ end
 
 --- The server's first flight in answer to `hello`: its first record.
 local function server_reply(hello: string, classical?: boolean): string
-  local server_config = assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } }, nil, nil, nil, classical))
+  local server_config = assert(tls.config({ TlsFixture.pair("a") }, nil, nil, nil, classical))
   local client_socket <close>, accepted = connected()
   local server_socket <close> = accepted
   local server = assert(tls.session(server_config, server_socket:fd()))

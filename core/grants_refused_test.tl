@@ -31,7 +31,7 @@ end
 --- Starts a program on `options`, as an untyped caller could: whether
 --- the start raised, and why.
 local function spawn_raised(options: {string:any}): boolean, string
-  local started, why = pcall(process.spawn, options as raw_process.SpawnOptions) -- checked: overload_none, cast_refused
+  local started, why = pcall(process.spawn, options as raw_process.SpawnOptions) -- checked: cast_refused
   return not started, tostring(why)
 end
 

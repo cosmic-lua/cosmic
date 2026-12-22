@@ -64,7 +64,6 @@ local type raw_socket = require("internal.cosmic.socket")
 local type raw_process = require("internal.cosmic.process")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
-local Udp = require("internal.build.udp_fixture")
 local unix_socket = require("internal.build.unix_socket")
 local Vector = require("cosmic.vector")
 local Xml = require("cosmic.xml")
@@ -217,13 +216,13 @@ end
 local function test_udp_leaves_no_descriptor_whenever_an_allocation_fails(tmp: string)
   local before = AllocationFixture.next_descriptor(tmp)
   local ended = AllocationFixture.under_every_failure(function()
-    local server <close> = assert(Udp.bind("127.0.0.1", 0))
-    local client <close> = assert(Udp.bind("127.0.0.1", 0))
-    assert(Udp.send(client, "hello", server.address))
-    local packet = assert(Udp.receive(server, Clock.seconds(5)))
+    local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local client <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    assert(client:send("hello", server.address))
+    local packet = assert(server:receive(Clock.seconds(5)))
     assert(packet.data == "hello" and packet.address.port == client.address.port)
-    assert(Udp.send(server, "", packet.address))
-    assert(assert(Udp.receive(client, Clock.seconds(5))).data == "")
+    assert(server:send("", packet.address))
+    assert(assert(client:receive(Clock.seconds(5))).data == "")
   end)
   assert(ended > 0, "binding and receiving allocate")
   assert(AllocationFixture.next_descriptor(tmp) == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
@@ -296,7 +295,7 @@ end
 --- `answer`. A refusal of any allocation of these, c-ares's own among
 --- them, leaves no descriptor and no block.
 local function test_a_record_lookup_leaves_nothing_whenever_an_allocation_fails(tmp: string)
-  local server <close> = assert(Udp.bind("127.0.0.1", 0))
+  local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
   local servers = "127.0.0.1:" .. tostring(server.address.port)
   local text: Dns.Record = { name = "a.example.test", type = Dns.TXT, class = Dns.IN, cache_flush = false, ttl = 60,
     txt = { "found" } }
@@ -305,17 +304,17 @@ local function test_a_record_lookup_leaves_nothing_whenever_an_allocation_fails(
   local ended = AllocationFixture.under_every_failure(function()
     local lookup <close> = assert(socket.lookup("a.example.test", 5000, servers, nil, false, Dns.TXT))
     assert(not lookup:step(nil, nil))
-    local asked = assert(Udp.receive(server, 0))
+    local asked = assert(server:receive(0))
     local query = assert(Dns.decode(asked.data))
-    assert(Udp.send(server, assert(Dns.encode({ ...Dns.reply(query), answers = { text } })), asked.address))
+    assert(server:send(assert(Dns.encode({ ...Dns.reply(query), answers = { text } })), asked.address))
     assert(lookup:wait(5000))
     local response = assert(lookup:answer())
     local found = assert(Dns.decode(response))
     assert(assert(found.answers[1]).name == "a.example.test")
   end, function()
     -- A query a refused run left unread is not the next run's.
-    local stale = Udp.receive(server, 0)
-    while stale ~= nil do stale = Udp.receive(server, 0) end
+    local stale = server:receive(0)
+    while stale ~= nil do stale = server:receive(0) end
   end)
   assert(ended > 0, "a lookup of records allocates")
   AllocationFixture.assert_c_heap(bytes, blocks, "a record lookup under refusal")
@@ -330,7 +329,7 @@ end
 --- have it sent again whatever the code: not each run, as a slow one may
 --- spend a try on c-ares's timer.
 local function ends_whichever_allocation_fails(rcode: integer, sends: integer)
-  local server <close> = assert(Udp.bind("127.0.0.1", 0))
+  local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
   local servers = "127.0.0.1:" .. tostring(server.address.port)
   local bytes, blocks = testing.c_heap()
   local lookup: raw_socket.Lookup? = nil
@@ -363,11 +362,11 @@ local function ends_whichever_allocation_fails(rcode: integer, sends: integer)
     ended = not part(begin) or ended
     local deadline = Clock.monotonic_ns() + Clock.seconds(5)
     while not ended do
-      local asked = Udp.receive(server, 0)
+      local asked = server:receive(0)
       if asked ~= nil then
         if not spent then received = received + 1 end
         local query = assert(Dns.decode(asked.data))
-        assert(Udp.send(server, assert(Dns.encode({ ...Dns.reply(query), rcode = rcode })), asked.address))
+        assert(server:send(assert(Dns.encode({ ...Dns.reply(query), rcode = rcode })), asked.address))
       end
       local _ = part(advance)
       assert(ended or Clock.monotonic_ns() < deadline, ("the lookup does not end with allocation %d refused"):format(after))
@@ -378,8 +377,8 @@ local function ends_whichever_allocation_fails(rcode: integer, sends: integer)
     -- A lookup that did not begin is the collector's to release, and not in a later run's refusal.
     collectgarbage("collect")
     -- A query the run ended without reading is not the next run's.
-    local stale = Udp.receive(server, 0)
-    while stale ~= nil do stale = Udp.receive(server, 0) end
+    local stale = server:receive(0)
+    while stale ~= nil do stale = server:receive(0) end
     most = math.max(most, received)
     if not spent then break end
     walked = walked + 1
@@ -728,8 +727,9 @@ local function test_vector_functions_leave_nothing_whenever_an_allocation_fails(
   assert_c_heap(bytes, blocks, "the vector functions under refusal")
 end
 
---- The `csv` virtual table holds its arguments, a window on its file and a row's cells in SQLite's allocator; a refusal
---- of any leaves no block on the C heap, and the readers and the writer of [`cosmic.csv`] read in full when none is.
+--- The `csv` virtual table holds its arguments, a window on its file, a text and a row's cells in SQLite's allocator; a
+--- refusal of any leaves no block on the C heap, and the readers and the writer of [`cosmic.csv`] read in full when none
+--- is.
 local function test_csv_leaves_nothing_whenever_an_allocation_fails(tmp: string)
   local path = tmp .. "/rows.csv"
   local text = 'a,b\n1,"x ""y"""\n' .. ("z"):rep(70000) .. ",2\n"
@@ -740,11 +740,44 @@ local function test_csv_leaves_nothing_whenever_an_allocation_fails(tmp: string)
     local db = assert(Sqlite.memory())
     assert(assert(Csv.load(db, "t", { path = path, raw = true })).count == 2)
     assert(assert(db:one("SELECT b FROM t")):text(1) == 'x "y"')
+    assert(assert(Csv.load(db, "u", { text = text, raw = true })).count == 2)
     assert(db:close())
     assert(Csv.encode(assert(Csv.decode(text))) == text and #assert(Csv.table(text)).rows == 2)
   end)
   assert(ended > 0, "a load allocates")
   assert_c_heap(bytes, blocks, "a CSV load under refusal")
+end
+
+--- A load that raises holds no text and leaves no savepoint, so a transaction can start, whatever else is refused.
+local function test_a_load_that_raises_leaves_no_text_and_no_savepoint(tmp: string)
+  local path = tmp .. "/rows.csv"
+  local text = "a,b\n1,2\n"
+  assert(Fs.write(path, text))
+  local db = assert(Sqlite.memory())
+  local count = 0
+  local sources: {Csv.Source} = { { text = text }, { path = path } }
+  for _, source in ipairs(sources) do
+    -- Made here, since a refusal outside pcall would end the test.
+    local function loads() local _, _ = Csv.load(db, "t", source) end
+    for _, once in ipairs({ true, false }) do
+      local after, refused = 0, 0
+      repeat
+        testing.fail_allocations(after, once)
+        local _, _ = pcall(loads)
+        refused = testing.allow_allocations()
+        assert(db:exec("BEGIN; DROP TABLE IF EXISTS main.t; COMMIT"))
+        after = after + 1
+      until refused == 0
+      assert(after > 1, "a load allocates")
+      count = count + after
+    end
+  end
+  for n = 1, count do
+    local held = "cosmic_csv_load_" .. tostring(n)
+    local ok, why = db:exec("CREATE VIRTUAL TABLE temp.x USING csv(held=" .. held .. ")")
+    assert(not ok and tostring(why):find("no text is held as '" .. held .. "'", 1, true) ~= nil, tostring(why))
+  end
+  assert(db:close())
 end
 
 --- A vector of four small numbers that differ by `i`, so a corpus of
@@ -1312,12 +1345,11 @@ local function exchange(options: Http.OpenOptions): string
   return table.concat(parts)
 end
 
--- TODO: walk the Teal client over a socket too, as curl's walk is: its
--- scripted exchange has none, so only the Lua side is held here.
 --- `open`, `read` to the end and `close`, over each exchange, whenever
 --- an allocation fails -- Lua's or a C buffer's: nothing is left behind,
 --- no descriptor, no transfer, no block, and the run with nothing
---- refused reads the whole body.
+--- refused reads the whole body. The client in Teal has no socket here:
+--- core/allocation_http_test.tl walks it over one.
 local function http_leaves_nothing(tmp: string)
   -- The first request makes the process-wide state -- curl's global
   -- init, the trust store, the multi handle and its wakeup pair -- which

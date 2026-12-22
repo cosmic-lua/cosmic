@@ -173,6 +173,16 @@ local function test_a_union_or_any_expected_fixes_a_parameter_no_argument_does()
     "arms_differ")
   assert(type_of("local function mp<V>(m: {string: V}): {string: V} return m end\n" ..
       "local v = mp({ [\"a\"] = 1, [\"b\"] = \"x\" })\n", "v") == "{string: integer | string}")
+  -- The arms of an `if` that is an item are united as items are, and so are the literals in a key.
+  local mark = "local function mark<T>(xs: {T}): {T} return xs end\nlocal on = #\"x\" > 0\n"
+  assert(type_of(mark .. "local v = mark({ if on then 1 else \"x\" end })\n", "v") == "{integer | string}")
+  assert(type_of(mark .. "local v = mark({ if on then { 1, \"x\" } else { 2 } end })\n", "v") ==
+      "{mut {integer | string} | mut {integer}}")
+  assert(type_of(mark .. "local v = mark({ if on then (if on then { 1 } else { \"s\" } end) else { true } end })\n", "v") ==
+      "{mut {boolean} | mut {integer} | mut {string}}")
+  refused(mark .. "local v = mark({ 1 })\nlocal w = if on then 1 else \"x\" end\n", "arms_differ")
+  assert(type_of("local function same<T>(x: T): T return x end\nlocal v = same({ [{ a = { 1, \"x\" } }] = 1 })\n", "v") ==
+      "mut {{ a: mut {integer | string} }: integer}")
   -- Nothing is settled as `any` past a bound, or where a function is passed and would take `any`.
   refused("local function show(x: any): string return type(x) end\nlocal function e2<T is Ordered>(): {T} return {} end\n" ..
       "print(show(e2()))\n", "cannot_infer")
@@ -187,6 +197,20 @@ local function test_a_union_or_any_expected_fixes_a_parameter_no_argument_does()
   -- Not where another argument may fix the parameter too: that one does, or the call is left to say it cannot.
   refused("local function show(x: any): string return type(x) end\nlocal xs: mut {integer} = { 1 }\n" ..
       "print(show(pick(empty(), xs)))\n", "cannot_infer")
+  -- A type that is known goes to each argument that is the parameter alone.
+  assert(type_of("local ys: mut {string} = pick(empty(), empty())\n", "ys") == "mut {string}")
+  refused("local ys: mut {string} = pick(empty(), 1)\n", "infer_conflict")
+  -- It flows through a call that returns the parameter in one of several lists, and through `assert` and `!`.
+  local maybe = "local function maybe<T is Some>(x: T, on: boolean): (T) | (nil, string)\n  if on then\n    return x\n  end\n" ..
+    "  return nil, \"off\"\nend\n"
+  assert(type_of(maybe .. "local ys: mut {string}? = maybe(empty(), true)\n", "ys") == "mut {string}?")
+  stands(maybe .. "local ys: mut {string} = maybe(empty(), true)!\nprint(#ys)\n", "0")
+  stands(maybe .. "local ys: mut {string} = assert(maybe(empty(), true))\nprint(#ys)\n", "0")
+  refused(maybe .. "local ys = maybe(empty(), true)\n", "cannot_infer")
+  local wide = "local function wrap<T>(a: T): (mut {T}) | (nil, string)\n  return { a }\nend\n"
+  assert(type_of(wide .. "local ys: mut {number} = wrap(1)!\n", "ys") == "mut {number}")
+  assert(type_of(wide .. "local ys: mut {number} = assert(wrap(1))\n", "ys") == "mut {number}")
+  refused(wide .. "local ys: mut {string} = wrap(1)!\n", "invariant_mut")
   -- Two members of the array kind leave it open.
   refused("local v: mut {integer} | mut {string} = empty()\n", "cannot_infer")
   refused("local function show(x: any): string return type(x) end\nlocal s = show(empty())\nlocal t = empty()\n",

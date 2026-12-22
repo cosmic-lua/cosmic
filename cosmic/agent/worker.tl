@@ -33,6 +33,11 @@
 --- start runs with no grant of its file, and it is not given the nest promise, beside which this program cannot be
 --- started again, so Landlock holds its files too. Its environment is the policy's alone, so no key of the user's reaches it. With no
 --- policy (`--sandbox off`) it has the agent's whole environment, the API key included, and so does what it runs.
+---
+--- With commands, under a policy whose HOME it may write and run in (cosmic.agent.policy's kept home), its TMPDIR is a
+--- directory of its own there, `agent-tmp.XXXXXX/tmp`, open to its user alone (0700): a test or a build
+--- that writes a program to its temporary directory can run it, which the sandbox's /tmp refuses. It is removed with
+--- the worker; one that an agent killed meanwhile left is removed when the next worker starts.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -100,6 +105,14 @@ local record Worker
   --- What serves a snippet's call `name` with `args`.
   type Serve = function(name: string, args: Json.Value, budget: Budget): (Json.Value) | (nil, Failure)
 
+  --- A worker's temporary directory in the commands' home.
+  record Temp
+    --- Where it is: in the home, by its real name.
+    path: string
+    --- The directory, open and locked while the worker runs, so no other agent's sweep takes it for one left behind.
+    fd: integer
+  end
+
   --- The worker of a session: none until the first snippet.
   record Set
     --- The command that starts it; `cosmic agent worker` by this program's own file by default.
@@ -124,6 +137,8 @@ local record Worker
     mut held_modules?: string
     --- The id the next request is sent with.
     mut next: integer
+    --- The temporary directory of the running worker, nil where it has the sandbox's own.
+    mut temp?: Worker.Temp
     --- How many workers it started.
     mut started: integer
   end
@@ -153,12 +168,135 @@ function Worker.new(argv?: {string}, base?: Child.Options): Worker.Set
   return { argv = command, base = base, read_only = {}, next = 1, started = 0 }
 end
 
---- Ends the worker of `set`, if one runs; the next snippet starts another.
+--- What the name of a worker's temporary directory begins with, before six random characters.
+local TEMP <const> = "agent-tmp."
+
+--- What in it is TMPDIR: not itself, so a command that removes its TMPDIR and makes it anew leaves the lock in place.
+local TEMP_DIR <const> = "tmp"
+
+--- How long a new temporary directory waits for another agent's sweep that looks at it, in ms.
+local TEMP_WAIT_MS <const> = 2000
+
+--- How long opening a directory a command left closed may take.
+local OPEN_UP <const> = Clock.seconds(5)
+
+--- How long a sweep goes on to the next directory, however many a command made.
+local SWEEP <const> = Clock.seconds(5)
+
+--- Opens the temporary directory `path`, or all in it with `whole`, to its user, where a command closed it: by a chmod
+--- held to `home` alone, and to no more than the system's programs beside it. A command of any session can put a link
+--- at the name meanwhile, which chmod may follow: it then reaches only what every session's commands may change.
+local function open_up(path: string, home: string, whole: boolean)
+  local argv: mut {string} = { "/bin/chmod", "u+rwx", path }
+  if whole then table.insert(argv, 2, "-R") end
+  local policy: Sandbox.Policy = { isolate = if Sandbox.on_macos() then nil else { "file" } end,
+    grants = { { profile = "system" }, { path = home, letters = "rwc" }, { calls = "fattr" } } }
+  local _, _ = Child.run(argv, { cwd = home, policy = policy, stdin = "null", stdout = "null", stderr = "null",
+    timeout_ns = OPEN_UP })
+end
+
+--- Removes the temporary directory `path` in `home`, opening first what a command left closed to writing or listing.
+--- What cannot be removed is left for the next worker's sweep to try.
+local function remove_temp(path: string, home: string)
+  local removed, _ = Fs.remove_tree(path)
+  if removed then return end
+  open_up(path, home, true)
+  local _, _ = Fs.remove_tree(path)
+end
+
+--- Removes `temp`, and lets go of it.
+local function drop_temp(temp: Worker.Temp)
+  remove_temp(temp.path, Fs.dirname(temp.path))
+  local _, _ = sys.close(temp.fd)
+end
+
+--- The home `held` lets a command write and run programs in: its HOME, where a grant gives it all four letters. Nil
+--- where it has none, as in mode read, without commands, or where HOME is the sandbox's own /tmp.
+local function running_home(held: Sandbox.Policy): string?
+  local home = ((held.setup or {}).set_env or {})["HOME"]
+  if home == nil then return nil end
+  for _, grant in ipairs(Sandbox.paths(held)) do
+    if grant.path == home and grant.from == nil and grant.letters == "rwxc" then return home end
+  end
+  return nil
+end
+
+--- Opens the temporary directory `path` to lock it. A command may have put anything at the name: a link is not
+--- followed, and a FIFO not waited for.
+local function open_temp(path: string): (integer) | (nil, Failure)
+  local fd, why, errno = sys.open(path, sys.O_RDONLY | sys.O_NOFOLLOW | sys.O_NONBLOCK)
+  if fd == nil then return nil, Failure.of_errno(errno, why, path) end
+  return fd
+end
+
+--- Removes the temporary directories in `home` that no live agent holds, until [`SWEEP`] has passed: the rest wait
+--- for a next worker's.
+local function sweep_temps(home: string)
+  local names, _ = Fs.list(home)
+  local over = Clock.monotonic_ns() + SWEEP
+  for _, name in ipairs(names or {}) do
+    if Clock.monotonic_ns() > over then return end
+    if name:match("^agent%-tmp%.%w%w%w%w%w%w$") then
+      local path = home .. "/" .. name
+      local fd, _ = open_temp(path)
+      local st, _ = sys.lstat(path)
+      if fd == nil and st ~= nil and st.kind == "dir" then
+        -- One closed to its user cannot be locked. Opening it takes nothing from a live agent that holds it.
+        open_up(path, home, false)
+        local opened, _ = open_temp(path)
+        fd = opened
+      end
+      if fd ~= nil then
+        local dead, _ = sys.flock(fd, "exclusive", 0)
+        if dead then remove_temp(path, home) end
+        local _, _ = sys.close(fd)
+      end
+    end
+  end
+end
+
+--- A new temporary directory in `home`, made and removed through no link, since a command can write `home`. Where the
+--- file system fails to lock it, it is held unlocked: a sweep's lock most likely fails there too, and then removes none.
+--- TODO: keep a sweep off a live worker's directory where two hosts share the home and each keeps its locks to itself
+--- (Linux's NFS client does, for a directory's), once an agent's home is meant to be shared so.
+local function new_temp(home: string): (Worker.Temp) | (nil, Failure)
+  sweep_temps(home)
+  -- Another agent's sweep may lock one before it is held here, and remove it: then another is made.
+  local why: Failure = Failure.new("another agent took each directory made there", home)
+  for _ = 1, 8 do
+    local path, made_why, made_errno = sys.mkdtemp(home .. "/" .. TEMP .. "XXXXXX")
+    if path == nil then return nil, Failure.of_errno(made_errno, made_why, home) end
+    local fd, open_why = open_temp(path)
+    if fd == nil then
+      why = open_why
+    else
+      local locked, lock_why, lock_errno = sys.flock(fd, "exclusive", TEMP_WAIT_MS)
+      local lock_error = if locked then "" else sys.errno_name(lock_errno) end
+      local taken = lock_error == "ETIMEDOUT" or lock_error == "EINTR"
+      local there, _ = sys.lstat(path)
+      if there ~= nil and not taken then
+        -- In the directory held, whatever a command puts at its name, and new: one there already is a command's.
+        local made, inner_why, inner_errno = sys.mkdirat(fd, TEMP_DIR, 0x1c0)
+        if made then return { path = path, fd = fd } end
+        why = Failure.of_errno(inner_errno, inner_why, path .. "/" .. TEMP_DIR)
+      elseif not locked then
+        why = Failure.of_errno(lock_errno, lock_why, path)
+      end
+      local _, _ = sys.close(fd)
+    end
+    -- Empty still, or another's to remove.
+    local _, _ = sys.rmdir(path)
+  end
+  return nil, why
+end
+
+--- Ends the worker of `set`, if one runs, and removes its temporary directory; the next snippet starts another.
 function Worker.close(set: Worker.Set)
-  local writer, handle = set.writer, set.handle
-  set.writer, set.lines, set.handle, set.output = nil, nil, nil, nil
+  local writer, handle, temp = set.writer, set.handle, set.temp
+  set.writer, set.lines, set.handle, set.output, set.temp = nil, nil, nil, nil, nil
   if writer ~= nil then local _, _ = writer:close() end
   if handle ~= nil then local _, _ = handle:close() end
+  if temp ~= nil then drop_temp(temp) end
 end
 
 --- The policy `given` holds the worker to, and what it runs ([`Worker.program`]): without `runs` (commands), no fork
@@ -264,11 +402,26 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   -- A worker held to another policy is ended: a sandbox narrowed between runs holds the next one.
   if lines ~= nil then Worker.close(set) end
   local policy: Sandbox.Policy? = nil
+  local temp: Worker.Temp? = nil
   local given = opts.policy
   if given ~= nil then
     local held, why = held_to(given, commands, nil)
     if held == nil then return nil, why end
     policy = held
+    local home = running_home(held)
+    if home ~= nil then
+      local made, made_why = new_temp(home)
+      if made == nil then
+        return nil, Failure.within(made_why, "worker: its temporary directory")
+      end
+      temp = made
+      local setup = held.setup or {}
+      local set_env: mut {string: string} = { TMPDIR = made.path .. "/" .. TEMP_DIR }
+      for name, value in pairs(setup.set_env or {}) do
+        if name ~= "TMPDIR" then set_env[name] = value end
+      end
+      policy = { ...held, setup = { ...setup, set_env = set_env } }
+    end
   end
   local base = set.base
   local argv: mut {string} = {}
@@ -281,14 +434,18 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
     policy = policy, timeout_ns = Child.FOREVER, ends_with_parent = true,
     env = if base ~= nil then base.env else nil end,
     fds = if base ~= nil then base.fds else nil end })
-  if handle == nil then return nil, Failure.new("worker: starting it: " .. tostring(why)) end
+  if handle == nil then
+    if temp ~= nil then drop_temp(temp) end
+    return nil, Failure.new("worker: starting it: " .. tostring(why))
+  end
   local reader, writer, output = handle.stdout_stream, handle.stdin_stream, handle.stderr_stream
   if reader == nil or writer == nil or output == nil then
     local _, _ = handle:close()
+    if temp ~= nil then drop_temp(temp) end
     return nil, Failure.new("worker: it has no pipes")
   end
   lines = Stream.lines(reader)
-  set.handle, set.writer, set.lines, set.output = handle, writer, lines, output
+  set.handle, set.writer, set.lines, set.output, set.temp = handle, writer, lines, output, temp
   set.held, set.held_commands, set.held_modules = opts.policy, commands, modules
   set.read_only = if policy ~= nil then read_only_of(policy, opts.cwd) else {} end
   set.started = set.started + 1

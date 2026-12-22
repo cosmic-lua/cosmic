@@ -138,6 +138,8 @@ local function test_a_pure_store_holds_no_text(tmp: string)
     local rows, why = pure:rows("SELECT count(*) FROM " .. table_name)
     assert(rows == nil and tostring(why):find("no such table", 1, true) ~= nil,
       table_name .. " is in the pure store, where a query of it answers nothing and does not fail")
+    assert(tostring(why):find("store_text = true", 1, true) ~= nil and
+        tostring(why):find("internal.build.reads.all", 1, true) ~= nil, "the failure names no declaration: " .. tostring(why))
   end
   assert(count(pure, "SELECT count(*) FROM stubs") == 0, "the stubs a test names are the only ones kept")
   assert(count(pure, "SELECT count(*) FROM meta WHERE key = 'pure_store'") == 1, "the store does not say it is pure")

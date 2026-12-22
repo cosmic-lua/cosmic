@@ -1,6 +1,6 @@
 local Fuzz = require("cosmic.fuzz")
+local Net = require("cosmic.net")
 local Test = require("cosmic.test")
-local Udp = require("internal.build.udp_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -38,15 +38,15 @@ local function fuzz_numeric_hosts_match_the_strict_syntax_before_binding(): Fuzz
     shares = { bound = 0.1, refused = 0.2 },
     check = function(host: string): boolean, string
       local expected = dotted_quad(host)
-      local bound, why = Udp.bind(host, 0)
+      local bound, why = Net.datagram(Net.udp(host, 0))
       if bound ~= nil then
-        bound:close()
+        local _, _ = bound:close()
         if not expected then return false, "bound an invalid numeric host" end
         Fuzz.label("bound")
       else
-        if expected then return false, "a valid loopback was refused: " .. why end
-        if not why:find("not a numeric", 1, true) then
-          return false, "refused after parsing: " .. why
+        if expected then return false, "a valid loopback was refused: " .. tostring(why) end
+        if not why.message:find("not a numeric", 1, true) then
+          return false, "refused after parsing: " .. tostring(why)
         end
         Fuzz.label("refused")
       end

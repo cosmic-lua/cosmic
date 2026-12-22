@@ -1,9 +1,8 @@
 --- The checks of the tree over who reads what: every reader of the compiler's identity named, every reader of a meta
 --- row a key leaves out named in internal/build/meta_keys.tl, the build directory
 --- spelled by its module alone, every familiar command finding what stands in for it, `package` read by the files
---- that may, text loaded and text tables read only where allowed.
+--- that may, text loaded only where allowed.
 
-local CodeWalk = require("internal.build.code_walk")
 local key_parts = require("internal.build.key_parts")
 local meta_keys = require("internal.build.meta_keys")
 local docs = require("internal.build.docs")
@@ -28,12 +27,6 @@ end
 --- (after an `=`, a `,` or a `(`), where an alias or a callback would read
 --- any row. A declaration of the
 --- function is none of these.
----
--- TODO: see a read of a row in SQL over a handle [`Store.databases`] returns,
--- which a scan of lines cannot tell from one over any other database, once
--- the checker tells which module opens a handle from the store's databases.
--- Until then the store's loud refusal ([`Store.meta`] raises for a withheld
--- row) is the backstop for a read by name; a query of the handle finds no row.
 local function reads(line: string, entry: key_parts.MetaReaders): boolean
   -- Each read below names `meta`: a line without it is looked at no further.
   if line:find("meta", 1, true) == nil then return false end
@@ -64,12 +57,26 @@ local function reads(line: string, entry: key_parts.MetaReaders): boolean
   return false
 end
 
+--- Whether `line`, code rather than a whole-line comment, quotes `key`.
+local function quotes(line: string, key: string): boolean
+  if line:find("^%s*%-%-") ~= nil then return false end
+  return line:find('"' .. key .. '"', 1, true) ~= nil or line:find("'" .. key .. "'", 1, true) ~= nil
+end
+
 --- Each module of `db` that reads a row of the group `group` of
---- [`internal.build.key_parts`]' [`meta_readers`] (`compiler`, `image_hash`) through
---- [`Store.meta`] and `named` (by default the group's `readers` and
---- `carriers`) does not name, and then each it names that no longer reads
---- one.
+--- [`internal.build.key_parts`]' [`meta_readers`] (`compiler`, `image_hash`)
+--- and `named` (by default the group's `readers` and `carriers`) does not
+--- name, and then each it names that no longer reads one.
 ---
+--- A module reads one through [`Store.meta`], or in SQL over a handle
+--- [`Store.databases`] returns: a module that refers to that function, by
+--- the checker's `uses` rows, and quotes the row's name. [`Store.meta`]
+--- raises for a row a test's store withholds, but a query finds no row, so
+--- this check alone sees a read in SQL.
+---
+-- TODO: see a module that is only handed such a handle, and one that runs a
+-- statement or binds a key another module spells, once the checker's report
+-- says which calls a value of [`Store.databases`] reaches.
 --- A worker is given such a row only where its closure holds a reader the
 --- map names ([`internal.build.key_parts`]'s `reads_meta`): the compiler's identity
 --- is given by the running tool and held in the key of that test alone,
@@ -86,12 +93,31 @@ function tree_readers.meta_readers(db: Build, group: string, named?: {string}): 
   if rows == nil then
     return { "reading the modules' sources: " .. tostring(trouble) }
   end
+  local openers, openers_trouble = db:rows(
+    "SELECT DISTINCT from_module FROM uses WHERE module = 'cosmic.store' AND symbol IN ('databases', 'Store.databases')")
+  if openers == nil then
+    return { "reading the uses of Store.databases: " .. tostring(openers_trouble) }
+  end
+  local opens: mut {string: boolean} = {}
+  for _, row in ipairs(openers) do
+    opens[row:text(1)] = true
+  end
   local found: mut {string: boolean} = {}
   for _, row in ipairs(rows) do
     local source = row:text(2)
+    local queries = opens[row:text(1)] == true
+    local function reads_row(line: string): boolean
+      if reads(line, entry) then return true end
+      if queries then
+        for _, key in ipairs(entry.keys) do
+          if quotes(line, key) then return true end
+        end
+      end
+      return false
+    end
     -- A source that never names `meta` has no line that reads it.
     for line in String.lines(if source:find("meta", 1, true) ~= nil then source else "" end) do
-      if reads(line, entry) then
+      if reads_row(line) then
         found[row:text(1)] = true
         break
       end
@@ -135,12 +161,6 @@ function tree_readers.meta_readers(db: Build, group: string, named?: {string}): 
     missing[#missing + 1] = line
   end
   return missing
-end
-
---- Whether `line`, code rather than a whole-line comment, quotes `key`.
-local function quotes(line: string, key: string): boolean
-  if line:find("^%s*%-%-") ~= nil then return false end
-  return line:find('"' .. key .. '"', 1, true) ~= nil or line:find("'" .. key .. "'", 1, true) ~= nil
 end
 
 --- Each module of `db`, tests, fixtures and [`internal.build.meta_keys`]
@@ -495,233 +515,6 @@ function tree_readers.descriptor_senders(root: string, files?: {string: string})
       end
     end
   end
-  return out
-end
-
---- The tables of text-derived rows that a pure store ([`internal.build.closure_store`]) leaves out, so a query of one fails there.
---- `stubs` is not among them: a pure store keeps those of the modules a test names, and the module it lacks fails by name.
-local text_tables <const>: {string:boolean} = {
-  docs = true, uses = true, links = true, examples = true, catalog = true, places = true,
-}
-
---- The string literals of the Teal `source`, comments left out and a run of literals joined by `..` as one, so a statement
---- built in pieces reads whole. A `--` inside a literal is part of it.
-local function literal_runs(source: string): {string}
-  local runs: mut {string} = {}
-  local current = ""
-  local open = false
-  local joining = false
-  local function flush()
-    if open then
-      local run = current
-      runs[#runs + 1] = run
-    end
-    current, open, joining = "", false, false
-  end
-  local function add(literal: string)
-    if open and not joining then flush() end
-    current, open, joining = current .. literal, true, false
-  end
-  -- Each step jumps over what cannot start a literal, a comment or a `..`: a char at a time, this was most of the
-  -- time of the tree checks' readers.
-  local at, size = 1, #source
-  while at <= size do
-    local c = source:sub(at, at)
-    local long_open = if c == "[" then source:match("^%[(=*)%[", at) else nil end
-    if c == "-" and source:sub(at + 1, at + 1) == "-" then
-      local comment_open = source:match("^%-%-%[(=*)%[", at)
-      local ends = "\n"
-      if comment_open ~= nil then ends = "]" .. comment_open .. "]" end
-      local _, to = source:find(ends, at, true)
-      at = (to or size) + 1
-    elseif c == '"' or c == "'" then
-      local parts: mut {string} = {}
-      local stop = if c == '"' then '[\\"]' else "[\\']" end
-      at = at + 1
-      while at <= size do
-        local next_at = source:find(stop, at)
-        if next_at == nil then
-          parts[#parts + 1] = source:sub(at)
-          at = size + 1
-        elseif source:sub(next_at, next_at) == "\\" then
-          parts[#parts + 1] = source:sub(at, next_at - 1)
-          parts[#parts + 1] = source:sub(next_at + 1, next_at + 1)
-          at = next_at + 2
-        else
-          parts[#parts + 1] = source:sub(at, next_at - 1)
-          at = next_at
-          break
-        end
-      end
-      at = at + 1
-      add(table.concat(parts))
-    elseif long_open ~= nil then
-      local start = at + #long_open + 2
-      local from, to = source:find("]" .. long_open .. "]", start, true)
-      add(source:sub(start, (from or size + 1) - 1))
-      at = (to or size) + 1
-    elseif c == "." and source:sub(at + 1, at + 1) == "." then
-      if open and not joining then joining = true else flush() end
-      at = at + 2
-    elseif c:find("%s") ~= nil then
-      at = (source:find("[^%s]", at) or size + 1)
-    else
-      flush()
-      at = (source:find("[%s\"'%-%[%.]", at + 1) or size + 1)
-    end
-  end
-  flush()
-  return runs
-end
-
---- The word of a table in a `FROM` or `JOIN` item, without its schema (`main.catalog`) or `_fts` (the full-text table of
---- one), and only its first word: `docs d` is `docs`.
-local function table_of(item: string): string
-  local name = item:match("^%s*([%w_%.]+)") or ""
-  name = name:gsub("^[%w_]+%.", "")
-  name = name:gsub("_fts$", "")
-  return name
-end
-
---- Whether one SQL fragment `run` reads a table of [`text_tables`]: it follows a `FROM` (and a comma-separated list after it)
---- or a `JOIN`. A fragment is SQL when it holds `select`, or `from` a table is followed by a clause (`where`, `join`,
---- `order`, ...): prose that says "Read from links" is neither.
-local function reads_text_table(run: string): boolean
-  local lowered = run:lower()
-  local sql = lowered:find("%f[%w_]select%f[^%w_]") ~= nil
-  local clauses <const> = { "where", "join", "on", "order", "group", "limit", "left", "inner", "union", "having" }
-  local at = 1
-  while true do
-    local _, to = lowered:find("%f[%w_]from%s+", at)
-    local _, joined = lowered:find("%f[%w_]join%s+", at)
-    local found = to
-    local after_join = false
-    if joined ~= nil and (found == nil or joined < found) then found, after_join = joined, true end
-    if found == nil then return false end
-    local rest = lowered:sub(found + 1)
-    local cut = #rest + 1
-    local ended = false
-    for _, clause in ipairs(clauses) do
-      local from = rest:find("%f[%w_]" .. clause .. "%f[^%w_]")
-      if from ~= nil and from < cut then cut, ended = from, true end
-    end
-    local close = rest:find("[;%)]")
-    if close ~= nil and close < cut then cut, ended = close, true end
-    local list = rest:sub(1, cut - 1)
-    if sql or ended then
-      local items: mut {string} = { list }
-      if not after_join then
-        items = {}
-        for item in (list .. ","):gmatch("([^,]*),") do
-          items[#items + 1] = item
-        end
-      end
-      for _, item in ipairs(items) do
-        if text_tables[table_of(item)] == true then return true end
-      end
-    end
-    at = found + 1
-  end
-end
-
---- Whether `source` runs SQL that reads text a pure store withholds: a table of [`text_tables`], or the source of a module or
---- a declaration (`modules` or `decls` read beside a `source` column). A statement whose table is built at run time
---- (`"FROM " .. name`) is not seen.
-local function queries_text(source: string): boolean
-  for _, run in ipairs(literal_runs(source)) do
-    if reads_text_table(run) then return true end
-    local lowered = run:lower()
-    if lowered:find("%f[%w_]source%f[^%w_]") ~= nil and
-        (lowered:find("from%s+modules%f[^%w_]") ~= nil or lowered:find("from%s+decls%f[^%w_]") ~= nil) then
-      return true
-    end
-  end
-  return false
-end
-
---- The readers of text that need no declaration, each with why: a reader that is given a handle on the projection or the
---- working database and not the store a test is given, or whose read fails loudly in the pure store. Each
---- is a module that would otherwise be refused by [`tree_readers.text_readers`].
-local text_read_allowed <const>: {string:string} = {
-  ["internal.build.checker_declarations"] = "reads the declarations of the globals and the standard library, which a closure store adds for a closure that holds this module ([`internal.build.closure_store`]'s `declared_beside`), so its read is never short",
-  ["internal.build.plans"] = "asks the stub or source of a standard-library module a compile names; the pure store holds the stubs a test names and fails for the rest ([`Store.withheld`])",
-  ["internal.build.stamp"] = "hashes each declaration's source into what binds a tool's stamps to its rows; a store a test is given carries no stamp, and where it withholds a source the binding is not the stamps' and none is answered",
-  ["internal.build.standard_text"] = "serves the stub or source of a standard-library module; the pure store holds the stubs a test names and fails for the rest ([`Store.withheld`])",
-  ["internal.build.closure_store"] = "reads the projection it writes the stores of, which a test is never given and which no test's store holds",
-  ["internal.build.writer"] = "writes the projection from the working database it is handed, whose tables a test's store never holds",
-  ["internal.cosmic.symbols"] = "words a hint of a refusal from the docs and examples of the databases it is handed; in a pure store those tables are absent and it raises ([`internal.cosmic.symbols`]'s `refuse_withheld`)",
-  ["cosmic.doc"] = "with its parts in cosmic/doc/, answers a caller from the docs, uses, links and examples of the databases it is handed; in a pure store those tables are absent and it raises, naming `store_text`; a standard-library module, which cannot require a module of the build",
-  ["cosmic.errors"] = "asks the catalog for the guidance on an error; a pure store has no catalog and the lookup raises there ([`Errors.guidance_in`]); a standard-library module, which cannot require a module of the build",
-}
-
--- TODO: see a table named at run time (`"FROM " .. name`), which a scan of literals cannot, once the checker tells
--- the value a string expression holds.
-
---- Whether `excused` names `path`, or the module whose directory holds it: cosmic.doc.search, a part in
---- cosmic/doc/ beside cosmic.doc's init.tl, reads as cosmic.doc does and is excused with it. One level only, so a
---- module further down says why on its own.
-local function excused_by(excused: {string:string}, path: string): boolean
-  local parent = path:match("^(.*)%.[^.]*$")
-  return excused[path] ~= nil or (parent ~= nil and excused[parent] ~= nil)
-end
-
---- Each module of `db` that is no test and reads module text without declaring it, as `<module> reads text (<how>) and
---- requires none of internal.build.reads.*`.
----
---- This is a lint, not what makes the pure store sound: a read of text the pure store withholds fails there (a source
---- is withheld, a table is absent), so a reader the lint misses fails the test that reaches it and is declared then. The lint finds
---- most readers early. A module declares what it reads by requiring one of [`internal.build.code_walk`]'s `markers` by value (a
---- `local type` require is erased), which a test's closure follows ([`internal.build.closure_store`]'s pure store keeps what the
---- closure declares); `excusing` (by default [`text_read_allowed`]) excuses a reader with a reason. The reads taken as
---- text: [`Store.source`] and [`Store.withheld`], which return a module's source; and SQL that reads a table of
---- [`text_tables`] or the source of a module, in any module that names it (a handle handed on is read by whoever
---- queries it). A module that runs a statement it is handed (`cosmic sql`) cannot be told apart by what it names, and
---- declares [`internal.build.reads.all`] by hand.
-function tree_readers.text_readers(db: Build, excusing?: {string:string}): {string}
-  local excused = excusing or text_read_allowed
-  local imported, imported_trouble = db:rows("SELECT path, requires FROM imports ORDER BY path, requires")
-  if imported == nil then return { "reading the imports: " .. tostring(imported_trouble) } end
-  local modules, trouble = db:rows(
-    "SELECT path, CAST(inflate(source) AS TEXT) FROM modules WHERE kind NOT IN ('test', 'example') ORDER BY path")
-  if modules == nil then return { "reading the modules: " .. tostring(trouble) } end
-  local source_of: mut {string:string} = {}
-  for _, row in ipairs(modules) do
-    source_of[row:text(1)] = row:text(2)
-  end
-  local called, called_trouble = db:rows(
-    "SELECT DISTINCT from_module, symbol FROM uses WHERE module = 'cosmic.store' " ..
-      "AND symbol IN ('source', 'withheld') ORDER BY from_module, symbol")
-  if called == nil then return { "reading the uses: " .. tostring(called_trouble) } end
-  local how: mut {string:string} = {}
-  for _, row in ipairs(called) do
-    local path = row:text(1)
-    if source_of[path] ~= nil and path ~= "cosmic.store" and how[path] == nil then
-      how[path] = "Store." .. row:text(2)
-    end
-  end
-  for path, source in pairs(source_of) do
-    if how[path] == nil and path ~= "cosmic.store" and queries_text(source) then
-      how[path] = "SQL of a text table"
-    end
-  end
-  local out: mut {string} = {}
-  for path, symbol in pairs(how) do
-    local declared = CodeWalk.markers[path] ~= nil or excused_by(excused, path)
-    for _, row in ipairs(imported) do
-      local required = row:text(2)
-      -- A `local type` require is erased, and a test's closure leaves the edge out.
-      if row:text(1) == path and CodeWalk.markers[required] ~= nil and
-          (source_of[path] or ""):find("local%s+type%s+[%w_]+%s*=%s*require%s*%(?%s*[\"']" ..
-                (required:gsub("%.", "%%.")) .. "[\"']") == nil then
-        declared = true
-      end
-    end
-    if not declared then
-      out[#out + 1] = path .. " reads text (" .. symbol .. ") and requires none of internal.build.reads.*: require the one that " ..
-        "names what it reads (internal/build/reads/), `all` where nothing narrower is true"
-    end
-  end
-  table.sort(out)
   return out
 end
 

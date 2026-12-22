@@ -11,7 +11,8 @@
 --- construction, as [`cosmic/fs.tl`] is. See [`positions.check`].
 ---
 --- The module shape comes from [`internal.build.module`]; this check is a
---- whole-plan gate, outside the identity of a cached compile.
+--- whole-plan gate, which no compile's key holds; what a module's place says of it
+--- alone ([`positions.closed`]) is in the key of its compile.
 
 local Fs = require("cosmic.fs")
 local AnalysisSchema = require("internal.build.analysis_schema")
@@ -185,6 +186,12 @@ function positions.entries(files: {string}): {string: string}
     end
   end
   return entries
+end
+
+--- Whether the module of `file` is private to a directory unless it says `--- @public`: what [`positions.reach`] says of it by
+--- its place alone.
+function positions.closed(file: string, entries: {string: string}): boolean
+  return positions.reach(file, entries, function(): boolean return false end) ~= nil
 end
 
 --- Who may require the module of `file` by the two rules of [`positions.check`] that hold in every project: nil when

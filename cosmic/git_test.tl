@@ -1408,8 +1408,8 @@ local function test_add_refuses_what_a_filter_would_change(tmp: string)
 end
 
 --- Benches. A copy of the scratch repository with 100 files more and 30 commits more on `main`, each of one changed
---- file: opening it, `status`, `log`, a revision, the packed first commit's tree and a blob of it, and an add and a
---- commit.
+--- file: opening it, `status`, `log`, a revision, the packed first commit's tree and a blob of it, an add, a commit and
+--- a checkout.
 
 --- The bench repository at `dir`/repo, and the repository open.
 local function sample_repo(dir: string): (string, Git.Repo)
@@ -1515,6 +1515,22 @@ local function bench_add_and_commit(b: Bench.B)
     put(root, "f2.txt", "edit " .. tostring(i) .. "\n")
     assert(repo:add({ "f2.txt" }))
     assert(repo:commit({ message = "edit", author = WHO, committer = WHO }))
+  end
+end
+
+--- A checkout of many files in directories three deep, each file and directory made.
+local function bench_worktree_add(b: Bench.B)
+  local root, repo = sample_repo(b.dir)
+  local paths: mut {string} = {}
+  for i = 1, if b.n == 1 then 20 else 500 end do
+    paths[i] = string.format("many/%02d/in/%d.txt", i % 40, i)
+    put(root, paths[i]!, tostring(i))
+  end
+  assert(repo:add(paths))
+  assert(repo:commit({ message = "many", author = WHO, committer = WHO }))
+  b.reset()
+  for i = 1, b.n do
+    assert(repo:worktree_add(b.dir .. "/wt" .. tostring(i), "HEAD"))
   end
 end
 

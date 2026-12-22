@@ -57,6 +57,9 @@
 --- with `skip`, which ends it: the run counts it skipped rather than
 --- passed. What the host must have for the module to run at all is
 --- declared as `requires` in a policy.
+---
+--- A test of code that waits (a timeout, a retry, a timer) holds the clock with
+--- `cosmic.clock.testing`: it then does not wait, and reads the exact time that passed.
 
 -- The core's own `trace`, which cosmic.errors wraps: not cosmic.errors,
 -- which would bring cosmic.sqlite and cosmic.store into every worker

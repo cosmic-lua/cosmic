@@ -586,7 +586,7 @@ local function test_feed_fd_feeds_at_most_most_bytes_from_the_position(tmp: stri
   local d <close> = assert(raw.hasher("sha256"))
   local fed, why, errno = raw.feed_fd(d, dir.fd, 1 << 20)
   assert(fed == nil and type(why) == "string" and errno == sys.EISDIR, tostring(why))
-  Test.raises(function() local _ = raw.feed_fd(d, dir.fd, 0) end, "must be at least 1")
+  Test.raises(function() local _, _ = raw.feed_fd(d, dir.fd, 0) end, "must be at least 1")
 end
 
 --- feed_fd takes one read of a pipe and returns, with its writer still
@@ -600,7 +600,7 @@ local function test_feed_fd_takes_one_read_of_a_pipe()
   assert(sys.write(ends.writer, "de") == 2)
   assert(raw.feed_fd(h, ends.reader, 1 << 20) == 2)
   assert(h:digest() == Hash.sha256("abcde"))
-  Test.raises(function() local _ = raw.feed_fd(h, ends.reader, 1) end, "the hasher is finished")
+  Test.raises(function() local _, _ = raw.feed_fd(h, ends.reader, 1) end, "the hasher is finished")
   local _, _ = sys.close(ends.reader)
   local _, _ = sys.close(ends.writer)
 end
