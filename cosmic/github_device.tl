@@ -36,8 +36,9 @@ local record GithubDevice
     api?: string
     --- Sends a request: [`Http.request`] when nil. A test hands its own.
     request?: Github.Request
-    --- Whether each request, to github.com and to the API, takes a classical key exchange too: true when nil, as
-    --- [`Github.Options.classical`] is and for its reason, so the codes and tokens rest on a classical key exchange.
+    --- Whether each request, to github.com and to the API, takes a classical key exchange too
+    --- ([`Http.Options.classical`]): true when nil. The codes and tokens then rest on one where the host offers no
+    --- hybrid ML-KEM exchange. False fails at such a host, as api.github.com is.
     classical?: boolean
     --- [`GithubDevice.reach`]: add the repository to the App's installation on its owner where it is missing,
     --- which changes the person's installation. False by default: reach only reports.
@@ -98,6 +99,8 @@ local WEB <const> = "https://github.com"
 
 local refuse <const> = Failure.refuser("github")
 
+-- TODO: take strict post-quantum TLS here by default once github.com and api.github.com offer a hybrid ML-KEM key
+-- exchange.
 --- POSTs `body` as JSON to `path` of github.com (or `opts.web`, for a test): the reply, whatever its status.
 local function send_json(path: string, body: {string: Json.Value}, opts: GithubDevice.Options): (Http.Body) | (nil, Failure)
   local send: Github.Request = opts.request or Http.request
