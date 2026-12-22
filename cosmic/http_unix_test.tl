@@ -319,7 +319,9 @@ local function against(tmp: string, serve: function(conn: Net.Conn, n: integer),
     local ran = assert(Child.run(started.argv, started.options))
     assert(ran.code == 0, tostring(ran.stderr))
     said = assert(ran.stdout)
-    for _, task in ipairs(tasks) do task:cancel() end
+    for _, task in ipairs(tasks) do
+      task:cancel()
+    end
   end)
   return said
 end
@@ -334,6 +336,14 @@ local function past_head(conn: Net.Conn): integer
     local chunk = conn:read()
     if chunk == nil or chunk == false then return 0 end
     text = text .. chunk
+  end
+end
+
+--- Reads `conn` until its peer ends it.
+local function ended(conn: Net.Conn)
+  while true do
+    local chunk = conn:read()
+    if chunk == nil or chunk == false then return end
   end
 end
 
@@ -446,4 +456,110 @@ end
 ]])
   assert(said == "ab nil interrupted cd false nil interrupted", said)
   assert(heads == 1, tostring(heads))
+end
+
+--- A body whose Reader failed fails the request, though the server
+--- answered with a refusal; and a small body the server never took is no
+--- success, as a large one is not.
+local function test_an_answer_does_not_hide_a_body_that_did_not_go(tmp: string)
+  local said = against(tmp, function(conn: Net.Conn, n: integer)
+    if n == 1 then
+      local _ = past_head(conn)
+      assert(conn:write("HTTP/1.1 413 No\r\n\r\npart"))
+      -- Until the client ends it.
+      ended(conn)
+      return
+    end
+    assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"))
+  end, [[
+local Fs = require("cosmic.fs")
+local Http = require("cosmic.http")
+local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Stream = require("cosmic.stream")
+local class Broken is Stream.Reader
+  mut n: integer
+  skip?: function(Broken, n: integer): (true) | (nil, Failure)
+  function read(self, _?: integer): (string | false) | (nil, Failure)
+    self.n = self.n + 1
+    if self.n == 1 then return "abc" end
+    local _, _ = Clock.sleep(Clock.ms(200))
+    return nil, Failure.new("disk broke")
+  end
+  function close(self): (true) | (nil, Failure) return true end
+end
+return function(argv: {string}): integer
+  local via = Net.unix((argv[1] or ""))
+  Poll.run(function()
+    local body: Broken = { n = 0, skip = nil }
+    local a, broke = Http.request("POST", "http://files.test/", { timeout_ns = Clock.seconds(20), via = via, body = body })
+    local b, untaken = Http.request("POST", "http://files.test/", { timeout_ns = Clock.seconds(20), body = ("x"):rep(60000),
+      dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+        local conn, why = Net.connect(via)
+        if conn == nil then return nil, why end
+        -- The server closes first.
+        local _, _ = Clock.sleep(Clock.ms(300))
+        return conn
+      end })
+    local _, _ = Fs.put(Fs.stdout, table.concat({ tostring(a), tostring(broke), tostring(b), tostring(untaken) }, "|"))
+  end)
+  return 0
+end
+]])
+  assert(said == "nil|http: cannot read the request's body: disk broke|nil|" ..
+      "http: the connection to files.test port 80 failed: the server answered, and took only part of the request's body", said)
+end
+
+--- A signal that comes as the rest of a body goes leaves the response to
+--- read on; and a response opened in a run is read outside it as any
+--- other: a signal caught already refuses the read, and spoils nothing.
+local function test_a_signal_is_the_readers_wherever_the_request_was_sent(tmp: string)
+  local said = against(tmp, function(conn: Net.Conn, n: integer)
+    if n == 1 then
+      local head = conn:read()
+      assert(conn:write("HTTP/1.1 202 Accepted\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok"))
+      local pid = assert(math.tointeger(tonumber((tostring(head):match("^POST /(%d+) ")))))
+      assert(Clock.sleep(Clock.ms(500)))
+      assert(sys.kill(pid, sys.SIGINT))
+      assert(Clock.sleep(Clock.ms(300)))
+      ended(conn)
+      return
+    end
+    local _ = past_head(conn)
+    assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabcd"))
+    local _ = conn:read()
+  end, [[
+local Fs = require("cosmic.fs")
+local Http = require("cosmic.http")
+local Clock = require("cosmic.clock")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Signal = require("cosmic.signal")
+local sys = require("cosmic.sys")
+return function(argv: {string}): integer
+  local via = Net.unix((argv[1] or ""))
+  local got <close>: Http.Response = assert(Http.open("http://files.test/" .. tostring(sys.getpid()),
+    { timeout_ns = Clock.seconds(20), via = via, method = "POST", body = ("x"):rep(4 << 20) }))
+  local guard = assert(Signal.guard())
+  local first = got:read()
+  local none, why = got:read()
+  assert(guard:release())
+  local over = got:read()
+  local opened: Http.Response? = nil
+  Poll.run(function() opened = assert(Http.open("http://files.test/", { timeout_ns = Clock.seconds(20), via = via })) end)
+  local kept = assert(opened)
+  local second = assert(Signal.guard())
+  assert(sys.kill(sys.getpid(), sys.SIGINT))
+  local unread, refused = kept:read()
+  assert(second:release())
+  local text = kept:read()
+  local _, _ = kept:close()
+  local _, _ = Fs.put(Fs.stdout, table.concat({ tostring(first), tostring(none), tostring(why), tostring(over),
+    tostring(unread), tostring(refused), tostring(text) }, " "))
+  return 0
+end
+]])
+  assert(said == "ok nil interrupted false nil interrupted abcd", said)
 end

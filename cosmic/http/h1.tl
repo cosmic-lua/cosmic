@@ -3,7 +3,7 @@
 --- asks. [`cosmic.http.fetch`] opens the connections, follows the
 --- redirects and keeps the connections an exchange leaves whole.
 ---
---- The response is read by [`cosmic.http.message`], the one HTTP/1.1
+--- The response is read by [`cosmic.http.wire`], the one HTTP/1.1
 --- grammar. Every wait is the caller's own: no task runs for a response,
 --- but one that writes a body too large to write before reading.
 
@@ -211,8 +211,6 @@ local class Exchange is Stream.Reader
   mut status: integer
   --- Whether any byte of a response has come.
   mut answered: boolean
-  --- Whether the request was made in a task, where a signal ends nothing.
-  tasked: boolean
   --- The response allows another request on its connection.
   mut keep: boolean
   mut sending?: Sending
@@ -256,7 +254,10 @@ local class Exchange is Stream.Reader
         waited, why = task:join(meter:patience(now))
       end
       if self.state ~= "open" then return nil, Failure.new("http: the response is closed") end
-      if not waited and why!.kind ~= "timeout" then return nil, why! end
+      if not waited and why!.kind ~= "timeout" then
+        meter:leave()
+        return nil, why!
+      end
       now = Clock.monotonic_ns()
     end
     meter:leave()
@@ -306,16 +307,19 @@ local class Exchange is Stream.Reader
         meter:leave()
         return chunk
       end
-      if why.kind ~= "timeout" then
-        -- A server that refuses a request without reading its body and
-        -- closes resets the connection once its answer is read.
-        if why.kind ~= "cancelled" and self.status >= 400 and self.request.body ~= nil then
-          return false
-        end
-        return nil, why
-      end
+      if why.kind ~= "timeout" then return nil, why end
       now = Clock.monotonic_ns()
     end
+  end
+
+  --- Whether a read that failed for `why` may be the end of a refusal: a
+  --- server that answers a request without reading its body, and closes,
+  --- resets the connection once its answer is read. Not over TLS, which
+  --- says where the answer ends.
+  function refused(self, why: Failure): boolean
+    local body, sending = self.request.body, self.sending
+    return self.status >= 400 and body ~= nil and body ~= "" and why.kind ~= "timeout" and why.kind ~= "cancelled" and
+      (sending == nil or sending.trouble == nil) and self.conn:tls() == nil
   end
 
   --- The next step of the response but `more`.
@@ -325,7 +329,14 @@ local class Exchange is Stream.Reader
       self.at = step.next
       if step.step ~= "more" then return step end
       local chunk, why = self:fill()
-      if chunk == nil then return nil, why end
+      if chunk == nil then
+        if self:refused(why) then
+          self.ended = true
+          local last = self.steps:finish()
+          if last.step == "done" then return last end
+        end
+        return nil, why
+      end
       if chunk == false then
         self.ended = true
         return self.steps:finish()
@@ -385,7 +396,9 @@ local class Exchange is Stream.Reader
       error("http: read's max_bytes must be positive", 2)
     end
     if self.state == "closed" then return nil, Failure.new("http: the response is closed") end
-    if interrupted(self.tasked) then return nil, Failure.cancelled(Poll.INTERRUPTED) end
+    -- The reader may be a task where the caller that sent was none.
+    local tasked = Poll.in_task()
+    if interrupted(tasked) then return nil, Failure.cancelled(Poll.INTERRUPTED) end
     local piece = self.spare
     while piece == "" do
       if self.state == "failed" then return nil, self.failure! end
@@ -400,7 +413,7 @@ local class Exchange is Stream.Reader
       if step == nil then
         -- A signal ends the call, not the response: the caller is no task,
         -- and may read on.
-        if why.kind == "cancelled" and not self.tasked then return nil, why end
+        if why.kind == "cancelled" and not tasked then return nil, why end
         return nil, self:fail(why)
       end
       if step.step == "data" then
@@ -409,7 +422,10 @@ local class Exchange is Stream.Reader
         if sending ~= nil and not sending.whole and self.status // 100 == 2 then
           local gone, unsent = self:drain(sending)
           if self.state == "closed" then return nil, Failure.new("http: the response is closed") end
-          if not gone then return nil, self:fail(unsent) end
+          if not gone then
+            if unsent.kind == "cancelled" and not tasked then return nil, unsent end
+            return nil, self:fail(unsent)
+          end
         end
         self:settle()
       else
@@ -536,9 +552,9 @@ end
 
 --- Reads `e` to its final response's head, past each interim one, and
 --- returns it. Nil and why, the exchange failed.
-local function heard(e: Exchange, wrote: boolean): (H1.Answer) | (nil, Failure)
+local function heard(e: Exchange, wrote: boolean, tasked: boolean): (H1.Answer) | (nil, Failure)
   for _ = 0, MOST_INTERIM do
-    if interrupted(e.tasked) then return nil, e:fail(Failure.cancelled(Poll.INTERRUPTED)) end
+    if interrupted(tasked) then return nil, e:fail(Failure.cancelled(Poll.INTERRUPTED)) end
     local step, why = e:step()
     if step == nil then return nil, e:fail(why) end
     local response = if step.step == "head" then e.steps:message() else nil end
@@ -584,7 +600,8 @@ end
 --- Sends `request` over `conn` and reads the final response's head. Nil
 --- and why otherwise, the connection closed, and whether it ended with
 --- no byte of a response: a kept connection the server closed as the
---- request went. In a task of [`Poll.run`].
+--- request went. A caller that is no task holds its thread, and a signal
+--- its guard caught ends the call.
 function H1.send(conn: Net.Conn, request: H1.Request): (H1.Answer) | (nil, Failure, boolean)
   local body = request.body
   local fields = request.fields
@@ -606,7 +623,7 @@ function H1.send(conn: Net.Conn, request: H1.Request): (H1.Answer) | (nil, Failu
   local meter: Meter = { limits = request.limits, moved = 0, since = now, before = 0, slow_ns = 0, left = now }
   local e: Exchange = {
     conn = conn, request = request, meter = meter,
-    steps = steps_for(request.method), chunk = "", at = 1, spare = "", ended = false, status = 0, answered = false, keep = false, tasked = tasked,
+    steps = steps_for(request.method), chunk = "", at = 1, spare = "", ended = false, status = 0, answered = false, keep = false,
     sending = nil, state = "open", failure = nil, skip = nil,
   }
   local opening <close>: Opening = { exchange = e }
@@ -632,6 +649,9 @@ function H1.send(conn: Net.Conn, request: H1.Request): (H1.Answer) | (nil, Failu
     if unsent.kind == "timeout" or unsent.kind == "cancelled" then
       return nil, e:fail(unsent), false
     end
+    if body ~= nil and body ~= "" then
+      e.sending = { text = nil, at = 1, whole = false, ended = true, over = false, asking = false }
+    end
   elseif body ~= nil and first == nil then
     local by_turns: string? = if body is string and not tasked then body else nil end
     local sending: Sending = { text = by_turns, at = 1, whole = false, ended = false, over = false, asking = false }
@@ -642,7 +662,7 @@ function H1.send(conn: Net.Conn, request: H1.Request): (H1.Answer) | (nil, Failu
       sending.task = Poll.spawn(function() send_body(conn, meter, body, request.length, sending) end)
     end
   end
-  local answer, why = heard(e, wrote == true)
+  local answer, why = heard(e, wrote == true, tasked)
   if answer == nil then
     return nil, why, not e.answered and why.kind ~= "timeout" and why.kind ~= "cancelled"
   end

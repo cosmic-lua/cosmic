@@ -1,13 +1,13 @@
 --- Internal: the requests of [`cosmic.http`] that go with no curl: those
 --- where [`Http.Options.version`] is "2", and those with
---- [`Http.Options.dial`]. Each hop of a request goes over a
---- [`cosmic.net`] connection, TLS by [`cosmic.tls`] for https: HTTP/2,
---- chosen by ALPN for https and from the first byte ("prior knowledge",
---- h2c) for http, through the [`cosmic.http.h2`] client; or HTTP/1.1
---- over what `dial` returns, through [`cosmic.http.h1`].
+--- [`Http.Options.dial`], [`Http.Options.via`] or a script. Each hop of a
+--- request goes over a [`cosmic.net`] connection, TLS by [`cosmic.tls`]
+--- for https: HTTP/2, chosen by ALPN for https and from the first byte
+--- ("prior knowledge", h2c) for http, through the [`cosmic.http.h2`]
+--- client; or HTTP/1.1, through [`cosmic.http.h1`].
 ---
 --- An HTTP/1.1 connection whose response is read to its end is kept for
---- a later request with the same `dial`, origin and TLS options. An
+--- a later request with the same `dial` or `via`, origin and TLS options. An
 --- HTTP/2 one closes with its response: no pool yet, so two requests to
 --- one server are two handshakes. [`cosmic.http`] loads this module only
 --- for such a request, so that a program that does without does not load
@@ -758,7 +758,8 @@ end
 
 --- Sends `method` to `url` (already escaped) and waits for the final
 --- response's headers, following redirects as `opts` allows. Over
---- HTTP/2 or `opts.dial` it runs in a task of [`Poll.run`].
+--- HTTP/2 or `opts.dial` it runs in a task of [`Poll.run`]; over `opts.via`
+--- or `opts.script` anywhere.
 function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.Options): (Fetch.Opened) | (nil, Failure)
   local h1 = opts.dial ~= nil or opts.via ~= nil or opts.script ~= nil
   if not h1 and not Poll.in_task() then
