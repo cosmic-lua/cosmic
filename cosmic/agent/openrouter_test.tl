@@ -449,6 +449,46 @@ local function test_a_summary_that_spends_the_budget_is_kept_by_one_reply()
   assert(#sent == 4)
 end
 
+local function test_a_failed_summary_that_spends_the_budget_ends_the_turn()
+  local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("cut", 900, "length") }, 64000)
+  assert(s:prompt("first question"))
+  s.budget = { cost = 0.005 }
+  local ok, why = s:prompt("second question")
+  assert(not ok and has(why, Agent.BUDGET_SPENT) and s.spent, why)
+  -- The whole conversation is not sent once more.
+  assert(#sent == 2, tostring(#sent))
+end
+
+local function test_a_request_that_fails_after_a_summary_spent_the_budget_ends_the_turn()
+  local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900), "400 {}" },
+    64000)
+  assert(s:prompt("first question"))
+  s.budget = { cost = 0.005 }
+  local ok, why = s:prompt("second question")
+  assert(not ok and has(why, Agent.BUDGET_SPENT) and has(why, "400") and s.spent, why)
+  -- It is not resumed, which would pay for the summary again.
+  assert(#sent == 3 and not s:unfinished())
+  -- One that fails where the summary left some of the budget is resumed as any other is.
+  local left, left_sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900),
+    "400 {}" }, 64000)
+  assert(left:prompt("first question"))
+  left.budget = { turns = 1 }
+  local left_ok, left_why = left:prompt("second question")
+  assert(not left_ok and has(left_why, "400") and not has(left_why, Agent.BUDGET_SPENT), left_why)
+  assert(#left_sent == 3 and not left.spent and left:unfinished())
+end
+
+local function test_a_summary_of_little_but_the_last_one_is_not_asked_for()
+  -- Each request reads past the limit, and the step the summary left out is a few words.
+  local s, sent = session_on({ streamed_text("first answer", 19300), streamed_text("the summary", 900),
+    streamed_call("a", 19300), streamed_text("done", 19400) }, 32000, { agent_fixture.SAY })
+  assert(s:prompt("first question"))
+  local ok, why = s:prompt("second question")
+  assert(ok, why)
+  assert(#sent == 4 and has(messages_sent(sent, 2), "replaced by your summary") and
+      not has(messages_sent(sent, 4), "replaced by your summary"))
+end
+
 local function test_a_session_gone_on_with_is_summed_up_by_its_size()
   local s, sent = session_on({ streamed_text("the summary", 900), streamed_text("answer", 400) }, 64000, nil,
     agent_fixture.history(10, 12000))
