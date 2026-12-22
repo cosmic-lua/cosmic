@@ -757,8 +757,9 @@ local function lands_in_any(run: Run, call: Ast.Node, given: Ast.Node): boolean,
   return false, nil
 end
 
---- Whether a type written elsewhere says what the place `n` is put in holds. None does where `n` is called on the spot,
---- where an `any` parameter takes it, or where a `local` with no type written binds it, alone or in a table.
+--- Whether `n` is put in a place whose type is declared elsewhere. It is not where `n` is called on the spot, where an `any`
+--- parameter takes it, or where a `local` with no type written binds it, alone or in a table. A field that a statement
+--- stores into counts as declared, also where the table is of such a `local`.
 -- TODO: tell a parameter typed by a type parameter (`id(function() ... end)`, `ipairs({ ... })`), which declares no failure
 -- of its own, once [`Checked.callees`] keeps the generic function a call took beside the instance of it.
 local function in_typed_place(run: Run, n: Ast.Node): boolean
@@ -949,7 +950,7 @@ local function takes_failure(t: Types.Type?): boolean
   return is_failure_record(t)
 end
 
---- Whether `n` is only tested, and its value goes nowhere: it is a condition, the left of an `and`, or an operand of
+--- Whether `n` is only tested: it is a condition, the left of an `and`, or an operand of
 --- `not`, of `is`, or of a comparison with `nil`, itself or through what hands its value on ([`taker`]).
 local function is_tested(run: Run, n: Ast.Node): boolean
   local above, at = taker(run, n)
