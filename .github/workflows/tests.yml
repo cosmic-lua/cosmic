@@ -9,53 +9,35 @@
   # takes the whole daily run's time for each try. Every test runs, whatever
   # verdict stands, and it saves none, nor any cache.
   "on": {
-    workflow_dispatch: {
-      inputs: {
-        platform: {
-          description: "The platform to test on",
-          type: "choice",
-          options: ["linux-x86_64", "linux-aarch64", "alpine-x86_64", "macos-aarch64"],
-          required: true,
-        },
-        tests: {
-          description: "The test files, or what else `cosmic test` takes, with spaces between",
-          type: "string",
-          required: true,
-        },
-      },
-    },
+    push: {branches: ["claude/project-thread-7p9zom-probe-tests"]},
   },
 
   permissions: {contents: "read"},
 
   # A newer try of a branch on a platform replaces the one before: macOS runners are few.
-  concurrency: {
-    group: "tests-${{ inputs.platform }}-${{ github.ref }}",
-    "cancel-in-progress": true,
-  },
-
   jobs: {
     # What each platform is, is ci/jobs.tl's; internal/build/workflows_test.tl
     # holds the two alike.
     tests: {
-      name: "${{ inputs.platform }}",
-      "runs-on": "${{ inputs.platform == 'macos-aarch64' && 'macos-15' || inputs.platform == 'linux-aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}",
+      strategy: {"fail-fast": false, matrix: {platform: ["linux-x86_64", "linux-aarch64", "alpine-x86_64", "macos-aarch64"]}},
+      name: "${{ matrix.platform }}",
+      "runs-on": "${{ matrix.platform == 'macos-aarch64' && 'macos-15' || matrix.platform == 'linux-aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}",
       # packages: to pull the Linux legs' images from GHCR.
       permissions: {contents: "read", packages: "read"},
       "timeout-minutes": 40,
       defaults: {
-        run: {"working-directory": "ci", shell: "${{ inputs.platform != 'macos-aarch64' && 'leg-shell {0}' || 'sh' }}"},
+        run: {"working-directory": "ci", shell: "${{ matrix.platform != 'macos-aarch64' && 'leg-shell {0}' || 'sh' }}"},
       },
       env: {
-        COSMIC_WORKER: "${{ inputs.platform }}",
-        TARGET: "${{ inputs.platform == 'macos-aarch64' && 'aarch64-macos' || inputs.platform == 'linux-aarch64' && 'aarch64-linux-musl' || 'x86_64-linux-musl' }}",
+        COSMIC_WORKER: "${{ matrix.platform }}",
+        TARGET: "${{ matrix.platform == 'macos-aarch64' && 'aarch64-macos' || matrix.platform == 'linux-aarch64' && 'aarch64-linux-musl' || 'x86_64-linux-musl' }}",
         # As ci.yml's: a Linux leg fails where a test's sandbox does not hold.
-        COSMIC_CI_REQUIRE_SANDBOX: "${{ inputs.platform != 'macos-aarch64' && '1' || '0' }}",
-        COSMIC_CI_DECLARED_KEYS: "${{ inputs.platform != 'macos-aarch64' && '0' || '1' }}",
+        COSMIC_CI_REQUIRE_SANDBOX: "${{ matrix.platform != 'macos-aarch64' && '1' || '0' }}",
+        COSMIC_CI_DECLARED_KEYS: "${{ matrix.platform != 'macos-aarch64' && '0' || '1' }}",
         # As ci.yml's: the vendor libraries from source.
         COSMIC_VENDOR_LIBS: "0",
         # Read by the driver and never part of a script.
-        COSMIC_CI_TEST_WORDS: "${{ inputs.tests }}",
+        COSMIC_CI_TEST_WORDS: "cosmic/net_test.tl",
       },
       steps: [
         {
@@ -68,9 +50,9 @@
           name: "set up the leg",
           uses: "./.github/actions/leg-setup",
           with: {
-            leg: "${{ inputs.platform }}",
-            image: "${{ inputs.platform == 'alpine-x86_64' && 'ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72' || inputs.platform != 'macos-aarch64' && 'ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a' || '' }}",
-            shell: "${{ inputs.platform != 'macos-aarch64' && 'leg-shell {0}' || 'sh' }}",
+            leg: "${{ matrix.platform }}",
+            image: "${{ matrix.platform == 'alpine-x86_64' && 'ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72' || matrix.platform != 'macos-aarch64' && 'ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a' || '' }}",
+            shell: "${{ matrix.platform != 'macos-aarch64' && 'leg-shell {0}' || 'sh' }}",
           },
         },
         {
@@ -78,15 +60,15 @@
           uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/build-cache",
-            key: "compiles-${{ inputs.platform }}-",
-            "restore-keys": "compiles-${{ inputs.platform }}-\n",
+            key: "compiles-${{ matrix.platform }}-",
+            "restore-keys": "compiles-${{ matrix.platform }}-\n",
           },
         },
         {name: "build and boot", run: "cosmic-ci platform boot"},
         {name: "run the tests", run: "cosmic-ci platform named-suite"},
         {
           name: "remove the leg's container",
-          if: "always() && inputs.platform != 'macos-aarch64'",
+          if: "always() && matrix.platform != 'macos-aarch64'",
           "working-directory": "/",
           shell: "sh",
           run: "docker rm -f cosmic-leg || :",
