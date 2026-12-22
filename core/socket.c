@@ -1056,39 +1056,44 @@ static bool proc_address (const char *hex, unsigned char out[16]) {
 }
 
 /* What one of the kernel's tables says of a connection's far end: the
- * owner of its own socket, and of the listener that would accept it. */
+ * owner and inode of its own socket, and the owner of the listeners that
+ * may have accepted it. */
 struct proc_found {
   bool connected;
   uid_t connected_uid;
-  /* The connection has no inode: it waits for its listener to accept it. */
-  bool waiting;
-  /* How near the listener's address is to the far end's
-   * ([`listener_rank`]): 0 for no listener. */
-  int listener;
+  /* 0 for a connection its listener has yet to accept. */
+  unsigned long inode;
+  bool listener;
   uid_t listener_uid;
+  /* Listeners of more than one user: each may be bound to a device of
+   * its own, which the table does not say. */
+  bool disputed;
 };
 
-/* How near a listener at `at` is to a connection whose own end is
- * `there`: 3 at the very address, 2 at the wildcard of its family, 1 at
- * the IPv6 wildcard for an IPv4 end, 0 where it accepts no such
- * connection. An IPv4 wildcard accepts none at an IPv6 address: another
- * user may listen at that port there. */
-static int listener_rank (const unsigned char at[16], const unsigned char there[16]) {
+/* Whether a listener at `at` may accept a connection whose own end is
+ * `there`: at the very address, or at a wildcard that covers it. The
+ * IPv4 wildcard covers no IPv6 address: another user may listen at that
+ * port there. */
+static bool may_accept (const unsigned char at[16], const unsigned char there[16]) {
   static const unsigned char any4[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0 };
   static const unsigned char any6[16] = { 0 };
-  bool ipv4 = memcmp(there, any4, 12) == 0;
-  if (memcmp(at, there, 16) == 0) return 3;
-  if (memcmp(at, any6, 16) == 0) return ipv4 ? 1 : 2;
-  return ipv4 && memcmp(at, any4, 16) == 0 ? 2 : 0;
+  if (memcmp(at, there, 16) == 0 || memcmp(at, any6, 16) == 0) return true;
+  return memcmp(at, any4, 16) == 0 && memcmp(there, any4, 12) == 0;
 }
 
 /* The states of /proc/net/tcp, as Linux's net/tcp_states.h numbers them,
- * that tell a listener, and a connection no process holds yet from one no
- * process holds any more. */
-enum { PROC_ESTABLISHED = 1, PROC_SYN_RECV = 3, PROC_CLOSE_WAIT = 8, PROC_LISTEN = 10 };
+ * that tell a listener, one not connected yet, and a connection no process
+ * holds yet from one no process holds any more. */
+enum {
+  PROC_ESTABLISHED = 1,
+  PROC_SYN_SENT = 2,
+  PROC_SYN_RECV = 3,
+  PROC_CLOSE_WAIT = 8,
+  PROC_LISTEN = 10
+};
 
 /* Reads `path` (/proc/self/net/tcp or tcp6) for the socket whose own end
- * is `there` and whose far end is `here`, and the listener at `there`,
+ * is `there` and whose far end is `here`, and the listeners at `there`,
  * into `found`: 0, or why the table could not be read. */
 static int proc_owner (const char *path, const unsigned char there[16], uint16_t there_port,
                        const unsigned char here[16], uint16_t here_port, struct proc_found *found) {
@@ -1122,9 +1127,9 @@ static int proc_owner (const char *path, const unsigned char there[16], uint16_t
     if (local_port != ntohs(there_port)) continue;
     if (state == PROC_LISTEN) {
       /* A listener always has its socket, and so its owner. */
-      int rank = listener_rank(local_bytes, there);
-      if (rank > found->listener) {
-        found->listener = rank;
+      if (may_accept(local_bytes, there)) {
+        if (found->listener && found->listener_uid != (uid_t)owner) found->disputed = true;
+        found->listener = true;
         found->listener_uid = (uid_t)owner;
       }
       continue;
@@ -1136,11 +1141,11 @@ static int proc_owner (const char *path, const unsigned char there[16], uint16_t
     if (inode == 0 && state != PROC_ESTABLISHED && state != PROC_SYN_RECV &&
         state != PROC_CLOSE_WAIT)
       continue;
-    if (remote_port != ntohs(here_port)) continue;
+    if (state == PROC_SYN_SENT || remote_port != ntohs(here_port)) continue;
     if (memcmp(local_bytes, there, 16) != 0 || memcmp(remote_bytes, here, 16) != 0) continue;
     found->connected = true;
     found->connected_uid = (uid_t)owner;
-    found->waiting = inode == 0;
+    found->inode = inode;
   }
   fclose(table);
   return 0;
@@ -1148,32 +1153,39 @@ static int proc_owner (const char *path, const unsigned char there[16], uint16_t
 
 /* The owner of the TCP socket whose own end is `there` and whose far end
  * is `here`, from the kernel's tables. A connection and its listener are
- * of one family, so each table is judged alone. */
+ * of one family, so each table is judged alone.
+ *
+ * Root is believed only where two readings in a row agree. A row's state
+ * is read before its owner and inode, so one of a socket closed as the
+ * row was made can name root in a live connection's state, but only
+ * once: the socket's state had moved on by then. */
 static int proc_peer (const unsigned char there[16], uint16_t there_port, const unsigned char here[16],
                       uint16_t here_port, uid_t *uid) {
   static const char *const tables[] = { "/proc/self/net/tcp", "/proc/self/net/tcp6" };
   for (size_t at = 0; at < sizeof tables / sizeof tables[0]; at++) {
-    struct proc_found found;
-    /* A row that names root, or no inode, may be of a socket closed as
-     * the row was made: its state is read first, and its owner and inode
-     * after. Its state had moved on by then, so a second reading tells it
-     * from root's own, and from one not yet accepted. */
-    for (int reading = 0; reading < 2; reading++) {
+    struct proc_found found, before;
+    memset(&before, 0, sizeof before);
+    /* A connection accepted between two readings takes a third. */
+    for (int reading = 0; reading < 4; reading++) {
       memset(&found, 0, sizeof found);
       int failed = proc_owner(tables[at], there, there_port, here, here_port, &found);
       if (failed != 0) return failed;
-      if (!found.connected || (found.connected_uid != 0 && !found.waiting)) break;
+      if (!found.connected) break;
+      if (found.connected_uid != 0) {
+        *uid = found.connected_uid;
+        return 0;
+      }
+      if (before.connected && before.inode == found.inode) {
+        /* Before Linux 6.17 the table names a socket's inode owner: root
+         * (0) for one not yet accepted, which has none, and the accepting
+         * process's user once it is. The listener's owner is right on
+         * every kernel, and stands where the connection's says root. */
+        if (found.disputed || (found.inode == 0 && !found.listener)) break;
+        *uid = found.listener ? found.listener_uid : 0;
+        return 0;
+      }
+      before = found;
     }
-    if (!found.connected) continue;
-    /* Only a listener tells whose a connection not yet accepted is. */
-    if (found.waiting && found.listener == 0) continue;
-    /* Before Linux 6.16 the table names a socket's inode owner: root (0)
-     * for one not yet accepted, which has none, and the accepting process's
-     * user once it is. The listener's owner is right on every kernel, and
-     * stands where the connection's says root; a connection accepted by
-     * another user is that user's. */
-    *uid = found.connected_uid != 0 || found.listener == 0 ? found.connected_uid : found.listener_uid;
-    return 0;
   }
   return ESRCH;
 }
