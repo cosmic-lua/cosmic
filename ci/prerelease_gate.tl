@@ -26,6 +26,8 @@
 --- latest release. Such a run is skipped, not failed: it writes no
 --- outputs, so `publish` does not start, and says so in a warning, as
 --- a run `sweep` named before a newer commit was published is no fault.
+--- `publish` checks this again just before it un-drafts, and leaves the
+--- draft where a newer commit was published meanwhile.
 ---
 --- It reads REPOSITORY, RUN_ID, HEAD_SHA and GITHUB_OUTPUT from its
 --- environment, with the client GH_TOKEN makes. A missing input, a

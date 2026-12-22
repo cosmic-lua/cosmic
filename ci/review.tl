@@ -38,7 +38,12 @@
 --- same for the CI legs).
 ---
 --- `driver.tl review-rehearse` is the same review up to the model, for
---- review-rehearsal.yml on a pull request that changes what starts it.
+--- review-rehearsal.yml on a pull request that changes what starts it. It
+--- makes one fix as REVIEW_USER and runs the review with no Claude credential
+--- and a stand-in for GitHub's token, and passes where the agent, started with
+--- the review's own options, stopped for want of a credential, its user could
+--- read the token and the fix was packed. The trade for a Claude token, and
+--- what follows it, are not rehearsed.
 ---
 --- A SIGHUP, SIGINT or SIGTERM (the job cancelled) ends the agent, and this exits as a
 --- shell does for a command the signal ended.

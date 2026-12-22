@@ -38,7 +38,9 @@ that names only them keeps working as cosmic changes; the other tables of
 - `coverage` holds one row per executable line of the project, for each of
   the latest few runs:
   - `ran_at_ns`: when that run started. The latest run's rows are those
-    with `ran_at_ns = (SELECT max(ran_at_ns) FROM coverage)`.
+    with `ran_at_ns = (SELECT max(ran_at_ns) FROM coverage)`. A run that
+    ran no test and reached the same lines as the run before adds no rows:
+    the rows there are its own too.
   - `path`: the module, by module name (`tally`).
   - `line`: the line number in the module's file.
   - `hit`: 1 where a test ran the line, else 0.
