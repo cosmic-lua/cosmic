@@ -14,8 +14,8 @@
 --- the case of ASCII letters are the same name to DNS, and comparing them is the caller's.
 ---
 --- A record of the internet class holds the data of its type in a field: `address` for A and AAAA, `target` for
---- NS, CNAME and PTR, and `mx`, `txt`, `srv`, `soa` and `caa`. A record of another type or class has `rdata` alone, the
---- bytes of its data. [`Dns.attributes`] reads the strings of a TXT record as the keys and values of DNS-SD.
+--- NS, CNAME and PTR, `svcb` for SVCB and HTTPS, and `mx`, `txt`, `srv`, `soa` and `caa`. A record of another type or
+--- class has `rdata` alone, the bytes of its data. [`Dns.attributes`] reads the strings of a TXT record as the keys and values of DNS-SD.
 ---
 --- [`Dns.decode`] takes bytes from anywhere. It never raises and reads no byte outside the message. A compression
 --- pointer leads only to an earlier place than the labels before it, past the header, and a name follows 127 of
@@ -82,6 +82,39 @@ local record Dns
     value: string
   end
 
+  --- The data of an SVCB or HTTPS record (RFC 9460): where a service is reached, and the params of a connection to
+  --- it. A param the record does not have is nil. [`Dns.decode`] holds each param to its shape and no two of them
+  --- to each other: a client must itself leave out a record that has `no_default_alpn` with no `alpn`, or that lists
+  --- in `mandatory` a param it does not have or the client does not know.
+  record Svcb
+    --- The priority of the endpoint, from 0 to 65535; the lowest is tried first. 0 makes the record an alias: the
+    --- service is found at `target`, and the params mean nothing. [`Dns.decode`] holds them to their shape all the
+    --- same.
+    priority: integer
+    --- The name of the endpoint's host. `.` is the name the record is about, or in an alias says that there is no
+    --- such service.
+    target: string
+    --- The keys of the params a client must know to use the record, each from 1 to 65535 and over the one before.
+    mandatory?: {integer}
+    --- The protocols the endpoint speaks beside the service's default ones, as the names TLS negotiates them by, such
+    --- as `h2` and `h3`: one or more, each of 1 to 255 bytes.
+    alpn?: {string}
+    --- Whether the endpoint does not speak the default protocols (HTTP/1.1, for HTTPS): it speaks those of `alpn`
+    --- alone. [`Dns.decode`] sets it, and nil is written as false is.
+    no_default_alpn?: boolean
+    --- The port of the endpoint, from 0 to 65535, where it is not the service's own.
+    port?: integer
+    --- One or more IPv4 addresses of the endpoint, to use until its A records are known.
+    ipv4hint?: {string}
+    --- The configurations of Encrypted ClientHello: the bytes of a TLS ECHConfigList, one or more, which are not read
+    --- here.
+    ech?: string
+    --- One or more IPv6 addresses of the endpoint, to use until its AAAA records are known.
+    ipv6hint?: {string}
+    --- The bytes of each other param by its key, from 7 to 65535; nil where there is none.
+    others?: {integer: string}
+  end
+
   --- One question of a message.
   record Question
     --- The name asked about.
@@ -133,6 +166,8 @@ local record Dns
     soa?: Dns.Soa
     --- The data of a CAA record.
     caa?: Dns.Caa
+    --- The data of an SVCB or HTTPS record.
+    svcb?: Dns.Svcb
   end
 
   --- A whole message. The header's reserved bit is read as nothing and written as 0.
@@ -186,6 +221,10 @@ local record Dns
   AAAA: integer
   --- The type of the host and port of a service (RFC 2782).
   SRV: integer
+  --- The type of an endpoint of a service and the params to reach it by (RFC 9460).
+  SVCB: integer
+  --- The type of an endpoint of an `https` or `http` origin, with the data of an SVCB record (RFC 9460).
+  HTTPS: integer
   --- The type a question asks every record with.
   ANY: integer
   --- The type of a property of the certificate authorities that may issue for a name (RFC 8659).
@@ -203,6 +242,8 @@ Dns.MX = 15
 Dns.TXT = 16
 Dns.AAAA = 28
 Dns.SRV = 33
+Dns.SVCB = 64
+Dns.HTTPS = 65
 Dns.ANY = 255
 Dns.CAA = 257
 Dns.IN = 1
@@ -515,6 +556,7 @@ local record Typed
   srv?: Dns.Srv
   soa?: Dns.Soa
   caa?: Dns.Caa
+  svcb?: Dns.Svcb
 end
 
 --- `typed` where the cursor stands at `stop`, the end of the record's data, or nil and why.
@@ -523,6 +565,120 @@ local function ended(cursor: Cursor, stop: integer, typed: Typed): (Typed) | (ni
     return nil, Failure.new("dns: the data of a record is not the length the record gives")
   end
   return typed
+end
+
+--- The keys of the params of an SVCB record that have a field.
+local MANDATORY <const> = 0
+local ALPN <const> = 1
+local NO_DEFAULT_ALPN <const> = 2
+local PORT <const> = 3
+local IPV4HINT <const> = 4
+local ECH <const> = 5
+local IPV6HINT <const> = 6
+
+--- Why a param of an SVCB record is refused, by its name.
+local function misshapen(param: string): Failure
+  return Failure.new(("dns: the %s of an SVCB or HTTPS record is not of its shape"):format(param))
+end
+
+--- The keys in the value `bytes` of a `mandatory` param, or nil where it is not one: each is over the one before,
+--- and none is the param's own.
+local function read_mandatory(bytes: string): {integer}?
+  if bytes == "" or #bytes % 2 ~= 0 then return nil end
+  local keys: mut {integer} = {}
+  local last = MANDATORY
+  for at = 1, #bytes, 2 do
+    local key = u16(bytes, at)
+    if key <= last then return nil end
+    keys[#keys + 1] = key
+    last = key
+  end
+  return keys
+end
+
+--- The protocols in the value `bytes` of an `alpn` param, or nil where it is not one.
+local function read_alpn(bytes: string): {string}?
+  if bytes == "" then return nil end
+  local names: mut {string} = {}
+  local pos = 1
+  while pos <= #bytes do
+    local size = String.byte_at(bytes, pos)
+    if size == 0 or pos + size > #bytes then return nil end
+    local name = bytes:sub(pos + 1, pos + size)
+    names[#names + 1] = name
+    pos = pos + 1 + size
+  end
+  return names
+end
+
+--- The addresses of `size` bytes each in the value `bytes` of a hint, or nil where it is not one.
+local function read_hint(bytes: string, size: integer): {string}?
+  if bytes == "" or #bytes % size ~= 0 then return nil end
+  local addresses: mut {string} = {}
+  for at = 1, #bytes, size do
+    local address = bytes:sub(at, at + size - 1)
+    addresses[#addresses + 1] = if size == 4 then ipv4_text(address) else ipv6_text(address) end
+  end
+  return addresses
+end
+
+--- The data of an SVCB or HTTPS record from the cursor to `stop`, or nil and why. The cursor moves past the data.
+local function read_svcb(cursor: Cursor, stop: integer): (Dns.Svcb) | (nil, Failure)
+  local data, start = cursor.data, cursor.pos
+  if stop - start < 3 then
+    return nil, Failure.new("dns: an SVCB or HTTPS record is shorter than its priority and a name")
+  end
+  cursor.pos = start + 2
+  local target, why = read_name(cursor)
+  if target == nil then return nil, why end
+  local pos = cursor.pos
+  local values: mut {integer: string} = {}
+  local others: mut {integer: string} = {}
+  local last = -1
+  while pos < stop do
+    local size = if pos + 4 <= stop then u16(data, pos + 2) else stop end
+    if pos + 4 + size > stop then
+      return nil, Failure.new("dns: a param runs past the end of its SVCB or HTTPS record")
+    end
+    local key = u16(data, pos)
+    if key <= last then
+      return nil, Failure.new("dns: the params of an SVCB or HTTPS record are not in the order of their keys")
+    end
+    local value = data:sub(pos + 4, pos + 3 + size)
+    if key > IPV6HINT then
+      others[key] = value
+    else
+      values[key] = value
+    end
+    last = key
+    pos = pos + 4 + size
+  end
+  cursor.pos = pos
+  local keys, names, none, port = values[MANDATORY], values[ALPN], values[NO_DEFAULT_ALPN], values[PORT]
+  local hint4, hint6 = values[IPV4HINT], values[IPV6HINT]
+  local mandatory = if keys ~= nil then read_mandatory(keys) else nil end
+  if keys ~= nil and mandatory == nil then return nil, misshapen("mandatory") end
+  local alpn = if names ~= nil then read_alpn(names) else nil end
+  if names ~= nil and alpn == nil then return nil, misshapen("alpn") end
+  if none ~= nil and none ~= "" then return nil, misshapen("no_default_alpn") end
+  if port ~= nil and #port ~= 2 then return nil, misshapen("port") end
+  if values[ECH] == "" then return nil, misshapen("ech") end
+  local ipv4hint = if hint4 ~= nil then read_hint(hint4, 4) else nil end
+  if hint4 ~= nil and ipv4hint == nil then return nil, misshapen("ipv4hint") end
+  local ipv6hint = if hint6 ~= nil then read_hint(hint6, 16) else nil end
+  if hint6 ~= nil and ipv6hint == nil then return nil, misshapen("ipv6hint") end
+  return {
+    priority = u16(data, start),
+    target = target,
+    mandatory = mandatory,
+    alpn = alpn,
+    no_default_alpn = none ~= nil,
+    port = if port ~= nil then u16(port, 1) else nil end,
+    ipv4hint = ipv4hint,
+    ech = values[ECH],
+    ipv6hint = ipv6hint,
+    others = if next(others) ~= nil then others else nil end,
+  }
 end
 
 --- The `length` bytes of data at the cursor, which the message holds, read as the type `type` of the internet
@@ -617,6 +773,11 @@ local function read_typed(cursor: Cursor, rtype: integer, length: integer): (Typ
       },
     }
   end
+  if rtype == Dns.SVCB or rtype == Dns.HTTPS then
+    local svcb, why = read_svcb(cursor, stop)
+    if svcb == nil then return nil, why end
+    return ended(cursor, stop, { svcb = svcb })
+  end
   cursor.pos = stop
   return {}
 end
@@ -663,6 +824,7 @@ local function read_records(cursor: Cursor, count: integer): ({Dns.Record}) | (n
       srv = typed.srv,
       soa = typed.soa,
       caa = typed.caa,
+      svcb = typed.svcb,
     }
     out[#out + 1] = record
   end
@@ -757,12 +919,95 @@ local function raw_rdata(record: Dns.Record): (string) | (nil, Failure)
   return rdata
 end
 
+--- The value of a hint that gives `addresses`, each of `size` bytes, or nil where there is none or one is no such
+--- address.
+local function hint_bytes(addresses: {string}, size: integer): string?
+  local parts: mut {string} = {}
+  for i, address in ipairs(addresses) do
+    local bytes = address_bytes(address, size)
+    if bytes == nil then return nil end
+    parts[i] = bytes
+  end
+  if #parts == 0 then return nil end
+  return table.concat(parts)
+end
+
+--- `svcb` on the wire, its params in the order of their keys, or nil and why.
+local function wire_svcb(svcb: Dns.Svcb): (string) | (nil, Failure)
+  if not fits(svcb.priority, 16) then
+    return nil, Failure.new("dns: the priority of an SVCB or HTTPS record is not 0 to 65535")
+  end
+  local target, why = wire_name(svcb.target)
+  if target == nil then return nil, why end
+  local parts: mut {string} = { b16(svcb.priority) .. target }
+  local function param(key: integer, value: string)
+    local bytes = b16(key) .. b16(#value) .. value
+    parts[#parts + 1] = bytes
+  end
+  local mandatory, alpn, port = svcb.mandatory, svcb.alpn, svcb.port
+  local ipv4hint, ech, ipv6hint, others = svcb.ipv4hint, svcb.ech, svcb.ipv6hint, svcb.others
+  if mandatory ~= nil then
+    local keys: mut {string} = {}
+    local last = MANDATORY
+    for _, key in ipairs(mandatory) do
+      if not fits(key, 16) or key <= last then return nil, misshapen("mandatory") end
+      local bytes = b16(key)
+      keys[#keys + 1] = bytes
+      last = key
+    end
+    if #keys == 0 then return nil, misshapen("mandatory") end
+    param(MANDATORY, table.concat(keys))
+  end
+  if alpn ~= nil then
+    local names: mut {string} = {}
+    for i, name in ipairs(alpn) do
+      if #name < 1 or #name > 255 then return nil, misshapen("alpn") end
+      names[i] = string.char(#name) .. name
+    end
+    if #names == 0 then return nil, misshapen("alpn") end
+    param(ALPN, table.concat(names))
+  end
+  if svcb.no_default_alpn == true then param(NO_DEFAULT_ALPN, "") end
+  if port ~= nil then
+    if not fits(port, 16) then return nil, misshapen("port") end
+    param(PORT, b16(port))
+  end
+  if ipv4hint ~= nil then
+    local bytes = hint_bytes(ipv4hint, 4)
+    if bytes == nil then return nil, misshapen("ipv4hint") end
+    param(IPV4HINT, bytes)
+  end
+  if ech ~= nil then
+    if ech == "" then return nil, misshapen("ech") end
+    param(ECH, ech)
+  end
+  if ipv6hint ~= nil then
+    local bytes = hint_bytes(ipv6hint, 16)
+    if bytes == nil then return nil, misshapen("ipv6hint") end
+    param(IPV6HINT, bytes)
+  end
+  if others ~= nil then
+    local keys: mut {integer} = {}
+    for key in pairs(others) do
+      if not fits(key, 16) or key <= IPV6HINT then
+        return nil, Failure.new(("dns: the key %d of another param of an SVCB or HTTPS record is not 7 to 65535"):format(key))
+      end
+      keys[#keys + 1] = key
+    end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+      param(key, others[key] or "")
+    end
+  end
+  return table.concat(parts)
+end
+
 --- The data of `record` on the wire: that of the field of its type where it is of the internet class and has
 --- the field, else its `rdata`; or nil and why.
 local function rdata_of(record: Dns.Record): (string) | (nil, Failure)
   local rtype = record.type
-  local address, target, mx, txt, srv, soa, caa = record.address, record.target, record.mx, record.txt, record.srv,
-    record.soa, record.caa
+  local address, target, mx, txt, srv, soa, caa, svcb = record.address, record.target, record.mx, record.txt,
+    record.srv, record.soa, record.caa, record.svcb
   -- Another class gives a type's data another shape, so only `rdata` is written for it.
   if record.class ~= Dns.IN then return raw_rdata(record) end
   if (rtype == Dns.A or rtype == Dns.AAAA) and address ~= nil then
@@ -818,6 +1063,8 @@ local function rdata_of(record: Dns.Record): (string) | (nil, Failure)
         String.counted(#caa.tag, "byte")))
     end
     return string.char(caa.flags, #caa.tag) .. caa.tag .. caa.value
+  elseif (rtype == Dns.SVCB or rtype == Dns.HTTPS) and svcb ~= nil then
+    return wire_svcb(svcb)
   end
   return raw_rdata(record)
 end
@@ -847,8 +1094,9 @@ local record Section
 end
 
 --- `message` as bytes, or nil and why: a number does not fit its field, a name is no name, an address is no
---- address of its record's type, a string of a TXT record is over 255 bytes, a record has neither the field of
---- its type nor `rdata`, or the whole is over 65535 bytes. A record of the internet class is written from the
+--- address of its record's type, a string of a TXT record is over 255 bytes, a param of an SVCB or HTTPS record is
+--- not as [`Dns.Svcb`] says (a list with nothing in it, or `mandatory` out of order), a record has neither the
+--- field of its type nor `rdata`, or the whole is over 65535 bytes. A record of the internet class is written from the
 --- field of its type where it has one, whatever its `rdata` says, so a decoded record with a field changed is
 --- written as changed; any other record is written from `rdata` as it is. Names are written in full, with no
 --- compression.

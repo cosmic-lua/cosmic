@@ -40,6 +40,7 @@
 #include <sys/socket.h>
 #include <string.h>
 
+#include <ares.h>
 #include <openssl/rand.h>
 #include <openssl/x509.h>
 
@@ -240,6 +241,18 @@ void *OPENSSL_memory_realloc (void *block, size_t size) {
   memcpy(moved, block, old < size ? old : size);
   OPENSSL_memory_free(block);
   return moved;
+}
+
+/* ---- c-ares's heap (vendor/cares/src/lib/ares_library_init.c) ------- */
+
+/* c-ares allocates through three functions a program may set. Set before
+ * main, so no block is made by one heap and freed by the other, and never
+ * reset: curl's own init and cleanup are counted within this one. As with
+ * AWS-LC, a walk of `fail_allocations` then refuses the library's
+ * allocations, and c_heap counts them. */
+__attribute__((constructor))
+static void count_cares (void) {
+  ares_library_init_mem(ARES_LIB_INIT_ALL, cosmic_malloc, cosmic_free, cosmic_realloc);
 }
 
 /* ---- fault points (core/fault.h) ----------------------------------- */
