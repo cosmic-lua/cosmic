@@ -322,7 +322,9 @@ GROUP BY modules.file ORDER BY min(near.depth), modules.file]], { named[1] },
   if found == nil then return nil, projection .. ": " .. tostring(found_why) end
   local runnable: mut {string} = {}
   for _, test_file in ipairs(found) do
-    if not (own and identity.is_driver_fixture(test_file)) then runnable[#runnable + 1] = test_file end
+    if not (own and identity.is_driver_fixture(test_file)) then
+      runnable[#runnable + 1] = test_file
+    end
   end
   return runnable, ""
 end
