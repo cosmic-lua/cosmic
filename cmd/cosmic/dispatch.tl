@@ -662,7 +662,7 @@ function Dispatch.main(argv: {string}): integer
   local verb = if word == nil or word == "-h" or word == "--help" then "help" else word end
   local chosen = spec_of(verb)
   -- TODO: give the rest of the verbs the line Flags.dispatch read (their spec's `parsed`, as time, rand, qr, hash,
-  -- fetch, acme, cache, archive, tailscale, release, codec, compile and profile take it) and delete each one's
+  -- fetch, acme, cache, archive, tailscale, mcp, release, codec, compile and profile take it) and delete each one's
   -- own parse of it: until then a line is parsed twice, to the same result. agent reads its
   -- subcommands itself still; json reads its raw line for where `--` fell; a tree verb's line is rewritten by
   -- its move after it is read. `sql`, which says more of its usage than one line (a line a subcommand), needs its

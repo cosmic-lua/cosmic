@@ -185,7 +185,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     log:complain("todos: " .. line)
   end)
   if command == nil or command:sub(1, 1) == "-" then
-    -- A line that names no command is `list`'s, options and all.
+    -- A line that names no command is `list`'s, with its options alone: a word there may be a mistyped command.
     command, list_first = "list", 2
   end
   if command ~= "list" then
@@ -220,6 +220,9 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   end
   local parsed, parse_trouble = Flags.parse(listing, 2, assert(assert(Verb.subcommands)["list"]).spec or {})
   if parsed == nil then return refuse(parse_trouble, "list") end
+  if list_first == 2 and parsed.words[1] ~= nil then
+    return refuse("name the command first, as in `cosmic todos list <path>`, not " .. parsed.words[1])
+  end
   local oldest = parsed.set["--oldest"] == true
   local arguments = todos.arguments(root, parsed.words)
   local paths, words = arguments.paths, arguments.words
@@ -351,7 +354,7 @@ verb.spec = {
   reads = true,
   recheck_on_refusal = false,
   own_line = true,
-  takes = "a command, `list` unless one is named, and its options and words",
+  takes = "a command with its options and words, or `list`'s options alone, which list every TODO",
 }
 
 return verb

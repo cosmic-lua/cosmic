@@ -761,6 +761,10 @@ local function test_todos_takes_a_command_and_an_overlay_of_items(tmp: string)
   assert(bare.code == 0 and bare.stdout == alone.stdout, bare.stdout .. bare.stderr)
   local oldest = invoke.run({ "todos", "--oldest" }, { cwd = root, env = env })
   assert(oldest.code == 0 and oldest.stdout == alone.stdout, oldest.stdout .. oldest.stderr)
+  for _, word in ipairs({ "list", "a.tl" }) do
+    local late = invoke.run({ "todos", "--oldest", word }, { cwd = root, env = env })
+    assert(late.code == 2 and late.stdout == "" and late.stderr:find("name the command first", 1, true) ~= nil, late.stderr)
+  end
   local mistyped = invoke.run({ "todos", "--oldset" }, { cwd = root, env = env })
   assert(mistyped.code == 2 and mistyped.stderr:find("no such option: --oldset; did you mean --oldest?", 1, true) ~= nil,
     mistyped.stderr)

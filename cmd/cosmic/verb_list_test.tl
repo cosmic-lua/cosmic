@@ -141,8 +141,8 @@ end
 --- Every verb's help shows at least one example, each saying what it does,
 --- and each example's options are ones the verb takes, so an example cannot
 --- name an option that is gone. A file run, `--standalone`, `-e` and
---- `--version` read their own lines, with no spec. `bom` reads its own too: a
---- line that names no subcommand runs `list`, which is also typed by its name, and
+--- `--version` read their own lines, with no spec. `bom` and `todos`
+--- read their own too: a line that names no subcommand runs `list`, which is also typed by its name, and
 --- a [`Flags.Command`] has no subcommand that runs both ways.
 local function test_every_verb_has_examples_its_options_take()
   Testing.check(Cli.verbs, { program = "cosmic", examples = true,
