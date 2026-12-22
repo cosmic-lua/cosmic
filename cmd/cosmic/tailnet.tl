@@ -94,12 +94,17 @@ local record verb
     secret: function(path: string): string?, string
     --- Where the program `name` is ([`Proc.find`]); nil where nowhere.
     find: function(name: string): string?
+    --- The directory a browser that is a snap may keep files in
+    --- (`~/snap/chromium/common`), by its program's path; nil for any other.
+    snap: function(path: string): string?
     --- Whether this is macOS.
     darwin: function(): boolean
     --- A file of a browser's managed policy that sets a proxy, which its
     --- own flags cannot override, for its preference domain
     --- (`com.google.Chrome`); nil where none does.
-    forced: function(domain: string): string?
+    forced: function(domain: string, app: string): string?
+    --- The same on Linux, for the browser at `path`.
+    policy: function(path: string): string?
   end
   --- The process's own [`Io`].
   standard: Io
@@ -115,19 +120,101 @@ local NOT_FOUND <const> = 127
 --- macOS's program that opens an app.
 local OPEN <const> = "/usr/bin/open"
 
---- The preference domain that holds each Chromium browser's managed
---- policy, by its app's name in lower case.
+--- The browsers looked for on Linux, in order. Chromium's come first: a
+--- profile's settings are all given to them as flags.
+local LINUX <const>: {string} = {
+  "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "brave", "microsoft-edge",
+  "microsoft-edge-stable", "vivaldi", "vivaldi-stable", "firefox",
+}
+
+--- The directories of a browser's managed policy on Linux, by a word of
+--- its program's name (`microsoft-edge-stable`, `chrome`). Ubuntu builds
+--- its Chromium to read one of its own.
+local POLICIES <const>: {{string}} = {
+  { "chrome", "/etc/opt/chrome/policies/managed" },
+  { "chromium", "/etc/chromium/policies/managed", "/etc/chromium-browser/policies/managed" },
+  { "brave", "/etc/brave/policies/managed" },
+  { "edge", "/etc/opt/edge/policies/managed" },
+  { "vivaldi", "/etc/vivaldi/policies/managed", "/etc/chromium/policies/managed" },
+  { "firefox", "/etc/firefox/policies", "/usr/lib/firefox/distribution", "/usr/lib64/firefox/distribution" },
+}
+
+--- The preference domain that holds each browser's managed policy on
+--- macOS, by its app's name in lower case.
 local DOMAINS: {string: string} = {
   ["google chrome"] = "com.google.Chrome",
   chromium = "org.chromium.Chromium",
   ["brave browser"] = "com.brave.Browser",
   ["microsoft edge"] = "com.microsoft.Edge",
   vivaldi = "com.vivaldi.Vivaldi",
+  firefox = "org.mozilla.firefox",
 }
+
+--- What is said of a policy file that sets a browser's proxy.
+local FORCED <const> = " sets the browser's proxy, which `browse` cannot override: give --browser another browser"
 
 --- Refuses the line on `complain`: why, then the usage line.
 local function refuse(complain: function(line: string), why: string, sub: string): integer
   return Flags.refuser(Verb, "cosmic tailscale", complain)(why, sub)
+end
+
+--- The program that `path` names once its links are followed; `path`
+--- itself where it is no link. A snap's program is a link to snapd's
+--- own, which tells them apart by the name, so that one is not followed.
+local function linked(path: string): string
+  local at = path
+  for _ = 1, 16 do
+    if at:find("/snap/bin/", 1, true) ~= nil then return at end
+    local to, _ = Fs.readlink(at)
+    if to == nil then return at end
+    at = if to:sub(1, 1) == "/" then to else Fs.dirname(at) .. "/" .. to end
+  end
+  return at
+end
+
+--- A browser's name as its program's or its app's path ends, in lower case.
+local function called(path: string): string
+  return (path:gsub("/+$", ""):match("[^/]*$")!:lower():gsub("%.app$", ""))
+end
+
+--- Whether the browser of the command line `argv` is Firefox, which takes
+--- its own flags. A program may be named by a link (`x-www-browser`).
+local function is_firefox(argv: {string}): boolean
+  local path = if argv[1] == OPEN then argv[3]! else argv[1]! end
+  return called(path):find("^firefox") ~= nil or called(linked(path)):find("^firefox") ~= nil
+end
+
+--- The `user.js` of Firefox's profile: the PAC file at `pac`, a short name
+--- (`hub`) opened rather than searched for, and no welcome page.
+function verb.firefox_settings(pac: string): string
+  return table.concat({
+    'user_pref("network.proxy.type", 2);',
+    ('user_pref("network.proxy.autoconfig_url", %q);'):format(pac),
+    'user_pref("browser.fixup.dns_first_for_single_words", true);',
+    'user_pref("browser.shell.checkDefaultBrowser", false);',
+    'user_pref("browser.aboutwelcome.enabled", false);',
+    'user_pref("browser.startup.homepage_override.mstone", "ignore");',
+    'user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);',
+    "",
+  }, "\n")
+end
+
+--- Where the browser at `path` may keep files if it is a snap
+--- (`<home>/snap/chromium/common`): one of snapd's own programs
+--- (/snap/bin/chromium), or a script that runs one, as Ubuntu's
+--- /usr/bin/chromium-browser does. Nil for any other.
+function verb.snap_of(path: string, home: string): string?
+  local program = linked(path)
+  local name = program:match("/snap/bin/([%w_-]+)[^/]*$")
+  if name == nil then
+    local text, _ = Fs.read(program, 1 << 16)
+    if text ~= nil and text:sub(1, 2) == "#!" then
+      -- A comment that names a snap runs none.
+      name = text:gsub("\n%s*#[^\n]*", ""):match("/snap/bin/([%w_-]+)")
+    end
+  end
+  if name == nil then return nil end
+  return home .. "/snap/" .. name .. "/common"
 end
 
 --- Opens `url` in the plan's browser, its PAC file the proxy's, and
@@ -145,10 +232,21 @@ function verb.show(plan: verb.Plan, url: string, err: function(line: string))
     return
   end
   local argv: mut {string} = { table.unpack(assert(plan.browser)) }
-  for _, flag in ipairs({
-      "--user-data-dir=" .. whole, "--proxy-pac-url=http://" .. plan.shown .. "/proxy.pac",
-      "--no-first-run", "--no-default-browser-check", url,
-  }) do
+  local pac = "http://" .. plan.shown .. "/proxy.pac"
+  local flags: {string}
+  if is_firefox(argv) then
+    -- It takes a proxy from its profile alone.
+    local wrote, unwritten = Fs.write(whole .. "/user.js", verb.firefox_settings(pac))
+    if wrote == nil then
+      err("cosmic: tailscale: the browser's profile: " .. tostring(unwritten))
+      return
+    end
+    -- No `--new-instance`: a Firefox that has the profile open opens `url`.
+    flags = { "--profile", whole, url }
+  else
+    flags = { "--user-data-dir=" .. whole, "--proxy-pac-url=" .. pac, "--no-first-run", "--no-default-browser-check", url }
+  end
+  for _, flag in ipairs(flags) do
     argv[#argv + 1] = flag
   end
   -- The node's key is no business of the browser's.
@@ -299,17 +397,49 @@ local function standard_read(path: string): string?, string
   return text, ""
 end
 
---- The managed-policy file of a browser in `dirs` that sets a proxy
---- (`ProxyMode`, `ProxyServer`, `ProxyPacUrl`, `ProxySettings`), for the
---- preference domain `domain` (`com.google.Chrome`); nil where none does.
+--- Whether the policy file at `path` names a proxy setting: Chromium's
+--- (`ProxyMode`, `ProxyServer`, `ProxyPacUrl`, `ProxySettings`), or
+--- Firefox's `Proxy`, or one of its preferences (`network.proxy.type`).
+local function sets_proxy(path: string): boolean
+  local text, _ = Fs.read(path, 1 << 20)
+  if text == nil then return false end
+  for _, key in ipairs({ "ProxyMode", "ProxyServer", "ProxyPacUrl", "ProxySettings", '"Proxy"', "network.proxy." }) do
+    if text:find(key, 1, true) ~= nil then return true end
+  end
+  return path:find("org.mozilla.", 1, true) ~= nil and text:find("Proxy", 1, true) ~= nil
+end
+
+--- The managed-policy file of a browser in `dirs` that sets a proxy, for
+--- the preference domain `domain` (`com.google.Chrome`); nil where none does.
 --- A policy set from Google's cloud console holds no such file.
 function verb.forced_in(dirs: {string}, domain: string): string?
   for _, dir in ipairs(dirs) do
     local path = dir .. "/" .. domain .. ".plist"
-    local text, _ = Fs.read(path, 1 << 20)
-    if text ~= nil then
-      for _, key in ipairs({ "ProxyMode", "ProxyServer", "ProxyPacUrl", "ProxySettings" }) do
-        if text:find(key, 1, true) ~= nil then return path end
+    if sets_proxy(path) then return path end
+  end
+  return nil
+end
+
+--- The managed-policy file, under `root` ("" for this machine's), that
+--- sets a proxy for the browser at `path` on Linux; nil where none does.
+function verb.policy_of(path: string, root: string): string?
+  local program = linked(path)
+  local own = called(path) .. " " .. called(program)
+  for _, entry in ipairs(POLICIES) do
+    if own:find(entry[1]!, 1, true) ~= nil then
+      local dirs: mut {string} = { table.unpack(entry, 2) }
+      if entry[1] == "firefox" then
+        dirs[#dirs + 1] = Fs.dirname(program) .. "/distribution"
+      end
+      for _, dir in ipairs(dirs) do
+        if dir:sub(1, 1) == "/" and dir:find(root, 1, true) ~= 1 then dir = root .. dir end
+        for _, name in ipairs((Fs.list(dir)) or {}) do
+          local file = dir .. "/" .. name
+          -- Chromium reads every file there; Firefox `policies.json` alone.
+          if (entry[1] ~= "firefox" or name == "policies.json") and sets_proxy(file) then
+            return file
+          end
+        end
       end
     end
   end
@@ -346,11 +476,23 @@ local standard: verb.Io = {
     if path == nil or Fs.stat(path) == nil then return nil end
     return path
   end,
+  snap = function(path: string): string?
+    local home = Env.get("HOME")
+    if home == nil or home == "" then return nil end
+    return verb.snap_of(path, home)
+  end,
+  policy = function(path: string): string? return verb.policy_of(path, "") end,
   darwin = function(): boolean
     local names, _ = sys.uname()
     return names ~= nil and names.sysname == "Darwin"
   end,
-  forced = function(domain: string): string?
+  forced = function(domain: string, app: string): string?
+    if domain == DOMAINS["firefox"] then
+      local at = if app:find("/", 1, true) ~= nil then app:gsub("/Contents/.*$", "")
+        else "/Applications/" .. app:gsub("%.app$", "") .. ".app" end
+      local bundled = at:gsub("/+$", "") .. "/Contents/Resources/distribution/policies.json"
+      if sets_proxy(bundled) then return bundled end
+    end
     local base <const> = "/Library/Managed Preferences"
     local dirs: mut {string} = { base }
     local user = Env.get("USER")
@@ -372,20 +514,26 @@ local function browser_of(io: verb.Io, name?: string): {string}?, Miss
     return nil, { why = "--browser takes an app's name or a path", code = bare.refused }
   end
   if not io.darwin() then
-    for _, candidate in ipairs(if name ~= nil then { name } else { "google-chrome", "chromium", "chromium-browser" } end) do
+    local blocked: Miss? = nil
+    for _, candidate in ipairs(if name ~= nil then { name } else LINUX end) do
       local path = io.find(candidate)
-      if path ~= nil then return { path }, { why = "", code = bare.ok } end
+      if path ~= nil then
+        local file = io.policy(path)
+        if file == nil then return { path }, { why = "", code = bare.ok } end
+        blocked = blocked or { why = file .. FORCED, code = bare.undone }
+      end
     end
-    return nil, { why = "no browser found (" .. (name or "google-chrome, chromium") .. "): give --browser",
+    if blocked ~= nil then return nil, blocked end
+    return nil, { why = "no browser found (" .. (name or table.concat(LINUX, ", ")) .. "): give --browser",
       code = bare.undone }
   end
   local app = name or "Google Chrome"
-  local called = app:gsub("/+$", ""):match("[^/]*$")!:lower():gsub("%.app$", "")
-  local domain = DOMAINS[called]
-  local forced = if domain ~= nil then io.forced(domain) else nil end
+  local program = if app:find("/", 1, true) ~= nil then linked(app) else app end
+  -- Every edition of Firefox (`Firefox Nightly`) reads the one domain.
+  local domain = if is_firefox({ program }) then DOMAINS["firefox"] else DOMAINS[called(program)] end
+  local forced = if domain ~= nil then io.forced(domain, program) else nil end
   if forced ~= nil then
-    return nil, { why = forced .. " sets the browser's proxy, which its own flags cannot override: give " ..
-        "--browser another Chromium browser", code = bare.undone }
+    return nil, { why = forced .. FORCED, code = bare.undone }
   end
   if app:find("/", 1, true) == nil or app:find("%.app/*$") ~= nil then
     return { OPEN, "-na", app, "--args" }, { why = "", code = bare.ok }
@@ -421,6 +569,15 @@ local function node_of(io: verb.Io, parsed: Flags.Parsed): shared.Node?, Miss
     { why = "", code = bare.ok }
 end
 
+--- Where the browser `argv` keeps its profile: in the node's state, or
+--- for a snap, which may read no hidden directory of the home, in the
+--- snap's own. Firefox's is apart from a Chromium browser's.
+local function profile_of(io: verb.Io, argv: {string}, state: string, hostname: string): string
+  local snap = if argv[1] == OPEN then nil else io.snap(argv[1]!) end
+  if snap ~= nil then return snap .. "/cosmic-tailnet/" .. hostname end
+  return state .. (if is_firefox(argv) then "/firefox" else "/browser" end)
+end
+
 --- What the parsed line asks for, or nil and why it is refused (with
 --- the exit code: 2 for the line, 5 for a file that could not be read).
 local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Plan?, Miss
@@ -439,10 +596,12 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
   local hostname, state, ephemeral = node.hostname, node.state, node.ephemeral == true
   -- Before the password, which a refused line makes none of.
   local browser: {string}? = nil
+  local profile: string? = nil
   if browse then
     local found, miss = browser_of(io, parsed.values["--browser"])
     if found == nil then return nil, miss end
     browser = found
+    profile = profile_of(io, found, state!, hostname)
   end
   local password: string? = nil
   local file = parsed.values["--password-file"]
@@ -472,7 +631,7 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
   return {
     listen = Net.tcp(host, port), shown = Ip.endpoint_text(bytes, port), hostname = hostname,
     state = state, ephemeral = ephemeral, password = password, control_url = parsed.values["--control-url"],
-    kept = node.kept, browser = browser, profile = if browse then state! .. "/browser" else nil end,
+    kept = node.kept, browser = browser, profile = profile,
   }, { why = "", code = bare.ok }
 end
 
