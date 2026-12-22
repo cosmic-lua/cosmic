@@ -167,7 +167,7 @@ end
 --- leaf reads as its own text, a `..` concatenation reads as both sides joined the same way, `a or b` as the first of
 --- the two with any text, a [`cosmic.failure`]
 --- constructor (`Failure.new($MSG)`, `Failure.at($MSG, ...)` and the like) reads as its message, `Failure.within(why,
---- $CONTEXT)` as its context, `Failure.system(errno, path, $MSG)` as its message, `refuse(...)` as its first argument with any text,
+--- $CONTEXT)` as its context, `Failure.system(errno, path, $MSG)` as its message, `refuse(...)` as its argument with the most text,
 --- `($FORMAT):format(...)` as the format without its directives, and anything else (another call, a variable)
 --- contributes nothing. A message built entirely from such a case reduces to `""`, which nothing is
 --- cataloged for.
@@ -185,17 +185,21 @@ local function static_text(chunk: Ast.Chunk, node: Ast.Node?): string
   elseif (node.kind == "Call") then
     local callee = node.callee
     if (callee.kind == "Name") and callee.text == "refuse" then
+      -- A module's own `refuse` may take a place or a name beside the message, and [`Failure.refuser`]'s a path.
+      local most = ""
       for _, given in ipairs(node.args) do
         local text = static_text(chunk, given)
-        if text ~= "" then return text end
+        if #text > #most then most = text end
       end
-      return ""
+      return most
     elseif (callee.kind == "Field") and (callee.object.kind == "Name") and callee.object.text == "Failure" then
       if callee.name == "within" then
         return static_text(chunk, node.args[2])
       elseif callee.name == "system" then
         -- `Failure.system(errno, path, $MSG)`: the errno's words where no message is given.
         return static_text(chunk, node.args[3])
+      elseif callee.name == "of_errno" then
+        return static_text(chunk, node.args[2])
       end
       return static_text(chunk, node.args[1])
     end
@@ -437,17 +441,17 @@ local function returns_of(body: Ast.Block): {Ast.Return}
   return out
 end
 
---- The message of a `return nil, $MSG` (`which` "nil"), `return false, $MSG` ("false") or `return refuse($MSG)`
---- ("refuse") statement, or nil where `stat` is none.
+--- The message of a `return nil, $MSG` (`which` "nil"), `return false, $MSG` ("false") or `return refuse(...)`
+--- ("refuse", the call itself, which [`static_text`] reads) statement, or nil where `stat` is none.
 local function failure_message(stat: Ast.Return, which: string): Ast.Exp?
   local values = stat.values
   if which == "refuse" then
     if #values == 1 then
       local call = assert(values[1], "a list of one has its element")
-      if (call.kind == "Call") and #call.args == 1 then
+      if (call.kind == "Call") then
         local callee = call.callee
         if (callee.kind == "Name") and callee.text == "refuse" then
-          return call.args[1]
+          return call
         end
       end
     end

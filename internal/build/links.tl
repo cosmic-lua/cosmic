@@ -515,9 +515,8 @@ local function index_of(view: Doc.View): symbol_index.Index?, string
     symbol_index.module(out, module)
   end
   for index, db in ipairs(view.databases) do
-    -- The table, or the view that stands in for one a test's store withholds: the query of that fails.
     local tables, tables_trouble = db:rows(
-      "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = 'docs'")
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'docs'")
     if tables == nil then return nil, tostring(tables_trouble) end
     if #tables > 0 then
       -- Every row, as [`cosmic.doc`] reads a type an alias stands for

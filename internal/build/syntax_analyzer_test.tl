@@ -379,7 +379,7 @@ local function test_a_catalog_message_is_read_through_a_format_and_a_refuse()
     "  return nil, refuse(at, where .. \" is not an array\")",
     "end",
     "local function h(): nil, Failure",
-    "  return refuse((\"%s text ends early\"):format(name))",
+    "  return refuse((\"%s text ends early\"):format(name), path)",
     "end",
     "local function k(): nil, Failure",
     "  return nil, why or Failure.new(\"the count gave no row\")",

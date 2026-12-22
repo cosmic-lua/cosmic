@@ -628,6 +628,7 @@ local has_docs = Search.has_docs
 
 -- Doc.documented, its failure in words.
 function Search.documented_text(db: Sqlite.Handle): boolean?, string
+  Search.refuse_pure(db)
   return has_docs(db)
 end
 

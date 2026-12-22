@@ -537,22 +537,37 @@ local uncataloged <const>: {string: string} = {
 
 --- The argument that holds the message of a function of [`cosmic.failure`]'s `Failure`, where it is not the first: 0 for
 --- the one that takes a prefix, which is no message.
-local message_at <const>: {string: integer} = { within = 2, system = 3, refuser = 0 }
+local message_at <const>: {string: integer} = { within = 2, of_errno = 2, system = 3, refuser = 0 }
+
+--- The name `tokens` give the record of [`cosmic.failure`] (`local Failure = require("cosmic.failure")`), or nil where
+--- none holds it.
+local function failure_name(tokens: Lexer.Tokens): string?
+  for i, word in ipairs(tokens.text) do
+    if word == "require" then
+      local at = if tokens.text[i + 1] == "(" then i + 2 else i + 1 end
+      if tokens.kind[at] == "string" and tokens.value[at] == "cosmic.failure" and tokens.text[i - 1] == "=" then
+        -- `local Failure <const> =` has its attribute between the name and the `=`.
+        return tokens.text[if tokens.text[i - 2] == ">" then i - 5 else i - 2 end]
+      end
+    end
+  end
+  return nil
+end
 
 --- The line of the first failure the Teal `source` words itself, or nil for none: a call of a function of
 --- [`cosmic.failure`]'s record, under the name the source requires it by, whose message holds string literals of six
 --- letters or more together, which is what the catalog takes for a message ([`internal.build.syntax_analyzer`]), or a call
 --- of `refuse` with such an argument. It reads tokens and not the shape of the `return`, so a shape the analyzer does
---- not follow is seen here.
+--- not follow is seen here. A string that is an index or is compared with is no word of a message.
 --
 -- TODO: see a failure worded through a helper of another name (`return fail("...")`) or an alias of a constructor, once the
 -- `uses` rows hold the calls a module makes of its own functions.
 local function worded_failure(source: string): integer?
   local tokens = Lexer.lex(source, "module.tl").tokens
-  local record = source:match("local%s+([%a_][%w_]*)%s*=%s*require%s*%(?%s*[\"']cosmic%.failure[\"']") or "Failure"
+  local record = failure_name(tokens)
   for i, word in ipairs(tokens.text) do
     local before = tokens.text[i - 1]
-    local constructs = before == "." and tokens.text[i - 2] == record
+    local constructs = record ~= nil and before == "." and tokens.text[i - 2] == record
     if tokens.kind[i] == "identifier" and tokens.text[i + 1] == "(" and
         (constructs or (word == "refuse" and before ~= "function")) then
       local wanted = if constructs then message_at[word] or 1 else nil end
@@ -560,7 +575,9 @@ local function worded_failure(source: string): integer?
       while at <= #tokens.text do
         local text = tokens.text[at]
         if tokens.kind[at] == "string" then
-          if wanted == nil or wanted == argument then
+          local after = tokens.text[at - 1]
+          local worded = after ~= "[" and after ~= "==" and after ~= "~="
+          if worded and (wanted == nil or wanted == argument) then
             letters = letters + #((tokens.value[at] or ""):gsub("%A", ""))
           end
         elseif text == "(" or text == "{" or text == "[" then

@@ -608,8 +608,9 @@ The failure of a query says what to declare: a view of the table's name
 stands in its place, and SQLite prints its words after "no such table".
 The first test that reaches such a read declares `store_text`, or its
 module declares the read. A reader that first asks the schema whether the
-table is there asks for a table or a view, so that it meets the failure and
-does not take the store for one with no such rows.
+table is there must not take a withheld one for an absent one: it asks for a
+table or a view, and so meets the failure, or refuses a store whose `meta`
+has a `pure_store` row, as [`cosmic.doc`] does.
 
 The pure store is held for a sandboxed worker alone: unsandboxed, a worker
 reads the real tree, which a key without the imports' sources would not follow.

@@ -1,6 +1,7 @@
 --- The databases of a worker whose test declares no text of the store: a query of a table of text-derived rows fails in
 --- each, and the failure says what the test is to declare (internal/build/test_key.tl's sealed database and
 --- [`internal.build.closure_store`]'s pure store).
+local Doc = require("cosmic.doc")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 
@@ -19,5 +20,19 @@ local function test_a_query_of_withheld_text_says_what_to_declare()
       assert(rows == nil and tostring(why):find("store_text = true", 1, true) ~= nil,
         "database " .. tostring(index) .. " says of " .. name .. ": " .. tostring(why))
     end
+  end
+end
+
+--- Whether a store documents anything is refused of one that withholds its documentation, and not answered no.
+local function test_a_store_that_withholds_its_docs_is_not_taken_for_one_without()
+  if Test.relaunch().database == nil then
+    Test.skip("this worker does not run on a sealed database")
+  end
+  for _, db in ipairs(Store.databases()) do
+    local ran, why = pcall(function(): boolean?
+      local held, _ = Doc.documented(db)
+      return held
+    end)
+    assert(not ran and tostring(why):find("store_text = true", 1, true) ~= nil, tostring(why))
   end
 end
