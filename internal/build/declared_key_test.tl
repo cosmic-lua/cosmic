@@ -1104,6 +1104,8 @@ local function test_every_table_of_the_program_is_held_by_a_name(tmp: string)
   assert(documented.rows["table docs_fts"] == one.rows["table docs_fts"], "docs moved an index it is not in")
   local indexed = parts_of(rows .. "INSERT INTO docs_fts (rowid, text) VALUES (1, 'word');")
   assert(indexed.rows["table docs_fts"] ~= one.rows["table docs_fts"], "an index's rows moved under no name")
+  assert(declared_key.unheld(one, { "a", "table docs", "table docs_fts", "table sqlite_master", "meta main" }) == nil)
+  assert(declared_key.unheld(one, { "a", "table other" }) == "table other", "a table nothing holds is not told")
   for _, moved in ipairs({ keyed, required, documented, indexed }) do
     assert(moved.rest == one.rest, "a table a process tells a read of moved the rest")
   end

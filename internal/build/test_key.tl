@@ -1410,10 +1410,15 @@ local function observed_keep(rec: Recording, rest_key: string, key: string?, pas
   local observed = observed_of(rec)
   local loads = if report ~= nil then report.child_loads else nil end
   local parts = rec.program_parts
-  if not passed or loads == nil or parts == nil or loads.all ~= "" then
+  local all = if loads ~= nil then loads.all else "" end
+  if loads ~= nil and parts ~= nil and all == "" then
+    local unheld = declared_key.unheld(parts, loads.modules)
+    if unheld ~= nil then all = "it read a part no key holds: " .. unheld end
+  end
+  if not passed or loads == nil or parts == nil or all ~= "" then
     if passed and loads ~= nil then
       observed.told = observed.told + 1
-      observed.all[loads.all] = (observed.all[loads.all] or 0) + 1
+      observed.all[all] = (observed.all[all] or 0) + 1
     end
     local _, _ = rec.records:run("DELETE FROM observed_verdicts WHERE rest_key = ?1", { text(rest_key) })
     local unread = rec.owed.unread or {}

@@ -510,7 +510,7 @@ local function shadows_digest(name: string, names: {string}, apart: {string:stri
   local prefix = name .. "_"
   for _, shadow in ipairs(names) do
     if shadow:sub(1, #prefix) == prefix then
-      held[#held + 1] = shadow .. " " .. (apart["table " .. shadow] or "none")
+      held[#held + 1] = shadow .. " " .. (apart["table " .. shadow:lower()] or "none")
     end
   end
   return hex_sha256(table.concat(held, "\n"))
@@ -527,7 +527,7 @@ local function split_table(db: Sqlite.Handle, name: string, with_rowid: boolean,
   local quoted = name:gsub('"', '""')
   local whole, whole_trouble = digest_of(db, parts, quoted, if name == "meta" then (" WHERE " .. kept) else "" end)
   if whole == nil then return nil, whole_trouble end
-  apart["table " .. name] = whole
+  apart["table " .. name:lower()] = whole
   if name == "meta" then
     local moving, trouble = db:rows("SELECT key, lower(hex(sha256(value))) FROM meta WHERE " .. meta_keys.moving())
     if moving == nil then return nil, tostring(trouble) end
@@ -656,7 +656,7 @@ local function carried_digest(database: string, kept: string, apart?: mut {strin
         end
         for _, row in ipairs(schema) do
           if row:text(3):upper():sub(1, 20) == "CREATE VIRTUAL TABLE" then
-            apart["table " .. row:text(2)] = shadows_digest(row:text(2), names, apart)
+            apart["table " .. row:text(2):lower()] = shadows_digest(row:text(2), names, apart)
           end
         end
       end
@@ -1763,6 +1763,18 @@ function declared_key.program_parts(path: string): declared_key.ProgramParts?, s
   local parts, trouble = parts_of_data(data)
   if parts == nil then return nil, path .. ": " .. trouble end
   return parts, ""
+end
+
+--- The first of `names` that is a table no part of `parts` holds, nil for none: what a process read of it is not known,
+--- so its test stands on nothing. The schema's own is held whole by the rest.
+function declared_key.unheld(parts: declared_key.ProgramParts, names: {string}): string?
+  for _, name in ipairs(names) do
+    if name:match("^table ") ~= nil and parts.rows[name] == nil and name ~= "table sqlite_master" and
+        name ~= "table sqlite_schema" then
+      return name
+    end
+  end
+  return nil
 end
 
 --- The digest of what `parts` holds of the modules `names`: each one's

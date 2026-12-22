@@ -1014,6 +1014,7 @@ static int sqlite_open_result (lua_State *L) {
  * failure; preceding statements may already have changed the database. */
 static int execute (struct handle *h, const char *sql) {
   begin_wait(h);
+  watch_joins(h->db, sql, strlen(sql));
   return sqlite3_exec(h->db, sql, NULL, NULL, NULL);
 }
 

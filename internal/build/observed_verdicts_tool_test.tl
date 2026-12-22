@@ -56,10 +56,10 @@ end
   local cache = tmp .. "/cache/verdicts.db"
   env["COSMIC_VERDICT_CACHE"] = cache
   env["GITHUB_ACTIONS"] = nil
-  local function run(name: string): string
+  local function run(name: string, file?: string): string
     local output = tmp .. "/" .. name .. ".out"
     local fd = assert(Fs.open_write(output)):release()
-    local start = Test.cosmic({ "test", "--jobs", "1", "reads_test.tl" },
+    local start = Test.cosmic({ "test", "--jobs", "1", file or "reads_test.tl" },
       { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = fd, stderr = fd })
     local result = assert(Child.run(start.argv, start.options))
     assert(Fs.close(fd))
@@ -67,6 +67,10 @@ end
     assert(result.ok, text)
     return text
   end
+  assert(Fs.write(root .. "/cached_test.tl", (assert(Fs.read(root .. "/reads_test.tl"))
+    :gsub('letters = "rx" }', 'letters = "rx" }, { path = "/cache/bootstrap", letters = "rwxc" }')
+    :gsub("local function test_reads_the_program_file.*", "")
+    :gsub('local Fs = [^\n]*\nlocal Proc = [^\n]*\n', ""))))
   local first = run("first")
   assert(first:find("2 ran, 0 stood", 1, true), first)
   -- Its key misses, as it would were a module it did not read edited.
@@ -110,4 +114,10 @@ end
   edit(cache, other_key .. "; UPDATE observed_v1 SET digest = 'moved'")
   local other = run("other")
   assert(other:find("2 ran, 0 stood", 1, true), other)
+  -- Nor does a test that declares a host cache, which may hold what another test's processes read.
+  local cached = run("cached", "cached_test.tl")
+  assert(cached:find("1 ran, 0 stood", 1, true), cached)
+  change(root, cache, "DELETE FROM verdicts")
+  local cached_again = run("cached again", "cached_test.tl")
+  assert(cached_again:find("1 ran, 0 stood", 1, true), cached_again)
 end

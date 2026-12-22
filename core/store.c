@@ -139,7 +139,18 @@ static void observe_part (const char *what, const char *name) {
  * digests each by the same name. A pragma other than one that reads the
  * schema or says whether the database changed (`data_version`), or
  * `dbstat`, reads every module's pages. */
-static void watch_binary (const char *table, const char *column) {
+static void watch_binary (const char *named, const char *column) {
+  /* A query may name a table in any case, and SQLite gives a table it reads
+   * no column of as the query spells it: told in lower case, as the parts
+   * are named. */
+  char table[OBSERVED_NAME];
+  size_t length = strlen(named);
+  if (length >= sizeof table) {
+    cosmic_store_observe_all("a query read a table of a name too long to tell");
+    return;
+  }
+  for (size_t i = 0; i <= length; i++)
+    table[i] = named[i] >= 'A' && named[i] <= 'Z' ? (char)(named[i] - 'A' + 'a') : named[i];
   /* Of tables no name tells, inside a lookup by name too. */
   if (strcmp(table, "join") == 0) {
     cosmic_store_observe_all("a query joined tables by their columns' names");
