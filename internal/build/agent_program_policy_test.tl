@@ -1,5 +1,5 @@
---- [`cosmic.agent.worker`]'s [`Worker.program`] under the policy of the agent's tools: Linux's alone, where a snippet
---- without commands may run this program (macOS refuses it, as it is not yet tested under the worker's profile there).
+--- [`cosmic.agent.worker`]'s [`Worker.program`] under the policy of the agent's tools: a snippet without commands may run
+--- this program, and what it runs is held as the worker is.
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Policy = require("cosmic.agent.policy")
@@ -8,7 +8,7 @@ local Test = require("cosmic.test")
 local Worker = require("cosmic.agent.worker")
 
 Test.policy{ profiles = { "cosmic", "proc" }, grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
-  env = { "PATH", "TMPDIR" }, timeout = 60, requires = { "os:linux" } }
+  env = { "PATH", "TMPDIR" }, timeout = 60 }
 
 --- Under the agent's sandbox, [`Worker.program`] runs this program's own tests, which start it again, and no other
 --- program; it refuses a program a snippet could write, and holds a link to the program as the file it names.

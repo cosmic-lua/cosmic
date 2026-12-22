@@ -927,6 +927,24 @@ local function test_a_snippet_reads_json_into_records()
   worker_close(w)
 end
 
+--- A rewrite after a call the check completes ([`Shape.record_of`]) is made at its place in the snippet, on the call's
+--- line and on a later one, and told there: with the Host a prelude binds before the first line, and without.
+local function test_a_rewrite_after_a_completed_call_is_made_at_its_place()
+  local w = set_of_worker()
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  local context: Tools.Context = { cwd = dir, worker = w }
+  local code = "local record Item name: string end local n = 2\n" ..
+    "local item = Shape.decode_into('{\"name\": \"x\"}', Shape.record_of(\"Item\").spec)! print(\"n=\" .. n)\n" ..
+    "local s = n > 1 and \"many\" or \"one\"\nprint(item.name, s)\n"
+  local told = "run.tl:2:94: concat_type: `n` -> `tostring(n)`\nrun.tl:3:11: and_ternary: " ..
+    "`n > 1 and \"many\" or \"one\"` -> `if n > 1 then \"many\" else \"one\" end`]\n"
+  for _, last in ipairs({ "", "Host.write(\"a.txt\", \"a\")\n" }) do
+    local ran = tools_run("run", { code = code .. last }, context)
+    assert(not ran.is_error and ran.text:find(told .. "n=2\nx\tmany\n", 1, true) ~= nil, ran.text)
+  end
+  worker_close(w)
+end
+
 --- A snippet edits a file with Host.edit, the edits written as a list of records with no type named, and a miss says
 --- which edit and how to fix it.
 local function test_a_snippet_edits_a_file_and_a_miss_says_which_edit()

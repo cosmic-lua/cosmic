@@ -92,6 +92,10 @@ local record RecordCalls
   --- splice put there. A place the build tells in the spliced text is the source's so. `splices` come ordered as
   --- [`RecordCalls.spliced`] takes them, the greatest `at` first.
   unspliced: function(splices: {Splice}, offset: integer): integer?
+
+  --- `edits` of `spliced(source, splices)`, moved to their places in `source`, each with the line and column it is on
+  --- there. An edit that touches a byte a splice put in is left out: the text it was about is not the source's.
+  unspliced_edits: function(source: string, edits: {Rewrite.Edit}, splices: {Splice}): {Rewrite.Edit}
 end
 
 local function required_name(call: Ast.Exp?): string?
@@ -351,6 +355,25 @@ function RecordCalls.unspliced(splices: {RecordCalls.Splice}, offset: integer): 
     moved = moved + #splice.text
   end
   return offset - moved
+end
+
+function RecordCalls.unspliced_edits(source: string, edits: {Rewrite.Edit}, splices: {RecordCalls.Splice}): {Rewrite.Edit}
+  if #splices == 0 then return edits end
+  local out: mut {Rewrite.Edit} = {}
+  for _, e in ipairs(edits) do
+    local first = RecordCalls.unspliced(splices, e.offset)
+    -- The last byte of the place (for an empty place, the byte at it) must be the source's too, and as far from the
+    -- first: no splice put in between. An edit whose place holds a splice is left out even where it keeps the text.
+    local last = if e.length > 0 then RecordCalls.unspliced(splices, e.offset + e.length - 1) else first end
+    if first ~= nil and last ~= nil and (e.length == 0 or last - first == e.length - 1) then
+      local before = source:sub(1, first - 1)
+      local _, breaks = before:gsub("\n", "")
+      local line_start = (before:match(".*()\n") or 0) + 1
+      out[#out + 1] = { code = e.code, y = breaks + 1, x = first - line_start + 1, offset = first, length = e.length,
+        before = e.before, after = e.after, text = e.text }
+    end
+  end
+  return out
 end
 
 function RecordCalls.spliced(source: string, splices: {RecordCalls.Splice}): string

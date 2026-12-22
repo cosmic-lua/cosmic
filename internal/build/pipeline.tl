@@ -47,6 +47,7 @@ local library_record = require("internal.build.library_record")
 local type Rewrite = require("lang.rewrite")
 local positions = require("internal.build.positions")
 local Receivers = require("internal.build.syntax_receivers")
+local RecordCalls = require("internal.build.syntax_record_calls")
 local RecordSplices = require("internal.build.syntax_record_splices")
 local Report = require("internal.build.syntax_report")
 local Stub = require("internal.build.syntax_stub")
@@ -202,10 +203,16 @@ local record Pipeline
   --- refused too, its refusal is the answer, so one try tells all the faults and the names are not told twice.
   implied: function(made: Alone, file: string, text: string, again: function(text: string): Alone): Alone
 
+  --- `made`, the refusal of a text of the file `file` with `width` bytes put in after its first `lead`, which end the line
+  --- before `y`, told as the refusal of the text without them: on line `y` the places of its messages, edits and stages
+  --- are moved back by `width`, and an edit or a stage within what was put in is left out.
+  moved_back: function(made: Alone, file: string, y: integer, lead: integer, width: integer): Alone
+
   --- The rewrites of the errors of `result` that put each right with the meaning kept ([`lang.rewrite`]), less those
   --- a marker of its text holds (`-- checked: concat_type`): the one path by which cosmic agent's run rewrites a refused
-  --- snippet and `cosmic fix` a refused file.
-  edits: function(result: Driver.Outcome): {Rewrite.Edit}
+  --- snippet and `cosmic fix` a refused file. `result` is of `text` with `splices` put in ([`TreeProgram.splice`]), and
+  --- the edits are told at their places in `text` ([`RecordCalls.unspliced_edits`]).
+  edits: function(result: Driver.Outcome, text: string, splices: {RecordCalls.Splice}): {Rewrite.Edit}
 
   --- [`Pipeline.lone`] with the refusal as a line for each problem, for a caller that lists them.
   --- With `entry`, the source is an entry point: what it returns is called with the command line's words
@@ -1015,7 +1022,7 @@ local function reached(nearby: {string: Pipeline.Nearby}, file: string, text: st
   return names
 end
 
-function Pipeline.edits(result: Driver.Outcome): {Rewrite.Edit}
+function Pipeline.edits(result: Driver.Outcome, text: string, splices: {RecordCalls.Splice}): {Rewrite.Edit}
   -- The codes of the bodies' findings each line's markers hold ([`internal.build.markers`]).
   local held: mut {integer: mut {string: boolean}} = {}
   for _, mark in ipairs(Markers.read(result.source.text, result.source.filename).marks) do
@@ -1037,7 +1044,7 @@ function Pipeline.edits(result: Driver.Outcome): {Rewrite.Edit}
       out[#out + 1] = Rewrite.edit(p.code, p.y, p.x, p.offset, p.length, r)
     end
   end
-  return out
+  return RecordCalls.unspliced_edits(text, out, splices)
 end
 
 --- `lines` with a place on line `y` of `file` moved back by `width` bytes, which a text had put before that line's own.
@@ -1057,6 +1064,34 @@ local function unshifted(lines: {string}, file: string, y: integer, width: integ
     end)
   end
   return out
+end
+
+function Pipeline.moved_back(made: Pipeline.Alone, file: string, y: integer, lead: integer, width: integer): Pipeline.Alone
+  local edits: mut {Rewrite.Edit} = {}
+  for _, e in ipairs(made.edits or {}) do
+    if e.offset <= lead then
+      edits[#edits + 1] = e
+    elseif e.offset > lead + width then
+      edits[#edits + 1] = { code = e.code, y = e.y, x = if e.y == y then e.x - width else e.x end, offset = e.offset - width,
+        length = e.length, before = e.before, after = e.after, text = e.text }
+    end
+  end
+  -- A stage is keyed by the place of its finding (`<line>:<column>:<code>`, as [`note_stages`] writes it): on line `y`, by
+  -- the column the text has there.
+  local stages: mut {string: string} = {}
+  local row = tostring(y) .. ":"
+  for key, stage in pairs(made.stages) do
+    local column, code = key:match("^" .. row .. "(%d+):(.*)$")
+    local at = math.tointeger(tonumber(column))
+    if at ~= nil and code ~= nil then
+      if at > width then
+        stages[row .. tostring(at - width) .. ":" .. code] = stage
+      end
+    else
+      stages[key] = stage
+    end
+  end
+  return { code = nil, lines = unshifted(made.lines, file, y, width), stages = stages, edits = edits }
 end
 
 local record Implying
@@ -1123,38 +1158,13 @@ function Pipeline.implied(made: Pipeline.Alone, file: string, text: string, agai
     if #names == 0 then return made end
   end
   if #names == 0 then return made end
-  local width = #prefix
-  local edits: mut {Rewrite.Edit} = {}
-  for _, e in ipairs(second.edits or {}) do
-    if e.offset <= #lead then
-      edits[#edits + 1] = e
-    elseif e.offset > #lead + width then
-      edits[#edits + 1] = { code = e.code, y = e.y, x = if e.y == y then e.x - width else e.x end, offset = e.offset - width,
-        length = e.length, before = e.before, after = e.after, text = e.text }
-    end
-  end
-  -- A stage is keyed by the place of its finding (`<line>:<column>:<code>`, as [`note_stages`] writes it): on the requires'
-  -- line, by the column the text has there. A finding within the requires has none: the loop above dropped any require
-  -- with a message there.
-  local stages: mut {string: string} = {}
-  local row = tostring(y) .. ":"
-  for key, stage in pairs(second.stages) do
-    local column, code = key:match("^" .. row .. "(%d+):(.*)$")
-    local at = math.tointeger(tonumber(column))
-    if at ~= nil and code ~= nil then
-      if at > width then
-        stages[row .. tostring(at - width) .. ":" .. code] = stage
-      end
-    else
-      stages[key] = stage
-    end
-  end
-  return { code = nil, lines = unshifted(second.lines, file, y, width), stages = stages, edits = edits }
+  return Pipeline.moved_back(second, file, y, #lead, #prefix)
 end
 
---- What a build holding `module`, the file `file`, lowered made of it ([`Pipeline.Alone`]).
-local function alone_of(build: Driver.Build, module: string, file: string, options: Pipeline.Options,
-                        declared_return?: boolean): Pipeline.Alone
+--- What a build holding `module`, the file `file`, lowered made of it ([`Pipeline.Alone`]): of `text` with `splices` put
+--- in ([`TreeProgram.splice`]).
+local function alone_of(build: Driver.Build, module: string, file: string, text: string, splices: {RecordCalls.Splice},
+                        options: Pipeline.Options, declared_return?: boolean): Pipeline.Alone
   local result = build:result(module, true)
   if result == nil then
     return { code = nil, lines = { file .. ": the new checker's build has no module " .. module }, stages = {} }
@@ -1239,7 +1249,7 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
         implicit[#implicit + 1] = { name, home }
       end
     end
-    return { code = nil, lines = told, stages = stages, edits = Pipeline.edits(result),
+    return { code = nil, lines = told, stages = stages, edits = Pipeline.edits(result, text, splices),
       implicit = if #implicit > 0 then implicit else nil end }
   end
   -- A file alone keeps an import it reads as a type only: nothing serves the module it names.
@@ -1279,9 +1289,11 @@ function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Option
   local build = built.build
   local refused: mut {integer: Pipeline.Alone} = {}
   local lowered: mut {string} = {}
+  local put: mut {{RecordCalls.Splice}} = {}
   for i, entry in ipairs(entries) do
     -- The calls of [`Shape.record_of`] are resolved in the text the checker reads, as the tree's compile does.
     local spliced, spec_trouble = TreeProgram.splice(build, assert(entry[3]), assert(entry[1]))
+    put[#put + 1] = spliced or {}
     if spliced == nil then
       refused[i] = { code = nil, lines = { spec_trouble }, stages = {} }
     else
@@ -1295,8 +1307,8 @@ function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Option
     local made = apart[i]
     if made == nil then
       local entry = assert(entries[at])
-      made = refused[at] or alone_of(build, assert(entry[3]), assert(entry[1]), options, declared_return)
       local file, text = assert(entry[1]), assert(entry[2])
+      made = refused[at] or alone_of(build, assert(entry[3]), file, text, assert(put[at]), options, declared_return)
       if options.lax == true then
         made = Pipeline.implied(made, file, text, function(again: string): Pipeline.Alone
           return Pipeline.checked_alone(file, again, options, tests, declared_return, entry_point)
@@ -1335,7 +1347,7 @@ function Pipeline.kept_alone(file: string, options: Pipeline.Options, tests?: bo
       return { code = nil, lines = { spec_trouble }, stages = {} }
     end
     build:lower({ "lone" })
-    return alone_of(build, "lone", file, options, declared_return)
+    return alone_of(build, "lone", file, text, spliced, options, declared_return)
   end
   return {
     lowerings = function(_self: Pipeline.Kept): integer

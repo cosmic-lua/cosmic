@@ -20,7 +20,8 @@ names it. The driver finds the checkout through `GITHUB_WORKSPACE`.
 
 `bin/cosmic-bootstrap` downloads and verifies the pinned host, caching it by
 digest under `$XDG_CACHE_HOME/cosmic/bootstrap`, and tries a failed download
-again up to `COSMIC_BOOTSTRAP_ATTEMPTS` times (1 to 20, default 5). Each run
+again up to `COSMIC_BOOTSTRAP_ATTEMPTS` times (1 to 20, default 5); it first
+copies a verified release from the cosmic cache `COSMIC_CACHE_SEED` names. Each run
 hashes the cached binary against the pin again, a cache actions/cache restored
 among them, and an entry point holds the cached release it runs to the digest it
 is named by. CI sets `COSMIC_BOOTSTRAP_VERIFY`, which refuses a stand-in, and

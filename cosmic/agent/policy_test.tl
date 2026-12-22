@@ -247,6 +247,38 @@ local function test_a_checkouts_launcher_is_held()
   assert(allows(q, plain .. "/bin/cosmic", "w"), "no bootstrap, no checkout")
 end
 
+--- In a checkout, the commands read the pinned release and zig of the user's own cosmic cache, and nothing else of it,
+--- and are told where it is; elsewhere, in mode read or with no home to copy them into, they are given none of it.
+local function test_a_checkout_reads_the_pinned_tools_of_the_users_cache()
+  local dir, plain, cache, home = scratch(), scratch(), scratch(), scratch()
+  assert(Fs.mkdirs(dir .. "/bin"))
+  assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
+  for _, name in ipairs({ "bootstrap", "zig", "agent" }) do
+    assert(Fs.mkdirs(cache .. "/" .. name))
+  end
+  local function seed_of(p: Sandbox.Policy): string?
+    local setup = p.setup
+    local env = if setup ~= nil then setup.set_env else nil end
+    return if env ~= nil then env["COSMIC_CACHE_SEED"] else nil end
+  end
+  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {}, home = home, seed = cache,
+    kept_out = { cache } }))
+  assert(seed_of(p) == assert(Fs.absolute(cache)), tostring(seed_of(p)))
+  for _, name in ipairs({ "bootstrap", "zig" }) do
+    local at = cache .. "/" .. name .. "/x"
+    assert(allows(p, at, "r") and not allows(p, at, "w") and not allows(p, at, "x"), name)
+  end
+  assert(not allows(p, cache .. "/agent/x", "r"), "the rest of the cache is not given")
+  local others: {Sandbox.Policy} = {
+    assert(Policy.of(plain, { mode = "write", network = false, grants = {}, home = home, seed = cache })),
+    assert(Policy.of(dir, { mode = "read", network = false, grants = {}, home = home, seed = cache })),
+    (assert(Policy.of(dir, { mode = "write", network = false, grants = {}, seed = cache }))),
+  }
+  for i, other in ipairs(others) do
+    assert(seed_of(other) == nil and not allows(other, cache .. "/zig/x", "r"), tostring(i))
+  end
+end
+
 --- Where there is no .git, the policy holds an empty one read alone.
 local function test_an_absent_dot_git_is_held_empty()
   local dir = scratch()

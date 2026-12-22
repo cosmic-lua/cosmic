@@ -336,6 +336,12 @@ local function sandbox_home(r: Run): string?
   return dir .. "/home"
 end
 
+--- The user's own cosmic cache directory, there or not; nil where there is none.
+local function cosmic_cache(r: Run): string?
+  local cache, _ = Fs.cache_dir("agent", { environment = r.environment, make = false })
+  return if cache ~= nil then Fs.dirname(cache) else nil end
+end
+
 --- The MCP config read by default: `$XDG_CONFIG_HOME/cosmic/mcp.json`, else `$HOME/.config/cosmic/mcp.json`.
 local function mcp_config(r: Run): string
   local base = r.io.env("XDG_CONFIG_HOME") or ""
@@ -365,8 +371,8 @@ local function kept_out(r: Run, named?: string): {string}
   local out: mut {string} = {}
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment, make = false })
   if data ~= nil then out[#out + 1] = data end
-  local cache, _ = Fs.cache_dir("agent", { environment = r.environment, make = false })
-  if cache ~= nil then out[#out + 1] = Fs.dirname(cache) end
+  local cache = cosmic_cache(r)
+  if cache ~= nil then out[#out + 1] = cache end
   -- The MCP config, the default and the one --mcp names, where each lies and where its links lead: a tool that wrote
   -- it would choose what the next session starts, and with what rights.
   local configs: mut {string} = { mcp_config(r) }
@@ -406,7 +412,7 @@ local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Polic
     return nil, "--network, --connect and --grant hold a sandbox, which --sandbox off has none of"
   end
   local executable, _ = Proc.executable()
-  return Policy.of(here, { mode = got.values["--sandbox"] or "write", home = sandbox_home(r),
+  return Policy.of(here, { mode = got.values["--sandbox"] or "write", home = sandbox_home(r), seed = cosmic_cache(r),
     path = r.io.env("PATH"), user_home = r.io.env("HOME"), kept_out = kept_out(r, got.values["--mcp"]),
     network = got.set["--network"] == true, connect = connect, grants = grants,
     uncapped = got.all["--uncap"],
