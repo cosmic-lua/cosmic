@@ -3,8 +3,8 @@
 --- `tailscale` binary. A program asks the daemon with
 --- [`cosmic.tailscale`].
 ---
---- `cosmic tailscale proxy`, below, needs no Tailscale on the machine:
---- it joins a tailnet as a node of its own.
+--- `cosmic tailscale <proxy|browse> ...`, below, needs no Tailscale on
+--- the machine: it joins a tailnet as a node of its own.
 ---
 --- Commands:
 ---
@@ -39,7 +39,7 @@
 --- - `--json` prints the daemon's reply as JSON, for `status`, `whois`,
 ---   `ping`, `file targets` and `file list`.
 --- - `--socket <path>`, after the command, names the daemon's socket, for
----   every command but `proxy`, which asks no daemon.
+---   every command but `proxy` and `browse`, which ask no daemon.
 ---
 --- `cosmic tailscale proxy [options]`: joins a tailnet as a node of its
 --- own, in this process, and serves a proxy into it on the loopback. A
@@ -95,7 +95,33 @@
 --- It runs until it is stopped (Ctrl-C, SIGTERM). Exit 0 is a stop, 2 a
 --- command line it refuses, 5 a node that could not join, a port that
 --- could not be listened at, or a password file that could not be read
---- or that its group or others may read.
+--- or that its group or others may read; for `browse`, also no browser
+--- found, or a managed policy that sets its proxy.
+---
+--- `cosmic tailscale browse [options]`: the same proxy, and a browser of
+--- its own that reaches the tailnet through it. The browser opens at the
+--- tailnet's home page, served at the proxy node's own name
+--- (`http://cosmic-proxy/`): a link to each node and Service under its
+--- MagicDNS suffix, then the status page. Write a node's short name as `hub/` in the location bar.
+--- The browser keeps a profile of its own in the state (`browser/`),
+--- apart from your usual one, and takes the PAC file by flag: neither
+--- your usual profile nor the system's proxy settings change. A first
+--- sign-in prints its URL, as `proxy` does: open it in any browser.
+---
+--- `browse` always asks for a password: `--password-file`, or one it
+--- makes at random and keeps at `<state>/proxy-password` (mode 600). The
+--- browser asks for it once a session; any user name. It opens Google
+--- Chrome (`google-chrome` or `chromium` on Linux); `--browser` names
+--- another Chromium browser: `"Brave Browser"`, an app's path, or a
+--- program's. On macOS it refuses to start where the browser's managed
+--- policy sets a proxy, which its flags cannot override (a policy from
+--- Google's cloud console it cannot see). A browser it runs itself, on
+--- Linux, is ended when it stops. macOS's stays open: quit it before a
+--- `browse` with another `--listen`, as a running browser keeps the PAC
+--- file it was started with.
+---
+--- `browse` where a proxy already serves the address opens the browser
+--- to that one, and exits.
 --- @public
 
 local Flags = require("cosmic.flags")
@@ -105,12 +131,13 @@ local json: Flags.Option = { about = "the reply as JSON" }
 
 local command: Flags.Command = {
   about = "this machine's Tailscale; a proxy into a tailnet",
-  usage = "<cert|file|ping|proxy|status|whois> ...",
+  usage = "<browse|cert|file|ping|proxy|status|whois> ...",
   examples = {
     { line = "status", about = "this node and its peers" },
     { line = "whois 100.101.102.103", about = "who an address is" },
     { line = "file send report.pdf laptop", about = "send a file with Taildrop" },
     { line = "proxy", about = "serve a proxy into the tailnet at 127.0.0.1:1080, with no Tailscale installed" },
+    { line = "browse", about = "serve the proxy and open a browser of its own into the tailnet" },
   },
   subcommands = {
     status = {
@@ -172,6 +199,20 @@ local command: Flags.Command = {
             ["--keep"] = { about = "leave each file waiting in the daemon too" },
           },
         },
+      },
+    },
+    browse = {
+      about = "serve the proxy and open a browser of its own into the tailnet",
+      spec = {
+        ["--listen"] = { value = "host:port", about = "where the proxy listens", default = "127.0.0.1:1080" },
+        ["--hostname"] = { value = "name", about = "the node's name on the tailnet", default = "cosmic-proxy" },
+        ["--state"] = { value = "dir",
+          about = "where the node keeps its keys and the browser its profile (default $XDG_DATA_HOME/cosmic/tailnet/<hostname>)" },
+        ["--password-file"] = { value = "file",
+          about = "a file holding the password (default one made at <state>/proxy-password)" },
+        ["--browser"] = { value = "app",
+          about = "a Chromium browser: a macOS app's name or a path (default Google Chrome)" },
+        ["--control-url"] = { value = "url", about = "the control server (default Tailscale's)" },
       },
     },
     proxy = {

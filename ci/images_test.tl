@@ -86,7 +86,8 @@ end
 
 --- A `docker` that records each call's cwd, argv (one bracketed word
 --- each) and, for a login, stdin, prints FAKE_INSPECT for inspect, and
---- exits FAKE_STATUS from the subcommand named FAKE_FAIL.
+--- exits FAKE_STATUS from the subcommand named FAKE_FAIL, or, where that is
+--- "stay", never ends by itself.
 local fake_docker <const> = [[#!/bin/sh
 {
   printf 'cwd %s\n' "$(pwd)"
@@ -96,7 +97,10 @@ local fake_docker <const> = [[#!/bin/sh
   printf 'token %s\n' "${TOKEN-unset}"
 } >> "$FAKE_LOG"
 case "$1" in login) printf 'stdin %s\n' "$(cat)" >> "$FAKE_LOG" ;; esac
-case "$1 $2 $3" in "$FAKE_FAIL"*) exit "$FAKE_STATUS" ;; esac
+case "$1 $2 $3" in "$FAKE_FAIL"*)
+  if [ "$FAKE_STATUS" = stay ]; then exec sleep 60; fi
+  exit "$FAKE_STATUS" ;;
+esac
 case "$2 $3" in "imagetools inspect") printf '%s' "$FAKE_INSPECT" ;; esac
 exit 0
 ]]
@@ -143,12 +147,86 @@ local function test_build_runs_docker_from_the_checkout(tmp: string)
     read(assert(env["FAKE_LOG"])))
 end
 
-local function test_build_fails_with_docker(tmp: string)
+--- A build's clock that moves only as `sleep` is called, by the wait and `extra_ns` more, and calls `slept` then.
+local function paced(waited: mut {integer}, extra_ns: integer, slept?: function()): Images.Pace
+  local at: Count = { value = 0 }
+  return {
+    now_ns = function(): integer return at.value end,
+    sleep = function(ns: integer)
+      waited[#waited + 1] = ns
+      at.value = at.value + ns + extra_ns
+      if slept ~= nil then slept() end
+    end,
+  }
+end
+
+--- How often the fake docker of `env` ran a build.
+local function builds(env: {string:string}): integer
+  local _, ran = read(assert(env["FAKE_LOG"])):gsub("argv %[buildx%] %[build%]", "")
+  return ran
+end
+
+local function test_a_build_that_keeps_failing_fails_with_docker(tmp: string)
   local env = Maps.with(Maps.with(fake(tmp), build_env("false")),
     { FAKE_FAIL = "buildx build", FAKE_STATUS = "3" })
-  local outcome = Images.build(env)
+  local waited: mut {integer} = {}
+  local outcome = Images.build(env, paced(waited, 0))
   local code, trouble = outcome.code, outcome.trouble
   assert(code == 3 and trouble == "docker buildx build: exit 3", trouble)
+  assert(builds(env) == 3, tostring(builds(env)))
+  assert(table.concat(waited, " ") == tostring(Clock.seconds(30)) .. " " .. tostring(Clock.seconds(120)), table.concat(waited, " "))
+end
+
+--- A run is made again only where a build with nothing wrong would still end before the job's 20 minutes are up.
+local function test_a_failed_run_is_made_again_only_while_the_job_has_time()
+  local minute = Clock.seconds(60)
+  assert(Images.wait_ns(1, 0) == Clock.seconds(30) and Images.wait_ns(2, 0) == Clock.seconds(120))
+  assert(Images.wait_ns(3, 0) == nil)
+  -- 10 minutes: what a build took to fail on a snapshot service that refused each package.
+  assert(Images.wait_ns(1, 10 * minute) == Clock.seconds(30))
+  assert(Images.wait_ns(2, 13 * minute) == Clock.seconds(120))
+  assert(Images.wait_ns(2, 13 * minute + 1) == nil and Images.wait_ns(1, 15 * minute) == nil)
+end
+
+--- Once 15 minutes have gone, a build that failed is not made again, and one that still runs at 18 is ended.
+local function test_a_build_keeps_to_its_time(tmp: string)
+  local env: mut {string:string} = {}
+  for name, value in pairs(Maps.with(Maps.with(fake(tmp), build_env("false")),
+      { FAKE_FAIL = "buildx build", FAKE_STATUS = "3" })) do
+    env[name] = value
+  end
+  local waited: mut {integer} = {}
+  local outcome = Images.build(env, paced(waited, Clock.seconds(14 * 60)))
+  assert(outcome.code == 3 and #waited == 1 and builds(env) == 2, outcome.trouble)
+  waited = {}
+  -- The second run begins with 200 ms left, and does not end by itself.
+  outcome = Images.build(env, paced(waited, Clock.seconds(18 * 60 - 30) - Clock.ms(200),
+    function() env["FAKE_STATUS"] = "stay" end))
+  assert(outcome.code == 1 and outcome.trouble == "docker buildx build: out of time", outcome.trouble)
+  assert(#waited == 1, tostring(#waited))
+end
+
+--- Each docker run of a fresh build, failing once: made again with the same words, and one summary line.
+local function test_a_run_that_fails_once_is_made_again(tmp: string)
+  for i, failing in ipairs({ "buildx build", "buildx imagetools" }) do
+    local dir = tmp .. "/" .. tostring(i)
+    local env: mut {string:string} = {}
+    for name, value in pairs(Maps.with(Maps.with(fake(dir), build_env("true")), { FAKE_FAIL = failing,
+        FAKE_STATUS = "1", FRESH_FROM = "ubuntu:24.04", VARIANT = "fresh-42" })) do
+      env[name] = value
+    end
+    local waited: mut {integer} = {}
+    local outcome = Images.build(env, paced(waited, 0, function() env["FAKE_FAIL"] = "none" end))
+    assert(outcome.code == 0, outcome.trouble)
+    local ran: mut {string} = {}
+    for line in read(assert(env["FAKE_LOG"])):gmatch("argv [^\n]+") do
+      ran[#ran + 1] = line
+    end
+    assert(#waited == 1 and #ran == 3, table.concat(ran, "\n"))
+    assert(ran[2] == ran[if i == 1 then 3 else 1 end], table.concat(ran, "\n"))
+    local _, lines = read(assert(env["GITHUB_STEP_SUMMARY"])):gsub("\n", "")
+    assert(lines == 1, read(assert(env["GITHUB_STEP_SUMMARY"])))
+  end
 end
 
 --- What ci-images-publish.yml's step sees: a workflow_run in main's
@@ -214,7 +292,9 @@ end
 
 local function test_missing_docker_fails(tmp: string)
   local env = Maps.with(Maps.with(fake(tmp), build_env("false")), { PATH = tmp .. "/nowhere" })
-  local outcome = Images.build(env)
+  local waited: mut {integer} = {}
+  local outcome = Images.build(env, paced(waited, 0))
+  assert(#waited == 0, "waited for a docker that is not there")
   local code, trouble = outcome.code, outcome.trouble
   assert(code == 127 and trouble:find("^docker: ") ~= nil, trouble)
 end

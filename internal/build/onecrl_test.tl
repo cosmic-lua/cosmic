@@ -80,6 +80,27 @@ local function test_a_changeset_it_cannot_mean_is_refused()
   end
 end
 
+--- A change marked deleted is no part of what a changeset's signature
+--- signs ([`onecrl.signed_message`]), so it revokes nothing, whatever it
+--- names: a changeset that checks revokes what Mozilla signed and no more.
+local function test_a_deleted_change_revokes_nothing()
+  local kept = '{"id":"a","issuerName":"' .. b64("an issuer") .. '","serialNumber":"' .. b64("\1") .. '"}'
+  local deleted = '{"id":"b","deleted":true,"issuerName":"' .. b64("unsigned") .. '","serialNumber":"' ..
+    b64("\9") .. '"}'
+  local plain, with_deleted = changeset({ kept }), changeset({ kept, deleted })
+  assert(onecrl.signed_message(with_deleted) == onecrl.signed_message(plain))
+  local found = assert(onecrl.parse(with_deleted))
+  assert(#found == 1, tostring(#found))
+  assert(assert(found[1]).name == "an issuer")
+  -- `false` is a change like any other, in both.
+  local undeleted = changeset({ kept, (deleted:gsub("true", "false")) })
+  assert(onecrl.signed_message(undeleted) ~= onecrl.signed_message(plain))
+  assert(#assert(onecrl.parse(undeleted)) == 2)
+  -- A tombstone names neither pair, and is no change to refuse.
+  local tombstone = assert(onecrl.parse(changeset({ kept, '{"id":"c","deleted":true,"last_modified":25}' })))
+  assert(#tombstone == 1, tostring(#tombstone))
+end
+
 --- Each distinct entry is one row, in the order of its bytes, so the same
 --- entries make the same table.
 local function test_entries_become_rows_once_each_in_order()

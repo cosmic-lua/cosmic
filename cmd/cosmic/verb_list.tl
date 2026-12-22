@@ -70,7 +70,7 @@ verb_list.removed = {
     "--refresh cacert,tzdata chooses datasets, and --cacert, --onecrl and --tzdata read one from a file",
   db = "`cosmic cache` names the databases and their sizes, `cosmic sql --build` lists the tables of build.db, and " ..
     "`cosmic sql --build 'SELECT name, sum(pgsize) FROM dbstat GROUP BY name'` says what each costs in bytes",
-  tailnet = "`cosmic tailscale proxy` serves the same proxy into a tailnet, with the same options",
+  tailnet = "`cosmic tailscale proxy` and `cosmic tailscale browse` do the same, with the same options",
 }
 
 --- The verbs of `groups` in turn: slot 1 of a group is its title, and its verbs follow.

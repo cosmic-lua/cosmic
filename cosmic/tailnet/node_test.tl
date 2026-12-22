@@ -814,6 +814,7 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
   local world = new_world()
   local alice = Tailnet.new(options(world, "alice-laptop", 1))
   local wiki = Tailnet.new(options(world, "wiki", 2))
+  local names, home = "", ""
   local app = Web.app{
     middleware = { Web.tailnet{ node = wiki } },
     routes = {
@@ -847,6 +848,13 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
           got[#got + 1] = page
           local report = Proxy.report(alice)
           got[#got + 1] = report
+          names = table.concat(Proxy.names(alice), " ")
+          home = Proxy.home(alice)
+          for _, host in ipairs({ "alice-laptop", "Alice-Laptop.", "alice-laptop.example.ts.net" }) do
+            assert(Proxy.own(alice, host), host)
+          end
+          assert(not Proxy.own(alice, "wiki") and not Proxy.own(alice, "alice") and not Proxy.own(alice, ""))
+          assert(Proxy.own_name(alice, "Other") == "alice-laptop")
           local out <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = WAIT }))
           assert(out:write("CONNECT 192.0.2.1:80 HTTP/1.1\r\n\r\n"))
           local refused, why = out:read()
@@ -862,6 +870,8 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
   }))
   assert(got[1] == "HTTP/1.1 200 Connection established", got[1])
   assert(got[2] == "alice@example.com alice-laptop.example.ts.net", got[2])
+  assert(names == "alice-laptop wiki", names)
+  assert(home:find('<a href="http://wiki/">wiki</a>', 1, true) ~= nil and home:find("<pre>alice", 1, true) ~= nil, home)
   local report = got[3]!
   assert(report:find("^alice%-laptop%.example%.ts%.net 100%.64%.0%.%d") ~= nil, report)
   local line = report:match("\n(wiki%.example%.ts%.net [^\n]*)")

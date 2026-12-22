@@ -492,7 +492,7 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
   -- Each line, and the usage its refusal ends with: the subcommand's own, or the verb's where it names none.
   local lines: {{string}} = { {}, { "up" }, { "status", "--kind", "disco" }, { "whois" }, { "status", "x" },
     { "cert", "a", "b" }, { "file", "get" }, { "file", "list", "x" } }
-  local usages: {string} = { "<cert|file|ping|proxy|status|whois> ...", "<cert|file|ping|proxy|status|whois> ...",
+  local usages: {string} = { "<browse|cert|file|ping|proxy|status|whois> ...", "<browse|cert|file|ping|proxy|status|whois> ...",
     "status [options]", "whois [--json] <address|name>", "status [options]", "cert [options] [domain]",
     "file get [options] <dir>", "file list [options]" }
   for i, words in ipairs(lines) do
@@ -504,7 +504,7 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
   end
   -- A line that names no subcommand, or one that is none, gets the words every verb refuses those with.
   local none = run(tmp, {}, nil, true)
-  assert(none.err:find("^cosmic: tailscale: needs a command: cert, file, ping, proxy, status, whois;") ~= nil, none.err)
+  assert(none.err:find("^cosmic: tailscale: needs a command: browse, cert, file, ping, proxy, status, whois;") ~= nil, none.err)
   local mistyped = run(tmp, { "stauts" })
   assert(mistyped.err:find("^cosmic: tailscale: no such command: stauts; did you mean status%?;") ~= nil, mistyped.err)
   local action = run(tmp, { "file", "lsit" })
@@ -513,14 +513,17 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
   assert(helped.code == 0 and helped.err == "" and #helped.seen == 0, helped.err)
 end
 
---- `proxy` runs where no daemon is: its line goes to the node's own
---- module, whose exit code is the verb's, and no other command's does.
-local function test_proxy_asks_no_daemon(tmp: string)
+--- `proxy` and `browse` run where no daemon is: their lines go to the
+--- node's own module, whose exit code is the verb's, and no other
+--- command's does.
+local function test_proxy_and_browse_ask_no_daemon(tmp: string)
   local ran = run(tmp, { "proxy", "--hostname", "laptop" }, nil, true)
   local joined = ran.joined
   assert(ran.code == 5 and ran.err == "" and joined ~= nil, tostring(ran.code) .. ": " .. ran.err)
   assert(joined.line.values["--hostname"] == "laptop")
   assert(#ran.seen == 0, table.concat(ran.seen, "\n"))
+  local browse = run(tmp, { "browse" }, nil, true).joined
+  assert(browse ~= nil and browse.path[1] == "browse")
   assert(run(tmp, { "status" }).joined == nil)
 end
 
