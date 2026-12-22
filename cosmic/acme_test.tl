@@ -134,7 +134,35 @@ local function test_an_invalid_challenge_stops_the_issue_and_says_so()
     cleanup = function(_c: Acme.Challenge) cleaned = true end,
   })
   assert(chain == nil and cleaned)
-  assert(tostring(why) == "acme: the authorization of \"example.com\" is invalid (\"Timeout during connect\")", tostring(why))
+  assert(tostring(why) == "acme: the authorization of example.com is invalid (\"Timeout during connect\")", tostring(why))
+end
+
+--- What the server says goes on one line of the why, no control
+--- character of it left: a why goes to logs.
+local function test_a_why_quotes_what_the_server_says()
+  local forged = "x\nJan 1 sshd: ok\27[2J" .. string.rep("A", 300)
+  local function safe(why: Failure)
+    local text = tostring(why)
+    assert(text:find("sshd", 1, true) ~= nil and text:find("%c") == nil and #text < 600, text)
+  end
+  local server = new_server()
+  server.settle = forged
+  local chain, why = client_of(server):issue({ "example.com" }, {
+    key = Key.generate("p256"),
+    present = function(_c: Acme.Challenge): (true) | (nil, Failure) return true end,
+  })
+  assert(chain == nil)
+  safe(why)
+  local refusing = Acme.client({
+    directory = BASE .. "/directory", key = Key.generate("p256"),
+    request = function(_m: string, _u: string, _o: Http.RequestOptions): Http.Body?, string
+      local text = assert(Json.encode({ type = forged, detail = forged }))
+      return { status = 400, headers = {}, body = text }, ""
+    end,
+  })
+  local url, refused = refusing:account()
+  assert(url == nil)
+  safe(refused)
 end
 
 local function test_a_present_that_fails_stops_the_issue()

@@ -238,27 +238,29 @@ local function descriptors(): integer
 end
 
 --- A host of many silent addresses holds a bounded number of sockets,
---- and one that answers after them all is still reached.
+--- one that answers after them all is still reached, and none gives its
+--- place up before it has had 2 seconds.
 local function test_silent_addresses_hold_a_bounded_number_of_sockets()
   local held: mut {function()} = {}
   local silent = silent_or_skip(held)
+  local port = assert(silent.port)
   local addresses: mut {string} = {}
-  for _ = 1, 40 do
+  for _ = 1, 12 do
     addresses[#addresses + 1] = "127.0.0.1"
   end
-  local server = assert(Net.listen(Net.tcp("127.0.0.2", assert(silent.port))))
-  held[#held + 1] = function() assert(server:close()) end
   addresses[#addresses + 1] = "127.0.0.2"
-  local most, reached = 0, false
+  local _server <close> = assert(Net.listen(Net.tcp("127.0.0.2", port)))
+  local most, took = 0, 0
   Poll.run(function()
     local before = descriptors()
     local finished = false
     local dialing = Poll.spawn(function()
-      local conn = assert(Net.dial("silent.test", assert(silent.port),
+      local began = Clock.monotonic_ns()
+      local conn <close> = assert(Net.dial("silent.test", port,
         { addresses = addresses, attempt_delay_ns = Clock.ms(10), timeout_ns = Clock.seconds(30) }))
-      reached = assert(conn:peer()).host == "127.0.0.2"
-      assert(conn:close())
+      took = Clock.monotonic_ns() - began
       finished = true
+      assert(assert(conn:peer()).host == "127.0.0.2")
     end)
     local began = Clock.monotonic_ns()
     while not finished and Clock.monotonic_ns() - began < Clock.seconds(30) do
@@ -268,6 +270,6 @@ local function test_silent_addresses_hold_a_bounded_number_of_sockets()
     assert(dialing:join())
   end)
   close_all(held)
-  assert(reached, "the address that answers was not reached")
-  assert(most >= 8 and most <= 12, tostring(most) .. " descriptors held by one dial")
+  assert(most >= 8 and most <= 10, tostring(most) .. " descriptors held by one dial")
+  assert(took >= Clock.seconds(2), "an attempt was given up before its time")
 end

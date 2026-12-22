@@ -208,7 +208,7 @@ local function key_text(jwk: {string: Json.Value}): Jose.Jwk?, string
   -- names none.
   if named == "PS256" and alg == "RS256" then alg = "PS256" end
   if named ~= nil and named ~= alg then
-    return nil, ("jose: a %s key cannot sign with %s"):format(kty, named)
+    return nil, ("jose: a %s key cannot sign with %s"):format(kty, quoted(named))
   end
   -- The checks above are those Key.public makes, so it takes the bytes.
   local key = assert(Key.public(key_alg(alg), public))

@@ -12,6 +12,7 @@ local function test_no_control_character_is_left()
   assert(quoted("x\nJan 1 sshd: ok") == '"x\\nJan 1 sshd: ok"', quoted("x\nJan 1 sshd: ok"))
   assert(quoted("\r\27[2J\127") == '"\\13\\27[2J\\127"', quoted("\r\27[2J\127"))
   assert(quoted("\u{9b}2J\u{2028}") == '"\\194\\1552J\\226\\128\\168"', quoted("\u{9b}2J\u{2028}"))
+  assert(quoted("a\u{202e}b\u{2066}") == '"a\\226\\128\\174b\\226\\129\\166"', quoted("a\u{202e}b\u{2066}"))
   -- Not UTF-8: a lone C1 byte is one a Latin-1 terminal acts on.
   assert(quoted("\1552J") == '"\\1552J"', quoted("\1552J"))
 end

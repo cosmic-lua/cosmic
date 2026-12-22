@@ -114,6 +114,11 @@ local NS <const> = 1000000000
 function X509.verify(chain: {string}, opts: X509.VerifyOptions): (true) | (nil, Failure)
   if #opts.anchors == 0 then error("x509: opts.anchors names at least one certificate", 2) end
   if #chain == 0 then error("x509: the chain holds its leaf at least", 2) end
+  local host = opts.host
+  -- One that starts with a dot would match a leaf of any name under it.
+  if host ~= nil and (host:sub(1, 1) == "." or host:find("..", 1, true) ~= nil) then
+    return nil, Failure.new("x509: opts.host has an empty label, which no certificate names")
+  end
   local at = (opts.at_ns or Clock.now_ns()) // NS
   local ok, why = http.verify_chain(chain, opts.anchors, at, opts.host, opts.code_signing == true)
   if not ok then return nil, Failure.new("x509: " .. why) end

@@ -582,7 +582,7 @@ local function read_authorization(thumbprint: string, url: string,
   local kind = if identifier ~= nil then field(identifier, "type") else "" end
   local domain = if identifier ~= nil then field(identifier, "value") else "" end
   if kind ~= "dns" or domain:sub(1, 2) == "*." or not valid_name(domain) then
-    return nil, Failure.new(("acme: the authorization at %s is not for a DNS name"):format(url))
+    return nil, Failure.new(("acme: the authorization at %s is not for a DNS name"):format(quoted(url)))
   end
   local challenges: mut {Acme.Challenge} = {}
   for _, challenge in ipairs(objects_at(object, "challenges")) do
@@ -998,7 +998,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
         local again, trouble = paused(w, started, body, "poll")
         if again == nil then return nil, trouble end
         if not again then
-          return nil, Failure.new(("acme: %s is still %s after the wait"):format(url, word(status)))
+          return nil, Failure.new(("acme: %s is still %s after the wait"):format(quoted(url), word(status)))
         end
       end
     end,
@@ -1062,7 +1062,8 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
           return nil, Failure.new(("acme: the server asks to authorize %s, which was not asked for"):format(named))
         end
         if authorization.status ~= "valid" and authorization.status ~= "pending" then
-          return nil, Failure.new(("acme: the authorization of %s is %s"):format(authorization.domain, authorization.status))
+          return nil, Failure.new(("acme: the authorization of %s is %s"):format(authorization.domain,
+            word(authorization.status)))
         end
         if authorization.status == "pending" then
           local chosen: Acme.Challenge? = nil
@@ -1096,7 +1097,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
                 end
               end
             end
-            return nil, Failure.new(("acme: the authorization of %s is %s%s"):format(quoted(authorization.domain), word(status),
+            return nil, Failure.new(("acme: the authorization of %s is %s%s"):format(authorization.domain, word(status),
               if detail ~= "" then " (" .. detail .. ")" else "" end))
           end
         end
@@ -1104,7 +1105,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
       local ready, not_ready = self:wait(order.url)
       if ready == nil then return nil, not_ready end
       if ready ~= "ready" and ready ~= "valid" then
-        return nil, Failure.new(("acme: the order is %s"):format(ready))
+        return nil, Failure.new(("acme: the order is %s"):format(word(ready)))
       end
       -- An order already valid (an earlier issue finalized it) is not
       -- finalized again: the server would refuse it as not ready.
@@ -1117,7 +1118,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
           local status, slow = self:wait(order.url)
           if status == nil then return nil, slow end
           if status ~= "valid" then
-            return nil, Failure.new(("acme: the finalized order is %s"):format(status))
+            return nil, Failure.new(("acme: the finalized order is %s"):format(word(status)))
           end
         end
       end

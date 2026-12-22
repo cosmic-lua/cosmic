@@ -3,9 +3,9 @@
 --- `text` in double quotes on one line, cut to 200 bytes and "..."
 --- where it is longer: a failure goes to logs and terminals, so no byte
 --- of it ends the line or starts a terminal's control sequence. Each control
---- character, U+0080 to U+009F and the line separators U+2028 and U+2029
---- among them, is an escape, and so is every byte past ASCII where
---- `text` is not UTF-8.
+--- character is an escape, and so are U+0080 to U+009F, the line
+--- separators and the marks that turn the direction of the text around
+--- them, and every byte past ASCII where `text` is not UTF-8.
 local function quoted(text: string): string
   local cut = text
   if #text > 200 then
@@ -21,7 +21,8 @@ local function quoted(text: string): string
     end))
   end
   if utf8.len(out) == nil then return (out:gsub("[\127-\255]+", escaped)) end
-  return (out:gsub("\127", escaped):gsub("\194[\128-\159]", escaped):gsub("\226\128[\168\169]", escaped))
+  return (out:gsub("\127", escaped):gsub("\194[\128-\159]", escaped):gsub("\226\128[\142\143\168-\174]", escaped)
+    :gsub("\226\129[\166-\169]", escaped))
 end
 
 return quoted
