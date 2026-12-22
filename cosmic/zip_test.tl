@@ -786,8 +786,8 @@ local function test_a_symlink_round_trips_with_its_target_mode_and_time()
   assert(seen.link == "symlink:a.txt" and seen["a.txt"] == "file:") -- checked: map_field
 end
 
---- A symlink whose stored target holds a NUL is refused when the archive
---- opens: a target cut at the NUL would point elsewhere. The writer
+--- A symlink whose stored target holds a NUL fails the walk that reaches
+--- it, for good, and the list of entries: a target cut at the NUL would point elsewhere. The writer
 --- refuses one, so the archive is patched, its checksums with it.
 local function test_a_nul_byte_in_a_symlink_target_is_refused()
   local function crc_of(text: string): integer
@@ -807,8 +807,56 @@ local function test_a_nul_byte_in_a_symlink_target_is_refused()
   -- The local header's and the central directory's, and no other.
   assert(copies == 2, tostring(copies))
   raw = patched
-  local r, trouble = Zip.open_string(raw)
-  assert(r == nil and tostring(trouble):find("NUL byte in the target of symlink link", 1, true) ~= nil, tostring(trouble))
+  local r = assert(Zip.open_string(raw))
+  for _ = 1, 2 do
+    local entry, trouble = r:next()
+    assert(entry == nil and tostring(trouble):find("NUL byte in the target of symlink link", 1, true) ~= nil,
+      tostring(trouble))
+  end
+  local all, trouble = r:entries()
+  assert(all == nil and tostring(trouble):find("NUL byte in the target of symlink link", 1, true) ~= nil, tostring(trouble))
+end
+
+--- An archive of `count` central entries that all name one local entry of
+--- external attributes `attrs`: a deflated body of `blocks` empty stored
+--- blocks and then the one byte "a".
+local function shared_body(count: integer, blocks: integer, attrs: integer): string
+  local body = ("\0\0\0\xff\xff"):rep(blocks) .. "\1" .. le16(1) .. le16(0xFFFE) .. "a"
+  local sizes = le32(crc32_reference("a")) .. le32(#body) .. le32(1)
+  local lfh = "PK\3\4" .. le16(20) .. le16(0) .. le16(8) .. le16(0) .. le16(33) .. sizes .. le16(1) .. le16(0) .. "l" ..
+    body
+  local cdfh = "PK\1\2" .. le16((3 << 8) | 20) .. le16(20) .. le16(0) .. le16(8) .. le16(0) .. le16(33) .. sizes ..
+    le16(1) .. le16(0) .. le16(0) .. le16(0) .. le16(0) .. le32(attrs) .. le32(0) .. "l"
+  return lfh .. cdfh:rep(count) .. "PK\5\6" .. le16(0) .. le16(0) .. le16(count) .. le16(count) ..
+    le32(#cdfh * count) .. le32(#lfh) .. le16(0)
+end
+
+--- Many entries over one body ask for that body's work again and again: the
+--- archive is refused at open, from its directory alone, whatever the
+--- entries are. One entry, or a link with a short body, still reads.
+local function test_entries_that_share_a_body_are_refused_at_open()
+  for _, attrs in ipairs({ 0xA1FF << 16, 0x81A4 << 16 }) do
+    local r, trouble = Zip.open_string(shared_body(2, 100, attrs))
+    assert(r == nil and tostring(trouble):find("entries overlap: up to l", 1, true) ~= nil, tostring(trouble))
+    local one = assert(Zip.open_string(shared_body(1, 100, attrs)))
+    local entry = by_path(entries_of(one), "l")
+    assert(entry.linkpath == (if entry.kind == "symlink" then "a" else "" end), entry.linkpath)
+  end
+end
+
+local function test_a_symlink_with_a_long_compressed_body_is_refused_at_open()
+  local r, trouble = Zip.open_string(shared_body(1, 1024, 0xA1FF << 16))
+  assert(r == nil and tostring(trouble):find("5126-byte compressed target", 1, true) ~= nil, tostring(trouble))
+  -- A file may have such a body.
+  assert(#entries_of(assert(Zip.open_string(shared_body(1, 1024, 0x81A4 << 16)))) == 1)
+end
+
+--- Opening reads no body: the local header is damaged, and only the walk
+--- that reaches the link meets it.
+local function test_open_reads_no_symlink_target()
+  local r = assert(Zip.open_string("XX" .. shared_body(1, 0, 0xA1FF << 16):sub(3)))
+  local entry, trouble = r:next()
+  assert(entry == nil and tostring(trouble):find("bad local file header", 1, true) ~= nil, tostring(trouble))
 end
 
 local function test_a_symlink_a_reader_would_refuse_is_refused_when_added()
