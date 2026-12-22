@@ -208,6 +208,22 @@ local function test_a_mutant_undone_during_its_run_gets_no_verdict(tmp: string)
   assert(assert(Fs.read(root .. "/suite/gate.tl")) == GATE)
 end
 
+--- An edit made over a mutant is kept, and the run says where the file as it was before it is.
+local function test_an_edit_over_a_mutant_is_kept_with_the_original(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/suite/gate_over_test.tl", "local Fs = require(\"cosmic.fs\")\n" ..
+      "local _ = require(\"suite.gate\")\n\nlocal function test_over()\n" ..
+      "  local text = assert(Fs.read([[" .. root .. "/suite/gate.tl]]))\n" ..
+      "  if text:find(\") and \" .. \"false\", 1, true) == nil then return end\n" ..
+      "  assert(Fs.write([[" .. root .. "/suite/gate.tl]], text .. \"-- an edit\\n\"))\nend\n"))
+  local ran = invoke(root, tmp, { "--mutate", "suite/gate.tl:6" })
+  assert(ran.result.code == 5 and ran.out == "", ran.out .. ran.err)
+  assert(assert(Fs.read(root .. "/suite/gate.tl")):find("-- an edit\n", 1, true) ~= nil, "the edit was written over")
+  local record = assert(ran.err:match("; (%S+/mutate%-pending%.json) holds it as it was before the run"), ran.err)
+  local fields = Json.read_object(record)!
+  assert(Json.string_of(fields["original"]) == GATE, "the record does not hold the original")
+end
+
 --- Where every test chosen fails on the file as it is, no test can judge a mutant, and the run fails as where the tests
 --- named by hand do.
 local function test_a_run_with_no_test_left_fails(tmp: string)

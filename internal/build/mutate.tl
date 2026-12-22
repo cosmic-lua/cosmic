@@ -27,7 +27,7 @@
 --- The file is written in place, in the tree the run is in, and put back after each mutant, and at the end of the run
 --- whatever ends it but a kill. A run that was killed while the file held a mutant leaves a record in the build
 --- directory, and the next `--mutate` run puts that file back first, where it still holds the mutant. An edit of the
---- file ends the run; no other file is watched, and an edit of one is judged as if the mutant had made it.
+--- file ends the run; no other file is watched, so leave the tree alone while it goes.
 
 local Ast = require("lang.ast")
 local Child = require("cosmic.child")
@@ -759,7 +759,7 @@ function mutate.run(options: mutate.Options): integer
   else
     local kept, _ = Fs.status(record)
     log:complain("test: --mutate: " .. put_why ..
-        (if kept ~= nil and kept.exists then "; the mutant's `and false` may still be in it. Then delete " .. record else "" end))
+        (if kept ~= nil and kept.exists then "; " .. record .. " holds it as it was before the run" else "" end))
     if ok then code = 5 end
   end
   local _, _ = guard:close()
