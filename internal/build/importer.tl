@@ -1131,6 +1131,7 @@ local record Mended
   file: string
   kind: string
   text: string
+  --- 0 in a run that stops at the file, which lists no refusals.
   position: integer
   --- Whether the build writes the file's source from another text ([`plans.Module`]'s `generated`).
   generated: boolean
@@ -1385,19 +1386,13 @@ local function hold_broken(c: Compiling, broken: {derivation.Broken}): boolean, 
   return true, ""
 end
 
---- Whether the declarations of the module `name` stand, asked before any module is compiled: it and all it reaches parse, and
---- its own check, made here, says so ([`Pipeline.Built.standing`]). A name that is none of the tree's `modules` is the standard
---- library's, unless its source does not parse.
-local function stands_alone(c: Compiling, built: Pipeline.Built, modules: {Module}, name: string): boolean
-  local by_path: mut {string: Module} = {}
-  for _, m in ipairs(modules) do
-    by_path[m.path] = m
-  end
+--- Whether the module `name` and all it reaches parse. `by_path` holds the modules that do, less the declaration files.
+local function parses_whole(c: Compiling, by_path: {string: Module}, name: string): boolean
   local seen: mut {string: boolean} = { [name] = true }
   local waiting: mut {string} = { name }
   while true do
     local next_name = table.remove(waiting)
-    if next_name == nil then break end
+    if next_name == nil then return true end
     if c.failed[next_name] == true then return false end
     local m = by_path[next_name]
     local requires: {string} = if m ~= nil then m.requires else {} end
@@ -1408,10 +1403,32 @@ local function stands_alone(c: Compiling, built: Pipeline.Built, modules: {Modul
       end
     end
   end
-  local own = by_path[name]
-  if own == nil then return true end
-  local _ = require("internal.build.pipeline").examine(own, built, c.judged)
-  return built.standing[name] == true
+end
+
+--- What [`told_repaired`] says of `one` before any module is compiled. Where it says something, each module that the file requires
+--- is checked here as well, and nothing is said where the declarations of one do not stand ([`Pipeline.Built.standing`]).
+--- Those of a module further on are not asked for: that check is the whole of what the file reaches, before a word is told.
+local function told_alone(c: Compiling, one: Mended, modules: {Module}): string
+  local by_path: mut {string: Module} = {}
+  for _, m in ipairs(modules) do
+    by_path[m.path] = m
+  end
+  local required: mut {string} = {}
+  local more = told_repaired(c, one, function(name: string, _built: Pipeline.Built): boolean
+    required[#required + 1] = name
+    return parses_whole(c, by_path, name)
+  end)
+  local built = c.reading.built
+  if more == "" or built == nil then return "" end
+  for _, name in ipairs(required) do
+    local m = by_path[name]
+    -- A module is checked once: the build lets it go then.
+    if m ~= nil and built.standing[name] == nil then
+      local _ = require("internal.build.pipeline").examine(m, built, c.judged)
+    end
+    if m ~= nil and built.standing[name] ~= true then return "" end
+  end
+  return more
 end
 
 --- Reads what `target` reaches into `c.needed`. A source `target` reaches that does not parse stops the run, told with what the
@@ -1445,11 +1462,7 @@ local function reach_target(c: Compiling, target: string, broken: {derivation.Br
         if outcome ~= nil then outcome.refused = true end
         local again = mended_of(one, row, 0)
         if again == nil then return false, one.message end
-        -- No module is compiled yet, so each that the file requires is examined here.
-        local more = told_repaired(c, again, function(name: string, built: Pipeline.Built): boolean
-          return stands_alone(c, built, modules, name)
-        end)
-        return false, one.message .. more
+        return false, one.message .. told_alone(c, again, modules)
       end
     end
     for _, row in ipairs(holders) do

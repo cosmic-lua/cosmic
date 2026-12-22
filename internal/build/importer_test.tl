@@ -2045,14 +2045,16 @@ local function test_a_run_that_names_a_file_with_a_global_is_told_what_the_check
   local heading = "\nt.tl: with `local` written for `global`, as the fix says, the checker refuses this too\n"
   local finding = heading .. "t.tl:7:10: `nosuch` is not declared (unknown_variable)"
   local sound = "local record A\nend\nfunction A.f(n: integer): integer\n  return n\nend\nreturn A\n"
-  local using = "local A = require(\"a\") " .. counting("A.f(nosuch)")
+  -- Required twice, and checked once.
+  local using = "local A = require(\"a\") local type _B = require(\"a\") " .. counting("A.f(nosuch)")
   local plain = refused({ ["main.tl"] = main, ["t.tl"] = "local _ = 1\n" .. counting("nosuch") })
   assert(plain:find("t.tl:2:1: `global` declares a global", 1, true) == 1 and plain:find(finding, 1, true) ~= nil, plain)
   local with = refused({ ["main.tl"] = main, ["a.tl"] = sound, ["t.tl"] = using })
   assert(with:find(heading, 1, true) ~= nil and with:find("`nosuch` is not declared", 1, true) ~= nil, with)
   local unsound: {string:{string:string}} = {
     ["its declarations do not stand"] = { ["a.tl"] = (sound:gsub("n: integer", "n: Nosuch")) },
-    ["it does not parse"] = { ["a.tl"] = sound .. "local x = = 1\n" },
+    -- The text of this one sorts after the file's by its hash, the order the sources that do not parse come in.
+    ["it does not parse"] = { ["a.tl"] = sound .. "local x = = 3\n" },
     ["one it requires does not parse"] = { ["a.tl"] = "local _ = require(\"b\")\n" .. sound, ["b.tl"] = "local x = = 1\n" },
   }
   for what, files in pairs(unsound) do
