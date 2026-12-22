@@ -194,7 +194,7 @@ local function test_net_serve_over_a_closed_passage_returns()
   local served, why = Net.serve({ listeners = {}, listening = { listener }, serve = function(conn: Net.Conn)
     local _, _ = conn:close()
   end, on_error = function(trouble: string) reported[#reported + 1] = trouble end })
-  assert(served == nil and why.message:find("closed for good", 1, true) ~= nil, tostring(why))
+  assert(served == nil and why.kind == "closed" and why.message:find("closed for good", 1, true) ~= nil, tostring(why))
   assert(#reported == 1 and reported[1]:find("the starter closed the passage", 1, true) ~= nil, table.concat(reported, "\n"))
 end
 

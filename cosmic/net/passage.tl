@@ -441,7 +441,8 @@ local class Gate
   --- Accepts connections at `listener` and passes each to the child, in a
   --- task of its own, until the child ends (its end of the channel closes,
   --- once [`started`], or it writes anything but one `+` per end sent),
-  --- [`close`] is called, or this task is cancelled;
+  --- [`close`] is called, `listener` is closed for good, or this task is
+  --- cancelled;
   --- then every connection this call carries, or is still admitting, is
   --- closed. `opts.accept` is asked of each connection first, before any
   --- byte reaches the child: one it answers false for, or raises for, is

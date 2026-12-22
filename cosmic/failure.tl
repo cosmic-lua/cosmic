@@ -20,7 +20,8 @@ local sys = require("cosmic.sys")
 
 --- What went wrong, where, and why, returned by [`Failure.new`],
 --- [`Failure.at`], [`Failure.system`], [`Failure.coded`],
---- [`Failure.timeout`], [`Failure.cancelled`] or [`Failure.mismatch`].
+--- [`Failure.timeout`], [`Failure.cancelled`], [`Failure.mismatch`] or
+--- [`Failure.closed`].
 local class Failure
   --- What kind of failure it is, for a caller that acts on the cause
   --- rather than the words: `if why.kind == "timeout" then retry() end`.

@@ -503,7 +503,8 @@ local record Net
     address: Address
     --- The next connection, waiting as long as `wait_ns` (nil for the
     --- acceptor's own limit); nil and a [`Failure`] where none comes, of
-    --- kind "cancelled" in a cancelled task.
+    --- kind "cancelled" in a cancelled task, and of kind "closed" where
+    --- none will come again ([`Failure.closed`]).
     accept: function(Acceptor, wait_ns?: integer): (Conn) | (nil, Failure)
     --- Stops listening; a wait in `accept` ends. Safe to call more than once.
     close: function(Acceptor): (true) | (nil, Failure)
@@ -2058,7 +2059,7 @@ end
 local UNCERTIFIED <const> = "no certificate to serve yet, trying again: "
 
 --- The body of [`Net.serve`]'s run, over listeners of its own.
-local function serving(spec: Net.ServeSpec): boolean, string
+local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   local limits = spec.limits
   local s <close>: Serving = {
     spec = spec, most = limits and limits.connections or math.maxinteger,
@@ -2067,7 +2068,7 @@ local function serving(spec: Net.ServeSpec): boolean, string
     grace = nil, renewer = nil, unloaded = nil,
   }
   local guard, guard_trouble = Signal.guard()
-  if guard == nil then return false, "net: signal guard: " .. tostring(guard_trouble) end
+  if guard == nil then return nil, Failure.new("net: signal guard: " .. tostring(guard_trouble)) end
   s.guard = guard
   local certs = spec.tls
   local clear = spec.clear or {}
@@ -2077,7 +2078,7 @@ local function serving(spec: Net.ServeSpec): boolean, string
   if certs ~= nil and #clear == 0 and certs:config() == nil then
     local loaded, why = certs:load()
     if not loaded then
-      if not certs:tries_again() then return false, why end
+      if not certs:tries_again() then return nil, Failure.new(why) end
       failed = true
       report(s, UNCERTIFIED .. why)
     end
@@ -2087,7 +2088,7 @@ local function serving(spec: Net.ServeSpec): boolean, string
     local in_clear = i > #spec.listeners
     local address = if in_clear then clear[i - #spec.listeners] else spec.listeners[i] end
     local opened, trouble = listening(assert(address), spec.listen or {}, 1)
-    if opened == nil then return false, tostring(trouble) end
+    if opened == nil then return nil, Failure.new(tostring(trouble)) end
     s.accepts[#s.accepts + 1] = { listener = opened.listener, fd = opened.fd, clear = in_clear, failing = 0 }
     addresses[#addresses + 1] = opened.listener.address
   end
@@ -2166,12 +2167,14 @@ local function serving(spec: Net.ServeSpec): boolean, string
     local _, trouble = guard:close()
     restore_trouble = if trouble ~= nil then trouble.message else "" end
   end
-  if restore_trouble ~= "" then return false, "net: signal restore: " .. restore_trouble end
+  if restore_trouble ~= "" then
+    return nil, Failure.new("net: signal restore: " .. restore_trouble)
+  end
   local unloaded = s.unloaded
-  if unloaded ~= nil then return false, unloaded end
+  if unloaded ~= nil then return nil, Failure.new(unloaded) end
   local shut = s.shut
-  if shut ~= nil then return false, shut end
-  return true, ""
+  if shut ~= nil then return nil, Failure.closed(shut) end
+  return true
 end
 
 --- How [`Net.serve`]'s run went: `serving`'s answer, or what
@@ -2247,7 +2250,8 @@ function Net.serve(spec: Net.ServeSpec): (true) | (nil, Failure)
         return
       end
     end
-    served.ok, served.why = serving(spec)
+    local ok, failure = serving(spec)
+    if ok == nil then served.ok, served.why, served.failure = false, failure.message, failure end
     local on_end = spec.on_end
     if on_end ~= nil then on_end() end
   end)
