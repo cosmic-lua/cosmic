@@ -269,6 +269,7 @@ local function test_against_refuses_what_one_side_did_not_time(tmp: string)
   out, code = run(root, args)
   assert(code == 1 and out:find("the new cosmic [^\n]* did not time other/skipped_test%.tl; ") ~= nil, out)
   table.remove(args)
+  args[#args + 1] = "plain_test.tl"
   args[#args + 1] = "other"
   out, code = run(root, args)
   assert(code == 0 and out:find("bench_none", 1, true) == nil, out)

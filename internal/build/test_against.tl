@@ -348,7 +348,7 @@ local function timed_in(output: string): {string: boolean}
 end
 
 --- Raises where a side timed no bench, as where each lacks what its test file requires, or lacks one that the first
---- of `sides` timed, or where it timed none of a file or bench that `ask` selects by name: `timed` holds each side's.
+--- of `sides` timed, or where it timed none of a file with benches, or not a bench, that `ask` selects by name: `timed` holds each side's.
 local function refuse_untimed(ask: test_against.Ask, copy: Copy, sides: {Side}, timed: {{string: boolean}})
   for i, s in ipairs(sides) do
     local here = assert(timed[i])
@@ -364,7 +364,15 @@ local function refuse_untimed(ask: test_against.Ask, copy: Copy, sides: {Side}, 
       if here[name] == nil then missing[#missing + 1] = shown(copy, name) end
     end
     for _, selector in ipairs(ask.selectors) do
-      local found = selector:find("%.tl$") == nil and selector:find("%.tl:bench_[%w_]*$") == nil
+      local found = selector:find("%.tl:bench_[%w_]*$") == nil
+      if found and selector:find("%.tl$") ~= nil then
+        -- A file with no bench, as a pattern of files may give, is no bench left out.
+        local text, _ = Fs.read(ask.root .. "/" .. selector)
+        found = text == nil or not has_bench(text)
+      end
+      for _, name in ipairs(missing) do
+        found = found or name == selector
+      end
       for name in pairs(here) do
         local whole = shown(copy, name)
         found = found or whole == selector or whole:sub(1, #selector + 1) == selector .. ":"
