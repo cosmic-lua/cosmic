@@ -3971,6 +3971,8 @@ end
 --- `how` ended it and `read_trouble` is why its output failed.
 local function relay_ended(relay: Handle, read_trouble: string, log: RelayLog | integer): string
   local ended, _ = end_or_kill(relay)
+  -- This process's task was cancelled as it waited; the relay did nothing.
+  if read_trouble == Poll.CANCELLED then return Poll.CANCELLED end
   local signal = if ended ~= nil then ended.signal else nil end
   local how = if signal ~= nil then "signal " .. tostring(signal) else
     "status " .. (if ended ~= nil and ended.code ~= nil then tostring(ended.code) else "unknown" end) end
@@ -3989,6 +3991,13 @@ local function relay_says(launch: RelayLaunch, wanted: string, log: RelayLog | i
     return false, (line:gsub("^error: ", ""))
   end
   return false, relay_ended(launch.handle, if read_trouble ~= nil then tostring(read_trouble) else "" end, log)
+end
+
+--- The failure of a start whose relay has `trouble`: of kind "cancelled"
+--- where the task that started it was.
+local function relay_refused(trouble: string): nil, Failure
+  if trouble == Poll.CANCELLED then return nil, Failure.cancelled("child: start: " .. trouble) end
+  return refuse("start: sandbox: relay: " .. trouble)
 end
 
 --- Waits for the relay to say it serves, which it does once the program's
@@ -4342,7 +4351,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     local relay, relay_trouble = start_relay(held, opts, begin_relay)
     if relay == nil then
       unwire(wiring, false)
-      return refuse("start: sandbox: relay: " .. relay_trouble)
+      return relay_refused(relay_trouble)
     end
     prep, channel, early = relay.prep, relay.channel, relay.early
     if channel ~= nil then
@@ -4440,7 +4449,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       kill_relay(relay.handle)
       local _, _ = sys.kill(target(h), sys.SIGKILL)
       local _, _ = end_or_kill(h)
-      return refuse("start: sandbox: relay: " .. serve_trouble)
+      return relay_refused(serve_trouble)
     end
   end
   return h

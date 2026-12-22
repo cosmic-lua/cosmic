@@ -26,9 +26,11 @@
 local Child = require("cosmic.child")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local Poll = require("cosmic.poll")
 local Sandbox = require("cosmic.sandbox")
 local Signal = require("cosmic.signal")
 local TermRelay = require("cosmic.sandbox.term_relay")
+local Turn = require("internal.cosmic.turn")
 local sys = require("cosmic.sys")
 local process = require("internal.cosmic.process")
 
@@ -36,7 +38,7 @@ local record HeldRun
 end
 
 --- How often a run with no terminal looks for its program's end and a signal to pass on.
-local POLL_NS <const> = 20 * 1000000
+local POLL_MS <const> = 20
 
 --- Whether this process's descriptor `fd` may be handed as it is to a child that promises nest: not a regular file
 --- opened for less than reading and writing, which the child could open again for more through /proc/self/fd.
@@ -149,10 +151,24 @@ end
 
 --- The plumbing of a run: what its program is given for each standard stream, the copies through a pipe of each it
 --- may not hold, and the program's ends of those pipes, which this process keeps until the program has ended.
-local record Plumbing
+local class Plumbing
   streams: mut {integer: integer}
   copies: mut {Copy}
   mut kept: mut {integer}
+  --- The pipe of the relay's decision lines, or none ([`notes_pipe`]).
+  mut notes: mut {integer}
+
+  function __close(self)
+    for _, list in ipairs({ self.kept, self.notes }) do
+      for _, fd in ipairs(list) do
+        local _, _ = sys.close(fd)
+      end
+    end
+    self.kept, self.notes = {}, {}
+    for _, copy in ipairs(self.copies) do
+      close_copy(copy)
+    end
+  end
 end
 
 --- Closes the program's ends this process kept: an output's pipe ends once the program and what it left behind have
@@ -165,8 +181,9 @@ local function release(plumbing: Plumbing)
 end
 
 --- Ends `plumbing` once the program has ended: its input is copied no further, and each output is copied to its
---- pipe's end.
-local function unplumb(plumbing: Plumbing)
+--- pipe's end. Once this task is cancelled, each output is copied only as far as what its pipe holds goes in one turn:
+--- the Failure of the wait that was, or nil.
+local function unplumb(plumbing: Plumbing): Failure?
   release(plumbing)
   for _, copy in ipairs(plumbing.copies) do
     if copy.inward then close_copy(copy) end
@@ -181,15 +198,17 @@ local function unplumb(plumbing: Plumbing)
         fds[#fds + 1], events[#events + 1], open[#open + 1] = fd, wanted, copy
       end
     end
-    if #open == 0 then break end
-    local ready, _, errno = sys.poll(fds, events, -1)
-    if ready == nil and errno ~= sys.EINTR then
+    if #open == 0 then return nil end
+    local ready, why = Turn.wait(fds, events)
+    if ready == nil then
       for _, copy in ipairs(open) do
+        step(copy)
         close_copy(copy)
       end
+      return if why.kind == "cancelled" then why else nil end
     end
     for number, copy in ipairs(open) do
-      if ready ~= nil and (ready[number] or 0) ~= 0 then step(copy) end
+      if (ready[number] or 0) ~= 0 then step(copy) end
     end
   end
 end
@@ -198,7 +217,7 @@ end
 --- file open for reading or writing alone ([`handable`]) goes through a pipe this process copies; the rest, terminals
 --- among them, are the program's as they are. Nil and why where a pipe cannot be made.
 local function plumbed(policy?: Sandbox.Policy): Plumbing?, string
-  local plumbing: Plumbing = { streams = {}, copies = {}, kept = {} }
+  local plumbing: Plumbing = { streams = {}, copies = {}, kept = {}, notes = {} }
   if policy == nil then return plumbing, "" end
   local nests = false
   for _, promise in ipairs(Sandbox.calls(policy)) do
@@ -245,7 +264,7 @@ end
 
 --- The two ends of the pipe the relay's decision lines go through, its read end non-blocking, which [`TermRelay.run`]
 --- reads.
-local function notes_pipe(): {integer}?, string
+local function notes_pipe(): mut {integer}?, string
   local ends, why = sys.pipe()
   if ends == nil then return nil, why end
   local unblocked, unblock_why = sys.set_nonblocking(ends.reader, true)
@@ -260,8 +279,12 @@ end
 --- `argv` started with `start` ([`Child.Options`]) and waited on, with this process's standard streams relayed where
 --- they may not be handed as they are (see the module's doc): its [`Child.Result`], or nil and why where it could not
 --- start (the message begins "held run: start") or its wait failed ("held run: wait"). `start` names no standard
---- stream, which are this process's own, and neither `tailnet` nor `routes`, whose connections a task here would have
---- to make while this call holds the thread.
+--- stream, which are this process's own.
+---
+--- In a task of [`Poll.run`] the other tasks run while the program does, and a policy's `connect` may go through
+--- `start`'s `tailnet` or `routes`, which a task of this process serves; anywhere else such a start is refused, and
+--- this call holds the thread. A task that is cancelled ends the program, and the run fails with a Failure of kind
+--- "cancelled".
 ---
 --- Where a stream is a terminal and the network relay's decision lines go to this process's standard error
 --- (`relay_log = "inherit"`), which then is one too, they go through a pipe that [`TermRelay.run`] shows beside the
@@ -270,25 +293,20 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
   if start.stdin ~= nil or start.stdout ~= nil or start.stderr ~= nil or start.input ~= nil then
     return nil, Failure.new("held run: start: the program's standard streams are this process's, so its options name none")
   end
-  local routing = if start.tailnet ~= nil then "tailnet" elseif start.routes ~= nil then "routes" else nil end
-  if routing ~= nil then
-    return nil, Failure.new("held run: start: " .. routing .. " is not taken here: a task of this process serves the " ..
-        "connections it routes, and this call holds the thread while it waits; start the program with Child.run")
-  end
   local layered, policy_why = Child.policy_of(start)
   if layered == nil then return nil, Failure.within(policy_why, "held run: start") end
   local policy: Sandbox.Policy? = if layered ~= false then layered else nil end
   local terminal = sys.isatty(0) or sys.isatty(1) or sys.isatty(2)
   -- The relay's decision lines, where they would go to a terminal the relay may not hold.
-  local notes: {integer}? = nil
+  local notes: mut {integer}? = nil
   if terminal and start.relay_log == "inherit" and policy ~= nil and #Sandbox.connects(policy) > 0 and
       sys.isatty(2) then
     local made, why = notes_pipe()
     if made == nil then return nil, Failure.new("held run: start: the relay's log: " .. why) end
     notes = made
   end
-  local plumbing, plumb_why = plumbed(policy)
-  if plumbing == nil then
+  local made_plumbing, plumb_why = plumbed(policy)
+  if made_plumbing == nil then
     if notes ~= nil then
       for _, fd in ipairs(notes) do
         local _, _ = sys.close(fd)
@@ -296,6 +314,9 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
     end
     return nil, Failure.new("held run: start: " .. plumb_why)
   end
+  -- Held to the end, however the run is left: a raise, or its task's kill.
+  local plumbing <close>: Plumbing = made_plumbing
+  if notes ~= nil then plumbing.notes = notes end
   local options: Child.Options = { ...start,
     relay_log = if notes ~= nil then notes[2] else start.relay_log end,
     stdin = plumbing.streams[0], stdout = plumbing.streams[1], stderr = plumbing.streams[2] }
@@ -307,22 +328,19 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
     end
     local result, trouble = TermRelay.run(argv, options, { input = 0, output = 1, error = 2, watches = watches,
       notes = if notes ~= nil then notes[1] else nil end })
-    if notes ~= nil then
-      for _, fd in ipairs(notes) do
-        local _, _ = sys.close(fd)
-      end
+    local cut = unplumb(plumbing)
+    if result == nil then
+      if trouble == Poll.CANCELLED then return nil, Failure.of_words(trouble) end
+      return nil, Failure.new("held run: start: " .. trouble)
     end
-    unplumb(plumbing)
-    if result == nil then return nil, Failure.new("held run: start: " .. trouble) end
+    if cut ~= nil then return nil, cut end
     return result
   end
-  local guard, _ = Signal.guard()
-  local handle, trouble = Child.start(argv, options)
-  if handle == nil then
-    if guard ~= nil then local _, _ = guard:close() end
-    unplumb(plumbing)
-    return nil, Failure.within(trouble, "held run: start")
-  end
+  local held, _ = Signal.guard()
+  local guard <close> = held
+  local started, trouble = Child.start(argv, options)
+  if started == nil then return nil, Failure.within(trouble, "held run: start") end
+  local handle <close> = started
   local result: Child.Result? = nil
   local why: Failure? = nil
   local signals = 0
@@ -353,17 +371,21 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
       local fd, wanted = wants(copy)
       fds[#fds + 1], events[#events + 1] = if wanted ~= 0 then fd else -1 end, wanted
     end
-    if #fds == 0 then
-      local _, _ = sys.nanosleep(POLL_NS)
-    else
-      local ready, _ = sys.poll(fds, events, POLL_NS // 1000000)
+    local ready, turn_why = Turn.wait(fds, events, POLL_MS)
+    if ready ~= nil then
       for number, copy in ipairs(plumbing.copies) do
-        if ready ~= nil and (ready[number] or 0) ~= 0 then step(copy) end
+        if (ready[number] or 0) ~= 0 then step(copy) end
       end
+    elseif turn_why.kind == "cancelled" then
+      why = turn_why
+      local _, _ = handle:close()
+      break
     end
   end
   if guard ~= nil then local _, _ = guard:release() end
-  unplumb(plumbing)
+  local cut = unplumb(plumbing)
+  if why ~= nil and why.kind == "cancelled" then return nil, why end
+  if cut ~= nil then return nil, cut end
   if result == nil then
     return nil, if why ~= nil then Failure.within(why, "held run: wait") else Failure.new("held run: wait: no result") end
   end
