@@ -6,6 +6,7 @@ local Compiles = require("ci.compiles")
 local CeilingsBase = require("ci.ceilings_base")
 local ChangedPaths = require("ci.changed_paths")
 local Context = require("ci.context")
+local Failed = require("ci.failed")
 local Failures = require("ci.failures")
 local Find = require("ci.find")
 local Flags = require("cosmic.flags")
@@ -192,6 +193,8 @@ local commands: {string:Command} = {
     usage = "", handler = ZigMirrors.command },
   ["identity-run"] = { about = "run a command with a Claude access token, traded for the job's GitHub OIDC token and kept fresh in a file, for agent-eval.yml",
     usage = "-- EXECUTABLE [ARG...]", handler = Identity.command },
+  failed = { about = "say what the failed jobs of a run of ci.yml said failed, and which of it main fails too, from GitHub's API",
+    usage = "RUN", handler = function(words: {string}): integer return Failed.command(words) end },
   report = { about = "print CI's recent runs' times and suites, from GitHub's API",
     usage = "[options]", spec = Report.spec(), options = Report.command },
 }

@@ -347,8 +347,9 @@ The other workflows, by job, run:
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
-A person runs `report` ([`ci/report.tl`]) and `train-by-hand`
-([`ci/train.tl`]); `bin/cosmic check .` runs `check-islands`
+A person runs `report` ([`ci/report.tl`]), `failed` ([`ci/failed.tl`]: what
+the jobs of a red run said failed, and which of it main's last full run
+failed too) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs `check-islands`
 ([`ci/islands.tl`]).
 
 ## the workflow
@@ -669,6 +670,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/driver.tl`]: driver.tl
 [`ci/driver_commands.tl`]: driver_commands.tl
 [`ci/driver_fixture.tl`]: driver_fixture.tl
+[`ci/failed.tl`]: failed.tl
 [`ci/failures.tl`]: failures.tl
 [`ci/find.tl`]: find.tl
 [`ci/fuzz.tl`]: fuzz.tl

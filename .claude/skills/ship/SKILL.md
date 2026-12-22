@@ -61,9 +61,10 @@ stays in it, so fewer calls and shorter outputs cut cost most.
   (`grep -E '^(test|fix|check): (FAIL|ERROR)'`), never all of it. Pipe a
   check through `tail` only under `set -o pipefail`, or its exit
   status is lost.
-- For a failed CI run, read the check run's annotations first: they
-  hold the failed lines ([`ci/failures.tl`]). Fetch a job log
-  only when they do not say enough, and then only its last 60 lines.
+- For a failed CI run, run `bin/cosmic ci/driver.tl failed RUN` first (it
+  needs GH_TOKEN): it says each failed line once, with its jobs, and
+  whether main fails it too ([`ci/failed.tl`]). Fetch a job log
+  only when that does not say enough, and then only its last 60 lines.
 - Read a large file in parts (`grep -n`, then a range), not whole.
 - Make calls that do not depend on each other in one turn. Do not
   poll: wait for the notice.
@@ -136,7 +137,7 @@ is correct. Keep the report under 40 lines.
 ```
 
 [`AGENTS.md`]: ../../../AGENTS.md
-[`ci/failures.tl`]: ../../../ci/failures.tl
+[`ci/failed.tl`]: ../../../ci/failed.tl
 [`doc/contributing.md`]: ../../../doc/contributing.md
 [`doc/testing.md`]: ../../../doc/testing.md
 [`internal/build/harness_epoch.tl`]: ../../../internal/build/harness_epoch.tl
