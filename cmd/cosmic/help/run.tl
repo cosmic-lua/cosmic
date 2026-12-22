@@ -7,7 +7,7 @@
 --- and `cosmic run -` run the Teal standard input holds, as `cosmic -e`
 --- runs a chunk.
 ---
---- Running the file requires it. If it returns a function, cosmic calls
+--- Running the file loads it as a module. If it returns a function, cosmic calls
 --- that function with the words after the file's path (`argv[1]` on; its
 --- own path is `argv[0]`), and exits with the status the function
 --- returns:
@@ -16,8 +16,11 @@
 --- - a whole number from 0 to 255, or text that holds one: that number;
 --- - anything else: an error, and exit 2.
 ---
---- The file's top level finds the same words in the global `arg`. Its
---- `...` is what `require` gives a module: its own name. Every word after
+--- The file's top level finds the same words in its `...`, each a
+--- `string?`, and in the global `arg`. A module the file requires finds
+--- its own name in its `...`, as `require` gives it. So does the main
+--- module of a program `cosmic build` made, which has no `arg`: the
+--- function it returns takes the words in both. Every word after
 --- the file is the file's, "--" too: no option of cosmic comes after the
 --- file. [`Flags.parse`] from `argv[1]` reads "--" as the end of the
 --- options, so `cosmic f.tl -- --help` gives the file the word "--help"

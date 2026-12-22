@@ -225,9 +225,9 @@ local function test_help_is_a_short_index_of_every_verb(tmp: string)
     end
     assert(all:find(assert(command.about), 1, true), verb .. " has no line:\n" .. all)
   end
-  -- A line a verb, and about 30 more: the guides, a heading and a blank
+  -- A line a verb, and about 32 more: the guides, a heading and a blank
   -- line a group, and the closing pointers.
-  assert(lines <= #Cli.order + alone + 32, tostring(lines) .. " lines:\n" .. all)
+  assert(lines <= #Cli.order + alone + 34, tostring(lines) .. " lines:\n" .. all)
   -- A usage follows the word that names its verb, or what is typed
   -- where a verb has no word of its own.
   for _, line in ipairs({ "\n  cosmic test [selector...]  ", "\n  cosmic <file.tl|-> [args]  ",
@@ -236,7 +236,7 @@ local function test_help_is_a_short_index_of_every_verb(tmp: string)
     assert(all:find(line, 1, true), line .. ":\n" .. all)
   end
   for _, pointer in ipairs({ "cosmic help <verb>", "cosmic help exit", "cosmic docs <module>",
-      "cosmic.removed" }) do
+      "cosmic --profile <dir> <file.tl|verb> ...", "cosmic.removed" }) do
     assert(all:find(pointer, 1, true), pointer .. ":\n" .. all)
   end
   assert(not all:find("--jobs", 1, true), all)
