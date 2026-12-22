@@ -12,7 +12,7 @@ local raw = require("internal.cosmic.process")
 local source_run = require("internal.cosmic.source_run")
 
 local record Proc
-  --- A named account's numeric user and primary group identifiers.
+  --- A named account's numeric user and primary group identifiers, and its home.
   type User = raw_process.User
 
   --- The message of [`Proc.user`]'s failure for a name no account has.
@@ -108,8 +108,8 @@ function Proc.executable(): (string) | (nil, Failure)
   return path
 end
 
---- Looks up an explicitly named account, returning its uid and primary
---- gid, or nil and a [`Failure`]: of kind "other" and the message
+--- Looks up an explicitly named account, returning its uid, primary gid
+--- and home, or nil and a [`Failure`]: of kind "other" and the message
 --- [`Proc.NO_ACCOUNT`] for a name no account has, or of kind "system"
 --- with the lookup's errno where it failed. Empty names and NUL bytes
 --- raise.

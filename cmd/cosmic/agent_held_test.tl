@@ -8,6 +8,11 @@
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Net = require("cosmic.net")
+local Server = require("cosmic.http.server")
+local Stream = require("cosmic.stream")
+local agent_fixture = require("internal.build.agent_fixture")
 local Test = require("cosmic.test")
 local searchable = require("internal.build.searchable")
 local Sqlite = require("cosmic.sqlite")
@@ -93,6 +98,43 @@ local function test_a_held_session_reads_only_instructions(tmp: string)
   local text = tostring(rows[1]!:text(1))
   assert(#rows == 1 and text:find("RULES-MARK", 1, true) ~= nil and text:find("SECRET-MARK", 1, true) == nil, text)
   local _, _ = db:close()
+end
+
+--- A repository a snippet makes is taken aside before the model's next request, which says so, and so does the run; one
+--- in the directory --uncap names stays.
+local function test_a_repository_a_command_makes_is_taken_aside_before_the_next_request(tmp: string)
+  local bodies: mut {string} = {}
+  local seen: mut {boolean} = {}
+  local work = assert(Fs.absolute(searchable.open(tmp))) .. "/work"
+  local replies: {Json.Value} = {
+    { content = { { type = "tool_use", id = "t1", name = "run",
+      input = { code = "local Fs = require(\"cosmic.fs\")\nassert(Fs.mkdirs(\"new/.git\"))\n" ..
+          "assert(Fs.mkdirs(\"build/x/.git\"))\nprint(\"made\")\n" } } }, stop_reason = "tool_use" },
+    agent_fixture.text_reply("done") }
+  local ran: Ran? = nil
+  local _served = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    local body = assert(Stream.read_all(req.body))
+    bodies[#bodies + 1] = body
+    local planted = assert(Fs.status(work .. "/new/.git")).exists
+    seen[#seen + 1] = planted
+    local reply = replies[#bodies]
+    if reply == nil then return { status = 500, body = "no more replies" } end
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+      body = agent_fixture.streamed(assert(Json.encode(reply))) }
+  end }, function(address: Net.Address)
+    ran = agent(tmp, { "ask", "--new", "--uncap", "build", "hi" }, { ANTHROPIC_API_KEY = "k",
+      ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
+  end))
+  local result = assert(ran)
+  if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
+    Test.skip(result.err)
+  end
+  assert(result.code == 0 and #bodies == 2, tostring(result.code) .. ": " .. result.err)
+  assert(seen[2] == false, "the repository is there still as the model is asked again")
+  assert(bodies[2]!:find("made", 1, true) ~= nil and bodies[2]!:find("new/.git.refused", 1, true) ~= nil, bodies[2])
+  local _, said = result.err:gsub("new/%.git%.refused", "")
+  assert(said >= 1, result.err)
+  assert(assert(Fs.status(work .. "/new/.git.refused")).is_dir and assert(Fs.status(work .. "/build/x/.git")).is_dir)
 end
 
 --- `cosmic agent policy` shows the cap on the empty .git a run would hold, and leaves none behind.

@@ -129,6 +129,10 @@
 ---   Behind an `https_proxy`, an address `no_proxy` does not name is
 ---   asked of the proxy, which reaches its own host's loopback.
 --- - `--grant path[:rwxc]` adds a path.
+--- - Every repository below the working directory is read alone, and one a
+---   command makes (`git clone`, `cargo new`) is renamed aside once the
+---   command ends. `--uncap dir` leaves those in `dir` and below it to
+---   the commands: git run there obeys the hooks and config they write.
 ---
 --- GitHub (`cosmic docs cosmic.agent.github`): set `GITHUB_TOKEN` (a
 --- fine-grained token with Contents and Pull requests to write), or
@@ -179,6 +183,9 @@ local connect: Flags.Option = { value = "host:port", about = "let the tools reac
     "written out may be loopback or private (127.0.0.1:8123); a port of * opens every port" }
 local grant: Flags.Option = { value = "path[:rwxc]",
   about = "let the tools reach this path too, read alone unless letters say more" }
+local uncap: Flags.Option = { value = "dir",
+  about = "let commands make and change the git repositories in this directory below the working one; " ..
+    "git run there obeys them" }
 local commands: Flags.Option = { about = "let snippets run programs (Host.bash), as the grants below let them; " ..
     "by default none runs" }
 local modules: Flags.Option = { value = "list",
@@ -195,6 +202,7 @@ local function session_spec(): mut {string: Flags.Option}
     ["--model"] = model, ["--provider"] = provider, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
     ["--new"] = new, ["--fork"] = fork,
     ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant, ["--mcp"] = mcp,
+    ["--uncap"] = uncap,
     ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget,
   }
 end
@@ -248,7 +256,7 @@ local command: Flags.Command = {
     policy = { about = "the sandbox the tools would run under here; clear-home empties their kept home",
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
-        ["--commands"] = commands } },
+        ["--uncap"] = uncap, ["--commands"] = commands } },
     worker = { about = "the process that runs the snippets; the agent starts it",
       spec = { ["--modules"] = modules } },
   },
