@@ -79,10 +79,9 @@ local function test_the_leftmost_match_is_the_one_perl_finds()
   assert(first("((.?)*?)*b", "abb") == "ab")
   assert(first("(?:(?:.?)*?)+b", "abb") == "ab")
   -- And of a counted one, from the turn that reaches its least count.
-  assert(first("(?:(?:.?)*?){2,4}b", "abb") == "ab")
+  assert(first("(?:|a|b){2,}b", "abb") == "ab")
+  assert(first("(?:(?:b?|a)*?){2,}b", "abb") == "ab")
   assert(first("(?:(?:.?)*?){0,3}b", "abb") == "ab")
-  assert(first("(?:|a){2,}b", "aab") == "aab")
-  assert(first("(?:|a){0,3}", "aa") == "")
 end
 
 local function test_repeats_count_as_written()
@@ -153,9 +152,9 @@ local function test_u_makes_the_word_classes_unicodes()
 end
 
 local function test_a_pattern_of_one_way_finds_what_threads_would()
-  -- In these the next character says which way to go, so one thread runs
-  -- them; the alternative that never matches makes the same search take
-  -- the list of threads.
+  -- In all but `(.+?)-` the next character says which way to go, so one
+  -- thread runs them; the alternative that never matches makes the same
+  -- search take the list of threads.
   local text = "ab-12 cd-\u{e9}3, x=7\n--aab 2026-12-22 zz9"
   for _, source in ipairs({
       "\\w+", "(\\d+)-(\\d+)", "[a-z]+-\\d+", "(a+)(b)?-", "a*b", "(?:ab|cd)-(\\d|\u{e9})", ".*", "(.+?)-",
@@ -204,6 +203,8 @@ local function test_flags_change_case_newlines_and_spacing()
   assert(first("a#b", "a#b") == "a#b")
   assert(re("a", "imsx").flags == "imsx")
   Test.raises(function() local _ = Regex.compile("a", "q") end, "the flags are i, m, s, u and x")
+  -- At the caller's line, not the library's.
+  Test.raises(function() local _ = Regex.compile("a", "q") end, "cosmic.regex_test:")
 end
 
 local function test_case_folding_reaches_past_ascii()
@@ -342,7 +343,7 @@ local function test_a_pattern_too_large_to_run_is_refused()
     return string.rep("(?:", depth) .. "a?" .. string.rep(")*", depth) .. string.rep("b", length)
   end
   assert(refusal(nested(100, 2000)):find("too large", 1, true))
-  assert(re(nested(100, 200)):test("aa" .. string.rep("b", 200)))
+  assert(re(nested(50, 200)):test("aa" .. string.rep("b", 200)))
 end
 
 local function test_a_pattern_of_many_properties_is_refused_at_once()
@@ -644,10 +645,12 @@ local function test_patterns_that_backtrack_badly_run_in_linear_time()
   -- text's length: at 20,000 bytes it would never finish.
   local a = string.rep("a", 20000)
   assert(not re("(a*)*b"):test(a))
-  assert(not re("(((a*)*)*)*b"):test(a))
-  -- One way through, but each start reads the rest of the text again.
-  assert(not re("a*b"):test(a))
-  assert(not re("(a+)-"):test(a))
+  assert(not re("(((a*)*)*)*[bc]"):test(a))
+  -- One way through, but each start would read the rest of the text again:
+  -- the square of this length is more steps than the test's deadline holds.
+  local long = string.rep("a", 400000)
+  assert(not re("a*[bc]"):test(long))
+  assert(re("(a+)[bc]"):find(long .. "-ac")!:group(1) == "a")
   assert(not re("(a|aa)+b"):test(a))
   assert(not re("(a|a)*b"):test(a))
   assert(not re("(x+x+)+y"):test(string.rep("x", 20000)))

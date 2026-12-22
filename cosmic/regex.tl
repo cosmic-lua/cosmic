@@ -41,19 +41,25 @@
 ---   `\w`s: an ASCII one without the flag `u`).
 --- - Flags: `i` (case-insensitive), `m` (`^` and `$` at lines), `s` (`.`
 ---   matches a newline), `u` (`\d` `\w` `\s` `\b` and their capitals are
----   Unicode's: `\w` is a letter, a mark, a decimal digit or a connector
----   such as `_` in any script, `\d` is `\p{Nd}`, `\s` is White_Space), `x`
----   (white space and `#` comments are ignored),
----   given to [`Regex.compile`] or in the pattern as `(?i)` or
+---   Unicode's: `\w` is a letter (a circled one too), a mark, a decimal
+---   digit, a letter number (U+2160 ROMAN NUMERAL ONE), a connector such as
+---   `_` or a zero-width joiner or non-joiner, in any script; `\d` is
+---   `\p{Nd}`, `\s` is White_Space), `x` (white space and `#` comments are
+---   ignored), given to [`Regex.compile`] or in the pattern as `(?i)` or
 ---   `(?i-s:...)`.
 ---
 --- A match is the leftmost one, and of those the one Perl would find: the
 --- first alternative that matches, a greedy repeat as long as it can be,
 --- and a turn of a repeat that matches empty ends it (`(|a)*` finds "" in
---- "a"). A group in a repeat holds what its last turn matched, an empty
---- turn too: `(a|)+` finds "aa" in "aa" with group 1 "". [`Pattern.find_all`] differs from Perl after a match: it passes
---- over an empty match where the last match ended, as Go does, so `|a`
---- finds "" twice in "a" and never "a".
+--- "a"). A group in a repeat holds what it took last, an empty turn too:
+--- `(a|)+` finds "aa" in "aa" with group 1 "". It keeps that where a later
+--- turn does not enter it, which Perl may forget: `(?:(a)|b)*` finds "ab"
+--- in "ab" with group 1 "a".
+---
+--- [`Pattern.find_all`] differs from Perl after a match: it passes over an
+--- empty match where the last match ended, as Go does, so `|a` finds ""
+--- twice in "a" and never "a".
+---
 --- The text is UTF-8: `.` and a class match a character, never part of
 --- one. A byte that does not begin a valid character is U+FFFD, one
 --- byte wide, and `\xHH` is the character U+00HH, never a byte, so no
@@ -67,21 +73,23 @@
 --- The time of one search is at most a constant times the length of the
 --- text times the size of the compiled program, and groups add to the
 --- constant, as does each repeat of what can match empty within another
---- (`((a*)*)*`): a pattern of thousands of instructions takes seconds over
---- 100 KB. A pattern where the next character always says which way to go
---- (`\d+-\d+`, not `\w+\d`) runs several times faster. A literal that every match holds (`-foo-` in `\d+-foo-\d+`)
---- is looked for first, a vector of bytes at a time, so a text without
---- it is passed over without the machine. A search that cannot match
---- where it starts goes on to the
---- next byte, so [`Pattern.find_all`], `replace` and `split` can take
---- the square of the text's length (`a.*z|a` over a run of `a`s). Bound
---- the pattern's length and the text's where both come from outside.
+--- (`((a*)*)*`): a pattern of thousands of instructions, or of hundreds in
+--- a deep nest of such repeats, takes seconds over 100 KB. A pattern where
+--- the next character always says which way to go (`\d+-\d+`, not
+--- `\w+\d`) runs several times faster. A literal that every match holds
+--- (`-foo-` in `\d+-foo-\d+`) is looked for first, a vector of bytes at a
+--- time, so a text without it is passed over without the machine. A search
+--- that cannot match where it starts goes on to the next byte, so
+--- [`Pattern.find_all`], `replace` and `split` can take the square of the
+--- text's length (`a.*z|a` over a run of `a`s). Bound the pattern's length
+--- and the text's where both come from outside.
+---
 --- A pattern is refused at compile time past 65536 bytes, 10000
 --- instructions, 99 groups, a repeat count of 1000, or groups nested 200
---- deep, where its instructions times twice its groups plus two, or times
---- the depth of its nested repeats of what can match empty plus one,
---- pass 131072, and where its classes add more than about a million
---- ranges of characters (some 250 of `\pL`).
+--- deep, where its instructions times twice its groups plus two pass
+--- 131072, where they times one more than the depth of its nested repeats
+--- of what can match empty pass 32768, and where its classes add more than
+--- about a million ranges of characters (some 250 of `\pL`).
 --- Offsets are 1-based bytes, as `string.sub` takes them.
 
 local Failure = require("cosmic.failure")

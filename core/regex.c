@@ -40,6 +40,10 @@
  * thread's slots for each instruction, so this also bounds the work one
  * byte of text costs. */
 #define CELLS_MAX (1u << 17)
+/* The marks a match keeps, at most: one for each instruction at each depth
+ * of nested repeats whose body can match empty (OP_TURN). A byte of text can
+ * cost a step for each. */
+#define MARKS_MAX (1u << 15)
 /* The most bytes of a literal start a search looks for. */
 #define PREFIX_MAX 16
 /* The most bytes of a literal every match holds that a search looks for
@@ -335,7 +339,7 @@ struct compiler {
    * deepest so far. */
   u32 level, levels;
   /* The index plus one of the class of Unicode's word characters, which
-   * every `\\b` under `u` shares; 0 until the first. */
+   * every `\b` under `u` shares; 0 until the first. */
   u32 word_class;
   /* The one way of the program, for struct program. */
   struct state *states;
@@ -2318,6 +2322,8 @@ static void find_need (struct compiler *c, u32 root) {
 /* Whether the instructions of the edges `a` and `b` both read some
  * character. */
 static bool edges_meet (const struct compiler *c, const struct edge *a, const struct edge *b) {
+  /* MATCH reads none. */
+  if (a->op == OP_MATCH || b->op == OP_MATCH) return false;
   for (u32 w = 0; w < 4; w++) {
     if ((a->ascii[w] & b->ascii[w]) != 0) return true;
   }
@@ -2329,8 +2335,10 @@ static bool edges_meet (const struct compiler *c, const struct edge *a, const st
   if (a->op == OP_CHAR && b->op == OP_CHAR) return a->x == b->x;
   if (a->op != OP_CLASS) return a->op != OP_CHAR ? b->op != OP_CHAR || b->x >= 128 : a->x >= 128;
   const struct cls *k = &c->cls[a->x];
+  if (k->count == 0) return false;
   const struct range *x = c->ranges + k->first, *x_end = x + k->count;
   if (b->op == OP_CLASS) {
+    if (c->cls[b->x].count == 0) return false;
     const struct range *y = c->ranges + c->cls[b->x].first, *y_end = y + c->cls[b->x].count;
     while (x < x_end && y < y_end) {
       if (x->hi < y->lo) {
@@ -2343,7 +2351,7 @@ static bool edges_meet (const struct compiler *c, const struct edge *a, const st
     }
     return false;
   }
-  if (b->op != OP_CHAR) return k->count > 0;
+  if (b->op != OP_CHAR) return true;
   for (; x < x_end; x++) {
     if (b->x >= x->lo && b->x <= x->hi) return true;
   }
@@ -2492,7 +2500,7 @@ static bool compile_pattern (struct compiler *c, const char *pattern, size_t len
   put(c, OP_MATCH, 0, 0);
   /* The marks and the stack of a match hold every instruction at every
    * level: repeats nested in repeats of what can match empty multiply them. */
-  if (((uint64_t)c->levels + 1) * c->ncode > CELLS_MAX) {
+  if (((uint64_t)c->levels + 1) * c->ncode > MARKS_MAX) {
     return refuse(c, 0, "the pattern is too large");
   }
   if (!find_start(c)) return false;
@@ -2523,8 +2531,6 @@ static void place_program (struct program *p, const struct compiler *c) {
   p->cls = (struct cls *)(p->inst + p->ninst);
   p->range = (struct range *)(p->cls + p->ncls);
   p->nstate = (u32)c->nstates;
-
-
   p->state = (struct state *)(p->range + p->nrange);
   p->edge = (struct edge *)(p->state + p->nstate);
   p->path = (struct inst *)(p->edge + c->nedges);
