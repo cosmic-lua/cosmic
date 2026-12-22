@@ -1278,10 +1278,11 @@ end
 -- A run that shares verdicts ([`shared_verdicts`]) shares what they read with them, so a checkout with no record of
 -- its own, as each of CI's is, stands on another's. Under COSMIC_TEST_OBSERVED=0 none does: the run says only what
 -- would have stood.
+-- A run that a test started keeps no reads and stands on none, but where COSMIC_TEST_OBSERVED=1 asks for it: it runs a
+-- fixture's tests, most of them once, and the program's parts would cost it more than they save.
 -- None stands where o/bin holds any other program, which its key would hold by its rest alone.
 -- A process that cannot tell what it read (core/coverage.c) is a read of every module: another program (`sh`, `git`),
 -- one killed, one its sandbox keeps from the directory of the reports.
--- TODO: the parts are digested once a run, not carried in the launcher's seed.
 
 --- How long a row of `observed_verdicts` is kept: two weeks.
 local observed_kept_ns <const> = 14 * 24 * 3600 * 1000000000
@@ -1307,7 +1308,7 @@ local function parts_of(rec: Recording): declared_key.ProgramParts?
     rec.program_parts_tried = true
     local path = tool_of(rec)[1]
     if path ~= nil and bin_holds_alone(rec, path) then
-      local parts, _ = declared_key.program_parts(path)
+      local parts, _ = declared_key.program_parts(digests_of(rec), path)
       rec.program_parts = parts
     end
   end
@@ -1371,12 +1372,19 @@ local record Observed
   mut read?: shared_verdicts.Read
 end
 
+--- Whether this run takes account of what its tests read of the program: every run but one a test started (it alone is
+--- given COSMIC_TEST_LAUNCHER, [`launcher_env`]), and that one where COSMIC_TEST_OBSERVED is set.
+local function observes(): boolean
+  return Env.read("COSMIC_TEST_LAUNCHER") == nil or Env.read("COSMIC_TEST_OBSERVED") ~= nil
+end
+
 --- For a test `m`'s `id` that is to run: where it runs the program, its key with the program's modules left out,
 --- counted, and the pass it stands on where the modules it read when it last passed are as they were, counted too:
 --- the shared verdicts' only where the run `consult`s them and this checkout has none. No `rest_key` for a test
 --- that does not run the program, or where the program has no parts.
 local function observed_lookup(rec: Recording, m: Module, id: string, may_stand: boolean, consult: boolean): Observed
   local out: Observed = {}
+  if not observes() then return out end
   local effective = assert(rec.effective[m.path])
   if not effective.tool and tool_use(rec, m) ~= "allowed" then return out end
   -- A host cache keeps what another test's processes made, and what they read to make it: what this one's tell is then

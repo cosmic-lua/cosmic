@@ -443,6 +443,8 @@ function declared_key.kept(digests: declared_key.Digests): {{string}}
     -- A digest, or one of a carried database's rows ("rows\n" and a digest, [`projection`]'s).
     local said, hash = (was or ""):match("^([^\0]*)\0(%x+)$")
     if said == nil then said, hash = (was or ""):match("^([^\0]*)\0(rows\n%x+)$") end
+    -- Or a program's parts ([`spelled_parts`]).
+    if said == nil then said, hash = (was or ""):match("^([^\0]*)\0(parts\n[^\0]+)$") end
     if said ~= nil and hash ~= nil then out[#out + 1] = { path, said, hash } end
   end
   return out
@@ -489,6 +491,20 @@ local held_meta <const> = meta_keys.held()
 local by_name_tables <const>: {string:boolean} = {
   modules = true, stubs = true, decls = true, imports = false, decl_imports = false,
 }
+
+--- A cell longer than this is spelled by its SHA-256 rather than its bytes in hex: a module's source and bytecode are most
+--- of a program, and a sum over them is taken several times faster. Under it a digest costs more than it saves.
+local spelled_most <const> = 64
+
+--- How the cell of the column `quoted` (its name, quoted) is spelled in a row's digest: its type, then its bytes. A text
+--- is spelled as a blob is, since quote() ends a text at its first NUL. A long one ([`spelled_most`]) follows a `#`,
+--- any other a `:`, so none spells as another.
+local function spelled_cell(quoted: string): string
+  local kind = "typeof(" .. quoted .. ")"
+  return kind .. " || CASE WHEN " .. kind .. " IN ('text', 'blob') AND octet_length(" .. quoted .. ") > " ..
+    tostring(spelled_most) .. " THEN '#' || hex(sha256(" .. quoted .. ")) ELSE ':' || quote(CASE WHEN " .. kind ..
+    " = 'text' THEN CAST(" .. quoted .. " AS BLOB) ELSE " .. quoted .. " END) END"
+end
 
 --- The digest of the rows of the table `quoted` (its name, quoted for
 --- `"..."`) that `where` keeps, each spelled by the expressions `parts`,
@@ -611,10 +627,8 @@ local function carried_digest(database: string, kept: string, apart?: mut {strin
             trouble = tostring(columns_trouble)
             break
           end
-          -- Each value by its type and its bytes: quote() ends a text
-          -- at its first NUL, which a blob's hex does not.
           local parts: mut {string} = {}
-          -- And a rowid table's rowids, which a read in no other order
+          -- Beside its cells, a rowid table's rowids, which a read in no other order
           -- (ca_roots', zoneinfo's) turns on.
           -- Apart, a row named by its path is read by it, and a module added moves the rowid of each after it: the list
           -- of them holds those ([`split_table`]).
@@ -627,8 +641,7 @@ local function carried_digest(database: string, kept: string, apart?: mut {strin
             local unread = apart ~= nil and row:text(2) == "modules" and column:text(1) == "key"
             local named = '"' .. column:text(1):gsub('"', '""') .. '"'
             if not unread then
-              parts[#parts + 1] = "typeof(" .. named .. ") || ':' || quote(CASE WHEN typeof(" ..
-                named .. ") = 'text' THEN CAST(" .. named .. " AS BLOB) ELSE " .. named .. " END)"
+              parts[#parts + 1] = spelled_cell(named)
             end
           end
           local where = if row:text(2) == "meta" then (" WHERE " .. kept) else "" end
@@ -705,6 +718,11 @@ local function remembered(digests: declared_key.Digests, name: string, st: sys.S
   return hash
 end
 
+--- The name `digests` remembers the parts of the program at `path` under, whose version moves as "program-v4" does.
+local function parts_name(path: string): string
+  return "program-parts-v1\0" .. path
+end
+
 --- What the regular file at `path`, which `st` describes, runs as, for
 --- a key: where it is an artifact ([`artifact.split`]), the digest of
 --- everything ahead of its database -- the launcher, the cores and
@@ -731,13 +749,15 @@ end
 --- while one that declares `store` or `tool` has the program's database in
 --- reach, which its key holds by the projection's contents or by this
 --- identity, but for these.
--- The names "program-v3", "launcher-v2" and "projection-v2" version the formulas below:
+-- The names "program-v4", "launcher-v2" and "projection-v3" version the formulas below:
 -- a change to one takes a new name, so what the old one remembered
 -- is not read.
 local function program(digests: declared_key.Digests, path: string, st: sys.Stat): string
-  local name = "program-v3\0" .. path
+  local name = "program-v4\0" .. path
   local seeded = digests.seeded_program
   local said = signature(st)
+  -- A run that keys the program and runs no test of it keeps its parts for the run that does.
+  digests.used[parts_name(path)] = true
   if seeded ~= nil and seeded:sub(1, #said + 1) == said .. "\0" then
     digests.this_run[name] = seeded
     digests.used[name] = true
@@ -778,21 +798,64 @@ local function parts_of_data(data: string): declared_key.ProgramParts?, string
   local rows: mut {string:string} = {}
   local carried, trouble = carried_digest(split.database, held_meta, rows)
   if carried == nil then return nil, trouble end
-  return { rest = hex_sha256("parts-v2\n" .. tostring(split.host) .. "\n" ..
+  for name, value in pairs(rows) do
+    -- A line each where the parts are kept ([`spelled_parts`]).
+    if name:find("\n", 1, true) ~= nil then
+      return nil, "a name of what it carries holds a newline"
+    end
+    rows[name] = hex_sha256(value)
+  end
+  return { rest = hex_sha256("parts-v3\n" .. tostring(split.host) .. "\n" ..
       hex_sha256(artifact.keyed_head(split.head)) .. "\n" .. carried), rows = rows }, ""
 end
 
+--- `parts` as `digests` remembers them, which [`parsed_parts`] reads back: a line of the rest, then one of each name with
+--- its digest ahead of it.
+local function spelled_parts(parts: declared_key.ProgramParts): string
+  local names: mut {string} = {}
+  for name in pairs(parts.rows) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  local lines: mut {string} = { "parts", parts.rest }
+  for _, name in ipairs(names) do
+    lines[#lines + 1] = tostring(parts.rows[name]) .. " " .. name
+  end
+  return table.concat(lines, "\n")
+end
+
+--- The parts `spelled` spells ([`spelled_parts`]); nil where it spells none.
+local function parsed_parts(spelled: string): declared_key.ProgramParts?
+  local rest, listed = spelled:match("^parts\n(%x+)(.*)$")
+  if rest == nil or listed == nil then return nil end
+  local rows: mut {string:string} = {}
+  for digest, name in listed:gmatch("\n(%x+) ([^\n]*)") do
+    rows[name] = digest
+  end
+  return { rest = rest, rows = rows }
+end
+
+--- The parts of the program at `path`, which `st` describes ([`declared_key.program_parts`]), or nil and why. Remembered
+--- as [`program`] is, so a run after an edit to a test, which moves no program, digests none of it.
+local function remembered_parts(digests: declared_key.Digests, path: string,
+                                st: sys.Stat): declared_key.ProgramParts?, string
+  local spelled = remembered(digests, parts_name(path), st, function(data: string): string
+    local parts, trouble = parts_of_data(data)
+    return if parts ~= nil then spelled_parts(parts) else trouble end
+  end)
+  local parts = parsed_parts(spelled)
+  if parts == nil then return nil, spelled end
+  return parts, ""
+end
+
 --- What the program at `path`, which `st` describes, runs as, as
---- [`program`] keys it, but for its modules' own rows ([`program_parts`]):
+--- [`program`] keys it, but for its modules' own rows ([`declared_key.program_parts`]):
 --- what a key that holds only the modules a test's runs read holds of it.
 --- A file that is no artifact, or whose database cannot be read, is keyed
---- as [`program`] keys it. Remembered as `program` is.
+--- as [`program`] keys it.
 local function program_rest(digests: declared_key.Digests, path: string, st: sys.Stat): string
-  local whole = program(digests, path, st)
-  return remembered(digests, "program-rest-v2\0" .. path, st, function(data: string): string
-    local parts, _ = parts_of_data(data)
-    return if parts ~= nil then parts.rest else whole end
-  end)
+  local parts, _ = remembered_parts(digests, path, st)
+  return if parts ~= nil then parts.rest else program(digests, path, st) end
 end
 
 --- The runtime identity a key holds ([`Spec.runtime`]) of the running
@@ -888,7 +951,7 @@ function declared_key.launcher_seed(digests: declared_key.Digests, path: string,
   end
   local launcher = known("launcher-v2\0" .. path)
   if launcher == nil then return nil end
-  local program_known = known("program-v3\0" .. (program_path or path))
+  local program_known = known("program-v4\0" .. (program_path or path))
   local said = launcher:match("^(.*) %x+$")
   if program_known ~= nil and said ~= nil and program_known:sub(1, #said + 1) == said .. " " then
     return launcher .. program_known:sub(#said + 1)
@@ -1068,7 +1131,7 @@ local function projection(digests: declared_key.Digests, path: string): string
   if st == nil or st.kind ~= "file" then return tree(digests, path) end
   local runnable = st.mode & 73 ~= 0 -- 0o111
   return (if runnable then "file+x " else "file " end) ..
-    remembered(digests, "projection-v2\0" .. path, st, function(data: string): string
+    remembered(digests, "projection-v3\0" .. path, st, function(data: string): string
       local carried, _ = carried_digest(data, held_meta)
       return if carried ~= nil then ("rows\n" .. carried) else hex_sha256(data) end
     end)
@@ -1742,25 +1805,14 @@ function declared_key.harness(names: {string}, sources: {string:string}): string
   return hex_sha256(table.concat(lines, "\n"))
 end
 
---- What this very program is, for a test that runs it: each of `paths`
---- (internal.build.confine's `itself()`: the program and its core) by what it runs
---- as (`program`) -- an artifact by its image and the rows it carries,
---- anything else by contents -- worked out only when its `lstat` moves.
---- The stamp that says a core was verified (`.verified-<core>`) is left
---- out: it is there or not by whether a run has verified the core yet,
---- not by what runs.
-function declared_key.program_parts(path: string): declared_key.ProgramParts?, string
-  local held: string? = nil
-  local read_trouble = ""
-  -- Each part only names in keys and digests what the program holds, as `remembered` does the whole of it.
-  local _ = artifact.copied(function(): boolean
-    local read, trouble = Fs.read(path)
-    held, read_trouble = read, tostring(trouble)
-    return read ~= nil
-  end)
-  local data = held
-  if data == nil then return nil, path .. ": " .. read_trouble end
-  local parts, trouble = parts_of_data(data)
+--- The program at `path` in two parts: what every run of it reads, and the rest of what it carries by the names a
+--- process tells a read of it by ([`ProgramParts`]). Nil and why where it is no artifact, or its database cannot be
+--- read. Remembered in `digests`, from run to run too ([`declared_key.kept`]), by what `lstat` says of the file.
+function declared_key.program_parts(digests: declared_key.Digests, path: string): declared_key.ProgramParts?, string
+  local st, stat_trouble = sys.stat(path)
+  if st == nil then return nil, path .. ": " .. stat_trouble end
+  if st.kind ~= "file" then return nil, path .. ": not a regular file" end
+  local parts, trouble = remembered_parts(digests, path, st)
   if parts == nil then return nil, path .. ": " .. trouble end
   return parts, ""
 end
@@ -1787,6 +1839,13 @@ function declared_key.names_digest(parts: declared_key.ProgramParts, names: {str
   return hex_sha256(table.concat(lines, "\n"))
 end
 
+--- What this very program is, for a test that runs it: each of `paths`
+--- (internal.build.confine's `itself()`: the program and its core) by what it runs
+--- as (`program`) -- an artifact by its image and the rows it carries,
+--- anything else by contents -- worked out only when its `lstat` moves.
+--- The stamp that says a core was verified (`.verified-<core>`) is left
+--- out: it is there or not by whether a run has verified the core yet,
+--- not by what runs.
 --- With `first`, the first path is held by it in place of its program: the rest of it, apart from its modules
 --- ([`program_parts`]), for a key that holds only the modules a test read.
 function declared_key.program_identity(digests: declared_key.Digests, paths: {string}, first?: string): string

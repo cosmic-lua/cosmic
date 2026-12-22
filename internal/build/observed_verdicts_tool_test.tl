@@ -81,6 +81,7 @@ local function project_in(tmp: string, source: string): Project
   local cache = tmp .. "/cache/verdicts.db"
   env["COSMIC_VERDICT_CACHE"] = cache
   env["GITHUB_ACTIONS"] = nil
+  env["COSMIC_TEST_OBSERVED"] = "1"
   return { root = root, cache = cache, env = env }
 end
 
@@ -97,6 +98,12 @@ local function test_a_test_stands_on_the_modules_it_read(tmp: string)
   -- Kept under its key: a third run stands on that, as it would on any verdict.
   local third = project:run("third")
   assert(third:find("0 ran, 2 stood", 1, true) and not third:find("observed reads:", 1, true), third)
+  -- A run a test started takes no account of what its tests read, unless it is asked to.
+  project.env["COSMIC_TEST_OBSERVED"] = nil
+  change(project, "DELETE FROM verdicts")
+  local unasked = project:run("unasked")
+  assert(unasked:find("2 ran, 0 stood", 1, true) and not unasked:find("observed reads:", 1, true), unasked)
+  project.env["COSMIC_TEST_OBSERVED"] = "1"
   -- A failure kept under its key is never stood over.
   change(project, "UPDATE verdicts SET passed = 0")
   local failed = project:run("failed")
@@ -112,7 +119,7 @@ local function test_a_test_runs_where_told_to_or_where_a_module_it_read_moved(tm
   local off = project:run("off")
   assert(off:find("2 ran, 0 stood", 1, true), off)
   assert(off:find("observed reads: 1 of 2 tests of the program would have stood", 1, true), off)
-  project.env["COSMIC_TEST_OBSERVED"] = nil
+  project.env["COSMIC_TEST_OBSERVED"] = "1"
   -- A module it read that moved: the digest of those it read is not what it was.
   change(project, "DELETE FROM verdicts; UPDATE observed_verdicts SET digest = 'moved'")
   local moved = project:run("moved")
