@@ -1116,14 +1116,6 @@ static void meet_mount (struct grant_way *way, const struct grant_set *set, int 
   }
 }
 
-/* Whether the link `st` in the directory `dir` is the system's: root
- * owns it and the directory, which no one else may write ([`system_owner`]),
- * or the directory is on a read-only tmpfs, as a sandbox's own root is
- * once built, which holds the system's links as the user that built it.
- * The directory must be on the mount / is, not a bind into the root: a
- * bind of a tmpfs another sandbox wrote, read-only, is not the system's.
- * Where another may write the directory (/tmp), a link moved or
- * hard-linked there is not. */
 /* The mount `fd` is on (statx's STATX_MNT_ID), or 0 where the kernel cannot tell. */
 static uint64_t mount_of (int fd) {
   /* struct statx, fixed by the kernel's ABI: stx_mask at 0, stx_mnt_id at 144. */
@@ -1145,14 +1137,60 @@ static bool root_mount (int fd) {
   return at != 0 && at == top;
 }
 
-static bool system_link (int dir, const struct stat *st) {
-  struct stat parent;
+/* Whether `fd` is on a read-only tmpfs that is the mount / is, as a
+ * sandbox's own root is once built, which holds the system's links as the
+ * user that built it: not a bind into the root, since a bind of a tmpfs
+ * another sandbox wrote, read-only, is not the system's. */
+static bool own_root_dir (int fd) {
   struct statvfs mount;
   struct statfs system;
+  return fstatvfs(fd, &mount) == 0 && (mount.f_flag & ST_RDONLY) != 0 && fstatfs(fd, &system) == 0 &&
+         system.f_type == 0x01021994 /* TMPFS_MAGIC */ && root_mount(fd);
+}
+
+/* Whether each directory from `dir` up to / is the system's: its owner
+ * [`system_owner`], and no group or other may write it. Where the
+ * system's owner is the overflow uid, a user the namespace does not map
+ * reads so too: one a sandbox held as nobody (host 65534) to a writable
+ * grant may have made a directory and a link there, which no namespace
+ * that maps neither tells from root's by its owner. Such a user writes
+ * only where a directory of its own or one any user writes lies above:
+ * the first is one it made where it could write, the second is not the
+ * system's. One a system made for it, in directories only root writes,
+ * still reads as the system's. A sandbox's own root ([`own_root_dir`])
+ * ends the walk as the system's. */
+static bool system_ancestry (int dir) {
+  struct stat root, at_st;
+  if (stat("/", &root) != 0) return false;
+  int at = openat(dir, ".", O_PATH | O_DIRECTORY | O_CLOEXEC);
+  for (int depth = 0; at >= 0 && depth < PATH_MAX / 2; depth++) {
+    if (fstat(at, &at_st) != 0) break;
+    bool own_root = own_root_dir(at);
+    if (!own_root && (!system_owner(at_st.st_uid) || (at_st.st_mode & (S_IWGRP | S_IWOTH)) != 0)) break;
+    if (own_root || (at_st.st_dev == root.st_dev && at_st.st_ino == root.st_ino)) {
+      close(at);
+      return true;
+    }
+    int up = openat(at, "..", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    close(at);
+    at = up;
+  }
+  if (at >= 0) close(at);
+  return false;
+}
+
+/* Whether the link `st` in the directory `dir` is the system's: root
+ * owns it and the directory, which no one else may write ([`system_owner`]),
+ * and where that owner is the overflow uid, so does each directory above
+ * ([`system_ancestry`]); or the directory is a sandbox's own root
+ * ([`own_root_dir`]). Where another may write the directory (/tmp), a
+ * link moved or hard-linked there is not. */
+static bool system_link (int dir, const struct stat *st) {
+  struct stat parent;
   return (system_owner(st->st_uid) && fstat(dir, &parent) == 0 && system_owner(parent.st_uid) &&
-          (parent.st_mode & (S_IWGRP | S_IWOTH)) == 0) ||
-         (fstatvfs(dir, &mount) == 0 && (mount.f_flag & ST_RDONLY) != 0 && fstatfs(dir, &system) == 0 &&
-          system.f_type == 0x01021994 /* TMPFS_MAGIC */ && root_mount(dir));
+          (parent.st_mode & (S_IWGRP | S_IWOTH)) == 0 &&
+          ((st->st_uid == 0 && parent.st_uid == 0) || system_ancestry(dir))) ||
+         own_root_dir(dir);
 }
 
 /* paths[i] opened with O_PATH, or -1 with errno, walked from / (a
