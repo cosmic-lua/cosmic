@@ -109,8 +109,35 @@ cosmic agent ask 'what does this repository do? keep it short'
 ```
 
 > ```teal
-> for _, p in ipairs(Shell.find(".")!) do print(p) end
-> local text = Fs.read("README.md") if text ~= nil then print(text:sub(1, 1500)) end
+> for _, p in ipairs(Shell.find(".")!) do
+>   print(p)
+> end
+> local ok, text = pcall(function() return Fs.read("README.md")! end)
+> if ok then
+>   print("--- README ---")
+>   print(text:sub(1, 2000))
+> else
+>   print("no README.md")
+> end
+> ```
+> ```error
+> The checker refused the snippet, so it did not run:
+> run.tl:2:35: this function returns nothing, and this returns 1 value (return_unexpected): declare the return list: `f...
+> run.tl: 1 error of return_unexpected in its bodies on line 2; follow the fix above
+> run.tl:3:43: `text` is untrusted data (`any`), so it has no method `sub` to call (any_use): validate it with a [`cosm...
+> run.tl: 1 error of any_use in its bodies on line 3; follow the fix above
+> ```
+> ```teal
+> for _, p in ipairs(Shell.find(".")!) do
+>   print(p)
+> end
+> local text = Fs.read("README.md")
+> if text ~= nil then
+>   print("--- README ---")
+>   print(text:sub(1, 2000))
+> else
+>   print("no README.md")
+> end
 > ```
 > ```output
 > .git/COMMIT_EDITMSG
@@ -119,11 +146,9 @@ cosmic agent ask 'what does this repository do? keep it short'
 > .git/description
 > .git/hooks/applypatch-msg.sample
 > .git/hooks/commit-msg.sample
-> ... 45 more lines
+> ... 46 more lines
 > ```
-> **tidy** sorts the files in a folder into subfolders by file type. It's MIT licensed, and its file types come from the IANA media types list.
->
-> The repo holds only the README, LICENSE, and docs (install, usage, configuration, FAQ). There's no source code here.
+> tidy is a tool that sorts the files in a folder into subfolders by file type. Its file types come from the IANA media types list. It is MIT licensed, and its docs are in `docs/`.
 
 The output is Markdown, so a Markdown viewer shows it as above. Each
 tool call goes to standard error, in a code fence:
@@ -168,36 +193,39 @@ on standard error.
 cosmic agent ask --continue 'fix the broken links. for the #undo link, add a short Undo section to usage.md that says what the FAQ already says.'
 ```
 
-> cosmic: agent: going on with session 1 (4 messages, claude-haiku-5-5)
+> cosmic: agent: going on with session 1 (6 messages, claude-haiku-5-5)
 > ```teal
-> for _, p in ipairs({ "README.md", "docs/install.md", "docs/usage.md", "docs/configuration.md", "docs/faq.md" }) do
->   print("== " .. p)
->   for i, l in ipairs(Shell.lines(p)!) do print(tostring(i) .. ": " .. l) end
+> for _, h in ipairs(Shell.grep("%]%(", { "README.md", "docs/install.md", "docs/usage.md", "docs/configuration.md", "do...
+>   print(h.path .. ":" .. tostring(h.line) .. ": " .. h.text)
 > end
+> print("--- faq ---")
+> print(Fs.read("docs/faq.md")!)
+> print("--- usage ---")
+> print(Fs.read("docs/usage.md")!)
 > ```
 > ```output
-> == README.md
-> 1: # tidy
-> 2: 
-> 3: tidy sorts the files in a folder into subfolders by type.
-> 4: 
-> 5: - [Install](docs/install.md)
-> ... 46 more lines
+> --- faq ---
+> # FAQ
+>
+> ## Does tidy delete files?
+>
+> No. It only moves them. Undo with `tidy --undo`, see [Usage](usage.md#undo).
+> ... 17 more lines
 > ```
 > ```teal
 > Host.edit("README.md", { { old = "(docs/config.md)", new = "(docs/configuration.md)" } })
 > Host.edit("docs/faq.md", { { old = "(instal.md)", new = "(install.md)" } })
-> Host.edit("docs/usage.md", { { old = "See the [FAQ](faq.md).\n", new = "See the [FAQ](faq.md).\n\n## Undo\n\nRun `tid...
-> print(Fs.read("docs/usage.md")!)
+> Host.edit("docs/usage.md", { { old = "See the [FAQ](faq.md).\n", new = "See the [FAQ](faq.md).\n\n## Undo\n\nUndo the...
+> print(Host.git_diff())
 > ```
 > ```output
-> # Usage
+> diff --git a/README.md b/README.md
+> index eb4d218..bb463eb 100644
+> --- a/README.md
+> +++ b/README.md
+> @@ -4,7 +4,7 @@
 >
->     tidy ~/Downloads
->
-> tidy moves each file into a folder named for its type: `images/`,
-> `documents/`, `archives/` and `other/`.
-> ... 9 more lines
+> ... 30 more lines
 > ```
 > edit README.md
 > ```diff
@@ -217,15 +245,15 @@ cosmic agent ask --continue 'fix the broken links. for the #undo link, add a sho
 > +
 > +## Undo
 > +
-> +Run `tidy --undo` to move the files back. tidy only moves files, it never deletes them.
+> +Undo the last run with `tidy --undo`. tidy only moves files, so nothing is deleted.
 > ```
-> I fixed three broken links and added the Undo section:
+> Fixed three things:
 >
-> - **`README.md`**: `docs/config.md` → `docs/configuration.md`
-> - **`docs/faq.md`**: `instal.md` → `install.md`
-> - **`docs/usage.md`**: added an `## Undo` section, so the `usage.md#undo` link in the FAQ now resolves. It says to run `tidy --undo` and that tidy only moves files, never deletes them.
+> - **README.md:** the Configuration link pointed to `docs/config.md`; it now points to `docs/configuration.md`.
+> - **docs/faq.md:** the Install link pointed to `instal.md`; it now points to `install.md`.
+> - **docs/usage.md:** added an `## Undo` section so the `#undo` anchor resolves. It says to run `tidy --undo` and that tidy only moves files, so nothing is deleted.
 >
-> I checked the other links by reading the files, and they point to real files and anchors. I didn't run any link checker.
+> I did not check the links by running anything; the edits are visible in `git diff`.
 
 To check the work, ask again, or look with your own tools
 (`git diff`). A program the checker refuses runs nothing, and the
@@ -235,47 +263,38 @@ refusal goes back to the model as an error:
 cosmic agent ask --continue 'now check every relative link in every .md file, including #anchors, and list any that are still broken'
 ```
 
-> cosmic: agent: going on with session 1 (10 messages, claude-haiku-5-5)
+> cosmic: agent: going on with session 1 (12 messages, claude-haiku-5-5)
 > ```teal
-> local mds = {}
-> for _, p in ipairs(Shell.find(".", ".md")!) do
->   if not p:find("^%./%.git/") then mds[#mds + 1] = p end
-> end
 > local function slug(h: string): string
 >   local s = h:lower():gsub("[^%w%s%-_]", ""):gsub("%s", "-")
 >   return s
 > end
-> local anchors: mut {string: {string: boolean}} = {}
-> local function anchorsOf(path: string): {string: boolean}
->   if anchors[path] ~= nil then return anchors[path] end
->   local set: mut {string: boolean} = {}
-> ... 43 more lines
+> local function anchors(path: string): {string}
+>   local out: mut {string} = {}
+>   local text = Fs.read(path)
+>   if text == nil then return out end
+>   for line in text:gmatch("[^\n]+") do
+>     local h = line:match("^#+%s+(.-)%s*$")
+>     if h ~= nil then out[#out + 1] = slug(h) end
+>   end
+> ... 37 more lines
 > ```
 > ```error
-> The checker refused the snippet, so it did not run:
-> run.tl:1:13: this literal has no items and no type to make it from (literal_needs_type): declare the type: `local nam...
-> run.tl: 1 error of literal_needs_type in its bodies on line 1; follow the fix above
-> run.tl:11:39: `anchors[path]` is `{string: boolean}?` (an index read may be nil), where `{string: boolean}` is wanted...
-> run.tl: 1 error of index_may_be_nil in its bodies on line 11; follow the fix above
-> run.tl:35:16: `file` is `string?`, so it may be nil, and it has no method `sub` to call (nil_not_allowed): test it fi...
-> run.tl: 1 error of nil_not_allowed in its bodies on line 35; follow the fix above
-> run.tl:36:22: `file` is `string?`, so it may be nil, and it has no method `sub` to call (nil_not_allowed): test it fi...
-> run.tl: 1 error of nil_not_allowed in its bodies on line 36; follow the fix above
-> run.tl:38:62: `file` is `string?`, so it may be nil, and `..` takes strings (nil_not_allowed): test it first (`if fil...
-> run.tl: 1 error of nil_not_allowed in its bodies on line 38; follow the fix above
-> run.tl:38:23: `dir == "."` is a boolean and `file` is `string?`: `and` answers the left operand when it is false (or_...
-> ... 9 more lines
+> The checker refused the snippet, so it did not run. It made these rewrites, which keep what it meant; write them so i...
+> run.tl:24:20: and_ternary: `file == "" and path or (dir .. "/" .. file)` -> `if file == "" then path else (dir .. "/"...
+> run.tl:24:64: nil_not_allowed: `file` -> `file!`
+> The errors left, with columns of the rewritten lines:
+> run.tl:27:14: `frag ~= ""` is a boolean and `full:match("%.md$")` is `string?`: `and` answers the left operand when i...
+> run.tl: 1 error of or_mix in its bodies on line 27; follow the fix above
 > ```
 > ```teal
-> local mds: mut {string} = {}
 > ...
 > ```
 > ```output
-> 13 relative links checked, 0 broken
+> checked 13 links
+> no broken links
 > ```
-> All 13 relative links across the five `.md` files resolve, including the `#anchor` links. Nothing is still broken.
->
-> The links checked are in `README.md`, `docs/install.md`, `docs/usage.md`, `docs/configuration.md` and `docs/faq.md`. External URLs were skipped.
+> No broken links remain. I checked 13 relative links across the `.md` files, including the `#undo` anchor in `docs/usage.md`. External links (`http:`, `mailto:` and similar) were skipped.
 
 ## the tools
 
@@ -443,19 +462,22 @@ cosmic agent ask 'do the external (http) links in the docs still work?'
 
 > ...
 > ```teal
-> local r = Fetch.request("https://www.iana.org/assignments/media-types/media-types.xhtml", { any_status = true })!
-> print(tostring(r.status))
-> for k, v in pairs(r.headers) do
->   if k:lower() == "location" then print("location: " .. tostring(v)) end
+> local url = "https://www.iana.org/assignments/media-types/media-types.xhtml"
+> local res, err = Fetch.request(url, { any_status = true })
+> if res ~= nil then
+>   print(tostring(res.status))
+> else
+>   print("failed: " .. tostring(err))
 > end
 > ```
-> ```error
-> (no output)
-> Error: run.tl:1: fetch: https://www.iana.org/assignments/media-types/media-types.xhtml: http: cannot connect: www.iana.org:443: name not found
+> ```output
+> failed: fetch: https://www.iana.org/assignments/media-types/media-types.xhtml: http: cannot connect: www.iana.org:443...
 > ```
-> I couldn't check the links: there's no network access here, so the one external link I found could not be fetched.
+> I couldn't check the links from here. The only external link in the docs is in `README.md:12`, to `https://www.iana.org/assignments/media-types/media-types.xhtml`. My request to it failed with "Connection refused" on port 443, so this sandbox appears to have no outbound network access. That means I can't say whether the link works.
 >
-> ...
+> The other docs (`docs/*.md`) contain no http links. The only other match was in `.git/hooks/fsmonitor-watchman.sample`, which is a sample hook file, not documentation.
+>
+> If you want the link checked, run the check from a machine with network access.
 
 With `--continue --network`, the same session goes on:
 
@@ -463,26 +485,20 @@ With `--continue --network`, the same session goes on:
 cosmic agent ask --continue --network 'ok, try again'
 ```
 
-> cosmic: agent: going on with session 4 (8 messages, claude-haiku-5-5)
+> cosmic: agent: going on with session 3 (10 messages, claude-haiku-5-5)
 > ```teal
-> local r = Fetch.request("https://www.iana.org/assignments/media-types/media-types.xhtml", { any_status = true })!
-> print(tostring(r.status))
-> for k, v in pairs(r.headers) do
->   if k:lower() == "location" then print("location: " .. tostring(v)) end
+> local url = "https://www.iana.org/assignments/media-types/media-types.xhtml"
+> local res, err = Fetch.request(url, { any_status = true })
+> if res ~= nil then
+>   print(tostring(res.status))
+> else
+>   print("failed: " .. tostring(err))
 > end
 > ```
 > ```output
 > 302
-> location: /assignments/media-types
 > ```
-> ```teal
-> local r = Fetch.request("https://www.iana.org/assignments/media-types", { any_status = true })!
-> print(tostring(r.status))
-> ```
-> ```output
-> 200
-> ```
-> The link works now, but it redirects. `https://www.iana.org/assignments/media-types/media-types.xhtml` returns a 302 to `/assignments/media-types`, which returns 200. The link is in `README.md` line 12. You could update it to `https://www.iana.org/assignments/media-types` to skip the redirect, but it still works as written.
+> The IANA link now responds with HTTP 302, a redirect, so the link works. The fetch doesn't follow redirects, so I didn't check the final page. The redirect target is the only thing left unverified.
 
 ## budgets
 
@@ -497,25 +513,35 @@ cosmic agent ask --budget turns=2 'document the [ignore] table in docs/configura
 ```
 
 > ```teal
-> print(Fs.read("docs/configuration.md")!)
-> print("---")
-> for _, h in ipairs(Shell.grep("ignore", Shell.find(".", ".tl")!, { syntax = "plain" })!) do
+> local doc = Fs.read("docs/configuration.md")!
+> print(doc)
+> print("-----")
+> for _, h in ipairs(Shell.grep("ignore", Shell.find("src", ".tl")!, { syntax = "plain", context = 3 })!) do
 >   print(h.path .. ":" .. tostring(h.line) .. ": " .. h.text)
-> end
-> for _, h in ipairs(Shell.grep("ignore", Shell.find(".", ".toml")!, { syntax = "plain" })!) do
->   print(h.path .. ":" .. tostring(h.line) .. ": " .. h.text)
+>   for _, b in ipairs(h.before) do
+>     print("  < " .. b)
+>   end
+>   for _, a in ipairs(h.after) do
+>     print("  > " .. a)
+>   end
 > end
 > ```
-> ```output
+> ```error
 > # Configuration
 >
 > tidy reads `~/.config/tidy/rules.toml` if it is there.
 >
 >     [images]
 >     folder = "pictures"
-> ... 6 more lines
+>
+> The [ignore] table is not documented yet.
+>
+> Back to [Usage](usage.md) or the [README](../README.md).
+>
+> -----
+> ... 1 more line
 > ```
-> cosmic: agent: ask: the turn's budget is spent: 2 requests, of 2; go on with `cosmic agent ask --session 3 'go on'` and a larger --budget
+> cosmic: agent: ask: the turn's budget is spent: 2 requests, of 2; go on with `cosmic agent ask --session 2 'go on'` and a larger --budget
 
 On OpenRouter, a summary of the conversation can reach the limit. One
 more request then goes, so that its reply keeps the summary. If the
@@ -527,36 +553,35 @@ A turn that its budget ended exits 1. To go on, send a prompt with a larger budg
 cosmic agent ask --continue --budget turns=6 'go on'
 ```
 
-> cosmic: agent: going on with session 3 (5 messages, claude-haiku-5-5)
+> cosmic: agent: going on with session 2 (5 messages, claude-haiku-5-5)
 > ...
 > ```teal
-> Host.edit("docs/configuration.md", { { old = "The [ignore] table is not documented yet.\n", new = "## [ignore]\n\nThe...
-> print(Fs.read("docs/configuration.md")!)
+> local all = Shell.find(".")!
+> print(#all .. " files")
+> for _, p in ipairs(all) do
+>   print(p)
+> end
+> for _, h in ipairs(Shell.grep("ignore", all, { syntax = "plain", context = 2 })!) do
+>   print(h.path .. ":" .. tostring(h.line) .. ": " .. h.text)
+>   for _, b in ipairs(h.before) do
+>     print("  < " .. b)
+>   end
+>   for _, a in ipairs(h.after) do
+>     print("  > " .. a)
+> ... 3 more lines
 > ```
 > ```output
-> # Configuration
->
-> tidy reads `~/.config/tidy/rules.toml` if it is there.
->
->     [images]
->     folder = "pictures"
-> ... 7 more lines
+> [The snippet ran once, with these rewrites, which keep what it meant; what it did is done, so do not run it again:
+> run.tl:2:7: concat_type: `#all` -> `tostring(#all)`]
+> 38 files
+> .git/COMMIT_EDITMSG
+> .git/HEAD
+> .git/config
+> ... 55 more lines
 > ```
 > edit docs/configuration.md
-> ```diff
-> @@
-> -The [ignore] table is not documented yet.
-> +## [ignore]
-> +
-> +The `[ignore]` table lists file names that tidy never moves.
-> ```
-> I replaced the placeholder in `docs/configuration.md` with a short `[ignore]` section:
->
-> > ## [ignore]
-> >
-> > The `[ignore]` table lists file names that tidy never moves.
->
-> The repo has no tidy source code, only docs and `.git`, and a search of every file found no other mention of `[ignore]`. So I could not check the wording against the implementation. It comes from your description. The table's key format and whether matching is by exact name or pattern are not documented, because I couldn't confirm them. Tell me the format and I'll add an example.
+> ...
+> I added an [ignore] section to docs/configuration.md, in place of the line that said it was not documented yet. It reads: "## [ignore]" then "The `[ignore]` table lists file names tidy never moves." This directory holds only docs and no tidy source, so I could not check the key format or how tidy reads the table. The section gives no key syntax for that reason.
 
 `--model sonnet` costs less than the default, `opus`, and `--model haiku`
 costs least: its list price is a twentieth of sonnet's. A session keeps
