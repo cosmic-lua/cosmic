@@ -21,16 +21,18 @@ local process = require("internal.cosmic.process")
 local function test_a_promise_no_one_keeps_is_refused_before_a_start(tmp: string)
   local probe = assert(Fake.build(tmp .. "/fake", Fake.REPLY))
   for _, bad in ipairs({ "inet", "" }) do
-    local started = pcall(process.spawn, { path = probe, argv = { probe }, -- checked: overload_none
+    local started, _ = pcall(process.spawn, { path = probe, argv = { probe },
       sandbox = { promises = { bad } } })
     assert(not started, bad .. " is no promise")
   end
   local numeric: any = { 1 } -- checked: any_use
-  assert(not pcall(process.spawn, { path = probe, argv = { probe }, -- checked: overload_none
-    sandbox = { promises = numeric as {string} } })) -- checked: cast_refused
+  local listed, _ = pcall(process.spawn, { path = probe, argv = { probe },
+    sandbox = { promises = numeric as {string} } }) -- checked: cast_refused
+  assert(not listed)
   local scalar: any = "fork" -- checked: any_use
-  assert(not pcall(process.spawn, { path = probe, argv = { probe }, -- checked: overload_none
-    sandbox = { promises = scalar as {string} } })) -- checked: cast_refused
+  local single, _ = pcall(process.spawn, { path = probe, argv = { probe },
+    sandbox = { promises = scalar as {string} } }) -- checked: cast_refused
+  assert(not single)
 end
 
 local function test_nest_is_a_promise_of_a_root_and_pid_namespace_of_its_own(tmp: string)
@@ -40,7 +42,7 @@ local function test_nest_is_a_promise_of_a_root_and_pid_namespace_of_its_own(tmp
   for _, sandbox in ipairs({ {}, { offline = true } }) do -- checked: literal_needs_type
     local sandboxed = sandbox as raw_process.Sandbox -- cast: each shape is a partial sandbox -- checked: cast_refused
     sandboxed.promises = { "nest" }
-    local started, why = pcall(process.spawn, { path = probe, argv = { probe }, -- checked: overload_none
+    local started, why = pcall(process.spawn, { path = probe, argv = { probe },
       sandbox = sandboxed })
     assert(not started and tostring(why):find("nest", 1, true) ~= nil, tostring(why))
   end

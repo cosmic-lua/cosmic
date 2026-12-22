@@ -1312,6 +1312,14 @@ local function union_field(ctx: Ctx, base: Types.Union, name: string): Type?
   return want
 end
 
+--- Reports the write `target` of a field of a value of the union `base` that [`union_field`] refused and every member has.
+local function union_field_fixed(ctx: Ctx, target: Ast.Exp, base: Types.Union)
+  report(ctx, "field_fixed", target, subject(ctx, target) .. " is a field of " .. tq(ctx, base) ..
+      ", whose members do not all declare it `mut` with one type",
+    "narrow the value to one record, then write its `mut` field, or declare the field `mut`, of one type, in " ..
+      "every member", { show(ctx, base) })
+end
+
 --- The place `target` writes, reporting what may not be written. It is the `at`th target of the statement `s`, which `removes`
 --- if it is the only one and gives it a literal nil. A write to an array that is no append, or is one in a statement that runs `runs_code`, is left in `pending`.
 local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: integer, removes: boolean, runs_code: boolean,
@@ -1371,10 +1379,7 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
     ctx.cands, ctx.cand_node = nil, nil
     if read.tag ~= "invalid" then
       if (base.tag == "union") then
-        report(ctx, "field_fixed", target, subject(ctx, target) .. " is a field of " .. tq(ctx, base) ..
-            ", whose members do not all declare it `mut` with one type",
-          "narrow the value to one record, then write its `mut` field, or declare the field `mut`, of one type, in " ..
-            "every member", { show(ctx, base) })
+        union_field_fixed(ctx, target, base)
       else
         -- A string's functions are the library's.
         report(ctx, "field_fixed", target, subject(ctx, target) .. " is a field of " .. tq(ctx, base) ..
@@ -1474,7 +1479,22 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
         "write the field (`" .. text_of(ctx, target.object) .. ".field = v`), or index a `{K: V}`", { show(ctx, k) })
       return nil, false
     end
-    local _ = expr(ctx, target.key, nil)
+    local k = expr(ctx, target.key, nil)
+    local names = if base.tag == "union" then key_names(target.key, k) else nil end
+    local only = if names ~= nil and #names == 1 then names[1] else nil end
+    if base.tag == "union" and only ~= nil then
+      -- `u["x"] = v` is `u.x = v`.
+      local want = union_field(ctx, base, only)
+      if want ~= nil then
+        return want, false
+      end
+      local read = member_read(ctx, target, base, only)
+      ctx.cands, ctx.cand_node = nil, nil
+      if read.tag ~= "invalid" then
+        union_field_fixed(ctx, target, base)
+      end
+      return nil, false
+    end
     report(ctx, "not_indexable", target, owner .. " is " .. tq(ctx, base) .. ", which has no elements to write",
       "write an element of an array or a map, or a field of a record", { show(ctx, base) })
     return nil, false
@@ -1511,61 +1531,100 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
   local runs_code = Writes.runs_code(s)
   -- The first store into an empty table with no type gives it one: the value is checked first, with no type expected.
   local early: Values? = nil
-  local into, unfilled = Unfilled.store_target(ctx, s)
-  if into ~= nil and unfilled ~= nil then
-    -- The value may read the table it fills (`counts[k] = (counts[k] or 0) + 1`): while it is checked, the table holds
-    -- what the key says, and no element type yet.
-    local lit = assert(ctx.unfilled[unfilled], "unfilled")
-    local function key_of(): Type
-      return if (into.kind == "Index") then quiet_key(ctx, into.key) else ctx.store:atom("string") end
-    end
-    local appends = (into.kind == "Index") and Writes.is_append(into)
-    if (into.kind == "Field") then
-      -- Its fields are keys from here, in the value too (`c.n = (c.n or 0) + 1` reads one).
-      ctx.field_maps[unfilled] = true
-    end
-    local provisional = Unfilled.provisional(ctx, appends, key_of)
-    if provisional ~= nil then
-      ctx.unfilled[unfilled] = nil
-      ctx.unfilled_n = ctx.unfilled_n - 1
-      ctx.vars[unfilled] = provisional
-    end
-    early = values_of(ctx, s.values, {}, nil)
-    if provisional ~= nil then
-      ctx.unfilled[unfilled] = lit
-      ctx.unfilled_n = ctx.unfilled_n + 1
-      ctx.vars[unfilled] = ctx.invalid
-    end
-    local given = value_at(ctx, early, 1)
-    if given == nil then
-      Unfilled.fill_store(ctx, unfilled, ctx.invalid, true, nil)
-    else
-      Unfilled.fill_store(ctx, unfilled, given, appends, key_of)
-    end
-  end
-  for i, target in ipairs(s.targets) do
+  local placed: mut {integer: boolean} = {}
+  local function place(i: integer, target: Ast.Exp)
+    placed[i] = true
     local want, deleting = place_of_target(ctx, s, target, i, removes, runs_code, pending)
     if want ~= nil then
       wants[i] = want
       deletes[i] = deleting
     end
   end
+  local stores = Unfilled.stores(ctx, s)
+  if #stores > 0 then
+    local function key_of(into: Ast.Exp): function(): Type
+      return function(): Type
+        return if (into.kind == "Index") then quiet_key(ctx, into.key) else ctx.store:atom("string") end
+      end
+    end
+    -- The other targets say what their values are expected to be.
+    local filled: mut {integer: boolean} = {}
+    for _, store in ipairs(stores) do
+      filled[store.id] = true
+    end
+    for i, target in ipairs(s.targets) do
+      local object = if target.kind == "Index" or target.kind == "Field" then peel(target.object) else nil end
+      local bound = if object ~= nil and object.kind == "Name" then object.binding else nil end
+      if bound == nil or filled[bound] ~= true then
+        place(i, target)
+      end
+    end
+    -- A value may read the table it fills (`counts[k] = (counts[k] or 0) + 1`): while the values are checked, the table
+    -- holds what the key says, and no element type yet.
+    local held: mut {Unfilled.Store} = {}
+    for _, store in ipairs(stores) do
+      local into = store.target
+      if (into.kind == "Field") then
+        -- Its fields are keys from here, in the value too (`c.n = (c.n or 0) + 1` reads one).
+        ctx.field_maps[store.id] = true
+      end
+      local provisional = Unfilled.provisional(ctx, (into.kind == "Index") and Writes.is_append(into), key_of(into))
+      -- The key of another target may be what read the local, and gave it a type or refused it.
+      -- TODO: check the value again once the table has its type. A function in it (`a.x = function(): string? return a["x"] end`),
+      -- a second pass of a loop (`a.x = #(a.x or "s")`) and a call that keeps the table (`a.x = keep(a)`) read what was
+      -- stored, where the first check finds nothing.
+      if provisional ~= nil and ctx.unfilled[store.id] ~= nil and not Unfilled.named_elsewhere(s, store) then
+        Unfilled.hold(ctx, store.id, provisional)
+        held[#held + 1] = store
+      end
+    end
+    early = values_of(ctx, s.values, wants, nil)
+    for _, store in ipairs(held) do
+      Unfilled.release(ctx, store.id, store.lit)
+    end
+    for _, store in ipairs(stores) do
+      local into = store.target
+      local given = value_at(ctx, early, store.at)
+      if given == nil then
+        Unfilled.fill_store(ctx, store.id, ctx.invalid, true, nil)
+      else
+        Unfilled.fill_store(ctx, store.id, given, (into.kind == "Index") and Writes.is_append(into), key_of(into))
+      end
+    end
+  end
+  for i, target in ipairs(s.targets) do
+    if placed[i] ~= true then
+      place(i, target)
+    end
+  end
   local vals = early or values_of(ctx, s.values, wants, nil)
   ctx.assigning = outer_assigning
+  -- An append in a statement whose calls run no code of the program (`rows[#rows + 1] = { tostring(i) }`) finds the array as
+  -- long as when its key was computed. What a call runs is known once its arguments are typed.
+  local runs = false
+  for _, target in ipairs(s.targets) do
+    runs = runs or Tests.has_call(ctx, target)
+  end
+  for _, value in ipairs(s.values) do
+    runs = runs or Tests.has_call(ctx, value)
+  end
+  local function leaves_no_hole(p: Pending): boolean
+    return (not runs and Writes.is_append(p.target)) or Writes.leaves_no_hole(ctx, vals, p)
+  end
   for _, p in ipairs(pending) do
     if p.view then
       local owner, base = p.owner, p.base
       local destination = "`mut " .. show(ctx, base) .. "`"
       local plain = destination
       local element = if base.tag == "array" then base.element else nil end
-      if element ~= nil and not Writes.leaves_no_hole(ctx, vals, p) then
+      if element ~= nil and not leaves_no_hole(p) then
         destination = "`mut {integer: " .. show(ctx, element) .. "}` (a map: this write may leave a hole in an array)"
       end
       report(ctx, "view_written", p.target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, p.target) ..
           " cannot be assigned", "declare " .. owner .. " " .. destination .. " where it is made or received" .. read_out(ctx, p.target, base),
         { show(ctx, base) }, nil, if destination == plain then Writes.view_rewrite(ctx, p.target.object) else nil end)
     end
-    if not Writes.leaves_no_hole(ctx, vals, p) then
+    if not leaves_no_hole(p) then
       Writes.report_hole(ctx, vals, p)
     end
   end
