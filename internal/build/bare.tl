@@ -187,11 +187,11 @@ end
 --- reorders or hides the text around it: a zero-width space, joiner or
 --- mark (U+200B to U+200F), a line or paragraph separator or a bidi
 --- embedding or override (U+2028 to U+202E), a bidi isolate (U+2066 to
---- U+2069) or the byte order mark, U+FEFF. A peer could otherwise show
+--- U+2069), the Arabic letter mark, U+061C, or the byte order mark, U+FEFF. A peer could otherwise show
 --- a name that reads as another's.
 function bare.spoofing(c: integer): boolean
   return (c >= 0x80 and c <= 0x9F) or (c >= 0x200B and c <= 0x200F) or (c >= 0x2028 and c <= 0x202E) or
-    (c >= 0x2066 and c <= 0x2069) or c == 0xFEFF
+    (c >= 0x2066 and c <= 0x2069) or c == 0x061C or c == 0xFEFF
 end
 
 --- `text` with each byte from 0x80 on as `\xHH`, unless it starts a

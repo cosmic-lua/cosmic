@@ -75,9 +75,10 @@ end
 --- `text` with its control bytes taken out, but tab and newline, and the C1 controls (U+0080 to U+009F, one of which
 --- starts an escape sequence in some terminals) and the characters that turn text around (bidi marks and overrides):
 --- what a file, a program or the model says must not move the terminal's cursor, send it escape sequences or show in
---- another order than it is.
+--- another order than it is. Bytes that are not UTF-8 are replaced first, so taking a character out leaves none that was
+--- hidden around it.
 local function safe(text: string): string
-  local clean = text:gsub("[%z\1-\8\11-\31\127]", ""):gsub("\xC2[\x80-\x9F]", ""):gsub("\xE2\x80[\x8E\x8F\xAA-\xAE]", ""):gsub("\xE2\x81[\xA6-\xA9]", "")
+  local clean = String.as_utf8(text):gsub("[%z\1-\8\11-\31\127]", ""):gsub("\xC2[\x80-\x9F]", ""):gsub("\xD8\x9C", ""):gsub("\xE2\x80[\x8E\x8F\xAA-\xAE]", ""):gsub("\xE2\x81[\xA6-\xA9]", "")
   return clean
 end
 
@@ -98,7 +99,7 @@ local function fenced(err: function(line: string), info: string, lines: {string}
   local ticks = 3
   for i, line in ipairs(lines) do
     if i > most then break end
-    local one = (if i == 1 then lead else "" end) .. cut(line)
+    local one = (if i == 1 then lead else "" end) .. cut(safe(line))
     shown[#shown + 1] = one
     for run in one:gmatch("`+") do
       if #run >= ticks then ticks = #run + 1 end

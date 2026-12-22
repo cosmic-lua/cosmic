@@ -582,3 +582,60 @@ local function test_requests_that_find_the_token_expired_refresh_it_once()
       tostring(asked) .. ": " .. bearer .. " " .. answered)
   end))
 end
+
+--- However the refresh under way ends, none of the requests waiting on it is left waiting: refused with several of them
+--- waiting, its request cancelled (which spends no refresh token for nothing) or its task killed.
+local function test_a_refresh_that_ends_early_leaves_no_request_waiting()
+  local asked, refused = 0, false
+  assert(HttpServer.serving({
+    handle = function(_: HttpServer.Request): HttpServer.Reply
+      asked = asked + 1
+      -- The others come, or this one's request is ended, while it is unanswered.
+      local _, _ = Poll.notifier():wait(Clock.ms(100))
+      if refused then return json_reply(400, { error = "invalid_grant" }) end
+      return json_reply(200, { access_token = "new", token_type = "Bearer", expires_in = 5, refresh_token = "r2" })
+    end,
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    local function expired(): McpOAuth.Auth
+      local kept: McpOAuth.Tokens = { access_token = "old", refresh_token = "r1", expires = 0, scopes = {},
+        issuer = base, token_endpoint = base .. "/token", resource = base .. "/mcp" }
+      return McpOAuth.new(base .. "/mcp", { client_id = "test-client", timeout_ns = WAIT,
+        open = function(_: string): (true) | (nil, Failure) return nil, Failure.new("not shown") end,
+        store = { load = function(_: string): McpOAuth.Tokens? return kept end,
+          save = function(_: string, _: McpOAuth.Tokens) end } })
+    end
+    local function begun(held: McpOAuth.Auth): Poll.Task
+      local task = Poll.spawn(function() local _ = held.authorization() end)
+      local _, _ = Poll.notifier():wait(Clock.ms(20))
+      return task
+    end
+    refused = true
+    local held = expired()
+    local tasks: mut {Poll.Task} = { begun(held) }
+    for _ = 1, 3 do
+      local task = Poll.spawn(function()
+        local _, _ = held.challenged(403, 'Bearer error="invalid_token"')
+      end)
+      tasks[#tasks + 1] = task
+    end
+    local last = Poll.spawn(function() assert(held.authorization() == nil) end)
+    tasks[#tasks + 1] = last
+    for _, task in ipairs(tasks) do
+      assert(task:join(WAIT))
+    end
+    refused = false
+    for _, end_it in ipairs({ function(task: Poll.Task) task:cancel() end, function(task: Poll.Task)
+      task:kill()
+    end }) do
+      held, asked = expired(), 0
+      local first = begun(held)
+      local got = ""
+      local second = Poll.spawn(function() got = tostring(held.authorization()) end)
+      local _, _ = Poll.notifier():wait(Clock.ms(20))
+      end_it(first)
+      assert(second:join(WAIT))
+      assert(got == "Bearer new" and held.authorization() == "Bearer new", got .. " after " .. tostring(asked))
+    end
+  end))
+end

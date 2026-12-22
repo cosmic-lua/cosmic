@@ -42,11 +42,15 @@ end
 
 --- What the model or a program says cannot move the cursor, start an escape sequence or turn text around.
 local function test_text_holds_no_control_or_bidi_character()
-  local hostile = "a\27[2J\xC2\x9B2J\xE2\x80\xAEb\tc"
+  local hostile = "a\27[2J\xC2\x9B2J\xE2\x80\xAE\xD8\x9Cb\tc"
   local outs, errs = shown({ { kind = "text", text = hostile },
     { kind = "result", name = "run", result = { text = hostile, is_error = false } } })
   assert(outs[1] == "a[2J2Jb\tc", outs[1])
   assert(errs[2] == "a[2J2Jb\tc", table.concat(errs, "|"))
+  -- No character is left hidden in the bytes around one taken out.
+  local nested, _ = shown({ { kind = "text", text = "\xE2\x80\xE2\x81\xA6\xAE \xC2\xC2\x9B\x9B" } })
+  assert(utf8.len(nested[1]!) ~= nil and nested[1]!:find("\xE2\x80\xAE", 1, true) == nil and
+      nested[1]!:find("\xC2\x9B", 1, true) == nil, nested[1])
 end
 
 local function test_json_writes_a_line_an_event_but_text()
