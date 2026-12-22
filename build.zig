@@ -16,6 +16,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const aws_lc_files = @import("internal/build/aws_lc.zig");
+const vendor_symbols = @import("core/vendor_symbols.zig");
 
 /// [`bin/zig.pin`], read at comptime so that it is the one place that names
 /// the pinned version.
@@ -2205,7 +2206,9 @@ fn vendorLibraries(
         .files = &aws_lc_files.crypto_c,
         .flags = aws_lc_c_flags,
     });
-    aws_lc_crypto.addCSourceFiles(.{
+    // Apart from the C, so that the core's link can take it beside the one
+    // object the optimized C becomes ([`vendorLinked`]).
+    vendorPart(b, &libraries, configuration, target, "aws-lc-asm", &aws_lc_includes).addCSourceFiles(.{
         .root = aws_lc,
         .files = switch (target.result.cpu.arch) {
             .x86_64 => &aws_lc_files.x86_64_linux_asm,
@@ -2285,9 +2288,9 @@ fn vendorLibraries(
 /// in the build directory's `vendor-libs/<target>/` and in a bundle a
 /// prerelease publishes (internal/build/vendor_libs.tl).
 const vendor_library_names = [_][]const u8{
-    "sqlite",   "sqlite-ext", "yyjson", "simdutf", "expat", "lua",  "miniz",      "sha1dc",
-    "nanopb",   "bzip2",      "xz",     "zstd",    "cares", "curl", "aws-lc-ssl", "aws-lc-crypto",
-    "mimalloc",
+    "sqlite",     "sqlite-ext", "yyjson", "simdutf", "expat", "lua",  "miniz",      "sha1dc",
+    "nanopb",     "bzip2",      "xz",     "zstd",    "cares", "curl", "aws-lc-ssl", "aws-lc-crypto",
+    "aws-lc-asm", "mimalloc",
 };
 
 /// The archive of each library of `compiles`, in order.
@@ -2317,22 +2320,25 @@ fn zigCommand(b: *std.Build, words: []const []const u8) *std.Build.Step.Run {
 }
 
 /// The vendored libraries `archives` as a core links them. Where they are
-/// optimized at link time ([`linkTimeOptimized`]), that is one object:
-/// every archive's bitcode linked whole into one relocatable (`ld.lld -r`),
-/// with LTO at the level zig gives a core's own link. It is built once per
-/// target and set of archives, and every core of that target links it as
-/// native code: both links of an observed core and the test fixture's
+/// optimized at link time ([`linkTimeOptimized`]), that is two files: one
+/// object, the native code LTO makes of every archive's bitcode, at the
+/// level zig gives a core's own link, and the one archive that is native
+/// already, AWS-LC's assembly. The object is built once per target and set
+/// of archives, and every core of that target links it as native code:
+/// both links of an observed core and the test fixture's
 /// hooked core. LTO of the group was the time of each core link (about a
 /// minute on one CPU), and a core's own C, compiled `-fno-lto`, could not
 /// be optimized with it anyway, so an edit to it no longer runs LTO
-/// again. The object keeps every global symbol, as a relocatable link must,
-/// so LTO inlines across the libraries but cannot internalize them: no
-/// whole-program dead-code or constant propagation. Measured on x86_64
-/// against a whole-core LTO (2026-12-18): the core is 2.4% larger (.text
-/// +206 KB), and 71 benchmarks of json, sqlite, bigint, compress, hash,
-/// string, csv, diff, cbor, xml and regex had a geometric mean of 0.992x
-/// the time. The core's link still drops what nothing reaches, one
-/// section at a time. Elsewhere the archives are linked as they are.
+/// again.
+///
+/// The link is that of a PIE whose own output is thrown away: only
+/// such a link, not a relocatable one (`-r`), lets LTO make a symbol local
+/// to the object and so drop it, or propagate its constants. It keeps the
+/// names of [`vendor_symbols`]: what the core uses is not read from its
+/// objects, as an edit to any of them would then run LTO again. A name of
+/// libc is undefined here (`--unresolved-symbols=ignore-all`) and is found,
+/// or refused, by the core's link. Elsewhere the archives are linked as
+/// they are.
 fn vendorLinked(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -2347,14 +2353,19 @@ fn vendorLinked(
     };
     // zig's own flags for an LTO link of a ReleaseFast core (`zig build-exe
     // -flto --verbose-link`): the same optimization level and float ABI.
-    const link = zigCommand(b, &.{ "ld.lld", "-r", "--error-limit=0", "-mllvm", "-float-abi=hard", "--lto-O3", "-O3", "-m", emulation, "-o" });
+    const link = zigCommand(b, &.{ "ld.lld", "-pie", "--entry=0", "--unresolved-symbols=ignore-all", "--error-limit=0", "-mllvm", "-float-abi=hard", "--lto-O3", "-O3", "-m", emulation, "-o", "/dev/null" });
     link.setName(b.fmt("link the vendored libraries for {s}", .{emulation}));
-    const object = link.addOutputFileArg("cosmic-vendor.o");
-    link.addArg("--whole-archive");
+    const object = link.addPrefixedOutputFileArg("--lto-obj-path=", "cosmic-vendor.o");
+    // A file, not arguments, which a failed step prints whole.
+    var kept: std.ArrayList(u8) = .empty;
+    for (vendor_symbols.lua ++ vendor_symbols.used ++ vendor_symbols.allocator) |name| kept.print(b.allocator, "--undefined={s}\n", .{name}) catch @panic("OOM");
+    link.addFileArg2(b.addWriteFiles().add("vendor-symbols.rsp", kept.items), .{ .prefix = "@" });
     for (archives) |archive| link.addFileArg(archive);
-    link.addArg("--no-whole-archive");
-    const out = b.allocator.alloc(std.Build.LazyPath, 1) catch @panic("OOM");
+    const out = b.allocator.alloc(std.Build.LazyPath, 2) catch @panic("OOM");
     out[0] = object;
+    for (vendor_library_names, archives) |name, archive| {
+        if (std.mem.eql(u8, name, "aws-lc-asm")) out[1] = archive;
+    }
     return out;
 }
 
@@ -2568,8 +2579,8 @@ fn core(
         mod.addCSourceFile(.{ .file = execMdwe(b, target, sources.own), .flags = &.{ "-std=c11", debug_dir, "-fno-lto" } });
         mod.addCMacro("COSMIC_EXEC_MDWE", "1");
     }
-    // As archives (or, where LTO runs, the one object [`vendorLinked`] makes
-    // of them), not `linkLibrary`, which would add each library's (empty)
+    // As archives (or, where LTO runs, what [`vendorLinked`] makes of
+    // them), not `linkLibrary`, which would add each library's (empty)
     // tree of installed headers to the include path of every file here.
     for (vendor) |library| mod.addObjectFile(library);
 
