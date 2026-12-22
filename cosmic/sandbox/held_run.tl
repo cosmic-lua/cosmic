@@ -282,10 +282,9 @@ end
 --- start (the message begins "held run: start") or its wait failed ("held run: wait"). `start` names no standard
 --- stream, which are this process's own.
 ---
---- In a task of [`Poll.run`] the other tasks run while the program does, and a policy's `connect` may go through
---- `start`'s `tailnet` or `routes`, which a task of this process serves; anywhere else such a start is refused, and
---- this call holds the thread. A task that is cancelled ends the program, and the run fails with a Failure of kind
---- "cancelled".
+--- In a task of [`Poll.run`] the other tasks go on meanwhile, and a policy's `connect` may go through `start`'s
+--- `tailnet` or `routes`, which a task of this process serves; anywhere else such a start is refused, and this call
+--- holds the thread. Cancelling the task ends the child, and gives a Failure of kind "cancelled".
 ---
 --- Where a stream is a terminal and the network relay's decision lines go to this process's standard error
 --- (`relay_log = "inherit"`), which then is one too, they go through a pipe that [`TermRelay.run`] shows beside the
