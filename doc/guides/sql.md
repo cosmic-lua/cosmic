@@ -4,7 +4,7 @@ Every SQLite handle cosmic opens, through [`cosmic.sqlite`] or [`cosmic.store`],
 has the SQL functions, table-valued functions, virtual tables and
 collations listed here, with no extension to load, and no others.
 
-To try one from the shell, `cosmic sql --db <file> '<statement>'` runs a
+To try one from the shell, `cosmic sql '<statement>' <file>` runs a
 read-only statement against a database file; no `sqlite3` binary or
 other language is needed.
 
@@ -375,7 +375,7 @@ within another.
   tab written as a tab between the quotes; a quote, CR, LF or anything
   but one byte is refused. Every cell is TEXT.
   [`cosmic.csv`]'s `load` copies a CSV into a table through it, naming
-  and typing the columns, and `cosmic sql --from` a csv or tsv file.
+  and typing the columns, and `cosmic sql` a csv or tsv file.
 
   It reads as [`cosmic.csv`] reads, with a comma or the delimiter between
   fields: a quoted field holds the delimiter, quotes as `""` and line

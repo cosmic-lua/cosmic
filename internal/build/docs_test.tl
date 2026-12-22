@@ -1306,7 +1306,7 @@ local function test_records_list_the_modules_as_the_page_does(dir: string)
   end
 end
 
---- The pipeline the help shows, `cosmic docs --json ... | cosmic sql --from
+--- The pipeline the help shows, `cosmic docs --json ... | cosmic sql ...
 --- docs=-`, run in-process: the records load as the `docs` table and the
 --- query gives a row per function.
 local function test_records_load_as_a_table_sql_can_filter(dir: string)

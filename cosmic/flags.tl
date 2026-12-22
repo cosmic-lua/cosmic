@@ -131,6 +131,9 @@ local record Flags
     --- Every option given, by name, in order, once each time it was
     --- given: what counts a repeat, or tells which came first.
     given: mut {string}
+    --- How many of `words` the line held before each of `given`: what a command that ties an option to the
+    --- word it follows reads (`prog a.txt --as csv b.txt`).
+    after: mut {integer}
     --- Every other word, in order.
     words: mut {string}
     --- The words the command keeps for itself, unread, in order: set by [`Flags.dispatch`] for a command that
@@ -530,11 +533,12 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
   for name in pairs(named) do
     if name:match("^%-%d") ~= nil then digits = true end
   end
-  local parsed: Flags.Parsed = { set = {}, values = {}, integers = {}, all = {}, given = {}, words = {} }
+  local parsed: Flags.Parsed = { set = {}, values = {}, integers = {}, all = {}, given = {}, after = {}, words = {} }
   local cursor: integer = from
   local function flag(name: string)
     parsed.set[name] = true
     parsed.given[#parsed.given + 1] = name
+    parsed.after[#parsed.after + 1] = #parsed.words
   end
   -- Records `name`'s value: `value` when the word held it, otherwise
   -- the next word, which must not look like an option. `same` is how a
@@ -567,6 +571,7 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
       list[#list + 1] = value
     end
     parsed.given[#parsed.given + 1] = name
+    parsed.after[#parsed.after + 1] = #parsed.words
     return ""
   end
   -- Whether `word` is a one-dash option the spec names whole, of more

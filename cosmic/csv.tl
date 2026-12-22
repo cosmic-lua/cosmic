@@ -55,7 +55,7 @@
 --- - Renaming applies to the result too: the empty name twice becomes
 ---   `_`, `__2`.
 ---
---- `cosmic sql --from` names the columns of a data file by the same rule.
+--- `cosmic sql` names the columns of a data file by the same rule.
 ---
 --- `table` also returns the line of the text each row's record began on,
 --- in `lines`, so a caller that refuses a row can say where it is.
@@ -525,10 +525,10 @@ end
 
 local literal, identifier = Sqlite.literal, Sqlite.identifier
 
---- An SQL expression for `column`'s cell, typed as `cosmic sql --from`
+--- An SQL expression for `column`'s cell, typed as `cosmic sql`
 --- types a CSV's cells (internal/build/dataset.tl): NULL when empty, an INTEGER or
 --- REAL when it is plainly a number, and its text otherwise. `toreal`
---- returns NULL for a number that underflows, which `--from` reads as
+--- returns NULL for a number that underflows, which `cosmic sql` reads as
 --- 0.0, or overflows, which it keeps as text; adding 0.0 makes -0.0 the
 --- 0.0 it reads.
 local function typed(column: string): string
@@ -551,7 +551,7 @@ local counts: integer = 0
 --- names them, then `rowid`, `oid`, `_rowid_` and `source.reserved` are
 --- renamed as [`Csv.column_names`] renames, each with no declared type,
 --- and blank lines are read by the header's width. A cell is typed as
---- `cosmic sql --from` types one: NULL when empty, an INTEGER or REAL when
+--- `cosmic sql` types one: NULL when empty, an INTEGER or REAL when
 --- plainly a number (`-`, digits with no leading zero, an optional
 --- fraction and exponent), and TEXT otherwise; with `source.raw` every
 --- cell is the text `table` reads. Returns what it made, or nil and why:
