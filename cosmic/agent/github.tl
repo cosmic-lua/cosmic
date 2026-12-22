@@ -148,7 +148,7 @@ function AgentGithub.from(env: function(string): string?, read?: function(string
   end
   local pem, read_why = (read or Fs.read)(key_file)
   if pem == nil then return refuse("GITHUB_APP_KEY_FILE: " .. tostring(read_why)) end
-  local secret, key_why = Key.read(pem)
+  local secret, key_why = Key.decode(pem)
   if secret == nil then return refuse("GITHUB_APP_KEY_FILE: " .. tostring(key_why)) end
   if secret.alg ~= "rsa" then
     return refuse("GITHUB_APP_KEY_FILE: a GitHub App's key is RSA, and this one is " .. secret.alg)

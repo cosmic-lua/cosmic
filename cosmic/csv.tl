@@ -1,13 +1,13 @@
 --- CSV and TSV text as records and rows: an RFC 4180 reader, and a
 --- writer of what it reads.
 ---
----     local records = assert(Csv.parse('id,name\n1,"Smith, Ann"\n2,"say ""hi"""\n'))
+---     local records = assert(Csv.decode('id,name\n1,"Smith, Ann"\n2,"say ""hi"""\n'))
 ---     -- { {"id", "name"}, {"1", "Smith, Ann"}, {"2", 'say "hi"'} }
 ---     local made = assert(Csv.table('id,name\n1,Ann\n'))
 ---     -- made.columns is { "id", "name" }, made.rows is { { id = "1", name = "Ann" } }
 ---     local found = assert(Csv.records('a,b\n\n"x\ny"\n'))
 ---     -- { {fields = {"a", "b"}, line = 1}, {fields = {"x\ny"}, line = 3} }
----     local records = Csv.read("people.csv")! -- a file, as `parse` reads it
+---     local records = Csv.read("people.csv")! -- a file, as `decode` reads it
 ---     local text = Csv.encode({ { "id", "name" }, { "1", "Smith, Ann" } })
 ---     -- 'id,name\n1,"Smith, Ann"\n'
 ---     local field = Csv.encode_field("Smith, Ann")
@@ -25,7 +25,7 @@
 ---   field that begins with `"` is quoted there too, and a stray `"` in
 ---   one is as much a fault as in CSV.
 --- - A UTF-8 byte order mark at the start of the text is dropped.
---- - A line with nothing on it, outside quotes, is no record to `parse`:
+--- - A line with nothing on it, outside quotes, is no record to `decode`:
 ---   it is skipped, so `a,b\n\n1,2\n` holds two. `table` reads it by
 ---   the header's width: with two or more columns it is
 ---   skipped, but a one-column file writes an empty cell as an empty
@@ -59,14 +59,14 @@
 ---
 --- `table` also returns the line of the text each row's record began on,
 --- in `lines`, so a caller that refuses a row can say where it is.
---- `records` returns each record of `parse` with its line, for a caller
+--- `records` returns each record of `decode` with its line, for a caller
 --- that skips a ragged record rather than refusing the file.
 ---
 --- A line counts as the refusals above count it: a quoted line break
 --- starts a line, so a record that spans two pushes every later one down,
 --- and a skipped blank line is still a line.
 ---
---- `encode` writes records so that `parse`, with the same delimiter,
+--- `encode` writes records so that `decode`, with the same delimiter,
 --- reads them back as they were: a field is quoted only where it must be.
 --- [`encode_field`] writes one field by the same rule.
 
@@ -103,7 +103,7 @@ local record Csv
 
   --- A record `records` read: its fields and the line it began on.
   record Record
-    --- The record's fields, all strings, as `parse` returns them.
+    --- The record's fields, all strings, as `decode` returns them.
     fields: {string}
     --- The line of the text the record began on, from 1.
     line: integer
@@ -198,7 +198,7 @@ end
 --- header. Blank lines are left out of the records. For each record's
 --- line, which counts the lines inside quoted fields, use [`Csv.records`].
 --- Text with no records is `{}`.
-function Csv.parse(text: string, opts?: Csv.Options): ({{string}}) | (nil, Failure)
+function Csv.decode(text: string, opts?: Csv.Options): ({{string}}) | (nil, Failure)
   local records, fault, line, column = raw.records(text, delimiter_of(opts and opts.delimiter))
   if records == nil then
     return refused(fault, line, column, 0, 0)
@@ -206,7 +206,7 @@ function Csv.parse(text: string, opts?: Csv.Options): ({{string}}) | (nil, Failu
   return records
 end
 
---- The records of the CSV at `path`, as [`Csv.parse`] reads its text, in
+--- The records of the CSV at `path`, as [`Csv.decode`] reads its text, in
 --- one call. Nil and a [`Failure`] where it cannot be read or is not CSV;
 --- the message names `path`. Where the first record is a header,
 --- [`Csv.table`] of the text (`Csv.table(Fs.read(path)!)`) names the
@@ -216,17 +216,17 @@ end
 function Csv.read(path: string, opts?: Csv.Options): ({{string}}) | (nil, Failure)
   local text, why = Fs.read(path)
   if text == nil then return nil, why end
-  local records, bad = Csv.parse(text, opts)
+  local records, bad = Csv.decode(text, opts)
   if records == nil then return nil, Failure.within(bad, path) end
   return records
 end
 
---- The records of `text` as [`Csv.parse`] reads them, each with the line
+--- The records of `text` as [`Csv.decode`] reads them, each with the line
 --- it began on: a record is `{ fields = ..., line = ... }`, in the text's
 --- order, with blank lines left out and a line counted as the module comment
 --- says. Records may differ in length, so a caller can skip a ragged one by
 --- its `line` where `table` would refuse the file. Nil and why, and a raise,
---- exactly as `parse`.
+--- exactly as `decode`.
 ---
 ---     local found = assert(Csv.records('id,name\n1\n2,Bob\n'))
 ---     assert(#found[2].fields == 1 and found[3].line == 3)
@@ -273,7 +273,7 @@ function Csv.encode_field(field: string, opts?: Csv.FieldOptions): string
   return raw.encode_field(field, delimiter, opts ~= nil and opts.quote_empty == true)
 end
 
---- `records` as CSV text that [`Csv.parse`], with the same
+--- `records` as CSV text that [`Csv.decode`], with the same
 --- `opts.delimiter`, reads back as they were: each record's fields joined
 --- by the delimiter, each record ended by `opts.line_end`, the last one
 --- too. A field is quoted only where it must be: when it holds the
@@ -281,7 +281,7 @@ end
 --- mark, or is the empty only field of its record. No records is `""`.
 --- The lists are read raw: no metamethod is asked. Raises for a record that
 --- is not a list or has no fields, which text cannot hold (a blank line is
---- no record), a field that is not a string, a delimiter `parse`
+--- no record), a field that is not a string, a delimiter `decode`
 --- raises for, and a `line_end` that is not LF or CRLF.
 ---
 ---     local text = Csv.encode({ { "id", "note" }, { "1", 'say "hi", twice' } })
@@ -340,9 +340,9 @@ end
 --- began on in `lines`; names, blank lines and lines are as the module
 --- comment says. Its first record names the columns, and each record
 --- after it is a table from column name to field. Nil and why for what
---- `parse` refuses, and for a record whose field count is not the
+--- `decode` refuses, and for a record whose field count is not the
 --- header's, naming the line it began on and both counts; raises for a
---- delimiter `parse` does. Of several faults it names the first in the text.
+--- delimiter `decode` does. Of several faults it names the first in the text.
 --- Text with no records has no columns, and a header alone has columns and
 --- no rows.
 function Csv.table(text: string, opts?: Csv.Options): (Csv.Table) | (nil, Failure)

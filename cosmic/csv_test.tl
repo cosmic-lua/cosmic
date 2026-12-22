@@ -23,13 +23,13 @@ local function rows_of(text: string, opts?: Csv.Options): {{string:string}}?, st
 end
 
 local function parsed(text: string, opts?: Csv.Options): string
-  local records, why = Csv.parse(text, opts)
+  local records, why = Csv.decode(text, opts)
   assert(records ~= nil, why)
   return show(records)
 end
 
 local function refused(text: string, opts?: Csv.Options): string
-  local records, why = Csv.parse(text, opts)
+  local records, why = Csv.decode(text, opts)
   assert(records == nil, "parsed as " .. show(records or {}))
   return tostring(why)
 end
@@ -40,11 +40,11 @@ local function test_plain_records_with_lf_crlf_and_no_final_newline()
   assert(parsed("a,b\n1,2") == "a|b;1|2")
   assert(parsed("a,b\r\n1,2") == "a|b;1|2")
   assert(parsed("a\r\n\r\nb") == "a;b", "a blank line is no record")
-  assert(#assert(Csv.parse("")) == 0 and #assert(Csv.parse("\n\r\n\n")) == 0)
+  assert(#assert(Csv.decode("")) == 0 and #assert(Csv.decode("\n\r\n\n")) == 0)
 end
 
 local function test_quotes_escape_and_hold_commas_and_line_breaks()
-  local records = assert(Csv.parse('"a,b","say ""hi""","line\none\r\ntwo",plain\n"",x\n'))
+  local records = assert(Csv.decode('"a,b","say ""hi""","line\none\r\ntwo",plain\n"",x\n'))
   assert(Array.at(Array.at(records, 1), 1) == "a,b" and Array.at(Array.at(records, 1), 2) == 'say "hi"' and Array.at(Array.at(records, 1), 3) == "line\none\r\ntwo")
   assert(Array.at(Array.at(records, 1), 4) == "plain" and Array.at(Array.at(records, 2), 1) == "" and Array.at(Array.at(records, 2), 2) == "x")
   assert(parsed('"""",""""""\n') == '"|""')
@@ -56,7 +56,7 @@ local function test_empty_fields_and_a_trailing_delimiter()
   assert(parsed("a,b,\n") == "a|b|")
   assert(parsed("a,b,") == "a|b|")
   assert(parsed(",\n") == "|")
-  assert(#Array.at(assert(Csv.parse("a,b,\n")), 1) == 3)
+  assert(#Array.at(assert(Csv.decode("a,b,\n")), 1) == 3)
   assert(parsed('a,""\n') == "a|")
 end
 
@@ -70,13 +70,13 @@ local function test_delimiters_tab_and_semicolon()
   assert(parsed("a\tb,c\n1\t2\n", { delimiter = "\t" }) == "a|b,c;1|2")
   assert(parsed('a;"b;c";d\n', { delimiter = ";" }) == "a|b;c|d")
   assert(parsed("a,b\n", { delimiter = ";" }) == "a,b")
-  assert(parsed("a|b\n", { delimiter = "|" }) == "a|b" and #Array.at(assert(Csv.parse("a|b\n", { delimiter = "|" })), 1) == 2)
+  assert(parsed("a|b\n", { delimiter = "|" }) == "a|b" and #Array.at(assert(Csv.decode("a|b\n", { delimiter = "|" })), 1) == 2)
   assert(parsed("a.b\n", { delimiter = "." }) == "a|b")
   assert(parsed("a1b\n", { delimiter = "1" }) == "a|b")
   -- Not a tail call, which would leave no frame here to name.
   local readers: {function(text: string, opts: Csv.Options): any} = {
     function(text: string, opts: Csv.Options): any
-      local records, _ = Csv.parse(text, opts)
+      local records, _ = Csv.decode(text, opts)
       return records -- checked: any_use
     end,
     function(text: string, opts: Csv.Options): any
@@ -198,7 +198,7 @@ end
 local function test_records_agree_with_parse_and_table_and_refuse_as_parse_does()
   local text = 'h,g\n1,"x\ny"\n\n3,4\n'
   local rows = assert(Csv.records(text))
-  local records = assert(Csv.parse(text))
+  local records = assert(Csv.decode(text))
   local made = assert(Csv.table(text))
   assert(#rows == #records)
   for index, row in ipairs(rows) do
@@ -260,7 +260,7 @@ local function test_a_large_file_reads_in_full()
   local none, why = rows_of(text .. "9,x")
   assert(none == nil and why == "csv: the record has 2 fields, the header 3 at line 120002, column 1", why)
   local big = '"' .. string.rep("line\n", 200000) .. '"x'
-  local _, big_why = Csv.parse(big)
+  local _, big_why = Csv.decode(big)
   assert(tostring(big_why) == "csv: after a closing quote, expected the delimiter or the end of the line at line 200001, column 2",
     big_why)
 end
@@ -353,7 +353,7 @@ local function test_encode_quotes_what_parse_would_otherwise_misread()
   local records = { { "\xEF\xBB\xBFid", "" }, { "" }, { "a\r", '"', "\r\n" } }
   local ends: {Csv.LineEnd} = { "\n", "\r\n" }
   for _, line_end in ipairs(ends) do
-    local back = assert(Csv.parse(Csv.encode(records, { line_end = line_end })))
+    local back = assert(Csv.decode(Csv.encode(records, { line_end = line_end })))
     assert(show(back) == show(records), show(back))
     assert(#back == 3 and #back[2] == 1)
   end
@@ -426,13 +426,13 @@ local function test_wide_records_read_in_full()
       fields[index] = if index % 3 == 0 then 'say ""' .. tostring(index) .. '"' else tostring(index) end
     end
     local text = Csv.encode({ fields, { "x" }, fields })
-    local records = assert(Csv.parse(text))
+    local records = assert(Csv.decode(text))
     assert(show(records) == show({ fields, { "x" }, fields }), "at width " .. tostring(width))
     local made = assert(Csv.table(Csv.encode({ fields, fields })))
     for index, name in ipairs(made.columns) do
       assert(Array.at(made.rows, 1)[name] == fields[index])
     end
-    local none, why = Csv.parse(text .. (","):rep(width) .. 'x"')
+    local none, why = Csv.decode(text .. (","):rep(width) .. 'x"')
     assert(none == nil and tostring(why):find("column " .. tostring(width + 2), 1, true) ~= nil, tostring(why))
   end
 end
@@ -477,7 +477,7 @@ local function bench_parse_1000_rows(b: Bench.B)
   b.bytes = #text
   b.reset()
   for _ = 1, b.n do
-    assert(#assert(Csv.parse(text)) == 1001)
+    assert(#assert(Csv.decode(text)) == 1001)
   end
 end
 

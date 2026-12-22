@@ -163,8 +163,7 @@ kernel                               Linux; macOS
     sqlite3, its ext/misc functions  vendored, patched (patch/)
     miniz, curl, yyjson              vendored, patched (patch/)
     bzip2, xz, zstd, c-ares, expat,  vendored pristine
-    monocypher, nanopb, sha1dc,
-    aws-lc
+    nanopb, sha1dc, aws-lc
     regex                            the core's own C, a Pike VM
     argon2                           intended
     syscall table                    C, one function per syscall
@@ -261,10 +260,9 @@ native, per target:
 
 - the Lua VM and SQLite.
 - AWS-LC, which serves TLS and also hashing, HMAC, authenticated
-  encryption, X25519, P-256 ECDSA, RSA PKCS #1 v1.5 signatures and
+  encryption, X25519, Ed25519, P-256 ECDSA and RSA signatures and
   big-integer arithmetic.
-- Monocypher for Ed25519 signatures, nanopb for the Protocol
-  Buffers wire format, and sha1dc for SHA-1 with collision detection,
+- nanopb for the Protocol Buffers wire format, and sha1dc for SHA-1 with collision detection,
   as git names objects.
 - miniz for deflate, yyjson for JSON, and expat for XML.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
@@ -1267,7 +1265,7 @@ the build by name.
 
 vendored: Lua 5.5, the SQLite amalgamation and twelve of its ext/misc
 extensions, miniz, bzip2, xz's liblzma (decoder and LZMA2
-encoder), zstd, c-ares, curl, yyjson, expat, Monocypher, nanopb, sha1dc,
+encoder), zstd, c-ares, curl, yyjson, expat, nanopb, sha1dc,
 mimalloc, AWS-LC, Mozilla's CA bundle, the IANA time zone database's compiled
 `zoneinfo`, and tl. intended: argon2's reference implementation, built
 without threads. a library that needs a
@@ -1697,11 +1695,12 @@ too, verifies against that chain. `SSL_CERT_FILE` adds certificates
 for the corporate-proxy case, without making per-machine trust the
 default.
 
-Ed25519 signatures come from Monocypher 4, vendored as its two portable C files: the curve, and RFC
-8032's SHA-512 over it. [`cosmic.key`] is the Teal face of it, and the
-raw [`internal.cosmic.sign`] table holds the bindings. Only Ed25519 is
-bound. Monocypher's own `crypto_eddsa_*` signs with BLAKE2b, which no
-Ed25519 implementation verifies.
+signatures come from AWS-LC. [`cosmic.key`] is the Teal face of them, and
+the raw [`internal.cosmic.sign`] table holds the bindings. an Ed25519 or RSA
+key is read once, into an opaque value that signs from then on. for
+Ed25519 that value holds the seed and its public key together, and no
+binding takes a public key to sign with: two signatures of one message
+under one seed and two public keys give the secret away.
 
 [`cosmic.bigint`] is arithmetic on integers of thousands of bits. it
 is over AWS-LC's BIGNUM, the one its RSA and ECC use, and the raw
@@ -1964,6 +1963,11 @@ target. a name marked intended is no module yet.
   the sandbox core needs, `shm`, `instrument`, `html`, `css`, `js`.
   of these, `html` is built ([`cosmic.html`]).
 
+a function that reads a format is named by what it takes. `read` takes
+a path ([`Csv.read`]). `decode` takes binary bytes ([`X509.decode`]), or
+the text of a format the module also writes ([`Csv.decode`], beside
+[`Csv.encode`]). `parse` takes the text of one it does not.
+
 the open questions are the records of [decisions/](decisions/README.md)
 with the status `proposed`.
 
@@ -2128,6 +2132,9 @@ with the status `proposed`.
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl
 [`cosmic.zip`]: ../cosmic/zip.tl
+[`Csv.decode`]: ../cosmic/csv.tl
+[`Csv.encode`]: ../cosmic/csv.tl
+[`Csv.read`]: ../cosmic/csv.tl
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.status`]: ../cosmic/fs.tl
@@ -2149,3 +2156,4 @@ with the status `proposed`.
 [`Store.holds`]: ../cosmic/store.tl
 [`Store.host_program`]: ../cosmic/store.tl
 [`Store.own_database`]: ../cosmic/store.tl
+[`X509.decode`]: ../cosmic/x509.tl

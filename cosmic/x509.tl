@@ -14,7 +14,7 @@
 --- - [`X509.ecdsa_der`] turns a raw ECDSA signature (R then S, as JWS
 ---   and content signatures carry one) into the DER that X.509 takes.
 --- - [`X509.pem_chain`] reads the certificates of a PEM file as DER.
---- - [`X509.read`] reads a certificate's version, subject and
+--- - [`X509.decode`] reads a certificate's version, subject and
 ---   extensions, for a protocol that asks what one says.
 ---
 --- A chain is only as good as its anchors: pass the one root the
@@ -63,7 +63,7 @@ local record X509
     value: string
   end
 
-  --- What [`X509.read`] finds in a certificate.
+  --- What [`X509.decode`] finds in a certificate.
   record Certificate
     --- Its version as the certificate numbers it: 3 for X.509 v3.
     version: integer
@@ -281,9 +281,9 @@ end
 --- or its parts are not where RFC 5280 puts them. It checks no
 --- signature: [`X509.verify`] does.
 ---
----     local cert = assert(X509.read(chain[1]))
+---     local cert = assert(X509.decode(chain[1]))
 ---     assert(cert.version == 3 and not cert.ca)
-function X509.read(der: string): (X509.Certificate) | (nil, Failure)
+function X509.decode(der: string): (X509.Certificate) | (nil, Failure)
   local readable, unread = http.check_certificate(der)
   if not readable then return nil, Failure.new("x509: " .. unread) end
   local outer = Der.sequence_of(der)

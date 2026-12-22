@@ -5,12 +5,12 @@
 #include <string.h>
 
 #include <openssl/bn.h>
+#include <openssl/curve25519.h>
 #include <openssl/ec.h>
 #include <openssl/ec_key.h>
 #include <openssl/ecdsa.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
-#include <openssl/mem.h>
 #include <openssl/mem.h>
 #include <openssl/nid.h>
 #include <openssl/rsa.h>
@@ -19,56 +19,103 @@
 
 #include "check.h"
 #include "lauxlib.h"
-#include "monocypher-ed25519.h"
-#include "monocypher.h"
+#include "meta.h"
 
-enum { seed_size = 32, public_size = 32, secret_size = 64, signature_size = 64 };
+/* Fails a call with `message`, after the library's error queue is
+ * cleared, so that its entries do not reach a later caller. */
+_Noreturn static void raise_cleared (lua_State *L, const char *message) {
+  ERR_clear_error();
+  luaL_error(L, "%s", message);
+  abort(); /* unreachable: luaL_error does not return */
+}
 
-/* Expands the seed at argument 1 into `public` and into `secret`,
- * Monocypher's signing key: the seed, then the public key. Raises on a
- * seed of another length. The caller wipes `secret`. */
-static void key_pair (lua_State *L, uint8_t secret[secret_size],
-                      uint8_t public[public_size]) {
+/* A secret read once and signed with many times: what [`cosmic.key`]
+ * holds of an Ed25519 or RSA key beside the secret itself. Opaque to Lua,
+ * so that neither half of a pair can be changed under a signature: an
+ * Ed25519 signature under another public key than its secret's gives the
+ * secret away. */
+#define SIGNING_KEY_TYPE "cosmic.signing_key"
+
+enum signing_key_kind { KEY_ED25519, KEY_RSA };
+
+struct signing_key {
+  enum signing_key_kind kind;
+  union {
+    /* AWS-LC's private key: the seed, then the public key. */
+    uint8_t ed25519[ED25519_PRIVATE_KEY_LEN];
+    /* NULL until it is read. The library keeps the key's Montgomery
+     * values and its blinding in it, which it draws anew after a fork. */
+    RSA *rsa;
+  } as;
+};
+
+/* Pushes a signing key of `kind` that holds nothing yet, which the
+ * collector frees and wipes from the moment it exists. */
+static struct signing_key *new_signing_key (lua_State *L,
+                                            enum signing_key_kind kind) {
+  struct signing_key *key = lua_newuserdatauv(L, sizeof *key, 0);
+  memset(key, 0, sizeof *key);
+  key->kind = kind;
+  luaL_setmetatable(L, SIGNING_KEY_TYPE);
+  return key;
+}
+
+/* The signing key at argument 1. Raises on one of another kind. */
+static struct signing_key *checked_signing_key (lua_State *L,
+                                                enum signing_key_kind kind) {
+  struct signing_key *key = luaL_checkudata(L, 1, SIGNING_KEY_TYPE);
+  luaL_argcheck(L, key->kind == kind, 1, "sign: a key of another algorithm");
+  return key;
+}
+
+static int signing_key_gc (lua_State *L) {
+  struct signing_key *key = luaL_checkudata(L, 1, SIGNING_KEY_TYPE);
+  if (key->kind == KEY_RSA) {
+    RSA_free(key->as.rsa);
+  }
+  OPENSSL_cleanse(&key->as, sizeof key->as);
+  return 0;
+}
+
+static int sign_ed25519_key (lua_State *L) {
   size_t size;
   const char *seed = luaL_checklstring(L, 1, &size);
-  if (size != seed_size) {
+  if (size != ED25519_SEED_LEN) {
     luaL_error(L, "sign: an Ed25519 seed is 32 bytes");
   }
-  /* Monocypher wipes the seed it is given, so it gets a copy. */
-  uint8_t copy[seed_size];
-  memcpy(copy, seed, seed_size);
-  crypto_ed25519_key_pair(secret, public, copy);
+  struct signing_key *key = new_signing_key(L, KEY_ED25519);
+  uint8_t public[ED25519_PUBLIC_KEY_LEN];
+  ED25519_keypair_from_seed(public, key->as.ed25519, (const uint8_t *)seed);
+  return 1;
 }
 
 static int sign_ed25519_public (lua_State *L) {
-  uint8_t secret[secret_size];
-  uint8_t public[public_size];
-  key_pair(L, secret, public);
-  /* Before the push, which can raise on memory and leave this frame. */
-  crypto_wipe(secret, sizeof secret);
-  lua_pushlstring(L, (const char *)public, sizeof public);
+  const struct signing_key *key = checked_signing_key(L, KEY_ED25519);
+  lua_pushlstring(L, (const char *)key->as.ed25519 + ED25519_SEED_LEN,
+                  ED25519_PUBLIC_KEY_LEN);
   return 1;
 }
 
 static int sign_ed25519 (lua_State *L) {
+  const struct signing_key *key = checked_signing_key(L, KEY_ED25519);
   size_t size;
   const char *message = luaL_checklstring(L, 2, &size);
-  uint8_t secret[secret_size];
-  uint8_t public[public_size];
-  uint8_t signature[signature_size];
-  key_pair(L, secret, public);
-  crypto_ed25519_sign(signature, secret, (const uint8_t *)message, size);
-  /* Before the push, which can raise on memory and leave this frame. */
-  crypto_wipe(secret, sizeof secret);
+  uint8_t signature[ED25519_SIGNATURE_LEN];
+  if (!ED25519_sign(signature, (const uint8_t *)message, size,
+                    key->as.ed25519)) {
+    raise_cleared(L, "sign: Ed25519 signing failed");
+  }
   lua_pushlstring(L, (const char *)signature, sizeof signature);
   return 1;
 }
 
 /* The encodings of the points of small order, the sign bit aside: y of
- * 0, 1, p - 1 and the two order-8 values, and the non-canonical p and
- * p + 1, which decode as 0 and 1. Under any of them as the key, one
- * signature (R the neutral point, S 0) verifies for every message. */
-static const uint8_t small_order[][public_size] = {
+ * 0, 1, p - 1 and the two order-8 values. Under any of them as the key,
+ * one signature (R the neutral point, S 0) verifies for some messages or
+ * for all, and the library takes it. The library itself refuses the
+ * other encodings of 0 and 1, p and p + 1, as it does every y of p or
+ * more. */
+static const uint8_t small_order[][ED25519_PUBLIC_KEY_LEN] = {
   {0},
   {1},
   {0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4,
@@ -80,19 +127,14 @@ static const uint8_t small_order[][public_size] = {
   {0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f},
-  {0xed, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f},
-  {0xee, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f},
 };
 
 /* Whether the 32-byte key `public` is a point of small order. */
 static bool of_small_order (const uint8_t *public) {
   for (size_t i = 0; i < sizeof small_order / sizeof small_order[0]; i++) {
-    if (memcmp(public, small_order[i], public_size - 1) == 0 &&
-        (public[public_size - 1] & 0x7f) == small_order[i][public_size - 1]) {
+    if (memcmp(public, small_order[i], ED25519_PUBLIC_KEY_LEN - 1) == 0 &&
+        (public[ED25519_PUBLIC_KEY_LEN - 1] & 0x7f) ==
+            small_order[i][ED25519_PUBLIC_KEY_LEN - 1]) {
       return true;
     }
   }
@@ -106,13 +148,13 @@ static int sign_ed25519_verify (lua_State *L) {
   const char *public = luaL_checklstring(L, 1, &public_length);
   const char *message = luaL_checklstring(L, 2, &message_length);
   const char *signature = luaL_checklstring(L, 3, &signature_length);
-  bool verified = public_length == public_size &&
-                  signature_length == signature_size &&
+  bool verified = public_length == ED25519_PUBLIC_KEY_LEN &&
+                  signature_length == ED25519_SIGNATURE_LEN &&
                   !of_small_order((const uint8_t *)public) &&
-                  crypto_ed25519_check((const uint8_t *)signature,
-                                       (const uint8_t *)public,
-                                       (const uint8_t *)message,
-                                       message_length) == 0;
+                  ED25519_verify((const uint8_t *)message, message_length,
+                                 (const uint8_t *)signature,
+                                 (const uint8_t *)public) == 1;
+  ERR_clear_error();
   lua_pushboolean(L, verified);
   return 1;
 }
@@ -123,14 +165,6 @@ enum {
   p256_signature_size = 64,
   p256_scalar_size = 32,
 };
-
-/* Fails a call with `message`, after the library's error queue is
- * cleared, so that its entries do not reach a later caller. */
-_Noreturn static void raise_cleared (lua_State *L, const char *message) {
-  ERR_clear_error();
-  luaL_error(L, "%s", message);
-  abort(); /* unreachable: luaL_error does not return */
-}
 
 /* A new P-256 key with no secret or public point, or NULL when memory
  * runs out. */
@@ -300,7 +334,7 @@ static bool rsa_sized (const RSA *rsa) {
  * consistent key, its public exponent of more than 33 bits included, on
  * a key of fewer than 2048 bits or more than 4096 or whose modulus is
  * not a whole number of bytes. The caller frees the key
- * before any Lua call that can raise. */
+ * before any Lua call that can raise, or holds it in a signing key. */
 static RSA *rsa_import (lua_State *L) {
   size_t size;
   const char *secret = luaL_checklstring(L, 1, &size);
@@ -358,12 +392,17 @@ static int sign_rsa_secret (lua_State *L) {
   return 1;
 }
 
+static int sign_rsa_key (lua_State *L) {
+  struct signing_key *key = new_signing_key(L, KEY_RSA);
+  key->as.rsa = rsa_import(L);
+  return 1;
+}
+
 static int sign_rsa_public (lua_State *L) {
-  RSA *rsa = rsa_import(L);
+  const struct signing_key *key = checked_signing_key(L, KEY_RSA);
   uint8_t *der = NULL;
   size_t length = 0;
-  int ok = RSA_public_key_to_bytes(&der, &length, rsa);
-  RSA_free(rsa);
+  int ok = RSA_public_key_to_bytes(&der, &length, key->as.rsa);
   if (!ok) {
     raise_cleared(L, "sign: exporting an RSA public key failed");
   }
@@ -383,9 +422,9 @@ static int sign_rsa_public (lua_State *L) {
 }
 
 static int sign_rsa (lua_State *L) {
+  RSA *rsa = checked_signing_key(L, KEY_RSA)->as.rsa;
   size_t size;
   const char *message = luaL_checklstring(L, 2, &size);
-  RSA *rsa = rsa_import(L);
   uint8_t digest[SHA256_DIGEST_LENGTH];
   SHA256((const uint8_t *)message, size, digest);
   uint8_t signature[rsa_signature_max];
@@ -393,7 +432,6 @@ static int sign_rsa (lua_State *L) {
   int ok = RSA_size(rsa) <= sizeof signature &&
            RSA_sign(NID_sha256, digest, sizeof digest, signature, &length,
                     rsa);
-  RSA_free(rsa);
   if (!ok) {
     raise_cleared(L, "sign: RSA signing failed");
   }
@@ -433,9 +471,9 @@ static int sign_rsa_verify (lua_State *L) {
  * and a salt as long as the digest, as JWS PS256 has it (RFC 7518
  * section 3.5). */
 static int sign_rsa_pss (lua_State *L) {
+  RSA *rsa = checked_signing_key(L, KEY_RSA)->as.rsa;
   size_t size;
   const char *message = luaL_checklstring(L, 2, &size);
-  RSA *rsa = rsa_import(L);
   uint8_t digest[SHA256_DIGEST_LENGTH];
   SHA256((const uint8_t *)message, size, digest);
   uint8_t signature[rsa_signature_max];
@@ -443,7 +481,6 @@ static int sign_rsa_pss (lua_State *L) {
   int ok = RSA_size(rsa) <= sizeof signature &&
            RSA_sign_pss_mgf1(rsa, &length, signature, sizeof signature, digest, sizeof digest,
                              EVP_sha256(), EVP_sha256(), SHA256_DIGEST_LENGTH);
-  RSA_free(rsa);
   if (!ok) {
     raise_cleared(L, "sign: RSA-PSS signing failed");
   }
@@ -616,6 +653,7 @@ static int sign_mldsa_verify (lua_State *L) {
 }
 
 static const luaL_Reg module[] = {
+  {"ed25519_key", sign_ed25519_key},
   {"ed25519_public", sign_ed25519_public},
   {"ed25519", sign_ed25519},
   {"ed25519_verify", sign_ed25519_verify},
@@ -624,6 +662,7 @@ static const luaL_Reg module[] = {
   {"p256", sign_p256},
   {"p256_verify", sign_p256_verify},
   {"rsa_secret", sign_rsa_secret},
+  {"rsa_key", sign_rsa_key},
   {"rsa_public", sign_rsa_public},
   {"rsa", sign_rsa},
   {"rsa_verify", sign_rsa_verify},
@@ -637,6 +676,7 @@ static const luaL_Reg module[] = {
 };
 
 int cosmic_open_sign (lua_State *L) {
+  cosmic_metatable(L, SIGNING_KEY_TYPE, signing_key_gc, NULL, NULL);
   luaL_newlib(L, module);
   return 1;
 }

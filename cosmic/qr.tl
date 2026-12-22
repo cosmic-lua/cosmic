@@ -1,6 +1,6 @@
 --- QR codes (ISO/IEC 18004 Model 2) for text: [`Qr.encode`] makes one,
 --- [`Qr.text`] draws it for a terminal, [`Qr.svg`] draws it as an image,
---- and [`Qr.read`] and [`Qr.decode`] read one back.
+--- and [`Qr.decode_text`] and [`Qr.decode`] read one back.
 ---
 ---     local code = assert(Qr.encode("https://example.com/"))
 ---     print(code.version, code.size)  -- 2  25
@@ -26,7 +26,7 @@
 --- version outside 1 to 40 or a quiet zone or scale out of range is the
 --- caller's mistake, and raises.
 ---
---- [`Qr.read`] reads back the SVG and text this draws, and [`Qr.decode`]
+--- [`Qr.decode_text`] reads back the SVG and text this draws, and [`Qr.decode`]
 --- a grid of modules, from any encoder: numeric, alphanumeric, byte and
 --- ECI segments. Kanji, structured append, FNC1 and Micro QR are refused,
 --- and so is an image: a photo or a screenshot is no grid.
@@ -84,7 +84,7 @@ local record Qr
     --- Paint each line with ANSI escapes, black on a bright white ground,
     --- so the code shows dark on light whatever the terminal's colours:
     --- the characters draw the dark modules and `invert` is not read.
-    --- [`Qr.read`] reads it back, escapes and all. Leave it off for a
+    --- [`Qr.decode_text`] reads it back, escapes and all. Leave it off for a
     --- pipe or a file that is not shown on a terminal.
     color?: boolean
   end
@@ -126,7 +126,7 @@ local record Qr
     modules: {integer: boolean}
   end
 
-  --- What [`Qr.decode`] and [`Qr.read`] return for a code they read.
+  --- What [`Qr.decode`] and [`Qr.decode_text`] return for a code they read.
   record Decoded
     --- The bytes the code holds, its segments' text joined: byte
     --- segments as their bytes (UTF-8 stays UTF-8), and numeric and
@@ -1313,7 +1313,7 @@ local function svg_rows(svg: string): {{boolean}}?, string
   return rows, ""
 end
 
--- Qr.read, its failure in words.
+-- Qr.decode_text, its failure in words.
 local function read_text(drawing: string): Qr.Decoded?, string
   local rows: {{boolean}}?
   local why: string
@@ -1348,9 +1348,9 @@ end
 --- [`Qr.decode`] cannot read the code.
 ---
 ---     local code = assert(Qr.encode("https://example.com/"))
----     print(assert(Qr.read(Qr.text(code))).text)  -- https://example.com/
----     print(assert(Qr.read(Qr.svg(code))).text)   -- https://example.com/
-function Qr.read(drawing: string): (Qr.Decoded) | (nil, Failure)
+---     print(assert(Qr.decode_text(Qr.text(code))).text)  -- https://example.com/
+---     print(assert(Qr.decode_text(Qr.svg(code))).text)   -- https://example.com/
+function Qr.decode_text(drawing: string): (Qr.Decoded) | (nil, Failure)
   local value, why = read_text(drawing)
   if value == nil then return nil, Failure.new(why) end
   return value

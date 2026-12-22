@@ -87,10 +87,10 @@ local function cose(key: Key): string
   elseif key.alg == -8 then
     entries = {
       { Cbor.integer(1), Cbor.integer(1) }, { Cbor.integer(3), Cbor.integer(-8) },
-      { Cbor.integer(-1), Cbor.integer(6) }, { Cbor.integer(-2), Cbor.bytes(Sign.ed25519_public(key.secret)) },
+      { Cbor.integer(-1), Cbor.integer(6) }, { Cbor.integer(-2), Cbor.bytes(Sign.ed25519_public(Sign.ed25519_key(key.secret))) },
     }
   else
-    local n, e = rsa_parts(Sign.rsa_public(key.secret))
+    local n, e = rsa_parts(Sign.rsa_public(Sign.rsa_key(key.secret)))
     entries = {
       { Cbor.integer(1), Cbor.integer(3) }, { Cbor.integer(3), Cbor.integer(key.alg) },
       { Cbor.integer(-1), Cbor.bytes(n) }, { Cbor.integer(-2), Cbor.bytes(e) },
@@ -102,9 +102,9 @@ end
 --- `message` signed by `key` as WebAuthn spells it.
 local function signed(key: Key, message: string): string
   if key.alg == -7 then return der_signature(Sign.p256(key.secret, message)) end
-  if key.alg == -8 then return Sign.ed25519(key.secret, message) end
-  if key.alg == -37 then return Sign.rsa_pss(key.secret, message) end
-  return Sign.rsa(key.secret, message)
+  if key.alg == -8 then return Sign.ed25519(Sign.ed25519_key(key.secret), message) end
+  if key.alg == -37 then return Sign.rsa_pss(Sign.rsa_key(key.secret), message) end
+  return Sign.rsa(Sign.rsa_key(key.secret), message)
 end
 
 --- What a test changes of what the authenticator or browser sends.

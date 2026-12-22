@@ -102,7 +102,7 @@ local function fuzz_what_is_written_parse_reads_back(): Fuzz.Target
     check = function(input: string): boolean, string
       local delimiter, records = records_from(input)
       local text = encode(records, delimiter)
-      local back, trouble = Csv.parse(text, { delimiter = delimiter })
+      local back, trouble = Csv.decode(text, { delimiter = delimiter })
       if back == nil then return false, "parse refused its own text: " .. tostring(trouble) end
       if not same(back, records) then return false, "read back differently from " .. text end
       if #records == 0 then Fuzz.label("no records") end
@@ -153,7 +153,7 @@ local function fuzz_parse_and_table_are_total_on_any_bytes(): Fuzz.Target
     check = function(input: string): boolean, string
       local fields = Fuzz.unpack(input)
       local options: Csv.Options = { delimiter = fields[1] }
-      local ok, records, why = pcall(Csv.parse, fields[2], options) -- checked: overload_none
+      local ok, records, why = pcall(Csv.decode, fields[2], options) -- checked: overload_none
       if not ok then return false, "parse raised: " .. tostring(records) end
       local rows_ok, rows, rows_why = pcall(rows_of, fields[2], options) -- checked: overload_none
       if not rows_ok then return false, "table raised: " .. tostring(rows) end
@@ -194,7 +194,7 @@ local function fuzz_parse_and_table_are_total_on_any_bytes(): Fuzz.Target
         end
       end
       local text = encode(records, Array.at(fields, 1))
-      local again, _ = Csv.parse(text, options)
+      local again, _ = Csv.decode(text, options)
       if again == nil or not same(again, records) then
         return false, "not a fixed point: " .. text
       end
@@ -259,7 +259,7 @@ local function fuzz_a_defect_is_refused_at_the_place_it_was_put(): Fuzz.Target
         if rows ~= nil or why ~= expected then
           return false, "rows said " .. tostring(why) .. ", not " .. expected
         end
-        local records, _ = Csv.parse("h1,h2\n" .. text)
+        local records, _ = Csv.decode("h1,h2\n" .. text)
         if records == nil or #records ~= lines + 1 then
           return false, "parse refused a ragged table"
         end
@@ -274,7 +274,7 @@ local function fuzz_a_defect_is_refused_at_the_place_it_was_put(): Fuzz.Target
         Fuzz.label("unclosed")
         expected = "csv: unclosed quote opened at line " .. tostring(where) .. ", column " .. tostring((#("k" .. tostring(where)) + 2))
       end
-      local records, why = Csv.parse(text)
+      local records, why = Csv.decode(text)
       if records ~= nil or tostring(why) ~= expected then
         return false, "parse said " .. tostring(why) .. ", not " .. expected
       end

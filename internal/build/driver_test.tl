@@ -1086,7 +1086,7 @@ local function undeclared_fixes(text: string): {string: string}
 end
 
 local function test_a_name_not_declared_that_names_a_cosmic_module_is_told_the_require_to_write()
-  local fixes = undeclared_fixes("local a = Csv.parse(\"x\")\nlocal b = csv.parse(\"x\")\nlocal c = Nosuch.parse(\"x\")\n" ..
+  local fixes = undeclared_fixes("local a = Csv.decode(\"x\")\nlocal b = csv.decode(\"x\")\nlocal c = Nosuch.parse(\"x\")\n" ..
       "local d = Store.open()\nCsv = 1\nreturn a + b + c + d\n")
   local said = fixes["`Csv` is not declared"]
   assert(said == "require its module above this use: `local Csv = require(\"cosmic.csv\")`", said)
@@ -1099,7 +1099,7 @@ local function test_a_name_not_declared_that_names_a_cosmic_module_is_told_the_r
   said = fixes["`Csv` is assigned but declared nowhere"]
   assert(said ~= nil and said:find("declare it with `local Csv = ...`", 1, true) == 1, said)
   -- Where a near name is declared, that one is what the fix names.
-  said = undeclared_fixes("local csv = 1\nlocal a = Csv.parse(\"x\")\nreturn csv + a\n")["`Csv` is not declared"]
+  said = undeclared_fixes("local csv = 1\nlocal a = Csv.decode(\"x\")\nreturn csv + a\n")["`Csv` is not declared"]
   assert(said ~= nil and said:find("if you meant `csv`", 1, true) == 1, said)
 end
 

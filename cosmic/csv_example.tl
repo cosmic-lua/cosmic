@@ -8,8 +8,8 @@ local Example = {} -- checked: literal_needs_type
 
 --- Records keep quoted commas, quotes and line breaks; every field is
 --- a string, and nothing is read as a number.
-function Example.parse()
-  local records, err = Csv.parse('id,name\n1,"Smith, Ann"\n2,"say ""hi"""\n')
+function Example.decode()
+  local records, err = Csv.decode('id,name\n1,"Smith, Ann"\n2,"say ""hi"""\n')
   assert(records ~= nil, err)
   local smith, say = assert(records[2]), assert(records[3])
   assert(#records == 3 and smith[2] == "Smith, Ann" and say[2] == 'say "hi"')
@@ -58,7 +58,7 @@ end
 
 --- A tab-separated file is the same reader with another delimiter.
 function Example.tsv()
-  local records = assert(Csv.parse("a\tb,c\n1\t\n", { delimiter = "\t" }))
+  local records = assert(Csv.decode("a\tb,c\n1\t\n", { delimiter = "\t" }))
   local header, data = assert(records[1]), assert(records[2])
   assert(header[2] == "b,c" and data[2] == "")
 end
@@ -68,7 +68,7 @@ end
 function Example.encode()
   local text = Csv.encode({ { "id", "name" }, { "1", "Smith, Ann" }, { "2", 'say "hi"' } })
   assert(text == 'id,name\n1,"Smith, Ann"\n2,"say ""hi"""\n')
-  local back = assert(Csv.parse(text))
+  local back = assert(Csv.decode(text))
   assert(assert(back[2])[2] == "Smith, Ann")
   local tsv = Csv.encode({ { "a", "b,c" } }, { delimiter = "\t", line_end = "\r\n" })
   print(tsv == "a\tb,c\r\n") -- true

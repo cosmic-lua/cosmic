@@ -357,8 +357,8 @@ local function fuzz_read_varint_is_total_and_reads_what_varint_writes(): Fuzz.Ta
       return padded .. ("\x80"):rep(src:int(0, 10)) .. "\x00"
     end,
     check = function(input: string): boolean, string
-      local read, why = Protobuf.read_varint(input)
-      local trouble = shape_trouble("read_varint", read == nil, why)
+      local read, why = Protobuf.decode_varint(input)
+      local trouble = shape_trouble("decode_varint", read == nil, why)
       if trouble ~= "" then return false, trouble end
       if read == nil then
         Fuzz.label("refused")
@@ -376,12 +376,12 @@ local function fuzz_read_varint_is_total_and_reads_what_varint_writes(): Fuzz.Ta
       if #written > read.next - 1 then
         return false, "written in more bytes than it was read from"
       end
-      local back = Protobuf.read_varint(written)
+      local back = Protobuf.decode_varint(written)
       if back == nil or back.value ~= read.value or back.next ~= #written + 1 then
         return false, ("%d is not read back from what varint writes"):format(read.value)
       end
       -- Anywhere in the bytes it reads the same as from their start.
-      local moved = Protobuf.read_varint("\xff\xff" .. input, 3)
+      local moved = Protobuf.decode_varint("\xff\xff" .. input, 3)
       if moved == nil or moved.value ~= read.value or moved.next ~= read.next + 2 then
         return false, "read otherwise from a later position"
       end

@@ -97,7 +97,7 @@ local record Github
   record App
     --- The App's client ID (`Iv23...`) or its numeric App ID.
     id: string
-    --- The App's private key, RSA, as GitHub makes it: [`Key.read`]
+    --- The App's private key, RSA, as GitHub makes it: [`Key.decode`]
     --- reads the PEM GitHub gives.
     key: Key.Secret
   end

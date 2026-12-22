@@ -1,4 +1,4 @@
---- Proves that [`Key.read`] reads back what a key's `pem` writes, and
+--- Proves that [`Key.decode`] reads back what a key's `pem` writes, and
 --- the keys OpenSSL writes (made here by Python's cryptography): their
 --- thumbprints were computed there too. Proves too that each algorithm
 --- signs and checks, and what [`Key.secret`] and [`Key.public`] refuse.
@@ -141,7 +141,7 @@ local function test_each_algorithm_signs_and_checks()
     assert(key.public:verify("message", signature), key.alg)
     assert(not key.public:verify("other", signature), key.alg)
     assert(not key.public:verify("message", "short"), key.alg)
-    local read = assert(Key.read(key:pem()))
+    local read = assert(Key.decode(key:pem()))
     assert(read.alg == key.alg and read.public.bytes == key.public.bytes and read:pem() == key:pem(), key.alg)
     assert(#key.public:thumbprint() == 43, key.alg)
   end
@@ -174,7 +174,7 @@ local function test_a_p256_key_reads_back_from_its_own_pem()
   local key = Key.generate("p256")
   local pem = key:pem()
   assert(pem:find("^%-%-%-%-%-BEGIN EC PRIVATE KEY%-%-%-%-%-\n") ~= nil, pem)
-  local read = assert(Key.read(pem))
+  local read = assert(Key.decode(pem))
   assert(read.public:thumbprint() == key.public:thumbprint() and read.public:spki() == key.public:spki())
   assert(read:pem() == pem)
 end
@@ -186,26 +186,26 @@ local function test_an_rsa_key_reads_back_from_its_own_pem()
   for line in pem:gmatch("[^\n]+") do
     assert(#line <= 64, line)
   end
-  local read = assert(Key.read(pem))
+  local read = assert(Key.decode(pem))
   assert(read.public:thumbprint() == key.public:thumbprint() and read:pem() == pem)
 end
 
 local function test_openssls_p256_keys_read_as_sec_1_and_as_pkcs_8()
-  local sec1 = assert(Key.read(EC_SEC1))
+  local sec1 = assert(Key.decode(EC_SEC1))
   assert(sec1.public:thumbprint() == EC_THUMBPRINT, sec1.public:thumbprint())
-  local pkcs8 = assert(Key.read(EC_PKCS8))
+  local pkcs8 = assert(Key.decode(EC_PKCS8))
   assert(pkcs8.public:thumbprint() == EC_THUMBPRINT)
   -- What it writes back is the SEC 1 block OpenSSL wrote.
   assert(sec1:pem() == EC_SEC1:match("%-%-%-%-%-BEGIN EC PRIVATE KEY.*$"))
 end
 
 local function test_openssls_rsa_key_reads_as_pkcs_8()
-  local key = assert(Key.read("some words first\n" .. RSA_PKCS8))
+  local key = assert(Key.decode("some words first\n" .. RSA_PKCS8))
   assert(key.alg == "rsa" and key.public:thumbprint() == RSA_THUMBPRINT, key.public:thumbprint())
 end
 
 local function test_openssls_ed25519_key_reads_as_pkcs_8_and_writes_back_the_same()
-  local key = assert(Key.read(ED25519))
+  local key = assert(Key.decode(ED25519))
   assert(key.alg == "ed25519" and key.public:thumbprint() == ED25519_THUMBPRINT, key.public:thumbprint())
   assert(key:pem() == ED25519)
 end
@@ -225,7 +225,7 @@ local function test_a_key_that_is_none_or_one_not_taken_is_refused()
   }
   for i, case in ipairs(cases) do
     local text, expected = assert(case[1]), assert(case[2])
-    local key, why = Key.read(text)
+    local key, why = Key.decode(text)
     assert(key == nil, "refused")
     assert(why.message:find(expected, 1, true) ~= nil, tostring(i) .. ": " .. why.message)
   end
@@ -236,7 +236,7 @@ local function test_a_p256_secret_out_of_range_is_refused()
   local zero = "-----BEGIN EC PRIVATE KEY-----\n" ..
     "MDECAQEEIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAoAoGCCqGSM49AwEH\n" ..
     "-----END EC PRIVATE KEY-----\n"
-  local key, why = Key.read(zero)
+  local key, why = Key.decode(zero)
   assert(key == nil, "refused")
   assert(why.message:find("key: not a P-256 secret", 1, true) ~= nil, why.message)
 end
@@ -245,13 +245,13 @@ local function test_a_p256_secret_shorter_than_32_bytes_is_read_as_its_value()
   -- SEC 1 asks for 32 bytes, but some writers drop the leading zeros.
   local short = "\1" .. assert(Rand.entropy(30))
   local der = "\x30\x24\x02\x01\x01\x04\x1f" .. short
-  local key = assert(Key.read("-----BEGIN EC PRIVATE KEY-----\n" .. Codec.base64(der) ..
+  local key = assert(Key.decode("-----BEGIN EC PRIVATE KEY-----\n" .. Codec.base64(der) ..
       "\n-----END EC PRIVATE KEY-----\n"))
   assert(key.public:thumbprint() == assert(Key.secret("p256", "\0" .. short)).public:thumbprint())
 end
 
 local function test_a_key_with_crlf_line_endings_is_read()
-  local key = assert(Key.read((EC_SEC1:gsub("\n", "\r\n"))))
+  local key = assert(Key.decode((EC_SEC1:gsub("\n", "\r\n"))))
   assert(key.public:thumbprint() == EC_THUMBPRINT)
 end
 
@@ -320,7 +320,7 @@ local function test_a_p256_secret_past_32_bytes_is_refused()
     local inner = "\2\1\1" .. "\4" .. string.char(#secret) .. secret .. "\160" .. string.char(#p256) .. p256
     local der = "\48" .. string.char(#inner) .. inner
     local pem = "-----BEGIN EC PRIVATE KEY-----\n" .. Codec.base64(der) .. "\n-----END EC PRIVATE KEY-----\n"
-    local key, why = Key.read(pem)
+    local key, why = Key.decode(pem)
     assert(key == nil and tostring(why):find("key: a P-256 secret is 32 bytes at most", 1, true) ~= nil, tostring(why))
   end
 end
@@ -341,7 +341,7 @@ local function test_a_sec1_public_key_must_be_its_secrets_own()
     return Der.element(0xa1, Der.bits(bytes))
   end
   local function read(der: string, label: string): Key.Secret?, string
-    local key, why = Key.read(Der.pem(label, der))
+    local key, why = Key.decode(Der.pem(label, der))
     return key, if why == nil then "" else why.message end
   end
   local function pkcs8(inner: string, outer?: string, curve?: string): string
@@ -435,7 +435,7 @@ end
 local function test_an_ed25519_pkcs_8_key_whose_seed_is_no_octet_string_is_refused()
   -- PrivateKeyInfo { 0, { 1.3.101.112 }, OCTET STRING { INTEGER 5 } }.
   local der = "\x30\x0f\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x03\x02\x01\x05"
-  local key, why = Key.read("-----BEGIN PRIVATE KEY-----\n" .. Codec.base64(der) .. "\n-----END PRIVATE KEY-----\n")
+  local key, why = Key.decode("-----BEGIN PRIVATE KEY-----\n" .. Codec.base64(der) .. "\n-----END PRIVATE KEY-----\n")
   assert(key == nil, "refused")
   assert(why.message:find("an ed25519 private key is an OCTET STRING of its secret", 1, true) ~= nil, why.message)
 end
@@ -454,7 +454,7 @@ local function bench_generate_ed25519(b: Bench.B)
 end
 
 local function test_cryptographys_ml_dsa_key_reads_as_pkcs_8_and_writes_back_the_same()
-  local key = assert(Key.read(MLDSA65))
+  local key = assert(Key.decode(MLDSA65))
   assert(key.alg == "ml-dsa-65" and key.secret == Codec.unhex("000102030405060708090a0b0c0d0e0f" ..
       "101112131415161718191a1b1c1d1e1f"))
   assert(Codec.hex(Hash.sha256(key.public:spki())) == MLDSA65_SPKI_SHA256)
@@ -475,7 +475,7 @@ local function test_an_ml_dsa_key_of_both_seed_and_expanded_form_reads_its_seed(
   local expanded = raw_sign.mldsa_expanded(65, seed)
   assert(#expanded == 4032)
   local both = Der.sequence(Der.element(0x04, seed), Der.element(0x04, expanded))
-  local key = assert(Key.read(mldsa_pkcs8(both)))
+  local key = assert(Key.decode(mldsa_pkcs8(both)))
   assert(key.alg == "ml-dsa-65" and key.secret == seed)
   assert(key.public.bytes == assert(Key.secret("ml-dsa-65", seed)).public.bytes)
   assert(key:pem() == mldsa_pkcs8(Der.element(0x80, seed)))
@@ -501,7 +501,7 @@ local function test_an_ml_dsa_key_with_no_seed_or_a_bad_shape_is_refused()
   }
   for i, case in ipairs(cases) do
     local text, expected = assert(case[1]), assert(case[2])
-    local key, why = Key.read(text)
+    local key, why = Key.decode(text)
     assert(key == nil, "refused")
     assert(why.message:find(expected, 1, true) ~= nil, tostring(i) .. ": " .. why.message)
   end
@@ -531,7 +531,7 @@ local function test_each_ml_dsa_level_reads_back_as_itself_with_its_sizes()
   }
   for alg, size in pairs(sizes) do
     local key = Key.generate(alg)
-    local read = assert(Key.read(key:pem()))
+    local read = assert(Key.decode(key:pem()))
     assert(read.alg == alg and read.secret == key.secret, alg)
     assert(#key.public.bytes == size[1] and #key:sign("m") == size[2], alg)
     local level = assert(math.tointeger(tonumber(alg:sub(8))))
@@ -585,7 +585,7 @@ end
 --- SPKI names id-alg-ml-kem-768.
 local function test_an_ml_kem_key_reads_back_from_pem_and_names_its_oid()
   local key = Key.generate("ml-kem-768")
-  local read = assert(Key.read(key:pem()))
+  local read = assert(Key.decode(key:pem()))
   assert(read.alg == "ml-kem-768" and read.secret == key.secret and read.public.bytes == key.public.bytes)
   local oid = Der.oid("2.16.840.1.101.3.4.4.2")
   local function pkcs8(private: string): string
@@ -594,15 +594,15 @@ local function test_an_ml_kem_key_reads_back_from_pem_and_names_its_oid()
   assert(key:pem() == pkcs8(Der.element(0x80, key.secret)))
   local expanded = raw_cipher.mlkem_expanded(key.secret)
   assert(#expanded == 2400)
-  local both = assert(Key.read(pkcs8(Der.sequence(Der.element(0x04, key.secret), Der.element(0x04, expanded)))))
+  local both = assert(Key.decode(pkcs8(Der.sequence(Der.element(0x04, key.secret), Der.element(0x04, expanded)))))
   assert(both.secret == key.secret)
-  local _, mismatch = Key.read(pkcs8(Der.sequence(Der.element(0x04, key.secret),
+  local _, mismatch = Key.decode(pkcs8(Der.sequence(Der.element(0x04, key.secret),
     Der.element(0x04, string.rep("x", 2400)))))
   assert(mismatch!.message:find("ML-KEM private key's expanded key is not the one its seed expands to", 1, true),
     mismatch!.message)
-  local _, alone = Key.read(pkcs8(Der.element(0x04, expanded)))
+  local _, alone = Key.decode(pkcs8(Der.element(0x04, expanded)))
   assert(alone!.message:find("ML-KEM private key holds its seed", 1, true), alone!.message)
-  local _, short = Key.read(pkcs8(Der.element(0x80, key.secret:sub(2))))
+  local _, short = Key.decode(pkcs8(Der.element(0x80, key.secret:sub(2))))
   assert(short!.message:find("64 bytes", 1, true), short!.message)
   local spki = key.public:spki()
   assert(spki:find(oid, 1, true) ~= nil and spki:sub(-1184) == key.public.bytes)
@@ -621,12 +621,12 @@ local function test_a_pkcs8_public_key_must_be_the_private_keys_own()
       Der.element(0x04, Der.element(0x80, key.secret)), ...))
   end
   local own = Der.element(0x81, "\0" .. key.public.bytes)
-  local read = assert(Key.read(v2("\1", own)))
+  local read = assert(Key.decode(v2("\1", own)))
   assert(read.secret == key.secret and read.public.bytes == key.public.bytes)
   local attributes = Der.element(0xa0, Der.sequence(Der.oid("1.2.840.113549.1.9.9.20"), Der.element(0x31, "")))
-  assert(assert(Key.read(v2("\1", attributes, own))).secret == key.secret)
-  assert(assert(Key.read(v2("\0", attributes))).secret == key.secret)
-  assert(assert(Key.read(v2("\1", attributes))).secret == key.secret)
+  assert(assert(Key.decode(v2("\1", attributes, own))).secret == key.secret)
+  assert(assert(Key.decode(v2("\0", attributes))).secret == key.secret)
+  assert(assert(Key.decode(v2("\1", attributes))).secret == key.secret)
   local cases: {{string}} = {
     { v2("\1", Der.element(0x81, "\0" .. other.public.bytes)), "publicKey is not the one its private key derives" },
     { v2("\1", Der.element(0x81, "\0" .. key.public.bytes:sub(2))), "publicKey is not the one its private key derives" },
@@ -638,7 +638,7 @@ local function test_a_pkcs8_public_key_must_be_the_private_keys_own()
     { v2("\0", Der.NULL), "holds only attributes [0] and a publicKey [1]" },
   }
   for i, case in ipairs(cases) do
-    local refused, why = Key.read(assert(case[1]))
+    local refused, why = Key.decode(assert(case[1]))
     assert(refused == nil and why!.message:find(assert(case[2]), 1, true) ~= nil, tostring(i) .. ": " .. tostring(why))
   end
 end
@@ -673,9 +673,9 @@ local function test_each_algorithms_pkcs8_public_key_is_compared_in_its_own_form
       return Der.pem("PRIVATE KEY", Der.sequence(Der.unsigned("\1"), algorithm, private,
         Der.element(0x81, "\0" .. public)))
     end
-    local read = assert(Key.read(v2(key.public.bytes)))
+    local read = assert(Key.decode(v2(key.public.bytes)))
     assert(read.alg == alg and read.public.bytes == key.public.bytes, alg)
-    local refused, why = Key.read(v2(other.public.bytes))
+    local refused, why = Key.decode(v2(other.public.bytes))
     assert(refused == nil and why!.message:find("publicKey is not the one its private key derives", 1, true) ~= nil,
       alg .. ": " .. tostring(why))
   end
@@ -692,7 +692,7 @@ Z9w7lshQhqowtrbLDFw4rXAxZuE=
 ]]
 
 local function test_rfc_8410s_ed25519_key_with_its_public_key_reads()
-  local key = assert(Key.read(RFC_8410_ED25519))
+  local key = assert(Key.decode(RFC_8410_ED25519))
   assert(key.alg == "ed25519")
   assert(Codec.hex(key.public.bytes) == "19bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1",
     Codec.hex(key.public.bytes))
