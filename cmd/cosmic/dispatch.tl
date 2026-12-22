@@ -491,8 +491,8 @@ local RETIRED_FLAGS <const>: {string: string} = {
 local function profiled(argv: {string}, main: function({string}): integer): integer
   local dir = argv[2]
   if dir == nil or dir == "" or dir:sub(1, 1) == "-" or argv[3] == nil then
-    log:complain("--profile takes a directory and the command to profile, `cosmic --profile <dir> <file.tl> " ..
-        "[args]` or `cosmic --profile <dir> <verb> ...`, not " .. (if dir == nil then "nothing" else dir end) ..
+    log:complain("--profile takes a directory and the command to profile, `cosmic --profile <dir> " ..
+        "<file.tl|verb> ...`, not " .. (if dir == nil then "nothing" else dir end) ..
         "; see `cosmic help profile`")
     return 2
   end

@@ -13,7 +13,7 @@ local function test_help_describes_version_by_either_spelling(tmp: string)
   for _, word in ipairs({ "version", "--version" }) do
     local result = invoke.run({ "help", word }, { cwd = tmp })
     assert(result.code == 0, result.stderr)
-    assert(result.stdout:find("`cosmic --version`: prints `cosmic <hex>`", 1, true),
+    assert(result.stdout:find("`cosmic --version`: prints `cosmic <hex> <name>`", 1, true),
       result.stdout)
   end
 end

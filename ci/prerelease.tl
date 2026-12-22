@@ -28,11 +28,18 @@ local record Prerelease
   --- The `YYYYMMDD` of a committer date as the API writes it
   --- (`YYYY-MM-DDTHH:MM:SSZ`, UTC); raises on any other form.
   commit_day: function(date: string): string
+  --- The name `commit` is released under, `<YYYYMMDD>-<commit>`: the UTC
+  --- day of its committer date, which the API answers, then the commit.
+  release_name: function(client: GithubApi.Client, repository: string, commit: string): string
   --- What `stage` reads from its environment: PRODUCTS, RELEASE,
-  --- SOURCE_COMMIT and SOURCE_RUN_URL.
+  --- RELEASE_NAME, SOURCE_COMMIT and SOURCE_RUN_URL.
   record Stage
     mut products: string
     release: string
+    --- The name the release is published under, which `gate` read
+    --- ([`Prerelease.release_name`]); the released tool carries it as its
+    --- `release` row, for `cosmic --version` to print.
+    name: string
     commit: string
     run_url: string
     --- Runs the released tool once, as the host that stages it can, and raises where it does not: the release is
@@ -159,8 +166,8 @@ function Prerelease.notes(commit: string, digest: string, run_url: string): stri
     "\n" ..
     "The same Cosmic bytes were tested by all four native workers: Linux x86_64, " ..
     "Linux aarch64, macOS aarch64, and Alpine x86_64, but for the row that names the checkout each built them " ..
-    "in. The release (SHA-256 `" .. digest .. "`) is those bytes minus that row, normalised by a vacuum and " ..
-    "three header counters of the database. " ..
+    "in. The release (SHA-256 `" .. digest .. "`) is those bytes minus that row and plus one that names the " ..
+    "release, normalised by a vacuum and three header counters of the database. " ..
     "Each worker uploaded its executed-byte attestation of them, and the provenance join " ..
     "verified all four hashes before publication.\n"
 end
@@ -304,8 +311,8 @@ end
 
 function Prerelease.stage_context(env: {string:string}): Prerelease.Stage
   return { products = required(env, "PRODUCTS"), release = required(env, "RELEASE"),
-    commit = required(env, "SOURCE_COMMIT"), run_url = required(env, "SOURCE_RUN_URL"),
-    smoke = Prerelease.smoke }
+    name = required(env, "RELEASE_NAME"), commit = required(env, "SOURCE_COMMIT"),
+    run_url = required(env, "SOURCE_RUN_URL"), smoke = Prerelease.smoke }
 end
 
 --- The product directories under `products`: each entry named
@@ -329,12 +336,15 @@ end
 
 --- Checks every lane's product, then writes the release under
 --- `s.release`: the cosmic executable, SHA256SUMS, source.json and the
---- notes. The executable is the lanes' tool minus the `built_from` row,
---- normalised by a vacuum and three header counters ([`ArtifactRow.with`]);
---- the lanes agree on those bytes, which `executed-cosmic.sha256` names, and
---- SHA256SUMS names them. It is run once (`s.smoke`) before anything is
---- published. Raises on the first product that fails a check.
+--- notes. The lanes agree on their tool minus the `built_from` row,
+--- normalised by a vacuum and three header counters ([`ArtifactRow.with`]),
+--- which `executed-cosmic.sha256` names. The executable is those bytes with
+--- the `release` row that names it, and SHA256SUMS names it. It is run once
+--- (`s.smoke`) before anything is published. Raises on the first product
+--- that fails a check.
 function Prerelease.stage(s: Prerelease.Stage)
+  assert(s.name:match("^%d%d%d%d%d%d%d%d%-(%x+)$") == s.commit,
+    "RELEASE_NAME is not <YYYYMMDD>-" .. s.commit .. ": " .. s.name)
   local found = product_directories(s.products)
   assert(#found == #LANES, "expected " .. String.counted(#LANES, "product directory", "product directories") ..
       ", found " .. tostring(#found))
@@ -343,9 +353,9 @@ function Prerelease.stage(s: Prerelease.Stage)
       "expected portable-product-" .. lane .. ", found " .. assert(found[i]))
   end
   -- Each lane ran the tool CI built in the checkout of its own runner, and the tool records that checkout
-  -- (`built_from`), which differs from a lane to a lane. What the lanes agree on, and what is released, is that
-  -- tool without the row: a release is built from no checkout, and a project in a checkout of the path CI built in
-  -- would otherwise be taken for cosmic's own tree.
+  -- (`built_from`), which differs from a lane to a lane. What the lanes agree on, and what is released with its name
+  -- added, is that tool without the row: a release is built from no checkout, and a project in a checkout of the path
+  -- CI built in would otherwise be taken for cosmic's own tree.
   local scratch = s.products .. "/stripping.db"
   local baseline = ArtifactRow.with(read(s.products .. "/portable-product-" .. baseline_lane .. "/cosmic"), scratch, nil)
   local digest: string? = nil
@@ -365,9 +375,12 @@ function Prerelease.stage(s: Prerelease.Stage)
       assert(lane_digest == digest, product .. ": executed another digest")
     end
   end
-  local sha = assert(digest)
+  -- The name is added after the lanes ran and agreed: no lane knows it, and a row of a lane's tool would be one more
+  -- thing they differ in.
+  local released = ArtifactRow.with(baseline, scratch, nil, s.name)
+  local sha = Hash.hex_sha256(released)
   assert(Fs.mkdirs(s.release))
-  assert(Fs.write(s.release .. "/cosmic", baseline, 0x1ed))
+  assert(Fs.write(s.release .. "/cosmic", released, 0x1ed))
   s.smoke(s.release .. "/cosmic")
   assert(Fs.write(s.release .. "/SHA256SUMS", Prerelease.sums(sha)))
   assert(Fs.write(s.release .. "/source.json", Prerelease.source_json(s.commit, sha, s.run_url)))
@@ -430,16 +443,22 @@ local record CommitJson
 end
 local COMMIT_JSON <const> = Shape.record_of("CommitJson")
 
---- The UTC day the commit was committed, from the API.
-local function committed_day(p: Prerelease.Publish): string
-  local path = "repos/" .. p.repository .. "/commits/" .. p.commit
-  local decoded, why = COMMIT_JSON:decode_into(api_object(p, path))
+--- The UTC day `commit` was committed, from the API.
+local function committed_day(client: GithubApi.Client, repository: string, commit: string): string
+  local path = "repos/" .. repository .. "/commits/" .. commit
+  local object, trouble = GithubApi.object(client, "GET", path)
+  assert(object ~= nil, trouble)
+  local decoded, why = COMMIT_JSON:decode_into(object)
   assert(decoded ~= nil, "GET " .. path .. ": " .. why)
   local inner = decoded.commit
   local person = if inner ~= nil then inner.committer else nil end
   local date = if person ~= nil then person.date else nil end
   assert(date is string, "GET " .. path .. " names no committer date")
   return Prerelease.commit_day(date)
+end
+
+function Prerelease.release_name(client: GithubApi.Client, repository: string, commit: string): string
+  return committed_day(client, repository, commit) .. "-" .. commit
 end
 
 --- The pages of 100 the releases list serves: GitHub stops at its 1000th.
@@ -786,9 +805,13 @@ function Prerelease.publish(p: Prerelease.Publish): string
   if api_probe(p, "repos/" .. p.repository .. "/releases/tags/" .. earlier) then
     return "prerelease already published: " .. earlier
   end
-  if p.date == nil then p.date = committed_day(p) end
+  if p.date == nil then p.date = committed_day(p.client, p.repository, p.commit) end
   local tag = tag_of(p)
-  local digest = Hash.hex_sha256(read(p.release .. "/cosmic"))
+  local cosmic = read(p.release .. "/cosmic")
+  local digest = Hash.hex_sha256(cosmic)
+  assert(Fs.mkdirs(p.temp))
+  local named = ArtifactRow.meta(cosmic, p.temp .. "/release-name.db")["release"]
+  assert(named == tag, "the staged cosmic names its release " .. tostring(named) .. ", not " .. tag)
   local ids = release_ids(p)
   assert(#ids <= 1, String.counted(#ids, "release") .. (if #ids == 1 then " is" else " are" end) .. " tagged " .. tag)
   local release: integer

@@ -217,9 +217,13 @@ it when it ends.
 ## a profiler
 
 A sampling profiler needs no change to the code it measures.
-`cosmic test --profile prof` runs the tests it selects, and each test's
-worker writes a profile into `prof/`. `COSMIC_PROFILE=prof` does the same
-for any cosmic process and the processes it starts. `cosmic profile prof`
+`cosmic --profile prof <file.tl|verb> ...` runs a command, and each cosmic
+process of the run writes a profile into `prof/`. For tests, use `cosmic
+test --profile prof`: it runs the tests it selects, whatever verdict
+stands, and each test's worker writes a profile. For a program `cosmic
+build` made, set `COSMIC_PROFILE=prof` in its environment.
+
+`cosmic profile prof`
 prints where the time went: the spans, then the functions with the most
 time of their own and in their stack. A [`Clock.span`] is a span of the
 profile too. [doc/performance.md](../performance.md#finding-where-time-goes)

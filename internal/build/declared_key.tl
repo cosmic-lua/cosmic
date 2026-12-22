@@ -478,7 +478,7 @@ end
 --- before it tests, or refuses) and in a fixture is a tree of the
 --- test's own; or names a cache entry by them, or prints them -- none
 --- turns a verdict (see `program`).
-local not_tree_wide <const> = "key NOT IN ('boot_hash', 'projected', 'projected_code')"
+local not_tree_wide <const> = "key NOT IN ('boot_hash', 'projected', 'projected_code', 'release')"
 
 --- The one row of a tool's or a projection's `meta` that names a place,
 --- `built_from`, the checkout's own path ([`internal.build.identity`]'s
@@ -678,6 +678,9 @@ end
 --- - `projected`: internal.build.writer reads it from a projection it wrote, to
 ---   skip writing the same one again, never from a binary, which carries
 ---   it only when an older writer wrote its database.
+--- - `release`: the name a release was published under ([`ci/prerelease.tl`]),
+---   which `cosmic --version` prints beside the file's digest, a value no
+---   key holds either.
 --- - `built_from` (`not_placed`): internal.build.tree's `standing_of` compares it
 ---   with the canonical path of the root a command runs in, and its
 ---   refusal prints it. A sandboxed worker's root is "/tree", so the
