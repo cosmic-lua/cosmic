@@ -8,8 +8,8 @@
 --- pull request N onto it in the order given, as one commit titled
 --- `<title> (#N)` whose body is the member's own commit messages. A
 --- member is left out, and the reason said, when it is not
---- open, its checks at its head have not all finished and passed, macOS's
---- suite among them (internal/build/batch_checks.tl), or it does not apply on what
+--- open or a draft, its checks at its head have not all finished and passed
+--- (internal/build/batch_checks.tl), or it does not apply on what
 --- is stacked before it. Where main is red (an open `main-red` issue,
 --- ci/main_red.tl), it says so first. It writes the batch pull request's body to
 --- standard output; the caller pushes BRANCH and opens the pull request.
@@ -133,8 +133,8 @@ end
 
 --- Why pull request `pr` cannot be batched, or nil.
 local function refusal(pr: Pull): string?
-  if pr.state ~= "open" then return "not open" end
-  if pr.base.ref ~= "main" then return "for " .. pr.base.ref .. ", not main" end
+  local unready = BatchChecks.unready(pr.state, pr.base.ref, pr.draft)
+  if unready ~= nil then return unready end
   local text, why = api("repos/" .. REPO .. "/commits/" .. pr.head.sha .. "/check-runs?per_page=100")
   if text == nil then return "its checks could not be read: " .. why end
   local checks, wrong = CHECK_RUNS:decode_into(text)
