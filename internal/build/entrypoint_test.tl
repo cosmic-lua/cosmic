@@ -244,14 +244,15 @@ local function test_a_named_or_verified_release_is_always_asked(tmp: string)
 end
 
 --- The record answers only for a directory no one else can write, as the resolver itself holds: where the base, the
---- build directory or a cache directory above them is opened to others, the resolver is asked, which refuses it. So it is
+--- build directory, a cache directory above them or the record itself is opened to others, the resolver is asked, which refuses it. So it is
 --- where the record is a link, or names a directory that is not straight under the base.
 local function test_a_kept_answer_is_not_taken_where_others_could_have_written(tmp: string)
   local root = kept_checkout(tmp)
   local real = assert(Fs.absolute(tmp))
   local base = real .. "/xdg/cosmic/trees"
   assert(asked(tmp, root, base) == 1 and asked(tmp, root, base) == 0)
-  for _, dir in ipairs({ real .. "/xdg", real .. "/xdg/cosmic", base, base .. "/tree" }) do
+  local record = record_of(tmp, root)
+  for _, dir in ipairs({ real .. "/xdg", real .. "/xdg/cosmic", base, base .. "/tree", record }) do
     for _, mode in ipairs({ 0x1d0, 0x1c2 }) do
       assert(Fs.chmod(dir, mode))
       assert(asked(tmp, root, base) == 1, dir .. " is open to others, and the kept answer was taken")
@@ -259,7 +260,6 @@ local function test_a_kept_answer_is_not_taken_where_others_could_have_written(t
       assert(asked(tmp, root, base) == 0)
     end
   end
-  local record = record_of(tmp, root)
   local text = assert(Fs.read(record))
   assert(text == "one\n" .. base .. "/tree\n" .. root .. "\n", text)
   for _, elsewhere in ipairs({ real .. "/tree", base .. "/deep/tree", "", base .. "/tree/.." }) do

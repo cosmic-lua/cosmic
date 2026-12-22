@@ -53,8 +53,10 @@ fi
 # holds. The resolver refuses a base or a build directory that is another
 # user's or that others may write, since what is there is run, and the cache
 # directories above a base in the cache: each is held to that here too, on
-# every call (test -O, then one stat for the modes), and anything else goes
-# to the resolver, which says what is wrong.
+# every call (test -O, then one stat for the modes), and so is the record: an
+# owner says whose a file is, not who wrote it, and a file others may write can
+# be linked in here by them. Anything else goes to the resolver, which says
+# what is wrong.
 newline='
 '
 kept_output() {
@@ -69,6 +71,7 @@ kept_output() {
   for held in "$@"; do
     [ -d "$held" ] && [ -O "$held" ] || return 1
   done
+  set -- "$record" "$@"
   modes=$(LC_ALL=C stat -L -c %a -- "$@" 2>/dev/null) ||
     modes=$(LC_ALL=C stat -L -f %Lp -- "$@" 2>/dev/null) || return 1
   case $modes$newline in
