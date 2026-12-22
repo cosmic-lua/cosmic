@@ -91,12 +91,14 @@ function bare.err(line: string)
 end
 
 --- The function a run of the verb `name` complains through: `line` goes
---- to `err` as `cosmic: <name>: <line>`.
+--- to `err` as `cosmic: <name>: <line>`, what a terminal would act on in it
+--- escaped ([`bare.escape`]): a line often names a path, or repeats what a
+--- file or a server said.
 --- @param name the verb's name
 --- @param err where a complaint line goes, without its newline
 function bare.complainer(name: string, err: function(line: string)): function(line: string)
   return function(line: string)
-    err("cosmic: " .. name .. ": " .. line)
+    err("cosmic: " .. name .. ": " .. bare.escape(line, { keep_tab_newline = true, strict_utf8 = true }))
   end
 end
 

@@ -40,6 +40,15 @@ local function test_text_shows_words_and_each_call()
   assert(Show.brief(string.rep("x", 100)) == string.rep("x", 77) .. "...")
 end
 
+--- What the model or a program says cannot move the cursor, start an escape sequence or turn text around.
+local function test_text_holds_no_control_or_bidi_character()
+  local hostile = "a\27[2J\xC2\x9B2J\xE2\x80\xAEb\tc"
+  local outs, errs = shown({ { kind = "text", text = hostile },
+    { kind = "result", name = "run", result = { text = hostile, is_error = false } } })
+  assert(outs[1] == "a[2J2Jb\tc", outs[1])
+  assert(errs[2] == "a[2J2Jb\tc", table.concat(errs, "|"))
+end
+
 local function test_json_writes_a_line_an_event_but_text()
   local lines: mut {string} = {}
   local json = Show.json(function(line: string) lines[#lines + 1] = line end)

@@ -72,16 +72,12 @@ local function lines_of(text: string): {string}
   return out
 end
 
---- `text` with its control bytes taken out, but tab and newline: what a file, a program or the model says must not
---- move the terminal's cursor or send it escape sequences.
-local function plain(text: string): string
-  return (text:gsub("[%z\1-\8\11-\31\127]", ""))
-end
-
---- `text` as [`plain`] has it, less the C1 controls (U+0080 to U+009F, one of which starts an escape sequence in some
---- terminals) and the characters that turn text around (bidi marks and overrides).
+--- `text` with its control bytes taken out, but tab and newline, and the C1 controls (U+0080 to U+009F, one of which
+--- starts an escape sequence in some terminals) and the characters that turn text around (bidi marks and overrides):
+--- what a file, a program or the model says must not move the terminal's cursor, send it escape sequences or show in
+--- another order than it is.
 local function safe(text: string): string
-  local clean = plain(text):gsub("\xC2[\x80-\x9F]", ""):gsub("\xE2\x80[\x8E\x8F\xAA-\xAE]", ""):gsub("\xE2\x81[\xA6-\xA9]", "")
+  local clean = text:gsub("[%z\1-\8\11-\31\127]", ""):gsub("\xC2[\x80-\x9F]", ""):gsub("\xE2\x80[\x8E\x8F\xAA-\xAE]", ""):gsub("\xE2\x81[\xA6-\xA9]", "")
   return clean
 end
 
@@ -228,12 +224,12 @@ end
 --- in a code fence named output, and of what any call that failed said,
 --- in one named error, then each file a snippet changed: an edit as an edit call shows, a write as
 --- "write <path> (n lines)". An output of no lines shows no fence. No control
---- byte but tab and newline is shown. The other events, deltas too, show nothing.
+--- character but tab and newline is shown, nor one that turns text around. The other events, deltas too, show nothing.
 function Show.text(out: function(line: string), err: function(line: string), layout?: Show.Arrange):
     function(event: Agent.Event)
   local raw_out, raw_err = out, err
-  out = function(line: string) raw_out(plain(line)) end
-  err = function(line: string) raw_err(plain(line)) end
+  out = function(line: string) raw_out(safe(line)) end
+  err = function(line: string) raw_err(safe(line)) end
   return function(e: Agent.Event)
     if e.kind == "text" then
       if e.calls == true then err(e.text) else out(e.text) end
