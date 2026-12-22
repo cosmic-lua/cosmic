@@ -46,7 +46,7 @@
     },
     # Every day, the run that tests macOS and publishes a prerelease
     # (prerelease.yml): every leg and job, on the verdicts main's pushes
-    # left. On Sundays (the second line), also every test run whatever
+    # left (macOS on the last such run's). On Sundays (the second line), also every test run whatever
     # stood (COSMIC_CI_EVENT), and zig's caches built cold: to catch
     # what no key is responsible for (the clock, a flake).
     # TODO: tell the maintainers of a red scheduled run: GitHub notifies
@@ -154,8 +154,8 @@
         # (.github/scripts/leg-container.sh); macOS has none. `leg` is the
         # host a job is (its caches, its verdicts, COSMIC_WORKER), `name`
         # the job's own; `part` is what of the leg it runs: `all`, or in the
-        # queue `suite` (the native suite, its boundary, the darwin suite,
-        # the sandbox probe and the credential proofs), `product` (assemble,
+        # queue `suite` (the native suite, its boundary, the sandbox probe
+        # and the credential proofs), `product` (assemble,
         # the regressions, the portable suite, the attestation and the
         # product) or `format` (linux-x86_64's format check alone).
         # alpine-x86_64's product, the queue's longest job (20 min on

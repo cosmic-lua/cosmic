@@ -78,3 +78,12 @@ local function test_only_cancelled_runs_hold_it_out()
   local runs = { check("ci", "completed", "cancelled", "2026-11-26T22:30:00Z") }
   assert(said(runs) == "no ci check at its head", said(runs))
 end
+
+--- A draft is held out though its checks pass, as is a pull request that
+--- is closed or for another branch.
+local function test_only_an_open_ready_pull_request_for_main_is_let_in()
+  assert(batch_checks.unready("open", "main", false) == nil)
+  assert(batch_checks.unready("open", "main", true) == "a draft: mark it ready for review")
+  assert(batch_checks.unready("closed", "main", false) == "not open")
+  assert(batch_checks.unready("open", "next", false) == "for next, not main")
+end

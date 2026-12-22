@@ -1,6 +1,7 @@
 --- Whether a pull request's checks let internal/build/batch.tl stack it: every
 --- `ci` job at its head has finished and passed. macOS's leg is not among
---- them: only the daily run and main's manual ones run it (ci.yml).
+--- them: a pull request's run has none, only the daily run, main's
+--- manual ones and a manual run that asks for it (ci.yml).
 ---
 --- The checks are the check runs GitHub lists for the head, one for each
 --- job of each ci run there (only ci.yml runs on a pull request). The
@@ -18,6 +19,20 @@ local record batch_checks
 end
 
 local PASSING <const>: {string: boolean} = { success = true, skipped = true, neutral = true }
+
+--- Why a pull request holds itself out of a batch, whatever its checks
+--- say, or nil. A draft's check is a ready one's, so its green says
+--- nothing of whether its author is done.
+--- @param state open or closed, as GitHub says it
+--- @param base the branch it is for
+--- @param draft whether it is a draft
+--- @return the reason, or nil
+function batch_checks.unready(state: string, base: string, draft: boolean): string?
+  if state ~= "open" then return "not open" end
+  if base ~= "main" then return "for " .. base .. ", not main" end
+  if draft then return "a draft: mark it ready for review" end
+  return nil
+end
 
 --- Why the checks `runs` hold a pull request out of a batch, or nil when
 --- they let it in.

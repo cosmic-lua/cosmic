@@ -1696,7 +1696,7 @@ local function test_the_darwin_list_runs_where_the_native_suite_stands()
           table.concat(words, " ")))
   local queued = Orchestration.darwin_words({ "test", "--bail" }, modules)
   assert(queued ~= nil and table.concat(queued, " ") ==
-      "test --all --census --bail core/a_test.tl internal/build/b_test.tl", "the merge queue's darwin suite")
+      "test --all --census --bail core/a_test.tl internal/build/b_test.tl", "the darwin suite of a run that stops at a failure")
   assert(Orchestration.darwin_words({ "test", "--all" }, modules) == nil,
     "a run of every test ran the darwin list again")
   assert(Orchestration.darwin_words({ "test" }, {}) == nil)

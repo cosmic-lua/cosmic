@@ -652,7 +652,7 @@ branch's push runs nothing.
 - **the merge queue** (`merge_group`) runs what a push to main runs:
   every Linux leg and both phases of the checked job. Each leg is two jobs
   at once, each booting the tree: `<leg>` (part `suite`) runs the native
-  suite and its boundary, the darwin suite, the sandbox probe and the
+  suite and its boundary, the sandbox probe and the
   credential proofs; `<leg>-product` (part `product`) runs assemble, the
   regressions, the portable suite, the attestation and the product.
   alpine-x86_64's product, the longest, is two jobs, each assembling:
@@ -690,7 +690,8 @@ branch's push runs nothing.
   `macos`) run all that and the macOS leg, and the gate compares the four products, which
   prerelease.yml publishes: a prerelease is tested on all four legs, and
   some hours behind main (`prerelease-follow`, below). The daily run and a manual run stand on the
-  verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`); Sunday's,
+  verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`), and
+  macOS's leg on the last daily run's; Sunday's,
   the weekly run, stands on none, runs the fixed-point regression, and
   builds zig's caches cold. A manual run with `every_test` stands on none
   either, and one with `fixed_point` runs that regression too. macOS
