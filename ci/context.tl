@@ -31,6 +31,8 @@ local record Context
     "COSMIC_CI_FORMAT"
     --- The file that lists the paths the layout check is narrowed to.
     "COSMIC_CI_FORMAT_CHANGED"
+    --- The test modules `platform named-suite` runs, with spaces between.
+    "COSMIC_CI_NAMED_TESTS"
     --- `I/N`, the share of the checked narrowing run this job runs.
     "COSMIC_CI_NARROWING_SHARD"
     --- "skip" leaves out the suite on the portable artifact.

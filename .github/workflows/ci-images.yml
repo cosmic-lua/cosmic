@@ -30,6 +30,8 @@
       "branches-ignore": [
         # A change's own branch ran this.
         "train/**",
+        # Nor does one that asks whose change failed a train.
+        "find/**",
       ],
       paths: [
         "ci/images/**",

@@ -163,11 +163,12 @@ local function test_a_tree_that_does_not_build_says_so_before_its_links(tmp: str
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))
   assert(Fs.write(root .. "/other.tl", OTHER))
+  assert(Fs.write(root .. "/bare.tl", "local n: integer = 1\n\nreturn n\n"))
   local built, first = fix_new(root, false)
   assert(built.ok, first)
   assert(Fs.write(root .. "/fresh.tl", "--- Fresh.\nlocal record fresh\nend\n\n--- One.\n" ..
       "function fresh.one(): integer\n  return 1\nend\n\nreturn fresh\n"))
-  assert(Fs.write(root .. "/a.md", "[`fresh.one`] [`other.nope`]\n"))
+  assert(Fs.write(root .. "/a.md", "[`fresh.one`] [`other.nope`] [`bare.nope`]\n"))
   assert(Fs.write(root .. "/typed.tl", 'local y: integer = "no"\n\nreturn y\n'))
   local failed, said = fix_new(root, true)
   assert(not failed.ok, said)
@@ -178,6 +179,20 @@ local function test_a_tree_that_does_not_build_says_so_before_its_links(tmp: str
   -- A module the last build holds resolves as it did: what it lacks names nothing.
   assert(said:find("FAIL  a.md:1: link: other.nope does not resolve (no declaration, symbol or file by that name)", 1,
     true), said)
+  -- So does one that build holds and docs know nothing of.
+  assert(said:find("link: bare.nope does not resolve (", 1, true) ~= nil and said:find("not known yet: bare", 1, true) == nil, said)
+  -- Once its text is another, the name may be one it declares since.
+  assert(Fs.write(root .. "/other.tl", "-- Edited.\n" .. OTHER))
+  local again, edited = fix_new(root, true)
+  local since = "FAIL  a.md:1: link: other.nope does not resolve (not known yet: other changed since the last build, which " ..
+    "links are checked against while the build refuses typed.tl; fix that first)"
+  assert(not again.ok and edited:find(since, 1, true) ~= nil, edited)
+  -- And once its file is another.
+  assert(Fs.mkdirs(root .. "/other"))
+  assert(Fs.rename(root .. "/other.tl", root .. "/other/init.tl"))
+  assert(Fs.write(root .. "/other/init.tl", OTHER))
+  local moved, renamed = fix_new(root, true)
+  assert(not moved.ok and renamed:find(since, 1, true) ~= nil, renamed)
 end
 
 --- A check fails on a file the formatter refuses, with the reason, as a fix does, and passes on a tree that is laid out.
