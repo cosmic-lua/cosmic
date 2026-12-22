@@ -492,7 +492,7 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
   -- Each line, and the usage its refusal ends with: the subcommand's own, or the verb's where it names none.
   local lines: {{string}} = { {}, { "up" }, { "status", "--kind", "disco" }, { "whois" }, { "status", "x" },
     { "cert", "a", "b" }, { "file", "get" }, { "file", "list", "x" } }
-  local usages: {string} = { "<browse|cert|file|ping|proxy|status|whois> ...", "<browse|cert|file|ping|proxy|status|whois> ...",
+  local usages: {string} = { "<browse|cert|connect|file|forward|ping|proxy|run|status|whois> ...", "<browse|cert|connect|file|forward|ping|proxy|run|status|whois> ...",
     "status [options]", "whois [--json] <address|name>", "status [options]", "cert [options] [domain]",
     "file get [options] <dir>", "file list [options]" }
   for i, words in ipairs(lines) do
@@ -504,7 +504,7 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
   end
   -- A line that names no subcommand, or one that is none, gets the words every verb refuses those with.
   local none = run(tmp, {}, nil, true)
-  assert(none.err:find("^cosmic: tailscale: needs a command: browse, cert, file, ping, proxy, status, whois;") ~= nil, none.err)
+  assert(none.err:find("^cosmic: tailscale: needs a command: browse, cert, connect, file, forward, ping, proxy, run, status, whois;") ~= nil, none.err)
   local mistyped = run(tmp, { "stauts" })
   assert(mistyped.err:find("^cosmic: tailscale: no such command: stauts; did you mean status%?;") ~= nil, mistyped.err)
   local action = run(tmp, { "file", "lsit" })
@@ -513,7 +513,7 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
   assert(helped.code == 0 and helped.err == "" and #helped.seen == 0, helped.err)
 end
 
---- `proxy` and `browse` run where no daemon is: their lines go to the
+--- `proxy`, `browse`, `run` and their like run where no daemon is: their lines go to the
 --- node's own module, whose exit code is the verb's, and no other
 --- command's does.
 local function test_proxy_and_browse_ask_no_daemon(tmp: string)
@@ -524,7 +524,21 @@ local function test_proxy_and_browse_ask_no_daemon(tmp: string)
   assert(#ran.seen == 0, table.concat(ran.seen, "\n"))
   local browse = run(tmp, { "browse" }, nil, true).joined
   assert(browse ~= nil and browse.path[1] == "browse")
+  for _, words in ipairs({ { "run", "true" }, { "connect", "hub", "22" }, { "forward", "hub:22" } }) do
+    assert(run(tmp, words, nil, true).joined ~= nil, words[1])
+  end
   assert(run(tmp, { "status" }).joined == nil)
+end
+
+--- The words of the program a `run` names are its own, `--help` among them.
+local function test_run_leaves_the_programs_words_alone(tmp: string)
+  local slot = assert(tailscale.spec.program_slot)
+  assert(slot({ "tailscale", "run", "df", "--help" }) == 3)
+  assert(slot({ "tailscale", "run", "--hostname", "x", "df", "-h" }) == 5)
+  assert(slot({ "tailscale", "run", "--hostname=x", "--", "df", "-h" }) == 5)
+  assert(slot({ "tailscale", "run", "--help" }) == nil and slot({ "tailscale", "proxy", "x" }) == nil)
+  local joined = assert(run(tmp, { "run", "git", "--version" }, nil, true).joined)
+  assert(table.concat(joined.line.rest or {}, " ") == "git --version")
 end
 
 --- A daemon that is not there fails the call, exit 5, naming the socket.

@@ -895,7 +895,7 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   -- only this machine is reached direct.
   local local_only = Url.loopback(parts.host, true)
   if not local_only then
-    local variable = require("cosmic.http.fetch").proxied(if parts.scheme == "wss" then "https" else "http" end)
+    local variable = require("cosmic.http.proxy").variable(if parts.scheme == "wss" then "https" else "http" end)
     if variable ~= nil then
       return nil, Failure.new(("websocket: WebSocket.connect goes through no proxy, and %s is set; " ..
         "unset it, or hand WebSocket.client a connection"):format(variable))

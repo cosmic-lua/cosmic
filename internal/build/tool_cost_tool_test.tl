@@ -1,5 +1,5 @@
 --- Benches of cosmic's own tooling, each a run of this program as a child, timed to its exit on a warm cache, in a
---- small project of the bench's own: `fix --check` of one file, `test` of one module and `test --check-types` of it;
+--- small project of the bench's own: `cosmic check` of one file, `test` of one module and `test --check-types` of it;
 --- and in a project of a program, its modules and their tests, the lookups, `build --host`, the program it writes, and
 --- `test` where every test runs and where an edit reruns one. Each measures the tool's fixed cost, not the cost of a
 --- large tree. Each run is unsandboxed (COSMIC_TEST_SANDBOX=0), so it means the same on every host. How long the tool
@@ -64,7 +64,7 @@ local function running(b: Bench.B, words: {string})
   end
 end
 
-local function bench_fix_check_one_file(b: Bench.B) running(b, { "fix", "--check", "tally.tl" }) end
+local function bench_fix_check_one_file(b: Bench.B) running(b, { "check", "tally.tl" }) end
 local function bench_test_one_module(b: Bench.B) running(b, { "test", "tally_test.tl" }) end
 local function bench_check_types_one_module(b: Bench.B)
   running(b, { "test", "--check-types", "tally_test.tl" })

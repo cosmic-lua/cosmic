@@ -57,7 +57,7 @@ When writing or reviewing C, check for:
   nothing. (checked)
 - A function a header declares that only its own file refers to: it is
   `static` there and out of the header. (checked, only when every C file
-  is checked at once, as CI's `fix --check .` does)
+  is checked at once, as CI's `cosmic check .` does)
 - A function that never returns without `_Noreturn`.
 - A new C function without a test that enters it: a whole run fails for
   one unless [`internal/build/c_functions.tl`] exempts it with the reason no test

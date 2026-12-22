@@ -42,7 +42,6 @@ local Driver = require("internal.build.driver")
 local BoundaryChecks = require("lang.boundary_checks")
 local FactWraps = require("lang.fact_wraps")
 local Lexer = require("lang.lexer")
-local Parser = require("lang.parser")
 local Scopes = require("lang.scopes")
 local Types = require("lang.types")
 local LibraryNames = require("internal.cosmic.library_names")
@@ -347,31 +346,6 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
   return { code = nil, trouble = table.concat(lines, "\n") }
 end
 
---- The `cosmic.*` modules the files of `sources` require that none of them is the module of: bindings the new checker cannot
---- declare, which the program is told of before anything is lowered.
---
--- TODO: parse each file once, by letting a build be told a binding after it has parsed a module and before it lowers one
--- ([`Driver.Options`]'s `external` is read when the build is made): the files that name `cosmic.` are parsed here and again by
--- the build.
-local function bindings_of(sources: {compile_grammar.Source}, provided: {string: boolean}): {string}
-  local out: mut {string} = {}
-  local seen: mut {string: boolean} = {}
-  for _, source in ipairs(sources) do
-    -- Only a file that names one can require one: the others are not parsed here.
-    if source.text:find("cosmic.", 1, true) ~= nil then
-      local parsed = Parser.parse(Lexer.lex(source.text, source.relative), source.relative,
-        if source.declaration then "decl" else "tl" end)
-      for _, r in ipairs(parsed.chunk.requires) do
-        if LibraryNames.has(r.module) and provided[r.module] ~= true and seen[r.module] ~= true then
-          seen[r.module] = true
-          out[#out + 1] = r.module
-        end
-      end
-    end
-  end
-  return out
-end
-
 function compile_grammar.compile(sources: {compile_grammar.Source}, facts?: boolean, standalone?: compile_grammar.Standalone):
     {compile_grammar.Compiled}
   -- The declaration files given declare the globals of every file; a source is the module its path names.
@@ -411,7 +385,13 @@ function compile_grammar.compile(sources: {compile_grammar.Source}, facts?: bool
       globals = alone.globals, adjust = alone.adjust, external = {}, types = false, library = alone.library,
     })
   else
-    build = Driver.new({ globals = globals, adjust = nil, external = bindings_of(sources, provided), types = false })
+    build = Driver.new({
+      globals = globals, adjust = nil, external = {}, types = false,
+      -- A `cosmic.*` module that none of the files is the module of is a binding the checker cannot declare.
+      outside = function(name: string): boolean
+        return LibraryNames.has(name) and provided[name] ~= true
+      end,
+    })
   end
   build:provide(function(module: string): Driver.Source?
     return by_module[module]

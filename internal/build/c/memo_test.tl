@@ -73,7 +73,8 @@ local function kept(store: Sqlite.Handle): integer
   return assert(math.tointeger(assert(rows[1]):integer(1)))
 end
 
-local function test_a_header_changed_since_the_memo_is_checked_afresh(tmp: string)
+--- Skips the test where the run's environment names a stand-in toolchain, with which a check keeps no memo.
+local function need_the_pinned_toolchain()
   -- A fact of this run's environment, not of the host, so no `requires` label fits: a stand-in toolchain keeps no memo.
   for _, name in ipairs({ "COSMIC_BOOTSTRAP", "COSMIC_ZIG" }) do
     local value = Env.get(name)
@@ -81,6 +82,31 @@ local function test_a_header_changed_since_the_memo_is_checked_afresh(tmp: strin
       Test.skip(name .. " is set in this run, so the check uses a stand-in toolchain and keeps no memo")
     end
   end
+end
+
+--- The tree at another path, here a link to it, is the same tree to a check run from its root, so its outcome is the
+--- one kept; run from another directory, what the compiler is given names the paths, and the outcome is not shared.
+local function test_a_tree_at_another_path_takes_the_outcome_kept(tmp: string)
+  need_the_pinned_toolchain()
+  local other = tmp .. "/other"
+  assert(Fs.symlink(root, other))
+  local store = assert(Sqlite.open(":memory:", { writable = true }))
+  local file = "core/strnlen.c"
+  local function checked(at: string, cwd: string, name: string)
+    local outcome = assert(c.check(at, { name }, cwd, nil, store)[1])
+    assert(outcome.findings ~= nil, outcome.trouble)
+  end
+  checked(root, root, file)
+  local first = kept(store)
+  assert(first > 0, "the check kept nothing")
+  checked(other, other, file)
+  assert(kept(store) == first, "the tree at another path was checked again: " .. tostring(kept(store)))
+  checked(root, tmp, root .. "/" .. file)
+  assert(kept(store) > first, "a check from another directory took the outcome of one from the root")
+end
+
+local function test_a_header_changed_since_the_memo_is_checked_afresh(tmp: string)
+  need_the_pinned_toolchain()
   local store = assert(Sqlite.open(":memory:", { writable = true }))
   assert(Fs.write(tmp .. "/case.c", '#include "h.h"\n'))
   assert(Fs.write(tmp .. "/h.h", broken))

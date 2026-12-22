@@ -74,8 +74,8 @@ cosmic agent ask --model anthropic/claude-haiku-4.5 'hi'
 A model name with a slash selects OpenRouter. `--provider
 anthropic|openrouter` or `COSMIC_AGENT_PROVIDER` sets it outright. The
 model must support tools. `cosmic docs cosmic.agent.openrouter` lists
-what differs: no compaction, no cache warming, and the cost is the one
-OpenRouter reports.
+what differs: the model itself sums up a long conversation, the cache is
+not kept warm, and the cost is the one OpenRouter reports.
 
 To show the model a picture, pass `--image` (PNG, JPEG, GIF or WebP, up
 to 3.75 MiB; repeat it for more) to `ask`:
@@ -537,7 +537,11 @@ cosmic agent ask --new --budget turns=2 'document the [ignore] table in docs/con
 > ```
 > cosmic: agent: ask: the turn's budget is spent: 2 requests, of 2; go on with `cosmic agent ask --session 3 'go on'` and a larger --budget
 
-It exits 1. To go on, send a prompt with a larger budget:
+On OpenRouter, a summary of the conversation can reach the limit. One
+more request then goes, so that its reply keeps the summary. If the
+summary or that request fails, the turn ends at once.
+
+A turn that its budget ended exits 1. To go on, send a prompt with a larger budget:
 
 ```sh
 cosmic agent ask --budget turns=6 'go on'

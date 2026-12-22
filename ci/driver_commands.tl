@@ -28,6 +28,7 @@ local Review = require("ci.review")
 local ReviewOpen = require("ci.review_open")
 local State = require("ci.state")
 local Train = require("ci.train")
+local TrainSuites = require("ci.train_suites")
 local Unentered = require("ci.unentered")
 local SuiteOutput = require("ci.suite_output")
 local RefCaches = require("ci.ref_caches")
@@ -148,9 +149,11 @@ local commands: {string:Command} = {
     usage = "NAME IMAGE RUNNER STARTED", handler = HostId.command },
   ["changed-paths"] = { about = "name the paths this pull request changed since its merge base with main, for a format check of those alone",
     usage = "", handler = ChangedPaths.command },
+  ["train-suites"] = { about = "choose the share of the checked suites a train runs, and whether it runs macOS, from its commits",
+    usage = "", handler = TrainSuites.command },
   ["place-tree"] = { about = "move the checkout to the path this commit and leg choose, or back",
     usage = "[--name | --restore]", spec = PlaceTree.spec(), options = PlaceTree.command },
-  ["check-islands"] = { about = "type-check the files ci/bootstrap-files.txt lists, on the running driver, in the new grammar, with --standalone --check",
+  ["check-islands"] = { about = "type-check the files ci/bootstrap-files.txt lists, on the running driver, in the new grammar, each alone",
     usage = "[ROOT]", handler = Islands.command },
   platform = { about = "run one phase of this worker's platform job",
     usage = "PHASE [ARG]", handler = Orchestration.platform },

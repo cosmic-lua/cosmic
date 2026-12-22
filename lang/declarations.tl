@@ -3889,13 +3889,18 @@ function Declarations.layer(base: Program): Program
   for k, v in pairs(base.params) do
     params[k] = v
   end
+  -- A program layered on the base may be told of a binding of C the base's files do not require.
+  local external: mut {string: boolean} = {}
+  for k, v in pairs(base.external) do
+    external[k] = v
+  end
   local value_params: mut {string: {string}} = {}
   for k, v in pairs(base.value_params) do
     value_params[k] = v
   end
   local program: Made = {
     store = s, judge = Relation.new(s), modules = modules, entries = entries, globals = globals, waiting = {},
-    requires = requires, external = base.external, library = base.library, values = values, statics = statics,
+    requires = requires, external = external, library = base.library, values = values, statics = statics,
     absent = absent, params = params, value_params = value_params, provider = nil,
   }
   return program

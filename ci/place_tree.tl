@@ -17,6 +17,10 @@
 --- absolute path fails some run rather than none. The log names the
 --- inputs and the path, and `--name` with the same ones gives it again.
 ---
+--- Every name holds a space, so a step or a phase that leaves the path
+--- unquoted fails whichever commit it runs for. A sandboxed worker, which
+--- sees the tree at /tree, meets none.
+---
 --- But for a run that stands on verdicts ($COSMIC_CI_EVENT push or
 --- pull_request, else $GITHUB_EVENT_NAME: a push, a pull request, the daily
 --- scheduled run and a manual one) of a leg whose workers run
@@ -109,9 +113,6 @@ function PlaceTree.name(env: {string:string}): PlaceTree.Placed?, string
   local sha, worker = env["GITHUB_SHA"] or "", env["COSMIC_WORKER"] or ""
   if sha == "" then return nil, "place-tree: GITHUB_SHA is not set" end
   if worker == "" then return nil, "place-tree: COSMIC_WORKER is not set" end
-  -- TODO: put a space in a name too, to catch a path left unquoted, once
-  -- ci/run-local runs the driver from a path with one (its drop_env is
-  -- split on spaces) and shows its phases take it: the suite itself does.
   local seed, chosen: string, string
   local event = env["COSMIC_CI_EVENT"] or env["GITHUB_EVENT_NAME"] or ""
   if env["COSMIC_CI_DECLARED_KEYS"] == "1" and (event == "push" or event == "pull_request") then
@@ -125,7 +126,7 @@ function PlaceTree.name(env: {string:string}): PlaceTree.Placed?, string
   local first = math.tointeger(tonumber(seed:sub(1, 2), 16))
   assert(first ~= nil, "the seed does not begin with two hex digits")
   local length = first % 24 + 1
-  return { name = Hash.hex_sha256(seed .. " 1\n"):sub(1, length), chosen = chosen }, ""
+  return { name = "tree " .. Hash.hex_sha256(seed .. " 1\n"):sub(1, length), chosen = chosen }, ""
 end
 
 function PlaceTree.run(host: PlaceTree.Host, mode: string): integer

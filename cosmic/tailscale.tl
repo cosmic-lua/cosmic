@@ -1846,6 +1846,46 @@ function Tailscale.file_name_ok(name: string): boolean
   return file_name_ok(name)
 end
 
+--- `who` as one line of JSON in the daemon's own form, which
+--- [`Tailscale.whois_decode`] reads back: how a process that holds the
+--- tailnet tells another, a sandboxed child, who a peer is
+--- ([`cosmic.net.passage`]). `own` is not carried: a whois of this node
+--- itself names no peer, so send none.
+function Tailscale.whois_encode(who: WhoIs): string
+  local node, user = who.node, who.user
+  local caps: mut {string: Json.Value} = {}
+  for name, values in pairs(who.caps) do
+    caps[name] = Json.array(values)
+  end
+  local addresses: mut {Json.Value} = {}
+  for _, address in ipairs(node.addresses) do
+    addresses[#addresses + 1] = address
+  end
+  local tags: mut {Json.Value} = {}
+  for _, tag in ipairs(node.tags) do
+    tags[#tags + 1] = tag
+  end
+  return assert(Json.encode({
+    Node = {
+      ID = node.id, StableID = node.stable_id, Name = node.name, User = node.user_id, Addresses = Json.array(addresses),
+      Tags = Json.array(tags), Hostinfo = { Hostname = node.host_name, OS = node.os },
+    },
+    UserProfile = {
+      ID = user.id, LoginName = user.login_name, DisplayName = user.display_name, ProfilePicURL = user.picture_url or "",
+    },
+    CapMap = caps,
+  }))
+end
+
+--- The whois `text` holds, as [`Tailscale.whois_encode`] writes it and
+--- the daemon answers it, its `own` false; nil and why where it holds
+--- none.
+function Tailscale.whois_decode(text: string): (WhoIs) | (nil, Failure)
+  local wire, bad = WHOIS:decode_into(text, { null_value = Json.null })
+  if wire == nil then return nil, Failure.new("tailscale: whois: " .. bad) end
+  return whois_of(wire, false)
+end
+
 --- A proof's endpoint, and whether the app's user holds its port.
 local record Proof
   endpoint: Endpoint

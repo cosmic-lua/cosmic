@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 4)
+  assert(version:integer(1) == 5)
   assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180)
   assert(assert(Fs.stat(tmp .. "/data")).mode & 0x1ff == 0x1c0)
   assert(db:close())
@@ -36,20 +36,25 @@ local function test_another_version_or_program_is_refused(tmp: string)
   assert(db == nil and why:find("version 99", 1, true) ~= nil, why)
 end
 
---- A database of version 1, 2 or 3 is made version 4, with an empty table pushed, which has no table kept, its sessions as they were.
-local function test_an_older_database_is_made_version_4(tmp: string)
+--- A database of version 1 to 4 is made version 5, with an empty table pushed, which has no table kept, its sessions as they
+--- were and its requests none of them a summary.
+local function test_an_older_database_is_made_version_5(tmp: string)
   local kept = "CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT NOT NULL, " ..
     "value TEXT NOT NULL, PRIMARY KEY (session, key)); INSERT INTO kept VALUES (1, 'k', '1'); "
-  -- Version 1 had no table kept; version 2 had one, here with a row; none had a table pushed.
-  for version = 1, 3 do
+  -- Version 1 had no table kept; version 2 had one, here with a row; only version 4 had a table pushed.
+  for version = 1, 4 do
     local path = tmp .. "/old" .. tostring(version) .. ".db"
     local db = assert(Sessions.open(path))
     local id = assert(Sessions.start(db, "/", "m", 0))
-    assert(db:exec("DROP TABLE pushed; " .. (if version == 2 then kept else "" end) .. "PRAGMA user_version = " ..
+    assert(Sessions.request(db, id, { started = 0, ms = 0, model = "m", effort = "low", max_tokens = 1, betas = "",
+      system = "s", status = 200, headers = "{}", shape = "{}" }))
+    assert(db:exec("ALTER TABLE requests DROP COLUMN summary; " ..
+        (if version < 4 then "DROP TABLE pushed; " else "" end) .. (if version == 2 then kept else "" end) .. "PRAGMA user_version = " ..
         tostring(version)))
     assert(db:close())
     local again = assert(Sessions.open(path))
-    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 4)
+    assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 5)
+    assert(assert(assert(again:rows("SELECT summary FROM requests"))[1]):integer(1) == 0)
     assert(assert(Sessions.load(again, id)).model == "m")
     local tables = assert(again:rows("SELECT count(*) FROM sqlite_schema WHERE name = 'kept'"))
     assert(assert(tables[1]):integer(1) == 0)
@@ -96,6 +101,22 @@ local function test_a_session_keeps_the_branches_it_pushed()
   local r, other = assert(pushed["o/r"]), assert(pushed["o/other"])
   assert(r["agent/x"] == two and other["agent/x"] == three and r["agent/bad"] == nil)
   assert(next(assert(Sessions.pushed(db, b))) == nil)
+  assert(db:close())
+end
+
+local function test_a_request_for_a_summary_is_marked_and_is_not_the_sessions_context()
+  local db = assert(Sessions.open(":memory:"))
+  local id = assert(Sessions.start(db, "/", "m", 0))
+  for i, summary in ipairs({ false, true }) do
+    assert(Sessions.request(db, id, { started = 0, ms = 0, model = "m", effort = "low", max_tokens = 1, betas = "",
+      system = "s", status = 200, headers = "{}", shape = "{}", input_tokens = i * 10, cache_read = 0,
+      cache_write_5m = 0, cache_write_1h = 0, cost = 0.5, summary = summary }))
+  end
+  local rows = assert(db:rows("SELECT summary FROM requests ORDER BY id"))
+  assert(rows[1]!:integer(1) == 0 and rows[2]!:integer(1) == 1)
+  -- What it cost counts; what it read is not what the conversation is.
+  local listed = assert(Sessions.list(db, "/", 1))[1]!
+  assert(listed.context == 10 and listed.cost == 1.0, tostring(listed.context))
   assert(db:close())
 end
 

@@ -385,7 +385,7 @@ static CURLcode use_chosen_roots (CURL *easy, void *ssl_ctx, void *data) {
   (void)data;
   struct transfer *t = transfer_of(easy);
   X509_STORE *chosen = t != NULL && t->ca_blob != NULL ?
-    cosmic_trust_chosen_store(t->ca_blob, t->ca_blob_len) : NULL;
+    cosmic_trust_chosen_store(t->ca_blob, t->ca_blob_len, true) : NULL;
   if (chosen == NULL) return CURLE_SSL_CACERT_BADFILE;
   SSL_CTX_set_cert_store(ssl_ctx, chosen);
   return use_policy(easy, ssl_ctx);
@@ -1371,8 +1371,8 @@ static CURLcode set_method (struct transfer *t, const struct request *r,
 }
 
 /* Whether `host`, as a parsed URL holds it (an IPv6 address in
- * brackets), is this machine: 127/8, ::1, IPv4-mapped 127/8, the
- * unspecified 0.0.0.0 and ::, which reach it too, or a name curl
+ * brackets), is this machine: 127/8, ::1, the unspecified 0.0.0.0 and
+ * ::, which reach it too, either IPv4 one mapped into IPv6, or a name curl
  * resolves to loopback itself without asking DNS: "localhost" and any
  * name under it, with or without a trailing dot. */
 static bool loopback_host (const char *host) {
@@ -1397,7 +1397,8 @@ static bool loopback_host (const char *host) {
   static const unsigned char any[16] = {0};
   static const unsigned char mapped[12] = {[10] = 0xff, [11] = 0xff};
   return memcmp(a, one, 16) == 0 || memcmp(a, any, 16) == 0 ||
-         (memcmp(a, mapped, 12) == 0 && a[12] == 127);
+         (memcmp(a, mapped, 12) == 0 &&
+          (a[12] == 127 || memcmp(a + 12, any, 4) == 0));
 }
 
 /* The host `url` names, for the caller to curl_free; NULL where it

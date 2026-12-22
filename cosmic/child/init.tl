@@ -334,17 +334,21 @@ local record Options
   --- and ends with it; true by default. False for a child meant to
   --- outlive the call that started it.
   process_group?: boolean
-  --- Whether the kernel ends the child (SIGKILL) when this process ends,
+  --- Whether the child is ended (SIGKILL) when this process ends,
   --- even by a SIGKILL that no handler sees; false by default. For a child
   --- that serves this process alone (a worker, a session, an app under a
   --- supervisor), which a parent that is killed would leave running. The
   --- child alone: what it starts is not ended with it, unless it is under
   --- `isolate` "file", whose processes end with it. A parent gone before
-  --- the start completes fails the start. Linux (PR_SET_PDEATHSIG, which a
+  --- the start completes fails the start. Linux sets PR_SET_PDEATHSIG, which a
   --- program that gains privilege at exec clears -- set-user-ID,
   --- set-group-ID or file capabilities -- unless `credentials` holds
-  --- no_new_privs); on macOS the child outlives this process,
-  --- as without it.
+  --- no_new_privs. macOS has none: the start leaves a watcher process,
+  --- outside the child's group and session, that ends the child once this
+  --- process ends -- with its group, for a policy's child, which leads its
+  --- own -- unless the child gained privilege this process's user may not
+  --- signal, or a Seatbelt profile holds this process, whose child then
+  --- outlives it. A macOS start with a relay always asks for it.
   ends_with_parent?: boolean
   --- How long the child may run, from its start, before it is ended as an
   --- expired [`Handle.wait`] ends it -- SIGTERM, a grace period, then
@@ -3591,21 +3595,49 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   -- An xcrun shim of /usr/bin (git, python3, make, ...) cannot run under a
   -- profile ([`Rules.loaders`]): the start runs the developer directory's
   -- tool the shim would run in its place, with the SDKROOT xcrun would set,
-  -- argv as given.
+  -- argv as given; a script whose interpreter is a shim, the tool with the
+  -- script ahead of its arguments.
   local sdkroot: string? = nil
   local shim_of: string? = nil
+  local shim_argv: {string}? = nil
   if core == nil then
     local shim = require("cosmic.sandbox").xcrun_start(path!, opts.cwd, given_env(merged))
     if shim ~= nil then path, sdkroot, shim_of = shim.tool, shim.sdkroot, path end
+    local head = shim and shim.argv
+    if head ~= nil then
+      local words: mut {string} = {}
+      for _, word in ipairs(head) do
+        words[#words + 1] = word
+      end
+      for i = 2, #argv do
+        words[#words + 1] = argv[i]
+      end
+      shim_argv = words
+    end
   end
   -- The program, and an interpreter its `#!` line names, are the first to
   -- fail a profile that does not grant them, as an EPERM of the exec,
   -- which this says in words.
-  local files, loader_trouble = require("cosmic.sandbox").loaders(path, opts.cwd, given_env(merged)) -- checked: nil_not_allowed
-  if files == nil and shim_of ~= nil then
+  local found_files, loader_trouble = require("cosmic.sandbox").loaders(path, opts.cwd, given_env(merged)) -- checked: nil_not_allowed
+  if found_files == nil and shim_of ~= nil then
     return nil, Failure.within(loader_trouble!, "sandbox: " .. shim_of .. " runs " .. tostring(path))
   end
-  if files == nil then return nil, loader_trouble! end
+  if found_files == nil then return nil, loader_trouble! end
+  local files = found_files
+  -- A script the tool runs is a start file as the kernel's would be.
+  if shim_argv ~= nil then
+    local given = assert(shim_of)
+    if given:sub(1, 1) ~= "/" and opts.cwd ~= nil then given = opts.cwd .. "/" .. given end
+    local script, script_trouble, errno = sys.realpath(given)
+    if script == nil then
+      return nil, Failure.within(Failure.of_errno(errno, script_trouble), "sandbox: " .. given)
+    end
+    local with_script: mut {string} = { script }
+    for _, file in ipairs(found_files) do
+      with_script[#with_script + 1] = file
+    end
+    files = with_script
+  end
   -- As under Landlock, the start grants a host program and the
   -- interpreters its start reads `rx`: the starter's need, not the
   -- program's right. A relaunched core is granted above.
@@ -3654,7 +3686,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     local here, _ = sys.realpath(opts.cwd or ".")
     if here ~= nil then env["PWD"] = here end
   end
-  local run_argv = if relaunch ~= nil then relaunched_argv(relaunch, argv, env) else nil end
+  local run_argv = if relaunch ~= nil then relaunched_argv(relaunch, argv, env) else shim_argv end
   local database = setup_of(merged).database
   if relaunch ~= nil and database ~= nil then
     local holds, held_why = database_holds(database, relaunch)
@@ -4177,10 +4209,13 @@ local function start_relay(held: Held, opts: Options,
     -- This process keeps its own hold of the listeners (the handover's
     -- descriptors) until the program is settled, so the port its profile
     -- reaches stays bound after the relay dies ([`relay_lost`]).
-    -- TODO: end the program when this process dies, as `ends_with_parent`
-    -- does on Linux: on macOS it outlives this process, and once the relay
+    -- The program, and its process group, end with this process
+    -- (`ends_with_parent`): else it would outlive it, and once the relay
     -- ends too (its standard input closes) the port is free for another
-    -- process to listen at, which the program's profile still reaches.
+    -- process to listen at, which its profile still reaches.
+    -- TODO: a descendant that leaves the group, or outlives the program,
+    -- still reaches it; core/sandbox_rules.c's `watch_parent` says what
+    -- ending it needs.
     early = launched
   elseif held_relay ~= nil then
     -- The relay starts first and opens its database before the program
@@ -4435,7 +4470,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     terminal = if pty.name ~= nil then pty.name else true end
   end
   local called, pid, trouble, errno = pcall(raw.spawn, { path = path, argv = run_argv, environment = env, cwd = cwd, -- checked: overload_none -- untyped: call
-    stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true })
+    stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) })
   if not called then
     unwire(wiring, false)
     if channel ~= nil then local _, _ = sys.close(channel[1]) end -- checked: index_may_be_nil

@@ -6,6 +6,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Test = require("cosmic.test")
 local SeededBoot = require("internal.build.seeded_boot")
+local TrainSuites = require("ci.train_suites")
 local exit_status = require("internal.build.exit_status")
 
 Test.policy{ grants = { { path = "build.zig", letters = "r" } } }
@@ -118,4 +119,13 @@ local function test_a_kept_release_is_hashed_before_it_runs(tmp: string)
   assert(kept == nil and why == "a link stood there", why)
   local link, _ = Fs.readlink(path)
   assert(link == nil and not assert(Fs.status(path)).exists, "a link in the cache was kept")
+end
+
+--- A train that changes any of what the core is built from runs the whole checked suite (ci/train_suites.tl).
+local function test_a_train_knows_what_the_core_is_built_from()
+  for _, input in ipairs(SeededBoot.c_inputs) do
+    -- A directory has no extension here.
+    assert(TrainSuites.builds_core(if input:find("[/.]") ~= nil then input else input .. "/x.c" end), input)
+  end
+  assert(not TrainSuites.builds_core("core/x.tl") and not TrainSuites.builds_core("build.zig.md"))
 end

@@ -50,6 +50,7 @@ end
 --- the verb has none: it takes any number of words.
 verb_cases.surplus = {
   test = "takes any number of selectors",
+  check = "takes any number of paths",
   fix = "takes any number of paths",
   build = "takes any number of paths",
   docs = "takes any number of words to search for",
@@ -66,7 +67,8 @@ verb_cases.surplus = {
 function verb_cases.cases(bundle: string): {string:verb_cases.Case}
   return {
     test = { pass = { "test", "good" }, fail = { "test", "bad" } },
-    fix = { pass = { "fix", "--check", "good" }, fail = { "fix", "--check", "messy.tl" } },
+    check = { pass = { "check", "good" }, fail = { "check", "messy.tl" } },
+    fix = { pass = { "fix", "good" }, fail = { "fix", "messy.tl" } },
     build = { pass = { "build" }, fail = { "build" }, fail_in = "broken", fail_code = 4 },
     docs = { pass = { "docs", "Fs.read" }, fail = { "docs", "zzqqx_nothing_named" } },
     uses = { pass = { "uses", "Fs.read" }, fail = { "uses", "zzqqx_nothing_named" } },

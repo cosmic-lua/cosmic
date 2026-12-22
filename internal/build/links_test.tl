@@ -1320,7 +1320,7 @@ end
 
 --- The block of definitions follows the links: one whose symbol moved
 --- is set right, and one no link uses goes, the block with it when
---- none is left. `fix --check` finds the stale one first.
+--- none is left. `cosmic check` finds the stale one first.
 local function test_markdown_definitions_follow_their_links()
   local moved = world({ ["/p/moved.tl"] = "", ["/p/known.tl"] = "" },
     { ["Known.thing"] = { "known.Known.thing@moved.tl" } })

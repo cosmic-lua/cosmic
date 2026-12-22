@@ -46,12 +46,16 @@ local function required(e: Ast.Exp): string?
 end
 
 --- The fields of `module`, whose tree is `chunk`, that are functions that take a template, each with its mode: each a
---- top-level `function M.f(p: T.Source, data?: any)`, where `T` is bound to `require("cosmic.template")` (`text`) or
+--- top-level `function M.f(p: T.Source, data?: any)` of the name `M` the module returns, where `T` is bound to `require("cosmic.template")` (`text`) or
 --- `require("cosmic.template.html")` (`html`), or is the module's own record in one of those. The data is optional and
 --- of any type, since a lowered call gives the function the template filled and no data.
 function Lower.takers(module: string, chunk: Ast.Chunk): {string: string}
   local out: mut {string: string} = {}
   local templates: mut {string: string} = {}
+  -- A function of another record is no field of the module, whatever its name.
+  local last = chunk.body.stats[#chunk.body.stats]
+  local returned = if last ~= nil and last.kind == "Return" then last.values[1] else nil end
+  local own = if returned ~= nil and returned.kind == "Name" then returned.text else "" end
   for _, s in ipairs(chunk.body.stats) do
     if s.kind == "Local" then
       for i, b in ipairs(s.bindings) do
@@ -60,7 +64,7 @@ function Lower.takers(module: string, chunk: Ast.Chunk): {string: string}
         local mode = if path ~= nil then MODES[path] else nil end
         if mode ~= nil then templates[b.name] = mode end
       end
-    elseif s.kind == "Function" and #s.path == 2 and #s.fn.params == 2 then
+    elseif s.kind == "Function" and #s.path == 2 and s.path[1].text == own and #s.fn.params == 2 then
       local first, second = s.fn.params[1], s.fn.params[2]
       local ty, data = first.type, second.type
       local any = data ~= nil and data.kind == "TypeName" and #data.path == 1 and data.path[1] == "any"

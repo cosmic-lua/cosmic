@@ -1,0 +1,119 @@
+--- The `check` verb: what a [`cmd.cosmic.fix`] of the same paths would find or change, writing nothing
+--- ([`internal.build.fix`]'s `check`), and the check of files that stand alone, which builds no tree.
+
+local Env = require("cosmic.env")
+local ErrorRender = require("internal.build.error_render")
+local Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
+local Verb = require("cmd.cosmic.help.check")
+local clock = require("internal.build.clock")
+local Clock = require("cosmic.clock")
+local fix = require("internal.build.fix")
+local plural = require("internal.build.plural")
+local project_root = require("internal.build.project_root")
+local standalone = require("internal.build.standalone")
+local tree = require("internal.build.tree")
+local verb_spec = require("cmd.cosmic.verb_spec")
+local voice = require("internal.build.fix_voice")
+
+local record verb
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
+  spec: verb_spec.Spec
+end
+
+--- Whether each of `files` is checked alone with no option asking for it: the working directory is no tree a build
+--- established and not cosmic's own, `COSMIC_TREE` names none, and each word is a Teal file that a run would run alone
+--- ([`standalone.runs_alone`]). Its links are not checked: a link names what a tree holds. Any other line builds the working directory's tree.
+local function stand_alone(files: {string}): boolean
+  if #files == 0 or (Env.get("COSMIC_TREE") or "") ~= "" then return false end
+  local here, _ = Fs.absolute(".")
+  if here == nil or project_root.established(here) then return false end
+  for _, file in ipairs(files) do
+    if file:sub(-3) ~= ".tl" or file:sub(-5) == ".d.tl" then return false end
+    local path, _ = Fs.absolute(file)
+    local status, _ = Fs.status(file)
+    if path == nil or status == nil or not status.exists or status.is_dir then return false end
+    local source, _ = Fs.read(file)
+    if source == nil or not standalone.runs_alone(path, source) then return false end
+  end
+  local standing, _ = tree.standing(here)
+  return standing ~= nil and not standing.own
+end
+
+--- Checks each of `files` against this binary's standard library alone, and with `layout` that it is laid out. Builds
+--- and writes nothing but the cache of compiled files ([`standalone.code`]). Returns the exit code.
+local function check_alone(files: {string}, layout: boolean): integer
+  local started = Clock.monotonic_ns()
+  voice.verb = "check"
+  local function read(named: string): string?
+    local text, _ = Fs.read(named)
+    return text
+  end
+  local refused, unlaid = 0, 0
+  for _, file in ipairs(files) do
+    local source, trouble = Fs.read(file)
+    local why = if source == nil then tostring(trouble) else standalone.refusal(file, source) end
+    if why ~= "" then
+      refused = refused + 1
+      voice.say("FAIL  " .. ErrorRender.annotated(why, read))
+    end
+    if source ~= nil and layout then
+      local laid = fix.format_text(source, file)
+      local text = laid.text
+      if text == nil and why == "" then
+        refused = refused + 1
+        voice.say("FAIL  " .. laid.why)
+      elseif text ~= nil and text ~= source then
+        unlaid = unlaid + 1
+        voice.say("FAIL  not laid out  " .. file .. "\n" .. fix.layout_diff(file, source, text))
+      end
+    end
+  end
+  local said: mut {string} = {}
+  if refused > 0 then
+    said[#said + 1] = tostring(refused) .. " of " .. plural.count(#files, "file") .. " refused"
+  end
+  if unlaid > 0 then
+    said[#said + 1] = plural.count(unlaid, "Teal file") .. (if unlaid == 1 then " is" else " are" end) ..
+      " not laid out (`cosmic fix <paths>` lays them out)"
+  end
+  if #said == 0 then
+    said[1] = plural.count(#files, "Teal file") .. " checked alone (" ..
+      (if layout then "types and layout, no links" else "types only" end) .. "), 0 to fix"
+  end
+  voice.summary(table.concat(said, ", ") .. ", " .. clock.took(started))
+  return if refused + unlaid > 0 then 1 else 0 end
+end
+
+--- Runs `cosmic check` on its command line, the verb at slot 1.
+local function run(argv: {string}): integer
+  voice.verb = "check"
+  local parsed, trouble = Flags.parse(argv, 2, assert(Verb.spec))
+  if parsed == nil then
+    voice.complain(trouble)
+    return 2
+  end
+  local files = parsed.words
+  if parsed.set["--standalone"] == true then
+    if #files == 0 or parsed.set["--changed"] == true then
+      voice.complain("--standalone takes the files to check, `cosmic check --standalone <file.tl>...`, and no --changed")
+      return 2
+    end
+    return check_alone(files, false)
+  end
+  if parsed.set["--changed"] ~= true and stand_alone(files) then return check_alone(files, true) end
+  return fix.check(argv)
+end
+
+--- The `check` verb as [`cmd/cosmic/verb_list.tl`] lists it.
+verb.spec = {
+  name = "check",
+  summarizes_failure = true,
+  guide = "none: a tree-maintenance verb, described by `cosmic help check`; the quickstart does not cover checking a tree",
+  tests = { "cmd.cosmic.check_tool_test", "internal.build.fix.fix_test" },
+  run = run,
+  bare = false,
+  takes = "the files or directories to check",
+}
+
+return verb

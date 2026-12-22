@@ -93,15 +93,13 @@ local function test_a_project_module_is_told_to_drop_standalone(tmp: string)
       timeout_ns = Clock.seconds(30) })
     return (assert(Child.run(started.argv, started.options)))
   end
-  for _, args in ipairs({ { "--standalone", "--check", "cmd/main.tl" }, { "--standalone", "cmd/main.tl" } }) do
-    local result = run(args)
-    local said = tostring(result.stdout) .. tostring(result.stderr)
-    assert(result.code == 4, said)
-    assert((result.stderr or ""):find("belongs to a project", 1, true) ~= nil, said)
-    assert((result.stderr or ""):find("drop --standalone", 1, true) ~= nil, said)
-    assert((result.stderr or ""):find("cosmic fix cmd/main.tl", 1, true) ~= nil, said)
-  end
-  local alone = run({ "--standalone", "--check", "cmd/alone.tl" })
+  local result = run({ "--standalone", "cmd/main.tl" })
+  local said = tostring(result.stderr)
+  assert(result.code == 4, said)
+  assert(said:find("belongs to a project", 1, true) ~= nil, said)
+  assert(said:find("drop --standalone", 1, true) ~= nil, said)
+  assert(said:find("cosmic check cmd/main.tl", 1, true) ~= nil, said)
+  local alone = run({ "--standalone", "cmd/alone.tl" })
   assert(alone.code == 4 and (alone.stderr or ""):find("belongs to a project", 1, true) == nil, tostring(alone.stderr))
 end
 
@@ -115,7 +113,7 @@ local function test_a_nested_project_module_is_found(tmp: string)
   assert(Fs.write(project .. "/a.tl", 'local n = require("lib.deep.inner")\nprint(n)\n'))
   assert(Fs.write(project .. "/b.tl", 'local n = require("pkg")\nprint(n)\n'))
   for _, file in ipairs({ "a.tl", "b.tl" }) do
-    local started = Test.cosmic({ "--standalone", "--check", file }, { cwd = project,
+    local started = Test.cosmic({ "--standalone", file }, { cwd = project,
       stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
     local result = assert(Child.run(started.argv, started.options))
     assert(result.code == 4 and (result.stderr or ""):find("belongs to a project", 1, true) ~= nil,
@@ -129,45 +127,15 @@ local function test_a_stray_file_above_the_project_root_is_no_project_module(tmp
   local project = tmp .. "/stray/project"
   assert(Fs.mkdirs(project))
   assert(Fs.write(project .. "/main.tl", 'local u = require("util")\nprint(u)\n'))
-  local started = Test.cosmic({ "--standalone", "--check", "main.tl" }, { cwd = project,
+  local started = Test.cosmic({ "--standalone", "main.tl" }, { cwd = project,
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
   local result = assert(Child.run(started.argv, started.options))
   assert(result.code == 4, tostring(result.stderr))
   assert((result.stderr or ""):find("belongs to a project", 1, true) == nil, tostring(result.stderr))
 end
 
---- `--standalone --check` types a file as a run does and never runs it: a clean file whose body would write a marker and
---- raise exits 0 and leaves no marker, a broken one is refused as a run refuses it.
-local function test_check_types_a_file_without_running_it(tmp: string)
-  local marker = tmp .. "/marker"
-  local clean = tmp .. "/clean.tl"
-  assert(Fs.write(clean, 'local Fs = require("cosmic.fs")\nassert(Fs.write("' .. marker ..
-      '", "ran"))\nerror("it ran")\n'))
-  local broken = tmp .. "/broken.tl"
-  assert(Fs.write(broken, 'local n: integer = "text"\nreturn n\n'))
-  local function check(file: string): Child.Result
-    local started = Test.cosmic({ "--standalone", "--check", file }, { cwd = tmp,
-      env = { XDG_CACHE_HOME = tmp .. "/cache" }, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
-    local result = assert(Child.run(started.argv, started.options))
-    return result
-  end
-  local passed = check(clean)
-  assert(passed.code == 0, tostring(passed.stderr))
-  assert(not assert(Fs.status(marker)).exists, "--check ran the file")
-  local refused = check(broken)
-  assert(refused.code == 4, tostring(refused.stderr))
-  assert(tostring(refused.stderr):find("not_assignable", 1, true), tostring(refused.stderr))
-  local run = Test.cosmic({ "--standalone", broken }, { cwd = tmp, env = { XDG_CACHE_HOME = tmp .. "/cache" },
-    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
-  local ran = assert(Child.run(run.argv, run.options))
-  assert(ran.stderr == refused.stderr, "--check prints what a run does")
-  local usage = Test.cosmic({ "--standalone", "--check" }, { stdout = "capture", stderr = "capture",
-    timeout_ns = Clock.seconds(30) })
-  assert(assert(Child.run(usage.argv, usage.options)).code == 2)
-end
-
---- A run is no review: a file run alone, or `-e`, runs with a name it never uses, as an agent's snippet does; `--check`
---- still refuses it.
+--- A run is no review: a file run alone, or `-e`, runs with a name it never uses, as an agent's snippet does. `cosmic check`
+--- still refuses it ([`cmd/cosmic/check_tool_test.tl`]).
 local function test_a_run_lets_an_unused_name_pass(tmp: string)
   local file = tmp .. "/unused.tl"
   assert(Fs.write(file, 'local unused = 1\nlocal function never() end\nprint("ran")\n'))
@@ -178,11 +146,6 @@ local function test_a_run_lets_an_unused_name_pass(tmp: string)
     assert(ran.code == 0 and ran.stdout == "ran\n", tostring(ran.stderr))
     assert(tostring(ran.stderr):find("unused", 1, true) == nil, tostring(ran.stderr))
   end
-  -- A check is a review: `--check` refuses the name a run let pass.
-  local started = Test.cosmic({ "--standalone", "--check", file }, { cwd = tmp,
-    env = { XDG_CACHE_HOME = tmp .. "/cache" }, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
-  local checked = assert(Child.run(started.argv, started.options))
-  assert(checked.code == 4 and tostring(checked.stderr):find("unused_variable", 1, true) ~= nil, tostring(checked.stderr))
 end
 
 --- A chunk of `-e` is a throwaway, so a `c and x or y` runs in it; a file run alone, which a tree may keep, still

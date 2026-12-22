@@ -1,9 +1,9 @@
---- Which client of [`cosmic.http`] answers [`Http.Options.script`]: curl,
---- which carries what goes over the network, or the HTTP/1.1 client in
---- Teal that replaces it. Tests set it, to hold both to the same rules.
+--- Which client of [`cosmic.http`] carries a request over the network, or
+--- one of [`Http.Options.script`]: curl, or the HTTP/1.1 client in Teal
+--- that replaces it. Tests set it, to hold both to the same rules.
 
 local record http_client
-  --- Whether a scripted request goes through the Teal client.
+  --- Whether a request goes through the Teal client.
   mut teal: boolean
 end
 

@@ -680,7 +680,7 @@ end
 local list_text = "# why\n  internal/build/listed.tl  # trailing\r\ninternal/build/crlf.tl\r\n  internal/build/space.tl \n# internal/build/commented.tl\ninternal/build/paths.tl\n"
 
 local refusal = "bin/cosmic-bootstrap: internal/build/unlisted.tl is not in ci/bootstrap-files.txt, so it is not type-checked " ..
-  "on the pinned release: list it there, then run `bin/cosmic fix --check .`, which checks it on the pinned release\n"
+  "on the pinned release: list it there, then run `bin/cosmic check .`, which checks it on the pinned release\n"
 
 --- A checkout at `tmp/root` whose list is `list_text` and whose files are all there, with files outside it.
 local function listed_checkout(tmp: string): string
@@ -797,6 +797,11 @@ local function test_standalone_runs_only_the_files_the_list_names(tmp: string)
   assert(ok and out == "ran\n" .. physical(root) .. "\n--standalone\n--check\n" .. root .. "/internal/build/listed.tl\n", out)
   out, ok = ran(root, wrapper, cosmic, { "--standalone", "--check", root .. "/internal/build/unlisted.tl" })
   assert(not ok and out == refusal, out)
+  -- So is each file of `check --standalone`, the spelling of a later release.
+  out, ok = ran(root, wrapper, cosmic, { "check", "--standalone", root .. "/internal/build/listed.tl" })
+  assert(ok and out:find("\ncheck\n--standalone\n", 1, true) ~= nil, out)
+  out, ok = ran(root, wrapper, cosmic, { "check", "--standalone", root .. "/internal/build/listed.tl", root .. "/internal/build/unlisted.tl" })
+  assert(not ok and out:find("unlisted.tl is not in ci/bootstrap-files.txt", 1, true) ~= nil, out)
   out, ok = ran(tmp, wrapper, cosmic, { "--standalone", "--check" })
   assert(not ok and out == "bin/cosmic-bootstrap: --standalone --check names no file\n", out)
   -- With no list at all, the checkout's files are refused rather than let by.

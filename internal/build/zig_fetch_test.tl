@@ -219,7 +219,7 @@ local function test_fetch_bounds_mirrors_by_the_budget_and_the_fallback_by_its_o
     assert(support.nth(seen, i).timeout_ns == Http.FOREVER, "a slow link still installs: the fallback has no ceiling")
     assert(support.nth(seen, i).low_speed_bytes == 1024 and support.nth(seen, i).low_speed_ns == Clock.seconds(60))
   end
-  assert(trouble:find("mirrors out of time; every source failed after 5 attempts", 1, true) ~= nil,
+  assert(trouble:find("mirrors out of time; every source failed (attempts: 5)", 1, true) ~= nil,
     trouble)
   assert(trouble:find("http://mirror: timed out (after 300 s)", 1, true) ~= nil, trouble)
 end

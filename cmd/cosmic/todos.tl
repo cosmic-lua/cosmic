@@ -202,7 +202,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
         return nil, "reading the tree's TODOs failed (exit " .. tostring(exit) .. ")"
       end
       return Code.rows(sources_of(root, indexed.all))
-    end)
+    end, root)
   end
   -- TODO: list TODOs when only the core is stale, since nothing here
   -- runs it: after a C edit internal.build.reboot's guard boots before any verb

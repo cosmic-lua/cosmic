@@ -37,10 +37,9 @@
 --- typed from its own sources -- and a `require` of anything else is
 --- refused by the checker. The checker is as strict as a tree build's:
 --- a warning is refused along with an error, but for a name the file
---- never uses, which a run lets pass and `--check` refuses.
----
---- `cosmic --standalone --check <file.tl>` types the file as a run does (and refuses an unused name too), prints the same refusals and exits 4 on any, 0 when
---- there are none, 1 when it cannot read the file, and never calls the file: a gate on one script that reads neither the tree around it nor its siblings.
+--- never uses, which a run lets pass and `cosmic check --standalone <file.tl>`
+--- refuses ([`standalone.refusal`]), which never calls the file: a gate on one script that reads neither the tree around
+--- it nor its siblings.
 ---
 --- What the file returns is its entry point, called as `cosmic
 --- <file.tl>` calls one (see `argv`): a function, or a record whose
@@ -233,7 +232,7 @@ local function checked(file: string, source: string, own: boolean, strict: boole
     options = { globals = options.globals, types = options.types,
       standard = Pipeline.carried_own(), project = options.project }
   end
-  -- A run is no review: an unused name is let pass, as an agent's snippet lets it pass. `--check`, `cosmic fix`
+  -- A run is no review: an unused name is let pass, as an agent's snippet lets it pass. `cosmic check`, `cosmic fix`
   -- and a tree's tests still refuse it.
   options.lax = not strict
   -- A chunk of `-e` is a throwaway no tree keeps: a `c and x or y` in it is let pass too.
@@ -268,7 +267,7 @@ end
 --- checker ([`internal.build.pipeline`]) holds the file to no ceiling and takes `cosmic.*` from this binary. With `own`, as `cosmic -e` asks, the file
 --- may also require the tool's own modules, which the checker types from their sources ([`internal.build.standard_text`]'s `own`):
 --- the binary's database holds those as it holds the standard library's, so its Lua is kept as a file's is, under a
---- key of its own kind ([`cached_path`]). A run lets a name the file never uses pass; `strict`, as `--check` asks, refuses
+--- key of its own kind ([`cached_path`]). A run lets a name the file never uses pass; `strict`, as `cosmic check` asks, refuses
 --- it, as a tree build does.
 function standalone.code(file: string, source: string, variables?: {string:string}, own?: boolean,
                          outcome?: importer.Outcome, strict?: boolean): string?, string
@@ -458,6 +457,25 @@ local function project_module(file: string, source: string): string?
   return nil
 end
 
+--- What a refusal of `file` checked alone ends with where the file requires a module of its project ([`project_module`]),
+--- or "".
+local function project_hint(file: string, source: string): string
+  local needed = project_module(file, source)
+  if needed == nil then return "" end
+  return file .. " belongs to a project (it requires " .. needed .. ", a module of the project), and --standalone " ..
+    "finds only cosmic.* modules: drop --standalone, or check it with `cosmic check " .. file .. "`"
+end
+
+--- Why the checker refuses `source`, the file `file`, checked alone as a run checks it but for an unused name, which
+--- this refuses as a tree's build does; "" where it is clean. The file is not run.
+function standalone.refusal(file: string, source: string): string
+  local outcome: importer.Outcome = { refused = false }
+  local code, trouble = standalone.code(file, source, nil, nil, outcome, true)
+  if code ~= nil then return "" end
+  local hint = if outcome.refused then project_hint(file, source) else "" end
+  return trouble .. (if hint ~= "" then "\n" .. hint else "" end)
+end
+
 --- Sets the global `arg` as `lua file a b` does: `arg[0]` is `file` and `arg[1]...` are the words of `argv` from slot 3.
 --- @return the table it set
 function standalone.set_arg(argv: {string}, file: string): {integer: string}
@@ -472,8 +490,7 @@ function standalone.set_arg(argv: {string}, file: string): {integer: string}
   return arguments
 end
 
---- Runs `argv[2]` standalone, or with `--check` at slot 2 checks `argv[3]` and does not run it (exit 0 when it is clean; when not,
---- the refusals on standard error and [`exit_status.uncompiled`]): `argv` is the whole command line, `--standalone`
+--- Runs `argv[2]` standalone: `argv` is the whole command line, `--standalone`
 --- at slot 1, so the file sees what follows its own path, and its path at
 --- `argv[0]`. `why`, where given, says what made this run standalone, which
 --- a file that does not compile is told beside its refusal: a require of a
@@ -482,12 +499,13 @@ end
 --- `name`, where given, is the module the file is, as a file run that runs it alone names it: its chunk is loaded as
 --- that module's, as its tree loads it (a traceback and coverage name the module).
 function standalone.run(argv: {string}, why?: string, name?: string): integer
-  -- `--check` stands before the file and takes nothing after it: the file is checked as a run checks it, but for an
-  -- unused name, which a check refuses as a tree build does, and not run.
-  local only = argv[2] == "--check"
-  local file = argv[if only then 3 else 2 end]
-  if file == nil or (only and argv[4] ~= nil) then
-    log:complain("usage: cosmic --standalone [--check] <file.tl> [args...] (--check takes the file alone)")
+  local file = argv[2]
+  if file == "--check" then
+    log:complain("--standalone --check was removed: use `cosmic check --standalone <file.tl>`")
+    return 2
+  end
+  if file == nil then
+    log:complain("usage: cosmic --standalone <file.tl> [args...]")
     return 2
   end
   local source, read_trouble = Fs.read(file)
@@ -496,7 +514,7 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
     return 1
   end
   local outcome: importer.Outcome = { refused = false }
-  local chunk, trouble = standalone.compile(file, source, nil, nil, outcome, name, only)
+  local chunk, trouble = standalone.compile(file, source, nil, nil, outcome, name)
   if chunk == nil then
     local shown = require("internal.build.error_render").annotated(trouble, function(named: string): string?
       local text, _ = Fs.read(named)
@@ -507,17 +525,12 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
       local _, _ = Fs.put(Fs.stderr, "cosmic: " .. why .. "\n")
     end
     if outcome.refused then
-      local needed = project_module(file, source)
-      if needed ~= nil then
-        local _, _ = Fs.put(Fs.stderr, "cosmic: " .. file .. " belongs to a project (it requires " .. needed ..
-            ", a module of the project), and --standalone finds only cosmic.* modules: drop --standalone, or check it " ..
-            "with `cosmic fix " .. file .. "`\n")
+      local hint = project_hint(file, source)
+      if hint ~= "" then
+        local _, _ = Fs.put(Fs.stderr, "cosmic: " .. hint .. "\n")
       end
     end
     return if outcome.refused then exit_status.uncompiled else 1 end
-  end
-  if only then
-    return 0
   end
   local arguments = standalone.set_arg(argv, file)
   -- The words are the `...` of the file's top level, as they are of a chunk of `cosmic -e`.

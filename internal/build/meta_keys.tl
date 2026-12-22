@@ -17,7 +17,7 @@
 --- same program's, or asks only whether the row is there.
 ---
 --- A key leaves a row out whole, its presence too: a reader that asks
---- whether it is there (internal.build.importer's `booting`) turns on
+--- whether it is there ([`Store.booting`]) turns on
 --- that. Every projection the build writes carries each of them, and
 --- every tool `boot_hash` and `built_from` (internal.build.writer's
 --- `carried_meta` and its signatures), so presence moves with what the
@@ -60,16 +60,16 @@ meta_keys.rows = {
   {
     key = "boot_hash", class = "tree_wide",
     readers = {
-      "ci.fixture", "cmd.cosmic.bom", "cmd.cosmic.pack", "internal.build.code_hash", "internal.build.fix",
-      "internal.build.fresh_tool", "internal.build.identity", "internal.build.importer",
-      "internal.build.link_index", "internal.build.perf", "internal.build.reboot", "internal.build.run_stamp",
+      "ci.fixture", "cmd.cosmic.bom", "cosmic.store", "internal.build.code_hash", "internal.build.fix",
+      "internal.build.fresh_tool", "internal.build.identity",
+      "internal.build.link_index", "internal.build.reboot", "internal.build.run_stamp",
       "internal.build.standalone", "internal.build.work", "internal.build.writer",
     },
     why = "a digest of every file of the tool's trees but their tests, " .. tree_wide_why ..
-      ". internal.build.reboot compares it with the fingerprint of cosmic's own tree; the writer, the importer and " ..
-      "the code identities (`analyzer_identity`, `receivers_identity`) ask the same of the tree, or only whether there is one, and name the binary by it only " ..
+      ". internal.build.reboot compares it with the fingerprint of cosmic's own tree; the writer and " ..
+      "the code identities (`analyzer_identity`, `receivers_identity`) ask the same of the tree, and name the binary by it only " ..
       "where it carries no source for the code they name; standalone and the link index name a cache entry by " ..
-      "it, bom and perf a version; pack copies it; an unsandboxed verdict's identity (internal.build.test) names " ..
+      "it, and bom a version; `Store.booting` asks only whether there is one, which moves with the writer; an unsandboxed verdict's identity (internal.build.test) names " ..
       "it, which a sandboxed key is not; ci.fixture writes it into a fixture's database of its own",
   },
   {

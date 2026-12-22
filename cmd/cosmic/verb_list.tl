@@ -44,6 +44,10 @@ local record verb_list
   --- refused with it.
   removed: {string: string}
 
+  --- Words other tools name a job by, and options that ask for one, each with what does it here: a line that gives one,
+  --- or `help` of a word, is refused with it, as [`Flags.nearest`] cannot find it. None is a verb.
+  hints: {string: string}
+
   --- The verbs that run at the root of the tree they are started in ([`cmd.cosmic.tree_root`]), each by which of its
   --- words are paths to read from where it was started: all of them ("all"), all but the first ("rest"), only those
   --- naming something that exists ("named"), or none that matter ("none": `docs`). `sql` looks in the working
@@ -53,13 +57,13 @@ local record verb_list
 end
 
 verb_list.tree_paths = {
-  test = "named", fix = "all", build = "all", uses = "rest", todos = "named",
+  test = "named", fix = "all", check = "all", build = "all", uses = "rest", todos = "named",
   docs = "none",
 }
 
 verb_list.groups = {
   { "Running code", "run", "standalone", "eval", "version", "sandbox", "agent" },
-  { "Project", "test", "fix", "build", "lsp" },
+  { "Project", "test", "check", "fix", "build", "lsp" },
   { "Quick tools", "sql", "json", "hash", "codec", "archive", "fetch", "time", "rand", "qr", "profile", "acme", "tailscale", "mcp", "compile" },
   { "Lookup", "docs", "uses", "todos", "help" },
   { "This binary", "pack", "bom", "release", "cache" },
@@ -71,6 +75,30 @@ verb_list.removed = {
   db = "`cosmic cache` names the databases and their sizes, `cosmic sql --build` lists the tables of build.db, and " ..
     "`cosmic sql --build 'SELECT name, sum(pgsize) FROM dbstat GROUP BY name'` says what each costs in bytes",
   tailnet = "`cosmic tailscale proxy` and `cosmic tailscale browse` do the same, with the same options",
+}
+
+local FIX <const> = "`cosmic fix` formats files, and `cosmic check` says which are not"
+local CHECK <const> = "`cosmic check` checks format, links and types"
+local CODEC <const> = "`cosmic codec` encodes and decodes hex and base64"
+local ARCHIVE <const> = "`cosmic archive` creates, extracts and lists tar and zip files"
+local FETCH <const> = "`cosmic fetch <url>` prints what a URL holds"
+local PROJECT <const> = "`cosmic docs project` builds a project, step by step"
+local RELEASE <const> = "`cosmic release get -o <file>` downloads the latest release"
+local VERSION <const> = "`cosmic --version` names this build"
+
+verb_list.hints = {
+  fmt = FIX, format = FIX,
+  lint = CHECK, typecheck = CHECK, ["--check"] = CHECK,
+  bench = "`cosmic test --bench` times a tree's benches",
+  base64 = CODEC, hex = CODEC,
+  tar = ARCHIVE, zip = ARCHIVE,
+  uuid = "`cosmic rand uuid` prints one",
+  curl = FETCH, get = FETCH,
+  init = PROJECT, new = PROJECT,
+  update = RELEASE, upgrade = RELEASE,
+  licenses = "`cosmic bom licenses` prints the notices of this binary's components",
+  clean = "`cosmic cache clean` removes the build directory and the shared caches",
+  ["-v"] = VERSION, ["-V"] = VERSION,
 }
 
 --- The verbs of `groups` in turn: slot 1 of a group is its title, and its verbs follow.
@@ -112,6 +140,10 @@ verb_list.verbs = {
   test = {
     command = function(): Flags.Command return require("cmd.cosmic.help.test") end,
     spec = function(): verb_spec.Spec return require("cmd.cosmic.test").spec end,
+  },
+  check = {
+    command = function(): Flags.Command return require("cmd.cosmic.help.check") end,
+    spec = function(): verb_spec.Spec return require("cmd.cosmic.check").spec end,
   },
   fix = {
     command = function(): Flags.Command return require("cmd.cosmic.help.fix") end,

@@ -1,7 +1,7 @@
 --- The paths a pull request or a train changed since its
 --- base on main, for its format check (ci.yml's platform leg on
 --- linux-x86_64), which lays out only those and makes every check spanning
---- files over the whole tree (`cosmic fix --check --changed`, through
+--- files over the whole tree (`cosmic check --changed`, through
 --- ci's orchestration):
 ---
 ---     BASE=<commit> OUT=<file> cosmic-ci changed-paths

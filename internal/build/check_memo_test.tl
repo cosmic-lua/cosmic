@@ -162,7 +162,7 @@ end
 
 --- What one checkout's run wrote or used, a fresh checkout's run takes from the file they share and keeps in its own
 --- memo, where it stands with the shared file gone. A checkout whose checking code is another's takes none of it, nor
---- does any take a row of a kind whose key names the checkout.
+--- does any take a row of a kind no checkout shares.
 local function test_a_row_one_checkout_wrote_stands_in_another_of_the_same_code(tmp: string)
   local path = tmp .. "/checks.db"
   assert(check_memo.share(path, { code = "a" }))
@@ -171,22 +171,28 @@ local function test_a_row_one_checkout_wrote_stands_in_another_of_the_same_code(
   check_memo.put(first, "k", "one", "1")
   check_memo.put(first, "other", "one", "x")
   check_memo.finish(first, "k")
+  assert(check_memo.prepare(first, "read"))
+  check_memo.put(first, "read", "one", "here")
+  check_memo.finish(first, "read")
   assert(check_memo.prepare(first, "c"))
-  check_memo.put(first, "c", "one", "here")
+  check_memo.put(first, "c", "one", "clean")
   check_memo.finish(first, "c")
   -- Neither written there, nor taken where the file holds one.
   local file = assert(Sqlite.open(path, { writable = true }))
-  local written = assert(assert(file:rows("SELECT count(*) FROM check_memo_v1 WHERE kind = 'c'"))[1])
-  assert(written:integer(1) == 0, "a row whose key names its checkout was written to the shared file")
-  assert(file:run("INSERT INTO check_memo_v1 (code, kind, key, value, used_ns) VALUES ('a', 'c', 'two', 'x', 1)"))
+  local written = assert(assert(file:rows("SELECT count(*) FROM check_memo_v1 WHERE kind = 'read'"))[1])
+  assert(written:integer(1) == 0, "a row of a kind no checkout shares was written to the shared file")
+  assert(file:run("INSERT INTO check_memo_v1 (code, kind, key, value, used_ns) VALUES ('a', 'read', 'two', 'x', 1)"))
   assert(file:close())
   local second = assert(Sqlite.memory())
+  assert(check_memo.prepare(second, "c"))
+  assert(check_memo.get(second, "c", "one") == "clean", "a result of the C check was not shared")
+  check_memo.finish(second, "c")
   assert(check_memo.prepare(second, "k"))
   assert(check_memo.get(second, "k", "one") == "1", "a sibling's row was not taken")
   assert(check_memo.get(second, "k", "none") == nil)
   -- A kind is shared as it finishes: `other` never did.
   assert(check_memo.get(second, "other", "one") == nil, "a row of a kind that did not finish was shared")
-  assert(check_memo.get(second, "c", "two") == nil, "a row whose key names its checkout was taken")
+  assert(check_memo.get(second, "read", "two") == nil, "a row of a kind no checkout shares was taken")
   check_memo.finish(second, "k")
   assert(not check_memo.share(nil))
   assert(check_memo.prepare(second, "k"))

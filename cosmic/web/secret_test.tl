@@ -70,3 +70,26 @@ local function test_keys_from_env_names_an_unset_variable_and_has_no_default()
   local keys, why = Secret.keys_from_env("COSMIC_WEB_SECRET_TEST_UNSET")
   assert(keys == nil and tostring(why):find("COSMIC_WEB_SECRET_TEST_UNSET is not set", 1, true) ~= nil, tostring(why))
 end
+
+--- A program that reads its environment as a table passes
+--- `env["KEYS"] or ""`: it says what is wrong as [`Secret.keys_from_env`] does.
+local function test_parse_keys_of_nothing_says_the_variable_is_not_set()
+  for _, text in ipairs({ "", " " }) do
+    local keys, why = Secret.parse_keys(text, "KEYS")
+    assert(keys == nil and tostring(why):find("KEYS is not set", 1, true) ~= nil, tostring(why))
+  end
+  local keys, why = Secret.parse_keys("")
+  assert(keys == nil and tostring(why):find("the key list is empty", 1, true) ~= nil, tostring(why))
+end
+
+--- An operator reads the refusal, so it holds a command to run.
+local function test_a_refusal_names_a_command_that_makes_a_key()
+  local _, unset = Secret.parse_keys("", "KEYS")
+  local _, short = Secret.check("short")
+  local _, words = Secret.check("correct horse battery staple and more")
+  local _, same = Secret.check(("a"):rep(64))
+  for _, why in ipairs({ tostring(unset), tostring(short), tostring(words), tostring(same) }) do
+    local chunk = why:match("cosmic %-e '([^']+)'")
+    assert(chunk == 'print(require("cosmic.web.secret").generate())', why)
+  end
+end

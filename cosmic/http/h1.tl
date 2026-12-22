@@ -230,7 +230,7 @@ local class Exchange is Stream.Reader
       return nil
     end
     sending.at = sending.at + took
-    sending.whole = sending.at > #text
+    sending.whole = sending.at > #text and not self.conn:unsent()
     sending.ended = sending.whole
     self.meter.moved = self.meter.moved + took
     return took
@@ -250,7 +250,7 @@ local class Exchange is Stream.Reader
       local text, task = sending.text, sending.task
       local waited, why: (true)?, Failure? = true, nil
       if text ~= nil then
-        if self:offer(sending, text) == 0 then
+        if self:offer(sending, text) == 0 and not sending.ended then
           waited, why = self.conn:stirred(false, meter:patience(now))
         end
       elseif task ~= nil and Poll.in_task() then

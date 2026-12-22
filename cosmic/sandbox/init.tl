@@ -154,6 +154,28 @@ local record Sandbox
     --- The SDKROOT xcrun would set for it; nil where the environment names
     --- one already or the developer directory holds no macOS SDK.
     sdkroot?: string
+    --- Where the start is a script whose `#!` interpreter is a shim, named
+    --- or found by /usr/bin/env: what the tool's argv starts with, ahead
+    --- of the script's arguments, as the kernel and env would have run the
+    --- shim -- the interpreter as the `#!` line names it (the name, for
+    --- env), the line's words, the script as given. Nil for the shim
+    --- itself, whose argv is kept.
+    argv?: {string}
+  end
+
+  --- What finds every process one run's policies hold on macOS, where no
+  --- process group, session or namespace holds them all
+  --- ([`Sandbox.mark`]): a directory of two files, `marked`, which each
+  --- policy grants (`grant`), and `unmarked`, which none does.
+  record Mark
+    --- The directory, by its real name; [`Sandbox.unmark`] removes it.
+    dir: string
+    --- The file each of the run's policies grants, read only.
+    marked: string
+    --- The file beside it no policy grants.
+    unmarked: string
+    --- The grant of `marked` to add to each of the run's policies.
+    grant: Path
   end
 
   --- What [`Sandbox.restrict`] takes beside the policy.
@@ -994,6 +1016,22 @@ local function xcrun_tool(name: string, env?: {string:string}): string?
   return nil
 end
 
+--- What the xcrun shim at `real` needs in its place ([`Sandbox.xcrun_start`]),
+--- nil where no tool of `env`'s developer directory may stand for it.
+local function shim_start(real: string, env?: {string:string}): Sandbox.XcrunStart?
+  local tool = xcrun_tool(assert(real:match("[^/]+$")), env)
+  if tool == nil then return nil end
+  if env ~= nil and env["DEVELOPER_DIR"] ~= nil and not root_held(tool) then return nil end
+  if env ~= nil and env["SDKROOT"] ~= nil then return { tool = tool } end
+  local developer = assert(developer_dir(env), "xcrun_tool found a developer directory")
+  for _, sdk in ipairs({ developer .. "/SDKs/MacOSX.sdk",
+      developer .. "/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" }) do
+    local found, _ = sys.realpath(sdk)
+    if found ~= nil then return { tool = tool, sdkroot = found } end
+  end
+  return { tool = tool }
+end
+
 --- What an xcrun shim needs in its place: given `path`, a program
 --- (relative to `cwd`, this process's directory where nil), and `env`,
 --- the environment it will run in, the tool the shim would run
@@ -1013,26 +1051,57 @@ end
 --- given, as the shim cannot run under one ([`Sandbox.loaders`]). The
 --- start grants the tool alone: what else of the developer directory it
 --- reads (git's libexec, python3's framework, clang's SDK) is the
---- policy's to grant. A shim named as a script's interpreter, xcrun
---- itself, TOOLCHAINS and a shim the tool runs in turn are not followed.
+--- policy's to grant. A script whose `#!` line names a shim, or names
+--- /usr/bin/env and a name it finds a shim for, starts that shim's tool
+--- with the script ([`XcrunStart`]'s `argv`), where env searches an
+--- absolute PATH. xcrun itself, TOOLCHAINS, env with flags (`-S`) or
+--- with words after the name, and a shim the tool runs in turn are not
+--- followed.
 ---
 ---     print(Sandbox.xcrun_start("/bin/sh")) -- nil
 function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}): Sandbox.XcrunStart?
   local whole, _ = absolute(path, cwd)
   if whole == nil then return nil end
   local real, _ = sys.realpath(whole)
-  if real == nil or not xcrun_shim(real) then return nil end
-  local tool = xcrun_tool(assert(real:match("[^/]+$")), env)
-  if tool == nil then return nil end
-  if env ~= nil and env["DEVELOPER_DIR"] ~= nil and not root_held(tool) then return nil end
-  if env ~= nil and env["SDKROOT"] ~= nil then return { tool = tool } end
-  local developer = assert(developer_dir(env), "xcrun_tool found a developer directory")
-  for _, sdk in ipairs({ developer .. "/SDKs/MacOSX.sdk",
-      developer .. "/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" }) do
-    local found, _ = sys.realpath(sdk)
-    if found ~= nil then return { tool = tool, sdkroot = found } end
+  if real == nil then return nil end
+  if xcrun_shim(real) then return shim_start(real, env) end
+  -- A script: the kernel runs its absolute interpreter with the line's
+  -- words, split at white space, and /usr/bin/env runs the name it finds
+  -- on an absolute PATH, each with the script.
+  local found = Sandbox.interpreter(real)
+  if found == nil or not rules.on_macos() or found.path:sub(1, 1) ~= "/" then return nil end
+  -- As the kernel's exec, which refuses a script no one may execute.
+  local script, _ = sys.stat(real)
+  if script == nil or script.mode & 73 == 0 then return nil end
+  local interpreter_real, _ = sys.realpath(found.path)
+  if interpreter_real == nil then return nil end
+  local words: mut {string} = {}
+  local shim = interpreter_real
+  -- TODO: follow env's `-S` and words after the name, which env_name
+  -- leaves to env, whose shim then fails under the profile.
+  local name = env_name(found)
+  if name ~= nil and interpreter_real == "/usr/bin/env" then
+    local search = env and env["PATH"] or default_path()
+    if not all_absolute(search) then return nil end
+    local on_path, _ = Proc.find(name, search)
+    if on_path == nil then return nil end
+    local real_path, _ = sys.realpath(on_path)
+    if real_path == nil then return nil end
+    shim = real_path
+  else
+    for word in found.rest:gmatch("[^ \t]+") do
+      words[#words + 1] = word
+    end
   end
-  return { tool = tool }
+  if not xcrun_shim(shim) then return nil end
+  local start = shim_start(shim, env)
+  if start == nil then return nil end
+  local argv: mut {string} = { if name ~= nil and interpreter_real == "/usr/bin/env" then name else found.path end }
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
+  argv[#argv + 1] = path
+  return { tool = start.tool, sdkroot = start.sdkroot, argv = argv }
 end
 
 --- What the program at `path` needs to start, as real paths with no link
@@ -1618,6 +1687,56 @@ end
 function Sandbox.in_pool(uid_map: string, gid_map: string, id: integer): boolean
   local first, _ = Sandbox.user_id(uid_map, gid_map, 0)
   return first ~= nil and id >= first and id < first + USER_POOL
+end
+
+--- A new [`Mark`] in a fresh directory below `parent`, which must be
+--- there: the run adds `mark.grant` to each policy it starts a program
+--- under, and [`Sandbox.end_marked`] ends every process those hold once
+--- the run is over. On Linux a run's pid namespace ends them, so a mark
+--- is for macOS, where a program that leaves its process group and
+--- session (`setsid`, a double fork) outlives the run otherwise. No
+--- policy of the run may grant `parent`, or `unmarked` with it, which
+--- hides its processes from the mark.
+---
+---     local mark = assert(Sandbox.mark("/data/agent"))
+---     -- ... each policy with mark.grant among its grants ...
+---     local ended = assert(Sandbox.end_marked(mark))
+---     Sandbox.unmark(mark)
+function Sandbox.mark(parent: string): (Sandbox.Mark) | (nil, Failure)
+  local made, _, errno = sys.mkdtemp(parent .. "/mark-XXXXXX")
+  if made == nil then return nil, Failure.system(errno, parent .. "/mark-XXXXXX") end
+  -- Seatbelt matches a path by its real name (macOS's /var is /private/var).
+  local dir, real_why = Fs.absolute(made)
+  if dir == nil then
+    local _, _ = Fs.remove_tree(made)
+    return nil, real_why
+  end
+  local marked, unmarked = dir .. "/marked", dir .. "/unmarked"
+  for _, path in ipairs({ marked, unmarked }) do
+    local wrote, why = Fs.write(path, "", 0x180)
+    if not wrote then
+      local _, _ = Fs.remove_tree(dir)
+      return nil, why
+    end
+  end
+  return { dir = dir, marked = marked, unmarked = unmarked, grant = { path = marked, letters = "r" } }
+end
+
+--- Ends every process `mark` finds, on macOS: each of this user's held by
+--- a profile that lets it read `mark.marked` and not `mark.unmarked`, as
+--- a policy with `mark.grant` does. All are stopped before any is killed,
+--- so none starts another meanwhile, and the search is made again until
+--- it finds none. How many it killed; nil and why where they cannot be
+--- listed, and on any other system, whose sandboxes end with their run.
+function Sandbox.end_marked(mark: Sandbox.Mark): (integer) | (nil, Failure)
+  local ended, _, errno = raw.seatbelt_end_marked(mark.marked, mark.unmarked)
+  if ended == nil then return nil, Failure.system(errno, mark.dir) end
+  return ended
+end
+
+--- Removes `mark`'s directory.
+function Sandbox.unmark(mark: Sandbox.Mark)
+  local _, _ = Fs.remove_tree(mark.dir)
 end
 
 --- Whether this host is macOS, which holds a sandboxed process by

@@ -87,7 +87,7 @@ local function test_a_field_is_renamed_at_its_keys_and_writes(tmp: string)
 end
 
 --- A rename that names no member, no new name, a keyword or a name its record has already, is refused before anything
---- is written; with --check it writes nothing and fails.
+--- is written; `check` takes no rename.
 local function test_a_rename_is_refused_where_it_names_nothing(tmp: string)
   local project = project_in(tmp)
   local before = read(project .. "/money.tl")
@@ -101,8 +101,8 @@ local function test_a_rename_is_refused_where_it_names_nothing(tmp: string)
   local taken = cosmic(project, { "fix", "--rename", "Shop.line=show" })
   assert(taken.code ~= 0 and (taken.stderr .. taken.stdout):find("declared already", 1, true) ~= nil,
     taken.stdout .. taken.stderr)
-  local checked = cosmic(project, { "fix", "--check", "--rename", "Money.format=render" })
-  assert(checked.code ~= 0 and (checked.stderr .. checked.stdout):find("would change", 1, true) ~= nil,
+  local checked = cosmic(project, { "check", "--rename", "Money.format=render" })
+  assert(checked.code == 2 and checked.stderr:find("no such option: --rename", 1, true) ~= nil,
     checked.stdout .. checked.stderr)
   assert(read(project .. "/money.tl") == before)
 end

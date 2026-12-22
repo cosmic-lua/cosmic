@@ -1348,7 +1348,8 @@ end
 local function trust_of(printed: string): string
   local first, second = printed:match("^([^\n]*)\n([^\n]*)\n$")
   assert(first ~= nil and second ~= nil, printed)
-  if second:find("unsupported certificate purpose", 1, true) ~= nil then
+  if second:find("unsupported certificate purpose", 1, true) ~= nil or
+      second:find("extendedKeyUsage does not allow this use", 1, true) ~= nil then
     return first .. "\ntrusted\n"
   end
   return first .. "\nrefused\n"

@@ -1,7 +1,7 @@
 # CI driver
 
 `ci/` is a part of cosmic's own tree: its modules are `ci.*`, the root's
-`bin/cosmic test` runs its tests and `bin/cosmic fix --check .` checks it. The
+`bin/cosmic test` runs its tests and `bin/cosmic check .` checks it. The
 tool does not carry it ([internal/build/identity.tl](https://github.com/cosmic-lua/cosmic/blob/main/internal/build/identity.tl)'s
 `not_carried`), so an edit of ci/ alone changes no boot. `testdata/` holds
 fixture input and is excluded from module and test discovery; `fixtures/` holds
@@ -42,11 +42,10 @@ ones `internal/build/zig.tl` runs on that release's binary (`internal/build/patc
 `internal/build/zig_fetch.tl`, `internal/build/seeded_boot.tl`) in the new checker's grammar, held to every rule and to
 no ceiling. `islands.txt` lists nothing: the pinned release reads a file it
 lists as Teal. The `check-islands` command (`cosmic-ci
-check-islands ROOT`, which `bin/cosmic fix --check .` runs on a staged copy,
-internal/build/fix/pinned_ci.tl) checks each of those scripts with
-`--standalone --check` on the running driver (it type-checks the file without
-running it), and fails on a syntax error or any finding. It also runs the
-release's `fix --check` over the staged copy of `ci/`, since the driver runs
+check-islands ROOT`, which `bin/cosmic check .` runs on a staged copy,
+internal/build/fix/pinned_ci.tl) type-checks each of those scripts
+alone on the running driver, runs none, and fails on a syntax error or any finding. It also runs the
+release's check over the staged copy of `ci/`, since the driver runs
 on the release.
 
 Which files run standalone on the pinned release is [`ci/bootstrap-files.txt`],
@@ -82,11 +81,11 @@ holds, and what does not:
   [`ci/bootstrap_test.tl`], which reads and copies the binary), and the
   release's binary is reachable in the cache and to any process running on it.
   Deliberate use of the raw binary is a review matter.
-- `check-islands` type-checks each listed file on the release (`--standalone
-  --check`, which does not run it). It fails on a
+- `check-islands` type-checks each listed file alone on the release, and
+  runs none. It fails on a
   listed file that is gone, on a `internal/build/zig.tl` `standalone(` call that names a
   file the list lacks or does not name one in a string literal on its line, and
-  on a list without `internal/build/paths.tl`. It also runs the release's `fix --check`
+  on a list without `internal/build/paths.tl`. It also runs the release's check
   over all of `ci/`, which the driver's tests, compiling only what they
   require, do not. `internal/build/ci_tree_test.tl` holds the list to
   [`ci/strict-files.txt`].
@@ -135,7 +134,7 @@ residual below:
   `Proc.executable()` of the test that places the program.
 - Relaunches that run no file standalone (a project, a verb):
   [`ci/orchestration.tl`] runs `cosmic test`, [`ci/cache_trim.tl`]
-  runs `cosmic cache trim`, and [`Islands.project`] runs `fix --check`. The
+  runs `cosmic cache trim`, and [`Islands.project`] checks `ci/`. The
   `*_test.tl` files of `ci` start the driver on fixtures they write
   themselves, in directories of their own, outside every checkout.
 
@@ -206,7 +205,7 @@ gives every suite's `cosmic test` the list as `COSMIC_TEST_PROMISES` and
 the leg's name (`COSMIC_WORKER`) as `COSMIC_TEST_LEG`, and a held run
 fails a module whose promised requirement is absent. A worker that is no
 leg's (provenance, fuzz) promises none, and `run-local` sets neither
-variable, so a local run only reports. `bin/cosmic fix --check .` fails a
+variable, so a local run only reports. `bin/cosmic check .` fails a
 requirement no leg promises.
 
 Where `COSMIC_CI_REQUIRE_SANDBOX=1`, every phase's `cosmic test` runs each
@@ -457,7 +456,7 @@ keeps to the schedule, every ten minutes. It lands the open pull requests that a
 several at once. Such a train is a branch `train/run-<run id>-<attempt>`: main, with each
 pull request squashed onto it as one commit (`MOST` of them, 16, those labelled
 `security` first), whose message ends in a `Landed-from: #N at <head>` line.
-Its push runs ci.yml whole. Once that run passed, main moves to that very
+Its push runs ci.yml. Once that run passed, main moves to that very
 commit, never forced, and each pull request is closed with the commit that
 holds it. Where a pull request was closed, pushed
 to or made a draft meanwhile, the train is built again, as is one that main
@@ -465,7 +464,14 @@ moved past, without waiting for its run. A failed run
 has its failed jobs run again once. A second failure, or a push that started
 no run within half an hour, makes the train's pull requests suspects, and the
 next train is the first half of the suspects, until one fails alone: that one
-is put off, with a comment that says what failed. One that conflicts with main
+is put off, with a comment that says what failed. Before a lone one is put off,
+and before several that failed in the checked suites' shares alone are halved,
+main is tested alone with the same share: a branch `train/main-<run id>-<attempt>`,
+main and one empty commit, which stands on no saved verdict. Where main fails every
+test the train failed, its
+pull requests are held, not put off, until main moves or that run is three hours
+old, and the others board. Where main alone gives no answer, its failed jobs run
+again once, and then the comment on the one put off says so. One that conflicts with main
 is put off too, with the files named, as is one that changes a file under
 .github/workflows/, which the App may not push. A draft, a branch of a fork,
 one whose conversation is locked, and one whose checks have not passed wait, as does one that an App or
@@ -473,7 +479,8 @@ someone who may not push here opened, until someone who may approves its very
 head. Each pull request holds one comment of the trains', edited as it joins a
 train, leaves one or lands; one that is put off gets it anew, since GitHub
 tells nobody of an edit. A line of it that GitHub does not show names a head
-that is off the trains, or a suspect. A push makes a new head that is neither,
+that is off the trains, a suspect (with the share its smaller trains run again), or
+held for main. A push makes a new head that is neither,
 which boards once its checks pass; whoever may push can delete the comment
 instead. It is no commit status, since a job that may set one could report the
 `ci` that main requires. The comments, the branch and main's own commits are
@@ -662,14 +669,14 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   `bin/cosmic test`, [`ci/run-local`]) are the branch's (the tree's
   `doc/contributing.md`). A **manual run** (`workflow_dispatch`) of a
   branch runs what main's daily run does but macOS, unless it asks for
-  it (`-f macos=true`), and runs the checked and narrowing suites in a
-  train's shares. Its gate is named `gate`, not `ci`: nothing checks the
+  it (`-f macos=true`), and runs the checked and narrowing suites whole, in
+  three shares each. Its gate is named `gate`, not `ci`: nothing checks the
   caches its ref holds, so it lets no commit onto main.
 - **a pull request** runs two jobs at once, and a gate named `gate`. `linux-x86_64`
   boots the tree and runs its native suite, ci/'s tests among it. `check`
   boots the tree too, checks the tree's
   format over the paths the pull request changed since its merge base with
-  main (driver.tl changed-paths, `fix --check --changed`, which lays out
+  main (driver.tl changed-paths, `cosmic check --changed`, which lays out
   only those and makes every check spanning files, the markers held to
   that base among them, over the whole tree), and runs the root caller's
   tests. Where the pull request moves the driver's pin or changes a
@@ -696,20 +703,32 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   assemble runs first on main's push. linux-aarch64's assemble runs the modules of
   [`ci/aarch64-linux-tests.txt`] on the checked core; a train runs them in
   that leg's native suite, on the release core.
-  It runs no macOS: the five macOS runners would serve every run, and
-  nothing would land while jobs waited for one. A failure only macOS shows is met by the
-  daily run, and holds up the prerelease too. The checked suite runs
-  in three shares at once (`linux-x86_64-checked-1` to `-3`,
-  `cosmic test --shard`), so it is not the train's longest job. A share
+  It runs macOS's native suite only where it changes what the core is built
+  from or a file whose code names macOS: five macOS runners serve every run,
+  and nothing would land while jobs waited for one. Any other failure only macOS
+  shows is met by the daily run, and holds up the prerelease too.
+  Of the checked suite and the checked narrowing suite, which repeat the
+  native suite's tests on slower builds, a train runs one share of four each
+  (`linux-x86_64-checked-2of4`, `linux-x86_64-checked-narrowing-2of4`;
+  `cosmic test --shard`). Its commits name the share
+  (`Checked-share: 2/4`), the one after the share main's newest names, so any four trains
+  that land one after another run every test, and a break lands at worst three
+  trains before one shows it (`train` then tests main alone). Smaller trains
+  that repeat a share add to that. Those look for a change at fault: they run the share that failed, not the next, and are
+  `wide` (the whole checked suite, and macOS) where what failed runs only so. The
+  `train-ref` job reads that line and what the train changed
+  (`driver.tl train-suites`, [`ci/train_suites.tl`]). A train that changes
+  what the core is built from, or whose line ends in ` wide`, runs the whole checked suite, in
+  three shares at once (`linux-x86_64-checked-1` to `-3`). A share
   cannot check the C functions alone: it writes the ones its tests did
-  not enter (`COSMIC_TEST_UNENTERED`), and the `ci` gate fails for one
-  no share entered ([`ci/unentered.tl`], `unentered-join`), as the
-  daily run, which runs the suite whole, does. The native suite does not
+  not enter (`COSMIC_TEST_UNENTERED`), and where a run holds every share the `ci`
+  gate fails for one no share entered ([`ci/unentered.tl`], `unentered-join`),
+  as the daily run, which runs the suite whole, does. So a function whose last
+  test another train removes is met by the daily run, or by the next train that
+  changes the core. The native suite does not
   stand in for it: the checked core has some 170 functions that the
-  release build inlines or leaves out. The checked
-  narrowing suite runs in three shares too
-  (`linux-x86_64-checked-narrowing-1` to `-3`): whole, standing on no
-  verdict, it reached its deadline. A train takes as long as its longest job. Main moves
+  release build inlines or leaves out. A train whose commits name no share
+  runs both suites whole, in three shares each, as a branch's manual run does. A train takes as long as its longest job. Main moves
   only to a train's commit, so its check of what changed holds main's whole
   tree. A test that fails stops no other (no `--bail`): the changes of a
   train are several, and one run of a suite names each to leave out.
@@ -759,8 +778,9 @@ The format check stands on the memo of the tree checks (the shared rows of
 `internal/build/check_memo.tl`, in the cache directory). `driver.tl
 checks-seal` ([`ci/checks_seal.tl`]) keeps the rows the run used, in one file
 with no write-ahead log, and main's push saves it
-(`checks-linux-x86_64-<sha>`). The rows hold the layout and the read of
-each file, the links, the markers, and the checks of the projection.
+(`checks-linux-x86_64-<sha>`). The rows hold the layout of each file,
+the results of the C check, the links, the markers, and the checks of the
+projection.
 
 `COSMIC_CI_SAVES` is `true` only for a push to main and the scheduled runs,
 the only runs that save a cache, and is decided in the top-level `env`. The
@@ -769,7 +789,8 @@ never given).
 
 The platform job's `include` is an expression that chooses a list by the
 kind of run (`linux-x86_64` and `check` for a pull request; for a
-train these, `product` and the two other Linux legs' suites; for a push
+train these, `product` and the two other Linux legs' suites, and macOS's where
+`train-ref` asks for it; for a push
 to main a train's without `product`; for the daily run and a manual run
 of main or with `macos` all four legs whole; for another manual run every
 leg but macOS),
@@ -946,6 +967,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/run_local_proof.tl`]: run_local_proof.tl
 [`ci/strict-files.txt`]: strict-files.txt
 [`ci/suite_output.tl`]: suite_output.tl
+[`ci/train_suites.tl`]: train_suites.tl
 [`ci/train_test.tl`]: train_test.tl
 [`ci/unentered.tl`]: unentered.tl
 [`ci/zig_mirrors_test.tl`]: zig_mirrors_test.tl

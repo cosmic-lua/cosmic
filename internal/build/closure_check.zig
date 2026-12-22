@@ -31,10 +31,10 @@ pub fn main(init: std.process.Init) !void {
     const held = args[4..];
     var missing: usize = 0;
     var named = false;
-    var tokens = std.mem.tokenizeAny(u8, text, " \t\r\n");
-    while (tokens.next()) |token| {
-        // The target (`x.o:`), and the continuation of a line.
-        if (std.mem.eql(u8, token, "\\") or std.mem.endsWith(u8, token, ":")) continue;
+    var rest: []const u8 = text;
+    while (try nextName(arena, &rest)) |token| {
+        // The target (`x.o:`).
+        if (std.mem.endsWith(u8, token, ":")) continue;
         if (!std.mem.startsWith(u8, token, root) or token.len <= root.len or token[root.len] != '/') continue;
         const relative = token[root.len + 1 ..];
         if (std.mem.eql(u8, relative, file)) named = true;
@@ -48,6 +48,31 @@ pub fn main(init: std.process.Init) !void {
     }
     if (!named) fatal("{s} does not name {s}", .{ args[3], source });
     if (missing != 0) std.process.exit(1);
+}
+
+/// Takes the next name off the dependency list `rest`, or null at its
+/// end. The compiler writes a space of a path as `\ ` and a `#` as `\#`,
+/// and ends a line that goes on with a lone backslash.
+fn nextName(arena: std.mem.Allocator, rest: *[]const u8) !?[]const u8 {
+    const text = rest.*;
+    var name: std.ArrayList(u8) = .empty;
+    var at: usize = 0;
+    while (at < text.len) : (at += 1) {
+        const byte = text[at];
+        const next: u8 = if (at + 1 < text.len) text[at + 1] else '\n';
+        if (byte == '\\' and (next == ' ' or next == '#')) {
+            try name.append(arena, next);
+            at += 1;
+        } else if (byte == '\\' and (next == '\n' or next == '\r')) {
+            continue;
+        } else if (std.mem.indexOfScalar(u8, " \t\r\n", byte) != null) {
+            if (name.items.len != 0) break;
+        } else {
+            try name.append(arena, byte);
+        }
+    }
+    rest.* = text[at..];
+    return if (name.items.len == 0) null else name.items;
 }
 
 fn fatal(comptime format: []const u8, args: anytype) noreturn {

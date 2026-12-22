@@ -19,9 +19,9 @@ method changes state, with two layers:
 
 - **Where it came from.** The `Origin` header (the `Referer`'s origin where
   there is none) must be the app's own, or one of `trusted_origins`;
-  `Origin: null` is refused, and so is `Sec-Fetch-Site: cross-site`
-  whatever `Origin` says. A request with neither header (curl, a server) passes
-  this layer.
+  `Origin: null` is refused unless `"null"` is listed, and so is
+  `Sec-Fetch-Site: cross-site`, unless the `Origin` is one of `trusted_origins`.
+  A request with neither header (curl, a server) passes this layer.
 - **A synchronizer token.** A masked token kept in the session must come
   back in the `X-CSRF-Token` header or the `csrf_token` field of the form.
 

@@ -63,15 +63,15 @@ local function test_fix_in_a_subdirectory_resolves_links_at_the_root(tmp: string
     "[`greet.hello`]: init.tl",
     "",
   }, "\n")))
-  local result = cosmic(root .. "/greet", { "fix", "--check", "notes.md" })
+  local result = cosmic(root .. "/greet", { "check", "notes.md" })
   assert(result.code == 0, result.stdout .. result.stderr)
-  assert(result.stderr:find("fix runs in " .. root, 1, true), result.stderr)
+  assert(result.stderr:find("check runs in " .. root, 1, true), result.stderr)
   local made = assert(Fs.status(build_paths.required(root .. "/greet"))).exists
-  assert(not made, "a fix in a subdirectory built it as a project of its own")
+  assert(not made, "a check in a subdirectory built it as a project of its own")
   assert(not assert(Fs.status(root .. "/greet/o")).exists and not assert(Fs.status(root .. "/o")).exists, "a build wrote o/")
 
   assert(Fs.write(root .. "/greet/broken.md", "See [gone](../gone.tl).\n"))
-  local broken = cosmic(root .. "/greet", { "fix", "--check", "broken.md" })
+  local broken = cosmic(root .. "/greet", { "check", "broken.md" })
   assert(broken.code ~= 0, broken.stdout .. broken.stderr)
   local said = broken.stdout .. broken.stderr
   assert(said:find("greet/broken.md:1: link: ../gone.tl does not resolve", 1, true), said)

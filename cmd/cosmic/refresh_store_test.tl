@@ -444,8 +444,11 @@ end
 --- root's key usage) or as one for another host. AWS-LC checks both
 --- only of a chain that leads to a trusted root.
 local function trusted(line: string): boolean
-  return line:find("unsupported certificate purpose", 1, true) ~= nil or
-    line:find("Hostname mismatch", 1, true) ~= nil
+  for _, words in ipairs({ "unsupported certificate purpose", "extendedKeyUsage does not allow this use", "Hostname mismatch",
+      "does not match the name asked for" }) do
+    if line:find(words, 1, true) ~= nil then return true end
+  end
+  return false
 end
 
 --- `text`, NSS's certdata.txt, with ISRG Root X1 trusted for no server

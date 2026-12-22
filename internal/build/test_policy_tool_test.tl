@@ -211,7 +211,9 @@ local function test_the_directory_is_its_own_at_the_padded_name(tmp: string)
   local table_text = assert(Fs.read("/proc/self/mountinfo"))
   local seen_tmp = false
   for line in table_text:gmatch("[^\n]+") do
-    local point = line:match("^%S+ %S+ %S+ %S+ (%S+)")
+    local shown = line:match("^%S+ %S+ %S+ %S+ (%S+)")
+    -- The kernel writes a space of a path as \040.
+    local point = if shown ~= nil then (shown:gsub("\\040", " ")) else nil end
     if point == "/tmp" then
       seen_tmp = true
       assert(line:find(" - tmpfs ", 1, true), line)

@@ -478,7 +478,7 @@ local RETIRED_FLAGS <const>: {string: string} = {
   ["--docs"] = "use `cosmic docs`",
   ["--check-types"] = "use `cosmic test`, which checks the tree's types as it builds (`cosmic test --check-types` also " ..
     "checks the values at run time)",
-  ["--check-format"] = "use `cosmic fix --check`",
+  ["--check-format"] = "use `cosmic check`",
 }
 
 --- `cosmic --profile <dir> <command...>`: runs the command with `COSMIC_PROFILE=<dir>`, so each cosmic process
@@ -805,6 +805,11 @@ function Dispatch.main(argv: {string}): integer
       log:complain("cosmic " .. verb .. " was removed: " .. retired)
       return 2
     end
+    local hint = require("cmd.cosmic.verb_list").hints[verb]
+    if hint ~= nil then
+      log:complain("no such option: " .. verb .. "; " .. hint)
+      return 2
+    end
     local spelled: mut {string} = { "--help" }
     for option in pairs(require("cmd.cosmic.help").as_option) do
       spelled[#spelled + 1] = option
@@ -819,6 +824,15 @@ function Dispatch.main(argv: {string}): integer
     -- A directory of that name is no file to run.
     if there == nil or not there.exists or there.is_dir then
       log:complain("cosmic " .. verb .. " was removed: " .. gone)
+      return 2
+    end
+  end
+  -- A directory of the name is no file to run, so it hides no hint: `cosmic bench` in a project with a bench/.
+  local hint = require("cmd.cosmic.verb_list").hints[verb]
+  if hint ~= nil then
+    local there, _ = Fs.status(verb)
+    if there == nil or not there.exists or there.is_dir then
+      log:complain("no such verb: " .. verb .. "; " .. hint .. "; see `cosmic help`")
       return 2
     end
   end

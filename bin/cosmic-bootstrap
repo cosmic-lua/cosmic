@@ -12,7 +12,7 @@
 # What this runs is written in the new checker's grammar, which the release
 # reads by default. `--standalone` on a file of this
 # checkout is refused unless ci/bootstrap-files.txt lists it (below);
-# `bin/cosmic fix --check` type-checks the listed files on the pinned
+# `bin/cosmic check` type-checks the listed files on the pinned
 # release (`check-islands`, internal/build/fix/pinned_ci.tl), which checks a
 # staged copy of ci/ there too, as CI's `cosmic-ci` runs it.
 #
@@ -254,7 +254,7 @@ check_target() {
         fi
       done < "$root/ci/bootstrap-files.txt"
       if [ -z "$found" ]; then
-        die "$relative is not in ci/bootstrap-files.txt, so it is not type-checked on the pinned release: list it there, then run \`bin/cosmic fix --check .\`, which checks it on the pinned release"
+        die "$relative is not in ci/bootstrap-files.txt, so it is not type-checked on the pinned release: list it there, then run \`bin/cosmic check .\`, which checks it on the pinned release"
       fi
       ;;
   esac
@@ -263,6 +263,22 @@ check_target() {
 case "${1-}" in
   sandbox)
     die "the sandbox verb runs any program, a file standalone among them, which this script cannot hold to ci/bootstrap-files.txt, so it is refused here"
+    ;;
+  check)
+    # `check --standalone <file>...` type-checks files as `--standalone
+    # --check` does below, on a release that has the verb.
+    # TODO: drop `--standalone --check` once ci/cosmic-driver.pin names a
+    # release that has `cosmic check`, which refuses it.
+    case " $* " in
+      *" --standalone "*)
+        for word in "$@"; do
+          case $word in
+            check | -*) ;;
+            *) check_listed "$word" ;;
+          esac
+        done
+        ;;
+    esac
     ;;
   --standalone)
     # `--standalone --check <file>` type-checks the file without running

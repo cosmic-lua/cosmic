@@ -409,6 +409,34 @@ local function test_the_sandbox_on_the_command_line()
   assert(shown.out:find("^programs: none run without %-%-commands") ~= nil, shown.out)
   local with_bash = cli({ "policy", "--commands" }, KEYED, {})
   assert(with_bash.out:find("^programs: Host.bash runs") ~= nil, with_bash.out)
+  -- On macOS a run under --sandbox write marks the processes of its
+  -- commands, and its end takes the mark away; one a run left behind (a
+  -- killed agent's) the next run ends, and one a live run holds it leaves.
+  local locks = home .. "/.local/share/cosmic/agent"
+  local function marks(): {string}
+    local found: mut {string} = {}
+    for _, name in ipairs(assert(Fs.list(locks))) do
+      if name:match("^mark%-") ~= nil then found[#found + 1] = name end
+    end
+    return found
+  end
+  local left = assert(Sandbox.mark(locks))
+  assert(Fs.write(left.dir .. "/held", ""))
+  local live = assert(Sandbox.mark(locks))
+  assert(Fs.write(live.dir .. "/held", ""))
+  local live_fd = assert(sys.open(live.dir .. "/held", sys.O_RDWR))
+  assert(sys.flock(live_fd, "exclusive", 0))
+  local asked = cli({ "ask", "--sandbox", "write", "x" }, KEYED, { text_reply("ok") })
+  assert(asked.code == 0, asked.err)
+  local after = marks()
+  if Sandbox.on_macos() then
+    assert(#after == 1 and after[1] == Fs.basename(live.dir), table.concat(after, " "))
+  else
+    assert(#after == 2, "a mark is made on macOS alone: " .. table.concat(after, " "))
+  end
+  local _, _ = sys.close(live_fd)
+  Sandbox.unmark(live)
+  Sandbox.unmark(left)
 end
 
 local function test_the_provider_is_chosen_and_its_refusals_say_what_to_do()

@@ -2640,7 +2640,7 @@ end
 --- The purge delay a worker sets ([`sys.purge_delay`]), in milliseconds. The core starts every process at 0, so the
 --- copies a build forks share no freed page they would copy; a worker's tests free and take pages again at once, and
 --- at 0 each is faulted in and zeroed again: with every process at 10, a full run on 12 processors spent 369 s in the
---- kernel where it spent 437 s at 0, and 100 did no better, but a cold `fix --check .` peaked 0.4 GB higher. So only
+--- kernel where it spent 437 s at 0, and 100 did no better, but a cold `cosmic check .` peaked 0.4 GB higher. So only
 --- a worker and the copies it forks wait: a build or `cosmic test` a test starts is a program of its own, and starts
 --- at 0 again (or at what MIMALLOC_PURGE_DELAY names, which a worker sets over).
 local purge_delay_ms <const> = 10

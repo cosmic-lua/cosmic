@@ -130,7 +130,9 @@ local function test_an_edit_that_does_not_type_check_is_seen()
   local build = build_of({ [path] = text })
   local after = added(build, path, text, edited)
   assert(#after > 0, "an edit that gives Fs.put a number type-checked clean")
-  local bare = "local record fix\nend\nfunction fix.run(argv: {string}): integer\n  return #argv\nend\nreturn fix\n"
+  local bare = "local record fix\nend\n" .. TreeMarkers.fix_run.line ..
+    "\n  return if checking then #argv else 0 end\nend\nfunction fix.run(argv: {string}): integer\n" ..
+    "  return collected(argv, false)\nend\nreturn fix\n"
   local bare_edited = assert(TreeMarkers.applied(bare, TreeMarkers.fix_marker))
   local undeclared = added(build, path, bare, bare_edited)
   assert(#undeclared > 0, "the edit type-checked clean, though `Fs` is not declared")

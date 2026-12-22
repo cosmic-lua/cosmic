@@ -574,7 +574,7 @@ local function test_a_dialed_socket_carries_large_bodies_both_ways_and_is_kept()
     local dial = to_loopback(calls)
     served_at_loopback(tls, handle, function(port: integer)
       local base = (if tls then "https://node.a.test:" else "http://peer.test:" end) .. tostring(port)
-      local ca = if tls then fixture("ca.pem") else nil end
+      local ca = fixture("ca.pem")
       local got = assert(Http.get(base .. "/big",
         { timeout_ns = Clock.seconds(20), roots = "none", ca = ca, dial = dial, max_bytes = #big }))
       assert(got.status == 200 and got.body == big, tostring(#got.body))

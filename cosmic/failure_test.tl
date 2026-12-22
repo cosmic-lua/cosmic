@@ -87,6 +87,13 @@ local function test_a_mismatch_says_what_it_is()
     tostring(wrong))
 end
 
+local function test_closed_says_what_is_closed_for_good()
+  local shut = Failure.closed("the listener is closed", "/run/a.sock")
+  assert(shut.kind == "closed" and shut.errno == 0 and tostring(shut) == "/run/a.sock: the listener is closed",
+    tostring(shut))
+  assert(tostring(Failure.closed()) == "closed")
+end
+
 --- A caller's `match` over the kind covers every one, so a kind added
 --- later is a checker error at each place that must handle it.
 local function test_a_match_over_the_kind_is_exhaustive()
@@ -99,6 +106,7 @@ local function test_a_match_over_the_kind_is_exhaustive()
     | "parse" then return false
     | "library" then return false
     | "mismatch" then return false
+    | "closed" then return false
     end
   end
   assert(retry(Failure.timeout()) and not retry(Failure.cancelled()))

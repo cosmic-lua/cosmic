@@ -128,7 +128,17 @@ function Both.open(url: string, opts: Http.OpenOptions): (Http.Response) | (nil,
     local got, why = Http.open(url, opts)
     return of_response(got, why)
   end)
-  return Http.open(url, opts)
+  local opened: Http.Response? = nil
+  local failure: Failure? = nil
+  with(false, function() opened, failure = Http.open(url, opts) end)
+  local made = opened
+  if made ~= nil then return made end
+  return nil, failure!
+end
+
+--- Runs `call` with curl as the client, for what it alone does.
+function Both.by_curl(call: function())
+  with(false, call)
 end
 
 --- [`Http.get`] of both.

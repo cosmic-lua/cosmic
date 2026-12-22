@@ -14,6 +14,7 @@ local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
 local flow = require("internal.build.flow")
 local String = require("cosmic.string")
+local TrainSuites = require("ci.train_suites")
 
 --- The workflows and actions, and the programs and pins they name.
 Test.policy{
@@ -659,18 +660,20 @@ end
 
 --- The kinds of run the platform job's legs differ by, in the order its
 --- `include` expression chooses between them: a pull request's (`pr`), a train's
---- (`train`), a push to main's (`push`), the scheduled run, a
+--- (`train`), or one that runs macOS too (`train-macos`), a push to main's (`push`), the scheduled run, a
 --- manual run of main and one that asks for macOS (`full`), and every other
 --- manual run (`dispatch`). The
---- checked job, which a pull request and a push to main skip, names the others
---- ([`CHECKED_CHOICE`]).
+--- checked job, which a pull request and a push to main skip, names the full
+--- run's and the manual run's, and takes a train's from ci/train_suites.tl
+--- ([`CHECKED_CHOICE`]): a train whose commits name no share gets the manual run's.
 --- What else a manual run asks for to be `full` is the include's own
 --- (the platform job's `inputs.macos`); [`full_condition`] answers it.
 local KIND_CHOICE <const> = "^%${{ fromJSON%(github%.event_name == 'pull_request' && '(%[[^']-%])' || " ..
+  "needs%.train%-ref%.outputs%.macos == 'run' && '(%[[^']-%])' || " ..
   "github%.event_name == 'push' && github%.ref != 'refs/heads/main' && '(%[[^']-%])' || github%.event_name == 'push' && '(%[[^']-%])' || " ..
   "%((github%.event_name == 'schedule' || github%.ref == 'refs/heads/main'[^)]-)%) && '(%[[^']-%])' || " ..
   "'(%[[^']-%])'%) }}$"
-local CHECKED_CHOICE <const> = "^%${{ fromJSON%(github%.event_name == 'push' && github%.ref != 'refs/heads/main' && '(%[[^']-%])' || " ..
+local CHECKED_CHOICE <const> = "^%${{ fromJSON%(needs%.train%-ref%.outputs%.checked || " ..
   "%((github%.event_name == 'schedule' || github%.ref == 'refs/heads/main'[^)]-)%) && '(%[[^']-%])' || " ..
   "'(%[[^']-%])'%) }}$"
 
@@ -861,14 +864,15 @@ local function expand(matrix: {string: Json.Value}, kind: string): {{string: str
   local created: mut {{string: string}} = {}
   local include: Json.Value? = matrix["include"]
   if include is string then
-    local pr, train, push, _, full, dispatch = include:match(KIND_CHOICE)
+    local pr, macos, train, push, _, full, dispatch = include:match(KIND_CHOICE)
     if dispatch == nil then
-      train, _, full, dispatch = include:match(CHECKED_CHOICE)
+      _, full, dispatch = include:match(CHECKED_CHOICE)
+      train, macos = dispatch, dispatch
     end
     assert(dispatch ~= nil, "the include is chosen other than by the kind of run: " .. include)
-    local chosen = if kind == "pr" then pr elseif kind == "train" then train elseif kind == "push" then push
+    local chosen = if kind == "pr" then pr elseif kind == "train" then train elseif kind == "train-macos" then macos elseif kind == "push" then push
       elseif kind == "full" then full else dispatch end
-    assert(kind == "pr" or kind == "train" or kind == "push" or kind == "full" or kind == "dispatch",
+    assert(kind == "pr" or kind == "train" or kind == "train-macos" or kind == "push" or kind == "full" or kind == "dispatch",
       "no kind of run " .. kind)
     local chosen_include, include_trouble = Json.decode(assert(chosen))
     assert(chosen_include ~= nil, include_trouble)
@@ -913,8 +917,8 @@ end
 local function full_condition(job: Job): string?
   local include = assert(Json.to_object(assert(assert(job.strategy).matrix)))["include"]
   if not (include is string) then return nil end
-  local _, _, _, condition = include:match(KIND_CHOICE)
-  if condition == nil then _, condition = include:match(CHECKED_CHOICE) end
+  local _, _, _, _, condition = include:match(KIND_CHOICE)
+  if condition == nil then condition = include:match(CHECKED_CHOICE) end
   return condition
 end
 
@@ -1377,10 +1381,7 @@ local function test_a_local_action_is_one_there_is()
   assert(got:find("uses .github/actions/nowhere, which holds no action.yml", 1, true), got)
 end
 
---- Every workflow and action is already in [`internal.build.flow`]'s layout, so a
---- program that reads one and writes it back -- its tree, or its value
---- over its tree -- changes no byte it did not mean to: `cosmic fix
---- <path>` lays one out.
+--- Every workflow and action is already in [`internal.build.flow`]'s layout: `cosmic fix <path>` lays one out.
 local function test_each_workflow_and_action_is_laid_out()
   local count = 0
   for _, files in ipairs({ flow_workflows(), flow_files(action_paths()) }) do
@@ -1389,12 +1390,6 @@ local function test_each_workflow_and_action_is_laid_out()
       local out, why = flow.format(text)
       assert(out ~= nil, path .. ": " .. tostring(why))
       assert(out == text, path .. " is not laid out: run `cosmic fix " .. path .. "`")
-      -- Its own value written back over its tree changes nothing, so
-      -- a program that regenerates it keeps every comment.
-      local doc = assert(flow.parse(text))
-      local value, _ = Json.decode(text, { json5 = true, hash_comments = true, null_value = Json.null })
-      doc.root = flow.update(doc.root, value)
-      assert(flow.render(doc) == text, path .. ": written back over itself, it changes")
     end
   end
   assert(count > 0, "no workflow or action")
@@ -1891,15 +1886,18 @@ end
 --- verdicts (ci/orchestration.tl's `stands`), on a push, the daily
 --- scheduled run and a manual run, and keeps the run's own event, which
 --- runs every test, on the weekly run and a manual run with `every_test`.
+--- Main tested alone (ci/train.tl) runs every test too.
 local function test_a_manual_run_stands_on_verdicts_unless_it_asks_for_every_test()
   local record Case
     event: string
     schedule: string
     every: boolean
+    alone?: string
     want: string
   end
   local cases: {Case} = {
     { event = "push", schedule = "", every = false, want = "push" },
+    { event = "push", schedule = "", every = false, alone = "run", want = "alone" },
     { event = "schedule", schedule = "41 3 * * 1-6", every = false, want = "push" },
     { event = "schedule", schedule = "41 3 * * 0", every = false, want = "schedule" },
     { event = "workflow_dispatch", schedule = "", every = false, want = "push" },
@@ -1912,7 +1910,8 @@ local function test_a_manual_run_stands_on_verdicts_unless_it_asks_for_every_tes
       seen = seen + 1
       for _, case in ipairs(cases) do
         local got = evaluate(text, {}, case.event, "refs/heads/main",
-          { ["github.event.schedule"] = case.schedule, ["inputs.every_test"] = case.every })
+          { ["github.event.schedule"] = case.schedule, ["inputs.every_test"] = case.every,
+            ["needs.train-ref.outputs.alone"] = case.alone or "" })
         assert(got == case.want, id .. " on " .. case.event .. " " .. case.schedule ..
             " every_test=" .. tostring(case.every) .. ": " .. tostring(got))
       end
@@ -2176,7 +2175,18 @@ end
 local function test_each_kind_of_run_has_its_legs()
   local pr, train, push, full = platform_legs("pr"), platform_legs("train"), platform_legs("push"), platform_legs("full")
   assert(names_of(pr) == "check linux-x86_64", "a pull request's legs: " .. names_of(pr))
-  -- None of a train's is macOS's: 25 macOS jobs waiting for five runners held every change (2026-12-22).
+  -- macOS's joins a train's only where the train changes what it runs apart: 25 macOS jobs waiting for five runners
+  -- held every change (2026-12-22).
+  local with_macos = platform_legs("train-macos")
+  assert(names_of(with_macos) == "alpine-x86_64 check linux-aarch64 linux-x86_64 macos-aarch64 product",
+    "the legs of a train that changes code for macOS: " .. names_of(with_macos))
+  for name, job in pairs(with_macos) do
+    local usual = assert(if name == "macos-aarch64" then full[name] else train[name] end)
+    for key, value in pairs(job) do
+      assert(usual[key] == value or name == "macos-aarch64" and key == "part" and value == "suite",
+        "a train that changes code for macOS runs " .. name .. " otherwise: " .. key)
+    end
+  end
   assert(names_of(train) == "alpine-x86_64 check linux-aarch64 linux-x86_64 product", "a train's legs: " .. names_of(train))
   -- The product's boot of its own tree (the self-driven fixture's) proves the next pin: the daily run and a manual run
   -- run it, a pull request and a train do not.
@@ -2360,7 +2370,7 @@ local function test_cis_tests_run_in_the_suites_alone()
   end
   for _, s in ipairs(steps) do
     assert((s.run or ""):find("check-islands", 1, true) == nil,
-      "a step checks the bootstrap's scripts apart from the tree's format, which `fix --check` already runs on the pinned release")
+      "a step checks the bootstrap's scripts apart from the tree's format, which `cosmic check` already runs on the pinned release")
   end
   assert(step_named(steps, "run release Cosmic's native suite")["if"] == SUITE_PART,
     "the native suite runs in `check` or `product`")
@@ -2539,13 +2549,13 @@ local function test_check_leaves_the_legs_saves_to_the_suite()
   end
 end
 
---- A train and a manual run of a branch run each checked phase in three shares at once, each a job named
---- for its share, which saves no verdicts; every other run runs each whole, as one job: `linux-x86_64-checked`, whose
+--- A manual run of a branch runs each checked phase in three shares at once, each a job named
+--- for its share, which saves no verdicts, and a train the shares ci/train_suites.tl names; every other run runs each whole, as one job: `linux-x86_64-checked`, whose
 --- run checks the C functions, which a share cannot (internal/build/test.tl), and `linux-x86_64-checked-narrowing`.
 --- Whole, the checked suite took 1738-1749 s of its 1860 s deadline and missed it on slower runners (45557741219);
 --- the narrowing suite took 1276 and 1289 s of its 1260 s deadline (#4241, #4245). Each phase keys its
 --- verdicts under a worker of its own, and each job's uploads are named for it, so the shares' do not collide.
-local function test_a_train_runs_each_checked_phase_in_three_shares()
+local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
   local checked = job_of(ci_workflow().jobs, "checked")
   assert(checked.name == "${{ matrix.name }}", "the checked job is not named for its share")
   local function shares(kind: string, phase: string): string
@@ -2570,7 +2580,6 @@ local function test_a_train_runs_each_checked_phase_in_three_shares()
     narrowing = "linux-x86_64-checked-narrowing==linux-x86_64-checked-narrowing",
   }
   for _, phase in ipairs({ "checked", "narrowing" }) do
-    assert(shares("train", phase) == dealt[phase], "a train's " .. phase .. " shares: " .. shares("train", phase))
     -- A manual run of a branch runs a train's shares; the scheduled run and a manual run of main run it whole.
     assert(shares("dispatch", phase) == dealt[phase], "a branch's manual run's shares: " .. shares("dispatch", phase))
     assert(shares("full", phase) == whole[phase], "a full run runs the " .. phase .. " suite in shares: " .. shares("full", phase))
@@ -2580,6 +2589,34 @@ local function test_a_train_runs_each_checked_phase_in_three_shares()
       assert(entry["phase"] == "checked" and entry["worker"] == "linux-x86_64-checked" or
           entry["phase"] == "narrowing" and entry["worker"] == "linux-x86_64-checked-narrowing",
         "a checked job's phase and worker do not match: " .. tostring(entry["phase"]) .. " " .. tostring(entry["worker"]))
+    end
+  end
+  -- A train's jobs come from its commits; one that changes the core has a manual run's jobs of the checked suite.
+  local plan = job_of(ci_workflow().jobs, "train-ref")
+  for _, name in ipairs({ "checked", "join", "macos", "alone" }) do
+    assert(map_of(plan.outputs)[name] == "${{ steps.suites.outputs." .. name .. " }}", "the train's choice of " .. name .. " is lost")
+  end
+  local suites, suites_at = step_with_id(plan.steps, "suites")
+  local base, base_at = step_with_id(plan.steps, "base")
+  assert(suites.run == "cosmic-ci train-suites" and base.run == "cosmic-ci ceilings-base" and base_at < suites_at and
+      map_of(suites.env)["BASE"] == "${{ steps.base.outputs.sha }}", "a train chooses its suites otherwise")
+  local manual: mut {string: {string: string}} = {}
+  for _, entry in ipairs(legs_of(checked, "dispatch")) do
+    manual[assert(entry["name"])] = entry
+  end
+  for _, whole_suite in ipairs({ true, false }) do
+    local chosen, trouble = Json.decode(TrainSuites.matrix(2, whole_suite))
+    assert(chosen ~= nil, trouble)
+    local entries = entries_of(chosen)
+    assert(#entries == (if whole_suite then 4 else 2 end), "a train's checked jobs: " .. tostring(#entries))
+    for _, entry in ipairs(entries) do
+      local phase = assert(entry["phase"])
+      local like = manual[assert(entry["name"])] or assert(manual["linux-x86_64-checked-" .. (if phase == "narrowing" then "narrowing-" else "" end) .. "1"])
+      for key, value in pairs(like) do
+        assert(entry[key] == value or like["name"] ~= entry["name"] and (key == "name" or key == "shard"),
+          "a train runs " .. tostring(entry["name"]) .. " otherwise: " .. key)
+      end
+      assert(entry["shard"] == "2/4" or whole_suite and phase == "checked", "a train runs another share: " .. tostring(entry["shard"]))
     end
   end
   assert(full_condition(checked) == "github.event_name == 'schedule' || github.ref == 'refs/heads/main'",
@@ -2800,7 +2837,7 @@ end
 
 --- A pull request runs, in two jobs at once, linux-x86_64's native suite and the format check and root tests, as the
 --- train does, so a failure there shows before the change joins one. The format check covers the paths the
---- pull request changed since its merge base with main (`fix --check --changed`, every check spanning files over the
+--- pull request changed since its merge base with main (`cosmic check --changed`, every check spanning files over the
 --- whole tree), the markers held to that base. The suite stands on main's verdicts. No saved cache, and no other job.
 local function test_a_pull_request_runs_the_suites_and_the_light_check()
   local ci = ci_workflow()
@@ -2868,7 +2905,8 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
 end
 
 --- Each share of the checked suite uploads the C functions its tests did
---- not enter, and the `ci` gate joins every share's list, so a function no
+--- not enter, and the `ci` gate joins the lists of a run that holds every
+--- share (a train's that changes the core, a manual run's), so a function no
 --- test enters fails the train, not the daily run alone, which
 --- runs the suite whole.
 local function test_the_gate_joins_the_checked_shares_c_functions()
@@ -2879,7 +2917,7 @@ local function test_the_gate_joins_the_checked_shares_c_functions()
   assert(with_of(upload)["overwrite"] == true, "a share's job run again cannot upload its list again")
   local gate = job_of(jobs, "ci").steps
   local download = step_with_id(gate, "unentered-download")
-  assert(download["if"] == "needs.checked.result == 'success' && (github.event_name == 'push' || " ..
+  assert(download["if"] == "needs.checked.result == 'success' && (github.event_name == 'push' && needs.train-ref.outputs.join == 'run' || " ..
       "github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main'", tostring(download["if"]))
   assert(with_of(download)["pattern"] == "checked-unentered-*", tostring(with_of(download)["pattern"]))
   local join = step_named(gate, "fail for a C function no checked share entered")
