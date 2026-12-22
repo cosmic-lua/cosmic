@@ -273,7 +273,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local closed, close_why = session:close()
   if value == nil then
     local why = tostring(flag_or_why):gsub("^mcp: ", "")
-    -- What a refused request ends with ([`McpClient.http`]), whatever its body says.
+    -- A refused request's reason ends with its status ([`McpClient.http`]), in brackets after the server's own words.
     if request.url ~= nil and request.token_env == nil and why:find("HTTP 401%)?$") ~= nil then
       why = why .. "; the server wants a token: put it in a variable and name that with --token-env"
     end

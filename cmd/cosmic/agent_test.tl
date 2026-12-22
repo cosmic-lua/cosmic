@@ -329,12 +329,15 @@ local function test_sessions_are_kept_and_go_on()
   assert(r.code == 0, r.err)
   local kept_apart, _ = Json.to_array(sent(a, 1)["messages"])
   assert(kept_apart ~= nil and #kept_apart == 9, "the fork's turn stays out of the session it copied")
-  -- --new is gone, and its refusal says what a run does without it.
-  for _, sub in ipairs({ "ask", "chat", "rpc", "serve", "resume" }) do
+  -- The refusal of --new says what a run does without it.
+  for _, sub in ipairs({ "ask", "chat", "rpc", "serve" }) do
     local gone = cli({ sub, "--new" }, KEYED, {})
     assert(gone.code == Flags.REFUSED and gone.err:find("no such option: --new; a run starts a fresh session by itself, " ..
         "and --continue goes on with the newest", 1, true) ~= nil, gone.err)
   end
+  local resumed = cli({ "resume", "--new" }, KEYED, {})
+  assert(resumed.code == Flags.REFUSED and resumed.err:find("resume goes on with a session", 1, true) ~= nil,
+    resumed.err)
   -- chat and rpc start a session too, and go on with the newest under --continue.
   for _, sub in ipairs({ "chat", "rpc" }) do
     local line = if sub == "rpc" then '{"type":"prompt","text":"eighth"}' else "eighth" end

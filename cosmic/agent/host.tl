@@ -29,9 +29,9 @@
 --- [`Host.declaration`] shows a whole module's Teal. Beneath it, [`Host.tools`] lists a server's tools, and
 --- [`Host.tool`] calls one with any arguments.
 ---
---- [`Host.modules`] lists the modules a snippet may require, and [`Host.docs`] prints the docs of one, or of a
---- function, as `cosmic docs` does, or a line a function a word finds: both read this binary's docs, with no call to
---- the agent.
+--- [`Host.modules`] lists the modules a snippet may require, and [`Host.docs`] prints a line for each
+--- function of one, a function's docs whole, as `cosmic docs` does, or a line for each function a word finds: both
+--- read this binary's docs, with no call to the agent.
 ---
 --- With commands (--commands), a program runs too, in the snippet's sandbox, with a result a snippet reads as a value:
 --- [`Host.bash`] runs a command and returns its output and how it ended:

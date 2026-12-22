@@ -311,8 +311,8 @@ give values in place of text, and raise where they fail:
 - `Host.output(id)` and `Host.history(query)`: what the sessions
   database keeps (see "sessions" below).
 - [`Host.modules()`] lists the `cosmic.*` modules a program may require,
-  `Host.docs(name)` shows a module, a line for each of its functions, or
-  one function whole, and
+  `Host.docs(name)` shows a module, a line for each of its functions
+  (their names alone, in the largest modules), or one function whole, and
   `Host.docs("walk")` lists a line for each function a word finds,
   across them all.
 
@@ -322,8 +322,8 @@ give values in place of text, and raise where they fail:
   same sandbox, as `{output, ok, code}`.
 
 `cosmic agent prompt` prints what the model reads before your prompt: the
-system prompt, the MCP servers and the text of `run`. It takes
-`--commands`, `--modules` and `--mcp`, as a session does.
+system prompt, the MCP servers and the text of `run` (not the JSON schema
+of its input). It takes `--commands`, `--modules` and `--mcp`, as a session does.
 
 Without `--commands`, the model does with `Host` and cosmic's modules
 what a program would. That covers most work in a repository. To write a

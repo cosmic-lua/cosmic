@@ -210,6 +210,13 @@ local function session_spec(): mut {string: Flags.Option}
   }
 end
 
+--- The options of resume, which starts no session.
+local function resume_spec(): {string: Flags.Option}
+  local spec = session_spec()
+  spec["--new"] = { moved = "resume goes on with a session; `cosmic agent ask` starts a fresh one" }
+  return spec
+end
+
 --- The options of a session that waits for its next prompt: chat's and rpc's.
 local function waiting_spec(): mut {string: Flags.Option}
   local spec = session_spec()
@@ -248,7 +255,7 @@ local command: Flags.Command = {
     ask = { about = "run one prompt to the end: the words, where `-` is standard input, or with none, standard input",
       usage = "[options] [prompt...]", spec = ask_spec },
     chat = { about = "a conversation, a prompt a line, until /exit", spec = waiting_spec() },
-    resume = { about = "finish the turn a run left unfinished", spec = session_spec() },
+    resume = { about = "finish the turn a run left unfinished", spec = resume_spec() },
     rpc = { about = "one session for another program, as JSON lines", spec = waiting_spec() },
     serve = { about = "one session as a web page on this machine", spec = serve_spec() },
     sessions = { about = "the newest sessions in this directory" },

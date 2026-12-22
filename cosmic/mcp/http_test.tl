@@ -102,6 +102,18 @@ local function test_the_client_calls_tools_over_http_with_its_token()
   end)
 end
 
+--- A refusal whose JSON body is no message, or is empty, fails naming its status.
+local function test_a_refusal_that_is_no_message_names_its_status()
+  for _, body in ipairs({ '{"error": "unauthorized"}', "" }) do
+    serving(function(_: HttpServer.Request): HttpServer.Reply
+      return { status = 401, headers = { ["Content-Type"] = "application/json" }, body = body }
+    end, function(url: string)
+      local none, why = Client.http(url, { timeout_ns = WAIT }):tools()
+      assert(none == nil and tostring(why):find("HTTP 401$") ~= nil, tostring(why))
+    end)
+  end
+end
+
 --- A hand-written POST to `url`.
 local function post(url: string, body: string, headers: {string: string}): Http.Body
   local all: mut {string: string} = { ["Content-Type"] = "application/json", Accept = "application/json, text/event-stream" }

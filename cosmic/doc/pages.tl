@@ -263,13 +263,35 @@ function Pages.compact_text(view: View, entry: Entry, most: integer): string?, s
     return declared_in(db, public, entry.module)
   end, entry_module)
   if declared == nil then return nil, trouble end
+  local members, members_trouble = across(view, function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+    return members_of(db, public, entry.module)
+  end, entry_module)
+  if members == nil then return nil, members_trouble end
   local calls: mut {Entry} = {}
   local kinds: mut {string} = {}
+  local named: mut {string: boolean} = {}
   for _, item in ipairs(declared) do
     if is_call(item) then
       calls[#calls + 1] = item
+      named[item.source_symbol] = true
     elseif item.source_symbol:find(".", 1, true) ~= nil then
       kinds[#kinds + 1] = item.source_symbol
+      named[item.source_symbol] = true
+    end
+  end
+  -- The module's own record hands out the rest: a call `declared_in` leaves out (a generic one, or any of a record
+  -- the module returns a value of, as cosmic.shape does), and a type declared at the module's top (`type File = File`).
+  for _, member in ipairs(members) do
+    local name = member.source_symbol
+    local handed, handed_trouble = used_as(view, member)
+    if handed == nil and handed_trouble ~= "" then return nil, handed_trouble end
+    local own = (handed or member.symbol):find(".", 1, true) == nil
+    if member.kind == "field" and own and named[name] ~= true then
+      if member.signature:match("^[%w_]+: function[<%(]") ~= nil then
+        calls[#calls + 1] = member
+      elseif member.signature:match("^type ") ~= nil then
+        kinds[#kinds + 1] = name
+      end
     end
   end
   local first = calls[1]

@@ -877,7 +877,7 @@ function Search.shape(item: Entry): string
     return item.signature
   end
   if item.kind == "field" then
-    local rest = item.signature:match("^[%w_]+: function(%(.*)$")
+    local rest = item.signature:match("^[%w_]+: function([<%(].*)$")
     if rest ~= nil then return "function " .. item.source_symbol .. rest end
   end
   return item.kind .. " " .. item.source_symbol

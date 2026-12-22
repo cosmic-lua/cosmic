@@ -1229,6 +1229,11 @@ local function test_a_compact_page_fits_the_bytes_asked(dir: string)
     ["lib/kinds.tl"] = source("--- Kinds of thing.", "---", "--- More of them.", "", "local record Kinds", "  record One",
       "    x: integer", "  end", "end", "", "--- Makes one.", "function Kinds.make(x: integer): Kinds.One",
       "  return { x = x }", "end", "", "return Kinds"),
+    ["lib/top.tl"] = source("--- Typed.", "", "local record Held", "  y: integer", "end", "", "local record Top",
+      "  type Held = Held", "  record Spec<T>", "    make: function(): T", "  end",
+      "  --- Takes one.", "  into: function<T>(x: T): T", "  --- Names one.", "  name: function(): string", "end", "",
+      "local function into<T>(x: T): T", "  return x", "end", "",
+      "local exported: Top = { into = into, name = function(): string return \"n\" end }", "return exported"),
   }))
   local whole = compact(db, "cosmic.fs", 4000)
   assert(whole:find("cosmic.fs (cosmic/fs.tl)\nFiles and directories.\n", 1, true) == 1, whole)
@@ -1241,6 +1246,11 @@ local function test_a_compact_page_fits_the_bytes_asked(dir: string)
   local kinds = compact(db, "lib.kinds", 4000)
   assert(kinds:find("\ntypes: Kinds.One\n", 1, true) ~= nil and
       kinds:find("More of them", 1, true) == nil, kinds)
+  -- A module that returns a value of its record gives the record's calls, a generic one too, and every type.
+  local top = compact(db, "lib.top", 4000)
+  assert(top:find("\nTop.into<T>(x: T): T -- Takes one.\nTop.name(): string -- Names one.\n", 1, true) ~= nil, top)
+  assert(top:find("Spec.make", 1, true) == nil and top:find("\ntypes: ", 1, true) ~= nil and
+      top:find("Top.Spec", 1, true) ~= nil and top:find("Top.Held", 1, true) ~= nil, top)
   for _, query in ipairs({ "Fs.read", "lib.bare", "unheardword" }) do
     assert(Doc.compact(view({ db }), query, 4000) == false, query)
   end

@@ -44,7 +44,7 @@ from the error.
    first. A program that it refuses does not run, and the exit status
    is 4.
 3. Read every line of the refusal. Each gives a place, a rule and a fix,
-   and ends with a code, such as `nil_not_allowed`. `cosmic docs
+   and has a code in brackets, such as `(nil_not_allowed)`. `cosmic docs
    nil_not_allowed` explains that code.
 4. Fix the cause, and run it again.
 
