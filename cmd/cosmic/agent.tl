@@ -646,7 +646,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     budget = b
   end
   local forge, forge_why = AgentGithub.from(r.io.env)
-  if forge == nil then return nil, { why = tostring(forge_why), code = bare.refused } end
+  if forge == nil then return nil, { why = tostring(forge_why), code = bare.undone } end
   local github = if forge ~= false then forge else nil end
   local here = cwd(r)
   local fork = got.set["--fork"] == true
@@ -715,7 +715,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     end
   end
   local room, room_why = Attachment.fits_session(held, items)
-  if not room then return refused(room_why) end
+  if not room then return refused(room_why, bare.undone) end
   local model, sign, base = chosen.model, chosen.sign, chosen.base
   -- The policy and the MCP servers before a new session's row, so a refused one leaves none.
   local policy, policy_why = policy_of(r, got, here)
@@ -1324,7 +1324,7 @@ local function prompt(r: Run, got: Flags.Parsed): integer
   local forge, forge_why = AgentGithub.from(r.io.env)
   if forge == nil then
     r.complain("prompt: " .. tostring(forge_why))
-    return bare.refused
+    return bare.undone
   end
   local servers, servers_why = mcp_servers(r, got)
   if servers == nil then
