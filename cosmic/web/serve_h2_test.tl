@@ -3,20 +3,15 @@
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
-local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
 local Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
 local Web = require("cosmic.web")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
-
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
 
 local function test_a_web_app_answers_a_request_over_tls_with_alpn_h2()
   local seen: mut {string} = {}
@@ -28,13 +23,13 @@ local function test_a_web_app_answers_a_request_over_tls_with_alpn_h2()
       return Web.json({ said = req:text() or "" })
     end),
   } }
-  local pair: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
+  local pair: Tls.Pair = TlsFixture.pair("a")
   assert(Web.serve(app, {
     listeners = { Net.tcp("127.0.0.1", 0) },
     tls = Tls.certs(Tls.static({ pair }), { alpn = { "h2", "http/1.1" } }),
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local ok, trouble: boolean, any = pcall(function()
-        local tls = assert(Tls.client({ roots = "none", ca = fixture("ca.pem"), alpn = { "h2" } }))
+        local tls = assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem"), alpn = { "h2" } }))
         local conn = assert(Net.connect(Array.at(addresses, 1), { tls = tls, server_name = "localhost",
           timeout_ns = Clock.seconds(10) }))
         assert(assert(conn:tls()).alpn == "h2")

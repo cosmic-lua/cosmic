@@ -7,28 +7,23 @@
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
-local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" }, { calls = "fork" } } }
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
-local A <const>: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
-local B <const>: Tls.Pair = { cert = fixture("b.pem"), key = fixture("b.key") }
+local A <const>: Tls.Pair = TlsFixture.pair("a")
+local B <const>: Tls.Pair = TlsFixture.pair("b")
 
 --- A client that trusts testdata/tls's CA alone, with `opts` besides.
 local function trusting(opts?: Tls.ClientOptions): Tls.Client
   local o: Tls.ClientOptions = opts or {}
   return (assert(Tls.client({
-    roots = "none", ca = fixture("ca.pem"), alpn = o.alpn, pin = o.pin, verify = o.verify,
+    roots = "none", ca = TlsFixture.read("ca.pem"), alpn = o.alpn, pin = o.pin, verify = o.verify,
     identity = o.identity,
   })))
 end
@@ -126,7 +121,7 @@ end
 local function test_a_chain_to_no_trusted_root_is_refused()
   served(A, function(port: integer)
     -- b.pem signed a.pem no more than any root did.
-    local client = assert(Tls.client({ roots = "none", ca = fixture("b.pem") }))
+    local client = assert(Tls.client({ roots = "none", ca = TlsFixture.read("b.pem") }))
     local none, why = Net.connect(Net.tcp("127.0.0.1", port), { tls = client, server_name = "localhost" })
     assert(none == nil and tostring(why):find("^127%.0%.0%.1:%d+: tls: the peer's certificate is not trusted: ") ~= nil and
         tostring(why):find("not correctly signed", 1, true) ~= nil and tostring(why):find("opts.roots", 1, true) ~= nil, why)
