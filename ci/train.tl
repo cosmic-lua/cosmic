@@ -28,10 +28,11 @@
 ---   requests are suspects no more;
 --- - one whose run is going is left to it;
 --- - one whose run failed for the first time has its failed jobs run again,
----   but for one with a file the compiler refused: that is taken apart at
----   once, since the same tree is refused again, and main, which passed, holds
----   none. A break that keeps the boot's own code from loading says no such
----   thing, and is run again;
+---   but for one that most likely fails again. A file the compiler refused has the train
+---   taken apart at once, since the same tree is refused again, and main, which
+---   passed, holds none. A break that keeps the boot's own code from loading says
+---   no such thing, and is run again. Where tests alone failed, and
+---   each of them in two jobs, the first failure counts as the second;
 --- - one that passed moves main (never forced: git refuses it where main
 ---   moved), unless one of its pull requests was closed, pushed to or
 ---   made a draft since: then the train is dropped, and built again;
@@ -1100,6 +1101,34 @@ local function answered(job: PrereleaseSweep.FailedJob): boolean
   return #tests_of(job) > 0
 end
 
+--- Whether the jobs `failed` would most likely fail again: each but the gate failed in tests alone, all of which
+--- another, on a machine of its own, failed too. Whatever one job alone says, or a job that says nothing, may be a
+--- flake or a lost runner, which would hide that main fails the rest as well ([`fault_of`]).
+local function fails_again(failed: PrereleaseSweep.Failed): boolean
+  local jobs_of: mut {string:integer} = {}
+  local found: mut {{string:boolean}} = {}
+  for _, job in ipairs(failed.jobs) do
+    if job.name ~= GATE then
+      local tests: mut {string:boolean} = {}
+      for _, line in ipairs(tests_of(job)) do
+        if line:find("^test: FAIL  %S+ test_") == nil then return false end
+        tests[test_named(line)] = true
+      end
+      if next(tests) == nil then return false end
+      for test in pairs(tests) do
+        jobs_of[test] = (jobs_of[test] or 0) + 1
+      end
+      found[#found + 1] = tests
+    end
+  end
+  for _, tests in ipairs(found) do
+    for test in pairs(tests) do
+      if jobs_of[test] == 1 then return false end
+    end
+  end
+  return #found > 0
+end
+
 --- Whose fault a failure is.
 local enum Fault
   "main"
@@ -1389,7 +1418,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   if failed.unbuilt then
     return { over = true, said = name .. " does not build: " .. took_apart(c, name, members, run, pulls, share, "", aboard) }
   end
-  if run.run_attempt == 1 and ran_again(c, run) then
+  if run.run_attempt == 1 and not fails_again(failed) and ran_again(c, run) then
     return { over = false, said = name .. " failed its first attempt: its failed jobs run again" }
   end
   local again = widened(share, failed)

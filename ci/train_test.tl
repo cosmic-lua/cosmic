@@ -632,6 +632,64 @@ local function test_one_pushed_to_since_is_no_suspect()
   end
 end
 
+--- Where another job failed each test that one did, none runs
+--- again: a train is taken apart at once, and a lone pull request waits for main
+--- alone. The gate's word, what is no test and what one job alone says are no such proof.
+local function test_a_test_two_jobs_fail_is_not_run_again()
+  local c <const> = "test: FAIL  a.b_test test_c: no"
+  local late <const> = "test: FAIL  a.b_test test_c: after 12 ms"
+  local lost <const>: {string} = {}
+  local record Case
+    --- What linux-x86_64 says, then each other failed job, by its name.
+    says: {string}
+    others: {string:{string}}
+    again: boolean
+  end
+  local cases: {Case} = {
+    { says = { c }, others = { ["linux-aarch64"] = { late }, ci = lost }, again = false },
+    { says = { c }, others = { ["linux-x86_64-checked-2of4"] = { late } }, again = false },
+    { says = { c, "test: FAIL  a.d_test test_e: no" }, others = { ["linux-aarch64"] = { c }, ["alpine-x86_64"] = { "test: FAIL  a.d_test test_e: no" } }, again = false },
+    -- A flake of one job alone would hide it too.
+    { says = { c }, others = { ["linux-aarch64"] = { "test: FAIL  a.d_test test_e: no", c } }, again = true },
+    { says = { c }, others = { ["linux-aarch64"] = { "error: no", c } }, again = true },
+    { says = { c }, others = { ["linux-aarch64"] = { "test: FAIL  a.b_test test_cc: no" } }, again = true },
+    { says = { c }, others = { ["linux-aarch64"] = { "test: FAIL  a.d_test test_c: no" } }, again = true },
+    { says = { c }, others = { ci = { c } }, again = true },
+    { says = { c, late }, others = {}, again = true },
+    { says = { "test: FAIL  a.b_test: no such module" }, others = { ["linux-aarch64"] = { "test: FAIL  a.b_test: no such module" } }, again = true },
+    { says = { c }, others = { ["linux-aarch64"] = lost }, again = true },
+    -- A third that lost its runner would hide that main fails the test too.
+    { says = { c }, others = { ["linux-aarch64"] = { c }, ["alpine-x86_64"] = lost }, again = true },
+  }
+  for i, case in ipairs(cases) do
+    for _, members in ipairs({ { 1, 2 }, { 1 } }) do
+      local w = world()
+      open(w, members)
+      train(w, members, "completed", "failure", 1)
+      local jobs: mut {string} = {}
+      local function job(name: string, says: {string})
+        local id = tostring(8 + #jobs)
+        jobs[#jobs + 1] = '{"id":' .. id .. ',"name":"' .. name .. '","conclusion":"failure"}'
+        local notes: mut {string} = {}
+        for _, message in ipairs(says) do
+          notes[#notes + 1] = '{"annotation_level":"failure","message":"' .. message .. '"}'
+        end
+        w.get["check-runs/" .. id .. "/annotations?per_page=100"] = "[" .. table.concat(notes, ",") .. "]"
+      end
+      job("linux-x86_64", case.says)
+      for name, says in pairs(case.others) do
+        job(name, says)
+      end
+      w.get["actions/runs/3/jobs?filter=latest&per_page=100"] = '{"jobs":[' .. table.concat(jobs, ",") .. "]}"
+      local said = step(w)
+      local where = "case " .. tostring(i) .. ": " .. said
+      assert((at(w.api, "POST actions/runs/3/rerun-failed-jobs") ~= nil) == case.again, where)
+      local next_step = if #members == 1 then "train/main-77-1 runs main alone first" else "suspects (2)" end
+      assert((said:find(next_step, 1, true) ~= nil) == not case.again, where)
+    end
+  end
+end
+
 --- A failed job `id` named `name` of run `run`, whose annotations are `messages`.
 local function failed_job(w: World, run: integer, id: integer, name: string, messages: {string}, title?: string)
   -- The gate fails with any other.
