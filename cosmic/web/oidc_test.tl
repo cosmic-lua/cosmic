@@ -142,7 +142,8 @@ local function fetch_of(p: Provider): Web.OidcFetch
     if url == ISSUER .. "/token" and method == "POST" then
       local hold = p.hold
       if hold ~= nil then local _, _ = hold:wait() end
-      local form = assert(Url.decode_query(opts.body or ""))
+      local given = opts.body
+      local form = assert(Url.decode_query(if given is string then given else "" end))
       local seen: mut {string: string} = {}
       for _, pair in ipairs(form.pairs) do
         seen[pair.name] = pair.value
