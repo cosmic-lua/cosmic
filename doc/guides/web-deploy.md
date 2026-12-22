@@ -254,11 +254,11 @@ end
 ## running it
 
 `cosmic build` prints the path of the program it wrote,
-`~/.cache/cosmic/trees/<key>/bin/hello`. `--out` also copies it to a
+`~/.cache/cosmic/trees/<key>/bin/hello`. `-o` also copies it to a
 directory of your choice, under its own name:
 
 ```text
-cosmic build --out dist
+cosmic build -o dist
 export HELLO_KEYS=$(cosmic -e 'print(require("cosmic.web.secret").generate())')
 HELLO_LISTEN=127.0.0.1:8080 ./dist/hello
 ```

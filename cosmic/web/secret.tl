@@ -79,8 +79,9 @@ end
 --- The keys in `text`, a comma-separated list, newest first, spaces
 --- around an entry trimmed. Nil and a Failure when `text` holds an empty entry,
 --- more than 5 keys, or a key [`Secret.check`] refuses; `name` (the
---- variable it was read from) is put in the reason. An empty `text` is a
---- variable that is not set, so `env["KEYS"] or ""` may be passed as it is.
+--- variable it was read from) is put in the reason. A `text` of nothing
+--- or of spaces is refused as not set or empty, so `env["KEYS"] or ""` may
+--- be passed as it is.
 --- @param text string The list
 --- @param name string | nil Where it came from, for the reason
 --- @return {string} | nil The keys
@@ -89,7 +90,7 @@ function Secret.parse_keys(text: string, name?: string): ({string}) | (nil, Fail
   local where = name or "the key list"
   if String.trim(text) == "" then
     return nil, Failure.new(("secret: %s is %s; a signing key is required (%s)"):
-        format(where, if name ~= nil then "not set" else "empty" end, MAKE_ONE))
+        format(where, if name ~= nil then "not set, or empty" else "empty" end, MAKE_ONE))
   end
   local keys: mut {string} = {}
   for piece in (text .. ","):gmatch("([^,]*),") do

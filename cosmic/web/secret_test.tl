@@ -82,8 +82,7 @@ local function test_parse_keys_of_nothing_says_the_variable_is_not_set()
   assert(keys == nil and tostring(why):find("the key list is empty", 1, true) ~= nil, tostring(why))
 end
 
---- An operator reads the refusal, so it holds a command to run, and the
---- command makes a key that passes.
+--- An operator reads the refusal, so it holds a command to run.
 local function test_a_refusal_names_a_command_that_makes_a_key()
   local _, unset = Secret.parse_keys("", "KEYS")
   local _, short = Secret.check("short")
