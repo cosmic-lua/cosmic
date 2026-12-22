@@ -282,7 +282,7 @@ function standalone.code(file: string, source: string, variables?: {string:strin
   if code == nil then
     -- What the checker reads besides the file is the declarations of the standard library (and for `own` the tool's
     -- modules), which the tool carries, read only for a file the cache does not hold. So is the checker itself: a
-    -- cached run loads none of its hundred modules (internal/build/standalone_test.tl holds it to that).
+    -- cached run loads none of its hundred modules (cmd/cosmic/standalone_cache_tool_test.tl holds it to that).
     local made, trouble = checked(file, source, own == true, strict == true)
     if made == nil then
       return nil, trouble
