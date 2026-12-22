@@ -269,6 +269,29 @@ local function test_a_change_sees_what_another_run_logged_and_closed()
   assert(db:close())
 end
 
+--- relink leaves an item that another run relinked or closed, and refuses a file that holds another item.
+local function test_relink_leaves_what_another_run_changed()
+  local db, dir = a_db()
+  local base = an_entry("agent-moved", "An idea that tracks a TODO in a file.")
+  assert(assert(Todos.add(db, dir, { kind = base.kind, title = base.title, area = base.area, source_thread = "t",
+    what = base.what, why = base.why, cost = "", evidence = "", fix = "", check_how = base.check_how, notes = "",
+    code_ref = "build/x.tl#1" }, nil)).id ~= nil)
+  local other = assert(Todos.open(dir))
+  assert(assert(Todos.relink(other, dir, "agent-moved", "build/x.tl#1", "build/x.tl#2")) == 1)
+  assert(assert(Todos.relink(db, dir, "agent-moved", "build/x.tl#1", "build/x.tl#3")) == 0)
+  assert(assert(Todos.find(db, "agent-moved"))[1]!.code_ref == "build/x.tl#2")
+  assert(stamped(other, dir, "agent-moved", "dropped", "no use") == 1)
+  assert(other:close())
+  assert(assert(Todos.relink(db, dir, "agent-moved", "build/x.tl#2", "build/x.tl#3")) == 0)
+  assert(assert(Todos.find(db, "agent-moved"))[1]!.code_ref == "build/x.tl#2")
+  local path = Todos.items(dir) .. "/agent-moved.json"
+  local renamed = assert(Fs.read(path)):gsub("agent%-moved", "agent-other")
+  assert(Fs.write(path, renamed))
+  local moved, why = Todos.relink(db, dir, "agent-moved", "build/x.tl#2", "build/x.tl#3")
+  assert(moved == nil and tostring(why):find("it holds the item agent-other", 1, true) ~= nil, tostring(why))
+  assert(db:close())
+end
+
 local function test_relink_moves_the_check_that_promote_wrote()
   local db, dir = a_db()
   local base = an_entry("agent-promoted", "An idea that tracks a TODO in a file.")

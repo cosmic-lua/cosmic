@@ -418,9 +418,10 @@ local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relin
           log:complain(tostring(moved_why))
           return Flags.FAILED
         end
-        tracked[at_row.key] = true
-        claimed[at_row.key] = true
+        -- 0: another run closed the item or gave it another TODO, so none holds this one.
         if moved > 0 then
+          tracked[at_row.key] = true
+          claimed[at_row.key] = true
           print(todo.title .. " [" .. state .. "]: relinked " .. key .. " to " .. at_row.key .. " at line " .. tostring(at_row.line))
         end
       elseif live and at.state ~= "present" then
