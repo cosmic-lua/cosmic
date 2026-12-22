@@ -42,8 +42,8 @@ local record symbol_index
   --- [`alias_members.value_record`]); these only of rows shown. Of
   --- every row, a record, interface, enum or `type X = Y` by module and
   --- source symbol (`types`) and, exported, by module and symbol
-  --- (`exported`), and a field or value by module and the source symbol
-  --- it is declared under (`under`); and the module each module binds
+  --- (`exported`), and a field, value or type by module and the source
+  --- symbol it is declared under (`under`); and the module each module binds
   --- each name to, by module and name (`bound`, [`symbol_index.add_bound`]).
   record Index
     modules: mut {string: boolean}
@@ -113,7 +113,8 @@ function symbol_index.add(index: symbol_index.Index, row: symbol_index.Row)
     if row.exported then keep_first(index.exported, module .. "\n" .. symbol, row) end -- checked: view_as_mut
   end
   local parent, last = source:match("^(.*)%.([^.]*)$")
-  if parent ~= nil and last ~= nil and (row.kind == "field" or row.kind == "value") and last:sub(1, 1) ~= "_" then
+  if parent ~= nil and last ~= nil and (row.kind == "field" or row.kind == "value" or alias_members.is_type(row)) and
+      last:sub(1, 1) ~= "_" then
     put(index.under, module .. "\n" .. parent, row) -- checked: view_as_mut
   end
   if not row.shown then
@@ -186,7 +187,7 @@ local function symbols(rows: {symbol_index.Row}): {link_resolve.Symbol}
   return out
 end
 
---- The fields and values declared directly under `target`, less any
+--- The fields, values and types declared directly under `target`, less any
 --- named `_...`, as [`cosmic.doc`] reads them: those of the first
 --- database that declares any, in its order.
 local function members_under(index: symbol_index.Index, target: symbol_index.Row): {symbol_index.Row}
@@ -220,10 +221,10 @@ local function source_of(index: symbol_index.Index): alias_members.Source<symbol
       return members_under(index, target), ""
     end,
     as_member = function(owner: symbol_index.Row, member: symbol_index.Row,
-                         name: string): symbol_index.Row
+                         name: string, alias?: string): symbol_index.Row
       return { module = owner.module, symbol = owner.symbol .. "." .. name,
-        source_symbol = owner.source_symbol .. "." .. name, kind = member.kind,
-        signature = member.signature, exported = true, file = member.file, shown = true,
+        source_symbol = owner.source_symbol .. "." .. name, kind = if alias ~= nil then "field" else member.kind end,
+        signature = alias or member.signature, exported = true, file = member.file, shown = true,
         database = member.database, id = member.id }
     end,
   }

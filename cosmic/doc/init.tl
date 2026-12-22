@@ -508,10 +508,10 @@ end
 
 -- Doc.exact, its failure in words.
 local function exact_text(view: View, query: string): {Entry}?, string
-  if query:match("^%l[%w_]*$") ~= nil then
+  if query:match("^%l[%w_%-]*$") ~= nil then
     local modules, modules_trouble = across(view,
-      function(db: Sqlite.Handle, _: boolean): {Entry}?, string
-        return modules_ending(db, query)
+      function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+        return modules_ending(db, public, query)
       end, entry_module)
     if modules == nil then
       return nil, modules_trouble

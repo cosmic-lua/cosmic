@@ -3,6 +3,7 @@
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local alias_members = require("internal.cosmic.alias_members")
+local link_text = require("internal.cosmic.link_text")
 local symbols = require("internal.cosmic.symbols")
 local Types = require("cosmic.doc.types")
 local Examples = require("cosmic.doc.examples")
@@ -134,7 +135,7 @@ function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}
       " ORDER BY module, symbol, path, anchor, from_file, line, column",
     { text(query), text(path), text(anchor or ""),
       { integer = if public then 1 else 0 end },
-      { integer = if query:match("^%l[%w_]*$") ~= nil then 1 else 0 end } })
+      { integer = if query:match("^%l[%w_%-]*$") ~= nil then 1 else 0 end } })
   if link_rows == nil then
     return nil, tostring(link_trouble)
   end
@@ -158,7 +159,7 @@ function Usage.unused_of(db: Sqlite.Handle, public: boolean): {Unused}?, string
       "EXISTS (SELECT 1 FROM uses u WHERE u.module = d.module AND u.symbol = d.symbol AND " ..
       "u.from_module GLOB '*_test') " ..
       "FROM docs d WHERE d.exported = 1 AND d.kind = 'function' AND d.symbol <> 'main' " ..
-      "AND d.text NOT GLOB '@entry ?*' AND d.text NOT GLOB ('*' || char(10) || '@entry ?*') " ..
+      "AND NOT " .. link_text.tagged_sql("d.text") .. " " ..
       "AND d.module NOT GLOB '*_test' AND NOT EXISTS (SELECT 1 FROM uses u WHERE u.module = d.module AND " ..
       "u.symbol = d.symbol AND u.from_file <> d.file AND u.from_module NOT GLOB '*_test') " ..
       "ORDER BY d.file, d.line", {})

@@ -1951,18 +1951,37 @@ local function test_a_built_program_answers_help_and_docs_from_the_documentation
 end
 
 --- A type a public module aliases from a module the project keeps to
---- itself is carried with its own members, and so is a nested type an
---- alias names (`items.Crate.Lid`). The rest of that module is not,
---- including a type nested in an aliased one, which no page lists:
---- the alias's page lists them, built or run from its source, though no
---- query finds them on their own.
+--- itself is carried with all declared under it, and so is a nested type an
+--- alias names (`items.Crate.Lid`) and a class the module hands out through
+--- its record (`items.Pot`). The rest of that module is not. The alias's
+--- page lists them, built or run from its source, a type nested in the
+--- aliased one has a page of its own under the alias, and no query finds
+--- them by the private module's names.
 local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names(tmp: string)
   write_till(tmp)
   assert(Fs.write(tmp .. "/cmd/till/main.tl", 'local _shop = require("shop")\n' .. till_main))
   assert(Fs.mkdirs(tmp .. "/shop"))
   assert(Fs.write(tmp .. "/shop/items.tl", table.concat({
     "--- Items, which only the shop reads, sequestered.",
+    "",
+    "--- A pot, which the shop sells by the lid.",
+    "local class Pot",
+    "  --- Its name, as the potter wrote it.",
+    "  name: string",
+    "",
+    "  --- Lifts the lid off the pot.",
+    "  function open(self): string",
+    "    return self.name",
+    "  end",
+    "",
+    "  --- Names the pot on a label.",
+    "  function __tostring(self): string",
+    "    return self.name",
+    "  end",
+    "end",
+    "",
     "local record items",
+    "  type Pot = Pot",
     "  --- An item on a shelf.",
     "  record Item",
     "    --- Its label, as the shelf shows it.",
@@ -1971,6 +1990,10 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "    record Tag",
     "      --- The tag's name, as a till prints it.",
     "      name: string",
+    "      --- A tag's ink.",
+    "      enum Ink",
+    "        \"red\"",
+    "      end",
     "    end",
     "  end",
     "  --- A crate, which no alias names, though one names its lid.",
@@ -2006,6 +2029,8 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "  type Item = items.Item",
     "  --- A lid the shop sells.",
     "  type Lid = items.Crate.Lid",
+    "  --- A pot the shop sells.",
+    "  type Pot = items.Pot",
     "end",
     "",
     "--- The first item.",
@@ -2026,8 +2051,10 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     out[#out + 1] = row:text(1)
   end
   local rows = table.concat(out, ", ")
-  assert(rows == "shop.items Item, shop.items Item.label, shop.items Crate.Lid, shop.items Crate.Lid.height",
-    "the aliased types and their own members alone: " .. rows)
+  assert(rows == "shop.items Pot, shop.items Pot.name, shop.items Pot.__tostring, shop.items Pot:open, shop.items Pot, " ..
+      "shop.items Item, shop.items Item.label, shop.items Item.Tag, shop.items Item.Tag.name, " ..
+      "shop.items Item.Tag.Ink, shop.items Item.Tag.Ink.red, shop.items Crate.Lid, shop.items Crate.Lid.height",
+    "the aliased types and what is declared under them alone: " .. rows)
   -- Built or run from its source, the alias's page lists the member, and nothing finds those rows on their own.
   local function answer(words: {string}, sourced: boolean): integer, string, string
     if not sourced then
@@ -2044,9 +2071,20 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
   for _, sourced in ipairs({ false, true }) do
     local code, stdout, stderr = answer({ "docs", "shop.Item" }, sourced)
     assert(code == 0 and stdout:find("as the shelf shows it", 1, true) ~= nil, stdout .. stderr)
+    assert(stdout:find("  types:\n    record Tag -- A tag on an item.", 1, true) ~= nil, stdout)
+    for query, says in pairs({ ["Item.label"] = "as the shelf shows it", ["shop.Item.Tag"] = "as a till prints it", ["shop.Item.Tag.name"] = "as a till prints it",
+        ["shop.Item.Tag.Ink"] = "\"red\"", ["shop.Item.Tag.Ink.red"] = "\"red\"", ["shop.Pot.__tostring"] = "on a label",
+        ["shop.Pot"] = "as the potter wrote it", ["shop.Pot.open"] = "Lifts the lid" }) do
+      local found_code, found, found_err = answer({ "docs", query }, sourced)
+      assert(found_code == 0 and found:find("No exact", 1, true) == nil and found:find(says, 1, true) ~= nil,
+        query .. ": " .. found .. found_err)
+    end
+    local _, pot, _ = answer({ "docs", "shop.Pot" }, sourced)
+    assert(pot:find("  methods:\n    open(): string -- Lifts the lid off the pot.", 1, true) ~= nil and
+        pot:find("  metamethods:\n    function __tostring(self): string -- Names the pot on a label.", 1, true) ~= nil, pot)
     local lid_code, lid, lid_err = answer({ "docs", "shop.Lid" }, sourced)
     assert(lid_code == 0 and lid:find("stands off the crate", 1, true) ~= nil, lid .. lid_err)
-    for _, query in ipairs({ "Item.label", "sequestered", "shelf", "depth" }) do
+    for _, query in ipairs({ "Crate.depth", "sequestered", "shelf", "depth" }) do
       local missed, said, _ = answer({ "docs", query }, sourced)
       assert(missed == 2, query .. ": " .. said)
     end

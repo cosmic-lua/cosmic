@@ -51,30 +51,29 @@ function symbols.alias_signature(signature: string): string
 end
 
 --- The condition under which the doc row `d` (an alias of `docs`) is a
---- nested type of its module ([`sqlite.Handle`]), or a member of one
---- ([`Handle.exec`]), that the signature `a.signature` names after
---- `a.name`, the name the declaring module binds `d`'s module to: the
---- type itself, or a member directly under it, as a page of the alias
---- lists them. `d.symbol` is not ''. A method has no row here: a class,
---- which alone has methods, is never nested in another type.
+--- type of its module ([`sqlite.Handle`], or a class the module's record
+--- hands out as `type Pot = Pot`), or is declared under one at any depth
+--- ([`Handle.exec`], a method `Pot:open`, a nested type and its fields),
+--- that the signature `a.signature` names after `a.name`, the name the
+--- declaring module binds `d`'s module to: what the alias's page lists,
+--- and the pages of the types nested in it. `d.symbol` is not ''.
 function symbols.reached_by_alias(d: string, a: string): string
   local function names(path: string): string
     return "(" .. a .. ".signature GLOB '*[ ,]' || " .. a .. ".name || '.' || " .. path .. " OR " ..
       a .. ".signature GLOB '*[ ,]' || " .. a .. ".name || '.' || " .. path .. " || ',*')"
   end
   local typed = d .. ".kind IN ('record', 'interface', 'enum')"
-  -- A member's parent path (`Crate.Lid` of `Crate.Lid.height`) is its symbol less the last name: SQLite has no
-  -- search from the end, so each prefix at a dot is made, and the one with a single name left after it taken.
-  local parent = "EXISTS (WITH RECURSIVE prefix(head, rest) AS (" ..
-    "SELECT substr(" .. d .. ".symbol, 1, instr(" .. d .. ".symbol, '.') - 1), " ..
-    "substr(" .. d .. ".symbol, instr(" .. d .. ".symbol, '.') + 1) " ..
+  -- The row's own path and each path it is under: `Crate`, `Crate.Lid` and `Crate.Lid.height` of the last.
+  local dotted = "replace(" .. d .. ".symbol, ':', '.') || '.'"
+  local within = "EXISTS (WITH RECURSIVE prefix(head, rest) AS (" ..
+    "SELECT substr(" .. dotted .. ", 1, instr(" .. dotted .. ", '.') - 1), " ..
+    "substr(" .. dotted .. ", instr(" .. dotted .. ", '.') + 1) " ..
     "UNION ALL SELECT head || '.' || substr(rest, 1, instr(rest, '.') - 1), " ..
-    "substr(rest, instr(rest, '.') + 1) FROM prefix WHERE instr(rest, '.') > 0) " ..
-    "SELECT 1 FROM prefix WHERE instr(rest, '.') = 0 AND " .. names("head") .. ")"
+    "substr(rest, instr(rest, '.') + 1) FROM prefix WHERE rest <> '') " ..
+    "SELECT 1 FROM prefix WHERE " .. names("head") .. ")"
   return "((" .. typed .. " AND instr(" .. d .. ".source_symbol, '.') > 0 AND " ..
     names("substr(" .. d .. ".source_symbol, instr(" .. d .. ".source_symbol, '.') + 1)") .. ") OR " ..
-    "(" .. d .. ".kind IN ('field', 'value', 'metamethod') AND instr(" .. d .. ".symbol, '.') > 0 AND " ..
-    parent .. "))"
+    "((" .. typed .. " OR " .. d .. ".kind IN ('field', 'value', 'method', 'metamethod')) AND " .. within .. "))"
 end
 
 --- Whether a module is a page of one of the `cosmic` tool's verbs
@@ -160,9 +159,12 @@ end
 --- hide the one that does -- and a guide by its own row. Which database
 --- owns a module is the first of a lookup's that covers it, for
 --- `cosmic docs`, `cosmic fix` and the index of links alike.
+--- `EXISTS` looks each declaration up in the docs: `IN` looked each module of the docs up among the declarations,
+--- whose sources, on pages of their own, were read for every one.
 function symbols.owned_modules(qualifier: string): string
   return "SELECT path FROM " .. qualifier .. "modules UNION SELECT path FROM " ..
-    qualifier .. "decls WHERE path IN (SELECT module FROM " .. qualifier .. "docs) " ..
+    qualifier .. "decls WHERE EXISTS (SELECT 1 FROM " .. qualifier .. "docs d WHERE d.module = " ..
+    qualifier .. "decls.path) " ..
     "UNION SELECT module FROM " .. qualifier .. "docs " ..
     "WHERE symbol = '' AND module GLOB 'doc.guides.*' ORDER BY 1"
 end
@@ -239,7 +241,8 @@ local function ends_in(name: string, last: string): string
 end
 
 --- `?1` with a method's `:` spelled `.`, as a member path is kept:
---- `Box:grow` names the member `Box.grow`.
+--- `Box:grow` names the member `Box.grow`, and `Box.grow` the method
+--- `Box:grow`.
 local DOTTED <const> = "replace(?1, ':', '.')"
 
 --- The condition under which `alias` (a row of `docs`) names `?1`
@@ -256,10 +259,9 @@ function symbols.named_where(alias: string): string
   local candidates = "(" .. symbols.last_name(alias .. ".symbol") .. " = " ..
     symbols.last_name(DOTTED) .. " OR " .. alias .. ".source_symbol = ?1 OR " ..
     alias .. ".module = ?1)"
-  return "((" .. alias .. ".symbol = ?1 OR " .. alias .. ".source_symbol = ?1 OR " ..
-    ends_in(alias .. ".symbol", "?1") .. " OR " ..
-    alias .. ".symbol = " .. DOTTED .. " OR " ..
-    ends_in(alias .. ".symbol", DOTTED) .. " OR " ..
+  local dotted = "replace(" .. alias .. ".symbol, ':', '.')"
+  return "((" .. alias .. ".source_symbol = ?1 OR " .. dotted .. " = " .. DOTTED .. " OR " ..
+    ends_in(dotted, DOTTED) .. " OR " ..
     "(" .. alias .. ".symbol = '' AND " .. alias .. ".module = ?1)) AND " .. candidates .. ")"
 end
 
@@ -309,9 +311,13 @@ function symbols.used_where(alias: string): string
     "'.' || lower(" .. record .. ") OR lower(" .. module .. ") = lower(" .. record .. ") OR " ..
     "EXISTS (SELECT 1 FROM docs r WHERE r.module = " .. module .. " AND r.symbol = " ..
     record .. " AND r.kind = 'record'))"
-  return "(" .. symbol .. " = " .. DOTTED .. " OR " .. ends_in(symbol, DOTTED) .. " OR " ..
+  -- Each way below shares `?1`'s last name with the symbol: asked first, it settles most rows alone, at a
+  -- quarter of the cost of the rest.
+  local last = symbols.last_name("?1")
+  return "(substr(" .. symbol .. ", -length(" .. last .. ")) = " .. last .. " AND (" ..
+    symbol .. " = " .. DOTTED .. " OR " .. ends_in(symbol, DOTTED) .. " OR " ..
     "(" .. ends_in(DOTTED, symbol) .. " AND instr(" .. record .. ", '.') = 0 AND " ..
-    owned .. "))"
+    owned .. ")))"
 end
 
 --- Raises where `db` is a test's pure store ([`internal.build.closure_store`]'s `write`), which leaves the tables of text-derived rows

@@ -29,12 +29,16 @@ local record alias_members
     --- The module that `module`'s own block binds `name` to
     --- ([`internal.build.syntax_analyzer`]'s `Bound`), or nil for none.
     bound: function(module: string, name: string): string?, string
-    --- The fields and values declared directly under `target`, less any
-    --- named `_...`: what it hands to a declaration that stands for it.
+    --- What is declared directly under `target`, its nested types among
+    --- them, less any field named `_...`: what it hands to a declaration
+    --- that stands for it.
     under: function(target: T): {T}?, string
     --- `member`, a member of the type `owner` stands for, as `owner`'s
-    --- own member named `name`.
-    as_member: function(owner: T, member: T, name: string): T
+    --- own member named `name`. `alias` is set for a type nested in the
+    --- one `owner` stands for: the signature of the alias `owner` hands it
+    --- out as (`type Tag = items.Item.Tag`), which `owner`'s module
+    --- resolves, and no signature of the member's own module does.
+    as_member: function(owner: T, member: T, name: string, alias?: string): T
   end
 end
 
@@ -93,6 +97,41 @@ local function bound_type<T is alias_members.Declared>(source: alias_members.Sou
     return nil, other_trouble
   end
   return source.exported(other, rest)
+end
+
+--- Whether `row` declares a type: a record, interface or enum, or another name for one (`type X = Y`).
+function alias_members.is_type(row: alias_members.Declared): boolean
+  return concrete(row) or row.signature:match("^type [%w_]+ = ") ~= nil
+end
+
+--- An alias a reference goes on through (`holder`), and what the reference names under it (`rest`, `.Tag`).
+local record Held<T>
+  holder?: T
+  rest: string
+end
+
+--- The alias that `reference`, written in `module`, goes on through when what it names in full is no row of its
+--- own: of `items.Item.Tag`, where the module bound to `items` exports `Item` as another name for a type, that
+--- `Item`, and `.Tag` under it. No `holder` for none; nil and why when `source` cannot be read.
+local function bound_holder<T is alias_members.Declared>(source: alias_members.Source<T>, module: string,
+                                                         reference: string): Held<T>?, string
+  local stem, path = reference:match("^([%w_]+)%.([%w_%.]+)$")
+  if stem == nil or path == nil then return { rest = "" }, "" end
+  local other, other_trouble = source.bound(module, stem)
+  if other == nil then
+    if other_trouble ~= "" then return nil, other_trouble end
+    return { rest = "" }, ""
+  end
+  local prefix, rest = path:match("^(.*)(%.[^.]*)$")
+  while prefix ~= nil and rest ~= nil do
+    local held, held_trouble = source.exported(other, prefix)
+    if held ~= nil then return { holder = held, rest = rest }, "" end
+    if held_trouble ~= "" then return nil, held_trouble end
+    local shorter, last = prefix:match("^(.*)(%.[^.]*)$")
+    if shorter == nil or last == nil then break end
+    prefix, rest = shorter, last .. rest
+  end
+  return { rest = "" }, ""
 end
 
 --- What a reference names of the types its module declares
@@ -172,18 +211,25 @@ function alias_members.resolved<T is alias_members.Declared>(source: alias_membe
       if found == nil then
         found, found_trouble = bound_type(source, from.module, reference)
       end
+      local rest = ""
+      if found == nil then
+        if found_trouble ~= "" then return nil, found_trouble end
+        local held, held_trouble = bound_holder(source, from.module, reference)
+        if held == nil then return nil, held_trouble end
+        found, rest = held.holder, held.rest
+      end
       if found == nil then
         -- Nil beside an empty reason: the reference names none.
-        return nil, found_trouble
+        return nil, ""
       end
       if concrete(found) then
-        return found, ""
+        return if rest == "" then found else nil end, ""
       end
       local onward = alias_members.references(found)[1]
       if onward == nil or depth >= DEPTH then
         return nil, ""
       end
-      from, reference, depth = found, onward, depth + 1
+      from, reference, depth = found, onward .. rest, depth + 1
     end
   end
 end
@@ -207,7 +253,8 @@ function alias_members.named<T is alias_members.Declared>(source: alias_members.
         end
         for _, member in ipairs(members) do
           if member.source_symbol:match("([^.]*)$") == name then
-            out[#out + 1] = source.as_member(owner, member, name)
+            out[#out + 1] = source.as_member(owner, member, name,
+              if alias_members.is_type(member) then "type " .. name .. " = " .. reference .. "." .. name else nil end)
           end
         end
       end
