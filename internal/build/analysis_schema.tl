@@ -185,10 +185,11 @@ local MEMBERS <const> = [[CREATE TABLE IF NOT EXISTS members (source_hash TEXT N
                                         PRIMARY KEY (source_hash, ordinal)) WITHOUT ROWID]]
 local EXECUTABLE <const> = [[CREATE TABLE IF NOT EXISTS executable (source_hash TEXT PRIMARY KEY,
                                            lines TEXT NOT NULL) WITHOUT ROWID]]
---- The digest of each source by what the modules that require it read of it ([`internal.build.shape_key`]), which
---- [`internal.build.plans`] keys the compile of a module that requires it by in place of its text.
+--- The digest of each source by what the modules that require it read of it ([`internal.build.shape_key`]), and what it
+--- reads of the modules it requires, with its parts ([`ShapeKey.reads`]), which [`internal.build.plans`] keys a compile by.
 local SHAPES <const> = [[CREATE TABLE IF NOT EXISTS shapes (source_hash TEXT PRIMARY KEY,
-                                       digest TEXT NOT NULL) WITHOUT ROWID]]
+                                       digest TEXT NOT NULL,
+                                       reads TEXT NOT NULL) WITHOUT ROWID]]
 
 --- The tables and the view of a parse, as one schema: [`internal.build.work`]'s `Database` joins it, and a handle of that
 --- reads every table here. Alone it holds no `files`, which the `inputs` view reads.

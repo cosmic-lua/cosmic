@@ -127,6 +127,9 @@ local record Driver
     adjust: (function(globals: mut {string: Scopes.Global}))?
     --- The modules that are bindings of C, whose types the checker does not read: a type name of one is `invalid`.
     external: {string}
+    --- Whether the module `name`, which a file the build read requires, is a binding of C as well: asked as each file is read, before
+    --- anything of it is lowered, so whoever makes the build need not read the files first. None is where not given.
+    outside?: function(name: string): boolean
     --- The names of the language's own modules ([`Declarations.Program.library`]); none where not given.
     library?: {string: boolean}
     --- What a `require` of `name` in the file `file` that names no module may have meant, as "`b.m` (b/m.tl)" each: the modules
@@ -473,11 +476,16 @@ local function test_functions(scoped: Scopes.Scoped, tokens: Lexer.Tokens): {int
   return out
 end
 
+--- Tells `program` that the module `name` is a binding of C, before a file that requires it is lowered.
+local function tell_external(program: Declarations.Program, name: string)
+  program.external[name] = true -- checked: view_written
+end
+
 --- A program for the bindings of C `external` names.
 local function program_of(external: {string}, library: {string: boolean}?): Declarations.Program
   local program = Declarations.new(nil, library)
   for _, name in ipairs(external) do
-    program.external[name] = true -- checked: view_written
+    tell_external(program, name)
   end
   return program
 end
@@ -563,6 +571,11 @@ function Driver.new(options: Driver.Options): Driver.Build
     end,
   }
   local timing = build.timing
+  --- The bindings of C: those the build was made with, and those the files read since require ([`Driver.Options.outside`]).
+  local external: mut {string} = {}
+  for _, name in ipairs(options.external) do
+    external[#external + 1] = name
+  end
   local providers: mut {Driver.Provider} = {}
   local entries: mut {string: Entry} = {}
   local globals: mut {string: Scopes.Global} = {}
@@ -724,10 +737,24 @@ function Driver.new(options: Driver.Options): Driver.Build
     return nil
   end
 
+  --- Tells the program of the bindings of C that `chunk` requires, which is to be lowered.
+  local function meet_bindings(chunk: Ast.Chunk)
+    local outside = options.outside
+    if outside == nil then return end
+    for _, required in ipairs(chunk.requires) do
+      local name = required.module
+      if build.program.external[name] ~= true and outside(name) then
+        external[#external + 1] = name
+        tell_external(build.program, name)
+      end
+    end
+  end
+
   --- The entry for a source that has been read: scoped against the globals.
   local function entry_of(read: Read): Entry
     local source = read.source
     local scoped = Scopes.build(read.chunk, source.filename, globals)
+    meet_bindings(read.chunk)
     local required: mut {string} = {}
     for _, r in ipairs(read.chunk.requires) do
       required[#required + 1] = r.module
@@ -803,7 +830,7 @@ function Driver.new(options: Driver.Options): Driver.Build
   --- where one has an error, which a module only a build's own providers have may be the cause of: the program has no
   --- provider, so a type of a module it does not know is an error.
   local function base_of(reads: {Read}): Base | boolean
-    local program = program_of(options.external, options.library)
+    local program = program_of(external, options.library)
     local made: mut {Entry} = {}
     for _, read in ipairs(reads) do
       local entry = entry_of(read)
@@ -839,6 +866,7 @@ function Driver.new(options: Driver.Options): Driver.Build
     for _, source in ipairs(options.globals) do
       local read = global_read(source)
       reads[#reads + 1] = read
+      meet_bindings(read.chunk)
       for name, g in pairs(Scopes.declared(read.chunk)) do
         globals[name] = g
       end
@@ -847,7 +875,7 @@ function Driver.new(options: Driver.Options): Driver.Build
     if adjust ~= nil then
       adjust(globals)
     end
-    local key = base_key(reads, globals, options.external, options.library)
+    local key = base_key(reads, globals, external, options.library)
     local held = bases[key]
     if held == nil then
       held = base_of(reads)
@@ -1061,7 +1089,7 @@ function Driver.new(options: Driver.Options): Driver.Build
       replaced[#replaced + 1] = swapped
     end
     global_entries = replaced
-    build.program = program_of(options.external, options.library)
+    build.program = program_of(external, options.library)
     attach()
     for _, entry in ipairs(global_entries) do
       lower_entry(entry)

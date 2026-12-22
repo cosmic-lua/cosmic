@@ -78,6 +78,26 @@ local function test_one_program_is_built_over_modules_that_require_each_other_th
   assert(build:parsed("nothing here") == nil and build:result("nothing here", true) == nil)
 end
 
+local function test_a_binding_met_as_a_file_is_read_is_left_untyped_and_is_no_other_builds()
+  local globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) }
+  local source = "local Raw = require(\"cosmic.raw\")\nlocal n: integer = Raw.size()\nreturn n\n"
+  local asked: mut {string} = {}
+  local function codes(outside?: function(name: string): boolean): string
+    local build = Driver.new({ globals = globals, adjust = nil, external = {}, types = false, outside = outside })
+    build:provide(Driver.files(Driver.index({ { "m.tl", source } }, nothing)))
+    return codes_of(assert(build:result("m", true)).errors)
+  end
+  local met = codes(function(name: string): boolean
+    asked[#asked + 1] = name
+    return name == "cosmic.raw"
+  end)
+  assert(met:find("unchecked_binding", 1, true) ~= nil and met:find("module", 1, true) == nil, met)
+  assert(table.concat(asked, " ") == "cosmic.raw", table.concat(asked, " "))
+  -- The globals of the two builds are lowered once and shared: what the first met is not the second's.
+  local unmet = codes()
+  assert(unmet ~= met and unmet:find("unchecked_binding", 1, true) == nil, unmet)
+end
+
 local function test_two_modules_that_require_each_others_types_are_lowered_whichever_is_asked_first()
   local files = {
     { "a.tl", "local type B = require(\"b\")\nlocal record A\n  other: B\nend\nreturn A\n" },

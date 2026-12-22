@@ -249,7 +249,7 @@ local record declared_key
     --- their module's path.
     group: string
     --- The module's `graph_key` ([`internal.build.positions`]): the sources of every
-    --- module it reaches, which its compile key holds by their shapes alone. For a test given the pure store, "pure": the store's bytes
+    --- module it reaches, of which its compile key holds only what the module names. For a test given the pure store, "pure": the store's bytes
     --- are in `closure_store`, and the graph's key moves with a comment.
     module_key: string
     runtime: string

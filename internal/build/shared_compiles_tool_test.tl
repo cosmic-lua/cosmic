@@ -70,7 +70,7 @@ local function project_source(name: string): string
 end
 
 --- The source of `c.tl` with the field `name` added to its record `Box`: an edit to what a module that requires `c`
---- reads of it, which moves their keys too ([`internal.build.shape_key`]), where a comment or a body does not.
+--- reads of it, which moves their keys too ([`internal.build.compile_reads`]), where a comment or a body does not.
 local function reshaped(name: string): string
   local source = (project_source("c.tl"):gsub("    value: integer\n", "    value: integer\n    " .. name .. "?: string\n"))
   return source
@@ -173,9 +173,13 @@ local function test_an_edit_compiles_only_what_it_reaches(tmp: string)
   local alone = "local record d end\nreturn d\n"
   checkout(tmp .. "/first", { ["d.tl"] = alone })
   built(tmp .. "/first", env, "(4 compiled, 0 cached;")
-  -- `c` edited where `b` reads it: `a`, `b` and `c` reach it, `d` does not.
+  -- `c` edited where `b` reads it: `a` names nothing of `b` that leads to `c`.
   checkout(tmp .. "/edited_c", { ["d.tl"] = alone, ["c.tl"] = reshaped("edited") })
-  built(tmp .. "/edited_c", env, "(3 compiled, 1 cached, 1 of them taken from another checkout;")
+  built(tmp .. "/edited_c", env, "(2 compiled, 2 cached, 2 of them taken from another checkout;")
+  -- `c` given a function that `b` does not name: only `c`.
+  checkout(tmp .. "/added_c", { ["d.tl"] = alone,
+    ["c.tl"] = (project_source("c.tl"):gsub("\nreturn c\n$", "\nfunction c.none(): integer\n  return 0\nend\n\nreturn c\n")) })
+  built(tmp .. "/added_c", env, "(1 compiled, 3 cached, 3 of them taken from another checkout;")
   -- A comment of `c` edited: `c` alone, since no module that requires it reads a comment.
   checkout(tmp .. "/commented_c", { ["d.tl"] = alone, ["c.tl"] = project_source("c.tl") .. "-- edited\n" })
   built(tmp .. "/commented_c", env, "(1 compiled, 3 cached, 3 of them taken from another checkout;")
@@ -319,8 +323,11 @@ local function test_two_builds_writing_at_once_keep_both(tmp: string)
   tmp = assert(Fs.absolute(tmp))
   local env, path = environment(tmp)
   -- Content of their own, so each writes three compiles.
-  checkout(tmp .. "/one", { ["c.tl"] = reshaped("one") })
-  checkout(tmp .. "/two", { ["c.tl"] = reshaped("two") })
+  local function own(name: string): {string:string}
+    return { ["a.tl"] = project_source("a.tl") .. "-- " .. name .. "\n", ["c.tl"] = reshaped(name) }
+  end
+  checkout(tmp .. "/one", own("one"))
+  checkout(tmp .. "/two", own("two"))
   local handles: mut {Child.Handle} = {}
   local outputs: mut {integer} = {}
   for index, name in ipairs({ "one", "two" }) do
@@ -340,10 +347,10 @@ local function test_two_builds_writing_at_once_keep_both(tmp: string)
     assert(not text:find("shared compiles: ", 1, true), text)
   end
   assert(dump(path, "PRAGMA integrity_check") == "ok")
-  -- `a` and `b` reach `c`, so no key of one is the other's.
+  -- `a` is each one's own and `b` reads what each gave `c`, so no key of one is the other's.
   assert(rows_in(path) == 6, dump(path, "SELECT key FROM compiled_v2"))
   for _, name in ipairs({ "one", "two" }) do
-    checkout(tmp .. "/" .. name .. "_again", { ["c.tl"] = reshaped(name) })
+    checkout(tmp .. "/" .. name .. "_again", own(name))
     built(tmp .. "/" .. name .. "_again", env,
       "(0 compiled, 3 cached, 3 of them taken from another checkout;")
   end
