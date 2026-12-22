@@ -39,9 +39,6 @@ local record verb
   end
 end
 
---- The subcommands, each with the options it takes, as [`cmd.cosmic.help.archive`] describes them.
-local subcommands = Verb.subcommands or {}
-
 --- What a run ends with: an exit code and the complaint that goes
 --- with it (none for 0).
 local record Outcome
@@ -358,9 +355,12 @@ end
 
 --- Looks the staged tree `tree` over against `dest` -- what is there
 --- now -- for everything a move into place would meet, and appends what
---- the move is to do to `steps`; nothing is moved. Returns nil, or the
---- refusal a direct extraction would have made at that path: through a
---- symlink the destination holds, onto a directory or over a file.
+--- the move is to do to `steps`; nothing is moved. Returns nil, or a
+--- refusal at that path: through a symlink the destination holds, onto
+--- a directory, over a file, or over a device, a FIFO or a socket. The
+--- stage refused each of those already, as a direct extraction would
+--- ([`Archive.ExtractOptions`]' `resolve_in`): these are for a
+--- destination that changed since, in their own words.
 --- `rel` is the directory of `tree` looked at, "" for the top.
 --- Checked, then moved: a file that appears at a path between this look
 --- and [`apply_steps`]' rename of it is replaced without a refusal. That
@@ -398,6 +398,8 @@ local function plan_move(tree: string, dest: string, force: boolean, rel: string
       return fail(bare.refused, why_of(if staged.kind == "link" then ("archive: " .. target .. " is a directory") else
         (target .. ": Is a directory") end))
     else
+      local special = if staged.kind == "file" then Fs.create_refusal(target) else nil end
+      if special ~= nil then return fail(bare.refused, why_of(tostring(special))) end
       steps[#steps + 1] = { rel = child, replace = true, keep = false, mtime = 0, before = 0, backup = "" }
     end
   end
@@ -648,7 +650,7 @@ local function extract(file: string, dest: string, force: boolean, members: {str
   for _, member in ipairs(members) do
     local name = normal(member)
     if name == "" then
-      return fail(bare.refused, "an empty member name; " .. Flags.usage(Verb, "cosmic archive", { "extract" }))
+      return fail(bare.refused, "extract: an empty member name; " .. Flags.usage(Verb, "cosmic archive", { "extract" }))
     end
     wanted[#wanted + 1] = name
   end
@@ -897,28 +899,16 @@ local standard: verb.Io = {
   stdin = bare.stdin,
 }
 
---- `cosmic archive list|extract|create ...`: returns the exit code: 0
---- done, 1 a member or input that is not there or files that would be
---- overwritten, 2 a command line or an archive it cannot read or unpack.
---- @param argv the command line, `archive` at slot 1
---- @param io where the text is read and written; the process's own when nil
-function verb.run(argv: {string}, io?: verb.Io): integer
-  local to = io or standard
+--- Runs the subcommand Flags.dispatch read (`read`), reading and writing through `to`: returns the exit code: 0
+--- done, 1 a member or input that is not there or files that would be overwritten, 2 a command line or an archive
+--- it cannot read or unpack.
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("archive", to.err)
-  local action = argv[2]
+  local action = read.path[1] or ""
   local refuser = Flags.refuser(Verb, "cosmic archive", complain)
-  local function refuse(why: string): integer return refuser(why, action or "") end
-  local described = if action ~= nil then subcommands[action] else nil end
-  if action == nil or described == nil then
-    return refuse((if action == nil then "name list, extract or create" else ("no such action: " .. action) end) ..
-        "")
-  end
-  local none: {string:boolean | Flags.Option} = {}
-  local parsed, trouble = Flags.parse(argv, 3, described.spec or none)
-  if parsed == nil then
-    return refuse(action .. ": " .. trouble)
-  end
-  local flags: Flags.Parsed = parsed
+  -- A subcommand's own refusals are labeled as Flags.dispatch labels its refusals of the subcommand's options.
+  local function refuse(why: string): integer return refuser(action .. ": " .. why, action) end
+  local flags = read.line
   local words = flags.words
   local outcome: Outcome
   if action == "list" then
@@ -958,6 +948,17 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return outcome.code
 end
 
+--- `cosmic archive list|extract|create ...`: returns the exit code, as [`run_read`] says.
+--- @param argv the command line, `archive` at slot 1
+--- @param io where the text is read and written; the process's own when nil
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("archive", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `archive` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads an archive
 --- it is given, never the tree: not stale-checked.
 verb.spec = {
@@ -965,6 +966,7 @@ verb.spec = {
   guide = "more quick tools",
   tests = { "cmd.cosmic.archive_test", "cmd.cosmic.archive_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "a subcommand and its paths",
   exits = "`archive` prints its listing or the paths it wrote, and exits 0, 1 or 2 as `json` does for those codes.",

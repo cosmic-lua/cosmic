@@ -8,6 +8,7 @@
 local Array = require("cosmic.array")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Tar = require("cosmic.tar")
@@ -1163,6 +1164,71 @@ local function test_extract_resolve_in_lets_a_link_target_pass_through_the_real_
   assert(written == nil and why:find("missing directory", 1, true) ~= nil, why)
 end
 
+--- Unpacked apart with `resolve_in`, an entry is refused as an extraction into that directory refuses it, in the
+--- same words but for the directory's name.
+local function test_extract_resolve_in_refuses_as_an_extraction_into_it_would(tmp: string)
+  local record Case
+    held: function(dir: string)
+    entries: function(tw: Tar.Writer)
+    says: string
+  end
+  local cases: {Case} = {
+    { -- A directory then a file of one name, over a file held there.
+      held = function(dir: string) assert(Fs.write(dir .. "/a", "old")) end,
+      entries = function(tw: Tar.Writer)
+        assert(tw:add_dir("a"))
+        assert(tw:add_file("a", "new"))
+      end,
+      says = "archive: DEST/a is not a directory",
+    },
+    { -- A file under a link held there.
+      held = function(dir: string) assert(Fs.symlink(".", dir .. "/a")) end,
+      entries = function(tw: Tar.Writer) assert(tw:add_file("a/b/c", "x")) end,
+      says = "archive: refusing to write through a symlink: a/b/c",
+    },
+    { -- A file where a directory is held.
+      held = function(dir: string) assert(Fs.mkdirs(dir .. "/a")) end,
+      entries = function(tw: Tar.Writer) assert(tw:add_file("a", "x")) end,
+      says = "DEST/a: Is a directory",
+    },
+    { -- A file under a FIFO held where its directory goes.
+      held = function(dir: string) assert(sys.mkfifo(dir .. "/a", 384)) end,
+      entries = function(tw: Tar.Writer) assert(tw:add_file("a/b", "x")) end,
+      says = "archive: DEST/a is not a directory",
+    },
+    { -- A file where a FIFO is held.
+      held = function(dir: string) assert(sys.mkfifo(dir .. "/a", 384)) end,
+      entries = function(tw: Tar.Writer) assert(tw:add_file("a", "x")) end,
+      says = "DEST/a: a FIFO, which writing a file here would replace with a regular file",
+    },
+    { -- A link where a directory is held.
+      held = function(dir: string) assert(Fs.mkdirs(dir .. "/a")) end,
+      entries = function(tw: Tar.Writer) assert(tw:add_symlink("a", "b")) end,
+      says = "archive: DEST/a is a directory",
+    },
+  }
+  for slot, case in ipairs(cases) do
+    local sink = Stream.collect()
+    local tw = Tar.writer(sink)
+    case.entries(tw)
+    assert(tw:close())
+    local bytes = sink:result()
+    local function unpack(into: string, opts: Archive.ExtractOptions, dest: string): string
+      local written, why = Archive.extract((assert(Archive.open(Stream.from_string(bytes)))), into, opts)
+      assert(written == nil, "case " .. tostring(slot) .. " was not refused")
+      return (tostring(why):gsub(dest:gsub("%p", "%%%0"), "DEST"))
+    end
+    local real = ("%s/real%d"):format(tmp, slot)
+    assert(Fs.mkdirs(real))
+    case.held(real)
+    local stage = ("%s/stage%d"):format(tmp, slot)
+    assert(Fs.mkdirs(stage))
+    local staged = unpack(stage, { links = "create", resolve_in = real }, real)
+    local direct = unpack(real, { links = "create" }, real)
+    assert(staged == direct and direct == case.says, ("case %d: staged %q, direct %q"):format(slot, staged, direct))
+  end
+end
+
 --- A bad option is blamed on the caller's line, through either entry.
 local function test_extract_argument_errors_name_the_callers_line(tmp: string)
   local _, first = pcall(function(): boolean
@@ -1398,7 +1464,6 @@ local function is_failure(why: Failure?, kind: Failure.Kind, errno: integer, pat
 end
 
 local function test_a_missing_archive_keeps_its_errno_and_path(tmp: string)
-  local sys = require("cosmic.sys")
   local missing = tmp .. "/missing.tar"
   local r, open_why = Archive.open(missing)
   assert(r == nil and is_failure(open_why, "system", sys.ENOENT, missing), said(open_why))
