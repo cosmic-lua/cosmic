@@ -71,12 +71,12 @@ local function test_a_changed_roots_file_is_trusted_as_it_now_reads(tmp: string)
     assert(get(base, assert(Fs.read(file))))
     assert(Fs.write(file, fixture("client-ca.pem")))
     local got, why = get(base, assert(Fs.read(file)))
-    assert(got == nil and why:find("unable to get local issuer certificate", 1, true) ~= nil, why)
+    assert(got == nil and why:find("certificate is not trusted", 1, true) ~= nil, why)
     assert(Fs.write(file, fixture("client-ca.pem") .. fixture("ca.pem")))
     assert(get(base, assert(Fs.read(file))))
     assert(Fs.write(file, fixture("client-ca.pem")))
     got, why = get(base, assert(Fs.read(file)))
-    assert(got == nil and why:find("unable to get local issuer certificate", 1, true) ~= nil, why)
+    assert(got == nil and why:find("certificate is not trusted", 1, true) ~= nil, why)
   end)
 end
 
@@ -92,7 +92,7 @@ local function test_more_roots_than_kept_are_each_verified_against_their_own()
         local got, why = Http.get(base, { timeout_ns = Clock.seconds(20), roots = { root }, ca = ca })
         assert(got ~= nil and got.status == 200, why)
         local refused, rwhy = Http.get(base, { timeout_ns = Clock.seconds(20), roots = { root } })
-        assert(refused == nil and tostring(rwhy):find("unable to get local issuer certificate", 1, true) ~= nil,
+        assert(refused == nil and tostring(rwhy):find("certificate is not trusted", 1, true) ~= nil,
           tostring(rwhy))
       end
     end
@@ -137,8 +137,7 @@ local function test_a_refused_allocation_keeps_no_part_of_the_roots()
 end
 
 --- A new connection that trusts every root this binary carries gains no more memory at its peak than one that trusts
---- a single CA: curl reads none of the roots into a store of its own (patch/curl/03), and the store of them was made
---- once, by the request before.
+--- a single CA: the store of all the roots was made once, by the request before.
 local function test_a_new_connection_reads_no_roots_again()
   serving(function(base: string)
     local ca = fixture("ca.pem")
