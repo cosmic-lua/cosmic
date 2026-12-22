@@ -27,8 +27,8 @@
 ---
 --- `--from <file|->` asks the same of a data file instead of a database.
 --- Each `--from` is loaded as a table of an in-memory database
---- ([`internal.build.dataset`] says how: the columns, how a value is stored, the
---- `_json` column), and the statement runs on that, under the same
+--- ([`internal.build.dataset`] says how: the columns, how a value is stored, a
+--- JSON row's `_json` column), and the statement runs on that, under the same
 --- read-only guard, with the same rows and summary. `--as <format>`,
 --- `--at '<path>'` and `--raw` belong to the `--from` they follow. With
 --- no statement the verb prints each table's name, row count, columns
@@ -399,10 +399,37 @@ local function unique(names: {string}): {string}
   return out
 end
 
+--- `row`'s columns as a JSON object, its members under `keys`, each already
+--- JSON text, in order: an integer or a real a number, text a string, NULL
+--- null. Nil and why for a blob, an infinity, or text that is not UTF-8.
+local function object_of(row: Sqlite.Row, keys: {string}): string?, string
+  local members: mut {string} = {}
+  for index, key in ipairs(keys) do
+    local kind = row:kind(index)
+    local value: Json.Value = Json.null
+    if kind == "integer" then
+      value = row:integer(index)
+    elseif kind == "number" then
+      value = row:number(index)
+    elseif kind == "text" then
+      value = row:text(index)
+    elseif kind == "blob" then
+      return nil, "column " .. tostring(index) .. " is a blob, which JSON has no value for; " ..
+        "select its hex() or base64()"
+    end
+    local encoded, trouble = Json.encode(value)
+    if encoded == nil then
+      return nil, "column " .. tostring(index) .. ": " .. tostring(trouble)
+    end
+    members[#members + 1] = key .. ":" .. encoded
+  end
+  return "{" .. table.concat(members, ",") .. "}", ""
+end
+
 --- `--to ndjson`: a JSON object per row, its members the columns in
 --- order, names made unique; an integer or a real a number, text a
 --- string, NULL null. A result of one column named `_json`, as `--from`
---- gives each row, writes that column's text, a JSON object, as it is.
+--- gives each row of JSON, writes that column's text, a JSON object, as it is.
 --- Nil and why for a blob, an infinity, text or a column name that is not
 --- UTF-8, and a `_json` that is not a JSON object's text on one line.
 local function ndjson_writer(): Writer
@@ -423,7 +450,7 @@ local function ndjson_writer(): Writer
       keys = made
       return nil
     end,
-    row = function(row: Sqlite.Row, width: integer): string?, string
+    row = function(row: Sqlite.Row, _width: integer): string?, string
       if unnamable_key ~= "" then
         return nil, unnamable_key
       end
@@ -435,27 +462,7 @@ local function ndjson_writer(): Writer
         end
         return text, ""
       end
-      local members: mut {string} = {}
-      for index = 1, width do
-        local kind = row:kind(index)
-        local value: Json.Value = Json.null
-        if kind == "integer" then
-          value = row:integer(index)
-        elseif kind == "number" then
-          value = row:number(index)
-        elseif kind == "text" then
-          value = row:text(index)
-        elseif kind == "blob" then
-          return nil, "column " .. tostring(index) .. " is a blob, which JSON has no value for; " ..
-            "select its hex() or base64()"
-        end
-        local encoded, trouble = Json.encode(value)
-        if encoded == nil then
-          return nil, "column " .. tostring(index) .. ": " .. tostring(trouble)
-        end
-        members[#members + 1] = assert(keys[index], "every column has a key") .. ":" .. encoded
-      end
-      return "{" .. table.concat(members, ",") .. "}", ""
+      return object_of(row, keys)
     end,
   }
 end
@@ -807,13 +814,25 @@ local function describe(db: Sqlite.Handle, tables: {dataset.Table}): {string}?, 
       end
       lines[#lines + 1] = line
     end
-    local sample, trouble = db:rows('SELECT "_json"' .. from .. " LIMIT 1")
+    local sample, trouble = db:rows("SELECT " .. (if each.whole_rows then '"_json"' else "*" end) .. from .. " LIMIT 1")
     if sample == nil then
       return nil, tostring(trouble)
     end
     local first_sample = sample[1]
     if first_sample ~= nil then
-      local text = plain(first_sample:as_text(1) or "")
+      local object = first_sample:as_text(1)
+      if not each.whole_rows then
+        local keys: mut {string} = {}
+        for index, column in ipairs(each.columns) do
+          keys[index] = Json.quote(column)
+        end
+        local made, why = object_of(first_sample, keys)
+        if made == nil then
+          return nil, why
+        end
+        object = made
+      end
+      local text = plain(object or "")
       if #text > 200 then
         text = text:sub(1, 200) .. "..."
       end

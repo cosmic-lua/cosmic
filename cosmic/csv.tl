@@ -130,15 +130,6 @@ local record Csv
     --- compared with case folded: a header field that is one gets `_2`
     --- after it, as [`Csv.column_names`] renames.
     reserved?: {string}
-    --- A column of this name, after the rest, holds each row as a JSON
-    --- object of its cells, keyed by [`Loaded.keys`] in byte order, as
-    --- text; the name is reserved as `reserved`'s are. It is generated
-    --- from the row as it is read, by SQLite's json_object, which writes a
-    --- real as SQLite does (`1.0e+300`): the copy writes no JSON, and a
-    --- query that reads it makes it again. A header of more than 500
-    --- fields, past json_object's 1000 arguments, is refused before a row
-    --- is copied. Text that is not UTF-8 makes JSON that is not valid.
-    json?: string
   end
 
   --- What [`Csv.load`] made.
@@ -148,7 +139,7 @@ local record Csv
     --- The header's names as [`Csv.table`] gives them, a row's keys.
     keys: {string}
     --- The table's columns of cells, in order: each key, renamed when it
-    --- is reserved. A `json` column follows them.
+    --- is reserved.
     columns: {string}
   end
 
@@ -581,9 +572,6 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
   if name:find("\0", 1, true) ~= nil then
     return refuse("the table name holds a NUL byte")
   end
-  if source.json ~= nil and source.json:find("\0", 1, true) ~= nil then
-    return refuse("the JSON column's name holds a NUL byte")
-  end
   local parameter: string
   local text, path = source.text, source.path
   if text ~= nil then
@@ -640,13 +628,6 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
   for _, each in ipairs(source.reserved or {}) do
     reserved[#reserved + 1] = each
   end
-  local json = source.json
-  if json ~= nil then
-    reserved[#reserved + 1] = json
-    if #keys > 500 then
-      return undone("a JSON column takes at most 500 fields, and the header has " .. tostring(#keys))
-    end
-  end
   local names = Csv.column_names(keys, reserved)
   local declared, cells: mut {string}, mut {string} = {}, {}
   for index, column in ipairs(names) do
@@ -688,29 +669,6 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
     return undone(tostring(trouble))
   end
   local copied = handle:changes()
-  if json ~= nil then
-    local order: mut {integer} = {}
-    for index in ipairs(keys) do
-      order[index] = index
-    end
-    table.sort(order, function(a: integer, b: integer): boolean
-      -- `order` holds the indexes of `keys`.
-      return Array.at(keys, a) < Array.at(keys, b)
-    end)
-    local members: mut {string} = {}
-    for _, index in ipairs(order) do
-      -- [`Csv.column_names`] returns one name for each of its entries, so
-      -- `names` is as long as `keys`.
-      members[#members + 1] = literal(Array.at(keys, index)) .. ", " .. identifier(Array.at(names, index))
-    end
-    -- Appending '' leaves plain text: json_object's own result is marked
-    -- JSON, which another JSON function would nest as an object.
-    ok, trouble = handle:exec("ALTER TABLE main." .. identifier(name) .. " ADD COLUMN " .. identifier(json) ..
-        " AS (json_object(" .. table.concat(members, ", ") .. ") || '') VIRTUAL")
-    if not ok then
-      return undone(tostring(trouble))
-    end
-  end
   ok, trouble = handle:exec("DROP TABLE " .. scratch .. "; RELEASE cosmic_csv_load")
   if not ok then
     return undone(tostring(trouble))
