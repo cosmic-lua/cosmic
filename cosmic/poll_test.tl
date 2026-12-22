@@ -2336,25 +2336,31 @@ end
 local function test_the_limit_of_a_wait_that_is_over_is_no_time_of_the_run()
   local next_at = assert(Waits.next_at)
   local ends = assert(sys.pipe())
-  local waited, _ = polls_of(function()
-    Poll.run(function()
-      local gate = Poll.notifier()
-      local _ = Poll.spawn(function()
-        assert(gate:wait(Clock.seconds(10)))
-        assert(next_at() == nil, "no wait has a limit")
-        assert(Clock.sleep(Clock.seconds(60)))
-        assert(sys.write(ends.writer, "x"))
+  -- Asking brings the run's times up to date, so the clock goes on once with the ask and once without.
+  for _, asks in ipairs({ true, false }) do
+    local waited, _ = polls_of(function()
+      Poll.run(function()
+        local gate = Poll.notifier()
+        local _ = Poll.spawn(function()
+          assert(gate:wait(Clock.seconds(10)))
+          if asks then assert(next_at() == nil, "no wait has a limit") end
+          assert(Clock.sleep(Clock.seconds(60)))
+          assert(sys.write(ends.writer, "x"))
+        end)
+        -- So that the run polls: with no descriptor to wait on it must look at the times exactly in any case.
+        local _ = Poll.spawn(function()
+          assert(Poll.readable(ends.reader))
+          assert(sys.read(ends.reader, 1))
+        end)
+        assert(Clock.sleep(0))
+        gate:notify_one()
       end)
-      -- So that the run polls: with no descriptor to wait on it must look at the times exactly in any case.
-      local _ = Poll.spawn(function() assert(Poll.readable(ends.reader)) end)
-      assert(Clock.sleep(0))
-      gate:notify_one()
-    end)
-  end, true)
-  for _, ms in ipairs(waited) do
-    assert(ms <= 0 or ms == 60000, "the clock went " .. tostring(ms) .. " ms on")
+    end, true)
+    for _, ms in ipairs(waited) do
+      assert(ms <= 0 or ms == 60000, "the clock went " .. tostring(ms) .. " ms on")
+    end
+    assert(#waited > 0)
   end
-  assert(#waited > 0)
   assert(sys.close(ends.reader))
   assert(sys.close(ends.writer))
 end
@@ -2388,12 +2394,14 @@ local function test_a_finalizer_acts_on_a_wait_wherever_it_runs()
     collectgarbage("param", "stepsize", stepsize)
     if mode == "generational" then collectgarbage("generational") end
   end)
+  -- The pause of the cycle before, which may last past the test, ends with it.
+  collectgarbage()
   local first, second = assert(sys.pipe()), assert(sys.pipe())
   local acted = 0
   for _, cancels in ipairs({ true, false }) do
     for _, several in ipairs({ true, false }) do
       for nth = 1, 25 do
-        Poll.run(function()
+        local ran, raised = pcall(Poll.run, function()
           local waiting, done, calls = false, false, 0
           local task: Poll.Task? = nil
           local mine = Poll.spawn(function()
@@ -2431,12 +2439,11 @@ local function test_a_finalizer_acts_on_a_wait_wherever_it_runs()
           if not mine:join(Clock.ms(5)) and not (cancels and done) then mine:cancel() end
           assert(mine:join())
           done = true
-          -- Nothing of the wait is left: a byte it asked for keeps no run awake.
-          assert(sys.write(second.writer, "x"))
-          local polled, _ = polls_of(function() assert(Clock.sleep(Clock.ms(1))) end)
-          assert(#polled < 20, tostring(#polled) .. " polls")
-          assert(sys.read(second.reader, 1))
+          -- Nothing of the wait is left: a run that waited on a descriptor still would wait on, not find that none can
+          -- wake it.
+          local _, _ = Poll.notifier():wait()
         end)
+        assert(not ran and tostring(raised):find("every task waits on another", 1, true) ~= nil, tostring(raised))
       end
     end
   end
