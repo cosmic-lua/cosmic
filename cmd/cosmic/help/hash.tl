@@ -52,7 +52,7 @@
 local Flags = require("cosmic.flags")
 local Hash = require("cosmic.hash")
 
---- `own` with the options both of `hash`'s commands take: the algorithm, and an HMAC's key.
+--- `own` over the options both of `hash`'s commands take: the algorithm, and an HMAC's key.
 local function shared(own: {string: boolean | Flags.Option}): {string: boolean | Flags.Option}
   local spec: mut {string: boolean | Flags.Option} = {
     ["--algorithm"] = { value = "name", aliases = { "-a" }, default = "sha512", about = "the digest's algorithm",
@@ -80,8 +80,8 @@ local command: Flags.Command = {
   about = "digest files, or check a sums file",
   usage = "[options] [file|-]... | check [options] <sums|->",
   examples = {
-    { line = "notes.txt", about = "the SHA-256 of a file" },
-    { line = "-a sha512 notes.txt", about = "another algorithm" },
+    { line = "notes.txt", about = "the SHA-512 of a file" },
+    { line = "-a sha256 notes.txt", about = "another algorithm" },
     { line = "check SHA256SUMS", about = "verify a sums file" },
   },
   subcommands = {
@@ -98,7 +98,11 @@ local command: Flags.Command = {
     check = {
       usage = "[options] <sums|->",
       about = "verify the files a sums file lists, or one read from standard input for -",
-      spec = shared({ ["--quiet"] = { about = "print only the failures" } }),
+      spec = shared({
+        ["--quiet"] = { about = "print only the failures" },
+        ["--algorithm"] = { value = "name", aliases = { "-a" }, choices = Hash.algorithms,
+          about = "the digests' algorithm (default: the SHA-2 one the first digest is as long as)" },
+      }),
     },
   },
 }

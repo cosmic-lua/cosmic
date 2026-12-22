@@ -3,6 +3,7 @@ local Csv = require("cosmic.csv")
 local Fuzz = require("cosmic.fuzz")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
+local CsvFixture = require("internal.build.csv_fixture")
 
 --- Records as text, to compare: fields joined by `|`, records by `;`.
 local function show(records: {{string}}): string
@@ -13,14 +14,7 @@ local function show(records: {{string}}): string
   return table.concat(out, ";")
 end
 
---- The rows [`Csv.table`] reads, or nil and why.
-local function rows_of(text: string, opts?: Csv.Options): {{string:string}}?, string
-  local made, why = Csv.table(text, opts)
-  if made == nil then
-    return nil, tostring(why)
-  end
-  return made.rows, ""
-end
+local rows_of = CsvFixture.rows
 
 local function parsed(text: string, opts?: Csv.Options): string
   local records, why = Csv.decode(text, opts)

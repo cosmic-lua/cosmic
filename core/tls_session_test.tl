@@ -206,6 +206,35 @@ local function test_records_read_ahead_are_read_together_and_a_bad_one_says_why(
   server:free()
 end
 
+--- Records that end on neither side of the 16 KiB a read takes first are
+--- joined with no byte lost or told twice, whatever `max` cuts them.
+local function test_records_across_the_first_16_kib_of_a_read_are_joined_whole()
+  local parts: {string} = { "<", ("0123456789abcde"):rep(1100):sub(1, 16384), "tail" }
+  local sent = table.concat(parts)
+  for _, max in ipairs({ 1 << 16, 16385, 16384, 16383 }) do
+    local server <close> = assert(tls.session(assert(tls.config({ TlsFixture.pair("a") })), false))
+    local client <close> = assert(tls.session(assert(tls.client(TlsFixture.read("ca.pem"))), false, "localhost"))
+    for _ = 1, 10 do
+      local done, _, _ = client:handshake()
+      server:feed(client:drain())
+      local over, _, _ = server:handshake()
+      client:feed(server:drain())
+      if done and over then break end
+    end
+    for _, part in ipairs(parts) do
+      assert(server:write(part, 1) == #part)
+    end
+    assert(server:close_notify())
+    client:feed(server:drain())
+    local got = assert(client:read(max))
+    assert(#got == math.min(max, #sent), ("a read of %d gave %d bytes"):format(max, #got))
+    if #got < #sent then got = got .. assert(client:read(max)) end
+    assert(got == sent, ("reads of %d gave other bytes"):format(max))
+    local over, why, stop = client:read(max)
+    assert(over == nil and stop == tls.ENDED, why)
+  end
+end
+
 --- Reads `client` to its failure, waiting on `socket`: what it gave,
 --- in how many reads, and why it failed.
 local function read_out(client: tls.Session, socket: raw_socket.Socket): string, integer, string
@@ -368,6 +397,31 @@ local function test_a_strict_client_names_the_opt_in_when_the_server_resets()
   local classical_said = tostring(classical_why)
   assert(classical_said:find("Connection reset by peer", 1, true) ~= nil and
     classical_said:find("classical", 1, true) == nil, classical_said)
+end
+
+--- A client that refuses the server's certificate says so though its
+--- alert cannot be sent: the failure is not taken for the connection's,
+--- which another address may do better.
+local function test_a_certificate_refused_where_the_alert_cannot_be_sent()
+  local server_config = assert(tls.config({ TlsFixture.pair("a") }))
+  local client_config = assert(tls.client(TlsFixture.read("ca.pem")))
+  local client_socket <close>, accepted = connected()
+  local server_socket <close> = accepted
+  local client = assert(tls.session(client_config, client_socket:fd(), "other.test"))
+  local server = assert(tls.session(server_config, server_socket:fd()))
+  local _, _, stop = client:handshake()
+  assert(stop == tls.READ)
+  assert(socket_fixture.wait(server_socket:fd(), false, 5000))
+  local _, _, answered = server:handshake()
+  assert(answered == tls.READ)
+  -- Every write of the client fails from here on.
+  assert(raw.shutdown(client_socket:fd(), "write"))
+  assert(socket_fixture.wait(client_socket:fd(), false, 5000))
+  local done, why, stopped, lost = client:handshake()
+  client:free()
+  server:free()
+  assert(not done and stopped == tls.FAILED and lost == false, tostring(why) .. ", lost " .. tostring(lost))
+  assert(tostring(why):find("certificate", 1, true) ~= nil, why)
 end
 
 --- TLS 1.2, which a server takes only where it is classical, agrees

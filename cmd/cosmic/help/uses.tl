@@ -21,7 +21,7 @@
 --- the place's fields) rather than text; the summary stays on standard
 --- error, and where nothing refers to the symbol it prints no line and
 --- exits 1, as without it. The tree is found as
---- `test` finds it
+--- `test` finds it.
 --- @public
 
 local Flags = require("cosmic.flags")

@@ -7,17 +7,12 @@ local Hash = require("cosmic.hash")
 local Programs = require("lang.types_programs")
 local Test = require("cosmic.test")
 local Types = require("lang.types")
-local worker = require("internal.build.test_worker")
+local FuzzFixture = require("internal.build.fuzz_fixture")
+local BoundariesFixture = require("internal.build.boundaries_fixture")
 
 Test.policy{}
 
-local function gen_draws(src: Fuzz.Source): string
-  local out: mut {string} = {}
-  while Fuzz.more(src, #out, 120) do
-    out[#out + 1] = tostring(src:int(0, 99))
-  end
-  return table.concat(out, " ")
-end
+local gen_draws = FuzzFixture.draws
 
 local record Walk
   draws: {integer}
@@ -121,21 +116,9 @@ local function emit(walk: Walk, t: Types.Type, sink: Sink): boolean
   return true
 end
 
-local function violations_met(): integer
-  local n = 0
-  for _, each in ipairs(worker.violations()) do
-    n = n + each.count
-  end
-  return n
-end
+local violations_met = BoundariesFixture.violations_met
 
---- The call of the worker's hook for a boundary of one value: `__cosmic_tc(2, text, value)`.
-local function hook_of(): function(text: string, value: any)
-  worker.install_checks()
-  return function(text: string, value: any)
-    worker.cross(text, value)
-  end
-end
+local hook_of = BoundariesFixture.crossing
 
 local ORDER <const>: {string} = { "integer", "number", "string", "boolean", "table", "function", "userdata", "nil" }
 

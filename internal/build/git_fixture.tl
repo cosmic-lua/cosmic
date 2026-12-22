@@ -33,4 +33,32 @@ function git_fixture.loose_commit(root: string, entries: {{string}}, parent?: st
       "author A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nm\n")
 end
 
+--- A copy of the repository testdata/git/scratch at `tmp`/`name`.
+function git_fixture.scratch(tmp: string, name?: string): string
+  local root = tmp .. "/" .. (name or "repo")
+  assert(Fs.copy_tree("testdata/git/scratch", root))
+  assert(Fs.rename(root .. "/dotgit", root .. "/.git"))
+  return root
+end
+
+--- An empty repository at `root`, as `git init` makes one.
+function git_fixture.empty(root: string)
+  assert(Fs.mkdirs(root .. "/.git/objects"))
+  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
+  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n" ..
+      "[user]\n\tname = Test\n\temail = test@example.com\n"))
+end
+
+--- Writes `text` at `root`/`path`, making its directories.
+function git_fixture.put(root: string, path: string, text: string)
+  assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
+  assert(Fs.write(root .. "/" .. path, text))
+end
+
+--- The oid of the blob that holds `text`.
+function git_fixture.blob_oid(text: string): string
+  return Codec.hex(Hash.digest("unsafe-sha1", "blob " .. tostring(#text) .. "\0" .. text))
+end
+
 return git_fixture

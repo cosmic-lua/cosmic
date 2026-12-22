@@ -6,15 +6,12 @@ local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Tools = require("cosmic.agent.tools")
 local Worker = require("cosmic.agent.worker")
+local AgentWorkerFixture = require("internal.build.agent_worker_fixture")
 
 Test.policy{ profiles = { "cosmic", "proc" }, grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
   env = { "PATH", "TMPDIR" }, timeout = 60 }
 
---- A set whose worker is `cosmic agent worker` of the tool.
-local function set_of_worker(): Worker.Set
-  local started = Test.cosmic({ "agent", "worker" }, { env = Test.environment(), timeout_ns = -1 })
-  return Worker.new(started.argv, started.options)
-end
+local set_of_worker = AgentWorkerFixture.set
 
 local function tools_run(name: string, input: {string: Json.Value}, context: Tools.Context): Tools.Result
   return Tools.run(name, input, context)

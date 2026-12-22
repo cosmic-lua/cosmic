@@ -10,12 +10,7 @@ local Dump = require("lang.ast_dump")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 
-local function parse(source: string, dialect?: Ast.Dialect): Parser.Parsed
-  local parsed = Parser.parse(Lexer.lex(source, "t.tl"), "t.tl", dialect or "tl")
-  local ok, why = Cover.check(source, parsed)
-  assert(ok, why .. " in " .. source)
-  return parsed
-end
+local parse = Cover.parsed
 
 --- The codes of the errors of `parsed`, space apart.
 local function codes(parsed: Parser.Parsed): string

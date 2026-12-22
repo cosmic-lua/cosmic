@@ -285,6 +285,19 @@ local function redirected(status: integer, method: string): string, boolean
   return method, true
 end
 
+--- The schemes a redirect may lead to where the caller names none: https
+--- goes to no http.
+local HTTPS_ALONE <const>: {string} = { "https" }
+local EITHER <const>: {string} = { "http", "https" }
+
+--- Whether `list` holds `scheme`.
+local function listed(list: {string}, scheme: string): boolean
+  for _, one in ipairs(list) do
+    if one == scheme then return true end
+  end
+  return false
+end
+
 --- One hop: where it goes and what it sends.
 local record Hop
   mut parts: Url.Parts
@@ -305,19 +318,6 @@ end
 local function shown(hop: Hop): string
   local fragment = hop.parts.fragment
   return hop.origin .. path_of(hop.parts) .. (if fragment ~= nil then "#" .. fragment else "" end)
-end
-
---- A hop's response, its head in.
-local record Heard
-  status: integer
-  headers: {string:string}
-  --- Where a redirect leads.
-  location?: string
-  --- What is worth reading of a redirect's body: [`H1.Answer.left`].
-  left?: integer
-  body: Stream.Reader
-  --- [`H1.Answer.unsent`].
-  unsent?: function(): Failure?
 end
 
 --- `now` plus `ns`, or nil for no limit where `ns` is below 0. Held to
@@ -355,6 +355,8 @@ end
 --- A connection with no request on it, since `since`.
 local record Idle
   conn: Net.Conn
+  --- The parser of its last response, for the next.
+  parser: wire.Parser
   use: Use
   since: integer
   --- The run that dialed it ([`Waits.run`]); nil for a socket of the
@@ -427,11 +429,8 @@ local function quiet(entry: Idle): boolean
   local run = entry.run
   if run ~= nil and run ~= this_run() then return false end
   local conn = entry.conn
-  local still = false
-  local _, _ = pcall(function()
-    still = conn:quiet()
-  end)
-  return still
+  local ran, still = pcall(conn.quiet, conn)
+  return ran and still == true
 end
 
 --- A connection taken from the pool, closed unless it is found good: a
@@ -453,8 +452,8 @@ end
 --- Keeps `conn`, idle from now, for a request of the same `use` in the
 --- run of `run`, the one that dialed it (nil for any): another run may
 --- read the end of its response.
-local function keep(conn: Net.Conn, use: Use, run: integer?)
-  local entry: Idle = { conn = conn, use = use, since = Clock.monotonic_ns(), run = run }
+local function keep(conn: Net.Conn, parser: wire.Parser, use: Use, run: integer?)
+  local entry: Idle = { conn = conn, parser = parser, use = use, since = Clock.monotonic_ns(), run = run }
   idle[#idle + 1] = entry
   if #idle > MOST_IDLE then discard(table.remove(idle, 1)!.conn) end
 end
@@ -537,9 +536,10 @@ end
 local function proxy_of(hop: Hop, opts: Fetch.Options): Proxy.Chosen?, string
   if opts.dial ~= nil or opts.via ~= nil or opts.script ~= nil then return nil, "" end
   local host = hop.parts.host
-  local last = host:match("([^.]*)%.?$") or ""
-  if host:find(":", 1, true) == nil and Ip.address(host) == nil and
-      (last:find("^%d+$") ~= nil or last:find("^0[xX]%x*$") ~= nil) then
+  -- Its last label a number, in either spelling; most names end in none.
+  if host:find("[%xxX]%.?$") ~= nil and (host:find("^%d+%.?$") ~= nil or host:find("%.%d+%.?$") ~= nil or
+      host:find("^0[xX]%x*%.?$") ~= nil or host:find("%.0[xX]%x*%.?$") ~= nil) and
+      host:find(":", 1, true) == nil and Ip.address(host) == nil then
     return nil, ("http: the URL's host %q is no name, and no address in full, as 127.0.0.1"):format(host)
   end
   return Proxy.of(hop.parts.scheme, hop.parts.host)
@@ -652,7 +652,7 @@ local function reached(hop: Hop, opts: Fetch.Options, proxy: Proxy.Chosen?, prot
 end
 
 --- Sends `hop` over HTTP/2, on a connection of its own.
-local function over_h2(hop: Hop, opts: Fetch.Options): (Heard) | (nil, Failure)
+local function over_h2(hop: Hop, opts: Fetch.Options): (H1.Answer) | (nil, Failure)
   local parts, deadline = hop.parts, hop.deadline
   local body = hop.sent.body
   if body ~= nil and not (body is string) then
@@ -711,6 +711,9 @@ local function sign(parts: Url.Parts, fields: mut {string:string}, names: {strin
   return nil
 end
 
+--- The names [`fields_of`] adds, as they are sent.
+local SPELLED <const>: {string:string} = { ["content-type"] = "Content-Type", ["user-agent"] = "User-Agent" }
+
 --- The header lines of `hop`: a Host unless the caller names one, what
 --- curl adds, and the caller's, their names as `names` spells them.
 local function lines_of(hop: Hop, names: {string:string}): mut {wire.Line}
@@ -726,14 +729,14 @@ local function lines_of(hop: Hop, names: {string:string}): mut {wire.Line}
   end
   table.sort(sorted)
   for _, name in ipairs(sorted) do
-    local spelled = names[name] or (name:gsub("%f[%w]%l", string.upper))
+    local spelled = names[name] or SPELLED[name] or (name:gsub("%f[%w]%l", string.upper))
     lines[#lines + 1] = { name = spelled, value = fields[name]! }
   end
   return lines
 end
 
 --- Sends `hop` over HTTP/1.1, on a kept connection or a new one.
-local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (Heard) | (nil, Failure)
+local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (H1.Answer) | (nil, Failure)
   local proxy, unread = proxy_of(hop, opts)
   if unread ~= "" then return nil, Failure.new(unread) end
   local use = use_of(hop, opts, proxy)
@@ -760,11 +763,11 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
     limits = { deadline = hop.deadline, low_speed_bytes = opts.low_speed_bytes or 1,
       low_speed_ns = opts.low_speed_ns or STALL_NS },
     body_first = scripted,
-    give_back = function(conn: Net.Conn)
+    give_back = function(conn: Net.Conn, parser: wire.Parser)
       if scripted then
         local _, _ = conn:close()
       else
-        keep(conn, use, run)
+        keep(conn, parser, use, run)
       end
     end,
   }
@@ -781,11 +784,8 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
       if made == nil then return nil, why end
       conn, run = made, if dials then this_run() else nil end
     end
-    local answer, why, unanswered = H1.send(conn, request)
-    if answer ~= nil then
-      return { status = answer.status, headers = answer.headers, location = answer.location, left = answer.left,
-        body = answer.body, unsent = answer.unsent }
-    end
+    local answer, why, unanswered = H1.send(conn, request, kept and kept.parser)
+    if answer ~= nil then return answer end
     if kept == nil or not unanswered or not again then return nil, why end
   end
 end
@@ -825,8 +825,10 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
   end
   -- A URL that names no scheme is http's, and one to three slashes
   -- follow one that is named, as curl reads them.
-  local named, slashes, rest = url:match("^(%a[%w+.-]*):(/+)(.*)$")
-  url = if named ~= nil and slashes ~= nil and rest ~= nil then (if #slashes <= 3 then named .. "://" .. rest else url end) else "http://" .. url end
+  if url:find("^https?://[^/]") == nil then
+    local named, slashes, rest = url:match("^(%a[%w+.-]*):(/+)(.*)$")
+    url = if named ~= nil and slashes ~= nil and rest ~= nil then (if #slashes <= 3 then named .. "://" .. rest else url end) else "http://" .. url end
+  end
   -- Resolved against itself for its dot segments, as curl sends it and as
   -- a redirect's is.
   local parts, bad = Url.parse(if url:find("/.", 1, true) ~= nil then Url.resolve(url, url) else url end)
@@ -839,10 +841,7 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
   end
   local follow = opts.follow ~= false
   local most = opts.max_redirects or 10
-  local allowed: mut {string: boolean} = {}
-  for _, scheme in ipairs(opts.redirect_protocols or (if parts.scheme == "https" then { "https" } else { "http", "https" } end)) do
-    allowed[scheme] = true
-  end
+  local allowed = opts.redirect_protocols or (if parts.scheme == "https" then HTTPS_ALONE else EITHER end)
   -- What an http request would never read is refused all the same.
   if parts.scheme == "http" and (opts.roots ~= nil or opts.ca ~= nil) then
     local _, untrusting = Tls.client({ roots = opts.roots, ca = opts.ca })
@@ -868,7 +867,7 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
   local hop: Hop = { parts = parts, authority = authority, origin = first, method = method, sent = sent, fields = fields, first = true,
     deadline = deadline_of(opts.timeout_ns, Clock.monotonic_ns()) }
   while true do
-    local got: Heard? = nil
+    local got: H1.Answer? = nil
     local failed: Failure? = nil
     if h1 then
       got, failed = over_h1(hop, opts, names)
@@ -897,7 +896,7 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
     if escaped == nil then return nil, Failure.new(unescaped) end
     local next_parts, unparsed = Url.parse(escaped)
     if next_parts == nil then return nil, unparsed end
-    if allowed[next_parts.scheme] ~= true then
+    if not listed(allowed, next_parts.scheme) then
       return nil, Failure.new(("http: a redirect to %s, a scheme opts.redirect_protocols does not allow")
           :format(next_parts.scheme))
     end

@@ -913,8 +913,11 @@ enum { stop_failed = 0, stop_read = 1, stop_write = 2, stop_ended = 3 };
 /* `first` (nil or false), why, and what stopped the call, of the
  * session's answer `ret`: stop_read or stop_write where it waits for
  * the socket, why "", stop_ended at the peer's end, why "", or
- * stop_failed and why. */
-static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
+ * stop_failed and why. `lost`, where it is not NULL, is whether the
+ * socket ended or failed with the TLS over it in order: an alert that
+ * could not be sent leaves the reason it was sent for. */
+static int unfinished (lua_State *L, struct session *s, int ret, bool effect,
+                       bool *lost) {
   if (effect) {
     lua_pushboolean(L, 0);
   } else {
@@ -929,6 +932,7 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
   bool strict_hello = s->config->client && !s->config->classical &&
                       !SSL_is_init_finished(s->ssl);
   bool dropped = false;
+  bool gone = false;
   switch (error) {
     case SSL_ERROR_WANT_READ:
     stop = stop_read;
@@ -945,19 +949,22 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
         (error == SSL_ERROR_SYSCALL ||
          (ERR_GET_LIB(code) == ERR_LIB_SSL &&
           ERR_GET_REASON(code) == SSL_R_UNEXPECTED_EOF_WHILE_READING))) {
+      gone = true;
       dropped = strict_hello;
       stop = strict_hello ? stop_failed : stop_ended;
     }
     break;
   }
+  /* With an errno and a reason of the library's, the reason came first. */
+  int failure = error == SSL_ERROR_SYSCALL ? s->failure : 0;
+  s->failure = 0;
+  if (lost != NULL) *lost = gone || (stop == stop_failed && failure != 0);
   if (stop != stop_failed) {
     lua_pushliteral(L, "");
   } else if (dropped) {
     lua_pushliteral(L, "tls: the server ended the connection during the "
                        "handshake; " COSMIC_TLS_CLASSICAL_HINT);
-  } else if (s->failure != 0) {
-    int failure = s->failure;
-    s->failure = 0;
+  } else if (failure != 0) {
     if (strict_hello && (failure == ECONNRESET || failure == EPIPE)) {
       lua_pushfstring(L, "tls: %s; %s", cosmic_errno_describe(failure, NULL),
                       COSMIC_TLS_CLASSICAL_HINT);
@@ -1100,11 +1107,16 @@ static int tls_session (lua_State *L) {
 }
 
 /* handshake(): true once the handshake is done; false, why and what
- * stopped it otherwise, as `unfinished` says. */
+ * stopped it otherwise, as `unfinished` says, `lost` last. */
 static int session_handshake (lua_State *L) {
   struct session *s = checked_session(L);
   int ret = SSL_do_handshake(s->ssl);
-  if (ret != 1) return unfinished(L, s, ret, true);
+  if (ret != 1) {
+    bool lost = false;
+    int count = unfinished(L, s, ret, true, &lost);
+    lua_pushboolean(L, lost);
+    return count + 1;
+  }
   lua_pushboolean(L, 1);
   return 1;
 }
@@ -1113,13 +1125,27 @@ static int session_handshake (lua_State *L) {
  * that one call empties it. */
 enum { read_most = 65536 };
 
-/* Pushes the `got` bytes at `data`, a read's first, joined with what the
- * records the library read ahead hold, at most `max` in all. A session
- * over a socket takes nothing from it here: a receive may find an errno
- * or the peer's end, which is told once and would be lost behind these
- * bytes. What a record that fails says, the library says again at the
- * next read; it has sent its alert by then, so a write before that read
- * fails too, "protocol is shutdown". */
+/* Reads what the records the library read ahead hold into the `most` bytes
+ * at `into`: how many came. A session over a socket takes nothing from it
+ * here: a receive may find an errno or the peer's end, which is told once
+ * and would be lost behind the bytes read before. What a record that fails
+ * says, the library says again at the next read; it has sent its alert by
+ * then, so a write before that read fails too, "protocol is shutdown". */
+static size_t read_held (struct session *s, unsigned char *into, size_t most) {
+  size_t got = 0;
+  s->held_only = true;
+  while (got < most && SSL_has_pending(s->ssl)) {
+    int more = SSL_read(s->ssl, into + got, (int)(most - got));
+    if (more <= 0) break;
+    got += (size_t)more;
+  }
+  s->held_only = false;
+  ERR_clear_error();
+  return got;
+}
+
+/* Pushes the `got` bytes at `data`, joined with what the library still
+ * holds, at most `max` in all. */
 static int push_held (lua_State *L, struct session *s,
                       const unsigned char *data, size_t got, size_t max) {
   /* No more than the library's buffer can hold beside them. */
@@ -1128,14 +1154,7 @@ static int push_held (lua_State *L, struct session *s,
   luaL_Buffer b;
   char *into = luaL_buffinitsize(L, &b, max);
   memcpy(into, data, got);
-  s->held_only = true;
-  while (got < max && SSL_has_pending(s->ssl)) {
-    int more = SSL_read(s->ssl, into + got, (int)(max - got));
-    if (more <= 0) break;
-    got += (size_t)more;
-  }
-  s->held_only = false;
-  ERR_clear_error();
+  got += read_held(s, (unsigned char *)into + got, max - got);
   luaL_pushresultsize(&b, got);
   return 1;
 }
@@ -1172,12 +1191,16 @@ static int session_read (lua_State *L) {
     lua_pushinteger(L, stop_failed);
     return 3;
   }
-  if (got <= 0) return unfinished(L, s, got, false);
+  if (got <= 0) return unfinished(L, s, got, false, NULL);
   if (max > read_most) max = read_most;
-  if (max > got && SSL_has_pending(s->ssl)) {
-    return push_held(L, s, data, (size_t)got, (size_t)max);
+  /* The rest goes into `data` first: what is held behind a small answer is
+   * often no bytes, as a close_notify, and is worth no buffer of `max`. */
+  size_t all = (size_t)got;
+  all += read_held(s, data + all, (size_t)want - all);
+  if (all == sizeof data && (size_t)max > all && SSL_has_pending(s->ssl)) {
+    return push_held(L, s, data, all, (size_t)max);
   }
-  lua_pushlstring(L, (const char *)data, (size_t)got);
+  lua_pushlstring(L, (const char *)data, all);
   return 1;
 }
 
@@ -1209,7 +1232,7 @@ static int session_write (lua_State *L) {
     lua_pushinteger(L, took);
     return 1;
   }
-  return unfinished(L, s, took, false);
+  return unfinished(L, s, took, false, NULL);
 }
 
 /* close_notify(): true once the alert that ends the session is sent;
@@ -1217,7 +1240,7 @@ static int session_write (lua_State *L) {
 static int session_close_notify (lua_State *L) {
   struct session *s = checked_session(L);
   int ret = SSL_shutdown(s->ssl);
-  if (ret < 0) return unfinished(L, s, ret, true);
+  if (ret < 0) return unfinished(L, s, ret, true, NULL);
   lua_pushboolean(L, 1);
   return 1;
 }

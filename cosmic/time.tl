@@ -882,24 +882,6 @@ local function parse_posix(tz: string): Posix?, string
   return p, ""
 end
 
---- The big-endian unsigned 32-bit integer at `at` in `s`.
-local function u32(s: string, at: integer): integer
-  return (String.byte_at(s, at) << 24) | (String.byte_at(s, at + 1) << 16) |
-    (String.byte_at(s, at + 2) << 8) | String.byte_at(s, at + 3)
-end
-
---- The big-endian signed 32-bit integer at `at` in `s`.
-local function i32(s: string, at: integer): integer
-  local n = u32(s, at)
-  return if n >= 0x80000000 then n - 0x100000000 else n end
-end
-
---- The big-endian signed 64-bit integer at `at` in `s`: the shift wraps
---- into the sign as two's complement does.
-local function i64(s: string, at: integer): integer
-  return (u32(s, at) << 32) | u32(s, at + 4)
-end
-
 --- The six counts of a TZif header, as RFC 8536 names them with `cnt` cut
 --- off.
 local record Counts
@@ -920,10 +902,8 @@ local function tzif_counts(data: string, at: integer): Counts?, string
   if data:sub(at, at + 3) ~= "TZif" then
     return nil, ("expected \"TZif\" at byte %d"):format(at)
   end
-  return {
-    isut = u32(data, at + 20), isstd = u32(data, at + 24), leap = u32(data, at + 28),
-    time = u32(data, at + 32), type = u32(data, at + 36), char = u32(data, at + 40),
-  }, ""
+  local isut, isstd, leaps, times, types, chars = string.unpack(">I4I4I4I4I4I4", data, at + 20)
+  return { isut = isut, isstd = isstd, leap = leaps, time = times, type = types, char = chars }, ""
 end
 
 --- A TZif file (RFC 8536, versions 1 through 4) as [`Rules`], or nil and
@@ -975,7 +955,7 @@ local function parse_tzif(data: string): Rules?, string
   local transitions: mut {integer} = {}
   local previous: integer? = nil
   for i = 1, times do
-    local t = if size == 8 then i64(data, at) else i32(data, at) end
+    local t = if size == 8 then string.unpack(">i8", data, at) else string.unpack(">i4", data, at) end
     if previous ~= nil and t <= previous then
       return nil, ("transition %d at byte %d is not after the one before it"):format(i, at)
     end
@@ -1008,7 +988,7 @@ local function parse_tzif(data: string): Rules?, string
   end
   local abbreviations: mut {integer:string} = {}
   for i = 1, types do
-    local offset, dst, name = i32(data, at), String.byte_at(data, at + 4), String.byte_at(data, at + 5)
+    local offset, dst, name = string.unpack(">i4", data, at), String.byte_at(data, at + 4), String.byte_at(data, at + 5)
     if offset < -89999 or offset > 93599 then
       return nil, ("local time type %d's offset %d is not -89999 through 93599"):format(i - 1, offset)
     end

@@ -196,77 +196,23 @@ function syntax_read.plan_of(name: string, text: string, path: string, kind: str
     known = known }
 end
 
---- Whether `line` counts the errors of a code ([`internal.build.ceilings.marked`]: `file: 2 errors of arity in its bodies; follow the fix
---- above`), which a list of the errors in an editor, each at its place, has no use for.
--- TODO: drop this reader of the checker's prose once [`Driver.Build.held`] returns the spots of [`internal.build.ceilings.marked`] beside its
--- lines, so that a list of errors in an editor is made of the errors and no count line is there to leave out.
-local function counts_errors(line: string): boolean
-  return line:match("^[^:\n]*: %d+ errors? of [%a][%w_]* in its [%a ]+[;,]") ~= nil or
-    line:match("^[^:\n]*: %d+ errors? of [%a][%w_]* in its %a+ on line %d+[;,]") ~= nil
-end
-
---- The refusals of the lines `lines`, one each but for the lines that count errors ([`counts_errors`]).
-local function refusals_of_lines(lines: {string}): {Refusal}
+--- The refusals `told` tells, one each. One of the checker's is at the place the checker gave it, with the span at fault, the
+--- second place, and whether it is a warning or a hint; any other is where its words place it ([`plan.refusal_of`]). A line
+--- that counts errors is left out: a list of the errors in an editor, each at its place, has no use for it.
+local function refusals_of(told: {Driver.Told}): {Refusal}
   local out: mut {Refusal} = {}
-  for _, line in ipairs(lines) do
-    if not counts_errors(line) then out[#out + 1] = plan.refusal_of(line) end
-  end
-  return out
-end
-
---- The refusals of `trouble`, what [`Pipeline.review`] returns for a module it refuses: the header line it puts before the
---- checker's lines is dropped, and each line left is one refusal.
-local function refusals_of_generated(trouble: string): {Refusal}
-  local lines: mut {string} = {}
-  for line in trouble:gmatch("[^\n]+") do
-    if lines[1] ~= nil or line:match(": the compiler refused it$") == nil then
-      lines[#lines + 1] = line
-    end
-  end
-  return refusals_of_lines(lines)
-end
-
---- `refusals` with the places the checker gave each that `outcome` holds: the span of the place at fault, the second place,
---- and whether it is a warning or a hint. A refusal is matched to a problem of its line, column and code whose message its
---- words begin with, so that two findings of one code at one place keep their own spans; one that no problem matches (a
---- refusal of the pipeline's own, a line that counts errors) is left as its words placed it.
--- TODO: take the problems from [`Pipeline.review`] beside its lines, once it returns them, so that a refusal is not joined
--- to its problem by the place and code read back out of its words ([`plan.refusal_of`]).
-local function placed_by(refusals: {Refusal}, outcome?: Driver.Outcome): {Refusal}
-  if outcome == nil then return refusals end
-  local found: mut {string: mut {Driver.Problem}} = {}
-  for _, list in ipairs({ outcome.syntax, outcome.scope_errors, outcome.declared, outcome.bodies, outcome.warnings }) do
-    for _, problem in ipairs(list) do
-      local key = tostring(problem.y) .. ":" .. tostring(problem.x) .. ":" .. problem.code
-      local same = found[key]
-      if same == nil then
-        found[key] = { problem }
-      else
-        same[#same + 1] = problem
-      end
-    end
-  end
-  local out: mut {Refusal} = {}
-  for _, refusal in ipairs(refusals) do
-    local code = refusal.code
-    local problem: Driver.Problem? = nil
-    if code ~= nil then
-      for _, candidate in ipairs(found[tostring(refusal.line) .. ":" .. tostring(refusal.column) .. ":" .. code] or {}) do
-        if problem == nil and refusal.message:sub(1, #candidate.msg) == candidate.msg then
-          problem = candidate
-        end
-      end
-    end
-    if problem == nil then
-      out[#out + 1] = refusal
-    else
+  for _, line in ipairs(told) do
+    local problem = line.problem
+    if problem ~= nil then
       local other = problem.other
       out[#out + 1] = {
-        line = refusal.line, column = refusal.column, message = refusal.message, code = code, offset = problem.offset,
-        length = problem.length, other = if other ~= nil then other.offset else nil end,
+        line = problem.y, column = problem.x, message = plan.refusal_of(line.text).message, code = problem.code,
+        offset = problem.offset, length = problem.length, other = if other ~= nil then other.offset else nil end,
         other_length = if other ~= nil then other.length else nil end,
         severity = if problem.kind == "error" then "error" elseif problem.kind == "hint" then "hint" else "warning" end,
       }
+    elseif line.count == nil and line.text ~= "" then
+      out[#out + 1] = plan.refusal_of(line.text)
     end
   end
   return out
@@ -275,37 +221,30 @@ end
 --- What the new checker refuses of the module `compiled` in the program of `pipeline` that a session holds ([`internal.build.lsp.held`]),
 --- whose text is the document's as spliced ([`internal.build.lsp.syntax_read`]): every error and warning the checker finds and what else the pipeline
 --- refuses ([`Pipeline.review`]: in a module of the discipline its contracts and the calls it judged no rule of, in a
---- standard-library module its stub, the generator's own refusals), each worded as a build words it and read back into where
---- it is. The checker's errors are refusals here: the new checker words them itself ([`internal.build.error_render`]). A declaration
---- file is checked and written nothing.
+--- standard-library module its stub, the generator's own refusals), each worded as a build words it. The checker's errors are
+--- refusals here: the new checker words them itself ([`internal.build.error_render`]). A declaration file is checked and
+--- written nothing.
 local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Built,
                             hints?: function(): {Sqlite.Handle}, {boolean}): plan.Compiled
   if not AnalysisSchema.is_declaration(compiled.kind) then
-    local made, trouble = Pipeline.review(compiled, pipeline, hints)
-    if made == nil then
-      return { refusals = placed_by(refusals_of_generated(trouble), pipeline.build:result(compiled.path, true)) }
-    end
-    return { refusals = {} }
+    return { refusals = refusals_of(Pipeline.review(compiled, pipeline, hints)) }
   end
   local build = pipeline.build
   build:lower({ compiled.path })
   local outcome = build:result(compiled.path, true)
-  local lines: mut {string} = {}
   if outcome == nil then
     return { refusals = {} }
-  elseif outcome.broken then
-    for _, problem in ipairs(outcome.syntax) do
-      lines[#lines + 1] = ErrorRender.line(compiled.file, problem)
-    end
-  else
-    for _, line in ipairs(build:held(outcome, pipeline.project ~= true)) do
-      lines[#lines + 1] = line
-    end
+  end
+  local told: mut {Driver.Told} = {}
+  for _, line in ipairs(build:held(outcome, pipeline.project ~= true)) do
+    told[#told + 1] = line
+  end
+  if not outcome.broken then
     for _, warning in ipairs(outcome.warnings) do
-      lines[#lines + 1] = ErrorRender.line(compiled.file, warning)
+      told[#told + 1] = { text = ErrorRender.line(compiled.file, warning), file = compiled.file, problem = warning }
     end
   end
-  return { refusals = placed_by(refusals_of_lines(lines), outcome) }
+  return { refusals = refusals_of(told) }
 end
 
 --- [`generated_of`] and what the modules `sites` (the document's `require`s) are refused for ([`broken`]), where `listed` says

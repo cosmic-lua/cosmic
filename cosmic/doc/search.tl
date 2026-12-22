@@ -885,8 +885,10 @@ function Search.shape(item: Entry): string
     return item.signature
   end
   if item.kind == "field" then
-    local rest = item.signature:match("^[%w_]+: function([<%(].*)$")
-    if rest ~= nil then return "function " .. item.source_symbol .. rest end
+    local optional, rest = item.signature:gsub("^mut ", ""):match("^[%w_]+(%??): function([<%(].*)$")
+    if optional ~= nil and rest ~= nil then
+      return "function " .. item.source_symbol .. optional .. rest
+    end
   end
   return item.kind .. " " .. item.source_symbol
 end

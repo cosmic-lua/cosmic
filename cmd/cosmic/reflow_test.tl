@@ -14,6 +14,13 @@ local function test_a_code_span_is_not_broken()
   assert(fits == "run\n`cosmic fetch <url>`\nto list them", fits)
 end
 
+local function test_a_code_span_keeps_its_spaces()
+  local got = Reflow.wrapped("the  line is `<hex>  <name>`,  as\n`a\nb` is", 80)
+  assert(got == "the line is `<hex>  <name>`, as `a b` is", got)
+  local item = Reflow.text("- run `cosmic\n  fetch` now", 70)
+  assert(item == "- run `cosmic fetch` now", item)
+end
+
 local function test_a_paragraph_is_joined_and_wrapped_again()
   local text = "one two three four five six\nseven\neight nine ten"
   local laid = Reflow.text(text, 14)

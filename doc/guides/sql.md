@@ -17,7 +17,7 @@ database file holds may not use some of them, so that reading a file does
 not run what its author chose:
 
 - `bytecode`, `tables_used`, `dbstat`, `csv`, cosmic's own functions but the [vector](#vector-search) ones,
-  `base64`, `base85`, `unsafe_sha1_query`, `sha3_query` and `sqlite_log` are
+  `base64`, `base85` and `sqlite_log` are
   direct-only: only the caller's own SQL uses them. A `csv` table may
   only be made in the `temp` schema, which no database file holds.
 - The rest that SQLite does not mark innocuous, since cosmic turns
@@ -456,7 +456,7 @@ cosmic's own functions. Each returns NULL for a NULL argument.
 
 - `sha256(X)`: the 32-byte SHA-256 digest of a text or blob.
 - `digest(A, X)`: the digest of X under the algorithm A names (a
-  [`cosmic.hash`] `Algorithm`).
+  [`cosmic.hash`] `Algorithm`, such as `'sha3-256'`).
 - `hmac(A, K, X)`: the HMAC of X under the key K, over the algorithm A.
 - `deflate(X)`: the raw deflate of X, as `Compress.encode("raw", X)` writes it.
 - `inflate(X)`: a raw deflate stream decoded, to a blob.
@@ -569,11 +569,12 @@ reads one row for a few dozen and the arithmetic is what remains.
 blocks and returns each one's nearest rows, and an `ORDER BY` with a
 `LIMIT` over them is the global nearest. A `WHERE` on the table of
 blocks drops whole blocks, so filter on columns the block table keeps
-(a tenant, a range of ids) and group by them.
+(a tenant, a range of ids) and group by them. A tenant whose ids are not
+in one run gets part-full blocks: number its rows with `row_number()`.
 
 ```text
 CREATE TABLE blocks AS
-  SELECT tenant, (seq - 1) / 32 AS n, min(id) AS lo, max(id) AS hi,
+  SELECT tenant, (id - 1) / 32 AS n, min(id) AS lo, max(id) AS hi,
          vector_block(id, embedding, 'int8') AS vectors
   FROM chunks GROUP BY tenant, n;
 
@@ -628,14 +629,14 @@ local Sqlite = require("cosmic.sqlite")
 
 local db = assert(Sqlite.memory())
 local row = assert(db:one([[
-  SELECT group_concat(value, ','), unsafe_sha1('abc'), uuid_str(uuid_blob('{A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11}')),
+  SELECT group_concat(value, ','), uuid_str(uuid_blob('{A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11}')),
     decimal_mul('1.10', '3')
   FROM generate_series(0, 20, 10)]]))
-print(row:text(1), row:text(2), row:text(3), row:text(4))
+print(row:text(1), row:text(2), row:text(3))
 ```
 
 ```output
-0,10,20	a9993e364706816aba3e25717850c26c9cd0d89d	a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11	3.3
+0,10,20	a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11	3.3
 ```
 
 - `generate_series(START, STOP, STEP)`: a table of the integers from START
@@ -658,33 +659,6 @@ print(row:text(1), row:text(2), row:text(3), row:text(4))
 - `decimal_cmp(X, Y)`: -1, 0 or 1 as X is below, equal to or above Y.
 - `decimal_sum(X)`: an aggregate: the exact sum.
 - `decimal_pow2(N)`: 2 to the power N, exactly, in exponential notation; NULL unless N is an integer.
-- `ieee754(X)`: a real as the text `ieee754(M,E)`, where X is exactly
-  M × 2^E: M is made odd while E stays below zero, and zero is
-  `ieee754(0,-1075)`. -0.0 and the infinities get pairs of their own that
-  `ieee754(M, E)` reads back; the pair for a NaN means nothing. An 8-byte
-  blob is read as a big-endian real, here and in `ieee754_mantissa` and
-  `ieee754_exponent`; any other X is read as SQLite reads a value as a
-  real: NULL as 0.0, text as the number it begins with, if any, else 0.0.
-- `ieee754(M, E)`: the real M × 2^E. An M wider than the 53 bits a real
-  holds is rounded to them as CAST rounds, to nearest with ties to even; a
-  result below the smallest normal real is truncated toward zero, -0.0 for
-  a negative M that underflows; ±Inf past the largest real. M and E are read as integers: a real is truncated, and
-  held to the 64-bit range. M of -2^63 or less gives NULL.
-- `ieee754_mantissa(X)`: the M of `ieee754(X)`.
-- `ieee754_exponent(X)`: the E of `ieee754(X)`.
-- `ieee754_to_blob(X)`: a number's 8 bytes as a real, big-endian; NULL for
-  anything that is not a number.
-- `ieee754_from_blob(B)`: the real 8 big-endian bytes hold; NULL for any
-  other length, or for bytes that hold a NaN.
-- `ieee754_to_int(X)`: a real's 8 bytes as one signed 64-bit integer; NULL
-  unless X is a real.
-- `ieee754_from_int(N)`: the real whose 8 bytes are the integer N's; NULL
-  unless N is an integer, or for an N whose bytes hold a NaN.
-- `ieee754_inc(X, N)`: the real whose 8 bytes, as a 64-bit integer, are
-  X's plus N, wrapping around the 64-bit range: for a small N, N
-  representable steps away from zero, or toward it for a negative N.
-  Bytes that hold a NaN give NULL. X is read as SQLite reads a value as a
-  real, a blob as text.
 - `tointeger(X)`: X as an integer when no value is lost, else NULL. A real
   converts when it is a whole number an integer holds; text when it is an
   integer literal, a sign and digits alone, that an integer holds; an
@@ -699,23 +673,9 @@ print(row:text(1), row:text(2), row:text(3), row:text(4))
 - `uuid()`: a random version 4 UUID, as text.
 - `uuid_str(X)`: a UUID in its canonical text, from a 16-byte blob or text, or NULL.
 - `uuid_blob(X)`: a UUID as a 16-byte blob, from text or a blob, or NULL.
-- `unsafe_sha1(X)`: the SHA-1 of a text or blob, as lower-case hexadecimal.
-  SHA-1 is broken (its collisions are practical), so it has only a name
-  that says so. Use `sha3` for a safe hash.
-- `unsafe_sha1b(X)`: the same, as a 20-byte blob.
-- `unsafe_sha1_query(SQL)`: the SHA-1 of every statement in SQL: its text and the rows it yields.
-- `sha1(X)`: upstream's name for `unsafe_sha1`: it fails the statement, naming the unsafe functions and `sha3`.
-- `sha1b(X)`: upstream's name for `unsafe_sha1b`, refused as `sha1` is.
-- `sha1_query(SQL)`: upstream's name for `unsafe_sha1_query`, refused as `sha1` is.
-- `sha3(X, SIZE)`: the SHA-3 of a text or blob, as a blob, SIZE 224, 256 (the default), 384 or 512 bits.
-- `sha3_agg(X, SIZE)`: an aggregate: the SHA-3 of the values in order.
-- `sha3_query(SQL, SIZE)`: the SHA-3 of every statement in SQL: its text and the rows it yields.
 - `base64(X)`: a blob as base64 text, in lines; or such text as a blob.
 - `base85(X)`: a blob as SQLite's base85 text, in lines; or such text as a blob.
 - `is_base85(X)`: whether the text is base85 that `base85` reads.
-- `compress(X)`: X's length, in a prefix of `compress`'s own, then X's zlib stream.
-- `uncompress(X)`: what `compress` wrote, decoded; NULL for a blob it
-  cannot read, or whose length claims more than its stream holds.
 
 ## collations
 

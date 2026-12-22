@@ -875,6 +875,10 @@ end
 --- own limit may be 180 s (`timeout` in its module's Test.policy, the
 --- largest in the tree), and the run then settles in some 30 s.
 local suite_margin_ns <const> = Clock.seconds(210)
+
+--- Bounds on what [`phase_named_suite`] runs, within find.yml's job's limit and tests.yml's.
+local named_timeout_ns <const> = Clock.seconds(900)
+local given_timeout_ns <const> = Clock.seconds(1800)
 --- The checked suites' margin: their tests are slower, and so is settling.
 local checked_margin_ns <const> = Clock.seconds(240)
 
@@ -1284,7 +1288,7 @@ local function checked_suite(c: Context, target: string, work: string,
       extracted == raw, "checked core range differs")
   write(work .. "/checked.core", extracted)
   -- The checked core keeps its debug information but names no path of
-  -- the run that built it (build.zig's `debug_dir` and the generated
+  -- the run that built it (vendor_libs.zig's `debug_dir` and the generated
   -- map's `-g0`). The checked suite's verdicts are keyed by the core's
   -- image, its debug sections left out (internal/build/core_image.tl). A core
   -- that names the tree root (per commit in CI, place_tree.tl) or the
@@ -1293,10 +1297,10 @@ local function checked_suite(c: Context, target: string, work: string,
   -- stand on none. These are plain finds over the core already read
   -- above, some 35 ms for 38 MB. The tree root may be named under the
   -- checkout's own zig cache (run-local's, in its build directory, whose vendored
-  -- trees' paths the core's assert strings hold; build.zig's
+  -- trees' paths the core's assert strings hold; internal/build/vendor_libs.zig's
   -- `debug_dir`), which is no path CI's builds name.
   -- TODO: hold each compile unit's DW_AT_comp_dir to "." here, reading
-  -- the core's DWARF, once musl's is (the TODO beside build.zig's
+  -- the core's DWARF, once musl's is (the TODO beside internal/build/vendor_libs.zig's
   -- `debug_dir`): a unit naming the bare tree root is today told from
   -- musl's, which names whichever checkout first built libc, by nothing
   -- a find can see, so only a root followed by a path is refused. No
@@ -1309,7 +1313,7 @@ local function checked_suite(c: Context, target: string, work: string,
     if not leak then break end
     assert(raw:sub(leak, leak + #cache - 1) == cache,
       "the checked core names a path under the tree root " .. c.root ..
-        ": a compile lacks build.zig's -fdebug-compilation-dir=.")
+        ": a compile lacks vendor_libs.zig's -fdebug-compilation-dir=.")
     at = leak + #cache
   end
   assert(not raw:find("/coverage_map.c", 1, true),
@@ -1846,6 +1850,55 @@ end
 local function phase_local_suite(p: PlatformContext): integer
   return suite(p.operation, "local", BuildPaths.directory(p.root) .. "/bin/cosmic", p.local_diagnostics,
     Orchestration.suite_env("local", p.work, Env.all()))
+end
+
+--- The `cosmic test` words that run the test modules `text` names, with spaces between, each test again whatever
+--- stood; nil where `exists` finds none of their files. A word that is no module's name raises.
+function Orchestration.named_words(text: string, exists: function(path: string): boolean): {string}?
+  local words: mut {string} = { "test", "--all" }
+  for module in text:gmatch("%S+") do
+    assert(module:find("^[%w_%.]+_test$") ~= nil, "COSMIC_CI_NAMED_TESTS names no test module: " .. module)
+    local path = module:gsub("%.", "/") .. ".tl"
+    if exists(path) then words[#words + 1] = path end
+  end
+  return if #words > 2 then words else nil end
+end
+
+--- The `cosmic test` words `text` gives, with spaces between, each test again whatever stood. `cosmic test` refuses
+--- one that names nothing. An option raises, and so does no word at all: the run would be of the whole tree, or of nothing.
+function Orchestration.given_words(text: string): {string}
+  local words: mut {string} = { "test", "--all" }
+  for word in text:gmatch("%S+") do
+    assert(word:sub(1, 1) ~= "-", "COSMIC_CI_TEST_WORDS names no test with " .. word)
+    words[#words + 1] = word
+  end
+  assert(#words > 2, "COSMIC_CI_TEST_WORDS names no test")
+  return words
+end
+
+--- Some tests, as the native suite would run them: those COSMIC_CI_TEST_WORDS gives ([`Orchestration.given_words`],
+--- tests.yml's), or else the modules COSMIC_CI_NAMED_TESTS names ([`Orchestration.named_words`]): find.yml's, at one
+--- commit of a train (ci/find.tl). A module this commit does not hold yet fails nothing here. With neither set, it raises.
+local function phase_named_suite(p: PlatformContext): integer
+  local c = p.operation
+  local text, modules = named("COSMIC_CI_TEST_WORDS"), named("COSMIC_CI_NAMED_TESTS")
+  local words = if modules == nil then Orchestration.given_words(text or "")
+    else Orchestration.named_words(modules, function(path: string): boolean
+      return assert(Fs.status(c.root .. "/" .. path)).exists
+    end) end
+  if words == nil then
+    local _, _ = Fs.put(Fs.stderr, "named suite: this commit holds none of the modules\n")
+    return 0
+  end
+  local argv: mut {string} = { BuildPaths.directory(p.root) .. "/bin/cosmic" }
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
+  mkdir(p.local_diagnostics)
+  local timeout = if modules == nil then given_timeout_ns else named_timeout_ns end
+  local run = Orchestration.suite_run(Orchestration.suite_env("local", p.work, Env.all()))
+  return logged(c, "named suite", argv, p.local_diagnostics .. "/named-test.out", p.local_diagnostics .. "/named-test.err",
+    timeout, c.root, Orchestration.deadlined(run.env, timeout, suite_margin_ns))
 end
 
 --- `boot`, then the native suite (`local-suite`): ci/run-local's first
@@ -2561,6 +2614,8 @@ local function platform_impl(phase: string, p: PlatformContext): integer
     return boot(p)
   elseif phase == "local-suite" then
     return phase_local_suite(p)
+  elseif phase == "named-suite" then
+    return phase_named_suite(p)
   elseif phase == "local-boundary" then
     return phase_local_boundary(p)
   elseif phase == "checked-narrowing" then

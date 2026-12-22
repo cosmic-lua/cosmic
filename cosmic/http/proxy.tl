@@ -60,11 +60,13 @@ local record Proxy
   end
 end
 
+local OF_HTTPS <const>: {string} = { "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" }
+local OF_HTTP <const>: {string} = { "http_proxy", "all_proxy", "ALL_PROXY" }
+
 --- The names of the variables that hold a proxy for `scheme`, the first
 --- set first.
 local function names_for(scheme: string): {string}
-  return if scheme == "https" then { "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" }
-    else { "http_proxy", "all_proxy", "ALL_PROXY" } end
+  return if scheme == "https" then OF_HTTPS else OF_HTTP end
 end
 
 --- The first of `names` that is set, not empty, and its value.

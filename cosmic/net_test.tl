@@ -9,6 +9,7 @@ local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local DeepPathFixture = require("internal.build.deep_path_fixture")
 
 --- The tests on TCP listen on the worker's own loopback; those of a unix
 --- socket make their own file.
@@ -678,31 +679,9 @@ local function test_a_long_socket_bind_restores_the_working_directory_on_refusal
   end
 end
 
-local DEEP_PART <const> = string.rep("d", 200)
-local DEEP_LEVELS <const> = 24
+local enter_deep = DeepPathFixture.enter
 
---- A directory under `tmp` whose whole path is past any platform's
---- PATH_MAX, made and entered one component at a time, since no call
---- can name it whole.
-local function enter_deep(tmp: string)
-  assert(sys.chdir(tmp))
-  for _ = 1, DEEP_LEVELS do
-    local made, why, errno = sys.mkdir(DEEP_PART)
-    assert(made or errno == sys.EEXIST, why)
-    assert(sys.chdir(DEEP_PART))
-  end
-end
-
---- Removes what [`enter_deep`] made, deepest first, which the harness
---- could not: its own removal names each path whole.
-local function remove_deep(tmp: string)
-  enter_deep(tmp)
-  local _, _ = sys.unlink("s.sock")
-  for _ = 1, DEEP_LEVELS do
-    assert(sys.chdir(".."))
-    assert(sys.rmdir(DEEP_PART))
-  end
-end
+local remove_deep = DeepPathFixture.remove
 
 --- A relative name listened at from a working directory past PATH_MAX
 --- needs no whole path: the listener serves there, and close removes

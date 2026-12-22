@@ -19,10 +19,6 @@
 -- name no leg promises) and a requirement names the worker's user: `root`
 -- is the runner's, and a root run that sandboxes its workers starts each as
 -- a user of its own, so it would pass `root` and still skip every test here.
--- TODO: test the refusal of an idmapped mount by a file system that gives
--- none (an overlay, a network file system), once a test can make one:
--- core/syscalls_tool_test.tl checks only a caller that may not map, and
--- the mount's message names no file system.
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
@@ -45,16 +41,7 @@ local function octal(text: string): integer
   return assert(math.tointeger(tonumber(text, 8)))
 end
 
---- The user ids a `Uid:` line of /proc/self/status lists, as a fake
---- prints them for `status-field Uid`: real, effective, saved and
---- filesystem.
-local function uids(said: string): {integer}
-  local found: mut {integer} = {}
-  for number in said:gmatch("%d+") do
-    found[#found + 1] = assert(math.tointeger(tonumber(number)))
-  end
-  return found
-end
+local uids = ChildPolicy.uids
 
 --- Skips the test where this worker is not root, as a root caller's tests need:
 --- every sandboxed worker's case.
@@ -295,6 +282,38 @@ local function test_a_root_caller_s_closed_read_only_grant_is_idmapped_and_stays
     { "read-create", dir })
   assert(ran.code == 1 and ran.said:find("secret", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.said)
   assert(not assert(Fs.status(dir .. "/made")).exists)
+end
+
+--- A closed file of a file system that gives no idmapped mount -- procfs
+--- here, as an overlay or a network file system may not -- fails the start,
+--- which names it and what such a mount needs.
+local function test_a_root_caller_s_closed_grant_where_nothing_is_idmapped_fails_naming_it(tmp: string)
+  skip_unless_root()
+  local at = ChildPolicy.placed(tmp)
+  local file: string? = nil
+  for _, path in ipairs({ "/proc/vmallocinfo", "/proc/kpageflags", "/proc/slabinfo", "/proc/timer_list" }) do
+    local st = sys.stat(path)
+    if st ~= nil and st.kind == "file" and st.uid == 0 and st.mode & octal("77") == 0 then
+      file = path
+      break
+    end
+  end
+  if file == nil then
+    Test.skip("this host's /proc shows no file that only root may read")
+    return
+  end
+  local result, failure = Child.run({ at.probe, "cat", file }, { timeout_ns = Child.FOREVER, cwd = at.work, policy = {
+    isolate = { "file" }, grants = {
+      { path = at.probe, letters = "rx" }, { path = at.work, letters = "r" }, { path = file, letters = "r" } } } })
+  assert(result == nil, "a file of procfs was mounted idmapped")
+  -- A host that refuses the namespaces, or the mounts, says that first.
+  local why = failure.message
+  if why:find("an idmapped mount of", 1, true) == nil and ChildPolicy.unsandboxable(why) then
+    Test.skip(why)
+    return
+  end
+  assert(why:find("an idmapped mount of " .. file .. " was refused", 1, true) ~= nil and
+      why:find("a file system that supports idmapped mounts", 1, true) ~= nil, why)
 end
 
 local function test_a_root_caller_s_closed_grant_fails_naming_it_without_isolate_file(tmp: string)

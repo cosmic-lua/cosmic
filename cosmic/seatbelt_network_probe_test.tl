@@ -19,7 +19,6 @@ local Array = require("cosmic.array")
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Fake = require("cosmic.fake")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
@@ -70,11 +69,7 @@ local function profile(base: {string}, more: {string}): string
   return table.concat(lines, "\n") .. "\n"
 end
 
---- The program the children run (internal/build/seatbelt_fake.tl), built into
---- `tmp`, by its real path.
-local function fake(tmp: string): string
-  return (assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake")))))
-end
+local fake = SeatbeltFixture.program
 
 --- A child started under a profile.
 local record Running

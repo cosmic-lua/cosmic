@@ -895,9 +895,11 @@ end
 
 -- ---- paths ---------------------------------------------------------
 
---- A JSON Pointer's segment for the member `name`: `~` written `~0` and
---- `/` written `~1`.
-local function pointer_segment(name: string): string
+--- The token of a JSON Pointer that names the member `name`: `~` written `~0` and `/` written `~1`. [`Json.pointer`]
+--- spells a whole path; this is for a pointer extended one member at a time.
+---
+---     assert("/users/" .. Json.pointer_token("a/b") == "/users/a~1b")
+function Json.pointer_token(name: string): string
   return (name:gsub("~", "~0"):gsub("/", "~1"))
 end
 
@@ -940,7 +942,7 @@ local function pointer_of(steps: Json.Steps): string
   local parts: mut {string} = {}
   for _, step in ipairs(steps) do
     if step is string then
-      parts[#parts + 1] = "/" .. pointer_segment(step)
+      parts[#parts + 1] = "/" .. Json.pointer_token(step)
     else
       parts[#parts + 1] = "/" .. tostring(step - 1)
     end
@@ -987,7 +989,7 @@ function Check.members(v: any, m: Json.Members, pointer: string, depth: integer,
       if utf8.len(key) == nil then
         return refuse("a name at " .. at_pointer(pointer) .. " is not UTF-8")
       end
-      local member, why = Check.value(t[key], pointer .. "/" .. pointer_segment(key), depth + 1, active, done, heights)
+      local member, why = Check.value(t[key], pointer .. "/" .. Json.pointer_token(key), depth + 1, active, done, heights)
       if member == nil then return nil, why end
       members[key] = member
       below = math.max(below, height_of(t[key], heights))
@@ -1255,7 +1257,7 @@ function Json.pointer(steps: Json.Steps): (string) | (nil, Failure)
     local bad = bad_step(i, step)
     if bad ~= nil then return refuse(bad) end
     if step is string then
-      parts[#parts + 1] = "/" .. pointer_segment(step)
+      parts[#parts + 1] = "/" .. Json.pointer_token(step)
     elseif step >= 1 then
       parts[#parts + 1] = "/" .. tostring(step - 1)
     else
@@ -1536,7 +1538,7 @@ function Json.get(value: any, steps: Json.Steps): (Json.Value) | (nil, Failure)
         return refuse(("the value at %s is %s, not an object"):format(at_pointer(reached),
           if shape == "array" then "an array" else "a table with mixed keys" end))
       end
-      reached = reached .. "/" .. pointer_segment(step)
+      reached = reached .. "/" .. Json.pointer_token(step)
       at = t[step]
     else
       if shape ~= "array" then
@@ -1626,7 +1628,7 @@ function Check.changed(at: any, steps: Json.Steps, i: integer, reached: string,
       return refuse(("the value at %s is %s, not an object"):format(at_pointer(reached),
         if shape == "array" then "an array" else "a table with mixed keys" end))
     end
-    local here = reached .. "/" .. pointer_segment(step)
+    local here = reached .. "/" .. Json.pointer_token(step)
     local child = t[step]
     if last then
       if v == nil and child == nil then return refuse("no value at " .. at_pointer(here)) end

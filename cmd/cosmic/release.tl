@@ -343,9 +343,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       if name ~= "show" then typed[#typed + 1] = name end
     end
     table.sort(typed)
-    local near = Flags.nearest(stray, typed)
-    local meant = if #near > 0 then "; did you mean " .. table.concat(near, " or ") .. "?" else "" end
-    return refuse("no such command: " .. stray .. meant)
+    return refuse("no such command: " .. stray .. Flags.meant(stray, typed))
   end
   if #parsed.words ~= word_count then
     return refuse((if takes_file then "takes one file" else "takes no words" end) .. ", but was given " ..

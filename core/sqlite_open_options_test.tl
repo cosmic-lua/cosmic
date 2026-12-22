@@ -5,23 +5,13 @@ local Clock = require("cosmic.clock")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 
---- The one text cell `sql` returns on `db`.
-local function answer(db: Sqlite.Handle, sql: string): string
-  return assert(assert(db:rows(sql))[1]):text(1)
-end
+local answer = SqliteFixture.answer
 
---- The one integer cell `sql` returns on `db`.
-local function figure(db: Sqlite.Handle, sql: string): integer
-  return assert(assert(db:rows(sql))[1]):integer(1)
-end
+local figure = SqliteFixture.figure
 
---- Whether calling `f` raises an error that holds `wanted`.
-local function raises_saying(wanted: string, f: function())
-  local ok, why = pcall(f)
-  assert(not ok, "it did not raise")
-  assert(tostring(why):find(wanted, 1, true) ~= nil, tostring(why))
-end
+local raises_saying = SqliteFixture.raises_saying
 
 local function test_a_file_opens_in_wal_mode_with_its_synchronous(tmp: string)
   local db = assert(Sqlite.open(tmp .. "/w.db", { writable = true, wal = true, synchronous = "normal" }))

@@ -12,6 +12,7 @@ local GitFixture = require("internal.build.git_fixture")
 local Hash = require("cosmic.hash")
 local Rand = require("cosmic.rand")
 local Test = require("cosmic.test")
+local HttpReplyFixture = require("internal.build.http_reply_fixture")
 
 Test.policy{ grants = { { path = "testdata/git", letters = "r" } }, loopback = { "127.0.0.1" } }
 
@@ -23,31 +24,21 @@ local URL <const> = "http://cosmic.test/owner/repo.git"
 local ZERO <const> = string.rep("0", 40)
 local WHO <const>: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
 
---- A copy of the scratch repository at `tmp`/`name`.
-local function scratch(tmp: string, name?: string): string
-  local root = tmp .. "/" .. (name or "repo")
-  assert(Fs.copy_tree("testdata/git/scratch", root))
-  assert(Fs.rename(root .. "/dotgit", root .. "/.git"))
-  return root
-end
+local scratch = GitFixture.scratch
 
---- An empty repository at `root`, as `git init` makes one.
-local function empty(root: string)
-  assert(Fs.mkdirs(root .. "/.git/objects"))
-  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
-  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
-  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n" ..
-      "[user]\n\tname = Test\n\temail = test@example.com\n"))
+local empty = GitFixture.empty
+
+--- Makes the repository at `root` one a group shares.
+local function share(root: string)
+  local config = assert(Fs.read(root .. "/.git/config"))
+  assert(Fs.write(root .. "/.git/config", config .. "[core]\n\tsharedRepository = group\n"))
 end
 
 local function pkt(line: string): string
   return ("%04x"):format(#line + 4) .. line
 end
 
-local function reply(status: string, kind: string, body: string): string
-  return "HTTP/1.1 " .. status .. "\r\nContent-Type: " .. kind .. "\r\nContent-Length: " ..
-    tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
-end
+local reply = HttpReplyFixture.typed
 
 --- An upload-pack advertisement of `refs` (name, oid pairs), HEAD first
 --- naming `refs/heads/main`, as GitHub sends one.
@@ -84,9 +75,7 @@ local function seal(body: {string}, count: integer): string
   return data .. Hash.digest("unsafe-sha1", data)
 end
 
-local function blob_oid(text: string): string
-  return Codec.hex(Hash.digest("unsafe-sha1", "blob " .. tostring(#text) .. "\0" .. text))
-end
+local blob_oid = GitFixture.blob_oid
 
 --- A delta that copies all of `base` and adds `more`.
 local function delta(base: string, more: string): string
@@ -498,6 +487,7 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
   local source = assert(Git.open(scratch(tmp)))
   local root = tmp .. "/r"
   empty(root)
+  share(root)
   local repo = assert(Git.open(root))
   local refs = { { "HEAD", THIRD }, { "refs/heads/main", THIRD } }
   local sent: mut {string} = {}
@@ -510,6 +500,8 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
   assert(body:find(pkt("want " .. THIRD .. " ofs-delta agent=git/cosmic shallow include-tag\n"), 1, true) == 1, body)
   assert(body:find(pkt("deepen 1\n") .. "0000", 1, true) ~= nil, body)
   assert(repo:is_shallow() and Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
+  assert(assert(Fs.stat(root .. "/.git/shallow")).mode & 0x1B0 == 0x1B0, "shallow is not the group's")
+  assert(assert(Fs.stat(root .. "/.git/objects/pack")).mode & 0x1F8 == 0x1F8, "objects/pack is not the group's")
   assert(repo:rev("refs/remotes/origin/main") == THIRD and not repo:has(SECOND))
   assert(#assert(repo:log({ from = THIRD })) == 1)
   -- An uncut whose parents the pack lacks is refused, and the cut stays.
@@ -620,6 +612,7 @@ end
 --- whose branch is gone from the remote, with its reflog; the rest stay.
 local function test_fetch_prunes_gone_branches(tmp: string)
   local root = scratch(tmp)
+  share(root)
   local repo = assert(Git.open(root))
   local git = root .. "/.git"
   assert(Fs.mkdirs(git .. "/refs/remotes/origin"))
@@ -645,6 +638,7 @@ local function test_fetch_prunes_gone_branches(tmp: string)
   local packed_now = assert(Fs.read(git .. "/packed-refs"))
   assert(packed_now:find("packed-gone", 1, true) == nil and packed_now:find("^" .. SECOND, 1, true) == nil and
       packed_now:find(FIRST .. " refs/remotes/other/gone\n", 1, true) ~= nil, packed_now)
+  assert(assert(Fs.stat(git .. "/packed-refs")).mode & 0x1B0 == 0x1B0, "packed-refs is not the group's")
   assert(repo:rev("refs/remotes/origin/gone") == nil and repo:rev("refs/remotes/origin/packed-gone") == nil)
   assert(not assert(Fs.status(git .. "/logs/refs/remotes/origin/gone")).exists)
   assert(repo:rev("refs/remotes/other/gone") == FIRST)

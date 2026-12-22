@@ -7,19 +7,15 @@ local SessionCookie = require("cosmic.web.session.cookie")
 local SessionSqlite = require("cosmic.web.session.sqlite")
 local Sqlite = require("cosmic.sqlite")
 local Web = require("cosmic.web")
+local SessionFixture = require("internal.build.session_fixture")
+local JsonFixture = require("internal.build.json_fixture")
 
 local KEY <const> = "k3Jf9Lq0Zx7Rw2Ub8Tn5Vc1Hd6Ym4Ga0Pe7Sx2Wq9Ac"
 
 --- The session cookie's name, which is Secure.
 local NAME <const> = "__Host-session"
 
---- The data a store loads for `token`, nil where it names none; a store that failed raises.
-local function loaded(store: Session.Store, token: string, now: integer, cookie: string): Session.Data?
-  local data, why = store:load(token, now, cookie)
-  if data == nil then error(tostring(why)) end
-  if data == false then return nil end
-  return data
-end
+local loaded = SessionFixture.loaded
 
 --- A client acting as a browser on an https page, which sends a Secure
 --- cookie back.
@@ -139,12 +135,7 @@ local function set_cookies(res: Web.TestResponse): {string}
   return res:header_list("set-cookie")
 end
 
---- The number of rows in the session table.
-local function session_count(db: Sqlite.Handle): integer
-  local rows = assert(db:rows("SELECT count(*) FROM web_sessions"))
-  local row = assert(rows[1], "a count query answers one row")
-  return row:integer(1)
-end
+local session_count = SessionFixture.count
 
 --- The first `Set-Cookie` line of `res`, read back.
 local function first_set_cookie(res: Web.TestResponse): Cookies.Parsed
@@ -565,15 +556,6 @@ local function test_the_session_survives_in_a_secret_key_from_the_environment_sh
   assert(client:get("/get/user"):text() == "ada")
 end
 
---- A value nested `levels` arrays deep.
-local function nest(levels: integer): Json.Value
-  local value: Json.Value = 1
-  for _ = 1, levels do
-    value = { value }
-  end
-  return value
-end
-
 local function test_a_response_shared_between_requests_is_not_given_a_cookie()
   for _, make in ipairs({ cookie_store, function(): Session.Store return (sqlite_store()) end }) do
     local shared = Web.text("not found", { status = 404 })
@@ -610,8 +592,10 @@ local function test_a_value_at_the_depth_limit_survives_and_one_past_it_raises_a
       routes = {
         Web.post("/deep", function(req: Web.Request): Web.Response
           local s = Session.of(req)
-          s:set("ok", nest(Session.MAX_DEPTH - 1))
-          local ran, why = pcall(function() s:set("too", nest(Session.MAX_DEPTH)) end)
+          s:set("ok", JsonFixture.wrapped(1, Session.MAX_DEPTH - 1))
+          local ran, why = pcall(function()
+            s:set("too", JsonFixture.wrapped(1, Session.MAX_DEPTH))
+          end)
           table.insert(reasons, if ran then "no error" else tostring(why) end)
           return Web.text("ok")
         end),

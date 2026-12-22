@@ -1046,7 +1046,7 @@ local seals = test_key.seals
 --- program: "declared" where its module declares `tool`; "sealed" where
 --- it declares `lua` or `nests` and runs on a sealed database of its
 --- closure ([`sealed_for`]), which it may run the core on but which holds no
---- more of the program than its closure, so its key holds no more;
+--- more of the program than its closure and the library, which its key holds;
 --- "forbidden" where it is kept from running it ([`can_forbid`]), and
 --- "allowed" where it is not -- its module declares `nests` or `lua` and
 --- runs the program whole, or it cannot be -- which its key holds as if
@@ -1882,7 +1882,7 @@ local sealed_schema <const>: {string} = {
 --- sealed database from `program` (the program's own database) and
 --- `whole` (the projection the stores were written from), with
 --- `temp.extra` the program's modules that go along: what every worker loads
---- and every module the tree lacks (the standard library, in a project's
+--- and every module the tree lacks ([`library_whole`]: the standard library, in a project's
 --- tree), which a worker's key holds by their digest ([`library_digest`]).
 --- They are the same for every closure of a run, so they are written once
 --- and each sealed database starts as a copy ([`closure_fill`]). The key and
@@ -1893,18 +1893,11 @@ local sealed_schema <const>: {string} = {
 --- source, and its `places` (what `cosmic lsp` responds to a go to
 --- definition of a standard-library symbol from) go along too. The time
 --- zones, CA roots and web assets go where the base holds the module that
---- reads them, else where a sealed database's closure does, as
---- [`Store.seal`] does: they are most of a small database's bytes.
--- TODO: carry only the standard library a closure requires, in a project's
--- tree, once the projection's `imports` rows record the requires of its
--- modules that name no module of the tree (today they are edges within the
--- tree alone, so what a closure requires of the library is not known without
--- parsing every module's source): every worker of a project's tree reads
--- the whole of the program's library through [`Store.bytecode`] and the
--- rest, as the artifact of a closure it replaced carried it.
+--- reads them, else where a sealed database's closure does: they are most of a small database's bytes.
+---
+--- The base of a run's narrowed databases ([`library_of`]) holds only what every worker loads: each of them then runs
+--- these statements again, with `temp.extra` the modules of the library its closure requires.
 local base_fill <const>: {string} = {
-  "INSERT OR IGNORE INTO temp.extra SELECT path FROM program.modules WHERE path NOT IN " ..
-    "(SELECT path FROM whole.modules)",
   "INSERT INTO main.modules SELECT path, file, kind, source_hash, X'', bytecode, '', " ..
     "source FROM program.modules WHERE path IN temp.extra ORDER BY path",
   "INSERT INTO main.stubs SELECT path, source FROM program.stubs WHERE path IN temp.extra ORDER BY path",
@@ -1915,6 +1908,10 @@ local base_fill <const>: {string} = {
   "INSERT INTO main.places SELECT module, ordinal, symbol, kind, line, column, length, plain " ..
     "FROM program.places WHERE module IN temp.extra ORDER BY module, ordinal",
 }
+
+--- Names in `temp.extra` every module of the program that the projection lacks.
+local library_whole <const> = "INSERT OR IGNORE INTO temp.extra SELECT path FROM program.modules WHERE path NOT IN " ..
+  "(SELECT path FROM whole.modules)"
 
 --- The statements that copy the program's tables of data into a sealed
 --- database, or its base, that holds the module reading each and none of
@@ -1928,10 +1925,10 @@ local data_fill <const>: {string} = {
     "WHERE path = 'cosmic.web.htmx') ORDER BY name",
   "INSERT INTO main.ca_roots SELECT sha256, label, der, distrust_after FROM program.ca_roots " ..
     "WHERE NOT EXISTS (SELECT 1 FROM main.ca_roots) AND EXISTS (SELECT 1 FROM main.modules " ..
-    "WHERE path = 'cosmic.http') ORDER BY sha256",
+    "WHERE path IN ('cosmic.http', 'internal.cosmic.trust')) ORDER BY sha256",
   "INSERT INTO main.ca_revoked SELECT kind, name, value FROM program.ca_revoked " ..
     "WHERE NOT EXISTS (SELECT 1 FROM main.ca_revoked) AND EXISTS (SELECT 1 FROM main.modules " ..
-    "WHERE path = 'cosmic.http') ORDER BY rowid",
+    "WHERE path IN ('cosmic.http', 'internal.cosmic.trust')) ORDER BY rowid",
 }
 
 --- The statements [`write_sealed`] runs on a copy of the run's base
@@ -2013,6 +2010,82 @@ end
 --- written from: its bytes; the projection it was written beside, of which it holds what the tree lacks; and the
 --- modules of each walk of [`walked_stamps`] it holds as the program does ([`walk_alike`]).
 local bases: mut {string:{whole: string, bytes: string, alike: {string:{string}}}} = {}
+
+--- The name in [`bases`] of the base written from the program's database at `program`, one for narrowed databases
+--- apart.
+local function base_kind(program: string, narrowed: boolean): string
+  return program .. (if narrowed then "\0narrowed" else "" end)
+end
+
+--- Modules of the library that the core requires by name, so that a walk of the closure's requires misses them:
+--- [`cosmic.errors`] for an uncaught error's guidance (core/main.c), and [`cosmic.removed`] for what a removed name
+--- became (core/surface.c).
+local library_asked <const>: {string} = { "cosmic.errors", "cosmic.removed" }
+
+--- The module [`cosmic.child`] runs as a program of its own, by its name alone, for a child that is held to its
+--- connections.
+local library_relay <const> = "internal.cosmic.relay_main"
+
+--- The modules of the program that the sealed database of `m`'s worker holds beside its closure's and what every worker
+--- loads, sorted: each that the tree lacks and the closure requires, directly or not, with what the library reaches by
+--- name alone ([`library_asked`], [`library_relay`]).
+---
+--- Nil where it holds every one the tree lacks. A module that declares `lua` or `nests`, or whose worker is not
+--- sandboxed, may start this program again on that database, to run a chunk that requires any of them. A closure whose
+--- own modules require [`cosmic.store`] may read any of them, and the tables of data beside them, by name. Cosmic's own
+--- tree lacks none. And where the program's `imports` cannot be read, what the library requires is not known.
+---
+--- A test that has [`cosmic.fake.build`] seal a module it does not require, which that function's contract refuses,
+--- may find it, or part of its closure, missing.
+local function library_of(rec: Recording, sealing: Sealing, m: Module): {string}?
+  local roots, effective = rec.required_elsewhere, rec.effective[m.path]
+  if not rec.sandbox or roots == nil or effective == nil or effective.lua == true or effective.nests == true then
+    return nil
+  end
+  local requires = sealing.library_requires
+  if requires == nil then
+    local program, _ = Sqlite.open(sealing.program)
+    if program == nil then return nil end
+    local rows, _ = program:rows("SELECT m.path, coalesce(i.requires, '') FROM modules m " ..
+        "LEFT JOIN imports i ON i.path = m.path")
+    local _, _ = program:close()
+    if rows == nil then return nil end
+    local read: mut {string:mut {string}} = {}
+    for _, row in ipairs(rows) do
+      local list = read[row:text(1)] or {}
+      read[row:text(1)] = list
+      local required = row:text(2)
+      if required ~= "" then list[#list + 1] = required end
+    end
+    local starts = read["cosmic.child"]
+    if starts ~= nil then starts[#starts + 1] = library_relay end
+    requires = read
+    sealing.library_requires = read
+  end
+  local wanted: mut {string} = {}
+  for _, name in ipairs(library_asked) do
+    wanted[#wanted + 1] = name
+  end
+  for _, name in ipairs(rec.closures[m.path] or {}) do
+    for _, required in ipairs(roots[name] or {}) do
+      if required == "cosmic.store" then return nil end
+      wanted[#wanted + 1] = required
+    end
+  end
+  local in_tree: mut {string:boolean} = {}
+  for _, name in ipairs(rec.tree_names) do
+    in_tree[name] = true
+  end
+  local out: mut {string} = {}
+  for _, name in ipairs(closure_of(wanted, {}, function(name: string): {string}
+    return requires[name] or {}
+  end)) do
+    -- A name with no row is the core's own.
+    if requires[name] ~= nil and in_tree[name] ~= true then out[#out + 1] = name end
+  end
+  table.sort(out)
+  return out
+end
 
 --- What sealing the databases of this run's workers is made from
 --- ([`Sealing`]), made the first time one is wanted: this program's own
@@ -2123,7 +2196,8 @@ function test_key.drop_sealing(rec: Recording)
   local sealing = rec.sealing
   if sealing == nil then return end
   rec.sealing, rec.sealed = nil, {}
-  bases[sealing.program] = nil
+  bases[base_kind(sealing.program, false)] = nil
+  bases[base_kind(sealing.program, true)] = nil
   local gone, trouble = Fs.remove_tree(sealing.directory)
   if not gone then log:complain("test: " .. tostring(trouble)) end
 end
@@ -2295,10 +2369,11 @@ local function absent_of(db: Sqlite.Handle): {string:boolean}?, Failure
 end
 
 --- Writes the base of the run's sealed databases ([`base_fill`], [`data_fill`]) from the program's own database
---- (`sealing`) and the projection `whole`, the modules every worker loads ([`worker.loads`]) going along, in the run's
---- directory, and returns its bytes and the modules of each walk it holds as the program does. Nil and why where it
---- cannot be written or read back.
-local function write_base(sealing: Sealing, whole: string): string?, {string:{string}}, string
+--- (`sealing`) and the projection `whole`, in the run's directory. It holds the modules every worker loads
+--- ([`worker.loads`]), and, unless it is for `narrowed` databases ([`library_of`]), every module the tree lacks.
+--- Returns its bytes and the modules of each walk it holds as the program does. Nil and why where it cannot be written
+--- or read back.
+local function write_base(sealing: Sealing, whole: string, narrowed: boolean): string?, {string:{string}}, string
   local path = sealing.directory .. "/base.db"
   local _, _ = Fs.remove(path)
   local db, open_trouble = open_filling(path, { { "program", sealing.program }, { "whole", whole } })
@@ -2317,6 +2392,10 @@ local function write_base(sealing: Sealing, whole: string): string?, {string:{st
       local inserted, insert_trouble = db:run(
         "INSERT OR IGNORE INTO temp.extra (path) VALUES (?1)", { { text = name } })
       if not inserted then return nil, insert_trouble end
+    end
+    if not narrowed then
+      local all, all_trouble = db:exec(library_whole)
+      if not all then return nil, Failure.new(tostring(all_trouble)) end
     end
     local absent, absent_trouble = absent_of(db)
     if absent == nil then return nil, absent_trouble end
@@ -2350,18 +2429,20 @@ end
 --- [`data_fill`]'s statements run over it, the meta
 --- rows the core on a database reads ([`test_key.sealed_meta`]), and the
 --- stamps of the program it holds the code of ([`test_key.sealed_stamps`]),
---- bound to its rows ([`internal.build.stamp`]'s `of`). Written aside and moved
+--- bound to its rows ([`internal.build.stamp`]'s `of`). `library`, where given, names the modules of the program it
+--- holds of those the tree lacks ([`library_of`]). Written aside and moved
 --- into place, so one at `out` is whole.
 local function write_sealed(sealing: Sealing, store: string, whole: string, out: string,
-                            with_compiler: boolean, with_image: boolean): boolean, string
+                            with_compiler: boolean, with_image: boolean, library?: {string}): boolean, string
   local meta, meta_trouble = test_key.sealed_meta(with_compiler, with_image, Store.meta)
   if meta == nil then return false, meta_trouble end
-  local base = bases[sealing.program]
+  local kind = base_kind(sealing.program, library ~= nil)
+  local base = bases[kind]
   if base == nil or base.whole ~= whole then
-    local bytes, alike, base_trouble = write_base(sealing, whole)
+    local bytes, alike, base_trouble = write_base(sealing, whole, library ~= nil)
     if bytes == nil then return false, "its base: " .. base_trouble end
     base = { whole = whole, bytes = bytes, alike = alike }
-    bases[sealing.program] = base
+    bases[kind] = base
   end
   local aside = out .. ".building"
   local _, _ = Fs.remove(aside)
@@ -2380,6 +2461,17 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
     local filled, fill_trouble = db:transact(function(): (true) | (nil, Failure)
       local absent, absent_trouble = absent_of(db)
       if absent == nil then return nil, absent_trouble end
+      if library ~= nil then
+        local ok, why = db:exec("CREATE TEMP TABLE extra (path TEXT PRIMARY KEY)")
+        if not ok then return nil, Failure.new(tostring(why)) end
+        for _, name in ipairs(library) do
+          local named, name_trouble = db:run("INSERT INTO temp.extra (path) SELECT ?1 WHERE NOT EXISTS " ..
+              "(SELECT 1 FROM main.modules WHERE path = ?1)", { { text = name } })
+          if not named then return nil, name_trouble end
+        end
+        local carried, carry_trouble = run_fill(db, base_fill, absent)
+        if not carried then return nil, carry_trouble end
+      end
       -- A pure closure store leaves out the tables of text-derived rows ([`internal.build.closure_store`]'s `write`).
       local carried, carried_trouble = db:rows(
         "SELECT name FROM closure.sqlite_master WHERE type = 'table' AND name = 'places'")
@@ -2475,7 +2567,7 @@ end
 
 --- What a kept sealed database's name says of how it is made: moved when what [`write_sealed`] reads of its inputs
 --- changes in a way [`sealed_key`] does not digest (a new input), so no database kept before is taken.
-local sealed_kept_format <const> = "sealed-kept 1"
+local sealed_kept_format <const> = "sealed-kept 2"
 
 --- What the projection `whole` holds that a sealed database is made of: [`base_fill`] reads only the paths of its
 --- modules, so the SHA-256 of those, in order (internal/build/sealed_kept_test.tl holds that a module the tree gains moves
@@ -2501,10 +2593,11 @@ end
 --- The key a sealed database is kept by between runs: the SHA-256 of all [`write_sealed`] makes it of. That is the
 --- program's own database, which holds the code that writes it (this module, [`worker.loads`] and the statements)
 --- and every row it copies; what it reads of the projection `whole` ([`whole_digest`]); the bytes of the closure
---- store at `store`; whether it holds the compiler's identity and the image's; and the meta rows it holds, which hold
---- the core that writes it. Nil and why where one of those cannot be read.
+--- store at `store`; the modules of the `library` it holds ([`library_of`]); whether it holds the compiler's identity
+--- and the image's; and the meta rows it holds, which hold the core that writes it. Nil and why where one of those
+--- cannot be read.
 local function sealed_key(rec: Recording, sealing: Sealing, store: string, whole: string, with_compiler: boolean,
-                          with_image: boolean): string?, string
+                          with_image: boolean, library?: {string}): string?, string
   local meta, meta_trouble = test_key.sealed_meta(with_compiler, with_image, Store.meta)
   if meta == nil then return nil, meta_trouble end
   local of_whole, whole_trouble = whole_digest(sealing, whole)
@@ -2512,6 +2605,7 @@ local function sealed_key(rec: Recording, sealing: Sealing, store: string, whole
   local of_store = declared_key.store_digest(digests_of(rec), store)
   if of_store == "missing" then return nil, store .. ": no closure store there" end
   local parts: mut {string} = { sealed_kept_format, sealing.program_digest, of_whole, of_store,
+    if library ~= nil then ("of " .. table.concat(library, "\n")) else "whole" end,
     if with_compiler then "compiler" else "" end, if with_image then "image" else "" end }
   for _, pair in ipairs(meta) do
     parts[#parts + 1] = pair[1] or ""
@@ -2604,10 +2698,10 @@ end
 --- where it is not there yet in the run's directory ([`sealing_for`]), once
 --- per closure store however many modules share it: the modules of its
 --- closure store, as its key holds it by its bytes, and the program's own
---- rows of what every worker loads, which its key holds by the harness's
---- epoch and the runtime's identity, and of what the tree lacks (the
---- standard library's, in a project's tree), which its key holds by their
---- digest ([`library_digest`]). Nothing else of the
+--- rows of what every worker loads, which its key holds by the
+--- harness's epoch, and of what the tree lacks (the standard library's, in
+--- a project's tree) that it may read ([`library_of`]), which its key holds
+--- with the rest of it ([`library_digest`]). Nothing else of the
 --- program goes along, so no `Store` read, searcher or `require` of a
 --- worker or of a process it starts reaches a module its key does not hold.
 --- Nil where `m`'s worker is not sealed ([`seals`]), and nil and why where
@@ -2629,7 +2723,8 @@ local function sealed_for(rec: Recording, m: Module): string?, string
   local with_image = reads_image(rec, m)
   -- One made of the same inputs by a run before is copied in its place: the copy is the run's own, so a worker
   -- that could write to its database writes to none another run takes.
-  local key, _ = sealed_key(rec, sealing, store, projection_of(rec), with_compiler, with_image)
+  local library = library_of(rec, sealing, m)
+  local key, _ = sealed_key(rec, sealing, store, projection_of(rec), with_compiler, with_image, library)
   local kept_directory = if key ~= nil then kept_directory_of(rec.root) else nil end
   if key ~= nil and kept_directory ~= nil then
     local bytes = kept_bytes(sealing, kept_directory, name, key)
@@ -2642,7 +2737,7 @@ local function sealed_for(rec: Recording, m: Module): string?, string
       return path, ""
     end
   end
-  local written, trouble = write_sealed(sealing, store, projection_of(rec), path, with_compiler, with_image)
+  local written, trouble = write_sealed(sealing, store, projection_of(rec), path, with_compiler, with_image, library)
   if not written then return nil, "its sealed database: " .. trouble end
   if key ~= nil and kept_directory ~= nil then
     local bytes, _ = Fs.read(path)
@@ -3108,9 +3203,20 @@ function test_key.gather(rec: Recording, from: Gather): string?
   end
   table.sort(rec.tree_names)
   rec.tree_declarations = declarations
+  if not from.own_tree then
+    local elsewhere: mut {string:{string}} = {}
+    for path, m in pairs(by_path) do
+      local names: mut {string} = {}
+      for _, name in ipairs(m.requires) do
+        if by_path[name] == nil then names[#names + 1] = name end
+      end
+      if #names > 0 then elsewhere[path] = names end
+    end
+    rec.required_elsewhere = elsewhere
+  end
   -- A module the binary carries that is no module of the tree -- in a
   -- project's tree, the standard library's -- every key holds
-  -- ([`library_digest`]): a worker may load one.
+  -- ([`library_digest`]): a worker may load one of those it is given ([`library_of`]).
   for name in pairs(rec.carried) do
     if by_path[name] == nil then rec.carried[name] = nil end
   end

@@ -89,7 +89,7 @@ local function added(build: Driver.Build, path: string, text: string, edited: st
     if count > (had[line] or 0) then out[#out + 1] = line end
   end
   local _ = errors(build, module, text)
-  local held = build:held((assert(build:result(module, true), module)), true)
+  local held = Driver.texts(build:held((assert(build:result(module, true), module)), true))
   assert(#held == 0, path .. " has an error no marker holds, which would hide the edit's: " .. table.concat(held, "; "))
   table.sort(out)
   return out

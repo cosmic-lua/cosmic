@@ -102,6 +102,11 @@ local function test_an_older_ca_bundle_is_told_by_its_version()
       { now = "NSS_3_131_RTM", was = "NSS_3_131_1_RTM" },
       { now = "NSS_3_99_RTM", was = "NSS_3_131_RTM" },
       { now = "2026-08-31", was = "2026-09-01" },
+      -- A release and a date, with the pinned release between them or at the release.
+      { now = "2012-05-01", was = pinned("cacert") },
+      { now = "2012-05-01", was = "NSS_9_1_RTM" },
+      { now = pinned("cacert"), was = "2099-01-01" },
+      { now = "NSS_3_99_RTM", was = "2099-01-01" },
   }) do
     local why, note = refresh.cacert_older(case.now, case.was)
     assert(why:find("version " .. case.now .. " is older than the binary's " .. case.was, 1, true) ~= nil, why)
@@ -111,14 +116,54 @@ local function test_an_older_ca_bundle_is_told_by_its_version()
     local same, same_note = refresh.cacert_older(case.was, case.was)
     assert(same == "" and same_note == "", same .. same_note)
   end
+  -- After a file that names no version, one older than the last version known is refused still.
   for _, case in ipairs({
-      { now = "2026-09-01", was = "NSS_3_131_RTM" },
+      { now = "2012-05-01", was = "sha256:0123456789ab+" .. pinned("cacert") },
+      { now = "NSS_3_130_RTM", was = "sha256:0123456789ab+NSS_3_131_RTM" },
+  }) do
+    local why, note = refresh.cacert_older(case.now, case.was)
+    assert(why:find("version " .. case.now .. " is older than the binary's " .. case.was, 1, true) ~= nil, why)
+    assert(note == "", note)
+  end
+  -- A release is newer than an old date only where it is no older than the pinned one, and the reverse.
+  for _, case in ipairs({
+      { now = "2012-05-01", was = "NSS_3_99_RTM" },
+      { now = "NSS_3_99_RTM", was = "2012-05-01" },
+      { now = "2099-01-01", was = "NSS_9_1_RTM" },
+      -- Weeks after the pinned release, a dated bundle may hold it or the one before.
+      { now = refresh.pinned_nss.released, was = pinned("cacert") },
+      { now = pinned("cacert"), was = refresh.pinned_nss.released },
+      { now = refresh.pinned_nss.shipped, was = "NSS_3_131_RTM" },
       { now = "sha256:0123456789ab", was = "NSS_3_131_RTM" },
       { now = "NSS_3_131_RTM", was = "sha256:0123456789ab" },
+      -- No older than the last version known, but the file taken since may be newer than both.
+      { now = "NSS_3_131_RTM", was = "sha256:0123456789ab+NSS_3_131_RTM" },
+      { now = "2099-01-01", was = "sha256:0123456789ab+" .. pinned("cacert") },
   }) do
     local why, note = refresh.cacert_older(case.now, case.was)
     assert(why == "" and note:find("may be older than the binary's " .. case.was, 1, true) ~= nil, why .. note)
   end
+end
+
+--- The release that orders the two kinds of version is the tree's own.
+local function test_the_nss_release_that_orders_dates_is_the_pinned_one()
+  assert(refresh.pinned_nss.version == pinned("cacert"), "vendor/cacert/PIN names " .. pinned("cacert") ..
+      ": set refresh.pinned_nss to it, to the day it was released, and to one three months later")
+  local days: mut {integer} = {}
+  for i, date in ipairs({ refresh.pinned_nss.released, refresh.pinned_nss.shipped }) do
+    local year, month, day = date:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+    days[i] = math.tointeger(tonumber(assert(year)))! * 372 + math.tointeger(tonumber(assert(month)))! * 31 +
+      math.tointeger(tonumber(assert(day)))!
+  end
+  assert(days[2]! - days[1]! >= 93, "shipped is less than three months after released")
+end
+
+--- A file that names no version is recorded with the last version known beside its digest.
+local function test_a_ca_file_that_names_no_version_keeps_the_last_order()
+  local digest <const> = "sha256:0123456789ab"
+  assert(refresh.cacert_unnamed(digest, "NSS_3_131_RTM") == digest .. "+NSS_3_131_RTM")
+  assert(refresh.cacert_unnamed(digest, "sha256:ba9876543210+2026-09-01") == digest .. "+2026-09-01")
+  assert(refresh.cacert_unnamed(digest, "sha256:ba9876543210") == digest)
 end
 
 --- The next page of a listing is the `Link` header's `rel="next"`, and

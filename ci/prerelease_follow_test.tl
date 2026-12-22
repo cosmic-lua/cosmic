@@ -1,5 +1,6 @@
 local GithubApi = require("ci.github_api")
 local PrereleaseFollow = require("ci.prerelease_follow")
+local PrereleaseFixture = require("ci.prerelease_fixture")
 
 local base <const> = "https://api.test/repos/owner/repo"
 --- 2026-11-23T12:00:00Z, in seconds since the epoch.
@@ -44,13 +45,7 @@ local function context(client: GithubApi.Client, event: string, conclusion: stri
     attempt = attempt or 1, run_id = "42", branch = branch or "main", head_sha = "abc123", now = noon, window = 6 * 3600 }
 end
 
-local function runs_text(...: string): string
-  local items: mut {string} = {}
-  for _, item in ipairs({ ... }) do
-    items[#items + 1] = item
-  end
-  return '{"workflow_runs":[' .. table.concat(items, ",") .. "]}"
-end
+local runs_text = PrereleaseFixture.runs
 
 --- A green push with no full run of main in the window starts one.
 local function test_a_green_push_starts_a_full_run_where_none_is_recent()
