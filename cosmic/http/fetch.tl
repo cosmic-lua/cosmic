@@ -379,6 +379,8 @@ local record Heard
   --- What is worth reading of a redirect's body: [`H1.Answer.left`].
   left?: integer
   body: Stream.Reader
+  --- [`H1.Answer.unsent`].
+  unsent?: function(): Failure?
 end
 
 --- `now` plus `ns`, or nil for no limit where `ns` is below 0. Held to
@@ -727,7 +729,7 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
     local answer, why, unanswered = H1.send(conn, request)
     if answer ~= nil then
       return { status = answer.status, headers = answer.headers, location = answer.location, left = answer.left,
-        body = answer.body }
+        body = answer.body, unsent = answer.unsent }
     end
     if kept == nil or not unanswered or IDEMPOTENT[hop.method] ~= true then return nil, why end
   end
@@ -830,6 +832,10 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
       return { status = status, headers = got.headers, url = shown(hop), body = got.body }
     end
     skip(got.body, got.left)
+    -- A body that failed fails the request, though a redirect answered it.
+    local unsent = got.unsent
+    local broken = unsent and unsent()
+    if broken ~= nil then return nil, broken end
     hops = hops + 1
     if hops > most then
       return nil, Failure.new(("http: the redirects went past opts.max_redirects, %d"):format(most))

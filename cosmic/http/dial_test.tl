@@ -851,6 +851,8 @@ end
 --- A body that starts, and gives no more for a while.
 local class Stalled is Stream.Reader
   mut first: boolean
+  --- Asked for more than it gave at first.
+  mut asked: boolean
   skip?: function(Stalled, n: integer): (true) | (nil, Failure)
 
   function read(self, _?: integer): (string | false) | (nil, Failure)
@@ -858,7 +860,8 @@ local class Stalled is Stream.Reader
       self.first = false
       return "half"
     end
-    local _, _ = Clock.sleep(Clock.seconds(1))
+    self.asked = true
+    local _, _ = Clock.sleep(Clock.seconds(2))
     return false
   end
 
@@ -957,9 +960,9 @@ end
 --- A refusal cut short over TLS, which ends with a word of its own, is no
 --- whole answer: the failure says what cut it.
 local function test_a_refusal_cut_short_over_tls_fails()
+  local stalled: Stalled = { first = true, asked = false, skip = nil }
   served_at_loopback(true, function(_: Server.Request): Server.Reply
-    local body: Stalled = { first = true, skip = nil }
-    return { status = 403, body = body }
+    return { status = 403, body = stalled }
   end, function(there: integer)
     -- A relay that closes the client's socket once the answer's start is through.
     scripted(function(conn: Net.Conn, _: integer)
@@ -971,17 +974,22 @@ local function test_a_refusal_cut_short_over_tls_fails()
           if not up:write(chunk) then return end
         end
       end)
-      up:set_timeout(Clock.ms(300))
+      up:set_timeout(Clock.ms(100))
       while true do
-        local chunk = up:read()
-        if chunk == nil or chunk == false then break end
-        assert(conn:write(chunk))
+        local chunk, why = up:read()
+        if chunk == false then break end
+        if chunk ~= nil then
+          assert(conn:write(chunk))
+        elseif why.kind ~= "timeout" or stalled.asked then
+          break
+        end
       end
       asking:kill()
     end, function(port: integer)
       local got, why = Http.request("POST", "https://node.a.test:" .. tostring(port) .. "/",
         { timeout_ns = Clock.seconds(10), body = "x", roots = "none", ca = fixture("ca.pem"), dial = to_loopback({ count = 0 }) })
-      assert(got == nil and why.message:find("close_notify", 1, true) ~= nil, tostring(why))
+      assert(got == nil and why.message:find("failed, after the server answered 403: ", 1, true) ~= nil and
+          why.message:find("close_notify", 1, true) ~= nil, tostring(why))
     end)
   end)
 end

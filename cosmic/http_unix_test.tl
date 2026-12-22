@@ -459,18 +459,21 @@ end
 end
 
 --- A body whose Reader failed fails the request, though the server
---- answered with a refusal; and a small body the server never took is no
+--- answered with a refusal or a redirect; and a small body the server never took is no
 --- success, as a large one is not.
 local function test_an_answer_does_not_hide_a_body_that_did_not_go(tmp: string)
   local said = against(tmp, function(conn: Net.Conn, n: integer)
-    if n == 1 then
+    if n < 3 then
       local _ = past_head(conn)
-      assert(conn:write("HTTP/1.1 413 No\r\n\r\npart"))
+      assert(conn:write(if n == 1 then "HTTP/1.1 413 No\r\n\r\npart"
+        else "HTTP/1.1 303 See Other\r\nLocation: /ok\r\nContent-Length: 4\r\n\r\nhi" end))
       -- Until the client ends it.
       ended(conn)
       return
     end
     assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"))
+    local _, _ = conn:close()
+    assert(Fs.write(tmp .. "/closed", ""))
   end, [[
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
@@ -493,22 +496,31 @@ end
 return function(argv: {string}): integer
   local via = Net.unix((argv[1] or ""))
   Poll.run(function()
-    local body: Broken = { n = 0, skip = nil }
-    local a, broke = Http.request("POST", "http://files.test/", { timeout_ns = Clock.seconds(20), via = via, body = body })
+    local lines: mut {string} = {}
+    for _ = 1, 2 do
+      local body: Broken = { n = 0, skip = nil }
+      local got, broke = Http.request("POST", "http://files.test/",
+        { timeout_ns = Clock.seconds(20), via = via, body = body, follow = true })
+      lines[#lines + 1] = tostring(got)
+      lines[#lines + 1] = tostring(broke)
+    end
     local b, untaken = Http.request("POST", "http://files.test/", { timeout_ns = Clock.seconds(20), body = ("x"):rep(60000),
       dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
         local conn, why = Net.connect(via)
         if conn == nil then return nil, why end
         -- The server closes first.
-        local _, _ = Clock.sleep(Clock.ms(300))
+        while not assert(Fs.status(((argv[1] or ""):gsub("s%.sock$", "closed")))).exists do
+          local _, _ = Clock.sleep(Clock.ms(10))
+        end
         return conn
       end })
-    local _, _ = Fs.put(Fs.stdout, table.concat({ tostring(a), tostring(broke), tostring(b), tostring(untaken) }, "|"))
+    local _, _ = Fs.put(Fs.stdout, table.concat(lines, "|") .. "|" .. tostring(b) .. "|" .. tostring(untaken))
   end)
   return 0
 end
 ]])
-  assert(said == "nil|http: cannot read the request's body: disk broke|nil|" ..
+  local broke = "nil|http: cannot read the request's body: disk broke|"
+  assert(said == broke .. broke .. "nil|" ..
       "http: the connection to files.test port 80 failed: the server answered, and took only part of the request's body", said)
 end
 
@@ -521,9 +533,11 @@ local function test_a_signal_is_the_readers_wherever_the_request_was_sent(tmp: s
       local head = conn:read()
       assert(conn:write("HTTP/1.1 202 Accepted\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok"))
       local pid = assert(math.tointeger(tonumber((tostring(head):match("^POST /(%d+) ")))))
-      assert(Clock.sleep(Clock.ms(500)))
+      while not assert(Fs.status(tmp .. "/guarded")).exists do assert(Clock.sleep(Clock.ms(10))) end
+      -- Once the client waits in its second read.
+      assert(Clock.sleep(Clock.ms(200)))
       assert(sys.kill(pid, sys.SIGINT))
-      assert(Clock.sleep(Clock.ms(300)))
+      while not assert(Fs.status(tmp .. "/heard")).exists do assert(Clock.sleep(Clock.ms(10))) end
       ended(conn)
       return
     end
@@ -543,8 +557,11 @@ return function(argv: {string}): integer
   local got <close>: Http.Response = assert(Http.open("http://files.test/" .. tostring(sys.getpid()),
     { timeout_ns = Clock.seconds(20), via = via, method = "POST", body = ("x"):rep(4 << 20) }))
   local guard = assert(Signal.guard())
+  local dir = (argv[1] or ""):gsub("s%.sock$", "")
+  assert(Fs.write(dir .. "guarded", ""))
   local first = got:read()
   local none, why = got:read()
+  assert(Fs.write(dir .. "heard", ""))
   assert(guard:release())
   local over = got:read()
   local opened: Http.Response? = nil

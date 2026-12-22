@@ -91,6 +91,9 @@ local record H1
     --- The body, and the connection it comes over: closed, or given
     --- back, at its end or at `close`.
     body: Stream.Reader
+    --- Why the request's body, a Reader, has failed so far, if it has; nil
+    --- for a request with none.
+    unsent?: function(): Failure?
   end
 end
 
@@ -250,8 +253,11 @@ local class Exchange is Stream.Reader
         if self:offer(sending, text) == 0 then
           waited, why = self.conn:stirred(false, meter:patience(now))
         end
-      elseif task ~= nil then
+      elseif task ~= nil and Poll.in_task() then
         waited, why = task:join(meter:patience(now))
+      else
+        -- The run that was sending it raised, and ended the task.
+        break
       end
       if self.state ~= "open" then return nil, Failure.new("http: the response is closed") end
       if not waited and why!.kind ~= "timeout" then
@@ -307,15 +313,19 @@ local class Exchange is Stream.Reader
         meter:leave()
         return chunk
       end
-      if why.kind ~= "timeout" then return nil, why end
+      if why.kind ~= "timeout" then
+        meter:leave()
+        return nil, why
+      end
       now = Clock.monotonic_ns()
     end
   end
 
   --- Whether a read that failed for `why` may be the end of a refusal: a
   --- server that answers a request without reading its body, and closes,
-  --- resets the connection once its answer is read. Not over TLS, which
-  --- says where the answer ends.
+  --- resets the connection once its answer is read. What the server read is
+  --- not known here, so any request with a body is taken so. Not over TLS,
+  --- which says where the answer ends.
   function refused(self, why: Failure): boolean
     local body, sending = self.request.body, self.sending
     return self.status >= 400 and body ~= nil and body ~= "" and why.kind ~= "timeout" and why.kind ~= "cancelled" and
@@ -365,7 +375,10 @@ local class Exchange is Stream.Reader
     if sending ~= nil and sending.trouble ~= nil then
       trouble = sending.trouble!
     elseif why.kind ~= "timeout" and why.kind ~= "cancelled" then
-      trouble = Failure.within(why, ("http: the connection to %s port %d failed"):format(self.request.host, self.request.port))
+      -- A refusal cut short still says why the request failed.
+      local answered = if self.status >= 400 then (", after the server answered %d"):format(self.status) else "" end
+      trouble = Failure.within(why,
+        ("http: the connection to %s port %d failed%s"):format(self.request.host, self.request.port, answered))
     end
     self.state, self.failure = "failed", trouble
     self:hush()
@@ -576,7 +589,10 @@ local function heard(e: Exchange, wrote: boolean, tasked: boolean): (H1.Answer) 
       e.keep = wrote and response.protocol == "HTTP/1.1" and not e.request.closing and
         (connection == nil or not H1.closes(connection))
       local headers, location = headers_of(response)
-      return { status = status, headers = headers, location = location, left = left_of(e, response), body = e }
+      local sending = e.sending
+      local unsent: (function(): Failure?)? = nil
+      if sending ~= nil then unsent = function(): Failure? return sending.trouble end end
+      return { status = status, headers = headers, location = location, left = left_of(e, response), body = e, unsent = unsent }
     end
     -- An interim response is its head alone.
     local over, unread = e:step()
