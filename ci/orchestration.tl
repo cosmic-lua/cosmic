@@ -2,8 +2,6 @@ local BuildPaths = require("ci.build_paths")
 local Capabilities = require("ci.capabilities")
 local Clock = require("cosmic.clock")
 local ContextEnv = require("ci.context")
--- TODO: read the COSMIC_CI_* variables through Env.read once internal/build/ci_tree_test.tl also lets cosmic/env.tl name them (it keeps
--- the variables a suite forgets out of the tree's sources); they join Env.Name then.
 local Env = require("cosmic.env")
 local Failures = require("ci.failures")
 local Fixture = require("ci.fixture")
@@ -421,12 +419,7 @@ local record Context
   phase?: string
 end
 
---- The environment variable `name`, or nil when it is unset or empty.
-local function named(name: string): string?
-  local value = Env.get(name)
-  if value == "" then return nil end
-  return value
-end
+local named = ContextEnv.variable
 
 local function request_for(c: Context, command: {string}, timeout: integer,
                            cwd?: string, env?: {string:string}, output?: string,
@@ -489,7 +482,7 @@ end
 --- with the trouble said on stderr, when it could not.
 function Orchestration.replay(out: string, err: string, to_out?: integer,
                               to_err?: integer): boolean
-  local replay_ok = Env.get("COSMIC_CI_SELFTEST_REPLAY_FAILURE") ~= "true"
+  local replay_ok = named("COSMIC_CI_SELFTEST_REPLAY_FAILURE") ~= "true"
   if replay_ok then
     local out_ok, _ = Fs.put(to_out or Fs.stdout, read(out))
     replay_ok = out_ok == true
@@ -1343,7 +1336,7 @@ local function checked_suite(c: Context, target: string, work: string,
   -- never takes runs under the sanitizer on its own leg: macOS's and
   -- aarch64 Linux's skipping legs run, with every test (`--all`), the
   -- modules their list names ([`platform_lists`]).
-  if Env.get("COSMIC_CI_CHECKED_SUITE") == "skip" then
+  if named("COSMIC_CI_CHECKED_SUITE") == "skip" then
     local _, _ = Fs.put(Fs.stderr, "checked suite: skipped on this leg " ..
         "(COSMIC_CI_CHECKED_SUITE=skip)\n")
     -- Such a leg keeps none of the suite's verdicts either, which the job
@@ -1924,7 +1917,7 @@ end
 --- cannot be read checks the whole tree.
 local function format_command(root: string): {string}
   local command = { BuildPaths.directory(root) .. "/bin/cosmic", "fix", "--check" }
-  local listed = Env.get("COSMIC_CI_FORMAT_CHANGED") or ""
+  local listed = named("COSMIC_CI_FORMAT_CHANGED") or ""
   local text: string? = nil
   if listed ~= "" then
     local found, trouble = Fs.read(listed)
@@ -1960,7 +1953,7 @@ local function format_check(p: PlatformContext): integer
     assert(assert(Fs.status(p.local_diagnostics .. "/local-boundary/hashes.sha256")).exists,
       "no local-boundary snapshot; run the local-boundary phase first")
   end
-  if Env.get("COSMIC_CI_FORMAT") == "skip" then
+  if named("COSMIC_CI_FORMAT") == "skip" then
     local _, _ = Fs.put(Fs.stderr, "format check: skipped on this leg " ..
         "(COSMIC_CI_FORMAT=skip)\n")
     return 0
@@ -2104,7 +2097,7 @@ local function phase_portable(p: PlatformContext): integer
   -- every whole leg; COSMIC_CI_PORTABLE_SUITE=skip skips it (ci/run-local).
   -- A leg that skips it still checks the artifact unchanged since
   -- assemble (attest).
-  if Env.get("COSMIC_CI_PORTABLE_SUITE") == "skip" then
+  if named("COSMIC_CI_PORTABLE_SUITE") == "skip" then
     local _, _ = Fs.put(Fs.stderr, "portable suite: skipped on this leg " ..
         "(COSMIC_CI_PORTABLE_SUITE=skip)\n")
   else
@@ -2139,7 +2132,7 @@ local function phase_portable_boundary(p: PlatformContext): integer
     attempt = c.attempt, root = fresh, driver = c.driver, phase = c.phase }
   -- No suite ran (phase_portable), so no database and no cache of its
   -- to hold across the boundary.
-  if Env.get("COSMIC_CI_PORTABLE_SUITE") == "skip" then
+  if named("COSMIC_CI_PORTABLE_SUITE") == "skip" then
     local _, _ = Fs.put(Fs.stderr, "portable boundary: skipped on this leg " ..
         "(COSMIC_CI_PORTABLE_SUITE=skip)\n")
     return 0
@@ -2377,7 +2370,7 @@ local function phase_fixtures(p: PlatformContext): integer
   -- itself, is the same on every platform. So no gating run runs it (ci.yml sets
   -- COSMIC_CI_FIXED_POINT=skip); main's Sunday scheduled run, and a
   -- dispatch with ci.yml's `fixed_point` input, run it on every leg.
-  if Env.get("COSMIC_CI_FIXED_POINT") == "skip" then
+  if named("COSMIC_CI_FIXED_POINT") == "skip" then
     local _, _ = Fs.put(Fs.stderr, "fixture: fixed-point-regression: skipped on this leg " ..
         "(COSMIC_CI_FIXED_POINT=skip)\n")
   else

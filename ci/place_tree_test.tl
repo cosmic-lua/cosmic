@@ -4,15 +4,15 @@
 --- a run that stands on verdicts, of a leg keyed by declarations, whose keys hold the
 --- path, the leg alone chooses it. The path is always one directory
 --- beside the workspace, so actions/cache's paths relative to the
---- workspace resolve through it. The names are checked against vectors
---- recorded from the original shell implementation.
+--- workspace resolve through it. The names' digits are checked against
+--- vectors recorded from the original shell implementation.
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local PlaceTree = require("ci.place_tree")
 
 local SHA <const> = "2896be7f0c3b1a2e9d8f7a6b5c4d3e2f1a0b9c8d"
 
---- What `--name` printed, as recorded from the original shell
+--- What `--name` printed after "tree ", as recorded from the original shell
 --- implementation's own `sh` run, for each
 --- commit, leg, event and declared-keys setting, a line each:
 --- `sha leg event declared name`. A pull request's rows, which stand on
@@ -142,7 +142,7 @@ end
 local function test_names_match_the_recorded_vectors()
   local count = 0
   for sha, leg, event, declared, expected in GOLDEN:gmatch("(%x+) (%S+) (%S+) (%d) (%x+)\n") do
-    assert(name(sha, leg, event, declared) == expected,
+    assert(name(sha, leg, event, declared) == "tree " .. expected,
       sha .. " " .. leg .. " " .. event .. " " .. declared .. ": " .. name(sha, leg, event, declared))
     count = count + 1
   end
@@ -164,11 +164,17 @@ local function test_the_leg_alone_chooses_the_path_where_a_suite_stands_on_verdi
   end
 end
 
+--- The digits of `named`, one to 24 of them after the space every name holds, or nil where it has another shape.
+local function digits(named: string): string?
+  local found = named:match("^tree (%x+)$")
+  if found == nil or #found > 24 then return nil end
+  return found
+end
+
 local function test_the_same_commit_and_leg_name_the_same_path()
   local first = name(SHA, "linux-x86_64")
   assert(first == name(SHA, "linux-x86_64"), first)
-  -- One name, of one to 24 hex digits.
-  assert(#first >= 1 and #first <= 24 and first:match("^%x+$") ~= nil, first)
+  assert(digits(first) ~= nil, first)
 end
 
 local LEGS <const> = { "linux-x86_64", "linux-aarch64", "macos-aarch64", "alpine-x86_64", "fuzz", "checked" }
@@ -180,7 +186,7 @@ local function test_every_commit_and_leg_names_one_directory_of_its_own_length()
     local sha = string.format("%x", n) .. SHA:sub(2)
     for _, leg in ipairs(LEGS) do
       local named = name(sha, leg)
-      assert(named:match("^%x+$") ~= nil and #named <= 24, sha .. " " .. leg .. " names " .. named)
+      assert(digits(named) ~= nil, sha .. " " .. leg .. " names " .. named)
       if lengths[#named] ~= true then distinct = distinct + 1 end
       lengths[#named] = true
     end
@@ -208,7 +214,7 @@ local function test_a_gating_run_keyed_by_declarations_names_the_legs_path()
     local here = name(SHA, "macos-aarch64", event, "1")
     assert(name(other, "macos-aarch64", event, "1") == here, event .. ": the commit moved it")
     assert(name(SHA, "macos-x86_64", event, "1") ~= here, event .. ": another leg names " .. here)
-    assert(#here >= 1 and #here <= 24 and here:match("^%x+$") ~= nil, here)
+    assert(digits(here) ~= nil, here)
     -- Not keyed by declarations, the commit chooses it still.
     assert(name(other, "macos-aarch64", event, "0") ~= name(SHA, "macos-aarch64", event, "0"),
       event .. ": a leg not keyed by declarations kept its path")

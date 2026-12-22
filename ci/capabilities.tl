@@ -43,11 +43,10 @@
 --- - No macOS run is held (it has no sandbox), so a name it lacks is
 ---   skipped there rather than failed: the names its list holds say what
 ---   it gives.
+--- - No leg promises `portable`: the portable suite, which alone is held to
+---   run a portable artifact, adds it to its leg's list
+---   (ci.orchestration's `portable_promise`).
 --
--- TODO: promise `portable` once the driver gives its portable suite a
--- list of its own: it runs `cosmic test` on a portable artifact, which
--- the native suite on the same leg is not, so a leg's one list cannot
--- promise it (ci.orchestration's `suite_run` takes `extra`).
 -- TODO: promise `loopback` on the macOS leg too, once its runs are held,
 -- or its summary checked against its promises: no other check there stops
 -- a probe that turns absent from skipping every loopback test.

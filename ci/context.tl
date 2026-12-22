@@ -15,11 +15,61 @@ local record Context
   worker: string
   work: string
   products: string
+  --- The variables the driver reads of its own environment, which
+  --- [`Context.variable`] and [`Context.required`] take by name so that a
+  --- misspelt one is a checker error. They are the driver's, not
+  --- [`Env.Name`]'s: that enum is the library's, and the driver runs on the
+  --- pinned release's, which holds a name added there only once the pin moves.
+  enum Variable
+    --- `I/N`, the share of the checked suite this job runs.
+    "COSMIC_CI_CHECKED_SHARD"
+    --- "skip" leaves the checked suite to another leg.
+    "COSMIC_CI_CHECKED_SUITE"
+    --- "skip" leaves the fixed-point regression out.
+    "COSMIC_CI_FIXED_POINT"
+    --- "skip" leaves the layout check to another job.
+    "COSMIC_CI_FORMAT"
+    --- The file that lists the paths the layout check is narrowed to.
+    "COSMIC_CI_FORMAT_CHANGED"
+    --- `I/N`, the share of the checked narrowing run this job runs.
+    "COSMIC_CI_NARROWING_SHARD"
+    --- "skip" leaves out the suite on the portable artifact.
+    "COSMIC_CI_PORTABLE_SUITE"
+    --- How many legs' products the provenance join expects.
+    "COSMIC_CI_PRODUCTS"
+    --- "1" makes an unheld sandbox a failure.
+    "COSMIC_CI_REQUIRE_SANDBOX"
+    --- For the driver's own tests: "true" fails the replay of a log.
+    "COSMIC_CI_SELFTEST_REPLAY_FAILURE"
+    --- The project cache a local run's is copied from.
+    "COSMIC_ZIG_CACHE_FROM"
+    --- The directory CI restored zig's project cache under.
+    "COSMIC_ZIG_CACHE_SEED"
+    --- zig's global cache.
+    "COSMIC_ZIG_GLOBAL_CACHE"
+    --- The name of the leg, or of the job that is no leg.
+    "COSMIC_WORKER"
+    "GITHUB_RUN_ATTEMPT"
+    "GITHUB_RUN_ID"
+    "GITHUB_SHA"
+    "GITHUB_WORKSPACE"
+    "RUNNER_TEMP"
+    --- The zig target a platform job builds.
+    "TARGET"
+  end
 end
 
-function Context.required(name: string): string
+--- The environment variable `name`, or nil when it is unset or empty.
+function Context.variable(name: Context.Variable): string?
   local value = Seams.calls().env_get(name)
-  assert(value ~= nil and value ~= "", "missing required environment variable: " .. name)
+  if value == "" then return nil end
+  return value
+end
+
+--- The environment variable `name`, which must be set and not empty.
+function Context.required(name: Context.Variable): string
+  local value = Context.variable(name)
+  assert(value ~= nil, "missing required environment variable: " .. name)
   return value
 end
 local required = Context.required

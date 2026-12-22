@@ -70,3 +70,17 @@ local function test_summary_without_a_file_writes_stdout()
   seams.fs_put = put
   assert(ok and calls.value == 1, why)
 end
+
+local function test_a_variable_that_is_empty_is_unset()
+  local seams = Seams.calls()
+  local get = seams.env_get
+  local values: {string:string} = { COSMIC_CI_FORMAT = "skip", GITHUB_SHA = "" }
+  seams.env_get = function(name: string): string?
+    return values[name]
+  end
+  local set, empty, unset = Context.variable("COSMIC_CI_FORMAT"), Context.variable("GITHUB_SHA"), Context.variable("TARGET")
+  local ok, why = pcall(Context.required, "GITHUB_SHA")
+  seams.env_get = get
+  assert(set == "skip" and empty == nil and unset == nil)
+  assert(not ok and tostring(why):find("missing required environment variable: GITHUB_SHA", 1, true) ~= nil, tostring(why))
+end
