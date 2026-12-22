@@ -265,9 +265,12 @@ function Members.aliased_members(view: View, owners: {Entry},
 end
 
 --- What a dotted query names through a type alias or an inherited
---- record: [`Child.Options.fds`], [`Sqlite.Handle.exec`].
+--- record: [`Child.Options.fds`], [`Sqlite.Handle.exec`], a method by its
+--- class alone where the class is the module's own ([`Handle.exec`]), or a
+--- member of a type nested in the one an alias stands for
+--- (`Shop.Item.Tag.name`).
 function Members.through_alias(view: View, query: string): {Entry}?, string
-  local prefix, name = query:match("^([%w_]+%.[%w_%.]+)%.([%w_]+)$")
+  local prefix, name = query:match("^([%w_][%w_%.]*)%.([%w_]+)$")
   if prefix == nil or name == nil then
     return {}, ""
   end
@@ -277,6 +280,13 @@ function Members.through_alias(view: View, query: string): {Entry}?, string
     end, entry_module)
   if owners == nil then
     return nil, owners_trouble
+  end
+  if #owners == 0 then
+    local nested, nested_trouble = Members.through_alias(view, prefix)
+    if nested == nil then
+      return nil, nested_trouble
+    end
+    return Members.aliased_members(view, nested, name)
   end
   return Members.aliased_members(view, owners, name)
 end
