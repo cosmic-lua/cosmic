@@ -867,6 +867,20 @@ local function test_a_stage_whose_function_changed_type_is_compiled_again()
   assert(why:find("user.tl", 1, true) ~= nil and why:find("not_assignable", 1, true) ~= nil, why)
 end
 
+--- Where modules lead to one another, which alias of one another names first decides which of its aliases reaches itself.
+local function test_a_module_of_a_circle_is_compiled_again_with_any_other()
+  local function a(named: string): string
+    return "local type M = require(\"m\")\nlocal record A\n  t?: M." .. named .. "\nend\n" ..
+      "function A.f(s: string): string\n  return s\nend\nreturn A\n"
+  end
+  local why = refused_after("circle-of-a-stage", {
+    ["a.tl"] = a("J"),
+    ["m.tl"] = "local Template = require(\"cosmic.template\")\nlocal record M\n  type J = string | {string: function(): K}\n  type K = J?\nend\n" ..
+      "function M.g(b: string): string\n  return Template.text(\"{{.b | a.f}}\", { b = b })\nend\nreturn M\n",
+  }, "a.tl", a("K"))
+  assert(why:find("alias_cycle", 1, true) ~= nil, why)
+end
+
 --- Mutually recursive declaration types are valid input to the checker. A
 --- cache key closes over the graph without rejecting that cycle itself.
 local function test_declaration_dependency_keys_allow_cycles()

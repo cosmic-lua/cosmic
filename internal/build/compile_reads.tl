@@ -16,8 +16,9 @@
 --- - The first part, the head of the record a module returns, its metamethods and the statements that declare no name, is
 ---   read with any other.
 ---
---- The order in which a source requires modules is not read: where declaration files require one another, their types are
---- the same whichever is asked for first ([`internal.build.driver`]). Which files do is read with any part of one.
+--- The order in which a source requires modules is not read: modules that require one another, as declaration files may, are
+--- lowered in one order whichever is asked for first ([`internal.build.driver`]). The sources of all of them are read with
+--- any part of one.
 ---
 --- A declaration file, a module of the program's own standard library and a source that did not parse are read whole, with
 --- the whole of every module they require.
@@ -214,7 +215,15 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
         members[#members + 1] = member
       until member == name
       table.sort(members)
-      local text = if #members > 1 then "circle " .. table.concat(members, " ") .. "\n" else "" end
+      local text = ""
+      if #members > 1 then
+        local lines: mut {string} = { "circle" }
+        for _, one in ipairs(members) do
+          local held, _ = resolve(one, one)
+          lines[#lines + 1] = if held ~= nil then held.line else one end
+        end
+        text = table.concat(lines, "\n") .. "\n"
+      end
       for _, one in ipairs(members) do
         circles[one] = text
       end
@@ -222,8 +231,10 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
     return low
   end
 
-  --- The names of the modules that the module `name` requires and that require it, "" for none. Such modules are lowered
-  --- together, in the order of their names ([`internal.build.driver`]), so which they are is read with any part of one.
+  --- The sources of the modules that the module `name` requires and that require it, and its own; "" for none. Such modules
+  --- are lowered together, in the order of their names ([`internal.build.driver`]), and an alias of one is lowered where the
+  --- first of them names it, in a body too, which decides what an alias that is too deep or reaches itself is. So the whole
+  --- of each is read with any part of one.
   local function circle_of(name: string): string
     local _ = find_circles(name)
     return circles[name] or ""
@@ -345,7 +356,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
     end
     local requires = led_to(source)
     local uses = source.reads:match("^u\t([^\n]*)")
-    local root = node_of(source.line)
+    local root = node_of(circle_of(name) .. source.line)
     root.leads = function(): {Node}?, string
       if uses == nil then
         local all, whole_trouble = wholes(requires)

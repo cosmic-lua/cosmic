@@ -297,8 +297,8 @@ local function test_a_template_module_bound_in_a_body_and_at_the_top_tells_which
   end
 end
 
---- Modules that require one another are lowered together, in the order of their names: which they are is read with any part of
---- one, though the part names none of them, and the order in which another requires them is not.
+--- Modules that require one another are lowered together, in the order of their names: the source of each is read with any part
+--- of one, though the part names none of them, and the order in which another requires them is not.
 local function test_the_modules_of_a_circle_are_held_and_not_the_order_into_it()
   local function b(first: string, last: string): string
     return "local type " .. first:upper() .. " = require(\"" .. first .. "\")\nlocal type " .. last:upper() .. " = require(\"" .. last ..
@@ -316,6 +316,11 @@ local function test_the_modules_of_a_circle_are_held_and_not_the_order_into_it()
   assert(not changes(texts(c), "b", b("c", "a")), "the order into no circle")
   assert(changes(texts(back .. c), "c", c), "a circle undone")
   assert(changes(texts(c), "c", back .. c), "a circle made")
+  -- A body names an alias of another, which is lowered there where it is the first to.
+  local body = "local function f() end\n"
+  local named = "local function f() local _x: A.T? = nil end\n"
+  assert(changes(texts(back .. body .. c), "c", back .. named .. c), "a body of one of a circle")
+  assert(not changes(texts(body .. c), "c", (named:gsub("A.T", "integer")) .. c), "a body of one of none")
 end
 
 --- A stage of a template written in a call is a call of the function it names, by the import path the source need not require.
