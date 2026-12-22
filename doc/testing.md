@@ -75,8 +75,10 @@ to the bytes one operation reads for a rate in GB/s.
 - `cosmic test --bench --against <old> [file or directory...]` compares
   two sides. They alternate for `--rounds` rounds (20, at least 6). Each
   bench gets both bests, the paired ratio, its 95% band and a verdict:
-  faster, slower or the same. The old side must know `--bench`. `<old>`
-  is one of these:
+  faster, slower or the same. The old side must know `--bench`. Against a
+  commit, a checkout or a binary, the run fails before the rounds where
+  a side times no bench, or none of a file named that has one, or lacks
+  one that the other side has. `<old>` is one of these:
   - A commit of the checkout's repository (`main`, `HEAD~3`) or a checkout
     of cosmic. A commit is written into `against/` of the build directory,
     once per commit. Each side runs in its own checkout with its own tool,
