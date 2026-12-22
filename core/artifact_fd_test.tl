@@ -134,7 +134,7 @@ local cases: {string: function(at: integer, fd: integer)} = {
   bound = function(_: integer, fd: integer) local _, _ = socket.bound(fd) end,
   peer = function(_: integer, fd: integer) local _, _ = socket.peer(fd) end,
   peer_gone = function(_: integer, fd: integer) socket.peer_gone(fd) end,
-  peer_user = function(_: integer, fd: integer) local _, _ = socket.peer_user(fd) end,
+  peer_user = function(_: integer, fd: integer) local _, _ = socket.peer_user(fd, false) end,
   connected = function(_: integer, fd: integer) local _, _ = socket.connected(fd) end,
   reset_on_close = function(_: integer, fd: integer) local _, _ = socket.reset_on_close(fd) end,
   keepalive = function(_: integer, fd: integer) local _, _ = socket.keepalive(fd, 60) end,
@@ -142,6 +142,7 @@ local cases: {string: function(at: integer, fd: integer)} = {
   shutdown = function(_: integer, fd: integer) local _, _ = socket.shutdown(fd, "both") end,
   recv = function(_: integer, fd: integer) local _, _ = socket.recv(fd, 1) end,
   unix_stream = function(_: integer, fd: integer) local _, _ = socket.unix_stream(fd) end,
+  adopt_unix = function(_: integer, fd: integer) local _, _ = socket.adopt_unix(fd) end,
   poll = function(_: integer, fd: integer) local _, _ = sys.poll({ fd }, { sys.POLLIN }, 0) end,
   restrict_self = function(_: integer, fd: integer)
     local _, _ = process.restrict_self({ grants = {}, promises = {}, rlimits = {} }, { fd })

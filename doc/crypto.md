@@ -182,8 +182,9 @@ keys, and runs Tailscale's protocols in cosmic.
 - control (ts2021): Noise_IK_25519_ChaChaPoly_BLAKE2s
   ([`cosmic.tailnet.noise`]) to the control server, X25519 alone, so
   not quantum-safe. for an `https` URL it runs inside TLS, strict by
-  default, which is; the fallback to port 80 in the clear, which an
-  attacker who blocks port 443 can force, is not.
+  default, which is quantum-safe. Go's fallback to port 80 in the clear, which an
+  attacker who blocks port 443 can force, is off unless
+  [`Control.Options.cleartext_fallback`] asks for it.
 - WireGuard ([`cosmic.tailnet.wireguard`]): Tailscale's hybrid
   handshake, Noise_IKpsk2 over X25519 with ML-KEM-768 added, which is
   quantum-safe. a peer takes it where both nodes send capability
@@ -199,6 +200,14 @@ keys, and runs Tailscale's protocols in cosmic.
   which have none of their own.
 - disco and DERP messages: NaCl's box (`xsalsa20-poly1305` under
   [`Cipher.box_key`]). not quantum-safe: X25519.
+
+keys held in Lua are never written over. WireGuard's session keys and
+handshake state, and the control and DERP Noise keys, are Lua strings,
+which cannot be: a key the tailnet forgets (WireGuard's "zeroed" keys
+too) stays in memory until the collector frees it and the allocator
+reuses its bytes. the C core wipes only its own buffers. forward
+secrecy holds against a recorded tunnel, not against a reader of the
+process's memory, a core file or swap.
 
 ## randomness
 
@@ -222,6 +231,7 @@ simulations and tests.
 [`Cipher.Algorithm`]: ../cosmic/cipher.tl
 [`Cipher.box_key`]: ../cosmic/cipher.tl
 [`Control.CAPABILITY_VERSION`]: ../cosmic/tailnet/control.tl
+[`Control.Options.cleartext_fallback`]: ../cosmic/tailnet/control.tl
 [`core/http.h`]: ../core/http.h
 [`core/tls.c`]: ../core/tls.c
 [`cosmic.acme`]: ../cosmic/acme.tl

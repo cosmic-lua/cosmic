@@ -487,10 +487,7 @@ function TableLiterals.writes(ctx: Ctx): {integer: {string: boolean}}
     end
     return 0, ""
   end
-  local waiting: mut {Ast.Node} = { ctx.input.chunk }
-  while #waiting > 0 do
-    local node = assert(waiting[#waiting])
-    waiting[#waiting] = nil
+  Ast.walk(ctx.input.chunk, function(node: Ast.Node): boolean
     if (node.kind == "Local") then
       for i, binding in ipairs(node.bindings) do
         local value = node.values[i]
@@ -511,10 +508,8 @@ function TableLiterals.writes(ctx: Ctx): {integer: {string: boolean}}
         end
       end
     end
-    Ast.children(node, function(child: Ast.Node)
-      waiting[#waiting + 1] = child
-    end)
-  end
+    return true
+  end)
   local made: mut {integer: {string: boolean}} = {}
   local function mark(literal: Ast.Table, written: {string: boolean}, prefix: string)
     local names: mut {string: boolean} = {}

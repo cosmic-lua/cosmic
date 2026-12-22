@@ -4,6 +4,8 @@
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local fork_status_of = require("internal.build.fork_fixture").status_of
+local process = require("internal.cosmic.process")
 
 --- The permission bits of the file at `path`.
 local function bits(path: string): integer
@@ -53,6 +55,51 @@ local function test_an_existing_file_and_its_wal_files_are_set_to_the_mode(tmp: 
   assert(db:close())
 end
 
+--- A second open with `mode`, whether the files have its bits already
+--- or are set to them, leaves the write lock the first handle holds:
+--- another process still finds the database locked, so no commit of
+--- either is lost. The other process is a copy of this one made before
+--- either handle opens, since SQLite's record of the locks its process
+--- holds is copied with it.
+local function test_a_second_open_with_mode_keeps_the_locks_of_the_first(tmp: string)
+  for _, mode in ipairs({ 0x180, 0x1a0 }) do
+    local path = ("%s/locked-%x.db"):format(tmp, mode)
+    local said = assert(sys.pipe())
+    local go = assert(sys.pipe())
+    local pid, why = process.fork(false)
+    if pid == 0 then
+      local _, _ = sys.close(go.writer)
+      local _, _ = sys.close(said.reader)
+      local _, _ = sys.read(go.reader, 1)
+      local other, other_why = Sqlite.open(path, { writable = true, wait = 0 })
+      local answer = tostring(other_why)
+      if other ~= nil then
+        local wrote, wrote_why = other:exec("BEGIN IMMEDIATE; INSERT INTO t VALUES ('other'); COMMIT")
+        answer = if wrote then "wrote" else tostring(wrote_why) end
+      end
+      local _, _ = sys.write(said.writer, answer)
+      sys.exit(0)
+    end
+    assert(pid ~= nil, why)
+    assert(sys.close(said.writer))
+    assert(sys.close(go.reader))
+    local first = assert(Sqlite.open(path, { writable = true, mode = 0x180, wal = true }))
+    assert(first:exec("CREATE TABLE t (x); BEGIN IMMEDIATE; INSERT INTO t VALUES ('first')"))
+    local second = assert(Sqlite.open(path, { writable = true, mode = mode }))
+    assert(bits(path .. "-shm") == mode, ("%o"):format(bits(path .. "-shm")))
+    assert(sys.write(go.writer, "g"))
+    assert(sys.close(go.writer))
+    local answer = sys.read(said.reader, 200)
+    assert(sys.close(said.reader))
+    assert(fork_status_of(pid) == 0)
+    assert(tostring(answer):find("database is locked", 1, true) ~= nil, tostring(answer))
+    assert(first:exec("COMMIT"))
+    assert(figure(second, "SELECT count(*) FROM t") == 1)
+    assert(second:close())
+    assert(first:close())
+  end
+end
+
 local function test_a_missing_file_without_create_is_not_made(tmp: string)
   local path = tmp .. "/missing.db"
   local db, why = Sqlite.open(path, { writable = true, create = false, mode = 0x180 })
@@ -92,6 +139,15 @@ local function test_a_side_file_that_is_a_link_is_refused(tmp: string)
   local db, why = Sqlite.open(path, { writable = true, mode = 0x180 })
   assert(db == nil and tostring(why):find("side.db-journal", 1, true) ~= nil, tostring(why))
   assert(bits(victim) == 0x1a4, ("%o"):format(bits(victim)))
+end
+
+local function test_a_side_file_that_is_no_regular_file_is_refused(tmp: string)
+  local path = tmp .. "/side.db"
+  assert(Fs.mkdirs(path .. "-shm"))
+  assert(sys.chmod(path .. "-shm", 0x1ed))
+  local db, why = Sqlite.open(path, { writable = true, mode = 0x180 })
+  assert(db == nil and tostring(why):find("side.db-shm", 1, true) ~= nil, tostring(why))
+  assert(bits(path .. "-shm") == 0x1ed, ("%o"):format(bits(path .. "-shm")))
 end
 
 local function test_side_files_beside_a_linked_database_take_the_mode(tmp: string)

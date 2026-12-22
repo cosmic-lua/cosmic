@@ -47,7 +47,6 @@ local name_leaf = launcher_cache_fixture.name_leaf
 local launch = launcher_cache_fixture.launch
 local stamps = launcher_cache_fixture.stamps
 local settle = launcher_cache_fixture.settle
-local relaunch_or_skip = launcher_cache_fixture.relaunch_or_skip
 local entry_of = launcher_cache_fixture.entry_of
 
 --- A cache entry is hashed on its first launch, and stamped by the first
@@ -56,7 +55,7 @@ local entry_of = launcher_cache_fixture.entry_of
 --- how long extracting and hashing took, so only the settled launch is
 --- held to it.
 local function test_a_fresh_cache_entry_is_stamped_once_it_settles(tmp: string)
-  relaunch_or_skip()
+  Test.relaunch()
   local program = assert(Proc.executable())
   local cache = tmp .. "/cache"
   assert(Fs.write(tmp .. "/ok.tl", "return function(): integer print('ok') return 0 end\n"))
@@ -88,7 +87,7 @@ end
 --- others can read: a group that cannot change the leaf cannot plant a
 --- core in it, and every entry is checked as it is used.
 local function test_a_leaf_its_group_can_read_is_accepted(tmp: string)
-  relaunch_or_skip()
+  Test.relaunch()
   local program = assert(Proc.executable())
   local r, err = launch_with_mode(program, tmp, "group-read", 0x1e8)
   assert(r.ok and r.stdout == "ok\n", err)
@@ -96,7 +95,7 @@ end
 
 --- A leaf group or others can write is refused, naming the remedy.
 local function test_a_leaf_group_or_others_can_write_is_refused(tmp: string)
-  relaunch_or_skip()
+  Test.relaunch()
   local program = assert(Proc.executable())
   local modes: {string:integer} = { ["0770"] = 0x1f8, ["0777"] = 0x1ff, ["0702"] = 0x1c2 }
   for name, mode in pairs(modes) do
@@ -112,7 +111,7 @@ end
 --- cache that holds its core, and an owner that cannot write and read is
 --- refused.
 local function test_a_leaf_is_judged_by_its_owner_bits(tmp: string)
-  relaunch_or_skip()
+  Test.relaunch()
   local program = assert(Proc.executable())
   local cache = tmp .. "/owner"
   assert(Fs.write(tmp .. "/ok.tl", "return function(): integer print('ok') return 0 end\n"))
@@ -127,7 +126,7 @@ end
 --- A leaf made under a setgid parent can carry the bit and a readable
 --- group (2750), and is accepted; one a group can write (2770) is not.
 local function test_a_setgid_leaf_is_judged_without_the_bit(tmp: string)
-  relaunch_or_skip()
+  Test.relaunch()
   local program = assert(Proc.executable())
   local r, err = launch_with_mode(program, tmp, "setgid-group-read", 0x5e8)
   assert(r.ok and r.stdout == "ok\n", err)
@@ -141,7 +140,7 @@ end
 --- runs and says no. This is the one test that enters that check off Linux, where the stamped tests are n/a. The next
 --- launch extracts it again.
 local function test_a_direct_start_of_an_entry_of_another_mode_removes_it(tmp: string)
-  relaunch_or_skip()
+  Test.relaunch()
   local program = assert(Proc.executable())
   local cache = tmp .. "/cache"
   assert(Fs.write(tmp .. "/ok.tl", "return function(): integer print('ok') return 0 end\n"))

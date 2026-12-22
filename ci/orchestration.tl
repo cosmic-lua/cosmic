@@ -101,17 +101,15 @@ end
 local function hash(path: string): string return Hash.hex_sha256(read(path)) end
 local function write(path: string, data: string) assert(Fs.write(path, data)) end
 --- The events whose run a suite may stand on verdicts in (`stands`): a
---- push, main's or a branch's, a pull request's run, and the merge queue's run, which restores main's
---- verdicts (.github/actions/leg-verdicts' "restore test verdicts") and so runs only what its
---- merge moved from what main's last run reached; main's push of each
---- leg takes that leg's queue verdicts of its commit too
---- (ci/queue_verdicts.tl). ci.yml gives main's daily scheduled
+--- push, main's or a train's, and a pull request's run, which restore main's
+--- verdicts (.github/actions/leg-verdicts' "restore test verdicts") and so run only what the
+--- change moved from what main's last run reached. ci.yml gives main's daily scheduled
 --- run and a manual run `push` as well; the weekly run and a manual run
 --- with `every_test` are the backstop, running every test.
---- A pull request's suites stand on main's verdicts as the queue's do, so
---- they run only the tests its change reaches, and a failure the queue
+--- A pull request's suites stand on main's verdicts as a train's do, so
+--- they run only the tests its change reaches, and a failure a train
 --- would meet shows on the pull request first.
-local standing_events: {string:boolean} = { push = true, pull_request = true, merge_group = true }
+local standing_events: {string:boolean} = { push = true, pull_request = true }
 
 --- Whether a suite in `env` stands on verdicts other runs reached, keyed
 --- by what its tests declare (internal/build/declared_key.tl) and shared through
@@ -130,7 +128,7 @@ local standing_events: {string:boolean} = { push = true, pull_request = true, me
 --- ci/darwin-tests.txt lists ([`darwin_words`]).
 ---
 --- The run's event (COSMIC_CI_EVENT) is in `standing_events`: a push,
---- main's as much as another branch's, a pull request's, or the merge queue's. Each
+--- main's as much as a train's, or a pull request's. Each
 --- restores the newest cache main saved of its leg, host and host
 --- features (.github/actions/leg-verdicts' "name the leg's host").
 ---
@@ -173,15 +171,13 @@ function Orchestration.shares(env: {string:string}): {string:string}
 end
 
 --- A suite's `cosmic test` words in `env`: `--all` where it stands on
---- nothing (`stands`), and `--bail` in a merge-queue run, which has
---- failed once any test fails and gains nothing from the rest of the
---- suite. Every other event runs every test and reports them all. The
+--- nothing (`stands`). Never `--bail`: a train holds several changes, and
+--- each failure names one to leave out. The
 --- suites run the tree's own tool, which parses the flag, never the
 --- pinned release the driver itself runs on.
 function Orchestration.test_words(env: {string:string}): {string}
   local words: mut {string} = { "test" }
   if not Orchestration.stands(env) then words[#words + 1] = "--all" end
-  if env["COSMIC_CI_EVENT"] == "merge_group" then words[#words + 1] = "--bail" end
   return words
 end
 
@@ -773,9 +769,9 @@ local checked_suite_test_timeout_s <const> = "120"
 --- took 726 to 861 s on CI's runner where no verdict stood (the merge queue's
 --- runs of 23 October 2026), and by November 1276 and 1289 s, past its deadline
 --- (the bound less `checked_margin_ns`, 1260 s; #4241, #4245). The bound is
---- 1500 s; the merge queue and a manual run of a branch run the suite in three
---- shares (COSMIC_CI_NARROWING_SHARD), each well within it, and main's push and
---- the scheduled run whole, standing on the verdicts the last push saved.
+--- 1500 s; a train and a manual run of a branch run the suite in three
+--- shares (COSMIC_CI_NARROWING_SHARD), each well within it, and the scheduled
+--- run and a manual run of main whole.
 local checked_narrowing_timeout_ns <const> = Clock.seconds(1500)
 local checked_narrowing_test_timeout_s <const> = "120"
 
@@ -785,7 +781,7 @@ local checked_narrowing_test_timeout_s <const> = "120"
 -- Where no verdict stood, main's runs of 8 December 2026 (48023316390,
 -- 48019209054) took 124-321 s for the whole fixture (linux-x86_64 321,
 -- alpine 229, macOS 215, linux-aarch64 194), nearly all of it in its one
--- self-boot test; the merge queue stands on verdicts and never runs it.
+-- self-boot test, which a train never runs.
 -- The runtime fixture took 3-18 s on every leg and in eight merge-queue
 -- runs, so its bound is 2.5x that.
 -- Over 39 runs of main from 8 to 16 December 2026 (two of them the weekly
@@ -842,7 +838,7 @@ local platform_lists <const>: {string:string} = {
 --- from the list under `root` that [`platform_lists`] names, nil where
 --- it names none: `--all` over the list's modules, with macOS's
 --- received-channel regressions first. The job that assembles the
---- leg's product runs them (`all` on macOS, `product` on aarch64 Linux).
+--- leg's product runs them.
 function Orchestration.platform_words(target: string, root: string): {string}?
   local list = platform_lists[target]
   if list == nil then return nil end
@@ -860,8 +856,8 @@ end
 -- core/ runs, as no verdict stands for it, and what a run whose keys
 -- moved (the harness, the runtime) runs. Its time follows the runner and
 -- the number of tests: with about 10500 tests, a passing linux-x86_64
--- queue suite took about 690 s. The bound is 1.6 times the slowest
--- passing run, rounded up. A queue job runs one suite; a full leg runs
+-- suite took about 690 s. The bound is 1.6 times the slowest
+-- passing run, rounded up. A train's job runs one suite; a full leg runs
 -- two (macOS three, with the darwin suite), so a leg whose suites all
 -- neared it would meet the job's 60 minutes first: the bound is for one
 -- slow suite, not all. Each test gets far less than the whole run, so a
@@ -874,14 +870,12 @@ local suite_timeout_ns <const> = Clock.seconds(1200)
 --- `env`, a suite's, with the deadline its `cosmic test` stops starting
 --- tests at (COSMIC_TEST_DEADLINE, internal/build/test.tl): `margin_ns` before
 --- `timeout_ns`, the bound the driver ends it at. The tests running then
---- finish and the run keeps the verdicts it reached, so a suite that
---- runs out of time (every key moved, and nothing stood) leaves the next
---- run something to stand on; ended by the bound, it would keep none.
+--- finish and the run keeps the verdicts it reached, so a suite of main's
+--- that runs out of time (every key moved, and nothing stood) leaves the
+--- next run something to stand on; ended by the bound, it would keep
+--- none. A train's or a pull request's run saves none.
 --- The margin holds the longest a test in flight may take and the run's
 --- settling.
---- In the merge queue, which saves no cache, the pull request's next
---- try takes them in, in each job that runs a suite (ci.yml's "find this
---- pull request's last failed try").
 function Orchestration.deadlined(env: {string:string}, timeout_ns: integer,
                                  margin_ns: integer): {string:string}
   return Maps.with(env, { COSMIC_TEST_DEADLINE = tostring((timeout_ns - margin_ns) // Clock.seconds(1)) })
@@ -1394,9 +1388,7 @@ local function checked_suite(c: Context, target: string, work: string,
       local _, _ = Fs.put(Fs.stderr, if removed then ("checked suite: removed this leg's " .. stale .. "\n") else
         ("checked suite: could not remove " .. stale .. ": " .. tostring(trouble) .. "\n") end)
     end
-    -- Not on a rebuild-only job: the leg's product job runs them once.
-    local words = if named("COSMIC_CI_SELF_REBUILD") == "only" then nil
-      else Orchestration.platform_words(target, c.root) end
+    local words = Orchestration.platform_words(target, c.root)
     if words == nil then return 0 end
     local argv: mut {string} = { cosmic }
     for _, word in ipairs(words) do
@@ -1449,14 +1441,14 @@ local function checked_suite(c: Context, target: string, work: string,
   for _, word in ipairs(with_census(checked_run.words)) do
     checked_argv[#checked_argv + 1] = word
   end
-  -- The merge queue and a manual run of a branch run the suite in
+  -- A train and a manual run of a branch run the suite in
   -- shares, each a job of its own (COSMIC_CI_CHECKED_SHARD, `I/N`;
   -- ci.yml's `checked`). A share cannot check the C functions alone,
   -- which only a whole run's tests all enter: it writes the ones its
   -- tests did not enter (COSMIC_TEST_UNENTERED, [`checked_unentered`]),
   -- and the `ci` gate fails for one no share entered
-  -- (ci/unentered.tl). Main's push and the scheduled run run it
-  -- whole.
+  -- (ci/unentered.tl). The scheduled run and a manual run of main
+  -- run it whole.
   local share = named("COSMIC_CI_CHECKED_SHARD")
   local checked_env = Orchestration.deadlined(checked_run.env, checked_suite_timeout_ns, checked_margin_ns)
   local unentered = Orchestration.checked_unentered(share, named("RUNNER_TEMP"))
@@ -1661,7 +1653,7 @@ end
 
 --- The candidate's cores and boot, on a fresh checkout: the `build`
 --- phase without its native suite. It is all the `boot` phase runs, for
---- a job that runs no native suite (ci.yml's `checked`, `checked-shard`,
+--- a job that runs no native suite (ci.yml's `checked`,
 --- `checked-narrowing` and `format`).
 local function boot(p: PlatformContext): integer
   local c = p.operation
@@ -1734,8 +1726,7 @@ end
 --- The `cosmic test` words of the darwin suite, given `words`, the
 --- native suite's ([`test_words`]), and `modules`, the darwin list's
 --- ([`darwin_modules`]): `--all` over those modules where the native
---- suite stands on verdicts, so none of them stands on one, with its
---- `--bail` where it has one. A macOS verdict keyed by declarations
+--- suite stands on verdicts, so none of them stands on one. A macOS verdict keyed by declarations
 --- keeps standing after an input changes that only the macOS branch
 --- reads and no declaration names: the leg's workers are unsandboxed,
 --- and a Linux leg's sandbox never takes that branch. Nil on a run of every test already (the scheduled
@@ -1746,9 +1737,6 @@ function Orchestration.darwin_words(words: {string}, modules: {string}): {string
     if word == "--all" then return nil end
   end
   local out: mut {string} = { "test", "--all", "--census" }
-  for _, word in ipairs(words) do
-    if word == "--bail" then out[#out + 1] = word end
-  end
   for _, module in ipairs(modules) do
     out[#out + 1] = module
   end
@@ -1773,9 +1761,7 @@ end
 --- said on stderr, where the native suite ran every test already
 --- ([`native_ran_every`]). A phase of its
 --- own, after `local-boundary`: it writes the working database, which
---- the boundary holds unchanged since the native suite, and ci.yml
---- keeps the native suite's verdicts for the run behind in the queue
---- before it, so that run waits on none of this.
+--- the boundary holds unchanged since the native suite.
 local function phase_darwin_suite(p: PlatformContext): integer
   if p.target ~= "aarch64-macos" then return 0 end
   local c = p.operation
@@ -1863,7 +1849,7 @@ local function phase_checked_narrowing(p: PlatformContext): integer
   mkdir(p.local_diagnostics)
   local out = p.local_diagnostics .. "/checked-narrowing-test.out"
   local values = release_promises(run.env)
-  -- The merge queue and a manual run of a branch run it in shares, each a job of its own
+  -- A train and a manual run of a branch run it in shares, each a job of its own
   -- (COSMIC_CI_NARROWING_SHARD, `I/N`; ci.yml's `checked`, phase `narrowing`), as the checked suite's.
   local status = logged(c, "checked narrowing", Orchestration.with_share(argv, named("COSMIC_CI_NARROWING_SHARD")), out,
     p.local_diagnostics .. "/checked-narrowing-test.err", checked_narrowing_timeout_ns, c.root,
@@ -1903,7 +1889,7 @@ local function phase_build(p: PlatformContext): integer
 end
 
 --- What the `checked` phase reads, on a booted tree, where assemble
---- does not run first (ci.yml's `checked-shard` and `checked` jobs): the checked build, and
+--- does not run first (ci.yml's `checked` job): the checked build, and
 --- the target's format decoder where the format-contract fixture would
 --- leave it in the contract. The decoder is only built here, not
 --- checked: that is the fixture's, on every leg.
@@ -1962,8 +1948,8 @@ end
 
 --- The format check's command, below: `fix --check .`, or, where
 --- COSMIC_CI_FORMAT_CHANGED names a file, one path a line, of what a pull
---- request or the queue's commit changed since its merge base with main,
---- which the queue checked (driver.tl changed-paths, ci.yml's platform leg),
+--- request or a train changed since its merge base with main,
+--- which a train checked (driver.tl changed-paths, ci.yml's platform leg),
 --- `fix --check --changed` of those paths, which lays out only them yet
 --- makes every check spanning files over the whole tree, and lays out all
 --- of it where a path named is part of what checks each file. A file that
@@ -2147,8 +2133,7 @@ local function phase_portable(p: PlatformContext): integer
   -- tool does (`ProductSetup`);
   -- each leg's launcher, runtime and identity fixtures still run the
   -- portable product's launcher (phase_fixtures). ci.yml runs it on
-  -- every leg of every run but the merge queue's, which runs no
-  -- assemble; COSMIC_CI_PORTABLE_SUITE=skip skips it (ci/run-local).
+  -- every whole leg; COSMIC_CI_PORTABLE_SUITE=skip skips it (ci/run-local).
   -- A leg that skips it still checks the artifact unchanged since
   -- assemble (attest).
   if Env.get("COSMIC_CI_PORTABLE_SUITE") == "skip" then
@@ -2375,7 +2360,7 @@ function Orchestration.run_groups(high: Orchestration.Group,
 end
 
 --- Whether the self-driven fixture's boot of the tree by the product runs (`run`) or not (`skip`), given `env`, the
---- driver's: COSMIC_CI_SELF_BOOT, which ci.yml sets to `skip` in the merge queue alone; unset, `run`.
+--- driver's: COSMIC_CI_SELF_BOOT, which ci.yml sets to `skip` on a pull request and a train; unset, `run`.
 function Orchestration.self_boot(env: {string:string}): string
   local value = env["COSMIC_CI_SELF_BOOT"] or ""
   if value == "" then return "run" end
@@ -2414,34 +2399,10 @@ local function phase_fixtures(p: PlatformContext): integer
   local source = work .. "/fixture-source"
   local s = fixture_source(p, source)
   if s ~= 0 then return s end
-  -- The product fixture ran on these bytes in assemble
-  -- (product-verification); run again on the same bytes and inputs, it
-  -- would check nothing more than that none of them moved since.
-  local function unmoved(): integer
-    local changed = ProductSetup.changed(product,
-      read(work .. "/product.before.sha256"))
-    assert(changed == nil, "product mutated by fixtures: " .. tostring(changed))
-    assert(hash(product .. "/cosmic") .. "\n" == read(work .. "/cosmic.before.sha256"), "product mutated by fixtures")
-    return 0
-  end
-  -- The self-rebuild regression -- a rename, an unlink or a lock gone
-  -- wrong under a running tool -- runs on every leg. The merge queue
-  -- runs it in a job of its own on each Linux leg, beside the leg's
-  -- product (ci.yml's part `rebuild`): that job sets
-  -- COSMIC_CI_SELF_REBUILD=only, and the leg's product or regressions
-  -- job `skip`; every other run sets `run`. A run by hand (ci/run-local)
-  -- may skip it too.
-  local self_rebuild = named("COSMIC_CI_SELF_REBUILD") or "run"
-  assert(self_rebuild == "run" or self_rebuild == "skip" or self_rebuild == "only",
-    "COSMIC_CI_SELF_REBUILD must be run, skip or only, not " .. self_rebuild)
-  if self_rebuild == "skip" then
-    local _, _ = Fs.put(Fs.stderr, "fixture: self-rebuild-regression: skipped on this leg " ..
-        "(COSMIC_CI_SELF_REBUILD=skip)\n")
-  else
-    s = self_rebuild_fixture(p, source)
-    if s ~= 0 then return s end
-    if self_rebuild == "only" then return unmoved() end
-  end
+  -- The self-rebuild regression: a rename, an unlink or a lock gone
+  -- wrong under a running tool.
+  s = self_rebuild_fixture(p, source)
+  if s ~= 0 then return s end
   -- The fixed-point regression is the slowest fixture on every leg
   -- (about 275 s on the x86-64 legs: `fixed_point_test_timeout_ns` says
   -- why), and what it checks, that the compiler compiles itself to
@@ -2527,7 +2488,14 @@ local function phase_fixtures(p: PlatformContext): integer
   add(performance_spec(c, work, "release", product .. "/cosmic"))
   s = Orchestration.run_groups(high, low, high_jobs ~= nil)
   if s ~= 0 then return s end
-  return unmoved()
+  -- The product fixture ran on these bytes in assemble
+  -- (product-verification); run again on the same bytes and inputs, it
+  -- would check nothing more than that none of them moved since.
+  local changed = ProductSetup.changed(product,
+    read(work .. "/product.before.sha256"))
+  assert(changed == nil, "product mutated by fixtures: " .. tostring(changed))
+  assert(hash(product .. "/cosmic") .. "\n" == read(work .. "/cosmic.before.sha256"), "product mutated by fixtures")
+  return 0
 end
 
 --- What ci/run-local's `self-rebuild` phase runs: the self-rebuild regression and what it reads, without the rest of

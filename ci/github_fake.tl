@@ -32,8 +32,6 @@ local record GithubFake
   --- What `output`, `summary` and `printed` hold, each line ending in a
   --- newline, as the files the live host appends to would.
   text: function(lines: {string}): string
-  --- How many of `fake`'s calls have `needle` in them.
-  count: function(fake: Fake, needle: string): integer
 end
 
 local START <const> = 1790000000
@@ -41,14 +39,6 @@ local START <const> = 1790000000
 function GithubFake.text(lines: {string}): string
   if #lines == 0 then return "" end
   return table.concat(lines, "\n") .. "\n"
-end
-
-function GithubFake.count(fake: GithubFake.Fake, needle: string): integer
-  local n = 0
-  for _, call in ipairs(fake.calls) do
-    if call:find(needle, 1, true) then n = n + 1 end
-  end
-  return n
 end
 
 function GithubFake.new(answer: GithubFake.Answer, refuse?: {string}): GithubFake.Fake

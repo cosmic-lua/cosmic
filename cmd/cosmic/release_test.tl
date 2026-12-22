@@ -9,6 +9,7 @@
 
 local bare_fixture = require("internal.build.bare_fixture")
 local Codec = require("cosmic.codec")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Shape = require("cosmic.shape")
@@ -659,10 +660,15 @@ end
 --- its server is trusted by the minimal roots, not every carried one: one presenting a
 --- root outside them is refused for this request's choice of roots, and
 --- one inside them only as no server's certificate (a root's key usage).
+--- COSMIC_CA_ROOTS=mozilla makes every carried root the default, so the
+--- refusal is the verb's own choice of roots, not the default's.
 local function test_the_api_is_trusted_by_the_minimal_roots_alone()
   local api = "https://cosmic.test/repo"
-  local outside = run({}, { presenting("Telia RSA TLS Root CA v3") }, {}, api, true)
-  failed(outside, "opts.roots")
+  local outside: Ran? = nil
+  assert(Env.with("COSMIC_CA_ROOTS", "mozilla", function()
+    outside = run({}, { presenting("Telia RSA TLS Root CA v3") }, {}, api, true)
+  end))
+  failed(assert(outside), "opts.roots")
   local inside = run({}, { presenting("ISRG Root X1") }, {}, api, true)
   failed(inside, "unsupported certificate purpose")
 end

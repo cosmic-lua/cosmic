@@ -20,7 +20,7 @@
 --- each compile and link of the old core lists an orphan's file as its
 --- input, and no build of the tree hits it again short of the old core
 --- itself; their outputs, every target's linked core among them, are
---- most of what the queue's runs add to an entry. `plan` finds them: the
+--- most of what later runs add to an entry. `plan` finds them: the
 --- orphans superseded so, each holding only files by names some
 --- directory a manifest vouches for holds too (the newer copy's), then
 --- every manifest that lists a file in a directory being removed, with
