@@ -842,7 +842,7 @@ local platform_lists <const>: {string:string} = {
 --- from the list under `root` that [`platform_lists`] names, nil where
 --- it names none: `--all` over the list's modules, with macOS's
 --- received-channel regressions first. The job that assembles the
---- leg's product runs them (`all` on macOS, `product` on aarch64 Linux).
+--- leg's product runs them.
 function Orchestration.platform_words(target: string, root: string): {string}?
   local list = platform_lists[target]
   if list == nil then return nil end
@@ -1394,9 +1394,7 @@ local function checked_suite(c: Context, target: string, work: string,
       local _, _ = Fs.put(Fs.stderr, if removed then ("checked suite: removed this leg's " .. stale .. "\n") else
         ("checked suite: could not remove " .. stale .. ": " .. tostring(trouble) .. "\n") end)
     end
-    -- Not on a rebuild-only job: the leg's product job runs them once.
-    local words = if named("COSMIC_CI_SELF_REBUILD") == "only" then nil
-      else Orchestration.platform_words(target, c.root) end
+    local words = Orchestration.platform_words(target, c.root)
     if words == nil then return 0 end
     local argv: mut {string} = { cosmic }
     for _, word in ipairs(words) do
@@ -2417,24 +2415,10 @@ local function phase_fixtures(p: PlatformContext): integer
     assert(hash(product .. "/cosmic") .. "\n" == read(work .. "/cosmic.before.sha256"), "product mutated by fixtures")
     return 0
   end
-  -- The self-rebuild regression -- a rename, an unlink or a lock gone
-  -- wrong under a running tool -- runs on every leg. The merge queue
-  -- runs it in a job of its own on each Linux leg, beside the leg's
-  -- product (ci.yml's part `rebuild`): that job sets
-  -- COSMIC_CI_SELF_REBUILD=only, and the leg's product or regressions
-  -- job `skip`; every other run sets `run`. A run by hand (ci/run-local)
-  -- may skip it too.
-  local self_rebuild = named("COSMIC_CI_SELF_REBUILD") or "run"
-  assert(self_rebuild == "run" or self_rebuild == "skip" or self_rebuild == "only",
-    "COSMIC_CI_SELF_REBUILD must be run, skip or only, not " .. self_rebuild)
-  if self_rebuild == "skip" then
-    local _, _ = Fs.put(Fs.stderr, "fixture: self-rebuild-regression: skipped on this leg " ..
-        "(COSMIC_CI_SELF_REBUILD=skip)\n")
-  else
-    s = self_rebuild_fixture(p, source)
-    if s ~= 0 then return s end
-    if self_rebuild == "only" then return unmoved() end
-  end
+  -- The self-rebuild regression: a rename, an unlink or a lock gone
+  -- wrong under a running tool.
+  s = self_rebuild_fixture(p, source)
+  if s ~= 0 then return s end
   -- The fixed-point regression is the slowest fixture on every leg
   -- (about 275 s on the x86-64 legs: `fixed_point_test_timeout_ns` says
   -- why), and what it checks, that the compiler compiles itself to

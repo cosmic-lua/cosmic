@@ -29,7 +29,7 @@
 
   jobs: {
     # One job a Linux leg main's push runs (none runs macOS's): each leg's verdicts and compiles
-    # are its own; the tree checks' memo is linux-x86_64's format job's.
+    # are its own; the tree checks' memo is the `check` job's.
     # Each runs on its leg's runner, so what it saves is what that leg's
     # restore asks for (a cache's version holds its path and compression).
     relay: {

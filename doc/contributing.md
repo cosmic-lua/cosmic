@@ -265,10 +265,11 @@ start a next PR that depends on this one only once it has merged.
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.
 
-the queue's run tests what main's push does: every Linux leg (its native
-suite, and beside it assemble, the regressions and the product suite), the
-checked suite, the checked narrowing run, and the format check of what the
-change touched. it runs no macOS: macOS's leg runs in main's daily
+the queue's run tests every Linux leg's native suite, linux-x86_64's
+assemble and regressions, the checked suite, the checked narrowing run, the
+root caller's tests, and the format check of what the
+change touched. the other legs' regressions and the product suite run on
+main's push. it runs no macOS: macOS's leg runs in main's daily
 scheduled run and its manual ones
 alone, so a failure only macOS shows turns main's next prerelease red after
 the change lands; fix it, or revert the change, at once. a change macOS may

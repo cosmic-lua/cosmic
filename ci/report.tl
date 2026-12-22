@@ -106,7 +106,7 @@ end
 
 --- The join job of ci.yml (`ci`): every other job of a run but `reuse`
 --- and `seed`'s legs is a job of the platform matrix, named by its leg (or,
---- in the queue, `linux-x86_64-format`, the format part of linux-x86_64's),
+--- on a pull request and in the queue, `check` or `product`, a part of linux-x86_64's),
 --- a job of the checked suite (`linux-x86_64-checked`, its shares, its
 --- narrowing run), which run beside them.
 local join_job <const> = "ci"
