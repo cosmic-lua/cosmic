@@ -51,7 +51,7 @@ these argues with the principle, not with the reviewer.
    is a value.
    a [`cosmic.failure`] keeps the words, the path where there is one,
    the errno where a system call failed, and a `kind` (`other`,
-   `system`, `parse`, `library`, `timeout`, `cancelled`, `mismatch`), so a caller
+   `system`, `parse`, `library`, `timeout`, `cancelled`, `mismatch`, `closed`), so a caller
    acts on the cause and never matches the words. a call that asks
    whether something is there returns that as a value ([`Fs.status`]'s
    `exists`, [`Store.holds`]), not as a failure. the stdlib moves to this

@@ -53,6 +53,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include <spawn.h>
 #include <dlfcn.h>
 #include <libproc.h>
+#include <sys/proc.h>
 #include <sys/event.h>
 #include <sys/sysctl.h>
 #include <mach/mach.h>
@@ -404,6 +405,104 @@ static bool seatbelt_pipe (const char *text, int *fd) {
   return true;
 }
 
+/* The watcher [`watch_parent`] leaves: it ends `program` (SIGKILL), and
+ * its process group with it where `group`, once `parent` ends, and ends
+ * itself once either has. It holds none of the trampoline's descriptors
+ * below `below` but `ready`, to which it writes 0 once both are watched
+ * or the errno that stopped it, nor its directory, and leads a session of
+ * its own, so no signal sent to the program's group or terminal reaches
+ * it. Of `program`'s exit and `parent`'s read together, the program's
+ * wins: a program already ended may be reaped and its pid taken by
+ * another; a parent's read alone leaves a moment, between that read and
+ * the kill, in which the program may end and its pid be given again,
+ * which needs the system to have run through every pid. It reports its
+ * coverage once, as it starts to watch. Each watcher is a process of the
+ * user's, which counts against kern.maxprocperuid. */
+static _Noreturn void watch_parent_end (pid_t parent, pid_t program, bool group, int ready, int below) {
+  for (int fd = 0; fd < below; fd++) {
+    if (fd != ready) close(fd);
+  }
+  (void)setsid();
+  (void)chdir("/");
+  (void)signal(SIGPIPE, SIG_IGN);
+  int failure = 0;
+  cosmic_coverage_report();
+  int queue = kqueue();
+  if (queue < 0) failure = errno;
+  struct kevent changes[2];
+  EV_SET(&changes[0], (uintptr_t)parent, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
+  EV_SET(&changes[1], (uintptr_t)program, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
+  if (!failure && kevent(queue, changes, 2, NULL, 0, NULL) != 0) failure = errno;
+  (void)cosmic_write_whole(ready, &failure, sizeof failure);
+  close(ready);
+  if (failure) _exit(1);
+  for (;;) {
+    struct kevent seen[2];
+    int count = kevent(queue, NULL, 0, seen, 2, NULL);
+    if (count < 0 && errno == EINTR) continue;
+    if (count < 0) _exit(1);
+    bool parent_ended = false;
+    for (int i = 0; i < count; i++) {
+      if (seen[i].ident == (uintptr_t)program) _exit(0);
+      if (seen[i].ident == (uintptr_t)parent) parent_ended = true;
+    }
+    if (parent_ended) {
+      /* The program itself too: a parent that ends before the trampoline
+       * makes its session leaves no group of that number yet. */
+      if (group) (void)kill(-program, SIGKILL);
+      (void)kill(program, SIGKILL);
+      _exit(0);
+    }
+  }
+}
+
+/* Leaves a watcher that ends this process, the program it executes next,
+ * once `parent` ends, as Linux's PR_SET_PDEATHSIG does: Darwin has none.
+ * `group`: this process leads its own group (the trampoline's session),
+ * which the watcher ends with it. It is forked twice, so launchd reaps it
+ * and the program never sees a child it did not start, and holds every
+ * descriptor below `below` closed. 0 once it watches both, else the
+ * errno: ESRCH where `parent` is not this process's parent, or has ended.
+ * TODO: a descendant that leaves the program's group, or outlives the
+ * program, is not ended, where a Linux sandbox's pid namespace ends with
+ * its init; ending them needs a watch past the program's own end. */
+static int watch_parent (pid_t parent, bool group, int below) {
+  if (getppid() != parent) return ESRCH;
+  pid_t program = getpid();
+  int ready[2];
+  if (pipe(ready) != 0) return errno;
+  pid_t between = fork();
+  if (between == 0) {
+    close(ready[0]);
+    pid_t watcher = fork();
+    if (watcher == 0) watch_parent_end(parent, program, group, ready[1], below);
+    if (watcher < 0) {
+      int number = errno;
+      (void)cosmic_write_whole(ready[1], &number, sizeof number);
+    }
+    _exit(0);
+  }
+  int failure = between < 0 ? errno : 0;
+  close(ready[1]);
+  if (between > 0) {
+    int waited;
+    while (waitpid(between, &waited, 0) < 0 && errno == EINTR) {}
+    int answer = 0;
+    size_t received = 0;
+    while (received < sizeof answer) {
+      ssize_t got = read(ready[0], (char *)&answer + received, sizeof answer - received);
+      if (got > 0) { received += (size_t)got; continue; }
+      if (got < 0 && errno == EINTR) continue;
+      break;
+    }
+    if (received != sizeof answer) failure = EIO;
+    else if (answer != 0) failure = answer;
+    else if (getppid() != parent) failure = ESRCH;
+  }
+  close(ready[0]);
+  return failure;
+}
+
 _Noreturn void cosmic_trampoline (int argc, char **argv) {
   cosmic_coverage_prepare();
   unsigned long long number = 0, session = 0, restore = 0, limit_count = 0;
@@ -416,11 +515,14 @@ _Noreturn void cosmic_trampoline (int argc, char **argv) {
   bool restoring = strcmp(argv[3], "-") != 0;
   bool profiled = strcmp(argv[5], "-") != 0;
   bool boot = strcmp(argv[6], "1") == 0;
+  bool watching = strcmp(argv[8], "-") != 0;
+  unsigned long long parent = 0;
   int profile_fd = -1;
   if (!trampoline_number(argv[2], &session) || (restoring && !trampoline_number(argv[3], &restore)) ||
       !trampoline_number(argv[4], &limit_count) || limit_count > SPAWN_RLIMIT_MAX ||
       (profiled && (!seatbelt_pipe(argv[5], &profile_fd) || profile_fd == status)) ||
-      (!boot && strcmp(argv[6], "0") != 0) || (boot && !profiled))
+      (!boot && strcmp(argv[6], "0") != 0) || (boot && !profiled) ||
+      (watching && (!trampoline_number(argv[8], &parent) || parent < 2 || parent > (unsigned long long)INT_MAX)))
     failure = EINVAL;
   size_t program = TRAMPOLINE_LIMITS + 2 * (size_t)limit_count;
   if (!failure && (size_t)argc < program + 1) failure = EINVAL;
@@ -449,6 +551,14 @@ _Noreturn void cosmic_trampoline (int argc, char **argv) {
     failure = errno;
   }
   if (profile_fd >= 0 && !boot) close(profile_fd);
+  /* After the profile's read, where this process reads it; before the
+   * session, which the watcher leaves for its own. Every descriptor this
+   * process holds is the program's, the status pipe's or the profile
+   * pipe's (POSIX_SPAWN_CLOEXEC_DEFAULT), all below `status` + 2. */
+  if (!failure && watching) {
+    step = "watch parent";
+    failure = watch_parent((pid_t)parent, session != 0, status + 2);
+  }
   /* A confined program leads a session with no terminal, so it can neither
    * open the caller's through /dev/tty nor push input into it; the session is
    * a group of its own as well. */
@@ -2945,6 +3055,124 @@ COSMIC_SYSCALL(own_proc, 0) {
   return cosmic_ok(L);
 #else
   return cosmic_fail_effect(L, ENOSYS);
+#endif
+}
+
+#if defined(__APPLE__)
+/* sandbox_check's filter of a path, and its flag to log nothing of the ask
+ * (libsandbox's SANDBOX_CHECK_NO_REPORT, read from it where it is
+ * exported, so a refusal of `unmarked` is never logged as a violation). */
+enum { SEATBELT_FILTER_PATH = 1, SEATBELT_NO_REPORT = 0x40000000 };
+
+static int seatbelt_no_report (void) {
+  const int *exported = seatbelt_symbol("SANDBOX_CHECK_NO_REPORT");
+  return exported != NULL ? *exported : SEATBELT_NO_REPORT;
+}
+
+/* Whether the process `pid` is one of `uid`'s, not this process, alive
+ * (no zombie: a killed one stays listed until it is reaped), and held by
+ * a profile that lets it read `marked` and not `unmarked`. */
+/* TODO: a marked command that executes a setuid program (sudo with a
+ * cached ticket) keeps its profile under another effective user, which
+ * this search passes over and this process could not signal: report one
+ * whose real user (`pbsi_ruid`) is `uid`, as a failure. */
+static bool seatbelt_marks (seatbelt_check_function check, pid_t pid, uid_t uid, const char *marked,
+                            const char *unmarked) {
+  if (pid <= 0 || pid == getpid()) return false;
+  struct proc_bsdshortinfo info;
+  if (proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, (int)sizeof info) != (int)sizeof info) return false;
+  if (info.pbsi_uid != uid || info.pbsi_status == SZOMB) return false;
+  int type = SEATBELT_FILTER_PATH | seatbelt_no_report();
+  return check(pid, "file-read-data", type, marked) == 0 && check(pid, "file-read-data", type, unmarked) == 1;
+}
+
+/* Every pid there is, into `*pids` (a block of the guard's), and how
+ * many; -1 and the errno where they cannot be listed. */
+static int seatbelt_all_pids (struct cosmic_guard *guard, pid_t **pids, int *error) {
+  errno = 0;
+  int room = proc_listallpids(NULL, 0);
+  if (room <= 0) {
+    *error = errno != 0 ? errno : EIO;
+    return -1;
+  }
+  size_t size = ((size_t)room + 256) * sizeof(pid_t);
+  cosmic_free(guard->resource);
+  guard->resource = NULL;
+  pid_t *block = cosmic_malloc(size);
+  if (block == NULL) {
+    *error = ENOMEM;
+    return -1;
+  }
+  guard->resource = block;
+  errno = 0;
+  int count = proc_listallpids(block, (int)size);
+  if (count < 0) {
+    *error = errno != 0 ? errno : EIO;
+    return -1;
+  }
+  /* A full block may have left the oldest out: ask again, with room for
+   * those started since. */
+  if ((size_t)count >= (size_t)room + 256) {
+    *error = EAGAIN;
+    return -2;
+  }
+  *pids = block;
+  return count;
+}
+#endif
+
+COSMIC_SYSCALL(seatbelt_end_marked, 2) {
+  const char *marked = luaL_checkstring(L, 1);
+  const char *unmarked = luaL_checkstring(L, 2);
+#if defined(__APPLE__)
+  void *symbol = seatbelt_symbol("sandbox_check");
+  seatbelt_check_function check = NULL;
+  memcpy(&check, &symbol, sizeof check);
+  if (check == NULL) return cosmic_fail(L, ENOSYS);
+  struct cosmic_guard *guard = cosmic_guard_push(L, cosmic_free);
+  uid_t uid = getuid();
+  lua_Integer ended = 0;
+  /* Each round stops every marked process first, so none can start
+   * another or be told the others are going, then kills each one still
+   * marked once stopped (a pid let go meanwhile names another process).
+   * A process started between the listing and the stop is found by the
+   * next round, which ends the run once one finds none. */
+  for (int round = 0; round < 64; round++) {
+    pid_t *pids = NULL;
+    int error = 0;
+    int count = seatbelt_all_pids(guard, &pids, &error);
+    if (count == -2) continue;
+    if (count < 0) return cosmic_fail(L, error);
+    int stopped = 0;
+    int refused = 0;
+    for (int i = 0; i < count; i++) {
+      if (!seatbelt_marks(check, pids[i], uid, marked, unmarked)) continue;
+      if (kill(pids[i], SIGSTOP) == 0) pids[stopped++] = pids[i];
+      else if (errno != ESRCH) refused = errno;
+    }
+    if (stopped == 0 && refused != 0) return cosmic_fail(L, refused);
+    if (stopped == 0) {
+      lua_pushinteger(L, ended);
+      return 1;
+    }
+    for (int i = 0; i < stopped; i++) {
+      /* One no longer marked is a pid let go and taken by another process
+       * of this user since the search: it goes on. */
+      if (!seatbelt_marks(check, pids[i], uid, marked, unmarked)) kill(pids[i], SIGCONT);
+      else if (kill(pids[i], SIGKILL) == 0) ended++;
+    }
+    /* Those stopped are killed first, so a refusal leaves none stopped. */
+    if (refused != 0) return cosmic_fail(L, refused);
+    /* A killed process is listed, and may still be marked, until it has
+     * gone: the next round gives it a moment. */
+    struct timespec pause = {0, 10 * 1000 * 1000};
+    nanosleep(&pause, NULL);
+  }
+  return cosmic_fail(L, EAGAIN);
+#else
+  (void)marked;
+  (void)unmarked;
+  return cosmic_fail(L, ENOSYS);
 #endif
 }
 

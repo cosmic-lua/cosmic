@@ -62,7 +62,8 @@ struct spawn_plan {
   long descriptor_limit;
   int process_group;
   /* Whether the child is ended (SIGKILL) when the thread that started it
-   * ends: PR_SET_PDEATHSIG, set after its credentials. Linux; Darwin has none. */
+   * ends: PR_SET_PDEATHSIG, set after its credentials, on Linux; on Darwin,
+   * when this process ends, a watcher the trampoline leaves behind. */
   int ends_with_parent;
   int terminal;
   int credentials;
@@ -438,7 +439,9 @@ extern pid_t inspected_by;
  * does anything else (core/sandbox_rules.c's `cosmic_trampoline_asked`); it is a process of its
  * own, free to do all that, and it executes the child's program last,
  * having applied the profile to itself: the program, and what it starts,
- * is held by it, and the profile is never applied to the parent. The
+ * is held by it, and the profile is never applied to the parent. It
+ * also leaves the watcher that ends a program with its parent
+ * (`ends_with_parent`), which posix_spawn has no step for either. The
  * start's status pipe is handed to it, and a failure of any step -- the
  * profile refused above all -- is written there, so the start fails and
  * the program is never run unconfined.
@@ -464,15 +467,18 @@ extern pid_t inspected_by;
  *      itself at boot, else "0"
  *   7  the path of the terminal slave to acquire as the controlling
  *      terminal after the session is made, or "" for none
+ *   8  the pid of the parent whose end ends the program (SIGKILL), or "-"
+ *      for none: `ends_with_parent`, which a watcher the trampoline
+ *      leaves behind carries out (core/sandbox_rules.c's `watch_parent`)
  *   then each limit as its resource and its value, the program's path and
  *   its own arguments. */
-#define TRAMPOLINE_LIMITS 8
+#define TRAMPOLINE_LIMITS 9
 
 /* The most bytes a profile pipe carries: every parameter a whole path
  * and its name, and the profile's text beside them. A start that would
  * write more is refused, E2BIG, before the child starts. */
 #define SEATBELT_PIPE_MAX ((size_t)2 * SEATBELT_PARAMETER_MAX * (PATH_MAX + 1) + ((size_t)16 << 20))
-#define TRAMPOLINE_LEAST 10
+#define TRAMPOLINE_LEAST 11
 
 /* The most of a refusal's text the status pipe carries. */
 #define TRAMPOLINE_MESSAGE_MAX 480

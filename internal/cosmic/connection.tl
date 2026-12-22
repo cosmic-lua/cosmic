@@ -143,6 +143,12 @@ local class SocketConn is Duplex
   named_peer?: raw_socket.Address
   --- Internal: see `named_peer`.
   named_at?: raw_socket.Address
+  --- On a connection another process handed over ([`cosmic.net.passage`])
+  --- with a word on who the peer is: that process's whois of it, as
+  --- [`cosmic.tailscale.Tailscale.whois_encode`] writes it, or `null`
+  --- where the peer is no node of the tailnet. Nil where none was said,
+  --- and on every other connection. [`cosmic.web.Web.tailnet`] reads it.
+  whois?: string
 
   --- Internal: hands the session's records to the carrier, in order,
   --- waiting at most until `deadline`; at once where the connection is
@@ -842,9 +848,10 @@ local record Connection
 
   --- The connection over `socket`, which another process handed over
   --- ([`cosmic.net.passage`]), as [`new`]'s, its `peer` and `address`
-  --- the ones that process named (nil for the socket's own).
+  --- the ones that process named (nil for the socket's own), and its
+  --- `whois` the word it gave on who the peer is.
   passed: function(socket: raw_socket.Socket, peer: raw_socket.Address?, at: raw_socket.Address?,
-    timeout_ns: integer?): Conn
+    timeout_ns: integer?, whois?: string): Conn
 
   --- What carries a connection that is no socket's.
   type Carrier = Carrier
@@ -875,16 +882,17 @@ function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?, dialed?
   local conn: SocketConn = {
     socket = socket, fd = socket:fd(), dialed = dialed, open = true, limit = timeout_ns,
     read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
-    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = nil, named_at = nil }
+    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = nil, named_at = nil, whois = nil }
   return conn
 end
 
 function Connection.passed(socket: raw_socket.Socket, peer: raw_socket.Address?, at: raw_socket.Address?,
-                           timeout_ns: integer?): SocketConn
+                           timeout_ns: integer?, whois?: string): SocketConn
   local conn: SocketConn = {
     socket = socket, fd = socket:fd(), dialed = nil, open = true, limit = timeout_ns,
     read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
-    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = peer, named_at = at }
+    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = peer, named_at = at,
+    whois = whois }
   return conn
 end
 
@@ -892,7 +900,7 @@ function Connection.over(carrier: Carrier, listener?: raw_socket.Address, timeou
   local conn: SocketConn = {
     socket = nil, fd = -1, dialed = nil, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil,
     listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE),
-    named_peer = nil, named_at = nil }
+    named_peer = nil, named_at = nil, whois = nil }
   return conn
 end
 

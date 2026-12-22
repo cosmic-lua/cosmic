@@ -88,6 +88,11 @@ local record Server
     --- [`cosmic.http.server.ServeSpec.listeners`] names it: how a handler tells a request
     --- that came to one socket from another.
     listener?: Net.Address
+    --- Who the peer is, as the process that handed the connection over
+    --- said ([`cosmic.net.passage`]): the JSON of its whois, or `null`
+    --- for no node of the tailnet; nil where nothing was said.
+    --- [`cosmic.web.Web.tailnet`] reads it.
+    whois?: string
     --- The id of the user who connected, where the request came over a
     --- unix socket and the kernel says ([`Net.Conn`]'s `peer_user`);
     --- nil over TCP, or where it cannot be told. A proxy's requests are
@@ -1136,7 +1141,7 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   local request: Server.Request = {
     method = head.method, target = head.target, path = head.path, query = head.query,
     version = head.version, headers = head.headers, body = first_body, length = head.length, peer = link.peer,
-    listener = conn.listener, peer_user = unix_user(conn, link.peer), tls = conn:tls(), gone = link.gone, wait_gone = link.wait_gone,
+    listener = conn.listener, whois = conn.whois, peer_user = unix_user(conn, link.peer), tls = conn:tls(), gone = link.gone, wait_gone = link.wait_gone,
   }
   if limits_body then
     if not limited(s, conn, head, request) then return false end
@@ -1289,7 +1294,8 @@ local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2
   local request: Server.Request = {
     method = head.method, target = head.target, path = head.path, query = head.query, version = "HTTP/2",
     headers = head.headers, body = unread, length = head.length, peer = peer, listener = conn.listener,
-    peer_user = unix_user(conn, peer), tls = conn:tls(), gone = call.gone, wait_gone = call.wait_gone,
+    whois = conn.whois, peer_user = unix_user(conn, peer), tls = conn:tls(), gone = call.gone,
+    wait_gone = call.wait_gone,
   }
   local body = call.body
   local bytes = s.limits.body_bytes

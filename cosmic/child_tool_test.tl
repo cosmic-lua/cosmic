@@ -203,8 +203,13 @@ end
 end
 
 --- Whether `pid` runs: a zombie, which a subreaper of this process's
---- may hold unreaped once its parent is gone, has ended.
+--- may hold unreaped once its parent is gone, has ended. Off Linux, where
+--- launchd reaps an orphan, whether it is there at all.
 local function runs(pid: integer): boolean
+  if assert(sys.uname()).sysname ~= "Linux" then
+    local there, _ = sys.kill(pid, 0)
+    return there == true
+  end
   local stat, _ = Fs.read("/proc/" .. tostring(pid) .. "/stat")
   return stat ~= nil and stat:match("%) (%a)") ~= "Z"
 end
@@ -220,10 +225,8 @@ end
 
 --- A child started with `ends_with_parent` is ended when its parent is
 --- killed (SIGKILL, which no handler sees); without it, it lives on.
+--- On macOS a watcher the start leaves behind ends it.
 local function test_a_child_ends_with_a_killed_parent_when_asked(tmp: string)
-  if assert(sys.uname()).sysname ~= "Linux" then
-    Test.skip("only Linux ends a child with its parent")
-  end
   local kept_dir, ended_dir = tmp .. "/kept", tmp .. "/ended"
   assert(Fs.mkdirs(kept_dir))
   assert(Fs.mkdirs(ended_dir))

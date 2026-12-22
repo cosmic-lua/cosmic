@@ -286,6 +286,13 @@ local record Run
   complain: function(line: string)
   --- The variables Fs.data_dir and Fs.cache_dir read.
   environment: {string: string}
+  --- On macOS, under --sandbox write: what finds the processes the run's
+  --- commands started, granted in each policy ([`Sandbox.mark`]), so the
+  --- run's end ends them before it lets its .git go.
+  mut mark?: Sandbox.Mark
+  --- The descriptor that holds `mark`'s `held` file locked while the run
+  --- lives, so another run tells a live run's mark from one left behind.
+  mut mark_lock?: integer
 end
 
 --- The working directory.
@@ -410,7 +417,7 @@ local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Polic
     path = r.io.env("PATH"), user_home = r.io.env("HOME"), kept_out = kept_out(r, got.values["--mcp"]),
     network = got.set["--network"] == true, connect = connect, grants = grants,
     uncapped = got.all["--uncap"],
-    cert_file = r.io.env("SSL_CERT_FILE"), executable = executable })
+    cert_file = r.io.env("SSL_CERT_FILE"), executable = executable, mark = r.mark })
 end
 
 -- What each unit of --budget's time is, in seconds.
@@ -1489,6 +1496,86 @@ local function real_of(path: string): string
   end
 end
 
+--- Ends what the marks in `locks` that no live run holds find: the mark
+--- of a run that was killed, or whose end failed, is left there with its
+--- processes. Each live run holds its mark's `held` file locked, put in
+--- place already locked, so one not there yet is a mark being made. Lines
+--- saying what was ended; nil and why where a mark's processes could not
+--- be ended, and the run is refused.
+local function end_left_marks(locks: string): {string}?, string
+  -- One run at a time ends what is left: a mark another run is ending is
+  -- locked as a live run's is, and must not be passed over as one.
+  local guard_path = locks .. "/marks.lock"
+  local guard, guard_why = sys.open(guard_path, sys.O_RDWR | sys.O_CREAT, 0x180)
+  if guard == nil then return nil, guard_path .. ": " .. tostring(guard_why) end
+  local waited, wait_why = sys.flock(guard, "exclusive", 30000)
+  if not waited then
+    local _, _ = sys.close(guard)
+    return nil, guard_path .. ": " .. tostring(wait_why)
+  end
+  local said: mut {string} = {}
+  local names, _ = Fs.list(locks)
+  for _, name in ipairs(names or {}) do
+    local dir = locks .. "/" .. name
+    local fd: integer? = nil
+    if name:match("^mark%-") ~= nil then
+      local opened, _ = sys.open(dir .. "/held", sys.O_RDWR)
+      fd = opened
+    end
+    if fd ~= nil then
+      local alone, _ = sys.flock(fd, "exclusive", 0)
+      if alone then
+        local mark: Sandbox.Mark = { dir = dir, marked = dir .. "/marked", unmarked = dir .. "/unmarked",
+          grant = { path = dir .. "/marked", letters = "r" } }
+        local ended, why = Sandbox.end_marked(mark)
+        if ended == nil then
+          local _, _ = sys.close(fd)
+          local _, _ = sys.close(guard)
+          return nil, "the processes an earlier sandboxed run left could not all be ended: " .. tostring(why) ..
+            "; restart the machine, or end the processes started under the sandbox, then run again"
+        end
+        if ended > 0 then
+          said[#said + 1] = "ended " .. String.counted(ended, "process", "processes") ..
+            " an earlier run's commands left running"
+        end
+        Sandbox.unmark(mark)
+      end
+      local _, _ = sys.close(fd)
+    end
+  end
+  local _, _ = sys.close(guard)
+  return said, ""
+end
+
+--- A run's mark, and the descriptor that holds its `held` file locked.
+local record Marked
+  mark: Sandbox.Mark
+  lock: integer
+end
+
+--- A new mark in `locks` for this run, its `held` file locked, put in
+--- place only once locked; nil and why where none can be made.
+local function new_mark(locks: string): Marked?, string
+  local mark, why = Sandbox.mark(locks)
+  if mark == nil then return nil, tostring(why) end
+  local making = mark.dir .. "/held.new"
+  local fd, open_why = sys.open(making, sys.O_RDWR | sys.O_CREAT | sys.O_EXCL, 0x180)
+  if fd == nil then
+    Sandbox.unmark(mark)
+    return nil, making .. ": " .. tostring(open_why)
+  end
+  local locked, lock_why = sys.flock(fd, "exclusive", 0)
+  local why_not = tostring(lock_why)
+  if locked then
+    local moved, move_why = Fs.rename(making, mark.dir .. "/held")
+    if moved then return { mark = mark, lock = fd }, "" end
+    why_not = tostring(move_why)
+  end
+  local _, _ = sys.close(fd)
+  Sandbox.unmark(mark)
+  return nil, mark.dir .. "/held: " .. why_not
+end
+
 --- The empty .git a run of `sub` holds in its working directory under
 --- --sandbox write ([`Policy.hold_git`]), for the whole run, so its end
 --- can take it away: held by the outermost process alone (not the held
@@ -1520,6 +1607,21 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
   local locks = data .. "/agent"
   local made, made_why = Fs.mkdirs(locks, 0x1c0)
   if not made then return none(locks .. ": " .. tostring(made_why)) end
+  -- A command that leaves its group and session outlives the run on
+  -- macOS, where no namespace ends it, and could make a repository after
+  -- release_git looked: the run's end finds and ends it by a mark. What a
+  -- killed run, or one whose end failed, left is ended first, so that
+  -- hold_git then takes aside what it made. `policy` runs no command.
+  -- TODO: remove a mark-* directory with no `held` file once it is old: a
+  -- run killed between making its mark and locking it leaves one.
+  local marking = Sandbox.on_macos() and sub ~= "policy"
+  if marking then
+    local said, left_why = end_left_marks(locks)
+    if said == nil then return nil, left_why end
+    for _, line in ipairs(said) do
+      r.complain(line)
+    end
+  end
   local opened: mut {string} = {}
   for _, given in ipairs(got.all["--grant"] or {}) do
     local grant = Sandbox.split_grant(given)
@@ -1528,7 +1630,19 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
     if real ~= nil and grant.letters:find("[wc]") ~= nil then opened[#opened + 1] = real end
   end
   -- `policy` runs no command, so it opens nothing to the runs live here.
-  return Policy.hold_git(cwd(r), locks, opened, got.all["--uncap"], sub == "policy")
+  local kept, kept_why = Policy.hold_git(cwd(r), locks, opened, got.all["--uncap"], sub == "policy")
+  if kept == nil then return nil, kept_why end
+  if marking then
+    local marked, mark_why = new_mark(locks)
+    if marked == nil then
+      for _, line in ipairs(Policy.release_git(kept)) do
+        r.complain(line)
+      end
+      return nil, "the mark that finds the run's processes: " .. mark_why
+    end
+    r.mark, r.mark_lock = marked.mark, marked.lock
+  end
+  return kept, ""
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
@@ -1587,7 +1701,42 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     end
     return assert(SUBCOMMANDS[sub])(r, parsed)
   end)
-  if git ~= nil then
+  local mark = r.mark
+  local ended_all = true
+  if mark ~= nil then
+    local ended, end_why = Sandbox.end_marked(mark)
+    if ended == nil then
+      -- What lives on could still make a repository once the name is let
+      -- go: nothing is let go, so the next run here ends what the mark,
+      -- left in place, finds, and takes aside what this run's commands
+      -- made, as for a run that ended without letting go.
+      ended_all = false
+      complain("the processes the run's commands left could not all be ended: " .. tostring(end_why) ..
+          "; the next sandboxed run ends them first, and the next run here takes aside what they made")
+    else
+      if ended > 0 then
+        complain("ended " .. String.counted(ended, "process", "processes") .. " the run's commands left running")
+      end
+      Sandbox.unmark(mark)
+    end
+    local lock = r.mark_lock
+    if lock ~= nil then local _, _ = sys.close(lock) end
+    -- What a run killed meanwhile left is ended before the name is let
+    -- go: no later run would compare what it made with what was here.
+    if ended_all then
+      local said, left_why = end_left_marks(Fs.dirname(mark.dir))
+      if said == nil then
+        ended_all = false
+        complain(left_why)
+      else
+        for _, line in ipairs(said) do
+          complain(line)
+        end
+      end
+    end
+  end
+  if git ~= nil and not ended_all then local _, _ = sys.close(git.lock) end
+  if git ~= nil and ended_all then
     for _, line in ipairs(Policy.release_git(git)) do
       complain(line)
     end

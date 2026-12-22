@@ -501,6 +501,120 @@ local function test_an_xcrun_shim_starts_the_tool_it_runs(tmp: string)
   expect(result.ok and (result.stdout or ""):find("^git version") ~= nil, result)
 end
 
+--- Whether `pid` names no process now, waiting up to 5 s for it to go
+--- (an orphan killed is reaped by launchd).
+local function goes(pid: integer): boolean
+  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+  while true do
+    local alive, _, errno = sys.kill(pid, 0)
+    if not alive and errno == sys.ESRCH then return true end
+    if Clock.monotonic_ns() >= deadline then return false end
+    assert(Clock.sleep(Clock.ms(20)))
+  end
+end
+
+--- A program that leaves its group and session (setsid after a fork)
+--- outlives its run, as nothing on macOS ends it; the run's mark finds and
+--- ends it, and no process the mark's policies do not hold: one held by
+--- another policy, or by none.
+local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
+  SeatbeltFixture.macos_only()
+  local mark = assert(Sandbox.mark(tmp))
+  local work = tmp .. "/work"
+  assert(Fs.mkdirs(work))
+  local real = assert(Fs.absolute(work))
+  local pidfile = real .. "/escapee.pid"
+  local policy: Sandbox.Policy = { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
+    { path = real, letters = "rwc" }, mark.grant } }
+  -- The run's end kills its group, so the parent waits for the child to
+  -- leave it (the pid file is renamed in place after setsid).
+  local script = "use POSIX; if (fork) { select(undef, undef, undef, 0.02) until -s $ARGV[0]; exit }" ..
+    " POSIX::setsid(); open F, '>', \"$ARGV[0].new\"; print F $$; close F;" ..
+    " rename \"$ARGV[0].new\", $ARGV[0]; sleep 120"
+  local result = run({ "/usr/bin/perl", "-e", script, pidfile }, policy)
+  expect(result.ok, result)
+  local escapee: integer? = nil
+  local deadline = Clock.monotonic_ns() + Clock.seconds(10)
+  while escapee == nil and Clock.monotonic_ns() < deadline do
+    local text, _ = Fs.read(pidfile)
+    if text ~= nil then escapee = math.tointeger(tonumber(text)) end
+    if escapee == nil then assert(Clock.sleep(Clock.ms(20))) end
+  end
+  local left = assert(escapee, "the escapee wrote no pid")
+  assert(sys.getpgid(left) == left, "the escapee leads a group and session of its own")
+  local other = assert(Child.start({ "/bin/sleep", "60" }, { timeout_ns = Child.FOREVER,
+    policy = { grants = { { profile = "system" } } } }))
+  local plain = assert(Child.start({ "/bin/sleep", "60" }, { timeout_ns = Child.FOREVER }))
+  local ended = assert(Sandbox.end_marked(mark))
+  assert(ended >= 1, "ended " .. tostring(ended))
+  assert(goes(left), "the escapee outlived the mark")
+  local other_alive, _ = sys.kill(other.pid, 0)
+  local plain_alive, _ = sys.kill(plain.pid, 0)
+  for _, child in ipairs({ other, plain }) do
+    local _, _ = child:stop(sys.SIGKILL)
+    local _, _ = child:wait()
+  end
+  assert(other_alive and plain_alive, "the mark ended a process of another policy, or of none")
+  assert(Sandbox.end_marked(mark) == 0, "a second search finds none")
+  Sandbox.unmark(mark)
+  assert(not (assert(Fs.status(mark.dir))).exists)
+end
+
+--- Elsewhere a mark is made, and ending what it finds is refused: a run's
+--- sandbox ends with it there.
+local function test_a_mark_ends_nothing_off_macos(tmp: string)
+  if Sandbox.on_macos() then
+    Test.skip("macOS ends what a mark finds: the test above checks it")
+  end
+  local mark = assert(Sandbox.mark(tmp))
+  assert(Fs.read(mark.marked) == "" and Fs.read(mark.unmarked) == "")
+  assert(mark.grant.path == mark.marked and mark.grant.letters == "r")
+  local ended, why = Sandbox.end_marked(mark)
+  assert(ended == nil and why.errno == sys.ENOSYS, tostring(why))
+  Sandbox.unmark(mark)
+  assert(not (assert(Fs.status(mark.dir))).exists)
+end
+
+--- A script whose `#!` line names a shim (/usr/bin/make) and words, or
+--- names /usr/bin/env and python3, starts the tool the shim runs with the
+--- words, the script and its arguments, as the kernel and env would have
+--- run the shim. The start grants the script `rx`, as it does a script the
+--- kernel runs; one the policy lets be written and not run is refused.
+--- make shows its words plainly: the CLT python3 drops some of its flags.
+local function test_a_script_of_an_xcrun_shim_starts_the_tool_it_runs(tmp: string)
+  if not Sandbox.on_macos() then Test.skip("xcrun shims are macOS's alone") end
+  for _, shim in ipairs({ "/usr/bin/make", "/usr/bin/python3" }) do
+    if sys.stat(shim) == nil then Test.skip("this host has no " .. shim) end
+  end
+  local chosen, _ = sys.realpath("/var/db/xcode_select_link")
+  if Sandbox.xcrun_start("/usr/bin/make") == nil or Sandbox.xcrun_start("/usr/bin/python3") == nil then
+    assert(chosen == nil, "the chosen developer directory " .. tostring(chosen) .. " gave no make or python3")
+    Test.skip("this host's developer directory holds no make or python3")
+  end
+  local developer_root = chosen or "/Library/Developer/CommandLineTools"
+  local scripts = tmp .. "/scripts"
+  assert(Fs.mkdirs(scripts))
+  -- Each target says its name and whether -s reached make; without -f make
+  -- reads no makefile. $(info) runs nothing, and make starts in `scripts`,
+  -- whose path it reads.
+  assert(Fs.write(scripts .. "/direct.mk", "#!/usr/bin/make -s -f\n" ..
+      "one two: ; $(info made $@ $(findstring s,$(firstword $(MAKEFLAGS))))\n", 493))
+  assert(Fs.write(scripts .. "/through-env.py", "#!/usr/bin/env python3\nimport sys\nprint('args', sys.argv[1:])\n", 493))
+  local grants: {Sandbox.Grant} = { { profile = "system" }, { path = developer_root, letters = "rx" },
+    { path = scripts, letters = "r" } }
+  for name, want in pairs({ ["direct.mk"] = "made one s\nmade two s\n", ["through-env.py"] = "args ['one', 'two']\n" }) do
+    local result = assert(Child.run({ scripts .. "/" .. name, "one", "two" }, { cwd = scripts,
+      policy = { grants = grants }, stdout = "capture", stderr = "capture", stdin = "null",
+      timeout_ns = Clock.seconds(30) }))
+    expect(result.ok and result.stdout == want, result)
+  end
+  local written, why = Child.run({ scripts .. "/direct.mk" }, { stdout = "capture", stdin = "null",
+    timeout_ns = Clock.seconds(30), policy = { grants = { { profile = "system" },
+      { path = developer_root, letters = "rx" }, { path = scripts, letters = "rwc" } } } })
+  assert(written == nil and tostring(why):find("direct.mk", 1, true) ~= nil,
+    tostring(why) .. " " .. tostring(written and written.stdout))
+end
+
 --- A profile is macOS's: where Landlock and seccomp hold a child there is
 --- none to give, and a call that does is wrong rather than refused.
 local function test_a_seatbelt_profile_is_no_argument_where_there_is_no_seatbelt()
