@@ -554,6 +554,8 @@ function generate.from_blocks(blocks: {Block}, file: string, prose?: string): st
   out[#out + 1] = ""
   if declared ~= nil then
     out[#out + 1] = 'local __doctest_test = require("cosmic.test")'
+    -- Tells [`doctest.relocate`] the doc line the next line is, as `-- doc` does for a statement.
+    out[#out + 1] = "-- policy " .. tostring(declared.line)
     out[#out + 1] = "__doctest_test.policy { " .. declared.content .. " }"
     out[#out + 1] = ""
   end
