@@ -1,5 +1,7 @@
 local Array = require("cosmic.array")
 local Csv = require("cosmic.csv")
+local Fuzz = require("cosmic.fuzz")
+local PatternWork = require("internal.build.pattern_work_fixture")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
 
@@ -218,6 +220,38 @@ local function test_headers_are_renamed_deterministically()
   assert(row.a_2_2 == "6" and row.a_4 == "7") -- checked: map_field*2
   local nul = assert(rows_of("x\0y,b\n1,2\n"))
   assert(Array.at(nul, 1)["x\0y"] == nil and Array.at(nul, 1).x_y == "1", "a NUL in a name is _") -- checked: map_field
+end
+
+--- A quoted field is searched for its line breaks once, whether it has none, one at its start or one at its end,
+--- and not again from each byte of a field with none.
+local function test_a_long_quoted_field_is_searched_once()
+  local size = 2000
+  for _, field in ipairs({ ("x"):rep(size), "\n" .. ("x"):rep(size), ("x"):rep(size) .. "\n" }) do
+    local steps = PatternWork.of(function()
+      assert(parsed('a\n"' .. field .. '"\n') == "a;" .. field)
+    end)
+    assert(steps < 10 * size, ("%d steps for a field of %d bytes"):format(steps, #field))
+  end
+end
+
+--- Each repeat of a name takes up the count where the last left it: the budget is 100 instructions a name, and
+--- counting from 2 at each of them would take several million in all.
+local function test_repeated_header_names_are_not_counted_from_the_start()
+  local count = 2000
+  local ok, why = Fuzz.replay({
+    name = "repeated header names",
+    budget = 100 * count,
+    gen = function(_src: Fuzz.Source): string return "" end,
+    check = function(name: string): boolean, string
+      local header: mut {string} = {}
+      for i = 1, count do
+        header[i] = if i % 2 == 0 then name else name:upper() end
+      end
+      local names = Csv.column_names(header)
+      return names[count] == name .. "_" .. tostring(count), "the last name is " .. tostring(names[count])
+    end,
+  }, "a")
+  assert(ok, why)
 end
 
 local function test_a_large_file_reads_in_full()

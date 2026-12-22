@@ -3,6 +3,7 @@
 local Clock = require("cosmic.clock")
 local Html = require("cosmic.html")
 local Markdown = require("cosmic.markdown")
+local PatternWork = require("internal.build.pattern_work_fixture")
 local String = require("cosmic.string")
 
 local function render(text: string): string
@@ -180,6 +181,46 @@ local function test_pathological_input_is_linear()
   -- Many nested pairs at once: tags are joined once, not rebuilt per pair.
   local n = 60000
   assert(#render(("*"):rep(n) .. "a" .. ("*"):rep(n)) > 0)
+end
+
+--- The blanks inside a heading, or before its closing marks, are searched once, not again
+--- from each blank.
+local function test_a_run_of_blanks_in_a_heading_is_searched_once()
+  local size = 2000
+  local blanks = (" "):rep(size)
+  for text, want in pairs({
+      ["# a" .. blanks .. "b"] = "<h1>a" .. blanks .. "b</h1>\n",
+      ["# a" .. blanks .. "#"] = "<h1>a</h1>\n",
+      ["# a" .. blanks .. "#b"] = "<h1>a" .. blanks .. "#b</h1>\n",
+  }) do
+    local steps = PatternWork.of(function() assert(render(text) == want) end)
+    assert(steps < 50 * size, ("%d steps for a heading of %d bytes"):format(steps, #text))
+  end
+end
+
+local function test_a_headings_closing_marks()
+  assert(render("# a ##") == "<h1>a</h1>\n")
+  assert(render("# a\t#") == "<h1>a</h1>\n")
+  assert(render("# a#") == "<h1>a#</h1>\n")
+  assert(render("# a # b") == "<h1>a # b</h1>\n")
+  assert(render("# ##") == "<h1></h1>\n")
+  assert(render("#") == "<h1></h1>\n")
+end
+
+--- Rows shorter than their header get empty cells up to a count held for the whole document, nested tables included,
+--- and then stay short: n columns over n short rows would make n * n cells.
+local function test_padding_of_short_rows_is_bounded()
+  local function cells(text: string): integer
+    local _, count = render(text):gsub("<td>", "")
+    return count
+  end
+  local function short(columns: integer, rows: integer, prefix: string): string
+    return prefix .. ("|a"):rep(columns) .. "\n" .. prefix .. ("|-"):rep(columns) .. "\n" .. (prefix .. "a\n"):rep(rows)
+  end
+  assert(cells(short(20, 100, "")) == 2000, "an ordinary table is filled in")
+  assert(cells(short(400, 400, "")) == 400 + 20000)
+  assert(cells(short(400, 400, "") .. "\n" .. short(400, 400, "> ")) == 800 + 20000, "one count for a document")
+  has(render(short(400, 400, "")), "<tr>\n<td>a</td>\n</tr>\n</tbody>")
 end
 
 --- The CommonMark forms the dialect once read otherwise: emphasis that

@@ -239,7 +239,9 @@ local function read(text: string, delimiter: string): (Scan) | (nil, Failure)
           end
           fields[#fields + 1] = table.concat(parts)
           local skipped = text:sub(opened, close)
-          local after_break = skipped:match(".*\n()")
+          -- Anchored: without the `^`, a field with no line break is searched
+          -- again from each of its bytes.
+          local after_break = skipped:match("^.*\n()")
           if after_break ~= nil then
             local _, breaks = skipped:gsub("\n", "")
             line = line + breaks
@@ -452,15 +454,20 @@ function Csv.column_names(header: {string}, reserved?: {string}): {string}
   for _, name in ipairs(reserved or {}) do
     taken[name:lower()] = true
   end
+  -- The last number tried after each name, by its lower case: `taken` only
+  -- grows, so a repeat goes on from there and never counts up from 2 again.
+  local tried: mut {string:integer} = {}
   local names: mut {string} = {}
   for index, field in ipairs(header) do
     local name = if field == "" then "_" else (field:gsub("\0", "_")) end
     local candidate = name
-    local number = 1
+    local folded = name:lower()
+    local number = tried[folded] or 1
     while taken[candidate:lower()] == true do
       number = number + 1
       candidate = name .. "_" .. tostring(number)
     end
+    tried[folded] = number
     taken[candidate:lower()] = true
     names[index] = candidate
   end
