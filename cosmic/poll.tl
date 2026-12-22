@@ -526,6 +526,7 @@ local function finish(loop: Loop, w: Wait)
     w.watch = nil
     leave(loop, watch)
   elseif watches ~= nil then
+    -- First: a finalizer run before a `leave` may kill the task, which finishes `w` again.
     w.watches = nil
     for _, each in ipairs(watches) do
       leave(loop, each)
@@ -1416,6 +1417,7 @@ local function epoll_of(loop: Loop): integer?
     entry.added, entry.refused = nil, nil
     if entry.count > 0 then loop.dirty[fd] = true else idle[fd] = entry end
   end
+  -- After the walk: a finalizer run before a `forget` must find no entry still marked refused.
   for fd, entry in pairs(idle) do
     forget(loop, fd, entry)
   end
