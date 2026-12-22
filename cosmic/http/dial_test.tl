@@ -918,21 +918,39 @@ local function test_a_body_sent_before_a_slow_answer_counts_as_moved()
   end)
 end
 
-local function test_a_killed_request_leaves_no_task_that_holds_the_run()
-  local began = Clock.monotonic_ns()
-  scripted(function(conn: Net.Conn, _: integer)
-    local _ = asked_of(conn)
-    local _, _ = Clock.sleep(Clock.seconds(20))
-  end, function(port: integer)
-    local asking = Poll.spawn(function()
-      local _, _ = Http.request("POST", "http://peer.test:" .. tostring(port) .. "/",
-        { timeout_ns = Http.FOREVER, body = ("x"):rep(32 << 20), dial = to_loopback({ count = 0 }) })
+--- A request killed before its response, in a redirect's body and in
+--- the final body: its connection ends, and so the task that writes its
+--- body, though the peer never closes.
+local function test_a_killed_request_ends_its_connection()
+  for _, answer in ipairs({ "", "HTTP/1.1 303 See Other\r\nLocation: /b\r\nContent-Length: 10\r\n\r\n",
+      "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n", "HTTP/1.1 404 Not Found\r\nContent-Length: 10\r\n\r\n" }) do
+    local heard, ended = false, false
+    scripted(function(conn: Net.Conn, _: integer)
+      local _ = asked_of(conn)
+      if answer ~= "" then assert(conn:write(answer)) end
+      heard = true
+      -- Reads nothing until the client is gone.
+      local _, _ = Clock.sleep(Clock.ms(200))
+      while true do
+        local chunk, why = conn:read()
+        if chunk == false or (chunk == nil and why!.kind == "other") then ended = true end
+        if chunk == nil or chunk == false then return end
+      end
+    end, function(port: integer)
+      local asking = Poll.spawn(function()
+        local _, _ = Http.request("POST", "http://peer.test:" .. tostring(port) .. "/",
+          { timeout_ns = Http.FOREVER, body = ("x"):rep(32 << 20), fail_status = true, dial = to_loopback({ count = 0 }) })
+      end)
+      while not heard do local _, _ = Clock.sleep(Clock.ms(5)) end
+      local _, _ = Clock.sleep(Clock.ms(50))
+      asking:kill()
+      local until_ns = Clock.monotonic_ns() + Clock.seconds(5)
+      while not ended and Clock.monotonic_ns() < until_ns do
+        local _, _ = Clock.sleep(Clock.ms(5))
+      end
     end)
-    local _, _ = Clock.sleep(Clock.ms(100))
-    asking:kill()
-  end)
-  local took = Clock.monotonic_ns() - began
-  assert(took < Clock.seconds(5), tostring(took))
+    assert(ended, "the connection outlived its request: " .. answer)
+  end
 end
 
 --- Stacks no task runs any more keep their connections open and quiet:
@@ -1041,4 +1059,48 @@ local function test_a_connection_already_over_tls_is_refused_for_an_https_url()
       end })
     assert(none == nil and tostring(why):find("already over TLS", 1, true) ~= nil, tostring(why))
   end)
+end
+
+--- A response opened in one run and read to its end in another: its
+--- connection is of the first.
+local function test_a_connection_is_of_the_run_that_dialed_it()
+  local asked = 0
+  local stack: Netstack.Stack? = nil
+  local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
+    asked = asked + 1
+    return assert(stack):dial("100.64.1.2", port, { timeout_ns = Clock.seconds(5) })
+  end
+  local opened: Http.Response? = nil
+  local function round(client: function())
+    Poll.run(function()
+      local a, b = pair()
+      stack = a
+      local listener = assert(b:listen(80))
+      local tasks = {
+        Poll.spawn(function() a:run() end),
+        Poll.spawn(function() b:run() end),
+        Poll.spawn(function()
+          local conn = assert(listener:accept())
+          local _ = asked_of(conn)
+          assert(conn:write(reply("200 OK", "", "ok")))
+          local _, _ = conn:read()
+        end),
+      }
+      client()
+      for _, task in ipairs(tasks) do
+        task:kill()
+      end
+    end)
+  end
+  round(function()
+    opened = assert(Http.open("http://peer.test/", { timeout_ns = Clock.seconds(5), dial = dial }))
+  end)
+  round(function()
+    local response = assert(opened)
+    assert(response:read() == "ok")
+    assert(response:read() == false)
+    local got, why = Http.get("http://peer.test/", { timeout_ns = Clock.seconds(5), dial = dial })
+    assert(got ~= nil and got.body == "ok", tostring(why))
+  end)
+  assert(asked == 2, tostring(asked))
 end

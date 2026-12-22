@@ -480,9 +480,10 @@ function H1.send(conn: Net.Conn, request: H1.Request): (H1.Answer) | (nil, Failu
   local rest = Clock.left(limits.deadline)
   if rest ~= nil and (most == nil or rest < most) then most = rest end
   conn:set_timeout(if most ~= nil then math.min(most, Poll.MOST_NS) else nil end)
-  local bytes = head .. (first or "")
-  local wrote, unsent = conn:write(bytes)
-  if wrote then meter.moved = #bytes end
+  local wrote, unsent = conn:write(head .. (first or ""))
+  -- The body's bytes, not the head's: a server that never answers a GET
+  -- has moved nothing from the start.
+  if wrote then meter.moved = #(first or "") end
   meter:leave()
   if not wrote then
     -- The server may have answered before it closed; that answer says

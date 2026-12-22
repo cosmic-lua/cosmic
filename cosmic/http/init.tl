@@ -1441,9 +1441,9 @@ end
 --- `opts.fail_status`: the method, URL, status and the start of the body
 --- with its control bytes left out. Closes `response`.
 local function refused_status(response: Response, method: string, url: string): Failure
-  local head, _ = Stream.read_up_to(response, 4096)
+  local held <close>: Response = response
+  local head, _ = Stream.read_up_to(held, 4096)
   local start = head or ""
-  local _, _ = response:close()
   start = start:gsub("[%z\1-\8\14-\31\127]", ""):gsub("%s+", " "):gsub("^ ", ""):sub(1, 200):gsub(" $", "")
   local message = method .. " " .. url .. ": status " .. tostring(response.status)
   if start ~= "" then message = message .. ": " .. start end
@@ -1652,7 +1652,9 @@ end
 --- HEAD, or of a 1xx, 204 or 304, names a body that is never sent (RFC
 --- 9110 8.6), so it refuses nothing.
 local function whole(response: Response, limit: integer, encoded: boolean, method: string): (Http.Body) | (nil, Failure)
-  local status = response.status
+  -- A task killed as it reads leaves no connection behind.
+  local held <close>: Response = response
+  local status = held.status
   local bodiless = method == "HEAD" or status // 100 == 1 or status == 204 or status == 304
   local length = math.tointeger(tonumber(response.headers["content-length"] or ""))
   if not encoded and not bodiless and length ~= nil and length > limit then

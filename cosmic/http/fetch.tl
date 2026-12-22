@@ -410,7 +410,7 @@ local record Idle
   conn: Net.Conn
   use: Use
   since: integer
-  --- One of the run it was kept in, which no other run may wait on.
+  --- One of the run that dialed it, which no other run may wait on.
   run: Poll.Notifier
 end
 
@@ -430,12 +430,10 @@ local function use_of(hop: Hop, opts: Fetch.Options, dial: Dial): Use
   if hop.parts.scheme ~= "https" then
     return { dial = dial, origin = origin, roots = "", ca = "", pin = "", classical = false, identity = nil }
   end
-  local shown_pair = if hop.first then opts.identity else nil end
   return {
     dial = dial, origin = origin, roots = flat(opts.roots), ca = opts.ca or "",
     pin = if hop.first then flat(opts.pin) else "" end, classical = opts.classical == true,
-    -- A copy: the caller may write another pair into its table.
-    identity = if shown_pair ~= nil then { cert = shown_pair.cert, key = shown_pair.key } else nil end,
+    identity = if hop.first then opts.identity else nil end,
   }
 end
 
@@ -469,22 +467,34 @@ local function quiet(entry: Idle): boolean
   return still
 end
 
+--- A connection taken from the pool, closed unless it is found good: a
+--- task killed as it asks leaves none open.
+local class Asked
+  mut conn?: Net.Conn
+
+  function __close(self)
+    local conn = self.conn
+    if conn ~= nil then local _, _ = conn:abort() end
+  end
+end
+
 --- Closes a kept connection, of a run that ended perhaps.
 local function discard(conn: Net.Conn)
   local _, _ = pcall(function() local _, _ = conn:close() end)
 end
 
---- Keeps `conn`, idle from now, for a request of the same `use`.
-local function keep(conn: Net.Conn, use: Use)
-  if not Poll.in_task() then return discard(conn) end
-  local entry: Idle = { conn = conn, use = use, since = Clock.monotonic_ns(), run = Poll.notifier() }
+--- Keeps `conn`, idle from now, for a request of the same `use` in the
+--- run of `run`, the one that dialed it: another run may read the end of
+--- its response.
+local function keep(conn: Net.Conn, use: Use, run: Poll.Notifier)
+  local entry: Idle = { conn = conn, use = use, since = Clock.monotonic_ns(), run = run }
   idle[#idle + 1] = entry
   if #idle > MOST_IDLE then discard(table.remove(idle, 1)!.conn) end
 end
 
 --- Takes a kept connection that serves `use` and is still good, the one
 --- idle for the least time first; nil where there is none.
-local function take(use: Use): Net.Conn?
+local function take(use: Use): Idle?
   local now = Clock.monotonic_ns()
   while idle[1] ~= nil and now - idle[1]!.since > IDLE_NS do
     discard(table.remove(idle, 1)!.conn)
@@ -494,7 +504,12 @@ local function take(use: Use): Net.Conn?
     local entry = idle[i]!
     if same_use(entry.use, use) then
       table.remove(idle, i)
-      if quiet(entry) then return entry.conn end
+      local asked <close>: Asked = { conn = entry.conn }
+      if quiet(entry) then
+        asked.conn = nil
+        return entry
+      end
+      asked.conn = nil
       discard(entry.conn)
       -- Other tasks may have run and changed the list.
       i = #idle
@@ -610,22 +625,26 @@ local function over_dial(hop: Hop, opts: Fetch.Options, dial: Dial, names: {stri
   local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
   local body = sent.body
   local streamed = body ~= nil and not (body is string)
+  -- Of the run that dialed the connection of the request.
+  local run = Poll.notifier()
   local request: H1.Request = {
     method = hop.method, target = path_of(parts), fields = lines_of(hop, names),
     body = body, length = sent.length, peer = ("%s port %d"):format(parts.host, port),
     limits = { deadline = hop.deadline, low_speed_bytes = opts.low_speed_bytes or 1,
       low_speed_ns = opts.low_speed_ns or STALL_NS },
-    give_back = function(conn: Net.Conn) keep(conn, use) end,
+    give_back = function(conn: Net.Conn) keep(conn, use, run) end,
   }
   while true do
     -- A streamed body, read once, could not go again where a kept
     -- connection fails.
     local kept = if streamed then nil else take(use) end
-    local conn = kept
-    if conn == nil then
+    local conn: Net.Conn
+    if kept ~= nil then
+      conn, run = kept.conn, kept.run
+    else
       local made, why = dialed(hop, opts, dial)
       if made == nil then return nil, why end
-      conn = made
+      conn, run = made, Poll.notifier()
     end
     local answer, why, unanswered = H1.send(conn, request)
     if answer ~= nil then
@@ -635,16 +654,25 @@ local function over_dial(hop: Hop, opts: Fetch.Options, dial: Dial, names: {stri
   end
 end
 
+--- Closes a body however its reader ends.
+local class Skipping
+  body: Stream.Reader
+
+  function __close(self)
+    local _, _ = self.body:close()
+  end
+end
+
 --- Reads a redirect's body to its end, where it is short, so that its
 --- connection is kept, and closes it.
 local function skip(body: Stream.Reader)
+  local _held <close>: Skipping = { body = body }
   local left = MOST_SKIPPED
   while left > 0 do
     local chunk, _ = body:read()
     if chunk == nil or chunk == false then break end
     left = left - #chunk
   end
-  local _, _ = body:close()
 end
 
 --- Sends `method` to `url` (already escaped) and waits for the final
