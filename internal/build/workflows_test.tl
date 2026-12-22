@@ -2415,9 +2415,8 @@ end
 --- for its share, which saves no verdicts; every other run runs each whole, as one job: `linux-x86_64-checked`, whose
 --- run checks the C functions, which a share cannot (internal/build/test.tl), and `linux-x86_64-checked-narrowing`.
 --- Whole, the checked suite took 1738-1749 s of its 1860 s deadline and missed it on slower runners (45557741219);
---- the narrowing suite took 1276 and 1289 s of its 1260 s deadline (#4241, #4245). The performance fixture runs in
---- the third checked share, and once elsewhere. Each phase keys its verdicts under a worker of its own, and each
---- job's uploads are named for it, so the shares' do not collide.
+--- the narrowing suite took 1276 and 1289 s of its 1260 s deadline (#4241, #4245). Each phase keys its
+--- verdicts under a worker of its own, and each job's uploads are named for it, so the shares' do not collide.
 local function test_a_train_runs_each_checked_phase_in_three_shares()
   local checked = job_of(ci_workflow().jobs, "checked")
   assert(checked.name == "${{ matrix.name }}", "the checked job is not named for its share")
@@ -2425,23 +2424,22 @@ local function test_a_train_runs_each_checked_phase_in_three_shares()
     local out: mut {string} = {}
     for _, entry in ipairs(legs_of(checked, kind)) do
       if entry["phase"] == phase then
-        out[#out + 1] = assert(entry["name"]) .. "=" .. assert(entry["shard"]) .. "=" .. assert(entry["performance"]) ..
-          "=" .. assert(entry["worker"])
+        out[#out + 1] = assert(entry["name"]) .. "=" .. assert(entry["shard"]) .. "=" .. assert(entry["worker"])
       end
     end
     table.sort(out)
     return table.concat(out, " ")
   end
   local dealt: {string: string} = {
-    checked = "linux-x86_64-checked-1=1/3=skip=linux-x86_64-checked linux-x86_64-checked-2=2/3=skip=linux-x86_64-checked " ..
-      "linux-x86_64-checked-3=3/3=run=linux-x86_64-checked",
-    narrowing = "linux-x86_64-checked-narrowing-1=1/3=skip=linux-x86_64-checked-narrowing " ..
-      "linux-x86_64-checked-narrowing-2=2/3=skip=linux-x86_64-checked-narrowing " ..
-      "linux-x86_64-checked-narrowing-3=3/3=skip=linux-x86_64-checked-narrowing",
+    checked = "linux-x86_64-checked-1=1/3=linux-x86_64-checked linux-x86_64-checked-2=2/3=linux-x86_64-checked " ..
+      "linux-x86_64-checked-3=3/3=linux-x86_64-checked",
+    narrowing = "linux-x86_64-checked-narrowing-1=1/3=linux-x86_64-checked-narrowing " ..
+      "linux-x86_64-checked-narrowing-2=2/3=linux-x86_64-checked-narrowing " ..
+      "linux-x86_64-checked-narrowing-3=3/3=linux-x86_64-checked-narrowing",
   }
   local whole: {string: string} = {
-    checked = "linux-x86_64-checked==run=linux-x86_64-checked",
-    narrowing = "linux-x86_64-checked-narrowing==skip=linux-x86_64-checked-narrowing",
+    checked = "linux-x86_64-checked==linux-x86_64-checked",
+    narrowing = "linux-x86_64-checked-narrowing==linux-x86_64-checked-narrowing",
   }
   for _, phase in ipairs({ "checked", "narrowing" }) do
     assert(shares("train", phase) == dealt[phase], "a train's " .. phase .. " shares: " .. shares("train", phase))
@@ -2464,8 +2462,6 @@ local function test_a_train_runs_each_checked_phase_in_three_shares()
     "the share does not reach the suite, or a share keys its verdicts apart")
   assert(param(step_with_id(checked.steps, "verdicts"), "host") == "${{ matrix.worker }}",
     "a phase restores another phase's verdicts")
-  local performance = step_named(checked.steps, "check performance fixture histories on the checked core")
-  assert(performance["if"] == "matrix.performance == 'run'", "the performance fixture runs in no share or in several")
   for _, id in ipairs({ "checked-suite", "checked-narrowing" }) do
     local phase = if id == "checked-suite" then "checked" else "narrowing" end
     assert(step_with_id(checked.steps, id)["if"] == "matrix.phase == '" .. phase .. "'", id .. " runs in the other phase")
@@ -2846,9 +2842,74 @@ local function test_the_review_agents_user_ends_before_any_later_step()
     "review.yml hands the fixes on where a process of the review's user may be left: " .. tostring(hand["if"]))
 end
 
+--- Whether `text` reads a secret other than the run's own token, in any
+--- case and spacing GitHub takes.
+local function names_a_secret(text: string): boolean
+  local left = text:lower():gsub("secrets%s*%.%s*github_token%f[^%w_]", "")
+  return left:find("%f[%w_]secrets%f[^%w_]") ~= nil
+end
+
+--- A secret is found in every spelling GitHub reads as one.
+local function test_a_secret_is_found_however_it_is_written()
+  for _, text in ipairs({ "${{ secrets.APP_KEY }}", "${{ SECRETS.app_key }}", "${{ toJson( secrets ) }}",
+      "${{ secrets['APP_KEY'] }}", "${{ join(secrets.*) }}", "${{ secrets.github_token_2 }}" }) do
+    assert(names_a_secret(text), text)
+  end
+  assert(not names_a_secret("${{ secrets.github_token }}"))
+  assert(not names_a_secret("${{ github.token }}"))
+end
+
+--- Only train.yml's `train` job reads the App's key. The one token it
+--- mints writes this repository's contents and nothing else, and goes to
+--- the step that lands. Main moves to any commit whose `ci` check passed,
+--- and the App's push to a train/ branch starts the run that reports it:
+--- whoever holds that token can land a commit no person saw. A push by the
+--- token GitHub gives a job starts no run, but a job that may write
+--- checks or statuses could report `ci` itself, so none may.
+local function test_only_the_train_holds_the_apps_key()
+  local held: mut {string} = {}
+  for path, workflow in pairs(decoded_workflows()) do
+    assert(not names_a_secret(assert(Json.encode_any(workflow.env or {}))),
+      path .. ": its env hands a secret to every job")
+    for name, job in pairs(workflow.jobs) do
+      local text = assert(Json.encode_any(job))
+      if names_a_secret(text) or text:find("create-github-app-token", 1, true) ~= nil then
+        held[#held + 1] = path .. " " .. name
+      end
+      local granted = map_of(job.permissions or workflow.permissions)
+      assert(granted["checks"] ~= "write" and granted["statuses"] ~= "write",
+        path .. ": job " .. name .. " could report the check main requires")
+    end
+  end
+  assert(table.concat(held, ", ") == DIR .. "/train.yml train", "jobs that read a secret or mint an App token: " ..
+      table.concat(held, ", "))
+  local train = job_of(assert(decoded_workflows()[DIR .. "/train.yml"]).jobs, "train")
+  local steps = train.steps
+  assert(not names_a_secret(assert(Json.encode_any(train.env or {}))), "train.yml's job hands a secret to every step")
+  local mint, minted_at = step_named(steps, "mint the whilpbot token")
+  for i, step in ipairs(steps) do
+    local text = assert(Json.encode_any(step))
+    if i ~= minted_at then
+      assert(not names_a_secret(text) and text:find("create-github-app-token", 1, true) == nil,
+        "train.yml reads the App's key in a second step: " .. tostring(step.name))
+    end
+    local _, uses = text:lower():gsub("steps%s*[.%[]%s*'?app%f[^%w_]", "")
+    assert(uses == (if i == #steps then 1 else 0 end), "train.yml hands the App's token to " .. tostring(step.name))
+  end
+  assert(map_of(assert(steps[#steps]).env)["PUSH_TOKEN"] == "${{ steps.app.outputs.token }}", "the train's PUSH_TOKEN")
+  assert(train.outputs == nil, "train.yml's job hands outputs to others, and one may be the App's token")
+  local with = with_of(mint)
+  assert(with["repositories"] == "cosmic", "the App's token reaches past this repository")
+  assert(with["permission-contents"] == "write", "the App's token cannot push")
+  for name, level in pairs(with) do
+    assert(name:find("^permission%-") == nil or name == "permission-contents",
+      "the App's token holds " .. name .. ": " .. tostring(level))
+  end
+end
+
 --- review.yml's agent holds no GitHub write token: its job's token
 --- reads alone and it mints no App token; `open`, which runs main's ci/
---- and no byte the agent wrote, alone mints whilpbot's.
+--- and no byte the agent wrote, alone holds one, the job's own.
 local function test_the_review_agent_holds_no_write_token()
   local review = assert(decoded_workflows()[DIR .. "/review.yml"])
   local agent = job_of(review.jobs, "review")
@@ -2866,11 +2927,14 @@ local function test_the_review_agent_holds_no_write_token()
   assert(map_of(run.env)["GH_TOKEN"] == "${{ github.token }}", "the agent's GH_TOKEN")
   local open = job_of(review.jobs, "open")
   assert(table.concat(needs_of(open), ",") == "review", "review.yml's open does not follow review")
-  local mint, minted_at = step_named(open.steps, "mint the whilpbot token")
-  assert((mint.uses or ""):find("create-github-app-token", 1, true) ~= nil, "open mints no whilpbot token")
+  local granted = map_of(open.permissions)
+  for name, level in pairs(granted) do
+    assert(name == "contents" or name == "pull-requests", "review.yml's open holds " .. name .. ": " .. level)
+  end
+  assert(granted["contents"] == "write" and granted["pull-requests"] == "write", "open cannot push and open a fix")
   local opens, opened_at = step_named(open.steps, "push and open the fixes")
-  assert(minted_at == opened_at - 1, "open mints its token before the step before the one that uses it")
-  assert(opens.run == "cosmic-ci review-open" and map_of(opens.env)["GH_TOKEN"] == "${{ steps.app.outputs.token }}",
+  assert(opened_at == #open.steps, "review.yml's open runs a step after the one that is handed its token")
+  assert(opens.run == "cosmic-ci review-open" and map_of(opens.env)["GH_TOKEN"] == "${{ github.token }}",
     "open's step")
   for _, step in ipairs(open.steps) do
     local with = step.with or {}

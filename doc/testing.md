@@ -7,7 +7,8 @@ gives the rules an author acts on.
 ## exit status
 
 `cosmic test` exits 0 when every test passed and 1 when a test failed. It
-exits 4 when the tree, or a module a named run needs, did not compile:
+exits 4 when the tree, or a module a named run needs, did not compile (a
+run that gives a test's name alone needs the whole tree):
 
 - the checker refused a module,
 - a file does not parse, or
@@ -36,6 +37,12 @@ nothing has changed, and about 8 minutes in a fresh worktree, where few
 verdicts stand. A run over ten seconds says `test: running n/m tests`
 as it goes.
 
+`bin/cosmic test test_words` (or `words`) runs the tests of that name in
+any file, where no module or path has that name. It exits 4 when any file
+of the tree did not compile, since that file may hold a test of that name.
+`bin/cosmic test --list [selector...]` prints the chosen tests, one
+`<file>:<name>` a line, and runs none.
+
 To check one file in a project, run `cosmic fix <file>`. It builds the
 tree and reports that file's errors, with every project `require` known.
 `cosmic --standalone --check <file>` checks a file alone, outside the
@@ -60,7 +67,9 @@ to the bytes one operation reads for a rate in GB/s.
   runs once as a test. Then, with coverage off, `b.n` doubles until one
   call takes `--target-ms` (50), and `--rounds` (6) calls of that size
   are timed. It prints the fastest and the median ns per operation of
-  each bench, or one JSON object per bench with `--json`.
+  each bench, or one JSON object per bench with `--json`. Then stdout
+  holds only the objects, and the run's other lines go to stderr:
+  `cosmic test --bench --json | cosmic json --lines '$.name'`.
 - `--rounds`, `--target-ms` and `--json` without `--bench` are refused,
   and so is a `--bench` whose selectors name no bench.
 - `cosmic test --bench --against <old> [file or directory...]` compares
@@ -703,7 +712,8 @@ A fake that only answers by its first argument needs no module of its
 own: [`Fake.reply`] places the reply fake ([`Fake.REPLY`]) with a
 table of answers. A main that does more is made of the steps of
 [`cosmic.fake.steps`], one case per first argument, as the tree's own
-fakes are.
+fakes are; the few steps only those fakes take are in
+internal/build/steps_fixture.tl.
 
 ### a command line
 
@@ -1501,7 +1511,7 @@ To time full test execution, delete only the rows of the `verdicts`
 table in the build directory's `build.db`, and run with
 `COSMIC_VERDICT_CACHE=0`. Keep the staged database. Report the `ran`
 and `stood` counts with the elapsed time. [`doc/performance.md`] covers
-the repository's own timing fixtures, not this recipe.
+the benches of the tool itself.
 
 `bin/cosmic db` names the databases by their paths.
 

@@ -70,7 +70,10 @@ local record testing
   --- "renameat" fails a rename as a full disk would (ENOSPC), and "pread"
   --- a [`sys.pread`] as a failing disk would (EIO). "spawn_pair_room"
   --- leaves an unveiled start no room to record its init, as a nested
-  --- start that took the last would (core/spawn.c).
+  --- start that took the last would (core/spawn.c). "map_root" refuses
+  --- a start by root of a user namespace not the host's the map of its
+  --- root, as the kernel does once it gave CAP_SETFCAP up, so the child's
+  --- user stays unmapped (core/sandbox_root.c).
   fail_at: function(point?: string, skip?: integer): boolean
 
   --- The most bytes the Lua allocator and the core's own C heap

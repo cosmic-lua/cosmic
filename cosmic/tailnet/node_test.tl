@@ -371,7 +371,14 @@ local function map_of(world: World, key: string): string
   for _, n in ipairs(world.known) do
     if n.key == key then
       self_json = node_json(n, world.own_home_hidden, world.own_expiry_hidden)
-      if world.certs then cert_domains = '"' .. n.hostname .. '.example.ts.net"' end
+      if world.certs then
+        -- The names of the services it hosts join its own, as control's do.
+        local names: mut {string} = { '"' .. n.hostname .. '.example.ts.net"' }
+        for name, _ in pairs(n.vips) do
+          names[#names + 1] = '"' .. name:sub(5) .. '.example.ts.net"'
+        end
+        cert_domains = table.concat(names, ",")
+      end
     else
       peers[#peers + 1] = node_json(n)
     end
@@ -630,7 +637,14 @@ local class FakeClient is Control.Client
                    _timeout_ns?: integer): (true) | (nil, Failure)
     local world = self.world
     local known = known_by_key(world, node.bytes)
-    if known == nil or kind ~= "TXT" or name ~= "_acme-challenge." .. known.hostname .. ".example.ts.net" then
+    -- The node's own name, or a service's it hosts.
+    local own = known ~= nil and name == "_acme-challenge." .. known.hostname .. ".example.ts.net"
+    if known ~= nil and not own then
+      for service, _ in pairs(known.vips) do
+        if name == "_acme-challenge." .. service:sub(5) .. ".example.ts.net" then own = true end
+      end
+    end
+    if known == nil or kind ~= "TXT" or not own then
       return nil, Failure.new("tailnet.control: POST /machine/set-dns answered 403: not this node's name")
     end
     if world.no_dns then
@@ -666,6 +680,10 @@ local record Extra
   under_load?: integer
   followup_ns?: integer
   sock?: function(Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
+  control_key?: Key.Public
+  control_cleartext_fallback?: boolean
+  --- What the control stand-in was given, each connect.
+  connects?: mut {Control.Options}
   log?: function(line: string)
 end
 
@@ -676,12 +694,15 @@ local function options(world: World, hostname: string, user: integer, extra?: Ex
   return {
     hostname = hostname, auth_key = e.auth_key or GOOD_KEY, on_login_url = e.on_login_url,
     control_url = e.control_url or "https://control.test", state = state or Store.memory(), ephemeral = state == nil,
-    under_load = e.under_load, followup_ns = e.followup_ns,
+    under_load = e.under_load, followup_ns = e.followup_ns, control_key = e.control_key,
+    control_cleartext_fallback = e.control_cleartext_fallback,
     log = function(line: string)
       lines[#lines + 1] = line
       if e.log ~= nil then e.log(line) end
     end,
     control = function(o: Control.Options): (Control.Client) | (nil, Failure)
+      local connects = e.connects
+      if connects ~= nil then connects[#connects + 1] = o end
       if #world.registers > 0 and world.failed_connects > 0 then
         world.failed_connects = world.failed_connects - 1
         return nil, Failure.new("tailnet.control: no attempt reached the server")
@@ -995,6 +1016,32 @@ local function test_a_name_not_yet_listed_is_tried_again(tmp: string)
     assert(not loaded and why:find("none of the node's names", 1, true) ~= nil, why)
     assert(certs:tries_again(), "a name not yet listed was not asked again")
     wiki:close()
+  end)
+end
+
+--- The node hands control the key and the cleartext choice it was given.
+local function test_control_key_and_fallback_reach_control()
+  local world = new_world()
+  local given = TailKey.generate().public
+  local connects: mut {Control.Options} = {}
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1, { control_key = given, connects = connects }), WAIT))
+    local b = assert(Tailnet.start(options(world, "b", 2, { control_cleartext_fallback = true, connects = connects }),
+      WAIT))
+    local keyed, fallen = 0, 0
+    for _, o in ipairs(connects) do
+      if o.control_key ~= nil then
+        assert(o.control_key.bytes == given.bytes, "a's connect carries another key")
+        assert(o.cleartext_fallback == nil, "a's connect asks for the cleartext fallback")
+        keyed = keyed + 1
+      else
+        assert(o.cleartext_fallback == true, "b's connect lost the cleartext fallback")
+        fallen = fallen + 1
+      end
+    end
+    assert(keyed >= 1 and fallen >= 1, ("%d keyed, %d with the fallback"):format(keyed, fallen))
+    a:close()
+    b:close()
   end)
 end
 
@@ -2423,4 +2470,159 @@ local function test_a_node_reports_its_status_from_its_map()
     a:close()
     assert(assert(a:status()).backend_state == "Stopped")
   end)
+end
+
+--- A node that hosts two Services gets a certificate for each name,
+--- kept apart, and serves both from one load. One not listed is
+--- lacking: it keeps the certificate it had, or has none, and the other
+--- is served and renewed. Both `domain` and `domains`, or a name twice,
+--- raise.
+local function test_a_node_hosting_two_services_gets_a_certificate_for_each(tmp: string)
+  local world = new_world()
+  world.certs = true
+  local ca = acme_fixture.new_server()
+  ca.check = function(domain: string, _token: string): string
+    if world.txt["_acme-challenge." .. domain] == nil then return "invalid" end
+    return "valid"
+  end
+  local host = Tailnet.new(options(world, "media-node", 2, { tags = { "tag:media" } }))
+  local _miles <close> = assert(host:listen_service("svc:miles", 443))
+  local _tv <close> = assert(host:listen_service("svc:tv", 443))
+  local names = { "miles.example.ts.net", "tv.example.ts.net" }
+  local ok, why = pcall(host.certs, host, { domain = "miles.example.ts.net", domains = names, ca_classical = true })
+  assert(not ok and tostring(why):find("not both", 1, true) ~= nil, tostring(why))
+  local twice, twice_why = pcall(host.certs, host, { domains = { "tv.example.ts.net", "tv.example.ts.net" }, ca_classical = true })
+  assert(not twice and tostring(twice_why):find("twice", 1, true) ~= nil, tostring(twice_why))
+  -- True for the next request to the CA to raise.
+  local raises = false
+  local function made(dir?: string): Tls.Certs
+    return host:certs({
+      domains = names, dir = tmp .. "/" .. (dir or "certs"), directory = acme_fixture.BASE .. "/directory",
+      request = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+        if raises then
+          raises = false
+          error("the CA's client broke")
+        end
+        return ca.request(method, url, opts)
+      end,
+      pause = acme_fixture.no_pause, settle_ns = 0, ca_classical = true,
+    })
+  end
+  local certs = made()
+  Poll.run(function()
+    -- Not up: a later load gets no further.
+    local early, early_why = certs:load()
+    assert(not early and early_why:find("not up", 1, true) ~= nil, early_why)
+    assert(not certs:tries_again())
+    assert(host:up(WAIT))
+    eventually(function(): boolean
+      local listed = table.concat(host:cert_domains(), ",")
+      return listed:find("miles.", 1, true) ~= nil and listed:find("tv.", 1, true) ~= nil
+    end, "both services' names to certify")
+    local loaded, loaded_why = certs:load()
+    assert(loaded and certs.lacks == nil, loaded_why)
+    local held: mut {string} = {}
+    for _, leaf in ipairs(certs:leaves()) do
+      held[#held + 1] = table.concat(leaf.names, ",")
+    end
+    assert(table.concat(held, " ") == "miles.example.ts.net tv.example.ts.net", table.concat(held, " "))
+    -- The renewal of one fails (control no longer lists the node as
+    -- svc:miles's host): it keeps its certificate, and tv gets a new one.
+    local tv_was = assert(Fs.read(tmp .. "/certs/tv.example.ts.net/certificate.pem"))
+    local miles_was = assert(Fs.read(tmp .. "/certs/miles.example.ts.net/certificate.pem"))
+    local entry = world.known[1]!
+    entry.vips = { ["svc:tv"] = assert(entry.vips["svc:tv"]) }
+    changed(world)
+    eventually(function(): boolean
+      return table.concat(host:cert_domains(), ","):find("miles.", 1, true) == nil
+    end, "miles no longer listed")
+    -- Longer than the stand-in CA's leaves last, so each is due.
+    local renewed, renewed_why = certs:load(Clock.hours(24 * 365 * 200))
+    assert(renewed, renewed_why)
+    assert(assert(certs.lacks):find("^miles%.example%.ts%.net: .*none of the node's names") ~= nil, certs.lacks)
+    assert(#certs:leaves() == 2 and certs:leaves()[1]!.names[1] == "miles.example.ts.net")
+    assert(Fs.read(tmp .. "/certs/tv.example.ts.net/certificate.pem") ~= tv_was, "tv was renewed")
+    assert(Fs.read(tmp .. "/certs/miles.example.ts.net/certificate.pem") == miles_was)
+    -- After a restart none was served for miles: tv is served alone.
+    local restarted = made()
+    local fresh, fresh_why = restarted:load()
+    assert(fresh, fresh_why)
+    assert(assert(restarted.lacks):find("^miles%.") ~= nil, restarted.lacks)
+    assert(#restarted:leaves() == 1 and restarted:leaves()[1]!.names[1] == "tv.example.ts.net")
+    -- What one name's issuer raises stops that name alone.
+    raises = true
+    entry.vips = { ["svc:miles"] = { "100.100.1.1" }, ["svc:tv"] = { "100.100.1.2" } }
+    changed(world)
+    eventually(function(): boolean
+      return table.concat(host:cert_domains(), ","):find("miles.", 1, true) ~= nil
+    end, "miles listed again")
+    local partly = made("raised")
+    local some, some_why = partly:load()
+    assert(some, some_why)
+    assert(assert(partly.lacks):find("^miles%..*the CA's client broke") ~= nil, partly.lacks)
+    assert(#partly:leaves() == 1 and partly:leaves()[1]!.names[1] == "tv.example.ts.net")
+    -- With neither listed there is nothing to serve, and a later load may.
+    entry.vips = {}
+    changed(world)
+    eventually(function(): boolean
+      return table.concat(host:cert_domains(), ","):find("tv.", 1, true) == nil
+    end, "tv no longer listed")
+    local bare = made()
+    local none, none_why = bare:load()
+    assert(not none and none_why:find("; tv.", 1, true) ~= nil, none_why)
+    assert(bare:tries_again())
+    host:close()
+  end)
+  for _, name in ipairs(names) do
+    assert(world.txt["_acme-challenge." .. name] ~= nil, name)
+    assert(Fs.read(tmp .. "/certs/" .. name .. "/certificate.pem") ~= nil, name)
+  end
+end
+
+--- One server on a node hosts two Services at the same port, and
+--- [`Web.tailnet`] gives a caller at each the capabilities granted at
+--- that Service alone, whatever name the request says it is for.
+local function test_one_server_hosts_two_services_with_caps_apart()
+  local world = new_world()
+  world.filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
+    '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[' ..
+    '{"Dsts":["100.100.1.1/32"],"CapMap":{"example.com/cap/miles":[{}]}},' ..
+    '{"Dsts":["100.100.1.2/32"],"CapMap":{"example.com/cap/tv":[{}]}}]}]'
+  local host = Tailnet.new(options(world, "media-node", 2, { tags = { "tag:media" } }))
+  local alice = Tailnet.new(options(world, "alice-laptop", 1))
+  local app = Web.app{
+    routes = { Web.get("/", function(req: Web.Request): Web.Response
+      local names: mut {string} = {}
+      for cap in pairs(assert(Web.who(req).tailnet).caps) do
+        names[#names + 1] = cap
+      end
+      return Web.text("caps=" .. table.concat(names, ","))
+    end) },
+    middleware = { Web.tailnet({ node = host }) },
+    lifespan = function(_: Web.App): (function()?, string)
+      assert(host:up(WAIT))
+      return function() host:close() end, ""
+    end,
+  }
+  local got: mut {string: string} = {}
+  assert(Web.serve(app, {
+    listening = { assert(host:listen_service("svc:miles", 80)), assert(host:listen_service("svc:tv", 80)) },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        assert(alice:up(WAIT))
+        eventually(function(): boolean
+          return alice:lookup("miles") == "100.100.1.1" and alice:lookup("tv") == "100.100.1.2"
+        end, "both services in alice's map")
+        for _, name in ipairs({ "miles", "tv" }) do
+          local conn <close> = assert(alice:dial(name, 80, { timeout_ns = WAIT }))
+          -- The Host is the other's: the address reached decides.
+          got[name] = get(conn, "/", (if name == "tv" then "miles" else "tv" end) .. ".example.ts.net")
+        end
+        alice:close()
+        server:stop()
+      end)
+    end,
+  }))
+  assert(got["miles"] == "caps=example.com/cap/miles", got["miles"])
+  assert(got["tv"] == "caps=example.com/cap/tv", got["tv"])
 end

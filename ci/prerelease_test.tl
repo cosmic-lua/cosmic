@@ -129,7 +129,10 @@ end
 local function test_release_text_is_the_shell_scripts()
   local digest = string.rep("ab", 32)
   local run_url = run_prefix .. "123"
-  assert(Prerelease.sums(digest) == digest .. "  cosmic\n")
+  local hosts = { ["cosmic-linux-aarch64"] = string.rep("1", 64), ["cosmic-linux-x86_64"] = string.rep("2", 64),
+    ["cosmic-macos-arm64"] = string.rep("3", 64) }
+  assert(Prerelease.sums(digest, hosts) == digest .. "  cosmic\n" .. string.rep("1", 64) .. "  cosmic-linux-aarch64\n" ..
+      string.rep("2", 64) .. "  cosmic-linux-x86_64\n" .. string.rep("3", 64) .. "  cosmic-macos-arm64\n")
   assert(Prerelease.source_json(commit, digest, run_url) ==
       '{\n  "commit": "' .. commit .. '",\n  "digest": "' .. digest ..
       '",\n  "run_url": "' .. run_url .. '"\n}\n')
@@ -140,7 +143,12 @@ local function test_release_text_is_the_shell_scripts()
       "in. The release (SHA-256 `" .. digest .. "`) is those bytes minus that row and plus one that names the " ..
       "release, normalised by a vacuum and three header counters of the database. " ..
       "Each worker uploaded its executed-byte attestation of them, and the provenance join " ..
-      "verified all four hashes before publication.\n")
+      "verified all four hashes before publication.\n" ..
+      "\n" ..
+      "`cosmic` starts on every system through its shell launcher. Each `cosmic-<system>` is the same tool with " ..
+      "the launcher taken out (`cosmic pack --without launcher --arch <system>`): the kernel runs that system's core " ..
+      "directly, and the other cores stay inside. The worker of that system wrote and ran it, without the row " ..
+      "that names the release, and SHA256SUMS names each.\n")
 end
 
 --- Whether `said` holds the Shape failure at JSON Pointer `at` that wants `expected`
@@ -185,17 +193,39 @@ local function test_source_valid()
 end
 
 local function test_asset_set()
-  assert(Prerelease.complete_assets({ "SHA256SUMS", "cosmic", "source.json" }))
-  assert(Prerelease.complete_assets({ "source.json", "cosmic", "SHA256SUMS" }))
-  local incomplete: {{string}} = { {}, { "cosmic", "SHA256SUMS" },
-    { "cosmic", "SHA256SUMS", "source.json", "notes.md" },
-    { "cosmic", "cosmic", "source.json" }, { "cosmic", "SHA256SUMS", "notes.md" } }
+  local hosts = { "cosmic-linux-aarch64", "cosmic-linux-x86_64", "cosmic-macos-arm64" }
+  assert(table.concat(Prerelease.hosts(), " ") == table.concat(hosts, " "))
+  local function with(...: string): {string}
+    local names: mut {string} = { ... }
+    for _, host in ipairs(hosts) do
+      names[#names + 1] = host
+    end
+    return names
+  end
+  assert(Prerelease.complete_assets(with("SHA256SUMS", "cosmic", "source.json")))
+  assert(Prerelease.complete_assets(with("source.json", "cosmic", "SHA256SUMS")))
+  local incomplete: {{string}} = { {}, { "cosmic", "SHA256SUMS" }, { "cosmic", "SHA256SUMS", "source.json" },
+    with("cosmic", "SHA256SUMS", "source.json", "notes.md"),
+    with("cosmic", "cosmic", "source.json"), with("cosmic", "SHA256SUMS", "notes.md"),
+    { "cosmic", "SHA256SUMS", "source.json", "cosmic-linux-x86_64", "cosmic-linux-x86_64", "cosmic-macos-arm64" } }
   for _, bad in ipairs(incomplete) do
     assert(not Prerelease.complete_assets(bad), table.concat(bad, ","))
   end
-  assert(Prerelease.known_asset("cosmic") and Prerelease.known_asset("SHA256SUMS") and
-      Prerelease.known_asset("source.json"))
-  assert(not Prerelease.known_asset("notes.md") and not Prerelease.known_asset("cosmic.exe"))
+  for _, name in ipairs(with("cosmic", "SHA256SUMS", "source.json")) do
+    assert(Prerelease.known_asset(name), name)
+  end
+  assert(not Prerelease.known_asset("notes.md") and not Prerelease.known_asset("cosmic.exe") and
+      not Prerelease.known_asset("cosmic-linux-riscv64"))
+end
+
+local function test_host_line()
+  local digest = string.rep("0123456789abcdef", 4)
+  local got = assert(Prerelease.host_line(digest .. "  cosmic-macos-arm64\n"))
+  assert(got.digest == digest and got.name == "cosmic-macos-arm64")
+  for _, bad in ipairs({ digest .. "  cosmic\n", digest .. "  cosmic-linux-riscv64\n", digest:upper() ..
+        "  cosmic-linux-x86_64\n", digest .. " cosmic-linux-x86_64\n", digest .. "  cosmic-linux-x86_64\nmore\n", "" }) do
+    assert(Prerelease.host_line(bad) == nil, bad)
+  end
 end
 
 local function json(value: any): string return (assert(Json.encode_any(value))) end
@@ -246,15 +276,40 @@ local function without_row(dir: string, bytes: string): string
   return ArtifactRow.with(bytes, dir .. "/without.db", nil)
 end
 
+--- The system of each lane's host program.
+local lane_systems <const>: {string:string} = { ["alpine-x86_64"] = "linux-x86_64", ["linux-aarch64"] = "linux-aarch64",
+  ["linux-x86_64"] = "linux-x86_64", ["macos-aarch64"] = "macos-arm64" }
+
+--- The bytes standing in for the host program of `system` packed from `released`: its head marked with the system,
+--- and a host trailer over its database. Stage reads them as data alone.
+local function host_bytes(system: string, released: string): string
+  local mark = "host program of " .. system
+  return mark .. released:sub(#mark + 1, -49) .. "CosmicH1" .. released:sub(-40)
+end
+
+--- The tool the lanes agree on, of the products under `p`: linux-x86_64's without its checkout row.
+local function released_of(p: string): string
+  return without_row(p .. "/released", read(p .. "/portable-product-linux-x86_64/cosmic"))
+end
+
+--- Writes `bytes` as the host program `lane` wrote and ran into `product`, with its manifest.
+local function write_host(product: string, lane: string, bytes: string)
+  local name = "cosmic-" .. assert(lane_systems[lane])
+  write(product .. "/" .. name, bytes)
+  write(product .. "/executed-host.sha256", Hash.hex_sha256(bytes) .. "  " .. name .. "\n")
+end
+
 --- Four lanes' products under `products`, each holding `bytes` as built in the checkout of its own runner, and
---- attesting the bytes without that row.
+--- attesting the bytes without that row, and its system's host program.
 local function products(dir: string, bytes: string): string
   for _, lane in ipairs(Prerelease.lanes()) do
     local product = dir .. "/portable-product-" .. lane
     assert(Fs.mkdirs(product))
     local built = ArtifactRow.with(bytes, product .. "/lane.db", "/runners/" .. lane .. "/work/cosmic")
     write(product .. "/cosmic", built)
-    write(product .. "/executed-cosmic.sha256", Hash.hex_sha256(without_row(product, bytes)) .. "  cosmic\n")
+    local released = without_row(product, bytes)
+    write(product .. "/executed-cosmic.sha256", Hash.hex_sha256(released) .. "  cosmic\n")
+    write_host(product, lane, host_bytes(assert(lane_systems[lane]), released))
   end
   return dir
 end
@@ -278,10 +333,16 @@ local function test_stage_writes_the_release(tmp: string)
   Prerelease.stage(s)
   local released = read(s.release .. "/cosmic")
   local digest = Hash.hex_sha256(released)
-  assert(read(s.release .. "/SHA256SUMS") == digest .. "  cosmic\n")
+  local hosts: mut {string:string} = {}
+  for _, system in ipairs({ "linux-aarch64", "linux-x86_64", "macos-arm64" }) do
+    assert(read(s.release .. "/cosmic-" .. system) == host_bytes(system, released), system)
+    hosts["cosmic-" .. system] = Hash.hex_sha256(host_bytes(system, released))
+  end
+  assert(read(s.release .. "/SHA256SUMS") == Prerelease.sums(digest, hosts))
+  assert(read(s.release .. "/SHA256SUMS"):sub(1, 73) == digest .. "  cosmic\n")
   assert(read(s.release .. "/source.json") == Prerelease.source_json(commit, digest, s.run_url))
   assert(read(s.release .. "/notes.md") == Prerelease.notes(commit, digest, s.run_url))
-  assert(#assert(Fs.list(s.release)) == 4)
+  assert(#assert(Fs.list(s.release)) == 7)
 end
 
 --- A release is built from no checkout: a project in a checkout of the path CI built in, a runner's, must not be
@@ -344,6 +405,28 @@ local function test_stage_refuses_what_the_lanes_disagree_on(tmp: string)
       local other = Fixture.synthetic(p .. "/other.db", "/x", "other")
       write(product .. "/cosmic", other)
       write(product .. "/executed-cosmic.sha256", Hash.hex_sha256(without_row(p, other)) .. "  cosmic\n")
+    end,
+    ["no file executed-host.sha256"] = function(p: string)
+      assert(Fs.remove(p .. "/portable-product-macos-aarch64/executed-host.sha256"))
+    end,
+    ["not `<sha256>  cosmic-<system>`"] = function(p: string)
+      write(p .. "/portable-product-linux-aarch64/executed-host.sha256", string.rep("0", 64) .. "  cosmic\n")
+    end,
+    ["not its own system's"] = function(p: string)
+      write_host(p .. "/portable-product-linux-aarch64", "linux-x86_64", host_bytes("linux-x86_64", released_of(p)))
+    end,
+    ["no file cosmic-macos-arm64"] = function(p: string)
+      assert(Fs.remove(p .. "/portable-product-macos-aarch64/cosmic-macos-arm64"))
+    end,
+    ["cosmic-linux-aarch64 is not the bytes it executed"] = function(p: string)
+      write(p .. "/portable-product-linux-aarch64/cosmic-linux-aarch64", "other")
+    end,
+    ["cosmic-linux-x86_64 differs from another lane's"] = function(p: string)
+      write_host(p .. "/portable-product-alpine-x86_64", "alpine-x86_64", host_bytes("alpine", released_of(p)))
+    end,
+    ["cosmic-macos-arm64 is no host program of the tool the lanes ran"] = function(p: string)
+      -- The portable tool itself, under a host program's name.
+      write_host(p .. "/portable-product-macos-aarch64", "macos-aarch64", released_of(p))
     end,
   }
   local n = 0
@@ -481,7 +564,9 @@ local function serve_upload(r: Repo, request: GithubApi.Request): GithubApi.Repl
   end
   r.assets = r.assets + 1
   local expected: {string:string} = { ["source.json"] = "application/json",
-    SHA256SUMS = "text/plain", cosmic = "application/octet-stream" }
+    SHA256SUMS = "text/plain", cosmic = "application/octet-stream",
+    ["cosmic-linux-aarch64"] = "application/octet-stream", ["cosmic-linux-x86_64"] = "application/octet-stream",
+    ["cosmic-macos-arm64"] = "application/octet-stream" }
   local content_type = request.headers["Content-Type"]
   local wanted_type = expected[name]
   if name == "vendor-libs.pin" then
@@ -737,7 +822,7 @@ end
 local function logged(r: Repo): string return table.concat(r.log, "\n") end
 
 --- The tag is the UTC day of the commit's committer date, then the
---- commit, so a rerun gives the same tag; no `next-` form is made.
+--- commit, so a rerun gives the same tag.
 local function test_commit_day_is_the_utc_date_of_the_committer_date()
   assert(Prerelease.commit_day("2026-10-18T23:59:59Z") == "20261018")
   assert(Prerelease.commit_day("2026-01-02T00:00:00Z") == "20260102")
@@ -763,19 +848,6 @@ local function test_publish_tags_the_commit_by_its_committer_date(tmp: string)
   assert(#r.releases == 1)
 end
 
---- A commit that has a published `next-<sha>` release is published: no
---- dated duplicate is made, and nothing is created.
-local function test_publish_takes_an_earlier_next_release_as_published(tmp: string)
-  local r = repo(tmp)
-  local old = seed(r, false, staged(r))
-  old.tag = "next-" .. commit
-  assert(publish(r) == "prerelease already published: next-" .. commit)
-  assert(#r.releases == 1 and count(r, "POST") == 0, logged(r))
-  -- Only a published one counts: a draft of it is not a release.
-  old.draft = true
-  assert(publish(r) ~= "prerelease already published: next-" .. commit)
-end
-
 local function test_publish_refuses_a_commit_the_api_gives_no_date(tmp: string)
   local r = repo(tmp)
   r.fail["commit"] = "1"
@@ -799,7 +871,7 @@ local function test_publish_creates_tag_and_release(tmp: string)
   assert(r.tags[tag] == commit)
   assert(#r.releases == 151)
   local rel = r.releases[151]
-  assert(not assert(rel).draft and assert(rel).prerelease and #assert(rel).assets == 3)
+  assert(not assert(rel).draft and assert(rel).prerelease and #assert(rel).assets == #Prerelease.assets())
   local data = staged(r)
   for _, asset in ipairs(assert(rel).assets) do
     assert(asset.data == data[asset.name], asset.name)
@@ -807,7 +879,7 @@ local function test_publish_creates_tag_and_release(tmp: string)
   assert(rel.notes == read(r.release .. "/notes.md"))
   assert(rel.title == tag)
   local log = logged(r)
-  assert(count(r, "POST repos/owner/repo/releases") == 1 and count(r, "UPLOAD ") == 3, log)
+  assert(count(r, "POST repos/owner/repo/releases") == 1 and count(r, "UPLOAD ") == 6, log)
   assert(count(r, "POST repos/owner/repo/git/refs") == 1, log)
   assert(r.uploaded["source.json"] == "application/json" and
       r.uploaded["SHA256SUMS"] == "text/plain" and
@@ -840,6 +912,18 @@ local function test_publish_refuses_a_tool_that_names_another_release(tmp: strin
   assert(#r.releases == 0 and count(r, "POST") == 0, logged(r))
 end
 
+--- Each host program carries the name too, so one staged without it is not published.
+local function test_publish_refuses_a_host_program_with_no_name(tmp: string)
+  local r = repo(tmp)
+  local host = r.release .. "/cosmic-macos-arm64"
+  assert(ArtifactRow.meta(read(host), tmp .. "/host.db")["released_as"] == tag, "stage left a host program unnamed")
+  write(host, ArtifactRow.with(host_bytes("macos-arm64", read(r.release .. "/cosmic")), tmp .. "/host.db", nil, "other"))
+  refused("the staged cosmic-macos-arm64 names its release other, not " .. tag, function()
+    publish(r)
+  end)
+  assert(#r.releases == 0 and count(r, "POST") == 0, logged(r))
+end
+
 --- Ten pages of nothing but drafts are all the list serves: the publish
 --- refuses rather than ask for an eleventh.
 local function test_publish_refuses_a_list_of_only_drafts(tmp: string)
@@ -860,7 +944,7 @@ local function test_publish_resumes_a_draft_uploading_only_what_is_missing(tmp: 
   local earlier = Prerelease.source_json(commit, digest, run_prefix .. "3")
   local rel = seed(r, true, { cosmic = released, ["source.json"] = earlier })
   assert(publish(r) == "prerelease published and verified: " .. tag)
-  assert(count(r, "UPLOAD ") == 1, logged(r))
+  assert(count(r, "UPLOAD ") == 4 and count(r, "UPLOAD cosmic-") == 3, logged(r))
   assert(logged(r):find("UPLOAD SHA256SUMS", 1, true))
   assert(count(r, "POST") == 0)
   assert(not rel.draft)
@@ -887,8 +971,8 @@ local function test_publish_deletes_and_uploads_again_a_half_uploaded_asset(tmp:
   assert(count(r, "DELETE repos/owner/repo/releases/assets/") == 2, logged(r))
   assert(count(r, "DELETE repos/owner/repo/releases/assets/" .. tostring(half.id)) == 1, logged(r))
   assert(count(r, "UPLOAD SHA256SUMS") == 1 and count(r, "UPLOAD source.json") == 1 and
-      count(r, "UPLOAD cosmic") == 0, logged(r))
-  assert(not rel.draft and #rel.assets == 3, logged(r))
+      count(r, "UPLOAD ") == 5 and count(r, "UPLOAD cosmic-") == 3, logged(r))
+  assert(not rel.draft and #rel.assets == #Prerelease.assets(), logged(r))
 end
 
 local function test_publish_refuses_a_draft_holding_other_bytes(tmp: string)
@@ -911,7 +995,7 @@ local function test_publish_verifies_an_identical_published_release(tmp: string)
   seed(r, false, staged(r))
   assert(publish(r) == "prerelease already published and verified: " .. tag)
   assert(count(r, "POST") == 0 and count(r, "UPLOAD ") == 0 and count(r, "PATCH ") == 0, logged(r))
-  assert(count(r, "GET repos/owner/repo/releases/assets/") == 3, logged(r))
+  assert(count(r, "GET repos/owner/repo/releases/assets/") == #Prerelease.assets(), logged(r))
 end
 
 local function test_publish_refuses_a_published_release_that_differs(tmp: string)
@@ -922,7 +1006,7 @@ local function test_publish_refuses_a_published_release_that_differs(tmp: string
   local r2 = repo(tmp .. "/second")
   local short = Maps.without(staged(r2), { "source.json" })
   seed(r2, false, short)
-  refused("holds 2 assets", function() publish(r2) end)
+  refused("holds 5 assets", function() publish(r2) end)
 end
 
 local function test_publish_refuses_a_tag_naming_another_commit(tmp: string)
@@ -939,7 +1023,7 @@ local function test_publish_refuses_api_failures_other_than_404(tmp: string)
   -- read as no published release.
   local expected: {string:string} = { ref = "HTTP status 500",
     ["ref-transport"] = "connection reset", transport = "connection refused",
-    ["by-tag"] = "releases/tags/next-" .. commit .. " failed (HTTP status 500)" }
+    ["by-tag"] = "releases/tags/" .. tag .. " failed (HTTP status 500)" }
   for _, failure in ipairs({ "ref", "ref-transport", "transport", "by-tag" }) do
     local r = repo(tmp .. "/" .. failure)
     r.fail[failure] = ""
@@ -1051,7 +1135,7 @@ local function test_publish_refuses_two_releases_for_the_tag(tmp: string)
   refused("2 releases are tagged " .. tag, function() publish(r) end)
   -- The commit's date, the published one by its tag, the draft from the
   -- list's first page, and nothing else was asked.
-  assert(#r.log == 4, logged(r))
+  assert(#r.log == 3, logged(r))
 end
 
 --- A name the draft holds already is no upload: GitHub's 422 fails the
@@ -1061,9 +1145,9 @@ local function test_publish_fails_an_upload_the_release_refuses(tmp: string)
   local rel = seed(r, true, {})
   local send = r.client.send
   r.client.send = function(request: GithubApi.Request): GithubApi.Reply?, string
-    -- Another run uploads SHA256SUMS just before this one does.
+    -- Another run uploads SHA256SUMS just before this one does, after the executables.
     if request.upload == true and request.url:find("name=SHA256SUMS", 1, true) ~= nil and
-        #rel.assets == 1 then
+        #rel.assets == #Prerelease.hosts() + 1 then
       rel.assets[#rel.assets + 1] = { name = "SHA256SUMS", id = 999, data = "x" }
     end
     return send(request)
@@ -1089,7 +1173,7 @@ local function test_the_publish_command_succeeds_through_a_fake_api(tmp: string)
   assert(run(1, {}) == 0)
   assert(#r.releases == 1 and not assert(r.releases[1]).draft)
   assert(run(2, {}) == 0)
-  assert(count(r, "POST repos/owner/repo/releases") == 1 and count(r, "UPLOAD ") == 3, logged(r))
+  assert(count(r, "POST repos/owner/repo/releases") == 1 and count(r, "UPLOAD ") == 6, logged(r))
   r.temp = tmp .. "/run-3"
   assert(publish(r) == "prerelease already published and verified: " .. tag)
   assert(run(4, { "word" }) == 1)

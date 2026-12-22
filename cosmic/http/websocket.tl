@@ -533,9 +533,16 @@ local record AcceptOptions
   --- Origins, as a browser sends them (`https://app.example.com`), whose
   --- pages may open a socket here besides this server's own; `"*"` for
   --- any. A request with no Origin (no browser's) is taken; one whose
-  --- Origin's host and port are not the request's Host, nor listed, gets
-  --- 403.
+  --- Origin's host and port are not `host`, nor listed, gets 403.
   origins?: {string}
+  --- The host and port the browser asked for, where a proxy did not keep
+  --- them in the Host header, which nil reads. [`Web.websocket`] sets it.
+  host?: string
+  --- Whether the browser asked over TLS, so that a page of the same host
+  --- over http://, which a network attacker writes, is refused. Nil is
+  --- whether this connection is TLS, which is false behind a proxy that
+  --- ends it. [`Web.websocket`] sets it.
+  secure?: boolean
   --- More headers for the 101: a `Set-Cookie`.
   headers?: {string: string | {string}}
 end
@@ -658,11 +665,8 @@ end
 --- is. The server holds at most `limits.upgrades` sockets, half its
 --- connections by default, and a [`cosmic.web`] app counts them with its
 --- event streams, for each client too ([`Web.AppSpec.max_streams`]): one
---- more gets 503. A [`cosmic.web`] handler passes `req.raw`.
----
----     router:get("/ws", function(req: Web.Request): Web.Response
----       return WebSocket.accept(req.raw, function(ws: WebSocket.Socket) ... end)
----     end)
+--- more gets 503. A [`cosmic.web`] handler calls [`Web.websocket`]
+--- instead, which knows the scheme and host a trusted proxy was asked for.
 function WebSocket.accept(req: Server.Request, serve: function(Socket), opts?: AcceptOptions): Server.Reply
   opts = opts or {}
   check_options(opts.max_message_bytes, opts.timeout_ns, 2)
@@ -691,7 +695,8 @@ function WebSocket.accept(req: Server.Request, serve: function(Socket), opts?: A
   end
   local origin = headers["origin"]
   if origin ~= nil then
-    local allowed = same_host(origin, headers["host"] or "", req.tls ~= nil)
+    local secure = if opts.secure ~= nil then opts.secure else req.tls ~= nil end
+    local allowed = same_host(origin, opts.host or headers["host"] or "", secure)
     for _, listed in ipairs(opts.origins or {}) do
       if listed == "*" or listed:lower() == origin:lower() then allowed = true end
     end

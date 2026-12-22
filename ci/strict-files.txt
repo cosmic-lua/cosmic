@@ -35,11 +35,10 @@ ci/testdata/portable/cmd/hello/main.tl
 ci/testdata/portable/cmd/second/main.tl
 
 # Run `--standalone`: the credentials proof (.github/scripts/credentials-proof.sh, COSMIC_STANDALONE=1) and the bootstrap
-# scripts (ci/bootstrap-files.txt, ci/fixtures/performance_test.tl).
+# scripts (ci/bootstrap-files.txt).
 internal/build/credentials_proof.tl
 internal/build/patch.tl
 internal/build/paths.tl
-internal/build/perf.tl
 internal/build/seeded_boot.tl
 internal/build/vendor.tl
 internal/build/vendor_libs.tl

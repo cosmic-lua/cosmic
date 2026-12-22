@@ -183,14 +183,6 @@ last candidate, for a fixture edit. It remakes the product and the runtime, so r
 `internal/build/identity`, the seed or the startup handshake passed the suite and
 `fix --check` and failed this fixture in PR CI (PRs #4561 and #4563).
 
-`ci/run-local build performance` runs only the performance lifecycle
-regression ([`fixtures/performance_test.tl`]) on the product the booted tree
-makes, as `assemble` makes it. A build-history break in internal/build/perf.tl
-passed the suite and failed only this fixture in PR CI (#4742). After the
-`build` phase it takes about 20 s; `ci/run-local performance` runs it again
-on the last candidate. It remakes the product, so run `assemble` again
-before a later `fixtures` or `portable`.
-
 Like gating CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
 caller sets it, so `fixtures` skips the fixed-point regression. Gating CI
 skips it as its slowest fixture; on a host of four CPUs its compiles also
@@ -387,12 +379,19 @@ candidate product it downloads is data only, never executed.
 `portable-product-<lane>` directories, all four), `RELEASE`,
 `RELEASE_NAME`, `SOURCE_COMMIT` and `SOURCE_RUN_URL`, checks that every
 lane executed the same bytes, and writes the release under `RELEASE`:
-`cosmic`, `SHA256SUMS`, `source.json` and `notes.md`. `RELEASE_NAME` is
-the `<YYYYMMDD>-<commit>` that `gate` wrote, since this step holds no
-token to read it with. The staged `cosmic` carries it in its database
-(the `released_as` row of `meta`), where `cosmic --version` reads it, and
-`prerelease-publish` refuses a `cosmic` that carries another name than the
-tag. `prerelease-publish` reads
+`cosmic`, the host programs `cosmic-linux-aarch64`, `cosmic-linux-x86_64`
+and `cosmic-macos-arm64`, `SHA256SUMS`, `source.json` and `notes.md`. A
+host program is the attested tool with its launcher taken out (`cosmic
+pack --without launcher --arch <system>`); each lane's `host` phase, after
+`attest`, writes and runs its own system's and names it in
+`executed-host.sha256`. Stage holds each to its lane's digest and to a
+host trailer over the attested tool's database, and the two x86_64 Linux
+lanes must write the same bytes. `RELEASE_NAME` is the
+`<YYYYMMDD>-<commit>` that `gate` wrote, since this step holds no token to
+read it with. After those checks, stage writes it into the database of
+`cosmic` and of each host program (the `released_as` row of `meta`), where
+`cosmic --version` reads it. `prerelease-publish` refuses an executable
+that carries another name than the tag. `prerelease-publish` reads
 `GH_TOKEN` (else `GITHUB_TOKEN`), `REPOSITORY`, `RELEASE`, `SOURCE_COMMIT`,
 `SOURCE_RUN_PREFIX` and `RUNNER_TEMP` (and `GITHUB_API_URL`, if set), and makes the staged release the
 immutable `<YYYYMMDD>-<commit>` prerelease, or verifies the one already there
@@ -407,10 +406,9 @@ from the API (`GET repos/<repository>/commits/<commit>`) before anything
 is made, so a rerun of the same commit gives the same tag; it is not the
 day of the run or of the publication. There is no semver and no alias
 that moves, and nothing here marks a release as the latest: `release-promote`
-does, each Monday. Releases tagged `next-<commit>`, which every one
-before this naming is, stay as they are: `bin/cosmic-bootstrap` takes a
-pin naming either form, and `cosmic release` finds both. Nothing prunes
-old prereleases.
+does, each Monday. The releases tagged `next-<commit>` from before this
+naming are deleted: `bin/cosmic-bootstrap` and `cosmic release` take the
+dated form alone. Nothing prunes old prereleases.
 [`ci/prerelease_test.tl`] drives it against a fake transport, and
 [`ci/github_api_test.tl`] drives the client's uploads and asset
 downloads over `cosmic.http`'s scripted replies; neither reaches the
@@ -505,7 +503,9 @@ add or drop; [`ci/zig_mirrors_test.tl`] drives it against a fake fetch.
 at 15:17 UTC (07:17 in Los Angeles in winter, 08:17 in summer) and on a
 manual run of main. Of the first page of 100 releases, it takes those
 `publish` made and finished: a `<YYYYMMDD>-<commit>` tag, published, and
-the three assets, each uploaded (a draft is one still being uploaded).
+the assets `publish` uploads (`cosmic`, the three host programs,
+`SHA256SUMS` and `source.json`), each uploaded (a draft is one still
+being uploaded). A release from before the host programs is passed over.
 The newest, by the tag's day and then by when it was published, is made
 no prerelease and the latest release (`PATCH .../releases/<id>` with
 `prerelease: false` and `make_latest: "true"`), and `releases/latest` is
@@ -578,8 +578,10 @@ drives it against a fake host.
 runs no byte the agent wrote: a checkout of the commit of main the review
 started from (the run's `github.sha`, so main moving on while the agent
 ran costs no fix), its `ci/`, and the pinned driver. It downloads what
-`review` packed and then mints the whilpbot token, which the agent never
-held. Each listed fix is opened only where it is one of the first 3,
+`review` packed. It pushes with the job's own token, which the agent never
+held and whose pushes start no run: main moves to any commit with a passed
+`ci` check, so the App's token, which can start one on a train/ branch, is
+train.yml's alone. Each listed fix is opened only where it is one of the first 3,
 named `weekly-review/<date>-<words>`, held in the bundle (`git bundle
 verify`, then a fetch of that branch alone), 1 to 20 commits above that
 commit with it in its history, changes nothing under `.github/` or
@@ -909,7 +911,6 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/zig_mirrors_test.tl`]: zig_mirrors_test.tl
 [`ci/zig_prune.tl`]: zig_prune.tl
 [`Fixture.figure`]: fixture.tl
-[`fixtures/performance_test.tl`]: fixtures/performance_test.tl
 [`fixtures/self_rebuild_test.tl`]: fixtures/self_rebuild_test.tl
 [`Islands.complaint`]: islands.tl
 [`Islands.paths`]: islands.tl

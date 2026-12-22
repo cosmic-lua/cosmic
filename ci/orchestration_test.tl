@@ -180,6 +180,9 @@ local function test_provenance_failures_are_durable(tmp: string)
     assert(Fs.write(product .. "/cosmic", Fixture.synthetic(tmp .. "/lane.db", "/runner-" .. name .. "/cosmic")))
     local digest = Hash.hex_sha256(Fixture.stripped(product .. "/cosmic", tmp .. "/lane.db"))
     assert(Fs.write(product .. "/executed-cosmic.sha256", digest .. "  cosmic\n"))
+    -- Both legs wrote the host program of one system.
+    assert(Fs.write(product .. "/cosmic-linux-x86_64", "host program"))
+    assert(Fs.write(product .. "/executed-host.sha256", Hash.hex_sha256("host program") .. "  cosmic-linux-x86_64\n"))
   end
 
   -- Each scenario gets its own RUNNER_TEMP: the operations database and
@@ -240,6 +243,22 @@ local function test_provenance_failures_are_durable(tmp: string)
     tmp .. "/logs", context(candidate, seeded_runner_temp("unnamed")))
   assert(not unnamed.result.ok and assert(Fs.read(unnamed.err)):find("COSMIC_CI_PRODUCTS", 1, true) ~= nil,
     "a join told no count of products answered " .. Fixture.read(unnamed.err))
+
+  -- Legs of one system that wrote other host programs fail; so does one whose host program is not what it ran.
+  local hosts_runner_temp = seeded_runner_temp("hosts")
+  local host_b = hosts_runner_temp .. "/cosmic-ci/products/portable-product-b"
+  assert(Fs.write(host_b .. "/cosmic-linux-x86_64", "other host program"))
+  assert(Fs.write(host_b .. "/executed-host.sha256", Hash.hex_sha256("other host program") .. "  cosmic-linux-x86_64\n"))
+  local hosts = Fixture.call("host-provenance", append(base, { "provenance" }), project,
+    tmp .. "/logs", context(candidate, hosts_runner_temp, two))
+  assert(not hosts.result.ok and assert(Fs.read(hosts.err)):find("worker host programs differ", 1, true) ~= nil,
+    Fixture.read(hosts.err))
+  local changed_runner_temp = seeded_runner_temp("changed-host")
+  assert(Fs.write(changed_runner_temp .. "/cosmic-ci/products/portable-product-b/cosmic-linux-x86_64", "changed"))
+  local changed = Fixture.call("changed-host-provenance", append(base, { "provenance" }), project,
+    tmp .. "/logs", context(candidate, changed_runner_temp, two))
+  assert(not changed.result.ok and assert(Fs.read(changed.err)):find("changed host program", 1, true) ~= nil,
+    Fixture.read(changed.err))
 
   local missing_runner_temp = seeded_runner_temp("missing")
   assert(Fs.remove(
@@ -823,7 +842,7 @@ end
 local function test_a_fixture_limit_covers_its_longest_step_bound(tmp: string)
   local _ = tmp
   local driven: {string:boolean} = {
-    fixed_point = true, performance = true, self_driven = true, self_rebuild = true,
+    fixed_point = true, self_driven = true, self_rebuild = true,
   }
   for _, entry in ipairs((assert(Fs.list("ci/fixtures")))) do
     local name = entry:match("^(.*)_test%.tl$")
@@ -851,9 +870,7 @@ end
 --- bytes, and no other launcher's or core's verdict stands for it; and
 --- `product`, which checks the whole product, declares each of its
 --- files, while no other declares the product's `cosmic` or `cosmic.db`,
---- which it does not run. The performance fixture instead declares its
---- entire candidate program and controller source: it exercises the carried
---- database too. Each
+--- which it does not run. Each
 --- unsandboxed one names each variable it and its children read
 --- ([`Fixture.inherited`] and the COSMIC_FIXTURE_* it requires) and
 --- declares nothing else but `tool` where it needs it: nothing holds it
@@ -891,14 +908,8 @@ local function test_every_sandboxed_fixture_is_keyed_by_the_product(tmp: string)
         name .. ": a sandboxed fixture requires no variable only its run sets " ..
           "(COSMIC_FIXTURE_PLACED where it reads only what was placed)")
       local host = declared_reads(name)
-      if name == "performance" then
-        assert(host["o/fixtures/performance/program"] == true and
-            host["o/fixtures/performance/perf.tl"] == true,
-          "performance fixture must key the full candidate and controller source")
-      else
-        assert(host["o/fixtures/product/prefix"] == true,
-          name .. ": a sandboxed fixture's key does not hold the product's prefix")
-      end
+      assert(host["o/fixtures/product/prefix"] == true,
+        name .. ": a sandboxed fixture's key does not hold the product's prefix")
       if name ~= "product" then
         for _, whole in ipairs({ "cosmic", "cosmic.db" }) do
           assert(host["o/fixtures/product/" .. whole] ~= true,
@@ -1347,18 +1358,13 @@ local function test_the_checked_suite_runs_in_jobs_of_its_own_and_the_format_che
       local phase: string?
       if run ~= nil then phase = run:match("cosmic%-ci platform ([%w-]+)$") end
       if phase ~= nil then phases[#phases + 1] = phase end
-      if phase == "performance-checked" then
-        -- Every run, once: in a train's third share of the checked suite, which runs in three.
-        assert(step["if"] == nil or step["if"] == "matrix.performance == 'run'",
-          "the performance fixture runs on some runs alone: " .. tostring(step["if"]))
-      end
     end
     return table.concat(phases, " ")
   end
   local checked = assert(jobs["checked"], "ci.yml has no checked job")
   assert(assert(checked.env)["COSMIC_CI_CHECKED_SUITE"] == "run", "the checked job does not run the checked suite")
   -- Each phase (`matrix.phase`) runs its own: the checked suite on the checked core, or the narrowing suite.
-  assert(phases_of(checked) == "boot checked-build checked checked-narrowing performance-checked",
+  assert(phases_of(checked) == "boot checked-build checked checked-narrowing",
     "the checked job runs the phases " .. phases_of(checked))
   for _, gone in ipairs({ "format", "narrowing", "checked-shard", "checked-narrowing", "checked-narrowing-merge", "seed", "reuse" }) do
     assert(jobs[gone] == nil, "ci.yml has a job " .. gone)

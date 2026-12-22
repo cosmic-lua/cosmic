@@ -58,7 +58,8 @@
 --- fewer fields than the header is refused, and its line is named. A
 --- blank line is skipped, except in a one-column file, where a blank line
 --- before the last record is an empty cell. Blank lines at the end are
---- dropped, so write a final empty cell as `""` to keep it.
+--- dropped, so write a final empty cell as `""` to keep it. A file with no
+--- header line, or that is not UTF-8, is refused.
 ---
 --- Cells are typed by one rule. A cell that is plainly a number (an
 --- optional `-`, digits, an optional fraction or exponent; no `+`, no
@@ -73,12 +74,12 @@
 --- - Any other value is one row.
 --- - A nested object or array is JSON text, for `json_extract`. A boolean
 ---   is 0 or 1.
---- - `_json` is the whole row.
---- - A key that would collide (`A` with `a`, or `_json`, `rowid`) is
----   renamed with `_2`.
+--- - A last column, `_json`, is the whole row. `SELECT *` returns it too:
+---   name the columns (`SELECT a, b`) to leave it out. A CSV or TSV has no
+---   such column.
 ---
---- `SELECT *` returns the file's columns, then `_json` last. Name the
---- columns (`SELECT a, b`) to get only the file's.
+--- In any file, a name that would collide (`A` with `a`, or `rowid`; in
+--- JSON, `_json` too) is renamed with `_2`.
 ---
 --- Output:
 ---
@@ -99,10 +100,11 @@
 ---   keeps it.
 --- - `--to ndjson` writes one JSON object per row, with the columns as
 ---   its members, in order. A repeated name gets `_2`. A result of one
----   column named `_json`, as `--from` gives for each row, is written as
+---   column named `_json`, as `--from` gives for each JSON row, is written as
 ---   that object's text, which holds the row's members with its keys in
----   byte order. A blob, an infinity, text or a name that is not UTF-8,
----   or a `_json` that is not an object's text on one line fails the statement, and the row
+---   byte order; a CSV's own `_json` column is a cell like any other. A
+---   blob, an infinity, text or a name that is not UTF-8, or a `_json` that
+---   is not an object's text on one line fails the statement, and the row
 ---   is named.
 ---
 --- It exits 0 when the statement ran, with rows or none. It exits 1 when

@@ -114,6 +114,10 @@ local record fix
   --- [`internal.build.fix.format`]'s `format`, as [`format_text`], the way in for what is not inside `internal/build/fix/`, such as the language server's
   --- formatting ([`internal.build.lsp.session`]).
   format_text: function(source: string, name: string): Format.Result
+  --- Whether `line`, a note of [`fix.notes`] in the tree at `root`, fails the run: a note on the standard library
+  --- does in cosmic's own tree (`own`), whatever paths the run covers, as the whole tree's check fails on it; any
+  --- other note is told and passes.
+  note_fails: function(root: string, line: string, own: boolean): boolean
 
   --- What [`fix.read_teal`] is given: the run's root, its Teal files, the files chosen, whether it only checks, and
   --- whether the tree is cosmic's own.
@@ -1134,9 +1138,11 @@ end
 --- has run (one that failed, or a `rebuild_here` that made none) has no
 --- symbols of its own yet, which the context says rather than failing
 --- links to them. `close` closes what was opened. A build that fails
---- leaves why in `unbuilt`, and the files it refused, which `refused`
---- names once it has run ([`rebuild.refused`]), are the modules the
---- context says did not build ([`Context.refused`]).
+--- leaves why in `unbuilt`. The files it refused, which `refused`
+--- lists once it has run ([`rebuild.refused`]), are the modules the
+--- context says did not build ([`Context.refused`]). A build that
+--- refused only files apart from the tool built all the same
+--- ([`rebuild.apart`]), and lists them too.
 function fix.link_context(root: string, whole: boolean, own: boolean,
                           rebuild_here: function(string): boolean, string,
                           databases: function(): docs.Sources,
@@ -1150,10 +1156,10 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
       if not rebuilt then
         -- Opened only once the context below is made and holds this source.
         leave_why(assert(source, "the link context opened before it was made"), rebuild_trouble)
-        if refused ~= nil then
-          for _, file in ipairs(refused()) do
-            not_built[file] = true
-          end
+      end
+      if refused ~= nil then
+        for _, file in ipairs(refused()) do
+          not_built[file] = true
         end
       end
     end
@@ -1302,6 +1308,15 @@ function fix.notes(root: string, files: {string}, databases: {Sqlite.Handle},
     end
   end
   return out
+end
+
+function fix.note_fails(root: string, line: string, own: boolean): boolean
+  if not own then return false end
+  local named = line:match("^([^:]*):") or ""
+  local absolute, _ = Fs.absolute(named)
+  if absolute == nil then return false end
+  local relative, _ = Fs.relative(absolute, root)
+  return relative ~= nil and tree_checks.standard(relative)
 end
 
 --- What the phases of [`fix_verb`] pass on to each other.
@@ -2315,8 +2330,9 @@ end
 
 --- Says the notes the links and the heuristics found. A note is a
 --- heuristic's, and names what to look at; only one on the standard
---- library, in a run over the whole tree, is a failure: the library as
---- it stands earns no note against itself. The notes compare with every
+--- library, in a run of cosmic's own tree, is a failure: the library as
+--- it stands earns no note against itself, and a run over some paths
+--- fails on it as the whole tree's check does. The notes compare with every
 --- database the binary sees ([`Store.databases()`]).
 local function say_notes(ctx: Fix)
   local files = assert(ctx.files)
@@ -2325,19 +2341,13 @@ local function say_notes(ctx: Fix)
   local root = assert(ctx.root)
   local picked = assert(ctx.picked)
   local findings = assert(ctx.findings)
+  local own = ctx.standing ~= nil and assert(ctx.standing).own
   for _, line in ipairs(linked_out.notes) do
     log:say("fix: note  " .. line)
   end
 
   for _, line in ipairs(fix.notes(root, picked.noted or files, Store.databases(), ready)) do
-    local named = line:match("^([^:]*):") or ""
-    local absolute, _ = Fs.absolute(named)
-    local relative: string? = nil
-    if absolute ~= nil then
-      local within, _ = Fs.relative(absolute, root)
-      relative = within
-    end
-    if picked.whole and relative ~= nil and tree_checks.standard(relative) then
+    if fix.note_fails(root, line, own) then
       findings[#findings + 1] = "near: " .. line -- checked: view_written
     else
       log:say("fix: note  " .. line)

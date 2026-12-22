@@ -88,7 +88,7 @@ function Bench.timing(name: string, n: integer, samples: {number}, bytes?: integ
   return { name = name, n = n, samples = samples, best = assert(sorted[1]), median = median, bytes = bytes or 0 }
 end
 
---- The 1-based ranks of a 95% sign interval for the median of `n` sorted values, as [`internal.build.perf`]'s: the
+--- The 1-based ranks of a 95% sign interval for the median of `n` sorted values: the
 --- largest `low` whose binomial(n, 1/2) tail below it holds at most 2.5%, and its mirror. Nil under six values.
 local function sign_ranks(n: integer): integer?, integer?
   local log_mass = -n * math.log(2)

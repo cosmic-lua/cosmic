@@ -152,6 +152,42 @@ local function test_keep_loads_retries_and_stops()
   assert(Clock.monotonic_ns() - started >= Clock.ms(3))
 end
 
+--- The pairs of a source that lacks others are served at once; `keep`
+--- reports why it does and asks again, waiting longer each time, long
+--- before they are due and also after a load that fails, until the
+--- source lacks none.
+local function test_keep_asks_again_for_pairs_a_source_lacks()
+  local a: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
+  local calls = 0
+  local certs = Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
+    calls = calls + 1
+    assert(min_validity_ns == nil, "no leaf is due, so none is asked to last longer")
+    if calls == 2 then return nil, "no answer" end
+    return { a }, ""
+  end, {
+    retry_ns = Clock.ms(1),
+    lacking = function(): string?
+      return if calls <= 3 then "no b " .. tostring(calls) else nil end
+    end,
+  })
+  local loaded, why = certs:load()
+  assert(loaded and certs:config() ~= nil, why)
+  local reports: mut {string} = {}
+  local started = Clock.monotonic_ns()
+  Poll.run(function()
+    local keeper = Poll.spawn(function()
+      certs:keep(function(trouble: string) reports[#reports + 1] = trouble end,
+        function(): boolean return calls == 4 end)
+    end)
+    local joined, _ = keeper:join(Clock.seconds(10))
+    assert(joined, "keep ends once stopping says so")
+  end)
+  assert(calls == 4, tostring(calls))
+  assert(table.concat(reports, "; ") == "no b 1; no answer; no b 1; no b 3", table.concat(reports, "; "))
+  -- One millisecond, then two, then four.
+  assert(Clock.monotonic_ns() - started >= Clock.ms(7))
+end
+
 --- A renewal asks for leaves valid for half the life of those held, and
 --- `keep` ends where its wait is cancelled.
 local function test_a_renewal_asks_for_half_the_life_and_a_cancel_ends_keep()

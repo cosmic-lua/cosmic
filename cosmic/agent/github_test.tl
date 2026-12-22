@@ -213,8 +213,8 @@ local function test_a_continued_session_moves_its_branch_forward(tmp: string)
   assert(db:close())
 end
 
---- A branch outside the prefix, the prefix alone, a name git refuses, a repository with no GitHub origin, and the
---- origin's default branch, are refused before anything is sent.
+--- A branch outside the prefix, the prefix alone, a name git refuses, a repository with no GitHub origin, the
+--- origin's default branch, and a HEAD with no commit, are refused before anything is sent.
 local function test_push_refuses_before_sending(tmp: string)
   local repo = scratch(tmp .. "/a", ORIGIN)
   local forge = forge_of({})
@@ -242,6 +242,11 @@ local function test_push_refuses_before_sending(tmp: string)
   assert(Fs.write(repo.commondir .. "/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/agent/main\n"))
   got, why = AgentGithub.push(forge, repo, "agent/main")
   refused(got, why, "the branch agent/main is the origin's default branch")
+  -- HEAD on a branch with no commit yet.
+  local unborn = scratch(tmp .. "/e", ORIGIN)
+  assert(Fs.write(unborn.commondir .. "/HEAD", "ref: refs/heads/fresh\n"))
+  got, why = AgentGithub.push(forge, assert(Git.open(unborn.worktree)), "agent/x")
+  refused(got, why, "HEAD has no commit to push")
 end
 
 --- A pull request opens as a draft into the origin's default branch, or into the base named, with the token as

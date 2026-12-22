@@ -253,6 +253,7 @@ local class UdpSocket
   --- [`Poll.run`] that is cancelled or for a caught signal, else "other". Raises on `data` over 65535 bytes and on an
   --- address of another kind or with a port past 65535.
   function send(self, data: string, to: raw_socket.Address): (true) | (nil, Failure)
+    -- mutation: redundant: raw.sendto (core/socket.c) raises on a datagram over 65535 bytes too
     if #data > DATAGRAM_MAX then
       error("net: a datagram holds at most " .. tostring(DATAGRAM_MAX) .. " bytes", 2)
     end
@@ -2173,6 +2174,7 @@ local function serving(spec: Net.ServeSpec): boolean, string
     local _, trouble = guard:close()
     restore_trouble = if trouble ~= nil then trouble.message else "" end
   end
+  -- mutation: race: putting back the signal mask and dispositions fails only where the kernel refuses it
   if restore_trouble ~= "" then return false, "net: signal restore: " .. restore_trouble end
   local unloaded = s.unloaded
   if unloaded ~= nil then return false, unloaded end

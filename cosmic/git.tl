@@ -5262,6 +5262,7 @@ local class Repository is Git.Repo
     local full = self.worktree .. "/" .. dir
     local kinds, _, errno = sys.readdir(full)
     if kinds == nil then
+      -- mutation: race: each caller read `dir` as a directory just before; only one removed since is gone here
       if errno == sys.ENOENT then return false end
       return nil, Failure.system(errno, full)
     end
