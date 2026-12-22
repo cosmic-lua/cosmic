@@ -214,6 +214,15 @@ static int read_pair (sqlite3_context *ctx, sqlite3_value **argv,
   return 1;
 }
 
+/* Whether every number of a vector is finite. It reads them all, with no
+ * branch, so the compiler can check several at once: `nearest` asks it of
+ * each centroid. */
+static bool all_finite (const float *v, size_t n) {
+  unsigned bad = 0;
+  for (size_t i = 0; i < n; i++) bad |= !isfinite(v[i]);
+  return bad == 0;
+}
+
 /* The kernels keep eight running sums, so the compiler can hold them in
  * vector registers without being allowed to reorder a float sum itself. */
 #define LANES 8
@@ -622,12 +631,10 @@ static void vector_function (sqlite3_context *ctx, int argc,
   }
   struct vector v;
   if (!read_vector(ctx, argv[0], &v)) return;
-  for (size_t i = 0; i < v.dims; i++) {
-    if (!isfinite(v.values[i])) {
-      release(&v);
-      sqlite3_result_error(ctx, "a vector holds finite numbers", -1);
-      return;
-    }
+  if (!all_finite(v.values, v.dims)) {
+    release(&v);
+    sqlite3_result_error(ctx, "a vector holds finite numbers", -1);
+    return;
   }
   result_floats(ctx, v.values, v.dims);
   release(&v);
@@ -1013,9 +1020,7 @@ static float *check_floats (lua_State *L, int arg, size_t dims) {
                 "the vector's length is not the corpus's dimensions");
   float *out = lua_newuserdatauv(L, len + sizeof(float), 0);
   memcpy(out, s, len);
-  for (size_t i = 0; i < dims; i++) {
-    luaL_argcheck(L, isfinite(out[i]), arg, "a vector holds finite numbers");
-  }
+  luaL_argcheck(L, all_finite(out, dims), arg, "a vector holds finite numbers");
   return out;
 }
 
@@ -1949,9 +1954,7 @@ static int vector_nearest (lua_State *L) {
   size_t dims = vlen / sizeof(float);
   float *q = lua_newuserdatauv(L, vlen + sizeof(float), 0);
   memcpy(q, vs, vlen);
-  for (size_t i = 0; i < dims; i++) {
-    luaL_argcheck(L, isfinite(q[i]), 2, "a vector holds finite numbers");
-  }
+  luaL_argcheck(L, all_finite(q, dims), 2, "a vector holds finite numbers");
   struct heap heap = {0};
   heap.limit = (size_t)want;
   heap.items = lua_newuserdatauv(L, heap.limit * sizeof *heap.items, 0);
@@ -1965,9 +1968,7 @@ static int vector_nearest (lua_State *L) {
     }
     memcpy(row, s, len);
     lua_pop(L, 1);
-    for (size_t i = 0; i < dims; i++) {
-      luaL_argcheck(L, isfinite(row[i]), 1, "a vector holds finite numbers");
-    }
+    luaL_argcheck(L, all_finite(row, dims), 1, "a vector holds finite numbers");
     offer(&heap, (struct hit){score(q, row, dims), (int64_t)(j + 1)});
   }
   lua_createtable(L, 0, 0);
@@ -2475,9 +2476,7 @@ static int block_filter (sqlite3_vtab_cursor *base, int mask, const char *index_
   why = read_value(given[HIDDEN_QUERY], &query);
   bool read = why == NULL;
   if (read && query.dims != block.dims) why = "the query's dimensions are not the block's";
-  for (size_t i = 0; why == NULL && i < query.dims; i++) {
-    if (!isfinite(query.values[i])) why = "a vector holds finite numbers";
-  }
+  if (why == NULL && !all_finite(query.values, query.dims)) why = "a vector holds finite numbers";
   if (why != NULL) {
     if (read) release(&query);
     cosmic_free(owned_block);
