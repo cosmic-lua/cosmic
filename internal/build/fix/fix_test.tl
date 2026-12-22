@@ -517,6 +517,23 @@ local function test_a_link_into_a_module_the_build_refused_says_it_did_not_build
   assert(said:find("fine.three does not resolve (no declaration, symbol or file by that name)", 1, true), said)
 end
 
+--- A build that refused only a file apart from the tool (a root script, another app under `cmd/`) built all the same:
+--- a link into that file's module still says it did not build, not that it names nothing.
+local function test_a_link_into_a_refused_file_apart_from_the_tool_says_it_did_not_build(tmp: string)
+  local root = assert(Fs.absolute(tmp))
+  assert(Fs.write(root .. "/a.md", "[`scratch.one`] [`fine.three`]\n"))
+  local source = fix.link_context(root, false, true,
+    function(_: string): boolean, string return true, "" end,
+    function(): docs.Sources return { handles = {}, public = {}, opened = {} } end,
+    function(): {string} return { "scratch.tl" } end)
+  local found = fix.links(source.context, { root .. "/a.md" })
+  source.close()
+  local said = table.concat(found.broken, "\n")
+  assert(said:find("scratch.one does not resolve (scratch did not build, so its symbols are unknown; fix it first)", 1,
+    true), said)
+  assert(said:find("fine.three does not resolve (no declaration, symbol or file by that name)", 1, true), said)
+end
+
 --- A link into a module of the tree that built, where the build made for it failed, is not known yet: the symbols are
 --- the last build's, which may predate the module. Where that build succeeds the same link names nothing.
 local function test_a_link_checked_against_the_last_build_is_not_known_yet(tmp: string)
@@ -979,6 +996,19 @@ local function test_the_cores_teal_is_left_unlaid_in_the_own_tree_alone(tmp: str
   for _, file in ipairs(every.files) do
     assert(file:sub(1, 5) ~= "core/", "the whole tree lays out " .. file)
   end
+end
+
+--- A note on the standard library fails a run of cosmic's own tree, whatever paths it covers; a note elsewhere, or in
+--- a project that is not cosmic's own, is told and passes.
+local function test_a_note_on_the_standard_library_fails_only_cosmics_own_tree(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/cosmic") and Fs.mkdirs(tmp .. "/internal/build"))
+  local root = assert(Fs.absolute(tmp))
+  assert(Fs.write(root .. "/cosmic/s.tl", "return {}\n") and Fs.write(root .. "/internal/build/x.tl", "return {}\n"))
+  local on_library = root .. "/cosmic/s.tl:5: S.a: S.b (cosmic.s) is documented in nearly the same words"
+  local elsewhere = root .. "/internal/build/x.tl:5: X.a: S.b (cosmic.s) is documented in nearly the same words"
+  assert(fix.note_fails(root, on_library, true))
+  assert(not fix.note_fails(root, on_library, false), "a project's own cosmic/ failed")
+  assert(not fix.note_fails(root, elsewhere, true), "a note outside the standard library failed")
 end
 
 --- A run over the whole tree keeps what it read off each file laid out as it stands, so the next run parses none of
