@@ -4,9 +4,9 @@
   name: "find",
 
   # Which change of a failed train is at fault (ci/find.tl): the train
-  # action pushes a branch `find/**`, whose last commit names the tests that
-  # failed, and this tests main and each of the train's commits with those
-  # alone, all at once. It lands nothing, saves no cache and reports no `ci`;
+  # action pushes a branch `find/**`, whose last commit names what failed,
+  # and this builds main and each of the train's commits, all at once, and
+  # runs the tests that failed, where any did. It lands nothing, saves no cache and reports no `ci`;
   # train.yml starts when it ends, and reads its jobs.
   "on": {
     push: {branches: ["find/**"]},
