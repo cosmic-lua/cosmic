@@ -23,8 +23,9 @@
 --- three requests. The history read ends once every tagged commit has
 --- been passed, or at its end, and fails rather than give part of it past
 --- 100 pages. A draft, a release not tagged `YYYYMMDD-<40 hex>`, and one
---- missing any of the three assets, or with others than the host
---- programs, are passed over.
+--- missing any of the three assets or naming one twice, are passed over;
+--- other assets a release holds are ignored, so a cosmic keeps
+--- finding releases that hold more than it knows of.
 ---
 --- With no criterion the newest is picked. `--commit <hex>` keeps the
 --- release whose commit starts with the hex (7 to 40 digits), and
@@ -206,11 +207,9 @@ local record Source
 end
 local SOURCE <const>: Shape.Typed<Source> = Shape.record_of("Source")
 
+--- The assets this verb reads. A release may hold others (the host programs, and whatever a later release adds),
+--- which it passes over, so a cosmic keeps finding the releases made after it.
 local required_assets <const> = { "cosmic", "SHA256SUMS", "source.json" }
-
---- The host programs a release may hold beside the required assets (ci/prerelease.tl's HOSTS).
-local host_assets <const>: {string:boolean} = { ["cosmic-linux-aarch64"] = true, ["cosmic-linux-x86_64"] = true,
-  ["cosmic-macos-arm64"] = true }
 
 --- The release's binary URL, as bin/cosmic-bootstrap requires the pin to
 --- name it.
@@ -258,8 +257,8 @@ function verb.pin_text(tag: string, commit: string, digest: string): string
 end
 
 --- The release `r` names, or nil when it is not a published release
---- holding the three required assets and no others but host programs,
---- each once, as ci/prerelease.tl publishes one. It may be a prerelease or no longer one: promote.yml
+--- holding each required asset once, as ci/prerelease.tl publishes one;
+--- other assets are ignored. It may be a prerelease or no longer one: promote.yml
 --- makes the newest the latest release each week (ci/release_promote.tl).
 local function usable(r: Github.Release): verb.Release?
   local published = r.published_at
@@ -268,16 +267,12 @@ local function usable(r: Github.Release): verb.Release?
   end
   local commit = tag_commit(r.tag)
   if commit == nil then return nil end
-  local names: mut {string:boolean} = {}
-  local hosts = 0
+  local counts: mut {string:integer} = {}
   for _, asset in ipairs(r.assets) do
-    if names[asset.name] == true then return nil end
-    names[asset.name] = true
-    if host_assets[asset.name] == true then hosts = hosts + 1 end
+    counts[asset.name] = (counts[asset.name] or 0) + 1
   end
-  if #r.assets ~= #required_assets + hosts then return nil end
   for _, name in ipairs(required_assets) do
-    if names[name] ~= true then return nil end
+    if counts[name] ~= 1 then return nil end
   end
   return { tag = r.tag, commit = commit, published_at = published, url = binary_url(r.tag) }
 end

@@ -281,8 +281,8 @@ local function test_until_takes_the_latest_published_at_or_before()
 end
 
 --- An untagged commit is not asked for, and a tagged one whose release
---- is gone (404), a draft, or unlike a published release (an asset
---- missing, or one more) is passed over.
+--- is gone (404), a draft, or unlike a published release (a required
+--- asset missing, or named twice) is passed over.
 local function test_history_passes_over_commits_without_a_usable_release()
   local untagged = string.rep("9", 40)
   local gone = "ab" .. string.rep("e", 38)
@@ -294,7 +294,7 @@ local function test_history_passes_over_commits_without_a_usable_release()
     reply("404 Not Found", "{}"),
     ok(entry(draft, "2026-10-18T09:30:00Z", true)),
     ok(entry(oldest, "2026-10-18T09:00:00Z", false,
-      all_assets:sub(1, -2) .. "," .. asset(4, "extra") .. "]")),
+      all_assets:sub(1, -2) .. "," .. asset(4, "cosmic") .. "]")),
     ok(entry(older, "2026-10-17T10:00:00Z")),
     sums(), source(older),
   })
@@ -302,13 +302,14 @@ local function test_history_passes_over_commits_without_a_usable_release()
   assert(ran.out:sub(1, 41) == older .. "\n", ran.out)
 end
 
---- A release that holds the host programs too, each once, is one, and its SHA256SUMS names them after `cosmic`; a
---- host program named twice is no release.
-local function test_a_release_with_host_programs_is_used()
+--- A release that holds other assets too (the host programs, or one a later release adds) is one, and its SHA256SUMS
+--- may name them after `cosmic`: a cosmic keeps finding the releases made after it. A required asset named twice is
+--- no release.
+local function test_a_release_with_other_assets_is_used()
   local hosts = all_assets:sub(1, -2) .. "," .. asset(4, "cosmic-linux-aarch64") .. "," ..
-    asset(5, "cosmic-linux-x86_64") .. "," .. asset(6, "cosmic-macos-arm64") .. "]"
-  local twice = all_assets:sub(1, -2) .. "," .. asset(4, "cosmic-linux-x86_64") .. "," ..
-    asset(5, "cosmic-linux-x86_64") .. "]"
+    asset(5, "cosmic-linux-x86_64") .. "," .. asset(6, "cosmic-macos-arm64") .. "," ..
+    asset(7, "cosmic-plan9-mips") .. "]"
+  local twice = all_assets:sub(1, -2) .. "," .. asset(4, "SHA256SUMS") .. "]"
   local other = string.rep("b", 64)
   local ran = run({}, {
     refs(newest, older), history(newest, older),
