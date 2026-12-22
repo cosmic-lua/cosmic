@@ -71,12 +71,12 @@ local function test_a_changed_roots_file_is_trusted_as_it_now_reads(tmp: string)
     assert(get(base, assert(Fs.read(file))))
     assert(Fs.write(file, fixture("client-ca.pem")))
     local got, why = get(base, assert(Fs.read(file)))
-    assert(got == nil and why:find("certificate is not trusted", 1, true) ~= nil, why)
+    assert(got == nil and why:find("not correctly signed by the trusted CA", 1, true) ~= nil, why)
     assert(Fs.write(file, fixture("client-ca.pem") .. fixture("ca.pem")))
     assert(get(base, assert(Fs.read(file))))
     assert(Fs.write(file, fixture("client-ca.pem")))
     got, why = get(base, assert(Fs.read(file)))
-    assert(got == nil and why:find("certificate is not trusted", 1, true) ~= nil, why)
+    assert(got == nil and why:find("not correctly signed by the trusted CA", 1, true) ~= nil, why)
   end)
 end
 
@@ -92,7 +92,7 @@ local function test_more_roots_than_kept_are_each_verified_against_their_own()
         local got, why = Http.get(base, { timeout_ns = Clock.seconds(20), roots = { root }, ca = ca })
         assert(got ~= nil and got.status == 200, why)
         local refused, rwhy = Http.get(base, { timeout_ns = Clock.seconds(20), roots = { root } })
-        assert(refused == nil and tostring(rwhy):find("certificate is not trusted", 1, true) ~= nil,
+        assert(refused == nil and tostring(rwhy):find("not correctly signed by the trusted CA", 1, true) ~= nil,
           tostring(rwhy))
       end
     end
