@@ -824,7 +824,8 @@ local function test_a_shut_window_opens_again()
   local chunk, _ = server:read(1000000)
   assert(chunk is string)
   got[#got + 1] = chunk
-  pump(w, function(): boolean return false end, 50)
+  -- Fewer than the unanswered probes that would end the connection.
+  pump(w, function(): boolean return false end, 10)
   lose_updates = false
   local rest = transfer(w, client, w.a, server, data:sub(at))
   local all = table.concat(got) .. rest
@@ -1657,8 +1658,8 @@ local function test_two_ends_that_fill_the_window_and_end_there_close()
 end
 
 --- An end that fills the other's window, then half-closes, still acks
---- what the other sends, though its FIN waits; and a peer whose bare FIN
---- comes at a shut window ends there.
+--- what the other sends, and its FIN goes though the other never reads;
+--- a peer's bare FIN is taken at a shut window.
 local function test_a_half_close_at_a_shut_window_still_acks()
   for _, receive_bytes in ipairs({ 16384, 262144 }) do
     local w = wire({ delay_ns = Clock.ms(10) }, { receive_bytes = receive_bytes })
@@ -1679,11 +1680,7 @@ local function test_a_half_close_at_a_shut_window_still_acks()
       got = got + read_all(client)
       return got == #data and b.snd_una == b.snd_max
     end, 20000), "the other way carries all: " .. tostring(got))
-    assert(not b.fin_received and a.state == "FIN-WAIT-1", a.state)
-    assert(pump(w, function(): boolean
-      local _ = read_all(server)
-      return b.fin_received
-    end, 3000), "the FIN goes once there is room")
+    assert(pump(w, function(): boolean return b.fin_received and a.state == "FIN-WAIT-2" end, 3000), a.state)
   end
   local b, conn, first = handshaken(4096)
   local tcb = only_tcb(b)
@@ -1691,6 +1688,39 @@ local function test_a_half_close_at_a_shut_window_still_acks()
   b:input(raw(A4, B4, 5000, 80, tcb.rcv_nxt, tcb.snd_una, tcp.ACK | tcp.FIN, 65535, ""))
   assert(tcb.fin_received and tcb.state == "CLOSE-WAIT", tcb.state)
   local _, _ = conn:close()
+end
+
+--- An end that writes just what the other's window holds and closes ends
+--- clean, however long the other waits to read; where the other is gone,
+--- it fails, though only shut for writing.
+local function test_a_close_at_a_full_window_waits_for_a_slow_reader()
+  for _, how in ipairs({ "close", "gone" }) do
+    local w = wire({ delay_ns = Clock.ms(10) }, { receive_bytes = 16384, keepalive_ns = 0 })
+    local client, server = connected(w, B4, 80)
+    assert(pump(w, function(): boolean return #w.flight == 0 end))
+    local a, b = only_tcb(w.a), only_tcb(w.b)
+    assert(client:shutdown("write"))
+    assert(pump(w, function(): boolean return b.fin_received end, 3000))
+    local size = window_left(b, a)
+    assert(server:write(payload(size, 1)))
+    assert(pump(w, function(): boolean return a.rcv_at == size and #w.flight == 0 end, 3000))
+    if how == "close" then
+      assert(server:close())
+    else
+      assert(server:shutdown("write"))
+      w.faults.drop = function(_from_a: boolean, _bytes: string): boolean return true end
+    end
+    local start = w.clock[1]!
+    pump(w, function(): boolean
+      return b.state == "CLOSED" or w.clock[1]! - start > Clock.seconds(1500)
+    end, 3000)
+    if how == "gone" then
+      assert(b.state == "CLOSED" and b.failure == "connection timed out", b.state .. b.failure)
+    else
+      assert(b.failure == "", b.failure)
+      assert(read_all(client) == size and client:read() == false, "all, then the end")
+    end
+  end
 end
 
 --- A dial's first window is the SYN-ACK's as it stands: a SYN's is never

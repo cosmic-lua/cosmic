@@ -367,6 +367,10 @@ local class Tcb
   --- When it last sent a reply [`limited`] limits; nil before it has.
   mut challenged_at?: integer
   mut persist_backoff: integer
+  --- Zero-window probes sent since the peer was last heard, and whether
+  --- one carried the FIN.
+  mut unheard: integer
+  mut fin_probed: boolean
   time_wait: integer
   delayed_ack: integer
 
@@ -937,6 +941,10 @@ local class Tcb
   --- the segment is to be dropped.
   function take_ack(self, seq: integer, ack: integer, field: integer, length: integer, now: integer,
                     sacks?: {integer}): boolean
+    if self.fin_probed and self:max_at() == self.written and ack == add(self.snd_max, 1) then
+      -- The peer took the FIN a zero-window probe carried.
+      self.snd_nxt, self.snd_max = ack, ack
+    end
     if diff(ack, self.snd_max) > 0 then
       -- An ACK of what was never sent.
       self:challenge(now)
@@ -1350,6 +1358,7 @@ local class Tcb
     -- seldom does.
     self.heard_at = now
     self.probes = 0
+    self.unheard = 0
     if self.state == "CLOSED" then return end
     -- A zero-window probe may carry a byte (RFC 9293 3.8.6.1), as BSD's
     -- does: it is ACKed, the byte not taken.
@@ -1556,9 +1565,23 @@ local class Tcb
           self:reset("connection timed out")
           return
         end
-        -- A probe one before the window (as Linux sends one): the peer
-        -- answers with an ACK that says its window.
-        self:emit(add(self.snd_una, -1), ACK, "")
+        if self.unheard >= MAX_RETRIES then
+          self:reset("connection timed out")
+          return
+        end
+        self.unheard = self.unheard + 1
+        if self.una_at == self.written then
+          -- The FIN alone is left, and is the probe: a peer that takes
+          -- one at a shut window need not read first. It counts as sent
+          -- only once it is acked: where the peer dropped it, ACKs go on
+          -- from before it.
+          self.fin_probed = true
+          self:emit(self.snd_una, FIN | ACK, "")
+        else
+          -- A probe one before the window (as Linux sends one): the peer
+          -- answers with an ACK that says its window.
+          self:emit(add(self.snd_una, -1), ACK, "")
+        end
         self.persist_backoff = self.persist_backoff + 1
         self:output(now)
       end
@@ -1747,7 +1770,7 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     recv_len = 0, receive_bytes = opts.receive_bytes, ooo_at = {}, ooo_data = {}, ooo_bytes = 0, ooo_fin = nil, ooo_last = -1,
     fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
     rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, keep_at = nil, stalled_at = nil, heard_at = 0, probes = 0,
-    keepalive = opts.keepalive_ns, wait_since = 0, challenged_at = nil, persist_backoff = 0,
+    keepalive = opts.keepalive_ns, wait_since = 0, challenged_at = nil, persist_backoff = 0, unheard = 0, fin_probed = false,
     time_wait = opts.time_wait_ns, delayed_ack = opts.delayed_ack_ns, failure = "", waiters = Poll.waiters(OUTSIDE), queued = false,
   }
   return tcb
