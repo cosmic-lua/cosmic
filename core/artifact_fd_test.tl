@@ -24,6 +24,7 @@ local _net = require("cosmic.net")
 -- Declared for the program's descriptor, which only a worker that runs the
 -- whole program holds: one on a sealed database has none, so each test here
 -- would skip, and no test would enter the bindings it tries.
+local root_fixture = require("internal.build.root_fixture")
 Test.policy{
   grants = {
     { path = "core/syscalls.h", letters = "r" },
@@ -208,7 +209,7 @@ local field_cases: {string: function(field: string, fd: integer)} = {
   Bind = function(field: string, fd: integer)
     assert(field == "fd", "no case sets Bind." .. field)
     local _, _ = process.spawn({ path = "/nonexistent/program", argv = { "program" },
-      sandbox = { unveil = { reads = {}, writes = {}, binds = { { path = "/nonexistent/bound", fd = fd, idmap = false } } } } })
+      sandbox = { unveil = root_fixture.of { reads = {}, writes = {}, binds = { { path = "/nonexistent/bound", fd = fd, idmap = false } } } } })
   end,
   Relay = function(field: string, fd: integer)
     assert(field == "fd", "no case sets Relay." .. field)

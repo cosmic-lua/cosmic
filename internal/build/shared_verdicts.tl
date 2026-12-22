@@ -332,6 +332,12 @@ function shared_verdicts.read_of(cache: shared_verdicts.Cache, rest_key: string)
   return { rest_key = rest_key, names = row:text(1), digest = row:text(2), verdict = row:text(3) }, ""
 end
 
+--- Whether the cache holds what any test read of the program's modules ([`read_of`]); true where it cannot be told.
+function shared_verdicts.holds_reads(cache: shared_verdicts.Cache): boolean
+  local rows, _ = cache.db:rows("SELECT 1 FROM " .. observed .. " LIMIT 1")
+  return rows == nil or #rows > 0
+end
+
 --- The digest of the bytes of the closure store at `address`, as a run
 --- that had it kept it (`settle`), or nil.
 function shared_verdicts.store_digest(cache: shared_verdicts.Cache,

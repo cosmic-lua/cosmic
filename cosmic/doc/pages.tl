@@ -98,9 +98,10 @@ local function first_declared(view: View, sql: string,
   return nil, ""
 end
 
---- The fields, methods or values declared directly under `target`, as
---- its own module documents them, less any named `_...`: what a type
---- alias or a base record hands to its users.
+--- The fields, methods, metamethods, values and types declared directly
+--- under `target`, as its own module documents them, less any
+--- named `_...` that is no metamethod: what a type alias or a base record
+--- hands to its users.
 local function members_under(view: View, target: Entry): {Entry}?, string
   local out: mut {Entry} = {}
   for _, db in ipairs(view.databases) do
@@ -111,7 +112,7 @@ local function members_under(view: View, target: Entry): {Entry}?, string
     if documented then
       local rows, trouble = db:rows(
         "SELECT " .. columns .. " FROM docs d WHERE d.module = ?1 AND " ..
-          "((d.kind IN ('field', 'value') AND d.source_symbol GLOB ?2) OR " ..
+          "((d.kind IN ('field', 'value', 'metamethod', 'record', 'interface', 'enum') AND d.source_symbol GLOB ?2) OR " ..
           "(d.kind = 'method' AND d.source_symbol GLOB ?3)) ORDER BY d.id",
         { text(target.module), text(target.source_symbol .. ".*"), text(target.source_symbol .. ":*") })
       if rows == nil then
@@ -124,7 +125,7 @@ local function members_under(view: View, target: Entry): {Entry}?, string
         end
         local name = last_name(member.source_symbol)
         if parent_of(member.source_symbol) == target.source_symbol and
-            name:sub(1, 1) ~= "_" then
+            (name:sub(1, 1) ~= "_" or member.kind == "metamethod") then
           out[#out + 1] = member
         end
       end
@@ -148,9 +149,10 @@ function Pages.type_source(view: View): alias_members.Source<Entry>
         { text(module), text(name) })
     end,
     exported = function(module: string, name: string): Entry?, string
+      -- The module's record hands out its own `Item` (`items.Item`), not a type `Item` its file declares beside it.
       return first_declared(view,
         "SELECT " .. columns .. " FROM docs d WHERE d.module = ?1 AND d.symbol = ?2 " ..
-          "AND d.exported = 1 AND " .. types .. "ORDER BY d.id LIMIT 1",
+          "AND d.exported = 1 AND " .. types .. "ORDER BY d.source_symbol = d.symbol, d.id LIMIT 1",
         { text(module), text(name) })
     end,
     bound = function(module: string, name: string): string?, string
@@ -171,20 +173,32 @@ function Pages.type_source(view: View): alias_members.Source<Entry>
     under = function(target: Entry): {Entry}?, string
       return members_under(view, target)
     end,
-    as_member = function(owner: Entry, member: Entry, name: string): Entry
-      member.module = owner.module
-      member.symbol = owner.symbol .. "." .. name
-      member.source_symbol = owner.source_symbol .. "." .. name
-      member.exported = true
-      return member
+    as_member = function(owner: Entry, member: Entry, name: string, alias?: string): Entry
+      return { module = owner.module, symbol = owner.symbol .. "." .. name,
+        source_symbol = owner.source_symbol .. "." .. name, exported = true,
+        kind = if alias ~= nil then "field" else member.kind end, signature = alias or member.signature,
+        text = member.text, file = member.file, line = member.line, uses = member.uses, links = member.links,
+        examples = member.examples, related = member.related }
     end,
   }
 end
 local type_source = Pages.type_source
 
+--- How the page of `short`, or of an alias of it, writes the parameters of its method `member` after the method's
+--- name, the value it is called on left out: `<T>(sql: string): T` of `function map<T>(self, sql: string): T` or of
+--- `map: function<T>(Handle, sql: string): T`. Nil for a member that is no method.
+local function method_tail(member: Entry, short: string): string?
+  local generic, tail = member.signature:match("^function [%w_]+([^(]*)%(self%f[^%w_](.*)$")
+  if generic == nil then
+    generic, tail = member.signature:match("^[%w_]+: function([^(]*)%(" .. short .. "(.*)$")
+  end
+  if generic == nil or tail == nil then return nil end
+  return generic .. "(" .. (if tail:sub(1, 2) == ", " then tail:sub(3) else tail end)
+end
+
 --- What a declaration that stands for another type adds to its page:
---- the target's fields (or values), and its methods, each with its
---- documentation. [`Sqlite.Handle`] and [`Child.Options`] are aliases, so
+--- the target's fields (or values), its methods and metamethods, and the
+--- types nested in it, each with its documentation. [`Sqlite.Handle`] and [`Child.Options`] are aliases, so
 --- they list what their target does; [`Http.GetOptions`] extends one, so it
 --- lists what it inherits after its own. Empty for a declaration that
 --- stands for nothing.
@@ -208,34 +222,39 @@ local function inherited_lines(view: View, entry: Entry): {string}?, string
   local inherited = if (entry.kind == "record" or entry.kind == "interface") then "inherited " else "" end
   local fields: mut {string} = {}
   local methods: mut {string} = {}
+  local metamethods: mut {string} = {}
+  local types: mut {string} = {}
   local values: mut {string} = {}
   for _, reference in ipairs(references) do
-    local target, target_trouble = alias_members.resolved(type_source(view), entry, reference)
-    if target == nil and target_trouble ~= "" then
-      return nil, target_trouble
+    local handed, handed_trouble = alias_members.handed(type_source(view), entry, reference)
+    if handed == nil then
+      return nil, handed_trouble
     end
-    if target ~= nil and target.source_symbol ~= entry.source_symbol then
-      local members, members_trouble = members_under(view, target)
-      if members == nil then
-        return nil, members_trouble
-      end
-      local short = last_name(target.source_symbol)
-      for _, member in ipairs(members) do
+    for _, from in ipairs(handed) do
+      local short = last_name(from.target.source_symbol)
+      local taken: mut {string} = {}
+      for _, member in ipairs(from.members) do
         local name = last_name(member.source_symbol)
         if own[name] ~= true then
+          taken[#taken + 1] = name
           local note = first_sentence(member.text)
-          local tail = member.signature:match("^[%w_]+: function%(" .. short .. "(.*)$") or
-            member.signature:match("^function [%w_]+%(self(.*)$")
+          local tail = method_tail(member, short)
           if member.kind == "value" then
             values[#values + 1] = "    " .. member_line(member)
+          elseif member.kind == "metamethod" then
+            metamethods[#metamethods + 1] = "    " .. member_line(member)
+          elseif alias_members.is_type(member) then
+            types[#types + 1] = "    " .. member_line(member)
           elseif tail ~= nil then
-            methods[#methods + 1] = "    " .. name .. "(" ..
-              (if tail:sub(1, 2) == ", " then tail:sub(3) else tail end) ..
-              (if note ~= "" then " -- " .. note else "" end)
+            methods[#methods + 1] = "    " .. name .. tail .. (if note ~= "" then " -- " .. note else "" end)
           else
             fields[#fields + 1] = "    " .. member_line(member)
           end
         end
+      end
+      -- An earlier type's member stands for one of its name in a later, as in [`alias_members.named`].
+      for _, name in ipairs(taken) do
+        own[name] = true
       end
     end
   end
@@ -251,6 +270,8 @@ local function inherited_lines(view: View, entry: Entry): {string}?, string
   emit(inherited .. "values:", values)
   emit(inherited .. "fields:", fields)
   emit(inherited .. "methods:", methods)
+  emit(inherited .. "metamethods:", metamethods)
+  emit(inherited .. "types:", types)
   return lines, ""
 end
 

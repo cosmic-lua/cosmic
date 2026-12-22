@@ -1589,38 +1589,16 @@ local apart_required <const> = dropped_modules ..
   "SELECT file FROM whole.modules WHERE path IN carried AND " .. identity.apart_from_tool_sql("file") .. " AND " ..
   tool_tree .. " ORDER BY file"
 
---- The public declarations that can name an internal type through a
---- module binding: the `signature` of each public alias (`type Handle =
---- raw_sqlite.Handle`) or declaration with bases (`record Options is
---- raw_http.Options`), beside each module `requires` its module binds,
---- and the `name` it binds it to ([`internal.build.syntax_analyzer`]'s `Bound`). It follows
---- `dropped` as one more common table expression, materialized so that
---- it is computed once, not for each internal doc row
---- [`carried_internal_types`] asks about.
-local carried_alias_signatures <const> =
-  ", alias_signatures AS MATERIALIZED (" ..
-  "SELECT b.requires, b.name, p.signature FROM whole.docs p " ..
-  "JOIN whole.bound b ON b.path = p.module WHERE " ..
-  symbols.public_only("p.module", true) .. " AND " .. symbols.alias_signature("p.signature") .. ") "
-
 --- The condition under which a doc row `d` of a library module that is
 --- not public (`internal.cosmic.*`, or a closed directory's own) is a
---- nested type -- [`sqlite.Handle`] -- or a member of one
---- ([`Handle.exec`]) that a public declaration reaches
---- ([`symbols.reached_by_alias`]): an alias
---- (`type Handle = raw_sqlite.Handle`) or a base (`record Options is
---- raw_http.Options`), whose page lists them, through the name its
---- module binds `d`'s to ([`internal.build.syntax_analyzer`]'s `Bound`). [`symbols.shown_docs`]
---- still hides these rows from every public query; only that page's
---- resolution ([`cosmic.doc`]) reads them. Written as a join, which
---- looks each doc row's module up among the aliases once: an `EXISTS` that
---- scans them for each of the several hundred internal rows took most of a
---- second of every tool rebuild.
+--- type a public declaration names -- [`sqlite.Handle`] -- or is declared
+--- under one ([`Handle.exec`]), at any depth ([`symbols.named_types`]).
+--- [`symbols.shown_docs`] still hides these rows from every public query;
+--- only the resolution of that declaration's page ([`cosmic.doc`]) reads
+--- them.
 local carried_internal_types =
-  "d.id IN (SELECT d.id FROM whole.docs d " ..
-  "JOIN alias_signatures a ON a.requires = d.module WHERE " ..
-  LibraryNames.where("d.module") .. " AND d.module NOT IN (SELECT path FROM main.public_modules) AND d.symbol <> '' AND " ..
-  symbols.reached_by_alias("d", "a") .. ")"
+  LibraryNames.where("d.module") .. " AND d.module NOT IN (SELECT path FROM main.public_modules) AND " ..
+  "d.id IN (" .. symbols.named_types("whole.", symbols.public_only("p.module", true)) .. ")"
 
 --- Copies a projection's rows into a fresh schema of the same shape,
 --- leaving out each row `dropped_modules` names. Both schemas come from
@@ -1673,7 +1651,7 @@ local carry: {string} = {
   -- `dropped` names it, but its own row -- the guide's prose -- is what
   -- `cosmic docs quickstart` shows.
   --
-  dropped_modules .. carried_alias_signatures ..
+  dropped_modules ..
     "INSERT INTO main.docs (module, symbol, source_symbol, exported, " ..
     "kind, signature, text, file, line) SELECT module, symbol, " ..
     "source_symbol, exported, kind, signature, text, file, line " ..

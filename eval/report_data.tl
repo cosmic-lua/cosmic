@@ -88,7 +88,7 @@ local record Data
     resends: number?
     --- The mean of snippets that sorted, when any did.
     sorts: number?
-    --- The first line of the error of a run that ended before its first request, when one did.
+    --- The first line of the error of a run that ended before a request was answered, when one did.
     broken: string?
   end
 

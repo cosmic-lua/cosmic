@@ -309,15 +309,10 @@ local function test_compiler_moved_compares_identities()
   assert(not reboot.compiler_moved(nil, nil))
 end
 
--- TODO: `into`'s second result, its nil fallback for the tree's compiler
--- identity and `guard`'s passing it to `rebuild_failed` are untested here
--- (forcing `moved` to false would pass): add a ci/fixtures/self_rebuild_test.tl
--- case that stages a tree whose compiler module changed and whose rebuild
--- fails with the stale tool, asserting a boot is attempted, and exit 3 with
--- COSMIC_AUTO_BOOT=0.
-
 --- A rebuild whose compile failed because the compiler moved boots, as a
---- core change does, and re-enters the tool the boot wrote.
+--- core change does, and re-enters the tool the boot wrote. (That a
+--- rebuild tells such a failure from the tree's own is held by
+--- ci/fixtures/self_rebuild_test.tl, on a stale tool.)
 local function test_rebuild_failed_boots_when_the_compiler_moved(tmp: string)
   local root = tree_with_zig(tmp, 1)
   local code = reboot.rebuild_failed(root, { "test" },
@@ -358,15 +353,20 @@ local function test_rebuild_failed_says_a_refused_boot_s_findings_once(tmp: stri
   assert(all:find("bin/zig " .. boot_words() .. " refused the tree with its own checker", 1, true), all)
 end
 
---- A failure while the compiler has not moved is the tree's own error:
---- nothing boots.
+--- A failure while the compiler has not moved is the tree's own error: nothing boots, and nothing says to, whether or
+--- not a boot may start by itself.
 local function test_rebuild_failed_does_not_boot_while_the_compiler_stands(tmp: string)
-  local root = tree_with_zig(tmp, 0)
-  local code = reboot.rebuild_failed(root, { "test" },
-    "a type error in the tree", false, {})
-  assert(code == 3, code)
-  local ran, _ = Fs.read(root .. "/bin/ran")
-  assert(ran == nil, "a failure of the tree's own booted")
+  for _, auto_boot in ipairs({ "1", "0" }) do
+    local root = tree_with_zig(tmp .. "/" .. auto_boot, 0)
+    local code, all = complaints(function(): string
+      return tostring(reboot.rebuild_failed(root, { "test" }, "a type error in the tree", false,
+        { COSMIC_AUTO_BOOT = auto_boot }))
+    end)
+    assert(code == "3", code)
+    assert(all:find("a type error in the tree", 1, true) ~= nil and all:find("build boot", 1, true) == nil, all)
+    local ran, _ = Fs.read(root .. "/bin/ran")
+    assert(ran == nil, "a failure of the tree's own booted")
+  end
 end
 
 --- A file run the tree's own error stops says how to run the file without the tree; a verb's does not.

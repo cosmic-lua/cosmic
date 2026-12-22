@@ -152,6 +152,22 @@ local function test_isolate_file_has_a_proc_of_its_own_holding_its_own_processes
   assert(mounts.code == 0 and mount_at(mounts.said, "/proc") ~= nil, mounts.said)
 end
 
+--- A child in a pid namespace of its own that catches nothing is ended by a
+--- timeout's SIGTERM, not left for the SIGKILL after the grace period: it is
+--- its namespace's pid 2, not the pid 1 that would pass over a signal it does
+--- not catch from outside the namespace.
+local function test_a_timeout_ends_a_child_of_a_pid_space_that_catches_nothing(tmp: string)
+  local at = placed(tmp)
+  local ran, why = Child.run({ at.probe, "sleep-forever" }, { cwd = at.work, timeout_ns = 200000000,
+    policy = { isolate = { "file" }, grants = at.grants }, stdout = "null", stderr = "null" })
+  if ran == nil then
+    assert(ChildPolicy.unsandboxable(tostring(why)), why)
+    Test.skip(tostring(why))
+    return
+  end
+  assert(ran.timed_out and ran.signal == sys.SIGTERM, "ended by " .. tostring(ran.signal))
+end
+
 local function test_a_grant_with_from_appears_at_its_name_and_the_host_path_does_not(tmp: string)
   local at = placed(tmp)
   assert(Fs.mkdirs(tmp .. "/hostdata"))

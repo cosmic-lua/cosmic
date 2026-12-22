@@ -25,7 +25,7 @@ local nested_test_fixture = require("internal.build.nested_test_fixture")
 Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" }, { calls = "nest" } },
-  env = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" },
+  env = { "COSMIC_TEST_SANDBOX" },
   requires = { "nest" },
 }
 
@@ -69,7 +69,6 @@ local function environment(): mut {string:string}
   env["BASELINE_FILTERS"] = status:match("Seccomp_filters:\t(%d+)") or "0"
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   env["COSMIC_TEST_SANDBOX"] = nil
   return env
 end

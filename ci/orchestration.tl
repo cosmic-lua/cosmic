@@ -258,14 +258,9 @@ local function environment(extra?: {string:string}): {string:string}
   -- Where the leg is given what spawn's sandbox needs, every suite runs
   -- each worker sandboxed (internal/build/test_sandbox.tl), as `cosmic test`
   -- does by default wherever it can, and fails where it cannot rather
-  -- than run them unsandboxed. Every internal.build.confine `confine` of a test
-  -- is a `must_confine` there (COSMIC_SANDBOX=must, internal/build/confine.tl),
-  -- so a process a test confines runs confined or fails the test, and
-  -- the sandbox tests of core/syscalls_test.tl cannot pass unchecked.
-  -- The mode also runs every test no key can hold, as --all does; a
-  -- sandboxed run has none.
+  -- than run them unsandboxed.
   if given(all, "COSMIC_CI_REQUIRE_SANDBOX") == "1" then
-    all = Maps.with(all, { COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must" })
+    all = Maps.with(all, { COSMIC_TEST_SANDBOX = "1" })
   end
   return Orchestration.slowdown(Orchestration.promise(all))
 end

@@ -353,8 +353,8 @@ end
 --- needs none: the merge (cosmic/sandbox/policy.tl) cut that grant's letters to the cap's.
 --- Each directory on the way to such a cap ([`Hold.pins`]) is bound over
 --- itself too, so a program cannot move the cap's bind away from its name.
-local function with_caps(merged: Rules.Policy, base: string, binds: {raw_process.Bind}, placed: {string},
-                         idmap: {integer: boolean}): {raw_process.Bind}
+local function with_caps(merged: Rules.Policy, base: string, binds: mut {raw_process.Bind}, placed: {string},
+                         idmap: {integer: boolean}): mut {raw_process.Bind}
   local Sandbox = require("cosmic.sandbox")
   local live = Sandbox.live_caps(merged, base)
   if #live == 0 then return binds end
@@ -458,7 +458,6 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
   local setup = merged.setup or {}
   local binds: mut {raw_process.Bind} = {}
   local placed: mut {string} = {}
-  local reads: mut {string} = {}
   local proc = true
   for index, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
     local name = named(grant.path, base)
@@ -480,10 +479,11 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
       noexec = (writable or nest) and not lettered(grant.letters, "x"), idmap = idmap[index] == true, fd = by }
     placed[#placed + 1] = name
   end
-  if proc then reads[1] = "/proc" end
+  local held_binds = with_caps(merged, base, binds, placed, idmap)
+  if proc then held_binds[#held_binds + 1] = { path = "/proc", idmap = false } end
   local tmp: integer?
   if setup.tmp == true then tmp = TMP_BYTES end
-  return { reads = reads, writes = {}, binds = with_caps(merged, base, binds, placed, idmap), tmp = tmp, tmp_exec = tmp_exec or nil }, "" -- checked: or_mix
+  return { binds = held_binds, tmp = tmp, tmp_exec = tmp_exec or nil }, "" -- checked: or_mix
 end
 
 --- Why a `u` grant cannot be held under `isolate` file, or "". Below
