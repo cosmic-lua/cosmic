@@ -957,10 +957,6 @@ local class Unread is Stream.Reader
   end
 end
 
---- Holds `head`'s body to the limit [`Server.ServeSpec.body_limit`]
---- gives `request`, its body not yet given it: true where the request
---- may go on; false where the server answered it (413, or 500 for a
---- limit it could not take) and the connection closes.
 --- The most bytes of the body of `request` (its body not yet given it):
 --- what [`Server.ServeSpec.body_limit`] gives, or the server's own where
 --- it gives nil; or nil and why it gave no limit, which is reported.
@@ -980,6 +976,10 @@ local function chosen_limit(s: Serving, request: Server.Request): (integer) | (n
   return if chosen is integer then chosen else s.limits.body_bytes end
 end
 
+--- Holds `head`'s body to the limit [`Server.ServeSpec.body_limit`]
+--- gives `request`, its body not yet given it: true where the request
+--- may go on; false where the server answered it (413, or 500 for a
+--- limit it could not take) and the connection closes.
 local function limited(s: Serving, conn: Net.Conn, head: wire.Head, request: Server.Request): boolean
   local bytes = chosen_limit(s, request)
   if bytes == nil then

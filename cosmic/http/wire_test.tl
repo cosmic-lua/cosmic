@@ -745,5 +745,5 @@ local function test_each_other_host_of_one_input_is_held_to_what_a_host_is()
   assert(wire.read_head(input, LIMITS))
   assert(wire.read_head(input, LIMITS))
   local head, ended = wire.read_head(input, LIMITS)
-  assert(head == nil and ended.status == 400)
+  assert(head == nil and ended.status == 400 and ended.why == "the Host is no host and port", ended.why)
 end
