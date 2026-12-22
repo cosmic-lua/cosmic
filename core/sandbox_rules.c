@@ -1148,24 +1148,30 @@ static bool own_root_dir (int fd) {
          system.f_type == 0x01021994 /* TMPFS_MAGIC */ && root_mount(fd);
 }
 
-/* `path`'s directory, absolute and clean, into `out` (PATH_MAX bytes). */
-static void path_dir (const char *path, char *out) {
+/* `path`'s directory, absolute and clean, into `out` (PATH_MAX bytes):
+ * false where it does not fit (mountinfo names paths longer). */
+static bool path_dir (const char *path, char *out) {
   const char *last = strrchr(path, '/');
   size_t length = last == NULL || last == path ? 1 : (size_t)(last - path);
+  if (length >= PATH_MAX) return false;
   memcpy(out, path, length);
   out[length] = '\0';
+  return true;
 }
 
-/* Whether a walk up out of the mount `here` into the mount `above`, by
- * the `..` of `here`'s root, meets the directory above that root on its
- * own file system, as /proc/self/mountinfo says: `here` shows its file
- * system's root or a directory just beneath it, so no directory but that
- * root lies above (a bind of the host's /usr at a sandbox's /usr); or
- * `above` is of the same device and shows, where `here` is mounted, the
- * directory that holds `here`'s root (a bind of /usr/lib64 at /usr/lib64
- * beneath a bind of /usr at /usr). False for any other bind, for an id it
- * does not list and where it cannot be read. */
-static bool mount_continues (uint64_t here, uint64_t above) {
+/* Whether a walk up out of the mount `here` into the mount `above` (the
+ * directory `up`), by the `..` of `here`'s root, meets the directory
+ * above that root on its own file system, or else no directory there
+ * but its file system's root, as /proc/self/mountinfo says: `here` shows
+ * its file system's root; or `above` is of the same device and shows,
+ * where `here` is mounted, the directory that holds `here`'s root (a bind
+ * of /usr/lib64 at /usr/lib64 beneath a bind of /usr at /usr); or `here`
+ * shows a directory just beneath its file system's root, at the same name
+ * there, in a sandbox's own root ([`own_root_dir`]), as a start binds the
+ * host's /usr when it is on the host's root file system. False for any
+ * other bind (a directory beneath a tmpfs at /tmp, whose 1777 root is
+ * not walked), for an id it does not list and where it cannot be read. */
+static bool mount_continues (uint64_t here, uint64_t above, int up) {
   struct mount_line *lines;
   char *text;
   int count = mounts_read(&lines, &text);
@@ -1175,13 +1181,13 @@ static bool mount_continues (uint64_t here, uint64_t above) {
     if (lines[m].id == above) outer = &lines[m];
   }
   bool continues = false;
-  if (inner != NULL && strchr(inner->root + 1, '/') == NULL) {
+  if (inner != NULL && (strcmp(inner->root, "/") == 0 ||
+                        (strchr(inner->root + 1, '/') == NULL && strcmp(inner->root, inner->point) == 0 &&
+                         own_root_dir(up)))) {
     continues = true;
   } else if (inner != NULL && outer != NULL && strcmp(inner->dev, outer->dev) == 0) {
     char held[PATH_MAX], at[PATH_MAX], shown[PATH_MAX];
-    path_dir(inner->root, held);
-    path_dir(inner->point, at);
-    if (within_path(at, outer->point)) {
+    if (path_dir(inner->root, held) && path_dir(inner->point, at) && within_path(at, outer->point)) {
       const char *rest = strcmp(outer->point, "/") == 0 ? at : at + strlen(outer->point);
       if (strcmp(rest, "/") == 0) rest = "";
       int length = snprintf(shown, sizeof shown, "%s%s", strcmp(outer->root, "/") == 0 && rest[0] != '\0' ? "" :
@@ -1204,17 +1210,17 @@ static bool mount_continues (uint64_t here, uint64_t above) {
  * the walk meets it. The walk also fails where it leaves a bind whose
  * `..` is not the bound directory's own on its file system
  * ([`mount_continues`]): the directories above it there are not walked.
- * Where the kernel gives no mount id
- * (STATX_MNT_ID, Linux 5.8), it fails at the first mount.
+ * Where the kernel gives no mount id (STATX_MNT_ID, Linux 5.8), it fails
+ * at the first `..`, so no overflow-owned link is the system's but in /.
  *
  * TODO: a directory or file system the system made for host 65534 in
  * directories only root writes (one root chowned to nobody, a tmpfs
  * mounted uid=65534, NFS all_squash, vfat uid=65534), which a sandbox
  * held as nobody may write, reads as the system's, and so does a link it
- * left there; and so does the root of a file system a bind shows just
- * beneath, which is not walked. No stat in such a namespace tells host
- * 65534 from root; waits on a way to tell them apart (an id-mapped mount
- * of the grant, or refusing every overflow-owned link). */
+ * left there; and so does the root of a file system a sandbox's own root
+ * binds just beneath, which is not walked. No stat in such a namespace
+ * tells host 65534 from root; waits on a way to tell them apart, such as
+ * an id-mapped mount of each grant. */
 static bool system_ancestry (int dir) {
   struct stat root, at_st;
   if (stat("/", &root) != 0) return false;
@@ -1232,7 +1238,7 @@ static bool system_ancestry (int dir) {
     uint64_t here = mount_of(at), above = mount_of(up);
     close(at);
     at = up;
-    if (here == 0 || above == 0 || (here != above && !mount_continues(here, above))) break;
+    if (here == 0 || above == 0 || (here != above && !mount_continues(here, above, at))) break;
   }
   if (at >= 0) close(at);
   return system;
@@ -1271,8 +1277,8 @@ static bool system_link (int dir, const struct stat *st) {
  * - or it is beneath a grant that writes nothing and it is the
  *   system's ([`system_link`]: /lib on a merged /usr, /var/run; root's,
  *   the overflow uid's in a namespace that maps no root where each
- *   directory up to / is the system's and no bind of a deeper directory
- *   lies on the way, or
+ *   directory up to / is the system's and the walk up leaves no bind
+ *   whose directories above it are not walked ([`mount_continues`]), or
  *   one in a sandbox's own read-only root), whose `..` climbs so too. A
  *   sandbox that held a root program to a writable grant on a directory
  *   only root writes may have put one there: a later policy cannot tell
