@@ -78,6 +78,16 @@ local function test_a_closed_socket_refuses_and_closes_again()
   assert(packet == nil and receive_why.message == "net: the socket is closed", receive_why)
 end
 
+local function test_a_socket_of_a_close_local_is_closed_with_its_scope()
+  local function port_of(): integer
+    local held <close> = bound()
+    return assert(held.address.port)
+  end
+  -- The port is free again, which it is not while the socket is open.
+  local again <close> = assert(Net.datagram(Net.udp("127.0.0.1", port_of())))
+  assert(again.address.port ~= 0)
+end
+
 local function test_closing_ends_a_task_waiting_to_receive()
   Poll.run(function()
     local socket = bound()
@@ -118,7 +128,7 @@ local function test_send_waits_no_longer_than_the_socket_does_once_it_is_set()
 end
 
 local function test_a_name_is_refused_not_looked_up()
-  for _, host in ipairs({ "localhost", "2130706433", "0x7f.0.0.1" }) do
+  for _, host in ipairs({ "localhost", "2130706433", "0x7f.0.0.1", "127.1", "127.0.0.1\0evil" }) do
     local socket, why = Net.datagram(Net.udp(host, 0))
     assert(socket == nil and tostring(why):find("not a numeric IPv4 or IPv6 address", 1, true) ~= nil, host .. ": " .. tostring(why))
   end
