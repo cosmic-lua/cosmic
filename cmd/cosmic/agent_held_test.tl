@@ -109,7 +109,7 @@ local function test_a_repository_a_command_makes_is_taken_aside_before_the_next_
   local replies: {Json.Value} = {
     { content = { { type = "tool_use", id = "t1", name = "run",
       input = { code = "local Fs = require(\"cosmic.fs\")\nassert(Fs.mkdirs(\"new/.git/hooks\"))\n" ..
-          "assert(Fs.mkdirs(\"build/x/.git\"))\nprint(\"made\")\n" } } }, stop_reason = "tool_use" },
+          "assert(Fs.mkdirs(\"build/x/.git/hooks\"))\nprint(\"made\")\n" } } }, stop_reason = "tool_use" },
     agent_fixture.text_reply("done") }
   local ran: Ran? = nil
   local _served = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
@@ -131,6 +131,7 @@ local function test_a_repository_a_command_makes_is_taken_aside_before_the_next_
   end
   assert(result.code == 0 and #bodies == 2, tostring(result.code) .. ": " .. result.err)
   assert(seen[2] == false, "the repository is there still as the model is asked again")
+  assert(bodies[2]!:find("build/x/.git.refused", 1, true) == nil, bodies[2])
   assert(bodies[2]!:find("made", 1, true) ~= nil and bodies[2]!:find("new/.git.refused", 1, true) ~= nil, bodies[2])
   local _, said = result.err:gsub("new/%.git%.refused", "")
   assert(said >= 1, result.err)
