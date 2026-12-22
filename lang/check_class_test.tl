@@ -429,6 +429,11 @@ local function test_a_close_local_holds_a_class_that_declares_close_and_never_ni
   assert(fix_of("local h <close>: Guard? = open(true)!\n") == "declare it `Guard`")
   assert(fix_of("local h <close>: Guard? = open(true)\n"):find("`open%(true%)!`.*declare the local `Guard`") ~= nil)
   accepted(head .. "local function two(): (integer, Guard)\n  return 1, { n = 1 }\nend\nlocal n, h <close> = two()\nprint(n)\n")
+  -- the warning of one that nothing reads names no discard, which would leave the value open
+  local answering = "local function start(): (Guard) | (nil, string)\n  return nil, \"off\"\nend\n"
+  for _, w in ipairs(Programs.run(head .. answering .. "local h <close> = start()\n").result.warnings) do
+    assert(w.fix:find("discard", 1, true) == nil, w.fix)
+  end
   for _, declared in ipairs({ "Guard?", "Guard" }) do
     assert(fix_of("local h <close>: " .. declared .. "\n"):find("give it a value of type `Guard`", 1, true) ~= nil)
   end

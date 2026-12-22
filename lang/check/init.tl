@@ -1153,8 +1153,10 @@ local function local_statement(ctx: Ctx, s: Ast.Local)
       declare_local(ctx, b.id, want ~= nil and want.tag ~= "invalid" and not nilable(want))
       if wants[i] == nil then
         report(ctx, "local_untyped", b, quoted(b.name) .. " has no type and no value",
-          "write its type: `local " .. b.name .. ": T` (`T?` if it may stay unset), or give it a value")
-      elseif b.attr == "close" and want ~= nil and want.tag ~= "invalid" and closable(want) then
+          if b.attr == "close" then "give it a value: a `<close>` local is never assigned" else
+            "write its type: `local " .. b.name .. ": T` (`T?` if it may stay unset), or give it a value" end)
+      elseif b.attr == "close" and want ~= nil and closable(ctx.store:non_nil(want)) and
+          want.tag ~= "invalid" and want.tag ~= "never" and want.tag ~= "nil" then
         report(ctx, "close_not_closable", b, quoted(b.name) .. " is a `<close>` local with no value, and Lua closes nothing for nil",
           "give it a value of type " .. quoted(show(ctx, ctx.store:non_nil(want))) .. " where it is declared, since a `<close>` " ..
             "local is never assigned", { show(ctx, want) })
