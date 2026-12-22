@@ -175,6 +175,49 @@ print(opened == nil, loosened == true, moved == true, made ~= nil)
   end
 end
 
+--- A program that a grant lets move the directory it runs from leaves nothing behind, whatever it put there: moved
+--- within a TMPDIR of root's alone, which `isolate` file shows the program as its own, and where TMPDIR is named through
+--- a link the program swaps for one of its own, which the run does not follow.
+local function test_a_moved_program_is_removed_after_the_run(tmp: string)
+  if sys.geteuid() ~= 0 then
+    Test.skip("only a root caller's TMPDIR is shown to its program as its own")
+  end
+  assert(Fs.write(tmp .. "/run.tl", [[
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+return function(args: {string}): integer
+  local top = args[1]!
+  local name = assert(Fs.list(top .. "/made"))[1]!
+  assert(sys.symlink(top .. "/kept", top .. "/made/" .. name .. "/link"))
+  assert(sys.rename(top .. "/made/" .. name, top .. "/moved"))
+  assert(sys.rename(top .. "/way", top .. "/was"))
+  assert(sys.symlink(top .. "/kept", top .. "/way"))
+  assert(sys.rename(top .. "/kept/x", top .. "/kept/" .. name))
+  print("moved")
+  return 0
+end
+]]))
+  searchable.share(tmp .. "/run.tl")
+  local top = assert(sys.realpath(tmp)) .. "/top"
+  assert(Fs.mkdirs(top .. "/made"))
+  assert(Fs.mkdirs(top .. "/kept/x"))
+  assert(Fs.write(top .. "/kept/x/file", "kept"))
+  assert(sys.symlink(top .. "/made", top .. "/way"))
+  assert(sys.chmod(top, 448))
+  local ran = fixture.sealing(tmp, { "sandbox", "--isolate=file", "--promise=fattr", "--cwd", tmp, "--grant",
+    tmp .. "/run.tl:r", "--grant", top .. ":rwc", "--closure", "--", (assert(Proc.executable())), "run.tl", top },
+    top .. "/way")
+  assert(ran.code == 0 and ran.out == "moved\n", tostring(ran.code) .. ran.out .. ran.err)
+  local left: mut {string} = {}
+  for _, name in ipairs(assert(Fs.list(top))) do
+    left[#left + 1] = name
+  end
+  table.sort(left)
+  assert(table.concat(left, " ") == "kept made was way", table.concat(left, " "))
+  local kept = assert(Fs.list(top .. "/kept"))
+  assert(#kept == 1 and Fs.read(top .. "/kept/" .. kept[1]! .. "/file") == "kept", "the run removed what the link named")
+end
+
 --- A database that [`Store.seal`] wrote runs as it names, with no command
 --- (this program) or with it, and a relative path is the one `--cwd` names.
 local function test_database_runs_a_sealed_file(tmp: string)

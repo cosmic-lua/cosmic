@@ -415,16 +415,50 @@ local function absolute(path: string, cwd: string?): string?, string
   return real, ""
 end
 
+--- The directory a run seals its program in ([`scratch`]), nil where it made none, and a descriptor of it: a policy may
+--- let the program move the directory, or swap one above it for a link, so its path is not where it is after the run.
+local record Scratch
+  mut dir?: string
+  mut fd?: integer
+end
+
+--- Removes what `held` names, wherever the program moved it: what the directory holds through the descriptor, which
+--- follows no name the program chose, then the empty directory by the name it has now.
+local function remove_scratch(held: Scratch)
+  local dir, fd = held.dir, held.fd
+  if dir == nil then return end
+  if fd == nil then
+    local _, _ = Fs.remove_tree(dir)
+    return
+  end
+  local through = "/proc/self/fd/" .. tostring(fd)
+  local names, _ = Fs.list(through)
+  -- No /proc tells the descriptor's file on macOS, or in a root without one: it is removed by its path.
+  if names == nil then
+    local _, _ = Fs.remove_tree(dir)
+  else
+    for _, name in ipairs(names) do
+      local _, _ = Fs.remove_tree(through .. "/" .. name)
+    end
+    local at, _ = sys.readlink(through)
+    if at ~= nil then local _, _ = sys.rmdir(at) end
+  end
+  local _, _ = sys.close(fd)
+end
+
 --- A directory of this run's own, which `held` keeps to be removed after the
 --- run. It stays 0700, as [`Fs.mkdtemp`] makes it: the program sealed there
 --- holds the script's source, which no other user of the host is to read. The
 --- start lets the group a root caller's program runs as (`--user`'s, or one of
 --- its own) read it ([`Child.Options.own_database`]).
-local function scratch(held: mut {string}): string?, string
-  if held[1] ~= nil then return held[1], "" end
+local function scratch(held: Scratch): string?, string
+  if held.dir ~= nil then return held.dir, "" end
   local dir, why = Fs.mkdtemp("sandbox-")
   if dir == nil then return nil, tostring(why) end
-  held[1] = dir
+  held.dir = dir
+  local fd, open_why = sys.open(dir, sys.O_RDONLY | sys.O_NOFOLLOW)
+  if fd == nil then return nil, dir .. ": " .. open_why end
+  held.fd = fd
   return dir, ""
 end
 
@@ -465,7 +499,7 @@ end
 
 --- Standard input, a sealed database `--database -` names, kept as program.db in a directory of this
 --- run's own ([`scratch`]).
-local function spooled(stdin: bare.Stdin, held: mut {string}): Sealing
+local function spooled(stdin: bare.Stdin, held: Scratch): Sealing
   local bytes, why = bare.read_all(stdin)
   -- A terminal, or nothing piped in, is the command line's to fix.
   if bytes == nil then return { why = "--database -: " .. why, refused = true } end
@@ -481,7 +515,7 @@ end
 --- of this run's own ([`scratch`]), and returns the database's path there,
 --- or why not, and whether the command line is to blame (a name no store
 --- holds).
-local function sealed(names: {string}, opts: Store.SealOptions, held: mut {string}): Sealing
+local function sealed(names: {string}, opts: Store.SealOptions, held: Scratch): Sealing
   local dir, dir_why = scratch(held)
   if dir == nil then return { why = dir_why, refused = false } end
   local path = dir .. "/program.db"
@@ -503,7 +537,7 @@ end
 --- the modules its source requires by a literal name (not a type-only
 --- require, which Teal erases), and the file compiled as the standalone
 --- compiler does, as the main. The database's path, or why not.
-local function seal_script(file: string, cwd: string?, held: mut {string}): Sealing
+local function seal_script(file: string, cwd: string?, held: Scratch): Sealing
   local at = file
   if cwd ~= nil and file:sub(1, 1) ~= "/" then at = cwd .. "/" .. file end
   local source, read_trouble = Fs.read(at)
@@ -672,7 +706,7 @@ local standard: verb.Io = { err = bare.err, run = run_here }
 
 --- [`verb.run`], with the directories it makes for a sealed database put
 --- in `held`.
-local function execute(argv: {string}, io: verb.Io?, held: mut {string}): integer
+local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
   local to = io or standard
   local complain = bare.complainer("sandbox", to.err)
   -- The word right after the verb is the relay's client, the command ssh's
@@ -731,7 +765,7 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
   if request.explain then
     local text, explain_why = explained(request.argv, {
       policy = policy, fds = request.fds, timeout_ns = Child.FOREVER, cwd = request.cwd, tailscale = machine_tailnet,
-      own_database = held[1] ~= nil,
+      own_database = held.dir ~= nil,
     })
     if text == nil then
       complain((explain_why:gsub("^child: layers: ", "", 1):gsub("^sandbox: ", "", 1)))
@@ -752,7 +786,7 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
   local result, started = run(request.argv, {
     policy = policy, fds = request.fds, timeout_ns = request.timeout_ns or Child.FOREVER, cwd = request.cwd,
     relay_log = "inherit", ends_with_parent = true, tailscale = machine_tailnet,
-    own_database = held[1] ~= nil,
+    own_database = held.dir ~= nil,
   })
   if result == nil then
     -- [`request_of`] gives the program a slot, or this process's own file.
@@ -779,11 +813,8 @@ end
 function verb.run(argv: {string}, io?: verb.Io): integer
   -- The directory a sealed database was written in, removed whatever the
   -- run's end.
-  local held: mut {string} = {}
-  local _ <close> = Defer.new(function()
-    local dir = held[1]
-    if dir ~= nil then local _, _ = Fs.remove_tree(dir) end
-  end)
+  local held: Scratch = {}
+  local _ <close> = Defer.new(function() remove_scratch(held) end)
   return execute(argv, io, held)
 end
 

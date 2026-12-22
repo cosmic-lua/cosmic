@@ -643,7 +643,8 @@ local record Options
   --- read the file too. A policy that grants the program to write a
   --- directory above, one its user reaches only as this process's user
   --- does, lets it move or open the file's directory, though never write
-  --- the file. No effect where the program runs as this process's
+  --- the file: a caller that removes the directory after the run does so by
+  --- a descriptor of it, as its path may name another by then. No effect where the program runs as this process's
   --- user.
   own_database?: boolean
   --- The IDs and privilege limits for this launch. Excludes `policy`. Child setup errors precede exec;
