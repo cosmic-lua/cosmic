@@ -28,10 +28,6 @@ local record Env
     "COSMIC_ZIG_CACHE_SEED"
     --- Where zig keeps its global cache.
     "COSMIC_ZIG_GLOBAL_CACHE"
-    --- The commit a perf run measures against.
-    "COSMIC_PERF_BASELINE_COMMIT"
-    --- The commit a perf run measures.
-    "COSMIC_PERF_CANDIDATE_COMMIT"
     --- The tree root, outright.
     "COSMIC_TREE"
     --- The count of boots.

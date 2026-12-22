@@ -116,8 +116,7 @@ end
   return root
 end
 
---- Runs this program with `words` in `root` and returns what it said. No cache another checkout shares answers it, so
---- a source of an earlier batch or run is compiled and tested again.
+--- Runs this program with `words` in `root` and returns what it said. No cache another checkout shares answers it.
 local function ran(root: string, words: {string}): string
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
@@ -131,7 +130,8 @@ local function ran(root: string, words: {string}): string
 end
 
 --- Times this program run with `words` in a [`program_project`] built and tested once, and holds that the last run
---- said `wanted`.
+--- said `wanted`. The project is seconds old, so a build reads its six sources again to find them as they were, which
+--- costs less than one run differs from the next.
 local function working(b: Bench.B, words: {string}, wanted: string)
   local root = program_project(b.dir)
   ran(root, { "test" })
@@ -161,14 +161,15 @@ local function bench_test_every_test_runs(b: Bench.B)
   working(b, { "test", "--all" }, "2 ran, 0 stood")
 end
 
---- Each run follows an edit of the leaf to a text no run before it had, so one test runs and one stands.
+--- Each run follows an edit of the leaf to a text no run before it had, so one test runs and one stands. The value is
+--- the clock's: every batch has the same path, whose build directory keeps the verdicts of the batches before it.
 local function bench_test_after_a_leaf_edit(b: Bench.B)
   local root = program_project(b.dir)
   ran(root, { "test" })
   local said = ""
   b.reset()
-  for i = 1, b.n do
-    write_leaf(root, i + 1)
+  for _ = 1, b.n do
+    write_leaf(root, Clock.now_ns())
     said = ran(root, { "test" })
   end
   assert(said:find("1 ran, 1 stood", 1, true) ~= nil, said)
@@ -208,15 +209,15 @@ local function history(root: string): History
 end
 
 --- A verb that builds, run in a project nothing moved in, adds one build to the history that read no source and
---- compiled no module; a verb that reads the store alone adds none. An edit of a leaf is then read, it and what rests
---- on it compiled, and the test that reaches it run while the other stands.
+--- compiled no module; a verb that reads the store alone adds none. An edit of a leaf's body is then read, and it alone
+--- compiled, since its declaration did not move; the test that reaches it runs and the other stands.
 local function test_a_build_reads_and_compiles_only_what_moved(tmp: string)
   local root = program_project(tmp)
   -- A source is taken by its times, not read, only once they are two seconds old, so this waits for that. The clock
   -- is read after the last write, whose times are no later.
   local written = Clock.now_ns()
   while Clock.now_ns() <= written + Clock.seconds(2) do
-    assert(Clock.sleep(written + Clock.seconds(2) - Clock.now_ns() + 1))
+    assert(Clock.sleep(math.max(1, written + Clock.seconds(2) - Clock.now_ns() + 1)))
   end
   ran(root, { "test" })
   local before = history(root)
@@ -244,7 +245,6 @@ local function test_a_build_reads_and_compiles_only_what_moved(tmp: string)
   local edited = history(root)
   assert(edited.builds == before.builds + 1 and edited.verdict == "PASS", "the edit's run is not one build")
   assert(edited.read == 1, "an edit of one source read " .. tostring(edited.read))
-  assert(edited.compiled > 0 and edited.compiled < program_modules and
-      edited.compiled + edited.cached == program_modules,
+  assert(edited.compiled == 1 and edited.cached == program_modules - 1,
     "an edit of the leaf compiled " .. tostring(edited.compiled) .. " modules and took " .. tostring(edited.cached))
 end

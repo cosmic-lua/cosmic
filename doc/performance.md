@@ -8,14 +8,14 @@ it keeps. Run it with no other build, test run or bench on the host.
 
 The benches of the tool itself, each a run of cosmic as a child:
 
-- [`cosmic/proc_tool_test.tl`]: the start of the tool, for an empty program
-  and for ones that load a module.
+- [`cosmic/proc_tool_test.tl`]: the start of the tool past its launcher, for
+  an empty program and for ones that load a module.
 - [`internal/build/tool_cost_tool_test.tl`]: `fix --check`, `docs`, `uses`,
   `sql`, `build --host` and `test` in a small project, `test` after an edit
   among them, and the start of a program `build --host` wrote.
 - [`internal/build/portable_cost_tool_test.tl`]: the build and the start of a
-  portable program, its launcher included. It needs a tool that carries
-  every core (`bin/zig build boot -Dboot-cores=all`).
+  portable program, and the start of the tool, launcher included. It needs
+  a tool that carries every core (`bin/zig build boot -Dboot-cores=all`).
 
 These time a warm file system cache. They run unsandboxed or start nothing
 that is held, so they say nothing of the sandbox's cost. The band is of the
@@ -26,8 +26,8 @@ its first result, and do not run it again until it says what was hoped for.
 
 What a build read and compiled is a count, not a time: the test of
 `internal/build/tool_cost_tool_test.tl` holds that a build nothing moved
-for reads and compiles nothing, and that an edit rebuilds only what rests
-on it.
+for reads and compiles nothing, and that an edit of one module's body
+compiles that module alone and runs only the test that reaches it.
 
 [`cosmic/proc_tool_test.tl`]: ../cosmic/proc_tool_test.tl
 [`internal/build/portable_cost_tool_test.tl`]: ../internal/build/portable_cost_tool_test.tl
