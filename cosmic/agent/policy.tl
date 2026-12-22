@@ -1430,8 +1430,9 @@ end
 --- sandbox started outlives the name: on Linux its root and pid namespace
 --- end with the run (and with the agent, by PR_SET_PDEATHSIG); on macOS
 --- the caller first ends what the run's mark finds
---- ([`Sandbox.end_marked`]), and lets go of nothing where that fails, and
---- Seatbelt holds the cap by the path, which a removed `.git` keeps.
+--- ([`Sandbox.end_marked`]), and does not call this where that fails, so
+--- the next run here takes aside what such a process made; Seatbelt holds
+--- the cap by the path, which a removed `.git` keeps.
 ---
 --- A repository below the working directory that was not there when the
 --- first live run here began, or is not the one that was

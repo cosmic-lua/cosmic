@@ -2694,8 +2694,8 @@ static int seatbelt_no_report (void) {
 
 /* Whether the process `pid` is one of `uid`'s, not this process, alive
  * (no zombie: a killed one stays listed until it is reaped), and held by
- * a profile that lets it read `marked` and not `unmarked`.
- * TODO: a marked command that executes a setuid program (sudo with a
+ * a profile that lets it read `marked` and not `unmarked`. */
+/* TODO: a marked command that executes a setuid program (sudo with a
  * cached ticket) keeps its profile under another effective user, which
  * this search passes over and this process could not signal: report one
  * whose real user (`pbsi_ruid`) is `uid`, as a failure. */
@@ -2712,6 +2712,7 @@ static bool seatbelt_marks (seatbelt_check_function check, pid_t pid, uid_t uid,
 /* Every pid there is, into `*pids` (a block of the guard's), and how
  * many; -1 and the errno where they cannot be listed. */
 static int seatbelt_all_pids (struct cosmic_guard *guard, pid_t **pids, int *error) {
+  errno = 0;
   int room = proc_listallpids(NULL, 0);
   if (room <= 0) {
     *error = errno != 0 ? errno : EIO;
@@ -2726,6 +2727,7 @@ static int seatbelt_all_pids (struct cosmic_guard *guard, pid_t **pids, int *err
     return -1;
   }
   guard->resource = block;
+  errno = 0;
   int count = proc_listallpids(block, (int)size);
   if (count < 0) {
     *error = errno != 0 ? errno : EIO;
@@ -2771,7 +2773,7 @@ COSMIC_SYSCALL(seatbelt_end_marked, 2) {
       if (kill(pids[i], SIGSTOP) == 0) pids[stopped++] = pids[i];
       else if (errno != ESRCH) refused = errno;
     }
-    if (refused != 0) return cosmic_fail(L, refused);
+    if (stopped == 0 && refused != 0) return cosmic_fail(L, refused);
     if (stopped == 0) {
       lua_pushinteger(L, ended);
       return 1;
@@ -2782,6 +2784,12 @@ COSMIC_SYSCALL(seatbelt_end_marked, 2) {
       if (!seatbelt_marks(check, pids[i], uid, marked, unmarked)) kill(pids[i], SIGCONT);
       else if (kill(pids[i], SIGKILL) == 0) ended++;
     }
+    /* Those stopped are killed first, so a refusal leaves none stopped. */
+    if (refused != 0) return cosmic_fail(L, refused);
+    /* A killed process is listed, and may still be marked, until it has
+     * gone: the next round gives it a moment. */
+    struct timespec pause = {0, 10 * 1000 * 1000};
+    nanosleep(&pause, NULL);
   }
   return cosmic_fail(L, EAGAIN);
 #else
