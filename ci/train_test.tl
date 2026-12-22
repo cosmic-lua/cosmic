@@ -841,6 +841,13 @@ local function test_a_searched_train_main_moved_past_is_built_again()
     assert(said:find("train/run-5-1 is built again: main moved", 1, true) == 1, said)
     assert(at(w.api, "POST actions/runs/3/rerun-failed-jobs") == nil, said)
   end
+  -- One whose run is still being cancelled for the search keeps it.
+  local w = search({ ["2 #2"] = true, ["3 #3"] = true }, 1)
+  train(w, { 1, 2, 3 }, "in_progress", "", 1)
+  failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no" })
+  w.git["merge-base --is-ancestor " .. MAIN .. " beef"] = "!"
+  local said = step(w)
+  assert(said:find("train/run-5-1 failed: its run is cancelled", 1, true) == 1, said)
 end
 
 --- Where no change is at fault, a first failure is run again, a second one halved; where main fails the
@@ -1569,6 +1576,16 @@ local function test_a_run_cancelled_for_its_search()
     local said = step(w)
     assert(said:find(says, 1, true) ~= nil, name .. ": " .. said)
   end
+end
+
+--- Where the search of a cancelled run never started, the jobs run again.
+local function test_a_cancelled_run_with_no_search_runs_again()
+  local w = search({}, 1)
+  train(w, { 1, 2, 3 }, "completed", "cancelled", 1)
+  w.get[SEARCH_RUN] = '{"workflow_runs":[]}'
+  w.git["log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ " .. ASKS] = "1969-12-31T23:40:00Z\n"
+  local said = step(w)
+  assert(said:find("its failed jobs run again", 1, true) ~= nil, said)
 end
 
 --- A search whose train is over ends with it, though two trains go: its run is cancelled and its branch deleted.

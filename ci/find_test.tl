@@ -41,9 +41,10 @@ local function test_what_failed_is_asked_of_one_native_leg()
     assert(Find.asked(run_of(said, {}), points(), false) == nil)
   end
   -- A leg that names a test another job failed too goes first; before the run ended, only such a one is asked.
-  local flaky = run_of({ ["linux-x86_64"] = { D }, ["linux-aarch64"] = { C }, ["linux-x86_64-checked-1of4"] = { C } }, {})
-  assert(assert(Find.asked(flaky, points(), true)).leg == "linux-aarch64")
-  assert(assert(Find.asked(flaky, points(), false)).leg == "linux-aarch64")
+  local flaky = run_of({ ["linux-x86_64"] = { D }, ["linux-aarch64"] = { "test: FAIL  a.b_test test_f: no", C }, ["linux-x86_64-checked-1of4"] = { C } }, {})
+  local early, late = assert(Find.asked(flaky, points(), true)), assert(Find.asked(flaky, points(), false))
+  assert(early.leg == "linux-aarch64" and table.concat(early.tests, "|") == "a.b_test test_c", table.concat(early.tests, "|"))
+  assert(late.leg == "linux-aarch64" and #late.tests == 2)
   assert(Find.asked(run_of({ ["linux-x86_64"] = { C }, ["linux-aarch64"] = { D }, ci = { C } }, {}), points(), true) == nil)
 end
 

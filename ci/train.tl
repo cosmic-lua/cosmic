@@ -1498,12 +1498,12 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     return { over = true, said = name .. " started no run of ci: " .. took_apart(c, name, members, nil, pulls, share, "", aboard) }
   end
   if run.status ~= "completed" then
-    -- It runs again, since its search named nobody.
-    if past and held == "" then return rebuilt() end
+    -- It runs again, since its search named nobody. A first attempt was cancelled for a search that goes on.
+    if past and held == "" and run.run_attempt > 1 then return rebuilt() end
     -- What two jobs failed will not pass in the others, so they need not end first.
     if run.run_attempt == 1 and #members > 1 and held == "" then
       local so_far = PrereleaseSweep.failed_messages(c.client, c.repository, run.id)
-      local search = searched(c, name, sha, members, so_far, true)
+      local search: Search = if next(so_far.messages) ~= nil then searched(c, name, sha, members, so_far, true) else { waiting = "" } end
       if search.waiting ~= "" or search.found ~= nil then
         cancelled(c, name, sha)
         return { over = false, said = if search.waiting ~= "" then search.waiting else name .. " failed: its run is cancelled" end }
@@ -1530,7 +1530,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   if failed.unbuilt then
     return { over = true, said = name .. " does not build: " .. took_apart(c, name, members, run, pulls, share, "", aboard) }
   end
-  -- A run that was cancelled for its search says too little by itself.
+  -- One cancelled for its search waits for that first.
   local final = run.run_attempt > 1 or fails_again(failed) or #finds(c, name) > 0
   local broken = false
   -- Suspects were taken apart where no search told them apart. One off was put off by a step that stopped before the branch went.
@@ -1543,10 +1543,10 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
         return { over = true, said = name .. " failed: " .. left_out(c, name, members, pulls, failed, found, by) }
       end
       broken = found.main
-      -- No change is at fault, so it may be a flake after all.
-      -- Main alone is held to what a whole run failed.
-      final = run.run_attempt > 1 or broken and run.conclusion ~= "cancelled"
     end
+    -- No change is at fault, so it may be a flake after all. A run that was cancelled for the search said too little:
+    -- main alone is held to what a whole run failed.
+    final = run.run_attempt > 1 or run.conclusion ~= "cancelled" and (broken or found == nil)
     if past and held == "" then return rebuilt() end
   end
   if not final and ran_again(c, run) then

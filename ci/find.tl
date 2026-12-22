@@ -49,9 +49,6 @@ local MOST <const> = 10
 --- The most points: what a train holds, with room.
 local MOST_POINTS <const> = 40
 
---- What the gate says of a test, which it only repeats.
-local NOTHING <const>: {string} = {}
-
 --- The tests that `said`, what a failed job said, names, each as `module name`, up to `most` of them.
 local function named_in(said: {string}, most: integer): {string}
   local found: mut {string} = {}
@@ -69,33 +66,38 @@ local function named_in(said: {string}, most: integer): {string}
   return found
 end
 
---- The tests that two jobs or more of a run that `failed` name, but for the gate.
+--- The tests that two jobs or more of a run that `failed` name. The gate, which joins the others, is none.
 local function shared(failed: PrereleaseSweep.Failed): {string:boolean}
   local seen, twice: mut {string:boolean}, mut {string:boolean} = {}, {}
   for _, job in ipairs(failed.jobs) do
-    for _, test in ipairs(if job.name == "ci" then NOTHING else named_in(job.said, MOST) end) do
-      if seen[test] == true then twice[test] = true end
-      seen[test] = true
+    if job.name ~= "ci" then
+      for _, test in ipairs(named_in(job.said, MOST)) do
+        if seen[test] == true then twice[test] = true end
+        seen[test] = true
+      end
     end
   end
   return twice
 end
 
 --- What to ask of a run that `failed`, at `points`; nil where no native
---- suite named a test that failed, or, where `agreed`, none that another job
---- failed too. A leg that names such a one is asked before the others.
+--- suite named a test that failed. A leg that names one another job failed too
+--- is asked before the others. Where `agreed`, only such tests are asked about.
 function Find.asked(failed: PrereleaseSweep.Failed, points: {Find.Point}, agreed: boolean): Find.Asked?
   local twice = shared(failed)
   local other: Find.Asked? = nil
   for _, leg in ipairs(LEGS) do
     for _, job in ipairs(failed.jobs) do
       if job.name == leg then
-        local tests = named_in(job.said, MOST)
-        local asked: Find.Asked = { leg = leg, tests = tests, points = points }
-        for _, test in ipairs(tests) do
-          if twice[test] == true then return asked end
+        local all = named_in(job.said, MOST)
+        local both: mut {string} = {}
+        for _, test in ipairs(all) do
+          if twice[test] == true then both[#both + 1] = test end
         end
-        if other == nil and #tests > 0 then other = asked end
+        if #both > 0 then
+          return { leg = leg, tests = if agreed then both else all end, points = points }
+        end
+        if other == nil and #all > 0 then other = { leg = leg, tests = all, points = points } end
       end
     end
   end

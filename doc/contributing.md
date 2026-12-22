@@ -304,7 +304,7 @@ its log's last lines for how many tests ran: one that needs what macOS lacks doe
 not run, and the run is green.
 
 a train tests each change with the others in it, so it can fail where each
-change passed alone. every job runs, and a suite runs every
+change passed alone. every job runs, unless two failed the same test, and a suite runs every
 test, so one run names most failures. but where the compiler refuses a
 file of the tree, each job ends at its boot, in minutes, and names the file. where tests failed,
 they alone run again on each change of the train, in some 5 minutes, and the first one they
