@@ -35,11 +35,11 @@ local PLANTS <const> = [[use POSIX;
 my ($pid, $git) = @ARGV;
 if (fork) { select(undef, undef, undef, 0.02) until -s $pid; exit }
 POSIX::setsid(); close STDIN; close STDOUT; close STDERR;
-my $end = time + 120;
+my $end = time + 60;
 while (time < $end) {
   mkdir "$git.new"; mkdir "$git.new/hooks";
   if (rename("$git.new", $git) && !-e $pid) { open F, '>', "$pid.new"; print F $$; close F; rename "$pid.new", $pid }
-  select(undef, undef, undef, 0.002);
+  select(undef, undef, undef, 0.0002);
 }
 ]]
 
@@ -59,8 +59,9 @@ local function gone(pidfile: string, err: string)
 end
 
 --- Runs an ask with `args` in `base`'s work directory, its home there too,
---- against `replies`; where there are no more of them, the run is killed.
-local function ask(base: string, args: {string}, replies: {Json.Value}): Child.Result
+--- against `replies`; with `killed`, the request after the last of them
+--- kills the run.
+local function ask(base: string, args: {string}, replies: {Json.Value}, killed?: boolean): Child.Result
   local work, home = base .. "/work", base .. "/home"
   for _, dir in ipairs({ work, home }) do
     assert(Fs.mkdirs(dir))
@@ -81,7 +82,7 @@ local function ask(base: string, args: {string}, replies: {Json.Value}): Child.R
     asked = asked + 1
     local reply = replies[asked]
     if reply == nil then
-      assert(sys.kill(assert(running).pid, sys.SIGKILL))
+      if killed == true then assert(sys.kill(assert(running).pid, sys.SIGKILL)) end
       return { status = 500, body = "no more replies" }
     end
     return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
@@ -155,7 +156,7 @@ end
 local function test_the_next_run_ends_what_a_killed_run_left(tmp: string)
   SeatbeltFixture.macos_only("a command")
   local base = assert(Fs.absolute(tmp))
-  local killed = ask(base, { "--sandbox", "write", "--commands" }, { planting(base) })
+  local killed = ask(base, { "--sandbox", "write", "--commands" }, { planting(base) }, true)
   assert(killed.signal == sys.SIGKILL, killed.stderr or "")
   local pidfile = base .. "/work/left.pid"
   local left = assert(math.tointeger(tonumber(assert(Fs.read(pidfile)))))
@@ -165,5 +166,7 @@ local function test_the_next_run_ends_what_a_killed_run_left(tmp: string)
   local err = result.stderr or ""
   gone(pidfile, err)
   assert(result.code == 0 and err:find("an earlier run left running", 1, true) ~= nil, err)
+  -- One ended only at this run's end makes a repository after this run began, which is told as this run's own.
+  assert(err:find("a command made or changed", 1, true) == nil, "it was not ended first: " .. err)
   assert(not assert(Fs.status(base .. "/work/new/.git")).exists, "the killed run's repository is there: " .. err)
 end
