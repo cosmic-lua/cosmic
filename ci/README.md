@@ -442,8 +442,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   But where the compiler refuses a file of the tree, each job that builds ends
   at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the train is taken
   apart after that one run. Any other failure has its failed
-  jobs run again once, but where each of them names a test that another failed
-  too, as a flake seldom hits two machines.
+  jobs run again once, as it may be a flake. A flake seldom hits two machines,
+  so where every test that failed did so in two jobs, the first failure counts.
   At most two trains go at once ([`ci/train.tl`]). Where one failed, the pull requests
   that were not on it ride one train, and a half of its own another, on top of
   that one; with no other to land, both halves go, each on main.

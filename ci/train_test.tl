@@ -632,9 +632,9 @@ local function test_one_pushed_to_since_is_no_suspect()
   end
 end
 
---- Where each failed job names a test that another failed too, none runs
+--- Where another job failed each test that one did, none runs
 --- again: a train is taken apart at once, and a lone pull request waits for main
---- alone. The gate's word, what is no test and one job's word alone are no such proof.
+--- alone. The gate's word, what is no test and what one job alone says are no such proof.
 local function test_a_test_two_jobs_fail_is_not_run_again()
   local c <const> = "test: FAIL  a.b_test test_c: no"
   local late <const> = "test: FAIL  a.b_test test_c: after 12 ms"
@@ -647,7 +647,11 @@ local function test_a_test_two_jobs_fail_is_not_run_again()
   end
   local cases: {Case} = {
     { says = { c }, others = { ["linux-aarch64"] = { late } }, again = false },
-    { says = { c }, others = { ["linux-x86_64-checked-2of4"] = { "test: FAIL  a.d_test test_e: no", c } }, again = false },
+    { says = { c }, others = { ["linux-x86_64-checked-2of4"] = { late } }, again = false },
+    { says = { c, "test: FAIL  a.d_test test_e: no" }, others = { ["linux-aarch64"] = { c }, ["alpine-x86_64"] = { "test: FAIL  a.d_test test_e: no" } }, again = false },
+    -- A flake of one job alone would hide it too.
+    { says = { c }, others = { ["linux-aarch64"] = { "test: FAIL  a.d_test test_e: no", c } }, again = true },
+    { says = { c }, others = { ["linux-aarch64"] = { "error: no", c } }, again = true },
     { says = { c }, others = { ["linux-aarch64"] = { "test: FAIL  a.b_test test_cc: no" } }, again = true },
     { says = { c }, others = { ["linux-aarch64"] = { "test: FAIL  a.d_test test_c: no" } }, again = true },
     { says = { c }, others = { ci = { c } }, again = true },

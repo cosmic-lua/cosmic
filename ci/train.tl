@@ -28,11 +28,11 @@
 ---   requests are suspects no more;
 --- - one whose run is going is left to it;
 --- - one whose run failed for the first time has its failed jobs run again,
----   but for one that would fail again. A file the compiler refused has the train
+---   but for one that most likely fails again. A file the compiler refused has the train
 ---   taken apart at once, since the same tree is refused again, and main, which
 ---   passed, holds none. A break that keeps the boot's own code from loading says
----   no such thing, and is run again. Where each failed job names a test that
----   another failed too, the first failure counts as the second;
+---   no such thing, and is run again. Where another job failed each
+---   test that one did, the first failure counts as the second;
 --- - one that passed moves main (never forced: git refuses it where main
 ---   moved), unless one of its pull requests was closed, pushed to or
 ---   made a draft since: then the train is dropped, and built again;
@@ -1101,32 +1101,32 @@ local function answered(job: PrereleaseSweep.FailedJob): boolean
   return #tests_of(job) > 0
 end
 
---- Whether the jobs `failed` would most likely fail again: each but the gate names a test that
---- another, on a machine of its own, failed too. A job that names none of those may have met a flake
---- or lost its runner, which would hide that main fails the rest as well ([`fault_of`]).
+--- Whether the jobs `failed` would most likely fail again: each but the gate failed in tests alone, all of which
+--- another, on a machine of its own, failed too. Whatever one job alone says, or a job that says nothing, may be a
+--- flake or a lost runner, which would hide that main fails the rest as well ([`fault_of`]).
 local function fails_again(failed: PrereleaseSweep.Failed): boolean
   local jobs_of: mut {string:integer} = {}
-  local each_names: mut {{string:boolean}} = {}
+  local found: mut {{string:boolean}} = {}
   for _, job in ipairs(failed.jobs) do
     if job.name ~= GATE then
       local tests: mut {string:boolean} = {}
       for _, line in ipairs(tests_of(job)) do
-        if line:find("^test: FAIL  %S+ test_") ~= nil then tests[test_named(line)] = true end
+        if line:find("^test: FAIL  %S+ test_") == nil then return false end
+        tests[test_named(line)] = true
       end
+      if next(tests) == nil then return false end
       for test in pairs(tests) do
         jobs_of[test] = (jobs_of[test] or 0) + 1
       end
-      each_names[#each_names + 1] = tests
+      found[#found + 1] = tests
     end
   end
-  for _, tests in ipairs(each_names) do
-    local shared = false
+  for _, tests in ipairs(found) do
     for test in pairs(tests) do
-      shared = shared or (jobs_of[test] or 0) > 1
+      if jobs_of[test] == 1 then return false end
     end
-    if not shared then return false end
   end
-  return #each_names > 0
+  return #found > 0
 end
 
 --- Whose fault a failure is.
