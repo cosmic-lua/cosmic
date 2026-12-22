@@ -154,8 +154,8 @@ local function test_a_pin_is_held_to_with_or_without_a_chain()
 end
 
 --- Dials 127.0.0.1 named twice as `localhost` over TLS, trusting `ca`,
---- where the server drops the first `dropped` connections as their hello
---- comes and presents `pair` on the rest: the dial's failure, "" for
+--- where the server closes the first `dropped` connections before it
+--- answers and presents `pair` on the rest: the dial's failure, "" for
 --- none, and the connections the server took.
 local function dialed_twice(dropped: integer, pair: Tls.Pair, client: Tls.Client): string, integer, integer
   local taken, port = 0, 0

@@ -570,7 +570,7 @@ local class SocketConn is Duplex
         local trouble = if stop == tls.ENDED then "tls: the peer left during the handshake" else why end
         self.read_failure = trouble
         self.write_failure = trouble
-        self.unanswered = stop == tls.ENDED or dropped == true
+        self.unanswered = dropped
         return false, trouble
       end
       local ready, waiting = self:pumped(stop, deadline)

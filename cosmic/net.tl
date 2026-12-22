@@ -1437,8 +1437,11 @@ local class Untried
   end
 
   --- Puts `addresses`, taken before and not known to fail, back before
-  --- the rest.
+  --- the rest, the first one's family next.
   function restore(self, addresses: {string})
+    local first = addresses[1]
+    if first == nil then return end
+    self.six_next = first:find(":", 1, true) ~= nil
     for i = #addresses, 1, -1 do
       local address = Array.at(addresses, i)
       table.insert(if address:find(":", 1, true) ~= nil then self.six else self.four end, 1, address)
@@ -1446,10 +1449,9 @@ local class Untried
   end
 end
 
---- `addresses`, one or more, none of them tried, the first one's family
---- first.
+--- `addresses`, none of them tried, the first one's family first.
 local function untried(addresses: {string}): Untried
-  local all: Untried = { four = {}, six = {}, six_next = Array.at(addresses, 1):find(":", 1, true) ~= nil }
+  local all: Untried = { four = {}, six = {}, six_next = false }
   all:restore(addresses)
   return all
 end
@@ -1471,12 +1473,12 @@ local class Racing
 end
 
 --- What a race to connect made: the socket and the address it reached,
---- or why there is none and the kind of failure, "timeout", "cancelled" or
---- "other".
+--- or the kind of failure, "timeout", "cancelled" or "other"; and why, "" for
+--- nothing: of a socket, why the addresses tried and passed over failed.
 local record Raced
   socket?: raw_socket.Socket
   host?: string
-  trouble?: string
+  trouble: string
   kind?: Failure.Kind
 end
 
@@ -1582,7 +1584,7 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
           local socket = assert(table.remove(racing.sockets, won))
           local host = assert(table.remove(racing.hosts, won))
           left:restore(racing.hosts)
-          return { socket = socket, host = host }
+          return { socket = socket, host = host, trouble = lost() }
         end
       end
     end
@@ -1642,14 +1644,14 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
     left = untried(listed)
   end
   local client = opts.tls
-  -- Why the handshake at each address that lost one failed.
+  -- Why the addresses tried failed.
   local lost: mut {string} = {}
   local alone = left:count() == 1
   while true do
     local raced = race(left, port, deadline, opts.attempt_delay_ns or ATTEMPT_DELAY_NS)
     local socket = raced.socket
     if socket == nil then
-      lost[#lost + 1] = assert(raced.trouble)
+      lost[#lost + 1] = raced.trouble
       local text = where .. ": " .. table.concat(lost, "; ")
       if raced.kind == "timeout" then return nil, Failure.timeout(text) end
       if raced.kind == "cancelled" then return nil, Failure.cancelled(text) end
@@ -1663,6 +1665,7 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
     local _, _ = conn:close()
     local failure = Failure.of_words(why)
     if alone then return nil, Failure.within(failure, where) end
+    if raced.trouble ~= "" then lost[#lost + 1] = raced.trouble end
     local reached = assert(raced.host)
     -- What a peer said of itself, a certificate that does not verify
     -- above all, is the host's answer, and no other address is asked for a
@@ -1687,12 +1690,13 @@ end
 --- had 2 seconds, and takes its place.
 --- With `opts.tls` the connection that won is secured, as
 --- [`Net.connect`]'s is, against `opts.server_name` or `host`. Where the
---- server closes or resets it in the handshake, or does not answer, and
---- the time for connecting is not over, the addresses not yet known to
---- fail are raced as before; a handshake that fails in any other way, a
---- certificate that does not verify among them, ends the dial. The lookup is waited for whole (no
---- Resolution Delay), and the families are ordered from the resolver's
---- first address, which the resolver sorts as RFC 6724 has it.
+--- server closes or resets it in the handshake, or `opts.timeout_ns`
+--- ends the handshake with `opts.connect_ns` not over, the addresses not
+--- yet known to fail are raced in turn; a handshake that fails in any
+--- other way, a certificate that does not verify above all, ends the
+--- dial. The lookup is waited for whole (no Resolution Delay), and the
+--- families are ordered from the resolver's first address, which the
+--- resolver sorts as RFC 6724 has it.
 ---
 --- It fails with a [`Failure`] whose message starts with `host:port`:
 --- of kind "timeout" once `opts.timeout_ns` passes, "cancelled" in a
