@@ -1414,7 +1414,12 @@ fn analyze(
         // The tree's own file, so a finding names it: a file argument's
         // key is its path under the build root and its contents, the same
         // from every checkout, where a compile's is its absolute path.
-        run.addFileArg2(b.path(b.fmt("core/{s}", .{file})), .{});
+        const path = b.fmt("core/{s}", .{file});
+        run.addFileArg2(b.path(path), .{});
+        // The tree's headers it includes are inputs too: an include
+        // directory's key is its path, not what it holds. closureChecks
+        // holds the list to what the compiler reads.
+        for (sources.own.closure(path).files) |included| run.addFileInput(b.path(included));
         step.dependOn(&run.step);
     }
     closureChecks(b, step, sources);
@@ -2309,11 +2314,12 @@ fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const std
 
 /// A step that runs the zig that runs this build with `words`, keyed by
 /// [`bin/zig.pin`] and not by zig's path: `b.graph.zig_exe` as an argument
-/// would run the step again for the same cache with zig kept elsewhere. `sh` finds zig in the environment
-/// (internal/build/zig.tl's `build_environment`), which is no part of a
-/// key; the pin's hash is its `$0`, which it reads only to name itself.
-/// Any `COSMIC_ZIG` has the pin's key too, so a zig rebuilt under the
-/// pinned version needs a cache of its own (`COSMIC_ZIG_CACHE`).
+/// would run the step again for the same cache with zig kept elsewhere.
+/// `sh` finds zig in the environment (internal/build/zig.tl's
+/// `build_environment`), which is no part of a key; the pin's hash is its
+/// `$0`, which it reads only to name itself. A zig rebuilt under the pinned
+/// version (`COSMIC_ZIG`) or another zig library (`ZIG_LIB_DIR`) has the
+/// pin's key too, so it needs a cache of its own (`COSMIC_ZIG_CACHE`).
 fn zigCommand(b: *std.Build, words: []const []const u8) *std.Build.Step.Run {
     const run = b.addSystemCommand(&.{
         "/bin/sh",

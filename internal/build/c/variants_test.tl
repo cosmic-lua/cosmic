@@ -65,14 +65,14 @@ local function test_a_host_only_checked_boot_waits_for_the_hosts_core_alone()
 end
 
 --- A step keyed by zig's absolute path runs again where zig is kept elsewhere: the vendored libraries' LTO is over a
---- minute. Only the closure check, which runs on every build, names the path.
+--- minute. Only the closure check, which is never cached, names the path.
 local function test_no_cached_step_is_keyed_by_zigs_path()
   local source = assert(Fs.read("build.zig"))
-  local commands: mut {string} = {}
-  for words in source:gmatch("addSystemCommand%(&%.{ b%.graph%.zig_exe, ([^}]*) }") do
-    commands[#commands + 1] = words
+  local named: mut {string} = {}
+  for line in source:gmatch("[^\n]+") do
+    if line:find("zig_exe", 1, true) and not line:match("^%s*//") then named[#named + 1] = line end
   end
-  assert(table.concat(commands, "; ") == '"cc", "-MM"', table.concat(commands, "; "))
+  assert(#named == 1 and Array.at(named, 1):find('"cc", "-MM"', 1, true) ~= nil, table.concat(named, "\n"))
   local link = assert(source:match("\nfn vendorLinked%((.-)\n}\n"))
   assert(link:find('zigCommand(b, &.{ "ld.lld"', 1, true), "the vendored link does not go through zigCommand")
   local command = assert(source:match("\nfn zigCommand%((.-)\n}\n"))
@@ -89,6 +89,15 @@ local function test_the_analyzer_reads_for_a_shipped_target()
   local body = assert(source:match("\nfn analyze%((.-)\n}\n"))
   assert(body:find('"-target"', 1, true) and body:find("hostTarget", 1, true),
     "build.zig's analyze names no shipped target")
+end
+
+--- The analyzer's steps are cached, and an include directory's key is its path: without the headers as inputs, one
+--- broken by an edit to a header stood as passed.
+local function test_the_analyzer_is_keyed_by_the_headers_it_reads()
+  local source = assert(Fs.read("build.zig"))
+  local body = assert(source:match("\nfn analyze%((.-)\n}\n"))
+  assert(body:find("for (sources.own.closure(path).files) |included| run.addFileInput(b.path(included));", 1, true),
+    "build.zig's analyze declares no headers")
 end
 
 local function test_the_analyzed_files_are_build_zigs()

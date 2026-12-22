@@ -599,7 +599,11 @@ local function test_a_stale_sanitized_tool_refuses_rather_than_rebuild(tmp: stri
     return tostring(reboot.stale_exit(argv, true, tmp, seen))
   end)
   assert(code == "3", code .. " " .. said)
+  -- The boot of the running tool's own kind.
+  local prefix, _ = artifact.trusted_prefix()
+  local host_only = prefix ~= nil and artifact.host_only(prefix)
   assert(said:find("run bin/zig build sanitized", 1, true), said)
+  assert((said:find("run bin/zig build sanitized -Dboot-cores=all", 1, true) == nil) == host_only, said)
   local written, _ = Fs.status(paths.resolve(tmp).tool)
   assert(written == nil or not written.exists, "the refusal wrote the shared tool")
   assert(reboot.every_core_into({ "test" }, seen, {}) == nil, "a sanitized tool booted every core")
