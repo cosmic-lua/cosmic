@@ -72,6 +72,9 @@
 ---     }
 ---     assert(Web.serve(app, { listening = { assert(node:listen_service("svc:wiki", 80)) } }))
 ---
+--- [`Node.listen_funnel`] takes connections of the public internet,
+--- through Tailscale Funnel.
+---
 --- One node hosts several: a listener for each goes in `listening`, one
 --- [`Node.certs`] with `domains` certifies each name, and
 --- [`Web.tailnet`] with the node gives a caller the capabilities granted
@@ -89,9 +92,6 @@
 -- the key expired and the register does not (the poll then ends at each
 -- map, in backoff); waits on the interop test (todo
 -- http-tailnet-interop-headscale).
--- TODO: TSMP, the messages Tailscale sends inside the tunnel (the pong
--- of `tailscale ping --tsmp`, a reject telling a peer a connection was
--- refused): a TSMP packet is dropped; waits on a peer that relies on them.
 -- TODO: Go's other c2n requests (/update, /debug/..., /logtail/flush,
 -- /posture/identity, ...), which are answered 400; waits on a control
 -- that relies on one.
@@ -112,6 +112,7 @@ local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Ingress = require("cosmic.tailnet.ingress")
 local Ip = require("internal.cosmic.ip")
 local Json = require("cosmic.json")
 local type Key = require("cosmic.key")
@@ -123,11 +124,13 @@ local Netstack = require("cosmic.netstack")
 local NodeFilter = require("cosmic.tailnet.node_filter")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
+local Rand = require("cosmic.rand")
 local Store = require("cosmic.tailnet.store")
 local type Stream = require("cosmic.stream")
 local TailKey = require("cosmic.tailnet.key")
 local TsNode = require("cosmic.tailscale.node")
 local Time = require("cosmic.time")
+local Tsmp = require("cosmic.tailnet.tsmp")
 local type Tailscale = require("cosmic.tailscale")
 local type WebTailnet = require("cosmic.web.tailnet")
 local Wireguard = require("cosmic.tailnet.wireguard")
@@ -143,6 +146,8 @@ local DISABLE_HYBRID <const> = "https://tailscale.com/cap/disable-hybrid-handsha
 --- failure, at first and at most, doubling between.
 local RETRY_FIRST_NS <const> = Clock.seconds(1)
 local RETRY_MOST_NS <const> = Clock.seconds(60)
+--- How long a TSMP ping waits for its pong, where the caller does not say.
+local TSMP_PING_NS <const> = Clock.seconds(5)
 --- How long the map poll's login waits on control, before a person.
 local LOGIN_WAIT_NS <const> = Clock.seconds(30)
 --- How long one followup waits on a person by default ([`Options.followup_ns`]).
@@ -288,13 +293,37 @@ local record Options
   --- a stand-in.
   control?: function(Control.Options): (Control.Client) | (nil, Failure)
 end
+--- Which ping [`Node.ping`] sends, named as [`cosmic.tailscale`]'s.
+local enum PingKind
+  --- A disco message, outside the tunnel, over each path to the peer.
+  "disco"
+  --- A TSMP message inside the tunnel, which the peer's Tailscale
+  --- answers, not its stack: its pong shows that WireGuard works between
+  --- the two.
+  "TSMP"
+end
+
+--- A TSMP ping out.
+local record TsmpAsked
+  --- The bytes of the address pinged, where the pong must come from.
+  address: string
+  --- When it went, on the monotonic clock.
+  at: integer
+  --- Wakes the caller.
+  notifier: Poll.Notifier
+  --- The round trip, once the pong came.
+  mut latency_ns?: integer
+end
+
 --- What [`Node.ping`] found, shaped as [`cosmic.tailscale`]'s ping.
 local record Ping
   --- The round trip, in nanoseconds.
   latency_ns: integer
-  --- The address the pong came from, where it came directly.
+  --- The address the pong came from, where it came directly; nil for a
+  --- TSMP ping, whose path the pong does not say.
   endpoint?: string
-  --- The code of the DERP region that carried it, where one did.
+  --- The code of the DERP region that carried it, where one did; nil for
+  --- a TSMP ping.
   derp_region?: string
 end
 
@@ -383,6 +412,12 @@ local function services_json(services: {string: {integer: boolean}}): string, st
   return text, Hash.hex_sha256(text .. "\n")
 end
 
+--- Whether the address `bytes` is one of Tailscale's, as Go's
+--- IsTailscaleIP says.
+local function tailscale_address(bytes: string): boolean
+  return (Ip.contains(TAILSCALE_V4, bytes) and not Ip.contains(CHROMEOS_VM, bytes)) or Ip.contains(TAILSCALE_V6, bytes)
+end
+
 --- The prefixes WireGuard routes to `p`: its addresses, and each single
 --- Tailscale address of its AllowedIPs (a service it hosts).
 local function routable(p: ControlMap.Node): {string}
@@ -395,8 +430,7 @@ local function routable(p: ControlMap.Node): {string}
   for _, prefix in ipairs(p.allowed_ips) do
     local parsed = Ip.prefix(prefix)
     if parsed ~= nil and seen[prefix] == nil and parsed.bits == #parsed.bytes * 8 and
-        ((Ip.contains(TAILSCALE_V4, parsed.bytes) and not Ip.contains(CHROMEOS_VM, parsed.bytes)) or
-            Ip.contains(TAILSCALE_V6, parsed.bytes)) then
+        tailscale_address(parsed.bytes) then
       out[#out + 1] = prefix
       seen[prefix] = true
     end
@@ -495,8 +529,11 @@ local class Listener is Net.Acceptor
   options?: Netstack.ListenOptions
   --- Internal: the stack's listener, once the node is up.
   mut inner?: Netstack.Listener
-  --- Internal: why the stack refused to listen, if it did.
+  --- Internal: why it can take no connection, ever.
   mut failure?: Failure
+  --- Internal: why the stack refused to listen at a service's addresses,
+  --- where it did: the node tries again, and `accept` waits.
+  mut refused?: Failure
   --- Internal: whether it still listens.
   mut open: boolean
 
@@ -511,7 +548,7 @@ local class Listener is Net.Acceptor
       self.inner = nil
       local _, _ = inner:close()
     end
-    self.failure = nil
+    self.failure, self.refused = nil, nil
     if addresses ~= nil and #addresses == 0 then return end
     local o = self.options
     if addresses ~= nil then
@@ -520,7 +557,7 @@ local class Listener is Net.Acceptor
     end
     local made, why = stack:listen(self.port, o)
     if made == nil then
-      self.failure = why
+      if addresses ~= nil then self.refused = why else self.failure = why end
       return
     end
     self.inner = made
@@ -651,6 +688,18 @@ local class Node is WebTailnet.Node
   --- Internal: the disco key of each peer set, by node key: a new one
   --- means the peer restarted.
   discos: mut {string: string}
+  --- Internal: the listeners of [`listen_funnel`], by port.
+  by_port: mut {integer: Ingress.Listener}
+  --- Internal: the address of each listener of [`listen_funnel`], while a
+  --- connection names it.
+  funnel_addresses: mut {Net.Address: boolean}
+  --- Internal: what listens for Tailscale's ingress servers, while one of
+  --- `by_port` may take connections.
+  mut peerapi?: Netstack.Listener
+  --- Internal: how many requests to it are being read.
+  mut peerapi_reads: integer
+  --- Internal: the TSMP pings out, by their data.
+  tsmp_asked: mut {string: TsmpAsked}
   --- Internal: the nodes by the bytes of each address, self included.
   mut by_address: {string: ControlMap.Node}
   --- Internal: the DERP map last given the socket, as JSON.
@@ -719,6 +768,20 @@ local class Node is WebTailnet.Node
     if self.home_derp > 0 then out["NetInfo"] = { PreferredDERP = self.home_derp } end
     local _, hash = services_json(self:advertised())
     if hash ~= "" then out["ServicesHash"] = hash end
+    local peerapi = self.peerapi
+    if peerapi ~= nil then
+      out["IngressEnabled"] = true
+      local listed: mut {Json.Value} = {}
+      for _, v in ipairs(Json.array_of(out["Services"]) or {}) do
+        listed[#listed + 1] = v
+      end
+      for length, proto in pairs({ [4] = "peerapi4", [16] = "peerapi6" }) do
+        if self:own_address(length) ~= nil then
+          listed[#listed + 1] = { Proto = proto, Port = peerapi.port }
+        end
+      end
+      out["Services"] = listed
+    end
     return out
   end
 
@@ -1242,9 +1305,64 @@ local class Node is WebTailnet.Node
   --- matched to the peer's AllowedIPs.
   function inbound(self, packet: string)
     local header = Packet.parse(packet)
-    if header == nil or not NodeFilter.allows_in(self.filter, header) then return end
+    if header == nil then return end
+    -- Before the filter, as in Go: no rule names Tailscale's own messages.
+    if header.protocol == Tsmp.PROTOCOL then
+      self:on_tsmp(header)
+      return
+    end
+    local allowed: boolean
+    if self:for_peerapi(header) then
+      allowed = self:is_ingress(header.source)
+    else
+      allowed = NodeFilter.allows_in(self.filter, header)
+    end
+    if not allowed then return end
     local stack = self.stack
     if stack ~= nil then stack:input(packet, header) end
+  end
+
+  --- Internal: whether `header` is of a segment that opens a connection
+  --- to the node's peerapi. An ingress server's comes in whatever the
+  --- filter's rules say, and no other peer's does, so that none can fill
+  --- the listener's backlog; Go lets in any peer, to refuse its request.
+  function for_peerapi(self, header: Packet.Header): boolean
+    local peerapi = self.peerapi
+    if peerapi == nil or header.protocol ~= Packet.TCP or header.last - header.first < 13 then
+      return false
+    end
+    -- SYN without ACK. The rest rides on a connection, which may be one
+    -- the node itself made from this port.
+    if header.packet:byte(header.first + 13)! & 0x12 ~= 0x02 then return false end
+    return string.unpack(">I2", header.packet, header.first + 2) == peerapi.port and
+      self:own_address(#header.destination) == header.destination
+  end
+
+  --- Internal: whether the policy makes the peer at `source`, an
+  --- address's bytes, an ingress server for this node.
+  function is_ingress(self, source: string): boolean
+    local here = self:own_address(#source)
+    return here ~= nil and NodeFilter.caps(self.filter, source, here)[Ingress.CAPABILITY] ~= nil
+  end
+
+  --- Internal: a TSMP message a peer sent: a ping is answered, and a
+  --- pong wakes the ping it answers.
+  function on_tsmp(self, header: Packet.Header)
+    local message = Tsmp.parse(Packet.payload(header))
+    if message == nil then return end
+    if message.kind == "ping" then
+      local device = self.device
+      if device ~= nil then
+        local peerapi = self.peerapi
+        local pong = Tsmp.pong(message.data, if peerapi ~= nil then peerapi.port else 0 end)
+        local _ = device:send(Packet.ip(header.destination, header.source, Tsmp.PROTOCOL, pong))
+      end
+      return
+    end
+    local asked = self.tsmp_asked[message.data]
+    if asked == nil or asked.latency_ns ~= nil or asked.address ~= header.source then return end
+    asked.latency_ns = Clock.monotonic_ns() - asked.at
+    asked.notifier:notify_all()
   end
 
   --- Internal: has `listener` listen on `stack`, and notes the addresses
@@ -1269,15 +1387,108 @@ local class Node is WebTailnet.Node
       local sorted: mut {string} = { table.unpack(addresses) }
       table.sort(sorted)
       local at = table.concat(sorted, ",")
-      if at == listener.bound_at and listener.failure == nil then return end
+      local before = listener.refused
+      if at == listener.bound_at and listener.failure == nil and before == nil then return end
       listener.bound_at = at
       listener:bind(stack, addresses)
+      local refused = listener.refused
+      if refused ~= nil and (before == nil or before.message ~= refused.message) then
+        self.log(("%s at port %d: %s: trying again as the addresses change"):format(name, listener.port, refused.message))
+      end
     end
     local inner = listener.inner
     if inner ~= nil then
       for _, address in ipairs(inner.all) do
         self.owned[address] = true
       end
+    end
+  end
+
+  --- Internal: has each open listener listen on `stack`. One the stack
+  --- refused is tried again once the rest have moved, as two services may
+  --- trade addresses in one map.
+  function bind_all(self, stack: Netstack.Stack)
+    for listener in pairs(self.listeners) do
+      self:bind(listener, stack)
+    end
+    self:bind_refused(stack)
+  end
+
+  --- Internal: judges each Funnel listener by the last map, and has the
+  --- peerapi listen while one may take connections, telling control as
+  --- that changes.
+  function check_funnels(self)
+    local map, stack = self.map, self.stack
+    if map == nil or stack == nil then return end
+    local wanted = false
+    for port, listener in pairs(self.by_port) do
+      local ok, why = Ingress.access(map.self.cap_map, port)
+      if ok ~= nil and self:cert_domains()[1] == nil then
+        why = Failure.new("tailnet: Funnel needs a ts.net name for the node, and control gives it none")
+      end
+      listener.failure = why
+      if why == nil then wanted = true end
+      listener.waiters:wake()
+    end
+    local peerapi = self.peerapi
+    if wanted and peerapi == nil then
+      self:open_peerapi(stack)
+    elseif not wanted and peerapi ~= nil then
+      self.peerapi = nil
+      local _, _ = peerapi:close()
+      self:report()
+    end
+  end
+
+  --- Internal: listens on `stack` for ingress servers.
+  function open_peerapi(self, stack: Netstack.Stack)
+    local own = self:own_address(4) or self:own_address(16)
+    if own == nil then return end
+    local peerapi, _ = stack:listen(Ingress.port_of(own))
+    if peerapi == nil then
+      local other, why = stack:listen(0)
+      if other == nil then
+        self.log("the peerapi: " .. why.message)
+        return
+      end
+      peerapi = other
+    end
+    self.peerapi = peerapi
+    self:spawn(function()
+      while true do
+        local conn = peerapi:accept()
+        if conn == nil then return end
+        if self.peerapi_reads >= Ingress.MOST then
+          local _, _ = conn:close()
+        else
+          self.peerapi_reads = self.peerapi_reads + 1
+          self:spawn(function()
+            self:on_peerapi(conn)
+            self.peerapi_reads = self.peerapi_reads - 1
+          end)
+        end
+      end
+    end)
+    self:report()
+  end
+
+  --- Internal: serves `conn`, a connection a peer made to the peerapi.
+  function on_peerapi(self, conn: Net.Conn)
+    local peer, _ = conn:peer()
+    local from = if peer ~= nil and peer.host ~= nil then Packet.address(peer.host) else nil end
+    local why = Ingress.serve(conn, {
+      granted = from ~= nil and self:is_ingress(from),
+      owns = function(bytes: string): boolean return self:own_address(#bytes) == bytes end,
+      tailnet = tailscale_address, domain = self:cert_domains()[1],
+      listener = function(port: integer): Ingress.Listener? return self.by_port[port] end,
+    })
+    if why ~= "" then self.log("Funnel: a connection from " .. peer!.host! .. ": " .. why) end
+  end
+
+  --- Internal: tries again each listener the stack refused.
+  function bind_refused(self, stack: Netstack.Stack)
+    for listener in pairs(self.listeners) do
+      if listener.refused ~= nil then self:bind(listener, stack) end
     end
   end
 
@@ -1338,9 +1549,7 @@ local class Node is WebTailnet.Node
         return math.min(at, Clock.now_ns() + Clock.seconds(60))
       end, function() self:expire_peers() end)
     end)
-    for listener in pairs(self.listeners) do
-      self:bind(listener, stack)
-    end
+    self:bind_all(stack)
     return true
   end
 
@@ -1440,9 +1649,8 @@ local class Node is WebTailnet.Node
       self.tagged = tagged
       if next(self.services) ~= nil then self:report() end
     end
-    for listener in pairs(self.listeners) do
-      self:bind(listener, assert(self.stack))
-    end
+    self:bind_all(assert(self.stack))
+    self:check_funnels()
     self.filter = NodeFilter.renew(self.filter, map.packet_filter)
     local by_address: mut {string: ControlMap.Node} = {}
     for _, n in ipairs({ map.self, table.unpack(map.peers) }) do
@@ -1489,6 +1697,7 @@ local class Node is WebTailnet.Node
     local wanted: mut {string: boolean} = {}
     local peers: mut {SockPeer} = {}
     local past: mut {string: boolean} = {}
+    local restarted: mut {string} = {}
     local now = self:control_now()
     -- How long the first expiry to come has left.
     local soonest: integer? = nil
@@ -1512,16 +1721,10 @@ local class Node is WebTailnet.Node
         local signature = table.concat(allowed, ",") .. (if hybrid then " hybrid" else "" end)
         wanted[p.key] = true
         -- A peer whose disco key changed has restarted, and forgotten its
-        -- WireGuard sessions: as Go's wgengine does, drop this side's, so
-        -- that the next packet to it handshakes at once, not after
-        -- WireGuard's 15 s of sending into a session no one holds. As in
-        -- Go, a session the restarted peer made before this map came is
-        -- dropped too; the peer then waits on its own timer, unless this
-        -- side sends first.
+        -- WireGuard sessions, but for one it made before this map came.
         local was = self.discos[p.key]
-        if was ~= nil and was ~= p.disco_key and p.disco_key ~= "" and self.configured[p.key] ~= nil then
-          device:remove_peer(p.key)
-          self.configured[p.key] = nil
+        if was ~= nil and was ~= p.disco_key and p.disco_key ~= "" then
+          restarted[#restarted + 1] = p.key
         end
         -- A map that leaves the key out keeps the last: a peer that comes
         -- back with another restarted all the same.
@@ -1547,6 +1750,11 @@ local class Node is WebTailnet.Node
       if wanted[public] == nil then self.discos[public] = nil end
     end
     sock:set_peers(peers)
+    -- Once the socket has the new disco keys: a handshake begun here
+    -- takes no path to the process before.
+    for _, public in ipairs(restarted) do
+      device:restarted(public)
+    end
     self.lapsed = past
     if soonest == nil then
       self.peer_expiry = nil
@@ -1950,16 +2158,20 @@ local class Node is WebTailnet.Node
   end
 
   --- Pings the peer at `target`, a tailnet address (a service's too) or
-  --- a MagicDNS name ([`lookup`]), by disco, as `tailscale ping` does by
-  --- default: over DERP and to each direct path at once, returning the
-  --- first pong, which says whether the peer answered directly
-  --- (`endpoint`) or through a DERP region (`derp_region`). Waits at most
-  --- `timeout_ns`, 5 s where nil. A pong over a direct path makes it the
-  --- one traffic takes, so pinging again until `endpoint` is set is how
-  --- `tailscale ping` waits for a direct path. Nil and a [`Failure`]
+  --- a MagicDNS name ([`lookup`]), as `kind` says. "disco", where nil, is
+  --- what `tailscale ping` does by default: over DERP and to each direct
+  --- path at once, returning the first pong, which says whether the peer
+  --- answered directly (`endpoint`) or through a DERP region
+  --- (`derp_region`). A pong over a direct path makes it the one traffic
+  --- takes, so pinging again until `endpoint` is set is how `tailscale
+  --- ping` waits for a direct path. "TSMP" is `tailscale ping --tsmp`:
+  --- through the WireGuard tunnel, with a handshake first where there is no
+  --- session, and the pong says only how long it took. Waits at most
+  --- `timeout_ns`, 5 s where nil. Nil and a [`Failure`]
   --- before the node is up, for a target no peer is, a peer with no disco
-  --- key, or where no pong came. Runs in a task of [`Poll.run`].
-  function ping(self, target: string, timeout_ns?: integer): (Ping) | (nil, Failure)
+  --- key (for "disco"), or where no pong came. Runs in a task of
+  --- [`Poll.run`].
+  function ping(self, target: string, kind?: PingKind, timeout_ns?: integer): (Ping) | (nil, Failure)
     Poll.checked_ns(timeout_ns, "tailnet", "timeout_ns", 2)
     local sock, device = self.sock, self.device
     if sock == nil or device == nil then
@@ -1968,7 +2180,14 @@ local class Node is WebTailnet.Node
     local address = self:lookup(target)
     local bytes = if address ~= nil then Packet.address(address) else nil end
     local public = if bytes ~= nil then device:route(bytes) else nil end
-    if public == nil then return nil, Failure.new("tailnet: ping: no peer is " .. target) end
+    if bytes == nil or public == nil then
+      return nil, Failure.new("tailnet: ping: no peer is " .. target)
+    end
+    if kind == "TSMP" then
+      local latency_ns, why = self:tsmp_ping(device, bytes, timeout_ns or TSMP_PING_NS)
+      if latency_ns == nil then return nil, Failure.within(why, "tailnet: ping " .. target) end
+      return { latency_ns = latency_ns }
+    end
     local pong, why = sock:ping(public, timeout_ns)
     if pong == nil then return nil, Failure.within(why, "tailnet: ping " .. target) end
     local region = pong.derp_region
@@ -1976,6 +2195,45 @@ local class Node is WebTailnet.Node
       latency_ns = pong.latency_ns, endpoint = pong.endpoint,
       derp_region = if region ~= nil then self:derp_code(region) else nil end,
     }
+  end
+
+  --- Internal: how long a TSMP ping of the peer at `address`, its bytes,
+  --- takes, waiting as long as `timeout_ns`.
+  function tsmp_ping(self, device: Wireguard.Device, address: string, timeout_ns: integer): (integer) | (nil, Failure)
+    local own = self:own_address(#address)
+    if own == nil then return nil, Failure.new("the node has no address of its family") end
+    local data = assert(Rand.entropy(Tsmp.DATA_BYTES))
+    local at = Clock.monotonic_ns()
+    local asked: TsmpAsked = { address = address, at = at, notifier = Poll.notifier(), latency_ns = nil }
+    self.tsmp_asked[data] = asked
+    local _ = device:send(Packet.ip(own, address, Tsmp.PROTOCOL, Tsmp.ping(data)))
+    local failed: Failure? = nil
+    while asked.latency_ns == nil and failed == nil do
+      if self.closed then
+        failed = Failure.new("the node is closed")
+      else
+        local ok, why = asked.notifier:wait(Clock.left(at + timeout_ns))
+        if ok == nil then
+          failed = if why.kind == "timeout" then Failure.timeout("no pong") else why end
+        end
+      end
+    end
+    self.tsmp_asked[data] = nil
+    local latency_ns = asked.latency_ns
+    if latency_ns == nil then return nil, failed! end
+    return latency_ns
+  end
+
+  --- Internal: the bytes of the node's own address of `length` bytes, 4
+  --- or 16; nil before the first map, or where it has none.
+  function own_address(self, length: integer): string?
+    local map = self.map
+    if map == nil then return nil end
+    for _, prefix in ipairs(map.self.addresses) do
+      local own = Packet.address(bare(prefix))
+      if own ~= nil and #own == length then return own end
+    end
+    return nil
   end
 
   --- Datagrams this node dropped, unsent, to keep to the rate each DERP
@@ -2005,7 +2263,7 @@ local class Node is WebTailnet.Node
       address = Net.tcp("0.0.0.0", port), service = nil, bound_at = "", on_close = nil, ready = self.ready,
       gone = function(): boolean return self.closed end,
       open_set = self.listeners, port = port, options = opts, inner = nil,
-      failure = nil, open = true,
+      failure = nil, refused = nil, open = true,
     }
     local stack = self.stack
     if stack ~= nil then
@@ -2053,17 +2311,74 @@ local class Node is WebTailnet.Node
       address = Net.tcp("0.0.0.0", port), service = name, bound_at = "", on_close = nil, ready = self.ready,
       gone = function(): boolean return self.closed end,
       open_set = self.listeners, port = port, options = opts, inner = nil,
-      failure = nil, open = true,
+      failure = nil, refused = nil, open = true,
     }
     local stack = self.stack
     if stack ~= nil then
       self:bind(listener, stack)
-      local failure = listener.failure
+      local failure = listener.failure or listener.refused
       if failure ~= nil then return nil, failure end
     end
     self.listeners[listener] = true
-    listener.on_close = function() self:advertise(name, port, false) end
+    listener.on_close = function()
+      self:advertise(name, port, false)
+      -- The address and port it held may be what another was refused for.
+      local on = self.stack
+      if on ~= nil and not self.closed then self:bind_refused(on) end
+    end
     self:advertise(name, port, true)
+    return listener
+  end
+
+  --- Listens for connections of the public internet at `port` through
+  --- Tailscale Funnel, as Go's tsnet `ListenFunnel` with `FunnelOnly`: an
+  --- acceptor for [`Net.ServeSpec.listening`], usable before the node is
+  --- up. Funnel opens ports 443, 8443 and 10000, and carries TLS alone, to
+  --- the node's first name of [`cert_domains`], so the server presents its
+  --- certificate ([`certs`]); it stands beside a listener of [`listen`]
+  --- where the tailnet is to reach the site too:
+  ---
+  ---     assert(Web.serve(app, {
+  ---       listening = { assert(node:listen(443)), assert(node:listen_funnel(443)) },
+  ---       tls = node:certs({ ca_classical = true }),
+  ---     }))
+  ---
+  --- The peer of a connection is the client's own address on the
+  --- internet, as Tailscale's ingress server names it. It is no node, so
+  --- [`Web.tailnet`] gives its requests no identity, and refuses them
+  --- but with `required = false`; [`Web.tailnet_funnel`] tells them apart.
+  ---
+  --- The tailnet must have HTTPS certificates on, and its policy give the
+  --- node the `funnel` attribute with the port. Nil and a [`Failure`]
+  --- where the node is up and its map says otherwise, where a Funnel
+  --- listener already holds the port, or where the node is closed; where
+  --- the map comes later and says so, `accept` fails. Raises for a port
+  --- out of range or `opts.addresses`.
+  function listen_funnel(self, port: integer, opts?: Netstack.ListenOptions): (Ingress.Listener) | (nil, Failure)
+    if math.type(port) ~= "integer" or port < 1 or port > 65535 then
+      error("tailnet: a port to listen at is from 1 to 65535", 2)
+    end
+    local o: Netstack.ListenOptions = opts or {}
+    if o.addresses ~= nil then
+      error("tailnet: a Funnel listener has no addresses of its own", 2)
+    end
+    Poll.checked_ns(o.timeout_ns, "tailnet", "opts.timeout_ns", 2)
+    if self.closed then return nil, Failure.new("tailnet: the node is closed") end
+    if self.by_port[port] ~= nil then
+      return nil, Failure.new(("tailnet: port %d has a Funnel listener already: close that one first"):format(port))
+    end
+    local listener = Ingress.listener(port, o.timeout_ns, o.backlog, function()
+      self.by_port[port] = nil
+      if not self.closed then self:check_funnels() end
+    end)
+    self.by_port[port] = listener
+    self.funnel_addresses[listener.address] = true
+    self:check_funnels()
+    local failure = listener.failure
+    if failure ~= nil then
+      local _, _ = listener:close()
+      return nil, failure
+    end
     return listener
   end
 
@@ -2200,10 +2515,7 @@ local class Node is WebTailnet.Node
       local reached_bytes = if reached ~= nil then Packet.address(reached) else nil end
       if reached_bytes ~= nil and #reached_bytes == #bytes then here = reached_bytes end
     else
-      for _, prefix in ipairs(map.self.addresses) do
-        local own = Packet.address(bare(prefix))
-        if own ~= nil and #own == #bytes then here = own end
-      end
+      here = self:own_address(#bytes)
     end
     local os = n.hostinfo["OS"]
     local tagged = #n.tags > 0
@@ -2240,6 +2552,13 @@ local class Node is WebTailnet.Node
     return self.owned[address] == true
   end
 
+  --- Whether `address`, a connection's listener as [`owns`] takes it, is a
+  --- listener of [`listen_funnel`]: what [`Web.tailnet_funnel`] says of a
+  --- request.
+  function funnels(self, address: Net.Address): boolean
+    return self.funnel_addresses[address] == true
+  end
+
   --- Leaves the tailnet: ends the node's tasks, closes its listeners and
   --- connections and the connection to control. Safe to call more than
   --- once. An ephemeral node is removed by control once it sees it gone.
@@ -2251,6 +2570,13 @@ local class Node is WebTailnet.Node
       open[#open + 1] = listener
     end
     for _, listener in ipairs(open) do
+      local _, _ = listener:close()
+    end
+    local funnels: mut {Ingress.Listener} = {}
+    for _, listener in pairs(self.by_port) do
+      funnels[#funnels + 1] = listener
+    end
+    for _, listener in ipairs(funnels) do
       local _, _ = listener:close()
     end
     local client = self.client
@@ -2269,6 +2595,9 @@ local class Node is WebTailnet.Node
       task:cancel()
     end
     self.ready:wake()
+    for _, asked in pairs(self.tsmp_asked) do
+      asked.notifier:notify_all()
+    end
   end
 
   function __close(self)
@@ -2290,8 +2619,13 @@ local record Tailnet
   type Options = Options
   type CertOptions = CertOptions
   type Ping = Ping
+  type PingKind = PingKind
+  --- Internal: a TSMP ping out.
+  type TsmpAsked = TsmpAsked
   type Node = Node
   type Listener = Listener
+  --- A listener of [`Node.listen_funnel`].
+  type FunnelListener = Ingress.Listener
 end
 
 --- A node as `opts` says, which does nothing until [`Node.up`]: it may
@@ -2321,7 +2655,7 @@ function Tailnet.new(opts: Options): Node
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
     log = function(line: string) log(shown(line)) end, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
-    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
+    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
     expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     tagged = false,

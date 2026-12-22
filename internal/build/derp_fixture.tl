@@ -29,7 +29,11 @@ local class FakeDerp
   notices: boolean
   --- Each client's connection by its key.
   clients: mut {string: Net.Conn}
-  --- What each client sent besides packets, by key: "pong ...",
+  --- Whether it leaves each ping unanswered, as one whose network is gone.
+  mut deaf: boolean
+  --- Whether it hangs up on each new connection.
+  mut refusing: boolean
+  --- What each client sent besides packets, by key: "ping", "pong ...",
   --- "preferred 1".
   heard: mut {string: {string}}
   --- Whether a request asked for a fast start.
@@ -43,6 +47,7 @@ local class FakeDerp
 
   --- Serves one connection until it ends.
   function serve(self, conn: Net.Conn)
+    if self.refusing then return end
     local buffer = ""
     while not buffer:find("\r\n\r\n", 1, true) do
       local chunk, _ = conn:read()
@@ -109,7 +114,10 @@ local class FakeDerp
         local note = "preferred " .. tostring(frame.payload:byte()!)
         heard[#heard + 1] = note
       elseif frame.type == DerpWire.PING then
-        if not conn:write(DerpWire.frame(DerpWire.PONG, frame.payload)) then return end
+        heard[#heard + 1] = "ping"
+        if not self.deaf and not conn:write(DerpWire.frame(DerpWire.PONG, frame.payload)) then
+          return
+        end
       end
     end
   end
@@ -126,7 +134,7 @@ function derp_fixture.server(opts?: Options): FakeDerp
   local o: Options = opts or {}
   return {
     port = 0, secret = Key.generate("x25519"), info = o.info or '{"version":2}', notices = o.notices == true, clients = {},
-    heard = {}, fast = false, head = "", sent = 0, relayed = 0,
+    heard = {}, fast = false, deaf = false, refusing = false, head = "", sent = 0, relayed = 0,
   }
 end
 

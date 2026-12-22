@@ -931,8 +931,8 @@ local function interface(address: string): {Net.Interface}
 end
 
 --- When the machine's addresses change, the socket rebinds: its UDP
---- socket anew at the same port, its home DERP connection anew, and the
---- peer's direct path pinged again before it is trusted; a read that
+--- socket anew at the same port, its home DERP connection, from an address
+--- the machine has no more, anew, and the peer's direct path pinged again before it is trusted; a read that
 --- shows no change, or fails, changes nothing.
 local function test_a_network_change_rebinds()
   Poll.run(function()
@@ -1023,6 +1023,76 @@ local function test_a_network_change_rebinds()
     assert(alice:rebinds() == 2 and why_rebound[2] == "woke from sleep")
     alice:close()
     bob:close()
+    stop_background()
+  end)
+end
+
+--- A rebind keeps a DERP connection whose local address the machine
+--- still has, pinging its server; one whose server answers no ping within
+--- 3 s is closed, and the home region's made anew.
+local function test_a_rebind_keeps_a_live_derp_connection()
+  Poll.run(function()
+    local server = derp_fixture.start_derp(spawn)
+    local map = assert(Derp.map(Json.encode({
+      Regions = { ["900"] = derp_fixture.region(900, server.port, derp_fixture.start_stun(spawn)) },
+    })!))
+    local k = keys()
+    local public = k.node.public.bytes
+    local loopback: Net.Interface = { name = "lo", index = 1, up = true, loopback = true, multicast = false,
+      addresses = { { family = "ipv4", address = "127.0.0.1" } } }
+    local sock = assert(Magicsock.new{
+      node = k.node, disco = k.disco, host = "127.0.0.1", derp_http = true, clock = clock, seed = 1,
+      receive = function(_: string, _: string, _?: string) end,
+      interfaces = function(): ({Net.Interface}) | (nil, Failure)
+        return { loopback, interface("192.0.2.10")[1]! }
+      end,
+    })
+    sock:set_derp_map(map)
+    spawn(function() sock:run() end)
+    eventually(function(): boolean return sock:home_up() and server.clients[public] ~= nil end, "home up")
+    local before = server.clients[public]!
+    local function pings(): integer
+      local n = 0
+      for _, heard in ipairs(server.heard[public] or {}) do
+        if heard == "ping" then n = n + 1 end
+      end
+      return n
+    end
+    sock:rebind("asked")
+    eventually(function(): boolean return pings() == 1 and sock.derps[900]!.check == nil end, "a pong")
+    now = now + Clock.seconds(4)
+    sock:tick()
+    assert(server.clients[public] == before and sock:home_up(), "the connection is kept")
+
+    server.deaf = true
+    sock:rebind("asked")
+    eventually(function(): boolean return pings() == 2 end, "the second ping")
+    sock:tick()
+    assert(sock:home_up(), "the pong is not late yet")
+    now = now + Clock.seconds(4)
+    sock:tick()
+    eventually(function(): boolean
+      local c = server.clients[public]
+      return c ~= nil and c ~= before and sock:home_up()
+    end, "home connected anew")
+    assert(server.heard[public]![1] == "preferred 1", "told it is home")
+
+    -- A connection that breaks while its ping is out is dialed again: the
+    -- ping's deadline ends neither that nor what waits to go.
+    sock:rebind("asked")
+    local c = sock.derps[900]!
+    eventually(function(): boolean return pings() == 1 end, "the third ping")
+    server.refusing = true
+    assert(server.clients[public]!:close())
+    eventually(function(): boolean return c.client == nil end, "the break seen")
+    assert(sock:send_derp(900, public, "waits"))
+    now = now + Clock.seconds(4)
+    sock:tick()
+    assert(sock.derps[900] == c and not c.closed, "the same connection dials again")
+    local sent = server.sent
+    server.refusing = false
+    eventually(function(): boolean return server.sent == sent + 1 end, "what waited sent")
+    sock:close()
     stop_background()
   end)
 end
