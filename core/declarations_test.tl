@@ -299,6 +299,9 @@ local makers: {string: function(raw: {string: any}): Made} = {
   protobuf = function(raw: {string: any}): Made
     return { instances = { Decoded = call(raw["decode"], "\x08\x01", 100, 65536), Building = call(raw["writer"]) }, release = nothing }
   end,
+  sign = function(raw: {string: any}): Made
+    return { instances = { SigningKey = call(raw["ed25519_key"], ("s"):rep(32)) }, release = nothing }
+  end,
   socket = function(raw: {string: any}): Made
     -- A TCP listener on the worker's own loopback: a unix one needs a `u`
     -- grant the policy path cannot give below Landlock ABI 9.

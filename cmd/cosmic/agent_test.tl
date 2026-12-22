@@ -446,9 +446,7 @@ local function test_the_sandbox_on_the_command_line()
   assert(refused.code == Flags.REFUSED and cli({ "sessions" }, KEYED, {}).out == before.out, refused.err)
   -- policy says what runs.
   local shown = cli({ "policy" }, KEYED, {})
-  local no_bash = if Sandbox.on_macos() then "^programs: none run by Host.bash without %-%-commands, but on macOS" else
-    "^programs: none run without %-%-commands" end
-  assert(shown.out:find(no_bash) ~= nil, shown.out)
+  assert(shown.out:find("^programs: none run without %-%-commands") ~= nil, shown.out)
   local with_bash = cli({ "policy", "--commands" }, KEYED, {})
   assert(with_bash.out:find("^programs: Host.bash runs") ~= nil, with_bash.out)
   -- On macOS a run under --sandbox write marks the processes of its

@@ -465,10 +465,10 @@ local function test_every_drawing_reads_back_at_each_level_and_mask()
       turn = turn + 1
       local d = assert(drawings[index])
       if d.svg then
-        local read, why = Qr.read(Qr.svg(code, { quiet = d.quiet }))
+        local read, why = Qr.decode_text(Qr.svg(code, { quiet = d.quiet }))
         holds(("svg, quiet %d"):format(d.quiet), read, why)
       else
-        local read, why = Qr.read(Qr.text(code, { quiet = d.quiet, invert = d.invert, ascii = d.ascii }))
+        local read, why = Qr.decode_text(Qr.text(code, { quiet = d.quiet, invert = d.invert, ascii = d.ascii }))
         holds(("text, quiet %d, invert %s, ascii %s"):format(d.quiet, d.invert, d.ascii), read, why)
       end
     end
@@ -478,9 +478,9 @@ end
 local function test_every_drawing_reads_back_at_large_versions()
   for _, code in ipairs(codes()) do
     local text = string.rep("q", #assert(Qr.decode(Qr.rows(code))).text)
-    assert(assert(Qr.read(Qr.text(code))).text == text, code.version)
-    assert(assert(Qr.read(Qr.text(code, { invert = true, quiet = 0 }))).text == text, code.version)
-    assert(assert(Qr.read(Qr.svg(code))).text == text, code.version)
+    assert(assert(Qr.decode_text(Qr.text(code))).text == text, code.version)
+    assert(assert(Qr.decode_text(Qr.text(code, { invert = true, quiet = 0 }))).text == text, code.version)
+    assert(assert(Qr.decode_text(Qr.svg(code))).text == text, code.version)
   end
 end
 
@@ -489,7 +489,7 @@ local function test_text_a_terminal_mangled_still_reads()
   -- Spaces dropped at the ends of lines, CRLF, and blank lines around it.
   local drawn = Qr.text(code, { invert = true })
   local mangled = "\n\n" .. drawn:gsub(" +\n", "\n"):gsub("\n", "\r\n") .. "\n  \n"
-  assert(assert(Qr.read(mangled)).text == "https://example.com/")
+  assert(assert(Qr.decode_text(mangled)).text == "https://example.com/")
 end
 
 local function test_text_copied_indented_or_with_no_break_spaces_still_reads()
@@ -501,18 +501,18 @@ local function test_text_copied_indented_or_with_no_break_spaces_still_reads()
     -- An indent of any width, as a page, a message or a log adds.
     for _, indent in ipairs({ " ", "  ", "   ", "    " }) do
       local indented = drawn:gsub("[^\n]+", function(line: string): string return indent .. line end)
-      local read, why = Qr.read(indented)
+      local read, why = Qr.decode_text(indented)
       assert(read ~= nil and read.text == "https://example.com/", ("drawing %d, indent %d: %s"):format(n, #indent, tostring(why)))
     end
     -- A tab before each line, and spaces after it.
     local tabbed = drawn:gsub("[^\n]+", function(line: string): string
       return "\t" .. line .. "   "
     end)
-    local read_tabbed, tabbed_why = Qr.read(tabbed)
+    local read_tabbed, tabbed_why = Qr.decode_text(tabbed)
     assert(read_tabbed ~= nil and read_tabbed.text == "https://example.com/", ("drawing %d, tabbed: %s"):format(n,
       tostring(tabbed_why)))
     -- Spaces a copy turned into no-break spaces.
-    local read, why = Qr.read((drawn:gsub(" ", "\u{a0}")))
+    local read, why = Qr.decode_text((drawn:gsub(" ", "\u{a0}")))
     assert(read ~= nil and read.text == "https://example.com/", ("drawing %d, no-break spaces: %s"):format(n, tostring(why)))
   end
 end
@@ -531,10 +531,10 @@ local function test_color_paints_each_line_dark_on_light_and_reads_back()
     end
     assert(painted:gsub("\27%[[%d;]*m", "") == plain)
     assert(select(2, plain:gsub("\n", "")) == lines)
-    assert(assert(Qr.read(painted)).text == "https://example.com/")
-    assert(assert(Qr.read((painted:gsub("[^\n]+", "  %0")))).text == "https://example.com/")
+    assert(assert(Qr.decode_text(painted)).text == "https://example.com/")
+    assert(assert(Qr.decode_text((painted:gsub("[^\n]+", "  %0")))).text == "https://example.com/")
     -- Escapes a terminal adds besides colour, such as erase to the end of the line.
-    assert(assert(Qr.read((painted:gsub("\n", "\27[K\n")))).text == "https://example.com/")
+    assert(assert(Qr.decode_text((painted:gsub("\n", "\27[K\n")))).text == "https://example.com/")
   end
 end
 
@@ -590,7 +590,7 @@ local function test_what_is_no_code_is_refused_with_why()
     { "  ##\n####\n", "qr: a code is 21 to 177 modules a side, 4 apart, not 2" },
   }
   for _, case in ipairs(cases) do
-    local read, why = Qr.read(case[1] or "")
+    local read, why = Qr.decode_text(case[1] or "")
     assert(read == nil and why.message == case[2], tostring(why))
   end
   local none, why = Qr.decode({ { false, false }, { false, false } })

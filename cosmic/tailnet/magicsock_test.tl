@@ -481,7 +481,8 @@ local function test_call_me_maybe_only_from_its_sender()
 end
 
 --- A ping repeated from the same address, with the same transaction id,
---- gets one pong; a new one gets another.
+--- gets one pong, and one ping of the address; a new one gets another
+--- pong.
 local function test_repeated_ping_gets_one_pong()
   Poll.run(function()
     local sock = idle_socket({ 900 })
@@ -496,6 +497,7 @@ local function test_repeated_ping_gets_one_pong()
     local first = assert(raw:receive(Clock.seconds(2)))
     local pong = opened(bob, sock, first.data)
     assert(pong.kind == "pong" and pong.tx_id == tx and pong.source == from)
+    assert(opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data).kind == "ping", "the new address is pinged")
     assert(raw:receive(Clock.ms(200)) == nil, "the repeated ping got a pong")
     local tx2 = string.rep("\4", 12)
     sock:on_disco(sealed(bob, sock, { kind = "ping", tx_id = tx2 }), from)
@@ -767,6 +769,48 @@ local function test_replayed_ping_from_many_ports_is_capped()
     assert(peer.paths[listed] ~= nil and size(peer.paths) == peer.count)
     sock:on_disco(ping, "127.0.0.1:20001")
     assert(peer.paths["127.0.0.1:20001"] ~= nil)
+    sock:close()
+  end)
+end
+
+--- A ping from an address the netmap does not list draws a ping back at
+--- once, and the pong to it ties the address, with no tick and nothing
+--- sent to the peer. A flood of them from new ports draws five a second.
+local function test_a_ping_from_a_new_address_is_pinged_back()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob = keys()
+    local b_pub = bob.node.public.bytes
+    sock:set_peers({ { public = b_pub, disco = bob.disco.public.bytes, endpoints = {}, home_derp = 0 } })
+    local peer = sock.peers[b_pub]!
+    local raw <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local from = "127.0.0.1:" .. tostring(raw.address.port)
+    local function ping_from(source: string, n: integer)
+      sock:on_disco(sealed(bob, sock, { kind = "ping", tx_id = string.pack(">I4", n) .. string.rep("\7", 8),
+        node_key = b_pub }), source)
+    end
+    ping_from(from, 1)
+    assert(opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data).kind == "pong")
+    local asked = opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data)
+    assert(asked.kind == "ping" and asked.node_key == sock.node_public)
+    assert(sock.by_addr[from] == nil, "the ping alone tied its source")
+    sock:on_disco(sealed(bob, sock, { kind = "pong", tx_id = asked.tx_id, source = "127.0.0.1:1" }), from)
+    assert(sock.by_addr[from] == peer and peer.best == from, "the pong tied it")
+    -- An answered path is left to the heartbeat.
+    ping_from(from, 2)
+    assert(next(peer.sent) == nil)
+
+    now = now + Clock.seconds(1)
+    for i = 1, 50 do
+      ping_from("127.0.0.1:" .. tostring(10000 + i), 100 + i)
+    end
+    assert(size(peer.sent) == 5, tostring(size(peer.sent)))
+    -- One past the five is pinged once the peer pings from there again; one
+    -- pinged lately is not.
+    now = now + Clock.seconds(1)
+    ping_from("127.0.0.1:10050", 200)
+    ping_from("127.0.0.1:10001", 201)
+    assert(size(peer.sent) == 6 and peer.paths["127.0.0.1:10050"]!.last_ping == now)
     sock:close()
   end)
 end

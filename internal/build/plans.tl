@@ -9,6 +9,7 @@ local Store = require("cosmic.store")
 local type PolicyRules = require("internal.build.policy_rules")
 local type SyntaxReceivers = require("internal.build.syntax_receivers")
 local AnalysisSchema = require("internal.build.analysis_schema")
+local artifact = require("internal.build.artifact")
 local bind = require("internal.build.bind")
 local CompileReads = require("internal.build.compile_reads")
 local ShapeKey = require("internal.build.shape_key")
@@ -161,11 +162,16 @@ local function embedded_edges(name: string): mut {string}?, string
   if own == nil then
     return nil, "this binary carries no database"
   end
-  local rows, trouble = own:rows(
-    "SELECT requires FROM decl_imports WHERE path = ?1 ORDER BY requires",
-    { text(name) })
+  local held: {Sqlite.Row}? = nil
+  local trouble = ""
+  local _ = artifact.read_as({ name }, function(): boolean
+    local read, why = own:rows("SELECT requires FROM decl_imports WHERE path = ?1 ORDER BY requires", { text(name) })
+    held, trouble = read, tostring(why)
+    return read ~= nil
+  end)
+  local rows = held
   if rows == nil then
-    return nil, "decl_imports: " .. tostring(trouble)
+    return nil, "decl_imports: " .. trouble
   end
   if #rows == 0 then
     return nil, name .. ": the program's database records no edges of it (decl_imports)"

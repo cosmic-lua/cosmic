@@ -280,6 +280,25 @@ local function test_an_answer_holds_any_bytes_and_a_large_value_and_the_snippet_
   worker_close(w)
 end
 
+--- A stop check that holds the thread past the snippet's time does not cost it an answer that came meanwhile.
+local function test_an_answer_that_came_as_a_stop_check_held_the_thread_is_taken()
+  local w = set_of_worker()
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  -- The worker is started, so the time of the next snippet is its own.
+  assert(run(w, "return 1\n")["value"] == 1)
+  local held = false
+  local answer, why = worker_run(w, "local Clock = require(\"cosmic.clock\")\nassert(Clock.sleep(Clock.ms(300)))\nreturn 7\n",
+    { cwd = dir, seconds = 2, stopped = function(): boolean
+      if not held then
+        held = true
+        local _, _ = sys.nanosleep(Clock.ms(2500))
+      end
+      return false
+    end })
+  assert(answer ~= nil and answer["value"] == 7, tostring(why))
+  worker_close(w)
+end
+
 --- A snippet that prints without end runs to its timeout, the worker read as it writes.
 local function test_a_snippet_that_prints_without_end_runs_to_its_timeout()
   local w = set_of_worker()
@@ -924,6 +943,24 @@ local function test_a_snippet_reads_json_into_records()
       "local last = assert(Shape.decode_into('{\"items\": []}', Shape.record_of(\"Page\").spec))\n" ..
       "print(#last.items, last.next == nil)\n" }, context)
   assert(not ran.is_error and ran.text:find("^x2\nnext 2\n0\ttrue\n") ~= nil, ran.text)
+  worker_close(w)
+end
+
+--- A rewrite after a call the check completes ([`Shape.record_of`]) is made at its place in the snippet, on the call's
+--- line and on a later one, and told there: with the Host a prelude binds before the first line, and without.
+local function test_a_rewrite_after_a_completed_call_is_made_at_its_place()
+  local w = set_of_worker()
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  local context: Tools.Context = { cwd = dir, worker = w }
+  local code = "local record Item name: string end local n = 2\n" ..
+    "local item = Shape.decode_into('{\"name\": \"x\"}', Shape.record_of(\"Item\").spec)! print(\"n=\" .. n)\n" ..
+    "local s = n > 1 and \"many\" or \"one\"\nprint(item.name, s)\n"
+  local told = "run.tl:2:94: concat_type: `n` -> `tostring(n)`\nrun.tl:3:11: and_ternary: " ..
+    "`n > 1 and \"many\" or \"one\"` -> `if n > 1 then \"many\" else \"one\" end`]\n"
+  for _, last in ipairs({ "", "Host.write(\"a.txt\", \"a\")\n" }) do
+    local ran = tools_run("run", { code = code .. last }, context)
+    assert(not ran.is_error and ran.text:find(told .. "n=2\nx\tmany\n", 1, true) ~= nil, ran.text)
+  end
   worker_close(w)
 end
 

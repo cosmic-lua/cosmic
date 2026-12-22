@@ -149,7 +149,7 @@ function Example.stream()
   for start = 1, #sent, 4 do
     buffered = buffered .. sent:sub(start, start + 3)
     while true do
-      local length = Protobuf.read_varint(buffered)
+      local length = Protobuf.decode_varint(buffered)
       -- A varint is 10 bytes at most, so a failure with 10 or more to read is no wait for the rest of one.
       if length == nil then
         assert(#buffered < 10, "the stream is not framed")

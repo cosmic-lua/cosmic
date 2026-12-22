@@ -177,7 +177,7 @@ local record Agent
     --- them do ([`Sandbox.intersect`]); nil or {} for nothing.
     sandbox?: {Sandbox.Policy}
     --- Whether a snippet may run programs (Host.bash; [`Worker.Options`] `commands`); false by default, so none runs
-    --- where the sandbox holds it: on Linux, under a policy. With no sandbox, or on macOS, a snippet may still run one.
+    --- where a sandbox holds it. With no sandbox, a snippet may still run one.
     commands?: boolean
     --- What a snippet may load code from ([`Worker.Options`] `modules`): nil is the standard library and the working
     --- directory's tree ([`Worker.MODULES`]), {} none.

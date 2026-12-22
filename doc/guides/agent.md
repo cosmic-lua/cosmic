@@ -376,6 +376,7 @@ grants (r reads, w writes, x runs, c creates and removes):
 tmp: a fresh /tmp for each command, removed after it
 ...
 processes: at most 512
+open files: at most 4096 in each process
 env passed on: LANG LC_ALL TERM
 ...
 ```
@@ -390,8 +391,8 @@ What the default sandbox holds:
   worktree, so no command writes a hook or a config. `git commit` by
   [`Host.bash`] fails for that reason. [`Host.git_add`] and
   [`Host.git_commit`] commit, because the agent's own process does it.
-- **Programs.** Without `--commands`, on Linux, no file but cosmic's
-  own may run. On macOS, a `run` program still may run one.
+- **Programs.** Without `--commands`, no file but cosmic's own may
+  run. With `--sandbox off`, a `run` program still may run one.
 - **Home.** The commands get a home of their own, not yours, kept
   from one session to the next. Every session shares it, so keep
   nothing secret in it. `cosmic agent policy clear-home` empties it.

@@ -5,7 +5,7 @@
 ---
 --- [`Protobuf.decode`] reads the fields of a message and [`Protobuf.writer`] builds the bytes of one.
 --- [`Protobuf.encode`] writes a list of fields as they were read, for the fields a program passes on without
---- knowing them. [`Protobuf.varint`] and [`Protobuf.read_varint`] are the format's integer alone, which also
+--- knowing them. [`Protobuf.varint`] and [`Protobuf.decode_varint`] are the format's integer alone, which also
 --- frames the messages of a stream. [`Protobuf.describe`] shows a message for a person, as `protoc --decode_raw`
 --- does, guessing what each field holds.
 ---
@@ -66,7 +66,7 @@ local record Protobuf
   --- `"int"`, `"sint"`, `"fixed32"`, `"fixed64"`, `"float"`, `"double"`.
   type Kind = Raw.Kind
 
-  --- A varint that was read, from [`Protobuf.read_varint`]: `value`, the integer, and `next`, the position of
+  --- A varint that was read, from [`Protobuf.decode_varint`]: `value`, the integer, and `next`, the position of
   --- the byte after it.
   type Varint = Raw.Varint
 
@@ -447,12 +447,12 @@ end
 --- end inside it, or it holds more than 64 bits. It never raises. A failure with fewer than 10 bytes from `at`
 --- on is always the first, so a reader of a stream then waits for more bytes. A length read from a peer is any
 --- 64 bits, negative above 2^63 - 1: hold it to a limit before waiting for that many bytes.
-function Protobuf.read_varint(data: string, at?: integer): Protobuf.Varint?, string
+function Protobuf.decode_varint(data: string, at?: integer): Protobuf.Varint?, string
   local start = at or 1
   if math.type(start) ~= "integer" or start < 1 then
     return nil, ("protobuf: %s is no position"):format(tostring(start))
   end
-  return Raw.read_varint(data, start)
+  return Raw.decode_varint(data, start)
 end
 
 return Protobuf

@@ -30,6 +30,7 @@ local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local StampRows = require("internal.cosmic.stamp_rows")
 local Warm = require("internal.build.warm")
+local artifact = require("internal.build.artifact")
 
 local record stamp
   --- The row that binds a database's stamps to its rows (`content`).
@@ -143,14 +144,16 @@ function stamp.read(key: string, db?: Sqlite.Handle): string?
   if stamp.carried() then
     local databases = Store.databases()
     local binary = databases[#databases]
-    if binary ~= nil then value = meta_of(binary, key) end
-    -- `stamp_of` stands for every module's rows, and a key of the rest of the program leaves it out
-    -- (internal/build/declared_key.tl's `not_stamps`); `stamp_extras`, left out too, holds a row of each module, which
-    -- its reader only names a run's keys by ([`internal.build.test_key`]'s `extras_digest`); the others are held in
-    -- that rest.
-    if value ~= nil and key == stamp.of then
-      Store.reads({}, "it read the program's " .. key)
+    if binary ~= nil then
+      -- `stamp_extras` holds a row of each module, which its reader only names a run's keys by
+      -- ([`internal.build.test_key`]'s `extras_digest`), so it is told as no read.
+      local _ = artifact.read_as(if key == "stamp_extras" then {} else { "meta " .. key } end, function(): boolean
+        value = meta_of(binary, key)
+        return value ~= nil
+      end)
     end
+    -- `stamp_of` stands for every module's rows.
+    if value ~= nil and key == stamp.of then Store.reads({}, "it read the program's " .. key) end
   end
   if value == "" then value = nil end
   own.read[key] = value or ""

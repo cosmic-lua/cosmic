@@ -91,7 +91,7 @@ local function test_key_writes_a_p256_key_only_its_owner_reads()
   assert(ran.code == 0 and ran.out == "" and ran.err == "", ran.err)
   local pem = assert(world.files["account.pem"])
   assert(world.modes["account.pem"] == 0x180, "mode 0600")
-  local key = assert(Key.read(pem))
+  local key = assert(Key.decode(pem))
   assert(key.alg == "p256")
 end
 
@@ -99,7 +99,7 @@ local function test_key_rsa_prints_an_rsa_key_to_standard_output()
   local world = new_world()
   local ran = run(world, { "key", "--rsa", "-" })
   assert(ran.code == 0 and ran.err == "", ran.err)
-  local key = assert(Key.read(ran.out))
+  local key = assert(Key.decode(ran.out))
   assert(key.alg == "rsa" and #(assert(key.public:jwk()["n"])) == 342, "a 2048-bit modulus")
 end
 
@@ -148,7 +148,7 @@ local function test_issue_answers_http_01_from_the_webroot_and_writes_the_chain(
   local made = assert(world.server.accounts[1])
   assert(made["termsOfServiceAgreed"] == true)
   local csr = acme_fixture.read_csr(world.server.csr)
-  local site = assert(Key.read(assert(world.files["site.pem"])))
+  local site = assert(Key.decode(assert(world.files["site.pem"])))
   local x = assert(Codec.unbase64url(assert(site.public:jwk()["x"])))
   assert(csr.verified and csr.public:sub(2, 33) == x, "the request carries the certificate key")
 end
@@ -262,7 +262,7 @@ local function test_key_creates_its_file_exclusively(tmp: string)
   local path = tmp .. "/account.pem"
   assert(acme.run({ "acme", "key", path }) == 0)
   local made = assert(Fs.read(path))
-  assert(Key.read(made))
+  assert(Key.decode(made))
   assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x180)
   assert(acme.run({ "acme", "key", path }) == 2)
   assert(assert(Fs.read(path)) == made, "a key there was written over")

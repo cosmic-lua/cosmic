@@ -126,6 +126,10 @@ local MAX_PATHS <const> = 100
 --- The most endpoints taken from one call-me-maybe: Go's own clients
 --- send fewer than 20.
 local MAX_CALL_ENDPOINTS <const> = 64
+--- The most pings a second to paths a peer's own pings name, one ping
+--- each. Any one who captured a ping can replay it from addresses of its
+--- choice, each of which draws one.
+local MAX_CANDIDATE_PINGS <const> = 5
 --- The IP a pong over DERP names as the ping's source, the region the
 --- port: Go's tailcfg.DerpMagicIP.
 local DERP_MAGIC_IP <const> = "127.3.3.40"
@@ -269,6 +273,11 @@ local record PeerState
   --- When the paths of a call-me-maybe that came too soon after the last
   --- are to be pinged.
   mut call_ping_due?: integer
+  --- When the current second of counting [`Socket.ping_candidate`]'s
+  --- pings began, and how many went in it.
+  mut candidate_since: integer
+  --- See `candidate_since`.
+  mut candidate_pings: integer
 end
 
 --- A DERP connection, kept up by its task, written by its writer.
@@ -930,6 +939,25 @@ local class Socket
     return false
   end
 
+  --- Internal: pings `key`, a path of `peer` a ping came from, where
+  --- nothing else says it is the peer's: its pong ties it, one round trip
+  --- after the peer's ping, though this socket sends the peer nothing. Go
+  --- ties on the ping alone, which one replayed would do too. At most
+  --- [`MAX_CANDIDATE_PINGS`] a second; one past them is pinged after the
+  --- peer's next ping from there, or by [`Socket.ping_all`].
+  function ping_candidate(self, peer: PeerState, key: string, now: integer)
+    local path = peer.paths[key]
+    if path == nil or path.listed or path.latency ~= nil then return end
+    local last = path.last_ping
+    if last ~= nil and now - last < DISCO_PING_INTERVAL_NS then return end
+    if now - peer.candidate_since >= Clock.seconds(1) then
+      peer.candidate_since, peer.candidate_pings = now, 0
+    end
+    if peer.candidate_pings >= MAX_CANDIDATE_PINGS then return end
+    peer.candidate_pings = peer.candidate_pings + 1
+    self:ping_path(peer, key, now)
+  end
+
   --- Internal: a disco ping from UDP `source`, or over DERP `region`
   --- from `node`: Go's handlePingLocked.
   function on_ping(self, m: Disco.Message, sender: string, source?: string, region?: integer, node?: string)
@@ -940,7 +968,7 @@ local class Socket
       -- Tie the source to the peer where the ping says which it is, and
       -- the netmap lists it: a ping has no freshness, so a replayed one
       -- may come from anywhere. Any other source is tied by the pong to
-      -- a ping this socket sent there.
+      -- a ping this socket sends there, below.
       local said = m.node_key
       local tied: PeerState? = nil
       if said ~= nil and self.peers[said] ~= nil and self.peers[said]!.disco == sender then
@@ -959,6 +987,9 @@ local class Socket
       end
       if count == 0 then return end
       local _ = self:send_disco(sender, { kind = "pong", tx_id = tx, source = source }, source)
+      for _, peer in ipairs(of_disco) do
+        self:ping_candidate(peer, source, now)
+      end
     elseif region ~= nil and node ~= nil then
       if self.peers[node] == nil then return end
       -- The port is 16 bits, so Go truncates a region id past them.
@@ -1660,7 +1691,7 @@ local class Socket
       if state == nil or state.disco ~= p.disco then
         state = {
           public = p.public, endpoint = "peer:" .. Codec.hex(p.public), disco = p.disco, home_derp = p.home_derp,
-          paths = {}, best_latency = 0, trust_until = 0, sent = {}, called = {}, count = 0,
+          paths = {}, best_latency = 0, trust_until = 0, sent = {}, called = {}, count = 0, candidate_since = 0, candidate_pings = 0,
         }
       end
       state.home_derp = p.home_derp

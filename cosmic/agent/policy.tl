@@ -48,7 +48,8 @@
 ---
 --- Snippets run under the policy: on Linux in a root of its own, where
 --- what was not granted is not there, in its own pid namespace, with at
---- most 512 processes; on macOS under Seatbelt. TMPDIR is a fresh
+--- most 512 processes; on macOS under Seatbelt. A process holds at
+--- most 4096 files open. TMPDIR is a fresh
 --- temporary directory, and the environment holds PATH, LANG, LC_ALL
 --- and TERM alone (JAVA_HOME and the like are not passed), so no key
 --- of yours reaches a command; with --network, SSL_CERT_FILE too, and
@@ -70,6 +71,13 @@
 --- policy clear-home` to start clean. `cosmic agent policy` makes the home
 --- where it is not there. Where there is no cache directory, HOME is the
 --- sandbox's fresh /tmp on Linux, and unset on macOS.
+---
+--- In a checkout of cosmic under --sandbox write, the pinned release and
+--- zig that your own cosmic cache holds (its bootstrap and zig
+--- directories) are read there, and COSMIC_CACHE_SEED names the cache, so
+--- bin/cosmic copies them into the commands' home and builds with no
+--- --network. On Linux a command's /tmp runs no file, so there a test that
+--- runs a program it wrote needs TMPDIR="$HOME".
 ---
 --- On Linux, commands may hold what they run to less (the nest
 --- promise), so a test runner that sandboxes its tests runs. The price:
@@ -184,6 +192,13 @@ local record Policy
     --- read); made where it is not there, and held to its owner (0700).
     --- Nil for none: then HOME is the sandbox's fresh /tmp on Linux.
     home?: string
+    --- The user's own cosmic cache directory (~/.cache/cosmic). In a
+    --- checkout of cosmic in mode write, with a `home`, its `bootstrap`
+    --- and `zig` directories are read alone and the commands' environment
+    --- names it as COSMIC_CACHE_SEED, so bin/cosmic copies the pinned
+    --- release and zig from there rather than download them. Nothing else
+    --- in it is granted.
+    seed?: string
     --- The PATH the commands are given: each absolute directory of it is
     --- read and run in, so the host's programs run where they were put
     --- (/usr/local, /opt/homebrew, a Nix profile), not only the system's.
@@ -302,6 +317,9 @@ end
 local MODES <const>: {string: boolean} = { write = true, read = true, off = true }
 --- The most processes and threads one snippet's worker may run at once.
 local PROCESSES <const> = 512
+--- The most descriptors each may hold open, where this process holds as many: a policy that says nothing is given
+--- 1024, which a cold zig build, cosmic's own among them, runs past.
+local OPEN_FILES <const> = 4096
 
 -- What most programs read beyond the system profile, where the host has it.
 local READS <const>: {string} = { "/etc/ssl", "/etc/ca-certificates", "/etc/pki", "/etc/resolv.conf", "/etc/hosts",
@@ -313,6 +331,9 @@ local darwin <const> = Sandbox.on_macos
 --- bin/cosmic-bootstrap reads: the pin of the release it downloads and runs, and the list of files that
 --- release may run.
 local LAUNCHER <const>: {string} = { "bin", "internal/build/paths.tl", "ci/cosmic-driver.pin", "ci/bootstrap-files.txt" }
+--- What of a cosmic cache directory bin/cosmic copies where COSMIC_CACHE_SEED names one: the pinned releases
+--- (bin/cosmic-bootstrap) and the pinned zigs (internal/build/zig_fetch.tl).
+local SEEDS <const>: {string} = { "bootstrap", "zig" }
 --- What a checkout's tool rebuilds itself from, beneath its root: every
 --- directory that holds the tree's modules, mains, C or vendored code,
 --- and the build's own files. The rest is not what the next [`bin/cosmic`]
@@ -1112,16 +1133,24 @@ local function worktree_dirs(root: string): {string}
   return { gitdir, common }
 end
 
+--- [`OPEN_FILES`], or this process's own soft limit where that is lower: one the system has taken, where macOS may
+--- refuse a limit its hard one allows (kern.maxfilesperproc), and no command would start.
+local function open_files(): integer
+  local held, _ = sys.getrlimit(sys.RLIMIT_NOFILE)
+  return if held ~= nil then math.min(held.soft, OPEN_FILES) else OPEN_FILES end
+end
+
 --- What the sandbox's commands are given, past the variables passed on:
 --- a home of their own, not the user's (the kept `home`, else on Linux
 --- its fresh /tmp), and on Linux a name, so user lookups
 --- (getpass.getuser) work; and `path`, PATH as its directories' real
 --- names, which the sandbox shows where a link to one (/opt/maven) is
---- not there.
-local function env_of(linux: boolean, home?: string, path?: string, cert?: string): {string: string}?
+--- not there; and `seed`, the user's cosmic cache ([`Policy.Config`]).
+local function env_of(linux: boolean, home?: string, path?: string, cert?: string, seed?: string): {string: string}?
   local out: mut {string: string} = {}
   if path ~= nil then out["PATH"] = path end
   if cert ~= nil then out["SSL_CERT_FILE"] = cert end
+  if seed ~= nil then out["COSMIC_CACHE_SEED"] = seed end
   if linux then out["HOME"], out["USER"], out["LOGNAME"] = "/tmp", "agent", "agent" end
   if home ~= nil then out["HOME"], out["XDG_CACHE_HOME"] = home, home .. "/.cache" end
   if next(out) == nil then return nil end
@@ -1534,6 +1563,21 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
     home = real
     grants[#grants + 1] = { path = real, letters = letters }
   end
+  -- Only where bin/cosmic would fetch them and has a home of its own to
+  -- copy them into. A directory that is a link elsewhere is left: it is
+  -- not there by its name in the sandbox.
+  local seed: string? = nil
+  if config.seed ~= nil and home ~= nil and config.mode == "write" and is_file(root .. "/bin/cosmic-bootstrap") then
+    local real, _ = Fs.absolute(config.seed)
+    for _, name in ipairs(SEEDS) do
+      local at = (real or config.seed) .. "/" .. name
+      local there, _ = Fs.absolute(at)
+      if there == at and is_dir(at) then
+        grants[#grants + 1] = { path = at, letters = "r" }
+        seed = real
+      end
+    end
+  end
   local linux = not darwin()
   -- The kernel counts a sandbox's processes from Linux 5.17 on. Its release is `uname`'s, which a sandbox whose
   -- /proc is its own (no /proc/sys) reads too.
@@ -1558,12 +1602,12 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   end
   local own: Sandbox.Policy = {
     grants = grants,
-    setup = { tmp = true, set_env = env_of(linux, home, if config.path ~= nil then real_path(config.path) else nil end, cert) },
+    setup = { tmp = true, set_env = env_of(linux, home, if config.path ~= nil then real_path(config.path) else nil end, cert, seed) },
     -- On Linux a root of its own: what it was not granted is not there,
     -- and it owns what it was, whoever runs the agent. macOS has no
     -- namespaces to give it one.
     isolate = if linux then { "file" } else nil end,
-    limits = if counts then { processes = PROCESSES } else nil end,
+    limits = { processes = if counts then PROCESSES else nil end, open_files = open_files() },
   }
   local merged, why = Sandbox.union(own)
   if merged == nil then return nil, tostring(why) end
@@ -1632,7 +1676,7 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox
     set_env[name] = value
   end
   local session_policy, why = Sandbox.union({ grants = grants, isolate = { "file" },
-    setup = { tmp = true, set_env = set_env } })
+    limits = { open_files = open_files() }, setup = { tmp = true, set_env = set_env } })
   if session_policy == nil then return nil, tostring(why) end
   return session_policy, ""
 end
@@ -2478,6 +2522,9 @@ function Policy.describe(p: Sandbox.Policy, home?: string): {string}
   local limits = p.limits
   if limits ~= nil and limits.processes ~= nil then
     out[#out + 1] = "processes: at most " .. tostring(limits.processes)
+  end
+  if limits ~= nil and limits.open_files ~= nil then
+    out[#out + 1] = "open files: at most " .. tostring(limits.open_files) .. " in each process"
   end
   out[#out + 1] = "env passed on: " .. table.concat(Sandbox.env(p), " ")
   local names: mut {string} = {}

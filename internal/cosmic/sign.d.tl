@@ -1,19 +1,27 @@
--- Ed25519 signatures (RFC 8032) at the Lua boundary, as the core
--- provides them through Monocypher, and ECDSA over P-256 (FIPS 186-5)
--- and RSA PKCS #1 v1.5 signatures (RFC 8017) as it provides them
--- through AWS-LC, and ML-DSA signatures (FIPS 204) as AWS-LC provides
--- them.
+-- Signatures at the Lua boundary, as the core provides them through
+-- AWS-LC: Ed25519 (RFC 8032), ECDSA over P-256 (FIPS 186-5), RSA
+-- (RFC 8017) and ML-DSA (FIPS 204).
 --- @kind binding
 
 local record sign
-  -- The 32-byte public key of a 32-byte seed. Raises on a seed of
-  -- another length.
-  ed25519_public: function(seed: string): string
-  -- The 64-byte signature of message under a 32-byte seed. Raises on a
-  -- seed of another length.
-  ed25519: function(seed: string, message: string): string
+  -- An Ed25519 or RSA secret read once, to sign with many times. Opaque,
+  -- so that a signature is always under the public key of its own secret;
+  -- wiped when it is collected. A function of the other algorithm raises
+  -- on it.
+  record SigningKey
+    userdata
+  end
+
+  -- The signing key of a 32-byte seed. Raises on a seed of another
+  -- length.
+  ed25519_key: function(seed: string): SigningKey
+  -- The 32-byte public key of an Ed25519 signing key.
+  ed25519_public: function(key: SigningKey): string
+  -- The 64-byte signature of message under an Ed25519 signing key.
+  ed25519: function(key: SigningKey, message: string): string
   -- Whether signature is one of message under the public key; false for
-  -- a key that is not 32 bytes or a signature that is not 64.
+  -- a key that is not 32 bytes, one of small order, or a signature that
+  -- is not 64.
   ed25519_verify: function(public: string, message: string, signature: string): boolean
   -- A new 32-byte P-256 secret scalar, drawn from the system's entropy.
   -- AWS-LC ends the process when the entropy source fails.
@@ -34,24 +42,26 @@ local record sign
   -- e = 65537, as a DER RSAPrivateKey. Raises on other bits. AWS-LC ends
   -- the process when the entropy source fails.
   rsa_secret: function(bits?: integer): string
-  -- The DER RSAPublicKey of a DER RSAPrivateKey. Raises on bytes that
-  -- are none or not a consistent key (a public exponent of more than 33
-  -- bits included), and on a key of fewer than 2048 bits or more than
-  -- 4096 or whose modulus is not whole bytes.
-  rsa_public: function(secret: string): string
-  -- The PKCS #1 v1.5 signature of message's SHA-256 under a DER
-  -- RSAPrivateKey, as long as the modulus. Raises as rsa_public does,
-  -- and when the entropy source AWS-LC blinds with fails.
-  rsa: function(secret: string, message: string): string
+  -- The signing key of a DER RSAPrivateKey. Raises on bytes that are
+  -- none or not a consistent key (a public exponent of more than 33 bits
+  -- included), and on a key of fewer than 2048 bits or more than 4096 or
+  -- whose modulus is not whole bytes.
+  rsa_key: function(secret: string): SigningKey
+  -- The DER RSAPublicKey of an RSA signing key.
+  rsa_public: function(key: SigningKey): string
+  -- The PKCS #1 v1.5 signature of message's SHA-256 under an RSA signing
+  -- key, as long as the modulus. AWS-LC ends the process when the
+  -- entropy source it blinds with fails.
+  rsa: function(key: SigningKey, message: string): string
   -- Whether signature is one of message under the DER RSAPublicKey;
   -- false for any argument of the wrong size or shape, for a key of
   -- fewer than 2048 bits or more than 4096, and for one whose public
   -- exponent is more than 33 bits.
   rsa_verify: function(public: string, message: string, signature: string): boolean
-  -- The RSASSA-PSS signature of message under a DER RSAPrivateKey: SHA-256,
+  -- The RSASSA-PSS signature of message under an RSA signing key: SHA-256,
   -- MGF1 over SHA-256 and a 32-byte salt drawn anew (JWS PS256), as long
-  -- as the modulus. Raises as rsa does.
-  rsa_pss: function(secret: string, message: string): string
+  -- as the modulus. AWS-LC ends the process as for rsa.
+  rsa_pss: function(key: SigningKey, message: string): string
   -- Whether signature is the RSASSA-PSS signature rsa_pss makes of message
   -- under the DER RSAPublicKey, its salt 32 bytes; false as rsa_verify is.
   rsa_pss_verify: function(public: string, message: string, signature: string): boolean

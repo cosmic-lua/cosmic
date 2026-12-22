@@ -80,6 +80,9 @@ local DEFAULT_READ <const> = 64 * 1024
 --- Packets a stack made without `output` holds unsent before it drops
 --- what it sends: TCP sends again what is lost.
 local OUT_QUEUE <const> = 4096
+--- Entries of its queue a stack keeps to fill again: more than a burst
+--- queues at once, mostly.
+local MAX_SPARE <const> = 64
 --- Datagrams a UDP socket holds unread before it drops what comes.
 local DATAGRAM_QUEUE <const> = 256
 --- The first port of the ephemeral range (RFC 6335).
@@ -98,12 +101,6 @@ local function martian(source: string): boolean
   return mark == "\0\0" or mark == "\xff\xff"
 end
 
---- The destination address's bytes of the IP `packet`.
-local function destination_of(packet: string): string
-  if (string.byte(packet, 1) or 0) >> 4 == 6 then return packet:sub(25, 40) end
-  return packet:sub(17, 20)
-end
-
 --- What [`Netstack.new`] takes.
 local record Options
   --- The stack's own numeric addresses, at most one IPv4 and one IPv6
@@ -118,11 +115,14 @@ local record Options
   --- for [`Stack.next_packet`]. It may call another stack's `input`, or
   --- this one's.
   output?: function(packet: string)
-  --- In place of `output`: called with each packet in two parts, its
-  --- headers and the rest (a TCP segment's data, else ""), so that a
-  --- way out that copies the packet anyway (a cipher's seal) need not
-  --- have it joined first. A stack takes one of the two, not both.
-  output_parts?: function(head: string, rest: string)
+  --- In place of `output`: called with each packet in two parts, `head`
+  --- and then bytes `first` to `last` of `rest`, so that a way out that
+  --- copies the packet anyway (a cipher's seal) need not have it joined
+  --- first. `rest` may hold far more than the packet's range of it, such
+  --- as all of a write to the connection, so what keeps it a while should
+  --- cut the range out; it is "", from 1 to 0, where `head` is all of the
+  --- packet. A stack takes one of the two, not both.
+  output_parts?: function(head: string, rest: string, first: integer, last: integer)
   --- How many more packets to `destination` (an address's 4 or 16
   --- bytes) `output` (or [`output_parts`]) takes now without dropping
   --- one; nil for no limit.
@@ -558,7 +558,7 @@ local class Datagram
     local check = (~Packet.sum(data, sum)) & 0xffff
     if check == 0 then check = 0xffff end
     stack.depth = stack.depth + 1
-    stack:send(Packet.ip(source, destination, Packet.UDP,
+    stack:send(destination, Packet.ip(source, destination, Packet.UDP,
       string.pack(">I2I2I2I2", self.port, port, length, check) .. data))
     stack:leave()
     return true
@@ -611,6 +611,21 @@ local function sooner(a: Due, b: Due): boolean
   return a.at < b.at
 end
 
+--- A packet waiting to go: `head`, then bytes `first` to `last` of
+--- `rest`.
+local record Queued
+  --- Its headers, and data of its own where it is whole.
+  mut head: string
+  --- What holds the rest.
+  mut rest: string
+  --- The first byte of `rest` in the packet.
+  mut first: integer
+  --- The last, less than `first` where none is.
+  mut last: integer
+  --- The destination address's bytes.
+  mut destination: string
+end
+
 --- A userspace TCP/IP stack, from [`Netstack.new`].
 local class Stack
   --- What it has done: see [`Netstack.Counts`].
@@ -626,7 +641,7 @@ local class Stack
   --- Internal: where packets go, if not to the queue.
   output?: function(packet: string)
   --- Internal: see [`Options.output_parts`].
-  output_parts?: function(head: string, rest: string)
+  output_parts?: function(head: string, rest: string, first: integer, last: integer)
   --- Internal: see [`Options.room`].
   room?: function(destination: string): integer
   --- Internal: see [`Options.on_error`].
@@ -648,11 +663,11 @@ local class Stack
   draw: Rand.Source
   --- Internal: the SipHash key of [`isn`].
   secret: string
-  --- Internal: packets waiting to go, from `out_first`.
-  out: mut {integer: string}
-  --- Internal: the rest of each packet of `out`, by the same index,
-  --- where [`output_parts`] takes it apart; nil for none.
-  out_rest: mut {integer: string}
+  --- Internal: packets waiting to go, from `out_first` to `out_last`.
+  out: mut {integer: Queued}
+  --- Internal: up to [`MAX_SPARE`] entries taken off `out`, for [`send`]
+  --- to fill again.
+  spare: mut {Queued}
   --- Internal: see `out`.
   mut out_first: integer
   --- Internal: see `out`.
@@ -699,43 +714,53 @@ local class Stack
   --- Internal: what its connections call it by.
   mut link: tcp.Link
 
-  --- Internal: queues `packet`, then `rest` where given, to go.
-  function send(self, packet: string, rest?: string)
-    local parts = self.output_parts ~= nil
-    if self.output == nil and not parts and self.out_last - self.out_first + 1 >= OUT_QUEUE then
+  --- Internal: queues the packet of `head` and then bytes `first` to
+  --- `last` of `rest`, where given, to go to `destination`.
+  function send(self, destination: string, head: string, rest?: string, first?: integer, last?: integer)
+    if self.output == nil and self.output_parts == nil and self.out_last - self.out_first + 1 >= OUT_QUEUE then
       self.counts.unsent = self.counts.unsent + 1
       return
     end
-    local last = self.out_last + 1
-    if rest ~= nil and not parts then
-      self.out[last] = packet .. rest
+    local at = self.out_last + 1
+    local more = rest or ""
+    local from, to = first or 1, last or #more
+    local q = table.remove(self.spare)
+    if q == nil then
+      q = { head = head, rest = more, first = from, last = to, destination = destination }
     else
-      self.out[last] = packet
-      if rest ~= nil then self.out_rest[last] = rest end
+      q.head, q.rest, q.first, q.last, q.destination = head, more, from, to, destination
     end
-    self.out_last = last
+    self.out[at] = q
+    self.out_last = at
     self.counts.sent = self.counts.sent + 1
-    if self.room ~= nil then
-      local to = destination_of(packet)
-      self.pending[to] = (self.pending[to] or 0) + 1
-    end
+    if self.room ~= nil then self.pending[destination] = (self.pending[destination] or 0) + 1 end
   end
 
-  --- Internal: takes the oldest packet off `out`, which holds one, and
-  --- its rest where [`output_parts`] takes it apart.
-  function pop(self): string, string?
-    local first = self.out_first
-    local packet = self.out[first]!
-    local rest = self.out_rest[first]
-    self.out[first] = nil
-    self.out_rest[first] = nil
-    self.out_first = first + 1
+  --- Internal: takes the oldest packet off `out`, which holds one: its
+  --- head, its rest and the range of that.
+  function pop(self): string, string, integer, integer
+    local at = self.out_first
+    local q = self.out[at]!
+    local head, rest, first, last = q.head, q.rest, q.first, q.last
+    self.out[at] = nil
+    self.out_first = at + 1
+    if #self.spare < MAX_SPARE then
+      -- What it held is not kept till it is filled again.
+      q.head, q.rest = "", ""
+      self.spare[#self.spare + 1] = q
+    end
     if self.room ~= nil then
-      local to = destination_of(packet)
+      local to = q.destination
       local n = (self.pending[to] or 1) - 1
       if n > 0 then self.pending[to] = n else self.pending[to] = nil end
     end
-    return packet, rest
+    return head, rest, first, last
+  end
+
+  --- Internal: takes the oldest packet off `out` as [`pop`] does, whole.
+  function pop_whole(self): string
+    local head, rest, first, last = self:pop()
+    return if last < first then head else head .. rest:sub(first, last) end
   end
 
   --- Internal: whether the way out takes another packet to
@@ -805,12 +830,11 @@ local class Stack
     if self.flushing then return end
     self.flushing = true
     while self.out_first <= self.out_last do
-      local packet, rest = self:pop()
       local ok, err: boolean, any
       if parts ~= nil then
-        ok, err = pcall(parts, packet, rest or "")
+        ok, err = pcall(parts, self:pop())
       else
-        ok, err = pcall(output!, packet)
+        ok, err = pcall(output!, self:pop_whole())
       end
       if not ok then
         self.flushing = false
@@ -859,10 +883,12 @@ local class Stack
 
   --- Takes `packet`, one whole IP packet from the network. What is not
   --- for the stack, or malformed, is dropped and counted in `counts`.
-  function input(self, packet: string)
+  --- `header` is what [`Packet.parse`] read off it, from a caller that
+  --- has parsed it; nil to parse it here.
+  function input(self, packet: string, header?: Packet.Header)
     self.counts.received = self.counts.received + 1
     self.depth = self.depth + 1
-    local ok, got = pcall(self.take, self, packet)
+    local ok, got = pcall(self.take, self, packet, header)
     if not ok then self:broke(nil, got) end
     local why = if ok and got is string then got else "an error in the stack" end
     if why ~= "" then
@@ -874,9 +900,13 @@ local class Stack
 
   --- Internal: takes `packet`; "" where it was taken, else why it was
   --- dropped.
-  function take(self, packet: string): string
-    local header, bad = Packet.parse(packet)
-    if header == nil then return bad end
+  function take(self, packet: string, parsed?: Packet.Header): string
+    local header = parsed
+    if header == nil then
+      local read, bad = Packet.parse(packet)
+      if read == nil then return bad end
+      header = read
+    end
     local destination = header.destination
     local protocol = header.protocol
     -- At an address a listener or a connection it took holds, TCP alone
@@ -890,7 +920,7 @@ local class Stack
       return "from no peer's address"
     end
     if protocol == Packet.TCP then
-      -- Read in place: the segment's data is the one copy made.
+      -- Read in place: nothing of the segment is copied.
       local first, last = header.first, header.last
       local pseudo = Packet.pseudo(source, destination, Packet.TCP, last - first + 1)
       if Packet.sum(packet, pseudo, first, last) ~= 0xffff then
@@ -929,7 +959,7 @@ local class Stack
     local sum = Packet.sum(string.pack("BBI2", reply, 0, 0), back)
     local check = (~Packet.sum(rest, sum)) & 0xffff
     local protocol = if #source == 16 then Packet.ICMPV6 else Packet.ICMP end
-    self:send(Packet.ip(destination, source, protocol, string.pack(">BBI2", reply, 0, check) .. rest))
+    self:send(source, Packet.ip(destination, source, protocol, string.pack(">BBI2", reply, 0, check) .. rest))
     return ""
   end
 
@@ -990,7 +1020,9 @@ local class Stack
       return ""
     end
     local refusal = tcp.refusal(destination, source, s)
-    if refusal ~= nil then self:send(Packet.ip(destination, source, Packet.TCP, refusal)) end
+    if refusal ~= nil then
+      self:send(source, Packet.ip(destination, source, Packet.TCP, refusal))
+    end
     return ""
   end
 
@@ -1015,10 +1047,7 @@ local class Stack
   --- without `output`. Nil and a [`Failure`] where none comes.
   function next_packet(self, wait_ns?: integer): (string) | (nil, Failure)
     while true do
-      if self.out_first <= self.out_last then
-        local packet, rest = self:pop()
-        return if rest ~= nil then packet .. rest else packet end
-      end
+      if self.out_first <= self.out_last then return self:pop_whole() end
       if self.closed then return nil, Failure.new("netstack: the stack is closed") end
       local ok, why = self.out_waiters:wait(wait_ns)
       if ok == nil then return nil, why end
@@ -1028,14 +1057,9 @@ local class Stack
   --- Every packet queued to go, oldest first, taken without waiting.
   function packets(self): {string}
     local all: mut {string} = {}
-    for i = self.out_first, self.out_last do
-      local rest = self.out_rest[i]
-      all[#all + 1] = if rest ~= nil then self.out[i]! .. rest else self.out[i]! end
-      self.out[i] = nil
-      self.out_rest[i] = nil
+    while self.out_first <= self.out_last do
+      all[#all + 1] = self:pop_whole()
     end
-    self.out_first, self.out_last = 1, 0
-    self.pending = {}
     return all
   end
 
@@ -1358,17 +1382,21 @@ local record Netstack
   type Conn = Conn
   --- An entry of a stack's timer heap: internal.
   type Due = Due
+  --- A packet of a stack's queue: internal.
+  type Queued = Queued
 end
 
 --- What the connections of `stack` call it by.
 local function link_of(stack: Stack): tcp.Link
   return {
-    emit = function(source: string, destination: string, head: string, data: string)
-      local ip = Packet.header(source, destination, Packet.TCP, #head + #data)
-      if stack.output_parts ~= nil then
-        stack:send(ip .. head, data)
+    emit = function(source: string, destination: string, head: string, data: string, first: integer, last: integer)
+      local ip = Packet.header(source, destination, Packet.TCP, #head + last - first + 1)
+      if last < first then
+        stack:send(destination, ip .. head)
+      elseif stack.output_parts ~= nil then
+        stack:send(destination, ip .. head, data, first, last)
       else
-        stack:send(ip .. head .. data)
+        stack:send(destination, ip .. head .. data:sub(first, last))
       end
     end,
     ready = function(destination: string): boolean return stack:ready(destination) end,
@@ -1493,7 +1521,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
       time_wait_ns = opts.time_wait_ns or Clock.seconds(1), min_rto_ns = opts.min_rto_ns or Clock.ms(200),
       delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40), keepalive_ns = keepalive_ns, sack = opts.sack ~= false,
     },
-    draw = draw, secret = secret, out = {}, out_rest = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
+    draw = draw, secret = secret, out = {}, spare = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
     listeners = {}, bound = {}, held = {}, sockets = {}, timers = {}, timers_size = 0, timers_kept = 0, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = Poll.waiters(tcp.OUTSIDE), ticker = Tickers.new(), closed = false,
     link = UNLINKED,
   }

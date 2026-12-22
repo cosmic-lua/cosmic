@@ -432,40 +432,10 @@ local function prelude_of(code: string, whole?: boolean, cosmic?: boolean): stri
   return table.concat(bound)
 end
 
---- `lines` with a column of line 1 told as the snippet's own, `width` bytes of prelude before it taken off.
-local function unshifted(lines: {string}, width: integer): {string}
-  local out: mut {string} = {}
-  for _, line in ipairs(lines) do
-    local column, rest = line:match("^run%.tl:1:(%d+):(.*)$")
-    local at = math.tointeger(tonumber(column))
-    local told = if at ~= nil and rest ~= nil and at > width then
-      "run.tl:1:" .. tostring(at - width) .. ":" .. rest else line end
-    -- A place the message names on line 1 is the snippet's too.
-    out[#out + 1] = told:gsub("declared at 1:(%d+)", function(c: string): string
-      local n = math.tointeger(tonumber(c)) or 0
-      return "declared at 1:" .. tostring(if n > width then n - width else n end)
-    end)
-  end
-  return out
-end
-
---- The edits of `made`, a refusal of a text with `width` bytes of prelude before the snippet, as places of the snippet:
---- an edit within the prelude is left out.
-local function edits_of(made: Pipeline.Alone, width: integer): {Rewrite.Edit}
-  local out: mut {Rewrite.Edit} = {}
-  for _, e in ipairs(made.edits or {}) do
-    if e.offset > width then
-      out[#out + 1] = { code = e.code, y = e.y, x = if e.y == 1 then e.x - width else e.x end, offset = e.offset - width,
-        length = e.length, before = e.before, after = e.after, text = e.text }
-    end
-  end
-  return out
-end
-
 --- What `kept` made of `code` and its prelude ([`prelude_of`]). Where the snippet binds a name of the prelude itself,
 --- the prelude without it, else the whole one, else the refusal of the first. Otherwise, where that is refused and the
 --- snippet alone is not, the snippet alone; where both are, the refusal of the one with the prelude, unless it tells
---- of a name the prelude declares (`declared at 1:C`, C within the prelude). A refusal's edits are the snippet's.
+--- of a name the prelude declares (`declared at 1:C`, C within the prelude). A refusal is told at the snippet's own places.
 local function snippet_check(kept: Pipeline.Kept, code: string, cosmic: boolean): Pipeline.Alone
   local prelude = prelude_of(code, false, cosmic)
   local whole = prelude_of(code, true, cosmic)
@@ -476,8 +446,7 @@ local function snippet_check(kept: Pipeline.Kept, code: string, cosmic: boolean)
     if fewer.code ~= nil then return fewer end
     local all = kept:check(whole .. code, not cosmic)
     if all.code ~= nil then return all end
-    return { code = nil, lines = unshifted(fewer.lines, #prelude), stages = fewer.stages,
-      edits = edits_of(fewer, #prelude) }
+    return Pipeline.moved_back(fewer, SNIPPET, 1, 0, #prelude)
   end
   if prelude == "" then return kept:check(code, not cosmic) end
   local made = kept:check(prelude .. code, not cosmic)
@@ -490,7 +459,7 @@ local function snippet_check(kept: Pipeline.Kept, code: string, cosmic: boolean)
       if at <= #prelude then return alone end
     end
   end
-  return { code = nil, lines = unshifted(made.lines, #prelude), stages = made.stages, edits = edits_of(made, #prelude) }
+  return Pipeline.moved_back(made, SNIPPET, 1, 0, #prelude)
 end
 
 --- What `kept` made of `code` ([`snippet_check`]), and, where it refused the snippet and the checker's rewrites of

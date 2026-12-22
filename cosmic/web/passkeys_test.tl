@@ -77,7 +77,7 @@ end
 local function registration(key: Key, challenge: string, flags?: integer): {string: Json.Value}
   local cose = Cbor.encode(Cbor.map({
     { Cbor.integer(1), Cbor.integer(1) }, { Cbor.integer(3), Cbor.integer(-8) },
-    { Cbor.integer(-1), Cbor.integer(6) }, { Cbor.integer(-2), Cbor.bytes(Sign.ed25519_public(key.secret)) },
+    { Cbor.integer(-1), Cbor.integer(6) }, { Cbor.integer(-2), Cbor.bytes(Sign.ed25519_public(Sign.ed25519_key(key.secret))) },
   }), { sort = true })
   local data = head_of(key.count, flags or 0x5d) .. ("\0"):rep(16) .. string.pack(">I2", #key.id) .. key.id .. cose
   local object = Cbor.encode(Cbor.map({
@@ -101,7 +101,7 @@ local function assertion(key: Key, handle: string, challenge: string, flags?: in
     id = Codec.base64url(key.id), rawId = Codec.base64url(key.id), type = "public-key",
     response = {
       clientDataJSON = Codec.base64url(cd), authenticatorData = Codec.base64url(data),
-      signature = Codec.base64url(Sign.ed25519(key.secret, data .. Hash.sha256(cd))),
+      signature = Codec.base64url(Sign.ed25519(Sign.ed25519_key(key.secret), data .. Hash.sha256(cd))),
       userHandle = Codec.base64url(handle),
     },
   }

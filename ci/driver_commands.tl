@@ -13,7 +13,6 @@ local Fuzz = require("ci.fuzz")
 local HostId = require("ci.host_id")
 local Github = require("ci.github")
 local Images = require("ci.images")
-local ImagesPrune = require("ci.images_prune")
 local Islands = require("ci.islands")
 local Orchestration = require("ci.orchestration")
 local PlaceTree = require("ci.place_tree")
@@ -169,8 +168,6 @@ local commands: {string:Command} = {
     usage = "", handler = PrereleaseFollow.command },
   ["prerelease-gate"] = { about = "hold the run publish would publish to a green full run of a commit in main's history",
     usage = "", handler = PrereleaseGate.command },
-  ["main-history"] = { about = "hold the commit a workflow_run names to main's history, before a job that writes acts on it",
-    usage = "", handler = PrereleaseGate.history_command },
   ["prerelease-sweep"] = { about = "each hour, publish or retry the newest full run follow started, which fires no workflow_run",
     usage = "", handler = PrereleaseSweep.command },
   ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",
@@ -189,8 +186,6 @@ local commands: {string:Command} = {
     usage = "", handler = Images.build_command },
   ["image-publish"] = { about = "join one image's architectures under one tag",
     usage = "", handler = Images.publish_command },
-  ["image-prune"] = { about = "delete old versions of the CI images from GHCR, keeping the newest 20 builds and the pinned ones",
-    usage = "", handler = ImagesPrune.command },
   ["zig-mirrors"] = { about = "fail where internal/build/zig_fetch.tl's mirrors differ from those zig publishes",
     usage = "", handler = ZigMirrors.command },
   review = { about = "run the weekly review's agent, for review.yml",

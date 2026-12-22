@@ -139,10 +139,18 @@ end
 --- no module for it, where an open of the file is otherwise a read of every one: so nothing else of what `read` found
 --- may decide what this process does or says.
 function artifact.copied(read: function(): boolean): boolean
+  return artifact.read_as({}, read)
+end
+
+--- Whether `read` succeeded, as it answers, where its queries of this program's own database read only what `names`
+--- name: a module's rows by its name, or a row of meta ("meta KEY"). A test that runs this program is told a read of
+--- those, where a query of `meta`, of what modules require, or of a module's contents is otherwise told as a read of
+--- the whole.
+function artifact.read_as(names: {string}, read: function(): boolean): boolean
   local held = trusted_store
   -- A core from before it (ci/cosmic-driver.pin's) tells every open of the file as a read of every module.
   if held == nil or rawget(held, "observed_as") == nil then return read() end
-  return held.observed_as({}, read)
+  return held.observed_as(names, read)
 end
 
 -- What every placeholder core begins with, which [`artifact.host_only`]

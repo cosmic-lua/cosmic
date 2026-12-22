@@ -253,6 +253,33 @@ local function test_bootstrap_retries_a_failed_download(tmp: string)
   assert(#names == 1, "a partial download was left: " .. table.concat(names, " "))
 end
 
+--- A release that COSMIC_CACHE_SEED's cache holds is copied, and nothing downloaded; one there that is not the pin's is
+--- left, and the pin's downloaded.
+local function test_bootstrap_copies_the_release_a_seed_holds(tmp: string)
+  local program = assert(Proc.executable())
+  local bytes = assert(Fs.read(program))
+  local digest = Hash.hex_sha256(bytes)
+  local root, cache = bootstrap_root(tmp, string.rep("d", 40), digest)
+  local seed = tmp .. "/seed"
+  local held = seed .. "/bootstrap/cosmic-" .. digest
+  assert(Fs.mkdirs(seed .. "/bootstrap"))
+  local env = { PATH = fake_curl(tmp), DOWNLOAD_SOURCE = program, CALLS = tmp .. "/calls", COSMIC_CACHE_SEED = seed,
+    COSMIC_BOOTSTRAP_ATTEMPTS = "1" }
+  for _, case in ipairs({ { bytes = bytes, calls = "" }, { bytes = "not the pinned bytes", calls = "call\n" } }) do
+    assert(Fs.write(held, case.bytes))
+    assert(Fs.write(tmp .. "/calls", ""))
+    local result = bootstrap(tmp, root, tmp .. "/seed.out", env)
+    local out = assert(Fs.read(tmp .. "/seed.out"))
+    local path = cache .. "/cosmic-" .. digest .. "\n"
+    assert(result.ok and out:sub(-#path) == path, out)
+    assert((out:find("no whole copy", 1, true) ~= nil) == (case.calls ~= ""), out)
+    assert(assert(Fs.read(tmp .. "/calls")) == case.calls, case.bytes:sub(1, 20))
+    assert(Hash.hex_sha256((assert(Fs.read(cache .. "/cosmic-" .. digest)))) == digest)
+    assert(#assert(Fs.list(cache)) == 1, "a partial copy was left")
+    assert(Fs.remove(cache .. "/cosmic-" .. digest))
+  end
+end
+
 --- A download with the wrong digest is tried again, not kept.
 local function test_bootstrap_retries_a_download_with_the_wrong_digest(tmp: string)
   local program = assert(Proc.executable())

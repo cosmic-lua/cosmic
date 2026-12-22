@@ -18,7 +18,7 @@ local record protobuf
     value: integer | string
   end
 
-  -- A varint that was read, from [`Protobuf.read_varint`].
+  -- A varint that was read, from [`Protobuf.decode_varint`].
   record Varint
     -- The integer.
     value: integer
@@ -225,7 +225,7 @@ local record protobuf
   decode: function(data: string, max_depth: integer, max_fields: integer): Decoded?, string
   -- The varint at byte `at` of `data` and the position after it, or nil
   -- and why there is none. Raises where `at` is under 1.
-  read_varint: function(data: string, at: integer): Varint?, string
+  decode_varint: function(data: string, at: integer): Varint?, string
   -- A writer of a message with no fields yet.
   writer: function(): Building
 end

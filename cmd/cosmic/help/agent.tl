@@ -112,9 +112,9 @@
 --- - Snippets can read and change the working directory. Their programs
 ---   have a home of their own, which outlives each command. They reach
 ---   nothing else, not even the network.
---- - Without `--commands`, no program runs: on Linux the sandbox refuses
----   every file but cosmic's own the right to run. On macOS, or with
----   `--sandbox off`, a snippet may still run one.
+--- - Without `--commands`, no program runs: the sandbox refuses every
+---   file but cosmic's own the right to run. With `--sandbox off`, a
+---   snippet may still run one.
 --- - `--modules` says what snippets load code from: `cosmic`, the
 ---   standard library, and a directory, whose tree's modules they require
 ---   as a file at its root does (`.`, the working directory, by default;

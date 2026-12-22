@@ -628,7 +628,7 @@ local function test_csv_leaves_nothing_whenever_an_allocation_fails(tmp: string)
     assert(assert(Csv.load(db, "t", { path = path, raw = true })).count == 2)
     assert(assert(db:one("SELECT b FROM t")):text(1) == 'x "y"')
     assert(db:close())
-    assert(Csv.encode(assert(Csv.parse(text))) == text and #assert(Csv.table(text)).rows == 2)
+    assert(Csv.encode(assert(Csv.decode(text))) == text and #assert(Csv.table(text)).rows == 2)
   end)
   assert(ended > 0, "a load allocates")
   assert_c_heap(bytes, blocks, "a CSV load under refusal")
@@ -865,7 +865,7 @@ local function test_protobuf_leaves_nothing_whenever_an_allocation_fails()
     assert(#assert(message:repeated_double(3)) == 2 and #assert(message:repeated_int(4)) == 2)
     assert(#message:repeated_bytes(2) == 2 and #message:fields() == 6)
     assert(#assert(message:unfit({})) == 6 and message:unfit({}, true) == nil)
-    assert(assert(Protobuf.read_varint("\x05")).value == 5)
+    assert(assert(Protobuf.decode_varint("\x05")).value == 5)
   end)
   assert(ended > 0, "a message, each string and each list is an allocation")
   assert_c_heap(held, blocks, "reading a message under refusal")
@@ -891,16 +891,17 @@ local function test_a_protobuf_writer_leaves_nothing_whenever_an_allocation_fail
   assert_c_heap(held, blocks, "writing a message under refusal")
 end
 
---- Monocypher allocates nothing: a key pair and a signature are worked out
---- on the C stack, and the one allocation of each binding is the string it
+--- Ed25519 allocates nothing in the library: the key pair is in the signing
+--- key, a userdata, and the other allocation of each binding is the string it
 --- returns, whose refusal raises and leaves no C memory.
 local function test_sign_leaves_nothing_whenever_an_allocation_fails()
   local seed = string.rep("s", 32)
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
-    local public = Sign.ed25519_public(seed)
-    local signature = Sign.ed25519(seed, hello)
+    local key = Sign.ed25519_key(seed)
+    local public = Sign.ed25519_public(key)
+    local signature = Sign.ed25519(key, hello)
     assert(#public == 32 and #signature == 64)
     assert(Sign.ed25519_verify(public, hello, signature))
   end)
@@ -927,20 +928,24 @@ local function test_p256_signing_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "P-256 signing under refusal")
 end
 
---- So with the RSA bindings, from a fixed key: drawing one is too slow
---- to repeat once for every allocation the walk refuses, and it makes no
---- allocation of the core's own before the string it returns.
+--- So with the RSA bindings, whose signing key the collector frees, from a
+--- fixed key: drawing one is too slow to repeat once for every allocation
+--- the walk refuses, and it makes no allocation of the core's own before
+--- the string it returns.
 local function test_rsa_signing_leaves_nothing_whenever_an_allocation_fails()
   local secret = rsa_fixture.FIRST
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
-    local public = Sign.rsa_public(secret)
-    local signature = Sign.rsa(secret, hello)
-    assert(#signature == 256)
+    local key = Sign.rsa_key(secret)
+    local public = Sign.rsa_public(key)
+    -- The second signature takes what the first left in the key.
+    local signature = Sign.rsa(key, hello)
+    assert(#signature == 256 and Sign.rsa(key, hello) == signature)
     assert(Sign.rsa_verify(public, hello, signature))
   end)
   assert(ended > 0, "a key and a signature are each a string")
+  collectgarbage("collect")
   assert_c_heap(bytes, blocks, "RSA signing under refusal")
 end
 

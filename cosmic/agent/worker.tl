@@ -131,6 +131,9 @@ end
 --- How often a wait for a response line looks whether the user stopped the turn.
 local STOP_CHECK <const> = Clock.ms(100)
 
+--- The least time such a wait gives an answer that may be there already, the snippet's time out or not.
+local LAST_LOOK <const> = Clock.ms(10)
+
 --- How long the output of a snippet that ended may take to end.
 local OUTPUT_WAIT <const> = Clock.seconds(5)
 
@@ -175,11 +178,6 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
   -- On macOS too: the profile lets dyld map a library its grant reads (`r` is file-map-executable as well,
   -- [`Seatbelt.compile`]), so a grant that loses its `x` still loads libraries, and runs no file.
   local strip = not runs or program ~= nil
-  if program ~= nil and not runs and Sandbox.on_macos() then
-    -- `cosmic test` and the programs it starts are not yet tested under the worker's profile there.
-    return nil, Failure.new("worker: cosmic runs from a snippet without --commands only on Linux: on macOS a program " ..
-        "run so is not yet tested under the worker's profile")
-  end
   for _, grant in ipairs(Sandbox.paths(merged)) do
     -- With no commands, no grant runs a file. The worker is this program, which its start runs as its core
     -- whatever the policy grants. The core holds its policy again at boot without that `rx` (under `isolate` file
@@ -515,13 +513,15 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
     while true do
       local slice = STOP_CHECK
       if deadline ~= nil then
-        slice = math.max(math.min(slice, deadline - Clock.monotonic_ns()), 0)
+        slice = math.max(math.min(slice, deadline - Clock.monotonic_ns()), LAST_LOOK)
       end
       local done, _ = reading:join(slice)
       if done then break end
+      -- `stopped` may hold the thread, so an answer that came meanwhile is looked for before the time is said to be out.
+      local late = deadline ~= nil and Clock.monotonic_ns() >= deadline
       if stopped ~= nil and stopped() then
         halted = true
-      elseif deadline ~= nil and Clock.monotonic_ns() >= deadline then
+      elseif late then
         timed_out = true
       end
       if halted or timed_out then

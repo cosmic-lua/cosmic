@@ -48,7 +48,7 @@ local function test_packets_linux_wrote_read_back()
   assert(Packet.checksum(Packet.payload(syn), Packet.pseudo(syn.source, syn.destination, Packet.TCP, #Packet.payload(syn))) == 0)
   local segment = assert(tcp.parse(Packet.payload(syn)))
   assert(segment.source_port == 36014 and segment.destination_port == 8080)
-  assert(segment.flags == tcp.SYN and segment.mss == 1460 and segment.scale == 10 and segment.data == "")
+  assert(segment.flags == tcp.SYN and segment.mss == 1460 and segment.scale == 10 and tcp.data(segment) == "")
   local udp = assert(Packet.parse(bytes(LINUX_UDP)))
   assert(udp.protocol == Packet.UDP and Packet.payload(udp):sub(9) == "hello")
   assert(Packet.checksum(Packet.payload(udp), Packet.pseudo(udp.source, udp.destination, Packet.UDP, #Packet.payload(udp))) == 0)
@@ -229,7 +229,7 @@ local function test_a_segment_is_parsed_in_place_without_its_padding()
   assert(header.last == #packet - 4)
   local s = assert(tcp.parse(header.packet, header.first, header.last))
   assert(s.source_port == 1000 and s.destination_port == 80 and s.seq == 7 and s.ack == 9)
-  assert(s.mss == 1200 and s.data == "data", s.data)
+  assert(s.mss == 1200 and tcp.data(s) == "data", tcp.data(s))
   local _, why = tcp.parse(header.packet, header.first, header.first + 18)
   assert(why == "shorter than a TCP header")
 end
@@ -244,4 +244,58 @@ local function test_a_padded_syn_is_answered_as_the_bare_one()
   assert(#out == 1, "the padded SYN is answered")
   local rst = assert(tcp.parse(Packet.payload(assert(Packet.parse(out[1]!)))))
   assert(rst.flags == tcp.RST | tcp.ACK and rst.ack == 0x364435cb)
+end
+
+--- [`Packet.addresses`] gives what [`Packet.parse`] does of a packet's
+--- addresses, and nil for one too short for them.
+local function test_addresses_are_those_of_the_header()
+  local v4 = Packet.header("\1\2\3\4", "\5\6\7\8", Packet.UDP, 5) .. "12345"
+  local source, destination, length = Packet.addresses(v4)
+  assert(source == "\1\2\3\4" and destination == "\5\6\7\8" and length == 25)
+  local a, b = string.rep("a", 16), string.rep("b", 16)
+  local v6 = Packet.header(a, b, Packet.UDP, 5) .. "12345"
+  source, destination, length = Packet.addresses(v6)
+  assert(source == a and destination == b and length == 45)
+  -- The head alone will do.
+  source, destination, length = Packet.addresses(v6:sub(1, 40))
+  assert(source == a and destination == b and length == 45)
+  for _, bad in ipairs({ "", "\x45", v4:sub(1, 19), v6:sub(1, 39), "\x55" .. v4:sub(2), "\x45\0\0\x13" .. v4:sub(5) }) do
+    assert(Packet.addresses(bad) == nil, "taken: " .. bad)
+  end
+end
+
+--- A queue that never empties holds only what waits, whatever went
+--- through it.
+local function test_the_packet_queue_holds_only_what_waits()
+  local stack = assert(Netstack.new({ addresses = { "100.64.0.1" } }))
+  local request = echo("\100\64\0\2", "\100\64\0\1", 8, "\0\1\0\1hi")
+  stack:input(request)
+  for _ = 1, 1000 do
+    stack:input(request)
+    assert(stack:next_packet(0))
+  end
+  local held = 0
+  for _ in pairs(stack.out) do
+    held = held + 1
+  end
+  assert(held == 1, tostring(held) .. " held")
+  for _ = 1, 200 do
+    stack:send("\100\64\0\2", "head")
+  end
+  assert(#stack:packets() == 201 and next(stack.out) == nil)
+  assert(#stack.spare == 64, tostring(#stack.spare) .. " spare")
+end
+
+--- A queue entry filled again for a packet with no rest has none of the
+--- one before, which may be another connection's data.
+local function test_a_queue_entry_filled_again_keeps_nothing()
+  local stack = assert(Netstack.new({ addresses = { "100.64.0.1" } }))
+  stack:send("\100\64\0\2", "head", "a secret", 3, 8)
+  local head, rest, first, last = stack:pop()
+  assert(head .. rest:sub(first, last) == "headsecret" and #stack.spare == 1)
+  assert(stack.spare[1]!.head == "" and stack.spare[1]!.rest == "")
+  stack:send("\100\64\0\3", "whole")
+  assert(#stack.spare == 0)
+  head, rest, first, last = stack:pop()
+  assert(head == "whole" and rest == "" and first == 1 and last == 0)
 end

@@ -308,9 +308,9 @@ static int protobuf_decode (lua_State *L) {
   return answer(L);
 }
 
-/* read_varint(data, at): a table of the varint at byte `at` and the
+/* decode_varint(data, at): a table of the varint at byte `at` and the
  * position after it, and "", or nil and why there is none. */
-static int protobuf_read_varint (lua_State *L) {
+static int protobuf_decode_varint (lua_State *L) {
   size_t size;
   const char *data = luaL_checklstring(L, 1, &size);
   lua_Integer start = luaL_checkinteger(L, 2);
@@ -1324,7 +1324,7 @@ static const luaL_Reg writer_methods[] = {
 
 static const luaL_Reg module[] = {
   {"decode", protobuf_decode},
-  {"read_varint", protobuf_read_varint},
+  {"decode_varint", protobuf_decode_varint},
   {"writer", protobuf_writer},
   {NULL, NULL},
 };

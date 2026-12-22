@@ -320,10 +320,14 @@ function NodeFilter.allows_in(f: Filter, header: Packet.Header): boolean
   return matched(f, header, nil)
 end
 
---- Notes `header`, a packet the node's stack sends, so that UDP's
---- replies to it come back in.
-function NodeFilter.note_out(f: Filter, header: Packet.Header)
-  if header.protocol ~= Packet.UDP then return end
+--- Notes `packet`, a packet the node's stack sends, so that UDP's
+--- replies to it come back in. The stack writes no extension header, so
+--- a packet that is not UDP's is told by one byte, unparsed.
+function NodeFilter.note_out(f: Filter, packet: string)
+  local at = if (string.byte(packet, 1) or 0) >> 4 == 6 then 7 else 10 end
+  if string.byte(packet, at) ~= Packet.UDP then return end
+  local header = Packet.parse(packet)
+  if header == nil then return end
   local sport, dport = ports(header)
   if sport == nil or dport == nil then return end
   local key = flow_key(header.source, sport, header.destination, dport)
