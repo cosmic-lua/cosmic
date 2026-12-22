@@ -132,6 +132,7 @@ local scratch_sweep = require("internal.build.scratch_sweep")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local lua_tail = require("internal.build.lua_tail")
+local raw_text = require("internal.cosmic.text")
 local sys = require("cosmic.sys")
 local clock = require("internal.build.clock")
 local progress = require("internal.build.progress")
@@ -783,32 +784,15 @@ local function code_identities(stripped: {string:string}): {string:string}
   return out
 end
 
---- The lines `lines` (ascending) as a row writes them: comma-separated, each run of adjacent lines as its first, a
---- `+` and how many follow it (`5+3` is lines 5 to 8), and a line alone as itself. Most of the lines a test hits are
---- in runs, so a row holds some four times fewer numbers to read than one line a number would.
-local function runs_of(lines: {integer}): string
-  local out: mut {string} = {}
-  local count = #lines
-  local at = 1
-  while at <= count do
-    local first = assert(lines[at])
-    local final = first
-    local next_at = at + 1
-    while next_at <= count and lines[next_at] == final + 1 do
-      final = final + 1
-      next_at = next_at + 1
-    end
-    out[#out + 1] = if final > first then tostring(first) .. "+" .. tostring(final - first) else tostring(first) end
-    at = next_at
-  end
-  return table.concat(out, ",")
-end
+--- The lines of a set as a row writes them, spelled in C.
+local line_runs = raw_text.runs
 
 --- One module's line of a test's row of hits, as `hits_by_test` holds it:
 --- the path, a space, what its lines are
 --- numbered in (`named`: [`test.identities`]' entry, "-" for a path that is
 --- no module, or [`code_identities`]' for a pure store's import), a
---- tab, then the lines it hit, ascending, as [`runs_of`] writes them. A path
+--- tab, then the lines it hit, ascending, comma-separated, each run of adjacent lines as its first, a `+` and how
+--- many follow it (`5+3` is lines 5 to 8), and a line alone as itself (the core's `runs`). A path
 --- holds no tab or newline but may hold a space, so the text is read as the
 --- last word alone, and only as `identity_digits` hex digits or "-"
 --- ([`text_of`]). A line numbers what a text held: a
@@ -819,8 +803,8 @@ end
 --- names its stripped bytecode instead, and its lines are instructions'
 --- ordinals, each past [`lua_tail.ordinal_base`], as its worker reported
 --- them, which no text moves: the decoding run places them.
-local function row_line(named: string, path: string, lines: {integer}): string
-  return path .. " " .. named .. "\t" .. runs_of(lines) .. "\n"
+local function row_line(named: string, path: string, lines: {integer:boolean}): string
+  return path .. " " .. named .. "\t" .. line_runs(lines) .. "\n"
 end
 
 --- The text a lines' head names (as [`row_line`] writes it): a module's
@@ -896,7 +880,7 @@ local function fold_row(encoded: string, distances: boolean, hits: Coverage.Tall
       local own_text = not numbered and named == known
       local per_line = hits[path]
       local last = 0
-      -- A line alone, or a run of them as [`runs_of`] writes it; where lines are distances, a run's first is its
+      -- A line alone, or a run of them as [`row_line`] writes it; where lines are distances, a run's first is its
       -- distance from the line before it, the last of the run before.
       for first_digits, more_digits in lines:gmatch("(%d+)%+?(%d*)") do
         local first = number_of(first_digits)
@@ -1110,12 +1094,10 @@ local function credit_hits(handle: Sqlite.Handle, credited: test.Credited,
     end
     table.sort(notes)
     for _, path in ipairs(paths) do
-      local numbers: mut {integer} = {}
-      for line, hit in pairs(fresh[path] or {}) do
-        if hit then numbers[#numbers + 1] = line end
+      local credited_lines = assert(fresh[path], "a path listed from the credits is in them")
+      if next(credited_lines) ~= nil then
+        lines[#lines + 1] = row_line(identities[path] or "-", path, credited_lines)
       end
-      table.sort(numbers)
-      if #numbers > 0 then lines[#lines + 1] = row_line(identities[path] or "-", path, numbers) end
     end
     memo = header .. table.concat(notes) .. "\n" .. table.concat(lines)
     if plain then
@@ -1457,48 +1439,40 @@ end
 --- ([`row_line`]), kept in `spelled` by the table
 --- [`worker.decode`] shares among the reports that held them. Where the
 --- report wrote the lines as the row does (`runs`, [`worker.Report`]'s),
---- the row is that text; else the lines are listed and sorted.
+--- the row is that text; else the core spells the lines.
 local function spell(spelled: mut {{integer:boolean}:string}, path: string, -- declared: key_type
                      per_line: {integer:boolean}, named: string, runs?: string): string
   local row = spelled[per_line]
   if row == nil then
-    if runs ~= nil then
-      row = path .. " " .. named .. "\t" .. runs .. "\n"
-    else
-      local listed: mut {integer} = {}
-      for line in pairs(per_line) do
-        listed[#listed + 1] = line
-      end
-      table.sort(listed)
-      row = row_line(named, path, listed)
-    end
+    row = if runs ~= nil then path .. " " .. named .. "\t" .. runs .. "\n" else row_line(named, path, per_line) end
     spelled[per_line] = row
   end
   return row
 end
 
---- Folds the hits of a finished worker, those its load made and those its
---- test did (the tables [`worker.decode`] shares, never changed here), into
---- `hits` but for the modules `unowned` names (the core's), and returns the
---- test's own `hits_by_test` row, a [`row_line`] a module, each
---- naming the text `identities` says it is, and a module the load and the
---- test both hit on a line of each.
+--- Folds one half of a finished worker's hits, those its load made or
+--- those its test did (`taken`, a table [`worker.decode`] shares, never
+--- changed here), into `hits` but for the modules `unowned` names (the
+--- core's), and returns that half of the test's own `hits_by_test` row, a
+--- [`row_line`] a module, each naming the text `identities` says it is.
+--- A test's row is its load's half, then its test's: a module the load and
+--- the test both hit has a line in each.
 ---
---- `load_placed` and `test_placed` are what [`test.place_hits`] returned for
---- the two, and where a module's lines were placed, those are what is
---- folded. Its row keeps the instructions' ordinals as reported, named by
---- the bytecode `codes` says the module is: the test's key holds that
---- bytecode, so [`test.decode_hits`] places each at the line of the text of
---- the run that stands on it, where a line placed here could have moved. A
---- module `codes` names nothing of is spelled at its placed lines.
+--- `placed` is what [`test.place_hits`] returned for `taken`, and where a
+--- module's lines were placed, those are what is folded. Its row keeps the
+--- instructions' ordinals as reported, named by the bytecode `codes` says
+--- the module is: the test's key holds that bytecode, so
+--- [`test.decode_hits`] places each at the line of the text of the run that
+--- stands on it, where a line placed here could have moved. A module
+--- `codes` names nothing of is spelled at its placed lines.
 ---
 --- A worker's load hits are the same lines in every worker of a module, so each is
 --- folded once and spelled once, whatever the number of tests: the work
 --- of one test is its own few lines. `folded` and `spelled` remember
 --- which tables have been, and are one run's, since a table folded into
---- another run's `hits` is not in this one's. `load_runs` and `test_runs`
---- hold the lines of a module of each as the report wrote them
---- ([`worker.Report`]'s), which its row is spelled of.
+--- another run's `hits` is not in this one's. `runs` holds the lines of a
+--- module as the report wrote them ([`worker.Report`]'s `load_runs` or
+--- `test_runs`), which its row is spelled of.
 ---
 --- Where `packed_out` is given, each module's line goes there too, packed as the shared verdicts keep it
 --- ([`shared_verdicts.packed_line`]): `packs` holds each line packed, by the line as `spelled` holds it, so a line
@@ -1506,52 +1480,47 @@ end
 function test.take_hits(hits: Coverage.Tally, unowned: Coverage.Hits,
                         folded: mut {{integer:boolean}:boolean}, -- declared: key_type
                         spelled: {{integer:boolean}:string}, -- declared: key_type
-                        load_hits: Coverage.Hits, test_hits: Coverage.Hits,
-                        identities: {string:string}, load_placed?: Coverage.Hits,
-                        test_placed?: Coverage.Hits, codes?: {string:string},
-                        load_runs?: {string:string}, test_runs?: {string:string},
+                        taken: Coverage.Hits, identities: {string:string}, placed?: Coverage.Hits,
+                        codes?: {string:string}, runs?: {string:string},
                         packs?: mut {string:string}, packed_out?: mut {string}): string
   local out: mut {string} = {}
-  for index, taken in ipairs({ load_hits, test_hits }) do
-    local placed = (if index == 1 then load_placed else test_placed end) or taken
-    -- A row holds its modules in the order of their paths as strings.
-    local paths: mut {string} = {}
-    for path in pairs(taken) do
-      if unowned[path] == nil then paths[#paths + 1] = path end
+  local placed_or_taken = placed or taken
+  -- A row holds its modules in the order of their paths as strings.
+  local paths: mut {string} = {}
+  for path in pairs(taken) do
+    if unowned[path] == nil then paths[#paths + 1] = path end
+  end
+  table.sort(paths)
+  for _, path in ipairs(paths) do
+    local per_line = assert(taken[path], "a path listed from the hits is in them")
+    local lines = placed_or_taken[path] or per_line
+    if not folded[lines] then
+      folded[lines] = true
+      local into = hits[path] or {}
+      hits[path] = into
+      for line in pairs(lines) do
+        into[line] = true
+      end
     end
-    table.sort(paths)
-    for _, path in ipairs(paths) do
-      local per_line = assert(taken[path], "a path listed from the hits is in them")
-      local lines = placed[path] or per_line
-      if not folded[lines] then
-        folded[lines] = true
-        local into = hits[path] or {}
-        hits[path] = into
-        for line in pairs(lines) do
-          into[line] = true
-        end
+    local code = if codes ~= nil then codes[path] else nil end
+    -- The reported lines come with their text where the report wrote it so; placed ones are sorted.
+    local written = if runs ~= nil then runs[path] else nil end
+    local row: string
+    if lines ~= per_line and code ~= nil then
+      row = spell(spelled, path, per_line, code, written)
+    elseif lines == per_line then
+      row = spell(spelled, path, lines, identities[path] or "-", written)
+    else
+      row = spell(spelled, path, lines, identities[path] or "-")
+    end
+    out[#out + 1] = row
+    if packs ~= nil and packed_out ~= nil then
+      local packed = packs[row]
+      if packed == nil then
+        packed = shared_verdicts.packed_line(row)
+        packs[row] = packed
       end
-      local code = if codes ~= nil then codes[path] else nil end
-      -- The reported lines come with their text where the report wrote it so; placed ones are sorted.
-      local given = if index == 1 then load_runs else test_runs end
-      local runs = if given ~= nil then given[path] else nil end
-      local row: string
-      if lines ~= per_line and code ~= nil then
-        row = spell(spelled, path, per_line, code, runs)
-      elseif lines == per_line then
-        row = spell(spelled, path, lines, identities[path] or "-", runs)
-      else
-        row = spell(spelled, path, lines, identities[path] or "-")
-      end
-      out[#out + 1] = row
-      if packs ~= nil and packed_out ~= nil then
-        local packed = packs[row]
-        if packed == nil then
-          packed = shared_verdicts.packed_line(row)
-          packs[row] = packed
-        end
-        packed_out[#packed_out + 1] = packed
-      end
+      packed_out[#packed_out + 1] = packed
     end
   end
   return table.concat(out)
@@ -1574,29 +1543,17 @@ local placed_kept <const> = 8
 --- `lines_of` cannot place (nil and why), or a line past the instructions it places, is returned without its
 --- numbered lines, never on the wrong ones, and named with why in `unplaced`; then the result is not `whole`, and
 --- the test's row lacks lines it reached, so the runner keeps no verdict of it. Only a module of the run, a path of
---- `modules`, is placed: a chunk a test numbers itself names none, and its lines are kept as no module's are. `runs`
---- holds the text of a module's lines where the report wrote them ascending ([`worker.Report`]'s `load_runs` and
---- `test_runs`), whose last run ends on its largest line: such lines are not walked to find one past the base.
+--- `modules`, is placed: a chunk a test numbers itself names none, and its lines are kept as no module's are.
+--- `largest` holds a module's largest line where the report read it ([`worker.Report`]'s `load_largest` and
+--- `test_largest`): such lines are not walked to find one past the base.
 function test.place_hits(hits: Coverage.Hits, modules: {string:string}, lines_of: function(string): {integer}?, string,
                          placed: mut {string:mut {Placed}}, unplaced: mut {string:string},
-                         runs?: {string:string}): Placing
+                         largest?: {string:integer}): Placing
   local numbered: mut {string} = {}
   for path, per_line in pairs(hits) do
     if modules[path] == nil then continue end
-    -- Lines whose text the report wrote ascending end on the largest, so only lines with no such text are walked.
-    local spelled = if runs ~= nil then runs[path] else nil end
-    local first_digits, more_digits: string?, string? = nil, nil
-    if spelled ~= nil then
-      -- The last item alone, found from the end: a pattern anchored at the end alone is tried at every byte.
-      local at = #spelled
-      while at > 0 and spelled:byte(at) ~= 44 do -- 44 is ","
-        at = at - 1
-      end
-      first_digits, more_digits = spelled:match("^(%d+)%+?(%d*)$", at + 1)
-    end
-    if first_digits ~= nil and more_digits ~= nil then
-      local highest = (math.tointeger(tonumber(first_digits)) or 0) +
-        (if more_digits == "" then 0 else math.tointeger(tonumber(more_digits)) or 0 end)
+    local highest = if largest ~= nil then largest[path] else nil end
+    if highest ~= nil then
       if highest > lua_tail.ordinal_base then numbered[#numbered + 1] = path end
       continue
     end
@@ -2008,10 +1965,10 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
     end
     if taken == nil then
       local placing = test.place_hits(reported.load_hits, rec.identities, lines_of, rec.placed, rec.unplaced,
-        reported.load_runs)
+        reported.load_largest)
       local load_packed: mut {string} = {}
-      local row = test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, reported.load_hits, {},
-        rec.identities, placing.hits, nil, codes_of(rec), reported.load_runs, nil, rec.packs, load_packed)
+      local row = test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, reported.load_hits, rec.identities,
+        placing.hits, codes_of(rec), reported.load_runs, rec.packs, load_packed)
       taken = { from = reported.load_hits, whole = placing.whole, row = row, packed = table.concat(load_packed) }
       -- A report with no hits of a load has a table of its own, which no other report shares.
       if next(reported.load_hits) ~= nil then
@@ -2020,11 +1977,10 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
       end
     end
     local tested = test.place_hits(reported.test_hits, rec.identities, lines_of, rec.placed, rec.unplaced,
-      reported.test_runs)
+      reported.test_largest)
     local test_packed: mut {string} = { taken.packed }
-    rec.by_test[id] = taken.row .. test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, {},
-      reported.test_hits, rec.identities, nil, tested.hits, codes_of(rec), nil, reported.test_runs, rec.packs,
-      test_packed)
+    rec.by_test[id] = taken.row .. test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled,
+      reported.test_hits, rec.identities, tested.hits, codes_of(rec), reported.test_runs, rec.packs, test_packed)
     rec.packed_by_test[id] = test_packed
     -- A row that lacks lines the test reached would credit too few to every run that stands on it, saying
     -- nothing: no verdict of it is kept, so the next run runs it again (and says why, as this one does).

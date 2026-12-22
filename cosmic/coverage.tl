@@ -80,9 +80,10 @@ end
 --- being open at all, is refused without touching the real window: the
 --- hook stays installed, the window stays open, and nothing already
 --- gathered is discarded. This is what keeps a caller other than the
---- one that opened the window from ending or corrupting it.
+--- one that opened the window from ending or corrupting it. The hits are
+--- the caller's own: a [`Tally`] it may add lines to in place.
 --- @param session Session The value the matching `start` returned
-function Coverage.stop(session: Coverage.Session): (Coverage.Hits) | (nil, Failure)
+function Coverage.stop(session: Coverage.Session): (Coverage.Tally) | (nil, Failure)
   local active_session = active.session
   if active_session == nil or session ~= active_session then
     return refuse("no matching open collection for this session")
