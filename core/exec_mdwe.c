@@ -8,6 +8,14 @@
  * MDWE, which the kernel keeps across the exec that follows, and
  * executes the program.
  *
+ * MDWE refuses to make a mapping executable that was not, and to map
+ * memory writable and executable at once. It does not refuse one file
+ * mapped twice, writable at one address and executable at another: a
+ * child with no `jit` can still run code it wrote, through a memfd
+ * (core/promises.c's RULE_MEMFD). It makes an exploit harder, and is no
+ * boundary: what the child reaches is held by its filter and ruleset,
+ * whatever code it runs.
+ *
  * Its arguments: the decimal number of the descriptor the child's start
  * reports a failure over (the status pipe's write end, which this
  * program marks close-on-exec, so the parent reads its end until the

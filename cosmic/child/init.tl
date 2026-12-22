@@ -681,6 +681,19 @@ local record Options
   ---     -- The child reads /srv/data and nothing else, and does not fork.
   ---     Child.run({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = base, layers = { tool } })
   layers?: {Rules.Policy}
+  --- Whether the policy's `database` is a file made for this start alone,
+  --- in a directory of its own that no other user may search. Where a root
+  --- caller's program runs as a user of its own, the start gives both to
+  --- that user's group, to search and to read alone, so the program reads
+  --- the file, cannot change it, and the host's other users do neither. A
+  --- directory or a file that is another user's, or a directory others may
+  --- search, fails such a start. With a policy's `group`, its other members
+  --- read the file too. A policy that grants the program to write a
+  --- directory above, one its user reaches only as this process's user
+  --- does, lets it move or open the file's directory, though never write
+  --- the file. No effect where the program runs as this process's
+  --- user.
+  own_database?: boolean
   --- The IDs and privilege limits for this launch. Excludes `policy` and
   --- sandbox unveil, offline, user and group. Child setup errors precede exec;
   --- a parent dumpability restoration error can follow exec and ends
@@ -3003,6 +3016,38 @@ local function nest_relaunch(given?: Proc.Relaunch, nest: boolean, policy: Rules
   return { found = found, bound = database_bound, merged = merged }
 end
 
+--- Gives the file `path` of [`Options.own_database`], and the directory it
+--- is in, to `user`'s group, which may search the one and read the other:
+--- both stay this process's user's, so the program cannot write the file,
+--- move it or change its mode (the option's doc has the one exception,
+--- for the directory). "" or why not.
+local function share_database(path: string, user: MappedUser): string
+  local file, real_trouble = sys.realpath(path)
+  if file == nil then return real_trouble end
+  local dir = Fs.dirname(file)
+  local own = sys.geteuid()
+  local st, dir_trouble = sys.lstat(dir)
+  if st == nil then return dir_trouble end
+  if st.kind ~= "dir" or st.uid ~= own or st.mode & 7 ~= 0 then
+    return "own_database needs a directory of this process's user that no other may search, which " .. dir .. " is not"
+  end
+  local at, file_trouble = sys.lstat(file)
+  if at == nil then return file_trouble end
+  if at.kind ~= "file" or at.uid ~= own then
+    return "own_database needs a file of this process's user"
+  end
+  -- The group first: the mode it is given next is that group's.
+  for _, given in ipairs({ { path = file, mode = 6 * 64 + 4 * 8 }, { path = dir, mode = 7 * 64 + 8 } }) do
+    local handed, own_trouble = sys.chown(given.path, own, user.gid)
+    if not handed then
+      return "cannot give it to the program's group, which needs CAP_CHOWN here: " .. own_trouble
+    end
+    local shared, mode_trouble = sys.chmod(given.path, given.mode)
+    if not shared then return mode_trouble end
+  end
+  return ""
+end
+
 --- The program [`held_to`] runs for `argv`, or the relaunch's core where
 --- `relaunch` is given. A bare name is found on this process's PATH and run by its real path,
 --- so what is granted is what runs; a name with a slash is run as
@@ -3355,6 +3400,12 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if user ~= nil then
     local here, here_why = real_cwd(opts)
     if here == nil then return nil, here_why end
+    if opts.own_database == true and named_database ~= nil then
+      local share_trouble = share_database(named_database.path, user)
+      if share_trouble ~= "" then
+        return unplanned("database " .. named_database.path .. ": " .. share_trouble)
+      end
+    end
     local reached, reach_trouble = reached_by(merged, here, file, user)
     if reached == nil then return unplanned(reach_trouble) end
     idmap = reached
@@ -4556,7 +4607,8 @@ end
 --- It checks what a start checks of the policy and the program, and does
 --- what a start does to plan: it asks tailscaled for a tailnet target's
 --- nodes, and for a cosmic child of a root caller it copies this program's
---- core into the shared directory a start runs it from, as a start would.
+--- core into the shared directory a start runs it from, and gives an
+--- `own_database` to its user's group, as a start would.
 --- It does not check what a start checks at the spawn itself: the
 --- descriptors handed over (`fds`, a terminal, `nest`'s rules for them),
 --- the relay's own start, and whether the kernel has Landlock and

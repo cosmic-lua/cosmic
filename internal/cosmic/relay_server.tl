@@ -764,16 +764,19 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
     -- relay may connect to it (a proxy on loopback or a private network is the
     -- usual one) without the program being granted it, which would let the
     -- program ask the proxy for any host. Every address of its name is trusted
-    -- so, and tried in order; the decision line names the one connected to;
-    -- the metadata and unspecified classes are not excepted,
-    -- since the caller, not the sandbox, chose this name.
+    -- so, and tried in order; the decision line names the one connected to.
+    -- A name that resolves to a metadata or an unspecified address is not
+    -- (no proxy is named so, and the answer is the DNS's, not the caller's):
+    -- https_proxy, or a grant, must give that address itself.
+    local literal = Address.parse(name) ~= nil
     local widened: mut {string} = {}
     for _, grant in ipairs(run.spec.grants) do
       widened[#widened + 1] = grant
     end
     for _, answer in ipairs(answers) do
-      local own = target(answer.address, port)
-      widened[#widened + 1] = own
+      if literal or not Address.never_a_proxy(answer.address) then
+        widened[#widened + 1] = target(answer.address, port)
+      end
     end
     grants = widened
   end

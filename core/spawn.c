@@ -161,7 +161,7 @@ static bool exec_mdwe_wanted (void) {
  * MFD_EXEC is asked for, as a kernel whose vm.memfd_noexec is 1 seals a
  * memfd against execution otherwise. One whose sysctl is 2 refuses it
  * (EACCES), and so does this process's own promises filter, which allows
- * only a memfd that can never be executed (EPERM; a process held to it
+ * only a memfd execveat cannot run (EPERM; a process held to it
  * with `jit` is not held by MDWE, so it asks). */
 static int exec_mdwe_open (void) {
   int fd = (int)syscall(SYS_memfd_create, "cosmic-exec-mdwe",
@@ -2453,10 +2453,11 @@ COSMIC_SYSCALL(spawn, 1) {
   if (o.unveiling || o.offline) held |= COSMIC_HELD_LIMITS | COSMIC_HELD_NETWORK;
   if (o.unveiling) held |= COSMIC_HELD_PIDS;
   /* A promising child with no `jit` runs core/exec_mdwe.c's program first,
-   * so PR_SET_MDWE holds its program's address space: memory it wrote
-   * never becomes executable, which the filter cannot see on aarch64,
+   * so PR_SET_MDWE holds its program's address space: a mapping it wrote
+   * to never turns executable, which the filter cannot see on aarch64,
    * where it lets PROT_EXEC | PROT_BTI through for glibc's loader
-   * (core/promises.c's RULE_MPROTECT). The status descriptor is top + 1
+   * (core/promises.c's RULE_MPROTECT); a file it maps twice still may be
+   * both (core/exec_mdwe.c). The status descriptor is top + 1
    * in the child (core/sandbox_root.c's `spawn_child`). */
   int exec_mdwe = -1;
   int exec_mdwe_pinned = -1;

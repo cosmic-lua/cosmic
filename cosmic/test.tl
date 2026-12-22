@@ -868,16 +868,7 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
     end
     env = fresh
   end
-  -- Field by field: a record has no copy that keeps its type. A field
-  -- [`Child.Options`] gains is copied here too.
-  local options: Child.Options = {
-    env = env, fds = fds, cwd = given.cwd, stdin = given.stdin, input = given.input,
-    stdout = given.stdout, stderr = given.stderr, capture_limit = given.capture_limit,
-    process_group = given.process_group, ends_with_parent = given.ends_with_parent, timeout_ns = given.timeout_ns,
-    grace_ns = given.grace_ns,
-    sandbox = given.sandbox, credentials = given.credentials, policy = given.policy, layers = given.layers,
-    relay_log = given.relay_log, tailscale = given.tailscale,
-  }
+  local options: Child.Options = { ...given, env = env, fds = fds }
   return { argv = argv, options = options }
 end
 
