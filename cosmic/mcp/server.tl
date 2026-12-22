@@ -422,7 +422,7 @@ local record McpServer
     --- and says the endpoint's URL on stderr once it listens. Each request must then carry the bearer token held in
     --- the environment variable `--token-env NAME` names, at least 16 bytes; `--anyone` lets every request in
     --- instead, and only on a loopback host. `--origin O`, which may be repeated, names an origin a browser's
-    --- request may come from, and `--path P` the endpoint's path ("/mcp").
+    --- request may come from, and `--path P` the endpoint's path ("/mcp"). `--help` prints the options.
     ---
     ---     return function(argv: {string}): integer
     ---       return server:main(argv)
@@ -461,8 +461,13 @@ local record McpServer
 end
 
 --- The options [`McpServer.Instance.main`] reads.
-local MAIN_OPTIONS <const>: {string: boolean} = {
-  ["--http"] = true, ["--token-env"] = true, ["--anyone"] = false, ["--origin"] = true, ["--path"] = true,
+local MAIN_OPTIONS <const>: {string: Flags.Option} = {
+  ["--http"] = { value = "host:port", about = "serve Streamable HTTP there, not stdio; the host numeric, port 0 for any" },
+  ["--token-env"] = { value = "name", about = "http: the variable that holds the bearer token each request carries, " ..
+      "at least 16 bytes" },
+  ["--anyone"] = { about = "http: let every request in, with no token; only on a loopback host" },
+  ["--origin"] = { value = "origin", about = "http: an origin a browser's request may come from; may be repeated" },
+  ["--path"] = { value = "path", about = "http: the endpoint's path (default /mcp)" },
 }
 
 --- One server: its spec, read once, and its lists in order.
@@ -2249,11 +2254,21 @@ local function listening(parsed: Flags.Parsed, at: string): (Listening) | (nil, 
   return { address = address, spec = { authorize = authorize, origins = origins, path = parsed.values["--path"] } }
 end
 
---- [`McpServer.Instance.main`].
-local function main(self: McpServer.Instance, argv: {string}, from?: integer): integer
+--- [`McpServer.Instance.main`], whose help calls the program `called`.
+local function main(self: McpServer.Instance, called: string, argv: {string}, from?: integer): integer
+  if Flags.asks_help(argv, from or 1, MAIN_OPTIONS) then
+    local help = Flags.help({ about = "an MCP server, over stdio with no options", usage = "[options]", spec = MAIN_OPTIONS },
+      called, 100)
+    local written, why = Fs.put(Fs.stdout, help .. "\n")
+    if written == nil then
+      say("mcp: " .. tostring(why))
+      return 1
+    end
+    return 0
+  end
   local parsed, trouble = Flags.parse(argv, from or 1, MAIN_OPTIONS)
   if parsed == nil then
-    say("mcp: " .. trouble)
+    say("mcp: " .. trouble .. "; --help lists the options")
     return 2
   end
   if #parsed.words > 0 then
@@ -2327,7 +2342,8 @@ local class Running is McpServer.Instance
   end
 
   function main(self, argv: {string}, from?: integer): integer
-    return main(self, argv, from)
+    local name = self.state.spec.info.name
+    return main(self, if name ~= "" then name else "server" end, argv, from)
   end
 
   function update(self, changes: McpServer.Changes)

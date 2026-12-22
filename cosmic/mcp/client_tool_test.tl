@@ -57,6 +57,10 @@ return function(argv: {string}): integer
   return server:main(argv)
 end
 ]]))
+  local asked = Test.cosmic({ "--standalone", script, "--help" }, { stdout = "capture", timeout_ns = Clock.seconds(60) })
+  local help = assert(Child.run(asked.argv, asked.options))
+  assert(help.code == 0 and (help.stdout or ""):find("usage: web [options]", 1, true) ~= nil and
+      (help.stdout or ""):find("--token-env <name>", 1, true) ~= nil, help.stdout)
   local token = "0123456789abcdef-token"
   local env: mut {string: string} = {}
   for k, v in pairs(Test.environment()) do

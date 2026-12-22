@@ -108,6 +108,9 @@ The tool documents itself, in a release binary too:
   program, and the verbs that run them. Their sources are
   [doc/guides/quickstart.md](doc/guides/quickstart.md) and
   [doc/guides/project.md](doc/guides/project.md).
+- `cosmic docs skill` prints a skill (a `SKILL.md`) for a coding agent
+  that writes cosmic programs. Keep it where the agent reads its skills:
+  `cosmic docs skill > .claude/skills/cosmic/SKILL.md`.
 
 ## design
 

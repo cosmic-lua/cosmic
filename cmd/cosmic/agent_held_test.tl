@@ -67,7 +67,7 @@ end
 --- A held session says what the run says: here, that there is no
 --- credential, which it finds in its child.
 local function test_a_held_session_says_why_it_cannot_go_on(tmp: string)
-  local ran = agent(tmp, { "ask", "--new", "hi" })
+  local ran = agent(tmp, { "ask", "hi" })
   if ran.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(ran.err) then
     Test.skip(ran.err)
   end
@@ -87,7 +87,7 @@ local function test_a_held_session_reads_only_instructions(tmp: string)
   assert(Fs.write(base .. "/key", "SECRET-MARK"))
   assert(Fs.symlink("docs/rules.md", base .. "/AGENTS.md"))
   assert(Fs.symlink("../key", base .. "/work/AGENTS.md"))
-  local ran = agent(tmp, { "ask", "--new", "hi" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:9" })
+  local ran = agent(tmp, { "ask", "hi" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:9" })
   if ran.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(ran.err) then
     Test.skip(ran.err)
   end
@@ -123,7 +123,7 @@ local function test_a_repository_a_command_makes_is_taken_aside_before_the_next_
     return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
       body = agent_fixture.streamed(assert(Json.encode(reply))) }
   end }, function(address: Net.Address)
-    ran = agent(tmp, { "ask", "--new", "--uncap", "build", "hi" }, { ANTHROPIC_API_KEY = "k",
+    ran = agent(tmp, { "ask", "--uncap", "build", "hi" }, { ANTHROPIC_API_KEY = "k",
       ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
   end))
   local result = assert(ran)
@@ -159,7 +159,7 @@ end
 local function test_a_session_with_an_unsandboxed_server_runs_unheld(tmp: string)
   local config = assert(Fs.absolute(searchable.open(tmp))) .. "/mcp.json"
   assert(Fs.write(config, '{"servers": {"mine": {"command": ["/bin/true"], "sandbox": "off"}}}'))
-  local ran = agent(tmp, { "ask", "--new", "--mcp", config, "hi" })
+  local ran = agent(tmp, { "ask", "--mcp", config, "hi" })
   assert(ran.code == 2 and ran.err:find("no credential", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
   assert(ran.err:find("the session runs unheld: the MCP server mine runs unsandboxed", 1, true), ran.err)
 end
@@ -179,7 +179,7 @@ local function test_a_held_session_writes_to_a_file_open_for_writing_alone(tmp: 
   for name, value in pairs(Test.environment()) do
     if name ~= "HOME" and name ~= "XDG_CACHE_HOME" then env[name] = value end
   end
-  local started = Test.cosmic({ "agent", "ask", "--new", "hi" }, { env = env, cwd = work,
+  local started = Test.cosmic({ "agent", "ask", "hi" }, { env = env, cwd = work,
     timeout_ns = Child.FOREVER, stdin = "null", stdout = "null", stderr = fd })
   local result = assert(Child.run(started.argv, started.options))
   local _, _ = sys.close(fd)
