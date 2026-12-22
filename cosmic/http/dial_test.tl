@@ -4,6 +4,7 @@
 --- fixtures are testdata/tls's; its README says how they were made.
 
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
@@ -922,6 +923,9 @@ end
 --- the final body: its connection ends, and so the task that writes its
 --- body, though the peer never closes.
 local function test_a_killed_request_ends_its_connection()
+  -- The collector would close what no one holds, and hide a leak.
+  collectgarbage("stop")
+  local _restart <close> = Defer.new(function() collectgarbage("restart") end)
   for _, answer in ipairs({ "", "HTTP/1.1 303 See Other\r\nLocation: /b\r\nContent-Length: 10\r\n\r\n",
       "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n", "HTTP/1.1 404 Not Found\r\nContent-Length: 10\r\n\r\n" }) do
     local heard, ended = false, false

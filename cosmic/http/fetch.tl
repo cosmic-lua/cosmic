@@ -431,10 +431,12 @@ local function use_of(hop: Hop, opts: Fetch.Options, dial: Dial): Use
   if hop.parts.scheme ~= "https" then
     return { dial = dial, origin = origin, roots = "", ca = "", pin = "", classical = false, identity = nil }
   end
+  local shown_pair = if hop.first then opts.identity else nil end
   return {
     dial = dial, origin = origin, roots = flat(opts.roots), ca = opts.ca or "",
     pin = if hop.first then flat(opts.pin) else "" end, classical = opts.classical == true,
-    identity = if hop.first then opts.identity else nil end,
+    -- A copy, which the caller's writes to its table do not reach.
+    identity = if shown_pair ~= nil then { cert = shown_pair.cert, key = shown_pair.key } else nil end,
   }
 end
 
@@ -466,9 +468,7 @@ local function quiet(entry: Idle): boolean
   local conn = entry.conn
   local still = false
   local _, _ = pcall(function()
-    conn:set_timeout(0)
-    local got, why = conn:read(1)
-    still = got == nil and why.kind == "timeout"
+    still = conn:quiet()
   end)
   return still
 end

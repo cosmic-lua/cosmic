@@ -37,9 +37,6 @@ local GONE_SLICE_NS <const> = Clock.ms(250)
 --- task of a run, through it; anywhere else, holding the thread, until a
 --- signal the innermost [`Signal.guard`] caught ends it ("interrupted").
 local function waited(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
-  -- Asked not to wait, by a caller whose call the descriptor just
-  -- refused: no turn of the run is taken to hear it again.
-  if timeout_ns == 0 then return false, Poll.TIMEOUT end
   local ready, why = Poll.wait(fd, if writable then sys.POLLOUT else sys.POLLIN end, timeout_ns)
   if not ready then return false, why.message end
   return true, ""
@@ -231,6 +228,25 @@ local class SocketConn is Duplex
   function carried(self): Carrier?
     if self.session ~= nil then return nil end
     return self.carrier
+  end
+
+  --- Internal: whether the connection is open with nothing to read,
+  --- asked without a wait or, over a socket, a turn of the run. One that
+  --- is not is of no more use: a byte may be taken from it.
+  function quiet(self): boolean
+    if self.carrier ~= nil then
+      self:set_timeout(0)
+      local got, why = self:read(1)
+      return got == nil and why.kind == "timeout"
+    end
+    if not self.open or self.read_failure ~= "" or self.write_failure ~= "" then return false end
+    local session = self.session
+    if session ~= nil then
+      local data, _, stop = session:read(1)
+      return data == nil and stop == tls.READ
+    end
+    local data, _, errno = sys.read(self.fd, 1)
+    return data == nil and errno == raw.EAGAIN
   end
 
   --- Sets how long a `read` or a `write` waits, in nanoseconds, from 0;
