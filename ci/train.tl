@@ -578,6 +578,9 @@ local function close_landed(c: Train.Context, pulls: {PullItem}): {PullItem}
     if commit == nil and #all > 0 and repo ~= nil and repo.full_name == c.repository and pull.locked ~= true then
       -- Where git cannot tell, the next step does.
       boards = c.git({ "fetch", "--no-tags", "origin", pull.head.sha }).ok
+      if not boards then
+        print("::warning::train: the branch of #" .. tostring(pull.number) .. " was not fetched")
+      end
       for _, member in ipairs(all) do
         if boards and older == nil and c.git({ "merge-base", "--is-ancestor", member.head, pull.head.sha }).ok then
           older = member
@@ -1492,7 +1495,7 @@ local record Search
 end
 
 --- Looks for the change of the train `name` at `sha` whose run `failed`: asks for a run of find.yml, waits for it,
---- then reads it. Where `early`, as its run goes on, only a test that two jobs failed is worth asking about.
+--- then reads it. Where `early`, as its run goes on, only a test that two jobs failed, or a tree that one was refused, is worth asking about.
 local function searched(c: Train.Context, name: string, sha: string, members: {Member}, failed: PrereleaseSweep.Failed,
                         early: boolean): Search
   local none: Search = { waiting = "" }
@@ -1552,7 +1555,8 @@ local function left_out(c: Train.Context, name: string, members: {Member}, pulls
         elseif standing(c, pull.number, pull.head.sha).state ~= "off" then
           put_off(c, pull, "This change failed the train " .. linked(c, name) .. (if #found.tests == 0
             then ": the commit before it builds, and with it the tree does not: "
-            else ": these tests pass on the commit before it, and one or more fail with it: " end) .. run_url(c, run) .. quoted(table.concat(lines, "\n")))
+            else ": these tests pass on the commit before it, and one or more fail with it: " end) .. run_url(c, run) ..
+              (if #found.tests == 0 then ". The train's jobs said:" else "" end) .. quoted(table.concat(lines, "\n")))
         end
       end
     end
