@@ -231,3 +231,43 @@ local function test_connect_ns_bounds_the_race()
   assert(Clock.monotonic_ns() - began < Clock.seconds(10), "connect_ns did not bound the race")
   close_all(held)
 end
+
+--- How many descriptors this process holds.
+local function descriptors(): integer
+  return #assert(Fs.list("/proc/self/fd"))
+end
+
+--- A host of many silent addresses holds a bounded number of sockets,
+--- and one that answers after them all is still reached.
+local function test_silent_addresses_hold_a_bounded_number_of_sockets()
+  local held: mut {function()} = {}
+  local silent = silent_or_skip(held)
+  local addresses: mut {string} = {}
+  for _ = 1, 40 do
+    addresses[#addresses + 1] = "127.0.0.1"
+  end
+  local server = assert(Net.listen(Net.tcp("127.0.0.2", assert(silent.port))))
+  held[#held + 1] = function() assert(server:close()) end
+  addresses[#addresses + 1] = "127.0.0.2"
+  local most, reached = 0, false
+  Poll.run(function()
+    local before = descriptors()
+    local finished = false
+    local dialing = Poll.spawn(function()
+      local conn = assert(Net.dial("silent.test", assert(silent.port),
+        { addresses = addresses, attempt_delay_ns = Clock.ms(10), timeout_ns = Clock.seconds(30) }))
+      reached = assert(conn:peer()).host == "127.0.0.2"
+      assert(conn:close())
+      finished = true
+    end)
+    local began = Clock.monotonic_ns()
+    while not finished and Clock.monotonic_ns() - began < Clock.seconds(30) do
+      most = math.max(most, descriptors() - before)
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    assert(dialing:join())
+  end)
+  close_all(held)
+  assert(reached, "the address that answers was not reached")
+  assert(most >= 8 and most <= 12, tostring(most) .. " descriptors held by one dial")
+end

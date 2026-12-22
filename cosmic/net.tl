@@ -1402,6 +1402,11 @@ local ATTEMPT_DELAY_NS <const> = Clock.ms(250)
 local ATTEMPT_DELAY_LEAST_NS <const> = Clock.ms(10)
 local ATTEMPT_DELAY_MOST_NS <const> = Clock.seconds(2)
 
+--- How many attempts one dial keeps waiting at once: past it, the oldest
+--- is given up as the next starts, so a name with many addresses that do
+--- not answer holds no more descriptors than this.
+local ATTEMPTS_MOST <const> = 8
+
 --- `addresses` in the order RFC 8305 (section 4) dials them: the
 --- families taken in turn, starting with the first address's, each
 --- family's addresses in the order given, so that a family that does
@@ -1448,8 +1453,8 @@ local record Raced
 end
 
 --- Connects to `port` at each of `hosts` in turn, the next started once
---- `delay_ns` passes with no attempt made or as one fails, all of them
---- waited on together until one is made -- RFC 8305's Happy Eyeballs --
+--- `delay_ns` passes with no attempt made or as one fails, the last
+--- [`ATTEMPTS_MOST`] of them waited on together until one is made -- RFC 8305's Happy Eyeballs --
 --- or `deadline` (a monotonic time, nil for none) passes. The others are
 --- closed. Where several are made in one wait, the first started wins.
 local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns: integer): Raced
@@ -1479,6 +1484,11 @@ local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns
       local host = Array.at(hosts, upcoming)
       local place = upcoming
       upcoming = upcoming + 1
+      if #racing.sockets >= ATTEMPTS_MOST then
+        local oldest = assert(table.remove(racing.sockets, 1))
+        failed[assert(table.remove(racing.places, 1))] = assert(table.remove(racing.hosts, 1)) .. ": " .. Poll.TIMEOUT
+        local _, _ = oldest:close()
+      end
       local address = Net.tcp(host, port)
       local socket, trouble, errno = raw.start(address)
       if socket == nil then
@@ -1618,7 +1628,7 @@ end
 --- ([`Net.resolve`]), its addresses ordered IPv6 and IPv4 in turn from
 --- the resolver's first, and each started 250 ms
 --- ([`DialOptions.attempt_delay_ns`]) after the last or as soon as the
---- last fails, every attempt left waiting raced until one is made and
+--- last fails, the last 8 left waiting raced until one is made and
 --- the rest closed. So a host whose IPv6 is broken, or a first address
 --- that does not answer, costs one attempt delay, not a whole timeout.
 --- With `opts.tls` the connection that won is secured, as
