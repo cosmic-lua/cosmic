@@ -1148,6 +1148,22 @@ static bool own_root_dir (int fd) {
          system.f_type == 0x01021994 /* TMPFS_MAGIC */ && root_mount(fd);
 }
 
+/* Whether the mount `id` shows its file system's root, as the mounts
+ * /proc/self/mountinfo lists say: false for a bind of a directory, for
+ * an id it does not list and where it cannot be read. */
+static bool mount_shows_root (uint64_t id) {
+  struct mount_line *lines;
+  char *text;
+  int count = mounts_read(&lines, &text);
+  bool whole = false;
+  for (int m = 0; m < count; m++) {
+    if (lines[m].id == id) whole = strcmp(lines[m].root, "/") == 0;
+  }
+  cosmic_free(lines);
+  cosmic_free(text);
+  return whole;
+}
+
 /* Whether each directory from `dir` up to / is the system's: its owner
  * [`system_owner`], and no group or other may write it. Where the
  * system's owner is the overflow uid, a user the namespace does not map
@@ -1157,26 +1173,37 @@ static bool own_root_dir (int fd) {
  * only where a directory of its own or one any user writes lies above:
  * the first is one it made where it could write, the second is not the
  * system's. One a system made for it, in directories only root writes,
- * still reads as the system's. A sandbox's own root ([`own_root_dir`])
- * ends the walk as the system's. */
+ * still reads as the system's. The walk fails where it leaves a mount
+ * that shows less than its file system's root, a bind: what lies above
+ * the bound directory on its own file system is not walked, so it is not
+ * the system's (a sandbox's own root binds the host's /usr and /etc so,
+ * and no overflow-owned link beneath them is). Where the kernel gives no
+ * mount id (STATX_MNT_ID, Linux 5.8), none is.
+ * TODO: a file system that shows every file as the overflow uid (NFS
+ * all_squash, vfat mounted uid=65534) mounted whole beneath directories
+ * only root writes reads as the system's; waits on a test of the file
+ * system's kind or a way to tell its owners apart. */
 static bool system_ancestry (int dir) {
   struct stat root, at_st;
   if (stat("/", &root) != 0) return false;
   int at = openat(dir, ".", O_PATH | O_DIRECTORY | O_CLOEXEC);
+  bool system = false;
   for (int depth = 0; at >= 0 && depth < PATH_MAX / 2; depth++) {
     if (fstat(at, &at_st) != 0) break;
-    bool own_root = own_root_dir(at);
-    if (!own_root && (!system_owner(at_st.st_uid) || (at_st.st_mode & (S_IWGRP | S_IWOTH)) != 0)) break;
-    if (own_root || (at_st.st_dev == root.st_dev && at_st.st_ino == root.st_ino)) {
-      close(at);
-      return true;
+    if (at_st.st_dev == root.st_dev && at_st.st_ino == root.st_ino) {
+      system = true;
+      break;
     }
+    if (!system_owner(at_st.st_uid) || (at_st.st_mode & (S_IWGRP | S_IWOTH)) != 0) break;
     int up = openat(at, "..", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (up < 0) break;
+    uint64_t here = mount_of(at), above = mount_of(up);
     close(at);
     at = up;
+    if (here == 0 || above == 0 || (here != above && !mount_shows_root(here))) break;
   }
   if (at >= 0) close(at);
-  return false;
+  return system;
 }
 
 /* Whether the link `st` in the directory `dir` is the system's: root
@@ -1211,8 +1238,9 @@ static bool system_link (int dir, const struct stat *st) {
  *   writer);
  * - or it is beneath a grant that writes nothing and it is the
  *   system's ([`system_link`]: /lib on a merged /usr, /var/run; root's,
- *   the overflow uid's in a namespace that maps no root, or in a
- *   sandbox's own read-only root), whose `..` climbs so too. A
+ *   the overflow uid's in a namespace that maps no root where each
+ *   directory up to / is the system's and no bind lies on the way, or
+ *   one in a sandbox's own read-only root), whose `..` climbs so too. A
  *   sandbox that held a root program to a writable grant on a directory
  *   only root writes may have put one there: a later policy cannot tell
  *   it from the system's;
