@@ -611,8 +611,8 @@ status from an input (`job.status`).
 
 ### what runs where
 
-The merge queue gates a merge and runs what main's push runs, so a
-commit that would turn main red fails its queue entry instead. macOS runs in
+The merge queue gates a merge. main's push runs the Linux legs whole after
+it. macOS runs in
 neither: the daily run, a manual run of main and one that asks for it
 (`macos`) run its whole leg. A
 branch's push runs nothing.
@@ -624,47 +624,40 @@ branch's push runs nothing.
   branch runs what main's daily run does but macOS, unless it asks for
   it (`-f macos=true`), and runs the checked and narrowing suites in the
   queue's shares.
-- **a pull request** runs the lightest check, the `ci` check the merge
-  queue requires of a pull request before it takes it: linux-x86_64's leg
-  boots the tree, runs its native suite, and checks the tree's
+- **a pull request** runs, in two jobs at once, the `ci` check the merge
+  queue requires of a pull request before it takes it. `linux-x86_64`
+  boots the tree and runs its native suite, ci/'s tests among it. `check`
+  boots the tree too, checks the tree's
   format over the paths the pull request changed since its merge base with
   main (driver.tl changed-paths, `fix --check --changed`, which lays out
   only those and makes every check spanning files, the markers held to
-  that base among them, over the whole tree). Where a path it changed
-  reaches the launcher and startup fixtures (the list in
-  `ci/changed_paths.tl`: `internal/build/launcher.tl`, `core/startup.c`,
-  `ci/fixtures/` and the like), or the paths changed are not known, it
-  also builds the artifacts and runs those fixtures, which nothing else
-  before main's push runs. ci/'s tests are the tree's, so its native
-  suite runs them too. A draft runs the same check, and marking it ready
+  that base among them, over the whole tree), and runs the root caller's
+  tests. A draft runs the same check, and marking it ready
   runs nothing. The native
   suite stands on main's verdicts ([`ci/orchestration.tl`]'s
-  `standing_events`), so it runs only the tests the change reaches. A
-  failure the queue would meet on that leg shows on the pull request
-  first, before the change takes a queue slot: a
-  test of the built binary's verbs, for one. It saves nothing.
+  `standing_events`), so it runs only the tests the change reaches. It
+  saves nothing.
   A batch's pull request (a branch of this repository named
   `claude/batch-*`, stacked by `internal/build/batch.tl` from members whose newest
   `ci` jobs passed) runs no leg, and its gate passes: the
   merge queue tests the batch on every leg. The skip goes by the
   branch's name alone. The run it skips takes 22 min (p50) of each
   batch's way to main.
-- **the merge queue** (`merge_group`) runs what a push to main runs:
-  every Linux leg and both phases of the checked job. Each leg is two jobs
-  at once, each booting the tree: `<leg>` (part `suite`) runs the native
-  suite and its boundary, the sandbox probe and the
-  credential proofs; `<leg>-product` (part `product`) runs assemble, the
-  regressions, the portable suite, the attestation and the product.
-  alpine-x86_64's product, the longest, is two jobs, each assembling:
-  `alpine-x86_64-portable` (the portable suite, the attestation and the
-  product) and `alpine-x86_64-regressions`.
+- **the merge queue** (`merge_group`) runs a pull request's two jobs; the
+  native suites of `linux-aarch64` and `alpine-x86_64`; `product`
+  (linux-x86_64's assemble and regressions, the self-rebuild one among
+  them); and both phases of the checked job. A leg's suite job runs the
+  credential proofs too.
+  What only a whole leg runs is met after a change lands, on main's push,
+  and holds up the prerelease: the portable suite, the comparison of the
+  products, and, on linux-aarch64 and alpine-x86_64, assemble and the
+  regressions. linux-aarch64's assemble runs the modules of
+  [`ci/aarch64-linux-tests.txt`] on the checked core; the queue runs them in
+  that leg's native suite, on the release core.
   It runs no macOS: five macOS runners served the queue, main's push and
   every ready pull request, and on 2026-12-22 nothing landed for an hour
   while 25 macOS jobs waited. A failure only macOS shows is met by the
-  daily run, and holds up the prerelease. Beside
-  them `linux-x86_64-format` (part `format`) checks the bootstrap's
-  scripts and the tree's format over the paths the commit changed since
-  main, as a pull request does. The checked suite runs
+  daily run, and holds up the prerelease too. The checked suite runs
   in three shares at once (`linux-x86_64-checked-1` to `-3`,
   `cosmic test --shard`), so it is not the entry's longest job. A share
   cannot check the C functions alone: it writes the ones its tests did
@@ -673,8 +666,7 @@ branch's push runs nothing.
   main's push, which runs the suite whole, does. The checked
   narrowing suite runs in three shares too
   (`linux-x86_64-checked-narrowing-1` to `-3`): whole, standing on no
-  verdict, it reached its deadline. The gate
-  compares the three products. An entry takes as long as its longest job. Main moves
+  verdict, it reached its deadline. An entry takes as long as its longest job. Main moves
   only through the queue, so its check of what changed holds main's whole
   tree.
 - **a push to main** runs the three Linux legs whole (the native suite,
@@ -701,8 +693,8 @@ branch's push runs nothing.
   weekly run, which saves none, catches a test that turns on the path.
 
 Each job is a plain sequence of steps on one runner, and none waits on
-another but the gate; only the queue splits a leg, into its suite and its
-product. Three things are relayed
+another but the gate; a pull request and the queue split linux-x86_64's leg
+into jobs. Three things are relayed
 between runs, by the relay (relay.yml), a workflow of its own that runs on
 each push to main a minute after the merge, apart from ci.yml's pushes,
 which wait on each other and save only as they end, 15 to 30 minutes
@@ -752,17 +744,13 @@ must both have passed, and its ref must hold no cache now. Only a run's
 first attempt counts (an attempt again keeps the earlier one's artifacts
 and jobs), and the download takes the one artifact the lookup checked,
 by its id.
-A leg's `product` and `portable` jobs read their leg's
-`queue-verdicts-<leg>` too, from the entry's base and from a failed try:
-the portable suite keys a sealed test as the native suite does, so some
-11k of its 12.7k tests stand on the native suite's rows, and it runs the
-1.6k or so that run the portable artifact itself.
+A leg's suite takes in its entry's base run's `queue-verdicts-<leg>` too.
 Each checked and narrowing share takes in the same share's
 `queue-tried-verdicts-<job>` from its entry's base run
 (`driver.tl queue-base-run`). A test's share turns on its id alone
 (`internal/build/test.tl`'s `dealt`), so the same share holds the same
 tests.
-The queue's format job, where its check passed, seals the memo of the
+The queue's `check` job, where its check passed, seals the memo of the
 tree checks (the shared rows of `internal/build/check_memo.tl`, in the cache
 directory: `driver.tl checks-seal` keeps the rows the run used, in one
 file with no write-ahead log) and uploads it (`queue-checks-linux-x86_64`);
@@ -777,7 +765,7 @@ place of the entry it restored, so a pull request or a queue entry that
 boots soon after a merge takes them rather than compiling the tree from
 cold (about a minute).
 No other markers, products or verdicts reach main's push: the queue's
-product jobs and its checked jobs relay nothing to it, so
+`product` and checked jobs relay nothing to it, so
 it runs those rows again.
 
 `COSMIC_CI_SAVES` is `true` only for a push to main and the scheduled runs,
@@ -786,15 +774,14 @@ driver does not read it (it is `COSMIC_CI_*`, which a suite's workers are
 never given).
 
 The platform job's `include` is an expression that chooses a list by the
-kind of run (linux-x86_64 for a pull request; for the
-queue every leg but macOS as its suite and its product, and linux-x86_64's
-format check; the three Linux legs whole for a push to main; all four for the daily run and a manual run of main or with `macos`; every leg but macOS for another manual run),
+kind of run (`linux-x86_64` and `check` for a pull request; for the
+queue these, `product` and the two other Linux legs' suites; the three Linux legs whole for a push to main; all four for the daily run and a manual run of main or with `macos`; every leg but macOS for another manual run),
 each listing every job: an `include` entry naming a leg
 no dimension holds would start that leg anyway (GitHub adds an entry that
 fits no combination as one of its own). Each entry names the job
 (`name`), the host it is (`leg`: its caches, its verdicts,
-`COSMIC_WORKER`) and what of the leg it runs (`part`: `all`, or the
-queue's `suite`, `product` or `format`). internal/build/workflows_test.tl reads each list as
+`COSMIC_WORKER`) and what of the leg it runs (`part`: `all`,
+`suite`, `check` or `product`). internal/build/workflows_test.tl reads each list as
 GitHub would.
 
 A newer manual run supersedes a branch's, but every main run finishes and
@@ -906,7 +893,7 @@ takes that test's row out of the entry it saves.
 
 `ci-driver-<job>`, `portable-product-<job>` and
 `platform-diagnostics-<job>` (named by the job, `matrix.name`, so the
-queue's two jobs of one leg keep theirs apart) are kept seven days. The `ci` join reads
+jobs of one leg keep theirs apart) are kept seven days. The `ci` join reads
 the products within the run, and prerelease.yml as the run completes;
 a re-run of either job more than seven days later cannot download them.
 `report` reads the driver databases, so its suite rows cover about the
@@ -939,6 +926,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`agents/weekly-review.md`]: agents/weekly-review.md
 [`BuildPaths.directory`]: build_paths.tl
 [`BuildPaths.driver`]: build_paths.tl
+[`ci/aarch64-linux-tests.txt`]: aarch64-linux-tests.txt
 [`ci/bootstrap-files.txt`]: bootstrap-files.txt
 [`ci/bootstrap_test.tl`]: bootstrap_test.tl
 [`ci/build_paths.tl`]: build_paths.tl

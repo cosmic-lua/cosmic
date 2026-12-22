@@ -1126,7 +1126,6 @@ local function test_only_a_leg_that_runs_the_checked_suite_runs_the_checked_cosm
     removed: boolean
     event?: string
     argv?: string
-    rebuild?: string
   end
   local cases: {Case} = {
     { name = "skip", target = target, switch = "skip", image = digest, checked = right,
@@ -1134,10 +1133,7 @@ local function test_only_a_leg_that_runs_the_checked_suite_runs_the_checked_cosm
     { name = "macos-skip", switch = "skip", image = digest, checked = right,
       target = "aarch64-macos", ok = true, ran = "-e\ntest\n", removed = true },
     { name = "aarch64-linux-skip", switch = "skip", image = digest, checked = right,
-      target = "aarch64-linux-musl", ok = true, ran = "-e\ntest\n", removed = true, rebuild = "skip" },
-    -- A rebuild-only job leaves the platform's tests to the product job.
-    { name = "aarch64-linux-rebuild", switch = "skip", image = digest, checked = right,
-      target = "aarch64-linux-musl", ok = true, ran = "-e\n", removed = true, rebuild = "only" },
+      target = "aarch64-linux-musl", ok = true, ran = "-e\ntest\n", removed = true },
     { name = "run", target = target, switch = "run", image = digest, checked = right,
       ok = true, ran = "-e\n/tool.tl\ntest\n", removed = false, argv = "test --census --all|1\n" },
     -- The sandboxed push of ci.yml's `checked` job stands on its verdicts.
@@ -1162,7 +1158,6 @@ local function test_only_a_leg_that_runs_the_checked_suite_runs_the_checked_cosm
         COSMIC_CI_EVENT = case.event or "",
         COSMIC_CI_REQUIRE_SANDBOX = if case.event then "1" else "" end,
         COSMIC_VERDICT_CACHE = verdicts .. "/verdicts.db",
-        COSMIC_CI_SELF_REBUILD = case.rebuild or "",
       }))
     assert(outcome.result.ok == case.ok, case.name .. ": the checked phase answered " ..
         tostring(outcome.result.ok) .. ": " .. Fixture.read(outcome.err))
@@ -1342,7 +1337,7 @@ local function test_the_checked_suite_runs_in_jobs_of_its_own_and_the_format_che
       formats = formats + 1
       -- linux-x86_64's, on every run but main's push and the daily one,
       -- whose commit the merge queue checked.
-      assert(step["if"] == "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'format') && " ..
+      assert(step["if"] == "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && " ..
           "github.event_name != 'push' && " ..
           "github.event.schedule != '41 3 * * 1-6'" and assert(step.env)["COSMIC_CI_FORMAT"] == "run",
         "the format check runs on another leg, or is skipped: " .. tostring(step["if"]))
@@ -1391,18 +1386,12 @@ local function test_the_fixed_point_fixture_runs_on_the_weekly_run_and_when_aske
     "the fixed-point fixture runs on more than the weekly run and an asking dispatch, or not on them: " .. value)
 end
 
---- Every leg of every run with legs past the native suite runs the
---- portable suite and the self-rebuild regression: no switch skips the
---- portable suite (COSMIC_CI_PORTABLE_SUITE), and the self-rebuild one
---- (COSMIC_CI_SELF_REBUILD) is skipped only by a queue job whose leg runs
---- it in a job of its own (part `rebuild`), and the four legs
+--- Every whole leg runs the
+--- portable suite: no switch skips it (COSMIC_CI_PORTABLE_SUITE), and the four legs
 --- are a glibc and a musl x86-64 host, a Linux and a macOS aarch64 one.
-local function test_every_leg_runs_the_portable_suite_and_the_self_rebuild_fixture()
+local function test_every_leg_runs_the_portable_suite()
   local legs, env = platform_legs_and_env()
   assert(env["COSMIC_CI_PORTABLE_SUITE"] == nil, "a leg skips the portable suite")
-  assert(env["COSMIC_CI_SELF_REBUILD"] == "${{ matrix.part == 'rebuild' && 'only' || " ..
-      "(matrix.part == 'product' || matrix.part == 'regressions') && 'skip' || 'run' }}",
-    "a leg skips the self-rebuild fixture: " .. tostring(env["COSMIC_CI_SELF_REBUILD"]))
   local names: mut {string} = {}
   for name in pairs(legs) do
     names[#names + 1] = name
