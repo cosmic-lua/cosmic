@@ -244,7 +244,8 @@ end
 --- What makes a connection a start's [`Options.routes`] routes: to
 --- `host` (a name, or a numeric address without brackets) at `port`,
 --- waiting at most `timeout_ns`. The connection, or nil and a
---- [`Failure`] saying why.
+--- [`Failure`], of which the program is told only whether it timed out, was
+--- refused or was unreachable: a dial that is to say more logs it.
 local type Dial = RelayRouteServe.Dial
 
 local record Options
@@ -674,7 +675,10 @@ local record Options
   --- address, or a name under the node's MagicDNS suffix). The node's
   --- keys stay in this process. A start that routes a target runs in a
   --- task of [`Poll.run`], whose task serves the relay until the relay
-  --- ends. Giving both `tailscale` and `tailnet` fails the start.
+  --- ends. Why the node made no connection stays in this process, and
+  --- neither the program nor `relay_log` is told more than that it timed
+  --- out, was refused or was unreachable. Giving both `tailscale` and
+  --- `tailnet` fails the start.
   tailnet?: TsStatus.Dialer
   --- Targets of the policy's `connect` whose connections this process
   --- makes, by the [`Dial`] each names, in place of the host's network:
