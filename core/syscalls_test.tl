@@ -2037,7 +2037,7 @@ local function test_spawn_refuses_a_field_it_does_not_take()
   refused(raises(process.spawn, { path = path, argv = argv, sandbox = { unveil = { read = { "/" } } } }),
     "sandbox: unveil: read is not one of its fields")
   refused(raises(process.spawn, { path = path, argv = argv,
-    sandbox = { unveil = { reads = { "/" }, binds = { { path = "/", writeable = true } } } } }),
+    sandbox = { unveil = { binds = { { path = "/", writeable = true } } } } }),
     "sandbox: a bind: writeable is not one of its fields")
   refused(raises(process.spawn, { path = path, argv = argv, credentials = { user = 1, group = 1, groups = { 1 } } }),
     "credentials: groups is not one of its fields")
@@ -2085,9 +2085,8 @@ local function test_a_policys_sandbox_fields_are_checked_before_a_start()
   local function says(trouble: string, text: string)
     assert(trouble:find(text, 1, true), trouble)
   end
-  says(refused_sandbox({ strict = "yes" }), "strict must be a boolean")
   says(refused_sandbox({ proc = 1 }), "proc must be a boolean")
-  local excluded: raw_process.Sandbox = { proc = true, unveil = { reads = { "/" } } }
+  local excluded: raw_process.Sandbox = { proc = true, unveil = { binds = { { path = "/", idmap = false } } } }
   says(refused_sandbox(excluded), "proc and unveil exclude each other")
   says(refused_sandbox({ sockets = { "inet" } }), "sockets require promises")
   says(refused_sandbox({ promises = {}, sockets = { "packet" } }), "a socket family is") -- checked: literal_needs_type
@@ -2117,13 +2116,13 @@ local function test_a_policys_sandbox_fields_are_checked_before_a_start()
     "a relay port is 1 to 65535")
   says(refused_sandbox({ relay = { fd = 3, ports = { 1, 65536 } }, offline = true }),
     "a relay port is 1 to 65535")
-  says(refused_sandbox({ unveil = { tmp = 4096 } }), "unveil's tmp requires strict")
+  says(refused_sandbox({ unveil = { tmp = 4096 } }), "unveil's binds must be a list")
   says(refused_sandbox({ promises = {}, sockets = "inet" }), "sockets must be a list") -- checked: literal_needs_type
-  says(refused_sandbox({ unveil = { tmp = 0 } }), "unveil's tmp is a size in bytes")
-  says(refused_sandbox({ unveil = { tmp = "big" } }), "unveil's tmp is a size in bytes")
-  says(refused_sandbox({ unveil = { tmp_exec = 1 } }), "unveil's tmp_exec must be a boolean")
-  says(refused_sandbox({ unveil = { tmp_exec = true } }), "unveil's tmp_exec requires tmp")
-  says(refused_sandbox({ unveil = { host_proc = 1 } }), "unveil's host_proc must be a boolean")
+  local bound: {raw_process.Bind} = {}
+  says(refused_sandbox({ unveil = { binds = bound, tmp = 0 } }), "unveil's tmp is a size in bytes")
+  says(refused_sandbox({ unveil = { binds = bound, tmp = "big" } }), "unveil's tmp is a size in bytes")
+  says(refused_sandbox({ unveil = { binds = bound, tmp_exec = 1 } }), "unveil's tmp_exec must be a boolean")
+  says(refused_sandbox({ unveil = { binds = bound, tmp_exec = true } }), "unveil's tmp_exec requires tmp")
 end
 
 local function test_unveils_binds_are_checked_before_a_start()
@@ -2138,36 +2137,6 @@ local function test_unveils_binds_are_checked_before_a_start()
   says({ { path = "/x", at = "/" } }, "a bind is at an absolute name")
   says({ { path = "/x", at = "/.old/y" } }, "no name beneath /.old")
   says({ { path = "/x", at = "/y" }, { path = "/z", at = "/y" } }, "two paths are bound at one name")
-  -- Every name is checked once all are read: a bind and an `at`, or two
-  -- `at`s, at one name are refused, and so is an `at` of no path given.
-  local function unveil_says(unveil: any, text: string)
-    local trouble = refused_sandbox({ unveil = unveil })
-    assert(trouble:find(text, 1, true), trouble)
-  end
-  unveil_says({ binds = { { path = "/x", at = "/y" }, { path = "/z" } }, at = { ["/z"] = "/y" } },
-    "two paths are bound at one name")
-  unveil_says({ binds = { { path = "/x" }, { path = "/z" } }, at = { ["/x"] = "/y", ["/z"] = "/y" } },
-    "two paths are bound at one name")
-  unveil_says({ binds = { { path = "/x" } }, at = { ["/z"] = "/y" } }, "unveil's at names a path not unveiled")
-  -- One path given twice, which one `at` binds at a name, is that one path:
-  -- what is refused is the field read after it.
-  local twice = refused_sandbox({ unveil = { binds = { { path = "/x" }, { path = "/x" } }, at = { ["/x"] = "/y" } },
-    noexec_scratch = "yes" })
-  assert(twice:find("noexec_scratch must be a boolean", 1, true), twice)
-end
-
-local function test_noexec_scratch_requires_a_boolean_and_unveiling()
-  for _, trouble in ipairs({
-      refused_sandbox({ noexec_scratch = "yes" }),
-      refused_sandbox({ noexec_scratch = 1 }),
-      refused_sandbox({ noexec_scratch = { true } }),
-  }) do
-    assert(trouble:find("noexec_scratch must be a boolean", 1, true) ~= nil, trouble)
-  end
-  local ok, trouble = pcall(process.spawn, { path = "/missing", argv = { "/missing" }, -- checked: overload_none
-    sandbox = { noexec_scratch = true } })
-  assert(not ok and tostring(trouble):find("noexec_scratch requires unveil", 1, true) ~= nil,
-    tostring(trouble))
 end
 
 --- The C functions behind typed wrappers refuse a value of the wrong kind themselves: the wrappers declare the kind, so

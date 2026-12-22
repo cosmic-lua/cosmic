@@ -31,7 +31,7 @@
 --- says, and a model reads them: treat them as untrusted input, as the
 --- tools' descriptions and annotations are. A server started with
 --- [`McpClient.spawn`] runs with this program's rights unless
---- `opts.sandbox` holds it to less ([`cosmic.sandbox`]): start one you
+--- `opts.policy` holds it to less ([`cosmic.sandbox`]): start one you
 --- did not write under a policy that grants what it needs and no more.
 --- @public
 
@@ -1006,7 +1006,7 @@ end
 --- where `opts.stderr` says. Closing the session closes the server's
 --- stdin and waits for it to exit, ending it where it does not within
 --- 5 seconds. `opts.stdin` and `opts.stdout` are this function's and
---- must be nil; `opts.sandbox` holds the server to a policy.
+--- must be nil; `opts.policy` holds the server to a policy.
 function McpClient.spawn(argv: {string}, opts: Child.Options, client_opts?: McpClient.Options): (McpClient.Session) | (nil, Failure)
   if opts.stdin ~= nil or opts.stdout ~= nil then
     error("mcp: spawn: opts.stdin and opts.stdout are the session's; leave them nil", 2)
@@ -1014,7 +1014,7 @@ function McpClient.spawn(argv: {string}, opts: Child.Options, client_opts?: McpC
   local given: Child.Options = {
     env = opts.env, cwd = opts.cwd, stdin = "stream", stdout = "stream", stderr = opts.stderr, fds = opts.fds,
     capture_limit = opts.capture_limit, process_group = opts.process_group, timeout_ns = opts.timeout_ns,
-    grace_ns = opts.grace_ns, sandbox = opts.sandbox, tailscale = opts.tailscale,
+    grace_ns = opts.grace_ns, policy = opts.policy, tailscale = opts.tailscale,
   }
   local handle, why = Child.start(argv, given)
   if handle == nil then

@@ -23,7 +23,9 @@
 --- agent ([`cosmic.agent.host`]): a line `{"id":1,"call":"history","call_id":1,"args":{...}}`, which
 --- [`Worker.Options.serve`] serves in the agent and the reply goes back on the worker's input, with the call's
 --- `call_id`: `{"call_id":1,"reply":...}` or `{"call_id":1,"failed":"..."}`. A snippet sets no global, which the checker
---- refuses; what it keeps for the next it writes to a file. Its standard input is /dev/null.
+--- refuses; what it keeps for the next it writes to a file. Its standard input is /dev/null. A request to a worker under
+--- a policy also names what that policy holds read-only, `"held":["/work/.git"]`, so that a write refused there is told
+--- as held ([`cosmic.agent.policy`]'s `held_why`).
 ---
 --- Under a policy the worker is held as Host.bash's programs are, with these changes. Where it runs no commands
 --- ([`Worker.Options.commands`] false), no grant keeps `x`, and it has no fork promise, so no program runs (on macOS
@@ -114,6 +116,8 @@ local record Worker
     mut output?: Stream.Reader
     --- The policy the running worker was started under: a run under another starts a new one.
     mut held?: Sandbox.Policy
+    --- What the running worker's policy holds read-only, each request naming it.
+    mut read_only: {string}
     --- Whether the running worker was started with commands: a run that differs starts a new one.
     mut held_commands?: boolean
     --- What the running worker loads code from, joined by commas ([`Worker.Options`] `modules`).
@@ -143,7 +147,7 @@ function Worker.new(argv?: {string}, base?: Child.Options): Worker.Set
     local self, _ = Proc.executable()
     command = { self or "cosmic", "agent", "worker" }
   end
-  return { argv = command, base = base, next = 1, started = 0 }
+  return { argv = command, base = base, read_only = {}, next = 1, started = 0 }
 end
 
 --- Ends the worker of `set`, if one runs; the next snippet starts another.
@@ -231,6 +235,21 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
   return { grants = grants, isolate = merged.isolate, setup = merged.setup, limits = merged.limits }
 end
 
+--- Each path `policy` holds read-only beneath what it grants (its caps), absolute against `cwd`, the directory the
+--- worker starts in.
+local function read_only_of(policy: Sandbox.Policy, cwd?: string): {string}
+  local base, _ = sys.realpath(cwd or ".")
+  local paths: mut {string} = {}
+  for _, cap in ipairs(Sandbox.caps(policy)) do
+    if cap.at_most:sub(1, 1) == "/" then
+      paths[#paths + 1] = cap.at_most
+    elseif base ~= nil then
+      paths[#paths + 1] = (if base == "/" then "" else base end) .. "/" .. cap.at_most
+    end
+  end
+  return paths
+end
+
 --- The worker of `set`, started under `opts` where none runs.
 local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | (nil, Failure)
   local lines = set.lines
@@ -268,6 +287,7 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   lines = Stream.lines(reader)
   set.handle, set.writer, set.lines, set.output = handle, writer, lines, output
   set.held, set.held_commands, set.held_modules = opts.policy, commands, modules
+  set.read_only = if policy ~= nil then read_only_of(policy, opts.cwd) else {} end
   set.started = set.started + 1
   return lines
 end
@@ -477,7 +497,7 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
   local output: Output = { start = Worker.mark("start", id), finish = Worker.mark("end", id), started = false,
     ended = false, kept = "", cut = false, before = "", head = "", dropped = 0 }
   set.next = id + 1
-  local request, encode_why = Json.encode({ id = id, code = code })
+  local request, encode_why = Json.encode({ id = id, code = code, held = Json.array(set.read_only) })
   if request == nil then return nil, Failure.new("worker: " .. tostring(encode_why)) end
   local wrote, write_why = writer:write(request .. "\n")
   if not wrote then

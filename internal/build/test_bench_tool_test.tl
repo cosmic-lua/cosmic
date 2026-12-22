@@ -370,7 +370,6 @@ local function ended_by_a_signal(tmp: string, root: string, old: string)
   local held = tmp .. "/held"
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
-  env["COSMIC_SANDBOX"] = nil
   env["TMPDIR"] = own_tmp
   env["TEST_AGAINST_FAKE_HOLD"] = held
   local started = Test.cosmic({ "test", "--bench", "--against", old, "--rounds", "6", "--target-ms", "1",

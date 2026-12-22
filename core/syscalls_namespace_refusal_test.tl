@@ -5,6 +5,7 @@
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local root_fixture = require("internal.build.root_fixture")
 local type raw_process = require("internal.cosmic.process")
 local type _ = require("cosmic.child")
 
@@ -35,13 +36,13 @@ local function start(tmp: string, sandbox: raw_process.Sandbox, stage: string, m
 end
 
 local function test_a_strict_namespace_start_refuses_explicitly_before_exec(tmp: string)
-  start(tmp, { strict = true, offline = true, unveil = { reads = {}, writes = {} },
+  start(tmp, { offline = true, unveil = root_fixture.of { reads = {}, writes = {} },
     promises = { "nest" } }, "this sandbox's user, mount, pid or network namespace was refused")
 end
 
 local function test_a_mapped_user_start_refuses_explicitly_before_exec(tmp: string)
   local user = if sys.getuid() == 1 then 2 else 1 end
-  start(tmp, { strict = true, offline = true, unveil = { reads = {}, writes = {} },
+  start(tmp, { offline = true, unveil = root_fixture.of { reads = {}, writes = {} },
     promises = { "nest" }, user = user, group = user },
     "this sandbox's user, mount, pid or network namespace was refused", true)
 end
@@ -50,7 +51,7 @@ local function test_an_idmapped_bind_refuses_explicitly_before_exec(tmp: string)
   local path = tmp .. "/mapped"
   assert(Fs.mkdirs(path))
   local user = if sys.getuid() == 1 then 2 else 1 end
-  start(tmp, { strict = true, offline = true,
-    unveil = { reads = {}, writes = {}, binds = { { path = path, at = "/mapped", idmap = true } } },
+  start(tmp, { offline = true,
+    unveil = root_fixture.of { reads = {}, writes = {}, binds = { { path = path, at = "/mapped", idmap = true } } },
     promises = { "nest" }, user = user, group = user }, "an idmapped mount of")
 end

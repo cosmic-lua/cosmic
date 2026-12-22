@@ -127,8 +127,6 @@ launcher_allowed["internal.build.caches_test"] = "names COSMIC_PORTABLE_CACHE as
   "environment it hands a pure function of the cache variables"
 launcher_allowed["internal.build.c.rules_test"] = "names COSMIC_PORTABLE_CACHE in the environment it hands " ..
   "c.own_caches, a pure function, and reads none from its own process"
-launcher_allowed["internal.build.confine_tool_test"] = "names COSMIC_PORTABLE_CACHE in the environment of a " ..
-  "fake program it confines, which only makes and lists that directory, and reads none from its own process"
 launcher_allowed["internal.build.declared_key_test"] = "names COSMIC_PORTABLE_CACHE as a variable of the " ..
   "environment a spec it keys holds, and reads none from its own process"
 launcher_allowed["internal.build.launcher_test"] = "renders the launcher's text with internal.build.launcher and runs " ..

@@ -9,7 +9,6 @@
 local Child = require("cosmic.child")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
-local confine = require("internal.build.confine")
 local sealed_fixture = require("internal.build.sealed_fixture")
 
 -- The profile "cosmic" (`lua`) for what `cosmic -e` loads, which the child runs.
@@ -39,14 +38,9 @@ assert(inside ~= nil)
 print("confined")
 ]]
   -- The child runs the core on the worker's own database, which it reads.
-  local reads = confine.itself()
-  local database = assert(relaunch.database)
-  reads[#reads + 1] = database
-  confine.must_confine({ reads = reads })
-  local started = Test.cosmic({ "-e", chunk }, { timeout_ns = Child.FOREVER, env = {},
-    stdout = "capture", stderr = "capture" })
+  local started = Test.cosmic({ "-e", chunk }, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture",
+    policy = { isolate = { "file" }, grants = { { path = assert(relaunch.database), letters = "r" } } } })
   local result, trouble = Child.run(started.argv, started.options)
-  confine.confine(nil)
   assert(result ~= nil, tostring(trouble))
   assert(result.code == 0, tostring(result.stderr) .. tostring(result.stdout))
   assert(tostring(result.stdout):find("confined", 1, true), tostring(result.stdout))

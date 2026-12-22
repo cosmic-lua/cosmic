@@ -87,7 +87,7 @@
 --- Linux's), never a probe's; whether a run has an `env:` variable is
 --- what its workers' environment holds.
 ---
---- A held run (`COSMIC_TEST_SANDBOX=1`, `COSMIC_SANDBOX=must`,
+--- A held run (`COSMIC_TEST_SANDBOX=1`,
 --- `COSMIC_CI_REQUIRE_SANDBOX=1`) fails a module for an absence only of a
 --- requirement its leg promises (COSMIC_TEST_PROMISES, which ci/capabilities.tl
 --- lists per leg and [`internal.build.host_names`]'s `promised` reads): a test that

@@ -869,59 +869,9 @@ local function test_allows_reads_a_grant_as_landlock_does()
   assert(not ok and why == "sandbox: no grant gives r on /etc/passwd", why)
 end
 
---- A process never restricted is held to what its start named, and to nothing where none named anything: this
---- test's worker is started under its policy, which names it.
-local function test_held_is_what_the_start_named_in_a_process_never_restricted()
-  local named = sys.getenv("COSMIC_SANDBOX_HELD")
-  local held = Sandbox.held()
-  if named == nil then
-    assert(held == nil)
-    return
-  end
-  assert(held ~= nil, named)
-  assert(#Sandbox.paths(held) > 0, named)
-  for _, grant in ipairs(Sandbox.paths(held)) do
-    assert(grant.path:sub(1, 1) == "/", grant.path)
-  end
-end
-
---- What a start names its program held to: paths and caps made absolute, by the names the program sees (not
---- `from`), its calls and its limits, one a line.
-local function test_held_text_names_paths_caps_calls_and_limits_absolute()
-  local text = Sandbox.held_text({ grants = { { path = "data", letters = "rw" }, { path = ".", letters = "r" },
-    { path = "/in", from = "/host", letters = "r" }, { at_most = "data/.git", letters = "r" },
-    { calls = "fork" }, { connect = "example.com:443" }, { env = "HOME" } },
-    isolate = { "file" }, limits = { cpu_seconds = 5, file_bytes = 10 } }, "/srv")
-  local lines: mut {string: boolean} = {}
-  for line in text:gmatch("[^\n]+") do
-    lines[line] = true
-  end
-  assert(lines["path rw /srv/data"] == true, text)
-  assert(lines["path r /srv"] == true, text)
-  assert(lines["path r /in"] == true, text)
-  assert(lines["cap r /srv/data/.git"] == true, text)
-  assert(lines["calls fork"] == true, text)
-  assert(lines["limit cpu_seconds 5"] == true and lines["limit file_bytes 10"] == true, text)
-  assert(not text:find("example.com", 1, true) and not text:find("HOME", 1, true) and
-      not text:find("/host", 1, true), text)
-  -- Nothing is told against a directory that is not absolute, nor of a path that holds a newline.
-  assert(Sandbox.held_text({ grants = { { path = "data", letters = "r" } } }, "srv") == "")
-  assert(Sandbox.held_text({ grants = { { path = "a\nb", letters = "r" } } }, "/srv") == "")
-  -- Under an outer hold the text is what both hold: a path the hold names, a `from` grant as the policy gives it,
-  -- and the hold's caps beneath the policy's own paths alone.
-  local outer: Sandbox.Policy = { grants = { { path = "/srv/data", letters = "r" }, { path = "/host", letters = "r" },
-    { at_most = "/srv/data/x", letters = "r" }, { at_most = "/elsewhere/y", letters = "r" }, { calls = "fork" } } }
-  local both = Sandbox.held_text({ grants = { { path = "/srv", letters = "rw" }, { path = "/in", from = "/host",
-    letters = "r" }, { path = "/other", letters = "r" }, { calls = "fork" }, { calls = "jit" } },
-    isolate = { "file" } }, "/srv", outer)
-  local kept: mut {string: boolean} = {}
-  for line in both:gmatch("[^\n]+") do
-    kept[line] = true
-  end
-  assert(kept["path r /srv/data"] == true and kept["path r /in"] == true, both)
-  assert(kept["cap r /srv/data/x"] == true and kept["calls fork"] == true, both)
-  assert(not both:find("/other", 1, true) and not both:find("/elsewhere", 1, true) and
-      not both:find("jit", 1, true), both)
+--- A process never restricted holds itself to nothing, whatever its start holds it to.
+local function test_held_is_nothing_in_a_process_never_restricted()
+  assert(Sandbox.held() == nil)
 end
 
 local function test_intersect_meets_targets_as_the_relay_reads_them()

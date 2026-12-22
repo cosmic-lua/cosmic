@@ -317,8 +317,7 @@ every read anyway. A sandboxed run on another host enforces it.
 A container that masks parts of /proc (Docker without
 `--security-opt systempaths=unconfined`) refuses a confined process a
 procfs of its own. Such a start fails rather than show the host's
-/proc. `COSMIC_SANDBOX_HOST_PROC=1` opts in to the host's /proc,
-read-only, which a key does not hold.
+/proc.
 
 Unsandboxed verdicts are kept apart from sandboxed ones. Their key also
 holds the tree's path. They are shared only through a file
@@ -836,8 +835,7 @@ passes having checked nothing.
 
 `Test.skip(reason, need)` names the requirement the skip stands for:
 one of the `requires` names, such as `"nest"`. In a held run
-(`COSMIC_SANDBOX=must`, `COSMIC_CI_REQUIRE_SANDBOX=1` or
-`COSMIC_TEST_SANDBOX=1`), the test fails when the leg promises that
+(`COSMIC_CI_REQUIRE_SANDBOX=1` or `COSMIC_TEST_SANDBOX=1`), the test fails when the leg promises that
 name in ci/capabilities.json. A skip for a promised host
 fact cannot hide lost coverage. A skip with no `need`, or for a name
 the leg does not promise, stays a skip.
@@ -1499,15 +1497,13 @@ no later run stands on a row that lacks its lines.
   integer` keys with a typed comparator, not a bare `table.sort`
   (cosmic/json_fuzz_test.tl's `any_table`, `same_layout` and
   `sorted_keys`).
-- [`internal.build.confine`]'s `confine` holds a process in a root of its own,
-  which needs a user namespace and a procfs of its own pid namespace
-  ([`confine.userns_available`], [`confine.own_proc_given`]). A host that
-  lacks either runs the process unconfined (COSMIC_SANDBOX_HOST_PROC=1
-  stands in for the procfs; under COSMIC_SANDBOX=must the start is
-  refused), and a test of what it hides skips, sandboxed or not. A test that probes whether the kernel
-  confined a process asks about a directory outside the test's own
-  (`enter`'s `own`): a confined process reads and changes its own, so
-  a probe there sees it on every host and skips everywhere.
+- A test holds a process it starts by a policy ([`Child.Options`]'s
+  `policy`), as a program does. A policy with `isolate` "file" needs a
+  user namespace and a procfs of its own pid namespace
+  ([`confine.userns_available`], [`confine.own_proc_given`]). On a host
+  that lacks either, the start fails; it never runs the process unheld.
+  So a module that starts one declares `{ calls = "nest" }`, and
+  `requires` "nest" or skips.
 
 ## benchmarking a full run
 
@@ -1564,8 +1560,7 @@ and the shared verdict cache has no entry under them.
 Other rules:
 
 - A held run fails instead of falling back. Hold a run with
-  `COSMIC_TEST_SANDBOX=1`, `COSMIC_SANDBOX=must` or
-  `COSMIC_CI_REQUIRE_SANDBOX=1`. CI's Linux legs hold theirs.
+  `COSMIC_TEST_SANDBOX=1` or `COSMIC_CI_REQUIRE_SANDBOX=1`. CI's Linux legs hold theirs.
 - Never set `COSMIC_TEST_HARNESS_EPOCH`, `COSMIC_TEST_HARNESS_SALT` or
   `COSMIC_TEST_PLATFORM=other` to run a suite. They are for the runner's own tests
   ([`internal.build.sandboxed_verdicts_test`]).
@@ -1581,10 +1576,9 @@ Other rules:
   each with its reason. [`internal.build.harness_epoch_test`] holds them to it.
 - What else of the tree the runner calls, such as the sandbox probe
   ([`internal.build.test_sandbox_probe`]), must fail loudly and never pass.
-- Only the sandbox's own tests nest one sandbox in another with
-  [`internal.build.confine`]'s `confine`. Where the kernel cannot confine, it
-  starts the process unconfined. `must_confine` fails the spawn
-  instead.
+- The compilers a test starts ([`internal.build.c`]) are held by the
+  worker's sandbox, and by a policy of their own in an unsandboxed run on
+  Linux.
 - [`internal.build.confine`]'s `sandbox_platform` is for the probe of the host
   alone. `bin/cosmic check .` fails a use elsewhere.
 - A root confines only two deep, so a root runner runs each sandboxed
@@ -1594,6 +1588,7 @@ Other rules:
 [`bin/cosmic`]: ../bin/cosmic
 [`bin/zig`]: ../bin/zig
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
+[`Child.Options`]: ../cosmic/child/init.tl
 [`ci/capabilities.json`]: ../ci/capabilities.json
 [`confine.own_proc_given`]: ../internal/build/confine.tl
 [`confine.userns_available`]: ../internal/build/confine.tl

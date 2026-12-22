@@ -34,14 +34,11 @@ Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" },
     { path = "core/vector.c", letters = "r" }, { calls = "nest" } },
-  env = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" },
+  env = { "COSMIC_TEST_SANDBOX" },
   -- Each test runs `cosmic test` once to several times, each run bounded at 60 s: on a loaded runner the
   -- default 10 s ended a test that was still working.
   timeout = 120,
 }
-
--- What these tests start is this very program.
-confine.confine({ reads = confine.itself() })
 
 --- A checkout of the suite at `root`: a test that reads a declared
 --- directory, one that reads a declared variable, one that loads a
@@ -102,7 +99,6 @@ local function environment(cache: string, harness_salt?: string): mut {string:st
   env["COSMIC_VERDICT_CACHE"] = cache
   env["COSMIC_TEST_ALL"] = nil
   env["COSMIC_TEST_NO_SHARED"] = nil
-  env["COSMIC_SANDBOX"] = nil
   -- Sandboxed where it can be, whatever this run's own switch says:
   -- this test's worker, unsandboxed, may start runs that are.
   env["COSMIC_TEST_SANDBOX"] = nil

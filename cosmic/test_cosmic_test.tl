@@ -81,11 +81,10 @@ local function test_cosmic_adds_the_relaunch_to_a_copy_of_the_options()
     local env: {string:string} = { HOME = "/home", SHARED = "caller",
       COSMIC_PORTABLE_STARTUP_TEST_READY = "r", COSMIC_PORTABLE_STARTUP_TEST_GO = "g" }
     local fds: {integer:integer | string} = { [3] = 1, [4] = "capture" }
-    local sandbox: Child.Sandbox = { offline = true }
     -- The fields of [`Child.Options`] a plain start takes, so one the copy drops fails.
     local given: Child.Options = { env = env, cwd = "/somewhere", stdin = "stream", input = "bytes",
       stdout = "capture", stderr = "stdout", fds = fds, capture_limit = 9,
-      process_group = true, ends_with_parent = true, timeout_ns = Clock.ms(5), grace_ns = 3, sandbox = sandbox,
+      process_group = true, ends_with_parent = true, timeout_ns = Clock.ms(5), grace_ns = 3,
       relay_log = 5 }
     local opts = Test.cosmic({}, given).options
     assert(opts.env ~= env and opts.fds ~= fds, "the caller's tables are copied")
@@ -97,7 +96,7 @@ local function test_cosmic_adds_the_relaunch_to_a_copy_of_the_options()
         assert(opts.fds)[255] == 8)
     assert(opts.cwd == "/somewhere" and opts.stdin == "stream" and opts.stdout == "capture" and
         opts.input == "bytes" and opts.stderr == "stdout" and opts.capture_limit == 9 and opts.process_group == true and
-        opts.ends_with_parent == true and opts.timeout_ns == Clock.ms(5) and opts.sandbox == sandbox and
+        opts.ends_with_parent == true and opts.timeout_ns == Clock.ms(5) and
         opts.relay_log == 5 and opts.grace_ns == 3)
     assert(given.env == env and given.fds == fds)
     assert(env["SHARED"] == "caller" and env["COSMIC_PORTABLE_ARTIFACT"] == nil and

@@ -17,10 +17,10 @@ local test_child = require("internal.build.test_child")
 --- fake it starts finds itself, and the program itself, which its
 --- tests start again as that worker; and `nests`, since they confine
 --- what they start in a root of its own.
+local root_fixture = require("internal.build.root_fixture")
 Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
-  env = { "COSMIC_SANDBOX" },
 }
 
 --- A fake program built under `tmp` from internal/build/confine_fake.tl, which runs
@@ -57,7 +57,7 @@ test_child.register("worker", function(args: {string}): integer
   local reads = { given, probe, "/proc" }
   local report = assert(sys.open(given .. "/../report", sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
   local pid, trouble, errno = process.spawn({ path = probe, argv = { probe, "given-hidden", given, hidden },
-    environment = {}, cwd = "/", stdout = report, stderr = report, sandbox = { unveil = { reads = reads, host_proc = true }, offline = true } })
+    environment = {}, cwd = "/", stdout = report, stderr = report, sandbox = { unveil = root_fixture.of{ reads = reads }, offline = true } })
   if pid == nil then
     said[#said + 1] = "refused " .. tostring(sys.errno_name(errno)) .. ": " .. trouble
   else
@@ -84,7 +84,8 @@ local function sandboxed_worker(tmp: string): {string}
   assert(Fs.write(given .. "/f", "in"))
   assert(Fs.write(hidden .. "/f", "secret"))
   local tree = assert(sys.getcwd())
-  local unveil = confine.worker_unveil(tree, tmp)
+  local files = confine.worker_unveil(tree, tmp)
+  local unveil = root_fixture.of{ reads = files.reads, writes = files.writes }
   -- Given no environment but the relaunch's, as `cosmic test` gives
   -- its worker none but what it pins.
   local worker = Test.cosmic(test_child.words(tmp, "internal.build.confine_test", "worker", { given, hidden, probe }),
@@ -127,13 +128,11 @@ end
 --- part of what it was given: that process reads its part and nothing
 --- else.
 ---
---- Two cases end in a refusal instead. Where the kernel denies the
---- worker a procfs of its own (a container masking parts of /proc), its
---- /proc is the host's, read-only, so the process's uid_map write fails.
---- And a test run as root without CAP_SETFCAP, as in a sandboxed `cosmic
---- test` worker (internal/build/test_sandbox.tl), starts the process as root
---- unmapped, which the kernel refuses a user namespace (core/sandbox_root.c's
---- `map_ids`).
+--- Two cases start no such worker, and skip the test: a kernel that denies
+--- it a procfs of its own (a container masking parts of /proc), and a test
+--- run as root without CAP_SETFCAP, as in a sandboxed `cosmic test` worker
+--- (internal/build/test_sandbox.tl), whose child cannot map root
+--- (core/sandbox_root.c's `map_ids`).
 local function test_a_worker_sandboxed_to_what_it_needs_starts_and_confines_its_own(tmp: string)
   local lines = sandboxed_worker(tmp)
   local said = table.concat(lines, "\n")
@@ -144,23 +143,25 @@ local function test_a_worker_sandboxed_to_what_it_needs_starts_and_confines_its_
   local directory, name = launched:match("^(.*)/(core%-[^/]*)$")
   local stamped = directory ~= nil and name ~= nil and sys.lstat(directory .. "/.verified-" .. name) ~= nil
   assert(not stamped or lines[2] == "stamped", said)
-  -- Root that has given up CAP_SETFCAP (bit 31 of CapEff) -- as root
-  -- in a sandbox has -- may not map root into a user namespace of its
-  -- own, so its worker starts unmapped and cannot confine another.
-  local got, _ = Fs.read("/proc/self/status")
-  local status = got or ""
-  local effective = status:match("\nCapEff:%s*(%x+)") or "0"
-  local capabilities = math.tointeger(tonumber(effective:sub(-8), 16)) or 0
-  local inner_root = sys.getuid() == 0 and capabilities & (1 << 31) == 0
-  local third = lines[3]
-  if inner_root then
-    assert(third ~= nil and third:find("^refused EPERM") ~= nil, said)
-  elseif confine.own_proc_given() then
-    assert(lines[1] == "own-proc" and lines[3] == "exited 0" and lines[4] == "in" and
-        lines[5] == "hidden-absent", said)
-  else
-    assert(lines[1] == "host-proc" and third ~= nil and third:find("^refused EROFS") ~= nil, said)
-  end
+  assert(lines[1] == "own-proc" and lines[3] == "exited 0" and lines[4] == "in" and
+      lines[5] == "hidden-absent", said)
+end
+
+--- `call` returns what its call returned, and puts back the spawn it stood in for, whether the call returned or raised.
+local function test_a_run_answers_what_its_call_made_and_puts_the_spawn_back(tmp: string)
+  local process = require("internal.cosmic.process")
+  local before = process.spawn
+  local ran = confine.call(function(...: any): any...
+    local argument = ...
+    assert(argument == tmp)
+    assert(process.spawn ~= before, "no fake")
+    return ...
+  end, tmp, { tmp })
+  assert(ran.ok and ran.produced == tmp)
+  assert(process.spawn == before)
+  local failed = confine.call(function(...: any): any... error("expected") end, nil, { tmp })
+  assert(not failed.ok and tostring(failed.produced):find("expected", 1, true) ~= nil)
+  assert(process.spawn == before)
 end
 
 --- What a path resolves to, by names: `realpath` of the path or else

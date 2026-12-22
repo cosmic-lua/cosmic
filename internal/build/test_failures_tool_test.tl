@@ -43,7 +43,7 @@ end
 ]]))
   local function run(passes: boolean)
     local ran = nested.run({ "--jobs", "1" }, { cwd = root, set = { COSMIC_VERDICT_CACHE = tmp .. "/cache/verdicts.db" },
-      unset = { "COSMIC_SANDBOX" }, timeout_ns = Child.FOREVER })
+      timeout_ns = Child.FOREVER })
     assert(ran.result.ok == passes, ran.text)
   end
   run(false)

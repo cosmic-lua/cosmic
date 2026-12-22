@@ -352,8 +352,7 @@ struct cosmic_mount_attr {
 #define COSMIC_MOVE_MOUNT_T_EMPTY_PATH 0x40
 
 /* `number`, an errno, as the failure of `stage`, which the status pipe
- * carries to `spawn` whether or not the start is strict. A failure
- * already staged stays as it is. */
+ * carries to `spawn`. A failure already staged stays as it is. */
 static int staged (int stage, int number) {
   if (number == 0 || number >> STAGE_SHIFT != 0) return number;
   return (stage << STAGE_SHIFT) | number;
@@ -389,9 +388,7 @@ void staged_message (int stage, int number, const char *path, char *message,
              "this sandbox's own /proc was refused (%s): a container's runtime masks parts of "
              "/proc, and a user namespace may mount a procfs only where all of it is visible: "
              "run the container with --security-opt systempaths=unconfined (Docker, Podman), "
-             "or on a host with no masked /proc; a policy's sandbox never shows the host's "
-             "/proc, and another shows it, read-only, only where its unveil asks (`host_proc`; "
-             "COSMIC_SANDBOX_HOST_PROC=1 asks it of the tests' confinement)",
+             "or on a host with no masked /proc; a sandbox never shows the host's /proc",
              what);
   } else if (stage == STAGE_NAMESPACE) {
     snprintf(message, room,
@@ -455,7 +452,7 @@ static int loopback_up (void) {
  * reaches them at those ports, and whoever holds the other end of the
  * channel accepts what it connects. It allocates nothing, as a child that
  * shares the parent's memory must not. 0, or an errno staged as
- * STAGE_RELAY, which the parent names whether or not the start is strict. */
+ * STAGE_RELAY, which the parent names. */
 static int relay_listeners (int channel, const int *ports) {
   int fds[2] = { -1, -1 };
   int number = 0;
@@ -539,39 +536,19 @@ static int drop_capabilities (void) {
  * parts of its /proc, and a user namespace may mount a procfs only
  * where one is wholly visible (mount_too_revealing, which subset=pid
  * does not escape as of Linux 6.18), EPERM; a kernel before 5.8 knows
- * no subset, EINVAL -- the host's /proc is bound there instead,
- * read-only even where given to write, since what it holds to write is
- * the host's (/proc/sys, other processes' entries) -- unless `strict`,
- * a policy's sandbox, which has no fallback: a refusal is STAGE_PROC's.
- * The host's /proc is bound only where the caller opts in (`host_proc`,
- * unveil's): otherwise a refused procfs fails the start as STAGE_PROC
- * too, so no sandbox shows the host's processes and state unasked.
- * `own` says whether the procfs is the child's own. 0, or an errno.
+ * no subset, EINVAL -- the start fails, as STAGE_PROC: no sandbox shows
+ * the host's processes and state in its place. 0, or an errno.
  * Its audit login id (/proc/self/loginuid) is pinned before the program
- * runs ([`pin_loginuid`]).
- *
- * A child given the host's /proc (opted in) cannot confine one of its
- * own (EROFS writing its uid_map there), and sees the host's processes
- * and state, whose pids are not the ones it is in (it is pid 2 of its
- * own namespace). */
-static int place_proc (const char *target, int *own, int strict, int host_proc) {
-  *own = mount("proc", target, "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "subset=pid") == 0;
-  if (*own) return 0;
-  if (strict) return staged(STAGE_PROC, errno);
-  if (errno != EPERM && errno != EINVAL) return errno;
-  if (!host_proc) return staged(STAGE_PROC, errno);
-  if (mount("/proc", target, NULL, MS_BIND | MS_REC, NULL) != 0) return errno;
-  struct cosmic_mount_attr attr = { COSMIC_MOUNT_ATTR_RDONLY, 0, 0, 0 };
-  if (syscall(SYS_mount_setattr, AT_FDCWD, target, AT_RECURSIVE, &attr, sizeof attr) != 0)
-    return errno;
-  return 0;
+ * runs ([`pin_loginuid`]). */
+static int place_proc (const char *target) {
+  if (mount("proc", target, "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "subset=pid") == 0) return 0;
+  return staged(STAGE_PROC, errno);
 }
 
 /* In an unveiled child's program's process ([`start_program`]), in its
  * namespaces -- user, pid, mount, System V IPC, and the network with
  * `offline` -- before anything else of it:
- * a root of the child's own, with a /tmp of its own unless /tmp or /
- * is among the paths, holding the `count` paths at their own names --
+ * a root of the child's own, on a tmpfs of its own, holding the `count` paths at their own names --
  * read-only, and every mount beneath them too, but where `writable`
  * says; /proc a procfs of its own pid namespace ([`place_proc`]) -- and
  * nothing else, so a path outside them is not there at all, to stat as
@@ -587,11 +564,11 @@ static int place_proc (const char *target, int *own, int strict, int host_proc) 
  * whether its /proc is a procfs of its own ([`place_proc`]). The root is
  * this process's own and its working directory's, and every process's
  * in the namespace whose root was the old one. 0, or an errno.
- * With `strict`, a policy's root: no /tmp but the sized, noexec tmpfs
- * `tmp_bytes` asks for (none for 0, noexec unless `tmp_exec`), a tmpfs of its own to build on
- * ([`staged`]'s STAGE_ROOT where the user is not mapped), a procfs of
- * its own or the failure of the start, and each path `noexec` flags
- * mounted noexec. With `unix_guard`, where a unix socket is allowed below
+ * It has a /tmp where `tmp_bytes` is not 0: a tmpfs of that size,
+ * noexec unless `tmp_exec`. Each path `noexec` flags is mounted noexec.
+ * A tmpfs takes no file from a user its namespace does not map, so
+ * where the child's user is not mapped the start fails (EPERM), as
+ * STAGE_ROOT. With `unix_guard`, where a unix socket is allowed below
  * Landlock ABI 9 on the strength of the root alone (COSMIC_HELD_UNIX set
  * for `root_shows_no_socket` (core/sandbox_rules.c), or a `u` grant), each path bound is checked
  * once placed, on what the mount shows: a directory fails the start, and so
@@ -604,10 +581,6 @@ static int place_proc (const char *target, int *own, int strict, int host_proc) 
  * `checked`, it must still be the file `spawn` resolved (device and
  * inode), or the start fails (ESTALE), so the root shows that file, at
  * the name it was given, or nothing.
- * An unmapped child's root and its /tmp are that directory, in its
- * parent's TMPDIR: core/spawn.c removes it once the child's init is
- * reaped, not sooner, which would take what the child wrote from under
- * it.
  *
  * A UTS namespace would change nothing a child sees: its host's name
  * and kernel stay what `uname` returns, which no key holds. */
@@ -615,28 +588,20 @@ static int build_root (const char *root, char *const *paths, char *const *names,
                        char *const *link_places, char *const *link_targets, int link_count,
                        const char *const *at, const int *writable, const int *noexec,
                        const int *idmapped, const struct sandbox_file_id *ids, int count, int mapped,
-                       int noexec_scratch, int strict,
-                       unsigned long tmp_bytes, int tmp_exec, int host_proc, int unix_guard,
+                       unsigned long tmp_bytes, int tmp_exec, int unix_guard,
                        const int *unix_ok,
                        int *own) {
   int number = 0;
   *own = 0;
-  /* A private writable tmpfs needs a mapped owner. Refuse before an
-   * unmapped child's root leaves directories on its host backing. */
-  if ((noexec_scratch || strict) && !mapped) return strict ? staged(STAGE_ROOT, EPERM) : EPERM;
+  if (!mapped) return staged(STAGE_ROOT, EPERM);
   if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) return errno;
-  /* A tmpfs of this namespace takes no file from a user it does not
-   * map: an unmapped one builds on `root` itself, which its parent's
-   * namespace maps it on. */
-  if (mapped ? mount("tmpfs", root, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755") != 0
-             : mount(root, root, NULL, MS_BIND, NULL) != 0)
-    return errno;
+  if (mount("tmpfs", root, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755") != 0) return errno;
   char target[PATH_MAX];
   /* A /tmp of its own, writable and empty but for the paths given
-   * beneath the host's, which a program takes for granted -- unless
-   * /tmp or / is given, under its own name or another; mounted first,
-   * so a path given beneath the host's /tmp is bound into it. */
-  int tmp = strict ? tmp_bytes > 0 : 1;
+   * beneath the host's, unless /tmp or / is given, under its own name or
+   * another; mounted first, so a path given beneath the host's /tmp is
+   * bound into it. */
+  int tmp = tmp_bytes > 0;
   for (int i = 0; tmp && i < count; i++) {
     const char *placed = at[i] != NULL ? at[i] : paths[i];
     if (strcmp(placed, "/tmp") == 0 || strcmp(placed, "/") == 0 ||
@@ -647,29 +612,14 @@ static int build_root (const char *root, char *const *paths, char *const *names,
   if (tmp) {
     int made = snprintf(target, sizeof target, "%s/tmp", root);
     if (made < 0 || (size_t)made >= sizeof target) return ENAMETOOLONG;
-    /* The mode made here never shows: a tmpfs covers it, or the chmod below sets it. */
+    /* The mode made here never shows: the tmpfs covers it. */
     if (mkdir(target, 0777) != 0) return errno;
-    if (strict) {
-      /* Writable and so not executable, as a grant `rwc` is, unless the
-       * caller asked for one run from (`tmp_exec`, a grant `rwxc`). */
-      char options[64];
-      snprintf(options, sizeof options, "mode=1777,size=%lu", tmp_bytes);
-      if (mount("tmpfs", target, "tmpfs", MS_NOSUID | MS_NODEV | (tmp_exec ? 0 : MS_NOEXEC),
-                options) != 0)
-        return errno;
-    } else if (mapped ? mount("tmpfs", target, "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777") != 0
-                      : chmod(target, 01777) != 0 ||
-                        mount(target, target, NULL, MS_BIND, NULL) != 0) {
-      return errno;
-    }
-  }
-  if (noexec_scratch) {
-    int made = snprintf(target, sizeof target, "%s/noexec", root);
-    if (made < 0 || (size_t)made >= sizeof target) return ENAMETOOLONG;
-    if (mkdir(target, 0777) != 0) return errno;
-    /* No host backing path remains reachable through an executable
-     * alias, unlike a bind of ordinary scratch. */
-    if (mount("tmpfs", target, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=1777") != 0)
+    /* Writable and so not executable, as a grant `rwc` is, unless the
+     * caller asked for one run from (`tmp_exec`, a grant `rwxc`). */
+    char options[64];
+    snprintf(options, sizeof options, "mode=1777,size=%lu", tmp_bytes);
+    if (mount("tmpfs", target, "tmpfs", MS_NOSUID | MS_NODEV | (tmp_exec ? 0 : MS_NOEXEC),
+              options) != 0)
       return errno;
   }
   int own_proc = 0;
@@ -710,8 +660,9 @@ static int build_root (const char *root, char *const *paths, char *const *names,
     if (at[i] == NULL && strcmp(paths[i], "/proc") == 0) {
       close(held);
       close(source);
-      number = place_proc(target, &own_proc, strict, host_proc);
+      number = place_proc(target);
       if (number != 0) return number;
+      own_proc = 1;
       continue;
     }
     /* A detached copy of the mount tree at the descriptor (or the
@@ -804,7 +755,8 @@ static int build_root (const char *root, char *const *paths, char *const *names,
 static int mount_proc_only (int *own) {
   *own = 0;
   if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) return errno;
-  int number = place_proc("/proc", own, 1, 0);
+  int number = place_proc("/proc");
+  *own = number == 0;
   return number;
 }
 
@@ -879,7 +831,7 @@ static int set_credentials (const struct spawn_plan *plan) {
 }
 
 
-/* What a policy's sandbox ([`build_root`]'s `strict`) makes of its own, which no path
+/* What a sandbox ([`build_root`]) makes of its own, which no path
  * the ruleset was built from names -- built after it, in the child --
  * the ruleset is given, so it is not left refusing it: the procfs of its
  * own, to read (a program expects /proc/self), and the sized tmpfs at
@@ -1011,9 +963,9 @@ static _Noreturn void run_program (const struct spawn_plan *plan, const int *pin
   if (!failure && plan->terminal && ioctl(0, TIOCSCTTY, 0) != 0) failure = errno;
   /* Confined last, just before exec: what the child and every process
    * it starts may reach is the ruleset's, and nothing lets it off. The
-   * ruleset is made from `grants` for this child alone, so a strict
+   * ruleset is made from `grants` for this child alone, so an
    * unveiled one is given its own /proc and /tmp here ([`own_rules`]). */
-  if (!failure && confined >= 0 && plan->strict && plan->unveiling)
+  if (!failure && confined >= 0 && plan->unveiling)
     failure = own_rules(plan, confined, own_proc);
   if (!failure && confined >= 0) failure = enforce_ruleset(confined);
   /* core/exec_mdwe.c's memfd goes to top + 2, once the ruleset is
@@ -1173,8 +1125,7 @@ static _Noreturn int start_program (void *argument) {
                                 plan->link_places, plan->link_targets, plan->link_count,
                                 plan->bound_at, plan->unveiled_writable, plan->unveiled_noexec,
                                 plan->idmap_fds, plan->resolved_ids,
-                                plan->unveil_count, start->mapped, plan->noexec_scratch,
-                                plan->strict, plan->tmp_bytes, plan->tmp_exec, plan->host_proc,
+                                plan->unveil_count, start->mapped, plan->tmp_bytes, plan->tmp_exec,
                                 plan->unix_guard, plan->unveiled_unix, &own_proc));
   }
   if (!failure) failure = drop_capabilities();
@@ -1182,7 +1133,7 @@ static _Noreturn int start_program (void *argument) {
    * Where its /proc is its own, it makes a user namespace as that user,
    * mapping it alone, as an unprivileged caller's child is: root's files
    * are the overflow id's there, and no setuid program of root's runs
-   * as root. Where it has the host's, read-only, it could write no map,
+   * as root. Where it has none, it could write no map,
    * and stays where root is mapped beside it: so every mount of its
    * root is made nosuid first, which no setuid program runs past. */
   if (!failure && plan->dropping) {

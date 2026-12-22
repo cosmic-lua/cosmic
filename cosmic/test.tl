@@ -139,7 +139,7 @@ local record Test
     --- a cache holds, could start a program of its own.
     mut lua?: boolean
     --- Whether the tests confine a process in a root of its own: a
-    --- `sandbox` that unveils ([`cosmic.child`]), or a `cosmic test` they
+    --- `policy` with `isolate` ([`cosmic.child`]), or a `cosmic test` they
     --- start whose workers are sandboxed. A sandboxed worker whose
     --- module does not declare it is held by a Landlock ruleset, under
     --- which the kernel refuses every mount, and a root of its own is

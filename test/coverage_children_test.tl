@@ -8,7 +8,6 @@ local sys = require("cosmic.sys")
 local Child = require("cosmic.child")
 local Coverage = require("cosmic.coverage")
 local Fs = require("cosmic.fs")
-local confine = require("internal.build.confine")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 
@@ -86,29 +85,18 @@ local function test_processes_confined_apart_report_apart(tmp: string)
   local reports = tmp .. "/reports"
   assert(Fs.mkdirs(reports))
   assert(Fs.mkdirs(tmp .. "/parent"))
-  -- The inner process, this program again, is given what it needs to
-  -- start -- itself alone, every Linux core being static
-  -- (core/linkage_test.tl) -- and the directory it reports to.
-  local reads: mut {string} = {}
-  for _, path in ipairs(confine.itself()) do
-    reads[#reads + 1] = path
-  end
-  for _, path in ipairs({ "/proc", "/dev/null" }) do
-    if assert(Fs.status(path)).exists then reads[#reads + 1] = path end
-  end
   assert(Fs.write(tmp .. "/parent/parent.tl", [[
 local Child = require("cosmic.child")
 local Coverage = require("cosmic.coverage")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 return function(argv: {string}): integer
-  local reports, reads: string, mut {string} = (argv[1] or ""), {}
-  for path in (argv[2] or ""):gmatch("[^\n]+") do reads[#reads + 1] = path end
+  local reports = argv[1] or ""
   Coverage.children(reports)
   local proc_sys, _ = sys.stat("/proc/sys")
   local own = proc_sys == nil
-  local started = Test.cosmic({ "-e", "return 0" }, { timeout_ns = Child.FOREVER, env = {}, cwd = "/",
-    process_group = false, sandbox = { unveil = { reads = reads, writes = { reports } }, offline = true } })
+  local started = Test.cosmic({ "-e", "return 0" }, { timeout_ns = Child.FOREVER, cwd = reports,
+    policy = { isolate = { "file" }, grants = { { path = reports, letters = "rwc" } } } })
   local r, trouble = Child.run(started.argv, started.options)
   if r == nil then
     print("refused " .. (if own then "own" else "host" end) .. " " .. tostring(trouble))
@@ -118,7 +106,7 @@ return function(argv: {string}): integer
   return 0
 end
 ]]))
-  local started = Test.cosmic({ "parent.tl", reports, table.concat(reads, "\n") },
+  local started = Test.cosmic({ "parent.tl", reports },
     { env = Test.environment(), cwd = tmp .. "/parent", stdout = "capture",
       stderr = "capture", timeout_ns = Clock.seconds(60) })
   local r = assert(Child.run(started.argv, started.options))
