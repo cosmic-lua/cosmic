@@ -28,8 +28,9 @@ end
 
 --- `text`'s words broken into lines of at most `width` characters at
 --- its spaces, inside a `code` span only where the span is longer than
---- that (a longer word keeps its own line), with no line ending.
---- @param text the words, split at any run of white space
+--- that (a longer word keeps its own line), with no line ending. A span
+--- that is not broken keeps its spaces.
+--- @param text the words, split at any run of white space outside a span
 --- @param width the columns a line may reach
 --- @param indent what starts each line after the first, counted in its width
 function Reflow.wrapped(text: string, width: integer, indent?: string): string
@@ -38,8 +39,9 @@ function Reflow.wrapped(text: string, width: integer, indent?: string): string
   local lead = ""
   local words: mut {string} = {}
   local span = ""
-  for piece in text:gmatch("%S+") do
-    span = if span == "" then piece else span .. " " .. piece end
+  for gap, piece in text:gmatch("(%s*)(%S+)") do
+    -- Inside a span the spaces are the code's own; a line break there is one space.
+    span = if span == "" then piece else span .. (if gap:match("^ +$") ~= nil then gap else " " end) .. piece end
     local _, ticks = span:gsub("`", "")
     if ticks % 2 == 0 or #span > width then
       if #span > width then
@@ -122,7 +124,9 @@ function Reflow.text(text: string, width: integer): string
       indent = "  "
       words[#words + 1] = line.text
     elseif kind == "more" then
-      words[#words + 1] = line.text
+      -- Without its indent, which a code span open across the break would keep as its own spaces.
+      local continued = line.text:gsub("^  ", "")
+      words[#words + 1] = continued
     else
       flush()
       indent = ""

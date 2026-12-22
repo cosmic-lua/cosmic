@@ -188,12 +188,12 @@ local function test_fetch_and_bom_take_their_modes_as_subcommands(tmp: string)
   local asked = verbs_fixture.run(tmp, { "fetch", "https://example.com/", "--help" })
   assert(asked.code == 0 and asked.stdout == whole.stdout and whole.stdout:find("\n  -o <file> ", 1, true) ~= nil, asked.stderr)
   local get = verbs_fixture.run(tmp, { "help", "fetch", "get" })
-  assert(get.code == 0 and get.stdout:find("^usage: cosmic fetch <url") ~= nil, get.stdout)
+  assert(get.code == 0 and get.stdout:find("^usage: cosmic fetch %[options%] <url") ~= nil, get.stdout)
   local refusals: {{string}} = {
     { "fetch", "head", "--bogus", "https://example.com/" }, { "fetch", "--json", "https://example.com/" },
     { "bom", "a", "b" }, { "bom", "--licenses" }, { "bom", "list", "a", "b" }, { "bom", "cyclonedx", "-o" },
   }
-  local endings: {string} = { "usage: cosmic fetch head [--json] [options] <url>\n", "usage: cosmic fetch <url",
+  local endings: {string} = { "usage: cosmic fetch head [--json] [options] <url>\n", "usage: cosmic fetch [options] <url",
     "usage: cosmic bom [list", "usage: cosmic bom [list", "usage: cosmic bom list [file|-]\n",
     "usage: cosmic bom cyclonedx [-o path] [file|-]\n" }
   for slot, words in ipairs(refusals) do
@@ -300,10 +300,12 @@ local function test_help_prints_what_each_spec_says(tmp: string)
     local out = verbs_fixture.expect(tmp, "help", { "help", spec.name }, 0).stdout
     -- Help wraps what the specs say, so it is read with its lines joined.
     local joined = " " .. out:gsub("%s+", " ") .. " "
-    assert(joined:find(spec.takes, 1, true), spec.name .. ": takes")
+    assert(joined:find(". Takes " .. spec.takes .. ".", 1, true), spec.name .. ": takes, after a whole sentence")
     local exits = spec.exits
     if exits ~= nil then
       assert(joined:find(exits, 1, true), spec.name .. ": exits")
+      -- `help exit` prints another verb's after it.
+      assert(exits:sub(-1) == ".", spec.name .. ": exits is no whole sentence")
     end
   end
   local exit = verbs_fixture.expect(tmp, "help", { "help", "exit" }, 0).stdout
