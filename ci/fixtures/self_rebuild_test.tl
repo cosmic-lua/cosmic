@@ -490,6 +490,7 @@ local function run_failed_rebuild_case(tmp: string, case: FailedRebuild)
   Fixture.write(stand_in, "#!/bin/sh\necho \"$*\" >> '" .. ran .. "'\nexit 1\n")
   assert(sys.chmod(stand_in, 0x1ed))
   local seed = seeded_compiles(case_root)
+  local since = Clock.now_ns()
   local outcome = Fixture.call_with_environment("failed-rebuild-" .. case.name,
     { program, "docs", "cosmic.child" }, tree, diagnostics, Fixture.environment({
       COSMIC_PORTABLE_CACHE = case_root .. "/cache",
@@ -503,6 +504,8 @@ local function run_failed_rebuild_case(tmp: string, case: FailedRebuild)
       ", want 3; it said:\n" .. err)
   Fixture.contains(outcome.err, "the tool is stale; rebuilding it from the tree")
   Fixture.contains(outcome.err, case.said)
+  -- A file the case adds stops the build before it compiles any.
+  if last ~= nil then took_compiles(case.name, seed, since, err) end
   local booted = if assert(Fs.status(ran)).exists then Fixture.read(ran) else "" end
   if case.boots then
     Fixture.contains(outcome.err, "its compiler or checker has moved; booting it instead of rebuilding")
@@ -523,15 +526,20 @@ local refused_line <const> = "local refusal_fixture: integer = \"no\""
 -- checker's (internal/build/code_identity.tl), whose move would answer
 -- for it.
 local function test_a_rebuild_that_fails_once_the_compiler_moved_boots(tmp: string)
-  for _, auto_boot in ipairs({ "1", "0" }) do
-    run_failed_rebuild_case(tmp, { name = "compiler-" .. auto_boot, path = "internal/build/plans.tl",
-      said = "internal/build/plans.tl:", last = "return plans", line = refused_line,
-      auto_boot = auto_boot, boots = auto_boot == "1" })
-  end
+  run_failed_rebuild_case(tmp, { name = "compiler", path = "internal/build/plans.tl", said = "internal/build/plans.tl:",
+    last = "return plans", line = refused_line, auto_boot = "1", boots = true })
 end
 
--- The same refusal in a module the compiler does not run is the tree's
--- own error, and starts no boot.
+-- internal/build/positions.tl is in the checker's identity and not in the
+-- compiler's. Where a boot may not start by itself, the run says to start
+-- one.
+local function test_a_rebuild_that_fails_once_the_checker_moved_says_to_boot(tmp: string)
+  run_failed_rebuild_case(tmp, { name = "checker", path = "internal/build/positions.tl",
+    said = "internal/build/positions.tl:", last = "return positions", line = refused_line, auto_boot = "0", boots = false })
+end
+
+-- The same refusal in a module neither the compiler nor the checker runs
+-- is the tree's own error, and starts no boot.
 local function test_a_rebuild_that_fails_on_the_trees_own_error_does_not_boot(tmp: string)
   run_failed_rebuild_case(tmp, { name = "own-error", path = "cmd/cosmic/docs.tl", said = "cmd/cosmic/docs.tl:",
     last = "return docs_verb", line = refused_line, auto_boot = "1", boots = false })
@@ -539,7 +547,8 @@ end
 
 -- Two files of one import path stop the build before it records the
 -- tree's identities, or parses a file: the compiler's is then taken from
--- what is staged, whose walk is cut short, so it differs and boots.
+-- what is staged, whose walk is cut short, so it differs and boots
+-- whichever file is the second.
 local function test_a_rebuild_that_fails_before_it_names_the_compiler_boots(tmp: string)
   run_failed_rebuild_case(tmp, { name = "unnamed", path = "internal/build/plans/init.tl", said = "internal/build/plans/init.tl",
     line = "return {}", auto_boot = "1", boots = true })
