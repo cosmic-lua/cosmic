@@ -165,7 +165,7 @@ end
 local TEMP <const> = "agent-tmp."
 
 --- What in it is TMPDIR: not itself, so a command that removes its TMPDIR and makes it anew leaves the lock in place.
-local TEMP_DIR <const> = "/tmp"
+local TEMP_DIR <const> = "tmp"
 
 --- How long a new temporary directory waits for another agent's sweep that looks at it, in ms.
 local TEMP_WAIT_MS <const> = 2000
@@ -268,13 +268,13 @@ local function new_temp(home: string): (Worker.Temp) | (nil, Failure)
       local taken = lock_error == "ETIMEDOUT" or lock_error == "EINTR"
       local there, _ = sys.lstat(path)
       if there ~= nil and not taken then
-        local temp: Worker.Temp = { path = path, fd = fd }
-        local inner, inner_why = Fs.mkdirs(path .. TEMP_DIR, 0x1c0)
-        if inner then return temp end
-        drop_temp(temp)
-        return nil, inner_why
+        -- In the directory held, whatever a command puts at its name, and new: one there already is a command's.
+        local made, inner_why, inner_errno = sys.mkdirat(fd, TEMP_DIR, 0x1c0)
+        if made then return { path = path, fd = fd } end
+        why = Failure.of_errno(inner_errno, inner_why, path .. "/" .. TEMP_DIR)
+      elseif not locked then
+        why = Failure.of_errno(lock_errno, lock_why, path)
       end
-      if not locked then why = Failure.of_errno(lock_errno, lock_why, path) end
       local _, _ = sys.close(fd)
     end
     -- Empty still, or another's to remove.
@@ -394,7 +394,7 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
       end
       temp = made
       local setup = held.setup or {}
-      local set_env: mut {string: string} = { TMPDIR = made.path .. TEMP_DIR }
+      local set_env: mut {string: string} = { TMPDIR = made.path .. "/" .. TEMP_DIR }
       for name, value in pairs(setup.set_env or {}) do
         if name ~= "TMPDIR" then set_env[name] = value end
       end
