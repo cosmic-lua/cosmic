@@ -104,9 +104,9 @@
 --- A connection a sandboxed child takes from [`cosmic.net.passage`]
 --- whose starter served it with `whois` says who the peer is itself:
 --- that whois counts, and no daemon or node is asked. It counts for as
---- long as the connection lasts, so a capability the policy takes back
---- still counts on a connection kept open, with no limit of time but
---- the starter's closing it. The starter decides there what `node`, `whois`,
+--- long as the connection lasts and is never asked again, so a
+--- capability the policy takes back still counts on a connection kept
+--- busy. The starter decides there what `node`, `whois`,
 --- `client`, `socket`, `service` and `cache_ns` decide elsewhere, so
 --- those options do nothing for such a connection; `required` and
 --- `hosts` still do.
@@ -177,8 +177,7 @@ local record Tailnet
     --- node:listen(80) }`): a request that came in at one of its
     --- listeners is who the node's own map says the connection's address
     --- is, which WireGuard vouches for; one that came in anywhere else
-    --- has none, but for a connection passed with a whois
-    --- ([`cosmic.net.passage`]), which is who that says. Its capabilities are those granted where it came in: at
+    --- has none. Its capabilities are those granted where it came in: at
     --- a Service's listener ([`cosmic.tailnet.Node.listen_service`]), a
     --- grant whose `dst` is the Service (`svc:hub`) gives them, and one
     --- that names the node or its tag does not. Its replies are not
@@ -189,6 +188,8 @@ local record Tailnet
     --- it, a request that came in at a listener of [`Web.serve`]'s
     --- `listening` (a stack's) has none: the machine's daemon knows
     --- nothing of a stack's addresses.
+    --- A connection passed with a whois ([`cosmic.net.passage`]) is who
+    --- that says, with the capabilities it holds, whatever `node` is.
     node?: Tailnet.Node
     --- Asks who an address is, with the capabilities granted at
     --- `service` where one is given: a client's

@@ -4,6 +4,7 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
+local type Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Passage = require("cosmic.net.passage")
 local Poll = require("cosmic.poll")
@@ -848,6 +849,15 @@ local function test_a_passed_whois_is_decoded_once_for_its_connection()
   assert(rawequal(asked(will, one).caps, first.caps), "another connection's whois put it out")
   assert(asked(db, one).login_name == "tagged-devices", "a whois names the peer of another")
   assert(asked(will).login_name == "will@example.com", "a connection with no peer")
+  -- Once a connection's peer is gone, so is its whois.
+  local held: mut {integer: {string: {Json.Value}}} = setmetatable({}, { __mode = "v" })
+  do
+    held[1] = asked(will, Net.tcp("100.64.0.9", 50124)).caps
+  end
+  while #seen > 0 do seen[#seen] = nil end
+  collectgarbage()
+  collectgarbage()
+  assert(held[1] == nil, "a closed connection's whois is kept")
 end
 
 --- Two requests over one passed connection, through the server, share one
