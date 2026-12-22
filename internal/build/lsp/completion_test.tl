@@ -778,18 +778,18 @@ end
 --- declaration is read.
 local function test_the_members_of_a_binary_module_are_read_from_the_rows_the_tool_carries()
   local root = session_fixture.project()
-  local text = 'local Fs = require("cosmic.fs")\nlocal s: Fs.Staged = nil\nlocal _ = s\n'
+  local text = 'local Fs = require("cosmic.fs")\nlocal s: Fs.Writer = nil\nlocal _ = s\n'
   local db = session_fixture.carrying("cosmic.fs", "cosmic/fs.tl", "return {}\n", {}, {
-    { "Fs.Staged", "", "interface", "both", "" },
-    { "Fs.Staged", "rowonly", "field", "instance", "string", "Only a row has this." },
-    { "Fs.Staged", "write", "field", "instance", "function(Staged, string): (true) | (nil, Failure)", "" },
+    { "Fs.Writer", "", "interface", "both", "" },
+    { "Fs.Writer", "rowonly", "field", "instance", "string", "Only a row has this." },
+    { "Fs.Writer", "write", "field", "instance", "function(Writer, string): (true) | (nil, Failure)", "" },
   })
   local ran = served(root, { initialize(root), open(root, "main.tl", text),
-    change(root, "main.tl", 'local Fs = require("cosmic.fs")\nlocal s: Fs.Staged = nil\nlocal _ = s.\n'),
+    change(root, "main.tl", 'local Fs = require("cosmic.fs")\nlocal s: Fs.Writer = nil\nlocal _ = s.\n'),
     ask(2, root, "main.tl", 2, 12),
   }, { db })
   local found = items(ran, 2)
-  assert(has(found, { "rowonly", "write", "close", "sync" }) == "rowonly,write", ran.err)
+  assert(has(found, { "rowonly", "write", "close", "abort" }) == "rowonly,write", ran.err)
   assert(assert(found["rowonly"]).detail == "string" and assert(assert(found["rowonly"]).documentation).value == "Only a row has this.")
   assert(assert(found["write"]).kind == FUNCTION)
   assert(ran.tally.member_rows == 1 and ran.tally.member_declarations == 0,
@@ -797,7 +797,7 @@ local function test_the_members_of_a_binary_module_are_read_from_the_rows_the_to
   -- A tool whose database lists no members (one from before the table) leaves it to the checker's declarations.
   local bare = session_fixture.carrying("cosmic.fs", "cosmic/fs.tl", "return {}\n", {})
   local before = served(root, { initialize(root), open(root, "main.tl", text),
-    change(root, "main.tl", 'local Fs = require("cosmic.fs")\nlocal s: Fs.Staged = nil\nlocal _ = s.\n'),
+    change(root, "main.tl", 'local Fs = require("cosmic.fs")\nlocal s: Fs.Writer = nil\nlocal _ = s.\n'),
     ask(2, root, "main.tl", 2, 12),
   }, { bare })
   assert(has(items(before, 2), { "rowonly", "write", "close" }) == "write,close", before.err)
