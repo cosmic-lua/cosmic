@@ -380,6 +380,29 @@ local function test_loaders_refuses_an_xcrun_shim_naming_its_tool(tmp: string)
   assert(#files == 1 and files[1] == "/usr/bin/true", table.concat(files, " "))
 end
 
+--- A program that names the shims' library is none of them outside
+--- /usr/bin, on any host.
+local function test_loaders_takes_no_program_outside_usr_bin_for_an_xcrun_shim(tmp: string)
+  local interpreter = assert(sys.realpath(assert(Fake.build(tmp .. "/fake", Fake.REPLY))))
+  local script = tmp .. "/script"
+  assert(Fs.write(script, "#!" .. interpreter .. "\n# /usr/lib/libxcselect.dylib\n", 493))
+  local files, why = Sandbox.loaders(script)
+  assert(files ~= nil, tostring(why))
+  assert(files[1] == assert(sys.realpath(script)), table.concat(files, " "))
+end
+
+--- xcrun and xcode-select link the shims' library and run no tool by it, so
+--- each is its own start.
+local function test_loaders_takes_xcrun_and_xcode_select_for_no_shim()
+  if not Sandbox.on_macos() then Test.skip("xcrun is macOS's alone") end
+  for _, path in ipairs({ "/usr/bin/xcrun", "/usr/bin/xcode-select" }) do
+    assert(assert(Fs.read(path)):find("/usr/lib/libxcselect.dylib", 1, true), path .. " does not link the shims' library")
+    local files, why = Sandbox.loaders(path)
+    assert(files ~= nil, tostring(why))
+    assert(#files == 1 and files[1] == path, table.concat(files, " "))
+  end
+end
+
 --- xcrun_start names, for an xcrun shim, the developer directory's tool
 --- and its macOS SDK by real path, the SDK nil where the environment names
 --- SDKROOT; a path is relative to the cwd given. A DEVELOPER_DIR whose
@@ -1085,6 +1108,13 @@ local function test_dir_acts_where_the_check_met(tmp: string)
   local linked, link_why = Fs.dir(granted)
   local said = tostring(link_why)
   assert(linked == nil and (said:find("ELOOP", 1, true) ~= nil or said:lower():find("link", 1, true) ~= nil), said)
+end
+
+--- The root is in no directory an act could name it in, so it is refused
+--- though the policy grants it.
+local function test_dir_refuses_the_root()
+  local dir, why = Sandbox.dir({ grants = { { path = "/", letters = "r" } } }, "/", "read")
+  assert(dir == nil and tostring(why):find("/ is in no directory", 1, true) ~= nil, tostring(why))
 end
 
 --- A relative grant is read from `cwd`; a grant with `from`, or "/tmp" itself where the policy

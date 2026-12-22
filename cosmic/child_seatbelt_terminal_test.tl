@@ -1,8 +1,8 @@
 --- [`Child.start_on_pty`] on macOS (core/sandbox_rules.c's trampoline, cosmic/sandbox/seatbelt.tl's
 --- terminal rules): a child started on a pty has it as its controlling
---- terminal, under a policy or not. The tests compile a C program with the
---- system's cc, which reports what the child can do with its terminal, so
---- they need it and run on macOS alone.
+--- terminal, under a policy or not. The child is a fake
+--- (internal/build/seatbelt_fake.tl) that reports what it can do with its
+--- terminal. They run on macOS alone.
 ---
 --- The trampoline's TIOCSCTTY runs only where the slave's
 --- open did not already acquire it, which a fresh pty's does, so no test
@@ -10,16 +10,17 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Fs = require("cosmic.fs")
+local Fake = require("cosmic.fake")
 local Poll = require("cosmic.poll")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local SeatbeltFixture = require("internal.build.seatbelt_fixture")
+-- The fake's main, in this test's closure.
+local _ = require("internal.build.seatbelt_fake")
 
---- The system's own paths, the program's PATH for the host-program check,
---- and the temporary directory.
-Test.policy{ env = { "TMPDIR", "PATH" }, profiles = { "system" }, requires = { "program:cc" } }
+--- The system's own paths and the temporary directory.
+Test.policy{ env = { "TMPDIR" }, profiles = { "system" } }
 
 --- How a run ended, for the message of a failed assertion.
 local function describe(result: Child.Result): string
@@ -27,56 +28,9 @@ local function describe(result: Child.Result): string
     ", timed out " .. tostring(result.timed_out)
 end
 
---- The C program a terminal child runs, which reports what it can do with
---- the terminal it was given, one `name=value` to a line: ttyname(0), whether
---- /dev/tty opens (and the errno where it does not), tcgetpgrp(0) and
---- tcgetsid(0) against its own session.
-local REPORT <const> = [=[
-#include <errno.h>
-#include <fcntl.h>
-#include <stdio.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <sys/ioctl.h>
-#include <termios.h>
-#include <unistd.h>
-
-int main (void) {
-  errno = 0;
-  const char *name = ttyname(0);
-  printf("ttyname=%s\n", name != NULL ? name : "none");
-  if (name != NULL) {
-    int again = open(name, O_RDWR | O_NOCTTY);
-    if (again >= 0) printf("slave=ok\n");
-    else printf("slave=fail errno=%d (%s)\n", errno, strerror(errno));
-    errno = 0;
-    if (chmod(name, 0666) == 0) printf("chmod=ok\n");
-    else printf("chmod=fail errno=%d (%s)\n", errno, strerror(errno));
-  }
-  int fd = open("/dev/tty", O_RDWR | O_NOCTTY);
-  if (fd >= 0) printf("devtty=ok\n");
-  else printf("devtty=fail errno=%d (%s)\n", errno, strerror(errno));
-  errno = 0;
-  pid_t group = tcgetpgrp(0);
-  if (group > 0) printf("tcgetpgrp=ok\n");
-  else printf("tcgetpgrp=fail errno=%d\n", errno);
-  errno = 0;
-  pid_t session = tcgetsid(0);
-  printf("tcgetsid=%s\n", session == getsid(0) ? "own" : "other");
-  fflush(stdout);
-  return 0;
-}
-]=]
-
---- The reporting program, compiled into `tmp`.
+--- The reporting program, built into `tmp`, by its real path.
 local function report_program(tmp: string): string
-  local source, binary = tmp .. "/report.c", tmp .. "/report"
-  assert(Fs.write(source, REPORT))
-  local result = assert(Child.run({ "/usr/bin/cc", "-O0", "-o", binary, source }, {
-    stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(120),
-    env = { PATH = "/usr/bin:/bin", TMPDIR = tmp } }))
-  assert(result.code == 0, "cc: " .. (result.stderr or "") .. (result.stdout or ""))
-  return (assert(sys.realpath(binary)))
+  return (assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake")))))
 end
 
 --- What `binary` reports of its terminal when started on a pty of its own
@@ -89,7 +43,7 @@ local function on_pty(binary: string, streams: {integer}, policy?: Sandbox.Polic
   end
   local opts: Child.Options = { policy = policy, timeout_ns = Clock.seconds(5),
     stdin = if on[0] ~= true then "null" else nil end, stderr = if on[2] ~= true then "null" else nil end }
-  local started = assert(Child.start_on_pty({ binary }, opts, { streams = streams, keep_slave = true }))
+  local started = assert(Child.start_on_pty({ binary, "terminal" }, opts, { streams = streams, keep_slave = true }))
   -- Darwin drops what a slave wrote and the master had not read when the
   -- slave's last descriptor closes, which a child that writes and exits at
   -- once would cause: this holds the slave until all is read.
@@ -130,8 +84,8 @@ local function holds(said: string, pattern: string)
 end
 
 --- A policy's child started on a pty has it as its controlling terminal:
---- /dev/tty opens, ttyname names the slave, and tcgetpgrp and
---- tcgetsid succeed on the terminal, as the profile grants them.
+--- /dev/tty opens and is the terminal its stdin is on, ttyname names the
+--- slave, and an ioctl of the terminal succeeds, as the profile grants them.
 local function test_a_policy_child_on_a_pty_has_it_as_its_controlling_terminal(tmp: string)
   SeatbeltFixture.macos_only()
   local binary = report_program(tmp)
@@ -139,8 +93,8 @@ local function test_a_policy_child_on_a_pty_has_it_as_its_controlling_terminal(t
   assert(result.code == 0, describe(result) .. string.format(" %q", said))
   holds(said, "ttyname=/dev/ttys%d+")
   holds(said, "devtty=ok")
-  holds(said, "tcgetpgrp=ok")
-  holds(said, "tcgetsid=own")
+  holds(said, "ioctl=ok")
+  holds(said, "controlling=stdin")
 end
 
 --- The terminal is the pty's alone: where stdin is not on it the child has
@@ -164,8 +118,8 @@ local function test_a_child_without_a_policy_on_a_pty_has_it_as_its_controlling_
   assert(result.code == 0, describe(result) .. string.format(" %q", said))
   holds(said, "ttyname=/dev/ttys%d+")
   holds(said, "devtty=ok")
-  holds(said, "tcgetpgrp=ok")
-  holds(said, "tcgetsid=own")
+  holds(said, "ioctl=ok")
+  holds(said, "controlling=stdin")
 end
 
 --- A policy child cannot change its slave's mode (the terminal's rules grant

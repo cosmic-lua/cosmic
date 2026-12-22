@@ -183,8 +183,8 @@ end
 
 --- Sets `env`, a suite's, to the requirements the leg it runs on
 --- promises (ci/capabilities.json): COSMIC_TEST_PROMISES, their list, and
---- COSMIC_TEST_LEG, the leg's name, which a held `cosmic test` fails a
---- module for lacking. The leg is COSMIC_WORKER's; a worker that is no
+--- COSMIC_TEST_LEG, the leg's name: the leg's `cosmic test` fails a
+--- module for lacking one. The leg is COSMIC_WORKER's; a worker that is no
 --- leg's (the provenance join, fuzz.yml) promises nothing, and a
 --- variable the environment already sets is the caller's.
 function Orchestration.promise(env: {string:string}): {string:string}

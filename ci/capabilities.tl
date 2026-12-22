@@ -2,8 +2,8 @@
 --- CI leg promises, named as ci.yml's COSMIC_WORKER names it, read from
 --- capabilities.json beside this module. The driver
 --- gives every suite its leg's list as COSMIC_TEST_PROMISES and the name
---- as COSMIC_TEST_LEG (ci.orchestration's `promise`), and a held
---- run fails a module whose promised requirement is absent. A name no leg
+--- as COSMIC_TEST_LEG (ci.orchestration's `promise`), and that run
+--- fails a module whose promised requirement is absent. A name no leg
 --- promises, `program:make` as much as `nest`, may not be required
 --- (internal/build/tree_checks/build.tl's `promises`): that module would run nowhere. Add
 --- it to a leg whose image has it in the change that first requires it.
@@ -40,16 +40,9 @@
 ---   it starts headscale and Go peers on its container's loopback, sets
 ---   COSMIC_TAILNET_INTEROP for cosmic/tailnet/interop_test.tl, and
 ---   gives its held, unsandboxed `cosmic test` this list itself.
---- - No macOS run is held (it has no sandbox), so a name it lacks is
----   skipped there rather than failed: the names its list holds say what
----   it gives.
 --- - No leg promises `portable`: the portable suite, which alone is held to
 ---   run a portable artifact, adds it to its leg's list
 ---   (ci.orchestration's `portable_promise`).
---
--- TODO: promise `loopback` on the macOS leg too, once its runs are held,
--- or its summary checked against its promises: no other check there stops
--- a probe that turns absent from skipping every loopback test.
 local DataPath = require("ci.data_path")
 local Fs = require("cosmic.fs")
 local Shape = require("cosmic.shape")

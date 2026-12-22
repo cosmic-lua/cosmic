@@ -2908,10 +2908,9 @@ end
 --- (`rec.answered`); otherwise none of its tests is started (`rec.unmet`),
 --- as one whose name breaks the table's rules fails (`refused`), one a
 --- platform never has is not applicable (`na`), and one this host lacks is
---- skipped. A `held` run (COSMIC_TEST_SANDBOX=1, COSMIC_SANDBOX=must,
---- COSMIC_CI_REQUIRE_SANDBOX=1) holds the sandbox, and fails a module for
---- an n/a or a skip of a requirement its leg promises (`promises`, the
---- leg's name `leg`), naming the requirement and the leg; an absence of
+--- skipped. An n/a or a skip of a requirement the run's leg promises
+--- (`promises`, the leg's name `leg`; none for a run that is neither held nor
+--- a leg's) fails its module, naming the requirement and the leg; an absence of
 --- one it does not promise fails nothing. `sandbox` returns whether a
 --- worker can be sandboxed here, which a requirement of it asks.
 --- `sandboxed_workers` is whether this run's workers run sandboxed (the
@@ -2920,7 +2919,7 @@ end
 --- settles the requirement of that name ([`host_requires.Context`]'s
 --- `pinned_zig`). The host asked, or nil where no module requires anything.
 function test_key.ask_host(rec: Recording, modules: {Module},
-                           sandbox: function(): host_requires.Sandbox, held: boolean,
+                           sandbox: function(): host_requires.Sandbox,
                            promises: {string}, leg: string,
                            sandboxed_workers: boolean,
                            pinned_zig: function(): string?, string): host_requires.Host?
@@ -2979,9 +2978,9 @@ function test_key.ask_host(rec: Recording, modules: {Module},
         else
           local said = "requires " .. answer.name .. ": " .. answer.why
           local kind = answer.kind
-          if held and kind ~= "refused" and host_names.promised(promises, answer.name) then
+          if kind ~= "refused" and host_names.promised(promises, answer.name) then
             said = said .. " (" .. (if leg == "" then "this run" else "the leg " .. leg end) ..
-              " promises " .. answer.name .. ", and a held run fails what its leg promised)"
+              " promises " .. answer.name .. ", so its absence is a failure)"
             kind = "refused"
           end
           if unmet == nil or UNMET_RANK[kind] > UNMET_RANK[unmet.kind] then -- checked: nil_not_allowed
@@ -3467,14 +3466,13 @@ function test_key.judge(rec: Recording, job: Job, result: Child.Result?,
       " checks through error or pcall calling assert; where this host cannot check it," ..
       " declare `requires` or call Test.skip(reason)"
   end
-  -- A skip that names a requirement the leg promises is a failure of a held run, as a module that requires it
-  -- is: the leg promised the host has what the test found missing.
-  if passed and skipped ~= "" and rec.held then
+  -- A skip that names a requirement the leg promises is a failure, as a module that requires it is: the leg promised the host has what the test found missing.
+  if passed and skipped ~= "" then
     for need in (judgement.skip_needs or ""):gmatch("[^,]+") do
       if host_names.promised(rec.promises, need) then
         passed = false
         message = "skipped for " .. need .. ", which " .. (if rec.leg == "" then "this run" else "the leg " .. rec.leg end) ..
-          " promises, and a held run fails what its leg promised (" .. skipped .. ")"
+          " promises, so its absence is a failure (" .. skipped .. ")"
         skipped = ""
         break
       end

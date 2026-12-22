@@ -176,8 +176,9 @@ function c_functions.prerequisites(): mut {string: string}
 end
 
 --- Known absent prerequisites, with their reasons. `promises` is the
---- held run's list, nil for an unheld one: no promised absence, refused
---- name or failed probe can remove a function's obligation.
+--- list the run holds its leg to, nil or none for a run that holds it to
+--- nothing: no promised absence, refused name or failed probe can remove a
+--- function's obligation.
 function c_functions.unavailable(answers: {host_requires.Answer}, promises?: {string}): {string: string}
   local out: mut {string: string} = {}
   for _, answer in ipairs(answers) do
