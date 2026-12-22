@@ -1,9 +1,11 @@
---- The checks of the tree over who reads what: every reader of the compiler's identity named, the build directory
+--- The checks of the tree over who reads what: every reader of the compiler's identity named, every reader of a meta
+--- row a key leaves out named in internal/build/meta_keys.tl, the build directory
 --- spelled by its module alone, every familiar command finding what stands in for it, `package` read by the files
 --- that may, text loaded and text tables read only where allowed.
 
 local CodeWalk = require("internal.build.code_walk")
 local key_parts = require("internal.build.key_parts")
+local meta_keys = require("internal.build.meta_keys")
 local docs = require("internal.build.docs")
 local Doc = require("cosmic.doc")
 local Lexer = require("lang.lexer")
@@ -125,6 +127,65 @@ function tree_readers.meta_readers(db: Build, group: string, named?: {string}): 
     if found[name] ~= true then
       stale[#stale + 1] = name .. " is named in internal/build/key_parts.tl's " ..
         "`meta_readers." .. group .. "`, but no longer reads the meta row " .. what .. " -- remove it"
+    end
+  end
+  table.sort(missing)
+  table.sort(stale)
+  for _, line in ipairs(stale) do
+    missing[#missing + 1] = line
+  end
+  return missing
+end
+
+--- Whether `line`, code rather than a whole-line comment, quotes `key`.
+local function quotes(line: string, key: string): boolean
+  if line:find("^%s*%-%-") ~= nil then return false end
+  return line:find('"' .. key .. '"', 1, true) ~= nil or line:find("'" .. key .. "'", 1, true) ~= nil
+end
+
+--- Each module of `db`, tests, fixtures and [`internal.build.meta_keys`]
+--- apart, that quotes the key of a row `rows` (by default
+--- [`internal.build.meta_keys`]' own) leaves out of a key but that row's
+--- `readers` does not name, and then each it names that no longer
+--- quotes it. A reader the registry misses could turn a verdict on a row
+--- no key holds, so it is argued in the registry first.
+function tree_readers.left_out_readers(db: Build, rows?: {meta_keys.Row}): {string}
+  local registry = rows or meta_keys.rows
+  local modules, trouble = db:rows(
+    "SELECT path, CAST(inflate(source) AS TEXT) FROM modules WHERE file GLOB '*.tl' AND " ..
+      "file NOT GLOB '*_test.tl' AND file NOT GLOB '*_fixture.tl' AND path <> 'internal.build.meta_keys' " ..
+      "ORDER BY path")
+  if modules == nil then
+    return { "reading the modules' sources: " .. tostring(trouble) }
+  end
+  local missing, stale: mut {string}, mut {string} = {}, {}
+  for _, row in ipairs(registry) do
+    local found: mut {string: boolean} = {}
+    for _, module in ipairs(modules) do
+      local source = module:text(2)
+      if source:find(row.key, 1, true) ~= nil then
+        for line in String.lines(source) do
+          if quotes(line, row.key) then
+            found[module:text(1)] = true
+            break
+          end
+        end
+      end
+    end
+    local listed: mut {string: boolean} = {}
+    for _, name in ipairs(row.readers) do
+      listed[name] = true
+      if found[name] ~= true then
+        stale[#stale + 1] = name .. " is named among the readers of the meta row " .. row.key ..
+          " in internal/build/meta_keys.tl, but no longer quotes it -- remove it"
+      end
+    end
+    for name in pairs(found) do
+      if listed[name] ~= true then
+        missing[#missing + 1] = name .. " quotes the meta row " .. row.key .. ", which a key of a test leaves " ..
+          "out, but internal/build/meta_keys.tl does not name it among the row's readers: say there why its " ..
+          "read turns no verdict, or hold the row"
+      end
     end
   end
   table.sort(missing)

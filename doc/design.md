@@ -1192,6 +1192,38 @@ list above:
   ([`schema.tables_digest`]). it is computed from the running binary's
   own rows as `cosmic test` starts.
 
+#### the meta rows a key holds
+
+a program's database and a projection (`o/cosmic.db`) each carry a
+`meta` table: one row per key, written by the build. a key of a test
+that runs the program, or that declares the projection, holds these
+rows, but for the ones [`internal/build/meta_keys.tl`] leaves out. some
+rows move with any edit to the tree, not with what the program does:
+`boot_hash`, a digest of every file of the tool's trees but their
+tests, and the projection's `projected` and `projected_code`, the
+signatures of the whole projection (a tool carries `projected` only
+where an older writer wrote its database). they are
+left out whole (`tree_wide`). `built_from` names the checkout's path;
+it is left out but where it is "/tree", the root a sandboxed worker
+sees (`placed`). so an edit that moves no other row of the projection
+does not run again every test that declares `o/cosmic.db`. an edit to a
+module or a test still does: the projection holds every module's rows,
+the tests' too.
+
+the registry names each left-out row with every module that quotes its
+name, tests and fixtures apart, and why none of those reads can turn a
+verdict. [`internal/build/declared_key.tl`] takes the rows it leaves
+out from it, for the program and the projection alike. every other row
+is held. the tree check "left-out meta readers"
+([`internal/build/tree_checks/readers.tl`]) refuses a module that quotes a
+left-out row's name and is not among its readers, and a listed reader
+that no longer quotes it. so a new reader of `boot_hash` cannot make a
+verdict turn on it unseen: the check stops it until the registry names
+it and says why, or holds the row. a read through a name the code
+computes is not seen; for the rows a worker is not always given,
+`meta_readers` (in the same file, over [`internal/build/key_parts.tl`]'s
+map) refuses one of [`Store.meta`].
+
 the sandbox module is built ([`cosmic.sandbox`]). `cosmic test` runs
 each worker sandboxed where the kernel can (above), so a test cannot
 reach the network by accident. it says how it holds the workers as it
@@ -1965,6 +1997,7 @@ in [roadmap.md](roadmap.md).
 [`internal/build/importer.tl`]: ../internal/build/importer.tl
 [`internal/build/key_parts.tl`]: ../internal/build/key_parts.tl
 [`internal/build/link_index.tl`]: ../internal/build/link_index.tl
+[`internal/build/meta_keys.tl`]: ../internal/build/meta_keys.tl
 [`internal/build/patch.tl`]: ../internal/build/patch.tl
 [`internal/build/pipeline.tl`]: ../internal/build/pipeline.tl
 [`internal/build/rebuild_lock.tl`]: ../internal/build/rebuild_lock.tl
@@ -1976,6 +2009,7 @@ in [roadmap.md](roadmap.md).
 [`internal/build/test.tl`]: ../internal/build/test.tl
 [`internal/build/test_key.tl`]: ../internal/build/test_key.tl
 [`internal/build/test_worker.tl`]: ../internal/build/test_worker.tl
+[`internal/build/tree_checks/readers.tl`]: ../internal/build/tree_checks/readers.tl
 [`internal/build/vendor.tl`]: ../internal/build/vendor.tl
 [`cmd/cosmic/verb_list.tl`]: ../cmd/cosmic/verb_list.tl
 [`cmd/cosmic/verb_spec.tl`]: ../cmd/cosmic/verb_spec.tl
