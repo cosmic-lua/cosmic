@@ -187,7 +187,11 @@ local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 return function(args: {string}): integer
   local top = args[1]!
-  local name = assert(Fs.list(top .. "/made"))[1]!
+  -- The start's own cosmic-root-* may still be beside it.
+  local name = ""
+  for _, found in ipairs(assert(Fs.list(top .. "/made"))) do
+    if found:find("^sandbox%-") ~= nil then name = found end
+  end
   assert(sys.symlink(top .. "/kept", top .. "/made/" .. name .. "/link"))
   assert(sys.rename(top .. "/made/" .. name, top .. "/moved"))
   assert(sys.rename(top .. "/way", top .. "/was"))
@@ -216,6 +220,17 @@ end
   assert(table.concat(left, " ") == "kept made was way", table.concat(left, " "))
   local kept = assert(Fs.list(top .. "/kept"))
   assert(#kept == 1 and Fs.read(top .. "/kept/" .. kept[1]! .. "/file") == "kept", "the run removed what the link named")
+end
+
+--- A descriptor the caller left closed is no way to the ones the run opens for itself, its directory's among them.
+local function test_a_closed_descriptor_is_not_one_of_the_runs_own(tmp: string)
+  assert(Fs.write(tmp .. "/run.tl", "print('ran')\n"))
+  searchable.share(tmp .. "/run.tl")
+  for number = 3, 9 do
+    local ran = cosmic(tmp, { "sandbox", "--fd", tostring(number), "--closure", "--", (assert(Proc.executable())), "run.tl" })
+    assert(ran.code == 125 and ran.err:find("--fd " .. tostring(number) .. ": ", 1, true) ~= nil,
+      tostring(number) .. ": " .. tostring(ran.code) .. ran.out .. ran.err)
+  end
 end
 
 --- A database that [`Store.seal`] wrote runs as it names, with no command

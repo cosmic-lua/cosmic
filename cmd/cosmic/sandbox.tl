@@ -415,6 +415,12 @@ local function absolute(path: string, cwd: string?): string?, string
   return real, ""
 end
 
+--- Whether this is macOS.
+local function on_macos(): boolean
+  local host, _ = sys.uname()
+  return host ~= nil and host.sysname == "Darwin"
+end
+
 --- The directory a run seals its program in ([`scratch`]), nil where it made none, and a descriptor of it: a policy may
 --- let the program move the directory, or swap one above it for a link, so its path is not where it is after the run.
 local record Scratch
@@ -422,28 +428,43 @@ local record Scratch
   mut fd?: integer
 end
 
+--- Removes the empty directory `fd` holds by the name it has now, `through` being its name in /proc. The name is removed
+--- from the directory above, itself held by a descriptor, and only where it is still this directory: what a process
+--- still running puts on the way there, or in its place, is not followed.
+local function remove_held(fd: integer, through: string)
+  local at, _ = sys.readlink(through)
+  local own, _ = sys.fstat(fd)
+  local above, _ = sys.open(through .. "/..", sys.O_RDONLY)
+  if above == nil then return end
+  if at ~= nil and own ~= nil then
+    local name = Fs.basename(at)
+    local found, _ = sys.fstatat(above, name)
+    if found ~= nil and found.ino == own.ino and found.dev == own.dev then
+      local _, _ = sys.rmdirat(above, name)
+    end
+  end
+  local _, _ = sys.close(above)
+end
+
 --- Removes what `held` names, wherever the program moved it: what the directory holds through the descriptor, which
---- follows no name the program chose, then the empty directory by the name it has now.
+--- follows no name the program chose, then the empty directory ([`remove_held`]). One moved out of the mount TMPDIR is
+--- on has no name here, and stays, empty.
 local function remove_scratch(held: Scratch)
   local dir, fd = held.dir, held.fd
   if dir == nil then return end
-  if fd == nil then
-    local _, _ = Fs.remove_tree(dir)
-    return
-  end
-  local through = "/proc/self/fd/" .. tostring(fd)
-  local names, _ = Fs.list(through)
-  -- No /proc tells the descriptor's file on macOS, or in a root without one: it is removed by its path.
-  if names == nil then
+  if fd == nil or on_macos() then
+    -- TODO: remove it wherever it is on macOS too, where a grant may let the program move it; waits on a binding of
+    -- fcntl's F_GETPATH, as no /proc there names what a descriptor holds.
     local _, _ = Fs.remove_tree(dir)
   else
-    for _, name in ipairs(names) do
+    local through = "/proc/self/fd/" .. tostring(fd)
+    local names, _ = Fs.list(through)
+    for _, name in ipairs(names or {}) do
       local _, _ = Fs.remove_tree(through .. "/" .. name)
     end
-    local at, _ = sys.readlink(through)
-    if at ~= nil then local _, _ = sys.rmdir(at) end
+    remove_held(fd, through)
   end
-  local _, _ = sys.close(fd)
+  if fd ~= nil then local _, _ = sys.close(fd) end
 end
 
 --- A directory of this run's own, which `held` keeps to be removed after the
@@ -721,6 +742,15 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
   if request == nil then
     complain(trouble .. "; see `cosmic help sandbox`")
     return bare.refused
+  end
+  -- Before anything here opens one: a number the caller left closed would name it, such as the sealed program's
+  -- directory ([`scratch`]).
+  for number in pairs(request.fds) do
+    local open, fd_why = sys.fstat(number)
+    if open == nil then
+      complain("--fd " .. tostring(number) .. ": " .. fd_why)
+      return START_FAILED
+    end
   end
   local database: string?
   local sealing: Sealing?
