@@ -37,6 +37,7 @@ local raw_cipher = require("internal.cosmic.cipher")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Csv = require("cosmic.csv")
+local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -252,19 +253,20 @@ end
 
 --- A lookup from a hosts file, which opens no socket, under every
 --- refusal: each raises or returns, no descriptor is left open, and the
---- next lookup returns the same. What it cannot see is c-ares's own heap,
---- which core/memory.h's counters do not cover: the channel is held in a
---- guard (core/guard.h) so that a raise releases it, and the checked
---- core's sanitizers are what would report one left.
+--- next lookup returns the same. c-ares allocates on the counted heap in
+--- this core (core/testing_checked.c), so its allocations are refused too,
+--- and a channel left shows as its blocks.
 local function test_resolve_leaves_no_descriptor_whenever_an_allocation_fails(tmp: string)
   local hosts = tmp .. "/hosts"
   assert(Fs.write(hosts, "192.0.2.1 a.example.test\n2001:db8::1 a.example.test\n"))
   local before = AllocationFixture.next_descriptor(tmp)
+  local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
     local found = assert(Net.resolve("a.example.test", { hosts_file = hosts, timeout_ns = Clock.seconds(5) }))
     assert(#found == 2)
   end)
   assert(ended > 0, "answering allocates")
+  AllocationFixture.assert_c_heap(bytes, blocks, "resolving under refusal")
   assert(AllocationFixture.next_descriptor(tmp) == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
 end
 
@@ -275,12 +277,45 @@ local function test_lookup_leaves_no_descriptor_whenever_an_allocation_fails(tmp
   local hosts = tmp .. "/hosts"
   assert(Fs.write(hosts, "192.0.2.1 a.example.test\n"))
   local before = AllocationFixture.next_descriptor(tmp)
+  local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
     local answered <close> = assert(socket.lookup("a.example.test", 5000, nil, hosts))
     assert(answered:step(nil, nil))
     assert(#assert(answered:result()) == 1)
   end)
   assert(ended > 0, "starting a lookup allocates")
+  AllocationFixture.assert_c_heap(bytes, blocks, "a lookup under refusal")
+  assert(AllocationFixture.next_descriptor(tmp) == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
+end
+
+--- A lookup of records, answered over loopback: the question c-ares makes
+--- and writes, the search, the response it reads and the copy kept for
+--- `answer`. A refusal of any allocation of these, c-ares's own among
+--- them, leaves no descriptor and no block.
+local function test_a_record_lookup_leaves_nothing_whenever_an_allocation_fails(tmp: string)
+  local server <close> = assert(Udp.bind("127.0.0.1", 0))
+  local servers = "127.0.0.1:" .. tostring(server.address.port)
+  local text: Dns.Record = { name = "a.example.test", type = Dns.TXT, class = Dns.IN, cache_flush = false, ttl = 60,
+    txt = { "found" } }
+  local before = AllocationFixture.next_descriptor(tmp)
+  local bytes, blocks = testing.c_heap()
+  local ended = AllocationFixture.under_every_failure(function()
+    local lookup <close> = assert(socket.lookup("a.example.test", 5000, servers, nil, false, Dns.TXT))
+    assert(not lookup:step(nil, nil))
+    local asked = assert(Udp.receive(server, 0))
+    local query = assert(Dns.decode(asked.data))
+    assert(Udp.send(server, assert(Dns.encode({ ...Dns.reply(query), answers = { text } })), asked.address))
+    assert(lookup:wait(5000))
+    local response = assert(lookup:answer())
+    local found = assert(Dns.decode(response))
+    assert(assert(found.answers[1]).name == "a.example.test")
+  end, function()
+    -- A query a refused run left unread is not the next run's.
+    local stale = Udp.receive(server, 0)
+    while stale ~= nil do stale = Udp.receive(server, 0) end
+  end)
+  assert(ended > 0, "a lookup of records allocates")
+  AllocationFixture.assert_c_heap(bytes, blocks, "a record lookup under refusal")
   assert(AllocationFixture.next_descriptor(tmp) == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
 end
 
