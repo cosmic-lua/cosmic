@@ -3,8 +3,8 @@
 --- lines, nor how many blank lines separate its tokens, nor the tokens of the body of any of its functions; but the
 --- modules it requires, in order, a body's too.
 ---
---- A file's result from the checks of the tree ([`internal.build.tree_checks`]) is kept under the text of the file itself and
---- of every module it requires. What a check reads of a module it requires is that module's types, which come from its
+--- A compile ([`internal.build.plans`]) is kept under the text of the file itself and this digest of every module it
+--- requires. What a check reads of a module it requires is that module's types, which come from its
 --- tokens: the parser asks of two tokens only whether they are on one line and, in a recovery from a
 --- syntax error, how far each is indented, and no check reads a comment or a line number of another file (an error is
 --- always the file's own, at its own place). So an edit to a comment of a module, or to the blank lines between its

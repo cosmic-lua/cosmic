@@ -2079,12 +2079,11 @@ end
 
 --- Removes the stale markers the tree checks found ([`Ceilings.Sink`]).
 ---
---- A run narrowed to some paths does not reach this: the tree checks judge the whole tree, and they are the only judge of a
---- stale marker.
+--- A run narrowed to some paths does not reach this: it names the stale markers of its files, and `cosmic fix .` removes
+--- them.
 --
--- TODO: mend the stale markers of the paths a narrowed `cosmic fix <paths>` is given, once the checks of the tree
--- ([`internal.build.tree_checks.checked`]'s `checked`, `declared`, `scoped`, `untyped`) take a set of files to judge and check only those; until then
--- `cosmic fix .` removes them and `cosmic fix --check .` names them.
+-- TODO: mend the stale markers of the paths a narrowed `cosmic fix <paths>` is given, once [`tree_checks.named`] takes a
+-- sink as [`tree_checks.whole`] does.
 --
 local function mend_markers(ctx: Fix, sink: Ceilings.Sink)
   local root = assert(ctx.root)

@@ -11,8 +11,7 @@
 --- declares promised by a CI leg, every verb's spec listed and
 --- readable, no public doc citing the build or carrying a TODO, no
 --- literal plural after a number, no test returning early (a skip is [`Test.skip`]), every file under ci/testdata
---- type-checking standalone, and every `.tl` file scoping, lowering and checking in the new checker's grammar but for
---- what the markers hold. Each asks the tree's projection,
+--- type-checking standalone, and every marker holding no more than its line has. Each asks the tree's projection,
 --- `cosmic.db`, which holds every module's docs, uses, imports,
 --- examples and source.
 ---
@@ -49,11 +48,9 @@ local Proc = require("cosmic.proc")
 local progress = require("internal.build.progress")
 local Sqlite = require("cosmic.sqlite")
 local tree_build = require("internal.build.tree_checks.build")
-local tree_common = require("internal.build.tree_checks.common")
 local tree_checked = require("internal.build.tree_checks.checked")
 local tree_ci = require("internal.build.tree_checks.ci")
 local tree_declares = require("internal.build.tree_checks.declares")
-local tree_pipeline = require("internal.build.tree_checks.pipeline")
 local tree_docs = require("internal.build.tree_checks.docs")
 local tree_readers = require("internal.build.tree_checks.readers")
 local tree_tests = require("internal.build.tree_checks.tests")
@@ -287,31 +284,18 @@ local function tree_say(line: string)
   log:say("fix: tree checks: " .. line)
 end
 
---- When the check being run began, in nanoseconds of the monotonic clock,
---- and when the tree checks did.
+--- When the run began, in nanoseconds of the monotonic clock, and the part of it running now.
 local record TreeTiming
-  mut began: integer
   run_began: integer
   --- The phase of the profile ([`Clock.phase`]) the check running now is.
   step: Clock.Phase
 end
 
 --- Says on stderr which part of the tree checks begins and how long they
---- have run, so that a part that takes minutes is not silent: [`tree_took`]
---- speaks only once it is over. `step` is "n of m" for the memoed checks.
-local function tree_begin(timing: TreeTiming, name: string, step?: string)
+--- have run, so that a part that takes minutes is not silent.
+local function tree_begin(timing: TreeTiming, name: string)
   timing.step:next(name)
-  local _, _ = logger.summary("fix", "tree checks: " .. name .. (if step ~= nil then " (" .. step .. ")" else "" end) ..
-      ", " .. progress.elapsed(Clock.monotonic_ns() - timing.run_began) .. " in")
-end
-
---- Says how long the check `name` took, where that is long enough to wait on, so that a run that is slow says where, and
---- starts the next check's time.
-local function tree_took(timing: TreeTiming, name: string)
-  local now = Clock.monotonic_ns()
-  local seconds = (now - timing.began) // 1000000000
-  if seconds >= 3 then tree_say(name .. ": " .. tostring(seconds) .. " s") end
-  timing.began = now
+  local _, _ = logger.summary("fix", "tree checks: " .. name .. ", " .. progress.elapsed(Clock.monotonic_ns() - timing.run_began) .. " in")
 end
 
 --- What the CI legs' promises say against the requirements the tree's
@@ -372,14 +356,22 @@ local function sealed_launch_findings(root: string, db: Build): {string}
   return out
 end
 
---- Whether the build's own pipeline holds each module as the checks of the tree do, over the working database's inputs
---- ([`internal.build.tree_checks.pipeline`]).
-local function pipeline_findings(root: string, memo: Sqlite.Handle?): {string}
-  local build, open_trouble = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
-  if build == nil then return { tostring(open_trouble) } end
-  local lines = tree_pipeline.findings(root, build, memo)
-  local _, _ = build:close()
-  return lines
+--- What the markers of the tree at `root` hold that their lines no longer have, and what the files no compile reads hold
+--- past their markers ([`internal.build.tree_checks.checked`]), over `working`, the database the projection was built from.
+--- Given `only` (files by their path under `root`), of those files alone.
+local function marker_findings(root: string, working: work_schema.Database, marking?: Ceilings.Marking,
+                               only?: {string: boolean}): {string}
+  local out: mut {string} = {}
+  for _, line in ipairs(tree_checked.compiled(working, marking, only)) do
+    out[#out + 1] = "markers: " .. line
+  end
+  for _, line in ipairs(tree_checked.declarations(root, working, marking, only)) do
+    out[#out + 1] = "declaration files: " .. line
+  end
+  for _, line in ipairs(tree_checked.fixtures(root, working, marking, only)) do
+    out[#out + 1] = "testdata: " .. line
+  end
+  return out
 end
 
 --- The examples as shown ([`internal.build.example_checks`]) of the projection `db` of the tree at `root`, each one whose key the
@@ -457,13 +449,21 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   local sink: Ceilings.Sink = { unmarked = {}, stale = {}, mend = given.mends }
   local _whole <close> = Clock.phase("tree checks")
   local step <close> = Clock.phase("tree checks")
-  local timing: TreeTiming = { began = Clock.monotonic_ns(), run_began = given.started or Clock.monotonic_ns(),
+  local timing: TreeTiming = { run_began = given.started or Clock.monotonic_ns(),
     step = step }
   tree_begin(timing, "making the projection")
-  local db, projection_trouble = tree_build.projection(root, given.standing)
+  local marking: Ceilings.Marking = { sink = sink }
+  local held_markers: {string} = {}
+  local db, projection_trouble = tree_build.projection(root, given.standing, function(working: work_schema.Database)
+    tree_begin(timing, "markers")
+    held_markers = marker_findings(root, working, marking)
+  end)
   if db == nil then
     findings[#findings + 1] = "tree checks: " .. projection_trouble
     return { lines = findings, sink = sink }
+  end
+  for _, line in ipairs(held_markers) do
+    findings[#findings + 1] = line
   end
   local paths = build_paths.resolve(root)
   local help, help_trouble = help_source.texts()
@@ -557,10 +557,8 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   for _, line in ipairs(tree_tests.undeclared_programs(root)) do
     findings[#findings + 1] = "programs: " .. line
   end
-  local marking: Ceilings.Marking = { sink = sink }
   local marks_began = Clock.monotonic_ns()
-  -- What the scope builder, the lowering and the checker found in a file that has not changed is kept in the build
-  -- directory, and so are the markers each file holds; without the memo the checks run in full.
+  -- The markers each file holds are kept in the build directory, by the file's text.
   local memo, _ = Sqlite.open(build_paths.resolve(root).translate_check, { writable = true })
   local marks = tree_checked.markers(root, memo)
   for _, line in ipairs(marks.lines) do
@@ -575,33 +573,6 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
     tree_say("ceilings: " .. held.note .. ", read in " ..
         tostring((Clock.monotonic_ns() - marks_began) // 1000000) .. " ms")
   end
-  timing.began = Clock.monotonic_ns()
-  tree_begin(timing, "scopes", "1 of 5")
-  for _, line in ipairs(tree_checked.scoped(root, memo, marking)) do
-    findings[#findings + 1] = "scopes: " .. line
-  end
-  tree_took(timing, "scopes")
-  tree_begin(timing, "declarations", "2 of 5")
-  for _, line in ipairs(tree_checked.declared(root, memo, marking)) do
-    findings[#findings + 1] = "declarations: " .. line
-  end
-  tree_took(timing, "declarations")
-  tree_begin(timing, "checker", "3 of 5")
-  for _, line in ipairs(tree_checked.checked(root, memo, nil, marking)) do
-    findings[#findings + 1] = "checker: " .. line
-  end
-  tree_took(timing, "checker")
-  tree_begin(timing, "pipeline", "4 of 5")
-  for _, line in ipairs(pipeline_findings(root, memo)) do
-    findings[#findings + 1] = "pipeline: " .. line
-  end
-  tree_took(timing, "pipeline")
-  -- The new checker's own count of the calls no rule judged.
-  tree_begin(timing, "untyped", "5 of 5")
-  for _, line in ipairs(tree_checked.untyped(root, memo, marking)) do
-    findings[#findings + 1] = "untyped: " .. line
-  end
-  tree_took(timing, "untyped")
   if memo ~= nil then
     local _, _ = memo:close()
   end
@@ -716,7 +687,7 @@ end
 
 --- The checks of the tree that cost a run of some paths in cosmic's own tree at `root` a few seconds, over the files
 --- `named` (each to its path under `root`): the plurals, public docs, rendered docs and doc references of those files,
---- and their scopes, declarations, checker and untyped calls, judged against the modules they require and nothing else.
+--- and what their markers hold ([`marker_findings`]).
 --- A file outside them, the help, and what only every file can tell wait for a run of the whole tree. With `fresh`, the
 --- caller has just built the projection from the tree as it stands (`fresh`), and it is opened as it is.
 function tree_checks.named(root: string, standing: tree_standing.Standing, named: {string: string},
@@ -727,20 +698,31 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
   end
   local db: Build? = nil
   local projection_trouble = ""
+  local paths: mut {string: boolean} = {}
+  for _, path in pairs(named) do
+    paths[path] = true
+  end
+  local held_markers: {string} = {}
+  local function read(working: work_schema.Database)
+    held_markers = marker_findings(root, working, nil, paths)
+  end
   if fresh == true then
     local opened, open_trouble = Sqlite.open(build_paths.resolve(root).projection, { schema = build_schema.Build })
     db = opened
     if open_trouble ~= nil then projection_trouble = tostring(open_trouble) end
+    local working, working_trouble = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
+    if working == nil then
+      findings[#findings + 1] = "markers: " .. tostring(working_trouble)
+    else
+      read(working)
+      local _, _ = working:close()
+    end
   else
-    db, projection_trouble = tree_build.projection(root, standing)
+    db, projection_trouble = tree_build.projection(root, standing, read)
   end
   if db == nil then
     findings[#findings + 1] = "tree checks: " .. projection_trouble
     return findings
-  end
-  local paths: mut {string: boolean} = {}
-  for _, path in pairs(named) do
-    paths[path] = true
   end
   for _, line in ipairs(tree_docs.public_docs(db, nil, paths)) do
     findings[#findings + 1] = "public docs: " .. line
@@ -763,31 +745,9 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
     local _, _ = carried:close()
   end
   local _, _ = db:close()
-  -- The checks of the files themselves, from the memo the whole tree's run keeps
-  -- ([`internal.build.check_memo`]): what a run of the whole tree would find in them, minutes before it. The pipeline's
-  -- comparison of the build's own compile waits for that run.
-  local memo, _ = Sqlite.open(built.translate_check, { writable = true })
-  -- The four read the tree's sources and its bindings once between them. The syntax they shared and the memo are let
-  -- go of even when one of them fails, so a later run in this process reads the files afresh.
-  local ok, why = pcall(tree_common.holding, root, function()
-    for _, line in ipairs(tree_checked.scoped(root, memo, nil, paths)) do
-      findings[#findings + 1] = "scopes: " .. line
-    end
-    for _, line in ipairs(tree_checked.declared(root, memo, nil, paths)) do
-      findings[#findings + 1] = "declarations: " .. line
-    end
-    for _, line in ipairs(tree_checked.checked(root, memo, nil, nil, paths)) do
-      findings[#findings + 1] = "checker: " .. line
-    end
-    for _, line in ipairs(tree_checked.untyped(root, memo, nil, paths)) do
-      findings[#findings + 1] = "untyped: " .. line
-    end
-  end)
-  tree_checked.release()
-  if memo ~= nil then
-    local _, _ = memo:close()
+  for _, line in ipairs(held_markers) do
+    findings[#findings + 1] = line
   end
-  if not ok then error(why, 0) end
   return findings
 end
 

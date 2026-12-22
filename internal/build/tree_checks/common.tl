@@ -7,12 +7,7 @@ local SyntaxNode = require("internal.build.syntax_node")
 local TestReturns = require("internal.build.test_returns")
 local String = require("cosmic.string")
 local Hash = require("cosmic.hash")
-local Sqlite = require("cosmic.sqlite")
-local build_paths = require("internal.build.paths")
-local work_schema = require("internal.build.work_schema")
-local importer = require("internal.build.importer")
 local _ = require("internal.build.reads.all")
-local TreeProgram = require("internal.build.tree_program")
 
 local record tree_common
 end
@@ -61,37 +56,12 @@ function tree_common.told_marks(file: string, judged: Ceilings.Judged, sink: Cei
   return told
 end
 
---- The reads [`tree_common.holding`] keeps for its call, by root.
-local record Held
-  mut sources?: {{string}}
-  mut bindings?: {{string}}
-end
-local held: mut {string: Held} = {}
-
---- Calls `run` with the tree at `root` read once for it: each check of [`internal.build.tree_checks.checked`] that `run` makes
---- reads the same sources ([`tree_common.sources_of`]) and bindings ([`tree_common.bindings_of`]), which nothing writes
---- while the checks of one run read them.
-function tree_common.holding(root: string, run: function())
-  local outer = held[root]
-  if outer == nil then held[root] = {} end
-  local ok, why = pcall(run)
-  if outer == nil then held[root] = nil end
-  if not ok then error(why, 0) end
-end
-
---- The bindings of C the tree's headers declare ([`internal.build.tree_program`]'s [`bindings_of`]), once for a
---- [`tree_common.holding`] call.
-function tree_common.bindings_of(root: string): {{string}}
-  local kept = held[root]
-  local had = if kept ~= nil then kept.bindings else nil end
-  if had ~= nil then return had end
-  local made = TreeProgram.bindings_of(root)
-  if kept ~= nil then kept.bindings = made end
-  return made
-end
-
---- The `.tl` files of the tree at `root`, read from disk ([`tree_common.sources_of`]).
-local function read_sources(root: string): {{string}}?, string
+--- Every `.tl` file under `root` as `{file, source}` pairs, read from disk: the modules and tests, the declaration files
+--- of a tree. The projection is not read, as it holds no declaration file. `vendor/`, the hidden directories,
+--- and `o/` (never read) hold none the tree owns. The declarations of the globals ([`lang/prelude.d.tl`],
+--- [`lang/stdlib.d.tl`]) are left out: they are the globals of every build ([`internal.build.tree_program`]), no module of it.
+--- Given `keep`, only the files whose path under `root` it takes are read.
+function tree_common.sources_of(root: string, keep?: function(file: string): boolean): {{string}}?, string
   local listed, trouble = Fs.walk(root, { skip = function(relative: string, name: string, kind: Fs.Kind): boolean
     return kind == "dir" and (name:sub(1, 1) == "." or relative == "vendor" or relative == "o")
   end })
@@ -100,7 +70,8 @@ local function read_sources(root: string): {{string}}?, string
   end
   local out: mut {{string}} = {}
   for _, file in ipairs(listed) do
-    if file:match("%.tl$") ~= nil and file ~= "lang/prelude.d.tl" and file ~= "lang/stdlib.d.tl" then
+    if file:match("%.tl$") ~= nil and file ~= "lang/prelude.d.tl" and file ~= "lang/stdlib.d.tl" and
+        (keep == nil or keep(file)) then
       local text, read_trouble = Fs.read(root .. "/" .. file)
       if text == nil then
         return nil, tostring(read_trouble)
@@ -109,20 +80,6 @@ local function read_sources(root: string): {{string}}?, string
     end
   end
   return out, ""
-end
-
---- Every `.tl` file under `root` as `{file, source}` pairs, read from disk: the modules and tests, the declaration files
---- of a tree. The projection is not read, as it holds no declaration file. `vendor/`, the hidden directories,
---- and `o/` (never read) hold none the tree owns. The declarations of the globals ([`lang/prelude.d.tl`],
---- [`lang/stdlib.d.tl`]) are left out: they are the globals of every build ([`internal.build.tree_program`]), no module of it.
-function tree_common.sources_of(root: string): {{string}}?, string
-  local kept = held[root]
-  local had = if kept ~= nil then kept.sources else nil end
-  if had ~= nil then return had, "" end
-  local read, trouble = read_sources(root)
-  if read == nil then return nil, trouble end
-  if kept ~= nil then kept.sources = read end
-  return read, ""
 end
 
 --- The modules a source requires by a literal name, as `require("m")` or `pcall(require, "m")`: the parser's own
@@ -145,8 +102,7 @@ local function parsed_requires(source: string, file: string): {string}
 end
 
 --- What [`parsed_requires`] returned for each text, by its digest and its dialect, which a path ending in `.d.tl`
---- says: the checks of one run each index the tree ([`internal.build.tree_checks.checked`]), and parsing every file is most of the work of
---- one. `fix` tells it what its own parse of each file found ([`tree_common.knows_parse`]).
+--- says. `fix` tells it what its own parse of each file found ([`tree_common.knows_parse`]).
 local requires_known: mut {string: {string}} = {}
 
 --- The early returns ([`TestReturns`]) of each test file's text, keyed as `requires_known` is, as `fix`'s own parse
@@ -179,77 +135,8 @@ function tree_common.known_of(source: string, file: string): {string}?, {{string
   return requires_known[key], returns_known[key]
 end
 
---- The digest of each `.tl` text by what the modules that require it read of it ([`internal.build.shape_key`]), by the hex
---- digest of the text, as the build's own parse of it found ([`tree_common.knows_built`]).
-local shapes_known: mut {string: string} = {}
-
---- The trees whose build [`tree_common.knows_built`] has read in this run.
-local built_read: mut {string: boolean} = {}
-
---- Keeps what the build of the tree at `root` found as it parsed each `.tl` file of the tree ([`internal.build.parse_derive`]):
---- the modules each requires, in order, and the digest the modules that require it read ([`internal.build.shape_key`]). The
---- checks then read these rather than parse the whole tree again, which is most of the time of a check of one file. A row
---- is keyed by the text's hash and is a function of those bytes alone, and the build drops every row when its parser
---- changes ([`internal.build.work_schema`]): what it holds is what a parse here finds once a build has run. The rows are read
---- only where the analyzer that derived them ([`importer.analyzer_identity`]) is the one running, so that a check run
---- before the build caught up with an edit to the parser keeps nothing a parse here would not find. The rows are read
---- once a run; where there is no build, it does not open or its analyzer differs, nothing is kept and each file is
---- parsed as it is met.
-function tree_common.knows_built(root: string)
-  if built_read[root] == true then return end
-  built_read[root] = true
-  local db, _ = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
-  if db == nil then return end
-  local named, running = pcall(importer.analyzer_identity)
-  local recorded, _ = db:rows("SELECT value FROM meta WHERE key = 'analyzer'")
-  if named and recorded ~= nil and #recorded > 0 and recorded[1]:text(1) == running then
-    tree_common.knows_rows(db)
-  end
-  local _, _ = db:close()
-end
-
---- Keeps what the working database `db` holds of the parse of each `.tl` file of its tree, as [`tree_common.knows_built`]
---- does: what each requires, and its shape digest.
-function tree_common.knows_rows(db: work_schema.Database)
-  local files, _ = db:rows("SELECT path, sha256 FROM files WHERE path GLOB '*.tl'")
-  local parsed, _ = db:rows("SELECT p.source_hash, s.digest FROM parsed AS p " ..
-      "LEFT JOIN shapes AS s ON s.source_hash = p.source_hash")
-  local requires, _ = db:rows("SELECT source_hash, name FROM requires ORDER BY source_hash, ordinal")
-  if files == nil or parsed == nil or requires == nil then return end
-  local names: mut {string: mut {string}} = {}
-  for _, row in ipairs(parsed) do
-    local hash = row:text(1)
-    names[hash] = {}
-    if not row:is_null(2) then shapes_known[hash] = row:text(2) end
-  end
-  for _, row in ipairs(requires) do
-    local list = names[row:text(1)]
-    local name = row:text(2)
-    if list ~= nil then list[#list + 1] = name end
-  end
-  -- A text is parsed by the dialect its path names, which is part of the key, and the build parsed it once: a text
-  -- that paths of both dialects hold is parsed here.
-  local keys: mut {string: string} = {}
-  local mixed: mut {string: boolean} = {}
-  for _, row in ipairs(files) do
-    local hash = row:text(2)
-    local key = requires_key(hash, row:text(1))
-    if keys[hash] ~= nil and keys[hash] ~= key then mixed[hash] = true end
-    keys[hash] = key
-  end
-  for hash, key in pairs(keys) do
-    local list = names[hash]
-    if list ~= nil and mixed[hash] ~= true and requires_known[key] == nil then
-      requires_known[key] = list
-    end
-  end
-end
-
---- The digest the build kept of the `.tl` text whose hex digest is `digest` ([`tree_common.knows_built`]), or nil.
-function tree_common.built_shape(digest: string): string?
-  return shapes_known[digest]
-end
-
+--- The modules the text `source` of `file`, whose hex digest is `digest`, requires by a literal name: as
+--- [`tree_common.knows`] kept them, or as a parse here finds them.
 function tree_common.required_modules(source: string, file: string, digest: string): {string}
   local key = requires_key(digest, file)
   local known = requires_known[key]

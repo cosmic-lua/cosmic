@@ -152,6 +152,13 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                            member TEXT NOT NULL,
                                            line INTEGER NOT NULL,
                                            PRIMARY KEY (key, ordinal)) WITHOUT ROWID]] .. ";\n" ..
+  [[CREATE TABLE IF NOT EXISTS stale_marks (key TEXT NOT NULL,
+                                            ordinal INTEGER NOT NULL,
+                                            stage TEXT NOT NULL,
+                                            code TEXT NOT NULL,
+                                            line INTEGER NOT NULL,
+                                            count INTEGER NOT NULL,
+                                            PRIMARY KEY (key, ordinal)) WITHOUT ROWID]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS plan (path TEXT PRIMARY KEY,
                                      key TEXT NOT NULL,
                                      ordinal INTEGER NOT NULL) WITHOUT ROWID]] .. ";\n" ..
@@ -442,6 +449,11 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- used through (build.receivers): keyed by the compile's own key,
 --- since a value's type depends on everything its module imports, and
 --- dropped with the compile it rode on.
+---
+--- `stale_marks` is each marker of a module that holds more findings
+--- than its line has, as the compile that held the module to its markers
+--- found it ([`internal.build.ceilings`]): keyed and dropped as
+--- `typed_refs` is. The check of the tree tells them, through `plan`.
 ---
 --- `builds` is one row per run: what was staged, what was read, what
 --- was compiled and what came from the cache, and how the run ended.

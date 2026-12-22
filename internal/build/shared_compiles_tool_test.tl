@@ -259,7 +259,7 @@ local function test_a_damaged_row_is_compiled_again_and_replaced(tmp: string)
   local opened = assert(shared_compiles.open(path))
   for _, name in ipairs({ "b", "c" }) do
     local key = assert(keys[name], name .. " has a key")
-    local found, trouble = shared_compiles.look(opened, key)
+    local found, trouble = shared_compiles.look(opened, key, name .. ".tl")
     assert(found ~= nil, name .. " was not replaced: " .. trouble)
   end
   shared_compiles.close(opened)

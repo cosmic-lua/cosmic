@@ -114,6 +114,25 @@ local function test_a_test_module_hands_its_tests_back_and_none_is_unused()
   assert(plain == nil and why:find("unused_function", 1, true) ~= nil, tostring(why))
 end
 
+--- A module of `count` locals, each read, the record it returns the last.
+local function locals_module(count: integer): string
+  local uses: mut {string} = {}
+  local lines: mut {string} = {}
+  for index = 1, count - 1 do
+    local name = "v" .. tostring(index)
+    uses[#uses + 1] = "print(" .. name .. ")"
+    lines[#lines + 1] = "local " .. name .. " = " .. tostring(index)
+  end
+  return table.concat(lines, "\n") .. "\n" .. table.concat(uses, "\n") .. "\nlocal record Kept\nend\nreturn Kept\n"
+end
+
+local function test_a_module_over_the_limit_on_main_locals_is_refused_with_its_file_and_count()
+  local wide, why = generated(locals_module(181))
+  assert(wide == nil and why:find("m.tl: the main chunk of its Lua holds 181 locals, over 180 ", 1, true) ~= nil, why)
+  local edge, edge_why = generated(locals_module(180))
+  assert(edge ~= nil, edge_why)
+end
+
 local function test_an_error_with_no_marker_is_refused_with_the_words_of_the_check_of_the_tree()
   local source = "local n: string = 1\nreturn n\n"
   local made, why = generated(source)

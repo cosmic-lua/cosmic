@@ -12,6 +12,7 @@ local AnalysisSchema = require("internal.build.analysis_schema")
 local bind = require("internal.build.bind")
 local ShapeKey = require("internal.build.shape_key")
 local standard_text = require("internal.build.standard_text")
+local type Markers = require("internal.build.markers")
 local type module = require("internal.build.module")
 local type work_schema = require("internal.build.work_schema")
 local LibraryNames = require("internal.cosmic.library_names")
@@ -37,6 +38,8 @@ local record plans
     --- what a checked compile wrote, 0 for an unchecked one.
     fact_wraps: integer
     parameter_checks: integer
+    --- The markers of the module that hold more than their line has ([`internal.build.ceilings`]).
+    stale: {Markers.Spot}
   end
   --- A module's key and the graph digest less its own file and compiler.
   record Keys
@@ -912,17 +915,30 @@ function plans.global_refusals(db: Database): {plans.GlobalRefusal}?, string
   return out, ""
 end
 
---- The record-field uses one compile found, kept under its key beside
---- the compile itself, replacing whatever an earlier compile under the
---- same key left.
-function plans.keep_references(db: Database, key: string,
-                               references: {SyntaxReceivers.Reference}): boolean, string
-  local ok, why = db:run("DELETE FROM typed_refs WHERE key = ?1", { text(key) })
-  if not ok then
-    return false, tostring(why)
+--- The record-field uses and the stale markers one compile found, kept
+--- under its key beside the compile itself, replacing whatever an earlier
+--- compile under the same key left. The key does not hold this code nor
+--- [`internal.build.shared_compiles`]'s `packed`: a change to what either
+--- keeps needs a new table, or the rows made before it stand.
+function plans.keep_found(db: Database, key: string, references: {SyntaxReceivers.Reference},
+                          stale: {Markers.Spot}): boolean, string
+  for _, statement in ipairs({ "DELETE FROM typed_refs WHERE key = ?1", "DELETE FROM stale_marks WHERE key = ?1" }) do
+    local cleared, clear_why = db:run(statement, { text(key) })
+    if not cleared then
+      return false, tostring(clear_why)
+    end
+  end
+  for ordinal, spot in ipairs(stale) do
+    local kept, keep_why = db:run(
+      "INSERT INTO stale_marks (key, ordinal, stage, code, line, count) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+      { text(key), { integer = ordinal }, text(spot.stage), text(spot.code), { integer = spot.line },
+        { integer = spot.count } })
+    if not kept then
+      return false, tostring(keep_why)
+    end
   end
   for ordinal, entry in ipairs(references) do
-    ok, why = db:run(
+    local ok, why = db:run(
       "INSERT INTO typed_refs (key, ordinal, module, member, line) " ..
         "VALUES (?1, ?2, ?3, ?4, ?5)",
       { text(key), { integer = ordinal }, text(entry.module), text(entry.member),

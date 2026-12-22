@@ -1,9 +1,9 @@
 --- What of the checker's findings the tree still holds, and how: by MARKERS, in every stage (`scoped`, `declared`, `untyped`,
 --- `checked`). Each finding a stage still makes is held by a comment on the line it is reported at (`-- checked: map_field`,
 --- [`internal.build.markers`]), so that a change that removes code moves or deletes the markers with it and touches no shared file.
---- [`Ceilings.marked`] judges a file against its markers: a finding with no marker on its line is refused, by a compile of the
---- module and by the check of the tree, and a marker whose finding is gone is stale, which the check of the tree tells and
---- `cosmic fix` removes. The markers only fall: [`internal.build.ceilings_base`] holds each file's count of each code to the file at the
+--- [`Ceilings.marked`] judges a file against its markers: a finding with no marker on its line is refused by the compile of
+--- the module, and a marker whose finding is gone is stale: the compile keeps it, the check of the tree tells it
+--- ([`internal.build.tree_checks.checked`]) and `cosmic fix` removes it. The markers only fall: [`internal.build.ceilings_base`] holds each file's count of each code to the file at the
 --- merge base with main, so a code with no marker at the merge base is held by none: a marker for it is refused as a new one,
 --- and the rule has no exceptions. No list of such codes is kept: they are the codes the markers of the tree do not hold.
 ---

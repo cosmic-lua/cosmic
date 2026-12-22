@@ -1,12 +1,5 @@
 --- The program the new checker is measured over, and the one the build's own pipeline ([`internal.build.pipeline`]) checks a module
 --- against: which files are modules, how the standard library's declarations reach the checker, which bindings of C are typed.
---- The markers of [`internal.build.ceilings`] hold for a [`internal.build.driver`] build configured as [`TreeProgram.build`] configures it, so
---- [`internal.build.tree_checks`], which lists the errors no marker holds, and [`Driver.Build.held`], which refuses them, both
---- configure it here, and read the same program: the same sources ([`TreeProgram.index`]) and
---- with the same calls the build completes resolved ([`TreeProgram.splice`], [`internal.build.syntax_record_splices`]), the same globals and bindings. A check of
---- the whole tree holds them to it: for every module the working database stages, the tree's checks refuse it for an error
---- no marker holds exactly when the pipeline does, and the modules the pipeline refuses for more than that are named
---- ([`internal.build.pipeline_check`]).
 ---
 --- The globals are the declarations of the Lua standard library ([`lang/stdlib.d.tl`]) and the prelude ([`lang/prelude.d.tl`]),
 --- both in the new grammar, less the names cosmic's runtime withholds ([`internal.build.withheld`]). A source is read as written.
@@ -18,9 +11,6 @@ local Scopes = require("lang.scopes")
 local RecordCalls = require("internal.build.syntax_record_calls")
 local RecordSplices = require("internal.build.syntax_record_splices")
 local SyntaxNode = require("internal.build.syntax_node")
-local Template = require("cosmic.template")
-local analysis_schema = require("internal.build.analysis_schema")
-local doctest = require("internal.build.doctest")
 local positions = require("internal.build.positions")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local withheld = require("internal.build.withheld")
@@ -52,14 +42,6 @@ local record TreeProgram
   --- The complaints of [`Driver.reserved`] for `entries` less the programs of a `testdata/` directory: "" for none.
   reserved: function(entries: {{string}}, names: {string: boolean}): string
 
-  --- `files` and `written` as one list of entries, and which files of it are `written`: the sources the build writes
-  --- from other files ([`TreeProgram.derived_of`]) are files of the tree, named for the file each comes from.
-  record Joined
-    files: {{string}}
-    derived: {string: boolean}
-  end
-  joined: function(files: {{string}}, written: {{string}}): Joined
-
   --- The global sources and what is done to the globals they declare, from the texts themselves: the prelude and `stdlib`
   --- (nil for none). The withheld names are taken away, and `_G` is resolved by the checker itself. A project outside
   --- cosmic's tree has the texts of the tool that builds it ([`internal.build.checker_declarations`]).
@@ -74,41 +56,21 @@ local record TreeProgram
   --- for, the module, and the header it is told under; none where the tree has no header.
   bindings_of: function(root: string): {{string}}
 
-  --- The Teal the build writes from the doc guides (`doc/guides/*.md` and `doc/guides/internal/*.md`, [`internal.build.doctest`]) and the templates (`*.tmpl`,
-  --- [`cosmic.template`]) under `root`, as the entries [`TreeProgram.index`] takes: the file each is written from, as the
-  --- name of the text, the module it is, and nothing else. nil and why where one is refused.
-  derived_of: function(root: string): {{string}}?, string
-
   --- A build over `index` with the global sources and adjustment [`TreeProgram.tree_globals`] returned: the modules of `stubs`,
   --- whose stub is read in place of their source, are resolved ahead of the index, and `standard` after it. The bindings of C
   --- that neither declares are left untyped (`external`). With `types` the checker keeps the type of each node. A `require`
   --- that names no module is told what it may have meant by `meant`, which is [`TreeProgram.meant`] of `index` where none is given.
-  --- Given `reads`, the build reads each source into it and takes from it a source another build read ([`Driver.Options.reads`]).
   build: function(index: Driver.Index, globals: Globals, types?: boolean, stubs?: {string: Driver.Source},
-    standard?: Driver.Provider, meant?: function(name: string, file: string): {string},
-    reads?: mut {string: Driver.Read}): Driver.Build
+    standard?: Driver.Provider, meant?: function(name: string, file: string): {string}): Driver.Build
 
   --- What a `require` of `name` in the file `file` that names no module may have meant, as "`b.m` (b/m.tl)" each: the modules of
   --- `index` ending in `.name` that `file` may require ([`positions.permits`]), so that no hint names a module the next check
   --- refuses. `own` is whether the tree is cosmic's own, whose position rules are more.
   meant: function(index: Driver.Index, own: boolean): function(name: string, file: string): {string}
 
-  --- Hands each of `modules` to `each`, in the order they require one another, once it is lowered after
-  --- the modules it requires, and retires it when `each` is done with it ([`Driver.Build.retire`]), with every module the
-  --- build lowered in passing that is not among those still to come. A module they require that is not among them (one
-  --- another copy of a fan has) is lowered on its own turn, before them, and retired at once: a build then holds the syntax
-  --- of one module at a time, and not of the tree, though `modules` are only some of it (a copy's share of a fan). With `spliced` the calls the
-  --- build completes in each module are resolved before it is lowered ([`TreeProgram.splice`]); the lines that say why one
-  --- could not are returned, and are among the build's problems too. The collector is generational while it runs, and
-  --- collects in full when the heap grows half again past what was live.
-  stream: function(build: Driver.Build, index: Driver.Index, modules: {string}, spliced: boolean,
-    each: function(module: string)): {string}
   --- The size of the Lua heap, in KB, past which a build that holds the types of many modules collects in full: half again
   --- what is live now, and 64 MB more, so a small heap is not collected after every module.
   collected_limit: function(): number
-  --- `modules` in the order [`TreeProgram.stream`] takes them; `through`, the modules of the index they require, through
-  --- others as well, among them.
-  ordered: function(index: Driver.Index, modules: {string}, through?: boolean): {string}
 end
 
 -- Which files are sources, and under what names, decides what a parse stores: a parse and a compile share one result.
@@ -141,8 +103,7 @@ end
 --- with the text resolved. Answers the splices made, the last in the source first, none where the text has no such
 --- call: a place in the text the build now holds is the source's moved by those before it ([`RecordCalls.unspliced`]).
 --- Nil and why where a call cannot be resolved.
-function TreeProgram.splice(build: Driver.Build, module: string, file: string,
-                            wanted?: function(module: string): boolean): {RecordCalls.Splice}?, string
+function TreeProgram.splice(build: Driver.Build, module: string, file: string): {RecordCalls.Splice}?, string
   local read = build:parsed(module)
   if read == nil then
     return nil, file .. ": the new checker's build has no module " .. module
@@ -155,9 +116,9 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string,
   -- modules the module requires is not kept here as syntax.
   local scratch = build:scratch()
   -- A module the reading lowers in passing that has calls of its own to resolve is kept, and read here again when its
-  -- turn comes; one whose turn is not to come here (`wanted`: another copy of a fan streams it) is not.
+  -- turn comes.
   local function kept(other: string, text: string): boolean
-    return other ~= module and RecordSplices.mentions(text) and (wanted == nil or wanted(other))
+    return other ~= module and RecordSplices.mentions(text)
   end
   -- The modules the module requires are lowered one at a time, each after what it requires, and each retired once it is
   -- lowered: lowered together, as the module's own lowering would, a closure such as internal.build.lsp.session_fixture's held
@@ -183,7 +144,7 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string,
       end
       -- A module retired here is garbage the collector would leave until the heap doubled (old garbage, which the
       -- generational mode's minor collections never free): collected in full once the heap is half again what was
-      -- live, as [`TreeProgram.stream`] does. With no collection
+      -- live. With no collection
       -- here, the reading of internal.build.tree_checks.build's closure grew a fix --check copy's heap from 50 MB to 275 MB at
       -- once, and the copy kept those pages, half empty, to its end.
       if collectgarbage("count") > limit then
@@ -209,10 +170,7 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string,
   return found.splices, ""
 end
 
---- The modules each file requires, with the text they were read from. [`TreeProgram.ordered`] is asked for the same
---- tree's order again after each pass of a fix --check: a parse of every module only to read its requires took 6 s
---- of each pass on 2 CPUs. The entries stay warm in the process that forks, so its later passes and their copies
---- read only the files that changed. One entry per file, replaced when its text changes.
+--- The modules each file requires, with the text they were read from. One entry per file, replaced when its text changes.
 local record Required
   text: string
   names: {string}
@@ -241,128 +199,9 @@ local function required_by(source: Driver.Source): {string}
   return names
 end
 
---- `modules` in an order in which each comes after the modules among them that its text requires by a literal name (as
---- `require("m")` or `pcall(require, "m")`), and
---- otherwise as they stand. A module the index lacks keeps its place, and a cycle of requires is broken where it is met. The
---- requires are the parser's reading of the text; a text that does not parse is read by a pattern, so one in a comment or
---- a string counts too: that costs a module being retired later than it could be, and never a verdict. Only the modules asked for are ordered, so a chain through a module
---- left out ([`Driver.Build.lower`] lowers it as it is needed) is not followed, unless `through` asks for the modules of
---- the index they require as well.
-function TreeProgram.ordered(index: Driver.Index, modules: {string}, through?: boolean): {string}
-  local wanted: mut {string: boolean} = {}
-  for _, module in ipairs(modules) do
-    wanted[module] = true
-  end
-  local out: mut {string} = {}
-  local state: mut {string: boolean} = {}
-  local function visit(module: string)
-    if state[module] == true or (wanted[module] ~= true and through ~= true) then
-      return
-    end
-    state[module] = true
-    local source = index.by_module[module]
-    if source ~= nil then
-      for _, name in ipairs(required_by(source)) do
-        local required = index.by_module[name]
-        if required ~= nil then
-          visit(required.module)
-        end
-      end
-    end
-    out[#out + 1] = module
-  end
-  for _, module in ipairs(modules) do
-    visit(module)
-  end
-  return out
-end
-
 function TreeProgram.collected_limit(): number
   return collectgarbage("count") * 3 / 2 + 64 * 1024
 end
-local collected_limit = TreeProgram.collected_limit
-
-function TreeProgram.stream(build: Driver.Build, index: Driver.Index, modules: {string}, spliced: boolean,
-                            each: function(module: string)): {string}
-  local refused: mut {string} = {}
-  -- The garbage of a module is freed as the next is read, and not when the heap has doubled: the memory the default
-  -- collector waits to free is the resident set the process keeps. A collector already in this mode is left in it.
-  local previous = collectgarbage("generational")
-  -- The modules still to come, by name: a module lowered in passing that is not among them (one another copy of a fan
-  -- streams, or one no caller asked for) is retired with the module that read it, and not held to the end.
-  local pending: mut {string: boolean} = {}
-  for _, module in ipairs(modules) do
-    pending[module] = true
-  end
-  local function kept(outcome: Driver.Outcome): boolean
-    if pending[outcome.module] == true then
-      return true
-    end
-    for _, name in ipairs(outcome.source.aliases) do
-      if pending[name] == true then
-        return true
-      end
-    end
-    return false
-  end
-  local limit = collected_limit()
-  -- A module required that is not among them is lowered on its own turn, and retired at once: a build lowers in one go
-  -- every module it lacks that the next one requires, and holds their syntax together until the module is lowered (in
-  -- a copy that lacked them, cmd/cosmic/agent_test.tl's took 490 MB, and the copy kept the pages to its end).
-  for _, module in ipairs(TreeProgram.ordered(index, modules, true)) do
-    if pending[module] ~= true then
-      build:lower({ module })
-      build:retire_all(kept)
-      if collectgarbage("count") > limit then
-        collectgarbage("collect")
-        limit = collected_limit()
-      end
-      continue
-    end
-    if spliced then
-      local read = build:parsed(module)
-      if read ~= nil then
-        local done, refusal = TreeProgram.splice(build, module, read.source.filename, function(name: string): boolean
-          return pending[name] == true
-        end)
-        if done == nil then
-          refused[#refused + 1] = refusal
-          build.problems[#build.problems + 1] = refusal
-        end
-      end
-    end
-    build:lower({ module })
-    each(module)
-    pending[module] = nil
-    build:retire(module)
-    build:retire_all(kept)
-    -- A retired module's syntax is old by now, and the minor collections of the generational mode do not free it: the
-    -- heap of a fix --check copy grew from 250 MB to 1.2 GB before a major collection freed it. A full collection once the
-    -- heap is half again what the last one left keeps it near what is live.
-    if collectgarbage("count") > limit then
-      collectgarbage("collect")
-      limit = collected_limit()
-    end
-  end
-  if previous == "incremental" then
-    collectgarbage("incremental")
-  end
-  return refused
-end
-
-function TreeProgram.joined(files: {{string}}, written: {{string}}): TreeProgram.Joined
-  local out: mut {{string}} = {}
-  local derived: mut {string: boolean} = {}
-  for _, entry in ipairs(files) do
-    out[#out + 1] = entry
-  end
-  for _, entry in ipairs(written) do
-    out[#out + 1] = entry
-    derived[assert(entry[1], "a written file names its path")] = true
-  end
-  return { files = out, derived = derived }
-end
-
 local function globals_of(prelude: string?, stdlib: string?): TreeProgram.Globals
   local sources: mut {Driver.Source} = {}
   if prelude ~= nil then
@@ -402,72 +241,6 @@ function TreeProgram.bindings_of(root: string): {{string}}
     end
   end
   return out
-end
-
---- The module the doc guide `file` is.
-local function guide_module(file: string): string
-  return (file:gsub("%.md$", ""):gsub("/", "."))
-end
-
---- The module the template `file` is.
-local function template_module(file: string): string
-  local stem = file:gsub("%.tmpl$", "")
-  if stem:sub(-5) == "/init" then
-    stem = stem:sub(1, -6)
-  end
-  return (stem:gsub("/", "."))
-end
-
-function TreeProgram.derived_of(root: string): {{string}}?, string
-  local out: mut {{string}} = {}
-  -- The guides, as [`internal.build.derivation`] reads them: the project's, and each program's own under `cmd/<name>/`.
-  local dirs: mut {string} = { "doc/guides", "doc/guides/internal" }
-  local programs, _ = Fs.list(root .. "/cmd")
-  for _, name in ipairs(programs or {}) do
-    if name:sub(1, 1) ~= "." then dirs[#dirs + 1] = "cmd/" .. name .. "/doc/guides" end
-  end
-  for _, dir in ipairs(dirs) do
-    local guides, _ = Fs.list(root .. "/" .. dir)
-    for _, name in ipairs(guides or {}) do
-      local file = dir .. "/" .. name
-      if name:match("%.md$") ~= nil then
-        -- As [`internal.build.derivation`] refuses it.
-        if name:gsub("%.md$", ""):find(".", 1, true) ~= nil then
-          return nil, file .. ": a guide's name holds no dot, since it names the module " .. guide_module(file) ..
-            ": rename the file"
-        end
-        local text, why = Fs.read(root .. "/" .. file)
-        if text == nil then
-          return nil, tostring(why)
-        end
-        local made, made_why = doctest.extract(text, file)
-        if made == nil then
-          return nil, file .. ": " .. made_why
-        end
-        out[#out + 1] = { file, made, guide_module(file) }
-      end
-    end
-  end
-  local listed, walk_trouble = Fs.walk(root, { skip = function(relative: string, name: string, kind: Fs.Kind): boolean
-    return kind == "dir" and (name:sub(1, 1) == "." or relative == "vendor" or relative == "o")
-  end })
-  if listed == nil then
-    return nil, tostring(walk_trouble)
-  end
-  for _, file in ipairs(listed) do
-    if file:match("%.tmpl$") ~= nil and analysis_schema.is_module_file(file) then
-      local text, why = Fs.read(root .. "/" .. file)
-      if text == nil then
-        return nil, tostring(why)
-      end
-      local made, made_why = Template.compile(text, file, { dialects = nil })
-      if made == nil then
-        return nil, tostring(made_why)
-      end
-      out[#out + 1] = { file, made, template_module(file) }
-    end
-  end
-  return out, ""
 end
 
 function TreeProgram.meant(index: Driver.Index, own: boolean): function(name: string, file: string): {string}
@@ -524,8 +297,7 @@ end
 
 function TreeProgram.build(index: Driver.Index, globals: TreeProgram.Globals, types?: boolean,
                            stubs?: {string: Driver.Source}, standard?: Driver.Provider,
-                           meant?: function(name: string, file: string): {string},
-                           reads?: mut {string: Driver.Read}): Driver.Build
+                           meant?: function(name: string, file: string): {string}): Driver.Build
   -- A binding of C is typed when the tree has the header its declaration is derived from, and is left untyped (`external`)
   -- where it does not.
   local external: mut {string} = {}
@@ -537,7 +309,7 @@ function TreeProgram.build(index: Driver.Index, globals: TreeProgram.Globals, ty
   local build = Driver.new({
     globals = globals.sources, adjust = globals.adjust, external = external, types = types == true,
     library = TreeProgram.library_modules(globals),
-    meant = meant or TreeProgram.meant(index, true), reads = reads,
+    meant = meant or TreeProgram.meant(index, true),
   })
   if stubs ~= nil then
     -- The modules whose stub is read in place of their source are resolved ahead of the tree's files.

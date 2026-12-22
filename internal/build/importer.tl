@@ -26,6 +26,7 @@ local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local CodeHash = require("internal.build.code_hash")
 local CodeWalk = require("internal.build.code_walk")
+local type Markers = require("internal.build.markers")
 local Stamp = require("internal.build.stamp")
 local identities = require("internal.build.identity")
 -- The pipeline is required where a build in the new grammar asks for it: `cosmic boot` compiles what the tool requires at load
@@ -164,6 +165,8 @@ local record importer
       --- unchecked compile.
       fact_wraps: integer
       parameter_checks: integer
+      --- The markers of the module that hold more than their line has (`stale_marks`).
+      stale: {Markers.Spot}
     end
     --- One parse: what a parse writes of a source in every table
     --- `analysis_tables` names.
@@ -252,6 +255,8 @@ local record importer
   --- The statement that drops the record-field uses of every compile
   --- `compiled` no longer holds, run at the end of each compile.
   mut prune_references: string
+  --- The same of the stale markers.
+  mut prune_stale: string
 end
 
 local type Hints = importer.Hints
@@ -271,6 +276,8 @@ local type Hints = importer.Hints
 -- WITHOUT ROWID primary key), so `NOT IN` meets no NULL.
 importer.prune_references =
   "DELETE FROM typed_refs WHERE key NOT IN (SELECT +key FROM compiled)"
+importer.prune_stale =
+  "DELETE FROM stale_marks WHERE key NOT IN (SELECT +key FROM compiled)"
 
 --- The derivation, the parse and the extractors, generators and parser they call: the roots of
 --- [`importer.analyzer_modules`] ([`internal.build.code_walk`]'s `analyzer_roots`). "The analyzer" in these names is that
@@ -519,7 +526,7 @@ local function forget_stale_receivers(db: Database): boolean, string
   if recorded ~= nil and recorded:text(1) == identity then
     return true, ""
   end
-  for _, statement in ipairs({ "DELETE FROM compiled", "DELETE FROM typed_refs" }) do
+  for _, statement in ipairs({ "DELETE FROM compiled", "DELETE FROM typed_refs", "DELETE FROM stale_marks" }) do
     local ok, trouble = db:exec(statement)
     if not ok then
       return false, tostring(trouble)
@@ -1555,7 +1562,7 @@ local function fan_out(c: Compiling, cache: Cache, shared: importer.Shared)
         if made == nil then say(m, make_trouble) else say(m) end
         if made == nil or made.refused then return nil end
         return { lua = made.lua, bytecode = made.bytecode, references = made.references,
-          fact_wraps = made.fact_wraps, parameter_checks = made.parameter_checks }
+          fact_wraps = made.fact_wraps, parameter_checks = made.parameter_checks, stale = made.stale }
       end, function()
         for _, one in ipairs(heard()) do
           local path = assert(one[2])
@@ -1700,7 +1707,7 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
     fact_wraps, parameter_checks = elsewhere.fact_wraps, elsewhere.parameter_checks
     result.cached = result.cached + 1
     result.shared = result.shared + 1
-    local kept_refs, refs_trouble = plans.keep_references(db, key, elsewhere.references)
+    local kept_refs, refs_trouble = plans.keep_found(db, key, elsewhere.references, elsewhere.stale)
     if not kept_refs then
       return false, m.file .. ": " .. refs_trouble
     end
@@ -1728,7 +1735,7 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
       -- A copy of this process made it: the build has written the module, as if it had made it here.
       require("internal.build.pipeline").took(m, assert(reading.built))
       made_generated = { lua = taken.lua, bytecode = taken.bytecode, references = taken.references, refused = false,
-        fact_wraps = taken.fact_wraps, parameter_checks = taken.parameter_checks }
+        fact_wraps = taken.fact_wraps, parameter_checks = taken.parameter_checks, stale = taken.stale }
     else
       made_generated, generate_trouble = require("internal.build.pipeline").generate(m, assert(reading.built), checks, judged, hints)
     end
@@ -1755,8 +1762,8 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
       refused = generated.refused
       fact_wraps, parameter_checks = generated.fact_wraps, generated.parameter_checks
       result.compiled = result.compiled + 1
-      local kept_refs, refs_trouble = plans.keep_references(db, key,
-        generated.references)
+      local kept_refs, refs_trouble = plans.keep_found(db, key,
+        generated.references, generated.stale)
       if not kept_refs then
         return false, m.file .. ": " .. refs_trouble
       end
@@ -1765,7 +1772,7 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
       if shared ~= nil and not refused then
         shared.keep(m, standing.own, { lua = generated.lua, bytecode = generated.bytecode,
           references = generated.references, fact_wraps = generated.fact_wraps,
-          parameter_checks = generated.parameter_checks })
+          parameter_checks = generated.parameter_checks, stale = generated.stale })
       end
     end
   end
@@ -1897,11 +1904,13 @@ local function compile_all(c: Compiling): boolean, string
     return false, tostring(prune_trouble)
   end
   -- Run whether or not the prune above dropped anything: a run that
-  -- failed between a compile's [`plans.keep_references`] and its `remember`
+  -- failed between a compile's [`plans.keep_found`] and its `remember`
   -- commits the uses without the compile (cmd.cosmic.dispatch closes the
   -- handle, keeping what the run did), and only this sweeps them.
-  local done, done_why = db:exec(importer.prune_references)
-  if not done then return false, tostring(done_why) end
+  for _, statement in ipairs({ importer.prune_references, importer.prune_stale }) do
+    local done, done_why = db:exec(statement)
+    if not done then return false, tostring(done_why) end
+  end
   return true, ""
 end
 

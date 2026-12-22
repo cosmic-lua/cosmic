@@ -64,6 +64,7 @@ local sys = require("cosmic.sys")
 local type importer = require("internal.build.importer")
 local type SyntaxReceivers = require("internal.build.syntax_receivers")
 local shared_sqlite = require("internal.build.shared_sqlite")
+local type Markers = require("internal.build.markers")
 local fanout = require("internal.build.compile_fanout")
 local plural = require("internal.build.plural")
 local Proc = require("cosmic.proc")
@@ -84,6 +85,7 @@ local record shared_compiles
     references: {SyntaxReceivers.Reference}
     fact_wraps: integer
     parameter_checks: integer
+    stale: {Markers.Spot}
   end
 
   --- What a parse is shared under: the analyzer that made it, the
@@ -165,11 +167,17 @@ local schema <const> = cache_formats.compiles
 
 --- The record-field uses, a line each: module, member and line, by tabs, led for a checked compile by the line `#checks`
 --- and the counts of the fact wraps and of the parameter checks it wrote. The line is part of what the row's digest is
---- of; a row without it is a compile of 0 checks.
-local function packed(references: {SyntaxReceivers.Reference}, fact_wraps: integer, parameter_checks: integer): string
+--- of; a row without it is a compile of 0 checks. A line `#stale` for each stale marker comes next: stage, code, line and
+--- count, without the file, which a compile's key holds.
+local function packed(references: {SyntaxReceivers.Reference}, fact_wraps: integer, parameter_checks: integer,
+                      stale: {Markers.Spot}): string
   local out: mut {string} = {}
   if fact_wraps > 0 or parameter_checks > 0 then
     out[1] = "#checks\t" .. tostring(fact_wraps) .. "\t" .. tostring(parameter_checks) .. "\n"
+  end
+  for _, spot in ipairs(stale) do
+    out[#out + 1] = "#stale\t" .. spot.stage .. "\t" .. spot.code .. "\t" .. tostring(spot.line) .. "\t" ..
+      tostring(spot.count) .. "\n"
   end
   for _, r in ipairs(references) do
     out[#out + 1] = r.module .. "\t" .. r.member .. "\t" .. tostring(r.line) .. "\n"
@@ -183,12 +191,23 @@ local function checks_of(refs: string): integer, integer
   return math.tointeger(tonumber(wraps_text or "0")) or 0, math.tointeger(tonumber(checks_text or "0")) or 0
 end
 
---- `packed` undone: nil for what `packed` never writes.
+--- The stale markers of the module read from `file` that `packed` wrote in `refs`.
+local function stale_of(refs: string, file: string): {Markers.Spot}
+  local out: mut {Markers.Spot} = {}
+  for stage, code, line, count in refs:gmatch("#stale\t([^\t\n]*)\t([^\t\n]*)\t(%d+)\t(%d+)\n") do
+    out[#out + 1] = { file = file, stage = stage, code = code, line = math.tointeger(tonumber(line)) or 0,
+      count = math.tointeger(tonumber(count)) or 0 }
+  end
+  return out
+end
+
+--- The uses `packed` wrote: nil for what `packed` never writes.
 local function unpacked(refs: string): {SyntaxReceivers.Reference}?
   local out: mut {SyntaxReceivers.Reference} = {}
-  local rest = refs:gsub("^#checks\t%d+\t%d+\n", "", 1):gsub("([^\t\n]*)\t([^\t\n]*)\t(%d+)\n", function(module: string,
-                                                                                                         member: string,
-                                                                                                         line: string): string
+  local uses = refs:gsub("^#checks\t%d+\t%d+\n", "", 1):gsub("#stale\t[^\t\n]*\t[^\t\n]*\t%d+\t%d+\n", "")
+  local rest = uses:gsub("([^\t\n]*)\t([^\t\n]*)\t(%d+)\n", function(module: string,
+                                                                     member: string,
+                                                                     line: string): string
     table.insert(out, { module = module, member = member,
       line = math.tointeger(tonumber(line)) or 0 })
     return ""
@@ -338,12 +357,12 @@ local function text_at(row: Sqlite.Row, index: integer): string?
   return nil
 end
 
---- The compile kept under the shared `key`, or nil, and why when the
+--- The compile kept under the shared `key`, of the module read from `file`, or nil, and why when the
 --- cache could not be read. A row that does not decode to what its digest
 --- says -- damaged, or written by something else -- is a miss, and is
 --- deleted, so a compile made here takes its place.
-function shared_compiles.look(cache: shared_compiles.Cache,
-                              key: string): importer.Shared.Compile?, string
+function shared_compiles.look(cache: shared_compiles.Cache, key: string,
+                              file: string): importer.Shared.Compile?, string
   local rows, trouble = cache.db:rows(
     "SELECT lua, bytecode, refs, digest FROM " .. compiled .. " WHERE key = ?1", { text(key) })
   if rows == nil then return nil, tostring(trouble) end
@@ -377,7 +396,7 @@ function shared_compiles.look(cache: shared_compiles.Cache,
     return nil, ""
   end
   return { lua = lua_text, bytecode = bytecode_text, references = references, fact_wraps = fact_wraps,
-    parameter_checks = parameter_checks }, ""
+    parameter_checks = parameter_checks, stale = stale_of(refs_text, file) }, ""
 end
 
 --- Whether a compile is kept under the shared `key`, its row not read:
@@ -609,7 +628,7 @@ function shared_compiles.settle(cache: shared_compiles.Cache, owed: shared_compi
   if not begun then return false, tostring(begin_trouble) end
   local function steps(): boolean, string
     for _, kept in ipairs(owed.kept) do
-      local refs = packed(kept.references, kept.fact_wraps, kept.parameter_checks)
+      local refs = packed(kept.references, kept.fact_wraps, kept.parameter_checks, kept.stale)
       local ok, trouble = db:run(
         "INSERT OR IGNORE INTO " .. compiled .. " (key, lua, bytecode, refs, digest, size, " ..
           "used_ns) VALUES (?1, deflate(?2), deflate(?3), deflate(?4), ?5, 0, ?6)",
@@ -717,7 +736,8 @@ local function fan(due: {importer.Module}, own_tree: boolean,
       local made = make(m, rest)
       if made ~= nil then
         kept[#kept + 1] = { key = key_of(m), lua = made.lua, bytecode = made.bytecode,
-          references = made.references, fact_wraps = made.fact_wraps, parameter_checks = made.parameter_checks }
+          references = made.references, fact_wraps = made.fact_wraps, parameter_checks = made.parameter_checks,
+          stale = made.stale }
       end
     end
     assert(shared_compiles.settle(cache, { kept = kept, used = {} }, Clock.now_ns(), unbounded))
@@ -741,7 +761,7 @@ local function fan(due: {importer.Module}, own_tree: boolean,
       local copy = copy_of[m.path]
       local cache = if copy ~= nil then opened[copy] else nil end
       if cache == nil then return nil end
-      local found, _ = shared_compiles.look(cache, key_of(m))
+      local found, _ = shared_compiles.look(cache, key_of(m), m.file)
       return found
     end,
     close = function()
@@ -896,7 +916,7 @@ function shared_compiles.for_build(environment?: {string:string}): importer.Shar
       local held = open.cache
       if held == nil then return nil end
       local key = shared_compiles.key(assert(m.key), own_tree, m.generated)
-      local found, look_trouble = shared_compiles.look(held, key)
+      local found, look_trouble = shared_compiles.look(held, key, m.file)
       if found == nil then
         if look_trouble ~= "" then drop(look_trouble) end
         return nil
@@ -916,7 +936,7 @@ function shared_compiles.for_build(environment?: {string:string}): importer.Shar
       table.insert(owed.kept, {
         key = shared_compiles.key(assert(m.key), own_tree, m.generated),
         lua = made.lua, bytecode = made.bytecode, references = made.references,
-        fact_wraps = made.fact_wraps, parameter_checks = made.parameter_checks,
+        fact_wraps = made.fact_wraps, parameter_checks = made.parameter_checks, stale = made.stale,
       })
     end,
     analyzers = function(hashes: {string}): {string}
