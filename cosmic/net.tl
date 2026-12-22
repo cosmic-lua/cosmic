@@ -680,7 +680,8 @@ local record Net
     --- run, with where each listens -- a port the kernel chose for one
     --- at port 0 included -- in the order of `listeners` and then of
     --- `clear`, and the server, to stop it by: once `tls` has first
-    --- loaded too. It may spawn tasks of its own there, which
+    --- loaded too, and not where it was stopped before. It may spawn
+    --- tasks of its own there, which
     --- [`Net.serve`] waits for too. What it raises, [`Net.serve`] raises,
     --- having closed every listener.
     on_ready?: function(addresses: {Address}, server: Server)
@@ -1770,7 +1771,8 @@ local class Serving
   mut watcher?: Poll.Task
   --- Waits for `waiter` to end, then runs [`on_stop`].
   mut stopper?: Poll.Task
-  --- Waits out the grace while the server drains.
+  --- Waits out the grace while the server drains, then the last of the
+  --- renewer.
   mut grace?: Poll.Task
   --- Loads the certificates of `spec.tls` where none are, then renews
   --- them.
@@ -2143,7 +2145,7 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   local on_listen = spec.on_listen
   if on_listen ~= nil then on_listen(addresses, server) end
   if certs ~= nil then
-    -- The first load waits in this task, which `stop` cancels: `clear`
+    -- The first load waits in a task of its own, which `stop` cancels: `clear`
     -- serves meanwhile, so an ACME check reaches it, and a signal ends
     -- the wait.
     s.loading = certs:config() == nil
@@ -2169,12 +2171,21 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
     end)
   end
   resume_accepting(s)
-  -- Not for the load's task to end: a source that takes no notice of its
-  -- cancel would hold back the drain, and its grace.
+  -- This does not join the load's task: a source that takes no notice of
+  -- its cancel would hold back the drain, and its grace.
   while s.loading and not s.stopping do local _, _ = s.loaded:wait() end
-  if on_ready ~= nil and not s.loading then on_ready(addresses, server) end
+  if on_ready ~= nil and not s.loading and not s.stopping then on_ready(addresses, server) end
   local _, _ = waiter:join()
   drain(s)
+  local renewer = s.renewer
+  if renewer ~= nil and not s.hurried then
+    -- A guard the source holds, as a child it runs does, closed after the
+    -- server's would deliver the signal again. The next signal ends the
+    -- wait, as it does the grace.
+    local ending = Poll.spawn(function() local _, _ = renewer:join() end)
+    s.grace = ending
+    local _, _ = ending:join()
+  end
   watcher:cancel()
   -- Released where a signal stopped the server, which has acted on it;
   -- closed otherwise, so one caught in a drain that `stop` began is

@@ -955,3 +955,15 @@ local function test_a_read_keeps_the_timeout_set_before_it_however_long_its_task
     assert(conn:shutdown("write"))
   end)
 end
+
+--- A server stopped as it listens is never said to be ready.
+local function test_a_server_stopped_in_on_listen_is_never_ready()
+  local ready = false
+  assert(Net.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    serve = function(_conn: Net.Conn) end,
+    on_listen = function(_a: {Net.Address}, server: Net.Server) server:stop() end,
+    on_ready = function(_a: {Net.Address}, _s: Net.Server) ready = true end,
+  })
+  assert(not ready)
+end

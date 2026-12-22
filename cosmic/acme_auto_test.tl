@@ -442,6 +442,26 @@ local function test_a_signal_during_the_first_load_with_no_clear_listener_is_a_c
   a_signal_during_the_first_load_is_a_clean_stop({})
 end
 
+--- A source that holds a signal guard of its own, as one that runs a
+--- child does, and closes it only after the server has drained: the signal
+--- that stopped the server is not delivered again, which would end this
+--- process.
+local function test_a_signal_during_a_load_that_guards_signals_is_not_delivered_again()
+  local closed = false
+  local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
+    local inner = assert(Signal.guard())
+    assert(sys.kill(sys.getpid(), sys.SIGTERM))
+    local _, _ = Clock.sleep(Clock.seconds(30))
+    Poll.shielded(function() assert(Clock.sleep(Clock.ms(20))) end)
+    assert(inner:close())
+    closed = true
+    return nil, "the source gave up"
+  end)
+  assert(Net.serve{ listeners = { Net.tcp("127.0.0.1", 0) }, tls = certs, serve = function(_conn: Net.Conn)
+  end })
+  assert(closed)
+end
+
 --- Closed as its task ends: whether it has.
 local class Ended
   mut ended: boolean
