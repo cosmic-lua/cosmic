@@ -4695,8 +4695,6 @@ function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (Pt
   local holding <close>: PtyHolder = { master = made.master, slave = made.slave, keep = false, keep_slave = false }
   if rows ~= nil and columns ~= nil then
     local sized, size_why = sys.setwinsize(made.master, rows, columns)
-    -- TODO: test this branch once the checked core has a fault point that
-    -- makes TIOCSWINSZ fail on a fresh master, or a platform refuses it.
     if not sized then return nil, Failure.new("child: pty size: " .. size_why) end
   end
   -- Darwin's start opens the slave by name to make it the controlling

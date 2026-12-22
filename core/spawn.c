@@ -565,10 +565,13 @@ static pid_t start_child (struct spawn_plan *plan, int *error) {
 #if defined(__linux__)
 /* An unveiled child's init and program, each this process's own child
  * (core/sandbox_root.c's `start_unveiled`), until the init is reaped: `program` is -1 once the
- * program has been, and `init` once the init has. */
+ * program has been, and `init` once the init has. `abandoned` is a start
+ * that failed with the program alive past [`REAP_NS`]: its caller got no
+ * pid to wait for, so [`end_sandbox_inits`] reaps the program too. */
 struct sandbox_pair {
   pid_t init;
   pid_t program;
+  bool abandoned;
 };
 
 /* Every such pair this process has not seen the end of, in `pairs`,
@@ -665,10 +668,13 @@ static void end_sandbox_init (size_t at) {
 }
 
 /* Reaps, without waiting, every init whose program is gone and that a
- * second was not enough for ([`end_sandbox_init`]). */
+ * second was not enough for ([`end_sandbox_init`]), after its program
+ * where the start that made it was abandoned. */
 static void end_sandbox_inits (void) {
   for (size_t at = 0; at < pair_count;) {
     int ignored;
+    if (pairs[at].abandoned && pairs[at].program > 0 &&
+        waitpid(pairs[at].program, &ignored, WNOHANG) != 0) pairs[at].program = -1;
     if (pairs[at].program < 0 && waitpid(pairs[at].init, &ignored, WNOHANG) != 0) {
       forget_pair(at);
     } else {
@@ -2473,9 +2479,12 @@ COSMIC_SYSCALL(spawn, 1) {
   /* A child that gives root up shares this process's memory while its
    * ids change, which makes that memory dumpable or not as the kernel
    * and the child set it (core/sandbox_root.c's `start_program`): whatever it was here, it is
-   * put back once the child has exec'd. */
+   * put back once the child has exec'd. 2, which only the kernel sets
+   * (fs.suid_dumpable), is put back as 0: no process may set 2, and 1 would
+   * let more trace this one than before. */
 #if defined(__linux__)
   int dumpable = o.dropping ? prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) : -1;
+  if (dumpable == 2) dumpable = 0;
 #endif
   pid_t pid = start_child(&plan, &fork_error);
   /* The child has its own copy of the ruleset's descriptor from its
@@ -2493,10 +2502,16 @@ COSMIC_SYSCALL(spawn, 1) {
     else if (current != credential_dumpable &&
              prctl(PR_SET_DUMPABLE, credential_dumpable, 0, 0, 0) != 0) restore_error = errno;
   }
-  /* TODO: check namespace-drop restoration too, with cleanup retaining
-   * ownership of its intermediate child, init and program on failure. */
-  if ((dumpable == 0 || dumpable == 1) && prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) != dumpable)
-    prctl(PR_SET_DUMPABLE, dumpable, 0, 0, 0);
+  /* The checked core's fault point "restore_dumpable" stands for a kernel
+   * that refuses to put it back, in any start, so that a test with no
+   * user to give a child reaches what ends one. */
+  if (COSMIC_FAULT("restore_dumpable")) {
+    restore_error = EPERM;
+  } else if (dumpable >= 0) {
+    int current = prctl(PR_GET_DUMPABLE, 0, 0, 0, 0);
+    if (current < 0) restore_error = errno;
+    else if (current != dumpable && prctl(PR_SET_DUMPABLE, dumpable, 0, 0, 0) != 0) restore_error = errno;
+  }
 #endif
   close(status_write);
   if (given != envp) free(given);
@@ -2508,14 +2523,27 @@ COSMIC_SYSCALL(spawn, 1) {
 #if defined(__linux__)
   if (restore_error != 0) {
     /* Exec may already have succeeded. Keep ownership until the child
-     * and its owned group are ended, even though no pid is returned. */
-    if (pid > 0) {
+     * and its owned group are ended, even though no pid is returned. An
+     * unveiled child has ended by itself; what it started ends with its
+     * init, recorded for [`end_sandbox_inits`] where that outlasts
+     * [`REAP_NS`]. */
+    if (o.unveiling) {
+      if (pid > 0) cosmic_reap(pid);
+      if (init > 0 && !end_sandbox(init, program, monotonic_ns() + REAP_NS) && sandbox_room())
+        pairs[pair_count++] = (struct sandbox_pair){ init, program, true };
+      if (root_dir[0] != '\0') rmdir(root_dir);
+    } else if (pid > 0) {
       if (process_group) kill(-pid, SIGKILL);
       kill(pid, SIGKILL);
       cosmic_reap(pid);
     }
+    if (told_in[0] != '\0') (void)unlink(told_in);
     close(status_read);
-    return cosmic_fail(L, restore_error);
+    /* Named, so that it is not read as the program's own refusal. */
+    lua_pushnil(L);
+    lua_pushfstring(L, "this process's dumpable flag could not be put back: %s", cosmic_errno_describe(restore_error, NULL));
+    lua_pushinteger(L, restore_error);
+    return 3;
   }
 #endif
   if (pid < 0) {
@@ -2541,7 +2569,7 @@ COSMIC_SYSCALL(spawn, 1) {
     bool room = init > 0 && !COSMIC_FAULT("spawn_pair_room") &&
                 (pair_count < pair_room || sandbox_room());
     if (room) {
-      pairs[pair_count++] = (struct sandbox_pair){ init, program };
+      pairs[pair_count++] = (struct sandbox_pair){ init, program, false };
       if (program < 0) end_sandbox_init(pair_count - 1);
     } else if (init > 0) {
       (void)end_sandbox(init, program, monotonic_ns() + REAP_NS);

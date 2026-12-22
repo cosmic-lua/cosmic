@@ -79,6 +79,9 @@ local record testing
   --- a start by root of a user namespace not the host's the map of its
   --- root, as the kernel does once it gave CAP_SETFCAP up, so the child's
   --- user stays unmapped and its start fails (core/sandbox_root.c).
+  --- "TIOCSWINSZ" fails a [`sys.setwinsize`] (EIO), and "restore_dumpable"
+  --- a start as this process is made dumpable, or not, again (EPERM,
+  --- core/spawn.c).
   fail_at: function(point?: string, skip?: integer): boolean
 
   --- The most bytes the Lua allocator and the core's own C heap
