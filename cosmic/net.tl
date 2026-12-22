@@ -478,10 +478,14 @@ local record Net
   --- while it was asked; a connect the file's bits refuse fails
   --- "Permission denied", and a file that is no socket file, a symlink
   --- included, which is never followed, "Not a socket" (ENOTSOCK).
-  --- Each file is left alone. One starter at a time: a listener bound
-  --- but not yet listening reads as stale, so two that replace one name
-  --- at once can take it from each other, and the one that lost fails
-  --- "Address in use" once it reads its file back. A process that may
+  --- Each file is left alone. Of two that replace one name at once, one
+  --- listens and the other finds it there: each holds a lock (`flock`) on
+  --- the directory from its look at the file until it listens, waiting up
+  --- to 5 seconds for another's. A directory this process may not read,
+  --- or one whose lock another program keeps past that, is not held:
+  --- there two starters at once can take the name from each other, as a
+  --- listener bound but not yet listening reads as stale, and one that
+  --- finds its file gone fails "Address in use". A process that may
   --- write the directory can put a socket file of its own at the name
   --- between the last check and the remove, and so lose it; it could
   --- remove the file any time. On macOS a connect to a server whose
@@ -1101,6 +1105,34 @@ local function taken_hint(errno: integer, replace: boolean): string
   return " (a file is there: stale = \"replace\" takes the name of a socket file no server listens at)"
 end
 
+--- How long a listener that replaces a stale socket file waits for
+--- another that is at it in the same directory, in milliseconds: far past
+--- what a bind and a listen take, and short enough that a program that
+--- keeps the lock for itself, as any that may read /tmp could, only
+--- delays a start.
+local REPLACE_WAIT_MS <const> = 5000
+
+--- A directory's lock ([`sys.flock`]), let go as it closes.
+local class DirectoryLock
+  --- -1 where the directory is not held.
+  fd: integer
+
+  function __close(self)
+    if self.fd >= 0 then local _, _ = sys.close(self.fd) end
+  end
+end
+
+--- Holds the directory of the socket file at `path` against another
+--- that would replace a file there, or not, where it may not be read or
+--- its lock is not had in time.
+local function directory_lock(path: string): DirectoryLock
+  -- With the "/.", what is no directory is refused, not opened.
+  local fd, _ = sys.open(Fs.dirname(path) .. "/.", sys.O_RDONLY)
+  if fd == nil then return { fd = -1 } end
+  local _, _ = sys.flock(fd, "exclusive", REPLACE_WAIT_MS)
+  return { fd = fd }
+end
+
 --- What [`Net.listen`] opens, with its descriptor, or why not, with
 --- the errno of the system call that failed; it raises at `level` above
 --- its caller.
@@ -1115,6 +1147,8 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
   if field ~= "" then error("net: " .. field .. " must be " .. wanted, level + 1) end
   local keepalive = keepalive_seconds(opts.keepalive_ns, "keepalive_ns", level + 1)
   local replace = opts.stale == "replace"
+  local _held <close>: DirectoryLock = if replace and address.kind == "unix" then directory_lock(assert(address.path))
+    else { fd = -1 } end
   local socket, trouble, errno = raw.listen(address, backlog, opts.mode, replace)
   if socket == nil then
     local hint = if address.kind == "unix" then taken_hint(errno, replace) else "" end
