@@ -10,6 +10,7 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local shared = require("cmd.cosmic.tailnet_run")
+local pipe = require("internal.build.sandbox_connect")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" }, profiles = { "system" } }
@@ -91,6 +92,71 @@ local function test_run_gives_the_program_a_proxy_of_its_own(tmp: string)
     local gone, _ = Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = WAIT })
     assert(gone == nil, "the proxy ends with the program")
   end)
+end
+
+--- `connect` in a `run` goes through the run's proxy, and ssh is given a
+--- configuration that has it do so; git and rsync by their variables.
+local function test_run_gives_ssh_a_way_in(tmp: string)
+  Net.with_loopback(greet, function(far: integer)
+    local dial = function(host: string, _: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+      if host ~= "hub" then return nil, Failure.new("refused") end
+      return Net.connect(Net.tcp("127.0.0.1", far), { timeout_ns = timeout_ns })
+    end
+    local out = tmp .. "/out"
+    -- A stand-in for ssh: it tells what it was given.
+    assert(Fs.write(tmp .. "/ssh", "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" .. out .. ".args'; cat \"$2\" > '" .. out ..
+        ".config'; env > '" .. out .. ".new'; mv '" .. out .. ".new' '" .. out .. "'; while [ ! -e '" .. out ..
+        ".done' ]; do sleep 0.05; done\n", 448))
+    local said: mut {string} = {}
+    local err = function(line: string) said[#said + 1] = line end
+    local running = Poll.spawn(function()
+      local _ = shared.launch(dial, { tmp .. "/ssh", "-v", "hub" }, err)
+    end)
+    local env = written(out)
+    local config, rest = assert(Fs.read(out .. ".args", 4096)):match("^%-F\n([^\n]*)\n(.*)$")
+    assert(rest == "-v\nhub\n", rest)
+    assert(env:find("GIT_SSH_COMMAND=ssh -F " .. config! .. "\n", 1, true) ~= nil, env)
+    assert(env:find("RSYNC_RSH=ssh -F " .. config! .. "\n", 1, true) ~= nil, env)
+    local text = assert(Fs.read(out .. ".config", 4096))
+    assert(text:find("^Include ~/.ssh/config\nInclude /etc/ssh/ssh_config\nMatch all\n  ProxyCommand /.* tailscale connect %%h %%p\n$") ~= nil, text)
+    local inside = env:match("COSMIC_TAILSCALE_RUN=([^\n]*)")!
+    local got = ""
+    assert(Env.with("COSMIC_TAILSCALE_RUN", inside, function()
+      assert(shared.inside())
+      local io: pipe.Io = {
+        getenv = function(_: string): string? return nil end,
+        err = function(_: string) end,
+        finish = function(): boolean, string return true, "" end,
+        read = function(): string?, string return "", "" end,
+        write = function(data: string): boolean, string
+          got = got .. data
+          return true, ""
+        end,
+      }
+      local status = shared.connect(nil, "hub", 22, err, io)
+      assert(status == 0 and got == "hello\n", tostring(status) .. got .. table.concat(said, "; "))
+      assert(shared.connect(nil, "nowhere", 22, err, io) == 1)
+    end))
+    assert(Fs.write(out .. ".done", ""))
+    assert(running:join(WAIT))
+    assert(Fs.stat(config!) == nil, "the configuration ends with the program")
+  end)
+end
+
+--- What the user set for ssh is left alone.
+local function test_ssh_the_user_named()
+  local env: mut {string: string} = { GIT_SSH_COMMAND = "mine", RSYNC_RSH = "mine" }
+  local argv = shared.with_ssh({ "/usr/bin/git", "fetch" }, env, "/c")
+  assert(table.concat(argv, " ") == "/usr/bin/git fetch")
+  assert(env["GIT_SSH_COMMAND"] == "mine" and env["RSYNC_RSH"] == "mine")
+  local other: mut {string: string} = { GIT_SSH = "/mine" }
+  local scp = shared.with_ssh({ "/usr/bin/scp", "-F", "/own", "a", "hub:" }, other, "/c")
+  assert(table.concat(scp, " ") == "/usr/bin/scp -F /c -F /own a hub:", "ssh takes the last")
+  assert(other["GIT_SSH_COMMAND"] == nil and other["RSYNC_RSH"] == "ssh -F /c")
+  local spaced: mut {string: string} = {}
+  local _ = shared.with_ssh({ "/usr/bin/git" }, spaced, "/a b")
+  assert(spaced["GIT_SSH_COMMAND"] == "ssh -F '/a b'")
+  assert(shared.ssh_config("/a b/50%/it's"):find("ProxyCommand '/a b/50%%/it'\\''s' tailscale connect %h %p\n", 1, true) ~= nil)
 end
 
 --- A stand-in for a node, which joins at once, or where `slow` never.
