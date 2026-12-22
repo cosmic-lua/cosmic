@@ -289,3 +289,45 @@ local function test_a_body_edit_moves_the_compile_key_of_its_module_alone()
   local _, typed2 = keys_with(m1("2", "number"))
   assert(typed2.key ~= first2.key, "a signature edit left the compile key of a module that requires it")
 end
+
+--- What moves the keys of the module at `file` of a tree of `texts` when `edit` changes the tree, by name; the keys made from what
+--- changed are those made of everything on both sides.
+local function moved(name: string, texts: {string: string}, edit: function(root: string)): boolean, boolean
+  local root = assert(Fs.mkdtemp("cosmic-dependency-keys-moved-"))
+  for path, text in pairs(texts) do
+    assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
+    assert(Fs.write(root .. "/" .. path, text))
+  end
+  local function keys_now(): plans.Keys
+    local handle = assert(work.open(root))
+    assert(work.stage(handle, { own = false }))
+    assert(importer.derive(handle))
+    local modules = assert(plans.collect(handle.db))
+    local keys = assert(assert(plans.dependency_keys(handle.db, modules, "moved-test"))[name])
+    local full = assert(assert(plans.full_keys(handle.db, modules, "moved-test"))[name])
+    work.close(handle)
+    assert(keys.key == full.key and keys.graph == full.graph, "the kept keys are not the keys made of everything")
+    return keys
+  end
+  local before = keys_now()
+  edit(root)
+  local after = keys_now()
+  return after.key ~= before.key, after.graph ~= before.graph
+end
+
+--- A template's stage reads a module that its source does not require: an edit of that module, one added and one gone move
+--- the compile's key.
+local function test_a_stage_of_a_template_moves_the_compile_key_with_the_module_it_names()
+  local m = "local record M\nend\nfunction M.f(s: string): string\n  return s\nend\nreturn M\n"
+  local user = "local Template = require(\"cosmic.template\")\nlocal function f(b: string): string\n" ..
+    "  return Template.text(\"{{.b | m.f}}\", { b = b })\nend\nreturn f\n"
+  local function writes(text: string): function(root: string)
+    return function(root: string) assert(Fs.write(root .. "/m.tl", text)) end
+  end
+  assert(moved("u", { ["m.tl"] = m, ["u.tl"] = user }, writes((m:gsub("s: string", "s: integer")))), "the function's type")
+  assert(not moved("u", { ["m.tl"] = m, ["u.tl"] = user }, writes((m:gsub("return s\n", "return s .. s\n")))), "its body")
+  assert(moved("u", { ["u.tl"] = user }, writes(m)), "the module added")
+  assert(moved("u", { ["m.tl"] = m, ["u.tl"] = user }, function(root: string)
+    assert(Fs.remove(root .. "/m.tl"))
+  end), "the module gone")
+end

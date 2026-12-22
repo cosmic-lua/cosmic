@@ -838,6 +838,35 @@ local function test_a_build_asked_for_again_is_the_one_before_only_while_nothing
   assert(#gone.modules == 1, "a file gone was served")
 end
 
+--- Compiles a tree of `texts`, which is accepted, and again with `text` as its `file`: the reason it is then refused.
+local function refused_after(name: string, texts: {string: string}, file: string, text: string): string
+  local root = assert(write_fixture(name, texts))
+  assert(importer_fixture.compile_fixture(root))
+  assert(Fs.write(root .. "/" .. file, text))
+  local result, warm = importer_fixture.compile_fixture(root)
+  assert(result == nil, "a warm compile kept what a cold one refuses")
+  local left: mut {string: string} = {}
+  for path, held in pairs(texts) do
+    left[path] = held
+  end
+  left[file] = text
+  local fresh = assert(write_fixture(name .. "-cold", left))
+  local _, cold = importer_fixture.compile_fixture(fresh)
+  assert(warm == cold, "warm: " .. warm .. "\ncold: " .. cold)
+  return warm
+end
+
+--- A stage of a template written in a call names a function by its import path, which the source need not require.
+local function test_a_stage_whose_function_changed_type_is_compiled_again()
+  local m = "local record M\nend\nfunction M.f(s: string): string\n  return s\nend\nreturn M\n"
+  local why = refused_after("stage-of-a-template", {
+    ["m.tl"] = m,
+    ["user.tl"] = "local Template = require(\"cosmic.template\")\nlocal function show(b: string): string\n" ..
+      "  return Template.text(\"{{.b | m.f}}\", { b = b })\nend\nreturn show\n",
+  }, "m.tl", (m:gsub("s: string%): string\n  return s", "n: integer): string\n  return tostring(n)")))
+  assert(why:find("user.tl", 1, true) ~= nil and why:find("not_assignable", 1, true) ~= nil, why)
+end
+
 --- Mutually recursive declaration types are valid input to the checker. A
 --- cache key closes over the graph without rejecting that cycle itself.
 local function test_declaration_dependency_keys_allow_cycles()

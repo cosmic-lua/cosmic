@@ -10,7 +10,7 @@
 --- written.
 ---
 --- A module is lexed, parsed and scoped when first asked for, lowered ([`lang.declarations`]) after what it requires
---- (a cycle is lowered in the order it is met: the provider declares the other side first) and checked
+--- (modules that require one another are lowered together, in the order of their names, whichever is asked for) and checked
 --- ([`lang.check`]) on request. Each [`Driver.Outcome`] carries the errors of every stage and the warnings
 --- ([`lang.warnings`]), each in source order, and the type of every node the checker typed, by the id of the node:
 --- the report that [`internal.build.syntax_receivers`], [`internal.build.syntax_shape_specs`] and [`internal.build.syntax_contracts`] read. A module that is not checked (a library, a stub, a binding) is lowered and has no body errors.
@@ -787,16 +787,32 @@ function Driver.new(options: Driver.Options): Driver.Build
     end
   end
 
-  local function lower_entry(entry: Entry)
-    if entry.lowered then
+  --- Lowers those of `group`, modules that require one another, that are not lowered yet.
+  local function lower_group(group: {Entry})
+    local left: mut {Entry} = {}
+    local inputs: mut {Declarations.Input} = {}
+    for _, entry in ipairs(group) do
+      if not entry.lowered then
+        entry.lowered = true
+        left[#left + 1] = entry
+        inputs[#inputs + 1] = entry.input
+      end
+    end
+    if #left == 0 then
       return
     end
-    entry.lowered = true
     local started = Clock.monotonic_ns()
-    entry.result.lowered = build.program:lower(entry.input)
+    local lowered = build.program:lower_circle(inputs)
     timing.lower = timing.lower + Clock.monotonic_ns() - started
-    timing.lowerings = timing.lowerings + 1
-    alias_all(entry)
+    timing.lowerings = timing.lowerings + #left
+    for i, entry in ipairs(left) do
+      entry.result.lowered = lowered[i]
+      alias_all(entry)
+    end
+  end
+
+  local function lower_entry(entry: Entry)
+    lower_group({ entry })
   end
 
   --- Makes `program` provide the modules a `require` names from the entries.
@@ -1197,25 +1213,54 @@ function Driver.new(options: Driver.Options): Driver.Build
 
   build.lower = function(_self: Driver.Build, names: {string})
     start()
-    local state: mut {Entry: boolean} = {}
-    local order: mut {Entry} = {}
-    local function visit(name: string)
+    -- The modules in groups that require one another (Tarjan's strongly connected components), each after those it
+    -- requires. A group is lowered in the order of its names, so that its types do not depend on which was asked for.
+    local place: mut {Entry: integer} = {}
+    local grouped: mut {Entry: boolean} = {}
+    local stack: mut {Entry} = {}
+    local groups: mut {{Entry}} = {}
+    local count = 0
+    --- The least place of the stack that the module `name` leads back to; nil where it is in a group, or is no module.
+    local function visit(name: string): integer?
       local entry = prepare(name)
-      if entry == nil or state[entry] == true or entry.closed then
-        return
+      if entry == nil or grouped[entry] == true or entry.closed then
+        return nil
       end
-      state[entry] = true
+      local met = place[entry]
+      if met ~= nil then
+        return met
+      end
+      count = count + 1
+      local own = count
+      local low = own
+      place[entry] = own
+      stack[#stack + 1] = entry
       for _, r in ipairs(entry.result.chunk.requires) do
-        visit(r.module)
+        low = math.min(low, visit(r.module) or low)
       end
-      order[#order + 1] = entry
+      if low == own then
+        local group: mut {Entry} = {}
+        local member: Entry
+        repeat
+          member = assert(table.remove(stack))
+          group[#group + 1] = member
+          grouped[member] = true
+        until member == entry
+        table.sort(group, function(a: Entry, b: Entry): boolean
+          return a.result.module < b.result.module
+        end)
+        groups[#groups + 1] = group
+      end
+      return low
     end
     for _, name in ipairs(names) do
-      visit(name)
+      local _ = visit(name)
     end
-    for _, entry in ipairs(order) do
-      lower_entry(entry)
-      entry.closed = true
+    for _, group in ipairs(groups) do
+      lower_group(group)
+      for _, entry in ipairs(group) do
+        entry.closed = true
+      end
     end
   end
 

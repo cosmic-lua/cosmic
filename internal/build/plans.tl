@@ -403,8 +403,12 @@ end
 --- [`graph_of`] joins them, with their digest, and the nodes it leads to.
 local record Fragment
   text: string
+  --- Of `text` and `staged`.
   digest: string
   children: {string}
+  --- The modules there are that a stage of a template of the source names ([`ShapeKey.reads`]): its compile reads them,
+  --- required or not, and no graph holds that it does.
+  staged: {string}
 end
 
 --- `a < b` over bytes, which orders strings as `table.sort` does with none.
@@ -449,8 +453,15 @@ local function fragments_in(known: Graph):
         end
       end
     end
+    local staged: mut {string} = {}
+    for name in (("\n" .. (dependency.reads or "")):match("\ns\t([^\n]*)") or ""):gmatch("[^\t]+") do
+      local child, child_trouble = known.resolve(name, name)
+      if child == nil and child_trouble ~= "" then return nil, child_trouble end
+      if child ~= nil then staged[#staged + 1] = name end
+    end
     local text_of = table.concat(sorted(lines), "\n\0\n")
-    local fragment: Fragment = { text = text_of, digest = Hash.hex_sha256(text_of), children = children }
+    local read = if #staged > 0 then text_of .. "\n\0\nstaged\n" .. table.concat(staged, "\n") else text_of end
+    local fragment: Fragment = { text = text_of, digest = Hash.hex_sha256(read), children = children, staged = staged }
     made[slot] = fragment
     return fragment, ""
   end
@@ -547,8 +558,10 @@ local function fast_keys(db: Database, modules: {Module}, tool: string): {string
       local fragment, _ = fragment_of(slot)
       if fragment == nil then return nil end
       made[slot] = fragment
-      for _, child in ipairs(fragment.children) do
-        if made[child] == nil then pending[#pending + 1] = child end
+      for _, list in ipairs({ fragment.children, fragment.staged }) do
+        for _, child in ipairs(list) do
+          if made[child] == nil then pending[#pending + 1] = child end
+        end
       end
     end
   end
@@ -567,10 +580,12 @@ local function fast_keys(db: Database, modules: {Module}, tool: string): {string
     local leading: mut {string:mut {string}} = {}
     local queue: mut {string} = {}
     for slot, fragment in pairs(made) do
-      for _, child in ipairs(fragment.children) do
-        local list = leading[child] or {}
-        leading[child] = list
-        list[#list + 1] = slot
+      for _, children in ipairs({ fragment.children, fragment.staged }) do
+        for _, child in ipairs(children) do
+          local list = leading[child] or {}
+          leading[child] = list
+          list[#list + 1] = slot
+        end
       end
       if digests[slot] ~= fragment.digest then
         affected[slot] = true

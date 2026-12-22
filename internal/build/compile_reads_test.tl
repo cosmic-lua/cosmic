@@ -297,40 +297,51 @@ local function test_a_template_module_bound_in_a_body_and_at_the_top_tells_which
   end
 end
 
---- Declaration files may require one another, and which is lowered first follows the order of the requires that reach them.
-local function test_the_order_of_requires_is_held_where_they_reach_a_circle()
+--- Modules that require one another are lowered together, in the order of their names: which they are is read with any part of
+--- one, though the part names none of them, and the order in which another requires them is not.
+local function test_the_modules_of_a_circle_are_held_and_not_the_order_into_it()
   local function b(first: string, last: string): string
     return "local type " .. first:upper() .. " = require(\"" .. first .. "\")\nlocal type " .. last:upper() .. " = require(\"" .. last ..
       "\")\nlocal record B\n  a: A.T\n  c: C.T\nend\nreturn B\n"
   end
-  local function texts(back: string): {string: string}
+  local c = "local record C\n  type T = string\nend\nreturn C\n"
+  local back = "local type A = require(\"a\")\n"
+  local function texts(of_c: string): {string: string}
     return {
       a = "local type C = require(\"c\")\nlocal record A\n  type T = integer\n  c?: C.T\nend\nreturn A\n",
-      c = back .. "local record C\n  type T = string\nend\nreturn C\n", b = b("a", "c"),
-      user = "local B = require(\"b\")\nreturn B.a\n",
+      c = of_c, b = b("a", "c"), user = "local B = require(\"b\")\nreturn B.a\n",
     }
   end
-  assert(changes(texts("local type A = require(\"a\")\n"), "b", b("c", "a")), "a circle")
-  assert(not changes(texts(""), "b", b("c", "a")), "no circle")
+  assert(not changes(texts(back .. c), "b", b("c", "a")), "the order into a circle")
+  assert(not changes(texts(c), "b", b("c", "a")), "the order into no circle")
+  assert(changes(texts(back .. c), "c", c), "a circle undone")
+  assert(changes(texts(c), "c", back .. c), "a circle made")
 end
 
---- A module on the way to such a circle orders it though nothing reads a part of that module.
-local function test_the_order_into_a_circle_is_held_through_modules_none_reads()
-  local function z(first: string, last: string): string
-    return "local type " .. first:upper() .. " = require(\"" .. first .. "\")\nlocal type " .. last:upper() .. " = require(\"" .. last ..
-      "\")\nlocal record Z\n  type n = integer\n  mc: C.S\n  ma: A.S\nend\nreturn Z\n"
+--- A stage of a template written in a call is a call of the function it names, by the import path the source need not require.
+local function test_the_function_of_a_template_s_stage_is_read()
+  for _, slot in ipairs({ "{{.b | lib.make}}", "{{.b | cosmic.string.upper |lib.make 2}}", "{{if .b}}{{- .b |\n lib.make -}}{{end}}" }) do
+    local user = "local Template = require(\"cosmic.template\")\nlocal function f(b: string): string\n  return Template.text([[" .. slot ..
+      "]], { b = b })\nend\nreturn f\n"
+    assert(moves(user, "lib", "make(): Point", "make(n?: integer): Point"), slot)
+    assert(moves(user, "lib", "x: integer", "x: number"), "what the function's type leads to, by " .. slot)
+    assert(not moves(user, "lib", "other(): boolean", "other(): boolean?"), "a function it does not name, by " .. slot)
   end
-  local function texts(back: string): mut {string: string}
-    return {
-      a = "local type C = require(\"c\")\nlocal record A\n  type T = C.S\n  type S = integer\nend\nreturn A\n",
-      c = back .. "local record C\n  type T = integer\n  type S = integer\nend\nreturn C\n", z = z("c", "a"),
-      y = "local type Z = require(\"z\")\nlocal record Y\n  type n = integer\n  k: Z.n\nend\nreturn Y\n",
-      b = "local type Y = require(\"y\")\nlocal type A = require(\"a\")\nlocal record B\n  a: A.T\n  k: Y.n\nend\nreturn B\n",
-      user = "local B = require(\"b\")\nreturn B.a\n",
-    }
+end
+
+--- A stage leads to its module as a `require` does: it may close a circle, and is held where the source is read whole.
+local function test_a_stage_of_a_template_leads_to_its_module()
+  local function c(slot: string): string
+    return "local Template = require(\"cosmic.template\")\nlocal record C\n  type T = integer\nend\nfunction C.f(b: string): string\n" ..
+      "  return Template.text(\"" .. slot .. "\", { b = b })\nend\nreturn C\n"
   end
-  assert(changes(texts("local type A = require(\"a\")\n"), "z", z("a", "c")), "a circle")
-  assert(not changes(texts(""), "z", z("a", "c")), "no circle")
+  local texts: {string: string} = { a = "local C = require(\"c\")\nlocal record A\n  x: C.T\nend\nreturn A\n", c = c("{{.b}}"),
+    user = "local A = require(\"a\")\nreturn A.x\n" }
+  assert(changes(texts, "c", c("{{.b | a.f}}")), "a circle closed by a stage")
+  assert(not changes(texts, "c", c("{{.b | d.f}}")), "a stage that closes none")
+  local m = "local record M\nend\nfunction M.f(s: string): string return s end\nreturn M\n"
+  local odd: {string: string} = { m = m, user = "local _ = require(\"o d\")\n" .. c("{{.b | m.f}}") }
+  assert(changes(odd, "m", (m:gsub("s: string", "s: integer"))), "beside a require of a name with a space")
 end
 
 --- A name no use follows: the compile is refused where there is no such module.
