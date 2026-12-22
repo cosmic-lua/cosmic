@@ -43,7 +43,8 @@
 ---   is closed, with the commit that holds it.
 ---
 --- A pull request that conflicts with main is put off too, with a comment
---- naming the files. One that conflicts only with another in the
+--- naming the files, and so is one that met a bump of the harness's epoch
+--- on main and kept either side's value. One that conflicts only with another in the
 --- train waits for the next train.
 ---
 --- Each pull request holds one comment of the trains', edited as it joins a
@@ -481,6 +482,35 @@ local function workflow_in(c: Train.Context, from: string, to: string): string
   return ""
 end
 
+--- The file that holds the test harness's epoch, and its line of the epoch: a count and a token.
+local EPOCH_FILE <const> = "internal/build/harness_epoch.tl"
+local EPOCH_LINE <const> = 'harness_epoch%.epoch = "%d+%-(%x+)"'
+
+--- Why `tree`, main with the change from `base` to `head`, may stand on verdicts no run of it earned, "" where it
+--- does not. A change that bumped the epoch, and met main's own bump of it, must draw a third token and retire
+--- main's: under either side's token stand the verdicts that side earned without the other's change.
+local function epoch_kept(c: Train.Context, base: string, head: string, tree: string): string
+  local bumps = git(c, { "log", "--no-merges", "--format=", "--patch", "--unified=0", base .. ".." .. head, "--", EPOCH_FILE })
+  if bumps:find("\n%+" .. EPOCH_LINE) == nil then return "" end
+  local mains = git(c, { "show", MAIN .. ":" .. EPOCH_FILE })
+  local current = assert(mains:match(EPOCH_LINE), "main's " .. EPOCH_FILE .. " holds no epoch")
+  local bumped = false
+  for token in bumps:gmatch("\n%+" .. EPOCH_LINE) do
+    -- One main holds, or held, came with a change that landed already.
+    if token ~= current and mains:find('\n  "' .. token .. '",', 1, true) == nil then
+      bumped = true
+    end
+  end
+  if not bumped then return "" end
+  local merged = git(c, { "show", tree .. ":" .. EPOCH_FILE })
+  if merged:match(EPOCH_LINE) ~= current and merged:find('\n  "' .. current .. '",', 1, true) ~= nil then
+    return ""
+  end
+  return "This branch bumped `epoch` in " .. EPOCH_FILE .. ", and so did main, and the merge kept one side's value. Tests " ..
+    "would stand on verdicts earned without the other's change. Keep neither: set `epoch` to its bare count and run " ..
+    "`bin/cosmic test internal/build/harness_epoch_test.tl`, which prints both lines to paste."
+end
+
 --- Why `members` may not land as they were tested, "" where they may.
 local function changed(c: Train.Context, members: {Member}): string
   for _, member in ipairs(members) do
@@ -712,8 +742,14 @@ local function board_or_raise(c: Train.Context, pull: PullItem, share: TrainSuit
     put_off(c, pull, "This branch conflicts with main, in:" .. quoted(files))
     return "off"
   end
-  if merged.output:gsub("%s+$", "") == git(c, { "rev-parse", MAIN .. "^{tree}" }) then
+  local tree = merged.output:gsub("%s+$", "")
+  if tree == git(c, { "rev-parse", MAIN .. "^{tree}" }) then
     put_off(c, pull, "This branch changes nothing main does not hold already.")
+    return "off"
+  end
+  local kept = epoch_kept(c, base, head, tree)
+  if kept ~= "" then
+    put_off(c, pull, kept)
     return "off"
   end
   -- A conflict with the train, or nothing left to add to it, is another's

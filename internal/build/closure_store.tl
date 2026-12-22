@@ -312,21 +312,31 @@ end
 
 --- What says the projection at `whole` is the file a kept basis was made
 --- of, and this code the code that made it: the file's size, inode,
---- modification and change times, and the digest of this module's
---- bytecode. Nil where there is nothing to say it by, and nil too while
---- the file is younger than two seconds: a write inside the tick of the
---- clock that stamped it would leave all of these as they were, so a
---- basis is kept only of a file already older than that. `now_ns` is
+--- modification and change times, the signature its writer recorded in it
+--- ([`internal.build.writer`]'s `projected`), and the digest of this module's
+--- bytecode. Nil where there is nothing to say it by, and nil too for a
+--- file with no signature while it is younger than two seconds: a write
+--- inside the tick of the clock that stamped it would leave the rest as
+--- they were. The writer moves each projection into place whole, so one of
+--- other rows has another signature, and the basis read by the run that
+--- wrote it is kept for the next. `now_ns` is
 --- the time its age is held against, the clock's where nil.
 local function memo_token(whole: string, pure?: boolean, now_ns?: integer): string?
   local st, _ = sys.stat(whole)
   if st == nil then return nil end
   local written = st.mtime * 1000000000 + st.mtime_ns
   local changed = st.ctime * 1000000000 + st.ctime_ns
-  if (now_ns or Clock.now_ns()) - math.max(written, changed) < 2000000000 then return nil end
+  local db, _ = Sqlite.open(whole)
+  if db == nil then return nil end
+  local row, _ = db:one("SELECT value FROM meta WHERE key = 'projected'")
+  local _, _ = db:close()
+  local signature = if row ~= nil then row:as_text(1) or "" else "" end
+  if signature == "" and (now_ns or Clock.now_ns()) - math.max(written, changed) < 2000000000 then
+    return nil
+  end
   local code, _ = Store.bytecode("internal.build.closure_store")
   if code == nil then return nil end
-  return table.concat({ if pure == true then "basis-memo-4-pure" else "basis-memo-4" end, Hash.hex_sha256(code), st.size, st.ino, st.dev, written, changed }, " ")
+  return table.concat({ if pure == true then "basis-memo-5-pure" else "basis-memo-5" end, Hash.hex_sha256(code), st.size, st.ino, st.dev, written, changed, signature }, " ")
 end
 
 --- Where a read of a kept basis is, and the basis it made.

@@ -33,6 +33,29 @@ local function test_a_bench_round_keeps_each_arm_by_its_binary(tmp: string)
   local _, _ = db:close()
 end
 
+-- A round's files are narrowed to those the benches asked for load, and are all of them where it does not say.
+local function test_a_rounds_files_are_those_its_benches_load(tmp: string)
+  local binary = tmp .. "/cosmic"
+  assert(Fs.write(binary, "bytes"))
+  local db = assert(results.open(results.path(tmp)))
+  local id = assert(results.keep_bench(db, { started_ns = 1, timing = TIMING,
+    arms = { { name = "this", path = binary, samples = {} } },
+    files = { ["a.tl"] = "aa", ["b.tl"] = "bb", ["both.tl"] = "cc" },
+    loads = { ["a_test.tl"] = { "a.tl", "both.tl" }, ["b_test.tl"] = { "b.tl", "both.tl" } } }))
+  local function named(benches?: {string}): string
+    local paths: mut {string} = {}
+    for path in pairs(assert(results.bench_files(db, id, benches))) do
+      paths[#paths + 1] = path
+    end
+    table.sort(paths)
+    return table.concat(paths, " ")
+  end
+  assert(named() == "a.tl b.tl both.tl", named())
+  assert(named({ "a_test.tl:bench_x", "a_test.tl:bench_y" }) == "a.tl both.tl", named({ "a_test.tl:bench_x" }))
+  assert(named({ "a_test.tl:bench_x", "c_test.tl:bench_z" }) == "a.tl b.tl both.tl")
+  local _, _ = db:close()
+end
+
 -- A round is kept whole or not at all: a second round of the same start keeps nothing.
 local function test_a_round_that_cannot_be_kept_keeps_nothing(tmp: string)
   local binary = tmp .. "/cosmic"

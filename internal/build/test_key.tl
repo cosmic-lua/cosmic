@@ -2681,7 +2681,7 @@ end
 --- verdict is kept only under the digest of what it was given; a store
 --- this checkout has or writes whose bytes differ from what the shared
 --- verdicts keep of its address is an error of the run (`mismatched`),
---- and so is one sampled each run that writes none ([`verify_sample`]).
+--- and so is one sampled each run that runs a test and writes none ([`verify_sample`]).
 --- Nil and why where it could not be written.
 local function address_digest(rec: Recording, address: string, names: {string},
                               base: boolean, own?: string): string?, string
@@ -3570,13 +3570,15 @@ function test_key.keep(rec: Recording, job: Job, judged: Judged, elapsed: intege
   if #waiting >= waiting_most then test_key.keep_waiting(rec) end
 end
 
---- Ends the keying of a run: writes one store again to hold it to the
---- digest the run keyed its tests by ([`verify_sample`]), takes out the
+--- Ends the keying of a run: where it `runs` a test, writes one store
+--- again to hold it to the digest the run keyed its tests by
+--- ([`verify_sample`]; a run whose tests all stand gives no worker a
+--- store, and the next that runs one checks), takes out the
 --- database the stores were extracted with, and lets each key look at its
 --- inputs again, since a verdict is kept only under a key its inputs still
 --- reach once its test has run.
-function test_key.close_keying(rec: Recording)
-  verify_sample(rec)
+function test_key.close_keying(rec: Recording, runs: boolean)
+  if runs then verify_sample(rec) end
   drop_extraction(rec)
   declared_key.thaw(digests_of(rec))
 end
