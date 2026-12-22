@@ -1055,6 +1055,18 @@ local function keepalive_seconds(ns: integer?, field: string, level: integer): i
   return (ns + SECOND_NS - 1) // SECOND_NS
 end
 
+--- How long one wait for a connect lasts on macOS, whose poll now and then
+--- does not wake for a connect that was refused, and finds it so only as
+--- it looks again.
+local LOOK_AGAIN_NS <const> = Clock.ms(100)
+
+--- The wait for a connect to end that has `left` (nil for no limit):
+--- shorter on macOS ([`LOOK_AGAIN_NS`]).
+local function connect_wait(left: integer?): integer?
+  if assert(sys.uname()).sysname ~= "Darwin" then return left end
+  return if left == nil then LOOK_AGAIN_NS else math.min(left, LOOK_AGAIN_NS) end
+end
+
 --- A socket connected to `address`, waiting at most `timeout_ns` through
 --- [`Poll.writable`]: in a task of [`Poll.run`], through the run; anywhere
 --- else, holding the thread until a signal the innermost
@@ -1068,8 +1080,14 @@ local function connection(address: Net.Address, timeout_ns: integer?, keepalive:
     local set, why, number = raw.keepalive(socket:fd(), keepalive)
     if not set then return { trouble = why, errno = number } end
   end
-  local ready, why = Poll.writable(socket:fd(), timeout_ns)
-  if not ready then return { trouble = why.message, errno = 0 } end
+  local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+  while true do
+    local ready, why = Poll.writable(socket:fd(), connect_wait(Clock.left(deadline)))
+    if ready then break end
+    if why.kind ~= "timeout" or Clock.left(deadline) == 0 then
+      return { trouble = why.message, errno = 0 }
+    end
+  end
   local made, refused, number = raw.connected(socket:fd())
   if not made then return { trouble = refused, errno = number } end
   held.socket = nil
@@ -1529,10 +1547,10 @@ local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns
       for _, socket in ipairs(racing.sockets) do
         fds[#fds + 1], masks[#masks + 1] = socket:fd(), sys.POLLOUT
       end
-      local had, why = Poll.wait_any(fds, masks, wait)
+      local had, why = Poll.wait_any(fds, masks, connect_wait(wait))
       if had == nil then
-        -- A wait that ran out with time left was the attempt delay's;
-        -- the loop starts the next attempt or finds the deadline passed.
+        -- A wait that ran out with time left was the attempt delay's, or
+        -- short of it to look again; the loop starts the next attempt or finds the deadline passed.
         if why.kind ~= "timeout" then return { trouble = why.message, kind = why.kind } end
       else
         -- The first started that was made wins; every one that failed is
