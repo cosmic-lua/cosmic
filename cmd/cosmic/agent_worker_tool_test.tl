@@ -310,6 +310,35 @@ local function test_an_answer_that_came_as_a_stop_check_held_the_thread_is_taken
   worker_close(w)
 end
 
+--- A snippet whose call was still served at its time ran past it, though it answers at once when the call ends.
+local function test_a_snippet_whose_call_ends_past_its_time_ran_past_it()
+  local w = set_of_worker()
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  assert(assert(worker_run(w, "return 1\n", { cwd = dir, seconds = 60 }))["value"] == 1)
+  local serving, asking, held = false, false, false
+  local answer, why = worker_run(w, "local _, _ = pcall(require(\"cosmic.agent.host\").history, \"SELECT 1\")\nreturn 7\n",
+    { cwd = dir, seconds = 2, serve = function(_: string, _: Json.Value, budget: Worker.Budget): (Json.Value) | (nil, Failure)
+      serving = true
+      while true do
+        asking = true
+        local over = budget.over()
+        asking = false
+        if over or not Clock.sleep(Clock.ms(1)) then break end
+      end
+      return nil, Failure.new("stopped at the time limit")
+    end, stopped = function(): boolean
+      -- One check, not the call's own, holds the thread past the snippet's time, so the call ends in the last look for
+      -- an answer.
+      if serving and not asking and not held then
+        held = true
+        local _, _ = sys.nanosleep(Clock.ms(2500))
+      end
+      return false
+    end })
+  assert(answer == nil and tostring(why):find("ran past 2 seconds", 1, true) ~= nil, tostring(why))
+  worker_close(w)
+end
+
 --- A snippet that prints without end runs to its timeout, the worker read as it writes.
 local function test_a_snippet_that_prints_without_end_runs_to_its_timeout()
   local w = set_of_worker()
