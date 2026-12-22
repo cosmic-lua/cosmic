@@ -488,28 +488,32 @@ local function members_of(c: Train.Context, sha: string): {Member}?
   return members
 end
 
---- The heads of `number` main holds, each with the commit that brought it, newest first. None that
---- main reverted since: it holds the change no more, and a merge with that commit would take it out of the branch.
+--- The heads of `number` that landed, each with the commit that brought it to main, newest first.
 local function landed_heads(c: Train.Context, number: integer): {Member}
   local found: mut {Member} = {}
   local line = "Landed-from: #" .. tostring(number) .. " at "
   for commit in git(c, { "log", "--format=%H", "--fixed-strings", "--grep=" .. line, MAIN }):gmatch("%x+") do
     local member = named_by(git(c, { "log", "-1", "--format=%B", commit }), commit)
-    if member ~= nil and member.number == number and
-        git(c, { "log", "--format=%H", "--fixed-strings", "--grep=This reverts commit " .. commit, commit .. ".." .. MAIN }) == "" then
-      found[#found + 1] = member
-    end
+    if member ~= nil and member.number == number then found[#found + 1] = member end
   end
   return found
 end
 
+--- Whether main reverted `commit` since: it holds the change no more, and a merge with that commit would take it out
+--- of a branch that holds it.
+local function reverted(c: Train.Context, commit: string): boolean
+  return git(c, { "log", "--format=%H", "--fixed-strings", "--grep=This reverts commit " .. commit, commit .. ".." .. MAIN }) ~= ""
+end
+
 --- What the branch at `head` of `number` adds to `base`, as `git log` takes it: without what landed with an older
---- head, unless there is nothing else.
+--- head, unless there is nothing else. One that main reverted counts where the branch does not hold main's commit of
+--- it, as then the branch brings it anew.
 local function own_range(c: Train.Context, number: integer, base: string, head: string): {string}
   local whole = base .. ".." .. head
   local range: mut {string} = { whole }
   for _, member in ipairs(landed_heads(c, number)) do
-    if c.git({ "merge-base", "--is-ancestor", member.head, head }).ok then
+    if c.git({ "merge-base", "--is-ancestor", member.head, head }).ok and
+        (c.git({ "merge-base", "--is-ancestor", member.commit, head }).ok or not reverted(c, member.commit)) then
       range[#range + 1] = "^" .. member.head
     end
   end
@@ -562,20 +566,24 @@ local function close_landed(c: Train.Context, pulls: {PullItem}): {PullItem}
   for _, pull in ipairs(pulls) do
     local commit: string? = nil
     local older: Member? = nil
-    local all = landed_heads(c, pull.number)
+    local all: mut {Member} = {}
+    for _, member in ipairs(landed_heads(c, pull.number)) do
+      if not reverted(c, member.commit) then all[#all + 1] = member end
+    end
     for _, member in ipairs(all) do
       if member.head == pull.head.sha then commit = member.commit end
     end
+    local boards = commit == nil
     local repo = pull.head.repo
     if commit == nil and #all > 0 and repo ~= nil and repo.full_name == c.repository and pull.locked ~= true then
-      c.git({ "fetch", "--no-tags", "origin", pull.head.sha })
+      -- Where git cannot tell, the next step does.
+      boards = c.git({ "fetch", "--no-tags", "origin", pull.head.sha }).ok
       for _, member in ipairs(all) do
-        if older == nil and c.git({ "merge-base", "--is-ancestor", member.head, pull.head.sha }).ok then
+        if boards and older == nil and c.git({ "merge-base", "--is-ancestor", member.head, pull.head.sha }).ok then
           older = member
         end
       end
     end
-    local boards = commit == nil
     if older ~= nil and not c.git({ "merge-base", "--is-ancestor", older.commit, pull.head.sha }).ok then
       local last = older
       boards = false

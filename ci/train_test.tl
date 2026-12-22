@@ -467,6 +467,18 @@ local function test_a_push_since_does_not_stop_a_train()
   assert(told:find("holds this pull request up to aa1, as c1. What was pushed since stays open", 1, true) ~= nil, told)
 end
 
+--- A fetch that fails says nothing of the branch, so the step stops and the train stays for the next.
+local function test_a_failed_fetch_keeps_the_train()
+  local w = pushed_since()
+  w.git["fetch --no-tags origin bb1"] = "!"
+  Test.raises(function() Train.step(moving(w)) end, "git fetch --no-tags origin bb1 failed")
+  assert(at(w.ran, PUSH) == nil and #w.api == 0, table.concat(w.ran, "\n"))
+  -- Once the train landed, it keeps the pull request alone from boarding, and is tried again.
+  w.git["merge-base --is-ancestor " .. TRAIN_SHA .. " " .. MAIN] = ""
+  local said = Train.step(moving(w))
+  assert(said:find("train/run-77-1 holds 1: #2", 1, true) ~= nil and at(w.ran, CAUGHT_UP) == nil, said)
+end
+
 --- What the branch holds beyond that decides: nothing more closes it, a conflict or a refused push puts it off, a
 --- branch pushed to again is left to the next step, and so is one git fails for.
 local function test_what_was_pushed_since_may_not_merge()
@@ -507,26 +519,33 @@ local function test_what_was_pushed_since_may_not_merge()
   end
 end
 
---- One whose branch holds main's commit of its older head boards as any other, and its commit does not say again
---- what landed. One whose branch dropped that head boards as before too.
+--- One whose branch holds main's commits of its older heads boards as any other, also where main reverted one since,
+--- and its commit does not say again what landed. One whose branch dropped such a head boards as before too, and so
+--- does one that adds merges alone.
 local function test_the_rest_of_one_that_landed_boards()
-  for _, kept in ipairs({ true, false }) do
+  for _, case in ipairs({ "kept", "reverted", "dropped", "merges" }) do
     local w = world()
     open(w, { 1 })
     w.get["git/matching-refs/heads/train/run-"] = "[]"
-    w.git[landed_line(1)] = "c1\n"
+    w.git[landed_line(1)] = "c2\nc1\n"
     w.git["log -1 --format=%B c1"] = "Fix 1 (#1)\n\nLanded-from: #1 at 0a1\n"
-    w.git["merge-base --is-ancestor 0a1 aa1"] = if kept then "" else "!" end
-    w.git["merge-base --is-ancestor c1 aa1"] = ""
-    w.git[bumps_of("aa1 ^0a1")] = ""
-    w.git["log --reverse --no-merges --format=%an <%ae> base..aa1 ^0a1"] = "B <b@b>\n"
-    w.git[REVERTS] = ""
-    w.git["rev-list --count --no-merges base..aa1 ^0a1"] = "1\n"
-    w.git["log --reverse --no-merges --format=%b base..aa1 ^0a1"] = "The rest.\n"
+    w.git["log -1 --format=%B c2"] = "Fix 1 (#1)\n\nLanded-from: #1 at 0a2\n"
+    for i, head in ipairs({ "0a1", "0a2" }) do
+      w.git["merge-base --is-ancestor " .. head .. " aa1"] = if case == "dropped" then "!" else "" end
+      w.git["merge-base --is-ancestor c" .. tostring(i) .. " aa1"] = ""
+    end
+    w.git[REVERTS] = if case == "reverted" then "c3\n" else "" end
+    w.git[(REVERTS:gsub("c1", "c2"))] = ""
+    local rest <const> = "base..aa1 ^0a2 ^0a1"
+    w.git[bumps_of("aa1 ^0a2 ^0a1")] = ""
+    w.git["log --reverse --no-merges --format=%an <%ae> " .. rest] = "B <b@b>\n"
+    w.git["rev-list --count --no-merges " .. rest] = if case == "merges" then "0\n" else "1\n" end
+    w.git["log --reverse --no-merges --format=%b " .. rest] = "The rest.\n"
     local said = step(w)
-    assert(said == "train/run-77-1 holds 1: #1", said)
+    assert(said == "train/run-77-1 holds 1: #1", case .. ": " .. said)
     local made = w.ran[assert(at(w.ran, "commit --no-verify --quiet --cleanup=verbatim"))] or ""
-    assert((made:find("The rest.", 1, true) ~= nil) == kept and (made:find("--author=B ", 1, true) ~= nil) == kept, made)
+    local new = case == "kept" or case == "reverted"
+    assert((made:find("The rest.", 1, true) ~= nil) == new and (made:find("--author=B ", 1, true) ~= nil) == new, case .. ": " .. made)
   end
 end
 
@@ -538,6 +557,8 @@ local function test_one_that_main_reverted_is_not_merged()
   w.get["git/matching-refs/heads/train/run-"] = "[]"
   w.git[landed_line(1)] = "c1\n"
   w.git["log -1 --format=%B c1"] = "Fix 1 (#1)\n\nLanded-from: #1 at 0a1\n"
+  w.git["merge-base --is-ancestor 0a1 aa1"] = ""
+  w.git["merge-base --is-ancestor c1 aa1"] = "!"
   w.git[REVERTS] = "c2\n"
   local said = step(w)
   assert(said == "train/run-77-1 holds 1: #1", said)
