@@ -194,8 +194,8 @@ end
 --- Whether `file` is a doc this tree extracts runnable examples from --
 --- exactly `doc/guides/*.md`, `doc/guides/internal/*.md` and a program's
 --- own `cmd/<name>/doc/guides/*.md`, never a markdown file anywhere else in
---- the tree ([`doc/design.md`], [`doc/roadmap.md`], and [`doc/writing.md`]
---- are prose with no examples, and stay out of scope on purpose).
+--- the tree ([`doc/design.md`] and [`doc/writing.md`] are prose with no
+--- examples, and stay out of scope on purpose).
 local function is_doc_guide(file: string): boolean
   return file:match("^doc/guides/[^/]+%.md$") ~= nil or file:match("^doc/guides/internal/[^/]+%.md$") ~= nil or
     file:match("^cmd/[^/]+/doc/guides/[^/]+%.md$") ~= nil

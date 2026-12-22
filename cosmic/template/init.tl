@@ -190,8 +190,7 @@
 ---
 --- Slots in `<script>`, `<style>`, and `on...` and `style` attributes stay
 --- refused: they are what a JavaScript and a CSS escaper with a type of
---- its own would earn (doc/roadmap.md), not a gap a stopgap here would
---- close.
+--- its own would earn, not a gap a stopgap here would close.
 
 local Failure = require("cosmic.failure")
 local codegen = require("cosmic.template.codegen")
