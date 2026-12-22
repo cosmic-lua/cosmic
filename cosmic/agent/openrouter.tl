@@ -19,18 +19,30 @@
 --- conversation keeps on the message and sends back, so a reasoning
 --- model keeps its thinking across tool turns. The usage is OpenRouter's own: its `cost` (USD) is
 --- the request's cost, so any model has one. --effort goes as the
---- request's reasoning effort (xhigh and max as high). There is no
---- server-side compaction: past 100k tokens of input
---- ([`OpenRouter.COMPACT_AT`]), the model sums up the conversation by a
+--- request's reasoning effort (xhigh and max as high). An image or a
+--- sound in a tool's result goes in a user message after the results,
+--- since a message of role tool holds words.
+---
+--- There is no server-side compaction. Before a request that would read
+--- more than three fifths of the model's context, and at most 150k tokens
+--- ([`OpenRouter.compact_at`]), the model sums up the conversation by a
 --- request of its own (no tool called), the next request sends that
---- summary alone, as a user message, and its reply is kept headed by it
---- as a compaction block, as the Messages API's server keeps its own.
---- A request after one sends the summary and what came since, not what
---- came before. A model
---- whose context is smaller than that still fails with the provider's
---- own words. There is no cache warming. The cache is the provider's: OpenAI's, DeepSeek's and the
---- like cache on their own, and Anthropic's and Google's Gemini models cache
---- what is marked, so the system prompt is marked for them. Each request
+--- summary, as a user message, in place of all but the newest step (the
+--- last prompt, or the last calls and their results), and its reply is
+--- kept headed by it as a compaction block, as the Messages API's server
+--- keeps its own. A request after one sends the summary, that step and
+--- what came since. The context is read once a run from OpenRouter's list
+--- of the model's endpoints; where it cannot be (a router such as
+--- openrouter/auto has no one context), the limit is 100k tokens. A step
+--- larger than the context still fails, with the provider's own words, and
+--- so does a session gone on with whose history is.
+---
+--- There is no cache warming. The cache is the provider's: OpenAI's,
+--- DeepSeek's and the like cache on their own. Anthropic's models cache
+--- what is marked: the system prompt is, and a request asks for a mark at
+--- its end (`cache_control`), so the next reads the conversation from the
+--- cache. Google's Gemini models have the system prompt marked, and cache
+--- the rest on their own. Each request
 --- names its session (`session_id`), so OpenRouter sends a conversation
 --- to the server that holds its cache.
 
@@ -48,8 +60,16 @@ local record OpenRouter
   base_url: function(env: function(string): string?): string
   --- What signs requests, from the environment `env` reads: nil and why where it has no key.
   sign: function(env: function(string): string?): Auth.Sign?, string
-  --- Past how many tokens of input the model sums up the conversation: under the 128k context many models have.
+  --- How many tokens a request may read before the model sums up the conversation, where the model's context is not
+  --- known: under the 128k many models have.
   COMPACT_AT: integer
+  --- How many tokens a request may read before the model sums up the conversation, where it takes `context` tokens:
+  --- three fifths of them, which leaves room for a large tool result and the reply, and at most 150k, where the
+  --- Messages API compacts too; [`OpenRouter.COMPACT_AT`] where `context` is nil.
+  compact_at: function(context?: integer): integer
+  --- How many tokens `model` takes, input and output together, as the largest of its endpoints that `get` reads says
+  --- ([`Provider.context`]); nil where that cannot be told.
+  context: function(model: string, get: function(path: string): string?): integer?
   --- What a request for a summary asks the model, after the conversation.
   SUMMARY_ASK: string
   --- What comes before a summary, where a request sends it in place of what came before.
@@ -60,10 +80,42 @@ OpenRouter.COMPACT_AT = 100000
 OpenRouter.SUMMARY_ASK = "The conversation so far is about to be replaced by your summary of it, so that it can go " ..
   "on past the model's context. Write that summary now, for yourself, with no tool calls: the task and what the " ..
   "user asked for, in their words where they matter; what is done and how; the files, names, commands and " ..
-  "results that the rest of the work needs; what failed and why; what is left to do next; and the last " ..
-  "message in full, since the work goes on from it. Leave out " ..
-  "what no longer matters."
+  "results that the rest of the work needs; what failed and why; and what is left to do next. What comes after this " ..
+  "point is kept whole beside your summary. Leave out what no longer matters."
 OpenRouter.SUMMED_UP = "The conversation before this point was replaced by this summary of it:\n\n"
+
+--- The most tokens a request reads before the conversation is summed up, however many the model takes.
+local COMPACT_MOST <const> = 150000
+
+--- How many tokens a request may read before the model sums up the conversation, where it takes `context` tokens.
+function OpenRouter.compact_at(context?: integer): integer
+  if context == nil then return OpenRouter.COMPACT_AT end
+  return math.min(context * 3 // 5, COMPACT_MOST)
+end
+
+--- What follows a model's name to say how it is routed, and names no model of its own.
+local ROUTED <const>: {string: boolean} = { nitro = true, floor = true, online = true, exacto = true }
+
+--- How many tokens `model` takes, input and output together; nil where that cannot be told.
+function OpenRouter.context(model: string, get: function(path: string): string?): integer?
+  local name = model
+  local plain, variant = model:match("^(.*):([%w%-]+)$")
+  if plain ~= nil and variant ~= nil and ROUTED[variant] == true then name = plain end
+  -- A router's own context is not that of the model it picks.
+  if name:sub(1, 11) == "openrouter/" then return nil end
+  -- It goes in a path: only what a model's name is made of.
+  if name:match("^[%w%-._~]+/[%w%-._~:]+$") == nil then return nil end
+  local text = get("/models/" .. name .. "/endpoints")
+  local decoded, _ = Json.decode_object(text or "")
+  local data = Json.object_of(decoded and decoded["data"])
+  local most: integer? = nil
+  for _, item in ipairs(Json.array_of(data and data["endpoints"]) or {}) do
+    local endpoint = Json.object_of(item)
+    local takes = Json.integer_of(endpoint and endpoint["context_length"])
+    if takes ~= nil and takes > 0 and (most == nil or takes > most) then most = takes end
+  end
+  return most
+end
 
 local ROOT <const> = "https://openrouter.ai/api/v1"
 local NO_INPUT <const>: {string: Json.Value} = {}
@@ -110,14 +162,42 @@ local function result_text(content?: Json.Value): string
   return table.concat(parts, "\n")
 end
 
---- The data URL of an image block's `source` (base64 bytes and their type), or nil for any other source.
+--- The URL of an image block's `source`: a data URL of its base64 bytes, or the URL it names; nil for any other.
 local function image_url(source?: Json.Value): string?
   local given = Json.object_of(source)
   local kind, media, data = given and given["type"], given and given["media_type"], given and given["data"]
   if kind == "base64" and media is string and data is string then
     return "data:" .. media .. ";base64," .. data
   end
+  local url = given and given["url"]
+  if kind == "url" and url is string then return url end
   return nil
+end
+
+--- An image or a sound as a part of a chat message; nil for a block that is neither, or that cannot be sent.
+local function media_part(block: {string: Json.Value}): Json.Value?
+  if block["type"] == "image" then
+    local url = image_url(block["source"])
+    if url ~= nil then return { type = "image_url", image_url = { url = url } } end
+  elseif block["type"] == "input_audio" then
+    local heard = Json.object_of(block["input_audio"])
+    local data, format = heard and heard["data"], heard and heard["format"]
+    if data is string and format is string then
+      return { type = "input_audio", input_audio = { data = data, format = format } }
+    end
+  end
+  return nil
+end
+
+--- The images and sounds a tool result holds, as parts of a chat message.
+local function result_media(content?: Json.Value): {Json.Value}
+  local parts: mut {Json.Value} = {}
+  for _, item in ipairs(Json.array_of(content) or {}) do
+    local block = Json.object_of(item)
+    local part = if block ~= nil then media_part(block) else nil end
+    if part ~= nil then parts[#parts + 1] = part end
+  end
+  return parts
 end
 
 --- The conversation as chat messages.
@@ -160,22 +240,26 @@ local function chat_messages(input: Provider.Input): {Json.Value}
       for _, b in ipairs(blocks_of(message["content"])) do
         local block = Json.object_of(b)
         local kind = block and block["type"]
-        if block ~= nil and kind == "image" then
-          local url = image_url(block["source"])
-          if url ~= nil then
-            extras[#extras + 1] = { type = "image_url", image_url = { url = url } }
-          end
-        elseif block ~= nil and kind == "input_audio" then
-          local heard = Json.object_of(block["input_audio"])
-          local data, format = heard and heard["data"], heard and heard["format"]
-          if data is string and format is string then
-            extras[#extras + 1] = { type = "input_audio", input_audio = { data = data, format = format } }
-          end
+        if block ~= nil and (kind == "image" or kind == "input_audio") then
+          local part = media_part(block)
+          if part ~= nil then extras[#extras + 1] = part end
         elseif block ~= nil and kind == "tool_result" then
           local text = result_text(block["content"])
           if block["is_error"] == true then text = "Error: " .. text end
           local used = block["tool_use_id"]
-          out[#out + 1] = { role = "tool", tool_call_id = if used is string then used else "" end, content = text }
+          local call = if used is string then used else "" end
+          -- A message of role tool holds words: what else the result holds goes in the user message after the
+          -- results, each result's under the id of its call.
+          local media = result_media(block["content"])
+          if #media > 0 then
+            text = text .. (if text ~= "" then "\n" else "" end) .. "[Its images and sounds are in the user message " ..
+              "after the tool results.]"
+            extras[#extras + 1] = { type = "text", text = "From the result of tool call " .. call .. ":" }
+            for _, part in ipairs(media) do
+              extras[#extras + 1] = part
+            end
+          end
+          out[#out + 1] = { role = "tool", tool_call_id = call, content = text }
         elseif block ~= nil and kind == "text" then
           local said = block["text"]
           if said is string then words[#words + 1] = said end
@@ -264,6 +348,9 @@ local function body(input: Provider.Input): {string: Json.Value}
   -- The same key for each request of a conversation keeps it on the server that holds its cache.
   local session = input.session
   if session ~= nil then out["session_id"] = session end
+  -- Anthropic's models cache up to a mark: OpenRouter puts one on the last block, so the next request reads the
+  -- conversation so far from the cache.
+  if input.model:sub(1, 10) == "anthropic/" then out["cache_control"] = { type = "ephemeral" } end
   local fns = functions(input.tools)
   if #fns > 0 then out["tools"] = Json.array(fns) end
   return out
@@ -284,6 +371,9 @@ local function summary(input: Provider.Input): {string: Json.Value}
       session = input.session })) do
     out[k] = v
   end
+  -- No request reads on from this one, so its end is not worth a cache write; and the conversation is not read from
+  -- the cache either, as Anthropic's holds it by the effort and the tool choice, which differ here.
+  out["cache_control"] = nil
   if out["tools"] ~= nil then out["tool_choice"] = "none" end
   return out
 end
@@ -518,7 +608,8 @@ OpenRouter.provider = {
   diagnoses = false,
   reports_cost = true,
   takes_audio = true,
-  compact_at = OpenRouter.COMPACT_AT,
+  context = OpenRouter.context,
+  compact_at = OpenRouter.compact_at,
   summary = summary,
   headers = headers,
   body = body,
