@@ -207,9 +207,8 @@ local function header(source: string, destination: string, source_port: integer,
                       data: string, from: integer, to: integer): string
   local offset = (20 + #options) // 4
   local first = string.pack(">I2I2I4I4BBI2", source_port, destination_port, seq, ack, offset << 4, flags, window)
-  local sum = Packet.pseudo(source, destination, Packet.TCP, 21 + #options + to - from)
-  sum = Packet.sum(data, Packet.sum(options, Packet.sum(first, sum)), from, to)
-  return first .. string.pack(">I2I2", (~sum) & 0xffff, 0) .. options
+  local check = Packet.transport(source, destination, Packet.TCP, first .. "\0\0\0\0" .. options, data, from, to)
+  return first .. string.pack(">I2I2", check, 0) .. options
 end
 
 --- One connection's state.

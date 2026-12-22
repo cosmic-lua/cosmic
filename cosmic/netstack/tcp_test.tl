@@ -338,6 +338,24 @@ local function test_a_half_closed_connection_still_carries_the_reply()
   assert(table.concat(reply) == "answer")
 end
 
+--- A wrong host, port or timeout is an error of the caller's
+--- line, from `open` and `dial` alike.
+local function test_a_wrong_host_or_port_is_blamed_on_the_caller()
+  local stack = assert(Netstack.new({ addresses = { A4 } }))
+  local calls: {function()} = {
+    function() local _, _ = stack:open("nowhere", 80) end,
+    function() local _, _ = stack:dial("nowhere", 80) end,
+    function() local _, _ = stack:open(B4, 0) end,
+    function() local _, _ = stack:dial(B4, 65536) end,
+    function() local _, _ = stack:open(B4, 80, { timeout_ns = -1 }) end,
+    function() local _, _ = stack:dial(B4, 80, { timeout_ns = -1 }) end,
+  }
+  for i, call in ipairs(calls) do
+    local ok, err = pcall(call)
+    assert(not ok and tostring(err):find("tcp_test", 1, true) ~= nil, tostring(i) .. ": " .. tostring(err))
+  end
+end
+
 local function test_a_dial_to_a_closed_port_is_refused()
   local w = wire()
   local client = assert(w.a:open(B4, 81))
