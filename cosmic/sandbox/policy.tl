@@ -1452,25 +1452,38 @@ end
 --- (`major:minor`), the directory of that device it shows (`root`), and
 --- where (`point`); and the host paths whose files it shows besides its
 --- device's (`sources`): an overlay's lower, upper and data directories, a
---- FUSE mount's source where it names a path (bindfs), a loop device's
---- backing file. Each source is its real path where it is there to read.
+--- FUSE mount's source where it names a path (bindfs) or several apart at
+--- each `:` (a union of branches), the directory an ecryptfs or shiftfs
+--- mount shows, a loop device's backing file. Each source is its real path
+--- where it is there to read. `kind` is its file system's type, `readonly`
+--- whether this mount takes no write, and `written` those of its sources a
+--- write there changes in place: an overlay's upper directory (a file of a
+--- lower one is copied up first), and each that is no overlay's or loop
+--- device's.
 local record Mount
   id: string
   parent: string
   dev: string
   root: string
   point: string
+  kind: string
+  readonly: boolean
   sources: {string}
+  written: {string}
 end
 
 -- TODO: a source named relative to the directory it was mounted from, or
 -- renamed or removed since, is no path here, and what it shows is not told
 -- (a container's root overlay names its layers in the runtime's namespace,
 -- so failing closed on one would refuse every grant); nor are the sources
--- of ecryptfs, shiftfs, aufs (`br:`), NFS of this host, mergerfs (branches
--- joined by `:`) and fuse-overlayfs (layers not in mountinfo). Waits on a
--- way to ask the kernel which directory a mount shows (overlayfs and FUSE
--- show theirs only by name).
+-- of aufs (branches in /sys/fs/aufs), NFS of this host, and a FUSE mount
+-- whose source is no path (fuse-overlayfs, mergerfs, which shortens its
+-- branches' names); nor is a branch of a FUSE union named with its mode
+-- (`/a=RW`), a source shown by a mount that is itself a source, or a
+-- write to an overlay's upper directory where the cap names the overlay,
+-- nor a hard link of a loop mount's backing file.
+-- Waits on a way to ask the kernel which directory a mount shows
+-- (overlayfs and FUSE show theirs only by name).
 
 --- `text`, a mountinfo field, with its octal escapes (`\040` a space,
 --- `\134` a backslash, `\054` a comma in an option) read.
@@ -1516,14 +1529,33 @@ end
 --- The host paths a mount of type `kind` from `source` (mountinfo's field)
 --- of device `dev` with super options `options` shows besides its device's
 --- ([`Mount`]). A loop device, or a partition of one, is told by its
---- device number, whatever name it was mounted by.
-local function sources_of(kind: string, source: string, dev: string, options: string): {string}
+--- device number, whatever name it was mounted by. The second list is the
+--- mount's `written`.
+local function sources_of(kind: string, source: string, dev: string, options: string): ({string}, {string})
   local named: mut {string} = {}
+  local in_place = true
+  local upper: string? = nil
   if kind == "overlay" then
     named = overlay_dirs(options)
-  elseif kind == "fuse" or kind:sub(1, 5) == "fuse." then
+    in_place = false
+    local value = ("," .. options):match(",upperdir=([^,]*)")
+    if value ~= nil then
+      local real, _ = sys.realpath(mount_field(value))
+      upper = real
+    end
+  elseif kind == "ecryptfs" or kind == "shiftfs" then
     named = { mount_field(source) }
+  elseif kind == "fuse" or kind:sub(1, 5) == "fuse." then
+    -- Whole, since a name may hold a `:`, and apart at each where it starts as a path: `host:/dir` is another host's.
+    local whole = mount_field(source)
+    named = { whole }
+    if whole:sub(1, 1) == "/" and whole:find(":", 1, true) ~= nil then
+      for branch in whole:gmatch("[^:]+") do
+        named[#named + 1] = branch
+      end
+    end
   else
+    in_place = false
     local block = "/sys/dev/block/" .. dev
     local backing, _ = Fs.read(block .. "/loop/backing_file")
     if backing == nil then backing, _ = Fs.read(block .. "/../loop/backing_file") end
@@ -1536,7 +1568,7 @@ local function sources_of(kind: string, source: string, dev: string, options: st
       if real ~= nil then out[#out + 1] = real end
     end
   end
-  return out
+  return out, if in_place then out elseif upper ~= nil then { upper } else {} end
 end
 
 -- TODO: a loop device whose backing file /sys cannot tell (no /sys in this
@@ -1554,11 +1586,15 @@ local function mounts_of(): {Mount}?
   local by_id: mut {string:Mount} = {}
   local at_point: mut {string:mut {Mount}} = {}
   for line in text:gmatch("[^\n]+") do
-    local id, parent, dev, root, point = line:match("^(%S+) (%S+) (%S+) (%S+) (%S+)")
+    local id, parent, dev, root, point, flags = line:match("^(%S+) (%S+) (%S+) (%S+) (%S+) (%S+)")
     local kind, source, options = line:match(" %- (%S+) (%S+) (%S*)$")
     if id ~= nil and parent ~= nil and dev ~= nil and root ~= nil and point ~= nil then
-      local mount: Mount = { id = id, parent = parent, dev = dev, root = mount_field(root),
-        point = mount_field(point), sources = if kind ~= nil then sources_of(kind, source!, dev, options!) else {} end }
+      local sources: {string} = {}
+      local written: {string} = {}
+      if kind ~= nil then sources, written = sources_of(kind, source!, dev, options!) end
+      local readonly = ("," .. (flags or "") .. ","):find(",ro,", 1, true) ~= nil
+      local mount: Mount = { id = id, parent = parent, dev = dev, root = mount_field(root), point = mount_field(point),
+        kind = kind or "", readonly = readonly, sources = sources, written = written }
       all[#all + 1] = mount
       by_id[id] = mount
       local here: mut {Mount} = at_point[mount.point] or {}
@@ -1661,27 +1697,376 @@ local function gives_more(grant: rules.Path, cap: rules.Cap): boolean
   return false
 end
 
---- Why `grant`, a file at the real path `real` with more than one name,
---- may write a cap of `caps` (named by `named`) by another of them, or
---- nil: a file's other names cannot be told, so one that gives `w` or `c`
---- a cap on its device leaves out is refused, where it is not beneath the
---- cap by name. A directory granted that holds such a file is not judged:
---- its files are not walked.
-local function linked_file_meets_cap(grant: rules.Path, real: string, caps: {rules.Cap},
-                                     named: function(string): string): string?
-  if grant.letters:find("[wc]") == nil then return nil end
-  local st, _ = sys.stat(real)
-  if st == nil or st.kind ~= "file" or st.nlink <= 1 then return nil end
+--- A name of a file that has more than one ([`names_beneath`]): its path,
+--- the file it names (`key`, its device and inode), how many names the
+--- file has, the file system it is on (`on`: the mount's device, or the
+--- file's own where the mounts are not known), and where the name is there
+--- (`place`), which two mounts of one directory show alike.
+local record LinkedName
+  path: string
+  key: string
+  nlink: integer
+  on: string
+  place: string
+end
+
+--- A directory [`names_beneath`] could not read, the file system it is on
+--- as a name's is, and whether this process may still reach what it holds
+--- by name, or may make it readable, being its owner.
+local record Unread
+  path: string
+  on: string
+  open: boolean
+end
+
+--- What [`names_beneath`] read: the names of files that have more than
+--- one, and the directories that may hold more of them.
+local record LinkedNames
+  names: mut {LinkedName}
+  unread: mut {Unread}
+end
+
+--- File systems the kernel makes up, whose files have one name each, and
+--- which hold too many to read for nothing.
+local ONE_NAME: {string:boolean} = { proc = true, sysfs = true, cgroup = true, cgroup2 = true, devpts = true,
+  tracefs = true, debugfs = true, securityfs = true, bpf = true }
+
+--- The mount of `by_point` (each by its point) that shows the absolute
+--- path `path`, or nil.
+local function mount_at(path: string, by_point: {string:Mount}): Mount?
+  local at = path
+  while true do
+    local mount = by_point[at]
+    if mount ~= nil or at == "/" or at == "." then return mount end
+    at = Fs.dirname(at)
+  end
+end
+
+--- The mounts beneath each of `tops` (absolute paths), not at it, by the
+--- top. Each mount climbs its own path once, so many tops cost no more.
+local function mounts_beneath(tops: {string}, mounts: {Mount}): {string:mut {Mount}}
+  local out: mut {string:mut {Mount}} = {}
+  for _, top in ipairs(tops) do
+    out[top] = {}
+  end
+  for _, mount in ipairs(mounts) do
+    local at = mount.point
+    while at ~= "/" do
+      at = Fs.dirname(at)
+      local under = out[at]
+      if under ~= nil then under[#under + 1] = mount end
+    end
+  end
+  return out
+end
+
+--- The names at and beneath `root` of files with more than one, but for
+--- those at or beneath a path of `points` or `capped` (`root` itself is
+--- read), and the directories that cannot be read. No link is followed.
+--- `mount` is the mount `root` is on, or nil where the mounts are not
+--- known (macOS).
+local function names_beneath(root: string, mount: Mount?, points: {string:boolean},
+                             capped: {string:boolean}): LinkedNames
+  local out: LinkedNames = { names = {}, unread = {} }
+  local function unread(dir: string, errno: integer)
+    if errno == sys.ENOENT or errno == sys.ENOTDIR then return end
+    local st, _ = sys.lstat(dir)
+    local enters, _ = sys.access(dir, sys.X_OK)
+    local on = if mount ~= nil then mount.dev elseif st ~= nil then tostring(st.dev) else "" end
+    local open = (errno ~= sys.EACCES and errno ~= sys.EPERM) or enters or (st ~= nil and st.uid == sys.geteuid())
+    out.unread[#out.unread + 1] = { path = dir, on = on, open = open }
+  end
+  local function seen(path: string)
+    local st, _, errno = sys.lstat(path)
+    if st == nil then
+      unread(Fs.dirname(path), errno)
+      return
+    end
+    if st.kind == "dir" or st.kind == "link" or st.nlink <= 1 then return end
+    local place = path
+    if mount ~= nil then
+      place = joined(mount.root, tail_of(path, mount.point))
+    elseif place:sub(1, 21) == "/System/Volumes/Data/" then
+      -- macOS shows its data volume's directories at / too.
+      place = place:sub(21)
+    end
+    local on = if mount ~= nil then mount.dev else tostring(st.dev) end
+    local key = tostring(st.dev) .. ":" .. tostring(st.ino)
+    out.names[#out.names + 1] = { path = path, key = key, nlink = st.nlink, on = on, place = on .. " " .. place }
+  end
+  local pending: mut {string} = { root }
+  while #pending > 0 do
+    local dir = assert(table.remove(pending), "pending is not empty inside the loop")
+    local entries, _, errno = sys.readdir(dir)
+    if entries == nil then
+      if errno == sys.ENOTDIR and dir == root then
+        seen(dir)
+      else
+        unread(dir, errno)
+      end
+    else
+      for name, kind in pairs(entries) do
+        local path = joined(dir, "/" .. name)
+        if points[path] == nil and capped[path] == nil then
+          if kind == "dir" then
+            pending[#pending + 1] = path
+          elseif kind ~= "link" then
+            seen(path)
+          end
+        end
+      end
+    end
+  end
+  return out
+end
+
+--- Why a grant that writes files (`w`, which every cap leaves out) reaches
+--- a file a cap holds by another of the file's names (a hard link), or nil.
+--- `names` and `reals` are each of `grants`' paths, as named and real.
+--- `mounts` is empty where the mounts are not known (macOS), and a walk
+--- then crosses them.
+---
+--- The files beneath the caps are read first, on the file systems a grant
+--- writes: only where one has more names than the caps hold, or a
+--- directory there cannot be read, are the grants' directories read for the
+--- rest. So the common policy costs a stat of each file it caps.
+---
+--- A name made after this looks, by a program no sandbox holds, is not
+--- met; one a sandbox holds cannot link a file its own caps hold.
+local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, reals: {string}, caps: {rules.Cap},
+                                     mounts: {Mount}, named: function(string): string): string?
+  local plain: mut {string:boolean} = {}
+  for i, grant in ipairs(grants) do
+    if grant.letters:find("w", 1, true) ~= nil and names[i] == reals[i] then
+      plain[reals[i]!] = true
+    end
+  end
+  local over: mut {integer} = {}
+  local over_reals: mut {string} = {}
+  for i, grant in ipairs(grants) do
+    -- One beneath another that shows the same directory by the same name is read with it.
+    local covered = false
+    local at = names[i]!
+    while at ~= "/" and at ~= "." and names[i] == reals[i] and not covered do
+      at = Fs.dirname(at)
+      covered = plain[at] == true
+    end
+    if grant.letters:find("w", 1, true) ~= nil and not covered then
+      over[#over + 1] = i
+      over_reals[#over_reals + 1] = reals[i]!
+    end
+  end
+  if #over == 0 then return nil end
+  local by_point: mut {string:Mount} = {}
+  local points: mut {string:boolean} = {}
+  for _, mount in ipairs(mounts) do
+    by_point[mount.point] = mount
+    points[mount.point] = true
+  end
+  -- The directories each such grant writes, each with the mount it is on: its own, the mounts beneath it, and the
+  -- host's paths those write in place. The file systems they are on are the only ones that matter.
+  local under_grants = mounts_beneath(over_reals, mounts)
+  local roots: mut {mut {{path: string, mount: Mount?}}} = {}
+  local written_on: mut {string:boolean} = {}
+  for _, real in ipairs(over_reals) do
+    local own: mut {{path: string, mount: Mount?}} = {}
+    local function add(path: string, mount: Mount?)
+      if mount == nil then
+        own[#own + 1] = { path = path, mount = nil }
+        return
+      end
+      if mount.readonly or ONE_NAME[mount.kind] ~= nil then return end
+      own[#own + 1] = { path = path, mount = mount }
+      written_on[mount.dev] = true
+      for _, written in ipairs(mount.written) do
+        -- An overlay's upper directory holds the part granted at the same place.
+        local source = written
+        if mount.kind == "overlay" then
+          source = joined(written, tail_of(joined(mount.root, tail_of(path, mount.point)), "/"))
+        end
+        local source_mount = mount_at(source, by_point)
+        if source_mount ~= nil then
+          own[#own + 1] = { path = source, mount = source_mount }
+          written_on[source_mount.dev] = true
+        end
+      end
+    end
+    add(real, mount_at(real, by_point))
+    for _, mount in ipairs(under_grants[real] or {}) do
+      add(mount.point, mount)
+    end
+    roots[#roots + 1] = own
+  end
+  -- Where each cap's files are: at its own path, and where a grant shows another directory there (`from`).
+  local cap_paths: mut {string} = {}
+  local held: mut {string} = {}
   for _, cap in ipairs(caps) do
     local at = named(cap.at_most)
-    local cap_st, _ = sys.stat(at)
-    local writes = (grant.letters:find("w", 1, true) ~= nil and cap.letters:find("w", 1, true) == nil) or
-      (grant.letters:find("c", 1, true) ~= nil and cap.letters:find("c", 1, true) == nil)
-    if cap_st ~= nil and cap_st.dev == st.dev and writes and not within(real, at) then
-      return "grant \"" .. grant.path .. "\" is a file with " .. tostring(st.nlink) .. " names, and cap \"" ..
-        cap.at_most .. "\" on its device leaves out a letter that writes, which the grant gives: another of " ..
-        "its names may lie beneath the cap, which meets a grant by name; grant a file with one name, or " ..
-        "give it no letter the cap leaves out"
+    cap_paths[#cap_paths + 1] = at
+    held[#held + 1] = at
+  end
+  for i, path in ipairs(names) do
+    if reals[i] ~= path then
+      for _, at in ipairs(cap_paths) do
+        if within(at, path) then
+          held[#held + 1] = joined(reals[i]!, tail_of(at, path))
+        elseif within(path, at) then
+          held[#held + 1] = reals[i]!
+        end
+      end
+    end
+  end
+  local none: {string:boolean} = {}
+  local places: mut {string:boolean} = {}
+  local counts: mut {string:integer} = {}
+  local function count(name: LinkedName)
+    if places[name.place] == nil then
+      places[name.place] = true
+      counts[name.key] = (counts[name.key] or 0) + 1
+    end
+  end
+  local inside: mut {string:LinkedName} = {}
+  local shut_on: mut {string:Unread} = {}
+  local function read_cap(root: string, mount: Mount?)
+    if mount ~= nil and written_on[mount.dev] == nil then return end
+    local found = names_beneath(root, mount, points, none)
+    for _, name in ipairs(found.names) do
+      count(name)
+      inside[name.key] = name
+    end
+    for _, dir in ipairs(found.unread) do
+      local known = shut_on[dir.on]
+      if known == nil or (dir.open and not known.open) then shut_on[dir.on] = dir end
+    end
+  end
+  local under_caps = mounts_beneath(held, mounts)
+  local read: mut {string:boolean} = {}
+  for _, path in ipairs(held) do
+    if read[path] == nil then
+      read[path] = true
+      read_cap(path, mount_at(path, by_point))
+      for _, mount in ipairs(under_caps[path] or {}) do
+        read_cap(mount.point, mount)
+      end
+    end
+  end
+  -- The file systems another name may be on, each with a capped file that has one.
+  local outside: mut {string:LinkedName} = {}
+  for key, name in pairs(inside) do
+    if counts[key]! >= name.nlink then
+      inside[key] = nil
+    else
+      local first = outside[name.on]
+      if first == nil or name.path < first.path then outside[name.on] = name end
+    end
+  end
+  if next(outside) == nil and next(shut_on) == nil then return nil end
+  -- On a file system with a capped directory that cannot be read, the grants' other names, each with its grant.
+  local loose: mut {{name: LinkedName, grant: string}} = {}
+  for at, i in ipairs(over) do
+    local grant, path, real = grants[i]!, names[i]!, over_reals[at]!
+    -- A cap named beneath the grant holds what the grant shows there.
+    local capped: mut {string:boolean} = {}
+    for _, cap_path in ipairs(cap_paths) do
+      if within(cap_path, path) then capped[joined(real, tail_of(cap_path, path))] = true end
+    end
+    local function reach(root: string, mount: Mount?): string?
+      if mount ~= nil and outside[mount.dev] == nil and shut_on[mount.dev] == nil then
+        return nil
+      end
+      for shown in pairs(capped) do
+        if within(root, shown) then return nil end
+      end
+      local found = names_beneath(root, mount, points, capped)
+      for _, name in ipairs(found.names) do
+        local other = inside[name.key]
+        -- A name in a place a cap holds is the capped name itself, shown by another mount, which is judged as one.
+        if other ~= nil and places[name.place] == nil then
+          return "grant \"" .. grant.path .. "\" reaches " .. name.path .. ", another name of " .. other.path ..
+            ", which a cap holds with fewer letters: a cap meets a grant by name, not by file; make one of the " ..
+            "two a copy, cap " .. name.path .. " too, or give the grant no w"
+        end
+        -- A capped directory this process cannot enter meets a file granted by its own name alone: such directories
+        -- are common beneath a cap of /etc or /usr, and files of many names in any directory.
+        -- TODO: a file of such a directory with another name in a directory granted is let through; waits on a way to
+        -- read the names there, such as a start that asks a caller that may.
+        local shut = shut_on[name.on]
+        if shut ~= nil and (shut.open or name.path == real) then
+          loose[#loose + 1] = { name = name, grant = grant.path }
+        end
+      end
+      for _, dir in ipairs(found.unread) do
+        local first = outside[dir.on]
+        if dir.open and first ~= nil then
+          return "grant \"" .. grant.path .. "\" holds " .. dir.path .. ", which cannot be read, and " ..
+            first.path .. ", which a cap holds with fewer letters, has another name that may lie there: a cap " ..
+            "meets a grant by name, not by file; make the directory readable, or the capped file a copy"
+        end
+      end
+      return nil
+    end
+    for _, root in ipairs(roots[at]!) do
+      local why = reach(root.path, root.mount)
+      if why ~= nil then return why end
+    end
+  end
+  for _, each in ipairs(loose) do
+    count(each.name)
+  end
+  for _, each in ipairs(loose) do
+    local name = each.name
+    if counts[name.key]! < name.nlink then
+      return "grant \"" .. each.grant .. "\" reaches " .. name.path .. ", a file with " .. tostring(name.nlink) ..
+        " names, and a cap holds " .. shut_on[name.on]!.path .. ", which cannot be read and may hold another of " ..
+        "them: a cap meets a grant by name, not by file; grant a file with one name, or give the grant no w"
+    end
+  end
+  return nil
+end
+
+--- Why another grant that gives more than a cap reaches the directory a
+--- grant shows from elsewhere (`from`) at the cap's name or beneath it, by
+--- its own name or another mount's (`mounts`), or nil: the cap holds that
+--- directory only where the first grant shows it. A cap of the name reached
+--- that gives no more holds it there too.
+local function shown_source_meets_cap(grants: {rules.Path}, names: {string}, reals: {string}, caps: {rules.Cap},
+                                      mounts: {Mount}, named: function(string): string): string?
+  for i, path in ipairs(names) do
+    if reals[i] ~= path then
+      for _, cap in ipairs(caps) do
+        local at = named(cap.at_most)
+        local source: string? = nil
+        if within(at, path) then
+          source = joined(reals[i]!, tail_of(at, path))
+        elseif within(path, at) then
+          source = reals[i]
+        end
+        if source ~= nil then
+          local places: mut {string} = { source }
+          for _, alias in ipairs(cap_aliases(source, mounts)) do
+            places[#places + 1] = alias
+          end
+          for _, place in ipairs(places) do
+            local covered = false
+            for _, other in ipairs(caps) do
+              if within(place, named(other.at_most)) and not gives_more({ path = place, letters = other.letters }, cap) then
+                covered = true
+              end
+            end
+            for k, grant in ipairs(grants) do
+              local meets = within(place, reals[k]!) or within(reals[k]!, place)
+              -- A grant that shows it at the cap's name too is cut there, by the merge or by the cap's bind.
+              local cut = within(names[k]!, at) or
+                (within(at, names[k]!) and joined(reals[k]!, tail_of(at, names[k]!)) == place)
+              if meets and not covered and not cut and gives_more(grant, cap) then
+                return "grant \"" .. grant.path .. "\" reaches " .. place .. ", which grant \"" .. grants[i]!.path ..
+                  "\" shows where cap \"" .. cap.at_most .. "\" holds it: a cap meets a grant by name; cap " .. place ..
+                  " too, or give the grant no letter the cap leaves out"
+              end
+            end
+          end
+        end
+      end
     end
   end
   return nil
@@ -1698,11 +2083,12 @@ end
 --- takes back. So would a grant of another mount of a capped directory
 --- (a bind of it, of one above it, or of what it holds: the cap's device
 --- and directory read from /proc/self/mountinfo; or an overlay, FUSE or
---- loop mount that shows a path beneath it), or of a file with more
---- than one name that writes. Seatbelt holds grants and caps by their real
---- paths, so macOS refuses none of those but the file of many names. A
---- relative path is named beneath `base`,
---- the absolute directory the program runs in: this process's own where
+--- loop mount that shows a path beneath it), or of another name of a
+--- capped file (a hard link), itself or in a directory granted, or of the
+--- directory another grant shows at a cap's name (`from`). Seatbelt
+--- holds grants and caps by their real paths, so macOS refuses none of
+--- those but the hard link. A relative path is named beneath `base`, the
+--- absolute directory the program runs in: this process's own where
 --- it is not given.
 function rules.caps_unreached(merged: rules.Policy, base?: string): string?
   local here = base
@@ -1725,14 +2111,16 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
     end
   end
   if #caps == 0 then return nil end
-  for _, grant in ipairs(rules.paths(merged)) do
-    local real, _ = sys.realpath(named(grant.from or grant.path))
-    if real ~= nil then
-      local why = linked_file_meets_cap(grant, real, caps, named)
-      if why ~= nil then return why end
-    end
+  local grants = rules.paths(merged)
+  local names: mut {string} = {}
+  local reals: mut {string} = {}
+  for _, grant in ipairs(grants) do
+    local name = named(grant.path)
+    local found, _ = sys.realpath(named(grant.from or grant.path))
+    names[#names + 1] = name
+    reals[#reals + 1] = found or name
   end
-  if rules.on_macos() then return nil end
+  if rules.on_macos() then return linked_name_meets_cap(grants, names, reals, caps, {}, named) end
   -- A bind of the cap, of one above it or of what it holds, or a mount from a path beneath it, shows the capped
   -- files at another name, which the merge does not meet; a grant of that name, or of one above it, reaches them
   -- with its own letters, unless a cap of that name, giving no more, holds it there too. Where the mounts cannot
@@ -1741,14 +2129,6 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
   if mounts == nil then
     return "cap \"" .. caps[1]!.at_most .. "\": /proc/self/mountinfo cannot be read, so whether another mount " ..
       "shows what the cap holds at a name it does not meet cannot be told; mount /proc"
-  end
-  local grants = rules.paths(merged)
-  local names: mut {string} = {}
-  local reals: mut {string} = {}
-  for i, grant in ipairs(grants) do
-    names[i] = named(grant.path)
-    local found, _ = sys.realpath(named(grant.from or grant.path))
-    reals[i] = found or names[i]!
   end
   for _, cap in ipairs(caps) do
     local at = named(cap.at_most)
@@ -1790,7 +2170,9 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
       end
     end
   end
-  return nil
+  local shown_why = shown_source_meets_cap(grants, names, reals, caps, mounts, named)
+  if shown_why ~= nil then return shown_why end
+  return linked_name_meets_cap(grants, names, reals, caps, mounts, named)
 end
 
 --- `p` with `connect` in place of its own: what [`Child.start`] runs a
