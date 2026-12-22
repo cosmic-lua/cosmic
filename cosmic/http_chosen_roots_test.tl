@@ -143,6 +143,11 @@ local function test_a_new_connection_reads_no_roots_again()
     local ca = fixture("ca.pem")
     local function peak(roots: string): integer
       assert(Http.get(base, { timeout_ns = Clock.seconds(20), roots = roots, ca = ca }))
+      -- The server's side of that connection ends after its reply is read: freed past the mark, it would hide as many
+      -- bytes of the peak. Each sleep is a turn of the run.
+      for _ = 1, 10 do
+        assert(Clock.sleep(Clock.ms(5)))
+      end
       collectgarbage("collect")
       local _, _ = testing.heap_peak(true)
       assert(Http.get(base, { timeout_ns = Clock.seconds(20), roots = roots, ca = ca }))
@@ -150,7 +155,7 @@ local function test_a_new_connection_reads_no_roots_again()
       return most
     end
     local one, every = peak("none"), peak("mozilla")
-    -- About 150 roots read again would add hundreds of KiB; a connection's own peak is about 55 KiB.
+    -- About 150 roots read again would add hundreds of KiB; the peak of a connection's two sides is about 115 KiB.
     assert(every < one + 16384, ("a connection trusting every root peaked at %d bytes, one trusting one at %d"):format(every,
       one))
   end)
