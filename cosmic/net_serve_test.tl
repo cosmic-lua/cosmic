@@ -917,7 +917,7 @@ end
 --- by the next one, which takes nothing; a shielded one reads on.
 local function test_a_cancel_ends_a_task_whose_reads_never_wait()
   local size = 40000
-  local reads_after = 0
+  local reads, reads_at_cancel = 0, -1
   Net.with_loopback(function(conn: Net.Conn)
     assert(conn:write(("x"):rep(size)))
     assert(conn:shutdown("write"))
@@ -933,17 +933,21 @@ local function test_a_cancel_ends_a_task_whose_reads_never_wait()
           break
         end
         assert(byte ~= false, "the task read to the end")
-        reads_after = reads_after + 1
+        reads = reads + 1
       end
       Poll.shielded(function() shielded = Test.chunk(conn, 1) end)
     end)
+    -- Lets the reader begin, which then gives this task its turns.
+    while reads == 0 do assert(Clock.sleep(0)) end
+    reads_at_cancel = reads
     reader:cancel()
     assert(reader:join())
     assert(shielded == "x", shielded)
     -- What the cancelled read left is all there.
-    assert(#assert(Stream.read_all(conn)) == size - reads_after - 1)
+    assert(#assert(Stream.read_all(conn)) == size - reads - 1)
   end)
-  assert(reads_after == 0, tostring(reads_after) .. " reads after the cancel")
+  -- The read that gave way to the cancel had its byte already.
+  assert(reads <= reads_at_cancel + 1, tostring(reads - reads_at_cancel) .. " reads after the cancel")
 end
 
 --- The same of writes a peer's buffer always has room for.

@@ -26,7 +26,7 @@ local record Waits
   --- to do (a read of a socket whose bytes are here already), so a peer
   --- that never lets it wait cannot keep the others from running. It
   --- returns at once anywhere [`parks`] is false, and fails for nothing: a
-  --- cancel is the next wait's to report.
+  --- cancel is the next wait's or read's to report.
   mut give_way?: function()
   --- Whether the calling task is cancelled, outside a [`Poll.shielded`] call:
   --- asked by what may never wait, and so never fail as a wait does. One
