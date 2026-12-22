@@ -64,10 +64,10 @@ local record Poll
     --- a task killed, or one a failed run closed where it waited.
     join: function(Task, timeout_ns?: integer): (true) | (nil, Failure)
     --- Ends the task at its next wait: the wait it is in, if any, and
-    --- every one after, fail at once with a Failure of kind "cancelled" --
-    --- but for one in [`Poll.shielded`], which waits on as though the
-    --- task were not cancelled. A read of a [`Net.Conn`] fails so too where
-    --- it would not have waited. A task that has ended is left alone.
+    --- every one after, fail at once with a Failure of kind "cancelled",
+    --- and so does a read of a [`Net.Conn`] that would not have waited --
+    --- but for one in [`Poll.shielded`], which goes on as though the task
+    --- were not cancelled. A task that has ended is left alone.
     cancel: function(Task)
     --- Ends the task now, where it waits or before it starts, without
     --- resuming it: the pending `<close>` variables of its own coroutine
