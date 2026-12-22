@@ -14,17 +14,12 @@ local Relation = require("lang.relation")
 local Test = require("cosmic.test")
 local Types = require("lang.types")
 local TypesPrograms = require("lang.types_programs")
+local FuzzFixture = require("internal.build.fuzz_fixture")
 
 -- A fuzz case runs many checks: 10 s ended one in a full suite on a loaded host.
 Test.policy{ timeout = 30 }
 
-local function gen_draws(src: Fuzz.Source): string
-  local out: mut {string} = {}
-  while Fuzz.more(src, #out, 120) do
-    out[#out + 1] = tostring(src:int(0, 99))
-  end
-  return table.concat(out, " ")
-end
+local gen_draws = FuzzFixture.draws
 
 local type Type = Types.Type
 local type World = Programs.World

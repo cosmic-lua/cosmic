@@ -116,12 +116,34 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   local why = tostring(answer["error"])
   assert(answer["ok"] == false and why:find("host: write: ", 1, true) ~= nil and
       why:find("cosmic is read-only", 1, true) ~= nil and why:find("--grant cosmic:rwc", 1, true) ~= nil, shown(answer))
+  -- So does a write by Fs whose failure ends the snippet; one held for no reason told here says only its own words.
+  local by_fs = assert(Worker.run(w, "Fs.append(\"cosmic/x.tl\", \"x\")!\n", { cwd = dir, policy = p, seconds = 60 }))
+  local fs_why = tostring(by_fs["error"])
+  assert(by_fs["ok"] == false and fs_why:find("cosmic/x.tl: ", 1, true) == 1 and
+      fs_why:find("--grant cosmic:rwc", 1, true) ~= nil, shown(by_fs))
+  local told = assert(Worker.run(w, "local ok, why = Fs.append(\"cosmic/x.tl\", \"x\")\nif not ok then error(\"write: \" .. tostring(why)) end\n",
+    { cwd = dir, policy = p, seconds = 60 }))
+  assert(tostring(told["error"]):find("^run.tl:2: write: cosmic/x.tl: .*%-%-grant cosmic:rwc") ~= nil, shown(told))
+  local outside = assert(Worker.run(w, "Fs.append(\"/usr/x.tl\", \"x\")!\n", { cwd = dir, policy = p, seconds = 60 }))
+  assert(outside["ok"] == false and tostring(outside["error"]):find("--grant", 1, true) == nil, shown(outside))
+  -- What stands before the path names no other: here the place of an error of a held module.
+  local placed = assert(Worker.run(w, "error(\"cosmic/x.tl:7: /usr/x.tl: Read-only file system\", 0)\n",
+    { cwd = dir, policy = p, seconds = 60 }))
+  assert(tostring(placed["error"]):find("--grant", 1, true) == nil, shown(placed))
+  -- A read that the file's own mode refuses is not told as a held write.
+  assert(Fs.write(dir .. "/cosmic/secret", "x"))
+  assert(Fs.chmod(dir .. "/cosmic/secret", 0))
+  local read = assert(Worker.run(w, "print(Fs.read(\"cosmic/secret\")!)\n", { cwd = dir, policy = p, seconds = 60 }))
+  assert(tostring(read["error"]):find("--grant", 1, true) == nil, shown(read))
   -- Reopened by that grant, the same snippet writes.
   local open = assert(Policy.of(dir, { mode = "write", network = false,
     grants = { { path = dir .. "/cosmic", letters = "rwc" } } }))
   local wrote = assert(Worker.run(w, code, { cwd = dir, policy = open, seconds = 60 }))
   local made, _ = Fs.read(dir .. "/cosmic/x.tl")
   assert(wrote["ok"] == true and made == "x", shown(wrote))
+  -- Such an error of a path the grant reopened is not told as held.
+  local other = assert(Worker.run(w, "error(\"cosmic/x.tl: Read-only file system\")\n", { cwd = dir, policy = open, seconds = 60 }))
+  assert(other["ok"] == false and tostring(other["error"]):find("--grant", 1, true) == nil, shown(other))
   Worker.close(w)
 end
 

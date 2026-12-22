@@ -1,6 +1,6 @@
 /* simdutf compiled into the core with only base64 and UTF-8 turned on (the
- * SIMDUTF_FEATURE_* flags build.zig passes), and the C calls
- * core/simd_text.h declares. One translation unit: the amalgamation is
+ * SIMDUTF_FEATURE_* flags internal/build/vendor_libs.zig passes), and the C
+ * calls core/simd_text.h declares. One translation unit: the amalgamation is
  * included here, so its flags and this file's are the same compile. */
 
 #include "simdutf.cpp"

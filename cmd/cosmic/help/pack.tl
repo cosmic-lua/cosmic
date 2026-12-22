@@ -67,8 +67,10 @@
 ---
 --- Every row is checked before anything is written. A `cacert` or `onecrl`
 --- older than the file's own is refused. Where the versions of two CA bundles
---- have no order, pack takes the new one and says so. The bill of materials
---- records each release (`cosmic bom list <file>`).
+--- have no order, or a file names no version, pack takes the new one and says
+--- so. The bill of materials records each release (`cosmic bom list <file>`),
+--- a CA bundle that names no version by its digest, with the last version
+--- known after a `+`.
 ---
 --- It exits 0 when it printed or wrote, 5 when it cannot read the file or
 --- write the copy, or when the file does not carry a part that is asked

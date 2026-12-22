@@ -1236,6 +1236,61 @@ local function test_brief_lists_a_line_a_function(dir: string)
   assert(db:close())
 end
 
+--- The compact page of the module `query` names in `db`, in `most` bytes.
+local function compact(db: Sqlite.Handle, query: string, most: integer): string
+  local page, why = Doc.compact(view({ db }), query, most)
+  if page == nil then error(tostring(why)) end
+  if page == false then error("no compact page of " .. query) end
+  return page
+end
+
+--- A brief search lists a field a reader calls too: a generic one, an optional one and one typed by a name for a function,
+--- where the module hands it out, and a method; not a function a record only holds. The listing points at the first.
+local function test_brief_lists_the_fields_a_reader_calls(dir: string)
+  local db = built(dir, fs_tree({
+    ["lib/other.tl"] = source("--- Other.", "", "local record Other", "  type Hop = function(): integer", "end", "", "return Other"),
+    ["lib/called.tl"] = source("--- Typed.", "", "local Other = require(\"lib.other\")", "",
+      "--- A door.", "local record Door", "  --- Shuts.", "  shut: function(Door): boolean",
+      "  --- Swings.", "  swing: function(self: Door)", "end", "",
+      "function Door.shut(self: Door): boolean", "  return true", "end", "", "local record Called", "  type Fn = function(x: integer): integer",
+      "  record Box", "    --- Boxed turn.", "    turn: function(Box, x: integer): integer",
+      "    --- Reels.", "    mut reel: function(Box)", "  end",
+      "  record Options", "    --- Held turn.", "    turn?: function(x: integer): integer", "  end",
+      "  --- Generic turn.", "  turn: function<T>(x: T): T", "  --- Maybe spins.", "  spin?: function(): integer",
+      "  --- Named whirl.", "  whirl: Fn", "  --- Hops.", "  hop: Other.Hop", "  --- Maybe twirls.", "  twirl?: Fn", "  --- A plain number.", "  whirls: integer", "end", "",
+      "local function turn<T>(x: T): T", "  return x", "end", "",
+      "local exported: Called = { turn = turn, whirl = function(x: integer): integer return x end, whirls = 1 }",
+      "return exported"),
+  }))
+  local brief = assert(Doc.brief(view({ db }), { "turn" }))
+  local said = table.concat(brief.lines, "\n")
+  assert(said:find("lib.called Called.turn<T>(x: T): T -- Generic turn.", 1, true) ~= nil and
+      said:find("lib.called Called.Box.turn(Box, x: integer): integer -- Boxed turn.", 1, true) ~= nil and
+      said:find("Held turn", 1, true) == nil, said)
+  local spin = assert(Doc.listing(assert(Doc.brief(view({ db }), { "spin" }))))
+  assert(spin == "lib.called Called.spin?(): integer -- Maybe spins.\n(print(Host.docs(\"Called.spin\")) shows one whole)", spin)
+  local whirl = assert(Doc.listing(assert(Doc.brief(view({ db }), { "whirl" }))))
+  assert(whirl:find("lib.called Called.whirl: Fn -- Named whirl.", 1, true) == 1 and
+      whirl:find('Host.docs("Called.whirl")', 1, true) ~= nil and whirl:find("whirls", 1, true) == nil, whirl)
+  local twirl = assert(Doc.listing(assert(Doc.brief(view({ db }), { "twirl" }))))
+  assert(twirl == "lib.called Called.twirl?: Fn -- Maybe twirls.\n(print(Host.docs(\"Called.twirl\")) shows one whole)", twirl)
+  local reel = table.concat(assert(Doc.brief(view({ db }), { "reel" })).lines, "\n")
+  assert(reel == "lib.called Called.Box.reel(Box) -- Reels.", reel)
+  -- A method that the record declares and the module defines is one line.
+  local shut = table.concat(assert(Doc.brief(view({ db }), { "shut" })).lines, "\n")
+  assert(shut:find("shut", 1, true) ~= nil and shut:find("\n", 1, true) == nil, shut)
+  local swing = table.concat(assert(Doc.brief(view({ db }), { "swing" })).lines, "\n")
+  assert(swing == "lib.called Door.swing(self: Door) -- Swings.", swing)
+  local hop = assert(Doc.listing(assert(Doc.brief(view({ db }), { "hop" }))))
+  assert(hop:find("lib.called Called.hop: Other.Hop -- Hops.", 1, true) == 1, hop)
+  local generic = assert(Doc.listing({ lines = { "lib.called Called.turn<T>(x: T): T", "cosmic.fs Fs.read(): string" }, found = true, said = "" }))
+  assert(generic:find('Host.docs("Called.turn")', 1, true) ~= nil, generic)
+  local page = compact(db, "lib.called", 4000)
+  assert(page:find("\nCalled.turn<T>(x: T): T -- Generic turn.\nCalled.spin?(): integer -- Maybe spins.\n" ..
+      "Called.whirl: Fn -- Named whirl.\nCalled.hop: Other.Hop -- Hops.\nCalled.twirl?: Fn -- Maybe twirls.\n", 1, true) ~= nil, page)
+  assert(db:close())
+end
+
 --- A listing is a brief's lines and a pointer to the first function's page; a brief of modules alone has none, so
 --- Host.docs shows the module's page instead.
 local function test_a_listing_names_a_function_and_none_for_modules_alone(dir: string)
@@ -1247,14 +1302,6 @@ local function test_a_listing_names_a_function_and_none_for_modules_alone(dir: s
   assert(Doc.listing({ lines = { "cosmic.fs -- Files.", "cosmic.csv" }, found = true, said = "" }) == nil)
   assert(Doc.listing({ lines = {}, found = false, said = "" }) == nil)
   assert(db:close())
-end
-
---- The compact page of the module `query` names in `db`, in `most` bytes.
-local function compact(db: Sqlite.Handle, query: string, most: integer): string
-  local page, why = Doc.compact(view({ db }), query, most)
-  if page == nil then error(tostring(why)) end
-  if page == false then error("no compact page of " .. query) end
-  return page
 end
 
 --- A compact page is the first paragraph, a line a call and the types' names, in the bytes asked: the notes are cut and

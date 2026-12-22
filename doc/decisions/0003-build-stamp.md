@@ -46,7 +46,7 @@ Three facts shape the answer:
    root that is checked out at its commit. Every program of that build
    carries the same stamp.
    A program built with `--host` or `--arch`, and the copy written to
-   `--out`, carry the same database and so the same stamp.
+   `-o`, carry the same database and so the same stamp.
 3. **`+modified` means the files built may not be the commit's.** It is set
    when `status` shows any change under the project root: staged, unstaged,
    unmerged, untracked (not ignored), or a file whose change cosmic.git
@@ -64,7 +64,7 @@ Three facts shape the answer:
    other line ends (`eol=crlf`), and one with a link to an absolute path the
    build reads through. An ignored file the build
    does not read (`*.log`, `.env`) does not count, nor does a program an
-   earlier build wrote under the `--out` directory, nor a change outside
+   earlier build wrote under the `-o` directory, nor a change outside
    the project root that no link leads the build to.
 4. **`--stamp` fails where it cannot stamp.** Outside a git checkout, in a
    repository with no commit, or when git cannot be read, the build fails

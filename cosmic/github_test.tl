@@ -11,6 +11,7 @@ local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Stream = require("cosmic.stream")
+local HttpReplyFixture = require("internal.build.http_reply_fixture")
 
 local type Sent = GithubFixture.Sent
 local fake = GithubFixture.fake
@@ -352,12 +353,7 @@ local function over_script(script: {string}, protocols?: {string}): Github.Optio
   return { timeout_ns = Clock.seconds(30), api = "http://api.test", request = request }, sent
 end
 
---- A whole reply: a status line, `head`'s header lines, and `body`.
-local function reply(status: string, head: string, body?: string): string
-  body = body or ""
-  return "HTTP/1.1 " .. status .. "\r\n" .. head ..
-    "Content-Length: " .. tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
-end
+local reply = HttpReplyFixture.whole
 
 --- The redirect from the API to the blob store carries no token: curl
 --- sends it to the API's origin alone. A redirect to http, or a second

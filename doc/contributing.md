@@ -93,8 +93,8 @@ conflict with the parent's squash.
 - a change to a harness module needs nothing recorded: every key holds
   the harness's code. see "changing the harness" in [`doc/testing.md`]
   for the `epoch` bump a change outside its code may need.
-- a change to how the running tool rebuilds itself (`build/reboot`,
-  `build/identity`, the seed, the startup handshake): `ci/run-local build
+- a change to how the running tool rebuilds itself (`internal/build/reboot`,
+  `internal/build/identity`, the seed, the startup handshake): `ci/run-local build
   self-rebuild`. It boots a candidate and runs CI's self-rebuild fixtures
   on it, as only the full run-local does otherwise; about 3 minutes after the
   build ([`ci/README.md`]).
@@ -274,14 +274,20 @@ push to main; `GH_TOKEN` holds a token (`export GH_TOKEN=$(gh auth token)`):
 the first builds a train of the ready, green pull requests it names, on the
 running train if no test of it has failed and it holds no suspects of a failed one, pushes it, which starts its tests, and prints
 its name. the second, once they passed, moves main to it: only where `ci`
-passed on that very commit, main did not move to anything else, and no pull request in it
-changed since, and never by force. where it refuses, it says why; build the train
+passed on that very commit, main did not move to anything else, and each pull request in it
+is open, no draft and still holds the commit that was tested, and never by force. where it refuses, it says why; build the train
 again. never push to main in any other way: GitHub does not stop an
 admin's push of an untested commit. the trains wait for one made by
 hand, but for the one it stands on, and the next closes its pull requests.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.
+
+a push to a pull request does not stop the train it is on: the tested commit
+lands, and the pull request stays open for the rest. the action merges
+main into its branch then, and says so in a comment: fetch the branch before
+the next push. to stop a train that would land a fault, make the
+pull request a draft.
 
 a train runs every Linux leg's native suite, linux-x86_64's
 assemble and regressions, the root caller's tests, and the format check of
@@ -299,12 +305,17 @@ first, with macOS: a manual run
 `gh workflow run ci.yml --ref <branch> -f macos=true`) runs what main's
 daily run does. without `macos` a branch's manual run runs no macOS.
 while you work on it, run only the tests you need there:
-`gh workflow run macos-tests.yml --ref <branch> -f tests="cosmic/net_test.tl"`. it takes some 5 minutes. read
-its log's last lines for how many tests ran: one that needs what macOS lacks does
+`gh workflow run tests.yml --ref <branch> -f platform=macos-aarch64 -f tests="cosmic/net_test.tl"`.
+it takes some 5 minutes, and at most 30 of tests. `linux-aarch64`, `alpine-x86_64` and `linux-x86_64` are the
+other platforms, for a test that fails on one of them alone. read
+in its log how many tests ran (`tests passed in`): one that needs what the platform lacks does
 not run, and the run is green.
 
+to time a change on Linux or macOS runners, start `bench.yml` by hand: see
+[Performance](performance.md).
+
 a train tests each change with the others in it, so it can fail where each
-change passed alone. every job runs, and a suite runs every
+change passed alone. every job runs, unless two failed the same test, and a suite runs every
 test, so one run names most failures. but where the compiler refuses a
 file of the tree, each job ends at its boot, in minutes, and names the file. where tests failed,
 they alone run again on each change of the train, in some 5 minutes, and the first one they

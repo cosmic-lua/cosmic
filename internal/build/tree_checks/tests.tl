@@ -48,12 +48,9 @@ function tree_tests.test_returns(root: string): {string}
   return out
 end
 
--- TODO: once the helpers copied between files below `CLONE_TOKENS` are moved into shared fixtures, lower it to 30.
-
---- The fewest tokens a helper has for [`test_clones`] to compare it. Copies ran from about 30 tokens to a screen: below
---- about 30 a wrapper that two files write alike is no copy of the other, and 70 is the lowest where the copies the tree
---- held were few enough for one change to move (a process runner, a project writer).
-local CLONE_TOKENS = 70
+--- The fewest tokens a helper has for [`test_clones`] to compare it. Below about 30, a wrapper that two files write
+--- alike is no copy of the other.
+local CLONE_TOKENS = 30
 
 --- A helper [`test_clones`] has read: where it is.
 local record CloneSite

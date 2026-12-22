@@ -13,6 +13,7 @@ local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local test_child = require("internal.build.test_child")
 local testing = require("internal.cosmic.testing")
+local SandboxCapsFixture = require("internal.build.sandbox_caps_fixture")
 
 --- The temporary directory, and namespaces of the child's own, which binds an alias of a capped directory.
 Test.policy{
@@ -22,11 +23,7 @@ Test.policy{
   requires = { "nest" },
 }
 
---- Why `policy` cannot hold its caps, or "": [`Sandbox.caps_unreached`] of it merged.
-local function unreached(policy: Sandbox.Policy): string
-  local merged = assert(Sandbox.union(policy))
-  return Sandbox.caps_unreached(merged) or ""
-end
+local unreached = SandboxCapsFixture.unreached
 
 --- In a user and mount namespace of its own, binds `args[1]` (a capped directory) at `args[2]`, `args[3]` (the
 --- directory above it) at `args[4]`, the cap again at `args[5]` (deep in a directory) and `args[6]` (beneath the

@@ -159,8 +159,9 @@ local function test_a_new_bundle_replaces_the_roots(tmp: string)
   local after = carried(out)
   assert(first_row(after, "SELECT count(*) FROM ca_roots"):integer(1) == count - 1)
   local component = first_row(after, "SELECT version, url, sha256 FROM components WHERE name = 'cacert'")
-  -- certdata.txt names no version of its own.
-  assert(component:text(1) == "sha256:" .. Hash.hex_sha256(smaller):sub(1, 12), component:text(1))
+  -- certdata.txt names no version of its own: the binary's, the last one known, goes beside its digest.
+  assert(component:text(1) == "sha256:" .. Hash.hex_sha256(smaller):sub(1, 12) .. "+" .. refresh.pinned_nss.version,
+    component:text(1))
   assert(component:text(2) == "file:smaller.txt", component:text(2))
   assert(component:text(3) == Hash.hex_sha256(smaller), component:text(3))
   assert(after:close())
@@ -301,8 +302,9 @@ local function test_a_bad_release_writes_nothing(tmp: string)
   assert(not assert(Fs.status(out)).exists)
 end
 
---- A CA bundle older than the one the binary records is refused, and nothing is written; the same bundle over
---- an older record is taken.
+--- A CA bundle older than the one the binary records is refused, and nothing is written, also where the record is an
+--- NSS release and the bundle a dated one, and after a file that named no version was taken. The same bundle over an
+--- older record is taken.
 local function test_a_ca_bundle_older_than_the_binarys_is_refused(tmp: string)
   local path = program(tmp)
   local roots = assert(datasets["cacert"])
@@ -312,20 +314,31 @@ local function test_a_ca_bundle_older_than_the_binarys_is_refused(tmp: string)
     assert(Fs.write(file, "##\n## Certificate data from Mozilla as of: " .. date .. " GMT\n##\n\n" .. pem))
     return file
   end
+  local early = dated("early.pem", "Tue May  1 00:00:00 2012")
+  local none, early_why = refresh.binary(path, tmp .. "/early", { roots }, { cacert = early })
+  assert(none == nil and early_why:find("version 2012-05-01 is older than the binary's NSS_", 1, true) ~= nil, early_why)
+  local bare = tmp .. "/bare.pem"
+  assert(Fs.write(bare, pem .. "\n"))
+  local unnamed = tmp .. "/unnamed"
+  local taken, bare_why = refresh.binary(path, unnamed, { roots }, { cacert = bare })
+  assert(taken ~= nil and support.nth(taken, 1):find("may be older than the binary's NSS_", 1, true) ~= nil, bare_why)
+  none, early_why = refresh.binary(unnamed, tmp .. "/early", { roots }, { cacert = early })
+  assert(none == nil and early_why:find("version 2012-05-01 is older than the binary's sha256:", 1, true) ~= nil, early_why)
+  assert(not assert(Fs.status(tmp .. "/early")).exists, "a refused refresh wrote a binary")
   local held = tmp .. "/held"
   local lines, trouble = refresh.binary(path, held, { roots },
-    { cacert = dated("new.pem", "Tue Sep  1 00:00:00 2026") })
+    { cacert = dated("new.pem", "Tue Sep  1 00:00:00 2099") })
   assert(lines ~= nil, trouble)
-  assert(support.nth(lines, 1):find("may be older than the binary's NSS_", 1, true) ~= nil, lines[1])
+  assert(support.nth(lines, 1):find("may be older", 1, true) == nil, lines[1])
   local out = tmp .. "/out"
   local refused, why = refresh.binary(held, out, { roots },
-    { cacert = dated("old.pem", "Mon Aug 31 00:00:00 2026") })
-  assert(refused == nil and why:find("version 2026-08-31 is older than the binary's 2026-09-01", 1, true) ~= nil, why)
+    { cacert = dated("old.pem", "Mon Aug 31 00:00:00 2099") })
+  assert(refused == nil and why:find("version 2099-08-31 is older than the binary's 2099-09-01", 1, true) ~= nil, why)
   assert(not assert(Fs.status(out)).exists, "a refused refresh wrote a binary")
   local newer, newer_why = refresh.binary(held, out, { roots },
-    { cacert = dated("newer.pem", "Wed Sep  2 00:00:00 2026") })
+    { cacert = dated("newer.pem", "Wed Sep  2 00:00:00 2099") })
   assert(newer ~= nil, newer_why)
-  assert(support.nth(newer, 1):find("2026-09-01 -> 2026-09-02", 1, true) ~= nil, newer[1])
+  assert(support.nth(newer, 1):find("2099-09-01 -> 2099-09-02", 1, true) ~= nil, newer[1])
 end
 
 --- The command line: -o is required, and a dataset it does not know is

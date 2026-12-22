@@ -38,6 +38,8 @@ local results = require("internal.build.results")
 local tree = require("internal.build.tree")
 local sys = require("cosmic.sys")
 local LibraryNames = require("internal.cosmic.library_names")
+local Lexer = require("lang.lexer")
+local TestNames = require("internal.build.test_names")
 local log = logger.log
 
 local record test_against
@@ -110,8 +112,17 @@ local record Copy
   selectors: mut {string}
 end
 
+--- Whether the test file `text` has a bench: a `local function bench_*` that begins a line, and is no line of a string.
 local function has_bench(text: string): boolean
-  return text:find("\nlocal function bench_", 1, true) ~= nil or text:sub(1, 21) == "local function bench_"
+  if text:find("local function bench_", 1, true) == nil then return false end
+  local tokens = Lexer.lex(text, "").tokens
+  for i = 1, Lexer.count(tokens) - 2 do
+    if Lexer.text(tokens, i) == "local" and Lexer.x(tokens, i) == 1 and Lexer.text(tokens, i + 1) == "function" and
+        TestNames.is_bench(Lexer.text(tokens, i + 2)) then
+      return true
+    end
+  end
+  return false
 end
 
 --- Where a file of the checkout goes in the copy: cosmic/ is cosmic's own, so its files go to stdlib/.
@@ -336,19 +347,75 @@ local function report(ask: test_against.Ask, copy: Copy, old: Side, new: Side, r
   end
 end
 
+--- The names of the benches one child's output says it timed.
+local function timed_in(output: string): {string: boolean}
+  local names: mut {string: boolean} = {}
+  for text in output:gmatch("[^\n]+") do
+    local row = if text:sub(1, 1) == "{" then Json.decode_object(text) else nil end
+    local name = if row ~= nil then Json.string_of(row["name"]) else nil end
+    if name ~= nil then names[name] = true end
+  end
+  return names
+end
+
+--- Raises where a side timed no bench, as where each lacks what its test file requires, or lacks one that another
+--- of `sides` timed, or where it timed none of a file with benches, or not a bench, that `ask` selects by name: `timed` holds each side's.
+local function refuse_untimed(ask: test_against.Ask, copy: Copy, sides: {Side}, timed: {{string: boolean}})
+  for i, s in ipairs(sides) do
+    local here = assert(timed[i])
+    if next(here) == nil then
+      local what = if #copy.selectors == 0 then "" else " of " .. table.concat(copy.selectors, ", ") end
+      -- A binary's side is a copy, gone by the time this is read.
+      local where = if #copy.order == 0 then " in " .. s.root else " with that cosmic" end
+      error("test: --against: the " .. s.label .. " cosmic " .. s.binary .. " timed no bench" .. what ..
+          "; `cosmic test --bench`" .. where .. " says why", 0)
+    end
+    local missing: mut {string} = {}
+    for _, there in ipairs(timed) do
+      for name in pairs(there) do
+        if here[name] == nil then missing[#missing + 1] = shown(copy, name) end
+      end
+    end
+    for _, selector in ipairs(ask.selectors) do
+      local found = selector:find("%.tl:bench_[%w_]*$") == nil
+      if found and selector:find("%.tl$") ~= nil then
+        -- A file with no bench, as a pattern of files may give, is no bench left out.
+        local text, _ = Fs.read(ask.root .. "/" .. selector)
+        found = text == nil or not has_bench(text)
+      end
+      for _, name in ipairs(missing) do
+        found = found or name == selector
+      end
+      for name in pairs(here) do
+        local whole = shown(copy, name)
+        found = found or whole == selector or whole:sub(1, #selector + 1) == selector .. ":"
+      end
+      if not found then missing[#missing + 1] = selector end
+    end
+    table.sort(missing)
+    if #missing > 0 then
+      error("test: --against: the " .. s.label .. " cosmic " .. s.binary .. " did not time " ..
+          table.concat(missing, ", ") .. "; name benches that both sides have and this host can run, as x_test.tl:bench_x", 0)
+    end
+  end
+end
+
 --- Runs `rounds` rounds of a child of each of `sides`, alternating which goes first, after one untimed child of
 --- each, and keeps each bench's fastest batch of each child (of `timing.best_of`) as that side's sample of the
 --- round.
-local function run_rounds(copy: Copy, sides: {Side}, rounds: integer, timing: results.Timing, guard: Signal.Guard)
+local function run_rounds(ask: test_against.Ask, copy: Copy, sides: {Side}, rounds: integer, timing: results.Timing, guard: Signal.Guard)
   local words: mut {string} = { "--rounds", tostring(timing.best_of), "--target-ms", tostring(timing.target_ms) }
   for _, selector in ipairs(copy.selectors) do
     words[#words + 1] = selector
   end
-  -- One untimed child each builds its copy and warms the page cache, so a binary that cannot run fails first.
-  for _, s in ipairs(sides) do
+  -- One untimed child each builds its copy and warms the page cache, so a binary that cannot run fails first, and so
+  -- does a bench one side cannot time.
+  local timed: mut {{string: boolean}} = {}
+  for i, s in ipairs(sides) do
     stop_on_signal(guard)
-    child(s, words, FIRST_SECONDS, guard)
+    timed[i] = timed_in(child(s, words, FIRST_SECONDS, guard))
   end
+  refuse_untimed(ask, copy, sides, timed)
   local tty = Proc.is_tty(2)
   for round = 1, rounds do
     if tty then
@@ -373,7 +440,7 @@ end
 
 local function compare(ask: test_against.Ask, copy: Copy, old: Side, new: Side, guard: Signal.Guard)
   local rounds = ask.rounds or test_against.DEFAULT_ROUNDS
-  run_rounds(copy, { new, old }, rounds, compare_timing(ask), guard)
+  run_rounds(ask, copy, { new, old }, rounds, compare_timing(ask), guard)
   report(ask, copy, old, new, rounds)
 end
 
@@ -867,7 +934,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
       local seconds = FIRST_SECONDS + #benches * (rounds + 8) * timing.target_ms // 100
       take_all(new, child(new, words, seconds, guard))
     else
-      run_rounds(copy, { new }, rounds, timing, guard)
+      run_rounds(ask, copy, { new }, rounds, timing, guard)
     end
     -- Only the benches both sides timed, each over the samples both have. A bench left out above was said.
     local only_new: mut {string} = {}

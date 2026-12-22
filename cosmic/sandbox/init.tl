@@ -477,6 +477,7 @@ function Sandbox.real(path: string): (string) | (nil, Failure)
       if name == ".." or name == "." then
         return nil, Failure.new("sandbox: " .. path .. ": a " .. name .. " below the files that are there names no real path")
       end
+      -- mutation: redundant: `/` always resolves; without this a system where it did not would be asked forever
       if at == Fs.dirname(at) then
         return nil, Failure.new("sandbox: " .. path .. ": no directory above it resolves")
       end

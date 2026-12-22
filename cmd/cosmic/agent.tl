@@ -1437,12 +1437,43 @@ local record Holding
   unheld: boolean
 end
 
+--- `argv` with each image and clip it names, for the session to read, by its real name, and those names: the session's
+--- root need then hold no link that leads to one. `-` is standard input, and a file that is not there is told of by the
+--- session, which reads it: both stay as given.
+local function with_real_media(argv: {string}, here: string): {string}, {string}
+  local words: mut {string} = {}
+  local files: mut {string} = {}
+  local function real(file: string): string
+    if file == "-" or file == "" then return file end
+    local found, _ = Fs.absolute(if file:sub(1, 1) == "/" then file else here .. "/" .. file end)
+    if found == nil then return file end
+    files[#files + 1] = found
+    return found
+  end
+  local valued, options = false, true
+  for _, word in ipairs(argv) do
+    local flag, file = word:match("^(%-%-%l+)=(.*)$")
+    if valued then
+      words[#words + 1] = real(word)
+    elseif options and file ~= nil and (flag == "--image" or flag == "--audio") then
+      words[#words + 1] = flag .. "=" .. real(file)
+    else
+      words[#words + 1] = word
+    end
+    -- What follows `--` is the prompt's.
+    if not valued and word == "--" then options = false end
+    valued = options and not valued and (word == "--image" or word == "--audio")
+  end
+  return words, files
+end
+
 --- The session's own policy ([`Policy.session`]) for `got` in `here`,
---- whose tools `tools` holds, with the MCP servers `servers`. It runs
+--- whose tools `tools` holds, with the MCP servers `servers`, which reads
+--- the images and clips `media`, each by its real path. It runs
 --- unheld with a server whose config runs it unsandboxed; it is refused
 --- where a part of the policy cannot be had.
 local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sandbox.Policy,
-                              servers: {AgentMcp.Server}): Holding
+                              servers: {AgentMcp.Server}, media: {string}): Holding
   local connect: mut {string} = {}
   local api = target_of(r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
   if api ~= nil then connect[#connect + 1] = api end
@@ -1503,6 +1534,15 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
       end
     end
   end
+  -- One under a path the tools are granted is read by that grant: a grant of its own would hold it read-only to them.
+  for _, file in ipairs(media) do
+    local granted = false
+    for _, grant in ipairs(Sandbox.paths(tools)) do
+      local at, _ = Fs.absolute(grant.path)
+      if at ~= nil and Fs.within(file, at) then granted = true end
+    end
+    if not granted then reads[#reads + 1] = file end
+  end
   -- An instructions file by the name it is found by: the root holds a link there, and what it leads to.
   for _, context in ipairs(Prompt.contexts(here, r.complain)) do
     reads[#reads + 1] = context.path
@@ -1547,7 +1587,8 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain(name .. ": " .. servers_why)
     return bare.undone
   end
-  local holding = session_policy(r, got, here, tools, servers)
+  local words, media = with_real_media(argv, here)
+  local holding = session_policy(r, got, here, tools, servers, media)
   local held_to = holding.policy
   if held_to == nil then
     if holding.unheld then
@@ -1567,7 +1608,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain("the session's sandbox: " .. tostring(hand_why))
     return bare.undone
   end
-  local result, trouble = HeldRun.run({ program, table.unpack(argv) }, { policy = held_to, cwd = here,
+  local result, trouble = HeldRun.run({ program, table.unpack(words) }, { policy = held_to, cwd = here,
     fds = handed.fds, timeout_ns = Child.FOREVER })
   handed.release()
   if result == nil then

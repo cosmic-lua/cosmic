@@ -137,6 +137,19 @@ function doctest.syntax_place(source: string, at: integer, column: integer): doc
   return { line = line, column = if found.stated then math.max(1, column - 2) else 1 end }
 end
 
+--- Where a finding of the checker at a place of the source `extract` made stands in the doc: [`doctest.relocate`]'s line, with
+--- the column where the line is one of an example's statements, and the start of the line where it is not.
+--- @param source the generated source
+--- @param at 1-based line of that source
+--- @param column 1-based column of that line
+--- @return doctest.Place | nil the place in the doc
+function doctest.place(source: string, at: integer, column: integer): doctest.Place?
+  local found = located(source, at)
+  local line = found.line
+  if line == nil then return nil end
+  return { line = line, column = if found.stated then math.max(1, column - 2) else 1 end }
+end
+
 --- `words` of the parser about the source `extract` made, with each line that they name (` on line 7`, ` before line 9`) said as the
 --- doc's own, or as a generated line where the doc has no such line. What stands between backquotes is the
 --- reader's code, and is left as it is.

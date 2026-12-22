@@ -1,6 +1,7 @@
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
 local PrereleaseSweep = require("ci.prerelease_sweep")
+local PrereleaseFixture = require("ci.prerelease_fixture")
 
 local base <const> = "https://api.test/repos/owner/repo"
 --- 2026-11-24T12:00:00Z, in seconds since the epoch.
@@ -47,13 +48,7 @@ local function run(id: integer, by: string, created: string, status: string, con
   return run_of(id, by, created, status, conclusion, attempt, "workflow_dispatch", "main")
 end
 
-local function runs_of(...: string): string
-  local items: mut {string} = {}
-  for _, item in ipairs({ ... }) do
-    items[#items + 1] = item
-  end
-  return '{"workflow_runs":[' .. table.concat(items, ",") .. "]}"
-end
+local runs_of = PrereleaseFixture.runs
 
 local bot <const> = "github-actions[bot]"
 

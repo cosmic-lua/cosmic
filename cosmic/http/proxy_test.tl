@@ -14,7 +14,6 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.http.proxy")
 local Test = require("cosmic.test")
-local Tls = require("cosmic.tls")
 local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } }, loopback = { "127.0.0.1" } }
@@ -22,12 +21,7 @@ Test.policy{ grants = { { path = "testdata/tls", letters = "r" } }, loopback = {
 --- Every variable that names a proxy, or the hosts that need none.
 local VARIABLES <const> = { "http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY" }
 
---- The TLS of a server with A's pair (localhost, *.a.test).
-local function certs(): Tls.Certs
-  local made = Tls.certs(Tls.static({ TlsFixture.pair("a") }))
-  assert(made:load())
-  return made
-end
+local certs = TlsFixture.certs
 
 --- Runs `call` with the variables of `set` alone naming proxies.
 local function with(set: {string:string}, call: function(), from?: integer)

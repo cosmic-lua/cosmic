@@ -10,18 +10,14 @@ local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local HttpReplyFixture = require("internal.build.http_reply_fixture")
+local MistypedFixture = require("internal.build.mistyped_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
 local url = "http://cosmic.test/"
 
---- A whole reply numbered `n`: a status line, `head`'s header lines, and
---- `body`, closing the connection after it.
-local function reply(n: integer, status: string, head: string, body?: string): string
-  body = body or ""
-  return "HTTP/1.1 " .. status .. "\r\nX-N: " .. tostring(n) .. "\r\n" .. head ..
-    "Content-Length: " .. tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
-end
+local reply = HttpReplyFixture.numbered
 
 local function ok_script(): {string}
   return { reply(1, "200 OK", "") }
@@ -220,27 +216,13 @@ local function test_a_pace_that_is_no_pacer_raises_naming_the_option(tmp: string
   assert(not assert(Fs.status(tmp .. "/never")).exists)
 end
 
---- The message of the raise that calling `entry` with `literal`, Lua source,
---- ends in. `load` reads the source as plain Lua, which the checker does not
---- type, so `entry` is handed a value of a Lua type its parameter does not
---- declare, with no cast. `entry` is a function of this file, so the raise
---- is blamed on it, the caller.
-local function raised_with(literal: string, entry: any): string
-  -- A checked run (`cosmic test --check-types`) checks a typed parameter on entry, so the
-  -- mistyped value is refused there before the option's own check can see it.
-  if Test.mode().types_checked then
-    Test.skip("a checked run refuses the mistyped value at the typed parameter it is handed to, first")
-  end
-  local chunk = assert(load("local entry = ...\nlocal ok, err = pcall(entry, " .. literal ..
-      ")\nif ok then return \"no raise\" end\nreturn tostring(err)", "=mistyped"))
-  local said = chunk(entry)
-  assert(said is string, "the chunk answered no string")
-  return said
-end
+local call_with, raised = MistypedFixture.call_with, MistypedFixture.raised
 
 --- [`Http.pacer`] refuses a fractional interval, naming `interval_ns`.
 local function test_pacer_refuses_a_fractional_interval()
-  local err = raised_with("1.5", function(interval: integer) local _ = Http.pacer(interval) end)
+  local err = raised(assert(load(call_with("1.5"), "=mistyped")), function(interval: integer)
+    local _ = Http.pacer(interval)
+  end)
   assert(err:find("http: pacer interval_ns must be an integer of at least 0", 1, true) ~= nil, err)
   assert(err:find("http_pace_test:", 1, true) ~= nil, err)
 end
@@ -264,7 +246,7 @@ local function test_a_pace_of_the_wrong_lua_type_raises_naming_the_option(tmp: s
       end,
     }
     for name, entry in pairs(entries) do
-      local err = raised_with(literal, entry)
+      local err = raised(assert(load(call_with(literal), "=mistyped")), entry)
       assert(err:find("http: opts.pace must be made by Http.pacer", 1, true) ~= nil, name .. " " .. literal .. ": " .. err)
       assert(err:find("http_pace_test:", 1, true) ~= nil, name .. " " .. literal .. ": " .. err)
     end

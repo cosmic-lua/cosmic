@@ -17,17 +17,9 @@ local Web = require("cosmic.web")
 local sys = require("cosmic.sys")
 local unix_socket = require("internal.build.unix_socket")
 local type Failure = require("cosmic.failure")
+local WebSinkFixture = require("internal.build.web_sink_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" } }
-
---- A sink that keeps its lines.
-local function recording(): Web.Sink, {string}
-  local lines: mut {string} = {}
-  local sink: Web.Sink = { line = function(_self: Web.Sink, text: string)
-    lines[#lines + 1] = text
-  end }
-  return sink, lines
-end
 
 --- A reader of `pieces`, one a read.
 local function pieces_of(pieces: {string}): Stream.Reader
@@ -181,8 +173,8 @@ local function test_stopping_ends_a_stream_and_runs_the_stop_functions_in_order(
   end)
   app:on_stop(function() events[#events + 1] = "app stop 3" end)
   local started = Clock.monotonic_ns()
-  local sink, lines = recording()
-  app.spec.sink = sink -- checked: field_fixed
+  local recorded = WebSinkFixture.recording()
+  app.spec.sink = recorded.sink -- checked: field_fixed
   local ok, why = Web.serve(app, {
     listeners = { Net.tcp("127.0.0.1", 0) },
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
@@ -200,7 +192,7 @@ local function test_stopping_ends_a_stream_and_runs_the_stop_functions_in_order(
   assert(Clock.monotonic_ns() - started < Clock.seconds(5), "the stream ended at once, not at the grace")
   assert(table.concat(events, ", ") == "lifespan start, app stop 1, app stop 2, app stop 3, caller stop, " ..
       "stream saw stopping, lifespan stop", table.concat(events, ", "))
-  assert(app:stopping() and #lines == 1 and lines[1]:find("a failing stop function", 1, true) ~= nil, table.concat(lines, "|"))
+  assert(app:stopping() and #recorded.lines == 1 and recorded.lines[1]:find("a failing stop function", 1, true) ~= nil, table.concat(recorded.lines, "|"))
 end
 
 local function test_a_lifespan_that_fails_stops_serve_before_it_listens()
@@ -214,22 +206,22 @@ local function test_a_lifespan_that_fails_stops_serve_before_it_listens()
 end
 
 local function test_serve_warns_when_debug_meets_a_listener_beyond_the_loopback()
-  local sink, lines = recording()
-  local app = Web.app{ routes = {}, debug = true, sink = sink }
+  local recorded = WebSinkFixture.recording()
+  local app = Web.app{ routes = {}, debug = true, sink = recorded.sink }
   -- Not an address of this host: the bind fails, after the warning.
   local ok, _ = Web.serve(app, { listeners = { Net.tcp("10.255.255.1", 0) } })
   assert(not ok)
-  assert(#lines >= 1 and lines[1]:find("debug is on", 1, true) ~= nil, table.concat(lines, "|"))
+  assert(#recorded.lines >= 1 and recorded.lines[1]:find("debug is on", 1, true) ~= nil, table.concat(recorded.lines, "|"))
   -- A socket file is how a proxy reaches an app: beyond the loopback too.
-  local socket_sink, socket_lines = recording()
-  local socket_app = Web.app{ routes = {}, debug = true, sink = socket_sink }
+  local socket_recorded = WebSinkFixture.recording()
+  local socket_app = Web.app{ routes = {}, debug = true, sink = socket_recorded.sink }
   local _, _ = Web.serve(socket_app, { listeners = { Net.unix("/nonexistent-dir/app.sock") } })
-  assert(#socket_lines >= 1 and socket_lines[1]:find("debug is on", 1, true) ~= nil, table.concat(socket_lines, "|"))
-  local quiet_sink, quiet = recording()
-  local local_app = Web.app{ routes = {}, debug = true, sink = quiet_sink }
+  assert(#socket_recorded.lines >= 1 and socket_recorded.lines[1]:find("debug is on", 1, true) ~= nil, table.concat(socket_recorded.lines, "|"))
+  local quiet_recorded = WebSinkFixture.recording()
+  local local_app = Web.app{ routes = {}, debug = true, sink = quiet_recorded.sink }
   assert(Web.serve(local_app, { listeners = { Net.tcp("127.0.0.1", 0) },
     on_ready = function(_addresses: {Net.Address}, server: Net.Server) server:stop() end }))
-  assert(#quiet == 0)
+  assert(#quiet_recorded.lines == 0)
 end
 
 local function test_serve_gives_the_server_a_grace_of_ten_seconds_unless_told_otherwise()

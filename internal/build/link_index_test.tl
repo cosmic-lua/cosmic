@@ -12,6 +12,7 @@ local link_files = require("internal.build.link_files")
 local work = require("internal.build.work")
 local writer = require("internal.build.writer")
 local support = require("internal.build.test_support_fixture")
+local StringListFixture = require("internal.build.string_list_fixture")
 
 --- The docs fixture and the projects here build with the tree's own code.
 Test.policy{ grants = { { path = "core", letters = "r" }, { path = "lang/prelude.d.tl", letters = "r" },
@@ -31,10 +32,7 @@ local function rows(db: Sqlite.Handle, sql: string): {string}
   return out
 end
 
-local function same(got: {string}, want: {string})
-  local a, b = table.concat(got, "\n"), table.concat(want, "\n")
-  assert(a == b, "got:\n" .. a .. "\nwant:\n" .. b)
-end
+local same = StringListFixture.check_same
 
 --- Modules whose comments link to another's symbols, to their own, to
 --- a file and to a heading of one, beside links that name

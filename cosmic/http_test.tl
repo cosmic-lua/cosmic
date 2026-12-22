@@ -18,6 +18,7 @@ local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Url = require("cosmic.url")
+local HttpReplyFixture = require("internal.build.http_reply_fixture")
 
 --- Requests to a closed local port, which a loopback alone reaches:
 --- the worker runs offline, and is keyed. The tests that start the
@@ -27,13 +28,7 @@ Test.policy{ loopback = { "127.0.0.1" } }
 
 local url = "http://cosmic.test/"
 
---- A whole reply: a status line, `head`'s header lines, and `body`,
---- closing the connection after it.
-local function reply(status: string, head: string, body?: string): string
-  body = body or ""
-  return "HTTP/1.1 " .. status .. "\r\n" .. head ..
-    "Content-Length: " .. tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
-end
+local reply = HttpReplyFixture.whole
 
 --- Opens `url` over `script`, reads the whole body, and returns the
 --- response (closed), its body, and what curl sent.

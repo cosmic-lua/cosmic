@@ -767,6 +767,10 @@ local record Ctx
   lowering: boolean
   --- The checks that wait for every declaration of the module to be defined.
   checks: mut {function(): boolean}
+  --- The bounds of each type parameter that has any, and the parameters a bound of which was refused, by the
+  --- id of the binding.
+  bounds: mut {integer: {Type}}
+  unbounded: mut {integer: boolean}
   --- The `function R.m` statements of the module's top level, by the declaration `R` names, and the ids of
   --- those whose signature was lowered with the declaration.
   statics: mut {Decl: {Ast.Function}}
@@ -816,11 +820,17 @@ end
 
 local function push_frame(ctx: Ctx, barrier: boolean, params: {Ast.TypeParam})
   local ids: mut {integer: integer} = {}
+  -- A signature may be lowered before the body, each in a frame of its own: the body's takes the bounds the signature gave.
+  local bounds: mut {integer: {Type}} = {}
   for i, p in ipairs(params) do
     ids[p.name.id] = i - 1
+    local known = ctx.bounds[p.name.id]
+    if known ~= nil then
+      bounds[i - 1] = known
+    end
   end
   table.insert(ctx.frames, {
-    barrier = barrier, count = #params, ids = ids, names = Declarations.parameter_names(params), bounds = {},
+    barrier = barrier, count = #params, ids = ids, names = Declarations.parameter_names(params), bounds = bounds,
   })
 end
 
@@ -853,20 +863,39 @@ local function parameter_type(ctx: Ctx, id: integer): Type?, boolean
   return nil, false
 end
 
---- The bounds of the type variable `v` of a binder in `ctx.frames`, or nil where it has none.
-local function variable_bound(ctx: Ctx, v: Types.Var): {Type}?
+--- The binder in `ctx.frames` that the type variable `v` is of, or nil where none is.
+local function frame_of(ctx: Ctx, v: Types.Var): Frame?
   local depth = 0
   for i = #ctx.frames, 1, -1 do
     local f = ctx.frames[i]
     assert(f, "`i` runs over the indexes of `ctx.frames`")
     if f.count > 0 then
       if depth == v.depth then
-        return f.bounds[v.index]
+        return f
       end
       depth = depth + 1
     end
   end
   return nil
+end
+
+--- The bounds of the type variable `v` of a binder in `ctx.frames`, or nil where it has none.
+local function variable_bound(ctx: Ctx, v: Types.Var): {Type}?
+  local f = frame_of(ctx, v)
+  return if f ~= nil then f.bounds[v.index] else nil end
+end
+
+--- Whether a bound of the type variable `v` of a binder in `ctx.frames` was refused.
+local function bound_refused(ctx: Ctx, v: Types.Var): boolean
+  local f = frame_of(ctx, v)
+  if f ~= nil then
+    for id, index in pairs(f.ids) do
+      if index == v.index then
+        return ctx.unbounded[id] == true
+      end
+    end
+  end
+  return false
 end
 
 --- The bounds of each of `args` that is a type variable of a binder in `ctx.frames`, by its index from 1.
@@ -1348,24 +1377,38 @@ lower_bound = function(ctx: Ctx, p: Ast.TypeParam): {Type}?
     -- `Ordered`, `Numeric`, `Key` and `Some` are bounds only where written as the bound itself: through an alias they would be
     -- lowered as a type, and refused there.
     local head = constraint.path[1]
-    local primitive: Types.Atom_tag? = nil
-    if #constraint.path == 1 and #constraint.args == 0 and head ~= nil and ctx.scoped.resolved[constraint.id] == nil then
-      primitive = PRIMITIVES[head]
+    local builtin: Type? = nil
+    if #constraint.path == 1 and #constraint.args == 0 and head ~= nil then
+      local primitive = PRIMITIVES[head]
+      if primitive ~= nil and Types.builtin_bound(ctx.store:atom(primitive)) then
+        builtin = ctx.store:atom(primitive)
+      end
     end
-    local t = if primitive ~= nil and Types.builtin_bound(ctx.store:atom(primitive)) then ctx.store:atom(primitive) else
-      lower_name(ctx, constraint) end
+    local taken = ctx.scoped.resolved[constraint.id]
+    local t = if builtin ~= nil and taken == nil then builtin else lower_name(ctx, constraint) end
     ctx.types[constraint.id] = t
     local interface = t.tag == "named" and t.decl.kind == "interface" and #t.args == 0
     if Types.builtin_bound(t) or interface then
       out[#out + 1] = t
-    elseif t.tag ~= "invalid" then
-      report_at(ctx, "bound_not_interface", constraint, quoted(p.name.name) .. " is bounded by " .. quoted(show(ctx, t)) ..
-          ", which is not an interface used with no type arguments",
-        "bound " .. quoted(p.name.name) .. " by an interface that takes no type parameters, or write no bound")
+    else
+      ctx.unbounded[p.name.id] = true
+      local hides = if builtin ~= nil and taken ~= nil then ctx.scoped.vars[taken] else nil end
+      if t.tag ~= "invalid" then
+        local by, why, instead = quoted(show(ctx, t)), "", ""
+        if hides ~= nil then
+          by = "the " .. quoted(hides.name) .. " declared on line " .. tostring(Lexer.y(ctx.input.chunk.tokens, hides.declared))
+          why = " and hides the built-in bound " .. quoted(hides.name)
+          instead = "rename that " .. quoted(hides.name) .. " to bound " .. quoted(p.name.name) .. " by the built-in bound, or "
+        end
+        report_at(ctx, "bound_not_interface", constraint, quoted(p.name.name) .. " is bounded by " .. by ..
+            ", which is not an interface used with no type arguments" .. why,
+          instead .. "bound " .. quoted(p.name.name) .. " by an interface that takes no type parameters, or write no bound")
+      end
     end
   end
   local bounds = Types.bounds(out)
   if bounds ~= nil then
+    ctx.bounds[p.name.id] = bounds
     for i = #ctx.frames, 1, -1 do
       local f = assert(ctx.frames[i], "`i` runs over the indexes of `ctx.frames`")
       local index = f.ids[p.name.id]
@@ -1601,6 +1644,11 @@ local function lower_collection_parts(ctx: Ctx, t: Ast.Type, mutable: boolean): 
       report_at(ctx, "float_key", t.key, "a map is keyed by `integer`, not `number`: a float key faults on NaN and `1.0` is the key `1`",
         "key by `integer`, and convert a float with `math.tointeger(n)` or `math.floor(n)`", { show(ctx, key) })
       return store.invalid
+    elseif refusal ~= nil and (key.tag == "var") and bound_refused(ctx, key) then
+      local name = show(ctx, key)
+      report_at(ctx, "key_type", t.key, "a map is not keyed by the type parameter " .. quoted(name) .. ", whose bound is refused",
+        "correct the bound of " .. quoted(name) .. ": `Key` or an interface lets it key a map", { name })
+      return store.invalid
     elseif refusal ~= nil and (key.tag == "var") then
       local name = show(ctx, key)
       local with_key: mut {Type} = { store:atom("Key") }
@@ -1613,7 +1661,8 @@ local function lower_collection_parts(ctx: Ctx, t: Ast.Type, mutable: boolean): 
           Types.bounds_text(assert(Types.bounds(with_key)), function(b: Type): string
             return show(ctx, b)
           end) .. ">`): " ..
-          Types.bound_meets("Key") .. " meets it", { name })
+          Types.bound_meets("Key") .. " meets it. A call that would infer " .. quoted(name) .. " from this map is refused too " ..
+          "(`cannot_infer`) until then", { name })
       return store.invalid
     elseif refusal ~= nil then
       report_at(ctx, "key_type", t.key, "a map is not keyed by " .. key_word(key, binder_names(ctx.frames)),
@@ -3682,7 +3731,7 @@ local function new_ctx(program: Program, input: Declarations.Input, lowering: bo
     tokens = input.chunk.tokens, scoped = input.scoped, decl_file = input.dialect == "decl", info = info,
     frames = {}, entry_of = {}, by_binding = {}, types = {}, decls = {}, aliases = {}, errors = info.errors, -- checked: view_as_mut
     unions = {}, uses = {}, tainted = {}, alias_depth = 0, collections = 0, kids = {}, lowering = lowering, checks = {},
-    statics = {}, static_done = {},
+    bounds = {}, unbounded = {}, statics = {}, static_done = {},
   }
 end
 

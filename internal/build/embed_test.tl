@@ -5,13 +5,12 @@
 --- and keyed with the runtime's identity, as [`core/boot_test.tl`]'s is.
 --- The executables it writes are proved in `embed_tool_test.tl`.
 
-local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local artifact = require("internal.build.artifact")
 local embed = require("internal.build.embed")
 local tree = require("internal.build.tree")
-local Clock = require("cosmic.clock")
 local support = require("internal.build.test_support_fixture")
+local ToolFixture = require("internal.build.tool_fixture")
 
 local greet_source = [[
 local record greet
@@ -95,10 +94,7 @@ local function test_a_host_only_tool_refuses_to_make_a_portable_program()
   assert(none == nil and why == "no retained portable artifact", why)
 end
 
-local function run_program(path: string): Child.Result
-  return (assert(Child.run({ path }, {
-    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })))
-end
+local run_program = ToolFixture.run_program
 
 --- A core started on its own, with no program inside and no tree to
 --- boot, says so and exits rather than running anything.
