@@ -216,14 +216,11 @@ local function test_system_expands_mac_paths_only_and_cosmic_names_the_supplied_
   assert(out.parameters["PATH_3"] == "/dev/null")
   assert(out.parameters["PATH_4"] == "/opt/cosmic")
   assert(out.parameters["PATH_5"] == "/private/etc/passwd" and out.parameters["PATH_6"] == nil)
-  assert(out.text == BASE .. [[(allow file-read* file-map-executable (subpath (param "PATH_1")))
-(allow file-read* file-map-executable (subpath (param "PATH_2")))
-(allow file-read* file-map-executable (literal (param "PATH_3")))
-(allow file-write-data (literal (param "PATH_3")))
-(allow file-read* file-map-executable (literal (param "PATH_4")))
-(allow process-exec file-map-executable (literal (param "PATH_4")))
-(allow file-read* file-map-executable (literal (param "PATH_5")))
-]], out.text)
+  -- One rule for each set of operations, a filter for each grant of it.
+  assert(out.text == BASE .. '(allow file-read* file-map-executable (subpath (param "PATH_1")) ' ..
+      '(subpath (param "PATH_2")) (literal (param "PATH_3")) (literal (param "PATH_4")) (literal (param "PATH_5")))\n' ..
+      '(allow file-write-data (literal (param "PATH_3")))\n' ..
+      '(allow process-exec file-map-executable (literal (param "PATH_4")))\n', out.text)
 end
 
 local function test_rlimits_are_returned_for_the_enforcement_caller()
@@ -375,9 +372,8 @@ local function test_a_database_grants_its_core_and_itself_and_not_this_programs_
   }
   local policy: Sandbox.Policy = { setup = { database = { path = database } } }
   local out = assert(Seatbelt.compile(policy, { paths = paths, core = "/core", database = database }))
-  assert(out.text == BASE .. '(allow file-read* file-map-executable (literal (param "PATH_1")))\n' ..
-      '(allow process-exec file-map-executable (literal (param "PATH_1")))\n' ..
-      '(allow file-read* file-map-executable (literal (param "PATH_2")))\n', out.text)
+  assert(out.text == BASE .. '(allow file-read* file-map-executable (literal (param "PATH_1")) (literal (param "PATH_2")))\n' ..
+      '(allow process-exec file-map-executable (literal (param "PATH_1")))\n', out.text)
   -- Sorted by path: the core's /private/core is before the database's path.
   assert(out.parameters["PATH_1"] == "/private/core" and out.parameters["PATH_2"] == database, out.text)
   assert(not out.text:find("write", 1, true) and not out.text:find("launcher", 1, true), out.text)

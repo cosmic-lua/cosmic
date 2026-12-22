@@ -264,18 +264,23 @@ end
 --- A start takes more grants than argv once held (512): each is a
 --- parameter the profile pipe carries, so none is bounded by argv. The
 --- profile still holds: an ungranted file is refused in the same start.
+--- 4000 grants start in seconds: as a rule each, Seatbelt's compile took
+--- 29 s on a macos-15 runner.
 local function test_a_start_takes_more_grants_than_argv_held_and_reads_the_last(tmp: string)
   SeatbeltFixture.macos_only()
   local grants: mut {Sandbox.Grant} = { { profile = "system" } }
   local last = ""
-  for i = 1, 1000 do
+  for i = 1, 4000 do
     last = tmp .. "/many-" .. tostring(i)
     assert(Fs.write(last, "bytes-" .. tostring(i)))
     grants[#grants + 1] = { path = last, letters = "r" }
   end
   local _, other = files(tmp)
+  local began = Clock.monotonic_ns()
   local result = run({ CAT, last }, { grants = grants })
-  expect(result.ok and result.stdout == "bytes-1000", result)
+  local took = Clock.monotonic_ns() - began
+  expect(result.ok and result.stdout == "bytes-4000", result)
+  assert(took < Clock.seconds(10), "4000 grants took " .. tostring(took // 1000000) .. " ms to start")
   local refused = run({ CAT, other }, { grants = grants })
   expect(not refused.ok and (refused.stderr or ""):find("Operation not permitted", 1, true) ~= nil, refused)
 end

@@ -155,32 +155,32 @@ end
 local WRITES <const> = "file-write-data file-write-create file-write-unlink " ..
   "file-write-mode file-write-owner file-write-times file-write-flags file-write-xattr"
 
---- Appends to `text` the rules `letters` give at `at`, an SBPL path filter;
---- `fattr` adds the attribute writes a `w` or `c` then allows, and `map_only`
---- makes an `x` a library's mapping alone, never a program's run.
-local function allow(text: mut {string}, fattr: boolean, letters: string, at: string, map_only?: boolean)
+--- The operations `letters` allow, each set one rule's: `fattr` adds the
+--- attribute writes a `w` or `c` then allows, and `map_only` makes an `x`
+--- a library's mapping alone, never a program's run.
+local function allowed(fattr: boolean, letters: string, map_only?: boolean): {string}
+  local ops: mut {string} = {}
   -- A file read may be mapped executable, as Landlock, which holds no
   -- mapping, lets it be on Linux: so a library is loaded from a grant of
   -- `r`, and only `x` runs a program.
-  if letters:find("r", 1, true) then
-    text[#text + 1] = "(allow file-read* file-map-executable " .. at .. ")"
-  end
-  if letters:find("w", 1, true) then
-    text[#text + 1] = "(allow file-write-data " .. at .. ")"
-  end
+  if letters:find("r", 1, true) then ops[#ops + 1] = "file-read* file-map-executable" end
+  if letters:find("w", 1, true) then ops[#ops + 1] = "file-write-data" end
   if letters:find("x", 1, true) then
-    text[#text + 1] = (if map_only == true then "(allow file-map-executable " else "(allow process-exec file-map-executable " end) ..
-      at .. ")"
+    ops[#ops + 1] = if map_only == true then "file-map-executable" else "process-exec file-map-executable" end
   end
-  if letters:find("c", 1, true) then
-    text[#text + 1] = "(allow file-write-create file-write-unlink " .. at .. ")"
-  end
-  if letters:find("u", 1, true) then
-    text[#text + 1] = "(allow network-outbound " .. at .. ")"
-  end
+  if letters:find("c", 1, true) then ops[#ops + 1] = "file-write-create file-write-unlink" end
+  if letters:find("u", 1, true) then ops[#ops + 1] = "network-outbound" end
   if fattr and (letters:find("w", 1, true) or letters:find("c", 1, true)) ~= nil then
-    text[#text + 1] = "(allow file-write-mode file-write-owner file-write-times " ..
-      "file-write-flags file-write-xattr " .. at .. ")"
+    ops[#ops + 1] = "file-write-mode file-write-owner file-write-times file-write-flags file-write-xattr"
+  end
+  return ops
+end
+
+--- Appends to `text` the rules `letters` give at `at`, an SBPL path filter
+--- ([`allowed`]).
+local function allow(text: mut {string}, fattr: boolean, letters: string, at: string, map_only?: boolean)
+  for _, ops in ipairs(allowed(fattr, letters, map_only)) do
+    text[#text + 1] = "(allow " .. ops .. " " .. at .. ")"
   end
 end
 
@@ -343,11 +343,27 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     end
     runs = core_held.path
   end
+  -- One rule for each set of operations, holding a filter for each grant
+  -- that allows them, which matches where any one filter does: Seatbelt's
+  -- compile of a rule per grant grew with the square of the grants (4000
+  -- took 29 s on a macos-15 runner, against 0.2 s as one rule).
+  local filters: mut {string: mut {string}} = {}
+  local order: mut {string} = {}
   for i, grant in ipairs(rules.paths(merged)) do
     local name = "PATH_" .. tostring(i)
     parameters[name] = grant.path
-    allow(text, fattr, grant.letters, '(' .. (if directories[grant.path] == true then "subpath" else "literal" end) ..
-        ' (param "' .. name .. '"))', serves ~= nil and grant.path ~= runs)
+    local at = '(' .. (if directories[grant.path] == true then "subpath" else "literal" end) .. ' (param "' .. name .. '"))'
+    for _, ops in ipairs(allowed(fattr, grant.letters, serves ~= nil and grant.path ~= runs)) do
+      if filters[ops] == nil then
+        filters[ops] = {}
+        order[#order + 1] = ops
+      end
+      local held = assert(filters[ops])
+      held[#held + 1] = at
+    end
+  end
+  for _, ops in ipairs(order) do
+    text[#text + 1] = "(allow " .. ops .. " " .. table.concat(filters[ops]!, " ") .. ")"
   end
   local tmp: string?
   if setup.tmp == true then
