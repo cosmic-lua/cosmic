@@ -1,0 +1,30 @@
+name: probe-c6
+on: {push: {branches: ["claude/project-thread-8mdjjv"]}}
+permissions: {contents: read}
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: boot
+        run: bin/zig build boot > /tmp/boot.log 2>&1 || { tail -40 /tmp/boot.log; exit 1; }
+      - name: tests
+        if: ${{ !cancelled() }}
+        env: {COSMIC_TEST_TIMEOUT: "30", COSMIC_TEST_LEG: macos-aarch64, COSMIC_TEST_PROMISES: "all_cores,relaunch,processors,path:/bin/sh,unix_socket,loopback,path:/usr/bin/env,path:/etc/passwd"}
+        run: |
+          bin/cosmic test cosmic/seatbelt_network_probe_test.tl cosmic/child_seatbelt_terminal_test.tl cosmic/child_seatbelt_test.tl cosmic/sandbox_test.tl cosmic/sandbox/seatbelt_test.tl cosmic/net_test.tl
+          bin/cosmic sql --build "select path, test, elapsed_ms from runs where path like '%seatbelt%' order by elapsed_ms desc limit 12" || true
+      - name: mutants
+        if: ${{ !cancelled() }}
+        run: |
+          mutant() { # name file old new test
+            OLD="$3" NEW="$4" perl -0pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/ or die "no match\n"' "$2" || { echo "MUTANT $1: NOT APPLIED"; return; }
+            if bin/cosmic test $5 > /tmp/m.log 2>&1; then echo "MUTANT $1: SURVIVED"; else echo "MUTANT $1: killed"; grep -E 'test: FAIL|refused it|^test: [0-9]' /tmp/m.log | cut -c1-400 | head -4; fi
+            git checkout -q "$2"
+          }
+          mutant usr-bin cosmic/sandbox/init.tl 'or real:match("^/usr/bin/[^/]+$") == nil then' 'then' cosmic/sandbox_test.tl
+          mutant devtty-ioctl cosmic/sandbox/seatbelt.tl 'file-ioctl (literal "/dev/tty")' '(literal "/dev/tty")' cosmic/child_seatbelt_terminal_test.tl
+          mutant dir-root cosmic/sandbox/init.tl 'if real == "/" then return refuse' 'if false then return refuse' cosmic/sandbox_test.tl
+          export COSMIC_TEST_LEG=macos-aarch64 COSMIC_TEST_PROMISES=loopback
+          mutant loopback-lost internal/build/host_requires.tl 'local loopback_available = confine.loopback_available' 'local loopback_available: function(): boolean, string = function(): boolean, string return false, "lost" end' cosmic/net_test.tl
