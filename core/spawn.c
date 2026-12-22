@@ -569,25 +569,7 @@ static pid_t start_child (struct spawn_plan *plan, int *error) {
 struct sandbox_pair {
   pid_t init;
   pid_t program;
-  /* The directory an unmapped child's root is built on, which holds its
-   * root's mount points and what it wrote to its /tmp, or NULL. */
-  struct root_directory *root;
 };
-
-/* A directory an unmapped child's root was built on: its absolute path,
- * the device and inode it had when made, and how many directories
- * [`hoist`] has named in it. libc's, as the table of pairs is. */
-struct root_directory {
-  struct root_directory *next;
-  dev_t dev;
-  ino_t ino;
-  unsigned hoisted;
-  char path[];
-};
-
-/* The root directories of children that have ended, still to be removed
- * ([`remove_roots`]). */
-static struct root_directory *left_roots;
 
 /* Every such pair this process has not seen the end of, in `pairs`,
  * `pair_count` of them in room for `pair_room`. Room is made before a
@@ -668,289 +650,9 @@ static bool end_sandbox (pid_t init, pid_t program, int64_t deadline) {
   return reap_by(init, deadline);
 }
 
-/* What a removal of root directories may still take before it stops:
- * `steps`, and the time until `deadline` ([`monotonic_ns`]), after which
- * `steps` is 0. Another sandbox given the directory above a root may write
- * there as fast as it is removed, so nothing else ends every removal. */
-struct root_budget {
-  size_t steps;
-  int64_t deadline;
-};
-
-/* A removal of a root directory under way: the directory, what it may
- * still take, and whether this pass over it has changed anything. */
-struct root_removal {
-  int top;
-  unsigned *hoisted;
-  struct root_budget *budget;
-  bool moved;
-};
-
-/* Takes one step of `removal`, one entry looked at or one name tried:
- * whether it may be taken. */
-static bool may_step (struct root_removal *removal) {
-  struct root_budget *budget = removal->budget;
-  if (budget->steps > 0 && monotonic_ns() >= budget->deadline) budget->steps = 0;
-  if (budget->steps == 0) return false;
-  budget->steps--;
-  return true;
-}
-
-/* The directory `name` in the one `parent` holds, opened through no link
- * and made one its owner, whom the child ran as, may list and empty,
- * whatever mode the child gave it. A process held to promises without
- * `fattr` is refused the change, and so may be left the directory. The
- * descriptor, or -1 with errno. */
-static int open_to_empty (int parent, const char *name) {
-  const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-  int fd = openat(parent, name, flags);
-  if (fd < 0 && errno == EACCES && fchmodat(parent, name, 0700, AT_SYMLINK_NOFOLLOW) == 0)
-    fd = openat(parent, name, flags);
-  struct stat st;
-  if (fd >= 0 && fstat(fd, &st) == 0 && (st.st_mode & 0700) != 0700) (void)fchmod(fd, 0700);
-  return fd;
-}
-
-/* The listing of the directory `fd` holds, which it takes, -1 where it
- * was not opened; NULL where there is none. */
-static DIR *listing (int fd) {
-  DIR *dir = fd >= 0 ? fdopendir(fd) : NULL;
-  if (dir == NULL && fd >= 0) close(fd);
-  return dir;
-}
-
-/* The name [`hoist`] gives the `number`th directory it moves. */
-static void hoisted_name (char *name, size_t room, unsigned number) {
-  snprintf(name, room, "hoisted-%u", number);
-}
-
-/* Moves the directory `name`, in the one `fd` holds, to the top of the
- * root, under the next name nothing there has. */
-static void hoist (struct root_removal *removal, int fd, const char *name) {
-  /* A directory moved to another parent has its `..` written, so it must
-   * be writable itself. */
-  int moving = open_to_empty(fd, name);
-  if (moving >= 0) close(moving);
-  int refused = EEXIST;
-  while ((refused == EEXIST || refused == ENOTEMPTY || refused == ENOTDIR) && may_step(removal)) {
-    char to[32];
-    hoisted_name(to, sizeof to, (*removal->hoisted)++);
-    refused = renameat(fd, name, removal->top, to) == 0 ? 0 : errno;
-  }
-  if (refused == 0) removal->moved = true;
-}
-
-/* Empties the directory `name` at the top of the root, moving each
- * directory in it that is not empty to the top too, and removes it: so
- * no walk goes deeper than this, however deep a tree the child made. */
-static void remove_directory (struct root_removal *removal, const char *name) {
-  int fd = open_to_empty(removal->top, name);
-  DIR *dir = listing(fd);
-  if (dir == NULL) return;
-  struct dirent *entry;
-  while ((entry = readdir(dir)) != NULL) {
-    if (cosmic_dot_entry(entry->d_name)) continue;
-    if (!may_step(removal)) break;
-    if (unlinkat(fd, entry->d_name, 0) == 0 || unlinkat(fd, entry->d_name, AT_REMOVEDIR) == 0)
-      removal->moved = true;
-    else if (errno == ENOTEMPTY || errno == EEXIST)
-      hoist(removal, fd, entry->d_name);
-  }
-  closedir(dir);
-  if (unlinkat(removal->top, name, AT_REMOVEDIR) == 0) removal->moved = true;
-}
-
-/* One pass over the top of the root: removes each entry there, and each
- * directory the pass moved there. */
-static void remove_top (struct root_removal *removal) {
-  unsigned next = *removal->hoisted;
-  int fd = openat(removal->top, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  DIR *dir = listing(fd);
-  if (dir == NULL) return;
-  struct dirent *entry;
-  while ((entry = readdir(dir)) != NULL) {
-    if (cosmic_dot_entry(entry->d_name)) continue;
-    if (!may_step(removal)) break;
-    if (unlinkat(fd, entry->d_name, 0) == 0 || unlinkat(fd, entry->d_name, AT_REMOVEDIR) == 0)
-      removal->moved = true;
-    else if (errno == ENOTEMPTY || errno == EEXIST)
-      remove_directory(removal, entry->d_name);
-  }
-  closedir(dir);
-  for (; next != *removal->hoisted && may_step(removal); next++) {
-    char name[32];
-    hoisted_name(name, sizeof name, next);
-    remove_directory(removal, name);
-  }
-}
-
-/* What came of a call to remove a root: it is gone, or another directory
- * is in its place; its budget ran out; or something refused, which may
- * pass, as a lack of descriptors does, a process that writes there still,
- * or a mode a child gave the directory above it. */
-enum root_outcome { ROOT_GONE, ROOT_UNFINISHED, ROOT_REFUSED };
-
-/* What the refusal `number`, met on the way to a root, makes of it. */
-static enum root_outcome refused_root (int number) {
-  return number == ENOENT || number == ENOTDIR || number == ELOOP ? ROOT_GONE : ROOT_REFUSED;
-}
-
-/* Removes `root`, the root of an unveiled child whose init is reaped, and
- * all of it, where its absolute path still leads to the directory that was
- * made for it. The path is resolved again here, and a child given a grant
- * above it could have swapped a directory the path passes through for a
- * link: so the walk starts from a descriptor of the directory, opened
- * through no link and known by its inode. An entry that cannot be removed
- * is passed over, and the rest removed. `budget` is less on return by what
- * it took ([`may_step`]). A directory put in the root's place between the
- * look at it and its opening may be given its owner's modes
- * ([`open_to_empty`]), and an empty one put there later is removed; no
- * other is changed. A root whose name was given to something else when it
- * was looked for is not looked for again. */
-static enum root_outcome remove_root (struct root_directory *root, struct root_budget *budget) {
-  const char *slash = strrchr(root->path, '/');
-  if (slash == NULL || slash[1] == '\0') return ROOT_GONE;
-  char parent[PATH_MAX];
-  size_t length = slash == root->path ? 1 : (size_t)(slash - root->path);
-  if (length >= sizeof parent) return ROOT_GONE;
-  memcpy(parent, root->path, length);
-  parent[length] = '\0';
-  /* The checked core's fault point "remove_root" stands for a process
-   * with no descriptor left. */
-  int above = COSMIC_FAULT("remove_root") ? (errno = EMFILE, -1) : open(parent, O_PATH | O_DIRECTORY | O_CLOEXEC);
-  if (above < 0) return refused_root(errno);
-  struct stat found;
-  int top = -1;
-  if (fstatat(above, slash + 1, &found, AT_SYMLINK_NOFOLLOW) == 0) {
-    if (found.st_dev == root->dev && found.st_ino == root->ino) top = open_to_empty(above, slash + 1);
-    else errno = ENOENT;
-  }
-  enum root_outcome outcome = top < 0 ? refused_root(errno) : ROOT_REFUSED;
-  if (top >= 0 && (fstat(top, &found) != 0 || found.st_dev != root->dev || found.st_ino != root->ino)) {
-    close(top);
-    top = -1;
-    outcome = ROOT_GONE;
-  }
-  struct root_removal removal = { top, &root->hoisted, budget, true };
-  /* Again while a pass changes something: a directory's listing may pass
-   * over an entry while others are removed. */
-  while (top >= 0 && removal.moved) {
-    if (unlinkat(above, slash + 1, AT_REMOVEDIR) == 0) {
-      outcome = ROOT_GONE;
-      break;
-    }
-    removal.moved = false;
-    remove_top(&removal);
-    if (budget->steps == 0) {
-      outcome = ROOT_UNFINISHED;
-      break;
-    }
-  }
-  if (top >= 0) close(top);
-  close(above);
-  return outcome;
-}
-
-/* The steps each root is given in the first round of a removal of them
- * all, twice as many in each round after it. */
-#define ROOT_ROUND_STEPS 256
-
-/* Removes the roots of children that have ended, in up to `steps` steps
- * and `nanoseconds`, in rounds that give each root as much, so one that
- * another process keeps filling does not keep the others. What is left
- * then is left for the next call. */
-static void remove_roots (size_t steps, int64_t nanoseconds) {
-  int64_t deadline = monotonic_ns() + nanoseconds;
-  struct root_directory *refused = NULL;
-  for (size_t round = ROOT_ROUND_STEPS; left_roots != NULL && steps > 0 && monotonic_ns() < deadline;
-       round = round > SIZE_MAX / 2 ? round : round * 2) {
-    for (struct root_directory **at = &left_roots; *at != NULL && steps > 0;) {
-      struct root_directory *root = *at;
-      size_t given = round < steps ? round : steps;
-      struct root_budget budget = { given, deadline };
-      enum root_outcome outcome = remove_root(root, &budget);
-      steps -= given - budget.steps;
-      if (outcome == ROOT_UNFINISHED) {
-        at = &root->next;
-        continue;
-      }
-      *at = root->next;
-      if (outcome == ROOT_GONE) {
-        free(root);
-      } else {
-        root->next = refused;
-        refused = root;
-      }
-    }
-  }
-  struct root_directory **end = &left_roots;
-  while (*end != NULL) end = &(*end)->next;
-  *end = refused;
-}
-
-/* Leaves `root` to be removed ([`remove_roots`]). */
-static void leave_root (struct root_directory *root) {
-  root->next = left_roots;
-  left_roots = root;
-}
-
-/* How long the removal of ended children's roots holds a wait or a start, and this
- * process's exit or exec, which is the last to try and so takes longer. */
-#define ROOT_START_NS 1000000000
-#define ROOT_LAST_NS INT64_C(10000000000)
-
-void cosmic_remove_left_roots (void) {
-  remove_roots(SIZE_MAX, ROOT_LAST_NS);
-}
-
-/* The most steps one wait takes to remove ended children's roots, so it
- * takes no longer for a child that wrote many: the next start of an
- * unveiled child, or this process's exit or exec, removes what is left.
- * TODO: remove the roots a process left that a signal ended before that,
- * or that exec'd with such a child running, which waits on a sweep, by a
- * later start, of the root directories in TMPDIR no process holds. */
-#define ROOT_STEPS_A_WAIT 1024
-
-/* Forgets the pair at `at`, whose init is reaped, leaving its root's
- * directory to be removed ([`remove_roots`]): no process of the
- * child's namespaces is left then to write to it. */
+/* Forgets the pair at `at`, whose init is reaped. */
 static void forget_pair (size_t at) {
-  struct root_directory *root = pairs[at].root;
-  if (root != NULL) leave_root(root);
   pairs[at] = pairs[--pair_count];
-}
-
-/* At this process's exit ([`keep_root`] asks for it, and [`sys.exit`], which
- * runs no exit handler, calls it): ends each sandbox whose root is a directory
- * here, which the kernel would end with this process anyway
- * (core/sandbox_root.c's `cosmic_sandbox_init`), and removes every such
- * directory. One whose processes outlast [`REAP_NS`], for all of them
- * together, keeps its directory, as does one not removed in
- * [`ROOT_LAST_NS`]. */
-void cosmic_end_sandboxes (void) {
-  int64_t deadline = monotonic_ns() + REAP_NS;
-  for (size_t at = 0; at < pair_count;) {
-    if (pairs[at].root != NULL && end_sandbox(pairs[at].init, pairs[at].program, deadline)) forget_pair(at);
-    else at++;
-  }
-  cosmic_remove_left_roots();
-}
-
-/* The record of the directory `path`, made with `dev` and `ino`, which
- * is removed at this process's exit at the latest; NULL where there is no
- * memory for it, which leaves the directory behind. */
-static struct root_directory *keep_root (const char *path, dev_t dev, ino_t ino) {
-  size_t length = strlen(path) + 1;
-  struct root_directory *root = malloc(sizeof *root + length);
-  if (root == NULL) return NULL;
-  root->next = NULL;
-  root->dev = dev;
-  root->ino = ino;
-  root->hoisted = 0;
-  memcpy(root->path, path, length);
-  static bool asked;
-  if (!asked) asked = atexit(cosmic_end_sandboxes) == 0;
-  return root;
 }
 
 /* Ends the sandbox of the pair at `at`, whose program is gone
@@ -1222,7 +924,6 @@ struct spawn_options {
   int idmapping;
   int offline;
   int online;
-  int noexec_scratch;
   /* Whether a handed socket the hold cannot govern refuses the start
    * (`setup.whole`). */
   int whole;
@@ -1239,14 +940,9 @@ struct spawn_options {
   int seatbelt_anchor;
   bool seatbelt_boot;
 #endif
-  int strict;
   int proc_only;
   unsigned long tmp_bytes;
   int tmp_exec;
-  /* Whether an unveiling sandbox that is not strict may show the host's
-   * /proc, read-only, where the kernel refuses a procfs of its own
-   * (unveil's `host_proc`). */
-  int host_proc;
   /* The user and group an unveiled child gives root up for. */
   int dropping;
   uid_t drop_uid;
@@ -1273,39 +969,22 @@ static const char *bound_name (lua_State *L, const char *what,
   return name;
 }
 
-/* An unveiled path by a key it sorts on (the name it is bound at, or
- * its path), with its path and where it was given. */
-struct keyed_path {
-  const char *key;
-  const char *path;
-  int index;
-};
-
-/* By key, then by path. */
-static int compare_keyed (const void *a, const void *b) {
-  const struct keyed_path *x = a, *y = b;
-  int by_key = strcmp(x->key, y->key);
-  return by_key != 0 ? by_key : strcmp(x->path, y->path);
+static int compare_names (const void *a, const void *b) {
+  return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
 /* Raises where two of the unveiled paths `o` holds are bound at one
- * name, but for one path given more than once that one entry of `at`
- * names (`from_at`, NULL for none), which binds them all there: the
- * names sorted once, in memory Lua owns, and each beside the next
- * compared, so thousands of binds are not compared pair by pair. */
-static void refuse_shared_names (lua_State *L, const struct spawn_options *o, const char *from_at) {
-  struct keyed_path *bound = lua_newuserdatauv(L, ((size_t)o->unveil_count + 1) * sizeof *bound, 0);
+ * name: the names sorted once, in memory Lua owns, and each beside the
+ * next compared, so thousands of binds are not compared pair by pair. */
+static void refuse_shared_names (lua_State *L, const struct spawn_options *o) {
+  const char **bound = lua_newuserdatauv(L, ((size_t)o->unveil_count + 1) * sizeof *bound, 0);
   size_t count = 0;
   for (int i = 0; i < o->unveil_count; i++) {
-    if (o->unveiled_at[i] != NULL)
-      bound[count++] = (struct keyed_path){ o->unveiled_at[i], o->unveiled[i], i };
+    if (o->unveiled_at[i] != NULL) bound[count++] = o->unveiled_at[i];
   }
-  qsort(bound, count, sizeof *bound, compare_keyed);
+  qsort(bound, count, sizeof *bound, compare_names);
   for (size_t i = 1; i < count; i++) {
-    const struct keyed_path *a = &bound[i - 1], *b = &bound[i];
-    if (strcmp(a->key, b->key) != 0) continue;
-    if (from_at != NULL && from_at[a->index] && from_at[b->index] && strcmp(a->path, b->path) == 0) continue;
-    luaL_argerror(L, 1, "sandbox: two paths are bound at one name");
+    if (strcmp(bound[i - 1], bound[i]) == 0) luaL_argerror(L, 1, "sandbox: two paths are bound at one name");
   }
   lua_pop(L, 1);
 }
@@ -1313,19 +992,15 @@ static void refuse_shared_names (lua_State *L, const struct spawn_options *o, co
 /* Reads the sandbox's `unveil`, the table on top, into `o`. Raises for a
  * malformed one. */
 static void read_unveil (lua_State *L, struct spawn_options *o) {
-  static const char *const known[] = { "reads", "writes", "at", "binds", "tmp", "tmp_exec", "host_proc" };
+  static const char *const known[] = { "binds", "tmp", "tmp_exec" };
   refuse_unknown_keys(L, -1, known, sizeof known / sizeof known[0], "sandbox: unveil");
   o->unveiling = 1;
-  /* Room for each path of `reads`, `writes` and `binds`, made once from
-   * their lengths: Lua owns it, so an error below frees it. */
-  lua_Integer wanted = 0;
-  static const char *const lists[] = { "reads", "writes", "binds" };
-  for (int l = 0; l < 3; l++) {
-    lua_pushstring(L, lists[l]);
-    lua_rawget(L, -2);
-    if (lua_istable(L, -1)) wanted += (lua_Integer)lua_rawlen(L, -1);
-    lua_pop(L, 1);
-  }
+  lua_pushliteral(L, "binds");
+  lua_rawget(L, -2);
+  if (!lua_istable(L, -1)) luaL_argerror(L, 1, "sandbox: unveil's binds must be a list");
+  /* Room for each path, made once from their count: Lua owns it, so an
+   * error below frees it. */
+  lua_Integer wanted = (lua_Integer)lua_rawlen(L, -1);
   if (wanted > UNVEIL_MAX) luaL_argerror(L, 1, "sandbox: too many unveiled paths");
   size_t room = (size_t)wanted + 1;
   char *block = lua_newuserdatauv(L, room * (2 * sizeof(char *) + 4 * sizeof(int)), 0);
@@ -1337,89 +1012,58 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
   o->unveiled_idmap = o->unveiled_noexec + room;
   o->unveiled_fd = o->unveiled_idmap + room;
   o->unveil_room = (int)room;
-  for (int w = 0; w < 2; w++) {
-    lua_pushstring(L, w == 0 ? "reads" : "writes");
+  for (lua_Integer i = 1; i <= wanted; i++) {
+    lua_rawgeti(L, -1, i);
+    if (!lua_istable(L, -1)) luaL_argerror(L, 1, "sandbox: a bind is a table");
+    static const char *const bind_known[] = { "path", "at", "writable", "noexec", "fd", "idmap" };
+    refuse_unknown_keys(L, -1, bind_known, sizeof bind_known / sizeof bind_known[0], "sandbox: a bind");
+    if (o->unveil_count >= o->unveil_room) luaL_argerror(L, 1, "sandbox: too many unveiled paths");
+    lua_pushliteral(L, "path");
     lua_rawget(L, -2);
+    const char *bind_path = plain_field(L, -1, 1, "sandbox", "a bind's path");
+    if (bind_path[0] != '/') luaL_argerror(L, 1, "sandbox: a bind's path must be absolute");
+    lua_pushliteral(L, "at");
+    lua_rawget(L, -3);
+    const char *bind_at = NULL;
+    if (!lua_isnil(L, -1))
+      bind_at = bound_name(L, "the name a bind is at",
+                           "a bind is at an absolute name, plain, and not /",
+                           "a bind is at no name beneath /.old");
+    int at = o->unveil_count;
+    lua_pushliteral(L, "writable");
+    lua_rawget(L, -4);
+    o->unveiled_writable[at] = lua_toboolean(L, -1);
+    lua_pushliteral(L, "noexec");
+    lua_rawget(L, -5);
+    o->unveiled_noexec[at] = lua_toboolean(L, -1);
+    lua_pushliteral(L, "idmap");
+    lua_rawget(L, -6);
+    o->unveiled_idmap[at] = lua_toboolean(L, -1);
+    if (o->unveiled_idmap[at]) o->idmapping = 1;
+    /* A descriptor this process holds on the file: the root binds the
+     * file it holds, which this process may have checked, and fails
+     * the start where the path names another by the time the child
+     * binds it ([`resolve_unveiled`]). */
+    lua_pushliteral(L, "fd");
+    lua_rawget(L, -7);
+    o->unveiled_fd[at] = -1;
     if (!lua_isnil(L, -1)) {
-      if (!lua_istable(L, -1)) luaL_argerror(L, 1, "sandbox: unveiled paths must be a list");
-      lua_Integer n = (lua_Integer)lua_rawlen(L, -1);
-      for (lua_Integer i = 1; i <= n; i++) {
-        lua_rawgeti(L, -1, i);
-        const char *unveil_path = plain_field(L, -1, 1, "sandbox", "an unveiled path");
-        if (unveil_path[0] != '/') luaL_argerror(L, 1, "sandbox: an unveiled path must be absolute");
-        if (o->unveil_count >= o->unveil_room) luaL_argerror(L, 1, "sandbox: too many unveiled paths");
-        o->unveiled[o->unveil_count] = unveil_path;
-        o->unveiled_at[o->unveil_count] = NULL;
-        o->unveiled_writable[o->unveil_count] = w;
-        o->unveiled_noexec[o->unveil_count] = 0;
-        o->unveiled_idmap[o->unveil_count] = 0;
-        o->unveiled_fd[o->unveil_count] = -1;
-        o->unveil_count++;
-        lua_pop(L, 1);
-      }
-    }
-    lua_pop(L, 1);
-  }
-  /* Paths with more said of each than `reads` and `writes` can: where
-   * it is bound, and whether it may not execute. */
-  lua_pushliteral(L, "binds");
-  lua_rawget(L, -2);
-  if (!lua_isnil(L, -1)) {
-    if (!lua_istable(L, -1)) luaL_argerror(L, 1, "sandbox: unveil's binds must be a list");
-    lua_Integer n = (lua_Integer)lua_rawlen(L, -1);
-    for (lua_Integer i = 1; i <= n; i++) {
-      lua_rawgeti(L, -1, i);
-      if (!lua_istable(L, -1)) luaL_argerror(L, 1, "sandbox: a bind is a table");
-      static const char *const bind_known[] = { "path", "at", "writable", "noexec", "fd", "idmap" };
-      refuse_unknown_keys(L, -1, bind_known, sizeof bind_known / sizeof bind_known[0], "sandbox: a bind");
-      if (o->unveil_count >= o->unveil_room) luaL_argerror(L, 1, "sandbox: too many unveiled paths");
-      lua_pushliteral(L, "path");
-      lua_rawget(L, -2);
-      const char *bind_path = plain_field(L, -1, 1, "sandbox", "a bind's path");
-      if (bind_path[0] != '/') luaL_argerror(L, 1, "sandbox: a bind's path must be absolute");
-      lua_pushliteral(L, "at");
-      lua_rawget(L, -3);
-      const char *bind_at = NULL;
-      if (!lua_isnil(L, -1))
-        bind_at = bound_name(L, "the name a bind is at",
-                             "a bind is at an absolute name, plain, and not /",
-                             "a bind is at no name beneath /.old");
-      int at = o->unveil_count;
-      lua_pushliteral(L, "writable");
-      lua_rawget(L, -4);
-      o->unveiled_writable[at] = lua_toboolean(L, -1);
-      lua_pushliteral(L, "noexec");
-      lua_rawget(L, -5);
-      o->unveiled_noexec[at] = lua_toboolean(L, -1);
-      lua_pushliteral(L, "idmap");
-      lua_rawget(L, -6);
-      o->unveiled_idmap[at] = lua_toboolean(L, -1);
-      if (o->unveiled_idmap[at]) o->idmapping = 1;
-      /* A descriptor this process holds on the file: the root binds the
-       * file it holds, which this process may have checked, and fails
-       * the start where the path names another by the time the child
-       * binds it ([`resolve_unveiled`]). */
-      lua_pushliteral(L, "fd");
-      lua_rawget(L, -7);
-      o->unveiled_fd[at] = -1;
-      if (!lua_isnil(L, -1)) {
-        if (!lua_isinteger(L, -1)) luaL_argerror(L, 1, "sandbox: a bind's fd must be a descriptor");
-        lua_Integer given = lua_tointeger(L, -1);
-        if (given < 0 || given > INT_MAX) luaL_argerror(L, 1, "sandbox: a bind's fd must be a descriptor");
-        cosmic_argfd(L, 1, given);
-        int bind_fd = (int)given;
-        if (fcntl(bind_fd, F_GETFD) < 0) luaL_argerror(L, 1, "sandbox: a bind's fd must be open");
-        if (o->unveiled_idmap[at]) luaL_argerror(L, 1, "sandbox: a bind with an fd cannot be idmapped");
+      if (!lua_isinteger(L, -1)) luaL_argerror(L, 1, "sandbox: a bind's fd must be a descriptor");
+      lua_Integer given = lua_tointeger(L, -1);
+      if (given < 0 || given > INT_MAX) luaL_argerror(L, 1, "sandbox: a bind's fd must be a descriptor");
+      cosmic_argfd(L, 1, given);
+      int bind_fd = (int)given;
+      if (fcntl(bind_fd, F_GETFD) < 0) luaL_argerror(L, 1, "sandbox: a bind's fd must be open");
+      if (o->unveiled_idmap[at]) luaL_argerror(L, 1, "sandbox: a bind with an fd cannot be idmapped");
 #if !defined(__linux__)
-        luaL_argerror(L, 1, "sandbox: a bind's fd is Linux's alone");
+      luaL_argerror(L, 1, "sandbox: a bind's fd is Linux's alone");
 #endif
-        o->unveiled_fd[at] = bind_fd;
-      }
-      o->unveiled[at] = bind_path;
-      o->unveiled_at[at] = bind_at;
-      o->unveil_count++;
-      lua_pop(L, 7);
+      o->unveiled_fd[at] = bind_fd;
     }
+    o->unveiled[at] = bind_path;
+    o->unveiled_at[at] = bind_at;
+    o->unveil_count++;
+    lua_pop(L, 7);
   }
   lua_pop(L, 1);
   lua_pushliteral(L, "tmp");
@@ -1437,56 +1081,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
     o->tmp_exec = lua_toboolean(L, -1);
   }
   lua_pop(L, 1);
-  lua_pushliteral(L, "host_proc");
-  lua_rawget(L, -2);
-  if (!lua_isnil(L, -1)) {
-    if (!lua_isboolean(L, -1)) luaL_argerror(L, 1, "sandbox: unveil's host_proc must be a boolean");
-    o->host_proc = lua_toboolean(L, -1);
-  }
-  lua_pop(L, 1);
-  /* The name each path given is bound at instead of its own. */
-  lua_pushliteral(L, "at");
-  lua_rawget(L, -2);
-  if (!lua_isnil(L, -1)) {
-    if (!lua_istable(L, -1)) luaL_argerror(L, 1, "sandbox: unveil's at must be a table");
-    /* The paths by name, sorted once, in memory Lua owns: each path `at`
-     * names is a search, and every path it names takes the name. */
-    int count = o->unveil_count;
-    struct keyed_path *sorted = lua_newuserdatauv(L, ((size_t)count + 1) * (sizeof *sorted + 1), 0);
-    char *from_at = (char *)(sorted + count + 1);
-    for (int i = 0; i < count; i++) {
-      sorted[i] = (struct keyed_path){ o->unveiled[i], o->unveiled[i], i };
-      from_at[i] = 0;
-    }
-    qsort(sorted, (size_t)count, sizeof *sorted, compare_keyed);
-    lua_pushnil(L);
-    while (lua_next(L, -3) != 0) {
-      const char *given = plain_field(L, -2, 1, "sandbox", "a path unveil's at names");
-      const char *name = bound_name(L, "the name a path is bound at",
-                                    "a path is bound at an absolute name, plain, and not /",
-                                    "a path is bound at no name beneath /.old");
-      size_t low = 0, high = (size_t)count;
-      while (low < high) {
-        size_t middle = low + (high - low) / 2;
-        if (strcmp(sorted[middle].key, given) < 0) low = middle + 1;
-        else high = middle;
-      }
-      int found = 0;
-      for (size_t i = low; i < (size_t)count && strcmp(sorted[i].key, given) == 0; i++) {
-        o->unveiled_at[sorted[i].index] = name;
-        from_at[sorted[i].index] = 1;
-        found = 1;
-      }
-      if (!found) luaL_argerror(L, 1, "sandbox: unveil's at names a path not unveiled");
-      lua_pop(L, 1);
-    }
-    refuse_shared_names(L, o, from_at);
-    lua_pop(L, 1);
-    lua_pop(L, 1);
-    return;
-  }
-  lua_pop(L, 1);
-  refuse_shared_names(L, o, NULL);
+  refuse_shared_names(L, o);
 }
 
 /* Reads the sandbox's `relay`, the table on top, into `o`. Raises for a
@@ -1621,7 +1216,7 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
                                   "with `grants` and `promises`");
   }
   static const char *const known[] = {
-    "grants", "resolved", "rlimits", "unveil", "noexec_scratch", "strict", "proc", "sockets",
+    "grants", "resolved", "rlimits", "unveil", "proc", "sockets",
     "offline", "online", "relay", "user", "group", "promises", "seatbelt", "whole",
   };
   refuse_unknown_keys(L, 10, known, sizeof known / sizeof known[0], "sandbox");
@@ -1649,7 +1244,6 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
     }
   }
   lua_pop(L, 1);
-  o->strict = sandbox_flag(L, "strict", "strict must be a boolean");
   o->proc_only = sandbox_flag(L, "proc", "proc must be a boolean");
   lua_pushliteral(L, "rlimits");
   lua_rawget(L, 10);
@@ -1702,9 +1296,6 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
     read_unveil(L, o);
   }
   lua_pop(L, 1);
-  o->noexec_scratch = sandbox_flag(L, "noexec_scratch", "noexec_scratch must be a boolean");
-  if (o->noexec_scratch && !o->unveiling)
-    return luaL_argerror(L, 1, "sandbox: noexec_scratch requires unveil");
   lua_pushliteral(L, "offline");
   lua_rawget(L, 10);
   o->offline = lua_toboolean(L, -1);
@@ -1739,8 +1330,6 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   lua_pop(L, 2);
   if (o->idmapping && !o->dropping) return luaL_argerror(L, 1, "sandbox: a bind's idmap requires a user");
   if (o->proc_only && o->unveiling) return luaL_argerror(L, 1, "sandbox: proc and unveil exclude each other");
-  if (o->tmp_bytes != 0 && !o->unveiling) return luaL_argerror(L, 1, "sandbox: unveil's tmp requires unveil");
-  if (o->tmp_bytes != 0 && !o->strict) return luaL_argerror(L, 1, "sandbox: unveil's tmp requires strict");
   if (o->tmp_exec && o->tmp_bytes == 0) return luaL_argerror(L, 1, "sandbox: unveil's tmp_exec requires tmp");
   if (o->online && o->offline) return luaL_argerror(L, 1, "sandbox: online and offline exclude each other");
   if (o->online && o->sockets != COSMIC_SOCKETS_INET)
@@ -1751,8 +1340,8 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
   /* What `nest` leaves to the child's own root and pid namespace: its files, which Landlock
    * would hold but for the mounts it refuses, and its signals, which the filter lets reach
    * any pid. */
-  if ((o->promise_bits & COSMIC_PROMISE_NEST) && !(o->strict && o->unveiling))
-    return luaL_argerror(L, 1, "sandbox: the \"nest\" promise needs strict and unveil: the root and "
+  if ((o->promise_bits & COSMIC_PROMISE_NEST) && !o->unveiling)
+    return luaL_argerror(L, 1, "sandbox: the \"nest\" promise needs unveil: the root and "
                          "pid namespace of its own that hold its files and signals");
   /* A pid namespace and a procfs of its own are an unveiled child's, with no paths to bind. */
   if (o->proc_only) o->unveiling = 1;
@@ -1788,10 +1377,6 @@ static void read_credentials (lua_State *L, struct spawn_options *o) {
  * until the child has started or failed to. */
 struct spawn_root {
   char root_dir[PATH_MAX];
-  /* The directory `root_dir` names as mkdtemp made it, before any
-   * child could move what its path passes through. */
-  dev_t root_dev;
-  ino_t root_ino;
   char *resolved;
   char **resolved_paths;
   struct sandbox_file_id *resolved_ids;
@@ -1806,10 +1391,6 @@ struct spawn_root {
   char path_abs[PATH_MAX];
   char cwd_abs[PATH_MAX];
 };
-
-static int compare_names (const void *a, const void *b) {
-  return strcmp(*(const char *const *)a, *(const char *const *)b);
-}
 
 /* The links [`host_links`] gathers: each place and where it leads, as
  * offsets into one growing block of text. */
@@ -1880,10 +1461,10 @@ static bool holds_an_at (const char *const *names, size_t count, const char *pla
 }
 
 /* Whether `place` is a link the root does not mirror: one at a name the
- * root makes of its own (/tmp, /noexec, /dev's links into /proc), or in
+ * root makes of its own (/tmp, /dev's links into /proc), or in
  * procfs, whose links lead to the parent's processes. */
 static int unmirrored (const char *place) {
-  static const char *const own[] = { "/tmp", "/noexec", "/dev/fd", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/proc" };
+  static const char *const own[] = { "/tmp", "/dev/fd", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/proc" };
   for (size_t i = 0; i < sizeof own / sizeof own[0]; i++)
     if (strcmp(place, own[i]) == 0) return 1;
   return strncmp(place, "/proc/", 6) == 0;
@@ -1949,7 +1530,7 @@ static int host_links (const struct spawn_options *o, struct spawn_root *r) {
         whole = strcmp(current, r->resolved_paths[i]) != 0;
         break;
       }
-      /* The root makes its own /tmp and /noexec, its own /dev links into
+      /* The root makes its own /tmp, its own /dev links into
        * /proc, and a directory for a bind at a name of its own: no link
        * can stand there. A link into procfs (/proc/self, /dev/fd) leads to
        * the parent's pid, which the child's own procfs does not have. */
@@ -2350,19 +1931,6 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
    * resolution. A swap between the two fails closed meanwhile: the rule
    * is on another file, so Landlock refuses what the bind shows. */
   if (!prepare_error && o->unveil_count > 0) prepare_error = resolve_unveiled(o, r);
-  if (!prepare_error && o->noexec_scratch) {
-    for (int i = 0; i < o->unveil_count; i++) {
-      const char *placed = o->unveiled_at[i] != NULL ? o->unveiled_at[i] : r->resolved_paths[i];
-      const char *name = r->given_names[i];
-      if (strcmp(placed, "/") == 0 || strcmp(placed, "/noexec") == 0 ||
-          strncmp(placed, "/noexec/", 8) == 0 ||
-          (name != NULL && (strcmp(name, "/noexec") == 0 ||
-                           strncmp(name, "/noexec/", 8) == 0))) {
-        prepare_error = EINVAL;
-        break;
-      }
-    }
-  }
   if (!prepare_error && o->unveil_count > 0) prepare_error = host_links(o, r);
   if (!prepare_error && o->unveil_count > 0) prepare_error = settle_names(o, r);
   if (!prepare_error && o->unveiling && !o->proc_only) {
@@ -2371,15 +1939,6 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
     int length = snprintf(r->root_dir, sizeof r->root_dir, "%s/cosmic-root-XXXXXX", base);
     if (length < 0 || (size_t)length >= sizeof r->root_dir) prepare_error = ENAMETOOLONG;
     else if (mkdtemp(r->root_dir) == NULL) prepare_error = errno;
-    struct stat made;
-    if (!prepare_error && lstat(r->root_dir, &made) != 0) {
-      prepare_error = errno;
-      rmdir(r->root_dir);
-    }
-    if (!prepare_error) {
-      r->root_dev = made.st_dev;
-      r->root_ino = made.st_ino;
-    }
     if (prepare_error) r->root_dir[0] = '\0';
   }
   *path_given = path;
@@ -2444,25 +2003,18 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, const char *r
     if (pid > 0) cosmic_reap(pid);
 #if defined(__linux__)
     if (pid > 0) sandbox_reaped(pid);
-    /* A start that failed leaves no root to the next, where it can. */
-    remove_roots(SIZE_MAX, ROOT_START_NS);
 #endif
     int number = received == sizeof child_error ? child_error : (read_error != 0 ? read_error : EIO);
 #if defined(__linux__)
     int stage = number >> STAGE_SHIFT;
     number &= (1 << STAGE_SHIFT) - 1;
-    if ((o->strict || stage == STAGE_RELAY || stage == STAGE_PROC) && stage != 0) {
+    if (stage != 0) {
       char message[PATH_MAX + 512];
       staged_message(stage, number, idmap_path[0] != '\0' ? idmap_path : NULL,
                      message, sizeof message);
       lua_pushnil(L);
       lua_pushstring(L, message);
       lua_pushinteger(L, number);
-      lua_pushstring(L, stage_name(stage));
-      return 4;
-    }
-    if (stage != 0) {
-      cosmic_fail(L, number);
       lua_pushstring(L, stage_name(stage));
       return 4;
     }
@@ -2603,9 +2155,6 @@ COSMIC_SYSCALL(spawn, 1) {
   if (o.unveiling || o.offline || o.credentials || o.granting) return cosmic_fail(L, ENOSYS);
 #else
   if (o.unveiling && !sandbox_room()) return cosmic_fail(L, errno);
-  /* What the waits left of ended children's roots goes before another is
-   * made, so they do not add up. */
-  if (o.unveiling) remove_roots(SIZE_MAX, ROOT_START_NS);
   /* A test worker a Landlock ruleset holds is started with
    * COSMIC_TEST_HELD naming its module (internal/build/confine.tl's
    * `held_variable`), and every process it starts inherits the hold. The
@@ -2775,7 +2324,7 @@ COSMIC_SYSCALL(spawn, 1) {
    * A descriptor handed that is a connected socket reaches what it was
    * connected to, as it would from any start: the caller handed it. */
   int nesting = (o.promise_bits & COSMIC_PROMISE_NEST) != 0;
-  int unix_tmp = (o.granting || nesting) && o.strict && o.unveiling && !o.proc_only && o.offline &&
+  int unix_tmp = (o.granting || nesting) && o.unveiling && !o.proc_only && o.offline &&
                  close_range_works() &&
                  root_shows_no_socket(resolved_paths, o.unveiled_at, o.unveil_count, source, top);
   if (o.granting) {
@@ -2786,10 +2335,10 @@ COSMIC_SYSCALL(spawn, 1) {
       snprintf(grant_message, sizeof grant_message, "no memory to match the `u` grants to the root's binds");
     } else {
       long version = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
-      unix_guard = o.strict && o.unveiling && !o.proc_only && o.offline && version < LANDLOCK_ABI_RESOLVE_UNIX &&
+      unix_guard = o.unveiling && !o.proc_only && o.offline && version < LANDLOCK_ABI_RESOLVE_UNIX &&
                    (unix_tmp || (o.sockets & COSMIC_SOCKETS_UNIX) != 0);
       confine = grants_ruleset(o.grant_paths, o.grant_letters, o.grant_targets, o.grant_count,
-                               (o.sockets & COSMIC_SOCKETS_INET) != 0, o.strict && o.unveiling && !o.proc_only,
+                               (o.sockets & COSMIC_SOCKETS_INET) != 0, o.unveiling && !o.proc_only,
                                o.offline, unix_tmp, grant_message, sizeof grant_message, &grant_error,
                                &held);
     }
@@ -2894,9 +2443,9 @@ COSMIC_SYSCALL(spawn, 1) {
     .seatbelt_parameter_count = o.seatbelt_count, .seatbelt_boot = o.seatbelt_boot,
     .terminal_path = terminal_path,
 #endif
-    .unveiling = o.unveiling, .offline = o.offline, .noexec_scratch = o.noexec_scratch,
+    .unveiling = o.unveiling, .offline = o.offline,
     .relay_channel = o.relay_channel, .relay_ports = { o.relay_ports[0], o.relay_ports[1] },
-    .strict = o.strict, .proc_only = o.proc_only, .tmp_bytes = o.tmp_bytes, .tmp_exec = o.tmp_exec, .host_proc = o.host_proc, .unix_guard = unix_guard,
+    .proc_only = o.proc_only, .tmp_bytes = o.tmp_bytes, .tmp_exec = o.tmp_exec, .unix_guard = unix_guard,
     .unveiled_unix = unveiled_unix,
     .sockets = o.sockets,
     .unveiled_noexec = o.unveiled_noexec, .root_dir = root_dir,
@@ -2992,26 +2541,14 @@ COSMIC_SYSCALL(spawn, 1) {
     bool room = init > 0 && !COSMIC_FAULT("spawn_pair_room") &&
                 (pair_count < pair_room || sandbox_room());
     if (room) {
-      /* A mapped child's root is a tmpfs of its own namespace, so the
-       * directory under it is empty here and goes now; an unmapped
-       * one's is the directory itself, kept until its init is reaped. */
-      struct root_directory *kept = NULL;
-      if (root_dir[0] != '\0' && rmdir(root_dir) != 0 && (errno == ENOTEMPTY || errno == EEXIST))
-        kept = keep_root(root_dir, root.root_dev, root.root_ino);
-      root_dir[0] = '\0';
-      pairs[pair_count++] = (struct sandbox_pair){ init, program, kept };
+      pairs[pair_count++] = (struct sandbox_pair){ init, program };
       if (program < 0) end_sandbox_init(pair_count - 1);
     } else if (init > 0) {
-      bool reaped = end_sandbox(init, program, monotonic_ns() + REAP_NS);
-      struct root_directory *left =
-        reaped && root_dir[0] != '\0' ? keep_root(root_dir, root.root_dev, root.root_ino) : NULL;
-      if (left != NULL) {
-        leave_root(left);
-        remove_roots(SIZE_MAX, ROOT_START_NS);
-      }
+      (void)end_sandbox(init, program, monotonic_ns() + REAP_NS);
       /* A program that never started has said why, which spawn_answer
        * reports. */
       if (program > 0) {
+        if (root_dir[0] != '\0') rmdir(root_dir);
         close(status_read);
         return cosmic_fail(L, ENOMEM);
       }
@@ -3046,7 +2583,6 @@ COSMIC_SYSCALL(waitpid, 2) {
 #if defined(__linux__)
   if (answer > 0) sandbox_reaped(answer);
   end_sandbox_inits();
-  if (answer > 0) remove_roots(ROOT_STEPS_A_WAIT, ROOT_START_NS);
 #endif
   lua_pushinteger(L, answer);
   lua_rawset(L, -5);
@@ -3390,11 +2926,9 @@ COSMIC_SYSCALL(fork, 1) {
   cosmic_profile_forked(pid);
 #if defined(__linux__)
   if (pid == 0) {
-    /* The pairs are the parent's children, not this process's, and so are
-     * the roots of those that ended: a wait or an exit here ends and
-     * removes none of them. */
+    /* The pairs are the parent's children, not this process's: a wait
+     * here ends none of them. */
     pair_count = 0;
-    left_roots = NULL;
     /* Nor are the parent's /proc handles its own. */
     inspected_by = 0;
     if (scoped && (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||

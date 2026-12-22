@@ -14,12 +14,12 @@ local test_sandbox_probe = require("internal.build.test_sandbox_probe")
 --- module declares, as the runner's view has them; and TMPDIR is its
 --- scratch directory, [`test_sandbox.scratch`], whatever the host's.
 local function test_a_worker_is_given_only_the_variables_it_may_read()
-  local view = { DECLARED = "d", UNDECLARED = "u", TMPDIR = "/elsewhere", COSMIC_SANDBOX = "must" }
+  local view = { DECLARED = "d", UNDECLARED = "u", TMPDIR = "/elsewhere" }
   local inputs = { ...TestInputsFixture.effective({}), env = { TMPDIR = true, DECLARED = true } }
   local env = test_sandbox.environment(view, inputs)
-  assert(env["DECLARED"] == "d" and env["UNDECLARED"] == nil)
+  assert(env["DECLARED"] == "d" and env["UNDECLARED"] == nil,
+    "only what is pinned or declared is given")
   assert(env["TMPDIR"] == test_sandbox.scratch)
-  assert(env["COSMIC_SANDBOX"] == nil, "only what is pinned or declared is given")
 end
 
 --- A worker's zone is UTC, sandboxed or not, whatever the runner's TZ and whatever /etc/localtime names on the

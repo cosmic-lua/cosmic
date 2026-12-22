@@ -714,7 +714,7 @@ static uint64_t grants_net_handled (long abi) {
   return handled;
 }
 
-/* Whether the root a strict start builds from the `count` paths `resolved`
+/* Whether the root a start builds from the `count` paths `resolved`
  * (each placed at `at`, or at its own name where that is NULL) shows no
  * directory and no socket file of the host's, and no descriptor the child
  * is handed leads to one: the facts a unix socket is harmless on where no
@@ -724,8 +724,8 @@ static uint64_t grants_net_handled (long abi) {
  * pid namespace (core/sandbox_root.c's `place_proc`), and the paths bound: each a file that is
  * not a socket, which a bind shows alone. A directory bound -- /dev, a
  * parent of a socket -- shows whatever a host process put in it, and the
- * /proc of the host, which strict never binds, shows the host's
- * processes' roots.
+ * /proc of the host, which no root binds, shows the host's processes'
+ * roots.
  * A descriptor handed leads to a directory when it is one, and to a socket
  * file when it was opened O_PATH: /proc/self/fd/N then opens what is
  * beneath it, or connects to it. `source` and `top` are the plan's: the
@@ -1934,7 +1934,7 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
    *   keeps open: a descriptor handed is checked (above), the rest are
    *   closed.
    *
-   * Both need `unix_bound` (a root of its own, not the host's: strict and
+   * Both need `unix_bound` (a root of its own, not the host's:
    * unveiling, not `proc` alone) and `offline`, a network namespace of its
    * own, which holds the abstract sockets (below ABI 6 nothing else does:
    * an abstract name is the network namespace's, so a host client's is not

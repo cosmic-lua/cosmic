@@ -20,8 +20,9 @@
 ---
 --- A compile starts the pinned zig itself where it is installed
 --- (`compiler`), and [`bin/zig`], which fetches it, where it is not.
---- Each compiler starts under internal.build.confine's `declaring`, given what it
---- runs from and what it compiles, plus the system's paths:
+--- In a test nothing else holds, each compiler starts under a policy
+--- ([`compiler_policy`]), given what it runs from and what it compiles,
+--- plus the system's programs:
 ---
 --- - only where [`bin/zig`] runs the compile, the scripts and pins that
 ---   name the one zig it runs, and the bootstrap cosmic that runs
@@ -48,7 +49,9 @@ local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
+local Sandbox = require("cosmic.sandbox")
 local String = require("cosmic.string")
+local sys = require("cosmic.sys")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local confine = require("internal.build.confine")
 local layout = require("internal.build.c.layout")
@@ -272,10 +275,45 @@ local function standalone_compiles(variables: {string:string}): string?
   return dir
 end
 
+--- What the compilers a test starts are held to where nothing holds the
+--- test itself ([`confine.unheld_test`]): `reads` to read and run, `writes`
+--- and the test's own directories to change, beside the system's programs;
+--- `env`, their environment; and no network. Nil where they are started
+--- as they are: no test runs (`cosmic check`), a sandboxed worker holds them
+--- with itself, or this host lacks what a policy needs (Landlock, user
+--- namespaces, a /proc of its own, and a root caller's right to map another
+--- user). internal/build/c/rules_test.tl skips where one ran so, naming
+--- `nest`, which fails the run of a CI leg that promises it. A policy the host refuses for
+--- anything else (root without CAP_SYS_ADMIN) fails the compile.
+-- TODO: hold the compilers of `cosmic check` too, which run on every
+-- machine that checks the tree, once their start's cost is measured.
+local function compiler_policy(reads: {string}, writes: {string}, env: {string:string}): Sandbox.Policy?
+  local own = confine.unheld_test()
+  if own == nil then return nil end
+  -- Landlock first: the probe of user namespaces raises on a system that is not Linux.
+  local abi, _ = confine.landlock_abi()
+  if abi == nil then return nil end
+  local userns, _ = confine.userns_available()
+  if not userns or not confine.own_proc_given() or (sys.getuid() == 0 and not confine.may_map_ids()) then
+    return nil
+  end
+  local grants: mut {Sandbox.Grant} = { { profile = "system" }, { profile = "programs" }, { calls = "fork" } }
+  local function give(paths: {string}, letters: string)
+    for _, path in ipairs(paths) do
+      local there, _ = Fs.stat(path)
+      if there ~= nil then grants[#grants + 1] = { path = path, letters = letters } end
+    end
+  end
+  give(reads, "rx")
+  give(writes, "rwxc")
+  give(own, "rwxc")
+  return { grants = grants, isolate = { "file" }, setup = { set_env = env, tmp = true } }
+end
+
 --- The bootstrap cosmic whose sha256 is `digest` (the pin's third line), where `variables` caches it
 --- ([`bin/cosmic-bootstrap`]'s `cosmic-<sha256>`), fetched first where it is not cached yet (a cleared cache, a new
---- pin): a confined compiler, given the cache to read and no network, could not fetch it, and every check would fail
---- with the fetch's error. The fetch is bin/cosmic-bootstrap's own (`--raw-path`), run unconfined with `variables`;
+--- pin): a held compiler ([`compiler_policy`]), given the cache to read and no network, could not fetch it, and every check would fail
+--- with the fetch's error. The fetch is bin/cosmic-bootstrap's own (`--raw-path`), run unheld with `variables`;
 --- bin/cosmic has run it already wherever it started the check, so this is a run that did not. Returns its path, or nil
 --- and why where it is not there after: where the script could not start (a test's sandbox that is not given it, or
 --- the `sh` it runs on), why names the script and the start's error, not a fetch that never ran.
@@ -784,7 +822,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
       end
     end
   end
-  local function compile()
+  local function compile(policy?: Sandbox.Policy)
     local running: mut {Child.Handle} = {}
     local next_job = 1
     while next_job <= #jobs or #running > 0 do
@@ -795,7 +833,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
           local handle, trouble = Child.start(
             command(root, zig, nth(files, job.file), cwd, nth(c.variants, job.variant), job.analyze,
               deps .. "/analysis-" .. tostring(next_job) .. ".plist", warned), { timeout_ns = Child.FOREVER,
-                cwd = cwd, env = env, stdout = "capture", stderr = "capture",
+                cwd = cwd, env = if policy == nil then env else nil end, policy = policy, stdout = "capture", stderr = "capture",
                 capture_limit = limit or dump_limit,
               })
           if handle == nil then
@@ -918,7 +956,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     local writes: mut {string} = { deps }
     local kept = if direct then nil else standalone_compiles(env) end
     if kept ~= nil then writes[#writes + 1] = kept end
-    confine.declaring({ reads = reads, writes = writes }, compile)
+    compile(compiler_policy(reads, writes, env))
     return ""
   end)
   local _, _ = Fs.remove_tree(deps)
