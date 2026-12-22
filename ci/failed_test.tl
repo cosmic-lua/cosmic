@@ -67,8 +67,10 @@ local function failed_run(): mut {string:string}
   jobs(answers, 7, {
     { id = 71, name = "linux-x86_64", said = { "test: FAIL  a.b_test test_c: took 12 ms", "test: FAIL  a.b_test test_d: no" } },
     { id = 72, name = "alpine-x86_64", said = { "test: FAIL  a.b_test test_c: took 15 ms" } },
-    { id = 73, name = "check", said = { "error: process exited with code 4", "a.tl:1:2: no (unused)" } },
-    { id = 74, name = "product", said = { "error: process exited with code 4" } },
+    { id = 73, name = "check", said = { "error: process exited with code 4", "a.tl:1:2: no (unused)", "a.tl:9:2: no (unused)" } },
+    { id = 74, name = "product", said = { "error: process exited with code 4",
+      "cosmic: boot: the tree did not build, so no tool is written from it", "error: 1 compilation errors",
+      "error: the compiler refuses the tree, so this job ends before its tests" } },
     { id = 75, name = "linux-aarch64" },
     { id = 76, name = "ci", said = {} },
   })
@@ -77,9 +79,9 @@ end
 
 --- Main's newest full run is the newer of the two events', a cancelled
 --- one and the run asked of passed over. What it failed is main's too,
---- by the test's name and not its message, and by a finding's text and not
---- its place. What it lacks is only not shown there, and where it says less
---- than it failed, that is said.
+--- by the test's name and not its message; nothing is said of main for a
+--- line that names no test, though main says the same. Where main's run
+--- says less than it failed, that is said.
 local function test_each_failure_is_said_once_with_mains_state()
   local answers = failed_run()
   main_runs(answers, { run_json(5, "schedule", "failure", 6), run_json(7, "schedule", "failure", 9) },
@@ -87,18 +89,18 @@ local function test_each_failure_is_said_once_with_mains_state()
   jobs(answers, 5, {
     { id = 51, name = "macos-aarch64", said = { "test: FAIL  a.b_test test_c: took 99 ms", "error: process exited with code 4" } },
     { id = 52, name = "linux-x86_64" },
-    { id = 53, name = "linux-aarch64", said = { "a.tl:7:2: no (unused)" } },
+    { id = 53, name = "linux-aarch64", said = { "a.tl:1:2: no (unused)" } },
     { id = 54, name = "alpine-x86_64", said = {} },
     { id = 55, name = "gate", said = {} },
   })
   local text = Failed.report(client_of(answers), "o/r", 7)
   has(text, "main's newest full run: 5 (schedule on main, failure, 2026-12-22T06:00:00Z)\n")
   has(text, "test: FAIL  a.b_test test_c: took 12 ms\n  failed on: linux-x86_64, alpine-x86_64\n  main: failed too, on macos-aarch64\n")
-  has(text, "test: FAIL  a.b_test test_d: no\n  failed on: linux-x86_64\n  main: that run shows no such failure\n")
-  has(text, "a.tl:1:2: no (unused)\n  failed on: check\n  main: failed too, on linux-aarch64\n")
+  has(text, "test: FAIL  a.b_test test_d: no\n  failed on: linux-x86_64\n  main: that run does not show it failed\n")
+  has(text, "a.tl:1:2: no (unused)\n  failed on: check\n\na.tl:9:2: no (unused)\n  failed on: check\n\n")
   has(text, "ended with no line that says why (read the log): product\n")
   has(text, "main's run failed with no line that says why on: alpine-x86_64\n")
-  has(text, "3 failures, 2 of them on main too\n")
+  has(text, "4 failures, 1 of them on main too\n")
   assert(text:find("took 15 ms", 1, true) == nil and text:find("exited with code", 1, true) == nil, text)
 end
 
@@ -107,8 +109,8 @@ local function test_a_green_main_shows_no_failure()
   local answers = failed_run()
   main_runs(answers, {}, { run_json(6, "workflow_dispatch", "success", 8) })
   local text = Failed.report(client_of(answers), "o/r", 7)
-  has(text, "a.tl:1:2: no (unused)\n  failed on: check\n  main: that run shows no such failure\n")
-  has(text, "3 failures, 0 of them on main too\n")
+  has(text, "test_d: no\n  failed on: linux-x86_64\n  main: that run does not show it failed\n")
+  has(text, "4 failures, 0 of them on main too\n")
 end
 
 local function test_a_main_with_no_full_run_is_said()
@@ -147,7 +149,9 @@ local function test_a_silent_first_job_is_named()
   local answers = failed_run()
   jobs(answers, 7, { { id = 71, name = "jobs", said = {} }, { id = 72, name = "ci", said = {} } })
   main_runs(answers, {}, {})
-  has(Failed.report(client_of(answers), "o/r", 7), "\nended with no line that says why (read the log): jobs\n0 failures\n")
+  has(Failed.report(client_of(answers), "o/r", 7), "\nended with no line that says why (read the log): jobs\n")
+  jobs(answers, 7, { { id = 71, name = "jobs" }, { id = 72, name = "ci", said = {} } })
+  has(Failed.report(client_of(answers), "o/r", 7), "(read the log): ci\n")
 end
 
 --- A job that still runs has not ended, and a run that no job explains did not pass.
@@ -168,13 +172,15 @@ local function test_a_run_of_another_workflow_is_not_compared()
   answers["repos/o/r/actions/runs/7"] = (assert(answers["repos/o/r/actions/runs/7"]):gsub("ci%.yml", "find.yml"))
   local text = Failed.report(client_of(answers), "o/r", 7)
   has(text, "it is no run of ci.yml")
-  has(text, "3 failures\n")
+  has(text, "4 failures\n")
 end
 
 local function test_a_run_is_named_by_its_id_or_its_page()
-  assert(Failed.run_id("51169750062") == 51169750062)
-  assert(Failed.run_id("https://github.com/o/r/actions/runs/12/job/34?pr=5") == 12)
-  assert(Failed.run_id("5169x") == nil and Failed.run_id("https://github.com/o/r/pull/12") == nil)
+  assert(Failed.run_id("51169750062", "o/r") == 51169750062)
+  assert(Failed.run_id("https://github.com/o/r/actions/runs/12/job/34?pr=5", "o/r") == 12)
+  for _, word in ipairs({ "5169x", "https://github.com/o/r/pull/12", "https://github.com/o/other/actions/runs/12" }) do
+    assert(Failed.run_id(word, "o/r") == nil, word)
+  end
   assert(Failed.command({}) == 2 and Failed.command({ "7", "8" }) == 2 and Failed.command({ "x" }) == 2)
   -- GitHub's refusal is the command's failure.
   assert(Failed.command({ "7" }, client_of({})) == 1)

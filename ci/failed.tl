@@ -1,14 +1,14 @@
 --- `driver.tl failed RUN`: what the failed jobs of one run of ci.yml said
---- failed, each line once with the jobs that said it, and whether main's
---- newest other full run failed it too. A failure main has too is not the
---- change's; one it lacks may be a test that run skipped, as the daily run
---- does the format check and the fixed-point regression. It reads the jobs'
---- annotations ([`ci.failures`] writes them), not their logs.
+--- failed, each line once with the jobs that said it, and which tests
+--- main's newest other full run failed too. Only a test is compared, by its
+--- name: another line can be the same for two causes. A test that run of
+--- main does not show may have been skipped there, as the daily run skips
+--- the fixed-point regression. It reads the jobs' annotations
+--- ([`ci.failures`] writes them), not their logs.
 ---
 --- For a person, with gh: `export GH_TOKEN=$(gh auth token)`. It reads
 --- GITHUB_REPOSITORY (else cosmic-lua/cosmic) and GITHUB_API_URL too.
 local Env = require("cosmic.env")
-local Failures = require("ci.failures")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
 local PrereleaseSweep = require("ci.prerelease_sweep")
@@ -36,13 +36,15 @@ local record RunsAnswer
 end
 local RUNS <const> = Shape.record_of("RunsAnswer")
 
---- One thing that failed: the first line that said so, and the jobs that did.
+--- One thing that failed: the first line that said so, the test it names,
+--- if any, and the jobs that said it.
 local record Fault
   line: string
+  test?: string
   jobs: mut {string}
 end
 
---- What the jobs of one run said, by [`Failures.named`], and in the order they said it.
+--- What the jobs of one run said, by its test or else the line, and in the order they said it.
 local record Said
   faults: mut {string:Fault}
   order: mut {string}
@@ -59,10 +61,10 @@ local KEEPS <const> = "GitHub keeps 10 lines of a step, so "
 --- The events whose runs of main run every suite (ci/jobs.tl).
 local FULL_EVENTS <const>: {string:boolean} = { schedule = true, workflow_dispatch = true }
 
---- Lines any failed command of the kind ends with, which say nothing of its cause:
---- two runs that share one need not share a failure.
+--- Lines any failed command of the kind ends with, which say nothing of its cause.
 local GENERAL <const>: {string} = {
   "^error: process exited with code %d+$",
+  "^error: %d+ compilation errors$",
   "^error: the compiler refuses the tree, so this job ends before its tests$",
   "^cosmic: boot: the tree did not build, so no tool is written from it$",
 }
@@ -72,6 +74,12 @@ local function general(line: string): boolean
     if line:find(pattern) ~= nil then return true end
   end
   return false
+end
+
+--- The test or bench `line` says failed, whose message can hold figures that
+--- differ from run to run; nil where it names none.
+local function test_of(line: string): string?
+  return line:match("^test: FAIL  ([%w_%.]+_test [%w_]+)%f[^%w_]")
 end
 
 --- The job each other's failure fails too (ci.yml).
@@ -84,10 +92,11 @@ local function said_by(failed: PrereleaseSweep.Failed): Said
     for _, line in ipairs(job.said) do
       if not general(line) then
         told = true
-        local name = Failures.named(line)
+        local test = test_of(line)
+        local name = test or line
         local fault = said.faults[name]
         if fault == nil then
-          said.faults[name] = { line = line, jobs = { job.name } }
+          said.faults[name] = { line = line, test = test, jobs = { job.name } }
           said.order[#said.order + 1] = name
         elseif fault.jobs[#fault.jobs] ~= job.name then
           fault.jobs[#fault.jobs + 1] = job.name
@@ -156,12 +165,12 @@ function Failed.report(client: GithubApi.Client, repository: string, id: integer
   for _, name in ipairs(here.order) do
     local fault = assert(here.faults[name])
     out[#out + 1] = "\n" .. fault.line .. "\n  failed on: " .. table.concat(fault.jobs, ", ")
-    local same = there.faults[name]
+    local same = if fault.test ~= nil then there.faults[name] else nil end
     if same ~= nil then
       too = too + 1
       out[#out + 1] = "  main: failed too, on " .. table.concat(same.jobs, ", ")
-    elseif main ~= nil then
-      out[#out + 1] = "  main: that run shows no such failure"
+    elseif main ~= nil and fault.test ~= nil then
+      out[#out + 1] = "  main: that run does not show it failed"
     end
   end
   out[#out + 1] = ""
@@ -178,29 +187,33 @@ function Failed.report(client: GithubApi.Client, repository: string, id: integer
   if #there.full > 0 then
     out[#out + 1] = KEEPS .. "main's run may have failed more on: " .. table.concat(there.full, ", ")
   end
-  out[#out + 1] = String.counted(#here.order, "failure") ..
-    (if main ~= nil then ", " .. tostring(too) .. " of them on main too" else "" end)
+  if #here.order > 0 then
+    out[#out + 1] = String.counted(#here.order, "failure") ..
+      (if main ~= nil then ", " .. tostring(too) .. " of them on main too" else "" end)
+  end
   return table.concat(out, "\n") .. "\n"
 end
 
---- The run `word` names, by its id or by the address of its page or of a
---- job of it; nil where it names none.
-function Failed.run_id(word: string): integer?
-  return math.tointeger(tonumber(word:match("^%d+$") or word:match("^https://.*/actions/runs/(%d+)")))
+--- The run `word` names, by its id or by the address of its page, or of a
+--- job of it, in `repository`; nil where it names none.
+function Failed.run_id(word: string, repository: string): integer?
+  local page = "https://github.com/" .. repository .. "/actions/runs/"
+  local digits = if word:sub(1, #page) == page then word:sub(#page + 1):match("^%d+") else word:match("^%d+$") end
+  return math.tointeger(tonumber(digits))
 end
 
 --- `driver.tl failed RUN`: 0 once it has said what failed, 2 for a line it
 --- cannot read, 1 where there is no token or GitHub refused. `client`
 --- stands in for the live one.
 function Failed.command(words: {string}, client?: GithubApi.Client): integer
-  local id = if #words == 1 then Failed.run_id(words[1]!) else nil end
-  if id == nil then
-    local _, _ = Fs.put(Fs.stderr, "driver.tl failed: takes one run, by its id or its page's address\n")
-    return 2
-  end
   local env = Env.all()
   local repository = env["GITHUB_REPOSITORY"] or ""
   if repository == "" then repository = "cosmic-lua/cosmic" end
+  local id = if #words == 1 then Failed.run_id(words[1]!, repository) else nil end
+  if id == nil then
+    local _, _ = Fs.put(Fs.stderr, "driver.tl failed: takes one run of " .. repository .. ", by its id or its page's address\n")
+    return 2
+  end
   local called, answer = pcall(function(): string
     return Failed.report(client or assert(GithubApi.live(env)), repository, id)
   end)

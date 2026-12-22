@@ -63,8 +63,9 @@ stays in it, so fewer calls and shorter outputs cut cost most.
   status is lost.
 - For a failed CI run, run `bin/cosmic ci/driver.tl failed RUN` first (it
   needs GH_TOKEN): it says each failed line once, with its jobs, and
-  whether main's newest full run failed it too ([`ci/failed.tl`]). Fetch a job log
-  only when that does not say enough, and then only its last 60 lines.
+  which tests main's newest full run failed too ([`ci/failed.tl`]). Fetch
+  a job log only when that does not say enough, and then only its last
+  60 lines.
 - Read a large file in parts (`grep -n`, then a range), not whole.
 - Make calls that do not depend on each other in one turn. Do not
   poll: wait for the notice.
