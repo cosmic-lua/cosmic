@@ -745,6 +745,11 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   if members == nil then
     return name .. " is dropped: it holds a commit that names no pull request", ""
   end
+  -- It cannot land, so nothing waits for its run, or runs it again.
+  if not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok then
+    tell_each(c, numbers_of(members), "Off " .. linked(c, name) .. ", since main moved without it. The next train is built anew.")
+    return name .. " is built again: main moved", ""
+  end
   local run = run_of(c, name, sha)
   if run == nil then
     local at = Report.seconds_of(git(c, { "log", "-1", "--format=%cd", "--date=format-local:%Y-%m-%dT%H:%M:%SZ", sha }))
@@ -842,7 +847,10 @@ local function built_by_hand(c: Train.Context, numbers: {integer}): string
   local base, stands_on = MAIN, ""
   for _, train in ipairs(trains(c, "run")) do
     git(c, { "fetch", "--no-tags", "origin", train.sha })
-    base, stands_on = train.sha, train.name
+    -- One that main moved past never lands, nor would one that stands on it.
+    if c.git({ "merge-base", "--is-ancestor", MAIN, train.sha }).ok then
+      base, stands_on = train.sha, train.name
+    end
   end
   git(c, { "checkout", "--quiet", "--detach", "--force", base })
   local named = ""

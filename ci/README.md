@@ -454,8 +454,9 @@ pull request squashed onto it as one commit (`MOST` of them, 16, those labelled
 `security` first), whose message ends in a `Landed-from: #N at <head>` line.
 Its push runs ci.yml whole. Once that run passed, main moves to that very
 commit, never forced, and each pull request is closed with the commit that
-holds it. Where main moved meanwhile, or a pull request was closed, pushed
-to or made a draft, the train is built again. A failed run
+holds it. Where a pull request was closed, pushed
+to or made a draft meanwhile, the train is built again, as is one that main
+moved past, without waiting for its run. A failed run
 has its failed jobs run again once. A second failure, or a push that started
 no run within half an hour, makes the train's pull requests suspects, and the
 next train is the first half of the suspects, until one fails alone: that one

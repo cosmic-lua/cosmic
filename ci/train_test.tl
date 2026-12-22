@@ -370,9 +370,6 @@ end
 local function test_a_train_that_may_not_land_is_built_again()
   local checks = "commits/" .. TRAIN_SHA .. "/check-runs?check_name=ci&filter=latest&per_page=100"
   local cases: {string:function(World)} = {
-    ["main moved"] = function(w: World)
-      w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
-    end,
     ["no passed ci check"] = function(w: World)
       w.get[checks] = CHECK:format("failure", "github-actions")
     end,
@@ -399,6 +396,19 @@ local function test_a_train_that_may_not_land_is_built_again()
     assert(said:find("train/run-77-1 holds 1: #1", 1, true) ~= nil, said)
     assert(at(w.ran, TO_MAIN) == nil and #w.api == 2, table.concat(w.ran, "\n"))
     assert(assert(w.api[1]):find("passed but did not land: " .. (if why:find("^#1") ~= nil then "#1 was closed" else "" end), 1, true) ~= nil)
+  end
+end
+
+--- A train that main moved past is built again, whatever its run does.
+local function test_a_train_main_moved_past_is_built_again()
+  for _, ends in ipairs({ { "in_progress", "" }, { "completed", "failure" }, { "completed", "success" } }) do
+    local w = world()
+    open(w, { 1 })
+    train(w, { 1 }, assert(ends[1]), assert(ends[2]), 1)
+    w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
+    local said = step(w)
+    assert(said:find("train/run-5-1 is built again: main moved\ntrain/run-77-1 holds 1: #1", 1, true) == 1, said)
+    assert(at(w.ran, TO_MAIN) == nil and #w.api == 2 and w.api[1]!:find("main moved without it", 1, true) ~= nil, table.concat(w.api, "|"))
   end
 end
 
@@ -606,6 +616,9 @@ local function test_a_train_is_built_by_hand()
   assert(#w.unknown == 0, table.concat(w.unknown, "\n"))
   assert(said:find("train/hand-1-2-1000 is pushed, on train/run-5-1. ", 1, true) == 1, said)
   assert(w.ran[#w.ran] == PUSH .. "origin HEAD:refs/heads/train/hand-1-2-1000" and #w.pushes == 0 and #w.api == 0, w.ran[#w.ran])
+  -- It stands on none that main moved past.
+  w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
+  assert(hand(w, "1", "2"):find("train/hand-1-2-1000 is pushed. ", 1, true) == 1)
   -- One put off for anything else stays off.
   stands(w, 2, "off")
   Test.raises(function() hand(w, "1", "2") end, "#2 was put off")
