@@ -1,6 +1,5 @@
 --- What `driver.tl runs` prints of a few days' runs, each day's list
 --- answered by a fake of GitHub's API.
-local Csv = require("cosmic.csv")
 local Flags = require("cosmic.flags")
 local GithubApi = require("ci.github_api")
 local Runs = require("ci.runs")
@@ -69,23 +68,21 @@ local function test_each_run_of_the_days_is_one_line()
 end
 
 --- `--jobs` asks once for each run that ended: the slowest leaves out the
---- join, and the failed keep it.
+--- join and a job kept from the attempt before, and the failed keep the join.
 local function test_the_jobs_of_a_run_that_ended_are_named()
-  local asked = runs({ "--jobs", "--event", "push", "--branch", "train/1" }, {
-    [TODAY .. "&event=push&branch=train/1"] = list(2, { run_json(3, GOING), run_json(2, DONE) }),
+  local asked = runs({ "--jobs", "--event", "push", "--branch", "fix#1" }, {
+    [TODAY .. "&event=push&branch=fix%231"] = list(2, { run_json(3, GOING), run_json(2, DONE) }),
     ["runs/2/jobs?per_page=100"] = '{"jobs":[' .. table.concat({
       '{"name":"check","conclusion":"failure","started_at":"2026-12-22T00:20:00Z","completed_at":"2026-12-22T00:25:00Z"}',
       '{"name":"product","conclusion":"success","started_at":"2026-12-22T00:20:00Z","completed_at":"2026-12-22T00:27:00Z"}',
+      '{"name":"linux-x86_64","conclusion":"success","started_at":"2026-12-22T00:10:00Z","completed_at":"2026-12-22T00:19:00Z"}',
       '{"name":"ci","conclusion":"failure","started_at":"2026-12-22T00:00:00Z","completed_at":"2026-12-22T00:40:00Z"}',
       '{"name":"linux-aarch64","conclusion":"timed_out","started_at":null,"completed_at":null}' }, ",") .. "]}",
   })
   assert(asked.answer.code == 0, asked.answer.err)
-  local rows = assert(Csv.decode(asked.answer.out))
-  local function added(row: {string}): string
-    return table.concat(row, "|", #Runs.COLUMNS + 1)
-  end
-  assert(added(rows[1]!) == "slowest|slowest_seconds|failed" and added(rows[2]!) == "||" and
-      added(rows[3]!) == "product|420|check ci linux-aarch64", asked.answer.out)
+  local out = asked.answer.out
+  assert(out:find(",seconds,slowest,slowest_seconds,failed\n3,", 1, true) ~= nil and out:find(",,,,\n2,", 1, true) ~= nil and
+      out:sub(-#",1205,product,420,check;ci;linux-aarch64\n") == ",1205,product,420,check;ci;linux-aarch64\n", out)
   assert(#asked.paths == 2, table.concat(asked.paths, " "))
 end
 
@@ -97,12 +94,12 @@ local function test_a_list_cut_short_is_refused()
 end
 
 local function test_a_bad_line_and_a_refusal_are_told_apart()
-  for _, args in ipairs({ { "--days", "0" }, { "--days", "91" }, { "--days", "x" }, { "--event", "a&b" }, { "--branch", "a&b" },
-      { "--workflow", "../x" }, { "word" } }) do
+  for _, args in ipairs({ { "--days", "0" }, { "--days", "91" }, { "--days", "x" }, { "--days", "1e0" }, { "--event", "a&b" },
+      { "--workflow", "../x.yml" }, { "--workflow", ".." }, { "word" } }) do
     assert(runs(args, {}).answer.code == 2, table.concat(args, " "))
   end
   local refused = runs({}, {}).answer
-  assert(refused.code == 1 and refused.err:find("HTTP 404: Not Found", 1, true) ~= nil, refused.err)
+  assert(refused.code == 1 and refused.err:find("^driver%.tl runs: GET repos/.*HTTP 404: Not Found\n$") ~= nil, refused.err)
   local tokenless = Runs.answer(assert(Flags.parse({}, 1, Runs.spec())), ENV, 0)
   assert(tokenless.code == 1 and tokenless.err:find("no GitHub token", 1, true) ~= nil, tokenless.err)
 end

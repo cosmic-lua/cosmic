@@ -1,10 +1,11 @@
---- `driver.tl runs`: CI's runs of the last days as CSV, newest first, one
---- line each: what a question about many runs (how long, how many, which
+--- `driver.tl runs`: CI's runs created in the last days as CSV, newest
+--- first, one line each: what a question about many runs (how long, how many, which
 --- failed) is asked of with `cosmic sql`, where GitHub's own lists are
---- some 5 KB a run. The columns are [`Runs.COLUMNS`]; `seconds` is the last
+--- some 12 KB a run. The columns are [`Runs.COLUMNS`]; `seconds` is the last
 --- attempt's, from its start to the run's last change, which for a completed run
 --- is its end. With `--jobs`, at one request a run, a completed run also names its
---- slowest platform job and the jobs that failed.
+--- slowest platform job and the jobs that failed, joined by ";". Of a run that
+--- was run again only the last attempt is told, without the jobs it kept from the one before.
 ---
 --- For a person, with gh: `export GH_TOKEN=$(gh auth token)`. It reads
 --- GITHUB_REPOSITORY (else cosmic-lua/cosmic) and GITHUB_API_URL too.
@@ -17,6 +18,7 @@ local GithubApi = require("ci.github_api")
 local Report = require("ci.report")
 local Shape = require("cosmic.shape")
 local Time = require("cosmic.time")
+local Url = require("cosmic.url")
 
 local record Runs
   record Options
@@ -64,10 +66,12 @@ local record RunsAnswer
 end
 local RUNS <const> = Shape.record_of("RunsAnswer")
 
---- What is read of a job besides its times.
+--- What is read of a job.
 local record JobItem
   name: string
   conclusion?: string
+  started_at?: string
+  completed_at?: string
 end
 local record JobsAnswer
   jobs: {JobItem}
@@ -93,9 +97,10 @@ local function runs_of(o: Runs.Options, day: string): {RunItem}
   local query = "per_page=100&created=" .. day
   local event, branch = o.event, o.branch
   if event ~= nil then query = query .. "&event=" .. event end
-  if branch ~= nil then query = query .. "&branch=" .. branch end
-  local pages = assert(GithubApi.pages(o.client, "repos/" .. o.repository .. "/actions/workflows/" .. o.workflow ..
-      "/runs?" .. query, LISTING))
+  if branch ~= nil then query = query .. "&branch=" .. Url.escape(branch) end
+  local pages, why = GithubApi.pages(o.client, "repos/" .. o.repository .. "/actions/workflows/" .. o.workflow ..
+      "/runs?" .. query, LISTING)
+  if pages == nil then error(why, 0) end
   local found: mut {RunItem} = {}
   local seen: mut {integer:boolean} = {}
   local counted = 0
@@ -113,7 +118,7 @@ local function runs_of(o: Runs.Options, day: string): {RunItem}
     end
   end
   if #found < counted then
-    error(("GitHub lists %d of the %d runs of %s; ask for one --event or --branch"):format(#found, counted, day), 0)
+    error(("GitHub lists %d of the %d runs of %s; narrow them with --event or --branch"):format(#found, counted, day), 0)
   end
   return found
 end
@@ -125,22 +130,24 @@ end
 --- The fields of `run` that `--jobs` adds.
 local function job_fields(o: Runs.Options, run: RunItem): {string}
   if run.status ~= "completed" then return { "", "", "" } end
-  local text = assert(GithubApi.get(o.client, "repos/" .. o.repository .. "/actions/runs/" .. tostring(run.id) ..
-      "/jobs?per_page=100"))
+  local text, why = GithubApi.get(o.client, "repos/" .. o.repository .. "/actions/runs/" .. tostring(run.id) ..
+      "/jobs?per_page=100")
+  if text == nil then error(why, 0) end
+  local from = Report.seconds_of(run.run_started_at) or 0
   local slowest_name, slowest_seconds = "", 0
-  for _, job in ipairs(Report.jobs(text)) do
-    local seconds = job.seconds
-    if Report.is_platform_job(job.name) and seconds ~= nil and (slowest_name == "" or seconds > slowest_seconds) then
-      slowest_name, slowest_seconds = job.name, seconds
-    end
-  end
   local failed: mut {string} = {}
   for _, job in ipairs(assert(JOBS:decode_into(text)).jobs) do
+    local started, ended = Report.seconds_of(job.started_at), Report.seconds_of(job.completed_at)
+    -- A job from before the attempt is one it kept.
+    if started ~= nil and ended ~= nil and started >= from and Report.is_platform_job(job.name) and
+        (slowest_name == "" or ended - started > slowest_seconds) then
+      slowest_name, slowest_seconds = job.name, ended - started
+    end
     if job.conclusion == "failure" or job.conclusion == "timed_out" then
       failed[#failed + 1] = job.name
     end
   end
-  return { slowest_name, if slowest_name == "" then "" else tostring(slowest_seconds) end, table.concat(failed, " ") }
+  return { slowest_name, if slowest_name == "" then "" else tostring(slowest_seconds) end, table.concat(failed, ";") }
 end
 
 --- The CSV `o` asks for. Raises where GitHub refuses a request.
@@ -184,16 +191,16 @@ function Runs.answer(got: Flags.Parsed, env: {string:string}, now_ns: integer, c
     return { code = code, out = "", err = "driver.tl runs: " .. why .. "\n" }
   end
   if #got.words > 0 then return refuse(2, "takes no words: " .. got.words[1]!) end
-  local days = math.tointeger(tonumber(got.values["--days"] or "1"))
+  local days = math.tointeger(tonumber((got.values["--days"] or "1"):match("^%d+$")))
   if days == nil or days < 1 or days > 90 then
     return refuse(2, "--days must be a whole number from 1 to 90")
   end
   local event, branch, workflow = got.values["--event"], got.values["--branch"], got.values["--workflow"] or "ci.yml"
-  for _, value in ipairs({ event or "push", workflow }) do
-    if value:find("^[%w_.-]+$") == nil then return refuse(2, "not a plain name: " .. value) end
+  if event ~= nil and event:find("^[%w_]+$") == nil then
+    return refuse(2, "not an event's name: " .. event)
   end
-  if branch ~= nil and branch:find("^[%w_./-]+$") == nil then
-    return refuse(2, "not a branch name: " .. branch)
+  if workflow:find("^[%w_.-]+%.ya?ml$") == nil then
+    return refuse(2, "not a workflow's file name: " .. workflow)
   end
   local repository = env["GITHUB_REPOSITORY"] or ""
   if repository == "" then repository = "cosmic-lua/cosmic" end
