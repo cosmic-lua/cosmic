@@ -209,11 +209,12 @@ local MS <const> = Clock.ms(1)
 local MOST_FD <const> = 0x7fffffff
 --- What [`sys.poll`] returns of a descriptor whether asked or not.
 local UNASKED <const> = sys.POLLERR | sys.POLLHUP | sys.POLLNVAL
+
 --- One wait a task is parked in, and what ends it: a descriptor ready, a
 --- time reached, a task joined. `done` is set once one of them has
 --- ended it, so the others that still hold it pass it by. A task has one
 --- record for all its waits on one descriptor, filled anew by each
---- ([`park_on`]): only the run's own tables hold it, until it is done.
+--- ([`park_on`]): nothing may keep one past its wait.
 local record Wait
   task: State
   --- For a wait on several descriptors ([`Poll.ready`]): each
@@ -396,9 +397,10 @@ local function forget(loop: Loop, fd: integer, entry: Watched)
 end
 
 --- Takes `fd`, which nothing waits on now, out of the run's epoll set, while the number still names the file
---- added, and forgets it. The last wait on it to leave does so at once, unless its owner says of its close ([`leave`]): a module that closes it next and opens another under its number, as curl and c-ares close their sockets,
---- tells no one, and the set would watch the old file in the new one's place. A failure (the number closed already)
---- leaves at most the old file, whose events come under a tag the run no longer knows ([`epoll_ready`]). A child
+--- added, and forgets it. The last wait on it to leave does so at once, unless its owner says of its close
+--- ([`leave`]): a module that closes it next and opens another under its number, as curl and c-ares close their
+--- sockets, tells no one, and the set would watch the old file in the new one's place. A failure (the number closed
+--- already) leaves at most the old file, whose events come under a tag the run no longer knows ([`epoll_ready`]). A child
 --- forked during the run leaves its parent's set alone ([`epoll_of`]).
 local function epoll_drop(loop: Loop, fd: integer, entry: Watched)
   if entry.refused == true then
@@ -559,8 +561,14 @@ local function current(what: string, level: integer): State
   return task
 end
 
---- Yields from `task`, parked in `w`, until the run resumes it, and returns what ended the wait.
-local function yielded(task: State, w: Wait): boolean, string
+--- Parks `task` in `w`, entered wherever what ends it is kept, and returns what ended it. A cancelled task still
+--- yields, woken at once, so a task that waits in a loop lets the others run. That is asked here, last, and not before
+--- `w` is entered: entering may collect garbage, whose finalizers may cancel the task, or notify it.
+local function settle_in(task: State, w: Wait): boolean, string
+  if w.done ~= true then
+    task.parked = w
+    if task.cancelled and task.shields == 0 then wake(task.loop, w, Poll.CANCELLED) end
+  end
   task.waiting = true
   local why = coroutine.yield(w) -- checked: field_unknown -- untyped: call
   task.waiting = false
@@ -570,17 +578,12 @@ local function yielded(task: State, w: Wait): boolean, string
   error("poll: a task was resumed other than by Poll.run", 2)
 end
 
---- Parks `task` in `w`, bounded by `timeout_ns`, and returns what ends
---- it. A cancelled task still yields, woken at once, so a task that
---- waits in a loop lets the others run.
+--- Has `task` wait in `w`, bounded by `timeout_ns`, and returns what ends
+--- it.
 local function park(task: State, w: Wait, timeout_ns: integer?): boolean, string
   local loop = task.loop
   local seq = loop.seq + 1
   loop.seq, w.seq = seq, seq
-  if task.cancelled and task.shields == 0 then
-    wake(loop, w, Poll.CANCELLED)
-    return yielded(task, w)
-  end
   if timeout_ns ~= nil then
     local at = Clock.monotonic_ns() + timeout_ns
     w.at = at
@@ -597,12 +600,11 @@ local function park(task: State, w: Wait, timeout_ns: integer?): boolean, string
       watches[#watches + 1] = watch
     end
   end
-  task.parked = w
-  return yielded(task, w)
+  return settle_in(task, w)
 end
 
---- Parks `task` in a wait on `fd` for `events`, as [`park`] does: the
---- wait of nearly every read, so it makes no table after a task's first.
+--- Has `task` wait on `fd` for `events`, as [`park`] does: the wait of
+--- nearly every read, so its records are the task's, made by its first.
 local function park_on(task: State, fd: integer, events: integer, timeout_ns: integer?, owned: boolean): boolean, string
   local loop = task.loop
   local seq = loop.seq + 1
@@ -614,10 +616,6 @@ local function park_on(task: State, fd: integer, events: integer, timeout_ns: in
   end
   local w = watch.wait
   w.seq, w.owned, w.at, w.hit, w.done = seq, owned, nil, nil, nil
-  if task.cancelled and task.shields == 0 then
-    wake(loop, w, Poll.CANCELLED)
-    return yielded(task, w)
-  end
   -- The timer first: refused memory by [`enter`], the task goes on with a key its next wait puts right, while a watch
   -- left behind would be entered twice.
   if timeout_ns ~= nil then
@@ -627,8 +625,8 @@ local function park_on(task: State, fd: integer, events: integer, timeout_ns: in
   end
   watch.fd, watch.mask = fd, events
   enter(loop, watch)
-  w.watch, task.parked = watch, w
-  return yielded(task, w)
+  w.watch = watch
+  return settle_in(task, w)
 end
 
 --- Ends `task`, suspended, as a Task's `kill` says: its wait is marked
@@ -1406,8 +1404,8 @@ local function epoll_of(loop: Loop): integer?
   return made
 end
 
---- Adds to `hits` each wait on the descriptor of `entry` that `happened`, what a poll found of it, answers: each is given only the events it
---- asked for, and an error or hang-up, as an entry of its own would be.
+--- Adds to `hits` each wait on the descriptor of `entry` that `happened`, what a poll found of it, answers: each is
+--- given only the events it asked for, and an error or hang-up, as an entry of its own would be.
 local function hit(entry: Watched, happened: integer, hits: mut {Wait})
   for index = 1, entry.count do
     local watch = assert(entry.watches[index])
