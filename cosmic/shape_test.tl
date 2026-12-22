@@ -612,6 +612,15 @@ local function test_a_miss_holds_its_code_and_its_steps()
   assert(missed({ k = { [2] = { host = "h" } } }) == "required /k/0 missing")
   assert(missed({ k = { { host = "h", port = 1, prot = 1 } } }) == "unknown /k/0/prot unknown key")
   assert(missed({ k = { { host = "h", port = "1" } } }) == "integer /k/0/port want integer, got string")
+  -- A spec written by hand may answer the same miss each time.
+  local no: Shape.Miss = { code = "type", message = "no", steps = {} }
+  local never: Shape.Spec<string> = {
+    check = function(_value: any): (true, string) | (false, Shape.Miss) return false, no end,
+  }
+  for _ = 1, 2 do
+    local _, why = Shape.into({ k = { "x" } }, Shape.map(Shape.list(never)))
+    assert(why == "$.k[0]: no", why)
+  end
   local fits, none = Shape.optional(spec).check(nil)
   assert(fits and none == nil, "an optional spec reads a missing value as nothing")
 end

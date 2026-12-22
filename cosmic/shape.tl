@@ -166,7 +166,7 @@ local record Shape
     message: string
     --- The steps from the value checked to the one that does not fit: a member's name, or an element's index from 1, as
     --- [`Json.pointer`] takes them. Whatever checks a value inside another puts its own step first.
-    steps: mut {string | integer}
+    steps: {string | integer}
   end
 
   --- A shape, and the type `T` of what it checks: a value that passes it is a `T`. It is a check, and nothing else:
@@ -216,7 +216,7 @@ local record Shape
 
   --- What the code the build generates for [`record_of`] calls. Nothing else has a use for them.
   record Build
-    --- `value` as the table of a record of `names`, or nil and why it is none: a missing value, a value that is no
+    --- `value` as the table of a record of `names`, or false and why it is none: a missing value, a value that is no
     --- table or is a JSON array, and, in the "strict" mode, a key the record does not name.
     object: function(value: any, names: {string}, mode: Shape.Mode): (true, Shape.Table) | (false, Shape.Miss)
     --- [`Shape.optional`] in `mode`; in "lenient", a value `of` refuses reads as nil.
@@ -375,8 +375,10 @@ end
 
 --- [`Shape.Build.under`].
 local function under(miss: Shape.Miss, step: string | integer): Shape.Miss
-  table.insert(miss.steps, 1, step)
-  return miss
+  -- A copy: a spec written by hand may answer one miss each time.
+  local steps: mut {string | integer} = { step }
+  table.move(miss.steps, 1, #miss.steps, #steps + 1, steps)
+  return { code = miss.code, message = miss.message, steps = steps }
 end
 
 --- `miss` as `into` words it: its path from the root, then what is wrong there.

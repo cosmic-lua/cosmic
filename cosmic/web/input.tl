@@ -1020,7 +1020,9 @@ local function bind_json<T>(value: any, spec: Shape.Spec<T>): Types.Parsed<T>
   -- TODO: report every failure of a JSON body, as a form's are, once a check of cosmic.shape goes on past the first.
   local fits, found = spec.check(value)
   if not fits then
-    return { invalid = invalid(422, { missed(found, "body", (assert(Json.pointer(found.steps)))) }) }
+    -- Nil for a name that is not UTF-8, which no body decodes to.
+    local pointer, _ = Json.pointer(found.steps)
+    return { invalid = invalid(422, { missed(found, "body", pointer) }) }
   end
   return { value = found }
 end

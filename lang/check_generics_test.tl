@@ -462,7 +462,7 @@ local function test_an_invariant_position_requires_the_exact_type_and_a_function
   stands("local function show(a: Animal)\n  print(a.name)\nend\nlocal d: Dog = { name = \"d\" }\neach({ d }, show)\n", "d")
 end
 
--- The shape of [`cosmic.shape`]: a spec names the type of what it checks, so that no annotation chooses the type of a result
+-- A module like [`cosmic.shape`]: a spec names the type of what it checks, so that no annotation chooses the type of a result
 -- and a list whose elements may be missing cannot be an array.
 local SPEC <const> = [[
 local record Spec<T>
