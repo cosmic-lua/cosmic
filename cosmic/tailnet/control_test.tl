@@ -140,7 +140,7 @@ local function serve_conn(conn: Net.Conn, control: Key.Secret, on_noise: functio
   local init = assert(Codec.unbase64(request.headers["x-tailscale-handshake"]!))
   assert(conn:write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: tailscale-control-protocol\r\n" ..
       "Connection: upgrade\r\n\r\n"))
-  local noise = Noise.accept(Stream.prepend(chunk:sub(read.next), conn), conn, control, { initiation = init })
+  local noise = Noise.accept(init, Stream.prepend(chunk:sub(read.next), conn), conn, control)
   -- A client that sealed to another key is refused, and the connection closed.
   if noise ~= nil then on_noise(noise) end
 end

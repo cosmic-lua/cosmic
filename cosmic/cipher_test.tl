@@ -427,6 +427,37 @@ local function test_seal_of_a_message_in_two_parts_is_the_seal_of_it_joined()
   end
 end
 
+--- The core's seal takes a range of `rest` and pads with zeros as if the
+--- caller had cut and joined them, on either side of the stack buffer,
+--- and refuses a range `rest` does not hold.
+local function test_seal_of_a_range_padded_is_the_seal_of_it_cut_and_joined()
+  local key = string.rep("k", 32)
+  local bytes = Rand.new(11):bytes(8192)
+  for _, algorithm in ipairs({ "chacha20-poly1305", "xsalsa20-poly1305" }) do
+    local nonce = string.rep("n", if algorithm == "chacha20-poly1305" then 12 else 24 end)
+    for _, range in ipairs({ { 1, 0 }, { 1, 8192 }, { 8193, 8192 }, { 100, 1379 }, { 8192, 8192 } }) do
+      local first, last = range[1]!, range[2]!
+      for _, pad in ipairs({ 0, 1, 15 }) do
+        local got = raw.seal(algorithm, key, nonce, "plain", nil, "head", bytes, first, last, pad)
+        local want = raw.seal(algorithm, key, nonce, "plain" .. bytes:sub(first, last) .. string.rep("\0", pad), nil, "head")
+        assert(got == want, algorithm .. " " .. tostring(first) .. " to " .. tostring(last) .. " pad " .. tostring(pad))
+      end
+    end
+    local function out_of_range(first: integer, last: integer, pad: integer, why: string)
+      Test.raises(function()
+        local _ = raw.seal(algorithm, key, nonce, "", nil, "", "rest", first, last, pad)
+      end, why)
+    end
+    out_of_range(0, 4, 0, "at least 1")
+    out_of_range(1, 5, 0, "within the rest")
+    out_of_range(1, -1, 0, "within the rest")
+    out_of_range(4, 2, 0, "past last")
+    out_of_range(math.maxinteger, 4, 0, "past last")
+    out_of_range(1, 4, -1, "negative")
+    out_of_range(1, 4, math.maxinteger, "too")
+  end
+end
+
 --- One WireGuard-sized message sealed, a 16-byte header before it.
 local function bench_seal_chacha20_1280_bytes(b: Bench.B)
   local plain = string.rep("p", 1280)

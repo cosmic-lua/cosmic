@@ -20,6 +20,7 @@
 local Cipher = require("cosmic.cipher")
 local Hash = require("cosmic.hash")
 local Key = require("cosmic.key")
+local NoiseState = require("cosmic.tailnet.noise_state")
 local raw = require("internal.cosmic.cipher")
 
 local CONSTRUCTION <const> = "Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s"
@@ -36,13 +37,11 @@ local KEM_CIPHERTEXT <const> = 1088
 local TAG <const> = 16
 local ZERO32 <const> = string.rep("\0", 32)
 
---- The state one side holds between handshake messages: the running
---- hash and chaining key and what each side has sent.
+--- The state one side holds between handshake messages: Noise's own and
+--- what each side has sent.
 local record Handshake
-  --- The running hash of the transcript, 32 bytes.
-  mut hash: string
-  --- The chaining key, 32 bytes.
-  mut chaining_key: string
+  --- The running hash, chaining key and key of the handshake.
+  mut state: NoiseState.State
   --- Whether this is the hybrid handshake.
   hybrid: boolean
   --- This side's ephemeral X25519 key, once it has sent one.
@@ -134,20 +133,20 @@ local function blake2s(data: string): string
   return Hash.digest("blake2s", data)
 end
 
-local function mix_hash(hash: string, data: string): string
-  return blake2s(hash .. data)
+--- A handshake's state at its start, for messages to the holder of the
+--- static key `responder`.
+local function start(hybrid: boolean, responder: string): NoiseState.State
+  local state = NoiseState.new(if hybrid then HYBRID_CONSTRUCTION else CONSTRUCTION end, IDENTIFIER, "little")
+  state:mix_hash(responder)
+  return state
 end
 
---- KDF1, KDF2 or KDF3 of the WireGuard paper: `n` 32-byte outputs.
-local function kdf(chaining_key: string, input: string, n: integer): (string, string, string)
-  local all = Hash.hkdf("blake2s", input, chaining_key, "", 32 * n)
-  return all:sub(1, 32), all:sub(33, 64), all:sub(65, 96)
+--- Mixes the ephemeral public key `public` into `state`, as each psk
+--- handshake does: into the hash, and as a key too.
+local function mix_ephemeral(state: NoiseState.State, public: string)
+  state:mix_key(public)
+  state:mix_hash(public)
 end
-
-local INITIAL_CHAINING_KEY <const> = blake2s(CONSTRUCTION)
-local INITIAL_HASH <const> = mix_hash(INITIAL_CHAINING_KEY, IDENTIFIER)
-local HYBRID_CHAINING_KEY <const> = blake2s(HYBRID_CONSTRUCTION)
-local HYBRID_HASH <const> = mix_hash(HYBRID_CHAINING_KEY, IDENTIFIER)
 
 --- The 12-byte ChaCha20-Poly1305 nonce of `counter`: four zero bytes and
 --- the counter, little-endian, as WireGuard numbers its messages.
@@ -155,24 +154,8 @@ local function nonce_of(counter: integer): string
   return string.pack("<I4i8", 0, counter)
 end
 
-local function seal(key: string, counter: integer, plaintext: string, aad: string): string
-  return Cipher.seal("chacha20-poly1305", key, nonce_of(counter), plaintext, aad)
-end
-
-local function open(key: string, counter: integer, sealed: string, aad: string): string?
-  local plain = Cipher.open("chacha20-poly1305", key, nonce_of(counter), sealed, aad)
-  return plain
-end
-
 local function x25519(bytes: string): Key.Public
   return (assert(Key.public("x25519", bytes)))
-end
-
---- The 32 bytes `secret` shares with the public key `public`, or nil
---- where `public` is of low order, as wireguard-go refuses it.
-local function agree(secret: Key.Secret, public: string): string?
-  local shared = secret:agree(x25519(public))
-  return shared
 end
 
 --- The first word of a handshake message: its type, with the retry bit
@@ -195,7 +178,8 @@ end
 --- key is of low order, which leaves the peer unable to handshake, as in
 --- wireguard-go.
 function Noise.static_static(secret: Key.Secret, public: string): string?
-  return agree(secret, public)
+  local shared = secret:agree(x25519(public))
+  return shared
 end
 
 --- The key mac1 is computed under, for messages to the holder of
@@ -284,35 +268,22 @@ end
 function Noise.initiation(input: InitiationInput): (string, Handshake) | (nil, string)
   local kem = input.kem
   local hybrid = kem ~= nil
-  local hash = if hybrid then HYBRID_HASH else INITIAL_HASH end
-  local chaining_key = if hybrid then HYBRID_CHAINING_KEY else INITIAL_CHAINING_KEY end
-  hash = mix_hash(hash, input.remote_static)
+  local state = start(hybrid, input.remote_static)
   local ephemeral = input.ephemeral.public.bytes
-  chaining_key = kdf(chaining_key, ephemeral, 1)
-  hash = mix_hash(hash, ephemeral)
-  local shared = agree(input.ephemeral, input.remote_static)
-  if shared == nil then return nil, "the responder's key is of low order" end
-  local key: string
-  chaining_key, key = kdf(chaining_key, shared, 2)
-  local kem_sealed = ""
-  local counter = 0
-  if kem ~= nil then
-    kem_sealed = seal(key, 0, kem.public.bytes, hash)
-    hash = mix_hash(hash, kem_sealed)
-    counter = 1
+  mix_ephemeral(state, ephemeral)
+  if state:mix_dh(input.ephemeral, x25519(input.remote_static)) == nil then
+    return nil, "the responder's key is of low order"
   end
-  local static = seal(key, counter, input.static.public.bytes, hash)
-  hash = mix_hash(hash, static)
+  local kem_sealed = if kem ~= nil then state:seal(kem.public.bytes) else "" end
+  local static = state:seal(input.static.public.bytes)
   if input.static_static == ZERO32 then return nil, "the responder's key is of low order" end
-  chaining_key, key = kdf(chaining_key, input.static_static, 2)
-  local timestamp = seal(key, 0, input.timestamp, hash)
-  hash = mix_hash(hash, timestamp)
+  state:mix_key(input.static_static)
+  local timestamp = state:seal(input.timestamp)
   local message = type_word(Noise.INITIATION, hybrid and input.retry == true) ..
     string.pack("<I4", input.index) .. ephemeral .. kem_sealed .. static .. timestamp ..
     string.rep("\0", 32)
   return message, {
-    hash = hash, chaining_key = chaining_key, hybrid = hybrid, ephemeral = input.ephemeral, kem = kem,
-    remote_static = input.remote_static,
+    state = state, hybrid = hybrid, ephemeral = input.ephemeral, kem = kem, remote_static = input.remote_static,
   }
 end
 
@@ -327,145 +298,121 @@ function Noise.read_initiation(static: Key.Secret, message: string): (Handshake)
   end
   local kind, retry = Noise.kind(message)
   if kind ~= Noise.INITIATION then return nil, "not an initiation" end
-  local hash = mix_hash(if hybrid then HYBRID_HASH else INITIAL_HASH end, static.public.bytes)
+  local state = start(hybrid, static.public.bytes)
   local ephemeral = message:sub(9, 40)
-  local chaining_key = kdf(if hybrid then HYBRID_CHAINING_KEY else INITIAL_CHAINING_KEY end, ephemeral, 1)
-  hash = mix_hash(hash, ephemeral)
-  local shared = agree(static, ephemeral)
-  if shared == nil then return nil, "an ephemeral key of low order" end
-  local key: string
-  chaining_key, key = kdf(chaining_key, shared, 2)
+  mix_ephemeral(state, ephemeral)
+  if state:mix_dh(static, x25519(ephemeral)) == nil then
+    return nil, "an ephemeral key of low order"
+  end
   local at = 41
-  local counter = 0
   local remote_kem: Key.Public? = nil
   if hybrid then
-    local sealed = message:sub(at, at + KEM_PUBLIC + TAG - 1)
-    local bytes = open(key, 0, sealed, hash)
+    local bytes = state:open(message:sub(at, at + KEM_PUBLIC + TAG - 1))
     if bytes == nil then return nil, "the KEM key does not open" end
     local public = Key.public("ml-kem-768", bytes)
     if public == nil then return nil, "no ML-KEM-768 key" end
     remote_kem = public
-    hash = mix_hash(hash, sealed)
     at = at + KEM_PUBLIC + TAG
-    counter = 1
   end
-  local sealed_static = message:sub(at, at + 47)
-  local remote_static = open(key, counter, sealed_static, hash)
+  local remote_static = state:open(message:sub(at, at + 47))
   if remote_static == nil then return nil, "the static key does not open" end
-  hash = mix_hash(hash, sealed_static)
   return {
-    hash = hash, chaining_key = chaining_key, hybrid = hybrid, remote_ephemeral = ephemeral,
-    remote_kem = remote_kem, remote_static = remote_static, remote_index = (string.unpack("<I4", message, 5)),
-    retry = retry,
+    state = state, hybrid = hybrid, remote_ephemeral = ephemeral, remote_kem = remote_kem,
+    remote_static = remote_static, remote_index = (string.unpack("<I4", message, 5)), retry = retry,
   }
 end
 
---- The second half of reading an initiation: `state` from
+--- The second half of reading an initiation: `handshake` from
 --- [`Noise.read_initiation`] advanced past the timestamp, and the
---- timestamp, 12 bytes. Nil and why where it does not open.
-function Noise.finish_initiation(state: Handshake, message: string, static_static: string): (string) | (nil, string)
+--- timestamp, 12 bytes. Nil and why where it does not open, in which
+--- case `handshake` is as it was.
+function Noise.finish_initiation(handshake: Handshake, message: string, static_static: string): (string) | (nil, string)
   if static_static == ZERO32 then return nil, "the peer's key is of low order" end
-  local chaining_key, key = kdf(state.chaining_key, static_static, 2)
+  local state = handshake.state:copy()
+  state:mix_key(static_static)
   local at = #message - 32 - 28 + 1
-  local sealed = message:sub(at, at + 27)
-  local timestamp = open(key, 0, sealed, state.hash)
+  local timestamp = state:open(message:sub(at, at + 27))
   if timestamp == nil then return nil, "the timestamp does not open" end
-  state.chaining_key = chaining_key
-  state.hash = mix_hash(state.hash, sealed)
+  handshake.state = state
   return timestamp
 end
 
---- The response to the initiation `state` read, with zero macs, and
---- `state` advanced to the final chaining key. Nil and why where a key
---- is of low order.
-function Noise.response(state: Handshake, input: ResponseInput): (string) | (nil, string)
+--- The response to the initiation `handshake` read, with zero macs, and
+--- `handshake` advanced to its end. Nil and why where a key is of low
+--- order, in which case `handshake` is as it was.
+function Noise.response(handshake: Handshake, input: ResponseInput): (string) | (nil, string)
+  local state = handshake.state:copy()
   local ephemeral = input.ephemeral.public.bytes
-  local hash = mix_hash(state.hash, ephemeral)
-  local chaining_key = kdf(state.chaining_key, ephemeral, 1)
-  local shared = agree(input.ephemeral, state.remote_ephemeral!)
-  if shared == nil then return nil, "the initiator's ephemeral key is of low order" end
+  mix_ephemeral(state, ephemeral)
+  if state:mix_dh(input.ephemeral, x25519(handshake.remote_ephemeral!)) == nil then
+    return nil, "the initiator's ephemeral key is of low order"
+  end
   local kem_sealed = ""
-  local remote_kem = state.remote_kem
-  if state.hybrid then
+  if handshake.hybrid then
+    local remote_kem = handshake.remote_kem
     if remote_kem == nil then return nil, "no KEM key to answer" end
-    local key: string
-    chaining_key, key = kdf(chaining_key, shared, 2)
     local encapsulate = input.encapsulate or function(public: Key.Public): (string, string)
       local ciphertext, secret = public:encapsulate()
       if ciphertext == nil then error(secret, 0) end
       return ciphertext, secret
     end
     local ciphertext, secret = encapsulate(remote_kem)
-    kem_sealed = seal(key, 0, ciphertext, hash)
-    hash = mix_hash(hash, kem_sealed)
-    chaining_key = kdf(chaining_key, secret, 1)
-  else
-    chaining_key = kdf(chaining_key, shared, 1)
+    kem_sealed = state:seal(ciphertext)
+    state:mix_key(secret)
   end
-  local static_shared = agree(input.ephemeral, state.remote_static!)
-  if static_shared == nil then return nil, "the initiator's key is of low order" end
-  chaining_key = kdf(chaining_key, static_shared, 1)
-  local tau, key: string, string
-  chaining_key, tau, key = kdf(chaining_key, input.psk, 3)
-  hash = mix_hash(hash, tau)
-  local empty = seal(key, 0, "", hash)
-  hash = mix_hash(hash, empty)
-  state.hash, state.chaining_key, state.ephemeral = hash, chaining_key, input.ephemeral
-  return type_word(Noise.RESPONSE, state.hybrid and state.retry == true) ..
-    string.pack("<I4I4", input.index, state.remote_index!) .. ephemeral .. kem_sealed .. empty ..
+  if state:mix_dh(input.ephemeral, x25519(handshake.remote_static!)) == nil then
+    return nil, "the initiator's key is of low order"
+  end
+  state:mix_key_and_hash(input.psk)
+  local empty = state:seal("")
+  handshake.state, handshake.ephemeral = state, input.ephemeral
+  return type_word(Noise.RESPONSE, handshake.hybrid and handshake.retry == true) ..
+    string.pack("<I4I4", input.index, handshake.remote_index!) .. ephemeral .. kem_sealed .. empty ..
     string.rep("\0", 32)
 end
 
---- Reads `message`, a response to the initiation `state` began, with the
---- initiator's static key and the preshared key: `state` advanced to the
---- final chaining key, with the responder's index. Nil and why where it
---- does not authenticate, in which case `state` is as it was.
-function Noise.read_response(state: Handshake, static: Key.Secret, message: string,
+--- Reads `message`, a response to the initiation `handshake` began, with
+--- the initiator's static key and the preshared key: `handshake` advanced
+--- to its end, with the responder's index. Nil and why where it does not
+--- authenticate, in which case `handshake` is as it was.
+function Noise.read_response(handshake: Handshake, static: Key.Secret, message: string,
                              psk: string): (true) | (nil, string)
-  local size = if state.hybrid then Noise.HYBRID_RESPONSE_SIZE else Noise.RESPONSE_SIZE end
+  local size = if handshake.hybrid then Noise.HYBRID_RESPONSE_SIZE else Noise.RESPONSE_SIZE end
   if #message ~= size then return nil, "not a response of this handshake's size" end
   local kind = Noise.kind(message)
   if kind ~= Noise.RESPONSE then return nil, "not a response" end
+  local state = handshake.state:copy()
   local ephemeral = message:sub(13, 44)
-  local hash = mix_hash(state.hash, ephemeral)
-  local chaining_key = kdf(state.chaining_key, ephemeral, 1)
-  local shared = agree(state.ephemeral!, ephemeral)
-  if shared == nil then return nil, "an ephemeral key of low order" end
-  local at = 45
-  if state.hybrid then
-    local key: string
-    chaining_key, key = kdf(chaining_key, shared, 2)
-    local sealed = message:sub(at, at + KEM_CIPHERTEXT + TAG - 1)
-    local ciphertext = open(key, 0, sealed, hash)
-    if ciphertext == nil then return nil, "the KEM ciphertext does not open" end
-    hash = mix_hash(hash, sealed)
-    local secret = state.kem!:decapsulate(ciphertext)
-    if secret == nil then return nil, "the KEM ciphertext does not decapsulate" end
-    chaining_key = kdf(chaining_key, secret, 1)
-    at = at + KEM_CIPHERTEXT + TAG
-  else
-    chaining_key = kdf(chaining_key, shared, 1)
+  local remote = x25519(ephemeral)
+  mix_ephemeral(state, ephemeral)
+  if state:mix_dh(handshake.ephemeral!, remote) == nil then
+    return nil, "an ephemeral key of low order"
   end
-  local static_shared = agree(static, ephemeral)
-  if static_shared == nil then return nil, "an ephemeral key of low order" end
-  chaining_key = kdf(chaining_key, static_shared, 1)
-  local tau, key: string, string
-  chaining_key, tau, key = kdf(chaining_key, psk, 3)
-  hash = mix_hash(hash, tau)
-  local empty = message:sub(at, at + TAG - 1)
-  if open(key, 0, empty, hash) == nil then return nil, "the response does not authenticate" end
-  state.hash = mix_hash(hash, empty)
-  state.chaining_key = chaining_key
-  state.remote_ephemeral = ephemeral
-  state.remote_index = (string.unpack("<I4", message, 5))
+  local at = 45
+  if handshake.hybrid then
+    local ciphertext = state:open(message:sub(at, at + KEM_CIPHERTEXT + TAG - 1))
+    if ciphertext == nil then return nil, "the KEM ciphertext does not open" end
+    local secret = handshake.kem!:decapsulate(ciphertext)
+    if secret == nil then return nil, "the KEM ciphertext does not decapsulate" end
+    state:mix_key(secret)
+    at = at + KEM_CIPHERTEXT + TAG
+  end
+  if state:mix_dh(static, remote) == nil then return nil, "an ephemeral key of low order" end
+  state:mix_key_and_hash(psk)
+  if state:open(message:sub(at, at + TAG - 1)) == nil then
+    return nil, "the response does not authenticate"
+  end
+  handshake.state = state
+  handshake.remote_ephemeral = ephemeral
+  handshake.remote_index = (string.unpack("<I4", message, 5))
   return true
 end
 
---- The two transport keys of a finished handshake's chaining key: the
---- initiator's sending key, then its receiving key (the responder's
---- the other way round).
-function Noise.keys(chaining_key: string): (string, string)
-  local first, second = kdf(chaining_key, "", 2)
+--- The two transport keys of a finished handshake: the initiator's
+--- sending key, then its receiving key (the responder's the other way
+--- round).
+function Noise.keys(handshake: Handshake): (string, string)
+  local first, second = handshake.state:split()
   return first, second
 end
 
@@ -488,12 +435,14 @@ function Noise.padding(size: integer, mtu: integer): integer
   return padded - last
 end
 
---- A transport message: `plaintext` then `rest` (padded already) sealed
---- under `key` with `counter`, to the peer's `receiver` index.
+--- A transport message: `plaintext`, then bytes `first` to `last` of
+--- `rest` (all of it where nil), then `pad` zero bytes, sealed under
+--- `key` with `counter`, to the peer's `receiver` index.
 function Noise.transport(key: string, receiver: integer, counter: integer, plaintext: string,
-                         rest?: string): string
+                         rest?: string, first?: integer, last?: integer, pad?: integer): string
   local header = string.pack("<I4I4i8", Noise.TRANSPORT, receiver, counter)
-  return raw.seal("chacha20-poly1305", key, nonce_of(counter), plaintext, nil, header, rest)
+  return raw.seal("chacha20-poly1305", key, nonce_of(counter), plaintext, nil, header, rest, first, last,
+    pad)
 end
 
 --- The plaintext of the transport message `message` under `key`, and its
