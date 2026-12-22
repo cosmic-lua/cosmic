@@ -1,0 +1,77 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "find",
+
+  # Which change of a failed train is at fault (ci/find.tl): the train
+  # action pushes a branch `find/**`, whose last commit names the tests that
+  # failed, and this tests main and each of the train's commits with those
+  # alone, all at once. It lands nothing, saves no cache and reports no `ci`;
+  # train.yml starts when it ends, and reads its jobs.
+  "on": {
+    push: {branches: ["find/**", "claude/project-thread-6cybyy-find-trial2"]},
+  },
+
+  permissions: {contents: "read"},
+
+  jobs: {
+    choose: {
+      name: "choose",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 5,
+      defaults: {run: {"working-directory": "ci", shell: "sh"}},
+      outputs: {at: "${{ steps.choose.outputs.at }}", tests: "${{ steps.choose.outputs.tests }}"},
+      steps: [
+        {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
+        {name: "bootstrap the pinned CI driver", uses: "./.github/actions/cosmic-driver"},
+        {name: "read what failed, and the commits", id: "choose", run: "cosmic-ci find-jobs"},
+      ],
+    },
+    # One commit: boot it as its leg does (ci.yml's `platform`), and run the
+    # modules that failed. Its name and annotations are what ci/find.tl reads.
+    at: {
+      needs: ["choose"],
+      name: "${{ matrix.name }}",
+      strategy: {
+        "fail-fast": false,
+        matrix: {include: "${{ fromJSON(needs.choose.outputs.at) }}"},
+      },
+      defaults: {run: {"working-directory": "ci", shell: "leg-shell {0}"}},
+      "runs-on": "${{ matrix.runner }}",
+      # packages: to pull the leg's image from GHCR.
+      permissions: {contents: "read", packages: "read"},
+      "timeout-minutes": 25,
+      env: {
+        COSMIC_WORKER: "${{ matrix.leg }}",
+        TARGET: "${{ matrix.target }}",
+        COSMIC_CI_REQUIRE_SANDBOX: "1",
+        COSMIC_CI_DECLARED_KEYS: "0",
+        # As ci.yml's: the vendor libraries from source.
+        COSMIC_VENDOR_LIBS: "0",
+        COSMIC_CI_NAMED_TESTS: "${{ needs.choose.outputs.tests }}",
+      },
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {ref: "${{ matrix.sha }}"},
+        },
+        {
+          name: "set up the leg",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "${{ matrix.leg }}", image: "${{ matrix.image }}", shell: "leg-shell {0}"},
+        },
+        {
+          name: "restore compiles and parses",
+          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          with: {
+            path: "${{ runner.temp }}/build-cache",
+            key: "compiles-${{ matrix.leg }}-",
+            "restore-keys": "compiles-${{ matrix.leg }}-\n",
+          },
+        },
+        {name: "build release Cosmic", run: "cosmic-ci platform boot"},
+        {name: "run the tests that failed", run: "cosmic-ci platform named-suite"},
+      ],
+    },
+  },
+}

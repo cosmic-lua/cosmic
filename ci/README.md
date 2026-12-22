@@ -323,12 +323,12 @@ ci.yml, with its leg actions, runs:
 - `checks-seal`: [`ci/checks_seal.tl`]
 - `ref-caches`: [`ci/ref_caches.tl`]
 - `github-reach`: [`ci/github.tl`]
-- `zig-prune`, `zig-restat` (fuzz.yml and tailnet-interop.yml run this one):
+- `zig-prune`, `zig-restat` (fuzz.yml, macos-tests.yml and tailnet-interop.yml run this one):
   [`ci/zig_prune.tl`] and [`ci/zig_restat.tl`]
 - `ceilings-base`: [`ci/ceilings_base.tl`]
 - `leg-host-id`: [`ci/host_id.tl`]
 - `changed-paths`: [`ci/changed_paths.tl`]
-- `train-suites`: [`ci/train_suites.tl`]
+- `jobs`: [`ci/jobs.tl`], over [`ci/train_suites.tl`]
 - `place-tree`: [`ci/place_tree.tl`]
 - `unentered-join`: [`ci/unentered.tl`]
 
@@ -423,8 +423,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   trains before one shows it (`train` then tests main alone). Smaller trains
   that repeat a share add to that. Those look for a change at fault: they run the share that failed, not the next, and are
   `wide` (the whole checked suite) where what failed runs only so. The
-  `train-ref` job reads that line and what the train changed
-  (`driver.tl train-suites`, [`ci/train_suites.tl`]). A train that changes
+  `jobs` job reads that line and what the train changed
+  ([`ci/train_suites.tl`]). A train that changes
   what the core is built from, or whose line ends in ` wide`, runs the whole checked suite, in
   three shares at once (`linux-x86_64-checked-1` to `-3`). A share
   cannot check the C functions alone: it writes the ones its tests did
@@ -441,7 +441,12 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   train are several, and one run of a suite names each to leave out.
   But where the compiler refuses a file of the tree, each job that builds ends
   at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the train is taken
-  apart after that one run.
+  apart after that one run. Any other failure has its failed
+  jobs run again once, as it may be a flake. A flake seldom hits two machines,
+  so where every test that failed did so in two jobs, the first failure counts.
+  At most two trains go at once ([`ci/train.tl`]). Where one failed, the pull requests
+  that were not on it ride one train, and a half of its own another, on top of
+  that one; with no other to land, both halves go, each on main.
 - **a push to main** runs what fills the caches: a pull request's two jobs
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
   saves its leg's verdicts, compiles and zig outputs, and `check` the memo of
@@ -478,7 +483,7 @@ No train's run saves a cache, but a train may be pushed to again, and a
 run restores its own ref's caches before main's; a cache there was saved
 by code an earlier run of the ref ran, whose
 archive a restore extracts over the checkout. So every job that restores
-a cache waits on the `train-ref` job, which restores none and fails a
+a cache waits on the `jobs` job, which restores none and fails a
 train whose ref holds one (`driver.tl ref-caches`), and the
 `ci` gate lists them again once every job has run, for a cache written
 while the run ran. A cache GitHub evicted before the second listing goes
@@ -497,19 +502,17 @@ the only runs that save a cache, and only while a ruleset protects main. It
 is decided in the top-level `env`. The driver does not read it (it is
 `COSMIC_CI_*`, which a suite's workers are never given).
 
-The platform job's `include` is an expression that chooses a list by the
-kind of run (`linux-x86_64` and `check` for a pull request; for a
-train these, `product` and the two other Linux legs' suites; for a push
-to main a train's without `product`; for the daily run and a manual run
-of main or with `macos` all four legs whole; for another manual run every
-leg but macOS),
-each listing every job: an `include` entry naming a leg
-no dimension holds would start that leg anyway (GitHub adds an entry that
-fits no combination as one of its own). Each entry names the job
-(`name`), the host it is (`leg`: its caches, its verdicts,
+The `jobs` job chooses the jobs of a run (`driver.tl jobs`, [`ci/jobs.tl`]):
+the platform job's matrix (for a train `linux-x86_64`, `check`, `product` and
+the two other Linux legs' suites; for a push to main a train's without
+`product`; for the daily run and a manual run of main or with `macos` all four
+legs whole; for another manual run every leg but macOS), the `checked` job's,
+and how many products the gate compares. A pull request does not wait for
+it, some 20 s: ci.yml spells its two jobs, and
+internal/build/workflows_test.tl holds them to [`ci/jobs.tl`]'s. Each entry
+names the job (`name`), the host it is (`leg`: its caches, its verdicts,
 `COSMIC_WORKER`) and what of the leg it runs (`part`: `all`,
-`suite`, `check` or `product`). internal/build/workflows_test.tl reads each list as
-GitHub would.
+`suite`, `check` or `product`).
 
 A newer push to a train supersedes its run, and a newer manual run a branch's, but every main run finishes and
 main's pushes run
@@ -664,6 +667,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/host_id.tl`]: host_id.tl
 [`ci/images.tl`]: images.tl
 [`ci/islands.tl`]: islands.tl
+[`ci/jobs.tl`]: jobs.tl
 [`ci/launch.tl`]: launch.tl
 [`ci/orchestration.tl`]: orchestration.tl
 [`ci/place_tree.tl`]: place_tree.tl

@@ -73,6 +73,7 @@ end
 --- job, beside the legs, is one, and a run's wall where it is the slowest.
 local function test_the_join_is_no_platform_job()
   assert(not Report.is_platform_job("ci") and not Report.is_platform_job("gate"))
+  assert(not Report.is_platform_job("jobs"))
   for _, name in ipairs({ "linux-x86_64", "macos-aarch64", "linux-x86_64-checked" }) do
     assert(Report.is_platform_job(name), name)
   end

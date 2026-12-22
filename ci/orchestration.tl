@@ -880,6 +880,9 @@ end
 --- own limit may be 180 s (`timeout` in its module's Test.policy, the
 --- largest in the tree), and the run then settles in some 30 s.
 local suite_margin_ns <const> = Clock.seconds(210)
+
+--- Bound on the few modules [`phase_named_suite`] runs.
+local named_timeout_ns <const> = Clock.seconds(900)
 --- The checked suites' margin: their tests are slower, and so is settling.
 local checked_margin_ns <const> = Clock.seconds(240)
 
@@ -1853,6 +1856,28 @@ local function phase_local_suite(p: PlatformContext): integer
     Orchestration.suite_env("local", p.work, Env.all()))
 end
 
+--- The test modules COSMIC_CI_NAMED_TESTS names, with spaces between, as the native suite would run them, each test
+--- again whatever stood: find.yml's, at one commit of a train (ci/find.tl). A module this commit does not hold yet
+--- fails nothing here.
+local function phase_named_suite(p: PlatformContext): integer
+  local c = p.operation
+  local argv: mut {string} = { BuildPaths.directory(p.root) .. "/bin/cosmic", "test", "--all" }
+  for module in (named("COSMIC_CI_NAMED_TESTS") or ""):gmatch("%S+") do
+    assert(module:find("^[%w_%.]+_test$") ~= nil, "COSMIC_CI_NAMED_TESTS names no test module: " .. module)
+    local path = module:gsub("%.", "/") .. ".tl"
+    if assert(Fs.status(c.root .. "/" .. path)).exists then
+      argv[#argv + 1] = path
+    else
+      local _, _ = Fs.put(Fs.stderr, "named suite: this commit holds no " .. path .. "\n")
+    end
+  end
+  if #argv == 3 then return 0 end
+  mkdir(p.local_diagnostics)
+  local run = Orchestration.suite_run(Orchestration.suite_env("local", p.work, Env.all()))
+  return logged(c, "named suite", argv, p.local_diagnostics .. "/named-test.out", p.local_diagnostics .. "/named-test.err",
+    named_timeout_ns, c.root, Orchestration.deadlined(run.env, named_timeout_ns, suite_margin_ns))
+end
+
 --- `boot`, then the native suite (`local-suite`): ci/run-local's first
 --- phase.
 local function phase_build(p: PlatformContext): integer
@@ -2566,6 +2591,8 @@ local function platform_impl(phase: string, p: PlatformContext): integer
     return boot(p)
   elseif phase == "local-suite" then
     return phase_local_suite(p)
+  elseif phase == "named-suite" then
+    return phase_named_suite(p)
   elseif phase == "local-boundary" then
     return phase_local_boundary(p)
   elseif phase == "checked-narrowing" then

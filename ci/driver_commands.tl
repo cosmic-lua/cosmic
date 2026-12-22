@@ -7,6 +7,7 @@ local CeilingsBase = require("ci.ceilings_base")
 local ChangedPaths = require("ci.changed_paths")
 local Context = require("ci.context")
 local Failures = require("ci.failures")
+local Find = require("ci.find")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Fuzz = require("ci.fuzz")
@@ -14,6 +15,7 @@ local HostId = require("ci.host_id")
 local Github = require("ci.github")
 local Images = require("ci.images")
 local Islands = require("ci.islands")
+local Jobs = require("ci.jobs")
 local Orchestration = require("ci.orchestration")
 local PlaceTree = require("ci.place_tree")
 local Prerelease = require("ci.prerelease")
@@ -25,7 +27,6 @@ local Runner = require("ci.runner")
 local Report = require("ci.report")
 local State = require("ci.state")
 local Train = require("ci.train")
-local TrainSuites = require("ci.train_suites")
 local Unentered = require("ci.unentered")
 local SuiteOutput = require("ci.suite_output")
 local RefCaches = require("ci.ref_caches")
@@ -146,8 +147,10 @@ local commands: {string:Command} = {
     usage = "NAME IMAGE RUNNER STARTED", handler = HostId.command },
   ["changed-paths"] = { about = "name the paths this pull request changed since its merge base with main, for a format check of those alone",
     usage = "", handler = ChangedPaths.command },
-  ["train-suites"] = { about = "choose the share of the checked suites a train runs, from its commits",
-    usage = "", handler = TrainSuites.command },
+  jobs = { about = "choose the jobs this run of ci.yml has, from its event, its branch and a train's commits",
+    usage = "", handler = Jobs.command },
+  ["find-jobs"] = { about = "choose the commits of a failed train that this run of find.yml tests, from its branch's last commit",
+    usage = "", handler = Find.command },
   ["place-tree"] = { about = "move the checkout to the path this commit and leg choose, or back",
     usage = "[--name | --restore]", spec = PlaceTree.spec(), options = PlaceTree.command },
   ["check-islands"] = { about = "type-check the files ci/bootstrap-files.txt lists, on the running driver, in the new grammar, each alone",
