@@ -87,12 +87,8 @@ local STATEMENTS <const>: {Case} = {
     want = "(While (Boolean true) (Block [(Break)]))" },
   { source = "repeat if c then continue end until c",
     want = "(Repeat (Block [(If [(Arm (Name \"c\") (Block [(Continue)]))])]) (Name \"c\"))" },
-  { source = "match fetch() do\n  | (true, body) then print(body)\n  | (false, why) then print(\"failed: \" .. why)\nend",
-    want = "(Match (Call (Name \"fetch\")) [(MatchArm [(PatBool true) (PatBind (Binding \"body\"))] (Block [(CallStat (Call (Name \"print\") [(Name \"body\")]))])) (MatchArm [(PatBool false) (PatBind (Binding \"why\"))] (Block [(CallStat (Call (Name \"print\") [(Binary \"..\" (String \"failed: \") (Name \"why\"))]))]))])" },
-  { source = "match s:read() do\n  | (true, _, n) then return n\n  | (false, e) then error(e)\nend",
-    want = "(Match (MethodCall (Name \"s\") \"read\") [(MatchArm [(PatBool true) (PatBind (Binding \"_\")) (PatBind (Binding \"n\"))] (Block [(Return [(Name \"n\")])])) (MatchArm [(PatBool false) (PatBind (Binding \"e\"))] (Block [(CallStat (Call (Name \"error\") [(Name \"e\")]))]))])" },
-  { source = "match parse() do\n  | (nil, why) then error(why)\n  | (n) then return n\nend",
-    want = "(Match (Call (Name \"parse\")) [(MatchArm [(PatNil) (PatBind (Binding \"why\"))] (Block [(CallStat (Call (Name \"error\") [(Name \"why\")]))])) (MatchArm [(PatBind (Binding \"n\"))] (Block [(Return [(Name \"n\")])]))])" },
+  { source = "match fetch() do\n  | string body then print(body)\n  | _ then return\nend",
+    want = "(Match (Call (Name \"fetch\")) [(MatchArm (PatType (TypeName [\"string\"]) (Binding \"body\")) (Block [(CallStat (Call (Name \"print\") [(Name \"body\")]))])) (MatchArm _ (Block [(Return)]))])" },
   { source = "local y = if a then 1 else 2 end\n",
     want = "(Local \"local\" [(Binding \"y\")] _ [(IfExp [(ExpArm (Name \"a\") (Integer 1))] (Integer 2))])" },
 }
@@ -374,17 +370,17 @@ local function test_a_token_that_spans_lines_ends_on_the_line_the_next_token_may
 end
 
 local function test_a_bar_that_begins_a_line_in_a_match_arm_starts_the_next_arm()
-  -- Else `return v` would take `| (false, e)` for a bitwise or.
-  same(tree("match f() do\n  | (true, v) then return v\n  | (false, e) then error(e)\nend"),
-    "(Match (Call (Name \"f\")) [(MatchArm [(PatBool true) (PatBind (Binding \"v\"))] (Block [(Return [(Name \"v\")])])) " ..
-      "(MatchArm [(PatBool false) (PatBind (Binding \"e\"))] (Block [(CallStat (Call (Name \"error\") [(Name \"e\")]))]))])",
+  -- Else `return v` would take `| B e` for a bitwise or.
+  same(tree("match f() do\n  | A v then return v\n  | B e then error(e)\nend"),
+    "(Match (Call (Name \"f\")) [(MatchArm (PatType (TypeName [\"A\"]) (Binding \"v\")) (Block [(Return [(Name \"v\")])])) " ..
+      "(MatchArm (PatType (TypeName [\"B\"]) (Binding \"e\")) (Block [(CallStat (Call (Name \"error\") [(Name \"e\")]))]))])",
     "arms")
   -- A type alias before the next arm does not take the bar for a union.
-  local arms = assert(clean("match f() do\n  | (true, v) then local type A = T?\n  | (false, e) then local type B = function(): (X)\nend").chunk.body.stats[1])
+  local arms = assert(clean("match f() do\n  | A v then local type A = T?\n  | B e then local type B = function(): (X)\nend").chunk.body.stats[1])
   assert((arms.kind == "Match") and #arms.arms == 2, "two arms")
   same(tree("local x = a\n| b"), "(Local \"local\" [(Binding \"x\")] _ [(Binary \"|\" (Name \"a\") (Name \"b\"))])", "outside a match")
-  same(tree("match f() do\n  | (true, v) then local g = function() return v\n    | w end\nend"),
-    "(Match (Call (Name \"f\")) [(MatchArm [(PatBool true) (PatBind (Binding \"v\"))] (Block [(Local \"local\" [(Binding \"g\")] _ " ..
+  same(tree("match f() do\n  | A v then local g = function() return v\n    | w end\nend"),
+    "(Match (Call (Name \"f\")) [(MatchArm (PatType (TypeName [\"A\"]) (Binding \"v\")) (Block [(Local \"local\" [(Binding \"g\")] _ " ..
       "[(FunctionLit (Fn _ _ (Block [(Return [(Binary \"|\" (Name \"v\") (Name \"w\"))])])))])]))])", "in a function in an arm")
 end
 
