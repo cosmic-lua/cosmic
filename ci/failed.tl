@@ -148,8 +148,7 @@ end
 --- What `driver.tl failed` prints of the run `id` of `repository`. Raises
 --- where GitHub refuses a request.
 function Failed.report(client: GithubApi.Client, repository: string, id: integer): string
-  local text, why = GithubApi.get(client, "repos/" .. repository .. "/actions/runs/" .. tostring(id))
-  if text == nil then error(why, 0) end
+  local text = assert(GithubApi.get(client, "repos/" .. repository .. "/actions/runs/" .. tostring(id)))
   local run = assert(RUN:decode_into(text))
   local out: mut {string} = { "run " .. described(run) }
   local failed = PrereleaseSweep.failed_messages(client, repository, id)
@@ -233,7 +232,9 @@ function Failed.command(words: {string}, client?: GithubApi.Client): integer
     return Failed.report(client or assert(GithubApi.live(env)), repository, id)
   end)
   if not called then
-    local _, _ = Fs.put(Fs.stderr, "driver.tl failed: " .. tostring(answer) .. "\n")
+    -- An assert puts its module and line before what GitHub refused.
+    local why = tostring(answer):gsub("^[%w_.]+:%d+: ", "")
+    local _, _ = Fs.put(Fs.stderr, "driver.tl failed: " .. why .. "\n")
     return 1
   end
   assert(Fs.put(Fs.stdout, answer))
