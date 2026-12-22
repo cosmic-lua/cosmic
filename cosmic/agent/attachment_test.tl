@@ -136,17 +136,17 @@ local function test_the_messages_api_takes_no_audio_and_keeps_nothing()
   assert(not ok and has(why, "takes no audio") and has(why, "--provider openrouter"), why)
   assert(#k.session.messages == 0 and #k.api.sent == 0)
   -- A session that already holds audio is refused before a request, not by the API each turn.
-  local held = agent_fixture.kept({ agent_fixture.text_reply("never") })
   local audio = Attachment.block((assert(Attachment.new(WAV))))
-  held.session.messages[1] = { role = "user", content = Json.array({ { type = "text", text = "listen" }, audio }) }
-  assert(Attachment.holds_audio(held.session.messages))
+  local held = agent_fixture.kept({ agent_fixture.text_reply("never") }, {
+    { role = "user", content = Json.array({ { type = "text", text = "listen" }, audio }) } })
+  assert(held.session.holds_audio)
   local again, again_why = held.session:prompt("and now?")
   assert(not again and has(again_why, "holds audio") and has(again_why, "--provider openrouter"), again_why)
   assert(#held.api.sent == 0)
   -- An image is no audio, on any provider.
   local plain = agent_fixture.kept({ agent_fixture.text_reply("ok") })
   assert(plain.session:prompt("hi", { (assert(Attachment.new(PNG))) }))
-  assert(not Attachment.holds_audio(plain.session.messages))
+  assert(not plain.session.holds_audio)
 end
 
 local function test_a_session_past_its_total_refuses_more_and_keeps_nothing()
@@ -196,7 +196,7 @@ local function test_an_image_in_a_tool_result_counts_toward_the_total()
   assert(Attachment.carried(beside) == #data and not Attachment.holds_audio(beside))
 end
 
--- Each request on a provider with no audio input asks this of the whole conversation, so it reads it and copies none
+-- A session gone on with asks this of its whole conversation, so it reads it and copies none
 -- of it: a copy of each message made the agent loop quadratic (22 ms a request at 1000 messages).
 local function bench_holds_audio_of_1000_messages(b: Bench.B)
   local history = agent_fixture.history(500, 100)

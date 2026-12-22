@@ -11,6 +11,7 @@ local Provider = require("cosmic.agent.provider")
 local Stream = require("cosmic.stream")
 local Streamed = require("cosmic.agent.stream")
 local Test = require("cosmic.test")
+local Tools = require("cosmic.agent.tools")
 
 Test.policy{}
 
@@ -21,6 +22,12 @@ end
 
 local function has(text: string, part: string): boolean
   return text:find(part, 1, true) ~= nil
+end
+
+--- `tokens` as the API gives the endpoints of a model whose largest takes that many.
+local function endpoints(tokens: integer): string
+  return (assert(Json.encode({ data = { id = "x/y", endpoints = Json.array({ { context_length = tokens // 2 },
+    { context_length = tokens }, { name = "says none" } }) } })))
 end
 
 local function chunk(data: string): string
@@ -90,6 +97,24 @@ local function test_audio_goes_as_input_audio_after_the_words()
   assert(OpenRouter.provider.takes_audio)
   local said = OpenRouter.provider.explain(404, '{"error":{"message":"No endpoints found that support audio input"}}')
   assert(has(said, "takes audio") and has(said, "--audio"), said)
+end
+
+local function test_media_in_a_tool_result_goes_in_a_user_message_after_the_results()
+  local messages = assert(Json.decode_array('[{"role":"user","content":[' ..
+      '{"type":"tool_result","tool_use_id":"c1","content":[{"type":"text","text":"a shot"},' ..
+      '{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]},' ..
+      '{"type":"tool_result","tool_use_id":"c2","content":[{"type":"input_audio","input_audio":{"data":"AwQ=","format":"wav"}}]},' ..
+      '{"type":"tool_result","tool_use_id":"c3","content":"words"},{"type":"text","text":"budget"}]}]'))
+  local text = assert(Json.encode(OpenRouter.provider.body({ model = "m/n", effort = "low", system = "", where = "",
+    tools = Json.array({}), messages = messages, max_tokens = 5, stream = false })["messages"]!))
+  local note = "[Its images and sounds are in the user message after the tool results.]"
+  assert(text == '[{"content":"a shot\\n' .. note .. '","role":"tool","tool_call_id":"c1"},' ..
+      '{"content":"' .. note .. '","role":"tool","tool_call_id":"c2"},' ..
+      '{"content":"words","role":"tool","tool_call_id":"c3"},' ..
+      '{"content":[{"text":"budget","type":"text"},{"text":"From the result of tool call c1:","type":"text"},' ..
+      '{"image_url":{"url":"data:image/png;base64,AAEC"},"type":"image_url"},' ..
+      '{"text":"From the result of tool call c2:","type":"text"},' ..
+      '{"input_audio":{"data":"AwQ=","format":"wav"},"type":"input_audio"}],"role":"user"}]', text)
 end
 
 local function test_a_model_with_no_image_input_is_told_so()
@@ -211,6 +236,13 @@ local function test_a_session_is_named_and_googles_models_are_marked_for_the_cac
   local plain = assert(Json.encode(OpenRouter.provider.body({ model = "openai/gpt-5", effort = "low", system = "sys",
     where = "", tools = Json.array({}), messages = {}, max_tokens = 5, stream = true })))
   assert(not has(plain, "cache_control") and not has(plain, "session_id"), plain)
+  -- Anthropic's models are asked to mark the end of the conversation too, but not of a request for a summary, which
+  -- no request reads on from.
+  local claude: Provider.Input = { model = "anthropic/claude-haiku-4.5", effort = "low", system = "sys", where = "",
+    tools = Json.array({}), messages = {}, max_tokens = 5, stream = true }
+  assert(OpenRouter.provider.body(claude)["cache_control"] ~= nil)
+  assert(assert(OpenRouter.provider.summary)(claude)["cache_control"] == nil)
+  assert(OpenRouter.provider.body(input)["cache_control"] == nil)
   local gemma = assert(Json.encode(OpenRouter.provider.body({ model = "google/gemma-3-27b-it", effort = "low",
     system = "sys", where = "", tools = Json.array({}), messages = {}, max_tokens = 5, stream = true })))
   assert(not has(gemma, "cache_control"), gemma)
@@ -224,11 +256,23 @@ local function streamed_text(text: string, read: integer, finish?: string): stri
 end
 
 --- A session on OpenRouter whose API replies with each of `replies` in turn (a stream, or a status and body where it
---- starts with digits), the bodies it was sent, and the words shown as they streamed.
-local function session_on(replies: {string}): Agent.Session, {{string: Json.Value}}, {string}
+--- starts with digits), the bodies it was sent, and the words shown as they streamed. The API says the model takes
+--- `context` tokens, and nothing where that is nil.
+local function session_on(replies: {string}, context?: integer, tools?: {Tools.Tool}): Agent.Session,
+    {{string: Json.Value}}, {string}
   local sent: mut {{string: Json.Value}} = {}
   local shown: mut {string} = {}
+  -- The context is asked for once a session.
+  local asked = 0
   local function send(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+    if url == "https://or.test/models/x/y/endpoints" then
+      asked = asked + 1
+      assert(asked == 1 and opts.method == "GET" and assert(opts.headers)["authorization"] == "Bearer k")
+      if context == nil then
+        return { status = 404, headers = {}, body = Stream.from_string("{}") }
+      end
+      return { status = 200, headers = {}, body = Stream.from_string(endpoints(context)) }
+    end
     assert(url == "https://or.test/chat/completions", url)
     local given = opts.body
     local decoded = assert(Json.decode_object(if given is string then given else "" end))
@@ -243,7 +287,7 @@ local function session_on(replies: {string}): Agent.Session, {{string: Json.Valu
   end
   local s = Agent.new({ provider = OpenRouter.provider, model = "x/y", effort = "high", base_url = "https://or.test",
     sign = function(): {string: string}?, string return { authorization = "Bearer k" }, "" end, system = "sys",
-    cwd = "/", send = send, tools = {} })
+    cwd = "/", send = send, tools = tools or {} })
   s.on = function(e: Agent.Event)
     if e.kind == "delta" then shown[#shown + 1] = e.text end
   end
@@ -262,8 +306,16 @@ local function test_a_long_conversation_is_summed_up_and_sent_from_the_summary()
   assert(#sent == 1)
   -- The next request is past the limit: a request for the summary of all of it goes first, at low effort, with no
   -- tool called and no word of it shown.
+  local summaries: mut {boolean} = {}
+  local on = s.on
+  s.on = function(e: Agent.Event)
+    if e.kind == "request" then summaries[#summaries + 1] = e.request.summary == true end
+    if on ~= nil then on(e) end
+  end
   assert(s:prompt("second question"))
   assert(#sent == 3)
+  -- The request for the summary says that it is one, and the turn's own does not.
+  assert(#summaries == 2 and summaries[1] and not summaries[2])
   local asked = messages_sent(sent, 2)
   assert(has(asked, "first question") and has(asked, "first answer") and has(asked, "second question") and
       has(asked, "replaced by your summary"), asked)
@@ -280,6 +332,78 @@ local function test_a_long_conversation_is_summed_up_and_sent_from_the_summary()
   local after = messages_sent(sent, 4)
   assert(not has(after, "first question") and has(after, OpenRouter.SUMMED_UP:sub(1, 30)) and
       has(after, "the summary") and has(after, "second answer") and has(after, "third question"), after)
+end
+
+--- A streamed reply that calls SAY with `text`, having read `read` tokens.
+local function streamed_call(text: string, read: integer): string
+  return chunk(assert(Json.encode({ id = "g", model = "x/y", choices = { { delta = { tool_calls = { { index = 0, id = "c1",
+    ["function"] = { name = "say", arguments = assert(Json.encode({ text = text })) } } } },
+    finish_reason = "tool_calls" } } }))) .. chunk('{"choices":[],"usage":{"prompt_tokens":' .. tostring(read) ..
+        ',"completion_tokens":3}}') .. "data: [DONE]\n\n"
+end
+
+local function test_a_model_of_a_small_context_is_summed_up_before_it_overflows()
+  assert(OpenRouter.compact_at(64000) == 38400 and OpenRouter.compact_at(nil) == OpenRouter.COMPACT_AT)
+  assert(OpenRouter.compact_at(1000000) == 150000)
+  local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900),
+    streamed_text("second answer", 400), streamed_text("third answer", 500) }, 64000)
+  assert(s:prompt("first question"))
+  assert(s.context == 64000)
+  -- A reply may take a quarter of the context, so the input and it fit.
+  assert(sent[1]!["max_tokens"] == 16000)
+  assert(s:prompt("second question"))
+  assert(#sent == 3 and has(messages_sent(sent, 2), "replaced by your summary"))
+  assert(s:prompt("third question"))
+  assert(#sent == 4)
+end
+
+local function test_a_tool_result_that_passes_the_limit_is_summed_up_before_it_is_sent()
+  -- 9000 bytes are about 3000 tokens: with the 10000 read they pass three fifths of 20000, and with the summary's
+  -- own 5000 they leave no room, so the summary is asked for with less of the result.
+  local said = string.rep("x", 9000)
+  local s, sent = session_on({ streamed_call(said, 11900), streamed_text("the summary", 900),
+    streamed_text("done", 400) }, 20000, { agent_fixture.SAY })
+  s.messages[1] = { role = "user", content = "earlier" }
+  local ok, why = s:prompt(string.rep("words ", 100))
+  assert(ok, why)
+  assert(#sent == 3 and sent[2]!["max_tokens"] == 5000)
+  local asked = messages_sent(sent, 2)
+  assert(has(asked, "replaced by your summary") and has(asked, "Cut short here") and has(asked, "gave 9000 bytes"), asked)
+  assert(not has(messages_sent(sent, 3), "xxx"))
+  -- The conversation keeps the result whole.
+  assert(has(assert(Json.encode(s.messages[4]!)), said))
+end
+
+local function test_a_session_gone_on_with_is_summed_up_by_its_size()
+  local s, sent = session_on({ streamed_text("the summary", 900), streamed_text("answer", 400) }, 64000)
+  for _, m in ipairs(agent_fixture.history(10, 12000)) do
+    s.messages[#s.messages + 1] = m
+  end
+  assert(s:prompt("go on"))
+  assert(#sent == 2 and has(messages_sent(sent, 1), "replaced by your summary"))
+  -- The system prompt that fills most of a small context is no reason to sum up a short conversation each step.
+  local full, full_sent = session_on({ streamed_text("one", 7000), streamed_text("two", 7100) }, 8000)
+  full.system = string.rep("s", 20000)
+  assert(full:prompt("first"))
+  assert(full:prompt("second"))
+  assert(#full_sent == 2)
+end
+
+local function test_a_models_context_is_its_largest_endpoints()
+  local asked: mut {string} = {}
+  local function get(path: string): string?
+    asked[#asked + 1] = path
+    return endpoints(64000)
+  end
+  assert(OpenRouter.context("x/y:free", get) == 64000 and asked[1] == "/models/x/y:free/endpoints")
+  -- A suffix that says how a model is routed is no part of its name.
+  assert(OpenRouter.context("x/y:nitro", get) == 64000 and asked[2] == "/models/x/y/endpoints")
+  -- A name that is none is asked of no one, and a reply that says nothing gives nothing.
+  assert(OpenRouter.context("x/../y?z", get) == nil and #asked == 2)
+  for _, said in ipairs({ "", "[]", "not json", '{"data":{"endpoints":[]}}', '{"data":{"endpoints":[{"context_length":0}]}}' }) do
+    assert(OpenRouter.context("x/y", function(_: string): string? return said end) == nil, said)
+  end
+  assert(OpenRouter.context("x/y", function(_: string): string? return nil end) == nil)
 end
 
 local function test_a_summary_that_fails_or_is_cut_off_leaves_the_conversation_whole()

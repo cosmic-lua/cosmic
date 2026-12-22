@@ -58,7 +58,10 @@
 ---     {"type":"tool","name":"run","input":{...}}   a tool call starts
 ---     {"type":"result","name":"run","is_error":false}   it ended
 ---     {"type":"request","request":{...}}   a request ended: its model,
----                                          status, ms, tokens and cost
+---                                          status, ms, tokens and cost;
+---                                          "warm":true kept the cache,
+---                                          "summary":true summed up the
+---                                          conversation: neither a turn
 ---     {"type":"end","ok":true}             the turn ended; when ok is
 ---                                          false, "error" says why
 ---     {"type":"error","error":"..."}       a command was refused

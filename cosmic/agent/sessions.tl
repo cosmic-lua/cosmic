@@ -48,7 +48,9 @@
 ---                   On a request that compacted, the token counts are
 ---                   its final message's alone, cost the compaction's
 ---                   too (usage.iterations in reply); seq is the message
----                   its reply added
+---                   its reply added; summary: 1 for a request that asked
+---                   the model to sum up the conversation, which is no
+---                   turn of it (seq is then the reply to come)
 ---     systems       each system prompt sent, once (requests.system)
 ---     shapes        each body sent less messages and system, once
 ---                   (requests.shape): a request's whole body is its
@@ -56,7 +58,7 @@
 ---                   diagnostics naming the id of the reply before
 ---                   (null for none)
 ---
---- A database of an older version is made version 3 as it opens. There is no
+--- A database of an older version is brought up to date as it opens. There is no
 --- way back: an older cosmic refuses a newer one's database.
 ---
 --- Ask and chat go on with the newest session in the working directory
@@ -234,6 +236,9 @@ local record Sessions
     mut cost?: number
     --- The whole body of the reply.
     mut reply?: string
+    --- True where it asked the model to sum up the conversation, for a provider whose server compacts none: no turn
+    --- of the conversation, though it costs as one.
+    mut summary?: boolean
   end
 
   --- The result of a tool call, as the model read it.
@@ -263,6 +268,11 @@ DROP TABLE kept;
 local PUSHED <const> = [[
 CREATE TABLE pushed (session INTEGER NOT NULL REFERENCES sessions (id), repo TEXT NOT NULL, branch TEXT NOT NULL,
   oid TEXT NOT NULL, PRIMARY KEY (session, repo, branch));
+]]
+
+--- What version 5 adds: whether a request asked for a summary of the conversation.
+local SUMMARY <const> = [[
+ALTER TABLE requests ADD COLUMN summary INTEGER NOT NULL DEFAULT 0;
 ]]
 
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]).
@@ -335,7 +345,7 @@ function Sessions.open(path: string): Sqlite.Handle?, string
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY })
   if migrated == nil then return refused(tostring(migrate_why)) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
@@ -511,15 +521,16 @@ function Sessions.request(db: Sqlite.Handle, id: integer, r: Sessions.Request): 
     local cost: Sqlite.Value = if r.cost ~= nil then { number = r.cost } else {} end
     local run, run_why = db:run([[INSERT INTO requests (session, seq, started, ms, model, effort, max_tokens,
         betas, system, status, error, served, stop_reason, request_id, headers, input_tokens, output_tokens,
-        cache_read, cache_write_5m, cache_write_1h, cost, reply, shape, build, request_headers, first_ms)
+        cache_read, cache_write_5m, cache_write_1h, cost, reply, shape, build, request_headers, first_ms, summary)
       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, id, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21,
-        (SELECT id FROM shapes WHERE digest = digest('sha256', ?23)), ?24, ?25, ?26
+        (SELECT id FROM shapes WHERE digest = digest('sha256', ?23)), ?24, ?25, ?26, ?27
       FROM systems WHERE digest = digest('sha256', ?22)]],
       { { integer = id }, int(r.seq), { integer = r.started }, { integer = r.ms }, { text = r.model },
         { text = r.effort }, { integer = r.max_tokens }, { text = r.betas }, { integer = r.status }, str(r.error),
         str(r.served), str(r.stop_reason), str(r.request_id), { text = r.headers }, int(r.input_tokens),
         int(r.output_tokens), int(r.cache_read), int(r.cache_write_5m), int(r.cache_write_1h), cost, str(r.reply),
-        { text = r.system }, { text = r.shape }, str(r.build), str(r.request_headers), int(r.first_ms) })
+        { text = r.system }, { text = r.shape }, str(r.build), str(r.request_headers), int(r.first_ms),
+        { integer = if r.summary == true then 1 else 0 end } })
     if not run then return nil, run_why end
     made = db:last_insert_rowid()
     return true
@@ -556,7 +567,7 @@ function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Su
       coalesce((SELECT message FROM messages m WHERE m.session = s.id AND m.seq = 1), '{}'),
       coalesce((SELECT sum(cost) FROM requests r WHERE r.session = s.id), 0.0),
       coalesce((SELECT context FROM requests r WHERE r.session = s.id AND context IS NOT NULL
-        ORDER BY id DESC LIMIT 1), 0)
+        AND summary = 0 ORDER BY id DESC LIMIT 1), 0)
     FROM sessions s WHERE s.cwd = ?1 ORDER BY s.id DESC LIMIT ?2]],
     { { text = cwd }, { integer = n } }, function(r: Sqlite.Row): Sessions.Summary
       return { id = r:integer(1), started = r:text(2), model = r:text(3), messages = r:integer(4),

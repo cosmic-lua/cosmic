@@ -54,7 +54,7 @@
 --- from the last compaction block on, so a request after one costs
 --- what the summary and the turns since cost. A provider whose server
 --- compacts none (OpenRouter) asks the model for that summary itself,
---- by a request of its own once a request read past its `compact_at`,
+--- by a request of its own before a request that would read past its `compact_at`,
 --- sends the summary alone in place of the conversation, keeps it at
 --- the head of the reply the same way, and from then on sends only
 --- from the last compaction block on. What the summary leaves
@@ -463,11 +463,20 @@ local record Agent
     --- what it read or wrote 5 minutes from then. Nil where none was, or
     --- the last failed or compacted, as `warm` would only repeat it.
     mut sent_ns?: integer
-    --- The tokens of input the last request read (those of the cache too), against the provider's
-    --- [`Provider.compact_at`]; nil until one came back.
+    --- The tokens the last request read (those of the cache too) and its reply wrote, which the next reads again; nil
+    --- until one came back.
     mut read?: integer
-    --- The model's summary of the conversation, where the provider's server compacts none and the last request read
-    --- past its `compact_at`: the next request sends it alone, and its reply is kept headed by it, as a compaction
+    --- How many messages `read` counts: what came after them is new to the next request.
+    mut read_to?: integer
+    --- How many tokens the model takes, input and output together ([`Provider.context`]); nil where that is not known,
+    --- or the provider does not say.
+    mut context?: integer
+    --- The provider and model `context` is of; nil until it was asked.
+    mut context_of?: string
+    --- Whether `messages` holds a sound, which some providers take none of.
+    mut holds_audio: boolean
+    --- The model's summary of the conversation, where the provider's server compacts none and the next request would
+    --- read past its `compact_at`: the next request sends it alone, and its reply is kept headed by it, as a compaction
     --- block. Nil where none waits.
     mut summed?: string
     --- The most each turn may spend ([`Agent.Budget`]); nil for no limit.
@@ -678,6 +687,7 @@ local function add(s: Agent.Session, message: Json.Value): boolean, string
   end
   local messages = s.messages
   messages[#messages + 1] = message
+  if not s.holds_audio and Attachment.holds_audio({ message }) then s.holds_audio = true end
   tell(s, { kind = "message", message = message })
   return true, ""
 end
@@ -749,13 +759,139 @@ local function record(s: Agent.Session, call: string, tool: string, input: Tools
   return shown, ""
 end
 
---- What the next request of `s` is made from: its conversation up to `upto` messages (all where nil), and `stream`.
+--- About how many tokens `bytes` of text are to a model: more than most count, so what is new to a request is not
+--- taken for less than it is.
+local function tokens_of(bytes: integer): integer
+  return (bytes + 2) // 3
+end
+
+--- About how many tokens an image is to a model, whatever its bytes.
+local IMAGE_TOKENS <const> = 1600
+--- How many bytes of base64 of a sound are about a token: compressed speech, at 32 tokens a second.
+local SOUND_BYTES <const> = 500
+
+--- About how many tokens a message's content is to a model (its thinking left out).
+local function tokens_in(content?: Json.Value): integer
+  if content is string then return tokens_of(#content) end
+  local total = 0
+  for _, item in ipairs(Json.array_of(content) or {}) do
+    local block = Json.object_of(item)
+    if block ~= nil then
+      local kind, text = block["type"], block["text"]
+      if kind == "text" and text is string then
+        total = total + tokens_of(#text)
+      elseif kind == "tool_result" or kind == "compaction" then
+        total = total + tokens_in(block["content"])
+      elseif kind == "tool_use" then
+        local input = block["input"]
+        local json, _ = Json.encode(if input == nil then Json.null else input end)
+        total = total + tokens_of(#(json or ""))
+      elseif kind == "image" then
+        total = total + IMAGE_TOKENS
+      elseif kind == "input_audio" then
+        local heard = Json.object_of(block["input_audio"])
+        local data = heard and heard["data"]
+        if data is string then total = total + #data // SOUND_BYTES end
+      end
+    end
+  end
+  return total
+end
+
+--- Whether `message` begins anew from a compaction block, which stands for what came before it.
+local function begins_anew(message: {string: Json.Value}): boolean
+  if message["role"] ~= "assistant" then return false end
+  for _, item in ipairs(Json.array_of(message["content"]) or {}) do
+    local block = Json.object_of(item)
+    if block ~= nil and block["type"] == "compaction" and block["content"] is string then
+      return true
+    end
+  end
+  return false
+end
+
+--- About how many tokens each request of `s` reads whatever was said: the system prompt and the tools.
+local function standing(s: Agent.Session): integer
+  local tools, _ = Json.encode(Tools.definitions(s.tools, s.commands))
+  return tokens_of(#s.system + #s.where + #(tools or ""))
+end
+
+--- About how many tokens the next request of `s` reads: what the last one read and wrote, and the messages since; all
+--- of it by its size where none came back (a session gone on with).
+local function to_read(s: Agent.Session): integer
+  local read, read_to = s.read, s.read_to
+  local total, from = 0, 1
+  if read ~= nil and read_to ~= nil then
+    total, from = read, read_to + 1
+  else
+    total = standing(s)
+    for i = #s.messages, 1, -1 do
+      local message = Json.object_of(s.messages[i])
+      if message ~= nil and begins_anew(message) then
+        from = i
+        break
+      end
+    end
+  end
+  for i = from, #s.messages do
+    local message = Json.object_of(s.messages[i])
+    total = total + tokens_in(message and message["content"])
+  end
+  return total
+end
+
+--- The most tokens a reply of `s` may be, of `most`: a quarter of what the model takes, where that is less, since a
+--- request whose input and `max_tokens` pass the model's context is refused.
+local function reply_tokens(s: Agent.Session, most: integer): integer
+  local context = s.context
+  if context == nil then return most end
+  return math.max(math.min(most, context // 4), 1)
+end
+
+--- `message` with the text of its tool results cut by `bytes` in all, each by its share; `message` itself where it
+--- holds none.
+local function cut_results(message: Json.Value, bytes: integer): Json.Value
+  local object = Json.object_of(message)
+  local total = 0
+  for _, item in ipairs(Json.array_of(object and object["content"]) or {}) do
+    local block = Json.object_of(item)
+    local text = block and block["content"]
+    if block ~= nil and block["type"] == "tool_result" and text is string then
+      total = total + #text
+    end
+  end
+  if total == 0 then return message end
+  local kept = math.max(total - bytes, 0)
+  local blocks: mut {Json.Value} = {}
+  for _, item in ipairs(Json.array_of(object and object["content"]) or {}) do
+    local block = Json.object_of(item)
+    local text = block and block["content"]
+    if block ~= nil and block["type"] == "tool_result" and text is string then
+      local cut: mut {string: Json.Value} = {}
+      for k, v in pairs(block) do
+        cut[k] = v
+      end
+      cut["content"] = String.cut(text, #text * kept // total) .. "\n[Cut short here, to fit the summary: the call " ..
+        "gave " .. String.counted(#text, "byte") .. ".]"
+      blocks[#blocks + 1] = cut
+    else
+      blocks[#blocks + 1] = item
+    end
+  end
+  return { role = "user", content = Json.array(blocks) }
+end
+
+--- What a request for a summary holds past the conversation, in tokens: the ask, and the notes of what was cut.
+local ASK_TOKENS <const> = 500
+
 --- The key that names `s`, kept somewhere, to a provider: a hash of its directory and id, which says neither, and
 --- differs between the sessions of two directories (and so mostly of two machines) that have the same id.
 local function session_key(s: Agent.Session): string
   return Hash.hex_sha256("cosmic agent session\0" .. s.cwd .. "\0" .. tostring(s.id or 0)):sub(1, 32)
 end
 
+--- What the next request of `s` is made from: its conversation up to `upto` messages (all where nil), and `stream`;
+--- where `summing`, what a request for a summary of it is made from.
 local function input_of(s: Agent.Session, upto?: integer, summing?: boolean): Provider.Input
   local sent: mut {Json.Value} = {}
   for i, m in ipairs(s.messages) do
@@ -767,9 +903,19 @@ local function input_of(s: Agent.Session, upto?: integer, summing?: boolean): Pr
   if summed ~= nil and upto == nil and summing ~= true then
     sent = { { role = "assistant", content = Json.array({ { type = "compaction", content = summed } }) } }
   end
+  local most = if upto ~= nil then 0 else reply_tokens(s, if summing == true then SUMMARY_TOKENS else MAX_TOKENS end) end
+  local context = s.context
+  if summing == true and context ~= nil and #sent > 0 then
+    -- A step may answer with more than the model has room left for: the summary is asked for with less of it.
+    local over = to_read(s) + most + ASK_TOKENS - context
+    if over > 0 then
+      local last = cut_results(table.remove(sent)!, over * 3)
+      sent[#sent + 1] = last
+    end
+  end
   return { model = s.model, effort = s.effort, system = s.system, where = s.where,
     tools = Tools.definitions(s.tools, s.commands), messages = sent,
-    max_tokens = (if upto ~= nil then 0 elseif summing == true then SUMMARY_TOKENS else MAX_TOKENS end),
+    max_tokens = most,
     stream = upto == nil, last_reply = s.last_reply,
     session = if s.id ~= nil then session_key(s) else nil end }
 end
@@ -849,6 +995,30 @@ local function open(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, 
   return { status = res.status, headers = res.headers, body = res }
 end
 
+--- The body of what `s`'s API says at `path` under its root, signed as a request is; nil where it says none.
+local function get(s: Agent.Session, path: string): string?
+  local signed, _ = headers(s)
+  if signed == nil then return nil end
+  local send: Agent.Send = s.send or open
+  local got, _ = send((s.base_url or s.provider.base_url) .. path, { method = "GET", headers = signed,
+    timeout_ns = Clock.seconds(10), connect_timeout_ns = Clock.seconds(5) })
+  if got == nil then return nil end
+  local text, _ = Stream.read_all(got.body)
+  local _, _ = got.body:close()
+  if got.status ~= 200 then return nil end
+  return text
+end
+
+--- Has `s` know how many tokens its model takes, asked once for each model: a turn goes on where the provider does not
+--- say.
+local function learn_context(s: Agent.Session)
+  local of = s.provider.name .. " " .. s.model
+  if s.context_of == of then return end
+  local ask = s.provider.context
+  s.context_of = of
+  s.context = if ask ~= nil then ask(s.model, function(path: string): string? return get(s, path) end) else nil end
+end
+
 --- Fills in `r` with what `reply` says it used, and what that cost.
 local function counted(s: Agent.Session, r: Sessions.Request, reply: {string: Json.Value})
   local usage, _ = Json.to_object(reply["usage"])
@@ -907,15 +1077,14 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, su
   -- and replies with no output.
   local provider = s.provider
   -- Audio kept by another provider (a resumed session) would only fail at the API, every turn.
-  if not provider.takes_audio and Attachment.holds_audio(s.messages) then
+  if not provider.takes_audio and s.holds_audio then
     return failed("this session holds audio, which the " .. provider.name .. " provider takes no audio of: " ..
         "go on with --provider openrouter, or start a fresh session with --new")
   end
   local input = input_of(s, warming, summing == true)
   local sum_up = provider.summary
-  if summing == true then r.max_tokens = SUMMARY_TOKENS end
+  r.max_tokens = input.max_tokens
   local body = if summing == true and sum_up ~= nil then sum_up(input) else provider.body(input) end
-  if warming ~= nil then r.max_tokens = 0 end
   local text, why = Json.encode(body)
   if text == nil then return failed(tostring(why)) end
   -- The body less what is kept elsewhere: the messages, the system
@@ -1173,13 +1342,14 @@ end
 local BROKEN_MOST <const> = 3
 
 --- Asks the model to sum up `s`'s conversation, by a request of its own, where the provider's server compacts none
---- ([`Provider.compact_at`]) and the last request read past that many tokens: the summary waits in `s.summed` for
+--- ([`Provider.compact_at`]) and the next request would read past that many tokens: the summary waits in `s.summed` for
 --- the next request. The request is kept, and spent from the budget (but is no turn). False where the summary failed
 --- (or was cut off), and the conversation goes on whole.
 local function sum_up(s: Agent.Session, spent: Spent): boolean
   local asked = request_of(s)
   -- It lands on the reply to come.
   asked.seq = #s.messages + 1
+  asked.summary = true
   local reply, _ = call(s, asked, nil, true)
   spent.tokens = spent.tokens + (asked.input_tokens or 0) + (asked.output_tokens or 0) + (asked.cache_write_5m or 0) +
     (asked.cache_write_1h or 0)
@@ -1198,6 +1368,19 @@ local function sum_up(s: Agent.Session, spent: Spent): boolean
   return true
 end
 
+--- Whether `s`'s conversation is to be summed up before its next request: its provider's server compacts none, and that
+--- request would read past [`Provider.compact_at`].
+local function crowded(s: Agent.Session): boolean
+  local compact_at = s.provider.compact_at
+  -- One message is a prompt that nothing came before.
+  if compact_at == nil or s.provider.summary == nil or s.summed ~= nil or #s.messages < 2 then
+    return false
+  end
+  local most, reads = compact_at(s.context), to_read(s)
+  -- Where the system prompt and the tools are most of it, a summary would save little, and be asked for each step.
+  return reads >= most and reads - standing(s) >= most // 2
+end
+
 local function loop(s: Agent.Session): boolean, string
   local spent: Spent = { tokens = 0, cost = 0.0, turns = 0, started = Clock.monotonic_ns() }
   local budget = s.budget
@@ -1214,9 +1397,8 @@ local function loop(s: Agent.Session): boolean, string
       s.spent = true
       return finish(s, false, over)
     end
-    local most, read = s.provider.compact_at, s.read
-    if not summary_failed and s.summed == nil and s.provider.summary ~= nil and most ~= nil and read ~= nil and
-        read >= most then
+    learn_context(s)
+    if not summary_failed and crowded(s) then
       summary_failed = not sum_up(s, spent)
       if stopped(s) then
         s.summed = nil
@@ -1226,8 +1408,6 @@ local function loop(s: Agent.Session): boolean, string
     local request = request_of(s)
     local reply, why = call(s, request)
     spend(spent, request)
-    s.read = (request.input_tokens or 0) + (request.cache_read or 0) + (request.cache_write_5m or 0) +
-      (request.cache_write_1h or 0)
     -- The summary is the reply's to head, or no one's: a later request asks again.
     local summed = s.summed
     s.summed = nil
@@ -1262,6 +1442,12 @@ local function loop(s: Agent.Session): boolean, string
         return false, add_why
       end
       request.seq = #s.messages
+    end
+    local input_tokens = request.input_tokens
+    if input_tokens ~= nil then
+      s.read = input_tokens + (request.cache_read or 0) + (request.cache_write_5m or 0) +
+        (request.cache_write_1h or 0) + (request.output_tokens or 0)
+      s.read_to = #s.messages
     end
     -- What a request used is worth keeping, but not worth the turn: the turn goes on without it.
     local _, _ = keep_request(s, request)
@@ -1535,6 +1721,10 @@ local class AgentSession is Agent.Session
   mut last_reply?: string
   mut sent_ns?: integer
   mut read?: integer
+  mut read_to?: integer
+  mut context?: integer
+  mut context_of?: string
+  mut holds_audio: boolean
   mut summed?: string
   mut budget?: Agent.Budget
 
@@ -1603,7 +1793,8 @@ function Agent.new(options: Agent.Options): Agent.Session
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
-    sent_ns = nil, read = nil, summed = nil, budget = options.budget,
+    sent_ns = nil, read = nil, read_to = nil, context = nil, context_of = nil,
+    holds_audio = Attachment.holds_audio(held), summed = nil, budget = options.budget,
   }
   return agent
 end
