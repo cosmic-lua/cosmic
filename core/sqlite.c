@@ -1116,15 +1116,17 @@ static int handle_reads_only (lua_State *L) {
 }
 
 /* csv_text(name, text): holds `text` for a `csv` table made with
- * `held=name` to read, or lets go of it where `text` is nil. */
+ * `held=name` to read, or lets go of it where `text` is nil, which does not
+ * fail. False and why where there is no memory for the copy. */
 static int handle_csv_text (lua_State *L) {
   struct handle *h = checked_handle(L);
   const char *name = luaL_checkstring(L, 2);
   size_t size = 0;
   const char *text = luaL_optlstring(L, 3, NULL, &size);
   luaL_argcheck(L, text == NULL || memchr(text, 0, size) == NULL, 3, "a text with no NUL expected");
-  if (cosmic_csv_hold(h->db, name, text, size) != SQLITE_OK) return luaL_error(L, "sqlite: out of memory");
-  return 0;
+  int rc = cosmic_csv_hold(h->db, name, text, size);
+  luaL_argcheck(L, rc != SQLITE_MISUSE, 2, "a name of at most 50 bytes expected");
+  return rc == SQLITE_OK ? cosmic_done(L) : failed_effect(L, NULL, rc);
 }
 
 static int handle_busy_timeout (lua_State *L) {

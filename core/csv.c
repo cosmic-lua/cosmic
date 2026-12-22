@@ -484,6 +484,9 @@ int cosmic_open_csv (lua_State *L) {
 /* The window's first size, doubled while a record does not fit it. */
 #define WINDOW 65536
 
+/* The most bytes of the name a connection holds a text under, its NUL one. */
+#define HELD_KEY 64
+
 /* A text a connection holds for its tables: one reference is the
  * connection's, and one each table's that reads it. */
 struct held_text {
@@ -705,43 +708,34 @@ static void release_held (void *context) {
   if (--held->references == 0) sqlite3_free(held);
 }
 
-/* The name a connection holds the text `name` under, to free, or NULL. */
-static char *held_key (const char *name) {
-  return sqlite3_mprintf("cosmic.csv.%s", name);
+/* The name a connection holds the text `name` under, in `key`; false where
+ * `name` is too long to be one. Nothing is allocated, so that letting go
+ * of a text cannot fail. */
+static bool held_key (char key[HELD_KEY], const char *name) {
+  int size = snprintf(key, HELD_KEY, "cosmic.csv.%s", name);
+  return size >= 0 && size < HELD_KEY;
 }
 
 int cosmic_csv_hold (sqlite3 *db, const char *name, const char *text, size_t size) {
-  struct held_text *held = NULL;
-  if (text != NULL) {
-    held = sqlite3_malloc64(sizeof *held + size);
-    if (held == NULL) return SQLITE_NOMEM;
-    held->references = 1;
-    held->size = size;
-    memcpy(held->bytes, text, size);
-  }
-  char *key = held_key(name);
-  if (key == NULL) {
-    sqlite3_free(held);
-    return SQLITE_NOMEM;
-  }
+  char key[HELD_KEY];
+  if (!held_key(key, name)) return SQLITE_MISUSE;
+  if (text == NULL) return sqlite3_set_clientdata(db, key, NULL, NULL);
+  struct held_text *held = sqlite3_malloc64(sizeof *held + size);
+  if (held == NULL) return SQLITE_NOMEM;
+  held->references = 1;
+  held->size = size;
+  memcpy(held->bytes, text, size);
   /* Where it fails it has released `held`. */
-  int rc = sqlite3_set_clientdata(db, key, held, held != NULL ? release_held : NULL);
-  sqlite3_free(key);
-  return rc;
+  return sqlite3_set_clientdata(db, key, held, release_held);
 }
 
 /* Has `table` read the text its connection holds as `name`, which it frees. */
 static int take_held (struct csv_table *table, char *name, char **message) {
-  char *key = held_key(name);
-  struct held_text *held = key != NULL ? sqlite3_get_clientdata(table->db, key) : NULL;
-  if (held == NULL) {
-    int rc = key == NULL ? SQLITE_NOMEM : fail(message, "no text is held as '%s'", name);
-    sqlite3_free(key);
-    sqlite3_free(name);
-    return rc;
-  }
-  sqlite3_free(key);
+  char key[HELD_KEY];
+  struct held_text *held = held_key(key, name) ? sqlite3_get_clientdata(table->db, key) : NULL;
+  int rc = held == NULL ? fail(message, "no text is held as '%s'", name) : SQLITE_OK;
   sqlite3_free(name);
+  if (held == NULL) return rc;
   held->references++;
   table->held = held;
   table->text = held->bytes;
@@ -772,13 +766,13 @@ static int read_arguments (struct csv_table *table, int argc, const char *const 
       into = &table->text;
     } else if (rc == SQLITE_OK && (value = argument_value(argv[i], "delimiter", message, &rc)) != NULL) {
       into = &delimiter;
-    } else if (rc == SQLITE_OK && table->text == NULL && (value = argument_value(argv[i], "held", message, &rc)) != NULL) {
+    } else if (rc == SQLITE_OK && (value = argument_value(argv[i], "held", message, &rc)) != NULL) {
       into = &held;
     }
     if (rc != SQLITE_OK) return rc;
     if (into == NULL)
       return fail(message, "'%s' is not filename=, data= or delimiter=", argv[i]);
-    if (*into != NULL) {
+    if (*into != NULL || (into == &held && table->text != NULL)) {
       sqlite3_free(value);
       return fail(message, "'%s' is given twice", argv[i]);
     }
