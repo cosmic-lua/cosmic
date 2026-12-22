@@ -1130,3 +1130,70 @@ local function test_a_plain_requests_response_is_told_to_close()
   local over, too = long:feed("HTTP/1.1 200 OK\r\nX: " .. ("v"):rep(16384))
   assert(over == nil and tostring(too):find("longer than", 1, true) ~= nil, tostring(too))
 end
+
+--- One TLS record: its content type, its minor version and its payload.
+local function tls_record(kind: integer, minor: integer, payload: string): string
+  return string.char(kind, 3, minor) .. string.pack(">s2", payload)
+end
+
+--- OpenSSL 3 skips an empty record of type 20 whatever its minor version
+--- and reads the hello after it, so no version or length lets a record
+--- that a hello follows pass.
+local function test_a_record_before_a_hello_is_refused_whatever_its_version_and_length()
+  local hello = Fixture.records(Fixture.hello({ name = "evil.test" }))
+  local v2 = "\x80\x2e\1\3\1"
+  for kind = 20, 24 do
+    if kind ~= 22 then
+      for _, minor in ipairs({ 0, 1, 4, 5, 255 }) do
+        for _, size in ipairs({ 0, 1, 2, 300, 16384, 16640 }) do
+          local before = tls_record(kind, minor, ("\1"):rep(size))
+          for _, after in ipairs({ hello, before .. hello, v2 }) do
+            local r = client_hello(before .. after)
+            assert(r.status == "malformed" and
+                assert(r.reason):find(("content type %d before the ClientHello"):format(kind), 1, true) ~= nil,
+              ("%d %d %d: %s %s"):format(kind, minor, size, r.status, tostring(r.reason)))
+          end
+          assert(client_hello(before).status == "more", "what follows the record decides")
+        end
+      end
+    end
+  end
+end
+
+--- A MongoDB message of 788 to 792 bytes begins with its length, little
+--- end first (14 03 00 00 to 18 03 00 00), then its request's number: the
+--- header of a TLS record, but for what comes after the record.
+local function test_a_length_prefixed_binary_message_is_not_tls()
+  for size = 788, 792 do
+    if size ~= 790 then
+      for _, request in ipairs({ 0, 1, 2, 65, 255, 256, 70000 }) do
+        local message = string.pack("<I4I4I4I4", size, request, 0, 2013)
+        message = message .. ("\0"):rep(size - #message)
+        local r = client_hello(message)
+        assert(r.status == "not_tls", ("%d %d: %s %s"):format(size, request, r.status, tostring(r.reason)))
+      end
+    end
+  end
+  -- A length no TLS record has is decided by the header alone.
+  assert(client_hello("\20\3\0\x41\1").status == "not_tls")
+end
+
+local function test_bytes_that_end_before_a_hello_does_are_judged_by_whether_one_began()
+  local function ended(input: string): Wire.Hello
+    local reader = Wire.hello_reader()
+    assert(reader:feed(input).status == "more", ("%q"):format(input))
+    local r = reader:ended()
+    assert(reader:feed("more") == r and reader:ended() == r, "the result is final")
+    return r
+  end
+  for _, input in ipairs({ "\22", "\22\3\1", "\20", "\21\3\1\0\2\1\90", "\x80\x2e" }) do
+    assert(ended(input).status == "not_tls", ("%q"):format(input))
+  end
+  local hello = Fixture.records(Fixture.hello({ name = "svc.test" }), { 40 })
+  for _, size in ipairs({ 5, 20, 45, 47, #hello - 1 }) do
+    local r = ended(hello:sub(1, size))
+    assert(r.status == "malformed" and assert(r.reason):find("ended before the ClientHello", 1, true) ~= nil, tostring(r.reason))
+  end
+  local whole = Wire.hello_reader()
+  assert(whole:feed(hello).status == "name" and whole:ended().name == "svc.test")
+end

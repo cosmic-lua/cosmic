@@ -288,6 +288,10 @@ local record relay_wire
   interface HelloReader
     --- Feeds the next bytes and returns what all fed so far say.
     feed: function(HelloReader, chunk: string): Hello
+    --- What the bytes fed say once no more will come, never `more`: a
+    --- hello that had begun, its first record header whole, is
+    --- `malformed`; anything shorter, or no handshake, is `not_tls`.
+    ended: function(HelloReader): Hello
   end
 end
 
@@ -1282,20 +1286,62 @@ local function malformed(why: string): relay_wire.Hello
   return { status = "malformed", consumed = 0, reason = why }
 end
 
+--- The most payload bytes a TLS record holds: 2^14, and the 256 a
+--- protected one may add (RFC 8446, 5.2).
+local MAX_RECORD <const> = 16384 + 256
+
 --- What a TLS record header says: a refusal, or the record's payload length
---- (0 while the five bytes are not all there).
+--- (0 while the header is not judged yet).
 local record Header
   refusal?: relay_wire.Hello
   length: integer
+  --- How many bytes, from the header's first, judging it takes, where that
+  --- is more than its five.
+  need?: integer
+end
+
+--- Judges first bytes that may be the header of a TLS record other than a
+--- handshake (`kind` 20 to 24 at `pos`: an alert, a change_cipher_spec,
+--- application data, a heartbeat). A server may skip such a record (OpenSSL
+--- skips an empty one) and read a hello after it, which the relay would
+--- carry unread, so one that another TLS record follows is `malformed`. The
+--- same bytes also begin messages of other protocols (a little-endian
+--- length of 788, 14 03 00 00), so what follows the record decides: where
+--- no record can start there, no server reads a hello, and the bytes are
+--- `not_tls`. The record's minor version decides nothing, since OpenSSL
+--- reads a first record of any.
+local function other_record(data: string, pos: integer, kind: integer): Header
+  local function not_tls(): Header
+    return { refusal = { status = "not_tls", consumed = 0,
+      reason = ("a record whose first byte 0x%02x is not a TLS handshake record"):format(kind) }, length = 0 }
+  end
+  local have = #data - pos + 1
+  if have < 2 then return { length = 0 } end
+  if data:byte(pos + 1) ~= 3 then return not_tls() end
+  if have < 5 then return { length = 0 } end
+  local length = u16(data, pos + 3)
+  if length > MAX_RECORD then return not_tls() end
+  local after = 5 + length
+  if have < after + 1 then return { length = 0, need = after + 1 } end
+  local following = String.byte_at(data, pos + after)
+  local begins = following == 22
+  if following >= 0x80 then
+    -- An SSLv2-format hello, by the bytes [`record_header`] knows one by.
+    if have < after + 4 then return { length = 0, need = after + 4 } end
+    begins = data:byte(pos + after + 2) == 1 and data:byte(pos + after + 3) == 3
+  elseif following >= 20 and following <= 24 and not begins then
+    if have < after + 2 then return { length = 0, need = after + 2 } end
+    begins = data:byte(pos + after + 1) == 3
+  end
+  if not begins then return not_tls() end
+  return { refusal = malformed(("a TLS record of content type %d before the ClientHello"):format(kind)), length = 0 }
 end
 
 --- The bytes of a TLS record header a reader has, judged as far as they
 --- go: a refusal, and the record's length once all five are there (0 until
 --- then). A first record that is not a TLS handshake is `not_tls`, unless
---- it is another TLS record (an alert, a change_cipher_spec, application
---- data, a heartbeat): a server may skip some (a warning alert) and read a
---- hello after it, which the relay would carry unread, so it is `malformed`. A later record
---- that is no handshake is `malformed` too.
+--- it is another TLS record before a hello ([`other_record`]). A later
+--- record that is no handshake is `malformed`.
 local function record_header(data: string, pos: integer, first: boolean): Header
   local have = #data - pos + 1
   local function wrong(why: string): relay_wire.Hello
@@ -1338,12 +1384,7 @@ local function record_header(data: string, pos: integer, first: boolean): Header
     end
   end
   if first and kind ~= 22 and kind >= 20 and kind <= 24 then
-    if have < 2 then
-      return { length = 0 }
-    end
-    if data:byte(pos + 1) == 3 then
-      return { refusal = malformed(("a TLS record of content type %d before the ClientHello"):format(kind)), length = 0 }
-    end
+    return other_record(data, pos, kind)
   end
   if kind ~= 22 then
     return { refusal = wrong(("a record whose first byte 0x%02x is not a TLS handshake record"):format(kind)), length = 0 }
@@ -1477,7 +1518,7 @@ function relay_wire.hello_reader(): relay_wire.HelloReader
         end
         local length = header.length
         if length == 0 then
-          st.need = 5
+          st.need = header.need or 5
           break
         end
         if size - pos + 1 < 5 + length then
@@ -1494,6 +1535,16 @@ function relay_wire.hello_reader(): relay_wire.HelloReader
       local rest = if pos == 1 then data else data:sub(pos) end
       st.pending, st.pending_len = { rest }, #rest
       return { status = "more", consumed = 0 }
+    end,
+    ended = function(_: relay_wire.HelloReader): relay_wire.Hello
+      local final = st.final
+      if final ~= nil then
+        return final
+      end
+      if st.records == 0 and (st.pending_len < 5 or table.concat(st.pending):byte(1) ~= 22) then
+        return finish({ status = "not_tls", consumed = 0, reason = "the bytes ended before a TLS handshake record began" })
+      end
+      return finish(malformed("the bytes ended before the ClientHello did"))
     end,
   }
 end
